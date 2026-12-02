@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ManagedUserInfo, ManagedUserInfoResult } from '@moonshot-ai/app-core/api';
-import { DaemonApiError } from '@moonshot-ai/app-core/api';
+import type {
+  ManagedUserInfo,
+  ManagedUserInfoResult,
+  ManagedWorkspacesResult,
+  ManagedWorkspaceSwitchResult,
+} from '@moonshot-ai/app-core/api';
+import { BUSINESS_WORKSPACE_DISABLED_ERROR_CODE, DaemonApiError } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { authStore } from '../src/stores/auth';
@@ -515,5 +520,768 @@ describe('kimi.auth — single-flight with trailing + epoch', () => {
     expect(auth.authChecked).toBe(false);
     expect(modelsStore().defaultModel).toBe('openai/gpt-4o');
     expect(modelsStore().models).toHaveLength(1);
+  });
+});
+
+describe('kimi.auth — enterprise workspaces and membership revocation', () => {
+  it('keeps hasBusinessWorkspace false for pure personal accounts', async () => {
+    initClientApi({
+      getAuth: vi.fn().mockResolvedValue(AUTHENTICATED),
+      getUserInfo: vi.fn().mockResolvedValue({ kind: 'ok', userInfo: profile }),
+      listManagedWorkspaces: vi.fn().mockResolvedValue({
+        kind: 'ok',
+        workspaces: [
+          {
+            kind: 'personal',
+            key: 'personal',
+            name: 'Personal',
+            current: true,
+            disabled: false,
+            switchable: true,
+            roles: ['ROLE_OWNER'],
+          },
+        ],
+      }),
+    } as never);
+
+    await authStore().checkAuth();
+    await flushUserInfo();
+
+    const auth = authStore();
+    expect(auth.hasBusinessWorkspace).toBe(false);
+    expect(auth.managedWorkspaces[0]?.name).toBe('Kimi User');
+  });
+
+  it('switches workspace, reports identity_switch telemetry, and reloads auth + models', async () => {
+    const tracked: Array<{ event: string; payload: Record<string, unknown> }> = [];
+    const { setProductTracker } = await import('../src/contracts');
+    const { setAuthHooks } = await import('../src/stores/auth');
+    const reload = vi.fn().mockResolvedValue(undefined);
+    setProductTracker({
+      track: (event, payload) => {
+        tracked.push({ event, payload });
+      },
+    });
+    setAuthHooks({ reload });
+
+    let inBusiness = false;
+    const switchManagedWorkspace = vi.fn().mockImplementation(async () => {
+      inBusiness = true;
+      return {
+        kind: 'ok',
+        provider: 'managed:kimi-code',
+        target: { kind: 'business', businessId: 'biz_42' },
+      };
+    });
+    initClientApi({
+      getAuth: vi.fn().mockResolvedValue(AUTHENTICATED),
+      getUserInfo: vi.fn().mockImplementation(async () => ({
+        kind: 'ok',
+        userInfo: inBusiness
+          ? { ...profile, userLevelName: 'Premium', workspaceName: 'Acme Studio' }
+          : profile,
+      })),
+      listManagedWorkspaces: vi.fn().mockImplementation(async () => ({
+        kind: 'ok',
+        workspaces: [
+          {
+            kind: 'personal',
+            key: 'personal',
+            name: 'Kimi User',
+            current: !inBusiness,
+            disabled: false,
+            switchable: true,
+            roles: ['ROLE_OWNER'],
+          },
+          {
+            kind: 'business',
+            key: 'business:biz_42',
+            businessId: 'biz_42',
+            name: 'Acme Studio',
+            status: 'STATUS_ACTIVE',
+            current: inBusiness,
+            disabled: false,
+            switchable: true,
+            roles: ['ROLE_MEMBER'],
+          },
+        ],
+      })),
+      switchManagedWorkspace,
+    } as never);
+
+    try {
+      await authStore().checkAuth();
+      await flushUserInfo();
+      expect(authStore().hasBusinessWorkspace).toBe(true);
+      expect(authStore().currentManagedWorkspace?.key).toBe('personal');
+
+      const outcome = await authStore().switchManagedWorkspace(
+        { kind: 'business', businessId: 'biz_42' },
+        'Acme Studio',
+      );
+      expect(outcome).toEqual({ ok: true });
+      expect(tracked).toEqual([
+        {
+          event: 'identity_switch',
+          payload: {
+            from_type: 'personal',
+            to_type: 'enterprise',
+            enterprise_id: 'biz_42',
+          },
+        },
+      ]);
+      expect(authStore().currentManagedWorkspace?.key).toBe('business:biz_42');
+      expect(authStore().managedUserInfo?.userLevelName).toBe('Premium');
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      setProductTracker({ track: () => {} });
+      setAuthHooks(null);
+    }
+  });
+
+  it('signs out once and opens the membership-revoked modal when REASON_BUSINESS_MEMBER_REMOVED arrives', async () => {
+    let loggedOut = false;
+    const logout = vi.fn().mockImplementation(async () => {
+      loggedOut = true;
+      return { loggedOut: true };
+    });
+    initClientApi({
+      getAuth: vi.fn().mockImplementation(async () => (loggedOut ? ANONYMOUS : AUTHENTICATED)),
+      getUserInfo: vi.fn().mockResolvedValue({
+        kind: 'error',
+        status: 401,
+        errorCode: 'REASON_BUSINESS_MEMBER_REMOVED',
+        message: 'Removed.',
+      }),
+      listManagedWorkspaces: vi.fn().mockResolvedValue({
+        kind: 'error',
+        status: 401,
+        errorCode: 'REASON_BUSINESS_MEMBER_REMOVED',
+        message: 'Removed.',
+      }),
+      logout,
+    } as never);
+
+    await authStore().checkAuth();
+    await flushUserInfo();
+
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(authStore().businessMembershipRevokedOpen).toBe(true);
+    expect(authStore().signedIn).toBe(false);
+
+    await authStore().acknowledgeBusinessMembershipRevoked();
+    expect(authStore().businessMembershipRevokedOpen).toBe(false);
+  });
+
+  it('does not let reloadManagedWorkspaces clobber an in-flight userInfo fetch', async () => {
+    let resolveUserInfo!: (value: ManagedUserInfoResult) => void;
+    const getUserInfo = vi.fn().mockImplementation(
+      () =>
+        new Promise<ManagedUserInfoResult>((resolve) => {
+          resolveUserInfo = resolve;
+        }),
+    );
+    const listManagedWorkspaces = vi.fn().mockResolvedValue({
+      kind: 'ok',
+      workspaces: [
+        {
+          kind: 'personal',
+          key: 'personal',
+          name: 'Personal',
+          current: true,
+          disabled: false,
+          switchable: true,
+          roles: ['ROLE_OWNER'],
+        },
+      ],
+    });
+    initClientApi({
+      getAuth: vi.fn().mockResolvedValue(AUTHENTICATED),
+      getUserInfo,
+      listManagedWorkspaces,
+    } as never);
+
+    await authStore().checkAuth();
+    await authStore().reloadManagedWorkspaces();
+    resolveUserInfo({ kind: 'ok', userInfo: profile });
+    await flushUserInfo();
+
+    expect(authStore().managedUserInfo).toEqual(profile);
+    expect(authStore().managedMembership).toBe('member');
+  });
+
+  it('waits for in-flight revocation logout before acknowledgeBusinessMembershipRevoked resolves', async () => {
+    let resolveLogout!: (value: { loggedOut: boolean }) => void;
+    let logoutSettled = false;
+    const logout = vi.fn().mockImplementation(
+      () =>
+        new Promise<{ loggedOut: boolean }>((resolve) => {
+          resolveLogout = (val) => {
+            logoutSettled = true;
+            resolve(val);
+          };
+        }),
+    );
+    initClientApi({
+      getAuth: vi.fn().mockResolvedValue(ANONYMOUS),
+      getUserInfo: vi.fn().mockResolvedValue({ kind: 'error', status: 401, message: 'Unauthorized' }),
+      logout,
+    } as never);
+
+    void authStore().handleBusinessMembershipRevoked();
+    expect(authStore().businessMembershipRevokedOpen).toBe(true);
+    expect(authStore().signedIn).toBe(false);
+
+    let ackResolved = false;
+    const ackPromise = authStore().acknowledgeBusinessMembershipRevoked().then(() => {
+      ackResolved = true;
+    });
+    await flushUserInfo();
+    expect(ackResolved).toBe(false);
+
+    resolveLogout({ loggedOut: true });
+    await ackPromise;
+    expect(logoutSettled).toBe(true);
+    expect(ackResolved).toBe(true);
+  });
+
+  it('updates current workspace selection and surfaces a warning when post-switch listManagedWorkspaces fails', async () => {
+    let listCalls = 0;
+    initClientApi({
+      getAuth: vi.fn().mockResolvedValue(AUTHENTICATED),
+      getUserInfo: vi.fn().mockResolvedValue({
+        kind: 'ok',
+        userInfo: { ...profile, workspaceName: 'Acme Studio' },
+      }),
+      listManagedWorkspaces: vi.fn().mockImplementation(async () => {
+        listCalls += 1;
+        if (listCalls === 1) {
+          return {
+            kind: 'ok',
+            workspaces: [
+              {
+                kind: 'personal',
+                key: 'personal',
+                name: 'Personal',
+                current: true,
+                disabled: false,
+                switchable: true,
+                roles: ['ROLE_OWNER'],
+              },
+              {
+                kind: 'business',
+                key: 'business:biz_42',
+                businessId: 'biz_42',
+                name: 'Acme Studio',
+                status: 'STATUS_ACTIVE',
+                current: false,
+                disabled: false,
+                switchable: true,
+                roles: ['ROLE_MEMBER'],
+              },
+            ],
+          };
+        }
+        return {
+          kind: 'error',
+          status: 503,
+          message: 'Workspace directory temporarily unavailable',
+        };
+      }),
+      switchManagedWorkspace: vi.fn().mockResolvedValue({
+        kind: 'ok',
+        provider: 'managed:kimi-code',
+        target: { kind: 'business', businessId: 'biz_42' },
+      }),
+    } as never);
+
+    await authStore().checkAuth();
+    await flushUserInfo();
+    expect(authStore().currentManagedWorkspace?.key).toBe('personal');
+
+    const outcome = await authStore().switchManagedWorkspace(
+      { kind: 'business', businessId: 'biz_42' },
+      'Acme Studio',
+    );
+
+    expect(outcome).toEqual({
+      ok: true,
+      warning: 'Workspace directory temporarily unavailable',
+    });
+    expect(authStore().currentManagedWorkspace?.key).toBe('business:biz_42');
+    expect(authStore().managedWorkspaces.find((ws) => ws.key === 'personal')?.current).toBe(false);
+    expect(authStore().managedWorkspacesError).toBe('Workspace directory temporarily unavailable');
+  });
+
+  it('resolves probeMembership as soon as getUserInfo finishes without waiting on a slow listManagedWorkspaces call', async () => {
+    let resolveWorkspaces!: (value: ManagedWorkspacesResult) => void;
+    initClientApi({
+      getAuth: vi.fn().mockResolvedValue(AUTHENTICATED),
+      getUserInfo: vi.fn().mockResolvedValue({ kind: 'ok', userInfo: profile }),
+      listManagedWorkspaces: vi.fn().mockImplementation(
+        () =>
+          new Promise<ManagedWorkspacesResult>((resolve) => {
+            resolveWorkspaces = resolve;
+          }),
+      ),
+    } as never);
+
+    await authStore().checkAuth();
+    await authStore().probeMembership();
+
+    expect(authStore().managedMembership).toBe('member');
+    expect(authStore().managedWorkspacesLoading).toBe(true);
+
+    resolveWorkspaces({
+      kind: 'ok',
+      workspaces: [
+        {
+          kind: 'personal',
+          key: 'personal',
+          name: 'Personal',
+          current: true,
+          disabled: false,
+          switchable: true,
+          roles: ['ROLE_OWNER'],
+        },
+      ],
+    });
+    await flushUserInfo();
+    expect(authStore().managedWorkspacesLoading).toBe(false);
+    expect(authStore().managedWorkspaces[0]?.name).toBe('Kimi User');
+  });
+
+  it('keeps the revocation modal open and retries logout on confirm when initial revocation logout fails', async () => {
+    let shouldFailLogout = true;
+    const logout = vi.fn().mockImplementation(async () => {
+      if (shouldFailLogout) {
+        throw new Error('remote-control logout gate busy');
+      }
+      return { loggedOut: true };
+    });
+    const getAuth = vi.fn().mockResolvedValue(ANONYMOUS);
+    initClientApi({
+      getAuth,
+      getUserInfo: vi.fn().mockResolvedValue({ kind: 'error', status: 401, message: 'Unauthorized' }),
+      logout,
+    } as never);
+
+    await authStore().handleBusinessMembershipRevoked();
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(getAuth).not.toHaveBeenCalled();
+    expect(authStore().businessMembershipRevokedOpen).toBe(true);
+    expect(authStore().signedIn).toBe(false);
+
+    await expect(authStore().acknowledgeBusinessMembershipRevoked()).resolves.toBe(false);
+    expect(logout).toHaveBeenCalledTimes(2);
+    expect(authStore().businessMembershipRevokedOpen).toBe(true);
+
+    shouldFailLogout = false;
+    await expect(authStore().acknowledgeBusinessMembershipRevoked()).resolves.toBe(true);
+    expect(logout).toHaveBeenCalledTimes(3);
+    expect(getAuth).toHaveBeenCalledTimes(1);
+    expect(authStore().businessMembershipRevokedOpen).toBe(false);
+  });
+
+  it('silently refreshes workspaces on probeMembership after initial load, drops removed workspaces, and coalesces concurrent silent calls', async () => {
+    const personalWs = {
+      kind: 'personal' as const,
+      key: 'personal',
+      name: 'Personal',
+      current: true,
+      disabled: false,
+      switchable: true,
+      roles: ['ROLE_OWNER'],
+    };
+    const acmeWs = {
+      kind: 'business' as const,
+      key: 'business:biz_42',
+      businessId: 'biz_42',
+      name: 'Acme Studio',
+      status: 'STATUS_ACTIVE',
+      current: false,
+      disabled: false,
+      switchable: true,
+      roles: ['ROLE_MEMBER'],
+    };
+
+    let resolveSilent!: (value: ManagedWorkspacesResult) => void;
+    let listCalls = 0;
+    const listManagedWorkspaces = vi.fn().mockImplementation(() => {
+      listCalls += 1;
+      if (listCalls === 1) {
+        return Promise.resolve({ kind: 'ok', workspaces: [personalWs, acmeWs] });
+      }
+      return new Promise<ManagedWorkspacesResult>((resolve) => {
+        resolveSilent = resolve;
+      });
+    });
+
+    initClientApi({
+      getAuth: vi.fn().mockResolvedValue(AUTHENTICATED),
+      getUserInfo: vi.fn().mockResolvedValue({ kind: 'ok', userInfo: profile }),
+      listManagedWorkspaces,
+    } as never);
+
+    await authStore().checkAuth();
+    await flushUserInfo();
+    expect(authStore().managedWorkspaces.map((ws) => ws.key)).toEqual(['personal', 'business:biz_42']);
+    expect(authStore().managedWorkspacesLoading).toBe(false);
+
+    const firstProbe = authStore().probeMembership();
+    const secondProbe = authStore().probeMembership();
+    const concurrentSilent = authStore().reloadManagedWorkspaces({ silent: true });
+
+    await Promise.all([firstProbe, secondProbe]);
+    expect(authStore().managedWorkspacesLoading).toBe(false);
+    expect(listManagedWorkspaces).toHaveBeenCalledTimes(2);
+
+    resolveSilent({ kind: 'ok', workspaces: [personalWs] });
+    await concurrentSilent;
+
+    expect(authStore().managedWorkspacesLoading).toBe(false);
+    expect(authStore().managedWorkspaces.map((ws) => ws.key)).toEqual(['personal']);
+    expect(authStore().managedWorkspaces[0]?.name).toBe('Kimi User');
+    expect(authStore().hasBusinessWorkspace).toBe(false);
+  });
+
+  it('triggers revocation on silent refresh revocation error while preserving cached workspaces on transient silent errors', async () => {
+    const personalWs = {
+      kind: 'personal' as const,
+      key: 'personal',
+      name: 'Personal',
+      current: true,
+      disabled: false,
+      switchable: true,
+      roles: ['ROLE_OWNER'],
+    };
+    const acmeWs = {
+      kind: 'business' as const,
+      key: 'business:biz_42',
+      businessId: 'biz_42',
+      name: 'Acme Studio',
+      status: 'STATUS_ACTIVE',
+      current: false,
+      disabled: false,
+      switchable: true,
+      roles: ['ROLE_MEMBER'],
+    };
+
+    let loggedOut = false;
+    const logout = vi.fn().mockImplementation(async () => {
+      loggedOut = true;
+      return { loggedOut: true };
+    });
+    const listManagedWorkspaces = vi
+      .fn()
+      .mockResolvedValueOnce({ kind: 'ok', workspaces: [personalWs, acmeWs] })
+      .mockResolvedValueOnce({
+        kind: 'error',
+        status: 503,
+        message: 'Temporary directory outage',
+      })
+      .mockRejectedValueOnce(new Error('network reset'))
+      .mockResolvedValueOnce({
+        kind: 'error',
+        status: 401,
+        errorCode: 'REASON_BUSINESS_MEMBER_REMOVED',
+        message: 'Removed.',
+      });
+
+    initClientApi({
+      getAuth: vi.fn().mockImplementation(async () => (loggedOut ? ANONYMOUS : AUTHENTICATED)),
+      getUserInfo: vi.fn().mockResolvedValue({ kind: 'ok', userInfo: profile }),
+      listManagedWorkspaces,
+      logout,
+    } as never);
+
+    await authStore().checkAuth();
+    await flushUserInfo();
+    expect(authStore().managedWorkspaces.map((ws) => ws.key)).toEqual(['personal', 'business:biz_42']);
+
+    await authStore().reloadManagedWorkspaces({ silent: true });
+    expect(authStore().managedWorkspaces.map((ws) => ws.key)).toEqual(['personal', 'business:biz_42']);
+    expect(authStore().managedWorkspacesError).toBeNull();
+    expect(authStore().businessMembershipRevokedOpen).toBe(false);
+    expect(logout).not.toHaveBeenCalled();
+
+    await authStore().reloadManagedWorkspaces({ silent: true });
+    expect(authStore().managedWorkspaces.map((ws) => ws.key)).toEqual(['personal', 'business:biz_42']);
+    expect(authStore().managedWorkspacesError).toBeNull();
+    expect(logout).not.toHaveBeenCalled();
+
+    await authStore().reloadManagedWorkspaces({ silent: true });
+    await flushUserInfo();
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(authStore().businessMembershipRevokedOpen).toBe(true);
+    expect(authStore().signedIn).toBe(false);
+  });
+
+  it('propagates business_workspace_disabled errorCode and silently refreshes workspaces after switchingWorkspaceKey clears', async () => {
+    const personalWs = {
+      kind: 'personal' as const,
+      key: 'personal',
+      name: 'Personal',
+      current: true,
+      disabled: false,
+      switchable: true,
+      roles: ['ROLE_OWNER'],
+    };
+    const activeAcmeWs = {
+      kind: 'business' as const,
+      key: 'business:biz_42',
+      businessId: 'biz_42',
+      name: 'Acme Studio',
+      status: 'STATUS_ACTIVE',
+      current: false,
+      disabled: false,
+      switchable: true,
+      roles: ['ROLE_MEMBER'],
+    };
+    const disabledAcmeWs = {
+      ...activeAcmeWs,
+      status: 'STATUS_DISABLED',
+      disabled: true,
+      switchable: false,
+    };
+
+    const observedSwitchingKeyAtRefresh: Array<string | null> = [];
+    const observedLoadingAtRefresh: boolean[] = [];
+    let listCalls = 0;
+    const listManagedWorkspaces = vi.fn().mockImplementation(async () => {
+      listCalls += 1;
+      if (listCalls === 1) {
+        return { kind: 'ok', workspaces: [personalWs, activeAcmeWs] };
+      }
+      observedSwitchingKeyAtRefresh.push(authStore().switchingWorkspaceKey);
+      observedLoadingAtRefresh.push(authStore().managedWorkspacesLoading);
+      return { kind: 'ok', workspaces: [personalWs, disabledAcmeWs] };
+    });
+
+    initClientApi({
+      getAuth: vi.fn().mockResolvedValue(AUTHENTICATED),
+      getUserInfo: vi.fn().mockResolvedValue({ kind: 'ok', userInfo: profile }),
+      listManagedWorkspaces,
+      switchManagedWorkspace: vi.fn().mockResolvedValue({
+        kind: 'error',
+        status: 403,
+        errorCode: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+        message: 'This business workspace is disabled. Contact your workspace administrator.',
+      }),
+    } as never);
+
+    await authStore().checkAuth();
+    await flushUserInfo();
+    expect(authStore().managedWorkspaces.find((ws) => ws.key === 'business:biz_42')?.disabled).toBe(false);
+
+    const outcome = await authStore().switchManagedWorkspace(
+      { kind: 'business', businessId: 'biz_42' },
+      'Acme Studio',
+    );
+    expect(outcome).toEqual({
+      ok: false,
+      errorCode: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+      message: 'This business workspace is disabled. Contact your workspace administrator.',
+    });
+    expect(authStore().switchingWorkspaceKey).toBeNull();
+
+    await flushUserInfo();
+    expect(listManagedWorkspaces).toHaveBeenCalledTimes(2);
+    expect(observedSwitchingKeyAtRefresh).toEqual([null]);
+    expect(observedLoadingAtRefresh).toEqual([false]);
+    expect(authStore().managedWorkspacesLoading).toBe(false);
+    expect(authStore().managedWorkspaces.find((ws) => ws.key === 'business:biz_42')?.disabled).toBe(true);
+  });
+
+  it('discards a pre-switch in-flight silent workspaces fetch once switchManagedWorkspace starts', async () => {
+    const personalWs = {
+      kind: 'personal' as const,
+      key: 'personal',
+      name: 'Personal',
+      current: true,
+      disabled: false,
+      switchable: true,
+      roles: ['ROLE_OWNER'],
+    };
+    const acmeWs = {
+      kind: 'business' as const,
+      key: 'business:biz_42',
+      businessId: 'biz_42',
+      name: 'Acme Studio',
+      status: 'STATUS_ACTIVE',
+      current: false,
+      disabled: false,
+      switchable: true,
+      roles: ['ROLE_MEMBER'],
+    };
+
+    let resolveStaleSilent!: (value: ManagedWorkspacesResult) => void;
+    let resolveSwitch!: (value: ManagedWorkspaceSwitchResult) => void;
+    let listCalls = 0;
+    const listManagedWorkspaces = vi.fn().mockImplementation(() => {
+      listCalls += 1;
+      if (listCalls === 1) {
+        return Promise.resolve({ kind: 'ok', workspaces: [personalWs, acmeWs] });
+      }
+      if (listCalls === 2) {
+        return new Promise<ManagedWorkspacesResult>((resolve) => {
+          resolveStaleSilent = resolve;
+        });
+      }
+      return Promise.resolve({
+        kind: 'ok',
+        workspaces: [
+          { ...personalWs, current: false },
+          { ...acmeWs, current: true },
+        ],
+      });
+    });
+
+    initClientApi({
+      getAuth: vi.fn().mockResolvedValue(AUTHENTICATED),
+      getUserInfo: vi.fn().mockResolvedValue({ kind: 'ok', userInfo: profile }),
+      listManagedWorkspaces,
+      switchManagedWorkspace: vi.fn().mockImplementation(
+        () =>
+          new Promise<ManagedWorkspaceSwitchResult>((resolve) => {
+            resolveSwitch = resolve;
+          }),
+      ),
+    } as never);
+
+    await authStore().checkAuth();
+    await flushUserInfo();
+
+    const silentFlight = authStore().reloadManagedWorkspaces({ silent: true });
+    expect(listManagedWorkspaces).toHaveBeenCalledTimes(2);
+
+    const switchPromise = authStore().switchManagedWorkspace(
+      { kind: 'business', businessId: 'biz_42' },
+      'Acme Studio',
+    );
+    expect(authStore().switchingWorkspaceKey).toBe('business:biz_42');
+
+    resolveStaleSilent({
+      kind: 'ok',
+      workspaces: [
+        { ...personalWs, current: true },
+        { ...acmeWs, name: 'Stale Acme Snapshot', current: false },
+      ],
+    });
+    await silentFlight;
+    expect(authStore().managedWorkspaces.find((ws) => ws.key === 'business:biz_42')?.name).toBe('Acme Studio');
+
+    resolveSwitch({
+      kind: 'ok',
+      provider: 'managed:kimi-code',
+      target: { kind: 'business', businessId: 'biz_42' },
+    });
+    await expect(switchPromise).resolves.toEqual({ ok: true });
+    expect(authStore().currentManagedWorkspace?.key).toBe('business:biz_42');
+    expect(authStore().managedWorkspaces.find((ws) => ws.key === 'business:biz_42')?.name).toBe('Acme Studio');
+  });
+
+  it('does not start a foreground workspaces reload when checkAuth resolves mid-switch and still runs post-failure silent refresh', async () => {
+    const personalWs = {
+      kind: 'personal' as const,
+      key: 'personal',
+      name: 'Personal',
+      current: true,
+      disabled: false,
+      switchable: true,
+      roles: ['ROLE_OWNER'],
+    };
+    const activeAcmeWs = {
+      kind: 'business' as const,
+      key: 'business:biz_42',
+      businessId: 'biz_42',
+      name: 'Acme Studio',
+      status: 'STATUS_ACTIVE',
+      current: false,
+      disabled: false,
+      switchable: true,
+      roles: ['ROLE_MEMBER'],
+    };
+    const disabledAcmeWs = {
+      ...activeAcmeWs,
+      status: 'STATUS_DISABLED',
+      disabled: true,
+      switchable: false,
+    };
+
+    let resolveMidSwitchAuth!: (value: typeof AUTHENTICATED) => void;
+    let resolveSwitch!: (value: ManagedWorkspaceSwitchResult) => void;
+    let authCalls = 0;
+    const getAuth = vi.fn().mockImplementation(() => {
+      authCalls += 1;
+      if (authCalls === 1) return Promise.resolve(AUTHENTICATED);
+      return new Promise<typeof AUTHENTICATED>((resolve) => {
+        resolveMidSwitchAuth = resolve;
+      });
+    });
+    const getUserInfo = vi.fn().mockResolvedValue({ kind: 'ok', userInfo: profile });
+    const observedSwitchingKeyAtRefresh: Array<string | null> = [];
+    const observedLoadingAtRefresh: boolean[] = [];
+    let listCalls = 0;
+    const listManagedWorkspaces = vi.fn().mockImplementation(() => {
+      listCalls += 1;
+      if (listCalls === 1) {
+        return Promise.resolve({ kind: 'ok', workspaces: [personalWs, activeAcmeWs] });
+      }
+      observedSwitchingKeyAtRefresh.push(authStore().switchingWorkspaceKey);
+      observedLoadingAtRefresh.push(authStore().managedWorkspacesLoading);
+      return Promise.resolve({ kind: 'ok', workspaces: [personalWs, disabledAcmeWs] });
+    });
+
+    initClientApi({
+      getAuth,
+      getUserInfo,
+      listManagedWorkspaces,
+      switchManagedWorkspace: vi.fn().mockImplementation(
+        () =>
+          new Promise<ManagedWorkspaceSwitchResult>((resolve) => {
+            resolveSwitch = resolve;
+          }),
+      ),
+    } as never);
+
+    await authStore().checkAuth();
+    await flushUserInfo();
+    expect(listManagedWorkspaces).toHaveBeenCalledTimes(1);
+    expect(getUserInfo).toHaveBeenCalledTimes(1);
+
+    const midSwitchAuth = authStore().checkAuth();
+    const switchPromise = authStore().switchManagedWorkspace(
+      { kind: 'business', businessId: 'biz_42' },
+      'Acme Studio',
+    );
+    expect(authStore().switchingWorkspaceKey).toBe('business:biz_42');
+
+    resolveMidSwitchAuth(AUTHENTICATED);
+    await expect(midSwitchAuth).resolves.toBe('proceed');
+    await flushUserInfo();
+
+    expect(listManagedWorkspaces).toHaveBeenCalledTimes(1);
+    expect(getUserInfo).toHaveBeenCalledTimes(1);
+    expect(authStore().managedWorkspacesLoading).toBe(false);
+
+    resolveSwitch({
+      kind: 'error',
+      status: 403,
+      errorCode: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+      message: 'This business workspace is disabled. Contact your workspace administrator.',
+    });
+    await expect(switchPromise).resolves.toEqual({
+      ok: false,
+      errorCode: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+      message: 'This business workspace is disabled. Contact your workspace administrator.',
+    });
+    await flushUserInfo();
+
+    expect(listManagedWorkspaces).toHaveBeenCalledTimes(2);
+    expect(observedSwitchingKeyAtRefresh).toEqual([null]);
+    expect(observedLoadingAtRefresh).toEqual([false]);
+    expect(authStore().managedWorkspacesLoading).toBe(false);
+    expect(authStore().managedWorkspaces.find((ws) => ws.key === 'business:biz_42')?.disabled).toBe(true);
   });
 });

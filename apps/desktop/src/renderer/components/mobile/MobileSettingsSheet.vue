@@ -2,9 +2,10 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ConversationStatus, PermissionMode } from '../../types';
-import type { AppModel, ManagedUserInfo, ThinkingLevel } from '../../api/types';
+import type { AppModel, ManagedUserInfo, ManagedWorkspace, ThinkingLevel } from '../../api/types';
+import { showWorkspaceSwitchFailureToast } from '../../lib/workspaceSwitchToast';
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { effortSwitchStore } from '@moonshot-ai/app-client/stores';
 import { useActivityRunFolding, useConfirmDialog, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
 import { track } from '../../lib/track';
@@ -22,7 +23,7 @@ import type { FontTarget } from '@moonshot-ai/app-core/composables';
 import LanguageSwitcher from '../settings/LanguageSwitcher.vue';
 import PlanUsageCard from '../settings/PlanUsageCard.vue';
 import { formatTokens } from '@moonshot-ai/app-core/lib';
-import { Avatar, Badge, Icon, SegmentedControl, Switch } from '@moonshot-ai/app-ui';
+import { Avatar, Badge, Button, Icon, SegmentedControl, Spinner, Switch } from '@moonshot-ai/app-ui';
 
 const { t } = useI18n();
 
@@ -201,6 +202,69 @@ const accountLevel = computed(() => props.managedUserInfo?.userLevelName?.trim()
 const signedIn = computed(() => props.managedProviderStatus === 'authenticated');
 const rcMode = isRcLocation(window.location);
 const desktopBridge = hasDesktopBridge();
+const mobileWorkspaceQuery = ref('');
+const showMobileWorkspaceSearch = computed(() => client.managedWorkspaces.value.length > 3);
+
+watch(
+  () => props.modelValue,
+  (open) => {
+    if (!open) {
+      mobileWorkspaceQuery.value = '';
+      return;
+    }
+    if (signedIn.value && client.switchingWorkspaceKey.value === null) {
+      void client.probeManagedMembership();
+    }
+  },
+  { immediate: true },
+);
+
+watch(showMobileWorkspaceSearch, (visible) => {
+  if (!visible) {
+    mobileWorkspaceQuery.value = '';
+  }
+});
+
+const filteredMobileWorkspaces = computed<readonly ManagedWorkspace[]>(() => {
+  const all = client.managedWorkspaces.value;
+  if (!showMobileWorkspaceSearch.value) return all;
+  const query = mobileWorkspaceQuery.value.trim().toLowerCase();
+  if (!query) return all;
+  return all.filter((item) => item.name.toLowerCase().includes(query));
+});
+
+function mobileWorkspaceInitial(label: string): string {
+  return (Array.from(label.trim())[0] ?? 'W').toUpperCase();
+}
+
+function mobileWorkspaceSublabel(item: ManagedWorkspace): string {
+  if (item.kind === 'personal') return t('account.personalWorkspace');
+  if (item.disabled) return t('account.workspaceDisabledHint');
+  return t('account.businessWorkspace');
+}
+
+async function onMobileSelectWorkspace(item: ManagedWorkspace): Promise<void> {
+  if (item.disabled || client.switchingWorkspaceKey.value !== null) return;
+  if (item.current) return;
+  const target =
+    item.kind === 'personal'
+      ? ({ kind: 'personal' } as const)
+      : ({ kind: 'business', businessId: item.businessId } as const);
+  const res = await client.switchManagedWorkspace(target, item.name);
+  if (res.ok) {
+    emit('update:modelValue', false);
+    toast({
+      variant: 'success',
+      position: 'bottom-right',
+      title: t('account.switchSuccessToast', { name: item.name }),
+    });
+    if (res.warning) {
+      client.notify({ severity: 'warning', title: res.warning });
+    }
+    return;
+  }
+  showWorkspaceSwitchFailureToast(res, t);
+}
 
 const permColor = computed<string>(() => {
   const p = props.status.permission;
@@ -481,6 +545,67 @@ function toggleAutoSessionTitle(): void {
       </div>
     </div>
 
+    <template v-if="signedIn && client.hasBusinessWorkspace.value">
+      <div class="group-title">{{ t('account.workspaceSection') }}</div>
+      <div class="card">
+        <div v-if="showMobileWorkspaceSearch" class="srow read-only mobile-ws-search-row">
+          <input
+            v-model="mobileWorkspaceQuery"
+            type="search"
+            class="mobile-ws-search"
+            :placeholder="t('account.searchWorkspaces')"
+            :aria-label="t('account.searchWorkspaces')"
+          />
+        </div>
+        <template v-if="filteredMobileWorkspaces.length > 0">
+          <button
+            v-for="ws in filteredMobileWorkspaces"
+            :key="ws.key"
+            type="button"
+            class="srow mobile-ws-row"
+            :disabled="ws.disabled || client.switchingWorkspaceKey.value !== null"
+            @click="void onMobileSelectWorkspace(ws)"
+          >
+            <Avatar
+              :src="ws.kind === 'personal' ? managedUserInfo?.avatar : undefined"
+              size="sm"
+              :shape="ws.kind === 'personal' ? 'circle' : 'square'"
+              aria-hidden="true"
+            >
+              <template v-if="ws.kind !== 'personal' || !managedUserInfo?.avatar">
+                {{ mobileWorkspaceInitial(ws.name) }}
+              </template>
+            </Avatar>
+            <span class="srow-main">
+              <span class="srow-label">{{ ws.name }}</span>
+              <span class="srow-sub">{{ mobileWorkspaceSublabel(ws) }}</span>
+            </span>
+            <Spinner v-if="client.switchingWorkspaceKey.value === ws.key" size="sm" />
+            <Icon v-else-if="ws.current" name="check" size="sm" />
+          </button>
+        </template>
+        <div v-else-if="client.managedWorkspacesLoading.value" class="srow read-only">
+          <Spinner size="sm" />
+          <span class="srow-main">
+            <span class="srow-sub">{{ t('account.loadingWorkspaces') }}</span>
+          </span>
+        </div>
+        <div v-else-if="showMobileWorkspaceSearch && mobileWorkspaceQuery.trim().length > 0" class="srow read-only">
+          <span class="srow-main">
+            <span class="srow-sub">{{ t('account.noMatchingWorkspaces') }}</span>
+          </span>
+        </div>
+        <div v-if="client.managedWorkspacesError.value && !client.managedWorkspacesLoading.value" class="srow read-only">
+          <span class="srow-main">
+            <span class="srow-sub">{{ t('account.loadWorkspacesFailed') }}</span>
+          </span>
+          <Button variant="ghost" size="sm" :disabled="client.switchingWorkspaceKey.value !== null" @click="void client.reloadManagedWorkspaces()">
+            {{ t('account.retryWorkspaces') }}
+          </Button>
+        </div>
+      </div>
+    </template>
+
     <div class="group-title">{{ t('mobile.groupAccount') }}</div>
     <div class="card">
       <template v-if="signedIn">
@@ -494,7 +619,13 @@ function toggleAutoSessionTitle(): void {
             <span class="srow-sub">{{ t('settings.signedIn') }}</span>
           </span>
         </div>
-        <button v-if="!rcMode" type="button" class="srow acct out" @click="onLogout">
+        <button
+          v-if="!rcMode"
+          type="button"
+          class="srow acct out"
+          :disabled="client.switchingWorkspaceKey.value !== null"
+          @click="onLogout"
+        >
           <span class="srow-main">
             <span class="srow-label">{{ t('sidebar.signOut') }}</span>
           </span>
@@ -694,6 +825,29 @@ function toggleAutoSessionTitle(): void {
   height: 100%;
   border-radius: var(--radius-full);
   background: var(--color-accent);
+}
+
+.mobile-ws-row {
+  gap: var(--space-3);
+}
+.mobile-ws-row:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.mobile-ws-search-row {
+  padding-top: var(--space-2);
+  padding-bottom: var(--space-2);
+}
+.mobile-ws-search {
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  padding: var(--space-1-5) var(--space-2-5);
+  outline: none;
 }
 
 .srow,
