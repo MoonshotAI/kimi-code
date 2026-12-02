@@ -116,32 +116,6 @@ const starting = client.isStartingFirstPrompt;
 const sessionLoading = client.sessionLoading;
 const compaction = client.compaction;
 const compactPhase = computed(() => resolveCompactPhase(compaction.value, props.queued));
-const externalOwner = client.activeExternalOwner;
-const externalSyncEnabled = client.externalSessionSyncEnabled;
-const takingOverExternal = ref(false);
-const externalSyncLabel = computed(() => {
-  const owner = externalOwner.value;
-  if (owner === undefined) return '';
-  const clientName = owner.clientDisplayName ?? owner.clientIdentity;
-  return t(
-    externalSyncEnabled.value
-      ? 'conversation.externalSync.active'
-      : 'conversation.externalSync.paused',
-    { client: clientName, pid: owner.pid },
-  );
-});
-function toggleExternalSync(): void {
-  client.setExternalSessionSyncEnabled(!externalSyncEnabled.value);
-}
-async function takeoverExternal(): Promise<void> {
-  if (takingOverExternal.value) return;
-  takingOverExternal.value = true;
-  try {
-    await client.takeoverExternalSession(props.sessionId);
-  } finally {
-    takingOverExternal.value = false;
-  }
-}
 const hasMoreMessages = client.hasMoreMessages;
 const loadingMore = client.loadingMoreMessages;
 const workspaces = client.workspacesView;
@@ -1066,25 +1040,6 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         @configure-model="emit('configureModel')"
       >
         <template #notice>
-          <div v-if="externalOwner" class="external-sync-notice" role="status">
-            <Icon class="external-sync-notice__icon" name="refresh" size="sm" />
-            <span class="external-sync-notice__copy" :title="externalSyncLabel">{{ externalSyncLabel }}</span>
-            <button
-              type="button"
-              class="external-sync-notice__action"
-              @click="toggleExternalSync"
-            >
-              {{ t(externalSyncEnabled ? 'conversation.externalSync.pause' : 'conversation.externalSync.resume') }}
-            </button>
-            <button
-              type="button"
-              class="external-sync-notice__action"
-              :disabled="takingOverExternal"
-              @click="takeoverExternal"
-            >
-              {{ t('conversation.externalSync.takeover') }}
-            </button>
-          </div>
           <HostNotice class="dock-host-notice" :host-id="activeHostId" />
         </template>
       </ChatDock>
@@ -1576,39 +1531,4 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 
 .con { background: var(--bg); }
 .newmsg-pill { font-family: var(--sans); }
-.external-sync-notice {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  box-sizing: border-box;
-  min-width: 0;
-  min-height: 28px;
-  color: var(--color-text-muted);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  line-height: var(--leading-normal);
-}
-.external-sync-notice__icon { flex: none; color: var(--color-text-faint); }
-.external-sync-notice__copy {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.external-sync-notice__action {
-  flex: none;
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--color-text-muted);
-  font: inherit;
-  white-space: nowrap;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-.external-sync-notice__action:hover:not(:disabled) { color: var(--color-text); }
-.external-sync-notice__action:disabled { opacity: 0.5; cursor: not-allowed; }
-.external-sync-notice__action:focus-visible { outline: none; border-radius: var(--radius-sm); box-shadow: var(--p-focus-ring); }
 </style>
