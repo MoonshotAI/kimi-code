@@ -367,9 +367,10 @@ function onKeyDown(event: KeyboardEvent): void {
   if (!visible) return;
   if (event.key === 'Escape') {
     const fromBubble = event.target instanceof Node && bubble.contains(event.target);
+    const fromAnchor = event.target === anchor;
     if (fromBubble) anchor.focus();
     hide();
-    if (fromBubble || event.target === anchor) {
+    if (fromBubble || fromAnchor) {
       event.preventDefault();
       event.stopImmediatePropagation();
     }
