@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import {
+  abbreviateHome,
   getBinDir,
   getDataDir,
   getInputHistoryFile,
@@ -86,6 +87,23 @@ describe('getInputHistoryFile', () => {
     const hash = createHash('md5').update('/proj', 'utf-8').digest('hex');
     expect(getInputHistoryFile('/proj')).toBe(
       join('/custom/data', 'user-history', `${hash}.jsonl`),
+    );
+  });
+});
+
+describe('abbreviateHome', () => {
+  it('abbreviates POSIX and Windows home prefixes without matching sibling directories', () => {
+    const windowsHome = String.raw`C:\Users\alice`;
+    expect(abbreviateHome('/Users/alice', '/Users/alice')).toBe('~');
+    expect(abbreviateHome('/Users/alice/repo', '/Users/alice')).toBe('~/repo');
+    expect(abbreviateHome('/Users/alice/repo', '/Users/alice/')).toBe('~/repo');
+    expect(abbreviateHome('/Users/alice2/repo', '/Users/alice')).toBe('/Users/alice2/repo');
+    expect(abbreviateHome(String.raw`C:\Users\alice\repo`, windowsHome)).toBe(
+      String.raw`~\repo`,
+    );
+    expect(abbreviateHome('C:/Users/alice/repo', windowsHome)).toBe('~/repo');
+    expect(abbreviateHome(String.raw`C:\Users\alice2\repo`, windowsHome)).toBe(
+      String.raw`C:\Users\alice2\repo`,
     );
   });
 });

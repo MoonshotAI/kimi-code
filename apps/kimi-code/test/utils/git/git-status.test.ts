@@ -369,7 +369,7 @@ describe('git status cache', () => {
     ).toBe('main [±]');
   });
 
-  it('parses an unborn branch and hides detached HEAD', async () => {
+  it('parses an unborn branch and reports an empty branch on a detached HEAD', async () => {
     installGit({ status: '## No commits yet on main\n' });
     const unborn = cacheFor('/tmp/repo');
     unborn.getStatus();
@@ -382,7 +382,15 @@ describe('git status cache', () => {
     const detached = cacheFor('/tmp/repo');
     detached.getStatus();
     await drain();
-    expect(detached.getStatus()).toBeNull();
+    expect(detached.getStatus()).toEqual({
+      branch: '',
+      dirty: false,
+      ahead: 0,
+      behind: 0,
+      diffAdded: 0,
+      diffDeleted: 0,
+      pullRequest: null,
+    });
     expect(gitCalls('diff')).toHaveLength(0);
     detached.dispose();
   });

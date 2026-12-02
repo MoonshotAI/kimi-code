@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { stripVTControlCharacters } from 'node:util';
 
 import { visibleWidth } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
@@ -64,6 +65,11 @@ function headerOf(lines: string[]): string {
   return [lines[3], lines[4]].join('\n');
 }
 
+function restoreEnv(name: string, value: string | undefined): void {
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
+}
+
 function setDanceView(colored: boolean, phase: number): void {
   const dance: RainbowDanceController = {
     colored,
@@ -124,6 +130,39 @@ describe('WelcomeComponent', () => {
     const off = headerOf(new WelcomeComponent(appState).render(80));
 
     expect(off).toBe(base);
+  });
+
+  it('adds a Worktree line under Directory only inside a worktree', () => {
+    const previousHome = process.env['HOME'];
+    const previousProfile = process.env['USERPROFILE'];
+    process.env['HOME'] = '/Users/me';
+    process.env['USERPROFILE'] = '/Users/me';
+    try {
+      const text = (state: AppState) =>
+        new WelcomeComponent(state)
+          .render(120)
+          .map((line) =>
+            stripVTControlCharacters(line).replaceAll(/^│\s*|\s*│$/g, ''),
+          );
+      const worktreeRoot = '/Users/me/.kimi-code/worktrees/wd_project/fix-login';
+      const inside = text({
+        ...appState,
+        workDir: worktreeRoot,
+        projectRoot: '/Users/me/code/project',
+        isGitRepo: true,
+        worktree: { root: worktreeRoot, name: 'fix-login', repoRoot: '/Users/me/code/project' },
+      });
+      const directory = inside.findIndex((line) => line.startsWith('Directory: '));
+      expect(inside[directory]).toBe(`Directory: ${worktreeRoot}`);
+      expect(inside[directory + 1]).toBe('Worktree:  fix-login of ~/code/project');
+      expect(inside[directory + 2]).toMatch(/^Session: {3}/);
+
+      const outside = text({ ...appState, workDir: '/Users/me/code/project' });
+      expect(outside.some((line) => line.startsWith('Worktree:'))).toBe(false);
+    } finally {
+      restoreEnv('HOME', previousHome);
+      restoreEnv('USERPROFILE', previousProfile);
+    }
   });
 
   it('keeps every line within the requested width on narrow terminals', () => {

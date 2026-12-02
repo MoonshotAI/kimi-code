@@ -1,7 +1,7 @@
 import { fuzzyFilter, Key, matchesKey } from '@moonshot-ai/pi-tui';
 
 import { pageView, type PageView } from './paging';
-import { printableChar } from './printable-key';
+import { printableChar, isPrintableText } from './printable-key';
 
 const DEFAULT_PAGE_SIZE = 8;
 const BRACKET_PASTE_START = '\u001B[200~';
@@ -11,15 +11,6 @@ const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: 'graphem
 function removeLastGrapheme(text: string): string {
   const segments = Array.from(GRAPHEME_SEGMENTER.segment(text), (entry) => entry.segment);
   return segments.slice(0, -1).join('');
-}
-
-function isPrintableText(text: string): boolean {
-  if (text.length === 0) return false;
-  for (const ch of text) {
-    const code = ch.codePointAt(0) ?? 0;
-    if (code < 0x20 || code === 0x7f) return false;
-  }
-  return true;
 }
 
 function cleanPastedText(text: string): string {

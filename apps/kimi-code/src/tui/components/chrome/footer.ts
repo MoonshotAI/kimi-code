@@ -241,7 +241,7 @@ function formatWorktreeCwd(
   cwd: string,
   colors: ColorPalette,
 ): string {
-  const subdir = relative(worktree.root, cwd);
+  const subdir = relative(worktree.root, cwd).replaceAll('\\', '/');
   const label = `${chalk.hex(colors.textDim)(t('tui.chrome.footer.worktree'))} ${chalk.hex(colors.accent)(worktree.name)}`;
   const outside =
     subdir === '' || subdir === '..' || subdir.startsWith('../') || subdir.startsWith('..\\');

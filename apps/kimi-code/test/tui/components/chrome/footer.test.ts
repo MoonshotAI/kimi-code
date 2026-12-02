@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest, onTestFinished } from 'bun:test';
+import { stripVTControlCharacters } from 'node:util';
 
 import type { ModelAlias } from '@moonshot-ai/kimi-code-sdk';
 import type { TuiMouseEvent } from '@moonshot-ai/pi-tui';
@@ -635,5 +636,101 @@ describe('FooterComponent spinning transient hints', () => {
     footer.dispose();
     jest.advanceTimersByTime(BRAILLE_SPINNER_INTERVAL_MS * 5);
     expect(onRefresh).not.toHaveBeenCalled();
+  });
+});
+
+describe('FooterComponent worktree location', () => {
+  const worktree = { root: '/tmp/wt/fix-login', name: 'fix-login', repoRoot: '/tmp/project' };
+  const statusOn = (branch: string) => ({
+    branch,
+    dirty: true,
+    ahead: 0,
+    behind: 0,
+    diffAdded: 3,
+    diffDeleted: 1,
+    pullRequest: null,
+  });
+  const gitSource = {
+    status: () => Promise.resolve(null),
+    pullRequest: () => Promise.resolve(null),
+  };
+  const previousChalkLevel = chalk.level;
+
+  beforeEach(() => {
+    chalk.level = 3;
+    currentTheme.setPalette(darkColors, 'dark');
+  });
+
+  afterEach(() => {
+    chalk.level = previousChalkLevel;
+    setRainbowDance(undefined);
+  });
+
+  function firstLine(footer: FooterComponent): string {
+    return footer.render(160)[0] ?? '';
+  }
+
+  function footerAt(
+    state: Partial<AppState>,
+    status: ReturnType<typeof statusOn> | null,
+  ): FooterComponent {
+    gitStatusMocks.createGitStatusCache.mockImplementation(() => ({
+      getStatus: () => status,
+      refresh: jest.fn(),
+      dispose: jest.fn(),
+    }));
+    const footer = new FooterComponent({ ...appState, ...state });
+    footer.setGitBinding((current) => ({ key: current.workDir, source: gitSource }));
+    onTestFinished(() => {
+      footer.dispose();
+    });
+    return footer;
+  }
+
+  it('names the worktree in the cwd slot and marks a detached HEAD', () => {
+    const footer = footerAt({ workDir: worktree.root, worktree }, statusOn(''));
+    const rendered = firstLine(footer);
+    expect(stripVTControlCharacters(rendered)).toContain('worktree fix-login  detached [+3 -1]');
+    expect(rendered).toContain(chalk.hex(darkColors.accent)('fix-login'));
+    expect(stripVTControlCharacters(rendered)).not.toContain('/tmp/wt');
+  });
+
+  it('appends the path below the worktree root including dot-prefixed subdirectories', () => {
+    const footer = footerAt({ workDir: `${worktree.root}/packages/foo`, worktree }, statusOn('feat/login'));
+    expect(stripVTControlCharacters(firstLine(footer))).toContain(
+      'worktree fix-login/packages/foo  feat/login [+3 -1]',
+    );
+
+    const dotdot = footerAt({ workDir: `${worktree.root}/..cache`, worktree }, statusOn('feat/login'));
+    expect(stripVTControlCharacters(firstLine(dotdot))).toContain(
+      'worktree fix-login/..cache  feat/login [+3 -1]',
+    );
+  });
+
+  it('keeps the plain cwd and hides a detached HEAD outside a worktree', () => {
+    const footer = footerAt({ workDir: '/tmp/project' }, statusOn(''));
+    const rendered = stripVTControlCharacters(firstLine(footer));
+    expect(rendered).toContain('/tmp/project');
+    expect(rendered).not.toContain('worktree');
+    expect(rendered).not.toContain('detached');
+  });
+
+  it('shows the remote cwd while a remote environment is bound', () => {
+    const footer = footerAt(
+      {
+        workDir: worktree.root,
+        worktree,
+        environment: {
+          environmentId: 'dev-box',
+          type: 'ssh',
+          status: 'ready',
+          cwd: '/remote/work',
+        },
+      },
+      statusOn('main'),
+    );
+    const rendered = stripVTControlCharacters(firstLine(footer));
+    expect(rendered).toContain('/remote/work');
+    expect(rendered).not.toContain('worktree fix-login');
   });
 });

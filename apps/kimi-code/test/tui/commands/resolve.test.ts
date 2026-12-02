@@ -448,6 +448,18 @@ describe('resolveSlashCommandInput', () => {
     });
   });
 
+  it('resolves /worktree to the builtin command only when the worktree flag is enabled', () => {
+    expect(resolve('/worktree')).toEqual({
+      kind: 'invalid',
+      commandName: 'worktree',
+      reason: 'unknown',
+    });
+
+    setExperimentalFeatures([{ id: 'worktree', enabled: true }]);
+
+    expect(resolve('/worktree')).toMatchObject({ kind: 'builtin', name: 'worktree' });
+  });
+
   it('resolves /tower to the builtin command when the tower flag is enabled', () => {
     setExperimentalFeatures([{ id: 'tower', enabled: true }]);
 
