@@ -1625,6 +1625,43 @@ describe("TuiAltScreen", () => {
 		}
 	});
 
+	it("redraws Kitty images after writes to covered rows", async () => {
+		// Regression test for #10319: in WezTerm, a scrollbar update below an unchanged image anchor erased its cells.
+		let tui: TuiAltScreen | undefined;
+		setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
+		try {
+			const terminal = new RecordingTerminal(20, 4);
+			const imageId = 10319;
+			const imageLine = encodeKitty("AAAA", { columns: 2, rows: 3, imageId, moveCursor: false });
+			registerKittyImageMetadata({ imageId, columns: 2, rows: 3, widthPx: 100, heightPx: 100 });
+			let coveredLine = "";
+			tui = new TuiAltScreen(terminal);
+			tui.setLayoutRoot({
+				render: () => [imageLine, coveredLine, "", "after"],
+				invalidate: () => {},
+			});
+			tui.start();
+			await terminal.waitForRender();
+			const eventCount = terminal.events.length;
+
+			coveredLine = "changed";
+			tui.requestRender();
+			await terminal.waitForRender();
+			const redrawWrites = terminal.events
+				.slice(eventCount)
+				.filter((event): event is { type: "write"; data: string } => event.type === "write")
+				.map((event) => event.data)
+				.join("");
+			const placementIndex = redrawWrites.indexOf("\x1b_Ga=p,q=2");
+			expect(redrawWrites.includes("\x1b_Ga=d,d=a,q=2\x1b\\")).toBe(true);
+			expect(placementIndex > redrawWrites.indexOf("changed")).toBe(true);
+			expect(redrawWrites.includes("\x1b_Ga=T")).toBe(false);
+		} finally {
+			tui?.stop();
+			resetCapabilitiesCache();
+		}
+	});
+
 	it("draws Kitty images after clearing the rows they cover", async () => {
 		let tui: TuiAltScreen | undefined;
 		setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
