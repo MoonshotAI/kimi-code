@@ -57,12 +57,6 @@ jobs:
         run: pnpm exec vitest run packages/app-core/test/reconnect/server-restart.test.ts
         env:
           TESTKIT_CLI_BUILD: dist
-      # Temporarily disabled while the E2E suite is being replaced.
-      - name: Run the TUI and KAP subprocess journeys on the built CLI
-        if: false
-        run: pnpm exec vitest run apps/kimi-code/test/e2e/tui tests/scenarios/cold-recovery.test.ts
-        env:
-          TESTKIT_CLI_BUILD: dist
       - name: Save CLI Web assets for the tested release commit
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
         uses: actions/upload-artifact@v7
@@ -115,7 +109,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
         if: fromJSON(steps.select.outputs.shards) >= matrix.shard
       # Keep the KAP server suite and every tests/scenarios case in these shards.
-      - run: pnpm run test ${{ steps.select.outputs.filters }} --shard=${{ matrix.shard }}/${{ steps.select.outputs.shards }} --passWithNoTests --exclude='**/test/e2e/tui/**' --exclude='**/test/reconnect/**' --reporter=default --reporter=github-actions
+      - run: pnpm run test ${{ steps.select.outputs.filters }} --shard=${{ matrix.shard }}/${{ steps.select.outputs.shards }} --passWithNoTests --exclude='**/test/reconnect/**' --reporter=default --reporter=github-actions
         if: fromJSON(steps.select.outputs.shards) >= matrix.shard
 
   # Suites the sharded root run above does not cover. They take seconds each,
