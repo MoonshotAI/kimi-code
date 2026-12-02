@@ -283,7 +283,10 @@ async function removeModel(alias: string): Promise<void> {
 
 function onEffortChange(alias: string, effort: string): void {
   if (effectiveEffort(alias) === effort) return;
-  items.value = items.value.map((item) => (item.alias === alias ? { ...item, effort } : item));
+  const nextEffort = effort === defaultThinkingLevelFor(props.modelInfoById[alias]) ? '' : effort;
+  items.value = items.value.map((item) =>
+    item.alias === alias ? { ...item, effort: nextEffort } : item,
+  );
   emitSelection();
 }
 

@@ -204,7 +204,7 @@ describe('SecondaryModelSettings PRD states', () => {
     expect(plainRow.querySelector('button[aria-label="Plain Model 思考强度"]')).toBeNull();
   });
 
-  it('saves effort changes immediately per model', async () => {
+  it('saves effort changes immediately per model and clears effort when reset back to the model default', async () => {
     mount({ models: { 'kimi/k2': 'strong' } });
     modelRow('Kimi K2')
       .querySelector<HTMLButtonElement>('button[aria-label="Kimi K2 思考强度"]')!
@@ -217,6 +217,19 @@ describe('SecondaryModelSettings PRD states', () => {
 
     expect(updates.at(-1)).toEqual({
       models: { 'kimi/k2': { description: 'strong', effort: 'max' } },
+    });
+
+    modelRow('Kimi K2')
+      .querySelector<HTMLButtonElement>('button[aria-label="Kimi K2 思考强度"]')!
+      .click();
+    await nextTick();
+    [...document.body.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+      .find((el) => el.textContent?.trim() === 'High')!
+      .click();
+    await nextTick();
+
+    expect(updates.at(-1)).toEqual({
+      models: { 'kimi/k2': 'strong' },
     });
   });
 });
