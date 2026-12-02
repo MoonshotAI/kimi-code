@@ -132,11 +132,6 @@ const OUTSIDE_SIDEBARS = ':not(aside *, [role="complementary"] *)';
 
 export type MenuPage = () => Promise<Page>;
 
-interface AnimatedNode {
-  readonly parentElement: AnimatedNode | null;
-  getAnimations(): readonly { readonly playState: string }[];
-}
-
 type CardHandle = NonNullable<Awaited<ReturnType<Locator['elementHandle']>>>;
 
 type Ask = 'approval' | 'question';
@@ -360,8 +355,9 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       const workbarBox = await workbar.boundingBox();
       const cardBox = await card.boundingBox();
       if (workbarBox === null || cardBox === null) return undefined;
-      if (await this.animating(workbar, card, tip)) return undefined;
-      const tipBox = (await tip.isVisible()) ? await tip.boundingBox() : null;
+      const tipShown = await tip.isVisible();
+      if (tipShown) await tip.hover({ trial: true });
+      const tipBox = tipShown ? await tip.boundingBox() : null;
       const reading = JSON.stringify({ workbarBox, cardBox, tipBox });
       if (reading !== previous) {
         previous = reading;
@@ -392,24 +388,6 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       return { problem };
     });
     if (problem !== null) throw new Error(problem);
-  }
-
-  private async animating(...areas: readonly Locator[]): Promise<boolean> {
-    const moving = await Promise.all(
-      areas.map((area) =>
-        area.evaluateAll((elements) =>
-          elements.some((element) => {
-            let node: AnimatedNode | null = element;
-            while (node !== null) {
-              if (node.getAnimations().some((animation) => animation.playState === 'running')) return true;
-              node = node.parentElement;
-            }
-            return false;
-          }),
-        ),
-      ),
-    );
-    return moving.includes(true);
   }
 
   async background(): Promise<void> {
