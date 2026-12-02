@@ -22,6 +22,7 @@ import * as promptsModule from '#/tui/commands/prompts';
 import { BannerComponent } from '#/tui/components/chrome/banner';
 import { WelcomeComponent } from '#/tui/components/chrome/welcome';
 import { ThinkingComponent } from '#/tui/components/messages/thinking';
+import { getShuttingDownHint } from '#/tui/constant/kimi-tui';
 import { KimiTUI, type KimiTUIStartupInput, type TUIState } from '#/tui/kimi-tui';
 import { REPLAY_TURN_LIMIT } from '#/tui/utils/message-replay';
 import { currentTheme, darkColors } from '#/tui/theme';
@@ -2921,6 +2922,32 @@ describe('KimiTUI startup', () => {
       replayTurnLimit: REPLAY_TURN_LIMIT,
     });
     expect(driver.state.appState.sessionId).toBe('ses-target');
+  });
+
+  it('spins the localized shutdown hint while closing and clears it afterwards', async () => {
+    const harness = makeHarness(makeSession());
+    const driver = makeDriver(harness, makeStartupInput()) as StartupDriver & RuntimeStateDriver;
+    await driver.init();
+
+    let finishClose!: () => void;
+    spyOn(driver, 'closeSession').mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finishClose = resolve;
+        }),
+    );
+
+    const stopPromise = driver.stop();
+    await waitForAssertion(() => {
+      expect(driver.state.footer.getTransientHint()).toBe(getShuttingDownHint());
+    });
+    const [, line2 = ''] = driver.state.footer.render(160);
+    expect(line2).toContain(getShuttingDownHint());
+    expect(line2).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/);
+
+    finishClose();
+    await stopPromise;
+    expect(driver.state.footer.getTransientHint()).toBeNull();
   });
 });
 

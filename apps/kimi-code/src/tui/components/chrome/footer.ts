@@ -259,6 +259,10 @@ export class FooterComponent implements Component {
   private gitCache: GitStatusCache | null = null;
   private gitCacheKey: string | null = null;
   private transientHint: string | null = null;
+  private transientHintSpinning = false;
+  private readonly transientSpinner = new SpinnerTicker(() => {
+    this.onRefresh();
+  });
   private warningHint: string | null = null;
   private expandHintProvider: (() => ToolOutputExpandHint | null) | null = null;
   /**
@@ -378,8 +382,15 @@ export class FooterComponent implements Component {
    * again to exit" without requiring a toast/overlay subsystem.
    * Pass `null` to clear.
    */
-  setTransientHint(hint: string | null): void {
+  setTransientHint(hint: string | null, options?: { readonly spinning?: boolean }): void {
     this.transientHint = hint;
+    const spinning = hint !== null && hint.length > 0 && options?.spinning === true;
+    this.transientHintSpinning = spinning;
+    if (spinning) {
+      this.transientSpinner.start();
+    } else {
+      this.transientSpinner.stop();
+    }
   }
 
   getTransientHint(): string | null {
@@ -555,7 +566,10 @@ export class FooterComponent implements Component {
     let line2: string;
     /** Whether line 2 carries anything at all, padding aside. */
     let secondRowHasContent: boolean;
-    const hint = this.transientHint ?? this.warningHint;
+    const hint =
+      this.transientHint !== null && this.transientHint.length > 0 && this.transientHintSpinning
+        ? `${this.transientSpinner.current} ${this.transientHint}`
+        : (this.transientHint ?? this.warningHint);
     if (hint) {
       const maxHintWidth = Math.max(0, width - contextWidth - 1);
       const shownHint =
@@ -909,6 +923,7 @@ export class FooterComponent implements Component {
     this.statusLineRunner?.dispose();
     this.statusLineRunner = null;
     this.environmentSpinner.dispose();
+    this.transientSpinner.dispose();
   }
 
   /**

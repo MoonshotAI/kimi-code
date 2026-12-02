@@ -2041,6 +2041,7 @@ export default {
         hintRefresh: 'refresh',
         hintRaw: 'raw',
         hintCancel: 'cancel',
+        stopPrompt: 'Stop?',
         sectionWhat: 'What',
         sectionWhere: 'Where',
         sectionOutcome: 'Outcome',

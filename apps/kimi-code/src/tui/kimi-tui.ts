@@ -1514,9 +1514,9 @@ export class KimiTUI {
     this.disposeTerminalTracking();
     // closeSession runs SessionEnd hooks, which can take seconds (bounded by
     // the hook timeout) — keep the last frame from looking like a freeze by
-    // saying the shutdown is in progress.
-    this.state.footer.setTransientHint(getShuttingDownHint());
-    this.state.ui.requestRender();
+    // saying the shutdown is in progress, with a live spinner so a slow hook
+    // is visibly still working.
+    this.setShutdownHint(getShuttingDownHint());
     // Restore the terminal even if closing the session / harness throws — a
     // SIGTERM during a network or MCP shutdown must not leave the user stuck in
     // raw mode with a hidden cursor.
@@ -1528,6 +1528,7 @@ export class KimiTUI {
       await this.staging.drain();
       await this.harness.close();
     } finally {
+      this.state.footer.setTransientHint(null);
       removeForceExitListener();
       this.sessionEventHandler.stopAllMcpServerStatusSpinners();
       this.sessionEventHandler.clearStepRetryAttemptTimer();
@@ -1548,11 +1549,17 @@ export class KimiTUI {
     }
   }
 
+  private setShutdownHint(hint: string): void {
+    this.state.footer.setTransientHint(hint, { spinning: true });
+    this.state.ui.requestRender();
+  }
+
   // Ctrl+C while shutdown hooks run → skip the remaining graceful close. The
   // terminal is still alive (unlike the SIGHUP path), so run the full UI
   // teardown — alternate screen, mouse reporting, autowrap — and the CLI's
   // stty restore via onExit, instead of the bare emergency sequences.
   private forceExitDuringShutdown(): void {
+    this.state.footer.setTransientHint(null);
     this.programResume.clearForExit({ force: true });
     try {
       this.stopUiForExit();
