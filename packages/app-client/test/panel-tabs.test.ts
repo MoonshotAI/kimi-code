@@ -1,4 +1,4 @@
-import { notifySessionDestroyed, notifyWorkspaceDestroyed } from '../src/client/deps';
+import { notifySessionDestroyed, notifyWorkspaceDestroyed } from '../src/client/sessionLifecycle';
 import { effectScope, nextTick, ref } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -184,6 +184,20 @@ describe('usePanelTabs close / hide', () => {
     expect(panel.panelTabs.value).toHaveLength(2);
     expect(panel.activeTabId.value).toBe(b.id);
     expect(panel.hidePanel()).toBe(false);
+  });
+
+  it('toggleExpanded exits focus mode while keeping the panel visible and the active tab', () => {
+    const panel = createPanel(createClient());
+    panel.openTab('file', { path: '/a.ts' });
+    const b = panel.openTab('file', { path: '/b.ts' });
+    panel.toggleExpanded();
+    expect(panel.panelExpanded.value).toBe(true);
+
+    panel.toggleExpanded();
+    expect(panel.panelExpanded.value).toBe(false);
+    expect(panel.panelVisible.value).toBe(true);
+    expect(panel.activeTabId.value).toBe(b.id);
+    expect(panel.panelTabs.value).toHaveLength(2);
   });
 
   it('showPanel restores a hidden panel with its tab set, and shows even when empty', () => {

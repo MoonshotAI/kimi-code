@@ -9,9 +9,11 @@ import {
   type ToolDescription as Tool,
 } from '@moonshot-ai/core/llm/message';
 import { AgentSpaceImpl } from '#/agent/agentContext/agentSpace';
+import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
+import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
-import { wrapSystemReminder } from '#/features/reminder/systemReminder';
+import { systemReminderContent, wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { isMcpToolName, type ToolInfo } from '#/tool/toolContract';
@@ -22,6 +24,7 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
+import { IEventBus } from '#/app/event/eventBus';
 import { IConfigService } from '#/app/config/config';
 import { DEFAULT_MCP_STARTUP_WAIT_MS, MCP_SECTION, type McpSection } from '#/app/mcpConfig/configSection';
 import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
@@ -52,7 +55,9 @@ import {
   ToolSelectInitialized,
   ToolSelectToolsChanged,
   toolSelectKey,
-  toolSelectVersionSignature,
+  toolSelectParametersSignature,
+  toolSelectSchemaSignature,
+  type ToolSelectChange,
   type ToolSelectModelState,
   type ToolSelectTool,
 } from './toolSelectOps';
@@ -67,7 +72,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
   declare readonly _serviceBrand: undefined;
 
   private reconcileTail: Promise<void> = Promise.resolve();
-  private readonly notifiedUpdates = new Set<string>();
+  private readonly notifiedUpdates = new Map<string, string>();
   private pendingInitialization: readonly ToolSelectTool[] | undefined;
   private projectedAnnouncements: readonly ContextMessage[] = [];
   private projectedHistoryRevision = -1;
@@ -79,6 +84,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     @IAgentToolExecutorService toolExecutor: IAgentToolExecutorService,
     @IAgentStateService private readonly states: IAgentStateService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
+    @IEventBus private readonly eventBus: IEventBus,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentReminderService private readonly reminder: IAgentReminderService,
     @ISessionMcpHandle private readonly mcpHandle: ISessionMcpHandle,
@@ -86,6 +92,20 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
   ) {
     super();
     this.states.contributeState(toolSelectKey);
+    this._register(
+      this.eventBus.subscribe(ContextSpliced, (event) => {
+        if (event.deleteCount === 0 || !event.messages.some(isCompactionSummaryMessage)) return;
+        const surviving = new Set(
+          event.messages
+            .filter((message) =>
+              message.origin?.kind === 'injection' && message.origin.variant === 'tool_update_pending')
+            .map((message) => systemReminderContent(message)?.trim()),
+        );
+        for (const [signature, text] of this.notifiedUpdates) {
+          if (!surviving.has(text)) this.notifiedUpdates.delete(signature);
+        }
+      }),
+    );
     this._register(toolExecutor.registerHook({
       validating: (context) => {
         if (!this.enabled()) return undefined;
@@ -314,27 +334,20 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
         disclosure: { kind: 'snapshot', revision, tools },
       };
     }
-    for (let index = lastRevision; index < revision; index += 1) {
-      const change = state.changes[index];
-      if (change === undefined) return undefined;
-      const added = change.added.filter((tool) => this.isDynamicallyLoadable(tool));
-      const removed = change.removed.filter((tool) =>
-        this.isDynamicallyLoadable(tool) || !change.added.some(
-          (next) => next.name === tool.name && !this.isDynamicallyLoadable(next),
-        ));
-      if (added.length === 0 && removed.length === 0) continue;
+    const change = mergeToolChanges(state.changes.slice(lastRevision));
+    const added = change.added.filter((tool) => this.isDynamicallyLoadable(tool));
+    const removed = change.removed.filter((tool) =>
+      this.isDynamicallyLoadable(tool) || !change.added.some(
+        (next) => next.name === tool.name && !this.isDynamicallyLoadable(next),
+      ));
+    if (added.length > 0 || removed.length > 0) {
       return {
         content: renderDeltaAnnouncement(
           added,
           removed,
           state.current.some((tool) => this.isDynamicallyLoadable(tool)),
         ),
-        disclosure: {
-          kind: 'delta',
-          revision: index + 1,
-          added,
-          removed,
-        },
+        disclosure: { kind: 'delta', revision, added, removed },
       };
     }
     const legacy = this.legacyAnnouncement(revision, !includeSnapshot);
@@ -449,7 +462,10 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     const replaced = active.flatMap((tool) => {
       const previous = currentByName.get(tool.name);
       if (previous === undefined) return [];
-      if (toolSelectVersionSignature(previous) === toolSelectVersionSignature(tool)) return [];
+      if (
+        previous.source === tool.source &&
+        toolSelectParametersSignature(previous) === toolSelectParametersSignature(tool)
+      ) return [];
       const next = { ...tool, origin: previous.origin };
       if (!this.isDynamicallyLoadable(previous) || !this.isDynamicallyLoadable(next)) return [];
       return [{ removed: previous, added: next }];
@@ -483,20 +499,31 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
 
   private notifyUpdatedTools(live: readonly ToolSelectTool[], signal?: AbortSignal): void {
     const liveByName = new Map(live.map((tool) => [tool.name, tool]));
+    const loaded = this.enabled()
+      ? collectCurrentDynamicTools(this.history(), this.currentTools())
+      : undefined;
     for (const active of this.modelState().current) {
       const next = liveByName.get(active.name);
-      if (next === undefined || toolSelectVersionSignature(next) === toolSelectVersionSignature(active)) {
+      if (next === undefined || toolSelectSchemaSignature(next) === toolSelectSchemaSignature(active)) {
         continue;
       }
-      const signature = toolSelectVersionSignature(next);
+      if (!this.toolPolicy.isToolActive(active.name, active.source)) continue;
+      const parametersSignature = toolSelectParametersSignature(next);
+      const parametersChanged = parametersSignature !== toolSelectParametersSignature(active);
+      const signature = parametersChanged
+        ? JSON.stringify([active.name, parametersSignature])
+        : toolSelectSchemaSignature(next);
       if (this.notifiedUpdates.has(signature)) continue;
       signal?.throwIfAborted();
-      this.notifiedUpdates.add(signature);
-      this.reminder.notify(
-        `Tool "${active.name}" has an update, but the update is not applied in this session. ` +
-          'Continue using the currently registered version.',
-        { variant: 'tool_update_pending' },
-      );
+      const guidance = loaded !== undefined && this.isDynamicallyLoadable(active) && !loaded.has(active.name)
+        ? 'The parameters are unchanged; use select_tools to load it before calling it.'
+        : 'The parameters are unchanged; continue calling it directly with the current schema.';
+      const content = parametersChanged
+        ? `Tool "${active.name}" has an update, but the update is not applied in this session. ` +
+            'Continue using the currently registered version.'
+        : `Tool "${active.name}" has an updated description. ${guidance}\n\n${next.description}`;
+      this.notifiedUpdates.set(signature, content.trim());
+      this.reminder.notify(content, { variant: 'tool_update_pending' });
     }
   }
 
@@ -796,6 +823,34 @@ function normalizeTool(info: ToolInfo, origin: ToolSelectTool['origin']): ToolSe
     source: info.source,
     disclosure: info.disclosure,
     origin,
+  };
+}
+
+function mergeToolChanges(changes: readonly ToolSelectChange[]): ToolSelectChange {
+  const first = new Map<string, ToolSelectTool | undefined>();
+  const last = new Map<string, ToolSelectTool | undefined>();
+  for (const change of changes) {
+    for (const tool of change.removed) {
+      if (!first.has(tool.name)) first.set(tool.name, tool);
+      last.set(tool.name, undefined);
+    }
+    for (const tool of change.added) {
+      if (!first.has(tool.name)) first.set(tool.name, undefined);
+      last.set(tool.name, tool);
+    }
+  }
+  const unchanged = (name: string): boolean => {
+    const before = first.get(name);
+    const after = last.get(name);
+    return before !== undefined && after !== undefined &&
+      before.source === after.source &&
+      toolSelectSchemaSignature(before) === toolSelectSchemaSignature(after);
+  };
+  return {
+    added: changes.flatMap((change) => change.added)
+      .filter((tool) => last.get(tool.name) === tool && !unchanged(tool.name)),
+    removed: changes.flatMap((change) => change.removed)
+      .filter((tool) => first.get(tool.name) === tool && !unchanged(tool.name)),
   };
 }
 

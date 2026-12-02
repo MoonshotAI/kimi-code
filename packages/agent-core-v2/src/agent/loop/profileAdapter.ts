@@ -64,6 +64,10 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
     return this.profile.getAgentsMdWarning();
   }
 
+  getManagedFallbackWarnings(): readonly string[] {
+    return this.profile.getManagedFallbackWarnings();
+  }
+
   getModel(): string {
     return this.profile.getModel(this.snapshot());
   }
@@ -232,6 +236,16 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
   }
 
   async afterRestore(): Promise<void> {
+    const restoredAlias = this.state.profile?.modelAlias;
+    if (restoredAlias !== undefined) {
+      const aligned = this.profile.alignRestoredModel(restoredAlias);
+      if (aligned.violation !== undefined && aligned.modelAlias !== restoredAlias) {
+        this.profile.warnManagedFallback(
+          `Restored model "${restoredAlias}" is blocked by managed policy (${aligned.violation}); using "${aligned.modelAlias}".`,
+        );
+        await this.setModel(aligned.modelAlias);
+      }
+    }
     const modelAlias = this.state.profile?.modelAlias;
     const replacement = modelAlias === undefined ? undefined : this.discovery.retiredModelReplacement(modelAlias);
     if (replacement !== undefined) await this.setModel(replacement).catch(() => {});

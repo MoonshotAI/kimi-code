@@ -7,6 +7,7 @@ import { subtreeWatchFilter } from '#/_base/utils/paths';
 import { TimeoutTimer } from '#/_base/utils/timer';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
+import { MANAGED_MCP_SOURCE_ID } from '#/app/managedPolicy/managedPolicy';
 import {
   loadMcpConfigLayers,
   mergeMcpServerEntries,
@@ -38,10 +39,10 @@ import {
 
 const WATCH_DEBOUNCE_MS = 200;
 
-type SourceEntriesMap = Record<McpProjectSourceId, Record<string, McpServerConfigEntry>>;
+type SourceEntriesMap = Record<McpProjectSourceId, Readonly<Record<string, McpServerConfigEntry>>>;
 
 function emptySourceEntries(): SourceEntriesMap {
-  return { plugin: {}, user: {}, 'project-root': {}, workspace: {} };
+  return { plugin: {}, user: {}, 'project-root': {}, workspace: {}, 'managed-plugin': {} };
 }
 
 export class ProjectMcpConfigService extends Disposable implements IProjectMcpConfigService {
@@ -171,7 +172,9 @@ export class ProjectMcpConfigService extends Disposable implements IProjectMcpCo
     });
     const next = emptySourceEntries();
     next.plugin = this.layers.plugin;
+    next['managed-plugin'] = this.layers['managed-plugin'];
     for (const layer of fileLayers) {
+      if (layer.sourceId === MANAGED_MCP_SOURCE_ID) continue;
       next[layer.sourceId] = layer.servers;
     }
     return next;
@@ -180,12 +183,14 @@ export class ProjectMcpConfigService extends Disposable implements IProjectMcpCo
   private async initialize(publish = false, preserveOAuthCredentials = false): Promise<void> {
     await this.config.ready;
     const trusted = await this.trust.get();
-    const [layers, pluginServers, entries] = await Promise.all([
+    const [layers, pluginServers, managedPluginServers, entries] = await Promise.all([
       this.loadLayers(trusted),
       this.plugins.enabledMcpServers(),
+      this.plugins.enabledManagedMcpServers(),
       this.plugins.mcpServerEntries(),
     ]);
     layers.plugin = pluginServers;
+    layers['managed-plugin'] = managedPluginServers;
     this.disabledOAuthServers = retainedDisabledOAuthServers(
       entries,
       this.pluginServers,
@@ -318,8 +323,9 @@ export class ProjectMcpConfigService extends Disposable implements IProjectMcpCo
   private async reloadPluginServers(): Promise<void> {
     await this.ready;
     await this.mutate(async () => {
-      const [fresh, entries] = await Promise.all([
+      const [fresh, managedFresh, entries] = await Promise.all([
         this.plugins.enabledMcpServers(),
+        this.plugins.enabledManagedMcpServers(),
         this.plugins.mcpServerEntries(),
       ]);
       const previousDisabled = this.disabledOAuthServers;
@@ -330,7 +336,11 @@ export class ProjectMcpConfigService extends Disposable implements IProjectMcpCo
       );
       this.disabledOAuthServers = retained;
       this.pluginServers = new Map(Object.entries(fresh));
-      const layers: SourceEntriesMap = { ...this.layers, plugin: fresh };
+      const layers: SourceEntriesMap = {
+        ...this.layers,
+        plugin: fresh,
+        'managed-plugin': managedFresh,
+      };
       for (const [name, previous] of previousDisabled) {
         if (retained.has(name) || !('url' in previous)) continue;
         const next = entries.find((entry) => entry.name === name)?.config;

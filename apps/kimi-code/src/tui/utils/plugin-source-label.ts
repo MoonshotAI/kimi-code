@@ -6,13 +6,15 @@ type PluginSourceSummary = Partial<PluginSummary> &
 export const OFFICIAL_BADGE = 'official';
 export const CURATED_BADGE = 'curated';
 export const THIRD_PARTY_BADGE = 'third-party';
+export const MANAGED_BADGE = 'managed';
 
-export type PluginTrustLabel = 'official' | 'curated' | 'third-party';
+export type PluginTrustLabel = 'official' | 'curated' | 'third-party' | 'managed';
 
 const CODE_CDN_HOSTS = new Set(['code.kimi.com', 'code.kimi.ai']);
 const CONTENT_CDN_HOSTS = new Set(['cdn.kimi.com', 'cdn.kimi.ai']);
 
 export function formatPluginSourceLabel(plugin: PluginSourceSummary): string {
+  if (plugin.managed === true) return 'organization-managed';
   if (plugin.source === 'github' && plugin.github !== undefined) {
     return `github ${plugin.github.owner}/${plugin.github.repo}@${plugin.github.ref.value}`;
   }
@@ -24,6 +26,7 @@ export function formatPluginSourceLabel(plugin: PluginSourceSummary): string {
 }
 
 export function pluginTrustLabel(plugin: PluginSourceSummary): PluginTrustLabel {
+  if (plugin.managed === true) return 'managed';
   if (plugin.source !== 'zip-url' || plugin.originalSource === undefined) {
     return 'third-party';
   }

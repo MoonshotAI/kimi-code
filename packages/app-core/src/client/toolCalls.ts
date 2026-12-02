@@ -12,7 +12,17 @@ const MEDIA_PATH_IN_TEXT_RE = /<(?:image|video|audio)\s+path="([^"]+)">/;
 const SYSTEM_MIME_RE = /Mime type:\s*([^.\s]+)/i;
 const SYSTEM_SIZE_RE = /Size:\s*(\d+)\s*bytes/i;
 const SYSTEM_DIMENSIONS_RE = /Original dimensions:\s*(\d+)x(\d+)\s*pixels/i;
+const SYSTEM_DOWNSAMPLED_DIMENSIONS_RE = /\bdownsampled to\s*(\d+)x(\d+)\s*pixels/i;
+const SYSTEM_REGION_DIMENSIONS_RE = /\bShowing region \(x=\d+,\s*y=\d+,\s*width=(\d+),\s*height=(\d+)\)/i;
 const CAPTION_OPENING = '<system>Image compressed to fit model limits:';
+
+function dimensionsFromMediaText(text: string): string | undefined {
+  const match =
+    SYSTEM_DOWNSAMPLED_DIMENSIONS_RE.exec(text) ??
+    SYSTEM_REGION_DIMENSIONS_RE.exec(text) ??
+    SYSTEM_DIMENSIONS_RE.exec(text);
+  return match?.[1] && match[2] ? `${match[1]}x${match[2]}` : undefined;
+}
 
 const FILE_STORE_ID_RE =
   /^f_(?:[0-9A-Za-z]{26}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$/;
@@ -159,8 +169,8 @@ export function normalizeToolMedia(
       if (mime?.[1]) mimeType = mime[1];
       const size = SYSTEM_SIZE_RE.exec(text);
       if (size?.[1]) bytes = Number(size[1]);
-      const dims = SYSTEM_DIMENSIONS_RE.exec(text);
-      if (dims?.[1] && dims[2]) dimensions = `${dims[1]}x${dims[2]}`;
+      const dims = dimensionsFromMediaText(text);
+      if (dims) dimensions = dims;
       continue;
     }
 
@@ -197,12 +207,12 @@ export function withReadMediaDetails(
 ): ToolMedia | undefined {
   if (media === undefined || !READ_MEDIA_TOOL_RE.test(toolName)) return media;
   const size = note === undefined ? null : SYSTEM_SIZE_RE.exec(note);
-  const dims = note === undefined ? null : SYSTEM_DIMENSIONS_RE.exec(note);
+  const dims = note === undefined ? undefined : dimensionsFromMediaText(note);
   return {
     ...media,
     path: MEDIA_PATH_IN_TEXT_RE.exec(output)?.[1] ?? media.path,
     bytes: size?.[1] === undefined ? media.bytes : Number(size[1]),
-    dimensions: dims?.[1] === undefined || dims[2] === undefined ? media.dimensions : `${dims[1]}x${dims[2]}`,
+    dimensions: dims ?? media.dimensions,
   };
 }
 

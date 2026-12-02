@@ -77,6 +77,7 @@ async function setup() {
   const hostApi = {
     listModels: vi.fn(async () => [{ id: 'remote-model', model: 'remote-model', provider: 'managed:kimi-code' }]),
     getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'remote-model' })),
+    listProviders: vi.fn(async () => []),
   };
   const api = {
     deviceApi: (hostId: string | undefined) => (hostId === 'dev' ? hostApi : api),
@@ -188,6 +189,35 @@ async function addRemoteWorkspace() {
   ];
   return workspacesStore();
 }
+
+async function connectWithUiPreferences(h: Awaited<ReturnType<typeof setup>>, values: Record<string, unknown>) {
+  const { uiPreferences } = await import('@moonshot-ai/app-core/lib');
+  const { uiPreferencesStore } = await import('../src/stores/uiPreferences');
+  const { connectEventsIfNeeded } = await import('../src/client/useKimiWebClient');
+  Object.assign(h.api, { getUiPreferences: vi.fn(async () => ({ revision: 1, values })) });
+  uiPreferences.bind('http://127.0.0.1:58627');
+  await uiPreferencesStore().refresh();
+  connectEventsIfNeeded();
+}
+
+it('shows a session that another client pinned on the same server', async () => {
+  const h = await setup();
+  await connectWithUiPreferences(h, { 'sidebar.pinned_sessions': ['a'] });
+  expect(h.sessionsStore().pinnedSessionIds).toEqual(['a']);
+
+  h.event('', { type: 'uiPreferencesChanged', revision: 2, changed: { 'sidebar.pinned_sessions': ['a', 'b'] } });
+
+  expect(h.sessionsStore().pinnedSessionIds).toEqual(['a', 'b']);
+});
+
+it('keeps the local pins when an SSH host reports its own UI preferences', async () => {
+  const h = await setup();
+  await connectWithUiPreferences(h, { 'sidebar.pinned_sessions': ['a'] });
+
+  h.hostEvent('dev', { type: 'uiPreferencesChanged', revision: 2, changed: { 'sidebar.pinned_sessions': ['b'] } });
+
+  expect(h.sessionsStore().pinnedSessionIds).toEqual(['a']);
+});
 
 it('shows the model catalog of the selected host without reloading local settings', async () => {
   const h = await setup();

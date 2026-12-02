@@ -41,7 +41,7 @@ const resolveSwarmMembers =
   inject(ResolveSwarmMembersKey);
 
 const input = computed(() => parseInput(props.tool.arg));
-const label = computed(() => toolLabel(props.tool.name));
+const label = computed(() => toolLabel(t, props.tool.name));
 const description = computed(() => input.value.description ?? '');
 const members = computed(() => resolveSwarmMembers?.(props.tool.id) ?? []);
 const result = computed(() => parseSwarmResult(props.tool.output));

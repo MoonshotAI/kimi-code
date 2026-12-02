@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton, Link } from '@moonshot-ai/app-ui';
+import { Badge, Button, Icon, IconButton, Link } from '@moonshot-ai/app-ui';
 import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
 import PluginActions from './PluginActions.vue';
 import PluginIcon from './PluginIcon.vue';
@@ -45,6 +45,14 @@ function openExternal(url: string): void {
           <span class="plugin-row__text">
             <span class="plugin-row__title">
               <span class="plugin-row__name">{{ row.displayName }}</span>
+              <Badge
+                v-if="row.installedPlugin?.managed"
+                size="sm"
+                variant="info"
+                :title="t('settings.plugins.managedReadonly')"
+              >
+                {{ t('settings.plugins.managed') }}
+              </Badge>
               <span v-if="version" class="plugin-row__version">{{ version }}</span>
             </span>
             <span
