@@ -2245,12 +2245,12 @@ describe('subagent config section', () => {
     );
     expect(resolveSubagentBinding(pool.config, EMPTY_CATALOG, own)).toEqual({
       model: 'provider/fast',
-      thinking: undefined,
+      thinking: 'on',
       modelSource: 'secondary_pool',
     });
     expect(resolveSubagentBinding(pool.config, EMPTY_CATALOG, own, 'provider/smart')).toEqual({
       model: 'provider/smart',
-      thinking: undefined,
+      thinking: 'on',
       modelSource: 'secondary_pool',
     });
     expect(() => resolveSubagentBinding(pool.config, EMPTY_CATALOG, own, 'primary')).toThrow(
@@ -2268,7 +2268,7 @@ describe('subagent config section', () => {
 
     expect(resolveSubagentBinding(config, EMPTY_CATALOG, own)).toEqual({
       model: 'provider/fast',
-      thinking: undefined,
+      thinking: 'on',
       modelSource: 'secondary_pool',
     });
     expect(() => resolveSubagentBinding(config, EMPTY_CATALOG, own, 'primary')).toThrow(
@@ -2317,7 +2317,7 @@ describe('subagent config section', () => {
 
     expect(resolveSubagentBinding(config, EMPTY_CATALOG, own)).toEqual({
       model: 'provider/fast',
-      thinking: undefined,
+      thinking: 'on',
       modelSource: 'secondary_pool',
     });
 
@@ -2392,7 +2392,7 @@ describe('subagent config section', () => {
     });
     expect(resolveSubagentBinding(lone.config, EMPTY_CATALOG, own)).toEqual({
       model: 'provider/fast',
-      thinking: undefined,
+      thinking: 'on',
       modelSource: 'secondary_pool',
     });
     lone.disposables.dispose();
@@ -2403,7 +2403,7 @@ describe('subagent config section', () => {
     );
     expect(resolveSubagentBinding(table.config, EMPTY_CATALOG, own, 'provider/smart')).toEqual({
       model: 'provider/smart',
-      thinking: undefined,
+      thinking: 'on',
       modelSource: 'secondary_pool',
     });
     table.disposables.dispose();

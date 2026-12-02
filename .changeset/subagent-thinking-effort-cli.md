@@ -2,4 +2,4 @@
 "@moonshot-ai/kimi-code": patch
 ---
 
-Resolve `[secondary_model]` subagent thinking from the bound model instead of falling back to the global `[thinking].effort`, and validate `default_effort` at spawn time.
+Subagents bound through `[secondary_model]` now ignore the global `[thinking]` settings and use `default_effort` or the model's own default effort; set `default_effort = "off"` under `[secondary_model]` to keep their Thinking off.

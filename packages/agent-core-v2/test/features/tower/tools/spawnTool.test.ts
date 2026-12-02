@@ -670,7 +670,7 @@ describe('TowerSpawnTool', () => {
     });
   });
 
-  it('turns thinking off for a pool worker when thinking is disabled globally', async () => {
+  it('keeps a pool worker on its model default when thinking is disabled globally', async () => {
     secondaryModel = { model: 'cheap/fast' };
     thinkingEnabled = false;
     modelMeta['cheap/fast'] = {
@@ -686,7 +686,7 @@ describe('TowerSpawnTool', () => {
 
     expect(result.isError).toBeUndefined();
     expect(createAgent).toHaveBeenCalledWith({
-      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: 'off' },
+      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: 'max' },
       labels: { parentAgentId: 'main' },
     });
   });
