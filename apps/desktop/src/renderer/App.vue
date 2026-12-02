@@ -48,7 +48,7 @@ import { GlobalLoading } from '@moonshot-ai/app-components';
 import { getDeviceApi, useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from '@moonshot-ai/app-client/client';
 import { sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore } from '@moonshot-ai/app-client/stores';
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
-import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
+import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { getKimiWebApi } from './api';
 import { useConfirmDialog, useSelectionQuoteBubble, useUpdateStatus } from '@moonshot-ai/app-client/composables';
 import { runComposerMenuEdit } from '@moonshot-ai/app-composer/runtime';
@@ -76,7 +76,7 @@ import { effectiveThinkingLevel } from '@moonshot-ai/app-core/lib';
 import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from '@moonshot-ai/app-core/lib';
 import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
-import { useContextInspector } from '@moonshot-ai/app-core/composables';
+import { useContextInspector, useSessionMentions } from '@moonshot-ai/app-core/composables';
 import { sessionDisplayStatus, type SessionDisplayStatus } from '@moonshot-ai/app-core/lib';
 import { Icon, IconButton, installImeCompositionLatch, StatusDot } from '@moonshot-ai/app-ui';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
@@ -86,6 +86,7 @@ import TerminalPanel from './components/terminal/TerminalPanel.vue';
 import TerminalResizeHandle from './components/terminal/TerminalResizeHandle.vue';
 import { selectContentsOf } from '@moonshot-ai/app-core/lib';
 import { useFullscreen } from './composables/useFullscreen';
+import { usePanelExpandedEscape } from './composables/usePanelExpandedEscape';
 import { useNativeTerminal, nativeTerminalDraftKey } from './composables/useNativeTerminal';
 import { selectAllTerminalIn } from './composables/terminalInstances';
 import { runWhenInitialized, useTrayAttention } from './composables/useTrayAttention';
@@ -105,7 +106,7 @@ import { canUseBrowserOverlayDialog } from './lib/browserOverlayDialog';
 import { matchShortcutAction, shortcutTooltip, terminalPassesChordToPty } from './composables/useShortcuts';
 import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
 import type { ShortcutActionId } from '../shared/action-ids';
-import { useAppDialogs, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
+import { useAppDialogs, useContextSwitchFrame, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
 import { useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
 import { shortcutActionById } from './lib/keymap';
 import {
@@ -143,6 +144,7 @@ useMenuDragRegions();
 const client = useKimiWebClient();
 const updateTracker = useUpdateStatus();
 const desktopBridge = hasDesktopBridge();
+const { sessionMentions } = useSessionMentions();
 const sessionViews = sessionViewsStore();
 provide(ComposerNativeMenuHostKey, { register: registerBrowserOverlayMenu });
 const browserAnnotationHost = createBrowserAnnotationHost({
@@ -753,6 +755,8 @@ const {
   sidebarOccupiedWidth,
   toggleSidebarCollapse,
 } = useSidebarLayout({ previewOpen: () => panel.panelVisible.value });
+
+const panelContextSwitching = useContextSwitchFrame(() => client.activeSessionId.value ?? client.activeWorkspaceId.value);
 
 const browserPersistenceBridge = getNativeBrowserBridge();
 const panel = usePanelTabs({
@@ -1520,6 +1524,12 @@ function openGlobalFeedback(source: GlobalFeedbackTarget['source']): void {
 const anyOverlayOpen = computed<boolean>(
   () => interruptiveOverlayOpen.value || isConfirmOpen.value || forcedUpgradeVisible.value || globalFeedbackTarget.value !== null,
 );
+usePanelExpandedEscape({
+  isMobile,
+  anyOverlayOpen,
+  composerPopupOpen: () => conversationPaneRef.value?.composerPopupOpen() === true,
+  panel,
+});
 watch([activeSessionId, mainView, signedIn, anyOverlayOpen], () => {
   if (!signedIn.value) return;
   desktopFeedback.closePopover(undefined, anyOverlayOpen.value ? 'opened_dialog' : mainView.value !== 'chat' ? 'left_chat' : 'switched_session');
@@ -1575,6 +1585,10 @@ async function openBrowserUrlFromSettings(url: string): Promise<void> {
 }
 
 provide(OpenFileLinkKey, (target, open) => openFileOrLocalHtml(target, localHtmlOpener, client.status.value.cwd, open));
+const openSessionFromMention = (sessionId: string): void => {
+  void client.openSessionLink(sessionId, 'mention');
+};
+provide(OpenSessionLinkKey, () => (sessionMentions.value ? openSessionFromMention : undefined));
 provide(OpenLocalHtmlFileKey, localHtmlLinkHandler(localHtmlOpener, (target) => panel.openFilePreview(target), closeDockWorkPanel));
 provide(OpenHtmlFileInPanelKey, () => {
   if (!canOpenBrowserTab.value) return undefined;
@@ -2461,10 +2475,6 @@ function handleSelectSession(selection: {
 
 function openPr(url: string): void {
   if (!url) return;
-  if (canOpenBrowserTab.value && panelTabsRef.value !== null) {
-    void panelTabsRef.value.openBrowserUrl(url);
-    return;
-  }
   window.open(url, '_blank', 'noopener');
 }
 </script>
@@ -2484,6 +2494,7 @@ function openPr(url: string): void {
         fullscreen: isFullscreen,
         'panel-expanded': panel.panelExpanded.value,
         'right-panel-open': panel.panelVisible.value,
+        'panel-context-switching': panelContextSwitching,
       }"
       :inert="showOnboarding"
     >
@@ -3018,6 +3029,12 @@ function openPr(url: string): void {
 }
 .app:not(.mobile) :deep(.session-admin .sa-head) {
   transition: padding-right var(--duration-slow) var(--ease-in-out);
+}
+.app:not(.mobile).panel-context-switching :deep(.chat-header) {
+  transition: padding-left 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.app:not(.mobile).panel-context-switching :deep(.session-admin .sa-head) {
+  transition: none;
 }
 .app:not(.mobile):not(.right-panel-open) :deep(.chat-header),
 .app:not(.mobile):not(.right-panel-open) :deep(.session-admin .sa-head) {

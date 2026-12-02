@@ -242,6 +242,7 @@ class TestLoopProfileReader implements EffectiveProfileReader {
   getSystemPrompt() { return this.profile.getSystemPrompt(this.snapshot.profile); }
   getActiveToolNames() { return this.data().activeToolNames; }
   getAgentsMdWarning() { return this.profile.getAgentsMdWarning(); }
+  getManagedFallbackWarnings() { return this.profile.getManagedFallbackWarnings(); }
   republishStatus(): void { this.profile.republishStatus(this.snapshot.profile); }
 }
 

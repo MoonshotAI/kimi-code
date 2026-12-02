@@ -31,6 +31,7 @@ export interface ProgramSessionControllerInput {
   readonly context: IProjectContext;
   readonly userAgentProfiles: IUserAgentProfileLoader;
   readonly pluginAgentProfiles: IPluginAgentProfileLoader;
+  readonly managedPluginAgentProfiles?: IPluginAgentProfileLoader;
   readonly acquireMcp: (workDir?: string) => Promise<ProgramMcpLease>;
   readonly trust: IProjectTrust;
   readonly acquireWorkdir: (environmentId: string, cwd: string, followsPrimary?: boolean, launchDir?: string) => Promise<ProgramWorkdir>;

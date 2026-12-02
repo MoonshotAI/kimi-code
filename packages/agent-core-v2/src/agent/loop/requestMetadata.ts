@@ -44,10 +44,13 @@ export type TurnTrigger =
 
 export type StepReason = 'turn_start' | 'tool_results' | 'compact';
 
+export type SessionMode = 'interactive' | 'non_interactive';
+
 export interface RequestMetadata {
   readonly agentRole: AgentRole;
   readonly turnTrigger?: TurnTrigger;
   readonly stepReason?: StepReason;
+  readonly sessionMode: SessionMode;
   readonly userInputId?: string;
   readonly parentRequestId?: string;
 }
@@ -107,6 +110,7 @@ export function requestMetadataHeaders(metadata: RequestMetadata): Record<string
       agent_role: metadata.agentRole,
       turn_trigger: metadata.turnTrigger,
       step_reason: metadata.stepReason,
+      session_mode: metadata.sessionMode,
       user_input_id: metadata.userInputId,
       parent_request_id: metadata.parentRequestId,
     }).replaceAll(
@@ -155,6 +159,7 @@ export class RequestMetadataTracker {
   constructor(
     private readonly scopeContext: IAgentScopeContext,
     dispatcher: IEventDispatcher,
+    private readonly sessionMode: SessionMode,
     private readonly attribution?: ISessionRequestAttributionService,
   ) {
     const participant = {
@@ -250,6 +255,7 @@ export class RequestMetadataTracker {
           ? (activeTurn?.turnTrigger ?? 'user')
           : undefined,
       stepReason: turn ? activeTurn?.stepReason : compact ? 'compact' : undefined,
+      sessionMode: this.sessionMode,
       userInputId: this.state.userInputId ?? recorded?.userInputId ?? forkedUserInputId,
       parentRequestId:
         agentRole === 'main' || agentRole === 'btw'

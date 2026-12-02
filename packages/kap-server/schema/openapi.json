@@ -4398,6 +4398,25 @@
           }
         ]
       },
+      "PostCapabilitiesInstallResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/GetCapabilitiesResponseOk"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorValidationFailed"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorCapabilityNotFound"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorCapabilityInstallInProgress"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorCapabilityUnsupported"
+          }
+        ]
+      },
       "PostFeedbackAttachmentsResponseOk": {
         "additionalProperties": false,
         "properties": {
@@ -6929,14 +6948,14 @@
         ]
       }
     },
-    "/api/v1/capabilities/{tail}": {
+    "/api/v1/capabilities/{capability_id}:install": {
       "post": {
         "description": "Start an idempotent capability install (poll GET for progress)",
         "operationId": "installCapability",
         "parameters": [
           {
             "in": "path",
-            "name": "tail",
+            "name": "capability_id",
             "required": true,
             "schema": {
               "minLength": 1,
@@ -6964,23 +6983,39 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/GetCapabilitiesResponseOk"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorValidationFailed"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorCapabilityNotFound"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorCapabilityInstallInProgress"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorCapabilityUnsupported"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/PostCapabilitiesInstallResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "capabilities"
+        ]
+      }
+    },
+    "/api/v1/capabilities/{capability_id}:request-permissions": {
+      "post": {
+        "description": "Request system permissions for an installed capability and return its refreshed status",
+        "operationId": "requestCapabilityPermissions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "capability_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostCapabilitiesInstallResponse"
                 }
               }
             },

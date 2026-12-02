@@ -463,7 +463,12 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.press('steerQueued()', 'the message input', this.composer());
     await this.page.keyboard.press('ControlOrMeta+s');
     this.steered.push(text);
-    const reached = async (): Promise<boolean> => (await this.userMessages(latest + 1, text).count()) > 0 && !(await this.queueShown());
+    const reached = async (): Promise<boolean> => {
+      if (await this.queueShown()) return false;
+      const message = this.userMessages(latest + 1, text).last();
+      if ((await message.count()) === 0) return false;
+      return (await message.locator(`.u-steer-receipt${SHOWN}.is-sending`).count()) === 0;
+    };
     if ((await this.settle(`the queued message ${JSON.stringify(text)} to reach the running turn`, reached)) === 'over') {
       throw new Error(`steerQueued() did not see ${JSON.stringify(text)} reach the turn before it ended.\n${await this.describe()}`);
     }
