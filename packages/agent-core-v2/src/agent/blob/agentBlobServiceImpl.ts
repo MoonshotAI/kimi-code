@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import { abortable } from '#/_base/utils/abort';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IBlobStore } from '#/persistence/interface/blobStore';
 import {
@@ -45,11 +46,13 @@ export class AgentBlobServiceImpl implements IAgentBlobService {
     return changed ? out : parts;
   }
 
-  async loadParts(parts: readonly ContentPart[]): Promise<readonly ContentPart[]> {
+  async loadParts(parts: readonly ContentPart[], signal?: AbortSignal): Promise<readonly ContentPart[]> {
     let changed = false;
     const out: ContentPart[] = [];
     for (const part of parts) {
-      const next = await this.loadContentPart(part);
+      signal?.throwIfAborted();
+      const next = await this.loadContentPart(part, signal);
+      signal?.throwIfAborted();
       if (next !== part) changed = true;
       out.push(next);
     }
@@ -60,10 +63,10 @@ export class AgentBlobServiceImpl implements IAgentBlobService {
     return this.rewriteMediaUrls(part, (url) => this.maybeOffloadString(url));
   }
 
-  private loadContentPart(part: ContentPart): Promise<ContentPart> {
+  private loadContentPart(part: ContentPart, signal?: AbortSignal): Promise<ContentPart> {
     return this.rewriteMediaUrls(part, async (url) => {
       if (!this.isBlobRef(url)) return url;
-      return (await this.loadBlobRefUrl(url)) ?? MISSING_MEDIA_PLACEHOLDER;
+      return (await this.loadBlobRefUrl(url, signal)) ?? MISSING_MEDIA_PLACEHOLDER;
     });
   }
 
@@ -88,26 +91,54 @@ export class AgentBlobServiceImpl implements IAgentBlobService {
     return updated === undefined ? part : (updated as unknown as ContentPart);
   }
 
-  private async loadBlobRefUrl(url: string): Promise<string | undefined> {
+  private async loadBlobRefUrl(url: string, signal?: AbortSignal): Promise<string | undefined> {
     const ref = parseBlobRef(url);
     if (ref === undefined) return undefined;
+    signal?.throwIfAborted();
 
-    const payload = await this.readBlob(ref.hash);
+    const payload = await this.readBlob(ref.hash, signal);
     if (payload === undefined) return undefined;
 
+    signal?.throwIfAborted();
     return formatDataUri(ref.mimeType, payload);
   }
 
-  private async readBlob(hash: string): Promise<Buffer | undefined> {
+  private async readBlob(hash: string, signal?: AbortSignal): Promise<Buffer | undefined> {
+    signal?.throwIfAborted();
     const cached = this.cache.get(hash);
     if (cached !== undefined) return cached;
 
-    const payload = await this.blobs.get(this.storageScope, hash).catch(() => undefined);
+    const payload = signal === undefined
+      ? await this.blobs.get(this.storageScope, hash).catch(() => undefined)
+      : await this.readBlobStream(hash, signal).catch(() => undefined);
+    signal?.throwIfAborted();
     if (payload === undefined) return undefined;
 
     const buffer = Buffer.from(payload);
     this.cache.set(hash, buffer);
     return buffer;
+  }
+
+  private async readBlobStream(hash: string, signal: AbortSignal): Promise<Buffer | undefined> {
+    const iterator = this.blobs.getStream(this.storageScope, hash)[Symbol.asyncIterator]();
+    const onAbort = (): void => {
+      void iterator.return?.().catch(() => undefined);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const next = await abortable(iterator.next(), signal);
+        if (next.done) break;
+        chunks.push(next.value);
+        total += next.value.byteLength;
+      }
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+    if (chunks.length > 0) return Buffer.concat(chunks, total);
+    return (await this.blobs.has(this.storageScope, hash).catch(() => false)) ? Buffer.alloc(0) : undefined;
   }
 
   private async maybeOffloadString(value: string): Promise<string> {

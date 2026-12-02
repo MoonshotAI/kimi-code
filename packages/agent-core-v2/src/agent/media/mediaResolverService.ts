@@ -248,12 +248,13 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
               changedMessages.add(messageIndex);
               continue;
             }
-            const [hydrated] = await this.blobService.loadParts([part]);
             signal?.throwIfAborted();
-            const resolved = hydrated !== undefined && hydrated.type === 'audio_url' && inlineMediaOf(hydrated) !== undefined
+            const [hydrated] = await this.blobService.loadParts([part], signal);
+            signal?.throwIfAborted();
+            const hydratedPart = hydrated !== undefined && hydrated.type === 'audio_url' && inlineMediaOf(hydrated) !== undefined
               ? hydrated
               : { type: 'text' as const, text: mediaPlaceholderText('audio', 'unavailable') };
-            this.noteResolvedMedia(budgetEntries, messageIndex, messageSlots.length, audioUrl, 'audio', {}, part, position, resolved);
+            const resolved = this.noteResolvedMedia(budgetEntries, messageIndex, messageSlots.length, audioUrl, 'audio', {}, part, position, hydratedPart);
             messageSlots.push([resolved]);
             changedMessages.add(messageIndex);
             continue;
@@ -290,8 +291,8 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           continue;
         }
         if (daemonRef === undefined && this.blobService.isBlobRef(mediaUrlOf(part))) {
-          const resolved = await this.resolveBlobRefPart(part, kind, request, position, label, signal);
-          this.noteResolvedMedia(budgetEntries, messageIndex, messageSlots.length, mediaUrlOf(part), kind, label, part, position, resolved);
+          const hydrated = await this.resolveBlobRefPart(part, kind, request, position, label, signal);
+          const resolved = this.noteResolvedMedia(budgetEntries, messageIndex, messageSlots.length, mediaUrlOf(part), kind, label, part, position, hydrated);
           messageSlots.push(user && resolved.type !== 'text' ? labelledMedia(resolved, kind, label, previous) : [resolved]);
           changedMessages.add(messageIndex);
           continue;
@@ -304,11 +305,11 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           messageSlots.push(labelled);
           continue;
         }
-        const resolved =
+        const resolvedPart =
           kind === 'video'
             ? await this.resolveVideoPart(daemonRef, request, position, label, signal)
             : await this.resolveImagePart(daemonRef, request, position, label, signal);
-        this.noteResolvedMedia(budgetEntries, messageIndex, messageSlots.length, daemonRef.fileId, kind, label, part, position, resolved);
+        const resolved = this.noteResolvedMedia(budgetEntries, messageIndex, messageSlots.length, daemonRef.fileId, kind, label, part, position, resolvedPart);
         messageSlots.push(user && resolved.type !== 'text' ? labelledMedia(resolved, kind, label, previous) : [resolved]);
         changedMessages.add(messageIndex);
       }
@@ -506,10 +507,12 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   ): Promise<ContentPart> {
     const check = this.checkMediaSupport(kind, request, position, label);
     if ('unsupported' in check) return check.unsupported;
-    const [hydrated] = await this.blobService.loadParts([part]);
+    signal?.throwIfAborted();
+    const [hydrated] = await this.blobService.loadParts([part], signal);
     signal?.throwIfAborted();
     const inline = hydrated !== undefined && isMediaPart(hydrated) ? inlineMediaOf(hydrated) : undefined;
     if (inline === undefined) return kind === 'video' ? videoTag(label) : degradedImage(label);
+    signal?.throwIfAborted();
     const ref: MediaSourceRef = {
       fileId: mediaUrlOf(part),
       source: {
@@ -532,9 +535,16 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     source: MediaPart,
     position: MediaPosition,
     resolved: ContentPart,
-  ): void {
-    if (isMediaPart(resolved)) this.resolvedFingerprints.set(resolved, mediaFingerprintOf(source, position));
+  ): ContentPart {
+    let occurrence = resolved;
+    if (isMediaPart(resolved)) {
+      const coords = this.uploadCoords.get(resolved);
+      occurrence = { ...resolved };
+      if (coords !== undefined) this.uploadCoords.set(occurrence, coords);
+      this.resolvedFingerprints.set(occurrence, mediaFingerprintOf(source, position));
+    }
     entries.push({ messageIndex, slotIndex, key, kind, label, bytes: inlinePartBytes(resolved) });
+    return occurrence;
   }
 
   private deferUploadInlineOnly(coords: UploadCoords, signal: AbortSignal | undefined): void {

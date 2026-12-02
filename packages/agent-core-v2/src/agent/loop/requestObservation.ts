@@ -300,12 +300,15 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
       event.strategy === 'media-degrade' &&
       event.action === 'stripped' &&
       isGenericMediaBadRequest(event.error);
-    observation.media.genericMediaBadRequest = genericMediaBadRequest;
-    observation.media.rejectedMediaMessages = genericMediaBadRequest
-      ? (observation.recorded?.messages ?? request.messages)
-      : undefined;
-    observation.media.inlineOnlyFallback =
-      event.strategy === MEDIA_UPLOAD_FAILED && isGenericMediaBadRequest(event.error);
+    if (genericMediaBadRequest) {
+      observation.media.genericMediaBadRequest = true;
+      observation.media.rejectedMediaMessages = observation.recorded?.messages ?? request.messages;
+    }
+    if (event.strategy === MEDIA_UPLOAD_FAILED) {
+      observation.media.inlineOnlyFallback = isGenericMediaBadRequest(event.error);
+    } else if (event.strategy === 'media-degrade') {
+      observation.media.inlineOnlyFallback = false;
+    }
     if (event.strategy === 'structure') {
       this.log.warn('provider rejected request structure; resending with strict projection', {
         model: request.model.spec.name,

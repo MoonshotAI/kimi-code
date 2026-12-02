@@ -27,7 +27,7 @@ import { ISessionUsageService } from '#/session/usage/sessionUsage';
 import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
 import { SessionRequestAttributionService } from '#/session/requestAttribution/requestAttributionService';
 import { emptyUsage } from '@moonshot-ai/core/llm/usage';
-import { createStructureResolver } from '#/agent/loop/projectionPolicy';
+import { createStructureRecovery, createStructureResolver } from '#/agent/loop/projectionPolicy';
 import { AgentLoopProjector } from '#/agent/loop/projector';
 import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import { buildKimiFileUrl } from '#/agent/media/kimiFileUrl';
@@ -154,7 +154,10 @@ function blobStore(): IBlobStore {
       data.set(`${scope}/${key}`, Buffer.concat(chunks));
     },
     get: async (scope, key) => data.get(`${scope}/${key}`),
-    getStream: async function* () {},
+    getStream: async function* (scope, key) {
+      const bytes = data.get(`${scope}/${key}`);
+      if (bytes !== undefined) yield bytes;
+    },
     has: async (scope, key) => data.has(`${scope}/${key}`),
     delete: async (scope, key) => {
       data.delete(`${scope}/${key}`);
@@ -2643,20 +2646,10 @@ describe('AgentMediaResolverService restored and rejected media', () => {
     ]);
   });
 
-  it('does not persist media when a later non-media recovery follows the generic-400 strip', async () => {
+  it('retains generic-400 media persistence when a later structure recovery succeeds', async () => {
     const blobs = blobStore();
     const service = serviceWith(blobs);
-    const observer = new AgentLoopRequestObserver(
-      { info: () => {}, warn: () => {}, error: () => {} } as unknown as ILogService,
-      telemetry,
-      stubDispatcher,
-      { record: async () => {}, status: () => ({}) } as unknown as ISessionUsageService,
-      { measured: () => {} } as unknown as ISessionTokenCountingService,
-      stubScopeContext,
-      new AgentStateService(),
-      new SessionRequestAttributionService(),
-      service,
-    );
+    const observer = createRequestObserver(service);
     const resolution = requester({});
     const request = resolution.requester.request({
       attributes: { modelAlias: 'stub' },
@@ -2677,7 +2670,7 @@ describe('AgentMediaResolverService restored and rejected media', () => {
       reason: 'recovery',
       strategy: 'structure',
       action: 'strict',
-      error,
+      error: { kind: 'request_structure', message: 'bad structure', retryable: false, requestId: null, retryAfterMs: null, headers: null },
     });
     observation.settle(
       {
@@ -2687,10 +2680,99 @@ describe('AgentMediaResolverService restored and rejected media', () => {
       },
       new AbortController().signal,
     );
-    expect(persistSpy).not.toHaveBeenCalled();
+    expect(persistSpy).toHaveBeenCalledTimes(1);
+    await drainMediaMarkerWrites();
 
     const out = await resolveMedia(serviceWith(blobs), [imageMessage(PNG_DATA_URL)], resolution);
-    expect(firstPart(out)).toEqual({ type: 'image_url', imageUrl: { url: PNG_DATA_URL } });
+    expect(firstPart(out)).toEqual({ type: 'text', text: mediaPlaceholderText('image', 'stripped') });
+  });
+
+  it('commits tentative inline-only markers when a structure recovery follows generic-400 upload fallback', async () => {
+    const blobs = blobStore();
+    const newResolver = () => new AgentMediaResolverService(
+      fileService(new Map([['a', { name: 'a.png', bytes: PNG_BYTES }]])),
+      blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment, new AgentBlobServiceImpl(blobs, stubScopeContext),
+    );
+    const { model } = requester({
+      providerType: 'kimi',
+      modelName: 'stub',
+      baseUrl: 'https://example.test/v1',
+      credentialProvider: createStaticCredentialProvider('YOUR_API_KEY'),
+    });
+    const bodies: string[] = [];
+    const fetchStub: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/files') return Response.json({ id: 'file-a', status: 'ready' });
+      if (pathname.startsWith('/v1/files/')) return Response.json({ id: 'file-a', status: 'ready' });
+      const body = await request.text();
+      bodies.push(body);
+      if (bodies.length === 1) {
+        return Response.json({ error: { message: 'Invalid request Error', type: 'invalid_request_error' } }, { status: 400 });
+      }
+      if (bodies.length === 2) {
+        return Response.json({ error: { message: 'messages: text content blocks must be non-empty', type: 'invalid_request_error' } }, { status: 400 });
+      }
+      return mockCompletion();
+    };
+    const policy = createPolicyRegistry();
+    const projector = new AgentLoopProjector(() => {});
+    policy.addResolver(createStructureResolver(projector));
+    policy.addRecovery(createStructureRecovery(projector));
+    registerAgentMediaTools(policy);
+    const firstService = newResolver();
+    const removeMedia = registerAgentMediaPolicy(policy, firstService);
+    const routed = new ProviderCatalogService()
+      .createRequester(model, { protocol: { stream: false } })
+      .with({ endpoint: { fetch: (input, init) => input === 'data:,' ? Promise.resolve(new Response()) : fetchStub(input, init) } });
+    const signal = new AbortController().signal;
+    const request = routed.request({
+      attributes: { modelAlias: 'stub' },
+      profile: { systemPrompt: '' },
+      content: { messages: [imageMessage(buildKimiFileUrl('a'))] },
+      policy: { ...policy.asPolicy(), retry: { infiniteRetry: false, maxAttemptsPerStep: 10 } },
+    });
+    const observation = createRequestObserver(firstService).start(request);
+    let ended: Extract<LlmRunEvent, { type: 'llm.ended' }> | undefined;
+    for await (const event of streamLlmRequest(request, {
+      signal,
+      onAttempt: (attemptRequest, info) => observation.attempt(attemptRequest, info),
+      onEvent: (event) => observation.event(event),
+    })) {
+      if (event.type === 'llm.ended') ended = event;
+    }
+    removeMedia();
+    expect(ended?.outcome.type).toBe('done');
+    expect(bodies).toHaveLength(3);
+    expect(bodies[0]).toContain('ms://file-a');
+    expect(bodies[1]).toContain(PNG_DATA_URL);
+    expect(bodies[2]).toContain(PNG_DATA_URL);
+    observation.settle(ended!.outcome, signal);
+    await drainMediaMarkerWrites();
+
+    const secondBodies: string[] = [];
+    const secondService = newResolver();
+    const second = await generateKimiMediaRequest(
+      secondService,
+      [imageMessage(buildKimiFileUrl('a'))],
+      async (input, init) => {
+        const req = new Request(input, init);
+        if (new URL(req.url).pathname.startsWith('/v1/files')) {
+          throw new Error(`unexpected upload/probe: ${req.url}`);
+        }
+        secondBodies.push(await req.text());
+        return mockCompletion();
+      },
+      'YOUR_API_KEY',
+      false,
+      10,
+      'stub',
+      createRequestObserver(secondService),
+    );
+    expect(second.type).toBe('done');
+    expect(secondBodies).toHaveLength(1);
+    expect(secondBodies[0]).toContain(PNG_DATA_URL);
+    expect(secondBodies[0]).not.toContain('ms://');
   });
 
   it('checks model capability and position support before loading restored blobref media', async () => {
@@ -3043,5 +3125,132 @@ describe('AgentMediaResolverService restored and rejected media', () => {
       { role: 'user', content: [{ type: 'audio_url', audioUrl: { url: oversizedRef } }] },
     ], resolution);
     expect(oversized[0]!.content).toEqual([budgetText]);
+  });
+
+  it('persists distinct content and tool_result fingerprints when both share a cached uploaded image', async () => {
+    const blobs = blobStore();
+    const newResolver = () => new AgentMediaResolverService(
+      fileService(new Map([['shared', { name: 'shared.png', bytes: PNG_BYTES }]])),
+      blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment, new AgentBlobServiceImpl(blobs, stubScopeContext),
+    );
+    const messages: Message[] = [
+      imageMessage(buildKimiFileUrl('shared')),
+      { role: 'assistant', content: [], toolCalls: [{ type: 'function', id: 'call_1', name: 'ReadMediaFile', arguments: '{}' }] },
+      { role: 'tool', toolCallId: 'call_1', content: [{ type: 'image_url', imageUrl: { url: buildKimiFileUrl('shared') } }] },
+    ];
+    let uploads = 0;
+    const firstBodies: string[] = [];
+    const rejectWithMedia: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/files') {
+        uploads++;
+        return Response.json({ id: 'file-shared', status: 'ready' });
+      }
+      if (pathname.startsWith('/v1/files/')) {
+        return Response.json({ id: 'file-shared', status: 'ready' });
+      }
+      const body = await request.text();
+      firstBodies.push(body);
+      if (body.includes('file-shared') || body.includes(PNG_DATA_URL)) {
+        return Response.json({ error: { message: 'Invalid request Error', type: 'invalid_request_error' } }, { status: 400 });
+      }
+      return mockCompletion();
+    };
+
+    const firstService = newResolver();
+    const first = await generateKimiMediaRequest(
+      firstService,
+      messages,
+      rejectWithMedia,
+      'YOUR_API_KEY',
+      false,
+      10,
+      'stub',
+      createRequestObserver(firstService),
+    );
+    expect(first.type).toBe('done');
+    await drainMediaMarkerWrites();
+    expect(uploads).toBe(1);
+    expect(firstBodies.some((body) => body.includes(PNG_DATA_URL))).toBe(true);
+
+    const secondBodies: string[] = [];
+    const secondService = newResolver();
+    const second = await generateKimiMediaRequest(
+      secondService,
+      messages,
+      async (input, init) => {
+        const req = new Request(input, init);
+        if (new URL(req.url).pathname.startsWith('/v1/files')) {
+          throw new Error(`unexpected upload/probe: ${req.url}`);
+        }
+        secondBodies.push(await req.text());
+        return mockCompletion();
+      },
+      'YOUR_API_KEY',
+      false,
+      10,
+      'stub',
+      createRequestObserver(secondService),
+    );
+    expect(second.type).toBe('done');
+    expect(secondBodies).toHaveLength(1);
+    expect(secondBodies[0]).not.toContain('file-shared');
+    expect(secondBodies[0]).not.toContain(PNG_DATA_URL);
+  });
+
+  it('checks abort before reading restored blobref media and cancels an in-flight blob read', async () => {
+    const blobs = blobStore();
+    const audioRef = await plantBlob(blobs, Buffer.alloc(8000, 1), 'audio/wav');
+    const imageRef = await plantBlob(blobs, Buffer.concat([PNG_BYTES, Buffer.alloc(8000, 2)]), 'image/png');
+    const resolution = requester({ audioIn: true });
+    const messages: Message[] = [
+      { role: 'user', content: [{ type: 'audio_url', audioUrl: { url: audioRef } }] },
+      imageMessage(imageRef),
+    ];
+    const service = serviceWith(blobs);
+    const getSpy = vi.spyOn(blobs, 'get');
+    const streamSpy = vi.spyOn(blobs, 'getStream');
+
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(resolveMedia(service, messages, resolution, preAborted.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(getSpy).not.toHaveBeenCalled();
+    expect(streamSpy).not.toHaveBeenCalled();
+
+    let streamStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      streamStarted = resolve;
+    });
+    let releaseStream!: () => void;
+    const holdStream = new Promise<void>((resolve) => {
+      releaseStream = resolve;
+    });
+    let streamClosed = false;
+    const gatedBlobs: IBlobStore = {
+      ...blobs,
+      getStream: async function* (scope, key) {
+        const bytes = await blobs.get(scope, key);
+        if (bytes === undefined) return;
+        try {
+          yield bytes.subarray(0, 4);
+          streamStarted();
+          await holdStream;
+          yield bytes.subarray(4);
+        } finally {
+          streamClosed = true;
+        }
+      },
+    };
+    const controller = new AbortController();
+    const pending = resolveMedia(serviceWith(gatedBlobs), messages, resolution, controller.signal);
+    const rejection = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    await started;
+    controller.abort();
+    await rejection;
+    releaseStream();
+    await vi.waitFor(() => {
+      expect(streamClosed).toBe(true);
+    });
   });
 });
