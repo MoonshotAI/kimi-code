@@ -297,17 +297,17 @@ export function useModelProviderState(
   ): Promise<boolean> {
     const sid = sessionId ?? rawState.activeSessionId;
     if (!sid) return false;
+    const guarded = activity.value === 'idle' && !promptStore().inFlightBySession[sid];
+    if (guarded) promptStore().setInFlight(sid, true);
     if (args !== undefined && hasUnresolvedSessionReferences(args)) await resolveSessionReferences(args);
     const snapshot = opts?.snapshot === undefined ? undefined : structuredClone(opts.snapshot);
     const activationArgs = snapshot === undefined
       ? (args === undefined ? undefined : withSessionReferences(stripAttachmentLinks(args)))
       : withSessionReferences(stripAttachmentLinks(browserReferenceText(args ?? '', snapshot))) || undefined;
-    const guarded = activity.value === 'idle' && !promptStore().inFlightBySession[sid];
     const tempId = `msg_skill_opt_${Date.now().toString(36)}`;
     const promptId = newPromptId();
 
     if (guarded) {
-      promptStore().setInFlight(sid, true);
       const optimisticMsg: AppMessage = {
         id: tempId,
         sessionId: sid,
