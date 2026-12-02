@@ -2251,6 +2251,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust }: Surfac
   const size = reopen?.state.size ?? 'normal';
   const env = productEnv(home, {
     TERM: TERMINAL_NAME,
+    KIMI_CODE_TUI_FULL_SCREEN: variant === 'fullscreen' ? undefined : '0',
     ...(workspaceTrust === undefined ? {} : { KIMI_CODE_TRUST_WORKSPACE: undefined }),
   });
   const options = {

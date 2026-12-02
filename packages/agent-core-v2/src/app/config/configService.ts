@@ -480,6 +480,7 @@ export class ConfigService extends Disposable implements IConfigService {
       ...Object.keys(this.effective),
       ...Object.keys(this.memory),
       ...Object.keys(this.delivered),
+      ...Object.keys(this.managedPolicy?.managedConfig ?? {}),
     ]);
     this.commit('reload', [...domains]);
     this.emitDiagnosticsIfChanged();

@@ -42,6 +42,7 @@ import {
 import { resolveAdditionalDirs, resolveLaunchPaths } from '#/cli/launch-paths';
 import type { CLIOptions } from '#/cli/options';
 import { MigrationScreenComponent, type MigrationScreenResult } from '#/migration/index';
+import { TuiModePromptController } from '#/tui/controllers/tui-mode-prompt';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { appendInputHistory, inputHistoryEntryEquals, loadInputHistory, type InputHistoryEntry } from '#/utils/history/input-history';
 import { openUrl } from '#/utils/open-url';
@@ -489,6 +490,7 @@ export class KimiTUI {
   readonly surveyController: SurveyController;
   readonly editorKeyboard: EditorKeyboardController;
   readonly modelMigration: ModelMigrationController;
+  readonly tuiModePrompt: TuiModePromptController;
   readonly promptPredictionController: PromptPredictionController;
   readonly worktreeCreation: WorktreeCreationController;
   readonly worktreePanel: WorktreePanelController;
@@ -646,6 +648,7 @@ export class KimiTUI {
       telemetryDisabled: () => isTelemetryDisabledByEnv() || this.telemetryDisabled,
     });
     this.modelMigration = new ModelMigrationController(this);
+    this.tuiModePrompt = new TuiModePromptController(this);
     this.promptPredictionController = new PromptPredictionController(this);
     this.worktreeCreation = new WorktreeCreationController(this);
     this.worktreePanel = new WorktreePanelController(this);
@@ -1145,6 +1148,7 @@ export class KimiTUI {
     void this.showConfigWarningsIfAny();
     if (this.state.startupState === 'picker') {
       await this.bootstrapFromPicker();
+      void this.tuiModePrompt.run();
       void this.backgroundRefreshPromise?.then(() => {
         this.modelMigration.request();
       });
@@ -1186,6 +1190,7 @@ export class KimiTUI {
         enter: (location) => this.startSessionAt(location),
       });
     }
+    void this.tuiModePrompt.run();
   }
 
   private async showSessionWarnings(session: Session): Promise<void> {
@@ -1357,11 +1362,7 @@ export class KimiTUI {
         }
       }
       if (session !== undefined && shouldReplayHistory) {
-        try {
-          await this.applyStartupModesToResumedSession(session);
-        } catch (error) {
-          this.showError(formatErrorMessage(error));
-        }
+        await this.applyStartupModesToResumedSession(session);
         if (startup.model !== undefined) {
           try {
             await session.setModel(startup.model);
@@ -3252,7 +3253,10 @@ export class KimiTUI {
     const wasRunning = this.state.externalEditorRunning;
     this.state.externalEditorRunning = running;
     if (wasRunning && !running) this.programResume.republish();
-    if (!running) this.modelMigration.retry();
+    if (!running) {
+      this.modelMigration.retry();
+      this.tuiModePrompt.retry();
+    }
   }
 
   setTasksBrowser(value: TUIState['tasksBrowser']): void {
@@ -3326,6 +3330,7 @@ export class KimiTUI {
     if (busyChanged || 'sessionTitle' in patch) this.programStatus.refresh();
     if (additionalDirsChanged) this.setupAutocomplete();
     this.modelMigration.retry();
+    this.tuiModePrompt.retry();
     this.state.ui.requestRender();
   }
 
@@ -3740,29 +3745,40 @@ export class KimiTUI {
     }
   }
 
+  private readonly rejectedStartupModes = { permission: false, plan: false };
+
   private async applyStartupModesToResumedSession(session: Session): Promise<void> {
     const { startup } = this.options;
-    if (startup.auto) {
-      await session.setPermission('auto');
-    } else if (startup.yolo) {
-      await session.setPermission('yolo');
+    if (startup.auto || startup.yolo) {
+      try {
+        await session.setPermission(startup.auto ? 'auto' : 'yolo');
+      } catch (error) {
+        this.rejectedStartupModes.permission = true;
+        this.showError(formatErrorMessage(error));
+      }
     }
-    if (startup.plan) {
+    if (!startup.plan) return;
+    try {
       const status = await session.getStatus();
       if (!status.planMode) {
         await session.setPlanMode(true);
       }
+    } catch (error) {
+      this.rejectedStartupModes.plan = true;
+      this.showError(formatErrorMessage(error));
     }
   }
 
   private applyStartupPermissionAndPlanToAppState(): void {
     const { startup } = this.options;
-    if (startup.auto) {
-      this.setAppState({ permissionMode: 'auto' });
-    } else if (startup.yolo) {
-      this.setAppState({ permissionMode: 'yolo' });
+    if (!this.rejectedStartupModes.permission) {
+      if (startup.auto) {
+        this.setAppState({ permissionMode: 'auto' });
+      } else if (startup.yolo) {
+        this.setAppState({ permissionMode: 'yolo' });
+      }
     }
-    if (startup.plan) {
+    if (startup.plan && !this.rejectedStartupModes.plan) {
       this.setAppState({ planMode: true });
     }
   }
@@ -4156,6 +4172,7 @@ export class KimiTUI {
     this.newSessionPromise = this.assembleNewSession(inherited).finally(() => {
       this.newSessionPromise = null;
       this.modelMigration.retry();
+      this.tuiModePrompt.retry();
     });
     return this.newSessionPromise;
   }
@@ -5239,6 +5256,7 @@ export class KimiTUI {
     if (!this.state.notifyPanel.focused) this.state.ui.setFocus(this.state.editor);
     onDisplaced?.();
     this.modelMigration.retry();
+    this.tuiModePrompt.retry();
     this.state.ui.requestRender();
   }
 

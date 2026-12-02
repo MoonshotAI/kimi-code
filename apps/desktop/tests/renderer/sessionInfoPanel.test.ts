@@ -577,6 +577,14 @@ describe('SessionInfoPanel', () => {
     expect(appSource).not.toContain('commands.compactQueue.queued');
   });
 
+  it('opens pull requests from the session info panel in the system browser', () => {
+    expect(conversationPaneSource).toContain('@open-pr="(url) => emit(\'openPr\', url)"');
+    expect(appSource).toContain('@open-pr="openPr"');
+    const openPr = appSource.match(/function openPr\(url: string\): void \{([^}]*)\}/)?.[1] ?? '';
+    expect(openPr).toContain("window.open(url, '_blank', 'noopener')");
+    expect(openPr).not.toContain('openBrowserUrl');
+  });
+
   it('uses the sidebar width for the floating panel', () => {
     const sidebarStyle = sessionInfoPanelSource.match(/\.session-info\.is-sidebar\s*\{([^}]*)\}/)?.[1];
     const floatingStyle = sessionInfoPanelSource.match(/\.session-info\.is-floating\s*\{([^}]*)\}/)?.[1];

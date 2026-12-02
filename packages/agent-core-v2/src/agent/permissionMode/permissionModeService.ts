@@ -14,7 +14,7 @@ import {
 } from '#/app/managedPolicy/managedPolicy';
 import { Error2 } from '#/errors';
 import { PermissionModeInjection } from '#/agent/permissionMode/injection/permissionModeInjection';
-import { WarningIssued } from '#/agent/profile/profileOps';
+import { WarningIssued, profileManagedFallbackWarningsKey } from '#/agent/profile/profileOps';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -54,6 +54,7 @@ export class AgentPermissionModeService extends Service implements IAgentPermiss
     super();
     this.agentState.contributeState(permissionModeKey);
     this.agentState.contributeState(permissionModeConfiguredKey);
+    this.agentState.contributeState(profileManagedFallbackWarningsKey);
     if (parseBooleanEnv(bootstrap.getEnv(PERMISSION_MODE_REMINDER_ENV)) !== false) {
       this._register(new PermissionModeInjection(this, reminder, this.agentState));
     }
@@ -77,13 +78,19 @@ export class AgentPermissionModeService extends Service implements IAgentPermiss
       | undefined;
   }
 
+  private get effectivePinnedMode(): PermissionMode | undefined {
+    const pinned = this.pinnedMode;
+    if (pinned === undefined) return undefined;
+    return permissionModePolicyViolation(this.policy, pinned) === undefined ? pinned : undefined;
+  }
+
   private get hasManagedConstraint(): boolean {
     return this.pinnedMode !== undefined || this.policy.allowedModes !== undefined;
   }
 
   private fallbackMode(): PermissionMode {
-    const preferred = this.pinnedMode ?? 'manual';
-    if (permissionModePolicyViolation(this.policy, preferred) === undefined) return preferred;
+    const pinned = this.effectivePinnedMode;
+    if (pinned !== undefined) return pinned;
     const allowed = this.policy.allowedModes;
     if (allowed !== undefined && allowed.length > 0) return allowed[0]!;
     return 'manual';
@@ -91,7 +98,7 @@ export class AgentPermissionModeService extends Service implements IAgentPermiss
 
   get mode(): PermissionMode {
     const raw = this.agentState.get(permissionModeKey);
-    const violation = permissionModePolicyViolation(this.policy, raw, this.pinnedMode);
+    const violation = permissionModePolicyViolation(this.policy, raw, this.effectivePinnedMode);
     return violation === undefined ? raw : this.fallbackMode();
   }
 
@@ -100,30 +107,36 @@ export class AgentPermissionModeService extends Service implements IAgentPermiss
     const candidate = hasRestored
       ? this.agentState.get(permissionModeKey)
       : (configuredDefault ?? this.agentState.get(permissionModeKey));
-    const violation = permissionModePolicyViolation(this.policy, candidate, this.pinnedMode);
+    const violation = permissionModePolicyViolation(this.policy, candidate, this.effectivePinnedMode);
     if (violation === undefined) {
       if (!hasRestored && configuredDefault !== undefined) this.setMode(configuredDefault);
       return;
     }
     const fallback = this.fallbackMode();
+    const message = `${hasRestored ? 'Restored' : 'Configured'} permission mode "${candidate}" is blocked by managed policy (${violation}); using "${fallback}".`;
+    this.agentState.get(profileManagedFallbackWarningsKey).add(message);
     void this.dispatcher.dispatch(
       new WarningIssued({
         agentId: this.scopeContext.agentId,
         code: 'managed-policy-fallback',
-        message: `${hasRestored ? 'Restored' : 'Configured'} permission mode "${candidate}" is blocked by managed policy (${violation}); using "${fallback}".`,
+        message,
       }),
     );
-    this.setMode(fallback);
+    this.commitMode(fallback);
   }
 
   setMode(mode: PermissionMode): void {
-    const violation = permissionModePolicyViolation(this.policy, mode, this.pinnedMode);
+    const violation = permissionModePolicyViolation(this.policy, mode, this.effectivePinnedMode);
     if (violation !== undefined) {
       throw new Error2(
         ManagedPolicyErrors.codes.MANAGED_POLICY_BLOCKED,
         blockedErrorMessage(violation),
       );
     }
+    this.commitMode(mode);
+  }
+
+  private commitMode(mode: PermissionMode): void {
     const previousMode = this.agentState.get(permissionModeKey);
     const changed = mode !== previousMode;
     if (!changed && this.agentState.get(permissionModeConfiguredKey)) return;

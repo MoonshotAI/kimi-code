@@ -24,7 +24,6 @@ import {
   isPluginAllowedByPolicy,
   modelPolicyViolation,
   permissionModePolicyViolation,
-  stripManagedInstructions,
   withManagedInstructions,
 } from '#/app/managedPolicy/managedPolicy';
 import {
@@ -34,8 +33,8 @@ import {
 import {
   IManagedPolicyTrustChecker,
   createPosixTrustChecker,
-  evaluateWindowsAclResults,
   posixTrustViolation,
+  windowsTrustViolation,
 } from '#/app/managedPolicy/trust';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
@@ -110,20 +109,10 @@ describe('managed policy service', () => {
     };
   }
 
-  it('resolves OS managed roots and ignores KIMI_CODE_MANAGED_DIR', () => {
-    const env = (values: Record<string, string>) => (name: string) => values[name];
-    expect(resolveManagedRoot('darwin', env({}))).toBe('/Library/Application Support/Kimi/Code');
-    expect(resolveManagedRoot('linux', env({}))).toBe('/etc/kimi/code');
-    expect(resolveManagedRoot('win32', env({ ProgramData: 'D:\\ProgramData' }))).toBe(
-      'D:/ProgramData/Kimi/Code',
-    );
-    expect(resolveManagedRoot('win32', env({}))).toBe('C:/ProgramData/Kimi/Code');
-    expect(
-      resolveManagedRoot('darwin', env({ KIMI_CODE_MANAGED_DIR: join(workDir, 'nonexistent') })),
-    ).toBe('/Library/Application Support/Kimi/Code');
-    expect(resolveManagedRoot('linux', env({ KIMI_CODE_MANAGED_DIR: '/custom/managed' }))).toBe(
-      '/etc/kimi/code',
-    );
+  it('resolves fixed OS managed roots without consulting environment variables', () => {
+    expect(resolveManagedRoot('darwin')).toBe('/Library/Application Support/Kimi/Code');
+    expect(resolveManagedRoot('linux')).toBe('/etc/kimi/code');
+    expect(resolveManagedRoot('win32')).toBe('C:/Program Files/Kimi/Code');
   });
 
   it('keeps the OS managed root when KIMI_CODE_MANAGED_DIR points to an empty directory', () => {
@@ -245,6 +234,55 @@ describe('managed policy service', () => {
     ]);
   });
 
+  it('accumulates managed hooks and permission rules across config.toml and config.d fragments', () => {
+    writeManaged(
+      managedDir,
+      'config.toml',
+      [
+        '[[hooks]]',
+        'event = "PreToolUse"',
+        'command = "/usr/local/bin/org-main"',
+        '',
+        '[[permission.rules]]',
+        'decision = "deny"',
+        'pattern = "Bash(rm -rf:*)"',
+      ].join('\n'),
+    );
+    writeManaged(
+      managedDir,
+      'config.d/10-audit.toml',
+      [
+        '[[hooks]]',
+        'event = "PostToolUse"',
+        'command = "/usr/local/bin/org-audit"',
+        '',
+        '[[permission.rules]]',
+        'decision = "ask"',
+        'pattern = "Bash(git push:*)"',
+      ].join('\n'),
+    );
+    writeManaged(
+      managedDir,
+      'config.d/20-extra.toml',
+      [
+        '[[hooks]]',
+        'event = "Stop"',
+        'command = "/usr/local/bin/org-stop"',
+      ].join('\n'),
+    );
+    const { managed } = createServices();
+
+    expect(managed.managedHooks).toEqual([
+      { event: 'PreToolUse', command: '/usr/local/bin/org-main' },
+      { event: 'PostToolUse', command: '/usr/local/bin/org-audit' },
+      { event: 'Stop', command: '/usr/local/bin/org-stop' },
+    ]);
+    expect(managed.managedRules).toEqual([
+      { decision: 'deny', scope: 'managed', pattern: 'Bash(rm -rf:*)' },
+      { decision: 'ask', scope: 'managed', pattern: 'Bash(git push:*)' },
+    ]);
+  });
+
   it('parses policy.toml constraints and ignores unknown keys with diagnostics', () => {
     writeManaged(
       managedDir,
@@ -322,6 +360,7 @@ describe('managed policy service', () => {
   it('still fails closed when known policy.toml fields have invalid types or values', () => {
     for (const content of [
       '[permission]\nallowed_modes = ["invalid-mode"]\n',
+      '[permission]\nallowed_modes = []\n',
       '[mcp]\nallow_managed_only = "yes"\n',
       '[models]\nallowed_models = [""]\n',
       'models = "not-a-table"\n',
@@ -354,6 +393,35 @@ describe('managed policy service', () => {
       [`Ignoring unknown keys in managed policy file ${policyPath}: unknown_section`],
       [],
     ]);
+  });
+
+  it('emits section changes when managed-only configuration domains change on reload', async () => {
+    writeManaged(managedDir, 'config.toml', 'default_model = "org-v1"\n');
+    const { managed, config } = createServices();
+    await config.ready;
+    const changed: Array<{ domain: string; value: unknown }> = [];
+    config.onDidSectionChange((event) => {
+      changed.push({ domain: event.domain, value: event.value });
+    });
+
+    writeManaged(managedDir, 'config.toml', 'default_model = "org-v2"\n');
+    await managed.reload();
+
+    expect(config.get<string>('defaultModel')).toBe('org-v2');
+    expect(changed).toContainEqual({ domain: 'defaultModel', value: 'org-v2' });
+  });
+
+  it('warns when managed default_permission_mode conflicts with policy.toml allowed_modes', () => {
+    writeManaged(managedDir, 'config.toml', 'default_permission_mode = "yolo"\n');
+    const policyPath = writeManaged(
+      managedDir,
+      'policy.toml',
+      '[permission]\nallowed_modes = ["manual", "auto"]\n',
+    );
+    const { managed, config } = createServices();
+    const expected = `Managed default_permission_mode "yolo" conflicts with policy.toml allowed_modes [manual, auto]; using "manual".`;
+    expect(managed.diagnostics).toContainEqual({ severity: 'warning', path: policyPath, message: expected });
+    expect(config.diagnostics().some((item) => item.message === expected)).toBe(true);
   });
 
   it('fails closed with the file path when a trusted file has invalid syntax or schema', () => {
@@ -462,11 +530,10 @@ describe('managed policy service', () => {
     const twice = withManagedInstructions(once, managed.instructions);
     expect(twice).toBe(once);
     expect(twice.startsWith(`Base SP\n\n${MANAGED_INSTRUCTIONS_HEADER}`)).toBe(true);
-    expect(stripManagedInstructions(twice)).toBe('Base SP');
-    expect(withManagedInstructions('Base SP', '')).toBe('Base SP');
+    const customHeading = `Intro\n\n${MANAGED_INSTRUCTIONS_HEADER}\n\nUser authored body.`;
+    expect(withManagedInstructions(customHeading, '')).toBe(customHeading);
     const emptyBase = withManagedInstructions('', managed.instructions);
     expect(withManagedInstructions(emptyBase, managed.instructions)).toBe(emptyBase);
-    expect(stripManagedInstructions(emptyBase)).toBe('');
 
     writeManaged(managedDir, 'rules/30-huge.md', 'x'.repeat(MANAGED_INSTRUCTIONS_MAX_BYTES + 1));
     expect(() => createServices()).toThrow(/exceeds the .* byte limit/);
@@ -613,15 +680,22 @@ describe('managed policy trust and rule helpers', () => {
     expect(posixTrustViolation({ ...base, mode: 0o100755, uid: 501 }, 'file', 501)).toBeUndefined();
   });
 
-  it('treats missing Windows ACL rows as untrusted', () => {
-    const trusted = evaluateWindowsAclResults(['a', 'b'], JSON.stringify([{ path: 'a', reason: null }]));
-    expect(trusted.has('a')).toBe(false);
-    expect(trusted.get('b')).toMatch(/no result/);
-    const denied = evaluateWindowsAclResults(
-      ['a'],
-      JSON.stringify([{ path: 'a', reason: 'grants write access to non-admin principal S-1-5-32-545' }]),
+  it('relies on Program Files permissions on Windows and rejects links or reparse points without spawning processes', () => {
+    const file = {
+      isSymbolicLink: () => false,
+      isFile: () => true,
+      isDirectory: () => false,
+      uid: 0,
+      mode: 0o100644,
+    } as Parameters<typeof windowsTrustViolation>[0];
+    const dir = { ...file, isFile: () => false, isDirectory: () => true };
+    expect(windowsTrustViolation(file, 'file')).toBeUndefined();
+    expect(windowsTrustViolation(dir, 'directory')).toBeUndefined();
+    expect(windowsTrustViolation({ ...file, isSymbolicLink: () => true }, 'file')).toMatch(
+      /symbolic links or reparse points/,
     );
-    expect(denied.get('a')).toMatch(/S-1-5-32-545/);
+    expect(windowsTrustViolation(file, 'directory')).toMatch(/not a directory/);
+    expect(windowsTrustViolation(dir, 'file')).toMatch(/not a regular file/);
   });
 
   it('evaluates model and permission mode policy constraints', () => {

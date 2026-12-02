@@ -297,6 +297,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
           input.trust,
           input.acquireWorkdir,
           input.onDispose,
+          input.managedPluginAgentProfiles,
         ),
       },
     );

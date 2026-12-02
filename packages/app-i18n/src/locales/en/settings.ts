@@ -111,6 +111,8 @@ export default {
     official: 'Official',
     curated: 'Curated',
     custom: 'Custom',
+    managed: 'Managed',
+    managedReadonly: 'Managed by your organization (read-only)',
     installed: 'Installed',
     install: 'Install',
     installing: 'Installing…',

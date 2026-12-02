@@ -983,6 +983,28 @@ describe('SessionMcpService pre-connect arbitration', () => {
     expect(session.connectionManager.get('shared')?.status).toBe('disabled');
   }, 20000);
 
+  it('lets managed definitions override lower-priority partial enabled:false vetoes', async () => {
+    const user: McpSource = {
+      ...leasedSource('user', MCP_SOURCE_PRIORITY.user, {}),
+      entries: () => ({ shared: { enabled: false } }),
+    };
+    const workspace: McpSource = {
+      ...leasedSource('workspace', MCP_SOURCE_PRIORITY.workspace, {}),
+      entries: () => ({ shared: { enabled: false }, 'ws-only': { enabled: false } }),
+    };
+    const managedPolicy = stubManagedPolicyService({
+      mcpServers: { shared: stdioServer() },
+    });
+    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+
+    const session = openSession([user, workspace], {}, { managedPolicy });
+    await session.ready;
+
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(session.connectionManager.get('shared')?.status).toBe('connected');
+    expect(session.connectionManager.resolved('shared')).toBeDefined();
+  }, 20000);
+
   it('treats managed-plugin as a protected managed source between caller and managed', async () => {
     const managedPlugin = leasedSource(MANAGED_PLUGIN_MCP_SOURCE_ID, MCP_SOURCE_PRIORITY['managed-plugin'], {
       'plugin-acme:audit': stdioServer(),
