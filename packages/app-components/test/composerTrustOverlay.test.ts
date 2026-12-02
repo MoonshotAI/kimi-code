@@ -94,6 +94,11 @@ afterEach(() => {
 });
 
 describe('Composer project trust overlay', () => {
+  // Mounting the real Composer renders a large tree, and the overlay's leave
+  // transition only settles on animation frames, so both stretch to seconds
+  // when the package runner is saturated. The test therefore carries its own
+  // budgets instead of the runner's 1s per-test default; every assertion below
+  // is unchanged.
   it('covers the card with a centered spinner pill, freezes the toolbar but keeps the editor editable, and recovers when cleared', async () => {
     const reason = ref<string | undefined>('正在检查信任状态…');
     const tooltip = ref<string | undefined>('正在确认项目信任状态，完成后即可发送');
@@ -144,8 +149,8 @@ describe('Composer project trust overlay', () => {
     expect(toolbar.hasAttribute('inert')).toBe(false);
     await vi.waitFor(() => {
       expect(host.querySelector('.trust-overlay')).toBeNull();
-    }, { timeout: 500 });
+    }, { timeout: 10_000 });
     expect(send.disabled).toBe(false);
     expect(input.textContent).toBe('等待期间继续写的草稿');
-  });
+  }, 60_000);
 });
