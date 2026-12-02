@@ -3,6 +3,8 @@ import { mkdir, open, rename, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 export const MAIN_LOG_PENDING_MAX = 1000;
+const RETRY_INITIAL_DELAY_MS = 1_000;
+const RETRY_MAX_DELAY_MS = 30_000;
 
 interface MainLogWriterOptions {
   readonly path: string;
@@ -10,6 +12,7 @@ interface MainLogWriterOptions {
   readonly rotatedFiles: number;
   readonly append?: (path: string, body: string, onAppended: () => void) => Promise<void>;
   readonly onSettled?: (written: boolean) => void;
+  readonly retryInitialDelayMs?: number;
 }
 
 interface ActiveBatch {
@@ -65,12 +68,15 @@ export class MainLogWriter {
   private active: ActiveBatch | null = null;
   private dropped = 0;
   private writeFailed = false;
+  private retryDelayMs: number;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private drainPromise: Promise<boolean> | null = null;
 
   constructor(
     private readonly options: MainLogWriterOptions,
   ) {
     this.append = options.append ?? appendDurably;
+    this.retryDelayMs = options.retryInitialDelayMs ?? RETRY_INITIAL_DELAY_MS;
   }
 
   enqueue(line: string): void {
@@ -87,10 +93,12 @@ export class MainLogWriter {
   }
 
   flush(): Promise<boolean> {
+    this.clearRetry();
     return this.startDrain();
   }
 
   flushSync(): void {
+    this.clearRetry();
     try {
       let lines: string[];
       if (this.active === null) {
@@ -118,16 +126,16 @@ export class MainLogWriter {
       let currentBytes = this.fileSizeSync();
       for (const line of lines) {
         const bytes = Buffer.byteLength(line, 'utf-8');
-        if (currentBytes > 0 && currentBytes + bytes > this.options.maxBytes) {
-          this.rotateSync();
+        if (
+          currentBytes > 0 &&
+          currentBytes + bytes > this.options.maxBytes &&
+          this.tryRotateSync()
+        ) {
           currentBytes = 0;
         }
         appendFileSync(this.options.path, line);
         currentBytes += bytes;
-        if (currentBytes >= this.options.maxBytes) {
-          this.rotateSync();
-          currentBytes = 0;
-        }
+        if (currentBytes >= this.options.maxBytes && this.tryRotateSync()) currentBytes = 0;
       }
       this.pending = [];
       this.active = null;
@@ -137,6 +145,7 @@ export class MainLogWriter {
 
   private startDrain(): Promise<boolean> {
     if (this.drainPromise !== null) return this.drainPromise;
+    if (this.retryTimer !== null) return Promise.resolve(false);
     if (this.pending.length === 0 && this.dropped === 0) return Promise.resolve(true);
     const tracked = this.drain().finally(() => {
       this.drainPromise = null;
@@ -164,6 +173,7 @@ export class MainLogWriter {
         if (currentBytes >= this.options.maxBytes) await this.rotate();
       }
       this.writeFailed = false;
+      this.retryDelayMs = this.options.retryInitialDelayMs ?? RETRY_INITIAL_DELAY_MS;
       this.options.onSettled?.(true);
       return true;
     } catch {
@@ -175,8 +185,26 @@ export class MainLogWriter {
       }
       this.writeFailed = true;
       this.options.onSettled?.(false);
+      this.scheduleRetry();
       return false;
     }
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer === null) return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+  }
+
+  private scheduleRetry(): void {
+    if (this.retryTimer !== null || (this.pending.length === 0 && this.dropped === 0)) return;
+    const delay = this.retryDelayMs;
+    this.retryDelayMs = Math.min(delay * 2, RETRY_MAX_DELAY_MS);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      void this.startDrain();
+    }, delay);
+    this.retryTimer.unref?.();
   }
 
   private async nextBatch(currentBytes: number): Promise<ActiveBatch> {
@@ -223,6 +251,15 @@ export class MainLogWriter {
       return statSync(this.options.path).size;
     } catch {
       return 0;
+    }
+  }
+
+  private tryRotateSync(): boolean {
+    try {
+      this.rotateSync();
+      return true;
+    } catch {
+      return false;
     }
   }
 
