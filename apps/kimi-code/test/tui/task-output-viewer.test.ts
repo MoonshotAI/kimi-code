@@ -315,6 +315,29 @@ describe('TaskOutputViewer — mouse', () => {
     expect(closed).toBe(1);
   });
 
+  it('ignores a right-click on a footer hint', () => {
+    let closed = 0;
+    const viewer = makeViewer({
+      output: 'one\ntwo',
+      rows: 20,
+      onClose: () => {
+        closed += 1;
+      },
+    });
+    viewer.focused = true;
+    pastSettlingWindow();
+    const lines = viewer.render(120).map(strip);
+    const footerRow = lines.length - 1;
+    const column = lines[footerRow]!.indexOf('cancel');
+
+    viewer.handleMouse({
+      ...mouse('click', footerRow, undefined, column + 1),
+      button: 'right',
+    });
+
+    expect(closed).toBe(0);
+  });
+
   it('only hands over the keyboard on the first click, never acting on it', () => {
     let closed = 0;
     const viewer = makeViewer({

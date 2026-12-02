@@ -161,6 +161,7 @@ export abstract class FramedScrollViewer implements Component, Focusable {
     if (footerIndex !== undefined && (event.type === 'press' || event.type === 'click')) {
       const handoff = this.mouse.handoff(event);
       if (handoff !== undefined) return mouseDispatch(this, event, handoff);
+      if (event.button !== 'left') return undefined;
       if (event.type === 'press') {
         this.setHoveredFooter(footerIndex);
         return mouseDispatch(this, event, { handled: true, render: true });

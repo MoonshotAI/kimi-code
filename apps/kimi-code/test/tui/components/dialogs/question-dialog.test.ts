@@ -698,6 +698,32 @@ describe('QuestionDialogComponent', () => {
       expect(strip(dialog.render(80).join('\n'))).toContain('Q2?');
     });
 
+    it('does not switch tabs on a right-click', () => {
+      const pending = makePending([
+        { question: 'Q1?', multi_select: false, options: [{ label: 'A1' }] },
+        {
+          question: 'Q2?',
+          header: 'SecondTab',
+          multi_select: false,
+          options: [{ label: 'A2' }],
+        },
+      ]);
+      const { dialog } = makeDialog(pending);
+      pastSettlingWindow();
+
+      const rows = dialog.render(80).map(strip);
+      const tabRow = rows.findIndex((line) => line.includes('(○) SecondTab'));
+      const column = rows[tabRow]!.indexOf('SecondTab');
+      dialog.handleMouse({
+        ...mouse('click', tabRow, undefined, column + 1),
+        button: 'right',
+      });
+
+      const after = strip(dialog.render(80).join('\n'));
+      expect(after).toContain('Q1?');
+      expect(after).not.toContain('Q2?');
+    });
+
     it('runs a submit action when its row is clicked', () => {
       const pending = makePending([
         { question: 'Q?', multi_select: false, options: [{ label: 'A' }] },

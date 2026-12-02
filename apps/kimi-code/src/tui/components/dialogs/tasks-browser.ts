@@ -211,7 +211,9 @@ export class TasksPanelComponent extends Container implements Focusable {
     this.ensureList(this.visibleTasks());
 
     if (event.y === this.tabRow) {
-      if (this.pendingStopTaskId !== undefined) this.pendingStopTaskId = undefined;
+      if (event.type === 'press' || event.type === 'click' || event.type === 'wheel') {
+        if (this.pendingStopTaskId !== undefined) this.pendingStopTaskId = undefined;
+      }
       if (event.type === 'wheel') {
         const delta = event.wheelDelta ?? 0;
         if (delta === 0) return mouseDispatch(this, event, { handled: true });
@@ -219,6 +221,7 @@ export class TasksPanelComponent extends Container implements Focusable {
         return mouseDispatch(this, event, { handled: true, render: true });
       }
       if (event.type === 'press' || event.type === 'click') {
+        if (event.button !== 'left') return mouseDispatch(this, event, { handled: true });
         const span = this.tabSpans.find(
           (candidate) => event.x >= candidate.start && event.x < candidate.end,
         );
@@ -231,6 +234,7 @@ export class TasksPanelComponent extends Container implements Focusable {
     }
 
     if (event.y === this.hintRow && (event.type === 'press' || event.type === 'click')) {
+      if (event.button !== 'left') return mouseDispatch(this, event, { handled: true });
       const span = this.hintSpans.find(
         (candidate) => event.x >= candidate.start && event.x < candidate.end,
       );

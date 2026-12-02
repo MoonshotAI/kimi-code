@@ -382,6 +382,7 @@ export class QuestionDialogComponent extends DockSection implements Focusable {
           return { handled: true, render: this.currentTab !== before };
         }
         if ((event.type === 'press' || event.type === 'click') && event.y === this.tabRow) {
+          if (event.button !== 'left') return undefined;
           const span = this.tabSpans.find(
             (candidate) => event.x >= candidate.start && event.x < candidate.end,
           );

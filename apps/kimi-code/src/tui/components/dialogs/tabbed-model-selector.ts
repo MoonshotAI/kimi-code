@@ -153,6 +153,7 @@ export class TabbedModelSelectorComponent extends DockSection implements Focusab
       }
       if (event.type !== 'press' && event.type !== 'click') return undefined;
       if (event.y !== this.tabStripRow) return undefined;
+      if (event.button !== 'left') return undefined;
       const span = this.tabSpans.find(
         (candidate) => event.x >= candidate.start && event.x < candidate.end,
       );

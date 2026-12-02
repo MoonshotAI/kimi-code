@@ -897,6 +897,88 @@ describe('TasksPanelComponent — mouse', () => {
     expect(onStop).not.toHaveBeenCalled();
     expect(panel.render(120).map(strip).join('\n')).not.toContain('Stop?');
   });
+
+  it('ignores right-clicks on the tab and hint bars', () => {
+    const onRefresh = mock();
+    const onTabChange = mock();
+    const onStop = mock();
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-running', status: 'running' })],
+      selectedTaskId: 'bash-running',
+      onRefresh,
+      onTabChange,
+      onStop,
+    });
+    panel.focused = true;
+    const rows = panel.render(120).map(strip);
+
+    const refreshRow = rowContaining(rows, 'refresh');
+    panel.handleMouse({
+      ...mouse('click', refreshRow, undefined, columnOf(rows[refreshRow], 'refresh') + 1),
+      button: 'right',
+    });
+    expect(onRefresh).not.toHaveBeenCalled();
+
+    const tabRow = rowContaining(rows, 'Finished');
+    panel.handleMouse({
+      ...mouse('click', tabRow, undefined, columnOf(rows[tabRow], 'Finished') + 1),
+      button: 'right',
+    });
+    expect(onTabChange).not.toHaveBeenCalled();
+
+    const stopRow = rowContaining(rows, 'stop', 'refresh');
+    panel.handleMouse({
+      ...mouse('click', stopRow, undefined, columnOf(rows[stopRow], 'stop') + 1),
+      button: 'right',
+    });
+    expect(onStop).not.toHaveBeenCalled();
+    expect(panel.render(120).map(strip).join('\n')).not.toContain('Stop?');
+  });
+
+  it('keeps an armed stop when the pointer only hovers the tab strip', () => {
+    const onStop = mock();
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-running', status: 'running' })],
+      selectedTaskId: 'bash-running',
+      onStop,
+    });
+    panel.focused = true;
+    panel.handleInput('s');
+
+    let rows = panel.render(120).map(strip);
+    const tabRow = rowContaining(rows, 'Finished');
+    panel.handleMouse(mouse('move', tabRow, undefined, columnOf(rows[tabRow], 'Finished') + 1));
+
+    rows = panel.render(120).map(strip);
+    expect(rows.join('\n')).toContain('Stop?');
+    const confirmRow = rowContaining(rows, 'confirm');
+    panel.handleMouse(
+      mouse('click', confirmRow, undefined, columnOf(rows[confirmRow], 'confirm') + 1),
+    );
+    expect(onStop).toHaveBeenCalledWith('bash-running');
+  });
+
+  it('ignores a right-click on the armed confirm span', () => {
+    const onStop = mock();
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-running', status: 'running' })],
+      selectedTaskId: 'bash-running',
+      onStop,
+    });
+    panel.focused = true;
+    panel.handleInput('s');
+    const rows = panel.render(120).map(strip);
+    const confirmRow = rowContaining(rows, 'confirm');
+    expect(confirmRow).toBeGreaterThan(0);
+
+    panel.handleMouse({
+      ...mouse('click', confirmRow, undefined, columnOf(rows[confirmRow], 'confirm') + 1),
+      button: 'right',
+    });
+
+    expect(onStop).not.toHaveBeenCalled();
+    expect(panel.render(120).map(strip).join('\n')).toContain('Stop?');
+  });
 });
 
 describe('TasksPanelComponent — tight height and selection sync', () => {
