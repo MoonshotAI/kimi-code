@@ -113,9 +113,6 @@ const branchTooltip = computed(() => {
         <Badge v-if="row.primary && showPrimaryBadge" class="sif-primary" size="sm" variant="soft">{{ t('header.sessionInfoPrimary') }}</Badge>
         <Icon class="sif-chevron" :class="{ collapsed: !expanded }" name="chevron-down" size="sm" />
       </button>
-      <span v-if="$slots['heading-action']" class="sif-head-action">
-        <slot name="heading-action" />
-      </span>
     </div>
 
     <div v-if="expanded && loading && !missing" class="sif-loading" role="status">
@@ -238,7 +235,6 @@ const branchTooltip = computed(() => {
 .sif-chevron { flex: none; color: var(--color-text-faint); transition: transform var(--duration-fast) var(--ease-out); }
 .sif-chevron.collapsed { transform: rotate(-90deg); }
 .sif-primary { flex: none; }
-.sif-head-action { flex: none; display: inline-flex; align-items: center; margin-left: auto; }
 .sif-loading { padding: var(--space-1) 0 var(--space-3); }
 .sif-skeleton { display: grid; gap: var(--space-2); }
 .sif-skeleton :deep(.ui-skeleton) { background: var(--color-surface); }

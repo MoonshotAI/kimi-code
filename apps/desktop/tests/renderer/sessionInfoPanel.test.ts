@@ -44,7 +44,6 @@ const store = vi.hoisted(() => ({
   unobserveContext: vi.fn(),
   refresh: vi.fn(),
   refreshing: vi.fn(),
-  refreshError: vi.fn(),
 }));
 
 const sessionState = vi.hoisted(() => ({
@@ -77,7 +76,6 @@ beforeEach(() => {
   store.unobserve.mockReset();
   store.refresh.mockReset();
   store.refreshing.mockReset().mockReturnValue(false);
-  store.refreshError.mockReset().mockReturnValue(null);
   sessionState.sessions = [];
   sessionState.fsHome = null;
   store.unobserveContext.mockReset();
@@ -647,6 +645,29 @@ describe('SessionInfoPanel', () => {
     expect(el.querySelector('[data-folder="/repo/b"] .sif-primary')).toBeNull();
   });
 
+  it('keeps the same trailing-chevron header on every folder without a manual refresh action', async () => {
+    store.refreshing.mockReturnValue(true);
+    const el = await mountPanel([
+      readyRow(),
+      { ...readyRow(), path: '/repo/b', primary: false },
+      { ...readyRow(), path: '/repo/c', primary: false, state: { status: 'error', output: 'git status timed out' } },
+    ]);
+
+    for (const folder of ['/repo/a', '/repo/b', '/repo/c']) {
+      const head = el.querySelector(`[data-folder="${folder}"] .sif-head`)!;
+      expect(head.children).toHaveLength(1);
+      const heading = head.firstElementChild!;
+      expect(heading.classList.contains('sif-heading')).toBe(true);
+      expect(heading.lastElementChild?.classList.contains('sif-chevron')).toBe(true);
+    }
+    el.querySelector<HTMLButtonElement>('[data-folder="/repo/c"] .sif-heading')!.click();
+    await nextTick();
+    expect(el.querySelector('[data-folder="/repo/c"] .sif-error')).not.toBeNull();
+    expect(el.querySelector('.si-refresh')).toBeNull();
+    expect(el.querySelector('.si-refresh-error')).toBeNull();
+    expect(el.querySelector('.sif-head-action')).toBeNull();
+  });
+
   it('shows worktree information only on the main directory of a worktree session', async () => {
     sessionState.sessions = [worktreeSession()];
     const el = await mountPanel([readyRow(), { ...readyRow(), path: '/project', primary: false }]);
@@ -657,38 +678,6 @@ describe('SessionInfoPanel', () => {
     await nextTick();
     expect(el.querySelector('[data-folder="/project"] .sif-created')).toBeNull();
     expect(el.querySelector('[data-folder="/project"] .sif-primary')).toBeNull();
-  });
-
-  it('refreshes every directory from the main directory title row', async () => {
-    const el = await mountPanel([readyRow(), { ...readyRow(), path: '/repo/b', primary: false }]);
-
-    expect(el.querySelectorAll('.si-refresh')).toHaveLength(1);
-    const button = el.querySelector<HTMLButtonElement>('[data-folder="/repo/a"] .sif-head .si-refresh')!;
-    expect(button.classList.contains('spinning')).toBe(false);
-    button.click();
-    expect(store.refresh).toHaveBeenCalledExactlyOnceWith('s1');
-  });
-
-  it('rotates the icon and reports busy while refreshing', async () => {
-    store.refreshing.mockReturnValue(true);
-    const el = await mountPanel();
-
-    expect(el.querySelector('.si-refresh')?.classList.contains('spinning')).toBe(true);
-    expect(el.querySelector('.si-refresh')?.getAttribute('aria-busy')).toBe('true');
-  });
-
-  it('replaces the refresh button with a warning that explains a failed refresh', async () => {
-    store.refreshError.mockReturnValue({ output: 'git status timed out' });
-    const el = await mountPanel();
-
-    expect(el.querySelector('.si-refresh')).toBeNull();
-    expect(el.querySelector('.sif-branch')?.textContent).toBe('feat/session-info');
-    const element = await openPopover('.si-refresh-error');
-    expect(element.querySelector('.sip-title')?.textContent).toBe('状态未更新');
-    expect(element.querySelector('.sip-body')?.textContent).toBe('刷新超时，以下为上次更新的数据。');
-    expect(element.querySelector('.sip-output')?.textContent).toBe('git status timed out');
-    element.querySelector<HTMLButtonElement>('.sip-retry')!.click();
-    expect(store.refresh).toHaveBeenCalledExactlyOnceWith('s1');
   });
 
   it('leaves only Browser under Open In when the worktree is missing', async () => {
