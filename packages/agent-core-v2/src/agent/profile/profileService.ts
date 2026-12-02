@@ -363,6 +363,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       activeToolNames: snapshot.activeToolNames,
       disallowedTools: snapshot.disallowedTools ?? [],
       subagents: snapshot.subagents,
+      managedInstructions: snapshot.managedInstructions,
     };
   }
 
@@ -462,6 +463,10 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       activeToolNames: profile.tools,
       disallowedTools: profile.disallowedTools ?? [],
       subagents: this.bindSubagents(profile.name, profile.subagents),
+      managedInstructions:
+        current?.profileName !== undefined
+          ? current.managedInstructions
+          : this.managedPolicy?.instructions || undefined,
     };
     if (updateDefault) {
       this.defaultBinding = snapshot;
@@ -574,6 +579,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       subagents: snapshot.subagents === undefined ? undefined : [...snapshot.subagents],
       environmentDisclosure: snapshot.environmentDisclosure,
       renderGeneration: snapshot.renderGeneration,
+      managedInstructions: snapshot.managedInstructions,
     };
   }
 

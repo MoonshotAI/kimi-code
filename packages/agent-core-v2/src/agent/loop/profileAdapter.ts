@@ -125,6 +125,7 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
       activeToolNames: profile.activeToolNames,
       disallowedTools: profile.disallowedTools ?? [],
       subagents: profile.subagents,
+      managedInstructions: profile.managedInstructions,
     });
     const dispatched = this.dispatcher.dispatch(event);
     this.state = { profile: reduceLoopProfileBind(this.state.profile, event), bound: true };

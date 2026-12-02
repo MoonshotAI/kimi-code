@@ -647,6 +647,7 @@ interface ProfileBindPayload {
   activeToolNames?: string[];
   disallowedTools: string[];
   subagents?: string[];
+  managedInstructions?: string;
 }
 
 /**

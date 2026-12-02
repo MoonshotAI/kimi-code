@@ -20,6 +20,7 @@ const profileBindSchema = z.object({
   activeToolNames: z.array(z.string()).readonly().optional(),
   disallowedTools: z.array(z.string()).readonly(),
   subagents: z.array(z.string()).readonly().optional(),
+  managedInstructions: z.string().optional(),
 });
 
 export class ProfileBind extends AgentEvent2<z.infer<typeof profileBindSchema>> {
@@ -39,6 +40,7 @@ export interface ProfileBind {
   readonly activeToolNames?: readonly string[];
   readonly disallowedTools: readonly string[];
   readonly subagents?: readonly string[];
+  readonly managedInstructions?: string;
 }
 
 const configUpdateSchema = z.object({
@@ -145,6 +147,7 @@ export function reduceLoopProfileBind(
     activeToolNames: event.activeToolNames,
     disallowedTools: event.disallowedTools,
     subagents: event.subagents,
+    managedInstructions: event.managedInstructions,
   };
 }
 

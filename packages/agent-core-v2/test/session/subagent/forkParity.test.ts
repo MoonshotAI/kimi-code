@@ -35,6 +35,7 @@ import { WAIT_FOR_FLAG_ID } from '#/agent/tools/task/task-wait/flag';
 import { IWebSearchProviderService } from '#/app/auth/webSearch/webSearch';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
+import { IManagedPolicyService, MANAGED_INSTRUCTIONS_HEADER } from '#/app/managedPolicy/managedPolicy';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { ISessionBtwService } from '#/features/btw/btw';
 import { TOWER_WORKER_PROFILE } from '#/features/tower/tower';
@@ -62,6 +63,7 @@ import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { startEchoHttpMcpServer } from '../../mcpCore/stubs';
 import { held, reply, say } from '@moonshot-ai/testkit/model';
 import { stubFlag } from '../../app/flag/stubs';
+import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 
 class ScopedAppendLogStore implements IAppendLogStore {
@@ -194,10 +196,12 @@ describe('subagent task reminders and btw request parity', () => {
     flags: IFlagService = stubFlag(true),
     telemetry: TelemetryRecord[] = [],
     requester?: MockProvider,
+    managedPolicy?: IManagedPolicyService,
   ): void {
     store = new ScopedAppendLogStore();
     ctx = testAgent(
       requester === undefined ? [] : llmGenerateServices(requester),
+      managedPolicy === undefined ? [] : appService(IManagedPolicyService, managedPolicy),
       appService(IAppendLogStore, store),
       appService(IFlagService, flags),
       appService(IWebSearchProviderService, {
@@ -454,6 +458,35 @@ describe('subagent task reminders and btw request parity', () => {
     expect(childReq.tools).toEqual(parentReq.tools);
     expect(childReq.systemPrompt).toBe(parentReq.systemPrompt);
     expect(childReq.history.slice(0, parentReq.history.length)).toEqual(parentReq.history);
+    expect(ctx.llmCalls).toHaveLength(3);
+  });
+
+  it('keeps btw on the main system prompt and history after the managed instructions change', async () => {
+    const instructionsFor = (version: string): string =>
+      `${MANAGED_INSTRUCTIONS_HEADER}\n\n## AGENTS.md\n\nOrg baseline ${version}.`;
+    let instructions = instructionsFor('v1');
+    createSubagentTestCtx(stubFlag(true), [], undefined, {
+      ...stubManagedPolicyService(),
+      get instructions() {
+        return instructions;
+      },
+    });
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+    const lifecycle = ctx.get(IAgentLifecycleService);
+    const main = lifecycle.handleOf('main')!;
+    await runPrompt(main, 'first');
+    instructions = instructionsFor('v2');
+    await runPrompt(main, 'second');
+    const childId = await ctx.get(ISessionBtwService).start();
+    await runPrompt(lifecycle.handleOf(childId)!, 'side question');
+
+    const [first, second, side] = ctx.llmCalls;
+    expect(first!.systemPrompt).toContain('Org baseline v1.');
+    expect(second!.systemPrompt).toBe(first!.systemPrompt);
+    expect(JSON.stringify(second!.history)).toContain('Org baseline v2.');
+    expect(side!.systemPrompt).toBe(second!.systemPrompt);
+    expect(side!.history.slice(0, second!.history.length)).toEqual(second!.history);
+    expect(JSON.stringify(side!.history.slice(second!.history.length))).not.toContain('Org baseline v2.');
     expect(ctx.llmCalls).toHaveLength(3);
   });
 

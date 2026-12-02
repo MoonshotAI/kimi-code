@@ -379,6 +379,33 @@ entries:
         test: packages/node-sdk/test/worktree-session-move.test.ts
     gap: Needs a workspace.git setup and a worktree action on TUI.
 
+  - id: E8
+    operation: An administrator changes or withdraws the organization-managed instructions in the middle of a session, or while it is closed
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/app/managedPolicy/managedDelivery.test.ts
+        case: keeps the prompt cache and reminds a running session when the managed instructions change, also after a resume
+      - kind: engine
+        test: packages/agent-core-v2/test/app/managedPolicy/managedDelivery.test.ts
+        case: keeps the prompt cache and reminds the model when the managed instructions changed while the session was closed
+      - kind: engine
+        test: packages/agent-core-v2/test/app/managedPolicy/managedDelivery.test.ts
+        case: reminds the model at the next step when the managed instructions change during a turn
+      - kind: engine
+        test: packages/agent-core-v2/test/app/managedPolicy/managedDelivery.test.ts
+        case: tells the model when the managed instructions are withdrawn without breaking the prompt cache
+      - kind: engine
+        test: packages/agent-core-v2/test/app/managedPolicy/managedDelivery.test.ts
+        case: delivers managed plugin system prompts as privileged instructions and reminds the model when they change
+      - kind: engine
+        test: packages/agent-core-v2/test/app/managedPolicy/managedDelivery.test.ts
+        case: keeps the system prompt through compaction and reminds the model again when the summary drops the update
+      - kind: engine
+        test: packages/agent-core-v2/test/session/subagent/forkParity.test.ts
+        case: keeps btw on the main system prompt and history after the managed instructions change
+    gap: The product reads the managed policy only from a fixed system directory that must be owned by an administrator, so a scenario cannot install one into its own home. Add the E2E scenario once the product can point the managed policy root at a test directory.
+
   - id: F1
     operation: Two clients follow the same session
     promise: keeps

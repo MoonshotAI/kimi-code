@@ -53,6 +53,7 @@ export interface ProfileData extends AgentConfigData {
   readonly subagents?: readonly string[];
   readonly environmentDisclosure?: EnvironmentDisclosureSnapshot;
   readonly renderGeneration?: number;
+  readonly managedInstructions?: string;
 }
 
 export type ProfileUpdateData = Partial<{
@@ -77,6 +78,7 @@ export interface ProfileBindingSnapshot {
   readonly activeToolNames?: readonly string[];
   readonly disallowedTools?: readonly string[];
   readonly subagents?: readonly string[];
+  readonly managedInstructions?: string;
 }
 
 export interface ProfileServiceOptions {

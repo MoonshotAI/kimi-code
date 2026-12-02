@@ -780,7 +780,7 @@ This path is fixed per operating system and cannot be changed through environmen
 
 Configuration values from the managed `config.toml` and `config.d/*.toml` override the user `config.toml`, environment-variable overrides, and runtime settings. Two sections are additive instead of replacing user arrays: `[[hooks]]` run before user and plugin hooks, and `[[permission.rules]]` are evaluated before all other permission rules.
 
-Managed `AGENTS.md` and `rules/*.md` (up to 64 KB combined) are appended at request time to every main-agent and subagent turn; internal operations such as context compaction and session-title generation skip them. They are never baked into the saved session snapshot, so editing them takes effect on the next turn and when resuming an older session.
+Managed `AGENTS.md` and `rules/*.md` (up to 64 KB combined) are appended to the end of the system prompt of the main agent or a subagent when that agent is first bound to its profile, and recorded in the session snapshot; context compaction shares that system prompt, while internal operations such as session-title generation skip them. When they are edited during a session, or while a session is closed, the next request tells the model the current instructions in a reminder and leaves the system prompt unchanged.
 
 Servers in `mcp.json` join session startup as the read-only `managed` source, even when the project is untrusted, and cannot be disabled or overwritten by users. A same-named server from a lower-priority source does not start; setting an entry to `{ "enabled": false }` blocks that server name across all other sources. Relative `cwd` values for `stdio` servers resolve against the managed root directory.
 

@@ -314,7 +314,10 @@ describe('managed policy enforcement and resume realignment', () => {
         await resumed.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
         await resumed.untilTurnEnd();
         const outbound = model.requests('main')[0]!;
-        expect(outbound.view.system).toContain('Current org policy.');
+        expect(outbound.view.system).not.toContain('Current org policy.');
+        expect(outbound.remindersSinceReply).toContainEqual(
+          expect.stringContaining('Current org policy.'),
+        );
       });
     });
   });

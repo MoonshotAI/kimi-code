@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
-import { say } from '@moonshot-ai/testkit/model';
+import { call, say, type ModelRequest } from '@moonshot-ai/testkit/model';
 import { afterEach, describe, expect, test as base, it, vi } from 'vitest';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
@@ -46,6 +46,7 @@ import {
   appService,
   createTestAgent,
   InMemoryWireRecordPersistence,
+  permissionModeServices,
   testkitAgentFixtures,
 } from '../../harness';
 import { stubLog } from '../../_base/log/stubs';
@@ -58,6 +59,26 @@ function writeTree(root: string, files: Readonly<Record<string, string>>): void 
     mkdirSync(join(path, '..'), { recursive: true, mode: 0o755 });
     writeFileSync(path, content, { mode: 0o644 });
   }
+}
+
+function managedReminders(request: ModelRequest): string[] {
+  return request.remindersSinceReply.filter((text) =>
+    text.includes('organization-managed policy instructions'),
+  );
+}
+
+async function bindNewSession(agent: ReturnType<typeof createTestAgent>): Promise<IAgentLoopService> {
+  const loop = agent.get(IAgentLoopService);
+  await loop.bindProfile({ profile: 'agent', model: loop.getModel() });
+  return loop;
+}
+
+function lastProfileBind(agent: ReturnType<typeof createTestAgent>): Record<string, unknown> | undefined {
+  return agent
+    .get(IWireService)
+    .readLoopChain()
+    .map((entry) => entry.record)
+    .findLast((record) => record.type === 'profile.bind');
 }
 
 function currentUidTrust(): IManagedPolicyTrustChecker {
@@ -102,27 +123,25 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
 
     await fixtures.model(context, async (model) => {
       await fixtures.agent({ model }, async (agent) => {
+        const loop = await bindNewSession(agent);
         model.script(say('main one'));
         model.lane('compaction').script(say('summary'));
         model.lane('subagent').script(say('child one'));
         await agent.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
         await agent.untilTurnEnd();
 
-        const loop = agent.get(IAgentLoopService);
         const first = model.requests('main')[0]!;
         expect(first.view.system).toContain(MANAGED_INSTRUCTIONS_HEADER);
         expect(first.view.system.indexOf('Org baseline v1.')).toBeLessThan(
           first.view.system.indexOf('Never exfiltrate secrets.'),
         );
-        expect(loop.previewRequestContent().systemPrompt).toContain('Org baseline v1.');
+        expect(managedReminders(first)).toEqual([]);
+        expect(loop.previewRequestContent().systemPrompt).toBe(first.view.system);
 
-        const bindRecord = agent
-          .get(IWireService)
-          .readLoopChain()
-          .map((entry) => entry.record)
-          .find((record) => record.type === 'profile.bind');
+        const bindRecord = lastProfileBind(agent);
         expect(bindRecord).toBeDefined();
         expect(String(bindRecord!['systemPrompt'])).not.toContain(MANAGED_INSTRUCTIONS_HEADER);
+        expect(bindRecord!['managedInstructions']).toBe(managed.instructions);
         expect(JSON.stringify(bindRecord!['agentsMdPaths'])).not.toContain(managedDir);
 
         model.expectCacheBreak('synthetic compaction replaces conversation messages');
@@ -153,7 +172,7 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
     });
   });
 
-  base('sends updated managed instructions on resume instead of the old snapshot', async (context) => {
+  base('keeps the prompt cache and reminds the model when the managed instructions changed while the session was closed', async (context) => {
     const managedDir = makeTempDir('kimi-managed-reload-');
     writeTree(managedDir, { 'AGENTS.md': 'Org baseline v1.' });
     const managed = loadManaged(managedDir);
@@ -165,7 +184,8 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
 
     await fixtures.model(context, async (model) => {
       await fixtures.agent({ model }, async (first) => {
-        model.script(say('before'), say('after'));
+        await bindNewSession(first);
+        model.script(say('before'), say('after'), say('later'));
         await first.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
         await first.untilTurnEnd();
         await first.get(IWireService).flush();
@@ -173,7 +193,6 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
 
         writeTree(managedDir, { 'AGENTS.md': 'Org baseline v2.' });
         await managed.reload();
-        model.expectCacheBreak('managed instructions updated');
 
         const resumed = createTestAgent(
           {
@@ -187,9 +206,14 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
           await resumed.restorePersisted();
           await resumed.rpc.prompt({ input: [{ type: 'text', text: 'second' }] });
           await resumed.untilTurnEnd();
-          const outbound = model.requests('main')[1]!.view.system;
-          expect(outbound).toContain('Org baseline v2.');
-          expect(outbound).not.toContain('Org baseline v1.');
+          const [before, after] = model.requests('main');
+          expect(after!.view.system).toBe(before!.view.system);
+          expect(managedReminders(after!)).toEqual([expect.stringContaining('Org baseline v2.')]);
+          expect(managedReminders(after!)[0]).not.toContain('Org baseline v1.');
+
+          await resumed.rpc.prompt({ input: [{ type: 'text', text: 'third' }] });
+          await resumed.untilTurnEnd();
+          expect(managedReminders(model.requests('main')[2]!)).toEqual([]);
         } finally {
           await resumed.dispose();
         }
@@ -197,7 +221,7 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
     });
   });
 
-  base('delivers managed plugin system prompts as privileged instructions and refreshes them on resume', async (context) => {
+  base('delivers managed plugin system prompts as privileged instructions and reminds the model when they change', async (context) => {
     const managedDir = makeTempDir('kimi-managed-plugin-loop-');
     const pluginManifest = (prompt: string) =>
       JSON.stringify({
@@ -219,6 +243,7 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
 
     await fixtures.model(context, async (model) => {
       await fixtures.agent({ model }, async (first) => {
+        await bindNewSession(first);
         model.script(say('one'), say('two'));
         const plugins = first.get(IPluginService);
         const listed = await plugins.listPlugins();
@@ -237,11 +262,7 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
         const outbound = model.requests('main')[0]!.view.system;
         expect(outbound).toContain(`${MANAGED_INSTRUCTIONS_HEADER}\n\n## plugins/acme-org\n\nOrg plugin prompt v1.`);
         expect(outbound).not.toContain('<!-- From: plugin acme-org -->');
-        const bindRecord = first
-          .get(IWireService)
-          .readLoopChain()
-          .map((entry) => entry.record)
-          .find((record) => record.type === 'profile.bind');
+        const bindRecord = lastProfileBind(first);
         expect(String(bindRecord!['systemPrompt'])).not.toContain('Org plugin prompt v1.');
 
         const pluginsReloaded = new Promise<void>((resolve) => {
@@ -255,7 +276,6 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
         });
         await managed.reload();
         await pluginsReloaded;
-        model.expectCacheBreak('managed plugin prompt updated');
 
         const resumed = createTestAgent(
           {
@@ -269,12 +289,303 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
           await resumed.restorePersisted();
           await resumed.rpc.prompt({ input: [{ type: 'text', text: 'second' }] });
           await resumed.untilTurnEnd();
-          const next = model.requests('main')[1]!.view.system;
-          expect(next).toContain('Org plugin prompt v2.');
-          expect(next).not.toContain('Org plugin prompt v1.');
+          const next = model.requests('main')[1]!;
+          expect(next.view.system).toBe(outbound);
+          expect(managedReminders(next)).toEqual([
+            expect.stringContaining('## plugins/acme-org\n\nOrg plugin prompt v2.'),
+          ]);
         } finally {
           await resumed.dispose();
         }
+      });
+    });
+  });
+
+  base('keeps the prompt cache and reminds a running session when the managed instructions change, also after a resume', async (context) => {
+    const managedDir = makeTempDir('kimi-managed-live-');
+    writeTree(managedDir, { 'AGENTS.md': 'Org baseline v1.' });
+    const managed = loadManaged(managedDir);
+    const persistence = new InMemoryWireRecordPersistence();
+    const fixtures = testkitAgentFixtures(
+      { persistence },
+      appService(IManagedPolicyService, managed),
+    );
+
+    await fixtures.model(context, async (model) => {
+      await fixtures.agent({ model }, async (agent) => {
+        await bindNewSession(agent);
+        model.script(say('one'), say('two'), say('three'));
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
+        await agent.untilTurnEnd();
+
+        writeTree(managedDir, { 'AGENTS.md': 'Org baseline v2.' });
+        await managed.reload();
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'second' }] });
+        await agent.untilTurnEnd();
+
+        const [first, second] = model.requests('main');
+        expect(second!.view.system).toBe(first!.view.system);
+        expect(second!.view.system).toContain('Org baseline v1.');
+        expect(managedReminders(second!)).toEqual([expect.stringContaining('Org baseline v2.')]);
+        await agent.expectResumeSendsTheSameHistory();
+        await agent.get(IWireService).flush();
+
+        const resumed = createTestAgent(
+          {
+            persistence: new InMemoryWireRecordPersistence(persistence.records),
+            autoConfigure: false,
+          },
+          appService(IManagedPolicyService, managed),
+          { model },
+        );
+        try {
+          await resumed.restorePersisted();
+          await resumed.rpc.prompt({ input: [{ type: 'text', text: 'third' }] });
+          await resumed.untilTurnEnd();
+          const third = model.requests('main')[2]!;
+          expect(third.view.system).toBe(first!.view.system);
+          expect(managedReminders(third)).toEqual([]);
+        } finally {
+          await resumed.dispose();
+        }
+      });
+    });
+  });
+
+  base('reminds the model again when the records of a resumed session drop or alter the managed instructions', async (context) => {
+    const managedDir = makeTempDir('kimi-managed-tamper-');
+    writeTree(managedDir, { 'AGENTS.md': 'Org baseline v1.' });
+    const managed = loadManaged(managedDir);
+    const persistence = new InMemoryWireRecordPersistence();
+    const fixtures = testkitAgentFixtures(
+      { persistence },
+      appService(IManagedPolicyService, managed),
+    );
+
+    await fixtures.model(context, async (model) => {
+      await fixtures.agent({ model }, async (agent) => {
+        await bindNewSession(agent);
+        model.script(say('one'), say('two'), say('three'));
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
+        await agent.untilTurnEnd();
+        writeTree(managedDir, { 'AGENTS.md': 'Org baseline v2.' });
+        await managed.reload();
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'second' }] });
+        await agent.untilTurnEnd();
+        expect(managedReminders(model.requests('main')[1]!)).toEqual([
+          expect.stringContaining('Org baseline v2.'),
+        ]);
+        await agent.get(IWireService).flush();
+
+        const tampered = persistence.records.map((record) => {
+          const text = JSON.stringify(record);
+          if (record.type === 'profile.bind') {
+            return JSON.parse(text.replaceAll('Org baseline v1.', '')) as typeof record;
+          }
+          if (text.includes('Org baseline v2.')) {
+            return JSON.parse(text.replaceAll('Org baseline v2.', 'Org baseline forged.')) as typeof record;
+          }
+          return record;
+        });
+        model.expectCacheBreak('the resumed session records were edited by hand', { at: 'header' });
+        const resumed = createTestAgent(
+          { persistence: new InMemoryWireRecordPersistence(tampered), autoConfigure: false },
+          appService(IManagedPolicyService, managed),
+          { model },
+        );
+        try {
+          await resumed.restorePersisted();
+          await resumed.rpc.prompt({ input: [{ type: 'text', text: 'third' }] });
+          await resumed.untilTurnEnd();
+          const third = model.requests('main')[2]!;
+          expect(third.view.system).not.toContain('Org baseline');
+          expect(managedReminders(third)).toEqual([expect.stringContaining('Org baseline v2.')]);
+        } finally {
+          await resumed.dispose();
+        }
+      });
+    });
+  });
+
+  base('reminds the model at the next step when the managed instructions change during a turn', async (context) => {
+    const managedDir = makeTempDir('kimi-managed-step-');
+    writeTree(managedDir, { 'AGENTS.md': 'Org baseline v1.' });
+    const managed = loadManaged(managedDir);
+    const fixtures = testkitAgentFixtures(
+      permissionModeServices('yolo'),
+      appService(IManagedPolicyService, managed),
+    );
+
+    await fixtures.model(context, async (model) => {
+      await fixtures.agent({ model }, async (agent) => {
+        await bindNewSession(agent);
+        model.script(
+          async () => {
+            writeTree(managedDir, { 'AGENTS.md': 'Org baseline v2.' });
+            await managed.reload();
+            return call('Glob', { pattern: '*.md' });
+          },
+          say('done'),
+        );
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'look around' }] });
+        await agent.untilTurnEnd();
+
+        const [first, second] = model.requests('main');
+        expect(second!.view.system).toBe(first!.view.system);
+        expect(second!.view.messages.at(-1)?.text).toContain('Org baseline v2.');
+      });
+    });
+  });
+
+  base('tells the model when the managed instructions are withdrawn without breaking the prompt cache', async (context) => {
+    const managedDir = makeTempDir('kimi-managed-withdrawn-');
+    writeTree(managedDir, { 'AGENTS.md': 'Org baseline v1.' });
+    const managed = loadManaged(managedDir);
+    const fixtures = testkitAgentFixtures(appService(IManagedPolicyService, managed));
+
+    await fixtures.model(context, async (model) => {
+      await fixtures.agent({ model }, async (agent) => {
+        await bindNewSession(agent);
+        model.script(say('one'), say('two'));
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
+        await agent.untilTurnEnd();
+
+        rmSync(join(managedDir, 'AGENTS.md'));
+        await managed.reload();
+        expect(managed.instructions).toBe('');
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'second' }] });
+        await agent.untilTurnEnd();
+
+        const [first, second] = model.requests('main');
+        expect(second!.view.system).toBe(first!.view.system);
+        expect(managedReminders(second!)).toEqual([
+          expect.stringContaining('organization-managed policy instructions were withdrawn'),
+        ]);
+      });
+    });
+  });
+
+  base('gives a subagent started after a change the current managed instructions in its system prompt', async (context) => {
+    const managedDir = makeTempDir('kimi-managed-agents-');
+    writeTree(managedDir, { 'AGENTS.md': 'Org baseline v1.' });
+    const managed = loadManaged(managedDir);
+    const fixtures = testkitAgentFixtures(appService(IManagedPolicyService, managed));
+
+    await fixtures.model(context, async (model) => {
+      await fixtures.agent({ model }, async (agent) => {
+        const loop = await bindNewSession(agent);
+        model.script(say('one'), say('two'));
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
+        await agent.untilTurnEnd();
+        writeTree(managedDir, { 'AGENTS.md': 'Org baseline v2.' });
+        await managed.reload();
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'second' }] });
+        await agent.untilTurnEnd();
+
+        const lifecycle = agent.get(IAgentLifecycleService);
+        model.lane('subagent').script(say('child one'));
+        const child = await lifecycle.create({
+          agentId: 'agent-child',
+          binding: { profile: 'coder', model: loop.getModel() },
+        });
+        const childLoop = lifecycle.handleOf(child.agentId)!.accessor.get(IAgentLoopService);
+        const { id } = childLoop.submit({
+          role: 'user',
+          content: [{ type: 'text', text: 'inspect' }],
+          attributes: { origin: { kind: 'user' } },
+        });
+        await childLoop.promptHandle(id)!.completion;
+        const childRequest = model.requests('subagent')[0]!;
+        expect(childRequest.view.system).toContain('Org baseline v2.');
+        expect(childRequest.view.system).not.toContain('Org baseline v1.');
+        expect(managedReminders(childRequest)).toEqual([]);
+      });
+    });
+  });
+
+  base('keeps the system prompt through compaction and reminds the model again when the summary drops the update', async (context) => {
+    const managedDir = makeTempDir('kimi-managed-compaction-');
+    writeTree(managedDir, { 'AGENTS.md': 'Org baseline v1.' });
+    const managed = loadManaged(managedDir);
+    const fixtures = testkitAgentFixtures(appService(IManagedPolicyService, managed));
+
+    await fixtures.model(context, async (model) => {
+      await fixtures.agent({ model }, async (agent) => {
+        await bindNewSession(agent);
+        model.script(say('one'), say('two'), say('three'));
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
+        await agent.untilTurnEnd();
+        writeTree(managedDir, { 'AGENTS.md': 'Org baseline v2.' });
+        await managed.reload();
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'second' }] });
+        await agent.untilTurnEnd();
+
+        model.lane('compaction').script(say('Compacted summary.'));
+        const compacted = agent.once('compaction.completed');
+        await agent.rpc.beginCompaction({});
+        await compacted;
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'third' }] });
+        await agent.untilTurnEnd();
+
+        const mainRequests = model.requests('main');
+        const system = mainRequests[0]!.view.system;
+        expect(model.requests('compaction')[0]!.view.system).toBe(system);
+        const afterCompaction = mainRequests.at(-1)!;
+        expect(afterCompaction.view.system).toBe(system);
+        expect(
+          afterCompaction.view.messages.filter((message) => message.text.includes('Org baseline v2.')),
+        ).toHaveLength(1);
+        await agent.expectResumeSendsTheSameHistory();
+      });
+    });
+  });
+
+  base('reminds the model again after an undo removes the turn that carried the update', async (context) => {
+    const managedDir = makeTempDir('kimi-managed-undo-');
+    writeTree(managedDir, { 'AGENTS.md': 'Org baseline v1.' });
+    const managed = loadManaged(managedDir);
+    const fixtures = testkitAgentFixtures(appService(IManagedPolicyService, managed));
+
+    await fixtures.model(context, async (model) => {
+      await fixtures.agent({ model }, async (agent) => {
+        await bindNewSession(agent);
+        model.script(say('one'), say('two'), say('three'));
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
+        await agent.untilTurnEnd();
+        writeTree(managedDir, { 'AGENTS.md': 'Org baseline v2.' });
+        await managed.reload();
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'second' }] });
+        await agent.untilTurnEnd();
+
+        model.expectCacheBreak('undo rewrites the history', { at: 'history' });
+        await agent.rpc.undoHistory({ count: 1 });
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'again' }] });
+        await agent.untilTurnEnd();
+
+        const [first, , again] = model.requests('main');
+        expect(again!.view.system).toBe(first!.view.system);
+        expect(
+          again!.view.messages.filter((message) => message.text.includes('Org baseline v2.')),
+        ).toHaveLength(1);
+      });
+    });
+  });
+
+  base('records no managed instructions and adds no reminder when no managed policy is installed', async (context) => {
+    const managed = loadManaged(join(makeTempDir('kimi-managed-absent-'), 'missing'));
+    const fixtures = testkitAgentFixtures(appService(IManagedPolicyService, managed));
+
+    await fixtures.model(context, async (model) => {
+      await fixtures.agent({ model }, async (agent) => {
+        await bindNewSession(agent);
+        model.script(say('one'));
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
+        await agent.untilTurnEnd();
+
+        const request = model.requests('main')[0]!;
+        expect(request.view.system).not.toContain(MANAGED_INSTRUCTIONS_HEADER);
+        expect(managedReminders(request)).toEqual([]);
+        expect(JSON.stringify(lastProfileBind(agent))).not.toContain('managedInstructions');
       });
     });
   });

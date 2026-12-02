@@ -10,7 +10,7 @@ managed-policy/
 ├── config.d/
 │   └── 10-runtime.toml        # Fragment merged after config.toml (loop, MCP, Read limits)
 ├── policy.toml                # Constraints for models, permission, hooks, tools, MCP, and plugins
-├── AGENTS.md                  # Organization instructions injected at request time
+├── AGENTS.md                  # Organization instructions fixed in the system prompt when a session starts
 ├── rules/
 │   ├── 10-security.md         # Instruction fragment (sorted after AGENTS.md)
 │   └── 20-code-style.md       # Instruction fragment (sorted by file name)

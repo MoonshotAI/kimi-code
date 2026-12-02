@@ -779,7 +779,7 @@ additional_dir = ["/absolute/path/to/shared"]
 
 受管 `config.toml` 与 `config.d/*.toml` 中的配置值覆盖用户 `config.toml`、环境变量覆盖项和运行时设置。其中两节采用追加而非替换用户数组：`[[hooks]]` 先于用户和插件 hooks 执行，`[[permission.rules]]` 先于所有其他权限规则评估。
 
-受管的 `AGENTS.md` 与 `rules/*.md`（合计上限 64 KB）在每次请求时追加到主 Agent 和 subagent 的系统提示词末尾；上下文压缩、生成会话标题等内部调用不追加。这些内容不会写入会话快照，因此修改后在下一轮对话以及恢复旧会话时都会生效。
+受管的 `AGENTS.md` 与 `rules/*.md`（合计上限 64 KB）在主 Agent 或 subagent 首次绑定配置时追加到它的系统提示词末尾，并记入会话快照；上下文压缩与对话共用这份系统提示词，生成会话标题等内部调用不追加。会话进行中或会话关闭期间修改这些文件后，下一次请求会以提醒的形式把最新指令告诉模型，系统提示词保持不变。
 
 `mcp.json` 中的 server 作为只读的 `managed` 来源随会话启动，即使项目未受信任也会生效，用户无法禁用或覆盖。低优先级来源中的同名 server 不会启动；将某个条目设为 `{ "enabled": false }` 可在所有其他来源中禁用该名称的 server。`stdio` server 的相对 `cwd` 按受管根目录解析。
 
