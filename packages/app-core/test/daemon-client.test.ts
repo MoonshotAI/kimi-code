@@ -1035,6 +1035,33 @@ describe('DaemonKimiWebApi.connectEvents', () => {
       session: { title: 'Renamed', lastPrompt: 'hello' },
     });
   });
+
+  it('delivers a UI preference change another client made on the server', () => {
+    FakeWebSocket.instances = [];
+    vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+    const received: AppEvent[] = [];
+    connection = createApi().connectEvents({
+      onEvent(event) {
+        received.push(event);
+      },
+      onError() {},
+      onConnectionChange() {},
+    });
+    const [socket] = FakeWebSocket.instances;
+    if (socket === undefined) throw new Error('WebSocket was not created');
+
+    socket.emit({
+      type: 'ui_preferences',
+      revision: 7,
+      changed: { 'sidebar.pinned_sessions': ['session-1'] },
+      client_id: 'other-client',
+      event_created_at: '2026-01-01T00:00:00.000Z',
+    });
+
+    expect(received).toEqual([
+      { type: 'uiPreferencesChanged', revision: 7, changed: { 'sidebar.pinned_sessions': ['session-1'] } },
+    ]);
+  });
 });
 
 describe('DaemonKimiWebApi.startOAuthLogin', () => {

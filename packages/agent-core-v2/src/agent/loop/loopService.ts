@@ -103,7 +103,7 @@ import { applyPromptMetadataUpdate } from '#/session/sessionMetadata/promptMetad
 import { promptMetadataTextFromContentParts } from '#/agent/prompt/promptMetadataText';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { IEventBus } from '#/app/event/eventBus';
+import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IWireService } from '#/wire/wire';
 import { LOOP_CONTROL_SECTION, type LoopControl } from './configSection';
 import {
@@ -130,6 +130,7 @@ import { EMPTY_LOOP_PROMPT, historyEntryFromContext } from './history';
 import {
   createLoop,
   createMaxStepsHook,
+  pairedRequestMessages,
   type Loop,
   type LoopEmitted,
   type FullLoopLlmRequester,
@@ -138,6 +139,7 @@ import {
   type TurnStartingEvent,
 } from '@moonshot-ai/core/loop/index';
 import { createLoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
+import { CoreLoopEvent } from './coreLoopEvent';
 import { LoopJournal, type LoopJournalSnapshot } from './journal';
 import { AgentPromptProjection } from './promptProjection';
 import { AgentTurnProjection, loopLastRequestIdKey } from './turnProjection';
@@ -197,7 +199,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IAgentToolRegistryService _toolRegistry: IAgentToolRegistryService,
     @IConfigService private readonly config: IConfigService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
-    @IEventBus events: IEventBus,
+    @IEventBus private readonly eventBus: IEventBus,
+    @ISessionEventBus private readonly sessionBus: ISessionEventBus,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @ISessionMetadata private readonly metadata: ISessionMetadata,
@@ -229,7 +232,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       infiniteRetry: this.infiniteRetryEnabled,
     }));
     this.projector = new AgentLoopProjector((anomalies) => this.observer.reportProjectionRepairs(anomalies));
-    this.requestMetadata = new RequestMetadataTracker(scopeContext, dispatcher, attribution);
+    this.requestMetadata = new RequestMetadataTracker(
+      scopeContext,
+      dispatcher,
+      this.bootstrap.args.nonInteractive === true ? 'non_interactive' : 'interactive',
+      attribution,
+    );
     this._register(this.config.onDidSectionChange(({ domain }) => {
       if (REQUEST_CONFIG_SECTIONS.has(domain)) this.syncRequester();
     }));
@@ -243,7 +251,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.turns = new AgentTurnProjection({
       attribution,
       dispatcher,
-      events,
+      events: eventBus,
       scopeContext,
       telemetry,
       plugins,
@@ -364,6 +372,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   getAgentsMdWarning(): string | undefined {
     return this.profileAdapter.getAgentsMdWarning();
+  }
+
+  getManagedFallbackWarnings(): readonly string[] {
+    return this.profileAdapter.getManagedFallbackWarnings();
   }
 
   getModel(): string {
@@ -537,7 +549,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   history(): readonly ContextMessage[] {
-    return this.turns.history(this.rawHistory());
+    return this.turns.history(this.rawHistory(), this.loop?.state.danglingToolCallIds);
   }
 
   rawHistory(): readonly Message[] {
@@ -551,7 +563,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         this.managedPolicy?.instructions ?? '',
       ),
       tools: this.baselineTools(),
-      messages: this.rawHistory(),
+      messages: pairedRequestMessages(this.rawHistory(), this.loop?.state.danglingToolCallIds),
     };
   }
 
@@ -693,6 +705,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.syncRequester();
     loop.subscribe((event) => {
       const enriched = this.turns.enrich(event, this.toolExecutor);
+      this.publishCoreEvent(enriched);
       this.notifications.project(event);
       if (event.type === 'llm.retry') this.journal.append(enriched);
       this.turns.project(enriched, loop);
@@ -869,6 +882,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   override dispose(): void {
     void this.close();
     super.dispose();
+  }
+
+  private publishCoreEvent(enriched: LoopEmitted): void {
+    if (!this.sessionBus.isAgentActive(this.scopeContext.agentContext)) return;
+    this.eventBus.publish(new CoreLoopEvent({ agentId: this.scopeContext.agentId, event: enriched }));
   }
 
   submit(payload: PromptPayload): Promise<PromptLaunchResult | undefined>;

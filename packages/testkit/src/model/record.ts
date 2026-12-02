@@ -156,6 +156,7 @@ function parseMetadata(header: string | undefined): ClientMetadata | undefined {
     agentRole: stringField(record, 'agent_role'),
     turnTrigger: stringField(record, 'turn_trigger'),
     stepReason: stringField(record, 'step_reason'),
+    sessionMode: stringField(record, 'session_mode'),
     userInputId: stringField(record, 'user_input_id'),
     parentRequestId: stringField(record, 'parent_request_id'),
   };

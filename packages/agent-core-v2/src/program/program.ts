@@ -144,6 +144,7 @@ export class Program {
         context: this.context,
         userAgentProfiles: generation.userAgentProfiles,
         pluginAgentProfiles: generation.pluginAgentProfiles,
+        managedPluginAgentProfiles: generation.managedPluginAgentProfiles,
         acquireMcp: (workDir) => generation.mcp.acquire(workDir),
         trust: generation.trust,
         acquireWorkdir: (environmentId, cwd, followsPrimary, launchDir) => generation.workdirs.acquire(environmentId, cwd, followsPrimary, launchDir),
@@ -183,14 +184,6 @@ export class Program {
     const generation = this.requireGeneration();
     await generation.workdirs.reload(requestedBy, launchDir);
     await generation.userAgentProfiles.reload().catch(() => undefined);
-  }
-
-  async waitForPluginAgentProfiles(): Promise<void> {
-    const generation = this.requireGeneration();
-    await Promise.all([
-      generation.pluginAgentProfiles.ready,
-      generation.managedPluginAgentProfiles.ready,
-    ]);
   }
 
   snapshot(): ProgramSnapshot {

@@ -85,7 +85,7 @@
     ".commentignore": "node scripts/check-comments.mjs"
   },
   "engines": {
-    "node": ">=24.15.0"
+    "node": ">=24.16.0"
   },
   "packageManager": "pnpm@10.33.0"
 }

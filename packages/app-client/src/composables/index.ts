@@ -39,6 +39,7 @@ export * from './usePanelTabDrag';
 export * from './usePointerDragSession';
 export * from './useWrapReorderDrag';
 export * from './usePanelSlide';
+export * from './useContextSwitchFrame';
 export * from './useFontMetadata';
 export * from './useTerminalFonts';
 export * from './useApprovalActions';
