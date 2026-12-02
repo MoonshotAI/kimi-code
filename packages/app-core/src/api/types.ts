@@ -75,6 +75,12 @@ export interface AppSessionUsage {
   turnCount: number;
 }
 
+export interface ExternalSessionOwner {
+  readonly clientIdentity: string;
+  readonly clientDisplayName?: string;
+  readonly pid: number;
+}
+
 export interface AppSession {
   id: string;
   title: string;
@@ -95,6 +101,7 @@ export interface AppSession {
   parentSessionId?: string;
   pullRequest?: { number: number; state: 'open' | 'closed' | 'merged'; url: string } | null;
   hostId?: string;
+  externalOwner?: ExternalSessionOwner;
 }
 
 export type SessionActivity = 'idle' | 'turn' | 'background';

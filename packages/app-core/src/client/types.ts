@@ -1,5 +1,5 @@
 
-import type { AppTask, SessionPlan } from '../api/types';
+import type { AppTask, ExternalSessionOwner, SessionPlan } from '../api/types';
 import type { ConversationRequestDebug } from '../conversation/types';
 
 export interface FileData {
@@ -40,6 +40,7 @@ export interface Session {
   cwd?: string;
   cwdLabel?: string;
   pullRequest?: { number: number; state: 'open' | 'closed' | 'merged'; url: string } | null;
+  externalOwner?: ExternalSessionOwner;
 }
 
 export interface Workspace {
