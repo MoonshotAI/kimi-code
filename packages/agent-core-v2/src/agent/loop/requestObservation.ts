@@ -34,6 +34,7 @@ import { ISessionUsageService } from '#/session/usage/sessionUsage';
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { defineState } from '#/state/state';
 import { summarizeProjectionRepairs, type ProjectionAnomaly } from './projection';
+import { MEDIA_UPLOAD_FAILED } from './mediaPolicy';
 import { hasStrictStructureRecovery } from './projectionPolicy';
 import { llmRequestTraceKey, LlmToolsSnapshot, llmToolsSnapshotPayload } from './llmRequestOps';
 import type { AgentLLMRequestLogFields, AgentLLMRequestSource } from '#/agent/usage/usage';
@@ -97,6 +98,7 @@ interface AttemptObservation {
   previousMediaCount?: number;
   previousMediaRecovery?: LlmRecoveryRecord;
   genericMediaBadRequest?: boolean;
+  inlineOnlyFallback?: boolean;
 }
 
 interface RequestLogInput {
@@ -297,6 +299,8 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
       event.strategy === 'media-degrade' &&
       event.action === 'stripped' &&
       isGenericMediaBadRequest(event.error);
+    observation.media.inlineOnlyFallback =
+      event.strategy === MEDIA_UPLOAD_FAILED && isGenericMediaBadRequest(event.error);
     if (event.strategy === 'structure') {
       this.log.warn('provider rejected request structure; resending with strict projection', {
         model: request.model.spec.name,
@@ -334,9 +338,16 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
   completeRequest(
     observation: AgentRequestObservation,
     outcome: Extract<LlmOutcome, { type: 'done' }>,
+    signal?: AbortSignal,
   ): void {
     const request = observation.requireContext();
     observation.setRequestId(outcome.requestId);
+    if (observation.media.inlineOnlyFallback === true) {
+      void this.mediaResolver.commitInlineOnlyUploads(signal).catch(() => undefined);
+    } else {
+      this.mediaResolver.discardInlineOnlyUploads(signal);
+    }
+    observation.media.inlineOnlyFallback = false;
     if (observation.media.genericMediaBadRequest === true) {
       void this.mediaResolver.persistRejectedMedia(request.messages, request.model).catch(() => undefined);
     }
@@ -394,6 +405,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     signal: AbortSignal,
     outcomeRequestId?: string,
   ): void {
+    this.discardInlineOnlyUploads(observation, signal);
     const aborted = isAbortError(error) || signal.aborted;
     const requestId = aborted
       ? undefined
@@ -403,6 +415,11 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
       this.trackApiError(observation, error, requestId);
     }
     observation.setRequestId(requestId, false);
+  }
+
+  discardInlineOnlyUploads(observation: AgentRequestObservation, signal?: AbortSignal): void {
+    observation.media.inlineOnlyFallback = false;
+    this.mediaResolver.discardInlineOnlyUploads(signal);
   }
 
   reportProjectionRepairs(anomalies: readonly ProjectionAnomaly[]): void {
@@ -648,9 +665,12 @@ export class AgentRequestObservation implements LoopLlmRunObservation {
   }
 
   settle(outcome: LlmOutcome, signal: AbortSignal): void {
-    if (outcome.type === 'done') this.observer.completeRequest(this, outcome);
+    if (outcome.type === 'done') this.observer.completeRequest(this, outcome, signal);
     else if (outcome.type === 'failed') this.observer.failRequest(this, outcome.error, signal, outcome.requestId);
-    else this.setRequestId(undefined);
+    else {
+      this.setRequestId(undefined);
+      this.observer.discardInlineOnlyUploads(this, signal);
+    }
   }
 
   setRequestId(requestId: string | null | undefined, active = true): void {

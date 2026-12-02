@@ -80,7 +80,7 @@ export function registerAgentMediaTools(policy: PolicyRegistry): () => void {
   });
 }
 
-const MEDIA_UPLOAD_FAILED = 'media-upload-failed';
+export const MEDIA_UPLOAD_FAILED = 'media-upload-failed';
 
 function isUploadedMediaRequestError(error: LlmErrorMessage, rawError: unknown): boolean {
   if (error.kind !== 'status' || error.statusCode !== 400) return false;

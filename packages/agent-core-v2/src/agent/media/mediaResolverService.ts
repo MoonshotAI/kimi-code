@@ -9,7 +9,7 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { WarningIssued } from '#/agent/profile/profileOps';
-import { IAgentBlobService } from '#/agent/blob/agentBlobService';
+import { BLOBREF_PROTOCOL, IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { IFileService } from '#/app/file/fileService';
 import { LifecycleScope } from '#/app/scopes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -158,6 +158,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   private readonly imageUploadUnsupported = new Set<string>();
   private readonly uploadCoords = new WeakMap<ContentPart, UploadCoords>();
   private readonly inlineOnlyUploads = new Set<string>();
+  private readonly tentativeInlineOnlyUploads = new Map<AbortSignal | undefined, Map<string, UploadCoords>>();
   private readonly rejectedMedia = new Set<string>();
   private readonly checkedRejectedMedia = new Set<string>();
 
@@ -189,11 +190,11 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       const messageSlots: ContentPart[][] = [];
       slots.push(messageSlots);
       const user = message.role === 'user';
-      const position: MediaPosition = message.role === 'tool' ? 'tool_result' : 'content';
+      const position = mediaPositionOfMessage(message);
       for (const [partIndex, part] of message.content.entries()) {
         if (part.type === 'audio_url') {
           const omitted = mediaOmissionOf(part);
-          if (omitted !== undefined || rejectedKeys.has(mediaKeyOf(part))) {
+          if (omitted !== undefined || rejectedKeys.has(rejectedLookupKey(part, position))) {
             messageSlots.push([{ type: 'text', text: mediaPlaceholderText('audio', omitted ?? 'stripped') }]);
             changedMessages.add(messageIndex);
             continue;
@@ -232,7 +233,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           changedMessages.add(messageIndex);
           continue;
         }
-        if (rejectedKeys.has(mediaKeyOf(part))) {
+        if (rejectedKeys.has(rejectedLookupKey(part, position))) {
           messageSlots.push([omittedMediaText(kind, 'stripped', label)]);
           changedMessages.add(messageIndex);
           continue;
@@ -306,7 +307,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     if (checkUpload === undefined) {
       if (!fallbackOnGeneric400) return false;
       for (const coordsByKey of uploads.values()) {
-        for (const coords of coordsByKey.values()) await this.markUploadInlineOnly(coords);
+        for (const coords of coordsByKey.values()) this.deferUploadInlineOnly(coords, signal);
       }
       return true;
     }
@@ -336,19 +337,35 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     const allConclusive = outcomes.length === uploads.size && outcomes.every((outcome) => outcome.conclusive);
     let recovered = false;
     for (const outcome of outcomes) {
-      if (!outcome.failed && !(fallbackOnGeneric400 && allConclusive)) continue;
-      for (const coords of outcome.coordsByKey.values()) await this.markUploadInlineOnly(coords);
-      recovered = true;
+      if (outcome.failed) {
+        for (const coords of outcome.coordsByKey.values()) await this.markUploadInlineOnly(coords);
+        recovered = true;
+      } else if (fallbackOnGeneric400 && allConclusive) {
+        for (const coords of outcome.coordsByKey.values()) this.deferUploadInlineOnly(coords, signal);
+        recovered = true;
+      }
     }
     return recovered;
+  }
+
+  async commitInlineOnlyUploads(signal?: AbortSignal): Promise<void> {
+    const pending = this.tentativeInlineOnlyUploads.get(signal);
+    if (pending === undefined) return;
+    this.tentativeInlineOnlyUploads.delete(signal);
+    for (const coords of pending.values()) await this.markUploadInlineOnly(coords);
+  }
+
+  discardInlineOnlyUploads(signal?: AbortSignal): void {
+    this.tentativeInlineOnlyUploads.delete(signal);
   }
 
   async persistRejectedMedia(messages: readonly Message[], model: RequestModel): Promise<void> {
     const fingerprints = new Set<string>();
     for (const message of messages) {
+      const position = mediaPositionOfMessage(message);
       for (const part of message.content) {
         if (isMediaPart(part) && mediaOmissionOf(part) === undefined) {
-          fingerprints.add(mediaFingerprintOf(part));
+          fingerprints.add(mediaFingerprintOf(part, position));
         }
       }
     }
@@ -361,18 +378,21 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   }
 
   private async findRejectedMedia(messages: readonly Message[], model: RequestModel): Promise<ReadonlySet<string>> {
-    const parts = new Map<string, MediaPart>();
+    const parts = new Map<string, { readonly part: MediaPart; readonly position: MediaPosition }>();
     for (const message of messages) {
+      const position = mediaPositionOfMessage(message);
       for (const part of message.content) {
-        if (isMediaPart(part) && mediaOmissionOf(part) === undefined) parts.set(mediaKeyOf(part), part);
+        if (isMediaPart(part) && mediaOmissionOf(part) === undefined) {
+          parts.set(rejectedLookupKey(part, position), { part, position });
+        }
       }
     }
     const rejected = new Set<string>();
     if (parts.size === 0) return rejected;
     const scope = await mediaRejectionScopeFor(model);
     const fingerprints = new Map<string, string>();
-    await Promise.all([...parts].map(async ([key, part]) => {
-      const fingerprint = mediaFingerprintOf(part);
+    await Promise.all([...parts].map(async ([key, { part, position }]) => {
+      const fingerprint = mediaFingerprintOf(part, position);
       fingerprints.set(key, fingerprint);
       if (await this.isRejectedCohort(rejectedCohortKey(scope, [fingerprint]))) rejected.add(key);
     }));
@@ -394,6 +414,27 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     return rejected;
   }
 
+  private checkMediaSupport(
+    kind: ResolvedMediaKind,
+    request: LlmRequest,
+    position: MediaPosition,
+    label: MediaLabel,
+  ): { readonly support: MediaKindSupport } | { readonly unsupported: ContentPart } {
+    const model = requestModelOf(request);
+    const capability = kind === 'image' ? model.spec.capability?.image_in : model.spec.capability?.video_in;
+    const support = capability === true ? mediaSupportForRequest(request, kind, position) : undefined;
+    if (support !== undefined) return { support };
+    if (kind === 'image') {
+      this.telemetry.track2('media_resolve_fallback', {
+        kind: 'image',
+        reason: 'unsupported',
+        model: model.spec.name,
+      });
+      return { unsupported: capability === true ? degradedImage(label) : unsupportedMedia('image', label) };
+    }
+    return { unsupported: capability === true ? videoTag(label) : unsupportedMedia('video', label) };
+  }
+
   private async resolveBlobRefPart(
     part: ImageURLPart | VideoURLPart,
     kind: ResolvedMediaKind,
@@ -402,6 +443,8 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     label: MediaLabel,
     signal: AbortSignal | undefined,
   ): Promise<ContentPart> {
+    const check = this.checkMediaSupport(kind, request, position, label);
+    if ('unsupported' in check) return check.unsupported;
     const [hydrated] = await this.blobService.loadParts([part]);
     signal?.throwIfAborted();
     const inline = hydrated !== undefined && isMediaPart(hydrated) ? inlineMediaOf(hydrated) : undefined;
@@ -418,9 +461,22 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       : this.resolveImagePart(ref, request, position, label, signal);
   }
 
-  private async isUploadInlineOnly(coords: UploadCoords): Promise<boolean> {
+  private deferUploadInlineOnly(coords: UploadCoords, signal: AbortSignal | undefined): void {
+    let pending = this.tentativeInlineOnlyUploads.get(signal);
+    if (pending === undefined) {
+      pending = new Map();
+      this.tentativeInlineOnlyUploads.set(signal, pending);
+      signal?.addEventListener('abort', () => this.discardInlineOnlyUploads(signal), { once: true });
+    }
+    pending.set(inlineOnlyUploadKey(coords), coords);
+    this.resolved.delete(coords.cacheKey);
+  }
+
+  private async isUploadInlineOnly(coords: UploadCoords, signal?: AbortSignal): Promise<boolean> {
     const key = inlineOnlyUploadKey(coords);
-    if (this.inlineOnlyUploads.has(key)) return true;
+    if (this.inlineOnlyUploads.has(key) || this.tentativeInlineOnlyUploads.get(signal)?.has(key) === true) {
+      return true;
+    }
     const inlineOnly = await this.blobs.has(coords.scope, inlineOnlyUploadBlobKey(coords.cacheKey)).catch(() => false);
     if (inlineOnly) this.inlineOnlyUploads.add(key);
     return inlineOnly;
@@ -498,16 +554,10 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     label: MediaLabel,
     signal: AbortSignal | undefined,
   ): Promise<ContentPart> {
+    const check = this.checkMediaSupport('image', request, position, label);
+    if ('unsupported' in check) return check.unsupported;
+    const { support } = check;
     const model = requestModelOf(request);
-    const support = mediaSupportForRequest(request, 'image', position);
-    if (model.spec.capability?.image_in !== true || support === undefined) {
-      this.telemetry.track2('media_resolve_fallback', {
-        kind: 'image',
-        reason: 'unsupported',
-        model: model.spec.name,
-      });
-      return model.spec.capability?.image_in === true ? degradedImage(label) : unsupportedMedia('image', label);
-    }
     const providerKey = model.providerType ?? model.protocol;
     const uploadSupported = support.sources.includes('file') || support.sources.includes('url');
     const uploader =
@@ -524,7 +574,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       scope: IMAGE_CACHE_SCOPE,
       cacheKey: `${inlineKey}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${await accountHashFor(model)}`,
     };
-    if (await this.isUploadInlineOnly(coords)) {
+    if (await this.isUploadInlineOnly(coords, signal)) {
       const memoed = this.memoedImage(inlineKey, model.providerType, support);
       if (memoed !== undefined) return memoed;
       return this.resolveImageUncached(ref, label, model, request, inlineKey, undefined, support, signal);
@@ -631,7 +681,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         });
         return undefined;
       }
-      if (await this.isUploadInlineOnly(upload.coords)) return undefined;
+      if (await this.isUploadInlineOnly(upload.coords, signal)) return undefined;
       const llmFileId = mediaFileIdOf(uploaded) ?? msFileIdFromUrl(mediaUrlOf(uploaded));
       if (llmFileId !== undefined) {
         await this.writeCachedUpload(upload.coords.scope, upload.coords.cacheKey, llmFileId);
@@ -695,11 +745,10 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     label: MediaLabel,
     signal: AbortSignal | undefined,
   ): Promise<ContentPart> {
+    const check = this.checkMediaSupport('video', request, position, label);
+    if ('unsupported' in check) return check.unsupported;
+    const { support } = check;
     const model = requestModelOf(request);
-    const support = mediaSupportForRequest(request, 'video', position);
-    if (model.spec.capability?.video_in !== true || support === undefined) {
-      return model.spec.capability?.video_in === true ? videoTag(label) : unsupportedMedia('video', label);
-    }
     const providerKey = model.providerType ?? model.protocol;
     const uploadSupported = support.sources.includes('file') || support.sources.includes('url');
     const uploadable = uploadSupported && supportsLlmUpload(request, 'video');
@@ -709,7 +758,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         ? `${ref.fileId}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${await accountHashFor(model)}`
         : `${ref.fileId}\0${providerKey}`,
     };
-    const uploadCache = uploadable && !(await this.isUploadInlineOnly(coords));
+    const uploadCache = uploadable && !(await this.isUploadInlineOnly(coords, signal));
 
     const memoed = this.resolved.get(coords.cacheKey);
     if (memoed !== undefined && (memoed.type === 'text' || mediaAcceptsSource(support, memoed))) {
@@ -898,8 +947,34 @@ async function mediaRejectionScopeFor(model: RequestModel): Promise<string> {
   ].join('\0');
 }
 
-function mediaFingerprintOf(part: MediaPart): string {
-  return createHash('sha256').update(mediaKeyOf(part)).digest('hex');
+function mediaPositionOfMessage(message: Message): MediaPosition {
+  return message.role === 'tool' ? 'tool_result' : 'content';
+}
+
+function canonicalMediaKeyOf(part: MediaPart): string {
+  const url = mediaUrlOf(part);
+  const fileId = mediaFileIdOf(part) ?? '';
+  if (url.startsWith(BLOBREF_PROTOCOL)) {
+    const rest = url.slice(BLOBREF_PROTOCOL.length);
+    const semi = rest.indexOf(';');
+    if (semi > 0 && semi < rest.length - 1) {
+      return `${part.type}\0${fileId}\0blob-content\0${rest}`;
+    }
+  }
+  const inline = inlineMediaOf(part);
+  if (inline !== undefined) {
+    const hash = createHash('sha256').update(inline.data, 'utf8').digest('hex');
+    return `${part.type}\0${fileId}\0blob-content\0${inline.mimeType};${hash}`;
+  }
+  return mediaKeyOf(part);
+}
+
+function rejectedLookupKey(part: MediaPart, position: MediaPosition): string {
+  return `${position}\0${canonicalMediaKeyOf(part)}`;
+}
+
+function mediaFingerprintOf(part: MediaPart, position: MediaPosition): string {
+  return createHash('sha256').update(rejectedLookupKey(part, position)).digest('hex');
 }
 
 function rejectedCohortKey(scope: string, fingerprints: readonly string[]): string {

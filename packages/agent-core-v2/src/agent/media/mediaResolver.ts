@@ -18,6 +18,8 @@ export interface IAgentMediaResolverService {
     fallbackOnGeneric400?: boolean,
   ): Promise<boolean>;
   persistRejectedMedia(messages: readonly Message[], model: RequestModel): Promise<void>;
+  commitInlineOnlyUploads(signal?: AbortSignal): Promise<void>;
+  discardInlineOnlyUploads(signal?: AbortSignal): void;
 }
 
 export const IAgentMediaResolverService = createDecorator<IAgentMediaResolverService>(

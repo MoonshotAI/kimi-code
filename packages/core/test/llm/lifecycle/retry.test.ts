@@ -358,6 +358,8 @@ describe('LLM retry boundaries', () => {
     { status: 500, message: 'Internal Server Error', type: 'server_error' },
     { status: 400, message: 'max_tokens must be less than or equal to 8192', type: 'invalid_request_error' },
     { status: 400, message: 'Invalid request Error', type: 'invalid_request_error', param: 'max_tokens' },
+    { status: 400, message: "Unsupported parameter: 'temperature'", type: 'invalid_request_error' },
+    { status: 400, message: "Unsupported parameter: 'messages[0].role'", type: 'invalid_request_error' },
     { status: 400, message: "Invalid schema for function 'Bash': additionalProperties is required", type: 'invalid_request_error' },
     { status: 400, message: "Unsupported value: 'reasoning_effort' does not support 'max'", type: 'invalid_request_error' },
     { status: 400, message: "The model 'missing-model' does not exist", type: 'invalid_request_error', code: 'model_not_found' },
@@ -389,6 +391,46 @@ describe('LLM retry boundaries', () => {
     const requests = server().llm.getRequests();
     expect(requests).toHaveLength(1);
     expect(JSON.stringify(requests[0]?.body)).toContain('data:image/png;base64,AAAA');
+  });
+
+  it.each([
+    { message: 'Unsupported parameter: messages[0].content[0].image_url', type: 'invalid_request_error' },
+    { message: 'Unsupported parameter', type: 'invalid_request_error', param: 'messages[0].content[0].image_url' },
+  ])('strips media when an unsupported-parameter 400 names media: $message', async ({ message, type, ...rest }) => {
+    let sends = 0;
+    server().llm.on(
+      { predicate: () => true },
+      () => sends++ === 0
+        ? rawMockResponse('openai-chat', {
+            status: 400,
+            json: { error: { message, type, ...rest } },
+          })
+        : rawMockResponse('openai-chat', {
+            headers: { 'x-request-id': 'req-success' },
+            sse: { events: [openAIChunk({ content: 'recovered' }, { finishReason: 'stop' })] },
+          }),
+    );
+
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule({
+        messages: [{
+          role: 'user',
+          content: [{ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA' } }],
+        }],
+      }),
+      endpoint: aimockEndpoint(server().url),
+      policy: {
+        retry: { maxAttemptsPerStep: 1 },
+        recoveries: [createMediaDegradeRecovery()],
+      },
+    });
+
+    expect(result.outcome.type).toBe('done');
+    const requests = server().llm.getRequests();
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests[0]?.body)).toContain('data:image/png;base64,AAAA');
+    expect(JSON.stringify(requests[1]?.body)).not.toContain('data:image/png;base64,AAAA');
+    expect(JSON.stringify(requests[1]?.body)).toContain('[image omitted for provider compatibility');
   });
 
   it('as a user, I want oversized requests to drop only older media and send the degraded placeholder text', async () => {

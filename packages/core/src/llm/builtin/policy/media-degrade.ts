@@ -137,13 +137,16 @@ const IMAGE_FORMAT_PROVIDER_MESSAGE_PATTERNS = [
 const NON_MEDIA_BAD_REQUEST_MESSAGE_PATTERNS = [
   /\bmax_(?:output_|completion_)?tokens?\b/i,
   /\b(?:temperature|top_p|top_k|frequency_penalty|presence_penalty|logprobs|seed|sampling)\b[\s\S]*(?:invalid|range|between|must|exceed|supported)/i,
-  /\bunsupported\s+(?:sampling|parameter|option|field)\b/i,
   /\b(?:response_format|json[_ ]?schema|tool_choice)\b/i,
   /\b(?:tools?|functions?)\b[\s\S]*\b(?:schema|parameters|invalid|missing|required|definition)\b/i,
   /\b(?:schema|parameters)\b[\s\S]*\b(?:tools?|functions?)\b/i,
   /\bmodel\b[\s\S]*\b(?:not found|does not exist|unsupported|invalid|no access|not supported|deprecated)/i,
   /(?:reasoning|thinking|output_config)[_ .-]?effort|(?:unsupported|invalid)[\s\S]*effort/i,
 ] as const;
+
+const UNSUPPORTED_PARAMETER_MESSAGE_PATTERN = /\bunsupported\s+(?:sampling|parameter|option|field)\b/i;
+const MEDIA_FIELD_PATTERN =
+  /\b(?:image|video|audio|media|file)(?:_url|_data|s)?\b|\b(?:inline_data|input_image|input_audio|input_video)\b/i;
 
 const NON_MEDIA_BAD_REQUEST_CODES = new Set([
   'model_not_found',
@@ -154,9 +157,24 @@ const NON_MEDIA_BAD_REQUEST_CODES = new Set([
 
 const MEDIA_PARAM_PATTERN = /messages|content|image|video|audio|media|file|url/i;
 
+function namesMediaField(message: string, rawError?: unknown): boolean {
+  if (MEDIA_FIELD_PATTERN.test(message)) return true;
+  if (typeof rawError !== 'object' || rawError === null) return false;
+  const body = (rawError as { error?: unknown }).error;
+  if (typeof body !== 'object' || body === null) return false;
+  const { param } = body as { param?: unknown };
+  return typeof param === 'string' && MEDIA_FIELD_PATTERN.test(param);
+}
+
 export function isGenericMediaBadRequest(error: LlmErrorMessage, rawError?: unknown): boolean {
   if (error.kind !== 'status' || error.statusCode !== 400 || error.retryable) return false;
   if (NON_MEDIA_BAD_REQUEST_MESSAGE_PATTERNS.some((pattern) => pattern.test(error.message))) {
+    return false;
+  }
+  if (
+    UNSUPPORTED_PARAMETER_MESSAGE_PATTERN.test(error.message) &&
+    !namesMediaField(error.message, rawError)
+  ) {
     return false;
   }
   if (typeof rawError !== 'object' || rawError === null) return true;
