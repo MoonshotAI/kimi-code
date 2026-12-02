@@ -167,6 +167,24 @@ describe('SessionMetadata', () => {
     expect(mirror.recorded.at(-1)).toMatchObject({ cwd: 'C:/repo/app-fix', environmentCwd: 'C:/repo/app-fix' });
   });
 
+  it('ignores snapshot fields passed through the public metadata update patch', async () => {
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+    await meta.updateSnapshot({ organizationInstructions: 'ORGANIZATION' });
+
+    await (meta.update as (patch: Record<string, unknown>) => Promise<void>)({
+      title: 'renamed',
+      snapshot: { organizationInstructions: 'TAMPERED' },
+    });
+
+    expect((await meta.read()).title).toBe('renamed');
+    expect((await meta.read()).snapshot).toEqual({ organizationInstructions: 'ORGANIZATION' });
+    expect(await ix.get(IAtomicDocumentStore).get<SessionMeta>(META_SCOPE, 'state.json')).toMatchObject({
+      title: 'renamed',
+      snapshot: { organizationInstructions: 'ORGANIZATION' },
+    });
+  });
+
   it('keeps the directories of a remote session document as written', async () => {
     const store = ix.get(IAtomicDocumentStore);
     await store.set(META_SCOPE, 'state.json', {

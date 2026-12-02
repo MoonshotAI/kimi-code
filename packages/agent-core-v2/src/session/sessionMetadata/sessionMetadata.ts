@@ -35,7 +35,10 @@ export interface SessionMeta {
   readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
 }
 
-export type SessionMetaPatch = Partial<Omit<SessionMeta, 'id' | 'createdAt'>>;
+export type SessionMetaPatch = Omit<
+  Partial<Omit<SessionMeta, 'id' | 'createdAt'>>,
+  'snapshot'
+>;
 
 export interface SessionMetadataChangedEvent {
   readonly changed: readonly (keyof SessionMeta)[];
@@ -49,6 +52,7 @@ export interface ISessionMetadata {
   readonly onDidChangeMetadata: Event<SessionMetadataChangedEvent>;
   read(): Promise<SessionMeta>;
   update(patch: SessionMetaPatch, opts?: { readonly touchUpdatedAt?: boolean }): Promise<void>;
+  updateSnapshot(snapshot: SessionSnapshot): Promise<void>;
   applyPromptMetadata(lastPrompt: string, title: string): Promise<boolean>;
   setTitle(title: string): Promise<void>;
   setGeneratedTitleIfUncustomized(

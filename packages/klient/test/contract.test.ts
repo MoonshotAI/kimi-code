@@ -113,7 +113,7 @@ describe('session metadata contract validation', () => {
     });
     expect(parsed.success).toBe(true);
     expect(parsed.data?.snapshot).toEqual({ organizationInstructions: null });
-    expect(sessionMetaPatchSchema.safeParse({ snapshot: { organizationInstructions: 'RULE' } }).success).toBe(true);
+    expect(sessionMetaPatchSchema.parse({ snapshot: { organizationInstructions: 'RULE' } })).toEqual({});
     expect(sessionMetadataChangedEventSchema.safeParse({ changed: ['snapshot'] }).success).toBe(true);
   });
 });

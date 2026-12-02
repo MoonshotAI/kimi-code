@@ -30,7 +30,6 @@ const sessionMetaFields = {
   forkedFrom: z.string().optional(),
   agents: z.record(z.string(), agentMetaSchema).optional(),
   custom: z.record(z.string(), z.unknown()).optional(),
-  snapshot: sessionSnapshotSchema.optional(),
   lastTurnReason: z.enum(['completed', 'cancelled', 'failed']).optional(),
 };
 
@@ -38,6 +37,7 @@ export const sessionMetaSchema = z.object({
   id: z.string(),
   ...sessionMetaFields,
   createdAt: z.number(),
+  snapshot: sessionSnapshotSchema.optional(),
 });
 
 export const sessionMetaPatchSchema = z.object({

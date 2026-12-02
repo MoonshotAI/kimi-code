@@ -61,7 +61,7 @@ export class SessionSnapshotService extends Disposable implements ISessionSnapsh
       return latest[key] as InitializedSnapshotValue<K>;
     }
     const snapshot = { ...latest, [key]: value };
-    await this.metadata.update({ snapshot }, { touchUpdatedAt: false });
+    await this.metadata.updateSnapshot(snapshot);
     return value;
   }
 }
