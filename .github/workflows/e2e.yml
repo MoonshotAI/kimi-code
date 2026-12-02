@@ -148,7 +148,7 @@ jobs:
     name: TUI${{ matrix.variant && format(' {0}', matrix.variant) || '' }} (optional)
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 35 || 15 }}
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 40 || 20 }}
     strategy:
       fail-fast: false
       matrix:

@@ -445,6 +445,8 @@ export class KimiTUI {
   private readonly questionController = new QuestionController();
   private readonly reverseRpcDisposers: Array<() => void> = [];
   private surveySettingSubscription: Unsubscribe | undefined;
+  private configDiagnosticsSubscription: Unsubscribe | undefined;
+  private shownConfigWarnings: ReadonlySet<string> | undefined;
   private experimentalRefreshGeneration = 0;
   private skillCommands: readonly KimiSlashCommand[] = [];
   readonly skillCommandMap = new Map<string, string>();
@@ -643,6 +645,9 @@ export class KimiTUI {
       if (change.domain === 'experimental') {
         void this.refreshExperimentalFeaturesFromConfig();
       }
+    });
+    this.configDiagnosticsSubscription = this.harness.onConfigDiagnosticsChanged(({ warnings }) => {
+      this.showNewConfigWarnings(warnings);
     });
     this.streamingUI = new StreamingUIController(this);
     this.state.transcriptContainer.setTimeline(this.streamingUI.timeline);
@@ -1445,6 +1450,8 @@ export class KimiTUI {
     this.surveyController.dispose();
     this.surveySettingSubscription?.();
     this.surveySettingSubscription = undefined;
+    this.configDiagnosticsSubscription?.();
+    this.configDiagnosticsSubscription = undefined;
     this.state.footer.dispose();
     this.disposeEditorReplacement();
     for (const dispose of this.reverseRpcDisposers) {
@@ -4275,12 +4282,20 @@ export class KimiTUI {
   }
 
   private async showConfigWarningsIfAny(): Promise<void> {
+    this.shownConfigWarnings = new Set();
     try {
       const { warnings } = await this.harness.getConfigDiagnostics();
-      for (const warning of warnings) {
-        this.showStatus(warning, 'warning');
-      }
+      this.showNewConfigWarnings(warnings);
     } catch {}
+  }
+
+  private showNewConfigWarnings(warnings: readonly string[]): void {
+    const shown = this.shownConfigWarnings;
+    if (shown === undefined) return;
+    this.shownConfigWarnings = new Set(warnings);
+    for (const warning of warnings) {
+      if (!shown.has(warning)) this.showStatus(warning, 'warning');
+    }
   }
 
   private createTranscriptComponent(entry: TranscriptEntry): Component | null {
@@ -4489,6 +4504,7 @@ export class KimiTUI {
     this.disposeTranscriptChildren();
     this.state.transcriptContainer.clear();
     this.streamingUI.timeline.reset();
+    this.streamingUI.backgroundNotificationTurnIds.clear();
     this.btwPanelController.clear();
     this.clearTerminalInlineImages();
     this.sessionEventHandler.notifications.clear();
@@ -4510,7 +4526,8 @@ export class KimiTUI {
     if (this.state.appState.isReplaying) return false;
 
     const children = this.state.transcriptContainer.children;
-    const turns = groupTurns(this.state.transcriptEntries);
+    const backgroundTurnIds = this.streamingUI.backgroundNotificationTurnIds;
+    const turns = groupTurns(this.state.transcriptEntries, backgroundTurnIds);
 
     const toRemove = turnsToTrim(turns, TRANSCRIPT_MAX_TURNS, TRANSCRIPT_HYSTERESIS);
     if (toRemove.size === 0) return false;
@@ -4525,14 +4542,13 @@ export class KimiTUI {
     const retainedTurnIds = new Set<string>();
     const trimmedTurnIds = new Set<string>();
     for (const turn of turns) {
-      if (turn.turnId === undefined) continue;
-      if (turn.entries.some((entry) => toRemove.has(entry))) {
-        trimmedTurnIds.add(turn.turnId);
-      } else {
-        retainedTurnIds.add(turn.turnId);
+      const target = turn.entries.some((entry) => toRemove.has(entry)) ? trimmedTurnIds : retainedTurnIds;
+      for (const entry of turn.entries) {
+        if (entry.turnId !== undefined) target.add(entry.turnId);
       }
     }
     for (const turnId of retainedTurnIds) trimmedTurnIds.delete(turnId);
+    for (const turnId of trimmedTurnIds) backgroundTurnIds.delete(turnId);
 
     const firstRetainedIndex = children.findIndex((child) => {
       const entry = getTranscriptComponentEntry(child);

@@ -406,6 +406,7 @@ export class SessionEventHandler {
       this.pluginCommandTurns.set(String(event.turnId), event.origin.pluginId);
     }
     if (event.origin?.kind === 'task') {
+      this.host.streamingUI.backgroundNotificationTurnIds.add(String(event.turnId));
       this.anchorTaskNotificationTurn(event.origin.taskId, event.origin.status);
     }
     this.clearAgentSwarmProgress();
