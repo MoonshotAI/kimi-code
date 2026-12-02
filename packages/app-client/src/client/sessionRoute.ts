@@ -42,8 +42,10 @@ export function routeLocation(): Pick<Location, 'pathname'> {
   return { pathname: stripRcDevicePrefix(window.location.pathname) };
 }
 
-export function onDraftRoute(): boolean {
-  return typeof window !== 'undefined' && routeLocation().pathname === sessionUrl(undefined);
+export function onDraftRoute(workspaceId: string): boolean {
+  if (typeof window === 'undefined' || routeLocation().pathname !== sessionUrl(undefined)) return false;
+  const landed = landedDraftState().draftWorkspaceId;
+  return landed === undefined || landed === workspaceId;
 }
 
 export interface SessionRouteDeps {
@@ -90,6 +92,7 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
           replace: true,
         };
       }
+      if (!stepDelta) return true;
       const reverted = new Promise<void>((resolve) => window.addEventListener('popstate', () => resolve(), { once: true }));
       void loadThenRetry(id, stepVersion, stepDelta, reverted);
       return false;

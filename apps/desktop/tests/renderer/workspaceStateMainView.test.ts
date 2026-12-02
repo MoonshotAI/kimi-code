@@ -402,6 +402,22 @@ describe('back and forward between sessions', () => {
     expect(url.added()).toBe(2);
   });
 
+  it('opens a session behind an older history entry that carries no step position', async () => {
+    window.history.pushState(null, '', '/sessions/s9');
+    const { rawState, url } = await createBoundState({
+      initialPath: '/sessions/s1',
+      sessions: [pooledSession('s1')],
+      activeSessionId: 's1',
+    });
+    const fetch = deferSessionFetch();
+
+    await goBack();
+    fetch.resolve(pooledSession('s9'));
+
+    await vi.waitFor(() => expect(rawState.activeSessionId).toBe('s9'));
+    expect(url.path()).toBe('/sessions/s9');
+  });
+
   it('replaces the entry of a session that no longer exists with the most recent session', async () => {
     const { rawState, url, ws } = await createBoundState({
       initialPath: '/sessions/s1',
