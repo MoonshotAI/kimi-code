@@ -511,12 +511,6 @@ export const useDevicesStore = defineStore('kimi.devices', () => {
     addIfEmpty.value = options?.addIfEmpty === true;
   }
 
-  function takeAddIfEmpty(): boolean {
-    const pending = addIfEmpty.value;
-    addIfEmpty.value = false;
-    return pending;
-  }
-
   return {
     byId,
     devices,
@@ -527,7 +521,6 @@ export const useDevicesStore = defineStore('kimi.devices', () => {
     focusDeviceId,
     addIfEmpty,
     requestFocus,
-    takeAddIfEmpty,
     settledFailures,
     registrations,
     maxDevices,

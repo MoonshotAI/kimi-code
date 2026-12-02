@@ -58,6 +58,21 @@ function sshDevice(id: string, extra: Partial<AppDevice> = {}): AppDevice {
   return { id, connection: 'ssh', host: id, status: 'pending', ...extra };
 }
 
+function registration(id: string, extra: Partial<RcDevice> = {}): RcDevice {
+  return {
+    device_id: id,
+    alias: id,
+    status: 'online',
+    platform: 'darwin',
+    client_version: 'kimi-code-desktop/1.3.7',
+    local_base_url: '',
+    created_at: '2026-11-01T00:00:00.000Z',
+    updated_at: new Date().toISOString(),
+    last_remote_access_at: '',
+    ...extra,
+  };
+}
+
 function failedTest(connectError: string, connectFailure?: AppDeviceTestResult['connectFailure']): AppDeviceTestResult {
   return { connected: false, connectError, connectFailure };
 }
@@ -147,6 +162,10 @@ function mountPanel(options: {
   return { store, test, save, remove, connect, copyProviders, loadAccount, signIn, signOut, loadRegistrations, addAccountDevice, renameRegistration, deactivateRegistration, deleteRegistration };
 }
 
+async function flush(): Promise<void> {
+  for (let index = 0; index < 8; index++) await nextTick();
+}
+
 async function fillForm(id: string, target: string, identityFile?: string): Promise<void> {
   const inputs = host.querySelectorAll<HTMLInputElement>('.re-page .ui-input');
   const values = identityFile === undefined ? [id, target] : [id, target, identityFile];
@@ -161,35 +180,78 @@ function saveButton(): HTMLButtonElement {
   return host.querySelector<HTMLButtonElement>('.re-foot .re-save')!;
 }
 
-function addButton(): HTMLButtonElement {
-  return host.querySelector<HTMLButtonElement>('.re-head .ui-button')!;
+async function openAddMenu(): Promise<HTMLButtonElement[]> {
+  host.querySelector<HTMLButtonElement>('.dp-add')!.click();
+  await vi.waitFor(() => expect(host.querySelector('.dp-add-menu')).not.toBeNull());
+  return [...host.querySelectorAll<HTMLButtonElement>('.dp-add-menu .ui-menu-item')];
 }
 
-async function openRowMenu(index = 0): Promise<void> {
-  host.querySelectorAll<HTMLButtonElement>('.re-row-more')[index]!.click();
-  await vi.waitFor(() => expect(host.querySelector('.re-row-menu')).not.toBeNull());
-}
-
-async function expandFailure(index = 0): Promise<void> {
-  host.querySelectorAll<HTMLButtonElement>('.re-row-details')[index]!.click();
-  await nextTick();
-}
-
-async function flush(): Promise<void> {
-  for (let index = 0; index < 8; index++) await nextTick();
+async function openSshAdd(): Promise<void> {
+  await openAddMenu();
+  host.querySelector<HTMLButtonElement>('.dp-add-ssh')!.click();
+  await flush();
 }
 
 async function openDraft(name = 'devbox', target = 'dev@example.test'): Promise<void> {
   await flush();
-  addButton().click();
-  await nextTick();
+  await openSshAdd();
   await fillForm(name, target);
 }
 
-async function openRowEditor(index = 0): Promise<void> {
+function rowById(id: string): HTMLElement {
+  return [...host.querySelectorAll<HTMLElement>('.dr')].find((row) => row.dataset.deviceId === id)!;
+}
+
+function rowByName(name: string): HTMLElement {
+  return [...host.querySelectorAll<HTMLElement>('.dr')].find((row) => row.querySelector('.dr-name')?.textContent === name)!;
+}
+
+function rowNames(): string[] {
+  return [...host.querySelectorAll('.dr-name')].map((node) => node.textContent ?? '');
+}
+
+function statusParts(row: HTMLElement): string[] {
+  return [...row.querySelectorAll('.dr-state, .dr-detail')].map((node) => node.textContent?.trim() ?? '');
+}
+
+function groups(): { label: string; names: string[] }[] {
+  return [...host.querySelectorAll<HTMLElement>('.dp-group')].map((group) => ({
+    label: group.querySelector('.dp-group-label')?.textContent?.trim() ?? '',
+    names: [...group.querySelectorAll('.dr-name')].map((node) => node.textContent ?? ''),
+  }));
+}
+
+async function closeMenus(): Promise<void> {
+  if (host.querySelector('.dr-menu') === null) return;
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  await vi.waitFor(() => expect(host.querySelector('.dr-menu')).toBeNull());
+}
+
+async function openRowMenu(row: HTMLElement): Promise<HTMLButtonElement[]> {
+  await closeMenus();
+  row.querySelector<HTMLButtonElement>('.dr-more')!.click();
+  await vi.waitFor(() => expect(host.querySelector('.dr-menu')).not.toBeNull());
   await flush();
-  await openRowMenu(index);
-  host.querySelector<HTMLButtonElement>('.re-row-menu .re-menu-edit')!.click();
+  return [...host.querySelectorAll<HTMLButtonElement>('.dr-menu .ui-menu-item')];
+}
+
+function menuItem(selector: string): HTMLButtonElement | null {
+  return host.querySelector<HTMLButtonElement>(`.dr-menu ${selector}`);
+}
+
+function menuTexts(items: HTMLButtonElement[]): (string | undefined)[] {
+  return items.map((item) => item.textContent?.trim());
+}
+
+async function openRowEditor(id: string): Promise<void> {
+  await flush();
+  await openRowMenu(rowById(id));
+  menuItem('.dr-menu-edit')!.click();
+  await flush();
+}
+
+async function expandFailure(id: string): Promise<void> {
+  rowById(id).querySelector<HTMLButtonElement>('.ssh-toggle')!.click();
   await nextTick();
 }
 
@@ -215,10 +277,9 @@ describe('DevicesPanel', () => {
   it('tests a new device before saving it and connects right after without copying providers', async () => {
     const { test, save, connect, copyProviders } = mountPanel();
     await flush();
-    expect(host.querySelector('.re-empty')).not.toBeNull();
+    expect(host.querySelector('.dr')).toBeNull();
     expect(host.querySelector('.re-hosts')).toBeNull();
-    addButton().click();
-    await nextTick();
+    await openSshAdd();
     expect(host.querySelectorAll('.re-page .ui-input')).toHaveLength(3);
     await fillForm('devbox', 'dev@example.test', '~/.ssh/devbox_ed25519');
     saveButton().click();
@@ -230,8 +291,8 @@ describe('DevicesPanel', () => {
     expect(save).toHaveBeenCalledWith(NEW_ID, { connection: 'ssh', name: 'devbox', host: 'dev@example.test', identityFile: '~/.ssh/devbox_ed25519' });
     expect(copyProviders).not.toHaveBeenCalled();
     expect(host.querySelector('.re-page')).toBeNull();
-    expect(host.querySelector('.re-row-name')?.textContent).toContain('devbox');
-    expect(host.querySelector('.re-row-status')?.textContent ?? '').not.toContain('dev@example.test');
+    expect(rowNames()).toEqual(['devbox']);
+    expect(rowById(NEW_ID).querySelector('.dr-via')?.textContent).toBe('SSH · dev@example.test');
     await vi.waitFor(() => expect(connect).toHaveBeenCalledExactlyOnceWith(NEW_ID));
   });
 
@@ -282,14 +343,14 @@ describe('DevicesPanel', () => {
     });
     await flush();
 
-    expect(host.querySelector('.re-row-details-text')).not.toBeNull();
-    host.querySelector<HTMLButtonElement>('.re-row .re-row-reconnect')!.click();
+    expect(host.querySelector('.ssh-toggle-text')).not.toBeNull();
+    rowById('devbox').querySelector<HTMLButtonElement>('.dr-reconnect')!.click();
     await vi.waitFor(() => expect(connect).toHaveBeenCalledExactlyOnceWith('devbox'));
-    await expandFailure();
-    expect(host.querySelector('.re-row-failure .etr-hint')).not.toBeNull();
-    expect(host.querySelector('.re-row-failure .re-row-reconnect')).toBeNull();
-    host.querySelector<HTMLButtonElement>('.re-row-failure .re-row-edit')!.click();
-    await nextTick();
+    await expandFailure('devbox');
+    expect(host.querySelector('.ssh-failure .etr-hint')).not.toBeNull();
+    expect(host.querySelector('.ssh-failure .dr-reconnect')).toBeNull();
+    host.querySelector<HTMLButtonElement>('.ssh-failure .ssh-edit')!.click();
+    await flush();
     expect(host.querySelector('.re-page-title')?.textContent).toContain('devbox');
   });
 
@@ -297,12 +358,12 @@ describe('DevicesPanel', () => {
     const { save, test } = mountPanel({
       devices: [sshDevice('devbox', { host: 'old.example.test', remoteBin: '/opt/kimi' }), sshDevice('other')],
     });
-    await openRowEditor();
+    await openRowEditor('devbox');
     saveButton().click();
     await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
     expect(save.mock.calls[0]![1].name).toBeUndefined();
 
-    await openRowEditor();
+    await openRowEditor('devbox');
     expect(host.querySelector('.re-page-title')?.textContent).toContain('devbox');
     const name = host.querySelector<HTMLInputElement>('.re-page .ui-input')!;
     name.value = 'Build box';
@@ -314,7 +375,7 @@ describe('DevicesPanel', () => {
     expect(test).not.toHaveBeenCalled();
     expect(save).toHaveBeenLastCalledWith('devbox', { connection: 'ssh', name: 'Build box', host: 'old.example.test', remoteBin: '/opt/kimi' });
     await flush();
-    expect(host.querySelector('.re-row-name')?.textContent).toContain('Build box');
+    expect(rowById('devbox').querySelector('.dr-name')?.textContent).toBe('Build box');
   });
 
   it('checks a new name against the names of other devices, not their ids', async () => {
@@ -350,18 +411,18 @@ describe('DevicesPanel', () => {
       devices: [sshDevice('devbox', { name: 'Build box', host: 'dev@example.test' }), sshDevice('other')],
     });
     await flush();
-    await openRowMenu();
-    host.querySelector<HTMLButtonElement>('.re-row-menu .is-danger')!.click();
+    await openRowMenu(rowById('devbox'));
+    menuItem('.dr-menu-delete')!.click();
     await vi.waitFor(() => expect(useConfirmDialog().current.value?.message).toContain('Build box'));
     useConfirmDialog().settle(true);
     await vi.waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith('devbox'));
     await flush();
-    expect([...host.querySelectorAll('.re-row-name')].map((node) => node.textContent)).toEqual(['other']);
+    expect(rowNames()).toEqual(['other']);
   });
 });
 
 describe('DevicesPanel status', () => {
-  it('disables devices without dropping their settings or reconnecting failed ones', async () => {
+  it('stops using devices without dropping their settings or reconnecting failed ones', async () => {
     const { save, connect } = mountPanel({
       devices: [
         sshDevice('devbox', { host: 'dev@example.test', identityFile: '~/.ssh/id', status: 'ready' }),
@@ -369,25 +430,29 @@ describe('DevicesPanel status', () => {
       ],
     });
     await flush();
-    const toggles = () => [...host.querySelectorAll<HTMLButtonElement>('.re-row .ui-switch')];
+    expect(groups()).toEqual([{ label: 'In use', names: ['devbox', 'flaky'] }]);
 
-    toggles()[0]!.click();
+    await openRowMenu(rowById('devbox'));
+    menuItem('.dr-menu-stop')!.click();
     await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
     expect(save).toHaveBeenCalledWith('devbox', { connection: 'ssh', host: 'dev@example.test', identityFile: '~/.ssh/id', enabled: false });
 
     await flush();
-    toggles()[1]!.click();
+    await openRowMenu(rowById('flaky'));
+    menuItem('.dr-menu-stop')!.click();
     await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
     expect(save).toHaveBeenLastCalledWith('flaky', { connection: 'ssh', host: 'flaky@example.test', enabled: false });
     expect(connect).not.toHaveBeenCalled();
 
     await flush();
-    expect(toggles().map((toggle) => toggle.getAttribute('aria-checked'))).toEqual(['false', 'false']);
-    expect(host.querySelectorAll('.re-row.disabled')).toHaveLength(2);
-    expect(host.querySelector('.re-row-action')).toBeNull();
+    expect(groups()).toEqual([{ label: 'Not in use', names: ['devbox', 'flaky'] }]);
+    expect(host.querySelectorAll('.dr--dimmed')).toHaveLength(2);
+    expect(host.querySelectorAll('.dr-use')).toHaveLength(2);
+    expect(host.querySelector('.dr-reconnect')).toBeNull();
+    expect(host.querySelector('.ssh-toggle')).toBeNull();
   });
 
-  it('connects as soon as a device is enabled and keeps it enabled when the connection fails', async () => {
+  it('connects as soon as a device is put to use and keeps it in use when the connection fails', async () => {
     const { save, connect } = mountPanel({
       devices: [sshDevice('devbox', {
         host: 'dev@example.test',
@@ -398,24 +463,23 @@ describe('DevicesPanel status', () => {
       })],
     });
     await flush();
-    expect(host.querySelector('.re-row-error')).toBeNull();
-    expect(host.querySelector('.re-row-action')).toBeNull();
-    const toggle = host.querySelector<HTMLButtonElement>('.re-row .ui-switch')!;
-    toggle.click();
+    expect(host.querySelector('.ssh-toggle--failure')).toBeNull();
+    expect(host.querySelector('.dr-reconnect')).toBeNull();
+    host.querySelector<HTMLButtonElement>('.dr-use')!.click();
     await vi.waitFor(() => expect(connect).toHaveBeenCalledExactlyOnceWith('devbox'));
 
     expect(save).toHaveBeenCalledWith('devbox', { connection: 'ssh', host: 'dev@example.test' });
     expect(save.mock.calls[0]![1].enabled).toBeUndefined();
     await flush();
-    expect(host.querySelector('.re-row-error')).not.toBeNull();
-    expect(toggle.getAttribute('aria-checked')).toBe('true');
-    expect(host.querySelector('.re-row.disabled')).toBeNull();
+    expect(host.querySelector('.ssh-toggle--failure')).not.toBeNull();
+    expect(groups()).toEqual([{ label: 'In use', names: ['devbox'] }]);
+    expect(host.querySelector('.dr--dimmed')).toBeNull();
+    expect(host.querySelector('.dr-use')).toBeNull();
 
-    host.querySelector<HTMLButtonElement>('.re-row .re-row-action')!.click();
+    host.querySelector<HTMLButtonElement>('.dr-reconnect')!.click();
     await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(2));
     expect(save).toHaveBeenCalledOnce();
   });
-
 });
 
 describe('DevicesPanel SSH config hosts', () => {
@@ -430,18 +494,22 @@ describe('DevicesPanel SSH config hosts', () => {
   };
 
   function hostRow(alias: string): HTMLElement {
-    return [...host.querySelectorAll<HTMLElement>('.re-host')].find((row) => row.querySelector('.re-row-name')?.textContent === alias)!;
+    return [...host.querySelectorAll<HTMLElement>('.re-host')].find((row) => row.querySelector('.re-host-name')?.textContent === alias)!;
   }
 
   function hostNames(): (string | null | undefined)[] {
-    return [...host.querySelectorAll('.re-host .re-row-name')].map((node) => node.textContent);
+    return [...host.querySelectorAll('.re-host .re-host-name')].map((node) => node.textContent);
+  }
+
+  function sourceTabs(): NodeListOf<HTMLButtonElement> {
+    return host.querySelectorAll<HTMLButtonElement>('.re-hosts-head [role="tab"]');
   }
 
   async function mountHosts(options: Parameters<typeof mountPanel>[0] = {}) {
     const mounted = mountPanel({ devices: [sshDevice('devbox')], loadSshHosts: async () => hosts, ...options });
     await flush();
     expect(host.querySelector('.re-hosts')).toBeNull();
-    addButton().click();
+    await openSshAdd();
     await vi.waitFor(() => expect(host.querySelector('.re-host')).not.toBeNull());
     return mounted;
   }
@@ -460,32 +528,30 @@ describe('DevicesPanel SSH config hosts', () => {
   it('keeps every configured host out of the list after navigating away and back', async () => {
     await mountHosts();
     host.querySelector<HTMLButtonElement>('.re-nav')!.click();
-    await nextTick();
-    await openRowEditor(0);
+    await flush();
+    await openRowEditor('devbox');
     host.querySelector<HTMLButtonElement>('.re-nav')!.click();
-    await nextTick();
-    addButton().click();
-    await nextTick();
+    await flush();
+    await openSshAdd();
     expect(hostNames()).toEqual(['gpu', 'staging']);
 
     expect(host.querySelector('.re-page-head .ui-button')).toBeNull();
-    const tabs = () => host.querySelectorAll<HTMLButtonElement>('.re-hosts-head [role="tab"]');
-    expect(tabs()).toHaveLength(2);
-    tabs()[1]!.click();
+    expect(sourceTabs()).toHaveLength(2);
+    sourceTabs()[1]!.click();
     await nextTick();
     expect(host.querySelector('.re-hosts')).toBeNull();
     await fillForm('draft', 'draft@example.test');
-    tabs()[0]!.click();
+    sourceTabs()[0]!.click();
     await nextTick();
     expect(hostNames()).toEqual(['gpu', 'staging']);
-    tabs()[1]!.click();
+    sourceTabs()[1]!.click();
     await nextTick();
     expect(host.querySelector<HTMLInputElement>('.re-page .ui-input')?.value).toBe('draft');
     host.querySelector<HTMLButtonElement>('.re-nav')!.click();
-    await nextTick();
+    await flush();
     expect(host.querySelector('.re-page')).toBeNull();
     expect(host.querySelector('.re-hosts')).toBeNull();
-    expect(host.querySelector('.re-row-name')?.textContent).toBe('devbox');
+    expect(rowNames()).toEqual(['devbox']);
   });
 
   it('adds a host in one click by saving it and connecting, without testing first', async () => {
@@ -498,10 +564,9 @@ describe('DevicesPanel SSH config hosts', () => {
     expect(test).not.toHaveBeenCalled();
     expect(connect).toHaveBeenCalledExactlyOnceWith(NEW_ID);
     expect(host.querySelector('.re-hosts')).toBeNull();
-    expect([...host.querySelectorAll('.settings-group .re-row-name')].map((node) => node.textContent)).toEqual(['devbox', 'gpu']);
+    expect(rowNames()).toEqual(['devbox', 'gpu']);
     expect(host.querySelector('.re-page')).toBeNull();
-    addButton().click();
-    await nextTick();
+    await openSshAdd();
     expect(hostNames()).toEqual(['staging']);
   });
 
@@ -520,9 +585,10 @@ describe('DevicesPanel SSH config hosts', () => {
     });
     await mountHosts({ save });
     hostRow('gpu').querySelector<HTMLButtonElement>('.re-host-add')!.click();
-    await vi.waitFor(() => expect(host.querySelector('.re-row-failure .etr-hint')).not.toBeNull());
-    host.querySelector<HTMLButtonElement>('.re-row-failure .re-row-edit')!.click();
-    await nextTick();
+    await vi.waitFor(() => expect(host.querySelector('.ssh-failure .etr-hint')).not.toBeNull());
+    expect(rowById(NEW_ID).querySelector('.dr-reconnect')).not.toBeNull();
+    host.querySelector<HTMLButtonElement>('.ssh-failure .ssh-edit')!.click();
+    await flush();
     const inputs = host.querySelectorAll<HTMLInputElement>('.re-page .ui-input');
     expect(inputs[0]!.value).toBe('gpu');
     expect(inputs[1]!.value).toBe('gpu');
@@ -542,8 +608,7 @@ describe('DevicesPanel SSH config hosts', () => {
 
     finish();
     await flush();
-    addButton().click();
-    await nextTick();
+    await openSshAdd();
     expect(hostRow('staging').querySelector<HTMLButtonElement>('.re-host-add')!.disabled).toBe(false);
   });
 
@@ -566,25 +631,21 @@ describe('DevicesPanel SSH config hosts', () => {
     mountPanel({ devices: [sshDevice('devbox')], loadSshHosts: async () => { throw new Error('nope'); } });
     await flush();
 
-    addButton().click();
+    await openSshAdd();
     await vi.waitFor(() => expect(host.querySelector('.re-page .ui-input')).not.toBeNull());
     expect(host.querySelector('.re-hosts')).toBeNull();
   });
 
-  it('keeps an empty card with the detected host count until Add opens the host picker', async () => {
+  it('opens the host picker first when ~/.ssh/config has hosts to add', async () => {
     mountPanel({ loadSshHosts: async () => hosts });
     await flush();
-
-    expect(host.querySelector('.re-empty')?.textContent?.trim()).toBe('Found 3 hosts in ~/.ssh/config');
     expect(hostNames()).toEqual([]);
 
-    addButton().click();
-    await nextTick();
+    await openSshAdd();
     expect(host.querySelector('.re-nav')).not.toBeNull();
     expect(hostNames()).toEqual(['devbox', 'gpu', 'staging']);
-    const tabs = () => host.querySelectorAll<HTMLButtonElement>('.re-hosts-head [role="tab"]');
-    expect(tabs()).toHaveLength(2);
-    tabs()[1]!.click();
+    expect(sourceTabs()).toHaveLength(2);
+    sourceTabs()[1]!.click();
     await nextTick();
     expect(host.querySelectorAll('.re-page .ui-input')).toHaveLength(3);
     expect(host.querySelectorAll('.re-foot-actions .ui-button')).toHaveLength(2);
@@ -597,11 +658,9 @@ describe('DevicesPanel SSH config hosts', () => {
     mountPanel({ devices: [sshDevice('devbox')], loadSshHosts });
     await flush();
 
-    addButton().click();
-    await nextTick();
-    const tabs = () => host.querySelectorAll<HTMLButtonElement>('.re-hosts-head [role="tab"]');
-    expect(tabs()).toHaveLength(2);
-    tabs()[0]!.click();
+    await openSshAdd();
+    expect(sourceTabs()).toHaveLength(2);
+    sourceTabs()[0]!.click();
     await nextTick();
     expect(host.querySelector('.re-hosts-note')?.textContent).toContain('No ~/.ssh/config found');
 
@@ -617,8 +676,7 @@ describe('DevicesPanel SSH config hosts', () => {
     });
     await flush();
 
-    addButton().click();
-    await nextTick();
+    await openSshAdd();
     [...host.querySelectorAll<HTMLButtonElement>('.re-page .ui-button')].find((button) => button.textContent?.includes('Choose'))!.click();
     await vi.waitFor(() => expect(pickIdentityFile).toHaveBeenCalledExactlyOnceWith('/home/me/.ssh'));
     await flush();
@@ -627,7 +685,7 @@ describe('DevicesPanel SSH config hosts', () => {
 });
 
 describe('DevicesPanel navigation and row actions', () => {
-  it('opens the add page for focused empty settings and resets the request after navigating away', async () => {
+  it('opens the add page for a focus request when there is no SSH device and consumes the request', async () => {
     const { store } = mountPanel({
       devices: [],
       loadSshHosts: async () => ({ configPath: '/home/me/.ssh/config', exists: true, hosts: [{ alias: 'devbox' }] }),
@@ -640,14 +698,14 @@ describe('DevicesPanel navigation and row actions', () => {
     expect(store.addIfEmpty).toBe(false);
 
     host.querySelector<HTMLButtonElement>('.re-nav')!.click();
+    await flush();
+    expect(host.querySelector('.re-page')).toBeNull();
     store.requestFocus(null, { addIfEmpty: true });
-    expect(store.addIfEmpty).toBe(true);
-    store.requestFocus(null);
     await vi.waitFor(() => expect(host.querySelector('.re-hosts')).not.toBeNull());
     expect(store.addIfEmpty).toBe(false);
   });
 
-  it('surfaces New project directly on ready rows without jumping to edit on row click, and expands focused devices', async () => {
+  it('offers New project in the menu of ready rows without jumping to edit on row click, and expands focused devices', async () => {
     const createProject = vi.fn();
     const { connect, store } = mountPanel({
       devices: [
@@ -659,53 +717,37 @@ describe('DevicesPanel navigation and row actions', () => {
     });
     await flush();
 
-    host.querySelector<HTMLElement>('.re-row-lead')!.click();
+    rowById('ready-box').querySelector<HTMLElement>('.dr-lead')!.click();
     await nextTick();
     expect(host.querySelector('.re-page')).toBeNull();
 
-    const createButtons = host.querySelectorAll<HTMLButtonElement>('.re-row-create-project');
-    expect(createButtons).toHaveLength(3);
-    expect(createButtons[1]!.disabled).toBe(true);
-    createButtons[1]!.click();
-    createButtons[0]!.click();
+    await openRowMenu(rowById('broken-box'));
+    expect(menuItem('.dr-menu-project')).toBeNull();
+    await openRowMenu(rowById('ready-box'));
+    menuItem('.dr-menu-project')!.click();
     expect(createProject).toHaveBeenCalledExactlyOnceWith('ready-box');
 
     store.requestFocus('broken-box');
     await flush();
     expect(store.focusDeviceId).toBeNull();
-    expect(host.querySelector('.re-row-failure')).not.toBeNull();
+    expect(rowById('broken-box').querySelector('.ssh-failure')).not.toBeNull();
 
     store.connecting = { 'broken-box': true };
     await nextTick();
-    const retryingRow = [...host.querySelectorAll<HTMLElement>('.re-item')].find((item) => item.dataset.deviceId === 'broken-box')!;
-    expect(retryingRow.querySelector('.re-row-state')?.textContent).toContain('Retrying');
-    expect(retryingRow.querySelector('.re-row-failure')).not.toBeNull();
+    expect(rowById('broken-box').querySelector('.dr-state')?.textContent).toContain('Retrying');
+    expect(rowById('broken-box').querySelector('.ssh-failure')).not.toBeNull();
     store.connecting = {};
     await nextTick();
 
-    await openRowMenu(0);
-    [...host.querySelectorAll<HTMLButtonElement>('.re-row-menu .ui-menu-item')].find((item) => item.textContent?.includes('Reconnect'))!.click();
+    const items = await openRowMenu(rowById('ready-box'));
+    items.find((item) => item.textContent?.includes('Reconnect'))!.click();
     await vi.waitFor(() => expect(connect).toHaveBeenCalledExactlyOnceWith('ready-box'));
   });
 });
 
 describe('DevicesPanel model setup', () => {
-  function rowOf(id: string): HTMLElement {
-    return [...host.querySelectorAll<HTMLElement>('.re-item')].find((item) => item.querySelector('.re-row-name')?.textContent === id)!;
-  }
-
   function statusOf(id: string): string {
-    return rowOf(id).querySelector('.re-row-status')?.textContent ?? '';
-  }
-
-  async function openMenu(id: string): Promise<void> {
-    rowOf(id).querySelector<HTMLButtonElement>('.re-row-more')!.click();
-    await flush();
-    expect(host.querySelector('.re-row-menu')).not.toBeNull();
-  }
-
-  function menuItem(selector: string): HTMLButtonElement | null {
-    return host.querySelector<HTMLButtonElement>(`.re-row-menu ${selector}`);
+    return statusParts(rowById(id)).join(' ');
   }
 
   it('flags only connected devices without models and offers both fixes inline', async () => {
@@ -719,18 +761,18 @@ describe('DevicesPanel model setup', () => {
     });
     await flush();
 
-    expect(rowOf('named').querySelector('.re-row-warning')).toBeNull();
-    expect(rowOf('idle-box').querySelector('.re-row-warning')).toBeNull();
-    const flag = rowOf('devbox').querySelector<HTMLButtonElement>('.re-row-warning')!;
+    expect(rowById('named').querySelector('.ssh-toggle--notice')).toBeNull();
+    expect(rowById('idle-box').querySelector('.ssh-toggle--notice')).toBeNull();
+    const flag = rowById('devbox').querySelector<HTMLButtonElement>('.ssh-toggle--notice')!;
     expect(flag.getAttribute('aria-expanded')).toBe('false');
-    expect(rowOf('devbox').querySelector('.re-row-setup')).toBeNull();
+    expect(rowById('devbox').querySelector('.ssh-panel')).toBeNull();
 
     flag.click();
     await flush();
     expect(flag.getAttribute('aria-expanded')).toBe('true');
-    rowOf('devbox').querySelector<HTMLButtonElement>('.re-row-sign-in')!.click();
+    rowById('devbox').querySelector<HTMLButtonElement>('.ssh-sign-in')!.click();
     expect(signIn).toHaveBeenCalledExactlyOnceWith('devbox');
-    rowOf('devbox').querySelector<HTMLButtonElement>('.re-row-copy-local')!.click();
+    rowById('devbox').querySelector<HTMLButtonElement>('.ssh-copy-local')!.click();
     await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toContain('devbox'));
     useConfirmDialog().settle(true);
     await vi.waitFor(() => expect(copyProviders).toHaveBeenCalledExactlyOnceWith('devbox'));
@@ -747,30 +789,29 @@ describe('DevicesPanel model setup', () => {
     });
     await flush();
 
-    await openMenu('idle-box');
-    expect(menuItem('.re-menu-sign-in')).toBeNull();
-    expect(menuItem('.re-menu-copy')).toBeNull();
+    await openRowMenu(rowById('idle-box'));
+    expect(menuItem('.dr-menu-sign-in')).toBeNull();
+    expect(menuItem('.dr-menu-copy')).toBeNull();
 
-    await openMenu('devbox');
-    expect(menuItem('.re-menu-sign-out')).toBeNull();
-    expect(menuItem('.re-menu-sign-in')).toBeNull();
+    await openRowMenu(rowById('devbox'));
+    expect(menuItem('.dr-menu-sign-out')).toBeNull();
+    expect(menuItem('.dr-menu-sign-in')).toBeNull();
     expect(loadAccount).toHaveBeenCalledExactlyOnceWith('devbox');
     devicesStore().accounts = { ...devicesStore().accounts, devbox: { status: 'signedOut', modelsReady: true } };
-    await openMenu('devbox');
-    await openMenu('devbox');
-    expect(menuItem('.re-menu-copy')).not.toBeNull();
-    menuItem('.re-menu-sign-in')!.click();
+    await flush();
+    expect(menuItem('.dr-menu-copy')).not.toBeNull();
+    menuItem('.dr-menu-sign-in')!.click();
     await flush();
     expect(signIn).toHaveBeenCalledExactlyOnceWith('devbox');
-    await vi.waitFor(() => expect(host.querySelector('.re-row-menu')).toBeNull());
+    await vi.waitFor(() => expect(host.querySelector('.dr-menu')).toBeNull());
 
-    await openMenu('named');
-    menuItem('.re-menu-sign-out')!.click();
+    await openRowMenu(rowById('named'));
+    menuItem('.dr-menu-sign-out')!.click();
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).not.toBeNull());
     expect(signOut).toHaveBeenCalledExactlyOnceWith('named');
 
-    await openMenu('named');
-    menuItem('.re-menu-edit')!.click();
+    await openRowMenu(rowById('named'));
+    menuItem('.dr-menu-edit')!.click();
     await flush();
     expect(host.querySelector('.re-page-title')?.textContent).toContain('named');
   });
@@ -784,18 +825,18 @@ describe('DevicesPanel model setup', () => {
       });
       store.providerCopies = { devbox: { status: 'failed' } };
       await flush();
-      expect(statusOf('devbox').trim()).toBe('Connected');
+      expect(statusOf('devbox')).toBe('Connected');
 
-      await openMenu('devbox');
-      menuItem('.re-menu-copy')!.click();
+      await openRowMenu(rowById('devbox'));
+      menuItem('.dr-menu-copy')!.click();
       await flush();
       expect(useConfirmDialog().current.value?.title).toContain('devbox');
       useConfirmDialog().settle(false);
       await flush();
       expect(copyProviders).not.toHaveBeenCalled();
 
-      await openMenu('devbox');
-      menuItem('.re-menu-copy')!.click();
+      await openRowMenu(rowById('devbox'));
+      menuItem('.dr-menu-copy')!.click();
       await flush();
       useConfirmDialog().settle(true);
       await flush();
@@ -806,10 +847,9 @@ describe('DevicesPanel model setup', () => {
 
       store.providerCopies = { devbox: { status: 'failed' } };
       await flush();
-      const flag = rowOf('devbox').querySelector<HTMLButtonElement>('.re-row-warning')!;
-      flag.click();
+      rowById('devbox').querySelector<HTMLButtonElement>('.ssh-toggle--notice')!.click();
       await flush();
-      rowOf('devbox').querySelector<HTMLButtonElement>('.re-row-copy-retry')!.click();
+      rowById('devbox').querySelector<HTMLButtonElement>('.ssh-copy-retry')!.click();
       expect(copyProviders).toHaveBeenCalledTimes(2);
 
       store.providerCopies = { devbox: { status: 'done', result: { providers: ['gateway', 'backup'] } } };
@@ -817,7 +857,7 @@ describe('DevicesPanel model setup', () => {
       expect(statusOf('devbox')).toContain('gateway');
       vi.advanceTimersByTime(4000);
       await flush();
-      expect(statusOf('devbox').trim()).toBe('Connected');
+      expect(statusOf('devbox')).toBe('Connected');
     } finally {
       vi.useRealTimers();
     }
@@ -886,7 +926,7 @@ describe('DevicesPanel connection test steps', () => {
     expect(test).toHaveBeenCalledTimes(2);
   });
 
-  it('tests changed connection settings on enabled devices only and keeps the old ones on failure', async () => {
+  it('tests changed connection settings on devices in use only and keeps the old ones on failure', async () => {
     const test = vi.fn(async () => failedTest('unreachable'));
     const { save, store } = mountPanel({
       test,
@@ -895,13 +935,13 @@ describe('DevicesPanel connection test steps', () => {
         sshDevice('devbox', { name: 'Build box', host: 'old.example.test' }),
       ],
     });
-    await openRowEditor(0);
+    await openRowEditor('paused');
     await fillForm('Paused box', 'new.example.test');
     saveButton().click();
     await vi.waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith('paused', { connection: 'ssh', name: 'Paused box', host: 'new.example.test', enabled: false }));
     expect(test).not.toHaveBeenCalled();
 
-    await openRowEditor(1);
+    await openRowEditor('devbox');
     await fillForm('Build box', 'new.example.test');
     saveButton().click();
     await vi.waitFor(() => expect(saveAnywayButton()).not.toBeNull());
@@ -995,7 +1035,7 @@ describe('DevicesPanel connection test steps', () => {
     expect(test).toHaveBeenCalledOnce();
     expect(connect).toHaveBeenCalledExactlyOnceWith(NEW_ID);
     expect(host.querySelector('.re-page')).toBeNull();
-    expect(host.querySelector('.re-row-name')?.textContent).toContain('devbox');
+    expect(rowNames()).toEqual(['devbox']);
   });
 
   it('reports a failed save and keeps the form open', async () => {
@@ -1011,99 +1051,96 @@ describe('DevicesPanel connection test steps', () => {
   });
 });
 
-function registration(id: string, extra: Partial<RcDevice> = {}): RcDevice {
-  return {
-    device_id: id,
-    alias: id,
-    status: 'online',
-    platform: 'darwin',
-    client_version: 'kimi-code-desktop/1.3.7',
-    local_base_url: '',
-    created_at: '2026-11-01T00:00:00.000Z',
-    updated_at: new Date().toISOString(),
-    last_remote_access_at: '',
-    ...extra,
-  };
-}
-
-function accountRow(name: string): HTMLElement {
-  return [...host.querySelectorAll<HTMLElement>('.ad-row')].find((row) => row.querySelector('.ad-name')?.textContent === name)!;
-}
-
-function accountRowNames(): (string | null | undefined)[] {
-  return [...host.querySelectorAll('.ad-row .ad-name')].map((node) => node.textContent);
-}
-
-function statusParts(name: string): (string | null)[] {
-  return [...accountRow(name).querySelectorAll('.ad-state, .ad-detail')].map((node) => node.textContent);
-}
-
-async function openAccountMenu(name: string): Promise<HTMLButtonElement[]> {
-  accountRow(name).querySelector<HTMLButtonElement>('.ad-more')!.click();
-  await vi.waitFor(() => expect(host.querySelector('.ad-menu')).not.toBeNull());
-  return [...host.querySelectorAll<HTMLButtonElement>('.ad-menu .ui-menu-item')];
-}
-
 describe('DevicesPanel layout', () => {
-  function sshSection(): HTMLElement {
-    return host.querySelector<HTMLElement>('section.re, section.re-page')!;
+  function titles(): (string | null)[] {
+    return [...host.querySelectorAll('h3')].map((title) => title.textContent);
   }
 
-  function visibleTabs(): HTMLButtonElement[] {
-    return [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].filter((tab) => tab.closest<HTMLElement>('section.ad, section.re')?.style.display !== 'none');
-  }
-
-  it('shows this device above tabs for my devices and SSH devices, and only the SSH page while it is open', async () => {
+  it('shows this computer above the other devices, and only the SSH page while it is open', async () => {
     mountPanel({ thisDevice: true, devices: [sshDevice('devbox')] });
     await flush();
-    expect([...host.querySelectorAll('h3')].map((title) => title.textContent)).toEqual(['This computer']);
+    expect(titles()).toEqual(['This computer', 'Other devices']);
     expect(host.querySelector('.this-device-probe')?.textContent).toBe('Remote Control');
-    expect(visibleTabs().map((tab) => tab.textContent?.trim())).toEqual(['My devices', 'SSH devices 1']);
-    expect(host.querySelector<HTMLElement>('.ad')!.style.display).toBe('');
-    expect(sshSection().style.display).toBe('none');
+    expect(groups()).toEqual([{ label: 'In use', names: ['devbox'] }]);
 
-    visibleTabs()[1]!.click();
-    await nextTick();
-    expect(host.querySelector<HTMLElement>('.ad')!.style.display).toBe('none');
-    expect(sshSection().style.display).toBe('');
-
-    await openRowEditor();
+    await openRowEditor('devbox');
     expect(host.querySelector<HTMLElement>('.dp-this-device')!.style.display).toBe('none');
+    expect(host.querySelector('.dp-others')).toBeNull();
     expect(host.querySelector('section.re-page')).not.toBeNull();
     host.querySelector<HTMLButtonElement>('.re-nav')!.click();
-    await nextTick();
+    await flush();
     expect(host.querySelector<HTMLElement>('.dp-this-device')!.style.display).toBe('');
-    expect(sshSection().style.display).toBe('');
+    expect(host.querySelector('.dp-others')).not.toBeNull();
   });
 
-  it('leaves out this device when the app has nothing to show for it', async () => {
+  it('leaves out this computer when the app has nothing to show for it', async () => {
     mountPanel();
     await flush();
     expect(host.querySelector('.dp-this-device')).toBeNull();
-    expect(host.querySelectorAll('h3')).toHaveLength(0);
-    expect(visibleTabs().map((tab) => tab.textContent?.trim())).toEqual(['My devices', 'SSH devices']);
+    expect(titles()).toEqual(['Other devices']);
   });
 
-  it('marks the tab that has a device with a problem', async () => {
+  it('groups account and SSH devices by whether they are in use and names how each one connects', async () => {
     mountPanel({
-      devices: [sshDevice('devbox', { status: 'disconnected', connectError: 'refused', connectFailure: 'connection_refused' })],
+      signedIn: true,
+      devices: [
+        { id: 'rc-pc', connection: 'account', status: 'ready', alias: 'Gaming PC' },
+        sshDevice('gpu', { name: 'GPU box', host: 'me@gpu.example.test', status: 'ready' }),
+        sshDevice('staging', { enabled: false }),
+      ],
+      registrations: [registration('rc-pc', { alias: 'Gaming PC' }), registration('rc-mac', { alias: 'Work Mac' })],
     });
     await flush();
-    const [account, ssh] = visibleTabs();
-    expect(account!.querySelector('.ui-seg__swatch')).toBeNull();
-    expect(ssh!.querySelector('.ui-seg__swatch')).not.toBeNull();
+
+    expect(groups()).toEqual([
+      { label: 'In use', names: ['Gaming PC', 'GPU box'] },
+      { label: 'Not in use', names: ['Work Mac', 'staging'] },
+    ]);
+    expect(rowByName('Gaming PC').querySelector('.dr-via')?.textContent).toBe('Kimi account');
+    expect(rowByName('GPU box').querySelector('.dr-via')?.textContent).toBe('SSH · me@gpu.example.test');
+    expect(rowByName('staging').querySelector('.dr-via')?.textContent).toBe('SSH');
+    expect(host.querySelector('.ui-switch')).toBeNull();
+    expect(rowByName('Work Mac').querySelector('.dr-use')).not.toBeNull();
+    expect(rowByName('staging').querySelector('.dr-use')).not.toBeNull();
+    expect(rowByName('GPU box').querySelector('.dr-use')).toBeNull();
+  });
+
+  it('adds a device through the Kimi account guide or the SSH page', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    mountPanel();
+    await flush();
+
+    const items = await openAddMenu();
+    expect(items.map((item) => item.querySelector('.ui-menu-item__label')?.textContent?.trim())).toEqual(['With your Kimi account', 'Over SSH']);
+    host.querySelector<HTMLButtonElement>('.dp-add-account')!.click();
+    await flush();
+    expect(host.querySelector('.dp-guide-text')?.textContent).toContain('run kimi rc --background in a terminal');
+    host.querySelector<HTMLButtonElement>('.dp-guide-command')!.click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith('kimi rc --background'));
+    await vi.waitFor(() => expect(host.querySelector('.dp-guide-command')?.textContent).toContain('Copied'));
+    host.querySelector<HTMLButtonElement>('.dp-guide-close')!.click();
+    await flush();
+    expect(host.querySelector('.dp-guide')).toBeNull();
+
+    await openSshAdd();
+    expect(host.querySelector('.re-page-title')?.textContent).toBe('Add SSH device');
   });
 });
 
-describe('DevicesPanel my devices', () => {
-  it('asks to sign in before listing other devices', async () => {
+describe('DevicesPanel account devices', () => {
+  async function openAccountMenu(name: string): Promise<HTMLButtonElement[]> {
+    return openRowMenu(rowByName(name));
+  }
+
+  it('asks to sign in before listing account devices', async () => {
     const onLogin = vi.fn();
     const { loadRegistrations } = mountPanel({ onLogin });
     await flush();
 
-    expect(host.querySelector('.ad-center-title')?.textContent).toBe('Sign in to see your other devices');
-    expect(host.querySelector('.ad-log-in')?.textContent?.trim()).toBe('Sign in');
-    host.querySelector<HTMLButtonElement>('.ad-log-in')!.click();
+    expect(host.querySelector('.dp-notice-text')?.textContent).toBe('Sign in to see your other devices');
+    expect(host.querySelector('.dp-log-in')?.textContent?.trim()).toBe('Sign in');
+    host.querySelector<HTMLButtonElement>('.dp-log-in')!.click();
     expect(onLogin).toHaveBeenCalledOnce();
     expect(loadRegistrations).not.toHaveBeenCalled();
   });
@@ -1113,9 +1150,9 @@ describe('DevicesPanel my devices', () => {
     await flush();
 
     expect(loadRegistrations).toHaveBeenCalledOnce();
-    expect(host.querySelector('.ad-empty')?.textContent).toContain('or run kimi rc --background on a server');
-    expect(host.querySelector('.ad-usage')).toBeNull();
-    expect(host.querySelector('.ad-row')).toBeNull();
+    expect(host.querySelector('.dp-notice--empty')?.textContent).toContain('or run kimi rc --background on a server');
+    expect(host.querySelector('.dp-usage')).toBeNull();
+    expect(host.querySelector('.dr')).toBeNull();
   });
 
   it('mentions the device limit only once the account has reached it', async () => {
@@ -1126,10 +1163,10 @@ describe('DevicesPanel my devices', () => {
     });
     await flush();
 
-    expect(host.querySelector('.ad-usage')?.textContent).toBe('Device limit reached (3)');
+    expect(host.querySelector('.dp-usage')?.textContent).toBe('Device limit reached (3)');
   });
 
-  it('describes each device and adds it to or removes it from the sidebar', async () => {
+  it('describes each device and puts it to use or stops using it', async () => {
     const { addAccountDevice, remove } = mountPanel({
       signedIn: true,
       devices: [{ id: 'rc-pc', connection: 'account', status: 'ready', alias: 'Gaming PC' }],
@@ -1140,25 +1177,23 @@ describe('DevicesPanel my devices', () => {
     });
     await flush();
 
-    expect(statusParts('Work Mac')).toEqual(['Online']);
-    expect(statusParts('Gaming PC')).toEqual(['Connected']);
-    const toggle = (name: string) => accountRow(name).querySelector<HTMLButtonElement>('.ui-switch')!;
-    expect(toggle('Work Mac').getAttribute('aria-checked')).toBe('false');
-    expect(toggle('Work Mac').getAttribute('aria-label')).toBe('Enable Work Mac');
-    expect(toggle('Gaming PC').getAttribute('aria-checked')).toBe('true');
+    expect(statusParts(rowByName('Work Mac'))).toEqual(['Online']);
+    expect(statusParts(rowByName('Gaming PC'))).toEqual(['Connected']);
+    expect(groups()).toEqual([{ label: 'In use', names: ['Gaming PC'] }, { label: 'Not in use', names: ['Work Mac'] }]);
 
-    toggle('Work Mac').click();
+    rowByName('Work Mac').querySelector<HTMLButtonElement>('.dr-use')!.click();
     await vi.waitFor(() => expect(addAccountDevice).toHaveBeenCalledExactlyOnceWith('rc-mac'));
     await flush();
-    expect(toggle('Work Mac').getAttribute('aria-checked')).toBe('true');
+    expect(groups()).toEqual([{ label: 'In use', names: ['Work Mac', 'Gaming PC'] }]);
 
-    toggle('Gaming PC').click();
+    const items = await openAccountMenu('Gaming PC');
+    items.find((item) => item.textContent?.trim() === 'Stop using')!.click();
     await vi.waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith('rc-pc'));
     await flush();
-    expect(toggle('Gaming PC').getAttribute('aria-checked')).toBe('false');
+    expect(groups()).toEqual([{ label: 'In use', names: ['Work Mac'] }, { label: 'Not in use', names: ['Gaming PC'] }]);
   });
 
-  it('shows why an added device cannot connect', async () => {
+  it('shows why a device in use cannot connect', async () => {
     mountPanel({
       signedIn: true,
       devices: [{ id: 'rc-mac', connection: 'account', status: 'disconnected', connectError: 'old', connectFailure: 'outdated', alias: 'Work Mac' }],
@@ -1166,7 +1201,7 @@ describe('DevicesPanel my devices', () => {
     });
     await flush();
 
-    expect(statusParts('Work Mac')).toEqual(['Outdated', 'Update Kimi Code on Work Mac, then reconnect']);
+    expect(statusParts(rowByName('Work Mac'))).toEqual(['Outdated', 'Update Kimi Code on Work Mac, then reconnect']);
   });
 
   it('tells how to bring an offline command-line device back', async () => {
@@ -1179,8 +1214,8 @@ describe('DevicesPanel my devices', () => {
     });
     await flush();
 
-    expect(statusParts('Build box')).toEqual(['Offline', 'Run kimi rc on that machine']);
-    expect(statusParts('Work Mac')).toEqual(['Offline']);
+    expect(statusParts(rowByName('Build box'))).toEqual(['Offline', 'Run kimi rc on that machine']);
+    expect(statusParts(rowByName('Work Mac'))).toEqual(['Offline']);
   });
 
   it('reconnects a device that failed to connect from its row', async () => {
@@ -1191,23 +1226,23 @@ describe('DevicesPanel my devices', () => {
     });
     await flush();
 
-    accountRow('Work Mac').querySelector<HTMLButtonElement>('.ad-reconnect')!.click();
+    rowByName('Work Mac').querySelector<HTMLButtonElement>('.dr-reconnect')!.click();
     await vi.waitFor(() => expect(connect).toHaveBeenCalledExactlyOnceWith('rc-mac'));
   });
 
-  it('leaves out a machine that is used over SSH until that SSH device is turned off', async () => {
+  it('leaves out a machine that is used over SSH until that SSH device is no longer in use', async () => {
     const { store } = mountPanel({
       signedIn: true,
       devices: [sshDevice('devbox', { status: 'ready', deviceId: 'rc-server', name: 'Dev box' })],
       registrations: [registration('rc-server', { alias: 'Server', platform: 'linux' }), registration('rc-mac', { alias: 'Work Mac' })],
     });
     await flush();
-    expect(accountRowNames()).toEqual(['Work Mac']);
+    expect(rowNames()).toEqual(['Dev box', 'Work Mac']);
 
     store.byId = { devbox: sshDevice('devbox', { enabled: false, deviceId: 'rc-server', name: 'Dev box' }) };
     await flush();
-    expect(accountRowNames()).toEqual(['Server', 'Work Mac']);
-    expect(accountRow('Server').querySelector<HTMLButtonElement>('.ui-switch')!.disabled).toBe(false);
+    expect(groups()).toEqual([{ label: 'Not in use', names: ['Server', 'Work Mac', 'Dev box'] }]);
+    expect(rowByName('Server').querySelector<HTMLButtonElement>('.dr-use')!.disabled).toBe(false);
   });
 
   it('folds devices that have been offline for a long time', async () => {
@@ -1221,13 +1256,13 @@ describe('DevicesPanel my devices', () => {
     });
     await flush();
 
-    expect(accountRowNames()).toEqual(['Work Mac', 'Gaming PC']);
-    const fold = host.querySelector<HTMLButtonElement>('.ad-fold')!;
+    expect(rowNames()).toEqual(['Work Mac', 'Gaming PC']);
+    const fold = host.querySelector<HTMLButtonElement>('.dp-fold')!;
     expect(fold.textContent).toContain('1 devices offline for more than 7 days');
     expect(fold.getAttribute('aria-expanded')).toBe('false');
     fold.click();
     await nextTick();
-    expect(accountRowNames()).toEqual(['Work Mac', 'Gaming PC', 'Old laptop']);
+    expect(rowNames()).toEqual(['Work Mac', 'Gaming PC', 'Old laptop']);
   });
 
   it('says no device was online recently instead of the first-run hint when every listed device has been offline for a long time', async () => {
@@ -1237,14 +1272,13 @@ describe('DevicesPanel my devices', () => {
     });
     await flush();
 
-    const empty = host.querySelector('.settings-group .ad-empty')?.textContent ?? '';
+    const empty = host.querySelector('.dp-notice--empty')?.textContent ?? '';
     expect(empty).toContain('No devices have been online in the last 7 days');
     expect(empty).toContain('or run kimi rc --background on a server');
-    expect(host.querySelector('.ad-fold')?.textContent).toContain('1 devices offline for more than 7 days');
-    expect(host.querySelector('section.ad [role="tab"]')?.textContent?.trim()).toBe('My devices');
+    expect(host.querySelector('.dp-fold')?.textContent).toContain('1 devices offline for more than 7 days');
   });
 
-  it('renames, takes offline and deletes devices from the account through the row menu', async () => {
+  it('renames, stops using, takes offline and deletes devices through the row menu', async () => {
     const createProject = vi.fn();
     const { renameRegistration, deactivateRegistration, deleteRegistration } = mountPanel({
       signedIn: true,
@@ -1255,69 +1289,54 @@ describe('DevicesPanel my devices', () => {
     await flush();
 
     let items = await openAccountMenu('Work Mac');
-    expect(items.map((item) => item.textContent?.trim())).toEqual(['New project', 'Reconnect', 'Rename', 'Take offline']);
+    expect(menuTexts(items)).toEqual(['New project', 'Reconnect', 'Rename', 'Stop using', 'Take offline']);
     items[0]!.click();
     expect(createProject).toHaveBeenCalledExactlyOnceWith('rc-mac');
 
     items = await openAccountMenu('Work Mac');
     items[2]!.click();
     await flush();
-    const input = host.querySelector<HTMLInputElement>('.ad-rename input')!;
+    const input = host.querySelector<HTMLInputElement>('.acc-rename input')!;
     expect(input.value).toBe('Work Mac');
     input.value = 'Studio';
     input.dispatchEvent(new Event('input'));
-    host.querySelector<HTMLFormElement>('.ad-rename')!.dispatchEvent(new Event('submit'));
+    host.querySelector<HTMLFormElement>('.acc-rename')!.dispatchEvent(new Event('submit'));
     await vi.waitFor(() => expect(renameRegistration).toHaveBeenCalledExactlyOnceWith('rc-mac', 'Studio'));
     await flush();
-    expect(host.querySelector('.ad-rename')).toBeNull();
+    expect(host.querySelector('.acc-rename')).toBeNull();
 
     items = await openAccountMenu('Work Mac');
-    items[3]!.click();
+    items[4]!.click();
     await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('Take Work Mac offline'));
     await useConfirmDialog().runAction();
     expect(deactivateRegistration).toHaveBeenCalledExactlyOnceWith('rc-mac');
 
     items = await openAccountMenu('Old laptop');
-    expect(items.map((item) => item.textContent?.trim())).toEqual(['Rename', 'Delete']);
+    expect(menuTexts(items)).toEqual(['Rename', 'Delete']);
     items[1]!.click();
     await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('Delete Old laptop'));
     await useConfirmDialog().runAction();
     expect(deleteRegistration).toHaveBeenCalledExactlyOnceWith('rc-old');
   });
 
-  it('reports a device that could not be added', async () => {
+  it('reports a device that could not be put to use', async () => {
     const { addAccountDevice } = mountPanel({ signedIn: true, registrations: [registration('rc-mac', { alias: 'Work Mac' })] });
     addAccountDevice.mockRejectedValueOnce(new Error('validation failed'));
     await flush();
 
-    accountRow('Work Mac').querySelector<HTMLButtonElement>('.ui-switch')!.click();
-    await vi.waitFor(() => expect(host.querySelector('.ad-error')?.textContent).toBe("Couldn't save. Please try again"));
-    expect(accountRow('Work Mac').querySelector('.ui-switch')!.getAttribute('aria-checked')).toBe('false');
+    rowByName('Work Mac').querySelector<HTMLButtonElement>('.dr-use')!.click();
+    await vi.waitFor(() => expect(host.querySelector('.dp-others [role="alert"]')?.textContent).toContain("Couldn't save. Please try again"));
+    expect(groups()).toEqual([{ label: 'Not in use', names: ['Work Mac'] }]);
   });
 });
 
 describe('DevicesPanel upgrades', () => {
-  function sshRow(id: string): HTMLElement {
-    return [...host.querySelectorAll<HTMLElement>('.re-item')].find((item) => item.querySelector('.re-row-name')?.textContent === id)!;
-  }
-
   function sshStatus(id: string): string[] {
-    return [...sshRow(id).querySelectorAll('.re-row-state, .re-row-detail')].map((node) => node.textContent?.trim() ?? '');
+    return statusParts(rowById(id));
   }
 
-  async function toggleSshMenu(id: string): Promise<string[]> {
-    sshRow(id).querySelector<HTMLButtonElement>('.re-row-more')!.click();
-    await flush();
-    return [...host.querySelectorAll('.re-row-menu .ui-menu-item')].map((item) => item.textContent?.trim() ?? '');
-  }
-
-  function menuTexts(items: HTMLButtonElement[]): (string | undefined)[] {
-    return items.map((item) => item.textContent?.trim());
-  }
-
-  async function closeMenu(): Promise<void> {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-    await vi.waitFor(() => expect(host.querySelector('.ad-menu, .re-row-menu')).toBeNull());
+  async function sshMenuTexts(id: string): Promise<(string | undefined)[]> {
+    return menuTexts(await openRowMenu(rowById(id)));
   }
 
   it('upgrades an outdated account device from its row and shows the upgrade on its status line', async () => {
@@ -1333,31 +1352,30 @@ describe('DevicesPanel upgrades', () => {
     const upgrade = vi.spyOn(store, 'upgrade').mockResolvedValue();
     await flush();
 
-    expect(statusParts('Build box')).toEqual(['Outdated']);
-    expect(accountRow('Work Mac').querySelector('.ad-upgrade')).toBeNull();
-    expect(menuTexts(await openAccountMenu('Work Mac'))).toEqual(['Rename', 'Take offline']);
-    await closeMenu();
-    expect(menuTexts(await openAccountMenu('Build box'))).toEqual(['Reconnect', 'Rename', 'Take offline']);
-    await closeMenu();
-    accountRow('Build box').querySelector<HTMLButtonElement>('.ad-upgrade')!.click();
+    expect(statusParts(rowByName('Build box'))).toEqual(['Outdated']);
+    expect(rowByName('Work Mac').querySelector('.dr-upgrade')).toBeNull();
+    expect(menuTexts(await openRowMenu(rowByName('Work Mac')))).toEqual(['Rename', 'Take offline']);
+    expect(menuTexts(await openRowMenu(rowByName('Build box')))).toEqual(['Reconnect', 'Rename', 'Stop using', 'Take offline']);
+    await closeMenus();
+    rowByName('Build box').querySelector<HTMLButtonElement>('.dr-upgrade')!.click();
     expect(upgrade).toHaveBeenCalledExactlyOnceWith('rc-box');
 
     store.byId = { 'rc-box': { ...outdated, upgradeStatus: 'installing' } };
     await flush();
-    expect(statusParts('Build box')).toEqual(['Upgrading…']);
-    expect(accountRow('Build box').querySelector('.kw-dot--running')).not.toBeNull();
-    expect(accountRow('Build box').querySelector('.ad-upgrade')).toBeNull();
-    expect(menuTexts(await openAccountMenu('Build box'))).not.toContain('Upgrade Kimi Code');
-    await closeMenu();
+    expect(statusParts(rowByName('Build box'))).toEqual(['Upgrading…']);
+    expect(rowByName('Build box').querySelector('.kw-dot--running')).not.toBeNull();
+    expect(rowByName('Build box').querySelector('.dr-upgrade')).toBeNull();
+    expect(menuTexts(await openRowMenu(rowByName('Build box')))).not.toContain('Upgrade Kimi Code');
+    await closeMenus();
 
     store.byId = { 'rc-box': { ...outdated, status: 'connecting', upgradeStatus: 'restarting' } };
     await flush();
-    expect(statusParts('Build box')[0]).toBe('Restarting…');
+    expect(statusParts(rowByName('Build box'))[0]).toBe('Restarting…');
 
     store.byId = { 'rc-box': { ...outdated, upgradeStatus: 'failed', upgradeError: 'installer exited with 1\nsee the log' } };
     await flush();
-    expect(statusParts('Build box')).toEqual(['Upgrade failed', 'installer exited with 1']);
-    expect(accountRow('Build box').querySelector('.ad-status--upgrade-failed .kw-dot--error')).not.toBeNull();
+    expect(statusParts(rowByName('Build box'))).toEqual(['Upgrade failed', 'installer exited with 1']);
+    expect(rowByName('Build box').querySelector('.dr-status--danger .kw-dot--error')).not.toBeNull();
   });
 
   it('keeps a connection problem on the status line after an upgrade that could not help', async () => {
@@ -1374,9 +1392,9 @@ describe('DevicesPanel upgrades', () => {
 
     expect(sshStatus('devbox')[0]).toBe('Connection failed');
     expect(sshStatus('devbox').join(' ')).not.toContain('already up to date');
-    expect(sshRow('devbox').querySelector('.re-row-action')).not.toBeNull();
-    expect(sshRow('devbox').querySelector('.re-row-upgrade')).toBeNull();
-    expect(await toggleSshMenu('devbox')).not.toContain('Upgrade Kimi Code');
+    expect(rowById('devbox').querySelector('.dr-reconnect')).not.toBeNull();
+    expect(rowById('devbox').querySelector('.dr-upgrade')).toBeNull();
+    expect(await sshMenuTexts('devbox')).not.toContain('Upgrade Kimi Code');
   });
 
   it('upgrades an outdated SSH device from its row and shows the upgrade on its status line', async () => {
@@ -1385,26 +1403,25 @@ describe('DevicesPanel upgrades', () => {
     const upgrade = vi.spyOn(store, 'upgrade').mockResolvedValue();
     await flush();
 
-    expect(sshRow('paused').querySelector('.re-row-upgrade')).toBeNull();
-    expect(await toggleSshMenu('paused')).not.toContain('Upgrade Kimi Code');
-    await closeMenu();
-    expect(await toggleSshMenu('devbox')).not.toContain('Upgrade Kimi Code');
-    await closeMenu();
-    sshRow('devbox').querySelector<HTMLButtonElement>('.re-row-upgrade')!.click();
+    expect(rowById('paused').querySelector('.dr-upgrade')).toBeNull();
+    expect(await sshMenuTexts('paused')).not.toContain('Upgrade Kimi Code');
+    expect(await sshMenuTexts('devbox')).not.toContain('Upgrade Kimi Code');
+    await closeMenus();
+    rowById('devbox').querySelector<HTMLButtonElement>('.dr-upgrade')!.click();
     expect(upgrade).toHaveBeenCalledExactlyOnceWith('devbox');
 
     store.byId = { ...store.byId, devbox: { ...outdated, upgradeStatus: 'installing' } };
     await flush();
     expect(sshStatus('devbox')).toEqual(['Upgrading…']);
-    expect(sshRow('devbox').querySelector('.re-row-details')).toBeNull();
-    expect(sshRow('devbox').querySelector('.re-row-upgrade')).toBeNull();
-    expect(await toggleSshMenu('devbox')).not.toContain('Upgrade Kimi Code');
-    await closeMenu();
+    expect(rowById('devbox').querySelector('.ssh-toggle')).toBeNull();
+    expect(rowById('devbox').querySelector('.dr-upgrade')).toBeNull();
+    expect(await sshMenuTexts('devbox')).not.toContain('Upgrade Kimi Code');
+    await closeMenus();
 
     store.byId = { ...store.byId, devbox: { ...outdated, upgradeStatus: 'failed', upgradeError: 'permission denied\nat step 2' } };
     await flush();
     expect(sshStatus('devbox')).toEqual(['Upgrade failed', 'permission denied']);
-    expect(sshRow('devbox').querySelector('.re-row-status--upgrade-failed .kw-dot--error')).not.toBeNull();
-    expect(sshRow('devbox').querySelector('.re-row-upgrade')).not.toBeNull();
+    expect(rowById('devbox').querySelector('.dr-status--danger .kw-dot--error')).not.toBeNull();
+    expect(rowById('devbox').querySelector('.dr-upgrade')).not.toBeNull();
   });
 });
