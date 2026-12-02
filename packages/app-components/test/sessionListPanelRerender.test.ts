@@ -29,6 +29,12 @@ const fakes = vi.hoisted(() => ({
   },
   client: null as unknown as Record<string, unknown>,
   devices: [] as Array<{ id: string; connection: string; name: string }>,
+  openDeviceSettings: vi.fn(),
+}));
+
+vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@moonshot-ai/app-client/composables')>(),
+  openDeviceSettings: fakes.openDeviceSettings,
 }));
 
 vi.mock('@moonshot-ai/app-client/stores', () => ({
@@ -202,7 +208,7 @@ describe('SessionListPanel device scope', () => {
     expect(listedWorkspaceIds()).toEqual(['ws-1']);
   });
 
-  it('hides the switcher without other devices and switches devices from the project row', async () => {
+  it('hides the switcher without other devices, switches devices from the project row, and opens device settings to connect another one', async () => {
     expect(host.querySelector('.dss')).toBeNull();
 
     app?.unmount();
@@ -219,6 +225,13 @@ describe('SessionListPanel device scope', () => {
     expect(items.map((item) => item.querySelector('.dss-label')?.textContent)).toEqual(['This computer', 'GPU box']);
     items[1]!.click();
     expect(fakes.workspaces.setDeviceScope).toHaveBeenCalledExactlyOnceWith('dev-1');
+
+    host.querySelector<HTMLButtonElement>('.dss')!.click();
+    await vi.waitFor(() => expect(host.querySelector('.dss-menu .dss-connect')).not.toBeNull());
+    const connect = host.querySelector<HTMLButtonElement>('.dss-menu .dss-connect')!;
+    expect(connect.textContent?.trim()).toBe('Connect another device…');
+    connect.click();
+    expect(fakes.openDeviceSettings).toHaveBeenCalledExactlyOnceWith();
   });
 });
 

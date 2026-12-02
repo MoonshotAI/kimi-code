@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { sessionDisplayStatus } from '@moonshot-ai/app-core/lib';
+import { openDeviceSettings } from '@moonshot-ai/app-client/composables';
 import { devicesStore, sessionViewsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { Icon, Menu, MenuItem } from '@moonshot-ai/app-ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
@@ -85,6 +86,11 @@ function select(option: ScopeOption): void {
   close();
   workspaces.setDeviceScope(option.deviceId);
 }
+
+function connectDevice(): void {
+  close();
+  openDeviceSettings();
+}
 </script>
 
 <template>
@@ -115,6 +121,10 @@ function select(option: ScopeOption): void {
           <Icon :name="option.deviceId === undefined ? 'device-desktop' : 'server'" size="sm" />
           <span class="dss-label">{{ option.label }}</span>
           <span v-if="option.hint" class="dss-hint" :class="`dss-hint--${option.tone}`">{{ option.hint }}</span>
+        </MenuItem>
+        <MenuItem class="dss-connect" @click="connectDevice">
+          <Icon name="plus" size="sm" />
+          <span class="dss-label">{{ t('sidebar.deviceScopeConnect') }}</span>
         </MenuItem>
         <MenuItem separator />
         <div class="dss-foot">{{ t('sidebar.deviceScopePinHint') }}</div>

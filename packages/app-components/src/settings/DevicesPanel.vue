@@ -26,12 +26,6 @@ type ListedDevice =
   | { readonly id: string; readonly kind: 'account'; readonly row: MyDevice }
   | { readonly id: string; readonly kind: 'ssh'; readonly device: AppDevice };
 
-interface DeviceGroup {
-  readonly key: 'inUse' | 'notInUse';
-  readonly label: string;
-  readonly devices: readonly ListedDevice[];
-}
-
 type ListNotice = 'signedOut' | 'loading' | 'loadFailed' | 'empty' | 'noneRecent';
 
 const RC_COMMAND = 'kimi rc --background';
@@ -56,14 +50,7 @@ const listed = computed<ListedDevice[]>(() => [
   ...accountRows.value.filter((row) => !folded.value.includes(row)).map((row) => ({ id: row.id, kind: 'account' as const, row })),
   ...store.devices.filter((device) => device.connection === 'ssh').map((device) => ({ id: device.id, kind: 'ssh' as const, device })),
 ]);
-const groups = computed<DeviceGroup[]>(() => {
-  const inUse = listed.value.filter(isInUse);
-  const notInUse = listed.value.filter((entry) => !isInUse(entry));
-  const result: DeviceGroup[] = [];
-  if (inUse.length > 0) result.push({ key: 'inUse', label: t('settings.devices.inUse'), devices: inUse });
-  if (notInUse.length > 0 || folded.value.length > 0) result.push({ key: 'notInUse', label: t('settings.devices.notInUse'), devices: notInUse });
-  return result;
-});
+const ordered = computed(() => listed.value.toSorted((a, b) => Number(isConnected(b)) - Number(isConnected(a))));
 const notice = computed<ListNotice | undefined>(() => {
   if (!signedIn.value) return 'signedOut';
   if (store.registrationsError !== null) return 'loadFailed';
@@ -77,7 +64,7 @@ const usage = computed(() => {
   return t('settings.devices.deviceLimit', { max: store.maxDevices });
 });
 
-function isInUse(entry: ListedDevice): boolean {
+function isConnected(entry: ListedDevice): boolean {
   const device = entry.kind === 'account' ? entry.row.device : entry.device;
   return device !== undefined && device.enabled !== false;
 }
@@ -204,9 +191,8 @@ function showError(message: string): void {
           {{ t('settings.devices.myDevicesNoneRecent', { days: LONG_OFFLINE_DAYS, command: RC_COMMAND }) }}
         </div>
 
-        <div v-for="group in groups" :key="group.key" class="dp-group" role="list" :aria-label="group.label">
-          <div class="dp-group-label" aria-hidden="true">{{ group.label }}</div>
-          <template v-for="entry in group.devices" :key="entry.id">
+        <div v-if="ordered.length > 0 || folded.length > 0" class="dp-devices" role="list" :aria-label="t('settings.devices.myDevices')">
+          <template v-for="entry in ordered" :key="entry.id">
             <AccountDeviceRow
               v-if="entry.kind === 'account'"
               :row="entry.row"
@@ -225,7 +211,7 @@ function showError(message: string): void {
               @error="showError"
             />
           </template>
-          <template v-if="group.key === 'notInUse' && folded.length > 0">
+          <template v-if="folded.length > 0">
             <button type="button" class="dp-fold" :aria-expanded="foldOpen" @click="foldOpen = !foldOpen">
               <Icon :name="foldOpen ? 'chevron-down' : 'chevron-right'" size="sm" />
               <span>{{ t('settings.devices.longOffline', { n: folded.length, days: LONG_OFFLINE_DAYS }) }}</span>
@@ -265,10 +251,9 @@ function showError(message: string): void {
 .dp-notice--center { justify-content: center; }
 .dp-notice--danger .dp-notice-text { color: var(--color-danger); }
 .dp-notice--empty { justify-content: center; padding: var(--space-4); color: var(--color-text-faint); font-size: var(--text-xs); line-height: var(--leading-normal); text-align: center; }
-.dp-notice + .dp-group, .dp-group + .dp-group { border-top: var(--p-hairline) solid var(--color-line); }
-.dp-group-label { padding: var(--space-3) var(--space-4) var(--space-1); color: var(--color-text-faint); font-family: var(--font-ui); font-size: var(--text-xs); }
+.dp-notice + .dp-devices { border-top: var(--p-hairline) solid var(--color-line); }
 .dp-fold { display: flex; align-items: center; gap: var(--space-1); width: 100%; min-height: 40px; padding: 0 var(--space-4); border: none; border-top: var(--p-hairline) solid var(--color-line); background: transparent; color: var(--color-text-muted); font-family: var(--font-ui); font-size: var(--text-xs); text-align: left; cursor: pointer; }
-.dp-group-label + .dp-fold { border-top: none; }
+.dp-fold:first-child { border-top: none; }
 .dp-fold + :deep(.dr) { border-top: var(--p-hairline) solid var(--color-line); }
 .dp-fold:hover { background: var(--color-hover); color: var(--color-text); }
 .dp-fold:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }

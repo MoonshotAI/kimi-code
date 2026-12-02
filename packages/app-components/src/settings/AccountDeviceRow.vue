@@ -251,7 +251,7 @@ async function removeFromAccount(): Promise<void> {
     <template #action>
       <Button v-if="upgradeInline" class="dr-action dr-upgrade" variant="secondary" size="xs" @click="upgradeDevice">{{ t('settings.devices.upgradeShort') }}</Button>
       <Button v-else-if="canReconnect" class="dr-action dr-reconnect" variant="secondary" size="xs" @click="reconnect">{{ t('settings.devices.reconnect') }}</Button>
-      <Button v-else-if="!added" class="dr-action dr-use" variant="secondary" size="xs" :loading="saving" @click="setAdded(true)">{{ t('settings.devices.use') }}</Button>
+      <Button v-else-if="!added" class="dr-action dr-connect" variant="secondary" size="xs" :loading="saving" @click="setAdded(true)">{{ t('settings.devices.connect') }}</Button>
     </template>
 
     <Transition name="ui-menu-pop">
@@ -271,8 +271,8 @@ async function removeFromAccount(): Promise<void> {
         <MenuItem v-if="row.registration" class="dr-menu-rename" @click="startRename">
           <Icon name="pencil" size="sm" />{{ t('remoteControl.rename') }}
         </MenuItem>
-        <MenuItem v-if="added" class="dr-menu-stop" @click="setAdded(false)">
-          <Icon name="eye-off" size="sm" />{{ t('settings.devices.stopUsing') }}
+        <MenuItem v-if="added" class="dr-menu-disconnect" @click="setAdded(false)">
+          <Icon name="link-off" size="sm" />{{ t('settings.devices.disconnect') }}
         </MenuItem>
         <MenuItem v-if="row.registration" class="dr-menu-delete" danger @click="removeFromAccount">
           <Icon :name="online ? 'close' : 'trash'" size="sm" />{{ t(online ? 'remoteControl.deactivate' : 'remoteControl.delete') }}

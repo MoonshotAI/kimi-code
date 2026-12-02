@@ -247,7 +247,7 @@ async function remove(): Promise<void> {
     <template #action>
       <Button v-if="upgradeInline" class="dr-action dr-upgrade" variant="secondary" size="xs" @click="upgradeDevice">{{ t('settings.devices.upgradeShort') }}</Button>
       <Button v-else-if="canReconnect" class="dr-action dr-reconnect" variant="secondary" size="xs" :loading="retrying" @click="reconnect">{{ t('settings.devices.reconnect') }}</Button>
-      <Button v-else-if="!enabled" class="dr-action dr-use" variant="secondary" size="xs" :loading="saving" @click="setEnabled(true)">{{ t('settings.devices.use') }}</Button>
+      <Button v-else-if="!enabled" class="dr-action dr-connect" variant="secondary" size="xs" :loading="saving" @click="setEnabled(true)">{{ t('settings.devices.connect') }}</Button>
     </template>
 
     <div v-if="failureOpen" class="ssh-panel ssh-failure">
@@ -300,8 +300,8 @@ async function remove(): Promise<void> {
           </MenuItem>
         </template>
         <MenuItem separator />
-        <MenuItem v-if="enabled" class="dr-menu-stop" @click="setEnabled(false)">
-          <Icon name="eye-off" size="sm" />{{ t('settings.devices.stopUsing') }}
+        <MenuItem v-if="enabled" class="dr-menu-disconnect" @click="setEnabled(false)">
+          <Icon name="link-off" size="sm" />{{ t('settings.devices.disconnect') }}
         </MenuItem>
         <MenuItem class="dr-menu-delete" danger @click="remove">
           <Icon name="trash" size="sm" />{{ t('settings.devices.delete') }}

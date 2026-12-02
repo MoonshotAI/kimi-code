@@ -207,11 +207,10 @@ function statusParts(row: HTMLElement): string[] {
   return [...row.querySelectorAll('.dr-state, .dr-detail')].map((node) => node.textContent?.trim() ?? '');
 }
 
-function groups(): { label: string; names: string[] }[] {
-  return [...host.querySelectorAll<HTMLElement>('.dp-group')].map((group) => ({
-    label: group.querySelector('.dp-group-label')?.textContent?.trim() ?? '',
-    names: [...group.querySelectorAll('.dr-name')].map((node) => node.textContent ?? ''),
-  }));
+function connectableNames(): string[] {
+  return [...host.querySelectorAll<HTMLElement>('.dr')]
+    .filter((row) => row.querySelector('.dr-connect') !== null)
+    .map((row) => row.querySelector('.dr-name')?.textContent ?? '');
 }
 
 async function closeMenus(): Promise<void> {
@@ -415,7 +414,7 @@ describe('DevicesPanel', () => {
 });
 
 describe('DevicesPanel status', () => {
-  it('stops using devices without dropping their settings or reconnecting failed ones', async () => {
+  it('disconnects devices without dropping their settings or reconnecting failed ones', async () => {
     const { save, connect } = mountPanel({
       devices: [
         sshDevice('devbox', { host: 'dev@example.test', identityFile: '~/.ssh/id', status: 'ready' }),
@@ -423,29 +422,30 @@ describe('DevicesPanel status', () => {
       ],
     });
     await flush();
-    expect(groups()).toEqual([{ label: 'In use', names: ['devbox', 'flaky'] }]);
+    expect(rowNames()).toEqual(['devbox', 'flaky']);
+    expect(connectableNames()).toEqual([]);
 
     await openRowMenu(rowById('devbox'));
-    menuItem('.dr-menu-stop')!.click();
+    menuItem('.dr-menu-disconnect')!.click();
     await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
     expect(save).toHaveBeenCalledWith('devbox', { connection: 'ssh', host: 'dev@example.test', identityFile: '~/.ssh/id', enabled: false });
 
     await flush();
     await openRowMenu(rowById('flaky'));
-    menuItem('.dr-menu-stop')!.click();
+    menuItem('.dr-menu-disconnect')!.click();
     await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
     expect(save).toHaveBeenLastCalledWith('flaky', { connection: 'ssh', host: 'flaky@example.test', enabled: false });
     expect(connect).not.toHaveBeenCalled();
 
     await flush();
-    expect(groups()).toEqual([{ label: 'Not in use', names: ['devbox', 'flaky'] }]);
+    expect(connectableNames()).toEqual(['devbox', 'flaky']);
+    expect(statusParts(rowById('devbox'))).toEqual(['Not connected']);
     expect(host.querySelectorAll('.dr--dimmed')).toHaveLength(2);
-    expect(host.querySelectorAll('.dr-use')).toHaveLength(2);
     expect(host.querySelector('.dr-reconnect')).toBeNull();
     expect(host.querySelector('.ssh-toggle')).toBeNull();
   });
 
-  it('connects as soon as a device is put to use and keeps it in use when the connection fails', async () => {
+  it('connects a disconnected device right away and keeps it connected when the connection fails', async () => {
     const { save, connect } = mountPanel({
       devices: [sshDevice('devbox', {
         host: 'dev@example.test',
@@ -458,16 +458,15 @@ describe('DevicesPanel status', () => {
     await flush();
     expect(host.querySelector('.ssh-toggle--failure')).toBeNull();
     expect(host.querySelector('.dr-reconnect')).toBeNull();
-    host.querySelector<HTMLButtonElement>('.dr-use')!.click();
+    host.querySelector<HTMLButtonElement>('.dr-connect')!.click();
     await vi.waitFor(() => expect(connect).toHaveBeenCalledExactlyOnceWith('devbox'));
 
     expect(save).toHaveBeenCalledWith('devbox', { connection: 'ssh', host: 'dev@example.test' });
     expect(save.mock.calls[0]![1].enabled).toBeUndefined();
     await flush();
     expect(host.querySelector('.ssh-toggle--failure')).not.toBeNull();
-    expect(groups()).toEqual([{ label: 'In use', names: ['devbox'] }]);
+    expect(connectableNames()).toEqual([]);
     expect(host.querySelector('.dr--dimmed')).toBeNull();
-    expect(host.querySelector('.dr-use')).toBeNull();
 
     host.querySelector<HTMLButtonElement>('.dr-reconnect')!.click();
     await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(2));
@@ -1054,7 +1053,7 @@ describe('DevicesPanel layout', () => {
     await flush();
     expect(titles()).toEqual(['This computer', 'My devices']);
     expect(host.querySelector('.this-device-probe')?.textContent).toBe('Remote Control');
-    expect(groups()).toEqual([{ label: 'In use', names: ['devbox'] }]);
+    expect(rowNames()).toEqual(['devbox']);
 
     await openRowEditor('devbox');
     expect(host.querySelector<HTMLElement>('.dp-this-device')!.style.display).toBe('none');
@@ -1073,7 +1072,7 @@ describe('DevicesPanel layout', () => {
     expect(titles()).toEqual(['My devices']);
   });
 
-  it('groups account and SSH devices by whether they are in use and names how each one connects', async () => {
+  it('lists connected account and SSH devices first in one list and names how each one connects', async () => {
     mountPanel({
       signedIn: true,
       devices: [
@@ -1085,17 +1084,14 @@ describe('DevicesPanel layout', () => {
     });
     await flush();
 
-    expect(groups()).toEqual([
-      { label: 'In use', names: ['Gaming PC', 'GPU box'] },
-      { label: 'Not in use', names: ['Work Mac', 'staging'] },
-    ]);
+    expect(rowNames()).toEqual(['Gaming PC', 'GPU box', 'Work Mac', 'staging']);
+    expect(connectableNames()).toEqual(['Work Mac', 'staging']);
     expect(rowByName('Gaming PC').querySelector('.dr-via')?.textContent).toBe('Kimi account');
     expect(rowByName('GPU box').querySelector('.dr-via')?.textContent).toBe('SSH · me@gpu.example.test');
     expect(rowByName('staging').querySelector('.dr-via')?.textContent).toBe('SSH');
+    expect(statusParts(rowByName('staging'))).toEqual(['Not connected']);
     expect(host.querySelector('.ui-switch')).toBeNull();
-    expect(rowByName('Work Mac').querySelector('.dr-use')).not.toBeNull();
-    expect(rowByName('staging').querySelector('.dr-use')).not.toBeNull();
-    expect(rowByName('GPU box').querySelector('.dr-use')).toBeNull();
+    expect(rowByName('Work Mac').querySelector('.dr-connect')?.textContent?.trim()).toBe('Connect');
   });
 
   it('explains where account devices come from behind a small link next to the title and adds SSH devices directly', async () => {
@@ -1166,7 +1162,7 @@ describe('DevicesPanel account devices', () => {
     expect(host.querySelector('.dp-usage')?.textContent).toBe('Device limit reached (3)');
   });
 
-  it('describes each device and puts it to use or stops using it', async () => {
+  it('describes each device and connects or disconnects it', async () => {
     const { addAccountDevice, remove } = mountPanel({
       signedIn: true,
       devices: [{ id: 'rc-pc', connection: 'account', status: 'ready', alias: 'Gaming PC' }],
@@ -1179,18 +1175,21 @@ describe('DevicesPanel account devices', () => {
 
     expect(statusParts(rowByName('Work Mac'))).toEqual(['Online']);
     expect(statusParts(rowByName('Gaming PC'))).toEqual(['Connected']);
-    expect(groups()).toEqual([{ label: 'In use', names: ['Gaming PC'] }, { label: 'Not in use', names: ['Work Mac'] }]);
+    expect(rowNames()).toEqual(['Gaming PC', 'Work Mac']);
+    expect(connectableNames()).toEqual(['Work Mac']);
 
-    rowByName('Work Mac').querySelector<HTMLButtonElement>('.dr-use')!.click();
+    rowByName('Work Mac').querySelector<HTMLButtonElement>('.dr-connect')!.click();
     await vi.waitFor(() => expect(addAccountDevice).toHaveBeenCalledExactlyOnceWith('rc-mac'));
     await flush();
-    expect(groups()).toEqual([{ label: 'In use', names: ['Work Mac', 'Gaming PC'] }]);
+    expect(rowNames()).toEqual(['Work Mac', 'Gaming PC']);
+    expect(connectableNames()).toEqual([]);
 
     const items = await openAccountMenu('Gaming PC');
-    items.find((item) => item.textContent?.trim() === 'Stop using')!.click();
+    items.find((item) => item.textContent?.trim() === 'Disconnect')!.click();
     await vi.waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith('rc-pc'));
     await flush();
-    expect(groups()).toEqual([{ label: 'In use', names: ['Work Mac'] }, { label: 'Not in use', names: ['Gaming PC'] }]);
+    expect(rowNames()).toEqual(['Work Mac', 'Gaming PC']);
+    expect(connectableNames()).toEqual(['Gaming PC']);
   });
 
   it('shows why a device in use cannot connect', async () => {
@@ -1230,7 +1229,7 @@ describe('DevicesPanel account devices', () => {
     await vi.waitFor(() => expect(connect).toHaveBeenCalledExactlyOnceWith('rc-mac'));
   });
 
-  it('leaves out a machine that is used over SSH until that SSH device is no longer in use', async () => {
+  it('leaves out a machine that is connected over SSH until that SSH device is disconnected', async () => {
     const { store } = mountPanel({
       signedIn: true,
       devices: [sshDevice('devbox', { status: 'ready', deviceId: 'rc-server', name: 'Dev box' })],
@@ -1241,8 +1240,9 @@ describe('DevicesPanel account devices', () => {
 
     store.byId = { devbox: sshDevice('devbox', { enabled: false, deviceId: 'rc-server', name: 'Dev box' }) };
     await flush();
-    expect(groups()).toEqual([{ label: 'Not in use', names: ['Server', 'Work Mac', 'Dev box'] }]);
-    expect(rowByName('Server').querySelector<HTMLButtonElement>('.dr-use')!.disabled).toBe(false);
+    expect(rowNames()).toEqual(['Server', 'Work Mac', 'Dev box']);
+    expect(connectableNames()).toEqual(['Server', 'Work Mac', 'Dev box']);
+    expect(rowByName('Server').querySelector<HTMLButtonElement>('.dr-connect')!.disabled).toBe(false);
   });
 
   it('folds devices that have been offline for a long time', async () => {
@@ -1289,7 +1289,7 @@ describe('DevicesPanel account devices', () => {
     await flush();
 
     let items = await openAccountMenu('Work Mac');
-    expect(menuTexts(items)).toEqual(['New project', 'Reconnect', 'Rename', 'Stop using', 'Take offline']);
+    expect(menuTexts(items)).toEqual(['New project', 'Reconnect', 'Rename', 'Disconnect', 'Take offline']);
     items[0]!.click();
     expect(createProject).toHaveBeenCalledExactlyOnceWith('rc-mac');
 
@@ -1319,14 +1319,14 @@ describe('DevicesPanel account devices', () => {
     expect(deleteRegistration).toHaveBeenCalledExactlyOnceWith('rc-old');
   });
 
-  it('reports a device that could not be put to use', async () => {
+  it('reports a device that could not be connected', async () => {
     const { addAccountDevice } = mountPanel({ signedIn: true, registrations: [registration('rc-mac', { alias: 'Work Mac' })] });
     addAccountDevice.mockRejectedValueOnce(new Error('validation failed'));
     await flush();
 
-    rowByName('Work Mac').querySelector<HTMLButtonElement>('.dr-use')!.click();
+    rowByName('Work Mac').querySelector<HTMLButtonElement>('.dr-connect')!.click();
     await vi.waitFor(() => expect(host.querySelector('.dp-others [role="alert"]')?.textContent).toContain("Couldn't save. Please try again"));
-    expect(groups()).toEqual([{ label: 'Not in use', names: ['Work Mac'] }]);
+    expect(connectableNames()).toEqual(['Work Mac']);
   });
 });
 
@@ -1355,7 +1355,7 @@ describe('DevicesPanel upgrades', () => {
     expect(statusParts(rowByName('Build box'))).toEqual(['Outdated']);
     expect(rowByName('Work Mac').querySelector('.dr-upgrade')).toBeNull();
     expect(menuTexts(await openRowMenu(rowByName('Work Mac')))).toEqual(['Rename', 'Take offline']);
-    expect(menuTexts(await openRowMenu(rowByName('Build box')))).toEqual(['Reconnect', 'Rename', 'Stop using', 'Take offline']);
+    expect(menuTexts(await openRowMenu(rowByName('Build box')))).toEqual(['Reconnect', 'Rename', 'Disconnect', 'Take offline']);
     await closeMenus();
     rowByName('Build box').querySelector<HTMLButtonElement>('.dr-upgrade')!.click();
     expect(upgrade).toHaveBeenCalledExactlyOnceWith('rc-box');

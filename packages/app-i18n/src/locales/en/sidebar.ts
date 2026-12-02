@@ -8,6 +8,7 @@ export default {
   deviceRunning: '{n} running',
   deviceUnavailable: 'Unavailable',
   deviceScopePinHint: 'Pin projects to see them across devices',
+  deviceScopeConnect: 'Connect another device…',
   viewSwitcher: 'List options',
   viewGroup: 'View',
   viewFlat: 'Flat list',
