@@ -550,6 +550,11 @@ function countOccurrences(haystack: string, needle: string): number {
   return haystack.split(needle).length - 1;
 }
 
+function restoreKimiCodeHome(previous: string | undefined): void {
+  if (previous === undefined) delete process.env['KIMI_CODE_HOME'];
+  else process.env['KIMI_CODE_HOME'] = previous;
+}
+
 const tempDirs: string[] = [];
 const originalKimiCodeHome = process.env['KIMI_CODE_HOME'];
 const originalPluginMarketplaceUrl = process.env['KIMI_CODE_PLUGIN_MARKETPLACE_URL'];
@@ -1380,6 +1385,62 @@ describe('KimiTUI message flow', () => {
     }
   });
 
+  it('keeps skill variants aligned with editor recall when non-adjacent prompts repeat', async () => {
+    const session = makeSession({ id: 'ses-lazy' });
+    const pathA = '/work/A/review/SKILL.md';
+    const pathB = '/work/B/review/SKILL.md';
+    const { driver } = await makeDriver(session, {
+      listWorkspaceSkills: jest.fn(() =>
+        Promise.resolve([
+          { name: 'review', description: 'Review skill', path: pathA, source: 'project', workspaceDir: '/work/A' },
+          { name: 'review', description: 'Review skill', path: pathB, source: 'project', workspaceDir: '/work/B' },
+        ]),
+      ),
+      listPluginCommands: jest.fn(() => Promise.resolve([])),
+    });
+    await (driver as unknown as { refreshSkillCommands(): Promise<void> }).refreshSkillCommands();
+    driver.persistInputHistory = Object.getPrototypeOf(driver).persistInputHistory;
+    const home = await mkdtemp(join(tmpdir(), 'kimi-skill-history-dedupe-'));
+    const previousHome = process.env['KIMI_CODE_HOME'];
+    process.env['KIMI_CODE_HOME'] = home;
+    try {
+      driver.restoreInputText('/skill:review alpha', [{ skillName: 'review', path: pathA, start: 0 }]);
+      await driver.persistInputHistory('/skill:review alpha');
+      await driver.persistInputHistory('repeat me');
+      driver.restoreInputText('/skill:review beta', [{ skillName: 'review', path: pathB, start: 0 }]);
+      await driver.persistInputHistory('/skill:review beta');
+      await driver.persistInputHistory('repeat me');
+
+      driver.state.editor.clearHistory();
+      (driver as unknown as { inputHistoryEntries: unknown[] }).inputHistoryEntries = [];
+      driver.restoreInputText('');
+      await (driver as unknown as { loadPersistedInputHistory(): Promise<void> }).loadPersistedInputHistory();
+
+      driver.state.editor.handleInput('\u001B[A');
+      expect(driver.state.editor.getText()).toBe('repeat me');
+      expect(driver.skillVariantPathForCommand('skill:review', 0)).toBeUndefined();
+
+      driver.state.editor.handleInput('\u001B[A');
+      expect(driver.state.editor.getText()).toBe('/skill:review beta');
+      expect(driver.skillVariantPathForCommand('skill:review', 0)).toBe(pathB);
+
+      driver.state.editor.handleInput('\u001B[A');
+      expect(driver.state.editor.getText()).toBe('/skill:review alpha');
+      expect(driver.skillVariantPathForCommand('skill:review', 0)).toBe(pathA);
+
+      driver.state.editor.handleInput('\u001B[B');
+      expect(driver.state.editor.getText()).toBe('/skill:review beta');
+      expect(driver.skillVariantPathForCommand('skill:review', 0)).toBe(pathB);
+
+      driver.state.editor.handleInput('\u001B[B');
+      expect(driver.state.editor.getText()).toBe('repeat me');
+      expect(driver.skillVariantPathForCommand('skill:review', 0)).toBeUndefined();
+    } finally {
+      restoreKimiCodeHome(previousHome);
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   it('keeps both variants through queue recall and invalidates edited positions', async () => {
     const session = makeSession({ id: 'ses-lazy' });
     const { driver } = await makeDriver(session, {
@@ -1824,7 +1885,7 @@ describe('KimiTUI message flow', () => {
       });
       const picker = driver.state.editorContainer.children[0] as {
         handleInput(data: string): void;
-        render(width: number): string[];
+        render(width: number): readonly string[];
       };
       const output = stripSgr(picker.render(40).join(' ')).replaceAll(/\s+/g, ' ');
       expect(output).toContain('Session in use');
@@ -1846,7 +1907,7 @@ describe('KimiTUI message flow', () => {
     const takeOverLock = mock(async () => {});
     const session = makeSession({ prompt, takeOverLock });
     const { driver } = await makeDriver(session);
-    type Picker = { handleInput(data: string): void; render(width: number): string[] };
+    type Picker = { handleInput(data: string): void; render(width: number): readonly string[] };
     const picker = (): Picker => driver.state.editorContainer.children[0] as Picker;
 
     driver.handleUserInput('hello');
@@ -1910,7 +1971,7 @@ describe('KimiTUI message flow', () => {
     await (
       driver as unknown as { refreshSkillCommands(s: unknown): Promise<void> }
     ).refreshSkillCommands(session);
-    type Picker = { handleInput(data: string): void; render(width: number): string[] };
+    type Picker = { handleInput(data: string): void; render(width: number): readonly string[] };
     const picker = (): Picker => driver.state.editorContainer.children[0] as Picker;
 
     (
@@ -16415,7 +16476,7 @@ describe('KimiTUI follow-up delivery', () => {
     driver.streamingUI.setTurnId('1');
 
     driver.handleUserInput('look here', 'steer-draft');
-    type Picker = { handleInput(data: string): void; render(width: number): string[] };
+    type Picker = { handleInput(data: string): void; render(width: number): readonly string[] };
     const picker = (): Picker => driver.state.editorContainer.children[0] as Picker;
     await waitForAssertion(() => {
       expect(stripSgr(picker().render(80).join(' '))).toContain('Session in use');

@@ -100,7 +100,7 @@ describe('Markdown mermaid rendering', () => {
     const wrapped = new Markdown(source, 0, 0, createMarkdownTheme());
     const plain = new PiMarkdown(source, 0, 0, createMarkdownTheme());
 
-    expect(wrapped.render(80)).toEqual(plain.render(80));
+    expect([...wrapped.render(80)]).toEqual([...plain.render(80)]);
   });
 
   it('draws a top-level mermaid fence as box art once the reply is final', () => {
@@ -547,8 +547,8 @@ describe('Markdown child render cache', () => {
     const markdown = new Markdown(source, 0, 0, createMarkdownTheme());
     const wide = markdown.render(80);
     const plain = new PiMarkdown(source, 0, 0, createMarkdownTheme());
-    expect(markdown.render(20)).toEqual(plain.render(20));
-    expect(markdown.render(80)).toEqual(wide);
+    expect([...markdown.render(20)]).toEqual([...plain.render(20)]);
+    expect([...markdown.render(80)]).toEqual([...wide]);
   });
 
   it('re-renders when the text changes', () => {
@@ -557,7 +557,7 @@ describe('Markdown child render cache', () => {
     markdown.setText('# Other');
     const second = markdown.render(80);
     expect(second).not.toBe(first);
-    expect(second).toEqual(new PiMarkdown('# Other', 0, 0, createMarkdownTheme()).render(80));
+    expect([...second]).toEqual([...new PiMarkdown('# Other', 0, 0, createMarkdownTheme()).render(80)]);
   });
 
   it('re-renders after a theme change once invalidated', () => {
@@ -568,7 +568,7 @@ describe('Markdown child render cache', () => {
     const light = markdown.render(80);
     expect(light).not.toBe(dark);
     expect(light).not.toEqual(dark);
-    expect(light).toEqual(new PiMarkdown(source, 0, 0, createMarkdownTheme()).render(80));
+    expect([...light]).toEqual([...new PiMarkdown(source, 0, 0, createMarkdownTheme()).render(80)]);
   });
 
   describe('with the render cache disabled', () => {

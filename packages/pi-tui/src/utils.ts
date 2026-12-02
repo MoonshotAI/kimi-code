@@ -865,7 +865,7 @@ class AnsiCodeTracker {
 
 	/**
 	 * Get reset codes for attributes that need to be turned off at line end.
-	 * Underline must be closed to prevent bleeding into padding.
+	 * Underline and strikethrough must be closed to prevent bleeding into padding.
 	 * Active OSC 8 hyperlinks must be closed and re-opened on the next line.
 	 * Returns empty string if no attributes need closing.
 	 */
@@ -873,6 +873,9 @@ class AnsiCodeTracker {
 		let result = "";
 		if (this.underline) {
 			result += "\x1b[24m"; // Underline off only
+		}
+		if (this.strikethrough) {
+			result += "\x1b[29m"; // Strikethrough off only, re-opened at line start via getActiveCodes()
 		}
 		if (this.activeHyperlink) {
 			result += formatOsc8Close(this.activeHyperlink.terminator); // Re-opened at line start via getActiveCodes()
@@ -895,6 +898,17 @@ function extractAnsiCodes(str: string): string {
 		i = str.indexOf("\x1b", i);
 	}
 	return result;
+}
+
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]+/g;
+
+/** Replace each run of C0 and C1 control characters (ESC, BEL, newlines, ...) with one space. */
+export function replaceControlCharacters(str: string): string {
+	return str.replace(CONTROL_CHARACTERS, " ");
+}
+
+export function flattenLines(lines: readonly string[]): void {
+	for (const line of lines) Number(line);
 }
 
 const WHITESPACE_CHAR_RE = /\s/;
@@ -1082,6 +1096,8 @@ function wrapSingleLine(line: string, width: number): string[] {
 		// Token itself is too long - break it character by character
 		if (tokenVisibleLength > width && !isWhitespace) {
 			if (currentLine) {
+				// Trim before adding the reset, which would otherwise block the final trimEnd()
+				currentLine = currentLine.trimEnd();
 				// Add specific reset for underline only (preserves background)
 				const lineEndReset = tracker.getLineEndReset();
 				if (lineEndReset) {
@@ -1457,7 +1473,7 @@ export function sliceWithWidth(
 			if (currentCol >= startCol && currentCol < endCol) {
 				result += pendingAnsi + code;
 				pendingAnsi = "";
-			} else if (currentCol < startCol) pendingAnsi += code;
+			} else if (currentCol < startCol && !code.startsWith("\x1b_")) pendingAnsi += code;
 			i += ansiLen;
 			continue;
 		}

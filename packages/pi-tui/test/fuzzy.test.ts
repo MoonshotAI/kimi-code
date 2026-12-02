@@ -53,6 +53,22 @@ describe("fuzzyMatch", () => {
 		expect(atBoundary.score < notAtBoundary.score).toBeTruthy();
 	});
 
+	it("scores a contiguous occurrence instead of an earlier scattered alignment", () => {
+		const opus = fuzzyMatch("opus", "openrouter openrouter/anthropic/claude-opus-4.1");
+		const sonnet = fuzzyMatch("opus", "openrouter openrouter/anthropic/claude-sonnet-4.5");
+		const gptOss = fuzzyMatch("opus", "openrouter openrouter/openai/gpt-oss-120b");
+
+		expect(opus.score < sonnet.score).toBe(true);
+		expect(opus.score < gptOss.score).toBe(true);
+	});
+
+	it("uses the best contiguous occurrence, not the first", () => {
+		const embeddedFirst = fuzzyMatch("opus", "xxopus opus");
+		const boundaryOnly = fuzzyMatch("opus", "xxxxxx opus");
+
+		expect(embeddedFirst.score).toBe(boundaryOnly.score);
+	});
+
 	it("matches swapped alpha numeric tokens", () => {
 		const result = fuzzyMatch("codex52", "gpt-5.2-codex");
 		expect(result.matches).toBe(true);
@@ -100,6 +116,18 @@ describe("fuzzyFilter", () => {
 		expect(result.length).toBe(2);
 		expect(result.map((r) => r.name).includes("foo")).toBeTruthy();
 		expect(result.map((r) => r.name).includes("foobar")).toBeTruthy();
+	});
+
+	it("ranks a model containing the query above models matching a shared provider prefix", () => {
+		const items = [
+			"radius radius/gpt-5.4 radius gpt-5.4 GPT 5.4",
+			"radius radius/agentic radius agentic Agentic",
+			"radius radius/gpt-6-sol radius gpt-6-sol GPT 6 Sol",
+			"radius radius/gpt-6-astra radius gpt-6-astra GPT 6 Astra",
+		];
+		const result = fuzzyFilter(items, "astra", (x: string) => x);
+
+		expect(result[0]).toBe(items[3]);
 	});
 
 	it("matches slash-separated provider/model queries against reordered text", () => {

@@ -4,8 +4,11 @@ import * as path from "node:path";
 
 import { CappedDebugLog } from "./debug-log.ts";
 import { deleteKittyImage, isImageLine } from "./terminal-image.ts";
-import { SEGMENT_RESET, type TUI, TuiBase, type TuiStopOptions } from "./tui.ts";
+import { CURSOR_MARKER, SEGMENT_RESET, type TUI, TuiBase, type TuiStopOptions } from "./tui.ts";
 import { asciiVisibleWidth, normalizeTerminalOutput, sliceByColumn, visibleWidth } from "./utils.ts";
+
+/** OSC 133 prompt markers at the start of a rendered line. Fullscreen uses them for prompt navigation. */
+const OSC133_ZONE_PREFIX = /^(?:\x1b\]133;[ABC](?:\x07|\x1b\\))+/;
 
 const KITTY_SEQUENCE_PREFIX = "\x1b_G";
 const MAX_RENDER_WRITE_CHARS = 1024 * 1024;
@@ -285,7 +288,8 @@ export class TuiMainScreen extends TuiBase implements TUI {
 		};
 
 		// Render all components to get new lines
-		let newLines = this.render(width);
+		// Drop OSC 133 markers: the terminal reads 133;A as a new shell prompt, which ends program status (OSC 7501)
+		let newLines = this.render(width).map((line) => line.replace(OSC133_ZONE_PREFIX, ""));
 
 		// Composite overlays into the rendered lines (before differential compare)
 		if (this.hasOverlayEntries) {
@@ -327,7 +331,8 @@ export class TuiMainScreen extends TuiBase implements TUI {
 				if (lineWidth > width) {
 					line = sliceByColumn(line, 0, width, true);
 				}
-				line = normalizeTerminalOutput(line) + SEGMENT_RESET;
+				// Cursor markers are internal render metadata and must never reach terminal output.
+				line = normalizeTerminalOutput(line.replaceAll(CURSOR_MARKER, "")) + SEGMENT_RESET;
 			}
 			processedLines[i] = line;
 			lineImageIds[i] = imageIds;

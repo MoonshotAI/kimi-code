@@ -8,8 +8,16 @@ Update this section after every sync. Do not reuse the previous range.
 
 - **Repo:** `https://github.com/earendil-works/pi.git`
 - **Subtree:** `packages/tui`
-- **Commit:** `7c22a93d0ed02092142fa63823e63d76aa4e2406` (2026-10-22; v1.4.0 plus upstream main through this commit)
+- **Commit:** `b882d08f34f8a245c8d3ea8b057759e1b8b2054c` (2026-11-25; v1.6.1 plus upstream main through this commit)
 - **This commit is an upstream marker.** It may not exist in this repo's object database.
+
+### What the `7c22a93 → b882d08` sync took
+
+The upstream delta is 26 source files and 18 test files. Ported source: `components/{box,editor,image,markdown,mouse-region,scroll-view,select-list,settings-list,text}.ts`, `fuzzy.ts`, `index.ts`, `keybindings.ts`, `keys.ts`, `layout.ts`, `program-status.ts`, `stdin-buffer.ts`, `terminal-image.ts`, `terminal.ts`, `tui-alt-screen.ts`, `tui-main-screen.ts`, `tui.ts`, `utils.ts`. New upstream tests (`container`, `overlay-terminal-image`, `slice-graphemes`, `suspend-signal`, `text`) and the added cases in the changed test files were translated from `node:test` to `bun:test`.
+
+Fork-only content kept, not replaced: `src/program-resume.ts` and its test, `src/terminal-sanitize.ts`, `src/animation-frame.ts`, `src/debug-log.ts`, `src/paste-burst.ts`, `native/**` (prebuilds and build scripts), `bunfig.toml`, `test/setup.ts`, `DEVELOP.md`, and the fork's own test files. `package.json` `name`, `exports`, and the `test` script stay ours; upstream's `vitest.config.ts` was not carried.
+
+Where upstream reworked a module the fork had already extended, the merge kept the intent cards below and adopted upstream's shape: the Markdown block-reuse cache replaced the fork's per-token prefix cache, and the fullscreen renderer now reuses the previous frame's layout output for view-only frames. `Container`, `Box`, `Text`, `Markdown`, and the app components return `readonly string[]`; the fork's Markdown tokenizer, LaTeX environments, `breaks` option, and terminal sanitizers are reapplied on top of upstream's parser.
 
 ## Reconstruct the fork
 
@@ -174,6 +182,12 @@ Each card: **decision** and **why not in the app**. Status is `keep` or `absorbe
 **Decision:** A bare URL followed by CJK or full-width punctuation does not swallow those characters into the link text and href. Balanced full-width parentheses stay in the URL, matching GFM's ASCII-paren rule.
 
 **Why not in the app:** Autolink matching is in the markdown tokenizer.
+
+### markdown-fork-parser-extensions — keep
+
+**Decision:** The vendored Markdown parser adds two local extensions upstream does not have: block math environments (`\begin{equation}`/`align`/`cases`/... as display blocks) and a `breaks` option with a second parser that preserves single newlines inside paragraphs. Both are additive and default-off/backward-compatible. The fork's tokenizer also keeps balanced full-width parentheses in bare URLs and cuts at `·`/`・` as well as the other CJK punctuation.
+
+**Why not in the app:** The `Marked` instance, its tokenizer and its extensions are module-level state inside the component. An app wrapper cannot register a block extension the component's own render path would use, and `breaks` must be applied before the component's token cache is keyed.
 
 ### fullscreen-nav-falls-through-when-idle — keep
 

@@ -1,5 +1,5 @@
 import { expect, describe, it } from "bun:test";
-import type { Component, TUI } from "../src/tui.ts";
+import { type Component, CURSOR_MARKER, type TUI } from "../src/tui.ts";
 import { TuiMainScreen } from "../src/tui-main-screen.ts";
 import { extractSegments, normalizeTerminalOutput, sliceWithWidth, visibleWidth } from "../src/utils.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
@@ -41,6 +41,21 @@ describe("tab width accounting", () => {
 		expect(slice.text).toBe("out 192M");
 		expect(slice.width).toBe(8);
 		expect(visibleWidth(slice.text)).toBe(slice.width);
+	});
+
+	it("does not carry cursor markers into later slices", () => {
+		// Regression for #9332: APC markers are positional metadata, not persistent style.
+		const line = `ab${CURSOR_MARKER}cdefghij`;
+
+		expect(sliceWithWidth(line, 4, 2, true)).toEqual({ text: "ef", width: 2 });
+		expect(sliceWithWidth(line, 6, 4, true)).toEqual({ text: "ghij", width: 4 });
+	});
+
+	it("continues to carry persistent styling into later slices", () => {
+		// Regression for #9332: excluding APC must not disable persistent SGR styling.
+		const line = "\x1b[31mabcdefghij\x1b[0m";
+
+		expect(sliceWithWidth(line, 4, 2, true)).toEqual({ text: "\x1b[31mef", width: 2 });
 	});
 
 	it("keeps overlay segment widths consistent with visible width", () => {

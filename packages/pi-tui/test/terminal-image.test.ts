@@ -38,6 +38,7 @@ import { visibleWidth } from "../src/utils.ts";
 const ENV_KEYS = [
 	"TERM",
 	"TERM_PROGRAM",
+	"ORCA_IMAGE_PROTOCOL",
 	"TERMINAL_EMULATOR",
 	"COLORTERM",
 	"TMUX",
@@ -46,6 +47,7 @@ const ENV_KEYS = [
 	"WEZTERM_PANE",
 	"ITERM_SESSION_ID",
 	"WT_SESSION",
+	"ALACRITTY_WINDOW_ID",
 	"CMUX_WORKSPACE_ID",
 	"WARP_SESSION_ID",
 	"WARP_TERMINAL_SESSION_UUID",
@@ -350,6 +352,22 @@ describe("detectCapabilities", () => {
 		});
 	});
 
+	it("keeps images disabled for Orca without an image capability signal", () => {
+		withEnv({ TERM_PROGRAM: "Orca" }, () => {
+			const caps = detectCapabilities();
+			expect(caps.images).toBe(null);
+		});
+	});
+
+	it("enables images and hyperlinks for Orca advertising Kitty support", () => {
+		withEnv({ TERM_PROGRAM: "Orca", ORCA_IMAGE_PROTOCOL: "kitty" }, () => {
+			const caps = detectCapabilities();
+			expect(caps.images).toBe("kitty");
+			expect(caps.trueColor).toBe(true);
+			expect(caps.hyperlinks).toBe(true);
+		});
+	});
+
 	it("enables hyperlinks for Ghostty", () => {
 		withEnv({ TERM_PROGRAM: "ghostty" }, () => {
 			const caps = detectCapabilities();
@@ -472,6 +490,15 @@ describe("detectCapabilities", () => {
 		withEnv({ TERM: "foot", TMUX: "/tmp/tmux-1000/default,1234,0" }, () => {
 			const caps = detectCapabilities(() => true);
 			expect(caps.images).toBe(null);
+		});
+	});
+
+	it("enables sixel for Alacritty without TERM_PROGRAM", () => {
+		withEnv({ TERM: "alacritty", COLORTERM: "truecolor" }, () => {
+			expect(detectCapabilities()).toEqual({ images: "sixel", trueColor: true, hyperlinks: true });
+		});
+		withEnv({ TERM: "xterm-256color", COLORTERM: "truecolor", ALACRITTY_WINDOW_ID: "1" }, () => {
+			expect(detectCapabilities()).toEqual({ images: "sixel", trueColor: true, hyperlinks: true });
 		});
 	});
 

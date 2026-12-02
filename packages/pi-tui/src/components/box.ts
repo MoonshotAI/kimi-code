@@ -1,15 +1,15 @@
 import {
+	type ChildLines,
 	type Component,
-	dispatchMouseEvent,
-	type MouseChildLayout,
-	MouseLayoutCache,
+	dispatchMouseToChildLines,
+	renderChildLines,
 	type TuiMouseDispatchResult,
 	type TuiMouseEvent,
 } from "../tui.ts";
-import { applyBackgroundToLine, visibleWidth } from "../utils.ts";
+import { applyBackgroundToLine, flattenLines, visibleWidth } from "../utils.ts";
 
 type RenderCache = {
-	childLines: string[];
+	childLines: readonly string[];
 	width: number;
 	bgSample: string | undefined;
 	lines: string[];
@@ -26,7 +26,7 @@ export class Box implements Component {
 
 	// Cache for rendered output
 	private cache?: RenderCache;
-	private readonly mouseLayout = new MouseLayoutCache();
+	private childLines?: ChildLines;
 
 	constructor(paddingX = 1, paddingY = 1, bgFn?: (text: string) => string) {
 		this.paddingX = paddingX;
@@ -59,17 +59,7 @@ export class Box implements Component {
 
 	private invalidateCache(): void {
 		this.cache = undefined;
-	}
-
-	private matchCache(width: number, childLines: string[], bgSample: string | undefined): boolean {
-		const cache = this.cache;
-		return (
-			!!cache &&
-			cache.width === width &&
-			cache.bgSample === bgSample &&
-			cache.childLines.length === childLines.length &&
-			cache.childLines.every((line, i) => line === childLines[i])
-		);
+		this.childLines = undefined;
 	}
 
 	invalidate(): void {
@@ -85,37 +75,31 @@ export class Box implements Component {
 		const contentX = event.x - this.paddingX;
 		if (contentY < 0 || contentX < 0 || contentX >= contentWidth) return undefined;
 
-		const hit = this.mouseLayout.hit(contentY, contentWidth, this.children);
-		if (hit === undefined) return undefined;
-		return dispatchMouseEvent(hit.component, {
+		// Keep the layout the pointer measured, so a motion event at an unpainted width
+		// renders the subtree once instead of on every event.
+		if (this.childLines?.width !== contentWidth) {
+			this.childLines = renderChildLines(this.children, contentWidth, undefined);
+		}
+		return dispatchMouseToChildLines(this.childLines, {
 			...event,
 			x: contentX,
-			y: hit.y,
+			y: contentY,
 			width: contentWidth,
-			height: hit.height,
 		});
 	}
 
-	render(width: number): string[] {
+	render(width: number): readonly string[] {
 		if (this.children.length === 0) {
-			this.mouseLayout.record(Math.max(1, width - this.paddingX * 2), []);
 			return [];
 		}
 
 		const contentWidth = Math.max(1, width - this.paddingX * 2);
 		const leftPad = " ".repeat(this.paddingX);
 
-		// Render all children
-		const childLines: string[] = [];
-		const mouseChildren: MouseChildLayout[] = [];
-		for (const child of this.children) {
-			const lines = child.render(contentWidth);
-			mouseChildren.push({ component: child, height: lines.length });
-			for (const line of lines) {
-				childLines.push(leftPad + line);
-			}
-		}
-		this.mouseLayout.record(contentWidth, mouseChildren);
+		// Keep the child lines unpadded: unchanged children keep their line array, so the cache check
+		// below is one identity comparison. Padding here would create new strings every frame.
+		this.childLines = renderChildLines(this.children, contentWidth, this.childLines);
+		const childLines = this.childLines.lines;
 
 		if (childLines.length === 0) {
 			return [];
@@ -125,8 +109,9 @@ export class Box implements Component {
 		const bgSample = this.bgFn ? this.bgFn("test") : undefined;
 
 		// Check cache validity
-		if (this.matchCache(width, childLines, bgSample)) {
-			return this.cache!.lines;
+		const cache = this.cache;
+		if (cache?.childLines === childLines && cache.width === width && cache.bgSample === bgSample) {
+			return cache.lines;
 		}
 
 		// Apply background and padding
@@ -139,7 +124,7 @@ export class Box implements Component {
 
 		// Content
 		for (const line of childLines) {
-			result.push(this.applyBg(line, width));
+			result.push(this.applyBg(leftPad + line, width));
 		}
 
 		// Bottom padding
@@ -148,6 +133,7 @@ export class Box implements Component {
 		}
 
 		// Update cache
+		flattenLines(result);
 		this.cache = { childLines, width, bgSample, lines: result };
 
 		return result;
