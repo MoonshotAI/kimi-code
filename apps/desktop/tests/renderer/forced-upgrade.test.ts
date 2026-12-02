@@ -121,6 +121,44 @@ describe('forced upgrade controller', () => {
     controller.dispose();
   });
 
+  it('reevaluates and clears stale policy state when the channel hot reloads', async () => {
+    const status = ref<UpdateStatus>({ state: 'idle' });
+    const ready = ref(true);
+    const channel = ref<'stable' | 'canary' | 'enterprise'>('stable');
+    const fetchPolicy = vi.fn(async () => ({
+      desktopMinVersion: '1.0.0',
+      channels: { enterprise: { desktopMinVersion: '1.2.0' } },
+    }));
+    const controller = createForcedUpgradeController({
+      currentVersion: '1.1.0',
+      supported: true,
+      ready,
+      status,
+      channel,
+      fetchPolicy,
+      check: async () => ({ outcome: 'latest' }),
+      download: vi.fn(),
+      install: vi.fn(),
+    });
+
+    await controller.start();
+    expect(controller.phase.value).toBe('idle');
+
+    channel.value = 'enterprise';
+    await nextTick();
+    await Promise.resolve();
+    expect(controller.phase.value).toBe('prompt');
+    expect(controller.minimumVersion.value).toBe('1.2.0');
+
+    channel.value = 'stable';
+    await nextTick();
+    await Promise.resolve();
+    expect(controller.phase.value).toBe('idle');
+    expect(controller.minimumVersion.value).toBe('1.0.0');
+    expect(fetchPolicy).toHaveBeenCalledTimes(3);
+    controller.dispose();
+  });
+
   it('enables skip after ten seconds and does not persist it', async () => {
     const { controller, advance } = setup();
     await controller.start();

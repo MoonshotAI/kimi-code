@@ -70,16 +70,21 @@ export async function handleMainCommand(
 
   startupTrace('preflight:begin');
   const configuredChannel =
-    validated.uiMode === 'print' ? undefined : await loadConfiguredUpdateChannel(version).catch(() => undefined);
-  const updateOptions = validated.uiMode === 'print' ? { track, isTTY: false } : { track, configuredChannel };
-  const forcedResult = await runForcedUpgradePreflight(version, updateOptions);
+    validated.uiMode === 'print' ? undefined : await loadConfiguredUpdateChannel(version).catch(() => null);
+  const updateOptions = validated.uiMode === 'print'
+    ? { track, isTTY: false }
+    : { track, configuredChannel: configuredChannel ?? undefined };
+  const shouldCheckUpdates = validated.uiMode === 'print' || configuredChannel !== null;
+  const forcedResult = shouldCheckUpdates
+    ? await runForcedUpgradePreflight(version, updateOptions)
+    : 'continue';
   if (forcedResult === 'interrupt') {
     process.exit(130);
   }
   if (forcedResult === 'exit') {
     process.exit(0);
   }
-  const preflightResult = forcedResult === 'skip-passive'
+  const preflightResult = forcedResult === 'skip-passive' || !shouldCheckUpdates
     ? 'continue'
     : await runUpdatePreflight(version, updateOptions);
   startupTrace('preflight:end');

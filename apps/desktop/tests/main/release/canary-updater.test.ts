@@ -141,6 +141,21 @@ describe('channel isolation', () => {
     expect(mocks.feed).not.toHaveBeenCalled();
   });
 
+  it('switches stable builds to the canary feed when resolved config sets canary', async () => {
+    vi.useFakeTimers();
+    mocks.app.getVersion.mockReturnValue('1.0.5');
+    mocks.configuredChannel = 'canary';
+    initAutoUpdater(mocks.restart);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(updater.allowPrerelease).toBe(true);
+    expect(mocks.feed).toHaveBeenCalledWith(expect.objectContaining({ channel: 'canary' }));
+    const info = (version: string) => ({ version, files: [], path: '', sha512: '', releaseDate: '' });
+    await expect(Promise.resolve(updater.isUpdateSupported(info('1.0.6-canary.1')))).resolves.toBe(true);
+    await expect(Promise.resolve(updater.isUpdateSupported(info('1.0.6')))).resolves.toBe(false);
+  });
+
   it('switches stable builds to the enterprise feed when resolved config sets enterprise', async () => {
     vi.useFakeTimers();
     mocks.app.getVersion.mockReturnValue('1.0.5');

@@ -392,6 +392,20 @@ describe('main entry command handling', () => {
     expect(mocks.harness.close).toHaveBeenCalled();
   });
 
+  it('skips update processing when interactive config resolution fails', async () => {
+    const opts = defaultOpts();
+    mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'shell' });
+    mocks.harness.getConfig.mockRejectedValue(new Error('config unavailable'));
+    mocks.runShell.mockResolvedValue(undefined);
+
+    await handleMainCommand(opts, '0.0.1-alpha.2');
+
+    expect(mocks.runForcedUpgradePreflight).not.toHaveBeenCalled();
+    expect(mocks.runUpdatePreflight).not.toHaveBeenCalled();
+    expect(mocks.harness.close).toHaveBeenCalled();
+    expect(mocks.runShell).toHaveBeenCalledWith(opts, '0.0.1-alpha.2');
+  });
+
   it('installs crash handlers before parsing CLI arguments', async () => {
     main();
 

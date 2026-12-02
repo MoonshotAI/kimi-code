@@ -547,7 +547,8 @@ export function initAutoUpdater(restart: UpdateRestartDeps): void {
       ? async () => {
           try {
             const configured = await fetchConfiguredUpdateChannel();
-            channel = configured === 'enterprise' ? 'enterprise' : 'latest';
+            channel = configured ?? 'latest';
+            if (channel === 'canary') autoUpdater.allowPrerelease = true;
             channelResolved = true;
             return channel;
           } catch {

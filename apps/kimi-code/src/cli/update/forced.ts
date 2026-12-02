@@ -20,7 +20,7 @@ import { promptForForcedUpgradeChoice } from './forced-prompt';
 import { refreshUpdateCache } from './refresh';
 import { decideUpdate, resolveUpdateChannel } from './select';
 import { detectInstallSource } from './source';
-import type { UpdateChannel, UpgradePlan } from './types';
+import type { ActionableUpdatePlan, UpdateChannel } from './types';
 
 export type ForcedUpgradePreflightResult = 'continue' | 'skip-passive' | 'exit' | 'interrupt';
 
@@ -93,13 +93,13 @@ export async function runForcedUpgradePreflight(
   let lastError: string | undefined;
   while (true) {
     attempt += 1;
-    let plan: UpgradePlan | null = null;
+    let plan: ActionableUpdatePlan | null = null;
     if (lastError === undefined) {
       transition('checking', attempt);
       try {
         const feed = await refreshUpdateCache({ channel, timeoutMs: INTERACTIVE_UPDATE_CHECK_TIMEOUT_MS });
         const candidate = decideUpdate(currentVersion, feed);
-        if (candidate.kind === 'upgrade') {
+        if (candidate.kind !== 'none') {
           targetVersion = candidate.target.version;
           if (isUpgradeRequired(candidate.target.version, minimumVersion)) {
             lastError = `Version ${minimumVersion} or newer is not available in the ${channel} channel yet.`;

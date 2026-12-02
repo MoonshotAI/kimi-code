@@ -1511,6 +1511,28 @@ describe('runForcedUpgradePreflight', () => {
     }));
   });
 
+  it('accepts a channel-switch plan during a forced upgrade', async () => {
+    const target = '2.5.0-canary.20261026004300-fedcba9';
+    vi.stubEnv('KIMI_CODE_UPDATE_CHANNEL', 'canary');
+    mocks.fetchClientConfig.mockResolvedValue({ cliMinVersion: '2.4.1', desktopMinVersion: null });
+    mocks.refreshUpdateCache.mockResolvedValue({ ...cacheWith(target), channel: 'canary' });
+    mocks.promptForForcedUpgradeChoice.mockResolvedValue('install');
+    mockSpawnExit(0);
+
+    await expect(runForcedUpgradePreflight('2.4.0', { isTTY: true })).resolves.toBe('exit');
+
+    expect(mocks.promptForForcedUpgradeChoice).toHaveBeenCalledWith(expect.objectContaining({
+      targetVersion: target,
+      error: undefined,
+      canInstall: true,
+    }));
+    expect(mocks.spawn).toHaveBeenCalledWith(
+      expect.stringMatching(/^npm(\.cmd)?$/),
+      ['install', '-g', `@moonshot-ai/kimi-code@${target}`],
+      { stdio: 'inherit' },
+    );
+  });
+
   it('does not install a target below the required minimum', async () => {
     mocks.fetchClientConfig.mockResolvedValue({ cliMinVersion: '0.7.0', desktopMinVersion: null });
     const track = vi.fn();
@@ -1622,5 +1644,23 @@ describe('runUpdatePreflight enterprise channel', () => {
 
     expect(mocks.promptForInstallChoice).not.toHaveBeenCalled();
     expect(mocks.spawn).not.toHaveBeenCalled();
+  });
+
+  it('refreshes a caught-up enterprise pointer in the background', async () => {
+    mocks.detectInstallSource.mockResolvedValue('npm-global');
+    const feed = { ...cacheWithManifest(releasedForEveryone('0.5.0')), channel: 'enterprise' as const };
+    mocks.readUpdateCache.mockResolvedValue(feed);
+    mocks.refreshUpdateCache.mockReturnValue(new Promise(() => {}));
+    const { options } = captureOutput();
+
+    await expect(
+      runUpdatePreflight('0.5.0', {
+        ...options,
+        configuredChannel: 'enterprise',
+      }),
+    ).resolves.toBe('continue');
+
+    expect(mocks.refreshUpdateCache).toHaveBeenCalledWith({ channel: 'enterprise' });
+    expect(mocks.promptForInstallChoice).not.toHaveBeenCalled();
   });
 });

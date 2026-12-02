@@ -61,7 +61,8 @@ export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {
   let shownAt = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
   let lastErrorClass: string | undefined;
-  let startRequested = false;
+  let evaluatedChannel: ForcedUpgradeChannel | undefined;
+  let evaluationGeneration = 0;
 
   const properties = () => ({
     client: 'desktop' as const,
@@ -134,13 +135,34 @@ export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {
     fail('check', 'target_below_minimum', 'target_below_minimum');
   }
 
+  function resetPolicyState(): void {
+    if (timer !== undefined) {
+      clearInterval(timer);
+      timer = undefined;
+    }
+    phase.value = 'idle';
+    minimumVersion.value = '';
+    targetVersion.value = undefined;
+    errorMessage.value = '';
+    errorStage.value = 'check';
+    remainingSeconds.value = 10;
+    attempt.value = 0;
+    skipAvailableAt = 0;
+    shownAt = 0;
+    lastErrorClass = undefined;
+  }
+
   async function start(): Promise<void> {
-    if (!deps.supported || !deps.ready.value || startRequested || phase.value !== 'idle') return;
-    startRequested = true;
+    const requestedChannel = channel.value;
+    if (!deps.supported || !deps.ready.value || evaluatedChannel === requestedChannel) return;
+    evaluatedChannel = requestedChannel;
+    const generation = ++evaluationGeneration;
     const raw = await deps.fetchPolicy().catch(() => null);
-    const minimum = desktopMinimumVersion(raw, channel.value);
+    if (generation !== evaluationGeneration || channel.value !== requestedChannel) return;
+    const minimum = desktopMinimumVersion(raw, requestedChannel);
+    minimumVersion.value = minimum ?? '';
     if (!isForcedUpgradeRequired(deps.currentVersion, minimum)) return;
-    minimumVersion.value = minimum;
+    if (phase.value === 'checking' || phase.value === 'downloading' || phase.value === 'downloaded' || phase.value === 'installing') return;
     shownAt = now();
     skipAvailableAt = shownAt + 10_000;
     remainingSeconds.value = 10;
@@ -204,6 +226,15 @@ export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {
   const stopWatchingReady = watch(deps.ready, (ready) => {
     if (ready) void start();
   });
+  const stopWatchingChannel = watch(channel, (next, previous) => {
+    if (next === previous || !deps.ready.value || evaluatedChannel === next) return;
+    evaluationGeneration += 1;
+    evaluatedChannel = undefined;
+    if (phase.value === 'prompt' || phase.value === 'error' || phase.value === 'skipped') {
+      resetPolicyState();
+    }
+    void start();
+  });
   const stopWatching = watch(deps.status, (status) => {
     if (!visible.value || phase.value === 'prompt' || phase.value === 'installing') return;
     if (status.state === 'downloading') {
@@ -221,6 +252,7 @@ export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {
   function dispose(): void {
     if (timer !== undefined) clearInterval(timer);
     stopWatchingReady();
+    stopWatchingChannel();
     stopWatching();
   }
 

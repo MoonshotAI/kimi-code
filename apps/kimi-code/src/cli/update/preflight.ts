@@ -812,7 +812,11 @@ export async function runUpdatePreflight(
     );
 
     if (decision.plan.kind === 'none') {
-      if (!isInteractive || selection.channel === updateChannelForVersion(currentVersion)) {
+      if (
+        !isInteractive ||
+        selection.channel === 'enterprise' ||
+        selection.channel === updateChannelForVersion(currentVersion)
+      ) {
         refreshAndMaybeInstallInBackground(
           currentVersion,
           deviceId,

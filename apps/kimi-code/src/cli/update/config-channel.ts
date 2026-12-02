@@ -4,7 +4,7 @@ import { createKimiCodeHostIdentity } from '#/cli/host-identity';
 
 import type { UpdateChannel } from './types';
 
-export async function loadConfiguredUpdateChannel(version: string): Promise<UpdateChannel | undefined> {
+export async function loadConfiguredUpdateChannel(version: string): Promise<UpdateChannel | null | undefined> {
   const harness = createKimiHarness({
     homeDir: resolveKimiHome(),
     identity: createKimiCodeHostIdentity(version),
@@ -13,7 +13,7 @@ export async function loadConfiguredUpdateChannel(version: string): Promise<Upda
     const config = await harness.getConfig();
     return config.updateChannel;
   } catch {
-    return undefined;
+    return null;
   } finally {
     await harness.close().catch(() => {});
   }
