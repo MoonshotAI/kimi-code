@@ -1130,52 +1130,55 @@ export class WorkspaceFsService implements IProjectFsService {
     onLine: (line: string, kill: () => void) => void,
   ): Promise<{ exitCode: number; killed: boolean }> {
     const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
-    const proc = await lease.environment.process!.spawn(rgBinary, args, { cwd: this.workDir });
-    let killed = false;
-    const kill = (): void => {
-      if (killed) return;
-      killed = true;
-      void proc.kill('SIGKILL');
-    };
-    const onAbort = (): void => kill();
-    if (signal.aborted) kill();
-    else signal.addEventListener('abort', onAbort, { once: true });
-
-    let stdoutBuf = '';
-    const drainStdout = async (): Promise<void> => {
-      proc.stdout.setEncoding('utf-8');
-      try {
-        for await (const chunk of proc.stdout) {
-          stdoutBuf += chunk as string;
-          let nl = stdoutBuf.indexOf('\n');
-          while (nl >= 0) {
-            const line = stdoutBuf.slice(0, nl);
-            stdoutBuf = stdoutBuf.slice(nl + 1);
-            if (line.length > 0) onLine(line, kill);
-            nl = stdoutBuf.indexOf('\n');
-          }
-        }
-        if (stdoutBuf.length > 0) onLine(stdoutBuf, kill);
-      } catch (error) {
-        if (!(killed && isPrematureCloseError(error))) throw error;
-      }
-    };
-
-    let exitCode: number;
     try {
-      [, , exitCode] = await Promise.all([
-        drainStdout(),
-        readStream(proc.stderr),
-        proc.wait().catch(() => -1),
-      ]);
-    } finally {
-      signal.removeEventListener('abort', onAbort);
+      const proc = await lease.environment.process!.spawn(rgBinary, args, { cwd: this.workDir });
+      let killed = false;
+      const kill = (): void => {
+        if (killed) return;
+        killed = true;
+        void proc.kill('SIGKILL');
+      };
+      const onAbort = (): void => kill();
+      if (signal.aborted) kill();
+      else signal.addEventListener('abort', onAbort, { once: true });
+
+      let stdoutBuf = '';
+      const drainStdout = async (): Promise<void> => {
+        proc.stdout.setEncoding('utf-8');
+        try {
+          for await (const chunk of proc.stdout) {
+            stdoutBuf += chunk as string;
+            let nl = stdoutBuf.indexOf('\n');
+            while (nl >= 0) {
+              const line = stdoutBuf.slice(0, nl);
+              stdoutBuf = stdoutBuf.slice(nl + 1);
+              if (line.length > 0) onLine(line, kill);
+              nl = stdoutBuf.indexOf('\n');
+            }
+          }
+          if (stdoutBuf.length > 0) onLine(stdoutBuf, kill);
+        } catch (error) {
+          if (!(killed && isPrematureCloseError(error))) throw error;
+        }
+      };
+
+      let exitCode: number;
       try {
-        void proc.dispose();
-      } catch {}
+        [, , exitCode] = await Promise.all([
+          drainStdout(),
+          readStream(proc.stderr),
+          proc.wait().catch(() => -1),
+        ]);
+      } finally {
+        signal.removeEventListener('abort', onAbort);
+        try {
+          void proc.dispose();
+        } catch {}
+      }
+      return { exitCode, killed };
+    } finally {
       lease.dispose();
     }
-    return { exitCode, killed };
   }
 
   private async suggestWithRg(
@@ -1264,55 +1267,58 @@ export class WorkspaceFsService implements IProjectFsService {
       }
 
       const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
-      const proc = await lease.environment.process!.spawn(rgBinary, args, { cwd: this.workDir });
-      let killed = false;
-      const kill = (): void => {
-        if (killed) return;
-        killed = true;
-        void proc.kill('SIGKILL');
-      };
-      const onAbort = (): void => kill();
-      if (signal.aborted) kill();
-      else signal.addEventListener('abort', onAbort, { once: true });
-
-      let stdoutBuf = '';
-      const drainStdout = async (): Promise<void> => {
-        proc.stdout.setEncoding('utf-8');
-        try {
-          for await (const chunk of proc.stdout) {
-            stdoutBuf += chunk as string;
-            let nl = stdoutBuf.indexOf('\n');
-            while (nl >= 0) {
-              handleLine(stdoutBuf.slice(0, nl), ignored);
-              stdoutBuf = stdoutBuf.slice(nl + 1);
-              nl = stdoutBuf.indexOf('\n');
-            }
-          }
-          if (stdoutBuf.length > 0) handleLine(stdoutBuf, ignored);
-        } catch (error) {
-          if (!(killed && isPrematureCloseError(error))) throw error;
-        }
-      };
-
-      let exitCode: number;
       try {
-        [, , exitCode] = await Promise.all([
-          drainStdout(),
-          readStream(proc.stderr),
-          proc.wait().catch(() => -1),
-        ]);
-      } finally {
-        signal.removeEventListener('abort', onAbort);
-        try {
-          void proc.dispose();
-        } catch {
-          void 0;
-        }
-        lease.dispose();
-      }
+        const proc = await lease.environment.process!.spawn(rgBinary, args, { cwd: this.workDir });
+        let killed = false;
+        const kill = (): void => {
+          if (killed) return;
+          killed = true;
+          void proc.kill('SIGKILL');
+        };
+        const onAbort = (): void => kill();
+        if (signal.aborted) kill();
+        else signal.addEventListener('abort', onAbort, { once: true });
 
-      if (!killed && exitCode !== 0 && exitCode !== 1) {
-        throw new Error(`rg --files exited with code ${exitCode}`);
+        let stdoutBuf = '';
+        const drainStdout = async (): Promise<void> => {
+          proc.stdout.setEncoding('utf-8');
+          try {
+            for await (const chunk of proc.stdout) {
+              stdoutBuf += chunk as string;
+              let nl = stdoutBuf.indexOf('\n');
+              while (nl >= 0) {
+                handleLine(stdoutBuf.slice(0, nl), ignored);
+                stdoutBuf = stdoutBuf.slice(nl + 1);
+                nl = stdoutBuf.indexOf('\n');
+              }
+            }
+            if (stdoutBuf.length > 0) handleLine(stdoutBuf, ignored);
+          } catch (error) {
+            if (!(killed && isPrematureCloseError(error))) throw error;
+          }
+        };
+
+        let exitCode: number;
+        try {
+          [, , exitCode] = await Promise.all([
+            drainStdout(),
+            readStream(proc.stderr),
+            proc.wait().catch(() => -1),
+          ]);
+        } finally {
+          signal.removeEventListener('abort', onAbort);
+          try {
+            void proc.dispose();
+          } catch {
+            void 0;
+          }
+        }
+
+        if (!killed && exitCode !== 0 && exitCode !== 1) {
+          throw new Error(`rg --files exited with code ${exitCode}`);
+        }
+      } finally {
+        lease.dispose();
       }
     };
 

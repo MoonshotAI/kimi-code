@@ -2323,6 +2323,107 @@ describe('WorkspaceFsService.grep', () => {
   });
 });
 
+function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
+  return promise.then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+}
+
+describe('WorkspaceFsService process lease release', () => {
+  function rejectingSpawnSession(): {
+    readonly fs: IProjectFsService;
+    readonly outstandingLeases: () => number;
+    readonly acquiredLeases: () => number;
+  } {
+    const environment = new FakeEnvironment(
+      { environmentId: 'ssh-dev', generation: 'test' },
+      { capabilities: ['process'] },
+    );
+    Object.defineProperty(environment, 'process', {
+      value: {
+        _serviceBrand: undefined,
+        spawn: () => Promise.reject(new Error('spawn rejected')),
+      } satisfies IHostProcessService,
+    });
+    let outstanding = 0;
+    let acquired = 0;
+    const resolver: EnvironmentResolver = {
+      _serviceBrand: undefined,
+      inspect: () => environment,
+      acquire: () => {
+        acquired += 1;
+        outstanding += 1;
+        let disposed = false;
+        return {
+          environment,
+          track: (resource) => resource,
+          dispose: () => {
+            if (disposed) return;
+            disposed = true;
+            outstanding -= 1;
+          },
+        };
+      },
+      acquireWhenReady: () => Promise.reject(new Error('acquireWhenReady is not used in this test')),
+    };
+    const fs = new WorkspaceFsService(
+      IWorkspaceContext(),
+      IWorkspaceDirs(),
+      fakeFs({ 'src/a.ts': 'hello' }),
+      resolver,
+      telemetryStub([]),
+      workspaceGitStub(defaultGitStub()),
+      'ssh-dev',
+    );
+    Object.defineProperty(fs, 'fdResolution', {
+      value: null,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(fs, 'rgResolution', {
+      value: { path: 'rg' },
+      configurable: true,
+      writable: true,
+    });
+    return { fs, outstandingLeases: () => outstanding, acquiredLeases: () => acquired };
+  }
+
+  it('releases the environment lease when the grep rg spawn rejects', async () => {
+    const { fs, outstandingLeases, acquiredLeases } = rejectingSpawnSession();
+
+    const rejection = await rejectionOf(
+      fs.grep({
+        pattern: 'hello',
+        regex: false,
+        case_sensitive: true,
+        follow_gitignore: false,
+        max_files: 200,
+        max_matches_per_file: 50,
+        max_total_matches: 5000,
+        context_lines: 0,
+      }),
+    );
+    expect(rejection).toBeInstanceOf(Error);
+    expect((rejection as Error).message).toBe('spawn rejected');
+    expect(acquiredLeases()).toBe(1);
+    expect(outstandingLeases()).toBe(0);
+  });
+
+  it('releases the environment lease when a suggest rg pass spawn rejects', async () => {
+    const { fs, outstandingLeases, acquiredLeases } = rejectingSpawnSession();
+
+    await fs.suggest({
+      query: 'a',
+      limit: 50,
+      follow_gitignore: false,
+      show_hidden: false,
+    });
+    expect(acquiredLeases()).toBe(1);
+    expect(outstandingLeases()).toBe(0);
+  });
+});
+
 describe('WorkspaceFsService.list', () => {
   it('includes requested Git status on files and ancestor directories', async () => {
     const git = {
