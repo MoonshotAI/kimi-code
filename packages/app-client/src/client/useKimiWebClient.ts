@@ -3456,7 +3456,7 @@ export function useKimiWebClient() {
     isStartingFirstPrompt,
 
     models: modelProvider.models,
-    starredModelIds: modelProvider.starredModelIds,
+    recentModelIds: modelProvider.recentModelIds,
     providers: modelProvider.providers,
 
     fontScale: appearance.fontScale,
@@ -3740,8 +3740,8 @@ export function useKimiWebClient() {
     skillsLoaded,
     activateSkill: modelProvider.activateSkill,
     selectModel,
-    setSessionModel: modelProvider.setSessionModel,
-    toggleStarModel: modelProvider.toggleStarModel,
+    setSessionModel: (sessionId: string, modelId: string, thinking?: ThinkingLevel) =>
+      modelProvider.setSessionModel(sessionId, modelId, thinking),
     addProvider: modelProvider.addProvider,
     updateProvider: modelProvider.updateProvider,
     getProvider: modelProvider.getProvider,

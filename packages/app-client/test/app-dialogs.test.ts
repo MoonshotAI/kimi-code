@@ -11,9 +11,11 @@ const client = vi.hoisted(() => ({
   activeWorkspaceId: { value: 'workspace:new' },
   activeSessionId: { value: null as string | null },
   activeWorkspaceTrust: { value: undefined as boolean | undefined },
-  addWorkspaceByPath: vi.fn(),
-  ensureWorkspaceTrust: vi.fn(),
-  startSessionAndSendPrompt: vi.fn(),
+  addWorkspaceByPath: vi.fn<(...args: unknown[]) => unknown>(),
+  ensureWorkspaceTrust: vi.fn<(...args: unknown[]) => unknown>(),
+  startSessionAndSendPrompt: vi.fn<(...args: unknown[]) => unknown>(),
+  refreshAllProviders: vi.fn<(...args: unknown[]) => unknown>(),
+  selectSession: vi.fn<(...args: unknown[]) => unknown>(),
 }));
 
 vi.mock('../src/client', () => ({ useKimiWebClient: () => client }));
@@ -66,7 +68,7 @@ it.each([false, undefined])('preserves the pending prompt when the selected fold
   client.ensureWorkspaceTrust.mockResolvedValue(undefined);
   client.activeWorkspaceTrust.value = trusted;
   client.startSessionAndSendPrompt.mockClear();
-  const restore = vi.fn();
+  const restore = vi.fn<(...args: unknown[]) => unknown>();
   const dialogs = useAppDialogs({ restorePendingComposer: restore });
   const pending = { prompt: { text: 'hello', attachments: [] } as unknown as PromptEnvelope };
   dialogs.pendingWorkspaceSubmit.value = pending;
@@ -83,8 +85,8 @@ it('sends the pending prompt after a project is created and confirmed trusted', 
   client.ensureWorkspaceTrust.mockResolvedValue(undefined);
   client.activeWorkspaceTrust.value = true;
   client.startSessionAndSendPrompt.mockResolvedValue({ sessionId: 'session:new', promptRejected: false });
-  const restore = vi.fn();
-  const onWorkspaceAdded = vi.fn();
+  const restore = vi.fn<(...args: unknown[]) => unknown>();
+  const onWorkspaceAdded = vi.fn<(...args: unknown[]) => unknown>();
   const dialogs = useAppDialogs({ restorePendingComposer: restore, onWorkspaceAdded });
   const prompt = { text: 'hello', attachments: [] } as unknown as PromptEnvelope;
   dialogs.pendingWorkspaceSubmit.value = { prompt };
@@ -107,8 +109,8 @@ it.each(['trust', 'send'] as const)('restores to the original draft after switch
     await paused;
     return { sessionId: 'created', promptRejected: true };
   });
-  const loadRecoveredDraft = vi.fn();
-  const persistDraft = vi.fn();
+  const loadRecoveredDraft = vi.fn<(...args: unknown[]) => unknown>();
+  const persistDraft = vi.fn<(...args: unknown[]) => unknown>();
   const dialogs = useAppDialogs({
     restorePendingComposer: (pending, sessionId) => {
       restoreSendDraftAtOrigin(sessionId, { text: pending.prompt.text }, {
@@ -151,6 +153,19 @@ it('returns an empty path list when the workspace folder picker is cancelled', a
 
   await expect(pending).resolves.toEqual([]);
   expect(picker.folderPickerResolve.value).toBeNull();
+});
+
+it('refreshes provider catalogs before opening the quick model menu without navigating to a background session', async () => {
+  client.activeSessionId.value = 'active-session';
+  const openQuickModelMenu = vi.fn<(...args: unknown[]) => unknown>();
+  const dialogs = useAppDialogs({ restorePendingComposer: vi.fn<(...args: unknown[]) => unknown>(), openQuickModelMenu });
+
+  await dialogs.openModelPicker('background-session');
+
+  expect(client.refreshAllProviders).toHaveBeenCalledOnce();
+  expect(client.selectSession).not.toHaveBeenCalled();
+  expect(client.activeSessionId.value).toBe('active-session');
+  expect(openQuickModelMenu).toHaveBeenCalledWith('background-session');
 });
 
 it('sets and clears settingsHighlightKey across desktop and mobile agent settings deep links', async () => {

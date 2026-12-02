@@ -1,15 +1,30 @@
-import type { BrowserOverlayClosed } from '../../src/shared/browser-overlay';
-import { effectScope } from 'vue';
+import type { BrowserOverlayClosed, BrowserOverlayMenuRequest } from '../../src/shared/browser-overlay';
+import type { QuickModelMenuAction } from '@moonshot-ai/app-core/quick-model-menu';
+import { effectScope, isProxy, reactive } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const openMenu = vi.fn();
-const closeMenu = vi.fn();
-const releaseSurface = vi.fn();
-const addDocumentListener = vi.fn();
+const openMenu = vi.fn<(request: BrowserOverlayMenuRequest) => void>();
+const closeMenu = vi.fn<(menuId: string) => void>();
+const releaseSurface = vi.fn<() => void>();
+const addDocumentListener = vi.fn<(...args: unknown[]) => void>();
 let actionListener:
-  | ((payload: { menuId: string; itemId: string; keepOpen?: boolean }) => void)
+  | ((payload: { menuId: string; itemId: string; keepOpen?: boolean; modelAction?: QuickModelMenuAction }) => void)
   | undefined;
 let closedListener: ((payload: BrowserOverlayClosed) => void) | undefined;
+
+function lastMenuId(): string {
+  const opened = openMenu.mock.lastCall?.[0].menuId;
+  if (opened !== undefined) return opened;
+  const closed = closeMenu.mock.lastCall?.[0];
+  if (closed !== undefined) return closed;
+  throw new Error('no overlay menu call was recorded');
+}
+
+function sentModelMenu(): NonNullable<BrowserOverlayMenuRequest['modelMenu']> {
+  const menu = openMenu.mock.lastCall?.[0].modelMenu;
+  if (menu === undefined) throw new Error('no model menu payload was sent');
+  return menu;
+}
 
 vi.mock('@moonshot-ai/app-ui', async () => {
   const { ref } = await import('vue');
@@ -27,11 +42,11 @@ beforeEach(() => {
   vi.stubGlobal('document', {
     hasFocus: () => true,
     addEventListener: addDocumentListener,
-    removeEventListener: vi.fn(),
+    removeEventListener: vi.fn<(...args: unknown[]) => unknown>(),
   });
   vi.stubGlobal('window', {
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
+    addEventListener: vi.fn<(...args: unknown[]) => unknown>(),
+    removeEventListener: vi.fn<(...args: unknown[]) => unknown>(),
     requestAnimationFrame: (cb: FrameRequestCallback) => {
       cb(0);
       return 1;
@@ -42,11 +57,11 @@ beforeEach(() => {
       browserOverlayCloseMenu: closeMenu,
       onBrowserOverlayAction: (cb: typeof actionListener) => {
         actionListener = cb;
-        return vi.fn();
+        return vi.fn<(...args: unknown[]) => unknown>();
       },
       onBrowserOverlayClosed: (cb: typeof closedListener) => {
         closedListener = cb;
-        return vi.fn();
+        return vi.fn<(...args: unknown[]) => unknown>();
       },
     },
   });
@@ -55,15 +70,16 @@ beforeEach(() => {
 describe('browser overlay menu renderer adapter', () => {
   it('opens at an explicit pointer anchor and routes the selected action', async () => {
     const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
-    const onSelect = vi.fn();
-    const onClose = vi.fn();
-    const focus = vi.fn();
+    const onSelect = vi.fn<(...args: unknown[]) => unknown>();
+    const onClose = vi.fn<(...args: unknown[]) => unknown>();
+    const focus = vi.fn<(...args: unknown[]) => unknown>();
     const focusReturn = { focus, isConnected: true } as unknown as HTMLElement;
     const scope = effectScope();
     const menu = scope.run(() =>
       registerBrowserOverlayMenu({
         id: 'panel-tabs.browser-context',
         width: 220,
+        maxHeight: 400,
         items: () => [{ kind: 'item', id: 'reload', label: 'Reload' }],
         onSelect, onClose,
       }),
@@ -79,11 +95,12 @@ describe('browser overlay menu renderer adapter', () => {
       placement: 'bottom-start',
       offset: 0,
       width: 220,
+      maxHeight: 400,
       initialFocus: 'none',
       items: [{ kind: 'item', id: 'reload', label: 'Reload' }],
     });
 
-    actionListener?.({ menuId: openMenu.mock.lastCall?.[0].menuId ?? closeMenu.mock.lastCall?.[0], itemId: 'reload' });
+    actionListener?.({ menuId: lastMenuId(), itemId: 'reload' });
     expect(onSelect).toHaveBeenCalledWith('reload');
     closedListener?.({ menuId: openMenu.mock.lastCall![0].menuId, reason: 'action' });
     expect(onClose).toHaveBeenCalledWith(expect.objectContaining({ reason: 'action' }));
@@ -93,7 +110,7 @@ describe('browser overlay menu renderer adapter', () => {
       { x: 320, y: 48, width: 0, height: 0 },
       { focusReturn },
     );
-    closedListener?.({ menuId: openMenu.mock.lastCall?.[0].menuId ?? closeMenu.mock.lastCall?.[0], reason: 'escape' });
+    closedListener?.({ menuId: lastMenuId(), reason: 'escape' });
     await vi.waitFor(() => expect(focus).toHaveBeenCalledOnce());
     scope.stop();
   });
@@ -129,7 +146,7 @@ describe('browser overlay menu renderer adapter', () => {
 
     menu.showAt({ x: 100, y: 40, width: 20, height: 20 });
     actionListener?.({
-      menuId: openMenu.mock.lastCall?.[0].menuId ?? closeMenu.mock.lastCall?.[0],
+      menuId: lastMenuId(),
       itemId: 'zoom-in',
       keepOpen: true,
     });
@@ -148,13 +165,65 @@ describe('browser overlay menu renderer adapter', () => {
     );
     scope.stop();
   });
+
+  it('sends cloneable plain model menu payloads stripped of Vue proxies and routes model actions without closing', async () => {
+    const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
+    const onModelAction = vi.fn<(...args: unknown[]) => unknown>();
+    const onSelect = vi.fn<(...args: unknown[]) => unknown>();
+    const scope = effectScope();
+    const model = reactive({ id: 'p/m', provider: 'p', model: 'm', displayName: 'Model M', maxContextSize: 262144, supportEfforts: ['low', 'high'] });
+    const state = reactive({
+      models: [model],
+      recentModels: [model],
+      providerModels: [model],
+      providers: [{ id: 'p', label: 'Provider P' }],
+      activeProvider: 'p',
+      activeProviderLabel: 'Provider P',
+      currentModelId: 'p/m',
+      currentEffort: 'high',
+      effortDescriptions: { low: '轻量思考', high: '深入思考' },
+    });
+    const menu = scope.run(() =>
+      registerBrowserOverlayMenu({
+        id: 'composer.models',
+        width: 240,
+        maxHeight: 480,
+        items: () => [],
+        modelMenu: () => state,
+        onSelect,
+        onModelAction,
+      }),
+    )!;
+
+    menu.showAt({ x: 800, y: 700, width: 120, height: 32 });
+    expect(openMenu).toHaveBeenCalledWith(expect.objectContaining({
+      width: 240,
+      maxHeight: 480,
+      items: [],
+      modelMenu: expect.objectContaining({ activeProvider: 'p', currentModelId: 'p/m', effortDescriptions: { low: '轻量思考', high: '深入思考' } }),
+    }));
+    const sent = sentModelMenu();
+    expect(isProxy(sent)).toBe(false);
+    expect(isProxy(sent.effortDescriptions)).toBe(false);
+    expect(isProxy(sent.models)).toBe(false);
+    expect(isProxy(sent.models[0])).toBe(false);
+    expect(isProxy(sent.models[0]?.supportEfforts)).toBe(false);
+    expect(() => structuredClone(sent)).not.toThrow();
+
+    const action: QuickModelMenuAction = { type: 'select-model', modelId: 'p/m2', effort: 'max' };
+    actionListener?.({ menuId: openMenu.mock.lastCall![0].menuId, itemId: 'model-menu', keepOpen: true, modelAction: action });
+    expect(onModelAction).toHaveBeenCalledWith(action);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(menu.open.value).toBe(true);
+    scope.stop();
+  });
 });
 
 
 it('keeps the menu open through trigger mousedown so the following click closes rather than reopens it', async () => {
   const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
   const scope = effectScope();
-  const menu = scope.run(() => registerBrowserOverlayMenu({ id: 'toggle-test', items: () => [{ kind: 'item', id: 'one', label: 'One' }], onSelect: vi.fn() }))!;
+  const menu = scope.run(() => registerBrowserOverlayMenu({ id: 'toggle-test', items: () => [{ kind: 'item', id: 'one', label: 'One' }], onSelect: vi.fn<(...args: unknown[]) => unknown>() }))!;
   const trigger = { contains: (target: unknown) => target === trigger, getBoundingClientRect: () => ({ x: 10, y: 20, width: 24, height: 24 }) } as unknown as HTMLElement;
   menu.toggle(trigger);
   menu.refresh();
@@ -164,14 +233,14 @@ it('keeps the menu open through trigger mousedown so the following click closes 
   expect(menu.open.value).toBe(true);
   menu.toggle(trigger);
   expect(closeMenu).toHaveBeenCalledOnce();
-  closedListener?.({ menuId: openMenu.mock.lastCall?.[0].menuId ?? closeMenu.mock.lastCall?.[0], reason: 'dismiss' });
+  closedListener?.({ menuId: lastMenuId(), reason: 'dismiss' });
   expect(menu.open.value).toBe(false);
   expect(openMenu).not.toHaveBeenCalled();
   menu.toggle(trigger);
   expect(openMenu).toHaveBeenCalledOnce();
   down({ target: {} } as unknown as Event);
   expect(closeMenu).toHaveBeenCalledTimes(2);
-  closedListener?.({ menuId: openMenu.mock.lastCall?.[0].menuId ?? closeMenu.mock.lastCall?.[0], reason: 'dismiss' });
+  closedListener?.({ menuId: lastMenuId(), reason: 'dismiss' });
   menu.showAt({ x: 10, y: 20, width: 0, height: 0 }, { focusReturn: trigger });
   down({ target: trigger } as unknown as Event);
   expect(closeMenu).toHaveBeenCalledTimes(3);
@@ -181,7 +250,7 @@ it('keeps the menu open through trigger mousedown so the following click closes 
 it.each(['close', 'mousedown', 'blur', 'dispose', 'escape'] as const)('discards delayed menu data after %s', async (reason) => {
   const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
   const scope = effectScope();
-  const menu = scope.run(() => registerBrowserOverlayMenu({ id: `pending-${reason}`, items: () => [], onSelect: vi.fn() }))!;
+  const menu = scope.run(() => registerBrowserOverlayMenu({ id: `pending-${reason}`, items: () => [], onSelect: vi.fn<(...args: unknown[]) => unknown>() }))!;
   let resolve!: (value: string) => void;
   const loaded = menu.request(() => new Promise<string>((done) => { resolve = done; }));
   if (reason === 'close') menu.close();
@@ -198,7 +267,7 @@ it.each(['close', 'mousedown', 'blur', 'dispose', 'escape'] as const)('discards 
 it('accepts only the latest requested menu data', async () => {
   const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
   const scope = effectScope();
-  const menu = scope.run(() => registerBrowserOverlayMenu({ id: 'latest-request', items: () => [], onSelect: vi.fn() }))!;
+  const menu = scope.run(() => registerBrowserOverlayMenu({ id: 'latest-request', items: () => [], onSelect: vi.fn<(...args: unknown[]) => unknown>() }))!;
   let resolve!: (value: string) => void;
   const old = menu.request(() => new Promise<string>((done) => { resolve = done; }));
   expect(await menu.request(async () => 'current')).toBe('current');
@@ -210,7 +279,7 @@ it('accepts only the latest requested menu data', async () => {
 it('discards pending menu data when keyboard focus moves to another control', async () => {
   const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
   const scope = effectScope();
-  const menu = scope.run(() => registerBrowserOverlayMenu({ id: 'focus-request', items: () => [], onSelect: vi.fn() }))!;
+  const menu = scope.run(() => registerBrowserOverlayMenu({ id: 'focus-request', items: () => [], onSelect: vi.fn<(...args: unknown[]) => unknown>() }))!;
   let resolve!: (value: string) => void;
   const loaded = menu.request(() => new Promise<string>((done) => { resolve = done; }));
   Object.defineProperty(document, 'activeElement', { value: {}, configurable: true });
@@ -225,10 +294,10 @@ it('does not return menu focus over an intervening composer focus change', async
   let frame!: FrameRequestCallback;
   window.requestAnimationFrame = (callback) => { frame = callback; return 1; };
   const scope = effectScope();
-  const menu = scope.run(() => registerBrowserOverlayMenu({ id: 'focus-return', items: () => [], onSelect: vi.fn() }))!;
-  const trigger = { isConnected: true, focus: vi.fn() };
+  const menu = scope.run(() => registerBrowserOverlayMenu({ id: 'focus-return', items: () => [], onSelect: vi.fn<(...args: unknown[]) => unknown>() }))!;
+  const trigger = { isConnected: true, focus: vi.fn<(...args: unknown[]) => unknown>() };
   menu.showAt({ x: 0, y: 0, width: 20, height: 20 }, { focusReturn: trigger as unknown as HTMLElement });
-  closedListener?.({ menuId: openMenu.mock.lastCall?.[0].menuId ?? closeMenu.mock.lastCall?.[0], reason: 'escape' });
+  closedListener?.({ menuId: lastMenuId(), reason: 'escape' });
   Object.defineProperty(document, 'activeElement', { value: {}, configurable: true });
   frame(0);
   await Promise.resolve();
@@ -239,7 +308,7 @@ it('does not return menu focus over an intervening composer focus change', async
 it('ignores old close acknowledgements and actions after reopening a menu', async () => {
   const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
   const scope = effectScope();
-  const onSelect = vi.fn();
+  const onSelect = vi.fn<(...args: unknown[]) => unknown>();
   const menu = scope.run(() => registerBrowserOverlayMenu({ id: 'generation-test', items: () => [{ kind: 'item', id: 'one', label: 'One' }], onSelect }))!;
   menu.showAt({ x: 1, y: 1, width: 100, height: 20 });
   const oldId = openMenu.mock.lastCall![0].menuId;
@@ -263,7 +332,7 @@ it('ignores old close acknowledgements and actions after reopening a menu', asyn
 it('marks refreshes of the open menu so a late one cannot reopen it after the main process closed it', async () => {
   const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
   const scope = effectScope();
-  const menu = scope.run(() => registerBrowserOverlayMenu({ id: 'refresh-marker', items: () => [{ kind: 'item', id: 'one', label: 'One' }], onSelect: vi.fn() }))!;
+  const menu = scope.run(() => registerBrowserOverlayMenu({ id: 'refresh-marker', items: () => [{ kind: 'item', id: 'one', label: 'One' }], onSelect: vi.fn<(...args: unknown[]) => unknown>() }))!;
   menu.showAt({ x: 0, y: 0, width: 20, height: 20 });
   const opened = openMenu.mock.lastCall![0];
   expect(opened).not.toHaveProperty('refresh');
@@ -293,12 +362,12 @@ it('does not reopen a closing menu when an asynchronous action refreshes it', as
 it('closes an open menu when an app dialog opens', async () => {
   const { openDialogCount } = await import('@moonshot-ai/app-ui');
   const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
-  const onClose = vi.fn();
+  const onClose = vi.fn<(...args: unknown[]) => unknown>();
   const scope = effectScope();
   const idle = scope.run(() => registerBrowserOverlayMenu({ id: 'dialog-dismiss-idle', items: () => [], onSelect() {} }))!;
   const menu = scope.run(() => registerBrowserOverlayMenu({ id: 'dialog-dismiss', items: () => [], onSelect() {}, onClose }))!;
   menu.showAt({ x: 0, y: 0, width: 20, height: 20 });
-  const menuId = openMenu.mock.calls[0]![0].menuId as string;
+  const menuId = openMenu.mock.calls[0]![0].menuId;
 
   openDialogCount.value += 1;
   expect(closeMenu.mock.calls.filter(([id]) => id === menuId)).toHaveLength(1);
