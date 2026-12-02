@@ -335,6 +335,26 @@ describe('startSessionAndActivateSkill', () => {
     expect(window.history.length).toBe(entries);
   });
 
+  it('keeps the draft entry of another project opened while the session was being created', async () => {
+    window.history.pushState(null, '', '/');
+    const entries = window.history.length;
+    const { api, rawState, ws } = createWorkspaceState();
+    Object.assign(rawState, { mainView: 'chat' });
+    onTestFinished(() => ws.sessionRouter().options.history.destroy());
+    const store = workspacesStore();
+    store.workspaces = [...store.workspaces, { id: 'other', root: '/other', name: 'other', sessionCount: 0 }];
+    const created = Promise.withResolvers<AppSession>();
+    api.createSession.mockReturnValueOnce(created.promise);
+
+    const activating = ws.startSessionAndActivateSkill('workspace', 'agent-browser', undefined);
+    store.openWorkspaceDraft('other');
+    created.resolve(createdSession('session-1'));
+    await activating;
+
+    expect(window.location.pathname).toBe('/sessions/session-1');
+    expect(window.history.length).toBe(entries + 1);
+  });
+
   it('writes the seeded draft settings before activating the skill', async () => {
     const { rawState, modelProvider, persistSessionProfile, ws } = createWorkspaceState();
 

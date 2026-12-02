@@ -365,7 +365,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     workspacesStore().selectWorkspace(session.workspaceId ?? workspaceIdForCreate ?? workspaceId);
     track('session_created', { kind: 'new', source: sessionSource });
     await selectSession(session.id, {
-      urlMode: onDraftRoute() ? 'replace' : 'push',
+      urlMode: onDraftRoute(workspaceId) ? 'replace' : 'push',
       skipTrack: true,
       skipStatusRefresh: true,
     });
