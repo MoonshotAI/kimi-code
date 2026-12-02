@@ -6,6 +6,7 @@ export function createObservationScope() {
   const offscreen = new Map<string, AbortController>();
 
   function reset(): void {
+    console.info(`[skills-diag] ${performance.now().toFixed(0)} scope.reset ${current.value?.key ?? 'none'}`);
     current.value?.controller.abort();
     current.value = undefined;
     for (const controller of offscreen.values()) controller.abort();
@@ -14,6 +15,7 @@ export function createObservationScope() {
 
   function activate(key: string | undefined): boolean {
     if (current.value?.key === key) return false;
+    console.info(`[skills-diag] ${performance.now().toFixed(0)} scope.activate ${current.value?.key ?? 'none'} -> ${key ?? 'none'}`);
     current.value?.controller.abort();
     current.value = undefined;
     if (key === undefined) return false;

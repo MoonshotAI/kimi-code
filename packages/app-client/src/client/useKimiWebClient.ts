@@ -1206,11 +1206,24 @@ function refreshSkillsForRoots(workspace: AppWorkspace, previousWorkspace?: AppW
       if (sessionBelongsToRoots(session, roots)) sessionIds.add(session.id);
     }
   }
+  console.info(`[skills-diag] ${performance.now().toFixed(0)} roots.refresh ${JSON.stringify({
+    workspaceId: workspace.id,
+    rootsKey,
+    previousRootsKey: previousWorkspace === undefined ? null : skillRootsKey(previousWorkspace),
+    previousState: previousState ?? null,
+    sessionIds: [...sessionIds],
+    activeWorkspaceId: activeWorkspaceId.value ?? null,
+    activeWorkspaceTrust: activeWorkspaceTrust.value ?? null,
+    activeSessionId: rawState.activeSessionId ?? null,
+  })} @ ${(new Error().stack ?? '').split('\n').slice(2, 7).map((line) => line.trim()).join(' <- ')}`);
   modelProvider.invalidateSkillsForWorkspace(workspace.id);
   for (const sessionId of sessionIds) modelProvider.invalidateSkillsForSession(sessionId);
   const state: SkillRootsRefreshState = { rootsKey, failed: false };
   refreshedSkillRootsByWorkspace.set(workspace.id, state);
-  if (activeWorkspaceId.value !== workspace.id || activeWorkspaceTrust.value !== true) return;
+  if (activeWorkspaceId.value !== workspace.id || activeWorkspaceTrust.value !== true) {
+    console.info(`[skills-diag] ${performance.now().toFixed(0)} roots.refresh.no-reload ${workspace.id}`);
+    return;
+  }
   const requests: Promise<boolean>[] = [
     modelProvider.loadSkillsForWorkspace(
       workspace.id,
@@ -1349,6 +1362,15 @@ function createOnEventHandler(): KimiEventHandlers['onEvent'] {
         previousDirs.length !== nextDirs.length ||
         previousDirs.some((dir, index) => dir !== nextDirs[index])
       );
+      console.info(`[skills-diag] ${performance.now().toFixed(0)} workspace.event ${JSON.stringify({
+        type: appEvent.type,
+        workspaceId: 'workspace' in appEvent ? appEvent.workspace.id : appEvent.workspaceId,
+        rootsChanged,
+        hadPrevious: previous !== undefined,
+        previousRoot: previous?.root ?? null,
+        eventRoot: 'workspace' in appEvent ? appEvent.workspace.root : appEvent.root,
+        failedRefresh: appEvent.type === 'workspaceUpdated' ? hasFailedSkillsRefresh(appEvent.workspace) : null,
+      })}`);
       workspacesStore().applyWorkspaceEvent(appEvent);
       if (
         appEvent.type === 'workspaceUpdated' &&
@@ -1728,6 +1750,14 @@ const skillsLoaded = computed<boolean>(() => {
   const wid = activeWorkspaceId.value;
   return wid ? modelProvider.skillsFetchedByWorkspace.value[wid] === true : false;
 });
+
+watch(
+  () => [rawState.activeSessionId ?? null, activeWorkspaceId.value ?? null, skills.value.length, skillsLoaded.value] as const,
+  ([sid, wid, count, loaded]) => {
+    console.info(`[skills-diag] ${performance.now().toFixed(0)} composer.skills ${JSON.stringify({ sid, wid, count, loaded })}`);
+  },
+  { immediate: true },
+);
 
 const inFlight = computed<boolean>(() => {
   const sid = rawState.activeSessionId;
@@ -3442,6 +3472,7 @@ function onMainTurnEnd(
   void filesStore().loadGitStatus(sid, readOptions);
   void refreshSessionInfo(sid, readOptions);
   warningsStore().refreshSessionWarnings(sid, readOptions);
+  console.info(`[skills-diag] ${performance.now().toFixed(0)} turn.end.load ${JSON.stringify({ sid, active: sid === rawState.activeSessionId, aborted: readOptions.signal?.aborted ?? null })}`);
   void modelsStore().loadSkillsForSession(sid, readOptions);
   if (sid === rawState.activeSessionId) {
     const diffRoot = filesStore().selectedDiffRoot;

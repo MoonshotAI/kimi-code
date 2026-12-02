@@ -147,6 +147,7 @@ jobs:
   tui:
     name: TUI${{ matrix.variant && format(' {0}', matrix.variant) || '' }} (optional)
     needs: build
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 35 || 15 }}
     strategy:
@@ -201,6 +202,7 @@ jobs:
   acp:
     name: ACP (optional)
     needs: build
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 35 || 15 }}
     steps:
@@ -249,6 +251,7 @@ jobs:
   desktop:
     name: Desktop (optional, ${{ matrix.shard }}/2)
     needs: build
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 40 || 20 }}
     strategy:
@@ -304,6 +307,7 @@ jobs:
   web:
     name: Web (optional, ${{ matrix.shard }}/2)
     needs: build
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 40 || 20 }}
     strategy:
@@ -360,15 +364,17 @@ jobs:
     if: ${{ github.event_name != 'push' }}
     needs: build
     runs-on: windows-latest
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 60 || 40 }}
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { surface: tui, shard: 1, shards: 1 }
-          - { surface: acp, shard: 1, shards: 1 }
-          - { surface: desktop, shard: 1, shards: 2 }
-          - { surface: desktop, shard: 2, shards: 2 }
+          - { surface: desktop, shard: 1, shards: 6 }
+          - { surface: desktop, shard: 2, shards: 6 }
+          - { surface: desktop, shard: 3, shards: 6 }
+          - { surface: desktop, shard: 4, shards: 6 }
+          - { surface: desktop, shard: 5, shards: 6 }
+          - { surface: desktop, shard: 6, shards: 6 }
           - { surface: web, shard: 1, shards: 2 }
           - { surface: web, shard: 2, shards: 2 }
     steps:
@@ -396,7 +402,7 @@ jobs:
         run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
       - name: Run the scenarios and driver self-tests on Windows
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=${{ matrix.surface }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=${{ matrix.surface }} --repeat-each=8 -g "hands the skill to the model|starts a turn with a skill between two turns" skill-keeps-the-prefix use-skill
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json

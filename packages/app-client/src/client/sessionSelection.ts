@@ -42,7 +42,9 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
     void refreshSessionInfo(sessionId, options);
     if (opts?.skipStatus === true) deps.markSessionStatusSettled(sessionId);
     warningsStore().refreshSessionWarnings(sessionId, options);
-    if (!Object.prototype.hasOwnProperty.call(deps.modelProvider.skillsBySession.value, sessionId)) {
+    const hasSkills = Object.prototype.hasOwnProperty.call(deps.modelProvider.skillsBySession.value, sessionId);
+    console.info(`[skills-diag] ${performance.now().toFixed(0)} sidecars ${JSON.stringify({ sessionId, hasSkills, aborted: options.signal?.aborted ?? null })}`);
+    if (!hasSkills) {
       void deps.modelProvider.loadSkillsForSession(sessionId, options);
     }
   }

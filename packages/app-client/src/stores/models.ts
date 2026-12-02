@@ -149,7 +149,13 @@ export const useModelsStore = defineStore('kimi.models', () => {
     modelsReady.value = ready;
   }
 
+  function skillsDiag(event: string, detail: Record<string, unknown>): void {
+    const stack = (new Error().stack ?? '').split('\n').slice(2, 7).map((line) => line.trim()).join(' <- ');
+    console.info(`[skills-diag] ${performance.now().toFixed(0)} ${event} ${JSON.stringify(detail)} @ ${stack}`);
+  }
+
   function setSkillsForSession(sessionId: string, list: AppSkill[]): void {
+    skillsDiag('session.set', { sessionId, count: list.length, names: list.map((skill) => skill.name) });
     skillsBySession.value = { ...skillsBySession.value, [sessionId]: list };
   }
 
@@ -158,6 +164,7 @@ export const useModelsStore = defineStore('kimi.models', () => {
   }
 
   function invalidateSkillsForSession(sessionId: string): void {
+    skillsDiag('session.invalidate', { sessionId, hadList: Object.prototype.hasOwnProperty.call(skillsBySession.value, sessionId), hadInflight: skillsFetchInflightSession.has(sessionId) });
     skillsFetchInflightSession.delete(sessionId);
     const cached = { ...skillsBySession.value };
     delete cached[sessionId];
@@ -195,11 +202,24 @@ export const useModelsStore = defineStore('kimi.models', () => {
   }
 
   function loadSkillsForSession(sessionId: string, options?: ReadRequestOptions): Promise<boolean> {
-    if (options?.signal?.aborted) return Promise.resolve(false);
+    if (options?.signal?.aborted) {
+      skillsDiag('session.load.skip-aborted', { sessionId });
+      return Promise.resolve(false);
+    }
     const existing = skillsFetchInflightSession.get(sessionId);
     if (existing && !existing.signal?.aborted && (!existing.signal || existing.signal === options?.signal)) {
+      skillsDiag('session.load.reuse', { sessionId });
       return existing.promise;
     }
+    const requestId = Math.random().toString(36).slice(2, 8);
+    skillsDiag('session.load.start', {
+      sessionId,
+      requestId,
+      replacing: existing !== undefined,
+      replacedAborted: existing?.signal?.aborted ?? null,
+      sameSignal: existing === undefined ? null : existing.signal === options?.signal,
+      hasSignal: options?.signal !== undefined,
+    });
     const request: SkillsRequest = { signal: options?.signal, promise: Promise.resolve(false) };
     skillsFetchInflightSession.set(sessionId, request);
     const fetching = { ...skillsFetchedBySession.value };
@@ -213,12 +233,22 @@ export const useModelsStore = defineStore('kimi.models', () => {
           ? api.listSkills(sessionId)
           : api.listSkills(sessionId, options));
         if (request.signal?.aborted || skillsFetchInflightSession.get(sessionId) !== request) {
+          skillsDiag('session.load.discard', {
+            sessionId,
+            requestId,
+            count: list.length,
+            aborted: request.signal?.aborted ?? false,
+            replaced: skillsFetchInflightSession.get(sessionId) !== request,
+            inflightNow: skillsFetchInflightSession.has(sessionId),
+          });
           return false;
         }
+        skillsDiag('session.load.done', { sessionId, requestId, count: list.length });
         setSkillsForSession(sessionId, list);
         return true;
       } catch (error) {
         cancelled = error instanceof Error && error.name === 'AbortError';
+        skillsDiag('session.load.error', { sessionId, requestId, name: error instanceof Error ? error.name : typeof error, message: error instanceof Error ? error.message : String(error) });
         return false;
       } finally {
         if (skillsFetchInflightSession.get(sessionId) === request) {
