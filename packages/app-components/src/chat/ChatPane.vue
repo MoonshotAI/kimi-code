@@ -41,6 +41,7 @@ import { openFileContextMenu } from './fileContextMenu';
 import { createChatFilePathResolver } from './turnFilePathIndex';
 import MediaRail from './MediaRail.vue';
 import WorkingIndicator from './WorkingIndicator.vue';
+import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry } from './retryPresentation';
 import SelectionActionBubble from './SelectionActionBubble.vue';
 import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
 import { Icon, IconButton, Spinner, Button, Tooltip } from '@moonshot-ai/app-ui';
@@ -138,7 +139,7 @@ const props = withDefaults(
     interruptedTurnId?: string | null;
     turnFailed?: boolean;
     turnError?: { code?: string; message?: string; statusCode?: number; requestId?: string; endReason?: string } | null;
-    turnRetry?: { nextAttempt: number; maxAttempts: number } | null;
+    turnRetry?: ChatTurnRetry | null;
   }>(),
   {
     approvals: () => [],
@@ -452,10 +453,18 @@ function steerReceiptTooltip(turn: ChatTurn): string {
   return t(phase === 'injected' ? 'conversation.steerInjectedTooltip' : 'conversation.steerWaitingTooltip');
 }
 
+const isRetrying = computed(() => props.turnRetry !== null && props.turnRetry !== undefined);
+const retryReason = computed(() => (props.turnRetry ? retryRawReason(props.turnRetry) : ''));
+const retryTooltip = computed(() =>
+  showWorking.value && !isCompacting.value && props.turnRetry ? retryTooltipText(props.turnRetry, t) : '',
+);
+
 const workingLabel = computed(() => {
   const retry = props.turnRetry;
   if (retry !== null && retry !== undefined) {
-    return t('conversation.workingRetry', { n: retry.nextAttempt, max: retry.maxAttempts });
+    const base = t('conversation.workingRetry', { n: retry.nextAttempt, max: retry.maxAttempts });
+    const delay = retryDelayLabel(retry, t);
+    return delay === null ? base : `${base} · ${delay}`;
   }
   const steer = latestSteer.value;
   if (steer !== undefined) {
@@ -1737,14 +1746,22 @@ function streamingTailIndex(turn: ChatTurn): number | null {
     <!-- Pending approvals are rendered in the bottom dock (ConversationPane),
          alongside questions, so both blocking prompts share one position. -->
 
-    <div v-if="showMascot" :ref="transcriptAux('working')" class="sending-placeholder">
-      <WorkingIndicator
-        :label="isCompacting ? t('conversation.compacting') : showWorking ? workingLabel : ''"
-        :idle="!showWorking && !isCompacting"
-        :static-label="isCompacting"
-      >
-        <ActivityNotice v-if="isCompacting" />
-      </WorkingIndicator>
+    <div
+      v-if="showMascot"
+      :ref="transcriptAux('working')"
+      class="sending-placeholder"
+      :class="{ 'sending-placeholder--retry': showWorking && isRetrying }"
+    >
+      <Tooltip :text="retryTooltip" :max-lines="4">
+        <WorkingIndicator
+          :label="isCompacting ? t('conversation.compacting') : showWorking ? workingLabel : ''"
+          :idle="!showWorking && !isCompacting"
+          :static-label="isCompacting"
+        >
+          <ActivityNotice v-if="isCompacting" />
+          <span v-else-if="showWorking && isRetrying" class="sending-retry-reason">{{ retryReason }}</span>
+        </WorkingIndicator>
+      </Tooltip>
     </div>
 
     <!-- Inline queue — pending user messages shown after the running turn.
@@ -2519,6 +2536,39 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   align-self: flex-start;
   padding: var(--space-4) 0 10px;
   user-select: none;
+}
+
+.sending-placeholder--retry {
+  min-width: 0;
+  max-width: 100%;
+}
+.sending-placeholder--retry :deep(.working-indicator) {
+  flex-wrap: nowrap;
+  column-gap: 0;
+  max-width: 100%;
+  min-width: 0;
+}
+.sending-placeholder--retry :deep(.wi-label) {
+  flex-shrink: 0;
+  margin-left: var(--space-3);
+  font-variant-numeric: tabular-nums;
+}
+.sending-retry-reason {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  animation: ui-breathe 1.6s var(--ease-in-out) infinite;
+}
+.sending-retry-reason::before {
+  content: '·';
+  margin: 0 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sending-retry-reason {
+    animation: none;
+  }
 }
 
 .skill-act {
