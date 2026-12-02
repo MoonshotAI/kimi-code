@@ -24,6 +24,14 @@ See https://github.com/MoonshotAI/kimi-code/blob/main/CONTRIBUTING.md for more.
 <!-- Required for bug PRs only. Explain the root cause.
      State whether this is a fundamental fix or a workaround. -->
 
+## Tests
+
+<!-- Required for bug and feature PRs. Pick each layer with "测试放哪层" in tests/AGENTS.md.
+     One row per test or guard; for a bug, the primary guard first.
+     | Role (primary guard, extra guard, acceptance, variant) | Rule row (for example S3, L1, A1) | Where (test file and title, rule, or checklist entry) | Evidence |
+     Evidence for a bug guard: the command you ran with the fix reverted and the failing lines,
+     or why no runnable proof exists. Evidence for a feature test: the command you ran and its result. -->
+
 ## Code Changes
 
 <!-- Help the reviewer understand the change without reading the diff.
@@ -40,6 +48,13 @@ See https://github.com/MoonshotAI/kimi-code/blob/main/CONTRIBUTING.md for more.
      by older versions, external scripts); see .agents/skills/review-pr/surfaces.md.
      Write "None" with evidence if nothing observable changes.
      Then list affected modules and the test coverage for each row. -->
+
+## How This Was Verified
+
+<!-- List the commands you actually ran and what each reported (exit code, passed and failed counts).
+     For each check you did not run, write "Not verified" and why; never report an existing failure as a pass.
+     If the change touches paths, subprocesses, shells or terminal input, name the platforms you
+     checked and how. -->
 
 ## Checklist
 
