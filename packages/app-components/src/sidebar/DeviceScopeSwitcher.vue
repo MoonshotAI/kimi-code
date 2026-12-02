@@ -126,8 +126,6 @@ function connectDevice(): void {
           <Icon name="plus" size="sm" />
           <span class="dss-label">{{ t('sidebar.deviceScopeConnect') }}</span>
         </MenuItem>
-        <MenuItem separator />
-        <div class="dss-foot">{{ t('sidebar.deviceScopePinHint') }}</div>
       </Menu>
     </Transition>
   </template>
@@ -145,6 +143,4 @@ function connectDevice(): void {
 .dss-hint { flex: none; color: var(--color-text-faint); font-size: var(--text-xs); }
 .dss-hint--waiting { color: var(--color-warning); }
 .dss-hint--running { color: var(--color-success); }
-.dss-hint--unavailable { color: var(--color-danger); }
-.dss-foot { padding: var(--space-1) var(--space-2) var(--space-1-5); color: var(--color-text-faint); font-family: var(--font-ui); font-size: var(--text-xs); }
-</style>
+.dss-hint--unavailable { color: var(--color-danger); }</style>

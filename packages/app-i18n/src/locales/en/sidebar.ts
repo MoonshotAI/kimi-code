@@ -7,7 +7,6 @@ export default {
   deviceWaiting: '{n} waiting for you',
   deviceRunning: '{n} running',
   deviceUnavailable: 'Unavailable',
-  deviceScopePinHint: 'Pin projects to see them across devices',
   deviceScopeConnect: 'Connect another device…',
   viewSwitcher: 'List options',
   viewGroup: 'View',

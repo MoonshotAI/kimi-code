@@ -7,7 +7,6 @@ export default {
   deviceWaiting: '{n} 个等你',
   deviceRunning: '{n} 个在跑',
   deviceUnavailable: '连不上',
-  deviceScopePinHint: '置顶后可以同时看多台设备上的项目',
   deviceScopeConnect: '连接其他设备…',
   viewSwitcher: '列表管理',
   viewGroup: '视图',
