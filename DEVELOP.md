@@ -11,14 +11,14 @@ This is a TypeScript monorepo built for agent-assisted development. This file is
 - **Author**: Moonshot AI
 - **License**: MIT
 - **Homepage**: https://github.com/MoonshotAI/kimi-code
-- **Version**: `@moonshot-ai/kimi-code` 2.7.3 (the main CLI app — upstream 2.7.3 plus this fork's own patch stream)
+- **Version**: `@moonshot-ai/kimi-code` 2.8.1 (the main CLI app — upstream 2.8.1 plus this fork's own patch stream)
 
 > **Note**: This repository is a personal experimental fork of MoonshotAI/kimi-code. Not affiliated with Moonshot AI. Use at your own risk — do not submit PRs from this fork to upstream.
 
 ### Fork-specific additions vs upstream
 
 - **i18n / Multi-language support** — Complete Chinese-English bilingual support across TUI, CLI, and Web UI. All hardcoded English strings replaced with `t()` calls. Switch locale via the `/settings` dialog (aliased as `/config`), locale selector inside.
-- **Windows launchers** — `start-native.bat` runs the CLI via `bun run dev:cli` (which delegates to `apps/kimi-code/scripts/dev.mjs`, starting the local plugin-marketplace server first); `start-desktop.bat` builds and launches a locally vendored desktop shell when `apps/kimi-desktop` is present (the shell source is not tracked in this fork).
+- **Windows launchers** — `start-native.bat` runs the CLI via `bun run dev:cli` (which delegates to `apps/kimi-code/scripts/dev.mjs`, starting the local plugin-marketplace server first); `start-desktop.bat` builds the native CLI and launches the Electron desktop app in `apps/desktop` (merged from the code-app repository in #5079).
 - **Bun toolchain & packaging** — Bun is both the package manager (hoisted workspace, `bun.lock`) and the sole native-binary packaging engine (`bun build --compile` via `apps/kimi-code/scripts/native/build-bun.mjs`); the former pnpm workspace setup and the Node SEA build chain were retired. Install, build, lint, typecheck, the native build pipeline, and the test suites (`bun run test`) all run on Bun, and no CI job installs Node; the Nix build path (`flake.nix`, `nix-build.yml`) still requires Node. Self-update remains engine-aware for legacy SEA installs.
 - **DeepSeek Harness capability fusion** — Selected capabilities ported from [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) (MIT): subagent delegation-depth accounting (`session/agentLifecycle/subagentMetadata.ts`), the eval-mode code-runtime worker (`features/codeRuntime/codeWorkerSource.ts`), and the session-query record types (`features/sessionQuery/types.ts`). Ported modules carry a source note in their header; capability selection and comparison notes live in the session report.
 - **hello-world staged dev-run mode** — `/hello-world` runs a 7-stage development workflow (requirements→design→implement→test→review→docs→deliver) with evidence-driven stage gates; run artifacts land in `specs/<id>/` (see `docs/{zh,en}/guides/hello-world.md`).
@@ -54,7 +54,7 @@ User-level global instructions (`~/.kimi-code/AGENTS.md`) and a local `SYSTEM.md
 | Module system | ESM (`"type": "module"` in every package) |
 | Dev runtime | **Bun** >= 1.4.4 — install, build, lint, typecheck, and the test suites (`bun run test`) all run through bun |
 | Published CLI runtime | **Bun** >= 1.4.4 (`engines` floor of the published package) |
-| Web UIs | **React 19** + **Vite** — `apps/vis/web`, `apps/kimi-inspect`, and the VS Code webview. There is no Vue in this repository |
+| Web UIs | **Vue 3.5** + **Vite** — the `apps/desktop` renderer and the shared `app-*` packages; **React 19** + **Vite** — `apps/vis/web` and the VS Code webview |
 | VS Code extension | **React 19** + **TailwindCSS 4** + **shadcn/ui** |
 
 ### Package Management & Build
@@ -63,7 +63,7 @@ User-level global instructions (`~/.kimi-code/AGENTS.md`) and a local `SYSTEM.md
 |------|---------|
 | **Bun** >= 1.4 | Package manager and script runner (hoisted workspace via root package.json; `bun.lock` is the lockfile). Also compiles the release binary (`build-bun.mjs`) |
 | **tsdown** 0.23.1 | ESM bundler for TypeScript packages |
-| **vite** 6.x | Web app bundler (vis-web, kimi-inspect, vscode webview) |
+| **vite** 6.x | Web app bundler (desktop renderer/web build, vis-web, vscode webview) |
 | **Nix flake** | Reproducible builds for Linux/macOS |
 
 ### Quality Tooling
@@ -89,8 +89,8 @@ User-level global instructions (`~/.kimi-code/AGENTS.md`) and a local `SYSTEM.md
 ```
 apps/
   kimi-code/        — Main CLI / TUI application (entry point, incl. dist-web web bundle)
+  desktop/          — Electron desktop app (Vue 3 renderer + standalone KAP backend)
   vscode/           — VS Code extension (React 19 webview)
-  kimi-inspect/     — Web inspector for kap-server /api/v1/debug RPC surface
   vis/              — Session replay & debugging visualizer
 ```
 
@@ -113,7 +113,7 @@ src/
     kimi-tui.ts       — TUI initialization and main loop
     config.ts         — TUI configuration
     banner/           — Startup banner
-    commands/         — Slash command handlers (47 commands)
+    commands/         — Slash command handlers (50 commands)
     components/       — UI components (panes, messages, dialogs, editor, media)
     controllers/      — UI controllers (auth-flow, session, streaming, keyboard, etc.)
     theme/            — Theme system
@@ -129,7 +129,7 @@ src/
 
 **CLI subcommands:** `acp`, `app`, `doctor`, `export`, `fork`, `import-sessions`, `install-desktop`, `login`, `migrate`, `provider`, `rc` (alias `remote`), `session`, `shells`, `upgrade` (alias `update`), `vis`, `web` (plus the deprecated `server` shim and the hidden `install-app`, `__update_download`, `__plugin_run_node`)
 
-**TUI slash commands (47 built-in, see `src/tui/commands/registry.ts`):** `yolo`, `auto`, `permission`, `settings`, `plan`, `spec`, `swarm`, `hello-world`, `workflow`, `tower`, `model`, `secondary-model`, `effort`, `provider`, `btw`, `help`, `new`, `sessions`, `tasks`, `mcp`, `plugins`, `add-dir`, `experiments`, `reload`, `reload-tui`, `compact`, `goal`, `init`, `fork`, `title`, `usage`, `status`, `feedback`, `undo`, `editor`, `theme`, `logout`, `login`, `export-md`, `export-debug-zip`, `copy`, `import-sessions`, `web`, `desktop`, `remote-control`, `exit`, `version`
+**TUI slash commands (50 built-in, see `src/tui/commands/registry.ts`):** `yolo`, `auto`, `permission`, `settings`, `plan`, `spec`, `swarm`, `hello-world`, `workflow`, `tower`, `model`, `secondary-model`, `effort`, `provider`, `btw`, `help`, `new`, `sessions`, `tasks`, `superagent`, `mcp`, `plugins`, `add-dir`, `experiments`, `reload`, `reload-tui`, `compact`, `goal`, `init`, `fork`, `title`, `usage`, `status`, `feedback`, `undo`, `operation`, `editor`, `theme`, `logout`, `login`, `export-md`, `export-debug-zip`, `copy`, `clipboard`, `import-sessions`, `web`, `desktop`, `remote-control`, `exit`, `version`
 
 **Build output:**
 | Output | Path |
@@ -155,9 +155,11 @@ Key contributions:
 - Settings: `kimi.yoloMode`, `kimi.autosave`, `kimi.editorContext`, etc.
 - Packaging: vsix via `@vscode/vsce`, published to both VS Code Marketplace and OpenVSX
 
-#### `apps/kimi-inspect` — Web Inspector
+#### `apps/desktop` — Desktop App
 
-Web inspector for the kap-server `/api/v1/debug` RPC surface. Workspace/session browser, per-session chat, and Service panels. React 19 + Vite. Built on a `ProxyChannel` model similar to VS Code.
+Electron desktop client (`kimi-code-app`), merged from the code-app repository in #5079. Its source is tracked here: `src/main` is the Electron main process, `src/renderer` is the Vue 3 UI shared by the Electron window and the browser build (`vite.web.config.ts` → `web-dist/`), `src/backend` is a standalone KAP backend process bundled to `build/backend/kimi-desktop-backend`, and `src/shared` / `src/types` hold the cross-process contracts. It depends directly on `agent-core-v2`, `kap-server`, `kimi-code-sdk`, and the `app-*` packages below.
+
+Build: `tsdown` (main/preload) + `vite build --config vite.renderer.config.ts` (renderer) + `bun run backend:build`. Tests run through `scripts/test.mjs`: Vitest 4 for the main-process and composable suites, and the Bun compatibility preload for the Vue/web suites. Root aliases: `bun run dev:desktop`, `bun run dev:web`, `bun run build:web`, `bun run e2e:desktop`.
 
 #### `apps/vis` — Session Visualizer
 
@@ -169,6 +171,14 @@ Debug visualization tool for kimi-code sessions. Composed of `vis/server` (backe
 packages/
   acp-server/          — Agent Client Protocol (ACP) host over the v2 engine
   agent-core-v2/       — Agent engine v2 (DI × Scope architecture)
+  app-client/          — Shared client logic for the desktop/web UIs (stores, panel API, icons)
+  app-components/      — Vue UI components shared by the desktop and web builds
+  app-composer/        — Composer (prompt input) component with its model and runtime
+  app-core/            — Client API, conversation, preview and native-menu logic shared by the UIs
+  app-i18n/            — Locale trees for the desktop and web UIs
+  app-markdown/        — Markdown rendering components
+  app-ui/              — Base UI components and styles
+  core/                — Loop / LLM / tool / store runtime without DI
   i18n/                — Shared i18n infrastructure (t() with en/zh support)
   i18n-shared/         — Shared i18n core (types, locale detection, web-safe)
   kap-server/          — Kimi Code local server (REST + WebSocket)
@@ -181,15 +191,18 @@ packages/
   pi-tui/              — Terminal UI framework (upstream dependency, bun:test suite)
   product/             — Product-surface policy shared by server and tools (client configs, session-rating engine)
   remote-control/      — Kimi Remote Control tunnel client (relay registration + HTTP/WS forwarding)
+  runtime-shared/      — Shared value guards, fetch and error helpers
   session-import/      — Import sessions from other agent CLIs (Claude Code JSONL → kimi-code session)
   telemetry/           — Shared client-side telemetry infrastructure
+  testkit/             — Shared test toolkit (fake model, KAP driver, fixtures)
   transcript/          — Isomorphic transcript rendering data layer
   tree-sitter-bash/    — Pure-TypeScript bash parser (deterministic budget)
+  vite-preset/         — Shared Vite preset for the app builds
 ```
 
 #### Key Package Details
 
-**`agent-core-v2`** (v0.6.1) — Next-gen agent engine with DI × Scope architecture. Service interfaces, DI containers, scope-bound session management. Consumed by `kap-server`, `klient`, `acp-server`, `product`, `remote-control`, `migration-legacy` and the `apps/kimi-inspect` debug client. Includes dependency graph analysis, domain layer linting, and contract type generation scripts.
+**`agent-core-v2`** (v0.6.3) — Next-gen agent engine with DI × Scope architecture. Service interfaces, DI containers, scope-bound session management. Consumed by `kap-server`, `klient`, `acp-server`, `product`, `remote-control`, `migration-legacy`, and directly by the `apps/desktop` backend. Includes dependency graph analysis, domain layer linting, and contract type generation scripts.
 
   - **Three** `LifecycleScope` tiers — `App` / `Session` / `Agent` (`app/scopes.ts`, mirrored in `SCOPE_TOPOLOGY`). The persisted project entity lives under `app/project/` and `app/projectSessions/`; `Workspace` remains a **directory namespace prefix** in `app/workspaceLifecycle/`, **not** a fourth tier: there is no `LifecycleScope.Workspace`, and adding one is not a valid change.
   - There is no App-level session lifecycle facade. Callers compose `ISessionIndex` → `IWorkspaceLifecycleService.handlerFor` → the handler.
@@ -197,7 +210,7 @@ packages/
 
 **`kosong`** (v0.5.6) — The frozen legacy LLM / provider kernel. Owns the contract types (`Message` / `ChatProvider` / `Tool` / `TokenUsage` / `ModelCapability`), the coded-error infrastructure (`Error2` + provider error taxonomy), and the pure-function layer (`generate()`, token estimation, error classification, provider wire helpers). It is retained for the published SDK and `oauth`; `agent-core-v2` **does not import it** — provider and request code lives in `packages/agent-core-v2/src/human/llm/`, and the v2 compatibility boundary is `packages/agent-core-v2/src/llm-adapter/`. The import path is rejected outright by `packages/agent-core-v2/scripts/check-import-boundaries.mjs`; see `docs/en/llm.md` for the layering rules. Because both packages carry a copy of the wire rules, `packages/kosong/test/cache-field-parity.test.ts` is the only thing keeping the two copies honest. Supports Anthropic, Google Gemini, and OpenAI-compatible providers. Uses `zod-to-json-schema` for tool schema conversion.
 
-**`klient`** (v0.1.3) — Client SDK. A contract-driven facade over agent-core-v2 with aggregated `global.*` / `session(id).*` / `agent(id).*` methods, zod validation on every call, and transport abstraction. Both declared transports exist; only `memory` (in-process) has a consumer today — `acp-server/src/start.ts` and `node-sdk/src/sdk-rpc-client-v2.ts` both call `createKlient({ scope })`, and nothing imports `@moonshot-ai/klient/ipc`. Also hosts e2e suites.
+**`klient`** (v0.1.5) — Client SDK. A contract-driven facade over agent-core-v2 with aggregated `global.*` / `session(id).*` / `agent(id).*` methods, zod validation on every call, and transport abstraction. Both declared transports exist; only `memory` (in-process) has a consumer today — `acp-server/src/start.ts` and `node-sdk/src/sdk-rpc-client-v2.ts` both call `createKlient({ scope })`, and nothing imports `@moonshot-ai/klient/ipc`. Also hosts e2e suites.
 
 **`kap-server`** — The Kimi Code local server. Backed by DI × Scope agent engine. Exposes sessions over REST + WebSocket (`/api/v1` + `/api/v1/ws`) and the `/api/v1/debug/*` debug surface. Bootstrapped from `src/start.ts`.
 
@@ -205,7 +218,9 @@ packages/
 
 **`minidb`** (v0.2.0) — Pure-Node.js embedded key-value database. Combines Redis-style in-memory KV with SQLite-style WAL + snapshot persistence. Includes cluster support.
 
-**`node-sdk`** (v0.21.1) — Public SDK, and the one package whose `tsconfig.json` deliberately differs from what its compiler and bundler read. Its `#/*` subpath imports are resolved by Bun from `compilerOptions.paths` (Bun does not honour `package.json#imports` here), so the package tsconfig keeps them for the test run. A project-wide alias also captures the `#/*` specifiers inside the `agent-core-v2` sources this package pulls in, so both readers that see those sources use a view with an empty `paths`: `tsconfig.build.json` for `tsdown`, `tsconfig.typecheck.json` for `tsc`, and `tsconfig.dts.json` for the declaration build. Its engine dependencies are `devDependencies` because `tsdown` bundles them (`alwaysBundle: [/^@moonshot-ai\//]`), not because they are optional at runtime.
+**`node-sdk`** (v0.24.0) — Public SDK, and the one package whose `tsconfig.json` deliberately differs from what its compiler and bundler read. Its `#/*` subpath imports are resolved by Bun from `compilerOptions.paths` (Bun does not honour `package.json#imports` here), so the package tsconfig keeps them for the test run. A project-wide alias also captures the `#/*` specifiers inside the `agent-core-v2` sources this package pulls in, so both readers that see those sources use a view with an empty `paths`: `tsconfig.build.json` for `tsdown`, `tsconfig.typecheck.json` for `tsc`, and `tsconfig.dts.json` for the declaration build. Its engine dependencies are `devDependencies` because `tsdown` bundles them (`alwaysBundle: [/^@moonshot-ai\//]`), not because they are optional at runtime.
+
+**`app-*` client packages** — The Vue layer consumed by `apps/desktop`: `app-client` (client state, stores, panel API, icons), `app-core` (client API, conversation and preview logic), `app-components` (chat/file/dialog components), `app-composer` (the prompt composer), `app-ui` (base components and styles), `app-markdown` (Markdown rendering), and `app-i18n` (locale trees). `vite-preset` supplies the shared Vite config, and `testkit` the protocol-level test fixtures.
 
 ### Plugins
 
@@ -727,7 +742,7 @@ The monorepo enforces safe minimum versions for known-vulnerable packages via `o
 - Every PR affecting release artifacts should include a changeset; docs-only, test-only, or CI-only PRs may skip changesets. Generate one with `bun run changeset`.
 - **Never** decide on a `major` bump on your own. When a change meets major criteria (breaking changes, incompatible user configuration, renamed/removed commands/arguments, changed behavior semantics), stop and ask the user for confirmation. Default to `minor` (fall back to `patch` if unclear).
 - Base branch: `main`
-- Ignored from versioning: `@moonshot-ai/vis`, `@moonshot-ai/vis-server`, `@moonshot-ai/vis-web`, `@moonshot-ai/kimi-inspect`
+- Ignored from versioning: `@moonshot-ai/vis`, `@moonshot-ai/vis-server`, `@moonshot-ai/vis-web`
 
 ---
 

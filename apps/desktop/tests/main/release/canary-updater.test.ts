@@ -75,7 +75,10 @@ for (const region of ['mainland-cn', 'global']) {
     updater.emit('update-available', { version: '1.0.6-canary.109.1.gbbbbbbbb' });
     await expect(checking).resolves.toMatchObject({ outcome: 'available' });
     await vi.advanceTimersByTimeAsync(0);
-    expect(mocks.fetch).toHaveBeenCalledWith(expect.stringContaining('/binaries/1.0.6-canary.109.1.gbbbbbbbb/changelog.zh.md'));
+    expect(mocks.fetch).toHaveBeenCalledWith(
+      expect.stringContaining('/binaries/1.0.6-canary.109.1.gbbbbbbbb/changelog.zh.md'),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     requestUpdateDownload();
     expect(mocks.download).toHaveBeenCalledOnce();
     updater.emit('update-downloaded', { version: '1.0.6-canary.109.1.gbbbbbbbb' });

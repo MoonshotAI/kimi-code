@@ -1,5 +1,5 @@
 @echo off
-REM Kimi Code Desktop launcher — builds the native binary (bun) and runs a vendored Electron shell.
+REM Kimi Code Desktop launcher — builds the native binary (bun) and runs the Electron desktop app.
 REM Usage: double-click or run from cmd/powershell.
 
 setlocal
@@ -7,7 +7,7 @@ setlocal
 cd /d "%~dp0"
 
 REM The committed dist-web bundle mirrors upstream; validate it before building.
-node apps\kimi-code\scripts\check-web-assets.mjs
+bun apps\kimi-code\scripts\check-web-assets.mjs
 if errorlevel 1 (
     echo [ERROR] Web asset check failed. Sync apps\kimi-code\dist-web from code-app.
     pause
@@ -25,16 +25,16 @@ if not exist "apps\kimi-code\dist-native\bin\win32-x64\kimi.exe" (
     )
 )
 
-REM Launch the Electron shell when it is vendored in this checkout.
-REM This fork keeps the desktop shell source outside the repo; the CLI launcher
-REM is start-native.bat.
-if not exist "apps\kimi-desktop\package.json" (
-    echo [ERROR] apps\kimi-desktop is not present in this checkout.
-    echo         Use start-native.bat for the native CLI, or vendor the desktop shell first.
+REM Launch the Electron app when its source is present.
+REM The desktop app source lives in apps\desktop; the CLI launcher is
+REM start-native.bat.
+if not exist "apps\desktop\package.json" (
+    echo [ERROR] apps\desktop is not present in this checkout.
+    echo         Use start-native.bat for the native CLI, or restore the desktop source first.
     pause
     exit /b 1
 )
 echo Starting Kimi Code Desktop...
-call bun run --cwd apps/kimi-desktop dev
+call bun run --cwd apps\desktop dev
 
 endlocal

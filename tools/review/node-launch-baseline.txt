@@ -13,12 +13,6 @@
 # than its bin shim (DEVELOP.md → "Nix build maintenance"). Bun is on PATH there,
 # but this specific call documents the sandbox constraint and switching it to
 # `bun` would leave the reason unstated.
-#
-# `start-desktop.bat` and `apps/vis/package.json` are ordinary Windows/Node
-# launcher debt: both run a script that `bun` serves identically, and both are
-# candidates for conversion. They are listed rather than fixed here so the
-# check lands green without an unrelated behaviour change riding along.
 
 flake.nix:launch
-start-desktop.bat:launch
 
