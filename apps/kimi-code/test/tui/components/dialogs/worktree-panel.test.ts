@@ -513,7 +513,7 @@ describe('worktree prompts', () => {
 });
 
 describe('WorktreeProgressComponent', () => {
-  it('renders creation steps, setup output, and the entered note', () => {
+  it('renders creation steps and the entered note', () => {
     const progress = new WorktreeProgressComponent(() => {});
     progress.update({
       phase: 'entered',
@@ -538,13 +538,6 @@ describe('WorktreeProgressComponent', () => {
         { step: 'check', status: 'done', sourceDir: '/repo' },
         { step: 'add', status: 'done', path: `${ROOT}/fix-login`, head: 'abcdef123456' },
         { step: 'include', status: 'done', copiedFiles: ['a', 'b', 'c', 'd'] },
-        {
-          step: 'setup',
-          status: 'failed',
-          script: 'setup.sh',
-          output: ['one'],
-          exitCode: 2,
-        },
       ],
     });
     const creating = stripVTControlCharacters(progress.render(100).join('\n'));
@@ -557,7 +550,6 @@ describe('WorktreeProgressComponent', () => {
     expect(creating).toContain(
       t('tui.worktree.progress.includeDone_other', { count: '4', file: '.worktreeinclude' }),
     );
-    expect(creating).toContain(t('tui.worktree.progress.setupFailed', { code: '2' }));
     progress.dispose();
   });
 });

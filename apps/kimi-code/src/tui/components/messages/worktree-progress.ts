@@ -4,7 +4,7 @@ import { t } from '#/i18n';
 import { WORKTREE_LISTED_FILES, WORKTREE_SHORT_SHA_LENGTH } from '#/constant/worktree';
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { FAILURE_MARK, STATUS_BULLET, SUCCESS_MARK } from '#/tui/constant/symbols';
-import { WORKTREE_ERROR_OUTPUT_LINES, WORKTREE_SETUP_OUTPUT_LINES } from '#/tui/constant/worktree';
+import { WORKTREE_ERROR_OUTPUT_LINES } from '#/tui/constant/worktree';
 import { currentTheme } from '#/tui/theme';
 import { SpinnerTicker } from '#/tui/utils/spinner-ticker';
 import { abbreviateHome } from '#/utils/paths';
@@ -29,19 +29,6 @@ export type WorktreeProgressRow =
       readonly step: 'include';
       readonly status: WorktreeStepStatus;
       readonly copiedFiles: readonly string[];
-      readonly output?: readonly string[];
-    }
-  | {
-      readonly step: 'setup';
-      readonly status: WorktreeStepStatus;
-      readonly script: string;
-      readonly output: readonly string[];
-      readonly exitCode?: number;
-    }
-  | {
-      readonly step: 'remove';
-      readonly status: WorktreeStepStatus;
-      readonly path: string;
       readonly output?: readonly string[];
     };
 
@@ -181,18 +168,6 @@ export class WorktreeProgressComponent implements Component {
           ? currentTheme.fg('success', SUCCESS_MARK)
           : currentTheme.fg('error', FAILURE_MARK);
     const rowLines = wrapped(`${MESSAGE_INDENT}${mark}`, rowLabel(row), width);
-    if (row.step === 'setup') {
-      return [
-        ...rowLines,
-        ...row.output.slice(-WORKTREE_SETUP_OUTPUT_LINES).map((line) =>
-          truncateToWidth(
-            currentTheme.fg('textMuted', `${MESSAGE_INDENT}  │ ${line}`),
-            width,
-            '…',
-          ),
-        ),
-      ];
-    }
     const output = row.status === 'failed' ? (row.output ?? []).slice(-WORKTREE_ERROR_OUTPUT_LINES) : [];
     return [
       ...rowLines,
@@ -259,29 +234,6 @@ function rowLabel(row: WorktreeProgressRow): string {
           ),
         ) + detail(`${listed}${more}`)
       );
-    }
-    case 'setup': {
-      if (row.status === 'running') {
-        return text(t('tui.worktree.progress.setupRunning', { script: row.script }));
-      }
-      if (row.status === 'done') {
-        return text(t('tui.worktree.progress.setupDone', { script: row.script }));
-      }
-      return text(
-        row.exitCode === undefined
-          ? t('tui.worktree.progress.setupInterrupted')
-          : t('tui.worktree.progress.setupFailed', { code: String(row.exitCode) }),
-      );
-    }
-    case 'remove': {
-      const path = abbreviateHome(row.path);
-      const key =
-        row.status === 'running'
-          ? 'tui.worktree.progress.removeRunning'
-          : row.status === 'done'
-            ? 'tui.worktree.progress.removeDone'
-            : 'tui.worktree.progress.removeFailed';
-      return text(t(key, { path }));
     }
   }
 }
