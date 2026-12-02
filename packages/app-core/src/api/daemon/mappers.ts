@@ -10,7 +10,12 @@ import type {
   AppGoal,
   AppMcpAuthBeginResult,
   AppMcpAuthStatus,
+  AppMcpManagedServer,
+  AppMcpRuntimeEntry,
+  AppMcpServerConfigData,
+  AppMcpServerConfigInput,
   AppMcpServerLocator,
+  AppMcpServerTestResult,
   AppModel,
   AppPluginCapabilities,
   AppPluginMarketplaceEntry,
@@ -60,7 +65,12 @@ import type {
   WireAgentStateFrame,
   WireMcpAuthBeginResult,
   WireMcpAuthStatus,
+  WireMcpManagedServer,
+  WireMcpRuntimeEntry,
+  WireMcpServerConfigData,
+  WireMcpServerConfigInput,
   WireMcpServerLocator,
+  WireMcpServerTestResult,
   WirePluginCapabilities,
   WirePluginMarketplaceEntry,
   WirePluginMcpServerInfo,
@@ -844,6 +854,113 @@ export function toAppMcpAuthStatus(wire: WireMcpAuthStatus): AppMcpAuthStatus {
 export function toWireMcpServerLocator(locator: AppMcpServerLocator): WireMcpServerLocator {
   if (locator.source === 'global') return { source: 'global', name: locator.name };
   return { source: 'plugin', plugin_id: locator.pluginId, server_name: locator.serverName };
+}
+
+function toAppMcpServerConfigData(wire: WireMcpServerConfigData): AppMcpServerConfigData {
+  const {
+    enabled,
+    deferred,
+    startup_timeout_ms: startupTimeoutMs,
+    tool_timeout_ms: toolTimeoutMs,
+    enabled_tools: enabledTools,
+    disabled_tools: disabledTools,
+  } = wire;
+  if (wire.transport === 'stdio') {
+    return {
+      transport: 'stdio',
+      command: wire.command,
+      args: wire.args,
+      env: wire.env,
+      envKeys: wire.env_keys,
+      cwd: wire.cwd,
+      executor: wire.executor,
+      environmentId: wire.environment_id,
+      enabled,
+      deferred,
+      startupTimeoutMs,
+      toolTimeoutMs,
+      enabledTools,
+      disabledTools,
+    };
+  }
+  return {
+    transport: wire.transport,
+    url: wire.url,
+    headers: wire.headers,
+    headerKeys: wire.header_keys,
+    auth: wire.auth,
+    bearerTokenEnvVar: wire.bearer_token_env_var,
+    enabled,
+    deferred,
+    startupTimeoutMs,
+    toolTimeoutMs,
+    enabledTools,
+    disabledTools,
+  };
+}
+
+export function toWireMcpServerConfigInput(input: AppMcpServerConfigInput): WireMcpServerConfigInput {
+  const common = {
+    enabled: input.enabled,
+    deferred: input.deferred,
+    startup_timeout_ms: input.startupTimeoutMs,
+    tool_timeout_ms: input.toolTimeoutMs,
+    enabled_tools: input.enabledTools,
+    disabled_tools: input.disabledTools,
+  };
+  if (input.transport === 'stdio') {
+    return {
+      transport: 'stdio',
+      command: input.command,
+      args: input.args,
+      env: input.env,
+      cwd: input.cwd,
+      executor: input.executor,
+      environment_id: input.environmentId,
+      ...common,
+    };
+  }
+  return {
+    transport: input.transport,
+    url: input.url,
+    headers: input.headers,
+    auth: input.auth,
+    bearer_token_env_var: input.bearerTokenEnvVar,
+    ...common,
+  };
+}
+
+export function toAppMcpManagedServer(wire: WireMcpManagedServer): AppMcpManagedServer {
+  return {
+    name: wire.name,
+    config: toAppMcpServerConfigData(wire.config),
+    source: wire.source,
+    origin: wire.origin,
+    mutable: wire.mutable,
+    definitionLayer: wire.definition_layer,
+    plugin: wire.plugin,
+  };
+}
+
+export function toAppMcpRuntimeEntry(wire: WireMcpRuntimeEntry): AppMcpRuntimeEntry {
+  return {
+    name: wire.name,
+    transport: wire.transport,
+    status: wire.status,
+    toolCount: wire.tool_count,
+    error: wire.error,
+    nextRetryAt: wire.next_retry_at,
+    tools: wire.tools ?? [],
+  };
+}
+
+export function toAppMcpServerTestResult(wire: WireMcpServerTestResult): AppMcpServerTestResult {
+  return {
+    success: wire.success,
+    output: wire.output,
+    status: wire.status,
+    tools: wire.tools,
+  };
 }
 
 export function toAppMcpAuthBeginResult(wire: WireMcpAuthBeginResult): AppMcpAuthBeginResult {

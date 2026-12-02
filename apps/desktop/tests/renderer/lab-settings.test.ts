@@ -90,6 +90,17 @@ describe('SettingsDialog Lab two-tier layout', () => {
         source: 'default',
       },
       {
+        id: 'mcp_management',
+        title: 'MCP server management',
+        description: 'Manage MCP servers in Settings',
+        env: 'KIMI_CODE_EXPERIMENTAL_MCP_MANAGEMENT',
+        stage: 'experimental',
+        effectTiming: 'immediate',
+        enabled: false,
+        active: false,
+        source: 'default',
+      },
+      {
         id: 'notify_user',
         title: 'Progress updates',
         description: 'Progress updates',
@@ -153,6 +164,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
       notify_user: false,
       wait_for: false,
       session_mentions: false,
+      mcp_management: false,
       sidebar_multi_tab: false,
       tower: false,
     };
@@ -215,7 +227,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
       labSections[0]!.querySelector('.settings-group button[role="switch"][aria-label="开启全部 Beta 功能"]'),
     ).toBeNull();
     expect(labSections[0]!.querySelectorAll('.settings-group .row')).toHaveLength(2);
-    expect(labSections[1]!.querySelectorAll('.settings-group .row')).toHaveLength(5);
+    expect(labSections[1]!.querySelectorAll('.settings-group .row')).toHaveLength(6);
 
     const betaMasterSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="开启全部 Beta 功能"]',
@@ -241,6 +253,9 @@ describe('SettingsDialog Lab two-tier layout', () => {
     const towerSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="Tower 多 Agent 协作模式"]',
     )!;
+    const mcpManagementSwitch = document.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="MCP 服务器管理"]',
+    )!;
 
     expect(contextSwitch.getAttribute('aria-checked')).toBe('false');
     expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('false');
@@ -249,6 +264,12 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(sessionMentionsSwitch.getAttribute('aria-checked')).toBe('false');
     expect(sidebarTabsSwitch.getAttribute('aria-checked')).toBe('false');
     expect(towerSwitch.getAttribute('aria-checked')).toBe('true');
+    expect(mcpManagementSwitch.getAttribute('aria-checked')).toBe('false');
+    expect(
+      [...document.querySelectorAll<HTMLButtonElement>('button.tab')].some((btn) =>
+        btn.textContent?.includes('MCP 服务器'),
+      ),
+    ).toBe(false);
 
     betaMasterSwitch.click();
     await flush();
@@ -334,6 +355,17 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(sidebarTabsSwitch.getAttribute('aria-checked')).toBe('true');
     expect(useSidebarTabs().sidebarTabs.value).toBe(true);
     expect(localStorage.getItem(STORAGE_KEYS.sidebarMultiTab)).toBeNull();
+
+    mcpManagementSwitch.click();
+    await vi.waitFor(() => expect(mcpManagementSwitch.getAttribute('aria-checked')).toBe('true'));
+    expect(setConfig).toHaveBeenCalledWith({
+      experimental: { desktop: { mcp_management: true } },
+    });
+    expect(
+      [...document.querySelectorAll<HTMLButtonElement>('button.tab')].some((btn) =>
+        btn.textContent?.trim() === 'MCP 服务器',
+      ),
+    ).toBe(true);
 
     promptPredictionSwitch.click();
     await flush();

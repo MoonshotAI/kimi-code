@@ -2,7 +2,9 @@ import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiatio
 
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import type { McpServerConfigView } from '#/mcpCore/configView';
+import type { McpServerStatus } from '#/mcpCore/connection-manager';
 import type {
+  McpDefinitionLayer,
   McpRegistryPluginOrigin,
   McpRegistryQuery,
   McpServerSource,
@@ -10,12 +12,18 @@ import type {
 
 export type GlobalMcpServerConfig = McpServerConfig & { readonly name: string };
 
+export interface McpToolSummary {
+  readonly name: string;
+  readonly description: string;
+}
+
 export interface McpManagedServer {
   readonly name: string;
   readonly config: McpServerConfig | McpServerConfigView;
   readonly source: McpServerSource;
   readonly origin: string;
   readonly mutable: boolean;
+  readonly definitionLayer?: McpDefinitionLayer;
   readonly plugin?: McpRegistryPluginOrigin;
 }
 
@@ -28,6 +36,8 @@ export interface McpServerTestTarget {
 export interface McpServerTestResult {
   readonly success: boolean;
   readonly output: string;
+  readonly status?: McpServerStatus;
+  readonly tools?: readonly McpToolSummary[];
 }
 
 export type McpServerLocator =
@@ -95,6 +105,12 @@ export interface IMcpManagementService {
 
   updateServer(
     server: GlobalMcpServerConfig,
+    query?: McpRegistryQuery,
+  ): Promise<readonly McpManagedServer[]>;
+
+  setServerEnabled(
+    name: string,
+    enabled: boolean,
     query?: McpRegistryQuery,
   ): Promise<readonly McpManagedServer[]>;
 

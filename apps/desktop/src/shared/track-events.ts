@@ -63,6 +63,7 @@ const settingsChangedPropertiesSchema = z.discriminatedUnion('key', [
   z.object({ key: z.literal('prompt-prediction'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('tower'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('wait-for'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
+  z.object({ key: z.literal('mcp-management'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('native-title-bar'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('update-auto-download'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('browser-autoplay'), value: z.enum(['allow', 'block']), ...settingsSourcePanel }),

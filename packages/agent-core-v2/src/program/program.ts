@@ -10,6 +10,7 @@ import type { IProjectFsService } from '#/project/projectFs/fs';
 import type { IProjectGitService } from '#/project/projectGit/projectGit';
 import type { IProjectInstructionsService } from '#/project/projectInstructions/projectInstructions';
 import type { IProjectTrust } from '#/project/projectTrust/projectTrust';
+import type { IProjectMcpService } from '#/project/projectMcp/projectMcp';
 import { ProjectTrustService } from '#/project/projectTrust/projectTrustService';
 import type { IProjectTrustDisclosure } from '#/project/projectTrust/trustDisclosure';
 import { ProjectTrustDisclosureService } from '#/project/projectTrust/trustDisclosureService';
@@ -178,6 +179,10 @@ export class Program {
 
   async effectiveMcpWorkDir(workDir?: string): Promise<string> {
     return this.requireGeneration().mcp.effectiveWorkDir(workDir);
+  }
+
+  async peekMcp(workDir?: string): Promise<IProjectMcpService | undefined> {
+    return this.generation?.mcp.peek(workDir);
   }
 
   async reload(requestedBy: Partial<EnvironmentBinding> = {}, launchDir?: string): Promise<void> {

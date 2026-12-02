@@ -933,6 +933,89 @@ export type WireMcpAuthBeginResult =
   | { status: 'authorization-required'; flow_id: string; authorization_url: string }
   | { status: 'already-authorized' };
 
+interface WireMcpServerConfigCommon {
+  enabled?: boolean;
+  deferred?: boolean;
+  startup_timeout_ms?: number;
+  tool_timeout_ms?: number;
+  enabled_tools?: string[];
+  disabled_tools?: string[];
+}
+
+export type WireMcpServerConfigInput = WireMcpServerConfigCommon &
+  (
+    | {
+        transport: 'stdio';
+        command: string;
+        args?: string[];
+        env?: Record<string, string>;
+        cwd?: string;
+        executor?: 'local' | 'kaos';
+        environment_id?: string;
+      }
+    | {
+        transport: 'http' | 'sse';
+        url: string;
+        headers?: Record<string, string>;
+        auth?: 'oauth';
+        bearer_token_env_var?: string;
+      }
+  );
+
+export type WireMcpServerConfigData = WireMcpServerConfigCommon &
+  (
+    | {
+        transport: 'stdio';
+        command: string;
+        args?: string[];
+        env?: Record<string, string>;
+        env_keys?: string[];
+        cwd?: string;
+        executor?: 'local' | 'kaos';
+        environment_id?: string;
+      }
+    | {
+        transport: 'http' | 'sse';
+        url: string;
+        headers?: Record<string, string>;
+        header_keys?: string[];
+        auth?: 'oauth';
+        bearer_token_env_var?: string;
+      }
+  );
+
+export interface WireMcpManagedServer {
+  name: string;
+  config: WireMcpServerConfigData;
+  source: 'global' | 'plugin' | 'caller';
+  origin: string;
+  mutable: boolean;
+  definition_layer?: 'user' | 'project-root' | 'workspace' | 'managed' | 'plugin';
+  plugin?: { id: string; name: string };
+}
+
+export interface WireMcpToolSummary {
+  name: string;
+  description: string;
+}
+
+export interface WireMcpRuntimeEntry {
+  name: string;
+  transport: 'stdio' | 'http' | 'sse';
+  status: 'pending' | 'connected' | 'failed' | 'disabled' | 'needs-auth' | 'removed';
+  tool_count: number;
+  error?: string;
+  next_retry_at?: number;
+  tools: WireMcpToolSummary[];
+}
+
+export interface WireMcpServerTestResult {
+  success: boolean;
+  output: string;
+  status?: 'pending' | 'connected' | 'failed' | 'disabled' | 'needs-auth' | 'removed';
+  tools?: WireMcpToolSummary[];
+}
+
 export interface WireSessionCancelResult {
   cancelled: boolean;
 }

@@ -17,6 +17,7 @@ export const mcpRegistryPluginOriginSchema = z.object({
 
 export const mcpRegistryQuerySchema = z.object({
   cwd: z.string().min(1).optional(),
+  scope: z.enum(['user', 'workspace']).optional(),
 });
 
 export const mcpAuthStatusQuerySchema = z.object({
@@ -36,12 +37,21 @@ export const mcpServerConfigDataSchema = z.discriminatedUnion('transport', [
   mcpServerSseConfigSchema.extend({ headerKeys: z.array(z.string()).optional() }),
 ]);
 
+export const mcpDefinitionLayerSchema = z.enum([
+  'user',
+  'project-root',
+  'workspace',
+  'managed',
+  'plugin',
+]);
+
 export const mcpManagedServerSchema = z.object({
   name: z.string(),
   config: mcpServerConfigDataSchema,
   source: mcpServerSourceSchema,
   origin: z.string(),
   mutable: z.boolean(),
+  definitionLayer: mcpDefinitionLayerSchema.optional(),
   plugin: mcpRegistryPluginOriginSchema.optional(),
 });
 
@@ -54,6 +64,8 @@ export const mcpServerTestTargetSchema = z.object({
 export const mcpServerTestResultSchema = z.object({
   success: z.boolean(),
   output: z.string(),
+  status: z.enum(['pending', 'connected', 'failed', 'disabled', 'needs-auth', 'removed']).optional(),
+  tools: z.array(z.object({ name: z.string(), description: z.string() })).optional(),
 });
 
 export const mcpServerLocatorSchema = z.discriminatedUnion('source', [
@@ -125,6 +137,10 @@ export const mcpManagementContract = {
   },
   updateServer: {
     input: z.tuple([globalMcpServerConfigSchema, mcpRegistryQuerySchema.optional()]),
+    output: z.array(mcpManagedServerSchema),
+  },
+  setServerEnabled: {
+    input: z.tuple([z.string().min(1), z.boolean(), mcpRegistryQuerySchema.optional()]),
     output: z.array(mcpManagedServerSchema),
   },
   removeServer: {

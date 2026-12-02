@@ -57,6 +57,7 @@ import {
 import RemoteControlPanel from '../remote-control/RemoteControlPanel.vue';
 import { useRemoteControl } from '../../composables/useRemoteControl';
 import RuntimeEnvironmentDialog from './RuntimeEnvironmentDialog.vue';
+import McpSettingsPanel from './McpSettingsPanel.vue';
 import { createRuntimeEnvironmentVersionTrigger, runtimeEnvironmentBridge } from '../../lib/runtimeEnvironment';
 import type { RuntimeEnvironmentOverrides } from '../../../shared/runtime-environment';
 
@@ -162,6 +163,19 @@ const towerLocked = computed(() => towerLockedByEnv.value || labProfilePending.v
 const towerPendingRestart = computed(
   () => towerFeature.value?.enabled === true && !towerFeature.value.active,
 );
+
+const mcpManagementFeature = computed(() => findExperimentalFeature('mcp_management'));
+const mcpManagementEnabled = computed(
+  () => mcpManagementFeature.value?.enabled ?? configStore().experimentalFlags['mcp_management'] === true,
+);
+const mcpManagementLockedByEnv = computed(() => mcpManagementFeature.value?.source === 'env');
+const mcpManagementLocked = computed(() => mcpManagementLockedByEnv.value || labProfilePending.value);
+
+async function onMcpManagementChange(on: boolean): Promise<void> {
+  if (await configStore().setExperimentalFlag('mcp_management', on)) {
+    track('settings_changed', { key: 'mcp-management', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
+}
 
 async function onBetaMasterChange(on: boolean): Promise<void> {
   if (on) {
@@ -435,13 +449,16 @@ const remoteControl = useRemoteControl();
 onMounted(() => {
   void probePluginSupport();
 });
-const visibleTabs = computed(() => visibleSettingsTabs(desktopBridge, pluginsState.unsupported));
+const visibleTabs = computed(() => visibleSettingsTabs(desktopBridge, pluginsState.unsupported, mcpManagementEnabled.value));
 watch(
   () => pluginsState.unsupported,
   (unsupported) => {
     if (unsupported && activeTab.value === 'plugins') activeTab.value = 'general';
   },
 );
+watch(mcpManagementEnabled, (enabled) => {
+  if (!enabled && activeTab.value === 'mcp') activeTab.value = 'lab';
+});
 
 const USER_AGREEMENT_URL = 'https://www.kimi.com/user/agreement/modelUse?version=v2';
 const PRIVACY_POLICY_URL = 'https://www.kimi.com/user/agreement/userPrivacy?version=v2';
@@ -1559,6 +1576,21 @@ defineExpose({ confirmDiscard });
               </div>
             </div>
             <div class="settings-group">
+              <div class="row" data-lab-flag="mcp_management">
+                <span class="rlabel">
+                  {{ t('settings.lab.mcpManagement') }}
+                  <span class="hint">{{ t('settings.lab.mcpManagementHint') }}</span>
+                  <span v-if="mcpManagementLockedByEnv && mcpManagementFeature" class="hint">
+                    {{ t('settings.lab.lockedByEnv', { env: mcpManagementFeature.env }) }}
+                  </span>
+                </span>
+                <Switch
+                  :model-value="mcpManagementEnabled"
+                  :disabled="mcpManagementLocked"
+                  :label="t('settings.lab.mcpManagement')"
+                  @update:model-value="onMcpManagementChange"
+                />
+              </div>
             <div class="row">
               <span class="rlabel">
                 {{ t('settings.lab.notifyUser') }}
@@ -1719,6 +1751,8 @@ defineExpose({ confirmDiscard });
         <section v-if="activeTab === 'plugins'" class="panel">
           <PluginsPanel />
         </section>
+
+        <McpSettingsPanel v-if="activeTab === 'mcp' && mcpManagementEnabled" />
 
         <section v-if="activeTab === 'worktrees'" class="panel">
           <WorktreesPanel @open-session="openWorktreeSession" />

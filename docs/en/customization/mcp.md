@@ -73,6 +73,16 @@ Plugins can also declare MCP servers in their manifest, enabled by default. See 
 stdio entries in a project-level `.kimi-code/mcp.json` execute commands when a session starts. Only enable them in repositories you trust.
 :::
 
+### Managing MCP servers on desktop (experimental)
+
+The Kimi Code desktop app includes an experimental MCP management page. Enable **Settings → Lab → Experimental → MCP server management** (flag `mcp_management`, or set `KIMI_CODE_EXPERIMENTAL_MCP_MANAGEMENT=1`) to show **MCP Servers** below **Plugins** in the settings sidebar.
+
+The page groups servers into **Project** and **Global**, shows connection status and tools, and lets you add, edit, remove, test, reconnect, and toggle servers:
+
+- **Global toggle**: Updates `enabled` in `~/.kimi-code/mcp.json` and clears a conflicting partial `enabled` override in the current project's `.kimi-code/mcp.json`.
+- **Project toggle**: Writes to the current project's `.kimi-code/mcp.json`. Entries defined in the repository's `.mcp.json` receive a partial override such as `{ "enabled": false }`, leaving the Git-shared `.mcp.json` unchanged.
+- **When changes apply**: Configuration edits apply to new sessions. Plugin-provided and managed-policy entries are read-only, and reading or writing project-level entries requires a trusted workspace.
+
 ### Authentication and OAuth
 
 Pass static credentials with `headers` or `bearerTokenEnvVar`. For OAuth, run `/mcp-config login <server-name>` to authorize in the browser.

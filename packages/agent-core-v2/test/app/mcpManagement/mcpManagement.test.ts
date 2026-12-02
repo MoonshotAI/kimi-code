@@ -1,5 +1,5 @@
 import { mkdtempSync } from 'node:fs';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import type { AddressInfo as HttpAddress } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -344,6 +344,7 @@ describe('McpManagementService', () => {
           source: 'global',
           origin: join(home, 'mcp.json'),
           mutable: true,
+          definitionLayer: 'user',
           plugin: undefined,
         },
       ]);
@@ -721,6 +722,175 @@ describe('McpManagementService', () => {
         code: ErrorCodes.MCP_SERVER_NOT_FOUND,
       });
       expect(acquire).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('setServerEnabled', () => {
+    async function readJson(path: string): Promise<Record<string, unknown>> {
+      return JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
+    }
+
+    function makeProject(): string {
+      const project = mkdtempSync(join(tmpdir(), 'kimi-mcp-management-toggle-'));
+      tempDirs.push(project);
+      return project;
+    }
+
+    it('toggles a user-level entry in the store without dropping connection fields', async () => {
+      await management.addServer({
+        name: 'alpha',
+        transport: 'stdio',
+        command: 'node',
+        args: ['server.mjs', '--port', '3000'],
+        env: { API_KEY: 'secret' },
+      });
+
+      const disabled = await management.setServerEnabled('alpha', false);
+      expect(disabled[0]).toMatchObject({
+        name: 'alpha',
+        definitionLayer: 'user',
+        config: {
+          command: 'node',
+          args: ['server.mjs', '--port', '3000'],
+          env: { API_KEY: 'secret' },
+          enabled: false,
+        },
+      });
+      await expect(store.get('alpha')).resolves.toMatchObject({ enabled: false, command: 'node' });
+
+      const enabled = await management.setServerEnabled('alpha', true);
+      expect(enabled[0]?.config).toMatchObject({ enabled: true, command: 'node' });
+    });
+
+    it('clears a conflicting workspace partial enabled override when toggling a user-level entry', async () => {
+      const project = makeProject();
+      await management.addServer(stdioServer('alpha', 'node'));
+      await writeFile(
+        join(home, 'mcp.json'),
+        JSON.stringify({ mcpServers: { alpha: { command: 'node', args: ['a.mjs'] } } }),
+        'utf8',
+      );
+      await mkdir(join(project, '.kimi-code'), { recursive: true });
+      await writeFile(
+        join(project, '.kimi-code', 'mcp.json'),
+        JSON.stringify({ mcpServers: { alpha: { enabled: false, deferred: true } } }),
+        'utf8',
+      );
+
+      const list = await management.setServerEnabled('alpha', true, { cwd: project });
+      const alpha = list.find((entry) => entry.name === 'alpha')?.config;
+      expect(alpha).toMatchObject({
+        command: 'node',
+        args: ['a.mjs'],
+        deferred: true,
+      });
+      expect(alpha?.enabled ?? true).toBe(true);
+      const workspace = (await readJson(join(project, '.kimi-code', 'mcp.json'))) as {
+        mcpServers: Record<string, unknown>;
+      };
+      expect(workspace.mcpServers['alpha']).toEqual({ deferred: true });
+    });
+
+    it('toggles a full workspace entry in place without touching user mcp.json', async () => {
+      const project = makeProject();
+      await mkdir(join(project, '.kimi-code'), { recursive: true });
+      await writeFile(
+        join(project, '.kimi-code', 'mcp.json'),
+        JSON.stringify({
+          mcpServers: {
+            local: { command: 'node', args: ['local.mjs'], env: { TOKEN: 'abc' } },
+          },
+        }),
+        'utf8',
+      );
+
+      const disabled = await management.setServerEnabled('local', false, { cwd: project });
+      expect(disabled.find((entry) => entry.name === 'local')).toMatchObject({
+        definitionLayer: 'workspace',
+        config: { command: 'node', args: ['local.mjs'], enabled: false },
+      });
+      const workspace = (await readJson(join(project, '.kimi-code', 'mcp.json'))) as {
+        mcpServers: Record<string, unknown>;
+      };
+      expect(workspace.mcpServers['local']).toEqual({
+        transport: 'stdio',
+        command: 'node',
+        args: ['local.mjs'],
+        env: { TOKEN: 'abc' },
+        enabled: false,
+      });
+      await expect(store.list()).resolves.toEqual([]);
+    });
+
+    it('writes a partial .kimi-code/mcp.json override for a git-shared .mcp.json entry', async () => {
+      const project = makeProject();
+      await mkdir(join(project, '.git'), { recursive: true });
+      const sharedPath = join(project, '.mcp.json');
+      const sharedText = JSON.stringify({
+        mcpServers: { shared: { command: 'npx', args: ['-y', 'shared-mcp'] } },
+      });
+      await writeFile(sharedPath, sharedText, 'utf8');
+
+      const disabled = await management.setServerEnabled('shared', false, { cwd: project });
+      expect(disabled.find((entry) => entry.name === 'shared')).toMatchObject({
+        definitionLayer: 'project-root',
+        config: { command: 'npx', args: ['-y', 'shared-mcp'], enabled: false },
+      });
+      expect(await readFile(sharedPath, 'utf8')).toBe(sharedText);
+      expect(
+        ((await readJson(join(project, '.kimi-code', 'mcp.json'))) as { mcpServers: Record<string, unknown> })
+          .mcpServers['shared'],
+      ).toEqual({ enabled: false });
+
+      const enabled = await management.setServerEnabled('shared', true, { cwd: project });
+      expect(enabled.find((entry) => entry.name === 'shared')?.config).toMatchObject({
+        enabled: true,
+      });
+    });
+
+    it('adds a workspace-scoped server to .kimi-code/mcp.json when requested', async () => {
+      const project = makeProject();
+      const added = await management.addServer(stdioServer('proj', 'node'), {
+        cwd: project,
+        scope: 'workspace',
+      });
+      expect(added.find((entry) => entry.name === 'proj')).toMatchObject({
+        definitionLayer: 'workspace',
+      });
+      expect(
+        ((await readJson(join(project, '.kimi-code', 'mcp.json'))) as { mcpServers: Record<string, unknown> })
+          .mcpServers['proj'],
+      ).toEqual({ transport: 'stdio', command: 'node' });
+      await expect(store.list()).resolves.toEqual([]);
+    });
+
+    it('refuses to write project overrides for an untrusted workspace or plugin entry', async () => {
+      const project = makeProject();
+      await mkdir(join(project, '.git'), { recursive: true });
+      await writeFile(
+        join(project, '.mcp.json'),
+        JSON.stringify({ mcpServers: { shared: { command: 'node' } } }),
+        'utf8',
+      );
+      pluginEntries = [
+        {
+          name: 'plugin-demo:docs',
+          config: { transport: 'http', url: 'https://example.com/mcp' },
+          pluginId: 'demo',
+          serverName: 'docs',
+        },
+      ];
+      trusted = false;
+
+      await expect(
+        management.setServerEnabled('shared', false, { cwd: project }),
+      ).rejects.toMatchObject({ code: ErrorCodes.MCP_SERVER_NOT_FOUND });
+      await expect(
+        management.addServer(stdioServer('proj'), { cwd: project, scope: 'workspace' }),
+      ).rejects.toMatchObject({ code: ErrorCodes.REQUEST_INVALID });
+      await expect(
+        management.setServerEnabled('plugin-demo:docs', false),
+      ).rejects.toMatchObject({ code: ErrorCodes.REQUEST_INVALID });
     });
   });
 

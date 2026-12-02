@@ -1185,6 +1185,99 @@ export type AppMcpAuthBeginResult =
   | { status: 'authorization-required'; flowId: string; authorizationUrl: string }
   | { status: 'already-authorized' };
 
+export type AppMcpTransport = 'stdio' | 'http' | 'sse';
+export type AppMcpRuntimeStatus =
+  | 'pending'
+  | 'connected'
+  | 'failed'
+  | 'disabled'
+  | 'needs-auth'
+  | 'removed';
+export type AppMcpDefinitionLayer = 'user' | 'project-root' | 'workspace' | 'managed' | 'plugin';
+
+export interface AppMcpServerConfigCommon {
+  enabled?: boolean;
+  deferred?: boolean;
+  startupTimeoutMs?: number;
+  toolTimeoutMs?: number;
+  enabledTools?: string[];
+  disabledTools?: string[];
+}
+
+export type AppMcpServerConfigInput = AppMcpServerConfigCommon &
+  (
+    | {
+        transport: 'stdio';
+        command: string;
+        args?: string[];
+        env?: Record<string, string>;
+        cwd?: string;
+        executor?: 'local' | 'kaos';
+        environmentId?: string;
+      }
+    | {
+        transport: 'http' | 'sse';
+        url: string;
+        headers?: Record<string, string>;
+        auth?: 'oauth';
+        bearerTokenEnvVar?: string;
+      }
+  );
+
+export type AppMcpServerConfigData = AppMcpServerConfigCommon &
+  (
+    | {
+        transport: 'stdio';
+        command: string;
+        args?: string[];
+        env?: Record<string, string>;
+        envKeys?: string[];
+        cwd?: string;
+        executor?: 'local' | 'kaos';
+        environmentId?: string;
+      }
+    | {
+        transport: 'http' | 'sse';
+        url: string;
+        headers?: Record<string, string>;
+        headerKeys?: string[];
+        auth?: 'oauth';
+        bearerTokenEnvVar?: string;
+      }
+  );
+
+export interface AppMcpManagedServer {
+  name: string;
+  config: AppMcpServerConfigData;
+  source: 'global' | 'plugin' | 'caller';
+  origin: string;
+  mutable: boolean;
+  definitionLayer?: AppMcpDefinitionLayer;
+  plugin?: { id: string; name: string };
+}
+
+export interface AppMcpToolSummary {
+  name: string;
+  description: string;
+}
+
+export interface AppMcpRuntimeEntry {
+  name: string;
+  transport: AppMcpTransport;
+  status: AppMcpRuntimeStatus;
+  toolCount: number;
+  error?: string;
+  nextRetryAt?: number;
+  tools: AppMcpToolSummary[];
+}
+
+export interface AppMcpServerTestResult {
+  success: boolean;
+  output: string;
+  status?: AppMcpRuntimeStatus;
+  tools?: AppMcpToolSummary[];
+}
+
 export type AppPluginTier = 'official' | 'curated' | 'third-party';
 
 export interface AppPluginMarketplaceEntry {
@@ -1407,6 +1500,14 @@ export interface KimiWebApi {
   installPlugin(input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string }): Promise<AppPluginSummary>;
   setPluginEnabled(pluginId: string, enabled: boolean): Promise<{ ok: true }>;
   removePlugin(pluginId: string): Promise<{ ok: true }>;
+  listMcpServers(options?: { cwd?: string }): Promise<AppMcpManagedServer[]>;
+  listMcpRuntime(options?: { cwd?: string }): Promise<AppMcpRuntimeEntry[]>;
+  addMcpServer(server: AppMcpServerConfigInput & { name: string }, options?: { cwd?: string; scope?: 'user' | 'workspace' }): Promise<AppMcpManagedServer[]>;
+  updateMcpServer(name: string, config: AppMcpServerConfigInput, options?: { cwd?: string }): Promise<AppMcpManagedServer[]>;
+  setMcpServerEnabled(name: string, enabled: boolean, options?: { cwd?: string }): Promise<AppMcpManagedServer[]>;
+  removeMcpServer(name: string, options?: { cwd?: string }): Promise<AppMcpManagedServer[]>;
+  testMcpServer(input: { name?: string; server?: AppMcpServerConfigInput & { name: string }; cwd?: string }): Promise<AppMcpServerTestResult>;
+  reconnectMcpServer(name: string, options?: { cwd?: string }): Promise<AppMcpServerTestResult>;
   getMcpAuthStatuses(options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
   inspectMcpAuthStatuses(locators: AppMcpServerLocator[], options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
   beginMcpAuth(locator: AppMcpServerLocator, options?: { cwd?: string }): Promise<AppMcpAuthBeginResult>;
