@@ -27,7 +27,7 @@ import { restoreTerminalModes } from '#/utils/terminal-restore';
 import { resolveAgentProfileSelection } from './agent-selection';
 import { createTelemetryHarness } from './harness';
 import { resolveAdditionalDirs, resolveLaunchPaths } from './launch-paths';
-import { worktreeFlagOffError, type CLIOptions } from './options';
+import type { CLIOptions } from './options';
 import { initializeCliTelemetry } from './telemetry';
 import { detectNativeInstall } from './update/source';
 
@@ -142,16 +142,8 @@ export async function runShell(
   }
   const config = loadedConfig ?? (await harness.getConfig());
   startupTrace('config:loaded');
-  // Apply the UI locale before the worktree flag check: its error is written
-  // before KimiTUI starts.
+  // Apply the UI locale before the TUI starts.
   setLocale(tuiConfig.locale);
-  if (opts.worktree !== undefined) {
-    const features = await harness.getExperimentalFeatures();
-    if (!features.some((feature) => feature.id === 'worktree' && feature.enabled)) {
-      await harness.close();
-      throw worktreeFlagOffError();
-    }
-  }
   // The launch location is resolved before the TUI so it can render the
   // worktree a resumed session belongs to; -w creation itself happens inside
   // the TUI, after the workspace trust prompt has run.

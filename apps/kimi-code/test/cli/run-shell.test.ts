@@ -8,8 +8,6 @@ import type { createKimiDeviceId as createKimiDeviceIdFn } from '@moonshot-ai/ki
 import { normalize } from 'pathe';
 
 import { runShell, type RunShellChildProcess } from '#/cli/run-shell';
-import { OptionConflictError } from '#/cli/options';
-import { t } from '#/i18n';
 import { resetKimiRegionCache } from '#/utils/region';
 
 import { captureProcessWrite, ExitCalled, mockProcessExit } from '../helpers/process';
@@ -1134,23 +1132,6 @@ describe('runShell', () => {
   });
 
   describe('-w/--worktree', () => {
-    it('rejects -w before starting the TUI while the worktree flag is off', async () => {
-      stubTuiStartup();
-      mocks.harnessGetExperimentalFeatures.mockResolvedValueOnce([{ id: 'worktree', enabled: false }]);
-
-      const failure = await runShell(
-        { ...minimalCliOptions, worktree: 'fix-login' },
-        '1.2.3-test',
-      ).catch((error: unknown) => error);
-      expect(failure).toBeInstanceOf(OptionConflictError);
-      expect((failure as Error).message).toBe(
-        `${t('errorCodes.worktreeDisabled')}. ${t('errorCodes.worktreeDisabledAction')}`,
-      );
-      expect(mocks.harnessClose).toHaveBeenCalledTimes(1);
-      expect(mocks.harnessCreateWorktree).not.toHaveBeenCalled();
-      expect(mocks.kimiTuiConstructor).not.toHaveBeenCalled();
-    });
-
     it('hands the worktree request to the TUI instead of creating it before startup', async () => {
       stubTuiStartup();
       const launchDir = await mkdtemp(join(tmpdir(), 'kimi-shell-worktree-launch-'));
@@ -1159,7 +1140,6 @@ describe('runShell', () => {
         '---\nname: local-agent\ndescription: Local.\n---\n\nPrompt.\n',
       );
       const cwdSpy = jest.spyOn(process, 'cwd').mockReturnValue(launchDir);
-      mocks.harnessGetExperimentalFeatures.mockResolvedValueOnce([{ id: 'worktree', enabled: true }]);
 
       try {
         await runShell(

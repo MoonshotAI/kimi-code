@@ -233,9 +233,11 @@ describe('built-in slash command registry', () => {
     expect(resolveSlashCommandAvailability(command!, '')).toBe('always');
   });
 
-  it('gates the worktree panel behind the worktree experiment', () => {
+  it('registers worktree without an experimental flag and keeps it idle-only', () => {
     const command = findBuiltInSlashCommand('worktree');
-    expect((command as KimiSlashCommand).experimentalFlag).toBe('worktree');
+    expect(command).toBeDefined();
+    expect((command as KimiSlashCommand).experimentalFlag).toBeUndefined();
+    expect(resolveSlashCommandAvailability(command!, '')).toBe('idle-only');
     expect(command?.description).toBe(t('tui.slashCommands.worktree'));
   });
 

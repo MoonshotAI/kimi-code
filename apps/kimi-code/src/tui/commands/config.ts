@@ -1015,9 +1015,6 @@ export async function applyExperimentalFeatureChanges(
     ) {
       host.showNotice(t('tui.messages.experimentalNotifyUserNewSession'));
     }
-    if (changes.some((change) => change.id === 'worktree')) {
-      await host.refreshWorkLocation();
-    }
     if (changes.some((change) => change.id === 'tower')) {
       // TowerFeature assembles its tool/profile contributions once at App
       // scope construction, so a live flag flip cannot install or retract

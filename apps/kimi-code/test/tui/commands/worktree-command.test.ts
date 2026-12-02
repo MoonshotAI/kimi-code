@@ -1,6 +1,5 @@
-import { afterEach, describe, expect, it, mock } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
 
-import { setExperimentalFeatures } from '#/tui/commands/experimental-flags';
 import { dispatchInput, type SlashCommandHost } from '#/tui/commands/dispatch';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
@@ -21,13 +20,8 @@ function makeHost() {
   };
 }
 
-afterEach(() => {
-  setExperimentalFeatures([]);
-});
-
 describe('dispatchInput /worktree', () => {
   it('opens the worktree panel', async () => {
-    setExperimentalFeatures([{ id: 'worktree', enabled: true }]);
     const host = makeHost();
 
     dispatchInput(host as unknown as SlashCommandHost, '/worktree');

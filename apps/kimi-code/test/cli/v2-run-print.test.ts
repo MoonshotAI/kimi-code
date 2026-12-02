@@ -7,7 +7,6 @@ import { join } from 'node:path';
 import { SDKRpcClientV2, type CreatedWorktree } from '@moonshot-ai/kimi-code-sdk';
 import { normalize } from 'pathe';
 
-import { OptionConflictError } from '#/cli/options';
 import { t } from '#/i18n';
 
 import { setEnv, restoreEnvs } from '../helpers/stubs';
@@ -1329,24 +1328,10 @@ describe('runV2Print', () => {
       };
     }
 
-    it('rejects -w with OptionConflictError when the worktree flag is off', async () => {
-      const { app } = makeFakeHarness();
-      mocks.bootstrap.mockReturnValue({ app });
-
-      const failure = await runV2Print(opts({ worktree: 'fix-login' }) as never, '1.2.3-test', {
-        stdout: writer(),
-        stderr: writer(),
-      }).catch((error: unknown) => error);
-      expect(failure).toBeInstanceOf(OptionConflictError);
-    });
-
     it('creates a worktree, runs the trusted setup script, runs the session in its cwd, and reports it', async () => {
       const stdout = writer();
       const stderr = writer();
       const { app, appServices } = makeFakeHarness();
-      (appServices.get(IFlagService) as { enabled: ReturnType<typeof jest.fn> }).enabled.mockReturnValue(
-        true,
-      );
       const created = sampleCreated({ setupScript: '/tmp/repo/.kimi-code/worktree-setup.sh' });
       const createWt = jest
         .spyOn(SDKRpcClientV2.prototype, 'createWorktree')
@@ -1405,9 +1390,6 @@ describe('runV2Print', () => {
       const stdout = writer();
       const stderr = writer();
       const { app, appServices } = makeFakeHarness();
-      (appServices.get(IFlagService) as { enabled: ReturnType<typeof jest.fn> }).enabled.mockReturnValue(
-        true,
-      );
       (
         appServices.get(IProjectInstanceManager) as { acquire: ReturnType<typeof jest.fn> }
       ).acquire.mockResolvedValueOnce({
@@ -1505,9 +1487,6 @@ describe('runV2Print', () => {
       );
       const cwd = jest.spyOn(process, 'cwd').mockReturnValue(launchDir);
       const { app, appServices } = makeFakeHarness();
-      (appServices.get(IFlagService) as { enabled: ReturnType<typeof jest.fn> }).enabled.mockReturnValue(
-        true,
-      );
       const created = sampleCreated({
         repoRoot: launchDir,
         sourceRoot: launchDir,
@@ -1566,9 +1545,6 @@ describe('runV2Print', () => {
 
     it('aborts without creating a worktree when the trust lookup throws', async () => {
       const { app, appServices } = makeFakeHarness();
-      (appServices.get(IFlagService) as { enabled: ReturnType<typeof jest.fn> }).enabled.mockReturnValue(
-        true,
-      );
       (
         appServices.get(IProjectInstanceManager) as { acquire: ReturnType<typeof jest.fn> }
       ).acquire.mockRejectedValueOnce(new Error('trust store unreadable'));
@@ -1595,10 +1571,7 @@ describe('runV2Print', () => {
     });
 
     it('reports the retained worktree path when the setup script fails', async () => {
-      const { app, appServices } = makeFakeHarness();
-      (appServices.get(IFlagService) as { enabled: ReturnType<typeof jest.fn> }).enabled.mockReturnValue(
-        true,
-      );
+      const { app } = makeFakeHarness();
       const created = sampleCreated({
         setupScript: '/tmp/home/worktrees/wd_repo/fix-login/.kimi-code/worktree-setup.sh',
         copiedFiles: [],

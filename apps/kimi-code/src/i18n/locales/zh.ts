@@ -266,8 +266,6 @@ export default {
     workspacePrimaryImmutable: '主目录无法更改',
     workspacePrimaryImmutableAction: '只有托管项目可以更换主目录；请为该文件夹新建或打开另一个项目。',
     // worktree.*
-    worktreeDisabled: 'Worktree 已禁用',
-    worktreeDisabledAction: '启用 worktree 实验开关，或设置 KIMI_CODE_EXPERIMENTAL_WORKTREE=1。',
     worktreeNotGitRepo: '不是 Git 仓库',
     worktreeNotGitRepoAction: '请在 Git 仓库内运行。',
     worktreeNoCommits: '仓库还没有提交',

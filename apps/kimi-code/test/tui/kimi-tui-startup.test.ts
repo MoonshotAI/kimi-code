@@ -3252,7 +3252,6 @@ describe('KimiTUI worktree startup', () => {
       resolveWorkLocation: mock((cwd: string) =>
         Promise.resolve({ cwd, projectRoot: '/tmp/proj-a', isGitRepo: true }),
       ),
-      getExperimentalFeatures: mock(() => Promise.resolve([{ id: 'worktree', enabled: true }])),
     });
     const driver = makeDriver(harness, makeStartupInput({ worktree: '', model: 'k2' })) as unknown as StartupDriver & { start(): Promise<void> };
     const createWorktree = (harness as unknown as { createWorktree: Mock<(input: unknown) => Promise<unknown>> }).createWorktree;

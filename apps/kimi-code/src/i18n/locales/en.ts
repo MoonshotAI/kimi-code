@@ -278,9 +278,6 @@ export default {
     workspacePrimaryImmutableAction:
       'Only managed projects can change their primary directory; create or open another project for this folder.',
     // worktree.*
-    worktreeDisabled: 'Worktrees are disabled',
-    worktreeDisabledAction:
-      'Enable the worktree experimental flag or set KIMI_CODE_EXPERIMENTAL_WORKTREE=1.',
     worktreeNotGitRepo: 'Not a Git repository',
     worktreeNotGitRepoAction: 'Run this from inside a Git repository.',
     worktreeNoCommits: 'Repository has no commits',

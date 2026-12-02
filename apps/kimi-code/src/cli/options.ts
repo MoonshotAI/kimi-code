@@ -75,12 +75,6 @@ export class OptionConflictError extends Error {
   }
 }
 
-export function worktreeFlagOffError(): OptionConflictError {
-  return new OptionConflictError(
-    `${t('errorCodes.worktreeDisabled')}. ${t('errorCodes.worktreeDisabledAction')}`,
-  );
-}
-
 export function validateOptions(
   opts: CLIOptions,
   env: Readonly<Record<string, string | undefined>> = process.env,

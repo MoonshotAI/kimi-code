@@ -32,7 +32,6 @@ import {
   IConfigService,
   IEventBus,
   IEventDispatcher,
-  IFlagService,
   IHostFileSystem,
   IOAuthToolkit,
   IProjectAliases,
@@ -45,7 +44,6 @@ import {
   ITelemetryService,
   PRINT_MAX_TURNS_DEFAULT,
   PRINT_WAIT_CEILING_S_DEFAULT,
-  WORKTREE_FLAG_ID,
   applyPrintModeConfigDefaults,
   createCloudAppender,
   ensureMainAgent,
@@ -128,7 +126,7 @@ import {
 import { createKimiCodeHostIdentity } from '../host-identity';
 
 import { resolveAdditionalDirs, resolveLaunchPaths } from '../launch-paths';
-import { resolveOutputFormat, worktreeFlagOffError } from '../options';
+import { resolveOutputFormat } from '../options';
 import type { CLIOptions, PromptOutputFormat } from '../options';
 import {
   type PromptOutput,
@@ -210,11 +208,6 @@ export async function runV2Print(
       stderr.write(t('tui.statusMessages.warningPrefix', { message: diagnostic.message }) + '\n');
     }
   }
-  if (opts.worktree !== undefined && !services.get(IFlagService).enabled(WORKTREE_FLAG_ID)) {
-    await client.close();
-    throw worktreeFlagOffError();
-  }
-
   let restorePermission = async (): Promise<void> => {};
   let quiesceAgents = async (): Promise<void> => {};
   let releaseQuiescence: (() => void) | undefined;

@@ -4,7 +4,6 @@ import { stripVTControlCharacters } from 'node:util';
 import type { Component, Focusable } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';
-import { setExperimentalFeatures } from '#/tui/commands/experimental-flags';
 import {
   formatWorktreeExit,
   WorktreeExitController,
@@ -84,12 +83,10 @@ afterEach(() => {
   else process.env['HOME'] = savedHome;
   if (savedProfile === undefined) delete process.env['USERPROFILE'];
   else process.env['USERPROFILE'] = savedProfile;
-  setExperimentalFeatures([]);
 });
 
 describe('WorktreeExitController', () => {
   it('stops directly when the session is not in a worktree', async () => {
-    setExperimentalFeatures([{ id: 'worktree', enabled: true }]);
     const { host, controller } = makeHost();
 
     await controller.exit();
@@ -99,17 +96,7 @@ describe('WorktreeExitController', () => {
     expect(host.mountEditorReplacement).not.toHaveBeenCalled();
   });
 
-  it('stops directly when the worktree flag is off', async () => {
-    const { host, controller } = makeHost({ worktree: WORKTREE });
-
-    await controller.exit();
-
-    expect(host.stop).toHaveBeenCalledTimes(1);
-    expect(host.harness.inspectWorktreeRemoval).not.toHaveBeenCalled();
-  });
-
   it('keeps the worktree when the user chooses to keep it', async () => {
-    setExperimentalFeatures([{ id: 'worktree', enabled: true }]);
     const { host, controller, prompt } = makeHost({ worktree: WORKTREE });
 
     const exit = controller.exit();
@@ -129,7 +116,6 @@ describe('WorktreeExitController', () => {
   });
 
   it('stays when the user cancels the leave prompt', async () => {
-    setExperimentalFeatures([{ id: 'worktree', enabled: true }]);
     const { host, controller, prompt } = makeHost({ worktree: WORKTREE });
 
     const exit = controller.exit();
@@ -142,7 +128,6 @@ describe('WorktreeExitController', () => {
   });
 
   it('deletes the worktree on shutdown when the user chooses delete', async () => {
-    setExperimentalFeatures([{ id: 'worktree', enabled: true }]);
     const { host, controller, prompt } = makeHost({ worktree: WORKTREE });
     host.stop.mockImplementation(async () => {
       await controller.finishShutdown();
@@ -170,7 +155,6 @@ describe('WorktreeExitController', () => {
   });
 
   it('keeps the worktree when another window holds it open', async () => {
-    setExperimentalFeatures([{ id: 'worktree', enabled: true }]);
     const { host, controller } = makeHost({ worktree: WORKTREE });
     host.harness.inspectWorktreeRemoval.mockResolvedValueOnce(
       removalCheck({ openSessionIds: ['ses_2'] }),
@@ -184,7 +168,6 @@ describe('WorktreeExitController', () => {
   });
 
   it('records an unchecked outcome when inspection fails', async () => {
-    setExperimentalFeatures([{ id: 'worktree', enabled: true }]);
     const { host, controller } = makeHost({ worktree: WORKTREE, inspectRejects: true });
 
     await controller.exit();
@@ -198,7 +181,6 @@ describe('WorktreeExitController', () => {
   });
 
   it('warns about running work in the leave prompt', async () => {
-    setExperimentalFeatures([{ id: 'worktree', enabled: true }]);
     const { host, controller, prompt } = makeHost({ worktree: WORKTREE });
     host.state.appState.streamingPhase = 'waiting';
     const exit = controller.exit();
