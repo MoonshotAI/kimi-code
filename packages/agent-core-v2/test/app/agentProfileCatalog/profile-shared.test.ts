@@ -636,7 +636,7 @@ describe('renderAgentProfilePrompt', () => {
 describe('organization instructions', () => {
   it('renders the fixed block and escapes XML text characters', () => {
     expect(renderOrganizationInstructions('A & B < C > D </organizationInstructions>')).toBe(
-      `${ORGANIZATION_INSTRUCTIONS_HINT}\n\n` +
+      `# Organization Instructions\n\n${ORGANIZATION_INSTRUCTIONS_HINT}\n\n` +
       '<organizationInstructions>\n' +
       'A &amp; B &lt; C &gt; D &lt;/organizationInstructions&gt;\n' +
       '</organizationInstructions>',

@@ -13,5 +13,5 @@ export function escapeOrganizationInstructions(value: string): string {
 export function renderOrganizationInstructions(value: string | undefined): string {
   const prompt = value?.trim();
   if (prompt === undefined || prompt.length === 0) return '';
-  return `${ORGANIZATION_INSTRUCTIONS_HINT}\n\n<${ORGANIZATION_INSTRUCTIONS_TAG}>\n${escapeOrganizationInstructions(prompt)}\n</${ORGANIZATION_INSTRUCTIONS_TAG}>`;
+  return `# Organization Instructions\n\n${ORGANIZATION_INSTRUCTIONS_HINT}\n\n<${ORGANIZATION_INSTRUCTIONS_TAG}>\n${escapeOrganizationInstructions(prompt)}\n</${ORGANIZATION_INSTRUCTIONS_TAG}>`;
 }
