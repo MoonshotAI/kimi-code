@@ -74,6 +74,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   deleteSession: (title) => `用户删除会话${quote(title)}`,
   archiveSession: (title) => `用户归档会话${quote(title)}`,
   expectSessionBadge: (title, badge) => `检查侧栏里会话${quote(title)}${SESSION_BADGE_WORDS[badge]}`,
+  expectPermissionMenuLayout: (expectation) => `检查权限菜单宽度不超过 ${expectation?.maxWidth ?? (expectation?.fontScale === 'large' ? 485 : expectation?.fontScale === 'xlarge' ? 555 : 416)}px 且说明完整显示在菜单内${expectation?.fontScale && expectation.fontScale !== 'normal' ? `（字号 ${expectation.fontScale}）` : ''}${expectation?.includeChinese ? '，并切到中文验证三种模式下说明均为单行' : ''}`,
   removeWorkspace: () => '用户把工作区从侧栏的项目里移除',
   addWorkspace: () => '用户把同一个文件夹重新加成项目',
   expectSessions: (titles) => `检查会话列表：${titles.map((title) => quote(title)).join('、')}`,

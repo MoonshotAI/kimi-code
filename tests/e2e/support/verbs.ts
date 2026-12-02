@@ -45,6 +45,10 @@ const NO_SESSION_BADGES = {
   tui: 'The terminal UI shows one session at a time; /sessions lists no unread or approval marks.',
   acp: 'An ACP editor keeps its own list of sessions; the agent sends no marks for them.',
 };
+const NO_COMPOSER_MENU_LAYOUT = {
+  tui: 'The terminal UI renders menus as terminal cells rather than positioned DOM popovers with CSS widths.',
+  acp: 'An ACP editor renders its own interface; the agent has no composer menu DOM to measure.',
+};
 const NO_TASK_STOP_OVER_ACP = 'An editor cannot stop one background task over ACP; it can only cancel the whole turn.';
 const NO_PAGE_TO_RELOAD = {
   tui: 'A terminal shows the CLI itself; there is no page to reload.',
@@ -122,6 +126,7 @@ export const VERBS = {
   archiveSession: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
   expectSessions: { on: SURFACES, checksInterface: true },
   expectSessionBadge: { on: ['desktop', 'web'], absentBecause: NO_SESSION_BADGES, checksInterface: true },
+  expectPermissionMenuLayout: { on: ['desktop', 'web'], absentBecause: NO_COMPOSER_MENU_LAYOUT, checksInterface: true },
   removeWorkspace: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: false },
   addWorkspace: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: false },
   compact: { on: SURFACES, checksInterface: false },
@@ -333,6 +338,12 @@ export type WindowSize = 'normal' | 'narrow';
 export type BrowserControl = 'on' | 'off';
 export type PlanModeState = 'on' | 'off';
 
+export interface PermissionMenuLayoutExpectation {
+  readonly maxWidth?: number;
+  readonly includeChinese?: boolean;
+  readonly fontScale?: 'normal' | 'large' | 'xlarge';
+}
+
 export const PERMISSION_MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
   manual: 'Always Ask',
   yolo: 'Ask When Needed',
@@ -379,6 +390,7 @@ interface VerbSignatures {
   archiveSession(title: string): Promise<void>;
   expectSessions(titles: readonly string[]): Promise<void>;
   expectSessionBadge(title: string, badge: SessionBadge): Promise<void>;
+  expectPermissionMenuLayout(expectation?: PermissionMenuLayoutExpectation): Promise<void>;
   removeWorkspace(): Promise<void>;
   addWorkspace(): Promise<void>;
   compact(): Promise<void>;

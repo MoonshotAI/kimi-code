@@ -157,6 +157,7 @@ import SlashMenu from './SlashMenu.vue';
 import ModelQuickMenu from './ModelQuickMenu.vue';
 import ModelQuickSheet from './ModelQuickSheet.vue';
 import { clampModelMenuMaxHeight } from './modelMenuLayout';
+import { PERMISSION_MENU_MAX_WIDTH_CSS, PERMISSION_MENU_MEDIUM_MAX_WIDTH, scalePermissionMenuMaxWidth } from './permissionMenuLayout';
 
 const props = defineProps<{
   variant?: 'full' | 'side-chat';
@@ -2779,6 +2780,7 @@ const PERM_MODES: { mode: PermissionMode; icon: IconName; color: string; labelKe
 
 const menuMeasureRef = ref<HTMLElement | null>(null);
 const permissionDescriptionWidth = ref('');
+const permissionMenuCap = ref(PERMISSION_MENU_MEDIUM_MAX_WIDTH);
 const permissionMenuLeft = ref('');
 const permissionMenuMaxWidth = ref('');
 const permissionMenuMaxHeight = ref('');
@@ -2790,6 +2792,7 @@ function menuDescStyle(width: string): Record<string, string> {
 }
 const permissionMenuStyle = computed<Record<string, string>>(() => ({
   ...menuDescStyle(permissionDescriptionWidth.value),
+  '--composer-perm-menu-max-width': PERMISSION_MENU_MAX_WIDTH_CSS,
   ...(permissionMenuLeft.value ? { left: permissionMenuLeft.value } : {}),
   ...(permissionMenuMaxWidth.value ? { maxWidth: permissionMenuMaxWidth.value } : {}),
   ...(permissionMenuMaxHeight.value ? { maxHeight: permissionMenuMaxHeight.value } : {}),
@@ -2841,12 +2844,26 @@ function measureTextWidth(text: string, style: CSSStyleDeclaration): number {
 }
 
 function measureMenuDescriptions(): void {
-  const probe = menuMeasureRef.value?.querySelector<HTMLElement>('.pd-desc');
-  if (!probe) return;
+  const host = menuMeasureRef.value;
+  const row = host?.querySelector<HTMLElement>('.pd-row');
+  const probe = row?.querySelector<HTMLElement>('.pd-desc');
+  if (!host || !row || !probe) return;
   const style = getComputedStyle(probe);
-  const permissionWidth = Math.max(
-    0,
-    ...PERM_MODES.map((opt) => measureTextWidth(t(opt.descKey), style)),
+  const rowStyle = getComputedStyle(row);
+  const hostStyle = getComputedStyle(host);
+  const menuChrome = (cssPx(hostStyle.getPropertyValue('--space-1')) + cssPx(hostStyle.getPropertyValue('--p-hairline'))) * 2;
+  const rowChrome =
+    cssPx(rowStyle.paddingLeft) +
+    cssPx(rowStyle.paddingRight) +
+    cssPx(rowStyle.columnGap) * 2 +
+    cssPx(hostStyle.getPropertyValue('--p-ic-md')) +
+    cssPx(hostStyle.getPropertyValue('--p-ic-sm'));
+  const cap = scalePermissionMenuMaxWidth(cssPx(style.fontSize));
+  permissionMenuCap.value = cap;
+  const maxDescWidth = Math.max(120, cap - menuChrome - rowChrome);
+  const permissionWidth = Math.min(
+    maxDescWidth,
+    Math.max(0, ...PERM_MODES.map((opt) => measureTextWidth(t(opt.descKey), style))),
   );
   permissionDescriptionWidth.value = permissionWidth > 0 ? `${Math.ceil(permissionWidth)}px` : '';
 }
@@ -2995,6 +3012,7 @@ onUnmounted(() => {
   toolbarLabelObserver = null;
 });
 const { fontScale } = useAppearance();
+watch(fontScale, scheduleMenuDescriptionMeasure);
 const hostSetupId = computed(() => {
   const hostId = client.visibleWorkspace?.value?.hostId;
   if (hostId === undefined || hostsStore().displayState(hostId) !== 'ready') return undefined;
@@ -3220,6 +3238,7 @@ function clampToolbarPopupToViewport(options: {
   menu: HTMLElement | null;
   anchor: HTMLElement | null;
   align: 'left' | 'right' | 'center';
+  maxWidth?: number;
   setOffset: (value: string) => void;
   setMaxWidth: (value: string) => void;
   setMaxHeight: (value: string) => void;
@@ -3240,7 +3259,7 @@ function clampToolbarPopupToViewport(options: {
     const viewportRight = viewportLeft + (vv?.width ?? window.innerWidth);
     const minLeft = Math.min(rect.right, Math.max(rect.left, viewportLeft + margin));
     const maxRight = Math.max(minLeft, Math.min(rect.right, viewportRight - margin));
-    const availableWidth = Math.max(0, Math.floor(maxRight - minLeft));
+    const availableWidth = Math.max(0, Math.floor(Math.min(maxRight - minLeft, options.maxWidth ?? Number.POSITIVE_INFINITY)));
     if (availableWidth > 0) {
       const maxWidthPx = `${availableWidth}px`;
       menu.style.maxWidth = maxWidthPx;
@@ -3296,6 +3315,7 @@ function clampPermissionMenuToViewport(): void {
     menu: menuElement(permDropdownRef.value),
     anchor: permPillRef.value,
     align: 'left',
+    maxWidth: permissionMenuCap.value,
     setOffset: (value) => { permissionMenuLeft.value = value; },
     setMaxWidth: (value) => { permissionMenuMaxWidth.value = value; },
     setMaxHeight: (value) => { permissionMenuMaxHeight.value = value; },
@@ -3366,6 +3386,7 @@ watch(
   [
     thinkingSuffix,
     permissionDescriptionWidth,
+    permissionMenuCap,
     () => status.value?.model,
     () => models.value?.length,
     () => recentModelsSnapshot.value.length,
@@ -3547,7 +3568,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 
       <div ref="toolbarRef" class="toolbar" :inert="composerStatusNote !== undefined || undefined">
         <div ref="menuMeasureRef" class="menu-measure" aria-hidden="true">
-          <span class="pd-desc" />
+          <div class="pd-row"><span class="pd-desc" /></div>
         </div>
 
         <div class="toolbar-left">
@@ -5024,7 +5045,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   z-index: var(--z-dropdown);
   min-width: min(220px, 100%);
   width: max-content;
-  max-width: 100%;
+  max-width: min(var(--composer-perm-menu-max-width, 416px), 100%);
   box-sizing: border-box;
   padding: var(--space-1);
   gap: 1px;
