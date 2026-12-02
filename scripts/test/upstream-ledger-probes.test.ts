@@ -12,6 +12,7 @@ import {
   isVitestSuite,
   leafTestName,
   listCommitFiles,
+  listTouchedPaths,
   loadForkState,
   readBunfigIgnorePatterns,
   runFileCompletenessProbe,
@@ -198,6 +199,12 @@ test('a Vitest-only suite is a skipped outcome, not a failure', () => {
   expect(runnerOutcomes.vitest.skipped).toBe(true);
 });
 
+test('a bunfig-excluded bun:test that runs and fails is not a skip', () => {
+  expect(excludedFailure.ok).toBe(false);
+  expect(excludedFailure.skipped).toBeUndefined();
+  expect(excludedFailure.detail).toContain('test failed');
+});
+
 test('a test probe with two test: halves joined by ; is rejected at write time', () => {
   expect(joinedProbe.exitCode).toBe(1);
   expect(joinedProbe.stderr.toString()).toContain('one probe per row');
@@ -280,13 +287,30 @@ let mergeSha = '';
   commit('fork work', { 'src/fork-only.ts': 'fork\n', 'src/a.ts': 'a-fork\n' });
   commit('fork removes a shared file', { 'src/later-removed.ts': null });
 
-  // A merge, because every PR this audit re-derived is a merge commit and
-  // `git show` prints no diff for one at all.
+  // A merge, because `git show` prints no diff for a merge at all.
   git(['checkout', '-q', '-b', 'side']);
   commit('side work', { 'src/side.ts': 'side\n' });
   git(['checkout', '-q', 'main']);
   git(['merge', '--no-ff', '-qm', 'merge side', 'side']);
   mergeSha = git(['rev-parse', 'HEAD']).trim();
+
+  // Two "evil merges" introduce and then remove a path, each inside the merge
+  // commit itself. A plain `git log --name-only` never lists a merge's paths,
+  // so this only reaches the ever-carried set when the log is merge-aware.
+  git(['checkout', '-q', '-b', 'merge-side2']);
+  commit('side work for the first evil merge', { 'src/side2.ts': 'side2\n' });
+  git(['checkout', '-q', 'main']);
+  git(['merge', '--no-ff', '-qm', 'merge side2', 'merge-side2']);
+  writeFileSync(join(fixture, 'src', 'merge-born.ts'), 'born in the merge\n', 'utf8');
+  git(['add', '-A']);
+  git(['commit', '--amend', '--no-edit']);
+
+  git(['checkout', '-q', '-b', 'merge-side3']);
+  commit('side work for the second evil merge', { 'src/side3.ts': 'side3\n' });
+  git(['checkout', '-q', 'main']);
+  git(['merge', '--no-ff', '-qm', 'merge side3', 'merge-side3']);
+  git(['rm', '-q', 'src/merge-born.ts']);
+  git(['commit', '--amend', '--no-edit']);
 
   mkdirSync(join(fixture, 'tools', 'review'), { recursive: true });
   writeFileSync(
@@ -294,9 +318,32 @@ let mergeSha = '';
     '# deliberate\nsrc/allowlisted.ts\n',
     'utf8',
   );
+
+  // A bunfig-excluded bun:test suite whose named case fails. The exclusion must
+  // not turn a run that executed and failed into a skip.
+  mkdirSync(join(fixture, 'packages', 'failing', 'test'), { recursive: true });
+  writeFileSync(
+    join(fixture, 'packages', 'failing', 'package.json'),
+    JSON.stringify({ name: 'failing', private: true }),
+    'utf8',
+  );
+  writeFileSync(
+    join(fixture, 'packages', 'failing', 'bunfig.toml'),
+    '[test]\npathIgnorePatterns = ["**/*.failing.test.ts"]\n',
+    'utf8',
+  );
+  writeFileSync(
+    join(fixture, 'packages', 'failing', 'test', 'excluded.failing.test.ts'),
+    "import { expect, test } from 'bun:test';\n\ntest('fails under its own assertion', () => {\n  expect(1).toBe(2);\n});\n",
+    'utf8',
+  );
 }
 
 const forkState = loadForkState(fixture, { base, ref: 'HEAD' });
+const excludedFailure = runTestProbe(
+  fixture,
+  'test:packages/failing/test/excluded.failing.test.ts#fails under its own assertion',
+);
 
 afterAll(() => {
   rmSync(fixture, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
@@ -337,6 +384,15 @@ describe('per-PR file completeness', () => {
 
   test('the fork side is unanswerable without a merge base, so it is not a pass', () => {
     expect(loadForkState(fixture)).toBeNull();
+  });
+
+  test('a path introduced only by a merge is still in the ever-carried set', () => {
+    expect(listTouchedPaths(fixture, base)).toContain('src/merge-born.ts');
+
+    const result = classifyCommitFiles([{ status: 'A', path: 'src/merge-born.ts' }], forkState);
+
+    expect(result.removed.map((entry) => entry.path)).toEqual(['src/merge-born.ts']);
+    expect(result.never).toEqual([]);
   });
 
   test('classification separates the two ways a path can be missing', () => {

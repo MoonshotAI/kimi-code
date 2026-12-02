@@ -210,15 +210,25 @@ function verify(rows, onlyBatch) {
     (row) => inScope(row) && (row.verdict === 'ported' || row.verdict === 'equivalent'),
   );
 
+  // An unanswerable gate must not run. Without a merge base there is no file
+  // evidence, so no probe may close an open row and nothing is saved; a save
+  // here would persist promotions the run could not justify.
+  const fork = loadForkState(ROOT);
+  if (fork === null) {
+    process.stdout.write(
+      'FAIL completeness no merge base with upstream/main; run `git fetch upstream main`\n',
+    );
+    process.stdout.write('verify: not run; no merge base means no file evidence\n');
+    process.exit(1);
+  }
+
   const failures = [];
   let probeFailures = 0;
   let historical = 0;
   let skipped = 0;
   let passes = 0;
-  const fork = loadForkState(ROOT);
   const completeness = new Map();
   const completenessOf = (row) => {
-    if (fork === null) return null;
     if (!completeness.has(row.sha)) {
       try {
         completeness.set(row.sha, runFileCompletenessProbe(ROOT, row.sha, fork));
@@ -282,27 +292,20 @@ function verify(rows, onlyBatch) {
     );
   }
 
-  if (fork === null) {
-    failures.push({ label: 'completeness', detail: 'no merge base with upstream/main' });
-    process.stdout.write(
-      'FAIL completeness no merge base with upstream/main; run `git fetch upstream main`\n',
-    );
-  } else {
-    let complete = 0;
-    for (const row of closedRows) {
-      const result = completenessOf(row);
-      if (result.ok) {
-        complete += 1;
-        continue;
-      }
-      const label = `#${row.pr} ${row.cluster}`;
-      failures.push({ label, detail: result.detail });
-      process.stdout.write(`FAIL ${label} completeness: ${result.detail}\n`);
+  let complete = 0;
+  for (const row of closedRows) {
+    const result = completenessOf(row);
+    if (result.ok) {
+      complete += 1;
+      continue;
     }
-    process.stdout.write(
-      `completeness: ${String(closedRows.length)} closed rows, ${String(complete)} carry every file of their PR\n`,
-    );
+    const label = `#${row.pr} ${row.cluster}`;
+    failures.push({ label, detail: result.detail });
+    process.stdout.write(`FAIL ${label} completeness: ${result.detail}\n`);
   }
+  process.stdout.write(
+    `completeness: ${String(closedRows.length)} closed rows, ${String(complete)} carry every file of their PR\n`,
+  );
 
   saveLedger(rows);
   process.stdout.write(

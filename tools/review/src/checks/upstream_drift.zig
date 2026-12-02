@@ -156,9 +156,12 @@ fn additionsAgainstUpstream(
     const range = try std.fmt.allocPrint(alloc, "{s}..HEAD", .{merge_base});
     defer alloc.free(range);
 
+    // `--diff-merges=first-parent`: a plain `git log --name-only` prints no
+    // diff for a merge commit, so a path introduced only by a merge would be
+    // missing here and a carried-then-dropped path would read as never carried.
     const touched = try proc.run(alloc, io, cwd, &.{
         "git", "-c",       "core.quotePath=false",
-        "log",  "--format=", "--name-only", "--no-renames", range,
+        "log",  "--format=", "--diff-merges=first-parent", "--name-only", "--no-renames", range,
     });
     defer alloc.free(touched.stdout);
     defer alloc.free(touched.stderr);
@@ -715,6 +718,83 @@ test "a file this branch carried and then dropped is reported as dropped" {
     defer freeAdditions(alloc, additions);
     try testing.expectEqual(@as(usize, 1), additions.len);
     try testing.expectEqualStrings("ported.txt", additions[0].path);
+    try testing.expectEqual(true, additions[0].dropped);
+}
+
+// A path introduced only by a merge commit is invisible to a plain
+// `git log --name-only`; the ever-carried set must still contain it, or a path
+// the fork carried and dropped would read as never carried.
+test "a path introduced only by a merge is reported as dropped, not never carried" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const alloc = testing.allocator;
+    const io = testing.io;
+
+    try gitSetup(alloc, io, tmp.dir);
+    try writeFileAt(io, tmp.dir, "shared.txt", "shared\n");
+    try gitCommitAll(alloc, io, tmp.dir, "fork point");
+
+    // Upstream adds the path the fork will carry and drop inside merges.
+    const upstream = try proc.run(alloc, io, tmp.dir, &.{ "git", "checkout", "-q", "-b", "upstream-line" });
+    defer alloc.free(upstream.stdout);
+    defer alloc.free(upstream.stderr);
+    try writeFileAt(io, tmp.dir, "merge-born.txt", "upstream version\n");
+    try gitCommitAll(alloc, io, tmp.dir, "upstream adds merge-born");
+    const set_ref = try proc.run(alloc, io, tmp.dir, &.{ "git", "update-ref", "refs/remotes/upstream/main", "HEAD" });
+    defer alloc.free(set_ref.stdout);
+    defer alloc.free(set_ref.stderr);
+    const back = try proc.run(alloc, io, tmp.dir, &.{ "git", "checkout", "-q", "main" });
+    defer alloc.free(back.stdout);
+    defer alloc.free(back.stderr);
+
+    // First evil merge: the merge commit itself adds a path neither parent has.
+    const side_a = try proc.run(alloc, io, tmp.dir, &.{ "git", "checkout", "-q", "-b", "side-a" });
+    defer alloc.free(side_a.stdout);
+    defer alloc.free(side_a.stderr);
+    try writeFileAt(io, tmp.dir, "side-a.txt", "side a\n");
+    try gitCommitAll(alloc, io, tmp.dir, "side a work");
+    const back_a = try proc.run(alloc, io, tmp.dir, &.{ "git", "checkout", "-q", "main" });
+    defer alloc.free(back_a.stdout);
+    defer alloc.free(back_a.stderr);
+    const merge_a = try proc.run(alloc, io, tmp.dir, &.{ "git", "merge", "--no-ff", "-qm", "merge side a", "side-a" });
+    defer alloc.free(merge_a.stdout);
+    defer alloc.free(merge_a.stderr);
+    if (merge_a.exit_code != 0) return error.GitFailed;
+    try writeFileAt(io, tmp.dir, "merge-born.txt", "our port\n");
+    const add_a = try proc.run(alloc, io, tmp.dir, &.{ "git", "add", "-A" });
+    defer alloc.free(add_a.stdout);
+    defer alloc.free(add_a.stderr);
+    const amend_a = try proc.run(alloc, io, tmp.dir, &.{ "git", "commit", "--amend", "--no-edit" });
+    defer alloc.free(amend_a.stdout);
+    defer alloc.free(amend_a.stderr);
+    if (amend_a.exit_code != 0) return error.GitFailed;
+
+    // Second evil merge: the merge commit itself removes the same path, so the
+    // plain log lists it at neither point.
+    const side_b = try proc.run(alloc, io, tmp.dir, &.{ "git", "checkout", "-q", "-b", "side-b" });
+    defer alloc.free(side_b.stdout);
+    defer alloc.free(side_b.stderr);
+    try writeFileAt(io, tmp.dir, "side-b.txt", "side b\n");
+    try gitCommitAll(alloc, io, tmp.dir, "side b work");
+    const back_b = try proc.run(alloc, io, tmp.dir, &.{ "git", "checkout", "-q", "main" });
+    defer alloc.free(back_b.stdout);
+    defer alloc.free(back_b.stderr);
+    const merge_b = try proc.run(alloc, io, tmp.dir, &.{ "git", "merge", "--no-ff", "-qm", "merge side b", "side-b" });
+    defer alloc.free(merge_b.stdout);
+    defer alloc.free(merge_b.stderr);
+    if (merge_b.exit_code != 0) return error.GitFailed;
+    const rm = try proc.run(alloc, io, tmp.dir, &.{ "git", "rm", "-q", "merge-born.txt" });
+    defer alloc.free(rm.stdout);
+    defer alloc.free(rm.stderr);
+    const amend_b = try proc.run(alloc, io, tmp.dir, &.{ "git", "commit", "--amend", "--no-edit" });
+    defer alloc.free(amend_b.stdout);
+    defer alloc.free(amend_b.stderr);
+    if (amend_b.exit_code != 0) return error.GitFailed;
+
+    const additions = try additionsAgainstUpstream(alloc, io, tmp.dir, "refs/remotes/upstream/main");
+    defer freeAdditions(alloc, additions);
+    try testing.expectEqual(@as(usize, 1), additions.len);
+    try testing.expectEqualStrings("merge-born.txt", additions[0].path);
     try testing.expectEqual(true, additions[0].dropped);
 }
 

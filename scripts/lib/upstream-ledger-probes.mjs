@@ -23,9 +23,9 @@ function git(root, args) {
  * for it. Renames are reported as the delete plus the add git records without
  * `-M`, so a path is always classified by its own status.
  *
- * The seven PRs the ledger re-derived are merge commits, and `git show` prints
- * no diff for a merge at all, so `-m --first-parent` is what answers "which
- * files did this PR change".
+ * The seven PRs the ledger re-derived are single-parent commits, but a merge
+ * commit prints no diff for `git show` at all, so `-m --first-parent` answers
+ * "which files did this PR change" for both shapes.
  */
 export function listCommitFiles(root, sha) {
   const result = git(root, [
@@ -181,6 +181,10 @@ export function resolveMergeBase(root, upstreamRef = 'upstream/main') {
 /**
  * Every path this side has touched since the merge base. A deletion names its
  * path too, so a path that appears here existed in this fork at some point.
+ *
+ * `--diff-merges=first-parent`: a plain `git log --name-only` prints no diff for
+ * a merge commit, so a path introduced only by a merge would never be listed and
+ * would read as never carried.
  */
 export function listTouchedPaths(root, base) {
   const result = git(root, [
@@ -188,6 +192,7 @@ export function listTouchedPaths(root, base) {
     'core.quotePath=false',
     'log',
     '--format=',
+    '--diff-merges=first-parent',
     '--name-only',
     '--no-renames',
     `${base}..HEAD`,
@@ -333,23 +338,31 @@ export function runTestProbe(root, probe) {
   );
   const output = `${result.stdout.toString()}${result.stderr.toString()}`;
   if (result.exitCode !== 0) {
-    if (excluded) {
-      return {
-        ok: true,
-        skipped: true,
-        detail: `skipped: ${target} is excluded by the package bunfig pathIgnorePatterns and the override run exited ${result.exitCode}`,
-      };
-    }
-    // A Vitest suite that fails under bun is a runner mismatch, not a verdict
-    // on the port; one that passes under bun is a real pass.
+    const executed = output.includes(name);
+    // A suite that imports a foreign test runner never ran under bun, so its
+    // failure says nothing about the port; one that passes under bun is a real
+    // pass and is handled below.
     if (isVitestSuite(absolute)) {
       return {
         ok: true,
         skipped: true,
-        detail: `skipped: ${path} is a Vitest-only suite and bun exited ${result.exitCode}`,
+        detail: `skipped: ${path} imports a foreign test runner and bun exited ${result.exitCode}`,
       };
     }
-    return { ok: false, detail: `test exited ${result.exitCode}` };
+    // A bunfig exclusion only excuses a run that did not execute the target.
+    // An excluded `bun:test` file that ran and failed must fail here: turning
+    // #4538's deterministic assertion failure into a skip hid a real gap.
+    if (excluded && !executed) {
+      return {
+        ok: true,
+        skipped: true,
+        detail: `skipped: ${target} is excluded by the package bunfig pathIgnorePatterns and the named test did not run (bun exited ${result.exitCode})`,
+      };
+    }
+    return {
+      ok: false,
+      detail: executed ? `test failed: ${name}` : `test exited ${result.exitCode}`,
+    };
   }
   if (!output.includes(name)) return { ok: false, detail: `test name never ran: ${name}` };
   const passed = /(\d+)\s+pass/.exec(output);
