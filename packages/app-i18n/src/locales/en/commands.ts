@@ -1,6 +1,7 @@
 export default {
   new: { desc: 'Create a new session' },
   clear: { desc: 'Clear and start a new session' },
+  sessions: { desc: 'Browse and search sessions (/resume)' },
   login: { desc: 'Sign in to Kimi in the browser' },
   plan: {
     desc: 'Toggle plan mode: /plan [on|off|clear]',
@@ -71,6 +72,7 @@ export default {
     disabled: 'Exited spec mode.',
     inactive: 'Spec mode is not active in this session.',
     statusSummary: 'Spec {id} ({stage}): {progress}',
+    unknownSubcommand: 'Unknown /spec subcommand: {subcmd}',
   },
   helloWorld: {
     desc: 'Structured engineering workflow: /hello-world [on|off|status|next|stage <s>|waive <item>|<task>]',

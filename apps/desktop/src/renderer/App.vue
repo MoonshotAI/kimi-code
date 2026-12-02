@@ -53,7 +53,7 @@ import { MobileTopBar } from '@moonshot-ai/app-components';
 import GlobalFeedbackDialog from './components/feedback/GlobalFeedbackDialog.vue';
 import { DesktopFeedbackKey, useDesktopFeedback, type GlobalFeedbackTarget } from './composables/useDesktopFeedback';
 import type { AppHelloWorldRunItemId, AppHelloWorldStage } from '@moonshot-ai/app-core/api';
-import { copyTextToClipboard, SLASH_COMMANDS } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard, normalizeSlashAlias, SLASH_COMMANDS } from '@moonshot-ai/app-core/lib';
 import MobileSwitcherSheet from './components/mobile/MobileSwitcherSheet.vue';
 import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
@@ -2106,7 +2106,11 @@ async function startHelloWorldTask(task: string, payload: CommandPayload): Promi
 }
 
 async function handleCommand(payload: CommandPayload): Promise<void> {
-  const { cmd, attachments, restoreText, restoreEntries, snapshot, preserveDraft } = payload;
+  const { cmd: rawCmd, attachments, restoreText, restoreEntries, snapshot, preserveDraft } = payload;
+  const cmdSep = rawCmd.indexOf(' ');
+  const rawToken = cmdSep === -1 ? rawCmd : rawCmd.slice(0, cmdSep);
+  const canonicalToken = normalizeSlashAlias(rawToken);
+  const cmd = canonicalToken === rawToken ? rawCmd : `${canonicalToken}${rawCmd.slice(rawToken.length)}`;
   if (cmd === '/compact' || cmd.startsWith('/compact ')) {
     if (!(await passCommandGates(cmd, [], restoreText, restoreEntries, snapshot, preserveDraft))) return;
     const result = client.compact(commandArgumentText(cmd, snapshot) || undefined);
@@ -2164,10 +2168,12 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
           }),
         });
       }
-    } else {
+    } else if (arg === '') {
       const next = !client.specMode.value;
       client.setSpecMode(next);
       client.notify({ severity: 'info', title: t(next ? 'commands.spec.enabled' : 'commands.spec.disabled') });
+    } else {
+      client.notify({ severity: 'warning', title: t('commands.spec.unknownSubcommand', { subcmd: arg }) });
     }
     return;
   }
@@ -2506,6 +2512,10 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     case '/clear':
       setSessionIntent('slash_command');
       handleCreateSession();
+      break;
+    case '/sessions':
+      if (isMobile.value) showMobileSwitcher.value = true;
+      else sidebarRef.value?.openSearch();
       break;
     case '/fork':
       void client.forkSession();

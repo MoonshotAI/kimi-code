@@ -22,6 +22,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/new',             desc: 'commands.new.desc', noArgs: true },
   { name: '/clear',           desc: 'commands.clear.desc', noArgs: true },
   { name: '/reset',           desc: 'commands.clear.desc', noArgs: true },
+  { name: '/sessions',        desc: 'commands.sessions.desc', noArgs: true },
   { name: '/login',           desc: 'commands.login.desc', noArgs: true },
   { name: '/logout',          desc: 'commands.logout.desc', noArgs: true },
   { name: '/plan',            desc: 'commands.plan.desc' },
@@ -70,6 +71,29 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/version',         desc: 'commands.version.desc', noArgs: true },
 ];
 
+export const SLASH_COMMAND_ALIASES: Readonly<Record<string, string>> = {
+  '/reset': '/clear',
+  '/yes': '/yolo',
+  '/config': '/settings',
+  '/subagent-model': '/secondary-model',
+  '/thinking': '/effort',
+  '/providers': '/provider',
+  '/h': '/help',
+  '/?': '/help',
+  '/resume': '/sessions',
+  '/task': '/tasks',
+  '/experimental': '/experiments',
+  '/rename': '/title',
+  '/bug': '/feedback',
+  '/disconnect': '/logout',
+  '/rc': '/remote-control',
+  '/clipboard': '/copy',
+};
+
+export function normalizeSlashAlias(cmd: string): string {
+  return Object.hasOwn(SLASH_COMMAND_ALIASES, cmd) ? (SLASH_COMMAND_ALIASES[cmd] ?? cmd) : cmd;
+}
+
 export const MODE_COMMANDS = {
   '/plan': 'plan',
   '/goal': 'goal',
@@ -108,7 +132,8 @@ export function analyzeLeadingSlashCommand(
   const mapped = typeof input === 'string' ? replaceWithSourceMap(input, trimSpans(input)) : input;
   const found = findLeadingCommand(mapped.text);
   if (!found) return null;
-  const item = items.find((candidate) => candidate.isSkill !== true && candidate.name === found.cmd);
+  const canonicalCmd = normalizeSlashAlias(found.cmd);
+  const item = items.find((candidate) => candidate.isSkill !== true && candidate.name === canonicalCmd);
   if (!item) return null;
   if (item.noArgs === true && found.arg.trim() !== '') return null;
 
@@ -147,7 +172,8 @@ export function matchSlashItem(
   items: ReadonlyArray<SlashCommand>,
   cmd: string,
 ): SlashCommand | undefined {
-  const exact = items.find((item) => item.name === cmd);
+  const canonical = normalizeSlashAlias(cmd);
+  const exact = items.find((item) => item.name === canonical);
   if (exact !== undefined) return exact;
   const prefixed = `/${SKILL_COMMAND_PREFIX}${cmd.slice(1)}`;
   const bareSkill = items.find((item) => item.name === prefixed);

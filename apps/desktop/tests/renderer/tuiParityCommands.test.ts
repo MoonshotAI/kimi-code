@@ -157,4 +157,14 @@ describe('App.vue command wiring', () => {
     expect(start).toContain('client.sendPrompt(');
     expect(start).toContain("client.createPromptEnvelope({ text: task })");
   });
+
+  it('normalizes slash aliases and wires /sessions and /spec unknown-subcommand warning', () => {
+    const body = block('async function handleCommand(payload: CommandPayload): Promise<void> {', "if (cmd === '/compact'");
+    expect(body).toContain('normalizeSlashAlias(rawToken)');
+    const sessionsCase = block("case '/sessions':", "case '/fork':");
+    expect(sessionsCase).toContain('sidebarRef.value?.openSearch()');
+    expect(sessionsCase).toContain('showMobileSwitcher.value = true');
+    const specBlock = block("if (cmd === '/spec' || cmd.startsWith('/spec '))", "if (cmd === '/hello-world'");
+    expect(specBlock).toContain("t('commands.spec.unknownSubcommand', { subcmd: arg })");
+  });
 });

@@ -665,4 +665,47 @@ describe('decideComposerSubmit — Batch 3 TUI parity & plugin commands', () => 
       args: undefined,
     });
   });
+
+  it('normalizes canonical TUI slash command aliases while slicing args by typed length', () => {
+    expect(decideComposerSubmit(input({ text: '/resume', rewritten: '/resume' }))).toMatchObject({
+      kind: 'builtin-command',
+      cmd: '/sessions',
+    });
+    expect(decideComposerSubmit(input({ text: '/resume extra', rewritten: '/resume extra' }))).toMatchObject({
+      kind: 'invalid-command',
+      cmd: '/sessions',
+    });
+    expect(decideComposerSubmit(input({ text: '/rc', rewritten: '/rc' }))).toMatchObject({
+      kind: 'builtin-command',
+      cmd: '/remote-control',
+    });
+    expect(decideComposerSubmit(input({ text: '/yes', rewritten: '/yes' }))).toMatchObject({
+      kind: 'builtin-command',
+      cmd: '/yolo',
+    });
+    expect(decideComposerSubmit(input({ text: '/clipboard', rewritten: '/clipboard' }))).toMatchObject({
+      kind: 'builtin-command',
+      cmd: '/copy',
+    });
+    expect(decideComposerSubmit(input({ text: '/h', rewritten: '/h' }))).toMatchObject({
+      kind: 'builtin-command',
+      cmd: '/help',
+    });
+    expect(decideComposerSubmit(input({ text: '/?', rewritten: '/?' }))).toMatchObject({
+      kind: 'builtin-command',
+      cmd: '/help',
+    });
+    expect(decideComposerSubmit(input({ text: '/rename Sprint Plan', rewritten: '/rename Sprint Plan' }))).toMatchObject({
+      kind: 'builtin-command',
+      cmd: '/title Sprint Plan',
+      historyText: '/rename Sprint Plan',
+      editText: 'Sprint Plan',
+    });
+    expect(decideComposerSubmit(input({ text: '/thinking high', rewritten: '/thinking high' }))).toMatchObject({
+      kind: 'builtin-command',
+      cmd: '/effort high',
+      historyText: '/thinking high',
+      editText: 'high',
+    });
+  });
 });

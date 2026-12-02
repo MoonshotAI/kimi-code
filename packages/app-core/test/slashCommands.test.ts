@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeLeadingSlashCommand, buildSlashItems, filterCommandMatches, filterCommands, matchRanges, matchSlashItem, skillCommandArgs, skillDirectoryName, skillIdentity, skillRefMatches, skillSourceKind, stripSkillPrefix, type SlashCommand } from '../src/lib/slashCommands';
+import { analyzeLeadingSlashCommand, buildSlashItems, filterCommandMatches, filterCommands, matchRanges, matchSlashItem, normalizeSlashAlias, SKILL_COMMAND_PREFIX, SLASH_COMMAND_ALIASES, skillCommandArgs, skillDirectoryName, skillIdentity, skillRefMatches, skillSourceKind, stripSkillPrefix, type SlashCommand } from '../src/lib/slashCommands';
 import { replaceWithSourceMap } from '../src/lib/sourceMappedText';
 
 const passThrough = (item: SlashCommand): string => item.desc;
@@ -465,5 +465,13 @@ describe('buildSlashItems — plugin commands and TUI parity commands', () => {
       sourceKind: 'plugin',
       acceptsInput: true,
     });
+    expect(items.some((i) => i.name === '/sessions')).toBe(true);
+    expect(SKILL_COMMAND_PREFIX).toBe('skill:');
+    expect(SLASH_COMMAND_ALIASES['/resume']).toBe('/sessions');
+    expect(normalizeSlashAlias('/resume')).toBe('/sessions');
+    expect(normalizeSlashAlias('/rc')).toBe('/remote-control');
+    expect(normalizeSlashAlias('/unknown')).toBe('/unknown');
+    expect(matchSlashItem(items, '/resume')?.name).toBe('/sessions');
+    expect(analyzeLeadingSlashCommand('/rename sprint review', items)?.item.name).toBe('/title');
   });
 });

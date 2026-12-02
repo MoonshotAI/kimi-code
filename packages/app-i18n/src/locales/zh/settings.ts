@@ -514,7 +514,7 @@ export default {
     namePlaceholder: 'my-mcp-server',
     transportLabel: '传输协议',
     commandLabel: '启动命令',
-    commandPlaceholder: 'npx -y @modelcontextprotocol/server-filesystem .',
+    commandPlaceholder: "npx -y {'@'}modelcontextprotocol/server-filesystem .",
     argsLabel: '参数（空格分隔）',
     urlLabel: '服务器 URL',
     urlPlaceholder: 'https://example.com/mcp',

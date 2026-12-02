@@ -1,5 +1,5 @@
 
-import { parseSlash, matchSlashItem, buildSlashItems, modeCommandFor, SKILL_COMMAND_PREFIX, stripSkillPrefix, skillIdentity, skillRefMatches, defaultSkillPath, type SlashCommand, type SlashModeCommand } from '@moonshot-ai/app-core/lib';
+import { parseSlash, matchSlashItem, normalizeSlashAlias, buildSlashItems, modeCommandFor, SKILL_COMMAND_PREFIX, stripSkillPrefix, skillIdentity, skillRefMatches, defaultSkillPath, type SlashCommand, type SlashModeCommand } from '@moonshot-ai/app-core/lib';
 import { removeAttachmentLinks, stripAttachmentLinks, type SkillMentionRef } from '@moonshot-ai/app-composer/model';
 import { rewriteInlineLinksForSubmit } from './quoteSelection';
 import type { PromptAttachment } from '../client/types';
@@ -53,8 +53,8 @@ export type SubmitKind =
   | { kind: 'plugin-command'; cmdToken: string; pluginId: string; commandName: string }
   | { kind: 'invalid-command'; cmdToken: string }
   | { kind: 'disabled-command'; cmdToken: string }
-  | { kind: 'builtin-command'; cmdToken: string; noArgs: boolean }
-  | { kind: 'prompt-command'; cmdToken: string; target: 'main' | 'side' }
+  | { kind: 'builtin-command'; cmdToken: string; rawLength?: number; noArgs: boolean }
+  | { kind: 'prompt-command'; cmdToken: string; rawLength?: number; target: 'main' | 'side' }
   | { kind: 'unresolved-skill-command'; cmdToken: string }
   | { kind: 'submit' };
 
@@ -79,8 +79,9 @@ export function decideSubmitKind(input: SubmitKindInput): SubmitKind {
   const bareText = removeAttachmentLinks(trimmed);
   const bareModeCommand = bareText.trim();
 
-  const command = parseSlash(bareText)?.cmd;
-  const controlArg = command === undefined ? '' : bareText.trim().slice(command.length).trim();
+  const rawCommand = parseSlash(bareText)?.cmd;
+  const command = rawCommand === undefined ? undefined : normalizeSlashAlias(rawCommand);
+  const controlArg = rawCommand === undefined ? '' : bareText.trim().slice(rawCommand.length).trim();
   const planControlAllowed = command === '/plan' && (controlArg === 'off' || controlArg === 'clear');
   const swarmControlAllowed = command === '/swarm' && controlArg === 'off';
   const goalControlAllowed =
@@ -111,7 +112,8 @@ export function decideSubmitKind(input: SubmitKindInput): SubmitKind {
   if (trimmed) {
     const extraToken = bareModeCommand.match(/^\/\S+/)?.[0];
     const extra = input.extraBuiltins?.find((item) => item.name === extraToken);
-    const cmdToken = extra?.name ?? parseSlash(bareText)?.cmd;
+    const rawCmdToken = extra?.name ?? parseSlash(bareText)?.cmd;
+    const cmdToken = rawCmdToken === undefined ? undefined : normalizeSlashAlias(rawCmdToken);
     const matched = extra ?? (cmdToken ? matchSlashItem(buildSlashItems(skills, {
       towerEnabled: input.towerEnabled || towerExitAllowed,
       planEnabled: input.planEnabled !== false || planControlAllowed,
@@ -153,7 +155,7 @@ export function decideSubmitKind(input: SubmitKindInput): SubmitKind {
       return { kind: 'skill-activation', skillName: mention.name, skillPath: mention.path || undefined };
     }
 
-    if (cmdToken && matched) {
+    if (rawCmdToken && cmdToken && matched) {
       if (matched.isPluginCommand === true && matched.pluginId && matched.commandName) {
         if (blocked) return { kind: 'noop' };
         return { kind: 'plugin-command', cmdToken, pluginId: matched.pluginId, commandName: matched.commandName };
@@ -162,11 +164,12 @@ export function decideSubmitKind(input: SubmitKindInput): SubmitKind {
         if (blocked) return { kind: 'noop' };
         return { kind: 'skill-command', cmdToken, matched };
       }
+      const rawLength = rawCmdToken.length;
       if (matched.noArgs === true) {
-        if (bareModeCommand.slice(cmdToken.length).trim() !== '') return { kind: 'invalid-command', cmdToken };
-        return { kind: 'builtin-command', cmdToken, noArgs: true };
+        if (bareModeCommand.slice(rawLength).trim() !== '') return { kind: 'invalid-command', cmdToken };
+        return { kind: 'builtin-command', cmdToken, rawLength, noArgs: true };
       }
-      const argument = trimmed.slice(cmdToken.length).trim();
+      const argument = trimmed.slice(rawLength).trim();
       const isGoalPrefixControl =
         cmdToken === '/goal' &&
         (argument === 'replace' ||
@@ -180,9 +183,9 @@ export function decideSubmitKind(input: SubmitKindInput): SubmitKind {
         !COMMAND_CONTROLS[cmdToken]!.includes(argument)
       ) {
         if (blocked) return { kind: 'noop' };
-        return { kind: 'prompt-command', cmdToken, target: cmdToken === '/btw' ? 'side' : 'main' };
+        return { kind: 'prompt-command', cmdToken, rawLength, target: cmdToken === '/btw' ? 'side' : 'main' };
       }
-      return { kind: 'builtin-command', cmdToken, noArgs: false };
+      return { kind: 'builtin-command', cmdToken, rawLength, noArgs: false };
     }
 
     if (cmdToken?.startsWith(`/${SKILL_COMMAND_PREFIX}`)) {
@@ -257,18 +260,20 @@ export function decideComposerSubmit(input: SubmitDecisionInput): SubmitDecision
       if (plan.noArgs) {
         return { kind: 'builtin-command', cmd: plan.cmdToken, leave: leaves(plan.cmdToken), historyText: plan.cmdToken, restoreText: trimmed };
       }
-      const rawArg = rewriteInlineLinksForSubmit(trimmed.slice(plan.cmdToken.length)).trim();
+      const sliceLen = plan.rawLength ?? plan.cmdToken.length;
+      const rawArg = rewriteInlineLinksForSubmit(trimmed.slice(sliceLen)).trim();
       return {
         kind: 'builtin-command',
         cmd: stripAttachmentLinks(rawArg ? `${plan.cmdToken} ${rawArg}` : plan.cmdToken),
         leave: leaves(plan.cmdToken),
         historyText: stripAttachmentLinks(trimmed),
         restoreText: trimmed,
-        editText: stripAttachmentLinks(trimmed.slice(plan.cmdToken.length)).trim(),
+        editText: stripAttachmentLinks(trimmed.slice(sliceLen)).trim(),
       };
     }
     case 'prompt-command': {
-      const promptText = rewriteInlineLinksForSubmit(rewritten.slice(plan.cmdToken.length)).trim();
+      const sliceLen = plan.rawLength ?? plan.cmdToken.length;
+      const promptText = rewriteInlineLinksForSubmit(rewritten.slice(sliceLen)).trim();
       return {
         kind: 'prompt-command',
         cmd: `${plan.cmdToken} ${promptText}`,
@@ -276,7 +281,7 @@ export function decideComposerSubmit(input: SubmitDecisionInput): SubmitDecision
         attachments: assembly.promptAttachments,
         restoreText: trimmed,
         historyText: historyText(),
-        editText: rewritten.slice(plan.cmdToken.length).trim(),
+        editText: rewritten.slice(sliceLen).trim(),
       };
     }
     case 'unresolved-skill-command': {

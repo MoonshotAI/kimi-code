@@ -514,7 +514,7 @@ export default {
     namePlaceholder: 'my-mcp-server',
     transportLabel: 'Transport',
     commandLabel: 'Command',
-    commandPlaceholder: 'npx -y @modelcontextprotocol/server-filesystem .',
+    commandPlaceholder: "npx -y {'@'}modelcontextprotocol/server-filesystem .",
     argsLabel: 'Arguments (space-separated)',
     urlLabel: 'Server URL',
     urlPlaceholder: 'https://example.com/mcp',

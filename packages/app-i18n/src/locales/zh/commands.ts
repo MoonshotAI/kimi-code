@@ -1,6 +1,7 @@
 export default {
   new: { desc: '创建新会话' },
   clear: { desc: '清空并新建会话' },
+  sessions: { desc: '浏览和搜索历史会话（/resume）' },
   login: { desc: '在浏览器中登录 Kimi' },
   plan: {
     desc: '切换计划模式：/plan [on|off|clear]',
@@ -71,6 +72,7 @@ export default {
     disabled: '已退出 Spec 模式。',
     inactive: '当前会话未开启 Spec 模式。',
     statusSummary: 'Spec {id}（{stage}）：{progress}',
+    unknownSubcommand: '未知的 /spec 子命令：{subcmd}',
   },
   helloWorld: {
     desc: '结构化工程交付模式：/hello-world [on|off|status|next|stage <阶段>|waive <项>|<任务>]',
