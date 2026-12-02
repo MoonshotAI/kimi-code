@@ -158,6 +158,10 @@ export class AgentActivityViewer {
       out.push(...message.render(innerWidth));
     }
 
+    while (out.length > 0 && out.at(-1) === '') {
+      out.pop();
+    }
+
     return out;
   }
 

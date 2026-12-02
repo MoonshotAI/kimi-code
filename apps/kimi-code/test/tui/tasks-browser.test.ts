@@ -3,7 +3,9 @@ import { describe, expect, it, mock } from 'bun:test';
 import { type BackgroundTaskInfo } from '@moonshot-ai/kimi-code-sdk';
 
 import { mouse, pastSettlingWindow } from '#test/helpers/mouse';
+import { BackgroundTasksMiniPanel } from '@/tui/components/dialogs/background-tasks-mini';
 import { TasksPanelComponent, type TasksPanelProps } from '@/tui/components/dialogs/tasks-browser';
+import { BackgroundTasksMiniController } from '@/tui/controllers/background-tasks-mini';
 import { SubagentActivityStore } from '@/tui/controllers/subagent-activity-store';
 import type { SubagentActivityRecord } from '@/tui/controllers/subagent-activity-store';
 import { TasksBrowserController } from '@/tui/controllers/tasks-browser';
@@ -625,5 +627,182 @@ describe('TasksPanelComponent — mouse', () => {
       panel.handleMouse(mouse(type, row, undefined, detailColumn));
     }
     expect(onSelect).not.toHaveBeenCalled();
+  });
+});
+
+describe('TasksPanelComponent — tight height and selection sync', () => {
+  it('keeps running agent activity visible on a 16-row panel even with raw fields enabled', () => {
+    const runningAgent = task({
+      taskId: 'agent-tight-1',
+      kind: 'agent',
+      agentId: 'agent-49',
+      subagentType: 'coder',
+      model: 'MiniMax-M78',
+      thinkingEffort: 'max',
+      description: 'Sharpen T bound',
+    });
+    const activity = record({
+      agentId: 'agent-49',
+      agentName: 'coder',
+      description: 'Sharpen T bound',
+      steps: [{ step: 1, textTail: 'Checking proof invariants', toolCalls: [] }],
+      totalSteps: 1,
+    });
+    const panel = makePanel(
+      {
+        tasks: [runningAgent],
+        selectedTaskId: 'agent-tight-1',
+        activity,
+        cwd: 'G:/geba',
+      },
+      16,
+    );
+    panel.handleInput(CTRL_O);
+    const out = strip(panel.render(120).join('\n'));
+    expect(out).toContain('agent-49');
+    expect(out).toContain('Activity');
+    expect(out).toContain('Checking proof invariants');
+    expect(out).toContain('agent-tight-1');
+  });
+
+  it('re-syncs the list cursor when props.selectedTaskId returns to an earlier emitted id', () => {
+    const tasks = [
+      task({ taskId: 'bash-aaaaaaaa', description: 'first task' }),
+      task({ taskId: 'bash-bbbbbbbb', description: 'second task' }),
+    ];
+    const panel = makePanel({
+      tasks,
+      selectedTaskId: 'bash-aaaaaaaa',
+      output: 'first output',
+    });
+    panel.handleInput('\u001B[B');
+    panel.handleInput('\u001B[A');
+    panel.setProps(
+      makeProps({
+        tasks,
+        selectedTaskId: 'bash-bbbbbbbb',
+        output: 'second output',
+      }),
+    );
+    const out = strip(panel.render(120).join('\n'));
+    expect(out).toContain('second task');
+    expect(out).toContain('Output');
+    expect(out).toContain('second output');
+  });
+});
+
+describe('BackgroundTasksMiniController & BackgroundTasksMiniPanel', () => {
+  it('wires live subagent activity and handles Escape, Enter, and Kitty CSI-u keys', async () => {
+    const store = new SubagentActivityStore();
+    const info = task({
+      taskId: 'agent-mini-1',
+      kind: 'agent',
+      agentId: 'agent-mini',
+      subagentType: 'coder',
+      description: 'Verify equivalence',
+      status: 'running',
+    });
+    store.ensureRecord({
+      agentId: 'agent-mini',
+      agentName: 'coder',
+      description: 'Verify equivalence',
+      parentToolCallId: 'tc-mini',
+    });
+    store.applyEvent({
+      type: 'turn.step.started',
+      sessionId: 'sess-1',
+      agentId: 'agent-mini',
+      turnId: 1,
+      step: 1,
+      stepId: 's1',
+    });
+    store.applyEvent({
+      type: 'assistant.delta',
+      sessionId: 'sess-1',
+      agentId: 'agent-mini',
+      turnId: 1,
+      delta: 'Live step output in mini pane',
+    });
+
+    const miniChildren: unknown[] = [];
+    const state = {
+      tasksBrowserMini: undefined as unknown,
+      backgroundTasksMiniContainer: {
+        clear: () => {
+          miniChildren.length = 0;
+        },
+        addChild: (child: unknown) => {
+          miniChildren.push(child);
+        },
+      },
+      dockContainer: undefined,
+      terminal: { rows: 28 },
+      ui: {
+        setFocus: () => {},
+        requestRender: () => {},
+      },
+      editor: {},
+      appState: { availableModels: {} },
+    };
+    const host = {
+      state,
+      backgroundTasks: new Map<string, BackgroundTaskInfo>(),
+      sessionEventHandler: { subAgentEventHandler: { activityStore: store } },
+      session: {
+        listBackgroundTasks: () => Promise.resolve([info]),
+        getBackgroundTaskOutput: () => Promise.resolve(''),
+        workDir: '/repo',
+      },
+      tasksBrowserController: { show: () => Promise.resolve() },
+      showError: mock(),
+      setTasksBrowserMini(value: unknown) {
+        state.tasksBrowserMini = value;
+      },
+    };
+
+    const controller = new BackgroundTasksMiniController(host as never);
+    await controller.show();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const miniState = state.tasksBrowserMini as {
+      component: BackgroundTasksMiniPanel;
+      activity: SubagentActivityRecord | undefined;
+    };
+    expect(miniState.activity?.agentId).toBe('agent-mini');
+    const out = strip(miniState.component.render(120).join('\n'));
+    expect(out).not.toContain('Terminal too small');
+    expect(out).toContain('Activity');
+    expect(out).toContain('Live step output in mini pane');
+
+    controller.repaint();
+    expect(miniState.activity?.agentId).toBe('agent-mini');
+    controller.close();
+
+    const onCancel = mock();
+    const onAmplify = mock();
+    const keyPanel = new BackgroundTasksMiniPanel({
+      tasks: [info],
+      tab: 'all',
+      selectedTaskId: 'agent-mini-1',
+      height: 17,
+      output: undefined,
+      outputLoading: false,
+      activity: miniState.activity,
+      cwd: '/repo',
+      flashMessage: undefined,
+      availableModels: {},
+      onSelect: mock(),
+      onTabChange: mock(),
+      onRefresh: mock(),
+      onCancel,
+      onStop: mock(),
+      onAmplify,
+    });
+    keyPanel.handleInput('\u001B');
+    keyPanel.handleInput('\u001B[113u');
+    expect(onCancel).toHaveBeenCalledTimes(2);
+    keyPanel.handleInput('\r');
+    keyPanel.handleInput('\u001B[97u');
+    expect(onAmplify).toHaveBeenCalledTimes(2);
   });
 });

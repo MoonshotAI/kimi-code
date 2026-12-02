@@ -205,6 +205,72 @@ export function taskDetailSections(
 }
 
 /**
+ * Compact header projection used when the detail pane does not have enough
+ * vertical budget for multi-line narrative headings alongside live streams.
+ */
+export function compactTaskDetailLines(
+  task: BackgroundTaskInfo,
+  context: TaskDetailContext = {},
+  includeRaw = false,
+): string[] {
+  const lines: string[] = [];
+  const headline =
+    task.kind === 'process' ? singleLine(task.command) : singleLine(task.description);
+  const whatTags: string[] = [];
+  if (task.kind === 'agent') {
+    if (task.subagentType !== undefined && task.subagentType.length > 0) {
+      whatTags.push(
+        `${currentTheme.fg('textMuted', t('tui.dialogs.tasksBrowser.labelType'))}: ${currentTheme.fg('accent', task.subagentType)}`,
+      );
+    }
+    const model = context.modelName ?? task.model;
+    if (model !== undefined && model.length > 0) {
+      whatTags.push(
+        `${currentTheme.fg('textMuted', t('tui.dialogs.tasksBrowser.labelModel'))}: ${currentTheme.fg('accent', model)}`,
+      );
+    }
+  }
+  const whatText = currentTheme.fg(
+    'text',
+    headline.length > 0 ? headline : t('tui.dialogs.tasksBrowser.noDescription'),
+  );
+  lines.push(whatTags.length > 0 ? `${whatText} · ${whatTags.join(' · ')}` : whatText);
+
+  const metaParts: string[] = [];
+  if (context.cwd !== undefined && context.cwd.length > 0) {
+    metaParts.push(currentTheme.fg('textDim', context.cwd));
+  }
+  const elapsed = taskElapsedLabel(task);
+  if (elapsed.length > 0) metaParts.push(currentTheme.fg('textMuted', elapsed));
+  if (context.outputBytes !== undefined && context.outputBytes > 0) {
+    metaParts.push(currentTheme.fg('textMuted', formatBytes(context.outputBytes)));
+  }
+  if (metaParts.length > 0) lines.push(metaParts.join(' · '));
+
+  if (isTerminalTaskStatus(task.status)) {
+    const outcomeParts: string[] = [];
+    if (task.kind === 'process' && task.exitCode !== null) {
+      outcomeParts.push(
+        `${currentTheme.fg('textMuted', t('tui.dialogs.tasksBrowser.labelExitCode'))}: ${currentTheme.fg('text', String(task.exitCode))}`,
+      );
+    }
+    if (task.stopReason !== undefined && task.stopReason.length > 0) {
+      outcomeParts.push(
+        `${currentTheme.fg('textMuted', t('tui.dialogs.tasksBrowser.labelReason'))}: ${currentTheme.fg('text', task.stopReason)}`,
+      );
+    }
+    if (outcomeParts.length > 0) lines.push(outcomeParts.join(' · '));
+  }
+
+  if (includeRaw) {
+    const raw = taskRawFields(task);
+    if (raw.lines.length > 0) lines.push(raw.lines.join(' · '));
+  }
+
+  return lines;
+}
+
+/**
  * The noisy identifier fields, hidden by default and revealed by the raw
  * view. The task id is not part of this group — it is demoted to the last
  * line of the detail instead.

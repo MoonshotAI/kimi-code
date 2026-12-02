@@ -10,6 +10,7 @@ import type { CustomEditor } from '../components/editor/custom-editor';
 import type { AppState } from '../types';
 import { isActiveTaskStatus, isTerminalTaskStatus } from '../utils/background-task';
 import type { SessionEventHandler } from './session-event-handler';
+import type { SubagentActivityRecord } from './subagent-activity-store';
 import { TaskPanelController, type TaskPanelState } from './task-panel-controller';
 import { TasksBrowserController } from './tasks-browser';
 
@@ -38,7 +39,15 @@ export type BackgroundTasksMiniState = TaskPanelState & {
   selectedTaskId: string | undefined;
   output: string | undefined;
   outputLoading: boolean;
+  outputRequestId: number;
+  activity: SubagentActivityRecord | undefined;
 };
+
+function miniPanelHeight(terminalRows: number): number {
+  const half = Math.floor(terminalRows * 0.5);
+  if (terminalRows <= 18) return Math.max(4, half);
+  return Math.min(terminalRows - 4, Math.max(17, half));
+}
 
 export class BackgroundTasksMiniController extends TaskPanelController<BackgroundTasksMiniState> {
   private hiddenDockEntries: { component: any; options: Record<string, unknown> }[] = [];
@@ -88,25 +97,21 @@ export class BackgroundTasksMiniController extends TaskPanelController<Backgroun
     this.lastTasks = tasks;
     const visible = this.visibleTasks(tasks, tab);
     this.lastVisibleIds = visible.map((task) => task.taskId);
-    const selectedTaskId = visible[0]?.taskId;
+    const selectedTaskId =
+      visible.find((task) => isActiveTaskStatus(task.status))?.taskId ?? visible[0]?.taskId;
+    const initialActivity = this.activityFor(selectedTaskId);
     const component = new BackgroundTasksMiniPanel({
       tasks,
       tab,
       selectedTaskId,
-      height: Math.floor(state.terminal.rows * 0.5),
+      height: miniPanelHeight(state.terminal.rows),
       output: undefined,
       outputLoading: false,
-      activity: undefined,
+      activity: initialActivity,
       cwd: session.workDir,
       flashMessage: undefined,
       availableModels: state.appState.availableModels,
-      onSelect: (taskId) => this.handleSelect(taskId),
-      onTabChange: (t) => this.handleTabChange(t),
-      onRefresh: () => this.handleRefresh(),
-      onCancel: () => this.close(),
-      onStop: (taskId) => void this.handleStop(taskId),
-      onStopIgnored: () => {},
-      onAmplify: () => this.amplify(),
+      ...this.buildCallbacks(),
     });
 
     const container = state.backgroundTasksMiniContainer;
@@ -145,6 +150,8 @@ export class BackgroundTasksMiniController extends TaskPanelController<Backgroun
       selectedTaskId,
       output: undefined,
       outputLoading: false,
+      outputRequestId: 0,
+      activity: initialActivity,
       flashMessage: undefined,
       flashTimer: undefined,
       pollTimer,
@@ -153,6 +160,12 @@ export class BackgroundTasksMiniController extends TaskPanelController<Backgroun
     if (selectedTaskId !== undefined) {
       void this.loadOutput(selectedTaskId);
     }
+  }
+
+  async refreshOutputViewer(opts: { silent?: boolean } = {}): Promise<void> {
+    const browser = this.host.state.tasksBrowserMini;
+    if (browser === undefined || browser.selectedTaskId === undefined) return;
+    await this.loadOutput(browser.selectedTaskId, opts);
   }
 
   close(): void {
@@ -174,36 +187,21 @@ export class BackgroundTasksMiniController extends TaskPanelController<Backgroun
     state.ui.requestRender(true);
   }
 
-  protected applyTasks(
+  protected async applyTasks(
     browser: BackgroundTasksMiniState,
     tasks: readonly BackgroundTaskInfo[],
-    session: Session,
-  ): void {
-    const { state } = this.host;
+  ): Promise<void> {
     this.lastTasks = tasks;
     const reselected = this.ensureSelection(browser, tasks);
-    browser.component.setProps({
-      tasks,
-      tab: browser.tab,
-      selectedTaskId: browser.selectedTaskId,
-      height: Math.floor(state.terminal.rows * 0.5),
-      output: browser.output,
-      outputLoading: browser.outputLoading,
-      activity: undefined,
-      cwd: session.workDir,
-      flashMessage: browser.flashMessage,
-      availableModels: state.appState.availableModels,
-      onSelect: (taskId) => this.handleSelect(taskId),
-      onTabChange: (tab) => this.handleTabChange(tab),
-      onRefresh: () => this.handleRefresh(),
-      onCancel: () => this.close(),
-      onStop: (taskId) => void this.handleStop(taskId),
-      onStopIgnored: () => {},
-      onAmplify: () => this.amplify(),
-    });
-    state.ui.requestRender();
-    if (reselected && browser.selectedTaskId !== undefined) {
-      void this.loadOutput(browser.selectedTaskId);
+    browser.activity = this.activityFor(browser.selectedTaskId);
+    this.pushProps(tasks);
+    if (browser.selectedTaskId === undefined) return;
+    if (reselected) {
+      await this.loadOutput(browser.selectedTaskId);
+      return;
+    }
+    if (!browser.outputLoading) {
+      await this.loadOutput(browser.selectedTaskId, { silent: true });
     }
   }
 
@@ -239,6 +237,7 @@ export class BackgroundTasksMiniController extends TaskPanelController<Backgroun
     browser.selectedTaskId = next?.taskId;
     browser.output = undefined;
     browser.outputLoading = next !== undefined;
+    browser.activity = this.activityFor(browser.selectedTaskId);
     return true;
   }
 
@@ -249,6 +248,7 @@ export class BackgroundTasksMiniController extends TaskPanelController<Backgroun
     browser.selectedTaskId = taskId;
     browser.output = undefined;
     browser.outputLoading = true;
+    browser.activity = this.activityFor(taskId);
     this.repaint();
     void this.loadOutput(taskId);
   }
@@ -287,52 +287,103 @@ export class BackgroundTasksMiniController extends TaskPanelController<Backgroun
     }
   }
 
-  private async loadOutput(taskId: string): Promise<void> {
+  private async loadOutput(taskId: string, opts: { silent?: boolean } = {}): Promise<void> {
     const { state } = this.host;
     const browser = state.tasksBrowserMini;
     if (browser === undefined || browser.selectedTaskId !== taskId) return;
     const session = this.host.session;
-    if (session === undefined) return;
+    if (session === undefined) {
+      browser.outputLoading = false;
+      this.repaint();
+      return;
+    }
+
+    const requestId = ++browser.outputRequestId;
+    if (!opts.silent) {
+      browser.outputLoading = true;
+      this.repaint();
+    }
     try {
       const output = await session.getBackgroundTaskOutput(taskId, { tail: 2000 });
       const current = state.tasksBrowserMini;
       if (current === undefined || current !== browser) return;
+      if (current.outputRequestId !== requestId) return;
       if (current.selectedTaskId !== taskId) return;
+      if (current.output === output) {
+        current.outputLoading = false;
+        if (!opts.silent) this.repaint();
+        return;
+      }
       current.output = output;
       current.outputLoading = false;
-    } catch {
+      this.repaint();
+    } catch (error) {
       const current = state.tasksBrowserMini;
       if (current === undefined || current !== browser) return;
+      if (current.outputRequestId !== requestId) return;
       if (current.selectedTaskId !== taskId) return;
+      if (!opts.silent) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.flash(t('tui.messages.tasksOutputRefreshFailed', { message }));
+      }
       current.output = '';
       current.outputLoading = false;
+      if (!opts.silent) this.repaint();
     }
-    this.repaint();
   }
 
-  protected repaint(): void {
+  repaint(): void {
+    const browser = this.host.state.tasksBrowserMini;
+    if (browser === undefined) return;
+    const tasks = this.mergeTasksForRepaint(this.host.backgroundTasks, this.lastTasks);
+    this.lastTasks = tasks;
+    this.ensureSelection(browser, tasks);
+    browser.activity = this.activityFor(browser.selectedTaskId);
+    this.pushProps(tasks);
+  }
+
+  private pushProps(tasks: readonly BackgroundTaskInfo[]): void {
     const browser = this.host.state.tasksBrowserMini;
     if (browser === undefined) return;
     browser.component.setProps({
-      tasks: [...this.host.backgroundTasks.values()],
+      tasks,
       tab: browser.tab,
       selectedTaskId: browser.selectedTaskId,
-      height: Math.floor(this.host.state.terminal.rows * 0.5),
+      height: miniPanelHeight(this.host.state.terminal.rows),
       output: browser.output,
       outputLoading: browser.outputLoading,
-      activity: undefined,
+      activity: browser.activity,
       cwd: this.host.session?.workDir,
       flashMessage: browser.flashMessage,
       availableModels: this.host.state.appState.availableModels,
-      onSelect: (taskId) => this.handleSelect(taskId),
-      onTabChange: (tab) => this.handleTabChange(tab),
-      onRefresh: () => this.handleRefresh(),
-      onCancel: () => this.close(),
-      onStop: (taskId) => void this.handleStop(taskId),
-      onStopIgnored: () => {},
-      onAmplify: () => this.amplify(),
+      ...this.buildCallbacks(),
     });
     this.host.state.ui.requestRender();
+  }
+
+  private activityFor(taskId: string | undefined): SubagentActivityRecord | undefined {
+    return this.resolveActivity(
+      taskId,
+      this.host.backgroundTasks,
+      this.lastTasks,
+      this.host.sessionEventHandler.subAgentEventHandler.activityStore,
+    );
+  }
+
+  private buildCallbacks() {
+    return {
+      onSelect: (taskId: string) => this.handleSelect(taskId),
+      onTabChange: (tab: TasksTab) => this.handleTabChange(tab),
+      onRefresh: () => this.handleRefresh(),
+      onCancel: () => this.close(),
+      onStop: (taskId: string) => void this.handleStop(taskId),
+      onStopIgnored: (taskId: string, reason: 'terminal') => {
+        if (reason === 'terminal') {
+          this.flash(t('tui.messages.tasksAlreadyTerminal', { taskId }));
+        }
+      },
+      onAmplify: () => this.amplify(),
+    };
   }
 
   private amplify(): void {

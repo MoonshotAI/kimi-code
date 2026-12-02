@@ -9,6 +9,8 @@ import type {
 import { log } from '@moonshot-ai/kimi-code-sdk';
 import type { Component, Focusable } from '@moonshot-ai/pi-tui';
 
+import type { BackgroundTasksMiniController } from './background-tasks-mini';
+
 /** Narrowed event shapes consumed by the private handlers below. */
 type StatusUpdatedEvent = Extract<Event, { type: 'agent.status.updated' }>;
 type TurnStartedEvent = Extract<Event, { type: 'turn.started' }>;
@@ -183,6 +185,7 @@ export interface SessionEventHost {
   handlePromptPredictionIdle?(): void;
   readonly btwPanelController: BtwPanelController;
   readonly tasksBrowserController: TasksBrowserController;
+  readonly backgroundTasksMiniController?: BackgroundTasksMiniController;
 }
 
 /**
@@ -1550,6 +1553,9 @@ export class SessionEventHandler {
     if (state.tasksBrowser?.selectedTaskId === info.taskId) {
       void this.host.tasksBrowserController.refreshOutputViewer({ silent: true });
     }
+    if (state.tasksBrowserMini?.selectedTaskId === info.taskId) {
+      void this.host.backgroundTasksMiniController?.refreshOutputViewer({ silent: true });
+    }
 
     const isTerminal =
       info.status === 'completed' ||
@@ -1565,11 +1571,13 @@ export class SessionEventHandler {
         this.host.streamingUI.markSubagentBackgrounded(info.agentId);
         this.syncBackgroundTaskBadge();
         this.host.tasksBrowserController.repaint();
+        this.host.backgroundTasksMiniController?.repaint();
         return;
       }
       this.appendBackgroundTaskEntry(info);
       this.syncBackgroundTaskBadge();
       this.host.tasksBrowserController.repaint();
+      this.host.backgroundTasksMiniController?.repaint();
       return;
     }
 
@@ -1608,6 +1616,7 @@ export class SessionEventHandler {
       }
       this.syncBackgroundTaskBadge();
       this.host.tasksBrowserController.repaint();
+      this.host.backgroundTasksMiniController?.repaint();
       return;
     }
 
@@ -1615,6 +1624,7 @@ export class SessionEventHandler {
       this.syncBackgroundTaskBadge();
     }
     this.host.tasksBrowserController.repaint();
+    this.host.backgroundTasksMiniController?.repaint();
   }
 
   private appendBackgroundTaskEntry(info: BackgroundTaskInfo): TranscriptEntry {

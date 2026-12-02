@@ -1,8 +1,10 @@
 import type { BackgroundTaskInfo, ModelAlias } from '@moonshot-ai/kimi-code-sdk';
-import { Container, Text, type Focusable } from '@moonshot-ai/pi-tui';
+import { Container, Key, matchesKey, Text, type Focusable } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';
+import type { SubagentActivityRecord } from '#/tui/controllers/subagent-activity-store';
 import { currentTheme } from '#/tui/theme';
+import { printableChar } from '#/tui/utils/printable-key';
 
 import { TasksPanelComponent, type TasksPanelProps, type TasksTab } from './tasks-browser';
 
@@ -13,7 +15,7 @@ export interface BackgroundTasksMiniProps {
   readonly height: number;
   readonly output: string | undefined;
   readonly outputLoading: boolean;
-  readonly activity: unknown;
+  readonly activity: SubagentActivityRecord | undefined;
   readonly cwd: string | undefined;
   readonly flashMessage: string | undefined;
   readonly availableModels: Record<string, ModelAlias>;
@@ -55,12 +57,12 @@ export class BackgroundTasksMiniPanel extends Container implements Focusable {
   }
 
   handleInput(data: string): void {
-    const k = data.toLowerCase();
-    if (k === 'q' || k === 'escape') {
+    const k = printableChar(data).toLowerCase();
+    if (matchesKey(data, Key.escape) || k === 'q') {
       this.props.onCancel();
       return;
     }
-    if (k === 'a' || k === 'enter') {
+    if (matchesKey(data, Key.enter) || k === 'a') {
       this.props.onAmplify();
       return;
     }
@@ -97,6 +99,6 @@ export class BackgroundTasksMiniPanel extends Container implements Focusable {
       onCancel: props.onCancel,
       onStop: props.onStop,
       onStopIgnored: props.onStopIgnored,
-    } as TasksPanelProps;
+    };
   }
 }

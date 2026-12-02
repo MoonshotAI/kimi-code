@@ -3,6 +3,8 @@ import type { Component, TUI } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';
 
+import type { SubagentActivityRecord, SubagentActivityStore } from './subagent-activity-store';
+
 export interface TaskPanelState {
   flashMessage: string | undefined;
   flashTimer: NodeJS.Timeout | undefined;
@@ -76,5 +78,35 @@ export abstract class TaskPanelController<State extends TaskPanelState> {
       this.repaint();
     }, durationMs);
     this.repaint();
+  }
+
+  protected resolveActivity(
+    taskId: string | undefined,
+    backgroundTasks: ReadonlyMap<string, BackgroundTaskInfo>,
+    fallbackTasks: readonly BackgroundTaskInfo[],
+    activityStore: SubagentActivityStore,
+  ): SubagentActivityRecord | undefined {
+    if (taskId === undefined) return undefined;
+    const info =
+      backgroundTasks.get(taskId) ?? fallbackTasks.find((task) => task.taskId === taskId);
+    if (info?.kind !== 'agent' || info.agentId === undefined) return undefined;
+    return activityStore.get(info.agentId);
+  }
+
+  protected mergeTasksForRepaint(
+    backgroundTasks: ReadonlyMap<string, BackgroundTaskInfo>,
+    lastTasks: readonly BackgroundTaskInfo[],
+  ): readonly BackgroundTaskInfo[] {
+    if (lastTasks.length === 0) return [...backgroundTasks.values()];
+    const seen = new Set<string>();
+    const merged: BackgroundTaskInfo[] = [];
+    for (const task of lastTasks) {
+      merged.push(backgroundTasks.get(task.taskId) ?? task);
+      seen.add(task.taskId);
+    }
+    for (const task of backgroundTasks.values()) {
+      if (!seen.has(task.taskId)) merged.push(task);
+    }
+    return merged;
   }
 }

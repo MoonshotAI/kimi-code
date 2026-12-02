@@ -31,6 +31,7 @@ import { SELECT_POINTER } from '#/tui/constant/symbols';
 import type { SubagentActivityRecord } from '#/tui/controllers/subagent-activity-store';
 import { currentTheme } from '#/tui/theme';
 import {
+  compactTaskDetailLines,
   isActiveTaskStatus,
   isTerminalTaskStatus,
   taskDetailSections,
@@ -157,6 +158,9 @@ export class TasksPanelComponent extends Container implements Focusable {
   }
 
   setProps(next: TasksPanelProps): void {
+    if (next.selectedTaskId !== this.props.selectedTaskId) {
+      this.emittedTaskId = undefined;
+    }
     this.props = next;
     this.activityViewer.setProps({
       record: next.activity,
@@ -393,14 +397,16 @@ export class TasksPanelComponent extends Container implements Focusable {
 
     const bodyHeight = Math.max(1, height - CHROME_ROWS - 1);
     if (this.detailOpen) {
+      const chrome = this.renderDetailChrome(width);
+      const detailBodyHeight = Math.max(1, height - chrome.length - 2);
       const task = this.selectedTask();
       const detailLines =
         task === undefined
           ? [currentTheme.fg('textMuted', t('tui.dialogs.tasksBrowser.noTaskSelected'))]
-          : this.renderDetail(width, bodyHeight);
+          : this.renderDetail(width, detailBodyHeight);
       const out: string[] = [
         currentTheme.fg('primary', '─'.repeat(width)),
-        ...this.renderDetailChrome(width),
+        ...chrome,
         ...detailLines,
         currentTheme.fg('primary', '─'.repeat(width)),
       ];
@@ -576,22 +582,29 @@ export class TasksPanelComponent extends Container implements Focusable {
     const nextIds = items.map((t) => t.taskId).join(',');
     const selectedId = this.props.selectedTaskId;
     const listSelectedId = current?.selected()?.taskId;
-    // A selection the panel itself reported is not an external change — only
-    // a selection the controller made on its own moves the cursor back.
+    if (this.emittedTaskId !== undefined && selectedId === this.emittedTaskId) {
+      this.emittedTaskId = undefined;
+    }
+    // A selection the panel itself reported is not an external change while
+    // props still catch up; once props agree (or the controller moved
+    // elsewhere), sync the list cursor back to props.selectedTaskId.
     const selectionMoved =
       selectedId !== undefined &&
       selectedId !== listSelectedId &&
-      selectedId !== this.emittedTaskId;
+      listSelectedId !== this.emittedTaskId;
     if (current !== undefined && currentIds === nextIds && !selectionMoved) {
       return;
     }
     const index = selectedId === undefined ? -1 : items.findIndex((t) => t.taskId === selectedId);
+    const prevIndex =
+      listSelectedId === undefined ? -1 : items.findIndex((t) => t.taskId === listSelectedId);
     this.list = new SearchableList<BackgroundTaskInfo>({
       items,
       toSearchText: taskRowText,
       searchable: false,
       pageSize: LIST_PAGE_SIZE,
-      initialIndex: index >= 0 ? index : (current?.view().selectedIndex ?? 0),
+      initialIndex:
+        index >= 0 ? index : prevIndex >= 0 ? prevIndex : (current?.view().selectedIndex ?? 0),
     });
   }
 
@@ -650,12 +663,13 @@ export class TasksPanelComponent extends Container implements Focusable {
       return out;
     }
 
-    const lines: string[] = [];
+    const blocks = this.streamBlocks(task);
     const context: TaskDetailContext = {
       cwd: this.props.cwd,
       outputBytes: this.outputBytes(),
       modelName: this.modelName(task),
     };
+    const lines: string[] = [];
     for (const section of taskDetailSections(task, context)) {
       lines.push(section.label);
       for (const line of section.lines) lines.push(indent(line));
@@ -667,12 +681,16 @@ export class TasksPanelComponent extends Container implements Focusable {
         for (const line of raw.lines) lines.push(indent(line));
       }
     }
-    const blocks = this.streamBlocks(task);
+    if (blocks.length > 0 && height - lines.length - 1 < 3) {
+      lines.length = 0;
+      lines.push(...compactTaskDetailLines(task, context, this.rawView));
+    }
     // The task id is demoted to the very last line of the detail, so one row
     // is reserved for it before the streams claim the rest.
     const remaining = Math.max(0, height - lines.length - 1);
-    const budgets = this.streamBudgets(blocks, remaining);
-    blocks.forEach((block, index) => {
+    const visibleBlocks = this.fitStreamBlocks(blocks, remaining);
+    const budgets = this.streamBudgets(visibleBlocks, remaining);
+    visibleBlocks.forEach((block, index) => {
       const budget = budgets[index] ?? 0;
       if (budget <= 0) return;
       lines.push(
@@ -699,6 +717,34 @@ export class TasksPanelComponent extends Container implements Focusable {
     if (!this.streamsInSync(task)) return [];
     if (task.kind !== 'agent') return ['output'];
     return isActiveTaskStatus(task.status) ? ['activity', 'output'] : ['output', 'activity'];
+  }
+
+  /**
+   * When vertical space cannot give two streams at least a label + body line
+   * each, drop an empty secondary stream so the active one stays readable.
+   */
+  private fitStreamBlocks(
+    blocks: readonly ('activity' | 'output')[],
+    remaining: number,
+  ): readonly ('activity' | 'output')[] {
+    if (remaining <= 0 || blocks.length <= 1 || remaining >= blocks.length * 2) return blocks;
+    if (
+      blocks[0] === 'activity' &&
+      blocks[1] === 'output' &&
+      this.outputLines.length === 0 &&
+      !this.props.outputLoading
+    ) {
+      return ['activity'];
+    }
+    if (
+      blocks[0] === 'output' &&
+      blocks[1] === 'activity' &&
+      this.props.activity === undefined &&
+      (this.outputLines.length > 0 || this.props.outputLoading)
+    ) {
+      return ['output'];
+    }
+    return blocks;
   }
 
   /**

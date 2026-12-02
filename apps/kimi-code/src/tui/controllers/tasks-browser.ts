@@ -144,7 +144,11 @@ export class TasksBrowserController extends TaskPanelController<TasksBrowserStat
   repaint(): void {
     const browser = this.host.state.tasksBrowser;
     if (browser === undefined) return;
-    this.pushProps([...this.host.backgroundTasks.values()]);
+    const tasks = this.mergeTasksForRepaint(this.host.backgroundTasks, this.lastTasks);
+    this.lastTasks = tasks;
+    this.ensureSelection(browser, tasks);
+    browser.activity = this.activityFor(browser.selectedTaskId);
+    this.pushProps(tasks);
   }
 
   /** Re-read the captured output of the selected task. */
@@ -247,10 +251,12 @@ export class TasksBrowserController extends TaskPanelController<TasksBrowserStat
 
   /** The in-memory activity of the selected agent task, when this session holds one. */
   private activityFor(taskId: string | undefined) {
-    if (taskId === undefined) return undefined;
-    const info = this.host.backgroundTasks.get(taskId);
-    if (info?.kind !== 'agent' || info.agentId === undefined) return undefined;
-    return this.host.sessionEventHandler.subAgentEventHandler.activityStore.get(info.agentId);
+    return this.resolveActivity(
+      taskId,
+      this.host.backgroundTasks,
+      this.lastTasks,
+      this.host.sessionEventHandler.subAgentEventHandler.activityStore,
+    );
   }
 
   private buildCallbacks(): {
