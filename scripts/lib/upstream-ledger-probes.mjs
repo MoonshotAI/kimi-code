@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 
 /**
@@ -477,4 +477,282 @@ export function applyProbeOutcome(row, completeness, detail, today) {
   row.evidence = detail || '-';
   row.updated = today;
   return true;
+}
+
+/**
+ * The release line the main ledger cannot see.
+ *
+ * `upstream-ledger --refresh` reads `upstream/main ^main`, so a commit that only
+ * ever existed on a `@moonshot-ai/kimi-code@<version>` release branch is never
+ * enumerated and never gets a row. The release ledger closes that gap: one row
+ * per release-only commit the main ledger does not already track, with the
+ * release versions that reach it recorded in a twelfth `tags` column.
+ *
+ * The functions below are the testable half of both entries: `--release-refresh`
+ * and `--release-verify` only read and write files, print, and exit.
+ */
+const RELEASE_TAG_PREFIX = '@moonshot-ai/kimi-code@';
+
+/** The release line the fork tracks: 2.6.0 is where the release branch diverged. */
+export const RELEASE_VERSIONS = [
+  '2.6.0',
+  '2.6.1',
+  '2.6.2',
+  '2.6.3',
+  '2.7.0',
+  '2.7.1',
+  '2.7.2',
+  '2.7.3',
+  '2.8.0',
+  '2.8.1',
+];
+
+/** The main ledger's columns, in its order, plus the release line's tag list. */
+export const RELEASE_LEDGER_COLUMNS = [
+  'pr',
+  'sha',
+  'title',
+  'cluster',
+  'verdict',
+  'probe',
+  'evidence',
+  'batch_done',
+  'approved_by',
+  'updated',
+  'files',
+  'tags',
+];
+
+/**
+ * Read a tab-separated ledger.
+ *
+ * A missing file is an empty ledger; a header that does not match `columns`, or
+ * a line with the wrong field count, is an error rather than a silently partial
+ * read, because both would hide rows from the verify gate.
+ *
+ * @param {string} path
+ * @param {string[]} columns
+ * @returns {Array<Record<string, string>>}
+ */
+export function readTsvLedger(path, columns) {
+  if (!existsSync(path)) return [];
+  const lines = readFileSync(path, 'utf8')
+    .split('\n')
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) return [];
+  const header = lines[0].split('\t');
+  if (header.join('\t') !== columns.join('\t')) {
+    throw new Error(`${path} header does not match the ${columns.length} documented columns`);
+  }
+  return lines.slice(1).map((line, index) => {
+    const fields = line.split('\t');
+    if (fields.length !== columns.length) {
+      throw new Error(`${path} line ${index + 2} has ${fields.length} fields, expected ${columns.length}`);
+    }
+    const row = {};
+    columns.forEach((column, position) => {
+      row[column] = fields[position];
+    });
+    return row;
+  });
+}
+
+/**
+ * Write a tab-separated ledger. A field carrying a tab or a newline would split
+ * its own row, so it fails instead of writing a file the reader cannot parse.
+ *
+ * @param {string} path
+ * @param {Array<Record<string, string>>} rows
+ * @param {string[]} columns
+ */
+export function writeTsvLedger(path, rows, columns) {
+  const lines = [columns.join('\t')];
+  for (const row of rows) {
+    lines.push(
+      columns
+        .map((column) => {
+          const value = row[column] ?? '';
+          if (value.includes('\t') || value.includes('\n')) {
+            throw new Error(`field ${column} of ${row.sha} contains a tab or newline`);
+          }
+          return value;
+        })
+        .join('\t'),
+    );
+  }
+  writeFileSync(path, `${lines.join('\n')}\n`, 'utf8');
+}
+
+/**
+ * One commit's row on the release line.
+ *
+ * `pr` is only the parenthesised PR number a squash-merged subject ends with.
+ * A release commit often ends with a number that is not its PR (a changeset
+ * note naming two PRs), and reading that as the PR would match the wrong main
+ * row, so the bare `#NNNN` form is not accepted here.
+ */
+export function releasePrOf(subject) {
+  const match = /\(#(\d+)\)\s*$/.exec(subject);
+  return match === null ? '-' : match[1];
+}
+
+export function releaseTitleOf(subject) {
+  return subject.replace(/\s*\(#\d+\)\s*$/, '').slice(0, 80);
+}
+
+/**
+ * Make the tracked release tags resolvable before enumeration.
+ *
+ * `git fetch --tags` cannot be used here: this fork carries locally repointed
+ * tags, so a bulk tag fetch aborts with "would clobber existing tag", and
+ * force-updating a tag a reviewed row rests on is worse than keeping it. Only a
+ * tag that is missing locally is fetched, one at a time, which is what lets
+ * `--release-refresh` run on a checkout that has no release tags yet.
+ *
+ * @param {string} root
+ * @param {{versions?: string[], remote?: string}} [options]
+ */
+export function ensureReleaseTags(root, options = {}) {
+  const versions = options.versions ?? RELEASE_VERSIONS;
+  const remote = options.remote ?? 'upstream';
+  for (const version of versions) {
+    const tag = `${RELEASE_TAG_PREFIX}${version}`;
+    const ref = `refs/tags/${tag}`;
+    if (git(root, ['show-ref', '--verify', '--quiet', ref]).code === 0) continue;
+    const fetched = git(root, ['fetch', '--quiet', remote, 'tag', tag]);
+    if (fetched.code !== 0) {
+      const detail = fetched.stderr.trim();
+      const reason = detail === '' ? `exit ${fetched.code}` : detail;
+      throw new Error(`git fetch ${remote} tag ${tag} failed: ${reason}`);
+    }
+  }
+}
+
+/**
+ * The union of `git log --no-merges <tag> ^<upstreamRef>` over the tracked
+ * release versions, deduped by commit sha and carrying every version that
+ * reaches the commit.
+ *
+ * @param {string} root
+ * @param {{versions?: string[], upstreamRef?: string}} [options]
+ * @returns {Array<{sha: string, subject: string, tags: string[]}>}
+ */
+export function listReleaseOnlyCommits(root, options = {}) {
+  const versions = options.versions ?? RELEASE_VERSIONS;
+  const upstreamRef = options.upstreamRef ?? 'upstream/main';
+  const bySha = new Map();
+  for (const version of versions) {
+    const tag = `${RELEASE_TAG_PREFIX}${version}`;
+    const result = git(root, ['log', '--no-merges', '--format=%H%x1f%s', tag, `^${upstreamRef}`]);
+    if (result.code !== 0) {
+      throw new Error(`git log ${tag} ^${upstreamRef} failed: ${result.stderr.trim()}`);
+    }
+    for (const line of result.stdout.split('\n')) {
+      if (line === '') continue;
+      const separator = line.indexOf('\u001F');
+      if (separator === -1) continue;
+      const sha = line.slice(0, separator);
+      const subject = line.slice(separator + 1);
+      let commit = bySha.get(sha);
+      if (commit === undefined) {
+        commit = { sha, subject, tags: [] };
+        bySha.set(sha, commit);
+      }
+      if (!commit.tags.includes(version)) commit.tags.push(version);
+    }
+  }
+  return [...bySha.values()].toSorted((left, right) => left.sha.localeCompare(right.sha));
+}
+
+/**
+ * Merge a row's existing tag list with the versions that reach the commit now,
+ * in release order. A tag list only grows: a version that no longer reaches the
+ * commit means the commit was rewritten, which the refresh reports instead of
+ * silently dropping evidence.
+ */
+export function mergeReleaseTags(existing, tags) {
+  const merged = new Set(
+    String(existing ?? '')
+      .split(',')
+      .map((tag) => tag.trim())
+      .filter((tag) => tag !== ''),
+  );
+  for (const tag of tags) merged.add(tag);
+  return [...merged]
+    .toSorted((left, right) => {
+      const leftIndex = RELEASE_VERSIONS.indexOf(left);
+      const rightIndex = RELEASE_VERSIONS.indexOf(right);
+      if (leftIndex !== -1 && rightIndex !== -1) return leftIndex - rightIndex;
+      if (leftIndex !== -1) return -1;
+      if (rightIndex !== -1) return 1;
+      return left.localeCompare(right);
+    })
+    .join(',');
+}
+
+/**
+ * A new row for a release-only commit. It is `pending` with no probe: nothing
+ * has been audited yet, and the evidence says exactly that instead of leaving
+ * the cell empty.
+ */
+export function releaseRowFromCommit(commit, files, today) {
+  return {
+    pr: releasePrOf(commit.subject),
+    sha: commit.sha,
+    title: releaseTitleOf(commit.subject),
+    cluster: 'unassigned',
+    verdict: 'pending',
+    probe: '-',
+    evidence: `not yet audited: release-line-only commit reachable from ${commit.tags.join(', ')}, absent from upstream/main`,
+    batch_done: 'no',
+    approved_by: '-',
+    updated: today,
+    files: String(files),
+    tags: mergeReleaseTags('', commit.tags),
+  };
+}
+
+/**
+ * Who owns each release-only commit.
+ *
+ * A commit is owned by the release ledger when it has a row there, or by the
+ * main ledger when the main ledger carries its sha or the PR its subject ends
+ * with. Anything else is `missing` — the state the verify gate exists to make
+ * impossible. `absorbed` lists release rows whose commit is no longer
+ * release-only (upstream merged it, or a tag moved); those rows are reported,
+ * never deleted, because a reviewed row is evidence.
+ *
+ * @param {Array<{sha: string, subject: string, tags: string[]}>} commits
+ * @param {Array<Record<string, string>>} mainRows
+ * @param {Array<Record<string, string>>} releaseRows
+ */
+export function collectReleaseCoverage(commits, mainRows, releaseRows) {
+  const mainBySha = new Map(mainRows.map((row) => [row.sha, row]));
+  const mainByPr = new Map(mainRows.map((row) => [row.pr, row]));
+  const releaseBySha = new Map(releaseRows.map((row) => [row.sha, row]));
+  const owned = [];
+  const tracked = [];
+  const missing = [];
+  for (const commit of commits) {
+    const releaseRow = releaseBySha.get(commit.sha);
+    if (releaseRow !== undefined) {
+      owned.push({ commit, row: releaseRow });
+      continue;
+    }
+    const bySha = mainBySha.get(commit.sha);
+    if (bySha !== undefined) {
+      tracked.push({ commit, row: bySha, via: 'sha' });
+      continue;
+    }
+    const pr = releasePrOf(commit.subject);
+    const byPr = pr === '-' ? undefined : mainByPr.get(pr);
+    if (byPr !== undefined) {
+      tracked.push({ commit, row: byPr, via: 'pr' });
+      continue;
+    }
+    missing.push(commit);
+  }
+  const live = new Set(commits.map((commit) => commit.sha));
+  const absorbed = releaseRows.filter((row) => !live.has(row.sha));
+  return { owned, tracked, missing, absorbed };
 }
