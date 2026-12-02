@@ -18,7 +18,7 @@ const STORES_PREFIX = 'packages/app-client/src/stores/';
 const STORES_INFRA = new Set(['packages/app-client/src/stores/index.ts', 'packages/app-client/src/stores/pinia.ts']);
 const BROWSER_VIEW_PREFIXES = ['/components/browser/', '/components/browser-overlay/'];
 const SCRIPT_BLOCK = /<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script>/g;
-const DIRECT_API_CALL = /(?<![\w.$])(?:getKimiWebApi|getDeviceApi|fetch)\s*\(/g;
+const DIRECT_API_CALL = /(?<![\w.$])(?:getKimiWebApi|getClientApi|getDeviceApi|fetch)\s*\(/g;
 const DIRECT_IPC_ACCESS = /\bwindow\.kimiDesktop\b|(?<![\w.$])(?:getNativeBrowserBridge|getDesktopBridge)\s*\(/g;
 
 export const BOUNDARY_RULES = {
@@ -31,7 +31,7 @@ export const BOUNDARY_RULES = {
     instead: 'keep stores as isolated state containers and compose them in business hooks under src/composables',
   },
   'view-direct-api': {
-    what: 'a Vue component calling getKimiWebApi, getDeviceApi or fetch directly',
+    what: 'a Vue component calling getKimiWebApi, getClientApi, getDeviceApi or fetch directly',
     instead: 'move data fetching into a business hook and let the component compose the hook',
   },
   'view-direct-ipc': {

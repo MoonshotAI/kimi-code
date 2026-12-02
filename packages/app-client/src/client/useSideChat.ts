@@ -15,16 +15,19 @@ import {
   type ConversationProjector,
 } from '@moonshot-ai/app-core/client';
 import { findPromptMessage, type ConversationTurn } from '@moonshot-ai/app-core/conversation';
+import { sessionWorktreeBlocksSend, sessionWorktreeHoldsPrompts } from '@moonshot-ai/app-core/lib';
 import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
 import type { PermissionMode } from '@moonshot-ai/app-core/client/types';
 import { permissionsStore } from '../stores/permissions';
 import { agentStatesStore } from '../stores/agentStates';
 import { buildPromptContent, buildPromptMetadata } from '../lib/browserReferenceSubmission';
+import { hasUnresolvedSessionReferences, resolveSessionReferences } from '../lib/sessionReferences';
 import type { ExtendedState, PromptEnvelopeContent, SideChatTurnError } from './types';
 import type { ChatGateVerdict } from '../lib/chatGate';
 import { sideChatDrafts } from './sideChatDrafts';
 import { createSendFailureNotifier, PromptFailedError } from './sendFailure';
 import { newPromptId } from './promptId';
+import { t } from './deps';
 import { submitWithNetworkRetry } from './submitRetry';
 import { modelsStore } from '../stores/models';
 import type { PromptAttachment } from './types';
@@ -84,7 +87,7 @@ export interface SideChatOpenResult {
 }
 
 export interface UseSideChatDeps {
-  api: KimiWebApi;
+  api: () => KimiWebApi;
   conversations: ConversationPool;
   pushOperationFailure: (
     operation: string,
@@ -257,8 +260,8 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     return target ? sideChatRunningOf(target.agentId) : false;
   });
 
-  const getSideChatSessionMediaUrl = (sessionId: string, fileId: string): string => api.getSessionMediaUrl(sessionId, fileId);
-  const getSideChatFileUrl = (fileId: string): string => api.getFileUrl(fileId);
+  const getSideChatSessionMediaUrl = (sessionId: string, fileId: string): string => api().getSessionMediaUrl(sessionId, fileId);
+  const getSideChatFileUrl = (fileId: string): string => api().getFileUrl(fileId);
 
   const projectors = new Map<string, ConversationProjector>();
 
@@ -331,18 +334,27 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     sideChatDraftBySession.value = rest;
   }
 
+  function refusedWhileWorktreeHeld(parent: string, operation: string): boolean {
+    const session = rawState.sessions.find((candidate) => candidate.id === parent);
+    if (!sessionWorktreeHoldsPrompts(session) && !sessionWorktreeBlocksSend(session)) return false;
+    const message = t('sideChat.waitsForWorktree');
+    pushOperationFailure(operation, new Error(message), { sessionId: parent, message });
+    return true;
+  }
+
   async function openSideChatOn(
     parent: string,
     initialPrompt?: string | PromptEnvelopeContent,
     opts?: { permissionMode?: PermissionMode },
   ): Promise<SideChatOpenResult> {
+    if (refusedWhileWorktreeHeld(parent, 'openSideChat')) return { target: null, sent: false };
     if (initialPrompt !== undefined && typeof initialPrompt !== 'string') initialPrompt = structuredClone(initialPrompt);
     const firstSendOpts =
       opts !== undefined ? opts : { permissionMode: permissionsStore().forSession(parent) };
     const generation = clearGeneration(parent);
     let agentId: string;
     try {
-      ({ agentId } = await api.startBtw(parent));
+      ({ agentId } = await api().startBtw(parent));
     } catch (err) {
       pushOperationFailure('openSideChat', err, { sessionId: parent });
       return { target: null, sent: false };
@@ -369,6 +381,8 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     const source = typeof input === 'string' ? { text: input } : structuredClone(input);
     const prompt = { ...source, text: source.text.trim(), attachments: source.attachments ?? opts?.attachments ?? [] };
     if (!prompt.text && prompt.attachments.length === 0) return false;
+    if (refusedWhileWorktreeHeld(parent, 'sendSideChatPrompt')) return false;
+    if (hasUnresolvedSessionReferences(prompt.text)) await resolveSessionReferences(prompt.text);
     let content: AppMessageContent[];
     let metadata: Record<string, unknown> | undefined;
     try {
@@ -403,7 +417,7 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
       const promptSession = rawState.sessions.find((s) => s.id === sid);
       const model = modelsStore().resolveSendModel(promptSession?.model) ?? undefined;
       const thinking = resolveThinkingForPrompt(sid, model);
-      const result = await submitWithNetworkRetry(() => api.submitPrompt(sid, {
+      const result = await submitWithNetworkRetry(() => api().submitPrompt(sid, {
         promptId,
         content,
         ...(metadata === undefined ? {} : { metadata }),
@@ -468,7 +482,7 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
       closeRetryTimers.delete(key);
     }
     inFlightCloseRequests.add(key);
-    void submitWithNetworkRetry(() => api.closeAgent(sessionId, agentId))
+    void submitWithNetworkRetry(() => api().closeAgent(sessionId, agentId))
       .then(() => {
         clearCloseRetry(key);
         removePendingCloses([key]);
@@ -601,7 +615,7 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     if (!parent || !agentId) return false;
     if (!sideChatRunningOf(agentId) && !sideChatSendingOf(agentId)) return false;
     try {
-      const result = await api.cancelSession(parent, { agentId });
+      const result = await api().cancelSession(parent, { agentId });
       return result.cancelled;
     } catch (err) {
       pushOperationFailure('cancelSideChat', err, { sessionId: parent });

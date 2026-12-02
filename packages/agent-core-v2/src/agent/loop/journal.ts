@@ -26,6 +26,7 @@ import {
 } from '#/agent/contextMemory/loopEventFold';
 import type { AssistantMessage, Message, ToolDescription, UserMessage } from '@moonshot-ai/core/llm/message';
 
+import { turnOutcomeReason } from './coreLoopEvent';
 import { contextFromHistoryEntry, historyFromContext } from './history';
 import { ToolsSettled, TurnCancel, TurnPrompt } from './turnOps';
 import type {
@@ -33,7 +34,6 @@ import type {
   LoopInput,
   RemindMessage,
   StepOutcome,
-  TurnOutcome,
 } from '@moonshot-ai/core/loop/index';
 
 export interface LoopJournalSnapshot {
@@ -296,19 +296,6 @@ function stepFinishReason(outcome: StepOutcome, assistant: AssistantMessage | un
   }
 }
 
-function turnReason(outcome: TurnOutcome): 'completed' | 'cancelled' | 'failed' | 'blocked' {
-  switch (outcome.type) {
-    case 'done':
-      return 'completed';
-    case 'aborted':
-      return 'cancelled';
-    case 'failed':
-      return 'failed';
-    case 'blocked':
-      return 'blocked';
-  }
-}
-
 function toolArguments(entry: AssistantMessage, toolCallId: string): { args: unknown; argsRaw?: string } {
   const args = entry.toolCalls.find((call) => call.id === toolCallId)?.arguments;
   if (args === undefined || args === null) return { args: undefined };
@@ -317,6 +304,11 @@ function toolArguments(entry: AssistantMessage, toolCallId: string): { args: unk
   } catch {
     return { args, argsRaw: args };
   }
+}
+
+function callIndexOf(entry: AssistantMessage, toolCallId: string): { callIndex?: number } {
+  const callIndex = entry.toolCalls.findIndex((call) => call.id === toolCallId);
+  return callIndex < 0 ? {} : { callIndex };
 }
 
 export class LoopJournal {
@@ -406,7 +398,7 @@ export class LoopJournal {
       case 'step.started':
         this.writeTurnPrompt();
         this.steps.set(stepKey(event.turnId, event.step), {
-          uuid: randomUUID(),
+          uuid: event.stepId,
           streamedBlocks: new Map(),
           started: false,
         });
@@ -465,6 +457,7 @@ export class LoopJournal {
           step: event.step,
           stepUuid: step.uuid,
           toolCallId: event.toolCall.id,
+          ...callIndexOf(assistant, event.toolCall.id),
           rawId: event.toolCall.rawId,
           name: event.toolCall.name,
           ...toolArguments(assistant, event.toolCall.id),
@@ -528,7 +521,7 @@ export class LoopJournal {
           type: 'turn.ended',
           agentId: this.agentId,
           turnId: event.turnId,
-          reason: turnReason(event.outcome),
+          reason: turnOutcomeReason(event.outcome),
           error: event.outcome.type === 'failed' && event.outcome.error !== undefined
             ? toKimiErrorPayload(event.outcome.error)
             : undefined,
@@ -611,6 +604,7 @@ export class LoopJournal {
           step: event.step,
           stepUuid: step.uuid,
           toolCallId,
+          ...callIndexOf(assistant, toolCallId),
           rawId: toolCall?.rawId,
           name: toolCall?.name ?? toolCallId,
           ...toolArguments(assistant, toolCallId),

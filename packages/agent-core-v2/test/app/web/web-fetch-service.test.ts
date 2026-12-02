@@ -15,7 +15,7 @@ import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemet
 import { type ProviderConfig } from '#/provider-catalog/provider/provider';
 import { LocalFetchURLProvider } from '#/app/web/providers/local-fetch-url';
 import { MoonshotFetchURLProvider } from '#/app/web/providers/moonshot-fetch-url';
-import { IWebFetchService } from '#/app/web/web';
+import { IWebFetchService, type UrlFetcher } from '#/app/web/web';
 import { WebFetchService } from '#/app/web/webService';
 
 import { stubAgentIdentity } from '../agentIdentity/stubs';
@@ -87,6 +87,40 @@ describe('WebFetchService', () => {
     expect(fetcher()).toBeInstanceOf(LocalFetchURLProvider);
     expect(resolveTokenProvider).not.toHaveBeenCalled();
   });
+
+  it.each(['local', 'services config', 'managed oauth'] as const)(
+    'uses the overridden local fetcher for %s requests',
+    async (source) => {
+      const localFetcher: UrlFetcher = {
+        fetch: vi.fn<UrlFetcher['fetch']>().mockResolvedValue({ content: 'local', kind: 'passthrough' }),
+      };
+      class HostWebFetchService extends WebFetchService {
+        protected override createLocalFetcher(): UrlFetcher {
+          return localFetcher;
+        }
+      }
+      if (source === 'services config') {
+        servicesConfig = { moonshotFetch: { baseUrl: 'https://fetch.example.com/fetch', apiKey: 'fetch-key' } };
+      } else if (source === 'managed oauth') {
+        providers[OAUTH_PROVIDER] = {
+          type: 'kimi',
+          baseUrl: 'https://api.example.com/v1',
+          oauth: { storage: 'file', key: 'oauth/kimi-code' },
+        };
+      }
+      const remoteFetch = vi.fn<typeof fetch>().mockResolvedValue(new Response('unavailable', { status: 503 }));
+      vi.stubGlobal('fetch', remoteFetch);
+      const service = ix.createInstance(HostWebFetchService);
+      const options = { toolCallId: 'fetch-call', signal: new AbortController().signal };
+
+      const result = await service.getUrlFetcher().fetch('https://example.com/page', options);
+
+      expect(result).toEqual({ content: 'local', kind: 'passthrough' });
+      expect(localFetcher.fetch).toHaveBeenCalledExactlyOnceWith('https://example.com/page', options);
+      expect(remoteFetch).toHaveBeenCalledTimes(source === 'local' ? 0 : 1);
+      expect(service.getUrlFetcher() === localFetcher).toBe(source === 'local');
+    },
+  );
 
   it('yields the local fetcher when the managed provider is not an OAuth kimi provider', () => {
     providers = { [OAUTH_PROVIDER]: { type: 'kimi', apiKey: 'sk-test' } };

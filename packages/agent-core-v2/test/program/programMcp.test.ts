@@ -96,6 +96,7 @@ describe('ProgramMcp', () => {
         oauth,
         plugins: {
           enabledMcpServers: async () => ({}),
+          enabledManagedMcpServers: async () => ({}),
           mcpServerEntries: async () => [],
           onDidReload: Event.None,
         },

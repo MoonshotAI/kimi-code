@@ -243,6 +243,35 @@ async function setInput(input: HTMLInputElement, value: string): Promise<void> {
 }
 
 describe('PluginsPanel', () => {
+  it('renders managed plugins as read-only in the installed list and details', async () => {
+    rowData.push(
+      row('acme-org', {
+        official: false,
+        displayName: 'Acme Org',
+        shortDescription: 'Organization standards',
+        installedPlugin: installed('acme-org', 'custom', { displayName: 'Acme Org', managed: true }),
+      }),
+    );
+    await mountPanel();
+    const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    tabs[1]!.click();
+    await settle();
+
+    const pluginRow = host.querySelector<HTMLElement>('[data-plugin-row="acme-org"]')!;
+    expect(pluginRow.textContent).toContain('Managed');
+    const toggle = host.querySelector<HTMLButtonElement>('.plugin-actions [role="switch"]');
+    expect(toggle?.disabled).toBe(true);
+    const moreActions = buttons().find((button) => button.getAttribute('aria-label') === 'More actions');
+    expect(moreActions).toBeUndefined();
+    expect(buttons().some((button) => button.textContent?.trim() === 'Update')).toBe(false);
+
+    pluginRow.click();
+    await settle();
+    expect(host.querySelector('.plugin-details')?.textContent).toContain('Managed');
+    const detailsToggle = host.querySelector<HTMLButtonElement>('.plugin-details .plugin-actions [role="switch"]');
+    expect(detailsToggle?.disabled).toBe(true);
+  });
+
   it('filters marketplace rows in real time by name and displayed description', async () => {
     rowData.push(
       row('vercel', {

@@ -34,6 +34,7 @@ import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import { IGoalDeadlineScheduler } from '#/features/goal/goalDeadlineScheduler';
 import { GoalDeadlineSchedulerService } from '#/features/goal/goalDeadlineSchedulerService';
+import { IManagedPolicyOptions } from '#/app/managedPolicy/managedPolicy';
 import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
@@ -285,20 +286,10 @@ const DATE_CHANGE_MUTED_CWD = '/__harness_date_change_muted__';
 
 interface KimiConfig {
   readonly providers: Record<string, ProviderConfigForConfig>;
-  readonly models?: Record<string, ModelConfigForConfig>;
+  readonly models?: ModelsSection;
   readonly defaultProvider?: string;
   readonly defaultModel?: string;
   readonly [domain: string]: unknown;
-}
-
-interface ModelConfigForConfig {
-  readonly provider: string;
-  readonly model: string;
-  readonly maxContextSize: number;
-  readonly maxOutputSize?: number;
-  readonly capabilities?: readonly string[];
-  readonly supportEfforts?: readonly string[];
-  readonly defaultEffort?: string;
 }
 
 interface ProviderConfigForConfig {
@@ -1268,6 +1259,10 @@ export class AgentTestContext {
             }]),
           );
           reg.defineDescriptor(IGoalDeadlineScheduler, new SyncDescriptor(GoalDeadlineSchedulerService));
+          reg.defineInstance(IManagedPolicyOptions, {
+            _serviceBrand: undefined,
+            rootDir: `${TEST_HOME_DIR}/managed-policy`,
+          });
           if (options.telemetry !== undefined) {
             reg.defineInstance(ITelemetryService, options.telemetry);
           }

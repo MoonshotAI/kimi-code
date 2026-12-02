@@ -8,11 +8,12 @@ import OutputPanel from './OutputPanel.vue';
 import { useToolCard, useToolCardExpansion, type ToolCardProps } from './useToolCard';
 
 const props = withDefaults(defineProps<ToolCardProps>(), { mobile: false });
-const { status, label, summary, summaryFull, hasOutput } = useToolCard(props);
 const glyph = computed(() => toolGlyph(props.tool.name));
-const argFields = computed(() => computerUseArgFields(props.tool.name, props.tool.arg));
+const { t } = useI18n();
+const { status, label, summary, summaryFull, hasOutput } = useToolCard(props, t);
+const argFields = computed(() => computerUseArgFields(t, props.tool.name, props.tool.arg));
 const chip = computed(() =>
-  toolChip({
+  toolChip(t, {
     name: props.tool.name,
     arg: props.tool.arg,
     output: props.tool.output,
@@ -21,7 +22,6 @@ const chip = computed(() =>
   }),
 );
 
-const { t } = useI18n();
 const emptyText = computed(() =>
   status.value === 'running' ? t('tools.output.waiting') : t('tools.output.empty'),
 );

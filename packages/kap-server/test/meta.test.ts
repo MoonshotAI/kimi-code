@@ -150,8 +150,9 @@ describe('/api/v1/meta experimental_flags', () => {
     expect(initialIds).toContain('session_mentions');
     expect(initialIds).toContain('sidebar_multi_tab');
     expect(initialIds).toContain('tower');
-    expect(initialIds).not.toContain('wait_for');
+    expect(initialIds).toContain('wait_for');
     expect(initialBody.data.experimental_flags?.['notify_user']).toBe(false);
+    expect(initialBody.data.experimental_flags?.['wait_for']).toBe(false);
 
     const enableBetaRes = await authedFetch(server as RunningServer, base, '/api/v1/config', {
       method: 'POST',
@@ -174,6 +175,9 @@ describe('/api/v1/meta experimental_flags', () => {
     const notifyFeature = betaBody.data.experimental_features?.find(
       (f) => f.id === 'notify_user',
     );
+    const waitForFeature = betaBody.data.experimental_features?.find(
+      (f) => f.id === 'wait_for',
+    );
     const towerFeature = betaBody.data.experimental_features?.find((f) => f.id === 'tower');
     expect(promptPredictionFeature).toMatchObject({
       stage: 'beta',
@@ -186,6 +190,13 @@ describe('/api/v1/meta experimental_flags', () => {
     expect(notifyFeature).toMatchObject({
       stage: 'experimental',
       effect_timing: 'next-session',
+      enabled: false,
+      active: false,
+      source: 'default',
+    });
+    expect(waitForFeature).toMatchObject({
+      stage: 'experimental',
+      effect_timing: 'immediate',
       enabled: false,
       active: false,
       source: 'default',

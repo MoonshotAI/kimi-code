@@ -40,7 +40,7 @@ vi.mock('@moonshot-ai/app-client/client', async () => {
       detachTask: vi.fn(),
       unqueue: vi.fn(),
     }),
-    getKimiWebApi: () => ({}),
+    getClientApi: () => ({}),
   };
 });
 

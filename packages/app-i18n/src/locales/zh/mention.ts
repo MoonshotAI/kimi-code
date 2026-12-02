@@ -5,6 +5,7 @@ export default {
   skills: '技能',
   sessions: '会话',
   backToMentions: '返回',
+  project: '项目',
   global: '全局',
   builtin: '内置',
   plugin: '插件',

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSession, KimiEventHandlers, KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { AppSession, KimiEventHandlers } from '@moonshot-ai/app-core/api';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { browserReferenceNode, composerSchema, createComposerSnapshot, docToText } from '@moonshot-ai/app-composer/model';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
@@ -8,12 +9,14 @@ import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
 const clientApiMock: Record<string, unknown> = {};
 
 beforeEach(() => {
-  setKimiClientDeps({ api: () => clientApiMock as unknown as KimiWebApi, t: (key) => key });
+  initClientApi(clientApiMock as never);
+  setKimiClientDeps({ t: (key) => key });
   for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
   clientApiMock.getWorkspaceTrust = vi.fn(async () => ({ trusted: true }));
 });
 
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
 });
 
@@ -48,6 +51,8 @@ function emitMainAgentState(sessionId: string, model?: string): void {
 async function freshFacade() {
   vi.stubGlobal('WebSocket', class {});
   vi.resetModules();
+  const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+  initFreshClientApi(clientApiMock as never);
   const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
   const { authStore } = await import('../src/stores/auth');
   const { modelsStore } = await import('../src/stores/models');
@@ -473,6 +478,7 @@ describe('remote chat isolation', () => {
     clientApiMock.deviceApi = vi.fn(() => ({
       listModels: vi.fn(async () => [MANAGED_MODEL]),
       getConfig: vi.fn(async () => ({ defaultModel: 'managed:kimi-code/kimi-k2' })),
+      listProviders: vi.fn(async () => []),
     }));
     await facade.models.loadHostCatalog('devbox');
     clientApiMock.getAuth = vi.fn();

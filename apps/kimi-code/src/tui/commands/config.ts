@@ -48,6 +48,7 @@ import {
   type TranscriptConfig,
   type TuiConfig,
   type TuiMode,
+  type TuiModeResolution,
   type WheelScrollLines,
 } from '../config';
 import type { ThemeName } from '#/tui/theme';
@@ -70,8 +71,13 @@ import {
   type EffortSwitchRule,
 } from '#/utils/effort-switch-config';
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '#/constant/app';
-import { MAIN_AGENT_ID, NO_ACTIVE_SESSION_MESSAGE, TUI_MODE_RESTART_NOTICE } from '../constant/kimi-tui';
+import {
+  MAIN_AGENT_ID,
+  NO_ACTIVE_SESSION_MESSAGE,
+  TUI_MODE_SWITCH_BLOCKED_NOTICE,
+} from '../constant/kimi-tui';
 import { DOCK_MODEL_SELECTOR_ROWS, DOCK_PREVIEW_ROWS } from '../constant/rendering';
+import type { TuiModeSwitchResult } from '../tui-renderer';
 import type { QueuedModelSwitch } from '../types';
 import { formatErrorMessage } from '../utils/event-payload';
 import { setMarkdownMermaidMode, type MermaidRenderMode } from '../utils/markdown-options';
@@ -156,7 +162,7 @@ export async function handlePlanCommand(host: SlashCommandHost, args: string): P
 async function applyPlanMode(host: SlashCommandHost, session: Session, enabled: boolean): Promise<void> {
   try {
     await session.setPlanMode(enabled);
-    host.setAppState({ planMode: enabled });
+    host.setAppState(enabled ? { planMode: true, towerMode: false } : { planMode: false });
     if (enabled) {
       const plan = await session.getPlan().catch(() => null);
       host.showNotice(
@@ -456,6 +462,7 @@ export async function showModelPicker(host: SlashCommandHost, selectedValue: str
   host.mountEditorReplacement(
     new TabbedModelSelectorComponent({
       models,
+      providers: host.state.appState.availableProviders,
       currentValue: host.state.appState.model,
       selectedValue,
       currentThinkingEffort: host.state.appState.thinkingEffort,
@@ -690,6 +697,7 @@ function showSecondaryModelPicker(
   host.mountEditorReplacement(
     new TabbedModelSelectorComponent({
       models,
+      providers: host.state.appState.availableProviders,
       currentValue,
       selectedValue,
       currentThinkingEffort: 'off',
@@ -850,7 +858,10 @@ export async function applyExperimentalFeatureChanges(
 
   try {
     await host.harness.setConfig({ experimental: { cli: experimentalBucket } });
-    const features = await host.harness.getExperimentalFeatures();
+    const [features, betaState] = await Promise.all([
+      host.harness.getExperimentalFeatures(),
+      host.harness.getExperimentalBetaState?.(),
+    ]);
     setExperimentalFeatures(features);
     host.refreshSlashCommandAutocomplete();
     host.restoreEditor();
@@ -904,8 +915,14 @@ export async function applyExperimentalFeatureChanges(
       }
     }
 
+    const betaChange = changes.find((change) => change.id === BETA_MASTER_CONFIG_KEY);
     host.track('experimental_features_apply', {
       changed: changes.length,
+      changed_keys: changes
+        .map((change) => change.id)
+        .toSorted()
+        .join(','),
+      beta_enabled: betaState?.enabled ?? betaChange?.enabled ?? false,
       flags: features
         .filter((feature) => feature.stage !== 'ga' && feature.enabled)
         .map((feature) => feature.id)
@@ -1273,19 +1290,36 @@ export function showTuiModePicker(host: SlashCommandHost): void {
 type TuiModeHost = {
   readonly state: {
     readonly appState: Pick<SlashCommandHost['state']['appState'], 'tuiMode'>;
-    readonly ui: Pick<SlashCommandHost['state']['ui'], 'mode'>;
   };
   setAppState(patch: Pick<SlashCommandHost['state']['appState'], 'tuiMode'>): void;
   showStatus(msg: string, color?: string): void;
   showNotice(msg: string): void;
+  switchTuiMode(mode: TuiMode): TuiModeSwitchResult;
   track?: SlashCommandHost['track'];
 };
 
+export function tuiModeOverrideNotice(
+  resolution: TuiModeResolution,
+  configuredMode?: TuiMode,
+  source: 'settings' | 'reload' = 'settings',
+): string | undefined {
+  if (configuredMode === undefined || resolution.mode === configuredMode) {
+    return undefined;
+  }
+  if (source === 'reload') {
+    return resolution.overriddenByEnv
+      ? 'Unset KIMI_CODE_TUI_FULL_SCREEN for tui_mode in tui.toml to take effect.'
+      : 'This terminal automatically falls back to regular mode unless KIMI_CODE_TUI_FULL_SCREEN=1 is set.';
+  }
+  return resolution.overriddenByEnv
+    ? 'Saved to tui.toml; unset KIMI_CODE_TUI_FULL_SCREEN for it to take effect.'
+    : 'Saved to tui.toml; this terminal automatically falls back to regular mode unless KIMI_CODE_TUI_FULL_SCREEN=1 is set.';
+}
+
 export async function applyTuiModeChoice(host: TuiModeHost, tuiMode: TuiMode): Promise<void> {
   const resolved = resolveTuiMode(tuiMode);
-  if (tuiMode === host.state.appState.tuiMode) {
-    host.showStatus(`TUI mode already ${tuiMode}.`);
-  } else {
+  const configChanged = tuiMode !== host.state.appState.tuiMode;
+  if (configChanged) {
     try {
       await saveTuiConfig({
         ...currentTuiConfig(host as unknown as SlashCommandHost),
@@ -1298,18 +1332,38 @@ export async function applyTuiModeChoice(host: TuiModeHost, tuiMode: TuiMode): P
 
     host.setAppState({ tuiMode });
     host.track?.('tui_mode_switch', { tui_mode: tuiMode });
-    host.showStatus(`TUI mode set to ${tuiMode}.`, 'success');
   }
-  if (resolved.mode !== tuiMode) {
-    host.showNotice(
-      resolved.overriddenByEnv
-        ? 'Saved to tui.toml; unset KIMI_CODE_TUI_FULL_SCREEN for it to take effect.'
-        : 'Saved to tui.toml; this terminal automatically falls back to regular mode unless KIMI_CODE_TUI_FULL_SCREEN=1 is set.',
-    );
+
+  const reportConfigStatus = (): void => {
+    if (configChanged) {
+      host.showStatus(`TUI mode set to ${tuiMode}.`, 'success');
+    } else {
+      host.showStatus(`TUI mode already ${tuiMode}.`);
+    }
+  };
+
+  const overrideNotice = tuiModeOverrideNotice(resolved, tuiMode);
+  if (overrideNotice !== undefined) {
+    reportConfigStatus();
+    host.showNotice(overrideNotice);
     return;
   }
-  if (resolved.mode !== host.state.ui.mode) {
-    host.showNotice(TUI_MODE_RESTART_NOTICE);
+
+  const switchResult = host.switchTuiMode(resolved.mode);
+  switch (switchResult.status) {
+    case 'switched':
+      host.showStatus(
+        configChanged ? `TUI mode set to ${tuiMode}.` : `Switched TUI mode to ${tuiMode}.`,
+        'success',
+      );
+      return;
+    case 'unchanged':
+      reportConfigStatus();
+      return;
+    case 'blocked':
+      reportConfigStatus();
+      host.showNotice(TUI_MODE_SWITCH_BLOCKED_NOTICE);
+      return;
   }
 }
 

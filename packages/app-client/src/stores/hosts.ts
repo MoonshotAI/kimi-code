@@ -1,8 +1,8 @@
+import { getClientApi, getDeviceApi } from '../client/api';
 import { computed, ref, shallowReactive } from 'vue';
 import { defineStore } from 'pinia';
 import type { AppHost, AppHostDefinition, AppHostTestResult, AppProviderCopyResult, AppSshConfigHosts, KimiWebApi, OAuthLoginStartResult, OAuthRegion } from '@moonshot-ai/app-core/api';
 import { hostDisplayName, hostDisplayState, isHostBlocked, logWarn, type HostDisplayState } from '@moonshot-ai/app-core/lib';
-import { getDeviceApi, getKimiWebApi } from '../client/deps';
 import { modelsStore } from './models';
 import { clientPinia } from './pinia';
 
@@ -84,7 +84,7 @@ export const useHostsStore = defineStore('kimi.hosts', () => {
   }
 
   async function load(): Promise<AppHost[]> {
-    const list = await getKimiWebApi().listHosts();
+    const list = await getClientApi().listHosts();
     applySnapshot(list);
     return list;
   }
@@ -95,7 +95,7 @@ export const useHostsStore = defineStore('kimi.hosts', () => {
     const flight = connectFlights.get(hostId);
     if (flight !== undefined) return flight;
     connecting.value = { ...connecting.value, [hostId]: true };
-    const pending = getKimiWebApi().connectHost(hostId).finally(() => {
+    const pending = getClientApi().connectHost(hostId).finally(() => {
       connectFlights.delete(hostId);
       const next = { ...connecting.value };
       delete next[hostId];
@@ -106,21 +106,21 @@ export const useHostsStore = defineStore('kimi.hosts', () => {
   }
 
   async function save(hostId: string, definition: AppHostDefinition): Promise<void> {
-    await getKimiWebApi().putHost(hostId, definition);
+    await getClientApi().putHost(hostId, definition);
     await load();
   }
 
   async function remove(hostId: string): Promise<void> {
-    await getKimiWebApi().deleteHost(hostId);
+    await getClientApi().deleteHost(hostId);
     await load();
   }
 
   function test(definition: AppHostDefinition, signal?: AbortSignal): Promise<AppHostTestResult> {
-    return getKimiWebApi().testHost(definition, { signal });
+    return getClientApi().testHost(definition, { signal });
   }
 
   function loadSshConfig(): Promise<AppSshConfigHosts> {
-    return getKimiWebApi().listHostSshConfig();
+    return getClientApi().listHostSshConfig();
   }
 
   function setProviderCopy(hostId: string, copy: HostProviderCopy | undefined): void {
@@ -135,7 +135,7 @@ export const useHostsStore = defineStore('kimi.hosts', () => {
     const stillCopying = () => providerCopies.value[hostId]?.status === 'copying';
     setProviderCopy(hostId, { status: 'copying' });
     try {
-      const result = await getKimiWebApi().copyProvidersToHost(hostId);
+      const result = await getClientApi().copyProvidersToHost(hostId);
       if (stillCopying()) setProviderCopy(hostId, { status: 'done', result });
       if (result.providers.length > 0) {
         void modelsStore().loadHostCatalog(hostId).catch((err: unknown) => {

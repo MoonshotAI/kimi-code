@@ -64,7 +64,7 @@ const details = computed(() => {
 
 const parsed = computed(() => list.value !== null || fields.value !== null);
 const { t, te } = useI18n();
-const { status, kind, args, hasOutput, toolNameLabel } = useToolCard(props);
+const { status, kind, args, hasOutput, toolNameLabel } = useToolCard(props, t);
 const canExpand = computed(() => (list.value?.tasks.length ?? 0) > 0 || details.value.length > 0 || hasOutput.value);
 const { open } = useToolCardExpansion(props, canExpand);
 </script>
