@@ -1,5 +1,6 @@
-import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import { execFile, spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { stat } from 'node:fs/promises';
+import { promisify } from 'node:util';
 import type { Readable, Writable } from 'node:stream';
 
 import spawn from 'cross-spawn';
@@ -16,6 +17,8 @@ import {
 
 const isWindows: boolean = process.platform === 'win32';
 const TASKKILL_TIMEOUT_MS = 5_000;
+const PROCESS_LIST_TIMEOUT_MS = 2_000;
+const execFileAsync = promisify(execFile);
 
 function buildSpawnOptions(options: HostProcessOptions): SpawnOptions {
   const detached = options.detached ?? !isWindows;
@@ -222,6 +225,20 @@ class HostProcess implements IHostProcess {
       return true;
     } catch (error) {
       return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+    }
+  }
+
+  async countProcessGroupMembers(): Promise<number | undefined> {
+    if (isWindows || this.pid <= 0) return undefined;
+    try {
+      const { stdout } = await execFileAsync('ps', ['-A', '-o', 'pgid=,stat='], { timeout: PROCESS_LIST_TIMEOUT_MS });
+      const pgid = String(this.pid);
+      return stdout.split('\n').filter((line) => {
+        const [group, state = ''] = line.trim().split(/\s+/);
+        return group === pgid && !state.startsWith('Z');
+      }).length;
+    } catch {
+      return undefined;
     }
   }
 

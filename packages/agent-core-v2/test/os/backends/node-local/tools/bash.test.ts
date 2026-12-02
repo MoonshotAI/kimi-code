@@ -1,6 +1,9 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough, Readable, type Writable } from 'node:stream';
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   IAgentTaskService,
@@ -22,6 +25,7 @@ import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { type ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { type BashInput, BashInputSchema } from '#/agent/tools/os/bash/bash';
 import { BashTool } from '#/agent/tools/os/bash/bashTool';
 import { AgentWorkspaceContextService } from '#/session/workspaceContext/agentWorkspaceContextService';
@@ -1856,5 +1860,204 @@ describe('BashTool prompt / environment consistency', () => {
       expect(promptToolNames).toContain(name);
     }
     expect(errorToolNames.length).toBeGreaterThan(0);
+  });
+});
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function leftover(command: string, setup = ''): string {
+  const prefix = setup.length === 0 ? '' : `${setup}; `;
+  return `sh -c "${prefix}echo pid:\\$\\$; exec ${command} >/dev/null 2>&1" &`;
+}
+
+function reportedPids(output: unknown): readonly number[] {
+  if (typeof output !== 'string') throw new Error('Expected string tool output.');
+  return [...output.matchAll(/pid:(\d+)/g)].map((match) => Number(match[1]));
+}
+
+describe.skipIf(process.platform === 'win32')('BashTool leftover processes', () => {
+  const started: number[] = [];
+  const dirs: string[] = [];
+
+  function realBashTool(
+    config: IConfigService = stubConfig(),
+    background: IAgentTaskService = createTaskChannel().service,
+  ): BashTool {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-bash-leftover-'));
+    dirs.push(dir);
+    return bashTool(new HostProcessService(), createTestEnv(), createTestCtx(dir), background, stubToolPolicy(), config);
+  }
+
+  function track(output: unknown): readonly number[] {
+    const pids = reportedPids(output);
+    started.push(...pids);
+    return pids;
+  }
+
+  afterEach(() => {
+    for (const pid of started.splice(0).filter(isRunning)) process.kill(pid, 'SIGKILL');
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('stops processes a foreground command leaves running with & or nohup and tells the model', async () => {
+    const tool = realBashTool();
+
+    const result = await executeTool(tool, context({
+      command: `${leftover('sleep 300')} ${leftover('nohup sleep 300')}`,
+    }));
+
+    const pids = track(result.output);
+    expect(result.isError).toBeFalsy();
+    expect(pids).toHaveLength(2);
+    expect(pids.filter(isRunning)).toEqual([]);
+    expect(result.note).toMatch(/^Stopped \d+ leftover processes still running after the command exited/);
+    expect(result.note).toContain('run_in_background=true');
+  }, 20_000);
+
+  it('adds no note when the command leaves nothing running', async () => {
+    const tool = realBashTool();
+
+    const result = await executeTool(tool, context({ command: 'echo done' }));
+
+    expect(result).toMatchObject({ isError: false, output: 'done\n' });
+    expect(result.note).toBeUndefined();
+  });
+
+  it('kills leftover processes that ignore SIGTERM once the grace period ends', async () => {
+    const tool = realBashTool(stubConfig({ task: { killGracePeriodMs: 200 } }));
+
+    const result = await executeTool(tool, context({
+      command: leftover('sleep 300', "trap '' TERM"),
+    }));
+
+    const pids = track(result.output);
+    expect(pids).toHaveLength(1);
+    expect(pids.filter(isRunning)).toEqual([]);
+    expect(result.note).toMatch(/Stopped \d+ leftover process/);
+  }, 20_000);
+
+  it('stops processes a background task leaves running after its shell exits', async () => {
+    const { service } = createTaskChannel();
+    const tool = realBashTool(stubConfig(), service);
+
+    const ack = await executeTool(tool, context({
+      command: leftover('sleep 300'),
+      run_in_background: true,
+      description: 'leaves a sleeper',
+    }));
+    const taskId = (ack.output as string).match(/task_id: (bash-[0-9a-z]{8})/)?.[1];
+    expect(taskId).toBeDefined();
+
+    await expect(service.wait(taskId!)).resolves.toMatchObject({ status: 'completed' });
+    const output = await service.readOutput(taskId!);
+    const pids = track(output);
+    expect(pids).toHaveLength(1);
+    expect(pids.filter(isRunning)).toEqual([]);
+    expect(output).toMatch(/\nStopped \d+ leftover process(es)? still running after the command exited/);
+  }, 20_000);
+
+  it('stops leftover processes that ignore SIGTERM when a command times out', async () => {
+    const tool = realBashTool(stubConfig({ task: { bashAutoBackgroundOnTimeout: false, killGracePeriodMs: 200 } }));
+
+    const result = await executeTool(tool, context({
+      command: `${leftover('sleep 300', "trap '' TERM")} sleep 300`,
+      timeout: 1,
+    }));
+
+    const pids = track(result.output);
+    expect(result.isError).toBe(true);
+    expect(pids).toHaveLength(1);
+    await vi.waitFor(() => {
+      expect(pids.filter(isRunning)).toEqual([]);
+    }, { timeout: 5_000 });
+  }, 20_000);
+
+  it('stops leftover processes that ignore SIGTERM when output exceeds the limit', async () => {
+    const tool = realBashTool(stubConfig({ task: { killGracePeriodMs: 200 } }));
+
+    const result = await executeTool(tool, context({
+      command: `${leftover('sleep 300', "trap '' TERM")} yes`,
+    }));
+
+    const pids = track(result.output);
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain('Output limit exceeded');
+    expect(pids).toHaveLength(1);
+    await vi.waitFor(() => {
+      expect(pids.filter(isRunning)).toEqual([]);
+    }, { timeout: 5_000 });
+  }, 20_000);
+
+  it('returns an interrupted command without waiting for leftover processes, then kills them after the grace period', async () => {
+    const { service } = createTaskChannel();
+    const tool = realBashTool(stubConfig({ task: { killGracePeriodMs: 1_500 } }), service);
+    const controller = new AbortController();
+
+    const running = executeTool(tool, context({
+      command: `${leftover('sleep 300', "trap '' TERM")} sleep 300`,
+    }, controller.signal));
+    let pids: readonly number[] = [];
+    await vi.waitFor(async () => {
+      const taskId = service.list(false)[0]?.taskId;
+      expect(taskId).toBeDefined();
+      pids = reportedPids(await service.readOutput(taskId!));
+      expect(pids).toHaveLength(1);
+    }, { timeout: 5_000 });
+    started.push(...pids);
+    controller.abort();
+
+    const result = await running;
+    expect(result).toMatchObject({ isError: true, output: expect.stringContaining('Interrupted by user') });
+    expect(result.note).toBeUndefined();
+    expect(pids.filter(isRunning)).toEqual(pids);
+    await vi.waitFor(() => {
+      expect(pids.filter(isRunning)).toEqual([]);
+    }, { timeout: 5_000 });
+  }, 20_000);
+
+  describe('with bashKeepLeftoverProcesses', () => {
+    const keep = stubConfig({ task: { bashKeepLeftoverProcesses: true } });
+
+    it('leaves processes a command starts with & running, as before', async () => {
+      const tool = realBashTool(keep);
+
+      const result = await executeTool(tool, context({ command: leftover('sleep 300') }));
+
+      const pids = track(result.output);
+      expect(result.isError).toBeFalsy();
+      expect(pids).toHaveLength(1);
+      expect(pids.filter(isRunning)).toEqual(pids);
+      expect(result.note).toBeUndefined();
+    }, 20_000);
+
+    it('keeps the previous background guidance', () => {
+      const { runner } = createTestRunner(processWithOutput());
+
+      expect(bashTool(runner).description).toContain('`nohup`');
+      expect(bashTool(runner, createTestEnv(), createTestCtx(), createTaskChannel().service, stubToolPolicy(), keep).description)
+        .not.toContain('`nohup`');
+    });
+
+    it('still stops the whole process group when the command is stopped', async () => {
+      const tool = realBashTool(stubConfig({ task: { bashKeepLeftoverProcesses: true, bashAutoBackgroundOnTimeout: false, killGracePeriodMs: 200 } }));
+
+      const result = await executeTool(tool, context({
+        command: `${leftover('sleep 300', "trap '' TERM")} sleep 300`,
+        timeout: 1,
+      }));
+
+      const pids = track(result.output);
+      expect(pids).toHaveLength(1);
+      await vi.waitFor(() => {
+        expect(pids.filter(isRunning)).toEqual([]);
+      }, { timeout: 5_000 });
+    }, 20_000);
   });
 });

@@ -25,6 +25,7 @@ export interface IHostProcess {
   wait(): Promise<number>;
   kill(signal?: NodeJS.Signals): Promise<void>;
   isProcessGroupAlive?(): boolean;
+  countProcessGroupMembers?(): Promise<number | undefined>;
   dispose(): void | Promise<void>;
 }
 

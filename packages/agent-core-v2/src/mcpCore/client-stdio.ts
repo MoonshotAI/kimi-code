@@ -8,6 +8,7 @@ import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { EnvironmentError } from '#/environment/environmentRegistry';
 import { ErrorCodes, Error2 } from '#/errors';
 import { HostProcessError, HostProcessErrorCode, type IHostProcess } from '#/os/interface/hostProcess';
+import { terminateProcessGroup } from '#/os/interface/processGroupTermination';
 import type { EnvironmentResolver } from '#/app/environment/environment';
 
 import {
@@ -39,7 +40,6 @@ export interface StdioMcpClientOptions {
 const STDERR_BUFFER_CAPACITY = 4 * 1024;
 const STDIO_TERMINATION_GRACE_MS = 5_000;
 const STDIO_SELF_EXIT_GRACE_MS = 1_000;
-const PROCESS_GROUP_POLL_MS = 50;
 
 export class StdioMcpClient extends McpToolListChangeSource implements MCPClient {
   protected readonly client: Client;
@@ -343,42 +343,8 @@ class EnvironmentStdioTransport implements Transport {
 }
 
 async function terminate(process: IHostProcess, selfExitGraceMs: number): Promise<void> {
-  try {
-    if (!(await stopsWithin(process, selfExitGraceMs))) {
-      await process.kill();
-      if (!(await stopsWithin(process, STDIO_TERMINATION_GRACE_MS))) {
-        await process.kill('SIGKILL');
-        await stopsWithin(process, STDIO_TERMINATION_GRACE_MS);
-      }
-    }
-  } catch {}
+  await terminateProcessGroup(process, { selfExitGraceMs, terminationGraceMs: STDIO_TERMINATION_GRACE_MS });
   void process.dispose();
-}
-
-async function stopsWithin(process: IHostProcess, ms: number): Promise<boolean> {
-  const deadline = Date.now() + ms;
-  let graceTimer: ReturnType<typeof setTimeout> | undefined;
-  const exited = await Promise.race([
-    process.wait().then(
-      () => true,
-      () => true,
-    ),
-    new Promise<false>((resolve) => {
-      graceTimer = setTimeout(() => {
-        resolve(false);
-      }, ms);
-      graceTimer.unref?.();
-    }),
-  ]);
-  clearTimeout(graceTimer);
-  if (!exited) return false;
-  while (process.isProcessGroupAlive?.() === true) {
-    if (Date.now() >= deadline) return false;
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, PROCESS_GROUP_POLL_MS).unref?.();
-    });
-  }
-  return true;
 }
 
 class BoundedTail {

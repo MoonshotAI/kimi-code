@@ -108,6 +108,17 @@ describe('HostProcessService', () => {
     }
   });
 
+  it.skipIf(process.platform === 'win32')('counts the live members of its process group but not zombies', async () => {
+    const svc = ix.get(IHostProcessService);
+    const proc = await svc.spawn('sh', ['-c', 'sleep 0 & sleep 30 & exec sleep 30']);
+    try {
+      await expect.poll(() => proc.countProcessGroupMembers?.(), { timeout: 5_000 }).toBe(2);
+    } finally {
+      await proc.kill('SIGKILL');
+      await proc.dispose();
+    }
+  });
+
   it.skipIf(process.platform !== 'win32')('executes a batch script resolved from PATH', async () => {
     const svc = ix.get(IHostProcessService);
     const dir = await mkdtemp(nativeJoin(tmpdir(), 'kimi-spawn-cmd-'));

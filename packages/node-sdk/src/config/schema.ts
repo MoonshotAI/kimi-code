@@ -1,4 +1,5 @@
 import { parsePattern } from '@moonshot-ai/agent-core-v2/agent/permissionRules/matchesRule';
+import { AgentTaskConfigSchema } from '@moonshot-ai/agent-core-v2/agent/task/configSection';
 import {
   ExperimentalBucketSchema as CoreExperimentalBucketSchema,
   ExperimentalConfigSchema as CoreExperimentalConfigSchema,
@@ -163,13 +164,7 @@ export type LoopControl = z.infer<typeof LoopControlSchema>;
 
 export const BackgroundConfigSchema = z.object({
   maxRunningTasks: z.number().int().min(1).optional(),
-  keepAliveOnExit: z.boolean().optional(),
-  bashAutoBackgroundOnTimeout: z.boolean().optional(),
-  bashTaskTimeoutS: z.number().int().min(0).optional(),
-  killGracePeriodMs: z.number().int().min(0).optional(),
-  printWaitCeilingS: z.number().int().min(1).optional(),
-  printBackgroundMode: z.enum(['exit', 'drain', 'steer']).optional(),
-  printMaxTurns: z.number().int().min(1).optional(),
+  ...AgentTaskConfigSchema.shape,
 });
 
 export type BackgroundConfig = z.infer<typeof BackgroundConfigSchema>;

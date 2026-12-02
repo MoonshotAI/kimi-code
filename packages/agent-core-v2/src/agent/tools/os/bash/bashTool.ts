@@ -5,6 +5,7 @@ import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { resolveAgentTaskConfig } from '#/agent/task/configSection';
 import { IConfigService } from '#/app/config/config';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
+import { terminateProcessGroup } from '#/os/interface/processGroupTermination';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { acquireOrWhenReady, pinnedGeneration, IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
@@ -41,6 +42,9 @@ const MS_PER_SECOND = 1000;
 
 const BACKGROUND_GUIDANCE =
   'For long-running builds, tests, watchers, or servers that the conversation should not wait on, set `run_in_background=true` with a short `description`; the call returns a task ID. Set `disable_timeout=true` only when the task should run without a timeout. You are notified automatically when the task completes, so return control to the user instead of waiting on it. Use `TaskOutput` only for a non-blocking snapshot, and `TaskStop` only to cancel.';
+
+const LEFTOVER_PROCESS_GUIDANCE =
+  'Do not use `&` or `nohup` to keep a process running after the command; processes it leaves running may be stopped when it exits.';
 
 const NO_BACKGROUND_GUIDANCE =
   'Background execution is disabled for this agent. Do not set `run_in_background=true`.';
@@ -97,6 +101,14 @@ export class BashTool implements IBashTool {
     return resolveAgentTaskConfig(this.config)?.bashAutoBackgroundOnTimeout ?? true;
   }
 
+  private keepLeftoverProcesses(): boolean {
+    return resolveAgentTaskConfig(this.config)?.bashKeepLeftoverProcesses ?? false;
+  }
+
+  private killGracePeriodMs(): number {
+    return resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000;
+  }
+
   private detachTimeoutMs(): number {
     const configuredS = resolveAgentTaskConfig(this.config)?.bashTaskTimeoutS;
     if (configuredS === undefined) return DEFAULT_BACKGROUND_TIMEOUT_S * MS_PER_SECOND;
@@ -112,7 +124,11 @@ export class BashTool implements IBashTool {
         : this.autoBackgroundOnTimeout()
           ? TIMEOUT_MOVES_TO_BACKGROUND
           : TIMEOUT_KILLS_WITH_BACKGROUND,
-      BACKGROUND_GUIDANCE: allowBackground ? BACKGROUND_GUIDANCE : NO_BACKGROUND_GUIDANCE,
+      BACKGROUND_GUIDANCE: !allowBackground
+        ? NO_BACKGROUND_GUIDANCE
+        : this.keepLeftoverProcesses()
+          ? BACKGROUND_GUIDANCE
+          : `${BACKGROUND_GUIDANCE} ${LEFTOVER_PROCESS_GUIDANCE}`,
     });
   }
 
@@ -231,26 +247,37 @@ export class BashTool implements IBashTool {
     let timedOut = false;
     let stopReason: string | undefined;
     let outputLimitTripped = false;
+    let stopRequested = false;
     let outputBytes = 0;
+    let outputEndsWithNewline = true;
     let detachScenario: 'foreground_detached' | 'foreground_detached_by_user' = 'foreground_detached_by_user';
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     let forceHandle: ReturnType<typeof setTimeout> | undefined;
-    const onProcessOutput = (_kind: 'stdout' | 'stderr', text: string): void => {
-      outputBytes += Buffer.byteLength(text);
-      if (!outputLimitTripped && outputBytes > 16 * 1024 * 1024) {
-        outputLimitTripped = true;
-        stopReason = outputLimitReason();
-        void proc.kill('SIGTERM').catch(() => {});
-      }
-      builder.write(text);
-    };
     const forceStop = async (): Promise<void> => {
       try {
-        if (proc.exitCode === null) await proc.kill('SIGKILL');
+        if (proc.exitCode === null || proc.isProcessGroupAlive?.() === true) await proc.kill('SIGKILL');
       } finally {
         await disposeProcess(proc);
         lease.dispose();
       }
+    };
+    const terminate = (): void => {
+      void proc.kill('SIGTERM').catch(() => {});
+      if (forceHandle !== undefined) return;
+      forceHandle = setTimeout(() => {
+        void forceStop();
+      }, this.killGracePeriodMs());
+      forceHandle.unref?.();
+    };
+    const onProcessOutput = (_kind: 'stdout' | 'stderr', text: string): void => {
+      outputBytes += Buffer.byteLength(text);
+      outputEndsWithNewline = text.endsWith('\n');
+      if (!outputLimitTripped && outputBytes > 16 * 1024 * 1024) {
+        outputLimitTripped = true;
+        stopReason = outputLimitReason();
+        terminate();
+      }
+      builder.write(text);
     };
     const setFields = (status: 'running' | 'completed' | 'failed' | 'timed_out' | 'killed', exitCode: number | null): void => {
       set?.({
@@ -286,12 +313,7 @@ export class BashTool implements IBashTool {
         }
         timedOut = true;
         stopReason = 'Timed out';
-        void proc.kill('SIGTERM').catch(() => {});
-        const graceMs = resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000;
-        forceHandle = setTimeout(() => {
-          void forceStop();
-        }, graceMs);
-        forceHandle.unref?.();
+        terminate();
       }, duration);
       timeoutHandle.unref?.();
     };
@@ -321,17 +343,18 @@ export class BashTool implements IBashTool {
       };
     });
     setStop(({ reason, abandon }) => {
+      stopRequested = true;
       if (typeof reason === 'string') stopReason = reason;
       else if (isAbortError(reason)) stopReason = userCancellationReason().message;
       else if (reason instanceof Error) stopReason = reason.message;
       void proc.kill('SIGTERM').catch(() => {});
-      const graceMs = resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000;
+      if (forceHandle !== undefined) clearTimeout(forceHandle);
       forceHandle = setTimeout(() => {
         void forceStop().finally(() => {
           setFields('killed', proc.exitCode);
           abandon();
         });
-      }, graceMs);
+      }, this.killGracePeriodMs());
       forceHandle.unref?.();
     });
 
@@ -347,6 +370,7 @@ export class BashTool implements IBashTool {
         requestDetach(started.output, 'background_started', started.brief);
       }
       let status: 'completed' | 'failed' | 'timed_out' | 'killed';
+      let leftovers: LeftoverProcesses | undefined;
       try {
         const outcome = await executeProcess(proc, signal, onProcessOutput, (text) => write?.(text));
         status = timedOut ? 'timed_out' : outcome.exitCode === 0 ? 'completed' : 'failed';
@@ -356,18 +380,35 @@ export class BashTool implements IBashTool {
           stopReason = error instanceof Error ? error.message : String(error);
         }
       } finally {
+        leftovers = await this.stopLeftoverProcesses(proc, timedOut || outputLimitTripped || stopRequested || signal.aborted);
         lease.dispose();
       }
+      const note = leftovers === undefined ? undefined : leftoverProcessesNote(leftovers, this.allowBackground());
+      if (note !== undefined && detached) write?.(`${outputEndsWithNewline ? '' : '\n'}${note}\n`);
       setFields(status, proc.exitCode);
       return await this.completionResult(taskId, proc, builder, timeoutMs ?? foregroundTimeoutMs, {
         status,
         stopReason,
         exitCode: proc.exitCode,
-      });
+      }, note);
     } finally {
       if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
       if (forceHandle !== undefined) clearTimeout(forceHandle);
     }
+  }
+
+  private async stopLeftoverProcesses(proc: IHostProcess, stopped: boolean): Promise<LeftoverProcesses | undefined> {
+    if (proc.exitCode === null || proc.isProcessGroupAlive?.() !== true) return undefined;
+    if (stopped) {
+      killProcessGroupAfter(proc, this.killGracePeriodMs());
+      return undefined;
+    }
+    if (this.keepLeftoverProcesses()) return undefined;
+    const found = await proc.countProcessGroupMembers?.();
+    if (found === 0) return undefined;
+    await terminateProcessGroup(proc, { selfExitGraceMs: 0, terminationGraceMs: this.killGracePeriodMs() });
+    const remaining = found === undefined ? undefined : await proc.countProcessGroupMembers?.();
+    return { found, remaining };
   }
 
   private async completionResult(
@@ -380,6 +421,7 @@ export class BashTool implements IBashTool {
       readonly stopReason?: string;
       readonly exitCode: number | null;
     },
+    note: string | undefined,
   ): Promise<ExecutableToolResult> {
     const exitCode = current.exitCode;
     let result: ToolOutputAccumulatorResult;
@@ -406,7 +448,7 @@ export class BashTool implements IBashTool {
         brief: `Failed with exit code: ${String(exitCode)}`,
       });
     }
-    return this.addOutputReference(taskId, result, builder.totalChars);
+    return this.addOutputReference(taskId, note === undefined ? result : { ...result, note }, builder.totalChars);
   }
 
   private async addOutputReference(
@@ -552,6 +594,27 @@ function closeProcessStdin(proc: IHostProcess): void {
     proc.stdin.end();
   } catch {
   }
+}
+
+interface LeftoverProcesses {
+  readonly found: number | undefined;
+  readonly remaining: number | undefined;
+}
+
+function killProcessGroupAfter(proc: IHostProcess, graceMs: number): void {
+  setTimeout(() => {
+    if (proc.isProcessGroupAlive?.() === true) void proc.kill('SIGKILL').catch(() => {});
+  }, graceMs).unref?.();
+}
+
+function leftoverProcessesNote({ found, remaining }: LeftoverProcesses, allowBackground: boolean): string {
+  const processes = found === undefined ? 'leftover processes' : found === 1 ? '1 leftover process' : `${String(found)} leftover processes`;
+  const origin = 'still running after the command exited (for example started with `&` or `nohup`)';
+  const outcome = remaining === undefined || remaining === 0
+    ? `Stopped ${processes} ${origin}.`
+    : `Found ${processes} ${origin}; ${String(remaining)} could not be stopped and may still be running.`;
+  const advice = allowBackground ? ' To keep a server or watcher running, start it with `run_in_background=true` instead.' : '';
+  return `${outcome}${advice}`;
 }
 
 function outputLimitReason(): string {
