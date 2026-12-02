@@ -90,19 +90,19 @@ Most managed fields override configuration reads. Two fields also lock live sess
 Administrators can set `update_channel` in managed `config.toml` or `config.d/*.toml` to control which update channel devices follow:
 
 ```toml
-update_channel = "enterprise"
+update_channel = "stable"
 ```
 
 | Value | Behavior |
 | --- | --- |
-| `"stable"` | Follows the stable channel |
+| `"latest"` | Follows the latest channel |
 | `"canary"` | Follows the Canary channel |
-| `"enterprise"` | Follows the enterprise stable channel, which receives verified stable releases after an observation period and updates less frequently |
+| `"stable"` | Follows the managed stable channel, which receives verified releases after an observation period and updates less frequently |
 
-- **Highest priority**: a managed value overrides user `config.toml` and the CLI `KIMI_CODE_UPDATE_CHANNEL` environment variable (the environment variable itself still accepts only `"stable"` and `"canary"`).
-- **No automatic downgrade**: after a device enters the `"enterprise"` channel, if its installed version is newer than or equal to the enterprise pointer, the client waits until the enterprise channel publishes a newer version instead of downgrading automatically.
-- **Scope**: the CLI (startup update checks, background installs, `kimi upgrade`) and Desktop (update checks on packaged stable builds and the forced-upgrade dialog) both read the merged value through the standard configuration interfaces. Desktop Canary and Preview builds keep their build-defined behavior.
-- **Forced upgrades**: the cloud `client_upgrade_policy` can configure `channels.enterprise.cli_min_version` / `channels.enterprise.desktop_min_version` separately for the enterprise channel. When unset, enterprise devices do not fall back to the global minimum version and are not forced to upgrade.
+- **Highest priority**: a managed value overrides user `config.toml` and the CLI `KIMI_CODE_UPDATE_CHANNEL` environment variable (the environment variable itself accepts only `"latest"` and `"canary"`).
+- **No automatic downgrade**: after a device enters the `"stable"` channel, if its installed version is newer than or equal to the stable pointer, the client waits until the stable channel publishes a newer version instead of downgrading automatically.
+- **Scope**: the CLI (startup update checks, background installs, `kimi upgrade`) and Desktop (update checks on packaged latest builds and the forced-upgrade dialog) both read the merged value through the standard configuration interfaces. Desktop Canary and Preview builds keep their build-defined behavior.
+- **Forced upgrades**: the cloud `client_upgrade_policy` can configure `channels.stable.cli_min_version` / `channels.stable.desktop_min_version` separately for the stable channel. When unset, stable devices do not fall back to the global minimum version and are not forced to upgrade.
 
 ### Managed hooks (`[[hooks]]`)
 

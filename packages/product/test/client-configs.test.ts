@@ -487,24 +487,24 @@ describe('client upgrade policy', () => {
     expect(clientUpgradePolicySchema.parse(null)).toEqual({ cliMinVersion: null, desktopMinVersion: null, channels: {} });
   });
 
-  it('parses per-channel minimums and resolves enterprise without falling back to global', () => {
+  it('parses per-channel minimums and resolves stable without falling back to global', () => {
     const policy = clientUpgradePolicySchema.parse({
       cli_min_version: '0.9.0',
       desktop_min_version: '1.9.0',
       channels: {
-        enterprise: { cli_min_version: '0.6.0', desktop_min_version: 'invalid' },
+        stable: { cli_min_version: '0.6.0', desktop_min_version: 'invalid' },
         broken: 'not-a-table',
       },
     });
-    expect(policy.channels['enterprise']).toEqual({ cliMinVersion: '0.6.0', desktopMinVersion: null });
+    expect(policy.channels['stable']).toEqual({ cliMinVersion: '0.6.0', desktopMinVersion: null });
     expect(policy.channels['broken']).toBeUndefined();
-    expect(resolveUpgradeMinimumVersion(policy, 'cli', 'stable')).toBe('0.9.0');
+    expect(resolveUpgradeMinimumVersion(policy, 'cli', 'latest')).toBe('0.9.0');
     expect(resolveUpgradeMinimumVersion(policy, 'cli', 'canary')).toBe('0.9.0');
     expect(resolveUpgradeMinimumVersion(policy, 'desktop', 'latest')).toBe('1.9.0');
-    expect(resolveUpgradeMinimumVersion(policy, 'cli', 'enterprise')).toBe('0.6.0');
-    expect(resolveUpgradeMinimumVersion(policy, 'desktop', 'enterprise')).toBeNull();
-    const withoutEnterprise = clientUpgradePolicySchema.parse({ cli_min_version: '0.9.0' });
-    expect(resolveUpgradeMinimumVersion(withoutEnterprise, 'cli', 'enterprise')).toBeNull();
+    expect(resolveUpgradeMinimumVersion(policy, 'cli', 'stable')).toBe('0.6.0');
+    expect(resolveUpgradeMinimumVersion(policy, 'desktop', 'stable')).toBeNull();
+    const withoutStable = clientUpgradePolicySchema.parse({ cli_min_version: '0.9.0' });
+    expect(resolveUpgradeMinimumVersion(withoutStable, 'cli', 'stable')).toBeNull();
   });
 
   it('requires upgrade only below a valid minimum using semver ordering', () => {

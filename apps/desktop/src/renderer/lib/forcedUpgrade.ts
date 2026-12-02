@@ -26,24 +26,24 @@ export function isForcedUpgradeRequired(currentVersion: string, minimumVersion: 
   return current !== null && minimum !== null && lt(current, minimum);
 }
 
-export type ForcedUpgradeChannel = 'stable' | 'canary' | 'enterprise';
+export type ForcedUpgradeChannel = 'latest' | 'canary' | 'stable';
 
 export function resolveForcedUpgradeChannel(
   currentVersion: string,
   configured: unknown,
 ): ForcedUpgradeChannel {
   if (currentVersion.includes('-canary.')) return 'canary';
-  if (configured === 'stable' || configured === 'canary' || configured === 'enterprise') return configured;
-  return 'stable';
+  if (configured === 'latest' || configured === 'canary' || configured === 'stable') return configured;
+  return 'latest';
 }
 
-export function desktopMinimumVersion(raw: unknown, channel: ForcedUpgradeChannel = 'stable'): string | null {
+export function desktopMinimumVersion(raw: unknown, channel: ForcedUpgradeChannel = 'latest'): string | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const record = raw as Record<string, unknown>;
-  if (channel === 'enterprise') {
+  if (channel === 'stable') {
     const channels = record['channels'];
     if (typeof channels !== 'object' || channels === null) return null;
-    const entry = (channels as Record<string, unknown>)['enterprise'];
+    const entry = (channels as Record<string, unknown>)['stable'];
     if (typeof entry !== 'object' || entry === null) return null;
     const value = (entry as Record<string, unknown>)['desktopMinVersion'];
     return typeof value === 'string' && valid(value) !== null ? value : null;
@@ -62,7 +62,7 @@ export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {
   const attempt = ref(0);
   const now = deps.now ?? Date.now;
   const channel = computed<ForcedUpgradeChannel>(
-    () => deps.channel?.value ?? (deps.currentVersion.includes('-canary.') ? 'canary' : 'stable'),
+    () => deps.channel?.value ?? (deps.currentVersion.includes('-canary.') ? 'canary' : 'latest'),
   );
   const visible = computed(() => phase.value !== 'idle' && phase.value !== 'skipped');
   const busy = computed(() => phase.value === 'checking' || phase.value === 'downloading' || phase.value === 'installing');

@@ -13,7 +13,7 @@ export const UPDATE_CHANNEL_ENV = 'KIMI_CODE_UPDATE_CHANNEL';
 
 export function updateChannelForVersion(version: string): UpdateChannel {
   if (valid(version) !== null && prerelease(version)?.[0] === 'canary') return 'canary';
-  return 'stable';
+  return 'latest';
 }
 
 export function resolveUpdateChannel(
@@ -25,13 +25,13 @@ export function resolveUpdateChannel(
   if (configuredChannel !== undefined) {
     return { channel: configuredChannel, origin: 'config' };
   }
-  if (installSource === 'homebrew') return { channel: 'stable', origin: 'homebrew' };
+  if (installSource === 'homebrew') return { channel: 'latest', origin: 'homebrew' };
   const installed = updateChannelForVersion(currentVersion);
   const raw = (env[UPDATE_CHANNEL_ENV] ?? '').trim();
   if (raw === '') return { channel: installed, origin: 'default' };
   const normalized = raw.toLowerCase();
   if ((ENV_UPDATE_CHANNELS as readonly string[]).includes(normalized)) {
-    return { channel: normalized as 'stable' | 'canary', origin: 'env' };
+    return { channel: normalized as 'latest' | 'canary', origin: 'env' };
   }
   return { channel: installed, origin: 'invalid', raw };
 }
@@ -40,7 +40,7 @@ export function formatUpdateChannelWarning(selection: ChannelSelection): string 
   if (selection.origin !== 'invalid') return null;
   return (
     `warning: ignoring ${UPDATE_CHANNEL_ENV}=${JSON.stringify(selection.raw)}; ` +
-    `expected "stable" or "canary". Using ${selection.channel}.\n`
+    `expected "latest" or "canary". Using ${selection.channel}.\n`
   );
 }
 
@@ -52,7 +52,7 @@ export function decideUpdate(
     return { kind: 'none' };
   }
   const target = { channel: pointer.channel, version: pointer.latest };
-  if (pointer.channel === 'enterprise') {
+  if (pointer.channel === 'stable') {
     if (prerelease(pointer.latest) !== null || !gt(pointer.latest, currentVersion)) {
       return { kind: 'none' };
     }

@@ -2,7 +2,7 @@ import { net } from 'electron';
 
 import { serverRequestTarget } from '../server/region';
 
-export type ConfiguredUpdateChannel = 'stable' | 'canary' | 'enterprise';
+export type ConfiguredUpdateChannel = 'latest' | 'canary' | 'stable';
 
 const CONFIG_FETCH_TIMEOUT_MS = 3_000;
 
@@ -11,7 +11,7 @@ export function parseConfiguredUpdateChannel(body: unknown): ConfiguredUpdateCha
   const data = (body as { data?: unknown }).data;
   if (typeof data !== 'object' || data === null) return null;
   const value = (data as { update_channel?: unknown }).update_channel;
-  return value === 'stable' || value === 'canary' || value === 'enterprise' ? value : null;
+  return value === 'latest' || value === 'canary' || value === 'stable' ? value : null;
 }
 
 export async function fetchConfiguredUpdateChannel(

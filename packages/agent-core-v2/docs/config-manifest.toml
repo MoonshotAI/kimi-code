@@ -534,7 +534,7 @@ strategy = "measured+estimated"
 #   scope: core
 # ##########################################################################
 
-# update_channel: "stable" | "canary" | "enterprise"
+# update_channel: "latest" | "canary" | "stable"
 
 # ##########################################################################
 # watch

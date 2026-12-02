@@ -49,7 +49,7 @@ export function resolveUpgradeMinimumVersion(
   channel: string,
 ): string | null {
   const key = client === 'cli' ? 'cliMinVersion' : 'desktopMinVersion';
-  if (channel === 'stable' || channel === 'latest' || channel === 'canary') {
+  if (channel === 'latest' || channel === 'canary') {
     return policy[key];
   }
   return policy.channels[channel]?.[key] ?? null;

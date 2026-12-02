@@ -3,9 +3,9 @@ import { z } from 'zod';
 
 import {
   kimiCodeCdnCanaryChannelUrl,
-  kimiCodeCdnEnterpriseChannelUrl,
   kimiCodeCdnLatestJsonUrl,
   kimiCodeCdnLatestUrl,
+  kimiCodeCdnStableChannelUrl,
 } from '#/constant/app';
 
 import type { UpdateChannel, UpdateManifest } from './types';
@@ -107,10 +107,10 @@ export async function fetchChannelFeed(
   fetchImpl: typeof fetch = fetch,
   timeoutMs: number = CDN_FETCH_TIMEOUT_MS,
 ): Promise<ChannelFeed> {
-  if (channel === 'stable') {
+  if (channel === 'latest') {
     return { channel, ...(await fetchLatestFromCdn(fetchImpl, timeoutMs)) };
   }
-  const url = channel === 'canary' ? kimiCodeCdnCanaryChannelUrl() : kimiCodeCdnEnterpriseChannelUrl();
+  const url = channel === 'canary' ? kimiCodeCdnCanaryChannelUrl() : kimiCodeCdnStableChannelUrl();
   const manifest = await fetchManifestFromCdn(fetchImpl, url, timeoutMs);
   return { channel, latest: manifest.version, manifest };
 }

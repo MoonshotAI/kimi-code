@@ -90,19 +90,19 @@
 管理员可以在受管 `config.toml` 或 `config.d/*.toml` 中设置 `update_channel`，统一指定设备的更新渠道：
 
 ```toml
-update_channel = "enterprise"
+update_channel = "stable"
 ```
 
 | 取值 | 行为 |
 | --- | --- |
-| `"stable"` | 使用正式版渠道 |
+| `"latest"` | 使用最新版渠道 |
 | `"canary"` | 使用 Canary 渠道 |
-| `"enterprise"` | 使用企业稳定渠道：只接收经过观察期验证后推进的正式版，发布频率更低 |
+| `"stable"` | 使用受管稳定渠道：只接收经过观察期验证后推进的正式版，发布频率更低 |
 
-- **优先级最高**：受管层设置后覆盖用户 `config.toml` 和 CLI 的 `KIMI_CODE_UPDATE_CHANNEL` 环境变量（该环境变量本身仍只接受 `"stable"` 和 `"canary"`）。
-- **不自动降级**：进入 `"enterprise"` 渠道后，如果本机当前版本高于或等于企业渠道指针版本，客户端会原地等待，等企业渠道推出更高版本后再升级，不会自动降级。
-- **生效范围**：CLI（启动更新检查、后台安装、`kimi upgrade`）和 Desktop（打包正式版更新检查与强制升级弹窗）都通过标准配置接口读取合并后的最终值；Desktop 的 Canary 和 Preview 构建仍按各自构建版本行为处理。
-- **强制升级**：云端 `client_upgrade_policy` 可通过 `channels.enterprise.cli_min_version` / `channels.enterprise.desktop_min_version` 单独配置企业渠道的最低版本；未配置时不回退到全局最低版本，即不触发强制升级。
+- **优先级最高**：受管层设置后覆盖用户 `config.toml` 和 CLI 的 `KIMI_CODE_UPDATE_CHANNEL` 环境变量（该环境变量只接受 `"latest"` 和 `"canary"`）。
+- **不自动降级**：进入 `"stable"` 渠道后，如果本机当前版本高于或等于稳定渠道指针版本，客户端会原地等待，等稳定渠道推出更高版本后再升级，不会自动降级。
+- **生效范围**：CLI（启动更新检查、后台安装、`kimi upgrade`）和 Desktop（打包最新版更新检查与强制升级弹窗）都通过标准配置接口读取合并后的最终值；Desktop 的 Canary 和 Preview 构建仍按各自构建版本行为处理。
+- **强制升级**：云端 `client_upgrade_policy` 可通过 `channels.stable.cli_min_version` / `channels.stable.desktop_min_version` 单独配置稳定渠道的最低版本；未配置时不回退到全局最低版本，即不触发强制升级。
 
 ### 受管 hooks（`[[hooks]]`）
 

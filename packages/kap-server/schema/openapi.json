@@ -2736,9 +2736,9 @@
               "thinking": {},
               "update_channel": {
                 "enum": [
-                  "stable",
+                  "latest",
                   "canary",
-                  "enterprise"
+                  "stable"
                 ],
                 "type": "string"
               },
@@ -7242,9 +7242,9 @@
                   "thinking": {},
                   "update_channel": {
                     "enum": [
-                      "stable",
+                      "latest",
                       "canary",
-                      "enterprise"
+                      "stable"
                     ],
                     "type": "string"
                   },

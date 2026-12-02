@@ -21,7 +21,7 @@ const currentVersion =
     : '';
 
 const trackChannel = computed(
-  () => configStore().config?.updateChannel ?? (currentVersion.includes('-canary.') ? 'canary' : 'stable'),
+  () => configStore().config?.updateChannel ?? (currentVersion.includes('-canary.') ? 'canary' : 'latest'),
 );
 
 const pillText = computed(() => {

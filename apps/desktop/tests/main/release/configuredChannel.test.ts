@@ -19,8 +19,8 @@ afterEach(() => {
 
 describe('parseConfiguredUpdateChannel', () => {
   it('reads update_channel from the config envelope and rejects unknown values', () => {
-    expect(parseConfiguredUpdateChannel({ data: { update_channel: 'enterprise' } })).toBe('enterprise');
     expect(parseConfiguredUpdateChannel({ data: { update_channel: 'stable' } })).toBe('stable');
+    expect(parseConfiguredUpdateChannel({ data: { update_channel: 'latest' } })).toBe('latest');
     expect(parseConfiguredUpdateChannel({ data: { update_channel: 'nightly' } })).toBeNull();
     expect(parseConfiguredUpdateChannel({ data: {} })).toBeNull();
     expect(parseConfiguredUpdateChannel(null)).toBeNull();
@@ -32,10 +32,10 @@ describe('fetchConfiguredUpdateChannel', () => {
     mocks.target = { baseUrl: 'http://127.0.0.1:58627', authorization: 'Bearer test-token' };
     mocks.fetch.mockResolvedValue({
       ok: true,
-      json: async () => ({ data: { update_channel: 'enterprise' } }),
+      json: async () => ({ data: { update_channel: 'stable' } }),
     });
 
-    await expect(fetchConfiguredUpdateChannel()).resolves.toBe('enterprise');
+    await expect(fetchConfiguredUpdateChannel()).resolves.toBe('stable');
     expect(mocks.fetch).toHaveBeenCalledWith(
       'http://127.0.0.1:58627/api/v1/config',
       expect.objectContaining({

@@ -337,7 +337,7 @@ export const KimiConfigSchema = z.object({
   environments: EnvironmentsConfigSchema.optional(),
   telemetry: z.boolean().optional(),
   disableFeedbackSurvey: z.boolean().optional(),
-  updateChannel: z.enum(['stable', 'canary', 'enterprise']).optional(),
+  updateChannel: z.enum(['latest', 'canary', 'stable']).optional(),
   raw: z.record(z.string(), z.unknown()).optional(),
 });
 
@@ -386,7 +386,7 @@ export const KimiConfigPatchSchema = z
     environments: EnvironmentsConfigSchema.optional(),
     telemetry: z.boolean().optional(),
     disableFeedbackSurvey: z.boolean().optional(),
-    updateChannel: z.enum(['stable', 'canary', 'enterprise']).optional(),
+    updateChannel: z.enum(['latest', 'canary', 'stable']).optional(),
   })
   .strict();
 

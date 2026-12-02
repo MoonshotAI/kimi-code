@@ -197,7 +197,7 @@ GET /api/v1/config response 200.data.services: any optional
 GET /api/v1/config response 200.data.subagent: any optional
 GET /api/v1/config response 200.data.telemetry: boolean optional
 GET /api/v1/config response 200.data.thinking: any optional
-GET /api/v1/config response 200.data.update_channel: enum "canary"|"enterprise"|"stable" optional
+GET /api/v1/config response 200.data.update_channel: enum "canary"|"latest"|"stable" optional
 GET /api/v1/config response 200.data.warnings: array optional
 GET /api/v1/config response 200.data.warnings[].domain: string optional
 GET /api/v1/config response 200.data.warnings[].message: string
@@ -1683,7 +1683,7 @@ POST /api/v1/config request.services: any optional
 POST /api/v1/config request.subagent: any optional
 POST /api/v1/config request.telemetry: boolean optional
 POST /api/v1/config request.thinking: any optional
-POST /api/v1/config request.update_channel: enum "canary"|"enterprise"|"stable" optional
+POST /api/v1/config request.update_channel: enum "canary"|"latest"|"stable" optional
 POST /api/v1/config request.yolo: boolean optional
 POST /api/v1/config request: object
 POST /api/v1/config response 200: oneOf
@@ -1724,7 +1724,7 @@ POST /api/v1/config response 200<code=0>.data.services: any optional
 POST /api/v1/config response 200<code=0>.data.subagent: any optional
 POST /api/v1/config response 200<code=0>.data.telemetry: boolean optional
 POST /api/v1/config response 200<code=0>.data.thinking: any optional
-POST /api/v1/config response 200<code=0>.data.update_channel: enum "canary"|"enterprise"|"stable" optional
+POST /api/v1/config response 200<code=0>.data.update_channel: enum "canary"|"latest"|"stable" optional
 POST /api/v1/config response 200<code=0>.data.warnings: array optional
 POST /api/v1/config response 200<code=0>.data.warnings[].domain: string optional
 POST /api/v1/config response 200<code=0>.data.warnings[].message: string
@@ -4533,7 +4533,7 @@ ws server message session_event<config>.config.services: any optional
 ws server message session_event<config>.config.subagent: any optional
 ws server message session_event<config>.config.telemetry: boolean optional
 ws server message session_event<config>.config.thinking: any optional
-ws server message session_event<config>.config.update_channel: enum "canary"|"enterprise"|"stable" optional
+ws server message session_event<config>.config.update_channel: enum "canary"|"latest"|"stable" optional
 ws server message session_event<config>.config.warnings: array optional
 ws server message session_event<config>.config.warnings[].domain: string optional
 ws server message session_event<config>.config.warnings[].message: string

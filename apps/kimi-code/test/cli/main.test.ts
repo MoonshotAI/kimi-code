@@ -373,7 +373,7 @@ describe('main entry command handling', () => {
   it('passes the resolved updateChannel from SDK config into shell preflight and closes the reader harness', async () => {
     const opts = defaultOpts();
     mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'shell' });
-    mocks.harness.getConfig.mockResolvedValue({ telemetry: true, updateChannel: 'enterprise' });
+    mocks.harness.getConfig.mockResolvedValue({ telemetry: true, updateChannel: 'stable' });
     mocks.runUpdatePreflight.mockResolvedValue('continue');
     mocks.runForcedUpgradePreflight.mockResolvedValue('continue');
 
@@ -381,11 +381,11 @@ describe('main entry command handling', () => {
 
     expect(runUpdatePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
       track: expect.any(Function),
-      configuredChannel: 'enterprise',
+      configuredChannel: 'stable',
     });
     expect(mocks.runForcedUpgradePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
       track: expect.any(Function),
-      configuredChannel: 'enterprise',
+      configuredChannel: 'stable',
     });
     expect(mocks.harness.close).toHaveBeenCalled();
   });
