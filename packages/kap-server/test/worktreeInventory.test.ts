@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { ISessionManager, IWorktreeService } from '@moonshot-ai/agent-core-v2';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import type { Session } from '../src/protocol/session';
@@ -57,7 +58,7 @@ describe('server-v2 worktree inventory', () => {
     const external = join(fixture.scratch, 'inventory-external');
     git(root, 'worktree', 'add', '-q', '-b', 'manual', external);
     const fork = await post<Session>(`/sessions/${session.id}:fork`, { title: 'forked' });
-    expect(fork.data.cwd).toBe(path);
+    expect(fork.data.cwd).toBe(slashPathOf(path));
     expect(fork.data.worktree?.path).toBe(path);
     await post(`/sessions/${fork.data.id}:archive`);
 
@@ -331,7 +332,7 @@ describe('server-v2 worktree inventory', () => {
     expect(product.data.worktree).toMatchObject({
       repo_root: root,
       branch: session.worktree!.branch,
-      workspace: { id: workspaceId, root },
+      workspace: { id: workspaceId, root: slashPathOf(root) },
       session_count: 1,
     });
     const detached = await post<Lookup>('/worktrees:lookup', { path: manual });

@@ -16,6 +16,7 @@ import {
   patchSessionMetadata,
 } from '@moonshot-ai/agent-core-v2';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import type { Session } from '../src/protocol/session';
@@ -68,7 +69,7 @@ describe('server-v2 session worktrees', () => {
     const created = await createWorktreeSession(workspaceId, { source_branch: 'main' });
     const promptBefore = agentState(created.id).prompt;
 
-    expect(created.cwd).toBe(root);
+    expect(created.cwd).toBe(slashPathOf(root));
     expect(created.metadata).toBeUndefined();
     expect(created.worktree).toMatchObject({
       setup: {
@@ -100,13 +101,13 @@ describe('server-v2 session worktrees', () => {
         command: `git worktree add --no-track -b ${worktree.branch} ${worktree.path} refs/heads/main`,
       },
     ]);
-    expect(ready.cwd).toBe(worktree.path);
+    expect(ready.cwd).toBe(slashPathOf(worktree.path!));
     expect(ready.workspace_id).toBe(workspaceId);
     expect(git(worktree.path!, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(worktree.branch);
 
     expect(await branchOf(created.id)).toBe(worktree.branch);
     const agent = agentState(created.id);
-    expect(agent).toMatchObject({ cwd: worktree.path, workDir: worktree.path, prompt: promptBefore });
+    expect(agent).toMatchObject({ cwd: slashPathOf(worktree.path!), workDir: slashPathOf(worktree.path!), prompt: promptBefore });
     const live = getLiveSessionById(fixture.server.core.accessor, created.id)!;
     expect(live.accessor.get(IProjectTrust).isTrusted()).toBe(true);
 
@@ -114,7 +115,7 @@ describe('server-v2 session worktrees', () => {
     const mine = events.filter((event) => event.session.id === created.id);
     expect(mine[0]).toMatchObject({ change: 'created', session: { worktree: { setup: { status: 'running' } } } });
     expect(mine.slice(1).every((event) => event.change === 'updated')).toBe(true);
-    expect(mine.at(-1)?.session.cwd).toBe(worktree.path);
+    expect(mine.at(-1)?.session.cwd).toBe(slashPathOf(worktree.path!));
 
     const listed = await get<{ items: Session[] }>(`/sessions?workspace_id=${workspaceId}`);
     expect(listed.data.items.find((item) => item.id === created.id)?.worktree?.path).toBe(worktree.path);
@@ -191,7 +192,7 @@ describe('server-v2 session worktrees', () => {
     expect(failed.worktree?.setup.steps[0]?.output).toMatch(/fatal|not appear to be a git repository/);
     expect(failed.worktree?.setup.steps[1]).toMatchObject({ kind: 'create', state: 'pending' });
     expect(failed.worktree?.path).toBeUndefined();
-    expect(failed.cwd).toBe(root);
+    expect(failed.cwd).toBe(slashPathOf(root));
     await expectNothingLeft(root, before);
 
     const retried = await post<Session>(`/sessions/${created.id}/worktree:retry`, { use_remote: false });
@@ -205,7 +206,7 @@ describe('server-v2 session worktrees', () => {
     const ready = await settled(created.id);
     expect(ready.worktree?.setup.status).toBe('ready');
     expect(ready.worktree?.base).toMatchObject({ ref: 'main', remote: false });
-    expect(ready.cwd).toBe(ready.worktree?.path);
+    expect(ready.cwd).toBe(slashPathOf(ready.worktree!.path!));
   });
 
   it('treats a branch that vanished from the remote as having no remote', async () => {
@@ -293,14 +294,14 @@ describe('server-v2 session worktrees', () => {
     });
     expect(failed.worktree?.setup.steps.map((step) => step.state)).toEqual(['done', 'done', 'failed']);
     expect(failed.worktree?.path).toBeUndefined();
-    expect(failed.cwd).toBe(root);
+    expect(failed.cwd).toBe(slashPathOf(root));
     expect(await readFile(join(root, 'notes.txt'), 'utf-8')).toBe('local rewrite\n');
     await expectNothingLeft(root, before);
 
     const local = await post<Session>(`/sessions/${created.id}/worktree:use_local`);
     expect(local.data.worktree).toMatchObject({ setup: { status: 'local' } });
     expect(local.data.worktree?.path).toBeUndefined();
-    expect(local.data.cwd).toBe(root);
+    expect(local.data.cwd).toBe(slashPathOf(root));
     const again = await post<Session>(`/sessions/${created.id}/worktree:retry`);
     expect(again.code).toBe(ErrorCode.WORKTREE_STATE_INVALID);
   });
@@ -320,7 +321,7 @@ describe('server-v2 session worktrees', () => {
 
     expect(failed.worktree?.setup).toMatchObject({ status: 'failed', stopped_step: 'changes' });
     expect(failed.worktree?.path).toBeUndefined();
-    expect(failed.cwd).toBe(root);
+    expect(failed.cwd).toBe(slashPathOf(root));
     await expectNothingLeft(root, before);
   });
 
@@ -341,7 +342,7 @@ describe('server-v2 session worktrees', () => {
       { kind: 'fetch', state: 'stopped' },
       { kind: 'create', state: 'pending' },
     ]);
-    expect(cancelled.data.cwd).toBe(root);
+    expect(cancelled.data.cwd).toBe(slashPathOf(root));
     await expectNothingLeft(root, before);
     const twice = await post<Session>(`/sessions/${created.id}/worktree:cancel`);
     expect(twice.code).toBe(ErrorCode.WORKTREE_STATE_INVALID);
@@ -414,8 +415,8 @@ describe('server-v2 session worktrees', () => {
 
     expect(session.worktree?.setup).toMatchObject({ status: 'stopped', stopped_step: 'create' });
     expect(session.worktree?.path).toBeUndefined();
-    expect(session.cwd).toBe(root);
-    expect(agentState(sessionId)).toMatchObject({ cwd: undefined, workDir: root });
+    expect(session.cwd).toBe(slashPathOf(root));
+    expect(agentState(sessionId)).toMatchObject({ cwd: undefined, workDir: slashPathOf(root) });
     await expectNothingLeft(root, before);
   });
 
@@ -439,7 +440,7 @@ describe('server-v2 session worktrees', () => {
     expect(write.failed).toBe(true);
     expect(session.worktree?.setup).toMatchObject({ status: 'failed', failure: { kind: 'create_failed' } });
     expect(session.worktree?.path).toBeUndefined();
-    expect(session.cwd).toBe(root);
+    expect(session.cwd).toBe(slashPathOf(root));
     await expectNothingLeft(root, before);
   });
 
@@ -722,7 +723,7 @@ describe('server-v2 session worktrees', () => {
     expect(ready.worktree?.setup.steps.map((step) => step.state)).toEqual(['done', 'done']);
     expect(ready.worktree?.missing).toBeUndefined();
     expect(ready.worktree?.path).toBe(path);
-    expect(ready.cwd).toBe(path);
+    expect(ready.cwd).toBe(slashPathOf(path));
     expect(await readFile(join(path, 'kept.txt'), 'utf-8')).toBe('committed in the worktree\n');
     expect(await branchOf(session.id)).toBe(branch);
   });
@@ -778,13 +779,13 @@ describe('server-v2 session worktrees', () => {
     const local = await post<Session>(`/sessions/${session.id}/worktree:use_local`);
 
     expect(local.code).toBe(0);
-    expect(local.data.cwd).toBe(root);
+    expect(local.data.cwd).toBe(slashPathOf(root));
     expect(local.data.worktree?.setup.status).toBe('local');
     expect(local.data.worktree?.path).toBeUndefined();
     expect(local.data.worktree?.branch).toBeUndefined();
     expect(local.data.worktree?.missing).toBeUndefined();
     const agent = agentState(session.id);
-    expect(agent).toMatchObject({ cwd: undefined, workDir: root });
+    expect(agent).toMatchObject({ cwd: undefined, workDir: slashPathOf(root) });
     expect(agent.prompt).not.toContain(path);
     expect(await branchOf(session.id)).toBe('main');
   });
@@ -978,6 +979,6 @@ describe('server-v2 session worktrees with a remote default environment', () => 
 
     expect(ready.worktree?.setup.status).toBe('ready');
     expect(ready.environment_id).toBe('local');
-    expect(ready.cwd).toBe(ready.worktree?.path);
+    expect(ready.cwd).toBe(slashPathOf(ready.worktree!.path!));
   });
 });
