@@ -1071,6 +1071,11 @@ export class ConfigService extends Disposable implements IConfigService {
             stagedRawSnake,
           );
     if (plannedText === undefined) {
+      this.log.warn('config local writeback unavailable; falling back to full-file serialization', {
+        domains: [...domains],
+        reason: onDiskText === undefined ? 'missing_on_disk_text' : 'plan_or_verify_failed',
+        hadComments: onDiskText?.includes('#') ?? false,
+      });
       await this.documentStore.set(CONFIG_SCOPE, this.configKey, stagedRawSnake);
     } else if (plannedText !== onDiskText) {
       await this.documentStore.setText(CONFIG_SCOPE, this.configKey, plannedText);

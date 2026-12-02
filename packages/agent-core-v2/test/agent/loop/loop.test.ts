@@ -45,6 +45,8 @@ import { IPluginService } from '#/app/plugin/plugin';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { abortedToolOutput, isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import { IConfigService } from '#/app/config/config';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { ISessionSubagentService } from '#/session/subagent/subagent';
 import { IFileService } from '#/app/file/fileService';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { ISessionUsageService } from '#/session/usage/sessionUsage';
@@ -68,6 +70,7 @@ import {
   type TestkitAgentFixtures,
 } from '../../harness';
 import { stubPluginService } from '../../app/plugin/stubs';
+import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { submitPromptTurn } from './stubs';
 import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
@@ -385,8 +388,12 @@ describe('Agent loop', () => {
         agent_role: 'main',
         turn_trigger: 'user',
         step_reason: 'turn_start',
+        session_mode: 'interactive',
       });
-      expect(JSON.parse(secondMetadata!)).toMatchObject({ step_reason: 'tool_results' });
+      expect(JSON.parse(secondMetadata!)).toMatchObject({
+        step_reason: 'tool_results',
+        session_mode: 'interactive',
+      });
       expect(requests[2]?.endpoint?.headers?.['X-Msh-Client-Metadata']).toBeUndefined();
       const firstPromptImages = (request: LlmRequest | undefined) =>
         request?.content.messages[0]?.content.filter((part) => part.type === 'image_url') ?? [];
@@ -3748,6 +3755,54 @@ describe('aborted step tool execution', () => {
     expect(consumed).toBe(true);
     expect(model.requests()).toHaveLength(1);
   });
+});
+
+describe('request metadata session_mode', () => {
+  for (const { nonInteractive, expected } of [
+    { nonInteractive: false, expected: 'interactive' },
+    { nonInteractive: true, expected: 'non_interactive' },
+  ] as const) {
+    const sessionModeTest = it.extend<TestkitAgentFixtures>(
+      testkitAgentFixtures(
+        appService(
+          IBootstrapService,
+          stubBootstrap(
+            '/tmp/kimi-code-agent-app-v2-test',
+            process.env,
+            nonInteractive ? { nonInteractive: true } : {},
+          ),
+        ),
+      ),
+    );
+
+    sessionModeTest(`sends session_mode=${expected} on main and subagent requests`, async ({ agent, model }) => {
+      await agent.restorePersisted();
+      model.script(say('main reply'));
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
+      await agent.untilTurnEnd();
+
+      const subagents = agent.get(ISessionSubagentService);
+      const plan = await subagents.planSpawn({ callerAgentId: 'main' });
+      const spawned = await subagents.spawn({ callerAgentId: 'main', plan, prompt: 'do child work' });
+      model.lane('subagent').script(say('child reply'));
+      const childHandle = agent.get(IAgentLifecycleService).handleOf(spawned.agentId)!;
+      const run = await subagents.run(
+        agentContextOf(childHandle),
+        { kind: 'prompt', prompt: 'do child work' },
+        { signal: new AbortController().signal },
+      );
+      await expect(run.completion).resolves.toMatchObject({ summary: 'child reply' });
+
+      expect(model.requests('main')[0]?.metadata).toMatchObject({
+        agentRole: 'main',
+        sessionMode: expected,
+      });
+      expect(model.requests('subagent')[0]?.metadata).toMatchObject({
+        agentRole: 'subagent',
+        sessionMode: expected,
+      });
+    });
+  }
 });
 
 function submitTurn(loop: IAgentLoopService, text: string): { readonly turn: Turn } {

@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { connect, createServer as createNetServer, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as timerPromisesSetTimeout } from 'node:timers/promises';
 
 import { closeSessionById, IOAuthService, ISessionExportService, ITelemetryService, MAIN_AGENT_ID, sessionDirOf } from '@moonshot-ai/agent-core-v2';
 import { createPacProxyDispatcher } from '@moonshot-ai/agent-core-v2/_base/utils/proxy';
@@ -32,6 +33,27 @@ import { authHeaders } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
 const token = 'test-feedback-access-token';
+
+vi.mock('node:timers/promises', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:timers/promises')>()),
+  setTimeout: vi.fn((ms: number, value?: unknown, options?: { signal?: AbortSignal }) =>
+    new Promise((resolve, reject) => {
+      const signal = options?.signal;
+      if (signal?.aborted) {
+        reject(signal.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted.', 'AbortError'));
+        return;
+      }
+      const abort = () => {
+        clearTimeout(timer);
+        reject(signal?.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted.', 'AbortError'));
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', abort);
+        resolve(value);
+      }, ms);
+      signal?.addEventListener('abort', abort, { once: true });
+    })),
+}));
 
 it('sends feedback to the configured managed deployment with its scoped OAuth credentials', async ({ onTestFinished }) => {
   const kimi = await startKimiServices({ accessToken: token });
@@ -152,6 +174,7 @@ it('wires feedbackProxy and export lock counters through upload telemetry, keeps
     method: 'POST', url: `/api/v1/feedback/${feedbackId}/attachments/session`, headers: authHeaders(server),
     payload: { session_id: sessionId },
   });
+  await vi.waitFor(() => expect(storageAttempts).toBe(1));
   await vi.advanceTimersByTimeAsync(1_000);
   const succeeded = await attached;
 
@@ -337,10 +360,18 @@ it.each([
     });
     const { feedback_id: feedbackId } = createdFeedback.json<{ data: { feedback_id: number } }>().data;
 
-    const failed = await server.app.inject({
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.mocked(timerPromisesSetTimeout).mockClear();
+    const pendingFailed = server.app.inject({
       method: 'POST', url: `/api/v1/feedback/${feedbackId}/attachments/session`, headers: authHeaders(server),
       payload: { session_id: sessionId },
     });
+    for (let retry = 1; retry <= 3; retry += 1) {
+      await vi.waitFor(() => expect(vi.mocked(timerPromisesSetTimeout)).toHaveBeenCalledTimes(retry));
+      expect(vi.mocked(timerPromisesSetTimeout)).toHaveBeenLastCalledWith(1_000 * 2 ** (retry - 1), undefined, expect.anything());
+      await vi.advanceTimersByTimeAsync(1_000 * 2 ** (retry - 1));
+    }
+    const failed = await pendingFailed;
     expect(failed.json()).toMatchObject({ code: ErrorCode.INTERNAL_ERROR });
     expect(feedbackProxy.mock.calls.filter(([target]) => target.includes('/storage/'))).toHaveLength(4);
     expect(events.at(-1)).toMatchObject({
@@ -352,6 +383,7 @@ it.each([
     expect(kimi.requests().map((request) => request.endpoint)).toEqual(['feedback', 'upload-url']);
     kimi.verify();
   } finally {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     await server?.close();
     await kimi.close();
@@ -680,9 +712,14 @@ default_model = "alternate"
     const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => realTimeout(ms === 60_000 ? 10 : ms));
     onTestFinished(() => timeoutSpy.mockRestore());
     const firstComplete = slow.holdNext('upload-complete');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    vi.mocked(timerPromisesSetTimeout).mockClear();
 
     const upload = feedback.upload(submitted.feedbackId, file);
     await firstComplete.reached();
+    await vi.waitFor(() => expect(vi.mocked(timerPromisesSetTimeout)).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(1_000);
     await expect(upload).resolves.toBe(1);
 
     expect(timeoutSpy).toHaveBeenCalledWith(60_000);
@@ -729,6 +766,7 @@ default_model = "alternate"
       if (mode === 'timeout') {
         await vi.advanceTimersByTimeAsync(FEEDBACK_COMPLETE_TIMEOUT_MS);
       }
+      await vi.advanceTimersByTimeAsync(1_000);
 
       const uploadId = await upload;
       expect(uploadId).toBeGreaterThan(0);
@@ -748,6 +786,11 @@ default_model = "alternate"
     const beforeCompletes = backend.requests('upload-complete').length;
     const beforeParts = backend.requests('storage').length;
     const failed = persistentGateway.upload(submitted.feedbackId, file, undefined, (nextStage) => { persistentStage = nextStage; });
+    void failed.catch(() => {});
+    await vi.waitFor(() => expect(persistentAttempts).toBe(1));
+    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.waitFor(() => expect(persistentAttempts).toBe(2));
+    await vi.advanceTimersByTimeAsync(2_000);
     await expect(failed).rejects.toBe(persistentError);
     expect(classifyFeedbackUploadError(persistentError)).toEqual({
       error_class: 'network', error_code: 'ERR_FEEDBACK_PROXY_RESOLUTION',
@@ -946,10 +989,12 @@ default_model = "alternate"
     await firstComplete;
     await vi.advanceTimersByTimeAsync(FEEDBACK_COMPLETE_TIMEOUT_MS);
     expect(completeResolutions).toBe(1);
+    await vi.advanceTimersByTimeAsync(1_000);
     await secondComplete;
     expect(completeResolutions).toBe(2);
     await vi.advanceTimersByTimeAsync(FEEDBACK_COMPLETE_TIMEOUT_MS);
     expect(completeResolutions).toBe(2);
+    await vi.advanceTimersByTimeAsync(2_000);
     await thirdComplete;
     expect(completeResolutions).toBe(3);
     await vi.advanceTimersByTimeAsync(FEEDBACK_COMPLETE_TIMEOUT_MS);

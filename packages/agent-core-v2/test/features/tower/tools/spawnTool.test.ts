@@ -787,6 +787,26 @@ describe('TowerSpawnTool', () => {
     await expectNoWorkerSpawnSideEffects();
   });
 
+  it('rejects an unsupported [secondary_model].default_effort before any spawn side effect', async () => {
+    secondaryModel = { model: 'cheap/fast', defaultEffort: 'max' };
+    modelMeta['cheap/fast'] = {
+      spec: {
+        provider: 'test',
+        name: 'cheap/fast',
+        capability: { thinking: true },
+        thinking: { supportEfforts: ['low', 'high'] },
+      },
+    };
+
+    const result = await execute(WORKER_ARGS);
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain(
+      '[secondary_model].default_effort "max" is not supported by model "cheap/fast". Supported efforts: low, high.',
+    );
+    await expectNoWorkerSpawnSideEffects();
+  });
+
   it.each(['cheap/fast', 'kimi-code'])(
     'rejects explicit model %s without a secondary pool before any spawn side effect',
     async (model) => {
