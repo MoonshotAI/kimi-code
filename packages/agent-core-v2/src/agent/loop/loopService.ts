@@ -703,6 +703,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       createManagedInstructionsResolver(
         () => this.profileAdapter.snapshot().managedInstructions ?? '',
         () => this.managedPolicy?.instructions ?? '',
+        (message) => this.tokenCounting.estimateMessage(message),
       ),
     );
     this.syncRequester();

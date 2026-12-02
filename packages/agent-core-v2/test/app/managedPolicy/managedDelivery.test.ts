@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
-import { call, say, type ModelRequest } from '@moonshot-ai/testkit/model';
+import { call, held, httpError, say, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
 import { afterEach, describe, expect, test as base, it, vi } from 'vitest';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
@@ -36,6 +36,7 @@ import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { estimateTokens } from '#/session/tokenCounting/tokens';
 import { IWireService } from '#/wire/wire';
 import { IExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunner';
 import { ExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunnerService';
@@ -59,6 +60,13 @@ function writeTree(root: string, files: Readonly<Record<string, string>>): void 
     mkdirSync(join(path, '..'), { recursive: true, mode: 0o755 });
     writeFileSync(path, content, { mode: 0o644 });
   }
+}
+
+function outputBudget(request: ModelRequest): number {
+  const body = request.body as { readonly max_tokens?: number; readonly max_completion_tokens?: number };
+  const budget = body.max_tokens ?? body.max_completion_tokens;
+  if (budget === undefined) throw new Error('the request carries no output budget');
+  return budget;
 }
 
 function managedReminders(request: ModelRequest): string[] {
@@ -606,6 +614,87 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
         expect(next!.view.system).toBe(first!.view.system);
         expect(next!.view.messages.filter((message) => message.text.includes('Org baseline v2.'))).toHaveLength(1);
       });
+    });
+  });
+
+  base('gives a request retried after a change the current managed instructions on the same prefix', async (context) => {
+    const managedDir = makeTempDir('kimi-managed-retry-');
+    writeTree(managedDir, { 'AGENTS.md': 'Org baseline v1.' });
+    const managed = loadManaged(managedDir);
+    const fixtures = testkitAgentFixtures(appService(IManagedPolicyService, managed));
+
+    await fixtures.model(context, async (model) => {
+      await fixtures.agent({ model }, async (agent) => {
+        await bindNewSession(agent);
+        model.script(
+          held('rate-limited', httpError(429, { message: 'rate limited', retryAfterMs: 1 })),
+          say('one'),
+          say('two'),
+        );
+        const limited = model.hold('rate-limited');
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
+        await limited.reached();
+        writeTree(managedDir, { 'AGENTS.md': 'Org baseline v2.' });
+        await managed.reload();
+        limited.release();
+        await agent.untilTurnEnd();
+
+        model.expectCacheBreak('the next turn never carries the temporary reminder of a retried request', { at: 'history' });
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'second' }] });
+        await agent.untilTurnEnd();
+
+        const [rateLimited, retried, next] = model.requests('main');
+        expect(managedReminders(rateLimited!)).toEqual([]);
+        expect(retried!.view.system).toBe(rateLimited!.view.system);
+        expect(managedReminders(retried!)).toEqual([expect.stringContaining('Org baseline v2.')]);
+        expect(next!.view.system).toBe(rateLimited!.view.system);
+        expect(next!.view.messages.filter((message) => message.text.includes('Org baseline v2.'))).toHaveLength(1);
+      });
+    });
+  });
+
+  base('leaves room for the managed reminder in the output budget of a compaction started right after a change', async (context) => {
+    const unchangedDir = makeTempDir('kimi-managed-budget-unchanged-');
+    const changedDir = makeTempDir('kimi-managed-budget-changed-');
+    writeTree(unchangedDir, { 'AGENTS.md': 'Org baseline v1.' });
+    writeTree(changedDir, { 'AGENTS.md': 'Org baseline v1.' });
+    const unchanged = loadManaged(unchangedDir);
+    const changed = loadManaged(changedDir);
+
+    async function compactAfterOneTurn(
+      model: FakeModel,
+      managed: IManagedPolicyService,
+      beforeCompaction: () => Promise<void>,
+    ): Promise<void> {
+      await testkitAgentFixtures(appService(IManagedPolicyService, managed)).agent({ model }, async (agent) => {
+        agent.configure({ modelCapabilities: { maxContextSize: 100_000 } });
+        await bindNewSession(agent);
+        model.script(say('one'));
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
+        await agent.untilTurnEnd();
+        await beforeCompaction();
+
+        model.lane('compaction').script(say('Compacted summary.'));
+        const compacted = agent.once('compaction.completed');
+        await agent.rpc.beginCompaction({});
+        await compacted;
+      });
+    }
+
+    await testkitAgentFixtures().model(context, async (model) => {
+      await compactAfterOneTurn(model, unchanged, async () => {});
+      await compactAfterOneTurn(model, changed, async () => {
+        writeTree(changedDir, { 'AGENTS.md': `Org baseline v2. ${'Review every change before it ships. '.repeat(1_200)}` });
+        await changed.reload();
+      });
+
+      const [withoutReminder, withReminder] = model.requests('compaction');
+      expect(managedReminders(withoutReminder!)).toEqual([]);
+      const [reminder] = managedReminders(withReminder!);
+      expect(reminder).toContain('Org baseline v2.');
+      expect(outputBudget(withoutReminder!) - outputBudget(withReminder!)).toBeGreaterThanOrEqual(
+        estimateTokens(reminder!),
+      );
     });
   });
 
