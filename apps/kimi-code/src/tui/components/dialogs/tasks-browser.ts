@@ -238,7 +238,8 @@ export class TasksPanelComponent extends Container implements Focusable {
       return mouseDispatch(this, event, { handled: true, render: true });
     }
 
-    if (event.type === 'wheel' && this.overDetailPane(event)) {      const delta = event.wheelDelta ?? 0;
+    if (event.type === 'wheel' && this.overDetailPane(event)) {
+      const delta = event.wheelDelta ?? 0;
       const before = this.outputScrollTop;
       if (delta !== 0) this.scrollOutput(delta < 0 ? -3 : 3);
       return mouseDispatch(this, event, {
@@ -287,15 +288,17 @@ export class TasksPanelComponent extends Container implements Focusable {
     const k = printableChar(data);
     this.ensureList(this.visibleTasks());
 
-    // A pending stop is armed by the first `S`; any other key cancels it.
+    // A pending stop is armed by the first `S`; Y confirms it (S stays as a
+    // fork alias) and any other key only cancels it — Esc must not fall
+    // through and close the panel.
     if (this.pendingStopTaskId !== undefined) {
       const armed = this.pendingStopTaskId;
       this.pendingStopTaskId = undefined;
-      if (k === 's' || k === 'S') {
+      if (k === 'y' || k === 'Y' || k === 's' || k === 'S') {
         this.props.onStop(armed);
-        this.invalidate();
-        return;
       }
+      this.invalidate();
+      return;
     }
 
     if (matchesKey(data, Key.escape)) {

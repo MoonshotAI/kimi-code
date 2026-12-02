@@ -1159,7 +1159,9 @@ describe('fullscreen layout', () => {
     vt.sendInput(`[<0;${allowColumn + 1};${rowIndex + 1}M`);
     vt.sendInput(`[<0;${allowColumn + 1};${rowIndex + 1}m`);
     await vt.waitForRender();
-    expect(onRespond).toHaveBeenCalled();
+    // The row says Allow, so the response must be the Allow choice — a body
+    // row mapped onto the foot would answer a different choice.
+    expect(onRespond).toHaveBeenCalledWith({ response: 'approved' });
 
     // Resolving the request puts the editor back.
     state.editorContainer.clear();

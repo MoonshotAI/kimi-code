@@ -17,10 +17,12 @@ import {
   Text,
 } from '@moonshot-ai/pi-tui';
 
+import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel';
 import { ApprovalPreviewViewer } from '#/tui/components/dialogs/approval-preview';
 import { ModelSelectorComponent } from '#/tui/components/dialogs/model-selector';
 import { QuestionDialogComponent } from '#/tui/components/dialogs/question-dialog';
 import { TabbedModelSelectorComponent } from '#/tui/components/dialogs/tabbed-model-selector';
+import { TaskOutputViewer } from '#/tui/components/dialogs/task-output-viewer';
 import { UndoSelectorComponent } from '#/tui/components/dialogs/undo-selector';
 import { DialogHostController, type DialogHost } from '#/tui/controllers/dialog-host';
 import { createTUIState, type KimiTUIOptions } from '#/tui/kimi-tui';
@@ -81,7 +83,10 @@ function fakeInitialAppState(): AppState {
   };
 }
 
-async function mountFullscreen(): Promise<{
+async function mountFullscreen(
+  width = WIDTH,
+  height = HEIGHT,
+): Promise<{
   state: ReturnType<typeof createTUIState>;
   vt: VirtualTerminal;
 }> {
@@ -90,7 +95,7 @@ async function mountFullscreen(): Promise<{
     startup: { continueLast: false, yolo: false, auto: false, plan: false },
   };
   const state = createTUIState(opts);
-  const vt = new VirtualTerminal(WIDTH, HEIGHT);
+  const vt = new VirtualTerminal(width, height);
   (state.ui as { terminal: Terminal }).terminal = vt;
   state.editorContainer.addChild(state.editor);
   state.ui.setFocus(state.editor);
@@ -136,6 +141,33 @@ function lastRuleRow(screen: readonly string[]): number {
     if (/^─+$/.test(line.trim())) row = index;
   });
   return row;
+}
+
+/** The last screen row containing `text`, or -1. */
+function lastRowContaining(screen: readonly string[], text: string): number {
+  let row = -1;
+  screen.forEach((line, index) => {
+    if (line.includes(text)) row = index;
+  });
+  return row;
+}
+
+/**
+ * The status surface folds an expanded region when a click on its body is
+ * left unhandled, so re-open it before driving the panel's own rows.
+ */
+async function ensureApprovalExpanded(
+  state: ReturnType<typeof createTUIState>,
+  vt: VirtualTerminal,
+): Promise<void> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (state.approvalRegion.isExpanded()) return;
+    const screen = rows(vt);
+    const row = screen.findIndex((line) => line.includes('Run this command?'));
+    if (row < 0) return;
+    clickAt(vt, 10, row + 1);
+    await vt.waitForRender();
+  }
 }
 
 function wheelDownAt(vt: VirtualTerminal, x: number, y: number, notches = 1): void {
@@ -427,5 +459,138 @@ describe('fullscreen mouse — docked dialogs', () => {
     clickAt(vt, cancelColumn + 1, footerRow + 1);
     await vt.waitForRender();
     expect(closed).toBe(1);
+  });
+
+  it('does not answer an approval from a body click in the expanded status region', async () => {
+    const { state, vt } = await mountFullscreen();
+    const responses: Array<{ response: string }> = [];
+    const data = {
+      id: 'req-region',
+      tool_call_id: 'tc-region',
+      tool_name: 'Bash',
+      action: 'run command',
+      description: '',
+      display: [{ type: 'shell' as const, language: 'bash', command: 'rm -rf node_modules' }],
+      choices: [
+        { label: 'Allow', response: 'approved' as const },
+        { label: 'Allow for session', response: 'approved_for_session' as const },
+        { label: 'Reject', response: 'rejected' as const },
+      ],
+    };
+    const panel = new ApprovalPanelComponent(
+      { data },
+      (response) => {
+        responses.push(response);
+      },
+      undefined,
+      undefined,
+      { layout: { maxBodyRows: 6 }, isTerminalFocused: () => true },
+    );
+    // The region never sets the panel's focus flag; isolate the click geometry
+    // (the body row must not map onto a choice) from the focus handoff.
+    panel.focused = true;
+    // Age the panel past the click-settling window, as the other approval case does.
+    (panel as unknown as { mouse: { shownAt: number } }).mouse.shownAt = Date.now() - 1_000;
+    state.approvalRegion.show(data, panel);
+    state.statusSurface.focusRegion('approval');
+    state.ui.requestRender(true);
+    await vt.waitForRender();
+
+    // Folded: the summary's question row is not an option; clicking it unfolds.
+    let screen = rows(vt);
+    const summaryRow = screen.findIndex((line) => line.includes('Run this command?'));
+    expect(summaryRow).toBeGreaterThan(0);
+    clickAt(vt, 10, summaryRow + 1);
+    await vt.waitForRender();
+
+    screen = rows(vt);
+    const commandRow = screen.findIndex((line) => line.includes('rm -rf node_modules'));
+    expect(commandRow).toBeGreaterThan(0);
+    clickAt(vt, 5, commandRow + 1);
+    await vt.waitForRender();
+    expect(responses).toEqual([]);
+
+    // The unhandled body click made the surface fold the region; unfold it
+    // again before clicking the panel's own choice.
+    await ensureApprovalExpanded(state, vt);
+    screen = rows(vt);
+    const allowRow = lastRowContaining(screen, '1. Allow');
+    expect(allowRow).toBeGreaterThan(0);
+    clickAt(vt, 5, allowRow + 1);
+    await vt.waitForRender();
+    expect(responses).toEqual([{ response: 'approved' }]);
+  });
+
+  it('copies dragged text from the approval preview body', async () => {
+    const { state, vt } = await mountFullscreen(90, 12);
+    const content = Array.from(
+      { length: 40 },
+      (_, index) => `preview-line-${String(index + 1)}`,
+    ).join('\n');
+    const viewer = new ApprovalPreviewViewer(
+      {
+        block: { type: 'file_content', path: 'src/big.ts', content },
+        onClose: () => {},
+      },
+      state.terminal,
+    );
+    beginScreenTakeover(state.ui, viewer);
+    (state.ui as TuiAltScreen).setFocus(viewer);
+    (state.ui as TuiAltScreen).renderNow();
+    await vt.waitForRender();
+
+    const copied: string[] = [];
+    (
+      state.ui as unknown as { copySelection: (text: string) => Promise<boolean> }
+    ).copySelection = (text) => {
+      copied.push(text);
+      return Promise.resolve(true);
+    };
+    // One notch scrolls the body; the drag then selects body text. The viewer
+    // must leave body presses unhandled so the renderer's selection runs.
+    vt.sendInput('\u001B[<65;10;3M');
+    await vt.waitForRender();
+    vt.sendInput('\u001B[<0;4;3M');
+    vt.sendInput('\u001B[<32;25;4M');
+    vt.sendInput('\u001B[<0;25;4m');
+    await vt.waitForRender();
+
+    expect(copied).toHaveLength(1);
+    expect(copied[0]).toContain('preview-line-2');
+    expect(copied[0]).toContain('preview-line-3');
+  });
+
+  it('copies dragged text from the task output viewer body', async () => {
+    const { state, vt } = await mountFullscreen(90, 12);
+    const output = Array.from(
+      { length: 40 },
+      (_, index) => `output-line-${String(index + 1)}`,
+    ).join('\n');
+    const viewer = new TaskOutputViewer(
+      { taskId: 'bash-viewer', info: undefined, output, onClose: () => {} },
+      state.terminal,
+    );
+    beginScreenTakeover(state.ui, viewer);
+    (state.ui as TuiAltScreen).setFocus(viewer);
+    (state.ui as TuiAltScreen).renderNow();
+    await vt.waitForRender();
+
+    const copied: string[] = [];
+    (
+      state.ui as unknown as { copySelection: (text: string) => Promise<boolean> }
+    ).copySelection = (text) => {
+      copied.push(text);
+      return Promise.resolve(true);
+    };
+    vt.sendInput('\u001B[<65;10;3M');
+    await vt.waitForRender();
+    vt.sendInput('\u001B[<0;4;3M');
+    vt.sendInput('\u001B[<32;25;4M');
+    vt.sendInput('\u001B[<0;25;4m');
+    await vt.waitForRender();
+
+    expect(copied).toHaveLength(1);
+    expect(copied[0]).toContain('line-2');
+    expect(copied[0]).toContain('line-3');
   });
 });

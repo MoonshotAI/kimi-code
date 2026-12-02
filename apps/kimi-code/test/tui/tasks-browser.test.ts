@@ -444,7 +444,7 @@ describe('TasksPanelComponent — stop confirmation', () => {
     expect(strip(panel.render(120).join('\n'))).not.toContain('press S again to stop');
   });
 
-  it('cancels the armed stop when another key arrives', () => {
+  it('cancels the armed stop when another key arrives, without also acting', () => {
     const onStop = mock();
     const onRefresh = mock();
     const panel = makePanel({
@@ -455,9 +455,14 @@ describe('TasksPanelComponent — stop confirmation', () => {
     });
     panel.handleInput('s');
     panel.handleInput('r');
-    expect(onRefresh).toHaveBeenCalledTimes(1);
+    // Any other key only cancels the armed stop; it does not also run its own
+    // action (the footer advertises Y and N/Esc while the stop is armed).
+    expect(onRefresh).not.toHaveBeenCalled();
     expect(onStop).not.toHaveBeenCalled();
     expect(strip(panel.render(120).join('\n'))).not.toContain('press S again to stop');
+
+    panel.handleInput('r');
+    expect(onRefresh).toHaveBeenCalledTimes(1);
   });
 
   it('refuses to stop a task that already settled', () => {
@@ -810,6 +815,87 @@ describe('TasksPanelComponent — mouse', () => {
     const after = panel.render(120).map(strip).join('\n');
     expect(after).not.toContain('Stop?');
     expect(after).toContain('refresh');
+  });
+
+  it('confirms an armed stop on the keyboard Y', () => {
+    const onStop = mock();
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-running', status: 'running' })],
+      selectedTaskId: 'bash-running',
+      onStop,
+    });
+    panel.focused = true;
+
+    panel.handleInput('s');
+    expect(onStop).not.toHaveBeenCalled();
+    panel.handleInput('y');
+
+    expect(onStop).toHaveBeenCalledWith('bash-running');
+    expect(panel.render(120).map(strip).join('\n')).not.toContain('Stop?');
+  });
+
+  it('only cancels an armed stop on keyboard Esc', () => {
+    const onStop = mock();
+    const onCancel = mock();
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-running', status: 'running' })],
+      selectedTaskId: 'bash-running',
+      onStop,
+      onCancel,
+    });
+    panel.focused = true;
+
+    panel.handleInput('s');
+    panel.handleInput('\u001B');
+
+    expect(onStop).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(panel.render(120).map(strip).join('\n')).not.toContain('Stop?');
+  });
+
+  it('ignores task-row clicks while a stop is armed', () => {
+    const onSelect = mock();
+    const panel = makePanel({
+      tasks: [
+        task({ taskId: 'bash-first', description: 'first task' }),
+        task({ taskId: 'bash-second', description: 'second task' }),
+      ],
+      selectedTaskId: 'bash-first',
+      onSelect,
+    });
+    panel.focused = true;
+    panel.handleInput('s');
+    const rows = panel.render(120).map(strip);
+    const row = rowContaining(rows, 'second task');
+    expect(row).toBeGreaterThan(0);
+    onSelect.mockClear();
+
+    panel.handleMouse(mouse('click', row, undefined, columnOf(rows[row], 'second task') + 1));
+
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(panel.render(120).map(strip).join('\n')).toContain('Stop?');
+  });
+
+  it('cancels an armed stop when a tab is clicked', () => {
+    const onStop = mock();
+    const onTabChange = mock();
+    const panel = makePanel({
+      tasks: [task({ taskId: 'bash-running', status: 'running' })],
+      selectedTaskId: 'bash-running',
+      onStop,
+      onTabChange,
+    });
+    panel.focused = true;
+    panel.handleInput('s');
+    const rows = panel.render(120).map(strip);
+    const row = rowContaining(rows, 'Finished');
+    expect(row).toBeGreaterThan(0);
+
+    panel.handleMouse(mouse('click', row, undefined, columnOf(rows[row], 'Finished') + 1));
+
+    expect(onTabChange).toHaveBeenCalledWith('finished');
+    expect(onStop).not.toHaveBeenCalled();
+    expect(panel.render(120).map(strip).join('\n')).not.toContain('Stop?');
   });
 });
 

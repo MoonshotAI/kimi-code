@@ -218,35 +218,26 @@ export abstract class DockSection extends VStack {
   }
 
   /**
-   * Pointer dispatch for a DockSection that is rendered inside a plain
-   * container (the regular-mode editor container, or a test that mounts the
-   * panel directly): the container forwards the whole event here and no part
-   * view has seen it yet.
+   * Pointer dispatch for a DockSection that receives the event before its
+   * parts do: the regular-mode editor container, or a docked section rendered
+   * outside the layout tree (the fullscreen status-surface approval region
+   * renders `panel.render(width)` and forwards clicks here).
    *
-   * Inline, the parts' own heights are the frame. Docked, the body is cut to
-   * the ScrollView viewport and its y is offset by the scroll position —
-   * otherwise a footer row would land in the body and commit a row the
-   * pointer never touched (the body's recorded height is its full content).
-   * When the DockSection is a layout node instead, the layout already
-   * dispatches to the part views first; this method only sees rows they left
-   * unanswered, and re-asking them is harmless.
+   * Inline — and docked-but-not-yet-laid-out, where the body ScrollView has
+   * no viewport — the parts' own heights are the frame. Once the layout has
+   * given the body a viewport, the body is cut to it and its y is offset by
+   * the scroll position; otherwise a footer row would land in the body and
+   * commit a row the pointer never touched. When the DockSection is a layout
+   * node, the layout dispatches to the part views first and this method only
+   * sees rows they left unanswered.
    */
   override handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
     if (event.y < 0 || event.y >= event.height) return undefined;
-    const head = this.partHeights.head;
-    if (this.layout === undefined) {
-      let y = event.y;
-      for (const part of ['head', 'body', 'foot'] as const) {
-        const height = this.partHeights[part];
-        if (y < height) return this.dispatchPart(part, event, y, height);
-        y -= height;
-      }
-      if (event.type === 'wheel') return this.dispatchPart('body', event, event.y, this.partHeights.body);
-      return undefined;
-    }
-
     const scroll = this.bodyScroll;
     const viewport = scroll?.viewportHeight ?? 0;
+    if (this.layout === undefined || viewport <= 0) return this.dispatchInline(event);
+
+    const head = this.partHeights.head;
     let y = event.y;
     if (y < head) return this.dispatchPart('head', event, y, head);
     y -= head;
@@ -263,6 +254,19 @@ export abstract class DockSection extends VStack {
     }
     y -= viewport;
     return this.dispatchPart('foot', event, y, this.partHeights.foot);
+  }
+
+  private dispatchInline(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
+    let y = event.y;
+    for (const part of ['head', 'body', 'foot'] as const) {
+      const height = this.partHeights[part];
+      if (y < height) return this.dispatchPart(part, event, y, height);
+      y -= height;
+    }
+    if (event.type === 'wheel') {
+      return this.dispatchPart('body', event, event.y, this.partHeights.body);
+    }
+    return undefined;
   }
 
   private dispatchPart(

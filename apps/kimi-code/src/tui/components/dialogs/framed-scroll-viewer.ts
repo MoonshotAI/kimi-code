@@ -144,33 +144,37 @@ export abstract class FramedScrollViewer implements Component, Focusable {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
-    const handoff = this.mouse.handoff(event);
-    if (handoff !== undefined) return mouseDispatch(this, event, handoff);
-
     if (event.type === 'wheel') {
       const delta = event.wheelDelta ?? 0;
       const moved = delta !== 0 && this.scrollViewerBy(delta);
       return mouseDispatch(this, event, { handled: true, render: moved });
     }
 
+    const footerIndex = this.footerSpanIndexAt(event);
+
     if (event.type === 'move') {
-      const changed = this.setHoveredFooter(this.footerSpanIndexAt(event));
-      return mouseDispatch(this, event, { handled: true, render: changed });
+      if (footerIndex === undefined && this.hoveredFooterIndex === undefined) return undefined;
+      const changed = this.setHoveredFooter(footerIndex);
+      return changed ? mouseDispatch(this, event, { handled: true, render: true }) : undefined;
     }
 
-    if ((event.type === 'press' || event.type === 'click') && event.y === this.footerRow) {
-      const index = this.footerSpanIndexAt(event);
-      if (index === undefined) return mouseDispatch(this, event, { handled: true });
+    if (footerIndex !== undefined && (event.type === 'press' || event.type === 'click')) {
+      const handoff = this.mouse.handoff(event);
+      if (handoff !== undefined) return mouseDispatch(this, event, handoff);
       if (event.type === 'press') {
-        this.setHoveredFooter(index);
+        this.setHoveredFooter(footerIndex);
         return mouseDispatch(this, event, { handled: true, render: true });
       }
       if (this.mouse.settling(event)) return mouseDispatch(this, event, { handled: true });
-      this.footerSpans[index]?.item.onClick?.();
+      this.footerSpans[footerIndex]?.item.onClick?.();
       return mouseDispatch(this, event, { handled: true, render: true });
     }
 
-    return mouseDispatch(this, event, { handled: true });
+    // Body and header presses, drags and moves stay unhandled, exactly as
+    // upstream's ScrollFrameBox leaves them: that is what lets the alternate
+    // screen's generic drag selection start on the framed text. Consuming them
+    // here would make a takeover viewer uncopyable.
+    return undefined;
   }
 
   render(width: number): string[] {
