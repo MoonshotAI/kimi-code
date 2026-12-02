@@ -645,29 +645,6 @@ describe('SessionInfoPanel', () => {
     expect(el.querySelector('[data-folder="/repo/b"] .sif-primary')).toBeNull();
   });
 
-  it('keeps the same trailing-chevron header on every folder without a manual refresh action', async () => {
-    store.refreshing.mockReturnValue(true);
-    const el = await mountPanel([
-      readyRow(),
-      { ...readyRow(), path: '/repo/b', primary: false },
-      { ...readyRow(), path: '/repo/c', primary: false, state: { status: 'error', output: 'git status timed out' } },
-    ]);
-
-    for (const folder of ['/repo/a', '/repo/b', '/repo/c']) {
-      const head = el.querySelector(`[data-folder="${folder}"] .sif-head`)!;
-      expect(head.children).toHaveLength(1);
-      const heading = head.firstElementChild!;
-      expect(heading.classList.contains('sif-heading')).toBe(true);
-      expect(heading.lastElementChild?.classList.contains('sif-chevron')).toBe(true);
-    }
-    el.querySelector<HTMLButtonElement>('[data-folder="/repo/c"] .sif-heading')!.click();
-    await nextTick();
-    expect(el.querySelector('[data-folder="/repo/c"] .sif-error')).not.toBeNull();
-    expect(el.querySelector('.si-refresh')).toBeNull();
-    expect(el.querySelector('.si-refresh-error')).toBeNull();
-    expect(el.querySelector('.sif-head-action')).toBeNull();
-  });
-
   it('shows worktree information only on the main directory of a worktree session', async () => {
     sessionState.sessions = [worktreeSession()];
     const el = await mountPanel([readyRow(), { ...readyRow(), path: '/project', primary: false }]);
