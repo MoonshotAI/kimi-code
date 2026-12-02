@@ -69,4 +69,4 @@ export {
   type WriteArgs,
 } from '#/model/tools';
 export type * from '#/model/types';
-export { remindersIn, withoutReminders } from '#/model/view';
+export { historyFeatures, remindersIn, withoutReminders } from '#/model/view';

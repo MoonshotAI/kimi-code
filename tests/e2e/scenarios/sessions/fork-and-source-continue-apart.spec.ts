@@ -7,7 +7,7 @@ function mentions(texts: readonly string[], text: string): boolean {
 }
 
 scenario('keeps a forked session and its source apart: each continues from the shared history without the other side’s messages', {}, async ({ product, model }) => {
-  model.script(say('The plan is ready.'), say('The hotel is booked.'), say('The train is booked.'));
+  model.script(say('The plan is ready.'), say('The hotel is booked.'), say('The train is booked.'), say('The train leaves at nine.'));
 
   await product.send('Plan the trip.');
   await product.expectReply('The plan is ready.');
@@ -35,4 +35,7 @@ scenario('keeps a forked session and its source apart: each continues from the s
   await product.restart();
   await product.expectReply('The train is booked.');
   await product.expectSessions(['Plan the trip.', 'Fork: Plan the trip.']);
+  await product.send('When does the train leave?');
+  await product.expectReply('The train leaves at nine.');
+  await product.waitIdle();
 });

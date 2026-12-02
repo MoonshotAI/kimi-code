@@ -22,7 +22,7 @@ import {
   type TestHome,
   until,
 } from '@moonshot-ai/testkit/fixtures';
-import { fakeModelConfig, startFakeModel, type FakeModel, type FakeProviderOptions } from '@moonshot-ai/testkit/model';
+import { fakeModelConfig, historyFeatures, startFakeModel, type FakeModel, type FakeProviderOptions } from '@moonshot-ai/testkit/model';
 import { expect, test as base, type TestInfo } from '@playwright/test';
 
 import { startAcp } from '../surfaces/acp';
@@ -30,6 +30,7 @@ import { startDesktop } from '../surfaces/desktop';
 import { clockFileOf } from '../surfaces/environment';
 import { startTui } from '../surfaces/tui';
 import { startWeb } from '../surfaces/web';
+import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
 import { CLOCK_TITLE, CONFIG_TITLE, DISK_TITLES, GIT_TITLE, MCP_TITLES, STEP_TITLES } from './steps';
 import {
   absenceReason,
@@ -99,6 +100,7 @@ export interface ScenarioOptions {
   readonly reason?: string;
   readonly exceptPlatforms?: Readonly<Partial<Record<Platform, string>>>;
   readonly exceptVariants?: Readonly<Partial<Record<Variant, string>>>;
+  readonly noRequestAfterRebuild?: string;
 }
 
 export interface Workspace {
@@ -149,6 +151,10 @@ export interface SelfTestSuite<S extends Surface> {
 }
 
 type FramePolicy = 'every-step' | 'on-failure';
+
+type CaseKind = 'scenario' | 'self-test';
+
+const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reload', 'reloadPage', 'openSession', 'fork']);
 
 const SELF_TEST_KINDS = ['positive', 'negative'] as const;
 const SELF_TEST_DIRECTORY = fileURLToPath(new URL('../self-test/', import.meta.url));
@@ -356,6 +362,9 @@ class ScenarioSession {
   private workspaceTrust: SurfaceLaunch['workspaceTrust'];
   private readonly earlierDiagnostics: Diagnostic[] = [];
   private readonly performed = new Set<Verb>();
+  private readonly rebuilds: Rebuild[] = [];
+  private kind: CaseKind = 'self-test';
+  private noRequestAfterRebuild: string | undefined;
   private exceptPlatforms: readonly string[] = [];
 
   constructor(surface: Surface, variant: Variant | undefined) {
@@ -363,8 +372,10 @@ class ScenarioSession {
     this.variant = variant;
   }
 
-  async start(options: ScenarioOptions, frames: FramePolicy, testInfo: TestInfo): Promise<RunningContext> {
+  async start(options: ScenarioOptions, frames: FramePolicy, kind: CaseKind, testInfo: TestInfo): Promise<RunningContext> {
     this.frames = frames;
+    this.kind = kind;
+    this.noRequestAfterRebuild = options.noRequestAfterRebuild;
     this.exceptPlatforms = Object.keys(options.exceptPlatforms ?? {});
     this.testInfo = testInfo;
     this.workspaceTrust = options.workspaceTrust;
@@ -461,6 +472,7 @@ class ScenarioSession {
       if (!passed) await this.show(this.failedStep === undefined ? `${this.nextStep()} 失败时的画面` : `${this.failedStep}：失败时的画面`);
       const problems = passed ? await this.closingProblems() : [];
       if (!passed || problems.length > 0) await this.attachDiagnostics(testInfo);
+      else if (this.kind === 'scenario' && model !== undefined) await this.attachRebuildCoverage(testInfo, model);
       if (problems.length > 0) throw new Error(`The scenario body passed, but the closing checks failed:\n\n${problems.join('\n\n')}`);
       clean = passed;
     } finally {
@@ -482,6 +494,7 @@ class ScenarioSession {
     const title = (STEP_TITLES[verb] as (...values: readonly unknown[]) => string)(...args);
     this.failedStep = undefined;
     await base.step(title, async () => {
+      const before = this.requestCount();
       try {
         (PRECHECKS[verb] as ((...values: readonly unknown[]) => void) | undefined)?.(...args);
         await this.dispatch(verb, args);
@@ -489,9 +502,14 @@ class ScenarioSession {
         this.failedStep = `${number} ${title}`;
         throw error;
       }
+      if (REBUILDS.has(verb)) this.rebuilds.push({ step: `${number} ${title}`, before, after: this.requestCount() });
       if (verbSpec(verb).checksInterface) this.interfaceChecks += 1;
       if (this.frames === 'every-step') await this.show(`${number} ${title}之后`);
     });
+  }
+
+  private requestCount(): number {
+    return this.model?.requests().length ?? 0;
   }
 
   private async dispatch(verb: Verb, args: readonly unknown[]): Promise<void> {
@@ -712,6 +730,7 @@ class ScenarioSession {
           'A provider reuses a cached prefix only under the same key, so every request of a session must keep its key, also after a restart.',
       );
     }
+    problems.push(...this.rebuildProblems(model));
     const changes = directoryChanges(this.expectedWorkspace(baseline), await this.workTreeSnapshot(home.workspace));
     if (changes.length > 0) {
       problems.push(
@@ -723,6 +742,26 @@ class ScenarioSession {
       );
     }
     return problems;
+  }
+
+  private rebuildProblems(model: FakeModel): string[] {
+    if (this.kind !== 'scenario') return [];
+    const uncompared = uncomparedRebuilds(model.promptCache(), this.rebuilds);
+    if (this.noRequestAfterRebuild !== undefined) {
+      return uncompared.length > 0
+        ? []
+        : ['The scenario gives noRequestAfterRebuild, but after every rebuild of the history a later main request extended one sent before it. Remove the option.'];
+    }
+    return uncompared.map(
+      (rebuild) =>
+        `After step ${rebuild.step}, no main request extended a main request sent before it, so the prompt cache ledger never compared the rebuilt history with the history sent before. ` +
+        'Send another message after the rebuild and let its turn finish, or give the scenario noRequestAfterRebuild with the reason it cannot.',
+    );
+  }
+
+  private async attachRebuildCoverage(testInfo: TestInfo, model: FakeModel): Promise<void> {
+    const coverage = rebuildCoverage(model.promptCache(), this.rebuilds, (request) => historyFeatures(model.request(request).view.messages));
+    await testInfo.attach(REBUILD_COVERAGE, { body: JSON.stringify(coverage), contentType: 'application/json' });
   }
 
   private expectedWorkspace(baseline: DirectorySnapshot): DirectorySnapshot {
@@ -802,6 +841,9 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
   if (options.onlyOn === undefined && options.reason !== undefined) {
     throw new Error(`Scenario "${title}" gives a reason without onlyOn; put per-surface reasons in except.`);
   }
+  if (options.noRequestAfterRebuild?.trim() === '') {
+    throw new Error(`Scenario "${title}" gives noRequestAfterRebuild without a reason.`);
+  }
 }
 
 function notApplicableReason(options: ScenarioOptions, surface: Surface): string | undefined {
@@ -815,7 +857,7 @@ function platformExclusion(options: ScenarioOptions): string | undefined {
   return reasons[process.platform];
 }
 
-function register(title: string, options: ScenarioOptions, body: RunningBody, frames: FramePolicy): void {
+function register(title: string, options: ScenarioOptions, body: RunningBody, frames: FramePolicy, kind: CaseKind): void {
   assertScenarioOptions(title, options);
   test(title, async ({ surface, variant, session }, testInfo) => {
     const reason = surface === undefined ? undefined : notApplicableReason(options, surface);
@@ -824,12 +866,12 @@ function register(title: string, options: ScenarioOptions, body: RunningBody, fr
     testInfo.skip(platformReason !== undefined, `not applicable on ${process.platform}: ${String(platformReason)}`);
     const variantReason = variant === undefined ? undefined : options.exceptVariants?.[variant];
     testInfo.skip(variantReason !== undefined, `not applicable on ${String(variant)}: ${String(variantReason)}`);
-    await body(await session.start(options, frames, testInfo));
+    await body(await session.start(options, frames, kind, testInfo));
   });
 }
 
 export function scenario<const O extends ScenarioOptions>(title: string, options: O, body: ScenarioBody<RunsOn<O>>): void {
-  register(title, options, body as unknown as RunningBody, 'every-step');
+  register(title, options, body as unknown as RunningBody, 'every-step', 'scenario');
 }
 
 function selfTestFile(verb: Verb): string {
@@ -866,7 +908,7 @@ export function selfTest<V extends Verb>(verb: V, suite: SelfTestSuite<SurfacesO
     if (uncovered.length > 0) {
       throw new Error(`The ${verb} self-test has no ${kind} case on: ${uncovered.join(', ')}. Every user action needs both kinds on every surface where it exists.`);
     }
-    for (const { name, run, options } of cases) register(name, options, run as unknown as RunningBody, 'on-failure');
+    for (const { name, run, options } of cases) register(name, options, run as unknown as RunningBody, 'on-failure', 'self-test');
   }
 }
 
