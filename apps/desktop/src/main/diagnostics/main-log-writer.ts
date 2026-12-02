@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs';
+import { appendFileSync, closeSync, fsyncSync, mkdirSync, openSync, renameSync, statSync } from 'node:fs';
 import { mkdir, open, rename, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
@@ -8,26 +8,37 @@ interface MainLogWriterOptions {
   readonly path: string;
   readonly maxBytes: number;
   readonly rotatedFiles: number;
-  readonly append?: (path: string, body: string) => Promise<void>;
+  readonly append?: (path: string, body: string, onAppended: () => void) => Promise<void>;
   readonly onSettled?: (written: boolean) => void;
 }
 
 interface ActiveBatch {
   readonly lines: readonly string[];
-  readonly pendingCount: number;
+  readonly records: readonly string[];
   readonly baseBytes: number;
   readonly bytes: number;
-  readonly includesDropped: boolean;
+  readonly droppedCount: number;
+  appended: boolean;
 }
 
-async function appendDurably(path: string, body: string): Promise<void> {
+async function appendDurably(path: string, body: string, onAppended: () => void): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   const handle = await open(path, 'a');
   try {
     await handle.appendFile(body, 'utf-8');
+    onAppended();
     await handle.sync();
   } finally {
     await handle.close();
+  }
+}
+
+function syncFile(path: string): void {
+  const handle = openSync(path, 'r');
+  try {
+    fsyncSync(handle);
+  } finally {
+    closeSync(handle);
   }
 }
 
@@ -49,10 +60,11 @@ async function renameIfPresent(source: string, target: string): Promise<void> {
 }
 
 export class MainLogWriter {
-  private readonly append: (path: string, body: string) => Promise<void>;
+  private readonly append: (path: string, body: string, onAppended: () => void) => Promise<void>;
   private pending: string[] = [];
   private active: ActiveBatch | null = null;
   private dropped = 0;
+  private writeFailed = false;
   private drainPromise: Promise<boolean> | null = null;
 
   constructor(
@@ -62,12 +74,15 @@ export class MainLogWriter {
   }
 
   enqueue(line: string): void {
-    if (this.pending.length >= MAIN_LOG_PENDING_MAX) {
-      this.pending.shift();
+    const activeCount = this.active?.records.length ?? 0;
+    let accepted = true;
+    if (activeCount + this.pending.length >= MAIN_LOG_PENDING_MAX) {
       this.dropped += 1;
+      if (this.pending.length > 0) this.pending.shift();
+      else accepted = false;
     }
-    this.pending.push(line);
-    this.options.onSettled?.(true);
+    if (accepted) this.pending.push(line);
+    if (!this.writeFailed) this.options.onSettled?.(true);
     void this.startDrain();
   }
 
@@ -77,16 +92,27 @@ export class MainLogWriter {
 
   flushSync(): void {
     try {
-      const activeCount = this.active?.pendingCount ?? 0;
-      const lines = this.active === null
-        ? [
-            ...(this.dropped > 0 ? [this.droppedLine()] : []),
-            ...this.pending,
-          ]
-        : [
-            ...this.active.lines,
-            ...this.pending.slice(activeCount),
-          ];
+      let lines: string[];
+      if (this.active === null) {
+        lines = [
+          ...(this.dropped > 0 ? [this.droppedLine(this.dropped)] : []),
+          ...this.pending,
+        ];
+      } else {
+        const newDrops = Math.max(0, this.dropped - this.active.droppedCount);
+        let activeAlreadyWritten = false;
+        if (this.active.appended) {
+          try {
+            syncFile(this.options.path);
+            activeAlreadyWritten = true;
+          } catch {}
+        }
+        lines = [
+          ...(activeAlreadyWritten ? [] : this.active.lines),
+          ...(newDrops > 0 ? [this.droppedLine(newDrops)] : []),
+          ...this.pending,
+        ];
+      }
       if (lines.length === 0) return;
       mkdirSync(dirname(this.options.path), { recursive: true });
       let currentBytes = this.fileSizeSync();
@@ -129,51 +155,60 @@ export class MainLogWriter {
         }
         const batch = await this.nextBatch(currentBytes);
         this.active = batch;
-        await this.append(this.options.path, batch.lines.join(''));
-        this.pending.splice(0, batch.pendingCount);
-        if (batch.includesDropped) this.dropped = 0;
+        await this.append(this.options.path, batch.lines.join(''), () => {
+          if (this.active === batch) batch.appended = true;
+        });
+        this.dropped = Math.max(0, this.dropped - batch.droppedCount);
         this.active = null;
         currentBytes = batch.baseBytes + batch.bytes;
         if (currentBytes >= this.options.maxBytes) await this.rotate();
       }
+      this.writeFailed = false;
       this.options.onSettled?.(true);
       return true;
     } catch {
+      const failed = this.active;
       this.active = null;
+      if (failed !== null) {
+        if (failed.appended) this.dropped = Math.max(0, this.dropped - failed.droppedCount);
+        else this.pending = [...failed.records, ...this.pending];
+      }
+      this.writeFailed = true;
       this.options.onSettled?.(false);
       return false;
     }
   }
 
   private async nextBatch(currentBytes: number): Promise<ActiveBatch> {
-    const lines: string[] = [];
-    let bytes = 0;
+    const droppedCount = this.dropped;
+    const marker = droppedCount > 0 ? this.droppedLine(droppedCount) : null;
+    let bytes = marker === null ? 0 : Buffer.byteLength(marker, 'utf-8');
     let pendingCount = 0;
-    let includesDropped = false;
-    if (this.dropped > 0) {
-      const line = this.droppedLine();
-      lines.push(line);
-      bytes += Buffer.byteLength(line, 'utf-8');
-      includesDropped = true;
-    }
     while (pendingCount < this.pending.length) {
       const line = this.pending[pendingCount]!;
       const lineBytes = Buffer.byteLength(line, 'utf-8');
-      if (lines.length > 0 && currentBytes + bytes + lineBytes > this.options.maxBytes) break;
-      if (lines.length === 0 && currentBytes > 0 && currentBytes + lineBytes > this.options.maxBytes) {
+      if ((marker !== null || pendingCount > 0) && currentBytes + bytes + lineBytes > this.options.maxBytes) break;
+      if (marker === null && pendingCount === 0 && currentBytes > 0 && currentBytes + lineBytes > this.options.maxBytes) {
         await this.rotate();
         currentBytes = 0;
       }
-      lines.push(line);
       bytes += lineBytes;
       pendingCount += 1;
       if (currentBytes + bytes >= this.options.maxBytes) break;
     }
-    return { lines, pendingCount, baseBytes: currentBytes, bytes, includesDropped };
+    const records = this.pending.splice(0, pendingCount);
+    return {
+      lines: marker === null ? records : [marker, ...records],
+      records,
+      baseBytes: currentBytes,
+      bytes,
+      droppedCount,
+      appended: false,
+    };
   }
 
-  private droppedLine(): string {
-    return `... dropped ${this.dropped} entries ...\n`;
+  private droppedLine(count: number): string {
+    return `... dropped ${count} entries ...\n`;
   }
 
   private async rotate(): Promise<void> {

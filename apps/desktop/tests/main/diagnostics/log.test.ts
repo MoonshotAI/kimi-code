@@ -79,6 +79,16 @@ describe('initMainLogging + log', () => {
     expect(appendSync).not.toHaveBeenCalled();
   });
 
+  it('reuses the writer when initialized with the same path', async () => {
+    const path = await freshLogPath();
+    initMainLogging(path);
+    await writeFile(path, Buffer.alloc(SIX_MIB, 'x'));
+    initMainLogging(path);
+    await expect(accessLog(`${path}.1`)).rejects.toThrow();
+    log.info('rotate with existing writer');
+    await expect(accessLog(`${path}.1`)).resolves.toBeUndefined();
+  });
+
   it('writes ISO-timestamped leveled lines to the file', async () => {
     const path = await freshLogPath();
     initMainLogging(path);
@@ -478,6 +488,7 @@ describe('installCrashGuards', () => {
         expect.stringContaining('startup broke'),
       );
       expect(showErrorBox.mock.calls[0]?.[1]).toContain(path);
+      expect(showErrorBox.mock.calls[0]?.[1]).not.toContain(`${path}.1`);
       expect(showErrorBox.mock.calls[0]?.[1]).not.toContain('may not be recorded');
     } finally {
       restore();

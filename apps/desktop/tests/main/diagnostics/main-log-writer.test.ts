@@ -1,10 +1,10 @@
-import { mkdtemp, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { MainLogWriter } from '../../../src/main/diagnostics/main-log-writer';
+import { MAIN_LOG_PENDING_MAX, MainLogWriter } from '../../../src/main/diagnostics/main-log-writer';
 
 let workDir: string;
 
@@ -49,6 +49,24 @@ describe('MainLogWriter', () => {
     await writer.flush();
   });
 
+  it('does not append an active batch twice after append finishes but sync remains pending', async () => {
+    const path = join(workDir, 'app.log');
+    let release = (): void => {};
+    const append = vi.fn(async (target: string, body: string, onAppended: () => void) => {
+      await writeFile(target, body, { flag: 'a' });
+      onAppended();
+      await new Promise<void>((resolve) => { release = resolve; });
+    });
+    const writer = new MainLogWriter({ path, maxBytes: 1024, rotatedFiles: 3, append });
+    writer.enqueue('already-appended\n');
+    await vi.waitFor(() => expect(append).toHaveBeenCalledOnce());
+    writer.flushSync();
+    expect(await readFile(path, 'utf-8')).toBe('already-appended\n');
+    release();
+    expect(await writer.flush()).toBe(true);
+    expect(await readFile(path, 'utf-8')).toBe('already-appended\n');
+  });
+
   it('coalesces sustained logging into one drain at a time', async () => {
     const path = join(workDir, 'app.log');
     const releases: Array<() => void> = [];
@@ -63,6 +81,34 @@ describe('MainLogWriter', () => {
     await vi.waitFor(() => expect(append).toHaveBeenCalledTimes(2));
     releases[1]!();
     expect(await writer.flush()).toBe(true);
+  });
+
+  it('preserves drops added while an active batch carries an older marker', async () => {
+    const path = join(workDir, 'app.log');
+    const bodies: string[] = [];
+    let release = (): void => {};
+    const append = vi.fn((_target: string, body: string, onAppended: () => void) => {
+      bodies.push(body);
+      if (bodies.length > 1) {
+        onAppended();
+        return Promise.resolve();
+      }
+      return new Promise<void>((resolve) => {
+        release = () => {
+          onAppended();
+          resolve();
+        };
+      });
+    });
+    const writer = new MainLogWriter({ path, maxBytes: 1024 * 1024, rotatedFiles: 3, append });
+    for (let index = 0; index < MAIN_LOG_PENDING_MAX + 2; index += 1) writer.enqueue(`line-${index}\n`);
+    await vi.waitFor(() => expect(append).toHaveBeenCalledOnce());
+    writer.enqueue('overflow-a\n');
+    writer.enqueue('overflow-b\n');
+    release();
+    expect(await writer.flush()).toBe(true);
+    expect(bodies[0]).toContain('dropped 2 entries');
+    expect(bodies[1]).toContain('dropped 2 entries');
   });
 
   it('rechecks file size after an external rotation', async () => {
@@ -89,6 +135,8 @@ describe('MainLogWriter', () => {
     });
     writer.enqueue('line\n');
     expect(await writer.flush()).toBe(false);
-    expect(states).toEqual([true, false]);
+    writer.enqueue('retry\n');
+    expect(await writer.flush()).toBe(false);
+    expect(states).toEqual([true, false, false]);
   });
 });

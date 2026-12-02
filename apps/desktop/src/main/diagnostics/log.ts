@@ -114,6 +114,10 @@ function rotateIfOversized(path: string): void {
 }
 
 export function initMainLogging(path: string = defaultMainLogPath()): void {
+  if (logFilePath === path && logWriter !== null) {
+    installCrashGuards();
+    return;
+  }
   try {
     mkdirSync(dirname(path), { recursive: true });
     rotateIfOversized(path);
@@ -324,8 +328,11 @@ export function setUncaughtErrorNotice(notice: UncaughtErrorNotice | null): void
 function uncaughtErrorReport(error: unknown): UncaughtErrorReport {
   const zh = app.getLocale().toLowerCase().startsWith('zh');
   const title = zh ? '应用发生内部错误' : 'A JavaScript error occurred in the main process';
+  const rotatedPath = logFilePath === null ? null : `${logFilePath}.1`;
   const shownPath =
-    logFilePath !== null && !existsSync(logFilePath) ? `${logFilePath}.1` : logFilePath;
+    logFilePath !== null && rotatedPath !== null && !existsSync(logFilePath) && existsSync(rotatedPath)
+      ? rotatedPath
+      : logFilePath;
   const logLine =
     shownPath === null
       ? zh
