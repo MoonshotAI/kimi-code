@@ -18,7 +18,10 @@ import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { applyPromptMetadataUpdate } from '#/session/sessionMetadata/promptMetadata';
 import { ISessionMetadata, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
-import { SessionMetadata } from '#/session/sessionMetadata/sessionMetadataService';
+import {
+  drainSessionMetadataWrites,
+  SessionMetadata,
+} from '#/session/sessionMetadata/sessionMetadataService';
 import { SessionMetaUpdated } from '#/session/sessionMetadata/sessionMetaEvents';
 import { ISessionStateService } from '#/session/state/sessionState';
 import { SessionStateService } from '#/session/state/sessionStateService';
@@ -66,6 +69,32 @@ function recordSessionMetaUpdates(): {
   };
 }
 
+function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((next) => {
+    resolve = next;
+  });
+  return { promise, resolve };
+}
+
+function holdLoadWrite(store: IAtomicDocumentStore): {
+  readonly reached: Promise<void>;
+  readonly release: () => void;
+  readonly order: string[];
+} {
+  const set = store.set.bind(store);
+  const reached = deferred();
+  const release = deferred();
+  const order: string[] = [];
+  jest.spyOn(store, 'set').mockImplementation(async (scope, key, value) => {
+    reached.resolve();
+    await release.promise;
+    await set(scope, key, value);
+    order.push('written');
+  });
+  return { reached: reached.promise, release: release.resolve, order };
+}
+
 describe('SessionMetadata', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
@@ -107,6 +136,36 @@ describe('SessionMetadata', () => {
       custom: {},
     });
     expect((await meta.read()).createdAt).toBeGreaterThan(0);
+  });
+
+  it('drains the document that loading creates for a new session', async () => {
+    const store = ix.get(IAtomicDocumentStore);
+    const { reached, release, order } = holdLoadWrite(store);
+    ix.get(ISessionMetadata);
+    await reached;
+    const drained = drainSessionMetadataWrites().then(() => order.push('drained'));
+    release();
+    await drained;
+
+    expect(order).toEqual(['written', 'drained']);
+  });
+
+  it('drains the document that loading migrates for an older document', async () => {
+    const store = ix.get(IAtomicDocumentStore);
+    await store.set(META_SCOPE, 'state.json', {
+      id: 's1',
+      version: 2,
+      createdAt: 1700000000000,
+      updatedAt: 1700000000000,
+    });
+    const { reached, release, order } = holdLoadWrite(store);
+    ix.get(ISessionMetadata);
+    await reached;
+    const drained = drainSessionMetadataWrites().then(() => order.push('drained'));
+    release();
+    await drained;
+
+    expect(order).toEqual(['written', 'drained']);
   });
 
   it('exposes the live effective cwd while preserving explicit and remote bindings', async () => {
