@@ -13,6 +13,7 @@ import type {
   LlmRecoveryEntry,
   LlmRequestRewrite,
 } from '#/llm/policy/recovery';
+import type { LlmErrorMessage } from '#/llm/response';
 import { sha256Hex } from '#/utils/hash';
 
 export const MEDIA_DEGRADE_KEEP_RECENT = 2;
@@ -133,6 +134,42 @@ const IMAGE_FORMAT_PROVIDER_MESSAGE_PATTERNS = [
   /invalid data url for image/i,
 ] as const;
 
+const NON_MEDIA_BAD_REQUEST_MESSAGE_PATTERNS = [
+  /\bmax_(?:output_|completion_)?tokens?\b/i,
+  /\b(?:temperature|top_p|top_k|frequency_penalty|presence_penalty|logprobs|seed|sampling)\b[\s\S]*(?:invalid|range|between|must|exceed|supported)/i,
+  /\bunsupported\s+(?:sampling|parameter|option|field)\b/i,
+  /\b(?:response_format|json[_ ]?schema|tool_choice)\b/i,
+  /\b(?:tools?|functions?)\b[\s\S]*\b(?:schema|parameters|invalid|missing|required|definition)\b/i,
+  /\b(?:schema|parameters)\b[\s\S]*\b(?:tools?|functions?)\b/i,
+  /\bmodel\b[\s\S]*\b(?:not found|does not exist|unsupported|invalid|no access|not supported|deprecated)/i,
+  /(?:reasoning|thinking|output_config)[_ .-]?effort|(?:unsupported|invalid)[\s\S]*effort/i,
+] as const;
+
+const NON_MEDIA_BAD_REQUEST_CODES = new Set([
+  'model_not_found',
+  'invalid_model',
+  'invalid_api_key',
+  'insufficient_quota',
+]);
+
+const MEDIA_PARAM_PATTERN = /messages|content|image|video|audio|media|file|url/i;
+
+export function isGenericMediaBadRequest(error: LlmErrorMessage, rawError?: unknown): boolean {
+  if (error.kind !== 'status' || error.statusCode !== 400 || error.retryable) return false;
+  if (NON_MEDIA_BAD_REQUEST_MESSAGE_PATTERNS.some((pattern) => pattern.test(error.message))) {
+    return false;
+  }
+  if (typeof rawError !== 'object' || rawError === null) return true;
+  const body = (rawError as { error?: unknown }).error;
+  if (typeof body !== 'object' || body === null) return true;
+  const { param, code } = body as { param?: unknown; code?: unknown };
+  if (typeof code === 'string' && NON_MEDIA_BAD_REQUEST_CODES.has(code)) return false;
+  if (typeof param === 'string' && param.trim().length > 0 && !MEDIA_PARAM_PATTERN.test(param)) {
+    return false;
+  }
+  return true;
+}
+
 function rewriteMessages(
   rewrite: (messages: readonly Message[]) => readonly Message[],
 ): LlmRequestRewrite {
@@ -200,16 +237,18 @@ function stripEntry(messages: readonly Message[]): LlmRecoveryEntry | undefined 
 
 export function createMediaDegradeRecovery(): LlmRecovery {
   return {
-    propose: ({ error, request, appliedRecoveries }) => {
+    propose: ({ error, request, appliedRecoveries, rawError }) => {
       const imageFormat =
         error.kind === 'image_format' ||
         ((error.kind === 'provider' || error.kind === 'syntax') &&
           IMAGE_FORMAT_PROVIDER_MESSAGE_PATTERNS.some((pattern) => pattern.test(error.message)));
-      if (error.kind !== 'request_too_large' && !imageFormat) return undefined;
+      const genericBadRequest = isGenericMediaBadRequest(error, rawError);
+      if (error.kind !== 'request_too_large' && !imageFormat && !genericBadRequest) return undefined;
       const messages = request.content.messages;
       const stripped = appliedRecoveries.some(
         (recovery) => recovery.strategy === MEDIA_RECOVERY_ID && recovery.action === 'stripped',
       );
+      if (genericBadRequest && stripped) return undefined;
       if (error.kind === 'request_too_large' && !stripped) {
         const degraded = degradeEntry(messages);
         if (degraded !== undefined) return degraded;

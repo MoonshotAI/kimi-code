@@ -11,7 +11,11 @@ import { cacheProbeUsage } from '#/agent/usage/cacheProbe';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ApiErrorEvent, CacheBreakDetectedEvent } from '#/app/telemetry/events';
 import { unwrapErrorCause } from '#/errors';
-import { countMediaParts } from '@moonshot-ai/core/llm/builtin/policy/media-degrade';
+import {
+  countMediaParts,
+  isGenericMediaBadRequest,
+} from '@moonshot-ai/core/llm/builtin/policy/media-degrade';
+import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
 import type { LlmRequest, ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { LlmRecoveryRecord } from '@moonshot-ai/core/llm/policy/recovery';
@@ -92,6 +96,7 @@ interface MeasuredRequest extends Omit<RecordedRequestSnapshot, 'messages'> {
 interface AttemptObservation {
   previousMediaCount?: number;
   previousMediaRecovery?: LlmRecoveryRecord;
+  genericMediaBadRequest?: boolean;
 }
 
 interface RequestLogInput {
@@ -135,6 +140,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionRequestAttributionService private readonly attribution: ISessionRequestAttributionService,
+    @IAgentMediaResolverService private readonly mediaResolver: IAgentMediaResolverService,
   ) {
     if (!this.states.has(llmRequestTraceKey)) this.states.contributeState(llmRequestTraceKey);
     this.states.contributeState(contextProjectorLastRepairSignatureKey);
@@ -301,13 +307,16 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
       return;
     }
     if (event.strategy !== 'media-degrade') return;
+    if (event.action === 'stripped' && isGenericMediaBadRequest(event.error)) {
+      observation.media.genericMediaBadRequest = true;
+    }
     const degraded = event.action === 'degraded';
     this.log.warn(
       degraded
         ? 'provider rejected request as too large; resending with degraded media'
         : event.error.kind === 'request_too_large'
           ? 'provider rejected request as too large; resending with rejected media stripped'
-          : 'provider rejected an image in the request; resending with rejected media stripped',
+          : 'provider rejected media in the request; resending with rejected media stripped',
       {
         model: request.model.spec.name,
         ...request.logFields,
@@ -327,6 +336,9 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
   ): void {
     const request = observation.requireContext();
     observation.setRequestId(outcome.requestId);
+    if (observation.media.genericMediaBadRequest === true) {
+      void this.mediaResolver.persistRejectedMedia(request.messages, request.model).catch(() => undefined);
+    }
     const { message, usage, timing } = outcome;
     if (request.promptCacheProbe === 'compaction') {
       this.telemetry.track2('prompt_cache_probe', {

@@ -1,4 +1,7 @@
-import { createMediaDegradeRecovery } from '@moonshot-ai/core/llm/builtin/policy/media-degrade';
+import {
+  createMediaDegradeRecovery,
+  isGenericMediaBadRequest,
+} from '@moonshot-ai/core/llm/builtin/policy/media-degrade';
 import type { Message, ToolMessage, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { PolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import type { LlmErrorMessage } from '@moonshot-ai/core/llm/response';
@@ -114,14 +117,20 @@ export function registerAgentMediaPolicy(
   const removeRecovery = policy.addRecovery({
     propose: async (ctx) => {
       const alreadyChecked = ctx.signal !== undefined && checkedUploadRuns.has(ctx.signal);
+      const genericBadRequest = isGenericMediaBadRequest(ctx.error, ctx.rawError);
       if (
         !alreadyChecked &&
         !ctx.appliedRecoveries.some(({ strategy }) => strategy === MEDIA_UPLOAD_FAILED) &&
         ctx.resolvedRequest !== undefined &&
-        isUploadedMediaRequestError(ctx.error, ctx.rawError)
+        (genericBadRequest || isUploadedMediaRequestError(ctx.error, ctx.rawError))
       ) {
         if (ctx.signal !== undefined) checkedUploadRuns.add(ctx.signal);
-        if (await service.recoverFailedUploads(ctx.resolvedRequest.content.messages, ctx.resolvedRequest, ctx.signal)) {
+        if (await service.recoverFailedUploads(
+          ctx.resolvedRequest.content.messages,
+          ctx.resolvedRequest,
+          ctx.signal,
+          genericBadRequest,
+        )) {
           return { strategy: MEDIA_UPLOAD_FAILED, action: 'retry' };
         }
       }

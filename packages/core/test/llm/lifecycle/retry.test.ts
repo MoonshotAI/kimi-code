@@ -258,6 +258,139 @@ describe('LLM retry boundaries', () => {
     expect(recoveredBody).toContain('[image omitted for provider compatibility');
   });
 
+  it('strips image and video references once when a generic 400 rejects a media request', async () => {
+    const replies = [
+      rawMockResponse('openai-chat', {
+        status: 400,
+        json: { error: { message: 'Invalid request Error', type: 'invalid_request_error' } },
+      }),
+      rawMockResponse('openai-chat', {
+        headers: { 'x-request-id': 'req-success' },
+        sse: { events: [openAIChunk({ content: 'recovered' }, { finishReason: 'stop' })] },
+      }),
+    ];
+    let sends = 0;
+    server().llm.on(
+      { predicate: () => true },
+      () => replies[Math.min(sends++, replies.length - 1)]!,
+    );
+
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule({
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'image_url', imageUrl: { url: 'ms://file_ok_001', id: 'file_ok_001' } },
+            { type: 'video_url', videoUrl: { url: 'data:video/mp4;base64,BBBB' } },
+          ],
+        }],
+      }),
+      endpoint: aimockEndpoint(server().url),
+      policy: {
+        retry: { maxAttemptsPerStep: 1 },
+        recoveries: [createMediaDegradeRecovery()],
+      },
+    });
+
+    expect(doneOutcome(result.outcome).message.content).toEqual([{ type: 'text', text: 'recovered' }]);
+    const requests = server().llm.getRequests();
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests[0]?.body)).toContain('ms://file_ok_001');
+    const recoveredBody = JSON.stringify(requests[1]?.body);
+    expect(recoveredBody).not.toContain('ms://file_ok_001');
+    expect(recoveredBody).not.toContain('data:video/mp4;base64,BBBB');
+    expect(recoveredBody).toContain('[image omitted for provider compatibility');
+    expect(recoveredBody).toContain('[video omitted for provider compatibility');
+  });
+
+  it('does not loop when the media-stripped resend still returns a generic 400', async () => {
+    server().llm.on(
+      { predicate: () => true },
+      () => rawMockResponse('openai-chat', {
+        status: 400,
+        json: { error: { message: 'Invalid request Error', type: 'invalid_request_error' } },
+      }),
+    );
+
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule({
+        messages: [{
+          role: 'user',
+          content: [{ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA' } }],
+        }],
+      }),
+      endpoint: aimockEndpoint(server().url),
+      policy: {
+        retry: { maxAttemptsPerStep: 5 },
+        recoveries: [createMediaDegradeRecovery()],
+      },
+    });
+
+    expect(result.outcome.type).toBe('failed');
+    expect(server().llm.getRequests()).toHaveLength(2);
+  });
+
+  it('does not strip media on a generic 400 when the request carries no media', async () => {
+    server().llm.on(
+      { predicate: () => true },
+      () => rawMockResponse('openai-chat', {
+        status: 400,
+        json: { error: { message: 'Invalid request Error', type: 'invalid_request_error' } },
+      }),
+    );
+
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule(),
+      endpoint: aimockEndpoint(server().url),
+      policy: {
+        retry: { maxAttemptsPerStep: 1 },
+        recoveries: [createMediaDegradeRecovery()],
+      },
+    });
+
+    expect(result.outcome.type).toBe('failed');
+    expect(server().llm.getRequests()).toHaveLength(1);
+  });
+
+  it.each([
+    { status: 401, message: 'Unauthorized', type: 'invalid_authentication_error' },
+    { status: 403, message: 'Forbidden', type: 'permission_error' },
+    { status: 500, message: 'Internal Server Error', type: 'server_error' },
+    { status: 400, message: 'max_tokens must be less than or equal to 8192', type: 'invalid_request_error' },
+    { status: 400, message: 'Invalid request Error', type: 'invalid_request_error', param: 'max_tokens' },
+    { status: 400, message: "Invalid schema for function 'Bash': additionalProperties is required", type: 'invalid_request_error' },
+    { status: 400, message: "Unsupported value: 'reasoning_effort' does not support 'max'", type: 'invalid_request_error' },
+    { status: 400, message: "The model 'missing-model' does not exist", type: 'invalid_request_error', code: 'model_not_found' },
+    { status: 400, message: 'maximum context length exceeded for this model', type: 'invalid_request_error' },
+  ])('keeps media untouched on $status $message', async ({ status, message, type, ...rest }) => {
+    server().llm.on(
+      { predicate: () => true },
+      () => rawMockResponse('openai-chat', {
+        status,
+        json: { error: { message, type, ...rest } },
+      }),
+    );
+
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule({
+        messages: [{
+          role: 'user',
+          content: [{ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA' } }],
+        }],
+      }),
+      endpoint: aimockEndpoint(server().url),
+      policy: {
+        retry: { maxAttemptsPerStep: 1 },
+        recoveries: [createMediaDegradeRecovery()],
+      },
+    });
+
+    expect(result.outcome.type).toBe('failed');
+    const requests = server().llm.getRequests();
+    expect(requests).toHaveLength(1);
+    expect(JSON.stringify(requests[0]?.body)).toContain('data:image/png;base64,AAAA');
+  });
+
   it('as a user, I want oversized requests to drop only older media and send the degraded placeholder text', async () => {
     const replies = [
       rawMockResponse('openai-chat', {
