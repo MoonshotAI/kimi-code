@@ -86,6 +86,10 @@ export default {
     experimentalGroupHint: 'Agent explorations — still evolving, review and enable as needed',
     enableAll: 'All',
     enableAllBeta: 'Enable all Beta features',
+    enableAllBetaConfirmTitle: 'Enable all Beta features',
+    enableAllBetaConfirmMessage:
+      'This turns on all current Beta features, and new Beta features added later will also be on by default. Beta features may be unstable. You can turn off individual features if you run into issues.',
+    enableAllBetaConfirmAction: 'Enable all',
     lockedByEnv: 'Controlled by environment variable {env}',
     sidebarTabs: 'Tabbed session list',
     sidebarTabsHint: 'The sidebar shows Open / Done / Projects tabs',

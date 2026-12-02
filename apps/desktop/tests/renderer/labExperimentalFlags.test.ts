@@ -196,6 +196,30 @@ describe('SettingsDialog Lab tab', () => {
     });
   }, 60_000);
 
+  it('asks for confirmation before enabling the Beta master and writes only after it is accepted', async () => {
+    const setConfig = vi.fn<() => Promise<Record<string, unknown>>>(() =>
+      Promise.resolve({ providers: {} }),
+    );
+    await mountLab(setConfig);
+
+    const { useConfirmDialog } = await import('@moonshot-ai/app-client/composables');
+    const dialog = useConfirmDialog();
+
+    switchByLabel('Enable all Beta features').click();
+    await flush();
+
+    expect(dialog.current.value?.title).toBe('Enable all Beta features');
+    expect(dialog.current.value?.message).toContain('new Beta features added later');
+    expect(dialog.current.value?.confirmLabel).toBe('Enable all');
+    expect(dialog.current.value?.variant).toBe('primary');
+    expect(setConfig).not.toHaveBeenCalled();
+
+    dialog.settle(true);
+    await vi.waitFor(() => {
+      expect(setConfig).toHaveBeenCalledWith({ experimental: { desktop: { beta: true } } });
+    });
+  }, 60_000);
+
   it('saves the prompt optimizer settings through the store', async () => {
     const setConfig = vi.fn<() => Promise<Record<string, unknown>>>(() =>
       Promise.resolve({ providers: {} }),

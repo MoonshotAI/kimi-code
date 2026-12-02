@@ -86,6 +86,10 @@ export default {
     experimentalGroupHint: 'Agent 体验与形态探索，尚未定型，建议了解后按需开启',
     enableAll: '全部',
     enableAllBeta: '开启全部 Beta 功能',
+    enableAllBetaConfirmTitle: '开启全部 Beta 功能',
+    enableAllBetaConfirmMessage:
+      '将开启当前全部 Beta 功能，后续新增的 Beta 功能也会默认开启。Beta 功能可能不稳定，如遇异常可随时关闭单个功能。',
+    enableAllBetaConfirmAction: '全部开启',
     lockedByEnv: '由环境变量 {env} 控制',
     sidebarTabs: '多标签页的会话列表',
     sidebarTabsHint: '侧边栏显示「进行中 / 已完成 / 项目」三个标签页',

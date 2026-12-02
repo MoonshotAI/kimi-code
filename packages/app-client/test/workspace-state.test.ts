@@ -6051,6 +6051,77 @@ describe('setExperimentalFlag', () => {
     expect(await configStore().setBetaFeaturesEnabled(true)).toBe(true);
     expect(apiMock.setConfig).toHaveBeenCalledWith({ experimental: { desktop: { beta: true } } });
   });
+
+  it('detaches one beta flag while keeping the other enabled beta features on', async () => {
+    const master = { ...desktopBeta, enabled: true, source: 'config' as const, configValue: true };
+    configStore().experimentalBeta = master;
+    configStore().experimentalFeatures = [
+      serverExperimentalFeature('context_inspector', {
+        stage: 'beta',
+        enabled: true,
+        active: true,
+        source: 'beta-config',
+      }),
+      serverExperimentalFeature('prompt_prediction', {
+        stage: 'beta',
+        enabled: true,
+        active: true,
+        source: 'beta-config',
+      }),
+      serverExperimentalFeature('session_mentions', {
+        enabled: true,
+        active: true,
+        source: 'config',
+        configValue: true,
+      }),
+    ];
+    apiMock.setConfig.mockResolvedValue({ providers: {} });
+    apiMock.getMeta.mockResolvedValue(
+      serverMeta({
+        experimentalBeta: { ...master, enabled: false, source: 'config', configValue: false },
+        experimentalFeatures: [
+          serverExperimentalFeature('context_inspector', {
+            stage: 'beta',
+            enabled: false,
+            source: 'config',
+            configValue: false,
+          }),
+          serverExperimentalFeature('prompt_prediction', {
+            stage: 'beta',
+            enabled: true,
+            source: 'config',
+            configValue: true,
+          }),
+          serverExperimentalFeature('session_mentions', {
+            enabled: true,
+            source: 'config',
+            configValue: true,
+          }),
+        ],
+      }),
+    );
+
+    expect(await configStore().setExperimentalFlag('context_inspector', false)).toBe(true);
+    expect(apiMock.setConfig).toHaveBeenCalledWith({
+      experimental: {
+        desktop: { beta: false, context_inspector: false, prompt_prediction: true },
+      },
+    });
+  });
+
+  it('refuses to detach a beta flag when the master is forced by the environment', async () => {
+    configStore().experimentalBeta = { ...desktopBeta, enabled: true, source: 'env' };
+    configStore().experimentalFeatures = [
+      serverExperimentalFeature('context_inspector', {
+        stage: 'beta',
+        enabled: true,
+        source: 'env',
+      }),
+    ];
+
+    expect(await configStore().setExperimentalFlag('context_inspector', false)).toBe(false);
+    expect(apiMock.setConfig).not.toHaveBeenCalled();
+  });
 });
 
 describe('legacy local experimental migration', () => {

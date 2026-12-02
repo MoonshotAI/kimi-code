@@ -522,7 +522,7 @@ export interface WireConfig {
   extra_skill_dirs?: string[];
   loop_control?: unknown;
   background?: unknown;
-  experimental?: Record<string, boolean>;
+  experimental?: { cli?: Record<string, boolean>; desktop?: Record<string, boolean> };
   prompt_optimizer?: { timeout_ms?: number; effort?: string };
   telemetry?: boolean;
   disable_feedback_survey?: boolean;

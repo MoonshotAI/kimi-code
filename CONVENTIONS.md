@@ -200,9 +200,9 @@ metrics, with the commands above as the evidence.
   - `ga` — on. An explicit config value still wins, so a shipped feature can be turned off.
   - A surface with no declared stage does not see the flag: `explainAll()` omits it and `enabled()` treats it as `experimental`.
 - The **profile** (`cli` or `desktop`) selects which `[experimental.<profile>]` bucket the flag's overrides are read from and written to. It is derived from the host identity: the desktop app is `desktop`, everything else — the CLI and `kimi web` — is `cli`.
-- Precedence is per-flag env > `[experimental.<profile>]` config > master env > the stage's default:
-  - `KIMI_CODE_EXPERIMENTAL_<NAME>` toggles one.
-  - `KIMI_CODE_EXPERIMENTAL_FLAG` enables all, and is also what the Beta master switch reads; `[experimental.<profile>] beta = true` is the persistent form.
+- Precedence is per-flag env > the Beta master for `beta` flags > `[experimental.<profile>]` config > master env for `experimental` flags > the stage's default:
+  - `KIMI_CODE_EXPERIMENTAL_<NAME>` toggles one and always wins.
+  - `KIMI_CODE_EXPERIMENTAL_FLAG` enables every stage, and is also what the Beta master switch reads; `[experimental.<profile>] beta = true` is the persistent form. For a `beta` flag the master beats the per-flag config value, so turning one beta feature off while the master is on detaches it: the write sets `beta = false` and pins the other enabled beta flags to `true`. The settings UI refuses that detach when the master itself comes from the environment.
 - Release a flag by moving its stage to `ga`, not by flipping a default.
 
 ---
