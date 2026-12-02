@@ -54,7 +54,13 @@ export {
 	takeProgramResumeToken,
 } from "./program-resume.ts";
 export { formatProgramStatus, type ProgramStatus } from "./program-status.ts";
-export { Box } from "./components/box.ts";
+export {
+	type BorderSides,
+	type BorderStyle,
+	Box,
+	type BoxOptions,
+	type BoxPadding,
+} from "./components/box.ts";
 export { CancellableLoader } from "./components/cancellable-loader.ts";
 export { Editor, type EditorOptions, type EditorTheme } from "./components/editor.ts";
 export { HStack } from "./components/h-stack.ts";

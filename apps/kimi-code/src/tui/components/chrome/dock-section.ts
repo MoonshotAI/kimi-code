@@ -14,14 +14,13 @@ import {
   ScrollView,
   VStack,
   type Component,
-  type ScrollViewScrollToOptions,
   type TuiMouseDispatchResult,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
 
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
-import { mouseDispatch, ScrollMouseRouter } from '#/tui/utils/mouse';
+import { mouseDispatch } from '#/tui/utils/mouse';
 
 import { GutterContainer } from './gutter-container';
 
@@ -43,24 +42,23 @@ export interface OverflowScrollViewOptions {
  * overflows, so a short body shows no track and a long one always shows where
  * it is.
  *
- * pi-tui's ScrollView has no scroll notification, so the subclass reports
- * movement itself: a panel that mirrors the body's position (a dialog keeping
- * its cursor visible, a viewer following its tail) learns about a wheel turn
- * or a layout-driven clamp without polling.
+ * Scroll movement comes from `ScrollView`'s own `onScroll` notification, so a
+ * panel that mirrors the body's position (a dialog keeping its cursor
+ * visible, a viewer following its tail) learns about a wheel turn or a
+ * layout-driven clamp without polling.
  */
 export class OverflowScrollView extends ScrollView {
-  private readonly mouse = new ScrollMouseRouter((_direction, delta) => {
-    this.scrollBy(delta);
-    return true;
-  }, true);
   private overflowChanged = false;
   private lastContentHeight = 0;
-  private readonly onScroll: ((scrollTop: number) => void) | undefined;
   private readonly onLayout: (() => void) | undefined;
 
   constructor(component: Component, options: OverflowScrollViewOptions = {}) {
-    super(component, { follow: options.follow, overscroll: 'contain', scrollbar: 'always' });
-    this.onScroll = options.onScroll;
+    super(component, {
+      follow: options.follow,
+      overscroll: 'contain',
+      scrollbar: 'always',
+      onScroll: options.onScroll,
+    });
     this.onLayout = options.onLayout;
   }
 
@@ -74,10 +72,8 @@ export class OverflowScrollView extends ScrollView {
 
   override updateLayout(contentHeight: number, viewportHeight: number, requestRender: () => void): void {
     const overflowed = this.canScroll;
-    const before = this.scrollTop;
     this.lastContentHeight = Math.max(0, Math.floor(contentHeight));
     super.updateLayout(contentHeight, viewportHeight, requestRender);
-    this.notifyScroll(before);
     this.onLayout?.();
     // The head renders its scroll hint before the body's layout is known. Let
     // the host's layout effect request a content frame once the body settles;
@@ -86,47 +82,10 @@ export class OverflowScrollView extends ScrollView {
     if (this.canScroll !== overflowed) this.overflowChanged = true;
   }
 
-  override scrollTo(scrollTop: number, options?: ScrollViewScrollToOptions): void {
-    const before = this.scrollTop;
-    super.scrollTo(scrollTop, options);
-    this.notifyScroll(before);
-  }
-
-  override scrollBy(lines: number): number {
-    const before = this.scrollTop;
-    const remaining = super.scrollBy(lines);
-    this.notifyScroll(before);
-    return remaining;
-  }
-
-  override scrollToStart(): void {
-    const before = this.scrollTop;
-    super.scrollToStart();
-    this.notifyScroll(before);
-  }
-
-  override scrollToEnd(): void {
-    const before = this.scrollTop;
-    super.scrollToEnd();
-    this.notifyScroll(before);
-  }
-
-  private notifyScroll(before: number): void {
-    if (this.scrollTop === before) return;
-    this.onScroll?.(this.scrollTop);
-  }
-
   consumeOverflowChange(): boolean {
     if (!this.overflowChanged) return false;
     this.overflowChanged = false;
     return true;
-  }
-
-  override handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
-    // Consume the wheel here so the renderer's fallback cannot hand overscroll to the transcript.
-    if (event.type !== 'wheel') return undefined;
-    this.mouse.handleMouse(event);
-    return { handled: true, target: mouseTarget(this, event) };
   }
 }
 
@@ -202,9 +161,6 @@ export abstract class DockSection extends VStack {
     }
     this.bodyScroll = new OverflowScrollView(padded(view('body')), {
       follow: layout.follow,
-      onScroll: () => {
-        this.onBodyScrolled();
-      },
       onLayout: () => {
         const range = this.pendingEnsureRange;
         if (range === undefined) return;
@@ -243,7 +199,9 @@ export abstract class DockSection extends VStack {
     y -= head;
     if (y < viewport) {
       if (event.type === 'wheel') {
-        return scroll?.handleMouse({ ...event, y, height: viewport });
+        const delta = event.wheelDelta ?? 0;
+        if (delta === 0) return undefined;
+        return mouseDispatch(this, event, { handled: true, render: this.scrollBody(delta) });
       }
       return this.dispatchPart(
         'body',
@@ -312,12 +270,6 @@ export abstract class DockSection extends VStack {
     }
   }
 
-  protected isBodyScrolledNearEnd(thresholdRows = 3): boolean {
-    const scroll = this.bodyScroll;
-    if (scroll === undefined || !scroll.canScroll) return false;
-    return scroll.scrollTop + scroll.viewportHeight + thresholdRows >= scroll.measuredContentHeight;
-  }
-
   /**
    * Whether a docked body is taller than its rows, judged from a head or foot
    * render at `partWidth`: the body renders one column narrower (the
@@ -339,9 +291,6 @@ export abstract class DockSection extends VStack {
   consumeOverflowChange(): boolean {
     return this.bodyScroll?.consumeOverflowChange() ?? false;
   }
-
-  /** Called after the docked body scrolled; a panel mirroring its position hooks this. */
-  protected onBodyScrolled(): void {}
 
   protected abstract renderPart(part: DockPart, width: number): string[];
 

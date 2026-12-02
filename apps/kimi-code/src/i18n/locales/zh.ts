@@ -2008,6 +2008,7 @@ export default {
         readyForSideQuestion: '准备进行旁路提问…',
         waitingForAnswer: '等待回答…',
         title: ' BTW ',
+        closeLabel: 'Esc 关闭',
         closeHint: 'Esc 关闭 ',
         scrollHint: 'Esc 关闭 · ↑↓ 滚动 ',
         questionPrefix: 'Q: ',

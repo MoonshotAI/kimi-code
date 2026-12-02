@@ -123,6 +123,11 @@ export class DialogMouse {
     this.shownAt = shownAt;
   }
 
+  /** Whether the panel currently holds the keyboard. */
+  get focused(): boolean {
+    return this.isFocused();
+  }
+
   /**
    * The answer for an event that arrives before the panel holds the keyboard.
    *
@@ -314,47 +319,33 @@ export class ScrollMouseRouter {
 }
 
 /**
- * Pointer routing for a one-row action bar (a footer of key hints, a header of
- * filter controls): hover reports the span under the pointer, a click runs it,
- * and a wheel turn is handed to the caller's scroll.
- *
- * `onHover` returns whether the repaint is needed, which is what makes a hint
- * underline only while the pointer rests on it. A wheel arriving over the bar
- * still scrolls the content the bar belongs to, so a small footer never traps
- * the wheel.
+ * Pointer routing for a segmented selector row: the segment under the pointer
+ * highlights on hover, a primary click picks and activates it, and an
+ * unfocused dialog takes the keyboard hand-off before acting.
  */
-export function handleActionBarMouse(input: {
+export function handleSegmentedMouse(input: {
   readonly event: TuiMouseEvent;
-  readonly focused: boolean;
-  readonly shownAt: number;
-  readonly spans: readonly MouseActionSpan[];
-  readonly onHover?: (index: number | undefined) => boolean;
-  readonly onWheel?: (delta: number) => boolean;
+  readonly mouse: DialogMouse;
+  readonly regions: readonly ListRowRegion[];
+  readonly select: (index: number) => boolean;
+  readonly activate: (index: number, event: TuiMouseEvent) => void;
+  readonly selectOnHover?: boolean;
 }): TuiMouseEventResult | undefined {
-  const { event, focused, shownAt, spans, onHover, onWheel } = input;
-  if (event.type === 'wheel') {
-    if (onWheel === undefined) return undefined;
-    const delta = event.wheelDelta ?? 0;
-    return { handled: true, render: delta !== 0 && onWheel(delta) };
-  }
-  if (!focused) {
-    if (event.type === 'press') return { handled: true };
-    if (event.type === 'click') return { handled: true, focus: true };
-    return undefined;
-  }
-  const rawIndex =
-    event.y === 0 ? spans.findIndex((span) => event.x >= span.start && event.x < span.end) : -1;
-  const hitIndex = rawIndex >= 0 ? rawIndex : undefined;
+  const { event, mouse, regions, select, activate, selectOnHover = false } = input;
+  const handoff = mouse.handoff(event);
+  if (handoff !== undefined) return handoff;
+  if (!mouse.focused) return undefined;
+  if (event.type === 'wheel') return undefined;
+  const index = regionAt(regions, event)?.index;
   if (event.type === 'move') {
-    if (onHover === undefined) return undefined;
-    return { handled: true, render: onHover(hitIndex) };
+    if (!selectOnHover || index === undefined) return undefined;
+    return { handled: true, render: select(index) };
   }
-  if (event.button !== 'left' || hitIndex === undefined) return undefined;
-  if (event.type === 'press') {
-    return { handled: true, render: onHover?.(hitIndex) ?? false };
-  }
-  if (event.type === 'click' && !isSettlingClick(shownAt)) {
-    spans[hitIndex]?.onClick();
+  if (event.button !== 'left' || index === undefined) return undefined;
+  if (event.type === 'press') return { handled: true };
+  if (event.type === 'click' && !mouse.settling(event)) {
+    select(index);
+    activate(index, event);
     return { handled: true, render: true };
   }
   return { handled: true };

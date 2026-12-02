@@ -371,7 +371,7 @@ describe("mouse layout cache", () => {
 
 	it("shares the same cached hit test with a padded box", () => {
 		const child = countingChild();
-		const box = new Box(1, 0);
+		const box = new Box({ padding: { left: 1, right: 1 } });
 		box.addChild(child.component);
 		box.render(20);
 		expect(child.renders()).toBe(1);

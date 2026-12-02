@@ -304,3 +304,23 @@ Each card: **decision** and **why not in the app**. Status is `keep` or `absorbe
 **Decision:** When Kitty CSI-u input reports an uppercase Latin letter (`A`–`Z`) with Caps Lock and any non-lock modifier (`ctrl`, `alt`, `super`, or `shift`) active, key matching and `parseKey` normalize the letter identity to lowercase so modified letter bindings match while plain Caps Lock uppercase text input stays unaffected.
 
 **Why not in the app:** `KeybindingsManager`, `TuiAltScreen`, and all `pi-tui` components dispatch keybindings directly through `keys.ts` before any app component input handler runs.
+
+### box-layout-and-borders — keep
+
+**Decision:** This card records upstream `87058b9085` (#5588, 2026-11-27), a **post-v1.6.1 delta** the fork carries ahead of the Last Sync Point. `Box` is a layout-participating `Container` configured via `BoxOptions` (`border`, `borderStyle`, `borderColor`, `title`, `padding`), defaulting to zero padding and no border. In fullscreen layout frames it insets its child clip rectangle inside its border and padding, allocates its inner height to a single child (such as `ScrollView`) or stacks multiple children vertically, renders its frame even when empty, and paints borders outside the child clip so scrollbars and text selection stay inside the frame. The fork's version keeps the v1.6.1 `ChildLines` identity cache: `render` reuses `renderChildLines`, inline pointer dispatch reuses the child layout cached at the event width instead of re-rendering on every pointer event, and a box whose child is itself a layout node leaves pointer dispatch to the layout frame. The frame-time dispatcher consults the box node's `skipLayoutMouseDispatch` in `isPointerTarget`, because the fork indexes pointer targets once per frame rather than filtering during dispatch.
+
+**Why not in the app:** `LAYOUT_NODE` is internal to `pi-tui`; an app-level wrapper around `ScrollView` collapses it into a leaf component without viewport clipping, scrollbar geometry, wheel routing, or offscreen text selection.
+
+### scroll-view-on-scroll-and-overscroll-contain — keep
+
+**Decision:** `ScrollViewOptions.onScroll` notifies callers whenever `scrollTop` changes (via `scrollTo`, `scrollBy`, `scrollToStart`, `scrollToEnd`, or layout clamping), and `TuiAltScreen.routeWheel` zeroes remaining wheel delta when stopping at a `ScrollView` with `overscroll: "contain"` so wheel overscroll does not leak to `primaryScrollView`.
+
+**Why not in the app:** Wheel routing to `primaryScrollView` and scrollbar-drag `scrollTo` happen inside `TuiAltScreen` and `ScrollView`; intercepting `handleMouse` in the app bypassed viewport-only render caching and missed scrollbar drags.
+
+### component-click-horizontal-cell-tolerance — keep
+
+**Decision:** Component-handled pointer gestures synthesize `click` (and preserve consecutive `clickCount`) when the pointer stays on the pressed row and within at most 1 horizontal column (`|dx| <= 1`, `dy === 0`) between `press` and `release`, dispatching `click` at the pressed coordinates.
+
+**Why not in the app:** `TuiAltScreen.handleMouseEvent` suppresses `click` synthesis before calling component mouse handlers whenever `mousePressMoved` flips.
+
+**Sync note:** The Last Sync Point stays `b882d08f34f8a245c8d3ea8b057759e1b8b2054c`. A future sync must treat `components/box.ts`, `layout-node.ts`, `layout.ts`, `components/scroll-view.ts`, and `tui-alt-screen.ts` as already carrying this delta, and must not re-apply or revert it.
