@@ -1,11 +1,12 @@
-import { nextTick, onScopeDispose, ref, watch, type Ref } from 'vue';
+import { nextTick, onScopeDispose, ref, watch, type Ref, type WatchSource } from 'vue';
+import { useContextSwitchFrame } from './useContextSwitchFrame';
 
 export function usePanelSlide(options: {
   visible: Ref<boolean>;
   enabled: Ref<boolean>;
   element: Ref<HTMLElement | null>;
   onGeometryChange?: () => void;
-  context?: () => unknown;
+  context?: WatchSource<unknown>;
 }) {
   const contentVisible = ref(options.visible.value);
   const sliding = ref(false);
@@ -13,8 +14,7 @@ export function usePanelSlide(options: {
   let frame: number | undefined;
   let disposed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let switching = false;
-  let switchFrame: number | undefined;
+  const switching = options.context === undefined ? undefined : useContextSwitchFrame(options.context);
 
   function stopFrame(): void {
     if (frame !== undefined) cancelAnimationFrame(frame);
@@ -40,19 +40,8 @@ export function usePanelSlide(options: {
     void nextTick(() => { if (!disposed && current === revision) options.onGeometryChange?.(); });
   }
 
-  if (options.context !== undefined) {
-    watch(options.context, () => {
-      switching = true;
-      if (switchFrame !== undefined) cancelAnimationFrame(switchFrame);
-      switchFrame = requestAnimationFrame(() => {
-        switchFrame = undefined;
-        switching = false;
-      });
-    }, { flush: 'sync' });
-  }
-
   watch([options.visible, options.enabled], async ([visible, enabled], [wasVisible, wasEnabled]) => {
-    if (switching || !enabled || !wasEnabled || visible === wasVisible || options.element.value === null) {
+    if (switching?.value || !enabled || !wasEnabled || visible === wasVisible || options.element.value === null) {
       finish();
       return;
     }
@@ -81,7 +70,6 @@ export function usePanelSlide(options: {
     revision += 1;
     stopFrame();
     clearTimeout(timer);
-    if (switchFrame !== undefined) cancelAnimationFrame(switchFrame);
   });
   return { contentVisible, sliding, onTransitionEnd };
 }

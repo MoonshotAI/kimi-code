@@ -10,6 +10,27 @@ import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode } from '../src/protocol/error-codes';
 import { classifyFeedbackUploadError, FeedbackError, FeedbackGateway, feedbackSizeBucket, readFeedbackFile } from '../src/services/feedback/feedbackService';
 
+vi.mock('node:timers/promises', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:timers/promises')>()),
+  setTimeout: (ms: number, value?: unknown, options?: { signal?: AbortSignal }) =>
+    new Promise((resolve, reject) => {
+      const signal = options?.signal;
+      if (signal?.aborted) {
+        reject(signal.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted.', 'AbortError'));
+        return;
+      }
+      const abort = () => {
+        clearTimeout(timer);
+        reject(signal?.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted.', 'AbortError'));
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', abort);
+        resolve(value);
+      }, ms);
+      signal?.addEventListener('abort', abort, { once: true });
+    }),
+}));
+
 describe('feedback upload telemetry classification', () => {
   it('maps feedback errors to bounded categories while keeping upstream HTTP status', () => {
     expect(classifyFeedbackUploadError(new FeedbackError(ErrorCode.AUTH_TOKEN_MISSING, 'Sign in with secret token'))).toEqual({

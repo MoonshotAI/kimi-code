@@ -70,6 +70,13 @@ describe('createKimiI18n', () => {
     expect(i18n.global.t('tools.cron.field.id')).toBe('标识符');
     expect(i18n.global.t('tools.cron.field.cron')).toBe('Cron 表达式');
   });
+
+  it('renders workspace section heading in en and zh', () => {
+    const i18n = createKimiI18n({ locale: 'en' });
+    expect(i18n.global.t('account.workspaceSection')).toBe('Workspace');
+    i18n.global.locale.value = 'zh';
+    expect(i18n.global.t('account.workspaceSection')).toBe('工作空间');
+  });
 });
 
 describe('useKimiI18n', () => {

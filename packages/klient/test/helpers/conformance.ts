@@ -1,12 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { Service } from '@moonshot-ai/agent-core-v2/_base/di/service';
 import { CommandContribution } from '@moonshot-ai/agent-core-v2/agent/command/commandContribution';
 import { ToolResultEvent } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
+import { IBootstrapService } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
 import { IEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
 import { IFeatureManager } from '@moonshot-ai/agent-core-v2/app/feature/featureManager';
 import { getLiveSessionById } from '@moonshot-ai/agent-core-v2/app/sessionManager/sessionLookup';
@@ -73,7 +74,7 @@ export function defineKlientConformance(
       try {
         const workspaces = target.klient.global.workspaces;
         const created = await workspaces.resolveImplicit(root);
-        expect(created).toMatchObject({ root, kind: 'implicit' });
+        expect(created).toMatchObject({ root: slashPathOf(root), kind: 'implicit' });
 
         const fetched = await workspaces.get(created.id);
         expect(fetched).toEqual(created);
@@ -85,7 +86,7 @@ export function defineKlientConformance(
           id: created.id,
           patch: { additionalDirs: [additionalDir] },
         });
-        expect(withAdditionalDirs?.additionalDirs).toEqual([additionalDir]);
+        expect(withAdditionalDirs?.additionalDirs).toEqual([slashPathOf(additionalDir)]);
 
         const cleared = await workspaces.update({
           id: created.id,
@@ -304,6 +305,51 @@ export function defineKlientConformance(
       const all = await target.klient.global.config.getAll();
       expect(typeof all).toBe('object');
       expect(Array.isArray(await target.klient.global.config.diagnostics())).toBe(true);
+    });
+
+    it('config.diagnosticsChanged reports a section that breaks, the list once it is fixed, and stops after dispose', async () => {
+      const config = target.klient.global.config;
+      const configPath = target.app.accessor.get(IBootstrapService).configPath;
+      const original = await readFile(configPath, 'utf8').catch(() => '');
+      expect(original).not.toContain('[permission]');
+      const baseline = await config.diagnostics();
+      const broken = `${original}\n[permission]\nrules = "deny everything"\n`;
+      const warning = {
+        domain: 'permission',
+        severity: 'warning',
+        message: 'Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string',
+      };
+      const seen: (readonly unknown[])[] = [];
+      const kept: (readonly unknown[])[] = [];
+      const sub = target.klient.events.on('config.diagnosticsChanged', (diagnostics) => {
+        seen.push(diagnostics);
+      });
+      const keptSub = target.klient.events.on('config.diagnosticsChanged', (diagnostics) => {
+        kept.push(diagnostics);
+      });
+      try {
+        await writeFile(configPath, broken);
+        await config.reload();
+        await waitFor(() => seen.some((list) => list.some((item) => JSON.stringify(item) === JSON.stringify(warning))), 5_000);
+
+        await writeFile(configPath, original);
+        await config.reload();
+        await waitFor(() => JSON.stringify(seen.at(-1)) === JSON.stringify(baseline), 5_000);
+
+        sub.dispose();
+        const seenBeforeDispose = seen.length;
+        const keptBeforeBreak = kept.length;
+        await writeFile(configPath, broken);
+        await config.reload();
+        await waitFor(() => kept.length > keptBeforeBreak, 5_000);
+        expect(seen).toHaveLength(seenBeforeDispose);
+      } finally {
+        sub.dispose();
+        keptSub.dispose();
+        await writeFile(configPath, original);
+        await config.reload();
+      }
+      expect(await config.diagnostics()).toEqual(baseline);
     });
 
     it('config replaceSections writes several domains and clears undefined ones', async () => {

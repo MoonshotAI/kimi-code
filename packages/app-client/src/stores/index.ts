@@ -2,7 +2,7 @@ export { clientPinia } from './pinia';
 export { useSessionsStore, sessionsStore } from './sessions';
 export { useNotificationsStore, notificationsStore } from './notifications';
 export { useModelsStore, modelsStore } from './models';
-export { useAuthStore, authStore, type AuthCheckResult } from './auth';
+export { useAuthStore, authStore, type AuthCheckResult, type SwitchManagedWorkspaceOutcome } from './auth';
 export { useApprovalsStore, approvalsStore } from './approvals';
 export { useTasksStore, tasksStore } from './tasks';
 export { useAgentStatesStore, agentStatesStore } from './agentStates';

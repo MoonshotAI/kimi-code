@@ -91,6 +91,23 @@ describe('HostProcessService', () => {
     expect(code).not.toBe(0);
   });
 
+  it.skipIf(process.platform === 'win32')('still reaches the processes its group left behind after it exits', async () => {
+    const svc = ix.get(IHostProcessService);
+    const proc = await svc.spawn('node', [
+      '-e',
+      "require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' }).unref()",
+    ]);
+    try {
+      expect(await proc.wait()).toBe(0);
+      expect(proc.isProcessGroupAlive?.()).toBe(true);
+      await proc.kill('SIGKILL');
+      await expect.poll(() => proc.isProcessGroupAlive?.()).toBe(false);
+    } finally {
+      await proc.kill('SIGKILL');
+      await proc.dispose();
+    }
+  });
+
   it.skipIf(process.platform !== 'win32')('executes a batch script resolved from PATH', async () => {
     const svc = ix.get(IHostProcessService);
     const dir = await mkdtemp(nativeJoin(tmpdir(), 'kimi-spawn-cmd-'));
