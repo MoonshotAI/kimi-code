@@ -1435,6 +1435,184 @@ describe('oauth logout remote-control cleanup', () => {
   });
 });
 
+describe('oauth workspace switch remote-control cleanup', () => {
+  type SwitchWorkspaceResult =
+    | {
+        kind: 'ok';
+        provider: string;
+        target: { kind: 'personal' } | { kind: 'business'; business_id: string };
+      }
+    | {
+        kind: 'error';
+        message: string;
+        status?: number;
+        error_code?: string;
+      };
+
+  function switchWorkspaceHandler(
+    remoteControl: RemoteControlManager,
+    remoteControlDevices: Pick<RemoteControlDeviceClient, 'clear' | 'deactivateDevice'>,
+    switchManagedWorkspace: (
+      target: { kind: 'personal' } | { kind: 'business'; business_id: string },
+      provider?: string,
+    ) => Promise<SwitchWorkspaceResult>,
+  ): (body: {
+    provider?: string;
+    target: { kind: 'personal' } | { kind: 'business'; business_id: string };
+  }) => Promise<unknown> {
+    let handler:
+      | ((
+          req: {
+            id: string;
+            body: {
+              provider?: string;
+              target: { kind: 'personal' } | { kind: 'business'; business_id: string };
+            };
+          },
+          reply: { send(payload: unknown): unknown },
+        ) => Promise<void>)
+      | undefined;
+    const app = {
+      get: () => {},
+      delete: () => {},
+      post: (path: string, _options: unknown, next: unknown) => {
+        if (path === '/oauth/workspaces/switch') handler = next as typeof handler;
+      },
+    };
+    const core = {
+      accessor: {
+        get: (token: unknown) => (token === IOAuthService ? { switchManagedWorkspace } : undefined),
+      },
+    } as unknown as Scope;
+    registerOAuthRoutes(app as never, core, remoteControl, remoteControlDevices, '/nonexistent');
+    return async (body) => {
+      let payload: unknown;
+      await handler!(
+        { id: 'req-1', body },
+        {
+          send: (value) => {
+            payload = value;
+          },
+        },
+      );
+      return payload;
+    };
+  }
+
+  it('clears cached cloud sessions on successful workspace switch without disabling remote control', async () => {
+    const events: string[] = [];
+    const disable = vi.fn(async () => ({ enabled: false, state: 'off' as const }));
+    const remoteControl = {
+      status: () => ({ enabled: true, state: 'on' }),
+      disable,
+    } as unknown as RemoteControlManager;
+    const remoteControlDevices = {
+      clear: vi.fn(() => {
+        events.push('clear');
+      }),
+      deactivateDevice: async () => {},
+    };
+    const post = switchWorkspaceHandler(
+      remoteControl,
+      remoteControlDevices,
+      async (target, provider) => {
+        events.push('switch');
+        return {
+          kind: 'ok',
+          provider: provider ?? KIMI_CODE_PROVIDER_NAME,
+          target,
+        };
+      },
+    );
+
+    const payload = (await post({
+      provider: KIMI_CODE_PROVIDER_NAME,
+      target: { kind: 'business', business_id: 'biz_01' },
+    })) as Envelope<SwitchWorkspaceResult>;
+
+    expect(payload.code).toBe(0);
+    expect(payload.data).toEqual({
+      kind: 'ok',
+      provider: KIMI_CODE_PROVIDER_NAME,
+      target: { kind: 'business', business_id: 'biz_01' },
+    });
+    expect(events).toEqual(['switch', 'clear']);
+    expect(remoteControlDevices.clear).toHaveBeenCalledTimes(1);
+    expect(disable).not.toHaveBeenCalled();
+  });
+
+  it('clears cached cloud sessions on membership revocation without disabling remote control', async () => {
+    for (const errorCode of ['REASON_BUSINESS_MEMBER_REMOVED', 'REASON_BUSINESS_MEMBER_DISABLED']) {
+      const disable = vi.fn(async () => ({ enabled: false, state: 'off' as const }));
+      const remoteControl = {
+        status: () => ({ enabled: true, state: 'on' }),
+        disable,
+      } as unknown as RemoteControlManager;
+      const clear = vi.fn();
+      const post = switchWorkspaceHandler(
+        remoteControl,
+        { clear, deactivateDevice: async () => {} },
+        async () => ({
+          kind: 'error',
+          status: 401,
+          error_code: errorCode,
+          message: 'Removed from business workspace.',
+        }),
+      );
+
+      const payload = (await post({
+        provider: KIMI_CODE_PROVIDER_NAME,
+        target: { kind: 'personal' },
+      })) as Envelope<SwitchWorkspaceResult>;
+
+      expect(payload.code).toBe(0);
+      expect(payload.data).toEqual({
+        kind: 'error',
+        status: 401,
+        error_code: errorCode,
+        message: 'Removed from business workspace.',
+      });
+      expect(clear).toHaveBeenCalledTimes(1);
+      expect(disable).not.toHaveBeenCalled();
+    }
+  });
+
+  it('does not clear cached cloud sessions on non-revocation workspace switch errors', async () => {
+    const errors: SwitchWorkspaceResult[] = [
+      { kind: 'error', message: 'Network error' },
+      {
+        kind: 'error',
+        status: 503,
+        error_code: 'temporarily_unavailable',
+        message: 'Service temporarily unavailable.',
+      },
+    ];
+    for (const failure of errors) {
+      const disable = vi.fn(async () => ({ enabled: false, state: 'off' as const }));
+      const remoteControl = {
+        status: () => ({ enabled: true, state: 'on' }),
+        disable,
+      } as unknown as RemoteControlManager;
+      const clear = vi.fn();
+      const post = switchWorkspaceHandler(
+        remoteControl,
+        { clear, deactivateDevice: async () => {} },
+        async () => failure,
+      );
+
+      const payload = (await post({
+        provider: KIMI_CODE_PROVIDER_NAME,
+        target: { kind: 'business', business_id: 'biz_01' },
+      })) as Envelope<SwitchWorkspaceResult>;
+
+      expect(payload.code).toBe(0);
+      expect(payload.data).toEqual(failure);
+      expect(clear).not.toHaveBeenCalled();
+      expect(disable).not.toHaveBeenCalled();
+    }
+  });
+});
+
 function rawDataText(data: RawData): string {
   if (Array.isArray(data)) return Buffer.concat(data).toString('utf8');
   return Buffer.from(data as ArrayBuffer).toString('utf8');

@@ -215,7 +215,7 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
     navigate(path: AnchorPath, navigateOptions?: NavigateOptions) {
       return controller.value?.navigate(path, navigateOptions) ?? Promise.resolve();
     },
-    sync,
+    sync: queueSync,
   };
 
   provide(TranscriptScrollKey, host);

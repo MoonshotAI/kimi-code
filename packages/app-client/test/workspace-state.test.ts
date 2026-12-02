@@ -2897,6 +2897,17 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
     expect(promptStore().queuedBySession.sess_1?.map((entry) => entry.id)).toEqual(['id-skills']);
   });
 
+  it('looks an unloaded referenced session up once when a direct steer falls back to a new turn', async () => {
+    apiMock.getSession.mockClear();
+    apiMock.getSession.mockResolvedValueOnce({ id: 'session_elsewhere', workspaceId: 'wd_api_0123456789ab' });
+    const ws = createWorkspaceRig(createState(), promptDeps({ activity: computed(() => 'idle') }));
+
+    await ws.steerPromptDirect(ws.createPromptEnvelope({ text: 'see [Elsewhere](kimi-code://sessions/session_elsewhere)' }));
+
+    expect(apiMock.getSession).toHaveBeenCalledOnce();
+    expect(apiMock.submitPrompt).toHaveBeenCalledOnce();
+  });
+
   it('keeps session-media attachments in their namespace when steering a running turn', async () => {
     const state = createState();
     promptStore().inFlightBySession = { sess_1: true };

@@ -152,6 +152,9 @@ const FEEDBACK_CHOICE = '4. Reject with feedback';
 const APPROVAL_TITLE = '▶ ';
 const APPROVAL_HEADERS: Readonly<Record<string, ApprovalToolName>> = { 'Run this command?': 'Bash', 'Apply these edits?': 'Edit', 'Write this file?': 'Write' };
 const COMMAND_PROMPT = '$ ';
+const FOLDED_COMMAND = `${ENTRY_INDENT}  ${COMMAND_PROMPT}`;
+const UNFOLDED_COMMAND_FAILED = ['failed', 'interrupted'];
+const UNFOLDED_COMMAND_INTERRUPTED = 'interrupted';
 const PERMISSION_COMMAND = '/permission';
 const PERMISSION_PICKER = 'Select permission mode';
 const PERMISSION_PICKER_ITEM = /^(❯ )?(.+?)( ← current)?$/;
@@ -578,6 +581,17 @@ function failuresOf(screen: Screen): string[] {
   });
 }
 
+function notices(screen: Screen, text: string): number {
+  const rows: string[] = [];
+  let inUserMessage = false;
+  for (const row of screen.transcript) {
+    if (row.startsWith(`${ENTRY_INDENT}${USER_MARK} `)) inUserMessage = true;
+    else if (row.trim() === '' || startsEntry(row)) inUserMessage = false;
+    if (!inUserMessage) rows.push(row);
+  }
+  return squash(rows.join('\n')).split(squash(text)).length - 1;
+}
+
 function userMessages(screen: Screen, text: string): number {
   return blocksOf(screen).filter((block) => block.mark === USER_MARK && squash(block.text).startsWith(squash(text))).length;
 }
@@ -844,6 +858,30 @@ function showsTool(screen: Screen, expectation: ToolExpectation, steered: readon
   );
 }
 
+function foldedCommandRows(screen: Screen, command: string): number {
+  const folded = `${FOLDED_COMMAND}${command}`;
+  return rowsAfterLatestUserMessage(screen).filter((row) => row.trimEnd() === folded || row.startsWith(`${folded} · `)).length;
+}
+
+function unfoldedCommandStatus(block: Block, command: string): ToolStatus | undefined {
+  const head = `${COMMAND_PROMPT}${command}`;
+  if (block.mark !== DONE_MARK || (block.head !== head && !block.head.startsWith(`${head} · `))) return undefined;
+  const suffix = block.head.slice(`${head} · `.length);
+  if (suffix === UNFOLDED_COMMAND_INTERRUPTED && squash(block.text).includes(squash(REJECTION_NOTICE))) return 'rejected';
+  return UNFOLDED_COMMAND_FAILED.includes(suffix) ? 'failed' : 'done';
+}
+
+function showsUnfoldedCommand(screen: Screen, command: string): boolean {
+  return latestTurn(screen).some((block) => unfoldedCommandStatus(block, command) !== undefined);
+}
+
+function showsUnfoldedTool(screen: Screen, expectation: TargetedToolExpectation): boolean {
+  const output = wantedOutput(expectation);
+  return latestTurn(screen).some(
+    (block) => unfoldedCommandStatus(block, expectation.target) === expectation.status && (output === undefined || printedLines(block).includes(output)),
+  );
+}
+
 function endsWithStopNotice(screen: Screen): boolean {
   return screen.transcript.findLast((row) => row.trim() !== '')?.trimStart().startsWith(TURN_STOPPED) === true;
 }
@@ -925,6 +963,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   private redrawTail = '';
   private received = 0;
   private readonly kitty: boolean;
+  private readonly fullscreen: boolean;
   private keyboardFlags = 0;
   private recalled: string | undefined;
   private readonly keyboardStack: number[] = [];
@@ -939,10 +978,11 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     pty: IPty,
     networkLog: string,
     exitMarker: string | undefined,
-    { workspace, lastPrompt, size, kitty }: { readonly workspace: string; readonly lastPrompt: string | undefined; readonly size: WindowSize; readonly kitty: boolean },
+    { workspace, lastPrompt, size, kitty, fullscreen }: { readonly workspace: string; readonly lastPrompt: string | undefined; readonly size: WindowSize; readonly kitty: boolean; readonly fullscreen: boolean },
   ) {
     this.pty = pty;
     this.kitty = kitty;
+    this.fullscreen = fullscreen;
     this.size = size;
     this.terminal.resize(TERMINAL_SIZES[size].columns, TERMINAL_SIZES[size].rows);
     this.networkLog = networkLog;
@@ -1016,6 +1056,17 @@ class TuiDriver implements SurfaceDriver<'tui'> {
         `expectTranscript() found ${JSON.stringify(text)} ${times} times in the conversation; it must appear exactly once.\n${conversationEntries(settled.found)}`,
         settled.found,
       );
+    }
+  }
+
+  async expectNotice(text: string): Promise<void> {
+    const settled = await this.settle(`a notice showing ${JSON.stringify(text)}`, (screen) => (notices(screen, text) > 0 ? screen : undefined));
+    if ('over' in settled) {
+      throw this.failure(`expectNotice() found no notice showing ${JSON.stringify(text)} in the transcript. It shows:\n${settled.over.transcript.join('\n')}`, settled.over);
+    }
+    const times = notices(settled.found, text);
+    if (times > 1) {
+      throw this.failure(`expectNotice() found ${times} notices showing ${JSON.stringify(text)}; it must appear exactly once.\n${settled.found.transcript.join('\n')}`, settled.found);
     }
   }
 
@@ -1839,7 +1890,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     if ('found' in settled && settled.found === 'approval') {
       throw this.failure(`expectTool() cannot find a running command while an approval is pending; answer it with approve() or reject() first.`, await this.read());
     }
-    const missing = 'over' in settled ? settled.over : settled.found === 'group' && expectation.name === 'Read' ? await this.missingGroupedRead(expectation, wanted) : undefined;
+    const missing = 'over' in settled ? await this.missingFoldedCommand(expectation, wanted, settled.over) : settled.found === 'group' && expectation.name === 'Read' ? await this.missingGroupedRead(expectation, wanted) : undefined;
     if (missing !== undefined) {
       const unnamed =
         expectation.name === 'AskUserQuestion' && dismissedQuestions(missing) > 0
@@ -1971,6 +2022,26 @@ class TuiDriver implements SurfaceDriver<'tui'> {
         ].join('\n'),
       },
     ];
+  }
+
+  private async missingFoldedCommand(expectation: ToolExpectation, wanted: string, over: Screen): Promise<Screen | undefined> {
+    if (!this.fullscreen || expectation.name !== 'Bash' || expectation.status === 'running') return over;
+    const { target } = expectation;
+    const folded = foldedCommandRows(over, target);
+    if (folded === 0) return over;
+    this.write(KEYS.toggleDetails);
+    try {
+      await this.wait('the folded command to unfold', (screen) => (showsUnfoldedCommand(screen, target) ? true : undefined));
+      const settled = await this.settle(`the tool ${wanted} among the unfolded commands`, (screen) =>
+        showsUnfoldedTool(screen, expectation) ? true : undefined,
+      );
+      return 'over' in settled ? settled.over : undefined;
+    } finally {
+      this.write(KEYS.toggleDetails);
+      await this.wait('the command to fold again', (screen) =>
+        !showsUnfoldedCommand(screen, target) && foldedCommandRows(screen, target) >= folded ? true : undefined,
+      );
+    }
   }
 
   private async missingGroupedRead(expectation: TargetedToolExpectation, wanted: string): Promise<Screen | undefined> {
@@ -2251,6 +2322,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust }: Surfac
   const size = reopen?.state.size ?? 'normal';
   const env = productEnv(home, {
     TERM: TERMINAL_NAME,
+    KIMI_CODE_TUI_FULL_SCREEN: variant === 'fullscreen' ? undefined : '0',
     ...(workspaceTrust === undefined ? {} : { KIMI_CODE_TRUST_WORKSPACE: undefined }),
   });
   const options = {
@@ -2269,7 +2341,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust }: Surfac
     await writeFile(launcher, [[process.execPath, ...args].map(quote).join(' '), `printf '\\n${exitMarker}%s\\n' "$?"`, 'stty -a', ''].join('\n'));
     pty = spawn('/bin/sh', [launcher], options);
   }
-  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard' });
+  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant === 'fullscreen' });
   try {
     await driver.ready(reopen === undefined ? workspaceTrust : undefined);
   } catch (error) {
