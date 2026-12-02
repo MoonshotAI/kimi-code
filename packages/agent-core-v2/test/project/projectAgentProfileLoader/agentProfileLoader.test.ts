@@ -197,6 +197,7 @@ function logStub(warnings?: string[]): ILogService {
 function pluginStub(
   agentRoots: readonly PluginAgentRoot[] = [],
   reloadEmitter?: Emitter<PluginReloadEvent>,
+  managedAgentRoots: readonly PluginAgentRoot[] = [],
 ): IPluginService {
   return {
     _serviceBrand: undefined,
@@ -217,12 +218,16 @@ function pluginStub(
     listPluginCommands: async () => [],
     checkUpdates: async () => [],
     pluginSkillRoots: async () => [],
+    managedPluginSkillRoots: async () => [],
     pluginAgentRoots: async () => agentRoots,
+    managedPluginAgentRoots: async () => managedAgentRoots,
     enabledSessionStarts: async () => [],
     enabledSystemPrompts: async () => [],
     enabledMcpServers: async () => ({}),
+    enabledManagedMcpServers: async () => ({}),
     mcpServerEntries: async () => [],
     enabledHooks: async () => [],
+    enabledManagedHooks: async () => [],
     hasLoadedSnapshot: () => true,
     enabledPluginIds: () => undefined,
   };
@@ -258,6 +263,7 @@ interface StackOptions {
   readonly extraAgentDirs?: readonly string[];
   readonly explicitFiles?: readonly string[];
   readonly pluginAgentRoots?: readonly PluginAgentRoot[];
+  readonly managedPluginAgentRoots?: readonly PluginAgentRoot[];
   readonly pluginReloadEmitter?: Emitter<PluginReloadEvent>;
   readonly hostFs?: HostFileSystem;
 }
@@ -285,7 +291,14 @@ function makeStack(fixture: Fixture, opts?: StackOptions) {
       [IHostFileSystem, hostFs],
       [IProjectContext, workspaceContext],
       [IProjectDirs, workspaceDirs],
-      [IPluginService, pluginStub(opts?.pluginAgentRoots ?? [], opts?.pluginReloadEmitter)],
+      [
+        IPluginService,
+        pluginStub(
+          opts?.pluginAgentRoots ?? [],
+          opts?.pluginReloadEmitter,
+          opts?.managedPluginAgentRoots ?? [],
+        ),
+      ],
       [IAgentProfileRegistry, new SyncDescriptor(AgentProfileRegistryService)],
       [IBuiltinAgentProfileLoader, new SyncDescriptor(BuiltinAgentProfileLoaderService)],
       [IUserAgentProfileLoader, new SyncDescriptor(UserAgentProfileLoaderService)],
@@ -305,6 +318,21 @@ function makeStack(fixture: Fixture, opts?: StackOptions) {
   const workspaceLoader = get(IProjectAgentProfileLoader);
   const extraLoader = get(IExtraAgentProfileLoader);
   const explicitLoader = get(IExplicitAgentProfileLoader);
+  const managedPluginLoader =
+    opts?.managedPluginAgentRoots === undefined
+      ? undefined
+      : container.invokeFunction(
+          (accessor) =>
+            new PluginAgentProfileLoaderService(
+              accessor.get(IPluginService),
+              accessor.get(IHostFileSystem),
+              log,
+              userLoader,
+              workspaceContext,
+              registry,
+              true,
+            ),
+        );
   const seed: ISessionAgentProfileCatalogSeed = {
     _serviceBrand: undefined,
     workspaceKey: workspaceContext.workspaceId,
@@ -331,10 +359,12 @@ function makeStack(fixture: Fixture, opts?: StackOptions) {
         workspaceLoader.ready,
         extraLoader.ready,
         explicitLoader.ready,
+        managedPluginLoader?.ready,
       ]);
       await catalog.ready;
     },
     dispose(): void {
+      managedPluginLoader?.dispose();
       catalog.dispose();
       container.dispose();
     },
@@ -436,6 +466,45 @@ describe('agent profile loaders + session catalog', () => {
     });
   });
 
+  it('orders managed-plugin agents above explicit, workspace, user, and plugin agents', async () => {
+    await withFixture(async (fixture) => {
+      const pluginDir = join(fixture.extraDir, 'plugin-agents');
+      const managedDir = join(fixture.extraDir, 'managed-plugin-agents');
+      await writeAgent(pluginDir, 'shared.md', agentMd('shared', 'from plugin'));
+      await writeAgent(join(fixture.homeDir, 'agents'), 'shared.md', agentMd('shared', 'from user'));
+      await writeAgent(
+        join(fixture.workDir, '.kimi-code', 'agents'),
+        'shared.md',
+        agentMd('shared', 'from project'),
+      );
+      const explicitFile = await writeAgent(
+        fixture.workDir,
+        'explicit.md',
+        agentMd('shared', 'from explicit'),
+      );
+      await writeAgent(managedDir, 'shared.md', agentMd('shared', 'from managed-plugin'));
+      await withStack(
+        fixture,
+        {
+          extraAgentDirs: [fixture.extraDir],
+          explicitFiles: [explicitFile],
+          pluginAgentRoots: [{ path: pluginDir, source: 'plugin' }],
+          managedPluginAgentRoots: [{ path: managedDir, source: 'plugin' }],
+        },
+        async (stack) => {
+          await stack.ready();
+          expect(stack.catalog.get('shared')?.description).toBe('from managed-plugin');
+          expect(stack.catalog.inspect('shared')?.sourceId).toBe('managed-plugin');
+          expect(stack.catalog.inspect('shared')?.suppressed).toContainEqual({
+            sourceId: 'explicit',
+            priority: 40,
+            reason: 'priority',
+          });
+        },
+      );
+    });
+  });
+
   it('merges plugin agents below user; user wins on name collision', async () => {
     await withFixture(async (fixture) => {
       const pluginAgentsDir = join(fixture.extraDir, 'plugin-agents');
@@ -481,6 +550,95 @@ describe('agent profile loaders + session catalog', () => {
           expect(stack.catalog.get('late')?.description).toBe('late plugin agent');
         },
       );
+    });
+  });
+
+  it.each([false, true])('waits for normal and managed profile scans, including initial load: %s', async (initial) => {
+    await withFixture(async (fixture) => {
+      const files = await Promise.all(['plugin', 'managed'].map((name) =>
+        writeAgent(join(fixture.extraDir, name), `${name}.md`, agentMd(name, 'before')),
+      ));
+      const hostFs = new HostFileSystem();
+      const readText = hostFs.readText.bind(hostFs);
+      let blocked = initial;
+      const deferred = () => {
+        let resolve!: () => void;
+        const promise = new Promise<void>((done) => { resolve = done; });
+        return { promise, resolve };
+      };
+      const gates = files.map(deferred);
+      const started = files.map(deferred);
+      hostFs.readText = async (path) => {
+        const index = files.indexOf(path);
+        if (blocked && index !== -1) {
+          started[index]!.resolve();
+          await gates[index]!.promise;
+        }
+        return readText(path);
+      };
+      const reloadEmitter = new AsyncEmitter<PluginReloadEvent>();
+      await withStack(fixture, {
+        hostFs,
+        pluginAgentRoots: [{ path: join(fixture.extraDir, 'plugin'), source: 'plugin' }],
+        managedPluginAgentRoots: [{ path: join(fixture.extraDir, 'managed'), source: 'plugin' }],
+        pluginReloadEmitter: reloadEmitter,
+      }, async (stack) => {
+        try {
+          if (!initial) await stack.ready();
+          blocked = true;
+          let delivered = false;
+          const delivery = Promise.all([0, 1].map(() => reloadEmitter.fireAsyncConcurrent(
+            { added: [], removed: [], errors: [] }, new AbortController().signal,
+          ))).then(() => { delivered = true; });
+          await Promise.all(started.map((gate) => gate.promise));
+          await Promise.all(files.map((path, index) =>
+            writeFile(path, agentMd(index === 0 ? 'plugin' : 'managed', 'after')),
+          ));
+          expect(delivered).toBe(false);
+          expect(stack.catalog.get('plugin')?.description).toBe(initial ? undefined : 'before');
+          expect(stack.catalog.get('managed')?.description).toBe(initial ? undefined : 'before');
+
+          gates[0]!.resolve();
+          await stack.pluginLoader.ready;
+          expect(stack.catalog.get('plugin')?.description).toBe('after');
+          expect(delivered).toBe(false);
+          gates[1]!.resolve();
+          await delivery;
+          expect(stack.catalog.get('managed')?.description).toBe('after');
+        } finally {
+          for (const gate of gates) gate.resolve();
+        }
+      });
+    });
+  });
+
+  it('settles plugin reload delivery after a failed profile scan and retains its previous contribution', async () => {
+    await withFixture(async (fixture) => {
+      const pluginDir = join(fixture.extraDir, 'plugin');
+      const managedDir = join(fixture.extraDir, 'managed');
+      await writeAgent(pluginDir, 'plugin.md', agentMd('plugin', 'before'));
+      const managedFile = await writeAgent(managedDir, 'managed.md', agentMd('managed', 'before'));
+      let fail = false;
+      const hostFs = failingReaddirFs(new HostFileSystem(), (path) => fail && path === pluginDir);
+      const reloadEmitter = new AsyncEmitter<PluginReloadEvent>();
+      await withStack(fixture, {
+        hostFs,
+        pluginAgentRoots: [{ path: pluginDir, source: 'plugin' }],
+        managedPluginAgentRoots: [{ path: managedDir, source: 'plugin' }],
+        pluginReloadEmitter: reloadEmitter,
+      }, async (stack) => {
+        await stack.ready();
+        fail = true;
+        await writeFile(managedFile, agentMd('managed', 'after'));
+
+        await expect(reloadEmitter.fireAsyncConcurrent(
+          { added: [], removed: [], errors: [] }, new AbortController().signal,
+        )).resolves.toBeUndefined();
+
+        expect(stack.catalog.get('plugin')?.description).toBe('before');
+        expect(stack.catalog.get('managed')?.description).toBe('after');
+        expect(stack.warnings.some((warning) => warning.includes('"plugin" load failed'))).toBe(true);
+      });
     });
   });
 

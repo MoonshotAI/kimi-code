@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppMcpAuthBeginResult } from '@moonshot-ai/app-core/api';
+import { initClientApi } from '../src/client/api';
 import { setKimiClientDeps } from '../src/client/deps';
 
 const apiMock = {
@@ -12,7 +13,8 @@ const apiMock = {
   resetMcpAuth: vi.fn(),
 };
 
-setKimiClientDeps({ api: () => apiMock as never, t: (key) => key });
+initClientApi(apiMock as never);
+setKimiClientDeps({ t: (key) => key });
 
 import {
   __resetMcpAuthorizationForTests,

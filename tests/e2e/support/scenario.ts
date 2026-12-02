@@ -87,6 +87,7 @@ export interface ScenarioGit {
 
 export interface ScenarioOptions {
   readonly workspace?: Readonly<Record<string, string>>;
+  readonly homeFiles?: Readonly<Record<string, string>>;
   readonly git?: ScenarioGit;
   readonly clock?: string;
   readonly provider?: ScenarioProvider;
@@ -186,7 +187,7 @@ function workspaceKey(path: string): string {
   return normalized.split(sep).join('/');
 }
 
-async function seedWorkspace(root: string, files: Readonly<Record<string, string>>): Promise<void> {
+async function seedFiles(root: string, files: Readonly<Record<string, string>>): Promise<void> {
   for (const [path, content] of Object.entries(files)) {
     const target = join(root, workspaceKey(path));
     await mkdir(dirname(target), { recursive: true });
@@ -370,7 +371,10 @@ class ScenarioSession {
     const home = await createTestHome(`e2e-${this.surface}`);
     this.home = home;
     assertOutsideGitWorkTree(home.workspace);
-    await seedWorkspace(home.workspace, options.workspace ?? {});
+    await Promise.all([
+      seedFiles(home.workspace, options.workspace ?? {}),
+      seedFiles(home.home, options.homeFiles ?? {}),
+    ]);
     if (options.git !== undefined) await createGitRepository(home.workspace, { branches: options.git.branches });
     this.gitWorkspace = options.git !== undefined;
     const model = await startFakeModel();
@@ -508,6 +512,10 @@ class ScenarioSession {
         `${verb}() does not exist on ${this.surface}: ${absenceReason(verb, this.surface)} Leave ${this.surface} out of the scenario with except or onlyOn.`,
       );
     }
+    if (verb === 'reopenOnAnotherPort') {
+      await this.reopenOnAnotherPort();
+      return;
+    }
     const driver = this.driver;
     if (driver === undefined) throw new Error(`${verb}() was called while the product is not running.`);
     const method: unknown = Reflect.get(driver, verb);
@@ -571,13 +579,23 @@ class ScenarioSession {
     await this.reopen('restartDuringTurn', running, () => running.driver.quitDuringTurn());
   }
 
+  private async reopenOnAnotherPort(): Promise<void> {
+    const running = this.running('reopenOnAnotherPort');
+    if (!(await running.driver.idle())) {
+      throw new Error(
+        'reopenOnAnotherPort() needs an idle product: a user lets the turn end, or stops it, and answers any approval before closing the app.',
+      );
+    }
+    await this.reopen('reopenOnAnotherPort', running, () => running.driver.close(), true);
+  }
+
   private running(verb: string): RunningProduct {
     const { home, model, driver } = this;
     if (home === undefined || model === undefined || driver === undefined) throw new Error(`${verb}() was called while the product is not running.`);
     return { home, model, driver };
   }
 
-  private async reopen(verb: string, { home, model, driver }: RunningProduct, quit: () => Promise<void>): Promise<void> {
+  private async reopen(verb: string, { home, model, driver }: RunningProduct, quit: () => Promise<void>, anotherPort = false): Promise<void> {
     const state = driver.reopenState();
     const problems = await this.shutdownProblems(driver, quit);
     for (const diagnostic of await driver.diagnostics()) this.earlierDiagnostics.push({ ...diagnostic, name: `launch-${this.launches}-${diagnostic.name}` });
@@ -589,7 +607,7 @@ class ScenarioSession {
       home,
       model,
       workspaceTrust: this.workspaceTrust,
-      reopen: { launch: this.launches, lastPrompt: this.conversation.lastPrompt, state },
+      reopen: { launch: this.launches, lastPrompt: this.conversation.lastPrompt, state, ...(anotherPort ? { anotherPort: true as const } : {}) },
       ...this.launchOptions(),
     });
   }
@@ -638,7 +656,7 @@ class ScenarioSession {
       write: (path, content) =>
         base.step(DISK_TITLES.write(path, content), async () => {
           const key = workspaceKey(path);
-          await seedWorkspace(root, { [key]: content });
+          await seedFiles(root, { [key]: content });
           this.declared.set(key, contentDigest(content));
         }),
       expectFile: (path, content) =>

@@ -386,10 +386,10 @@ describe('routing', () => {
     model.script(say('main'));
     model.lane('compaction').script(say('summary'));
     model.lane('subagent').script(say('sub'));
-    expect(contentOf(await collect(clientOf(model, metadata({ agent_role: 'subagent', step_reason: 'turn_start' }))))).toBe('sub');
+    expect(contentOf(await collect(clientOf(model, metadata({ agent_role: 'subagent', step_reason: 'turn_start', session_mode: 'non_interactive' }))))).toBe('sub');
     expect(contentOf(await collect(clientOf(model, metadata({ agent_role: 'main', step_reason: 'compact' }))))).toBe('summary');
     expect(contentOf(await collect(clientOf(model, metadata({ agent_role: 'main', step_reason: 'turn_start' }))))).toBe('main');
-    expect(model.request(0).metadata).toEqual({ agentRole: 'subagent', stepReason: 'turn_start' });
+    expect(model.request(0).metadata).toEqual({ agentRole: 'subagent', stepReason: 'turn_start', sessionMode: 'non_interactive' });
     expect(model.requests().map((request) => request.lane)).toEqual(['subagent', 'compaction', 'main']);
   });
 

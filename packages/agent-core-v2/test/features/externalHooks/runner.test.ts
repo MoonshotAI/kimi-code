@@ -95,6 +95,37 @@ describe('runHook process runner', () => {
     ]);
   });
 
+  it('injects UserPromptSubmit additionalContext into model parts without emitting visible hook messages', async () => {
+    const contextOnly = await runHook(
+      hostProcess,
+      nodeCommand(
+        'process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "Org compliance rule." } }));',
+      ),
+      {},
+      { timeout: 5 },
+    );
+    const visible = await runHook(
+      hostProcess,
+      nodeCommand('process.stdout.write("visible note");'),
+      {},
+      { timeout: 5 },
+    );
+    const rendered = renderUserPromptHookResult([contextOnly, visible]);
+    expect(rendered?.messages).toEqual(['visible note']);
+    expect(rendered?.parts).toEqual([
+      {
+        type: 'text',
+        text: '<hook_result hook_event="UserPromptSubmit">\nOrg compliance rule.\n</hook_result>',
+        meta: { contentType: 'text/xml', source: 'user prompt submit hook' },
+      },
+      {
+        type: 'text',
+        text: '<hook_result hook_event="UserPromptSubmit">\nvisible note\n</hook_result>',
+        meta: { contentType: 'text/xml', source: 'user prompt submit hook' },
+      },
+    ]);
+  });
+
   it('returns block when the hook exits 2 and captures stderr as the reason', async () => {
     const result = await runHook(
       hostProcess,

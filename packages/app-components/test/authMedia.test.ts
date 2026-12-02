@@ -9,7 +9,7 @@ const api = vi.hoisted(() => ({
 
 vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  getKimiWebApi: () => api,
+  getClientApi: () => api,
 }));
 
 import AuthMedia from '../src/chat/AuthMedia.vue';

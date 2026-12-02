@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@moonshot-ai/app-client/client', () => ({
-  getKimiWebApi: () => ({
+  getClientApi: () => ({
     getSessionContextItems: mocks.getSessionContextItems,
     getSessionContextItem: mocks.getSessionContextItem,
   }),
