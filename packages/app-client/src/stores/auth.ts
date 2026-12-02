@@ -403,7 +403,7 @@ export const useAuthStore = defineStore('kimi.auth', () => {
           await api.logout();
           revocationLogoutPending = false;
         } catch (err) {
-          warningsStore().pushOperationFailure('logout', err);
+          authHooks?.pushOperationFailure?.('logout', err);
           return;
         }
       } else {
