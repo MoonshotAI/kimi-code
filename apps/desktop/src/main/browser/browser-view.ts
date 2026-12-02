@@ -2465,6 +2465,7 @@ async function sendDeviceEmulation(entry: BrowserEntry, view: WebContentsView, d
     screenHeight: device.height,
     positionX: 0,
     positionY: 0,
+    dontSetVisibleSize: true,
     screenOrientation: {
       type: device.orientation === 'portrait' ? 'portraitPrimary' : 'landscapePrimary',
       angle: device.orientation === 'portrait' ? 0 : 90,
