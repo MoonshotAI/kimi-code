@@ -4489,6 +4489,7 @@ export class KimiTUI {
     this.disposeTranscriptChildren();
     this.state.transcriptContainer.clear();
     this.streamingUI.timeline.reset();
+    this.streamingUI.backgroundNotificationTurnIds.clear();
     this.btwPanelController.clear();
     this.clearTerminalInlineImages();
     this.sessionEventHandler.notifications.clear();
@@ -4510,7 +4511,8 @@ export class KimiTUI {
     if (this.state.appState.isReplaying) return false;
 
     const children = this.state.transcriptContainer.children;
-    const turns = groupTurns(this.state.transcriptEntries);
+    const backgroundTurnIds = this.streamingUI.backgroundNotificationTurnIds;
+    const turns = groupTurns(this.state.transcriptEntries, backgroundTurnIds);
 
     const toRemove = turnsToTrim(turns, TRANSCRIPT_MAX_TURNS, TRANSCRIPT_HYSTERESIS);
     if (toRemove.size === 0) return false;
@@ -4525,14 +4527,13 @@ export class KimiTUI {
     const retainedTurnIds = new Set<string>();
     const trimmedTurnIds = new Set<string>();
     for (const turn of turns) {
-      if (turn.turnId === undefined) continue;
-      if (turn.entries.some((entry) => toRemove.has(entry))) {
-        trimmedTurnIds.add(turn.turnId);
-      } else {
-        retainedTurnIds.add(turn.turnId);
+      const target = turn.entries.some((entry) => toRemove.has(entry)) ? trimmedTurnIds : retainedTurnIds;
+      for (const entry of turn.entries) {
+        if (entry.turnId !== undefined) target.add(entry.turnId);
       }
     }
     for (const turnId of retainedTurnIds) trimmedTurnIds.delete(turnId);
+    for (const turnId of trimmedTurnIds) backgroundTurnIds.delete(turnId);
 
     const firstRetainedIndex = children.findIndex((child) => {
       const entry = getTranscriptComponentEntry(child);
