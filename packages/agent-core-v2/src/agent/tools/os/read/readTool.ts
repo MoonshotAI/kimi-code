@@ -306,14 +306,14 @@ export class ReadTool implements IReadTool {
             pathClass: env.pathClass,
             homeDir: env.homeDir,
           }),
-        execute: async () => {
+        execute: async ({ signal }) => {
           const lease = await acquireOrWhenReady(this.environment, ['fs']);
           try {
             if (expectedGeneration !== undefined && lease.environment.identity.generation !== expectedGeneration) {
               return { isError: true, output: 'Environment changed before execution. Retry the tool call.' };
             }
             const eventLog = this.resultTruncation.isWireJournalPath(path);
-            const result = await this.execution(environmentFileSource(lease.environment.fs!, path), args, eventLog);
+            const result = await this.execution(environmentFileSource(lease.environment.fs!, path), args, eventLog, signal);
             return { ...result, spillExempt: true };
           } finally {
             lease.dispose();
@@ -365,8 +365,8 @@ export class ReadTool implements IReadTool {
       display: { kind: 'file_io', operation: 'read', path: source.localPath ?? args.path },
       approvalRule: literalRulePattern(this.name, args.path),
       matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.path),
-      execute: async () => ({
-        ...withAttachmentLocation(await this.execution(source, args, false), source),
+      execute: async ({ signal }) => ({
+        ...withAttachmentLocation(await this.execution(source, args, false, signal), source),
         spillExempt: true,
       }),
     };
@@ -376,6 +376,7 @@ export class ReadTool implements IReadTool {
     source: FileReadSource,
     args: ReadInput,
     eventLog: boolean,
+    signal?: AbortSignal,
   ): Promise<ExecutableToolResult> {
     try {
       let head: HostFileHead;
@@ -408,6 +409,7 @@ export class ReadTool implements IReadTool {
           return await readMediaFileContent(args, source, this.attachmentStore, {
             toolName: this.name,
             telemetry: this.telemetry,
+            signal,
           });
         }
         const mediaToolAvailable =
@@ -479,6 +481,7 @@ export class ReadTool implements IReadTool {
       }
       return result;
     } catch (error) {
+      if (signal?.aborted) throw error;
       if (isTextDecodeError(error)) {
         return { isError: true, output: notUtf8DecodableFileOutput(args.path) };
       }

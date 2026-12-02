@@ -220,7 +220,7 @@ function isPromiseLike(value: ToolExecution | Promise<ToolExecution>): value is 
   return typeof (value as Promise<ToolExecution>).then === 'function';
 }
 
-async function execute(tool: ReadTool, args: ReadInput): Promise<ExecutableToolResult> {
+async function execute(tool: ReadTool, args: ReadInput, executionSignal: AbortSignal = signal): Promise<ExecutableToolResult> {
   let execution: ToolExecution;
   try {
     const resolved = tool.resolveExecution(args);
@@ -238,7 +238,7 @@ async function execute(tool: ReadTool, args: ReadInput): Promise<ExecutableToolR
   const ctx: ExecutableToolContext = {
     turnId: 0,
     toolCallId: 'call_read',
-    signal,
+    signal: executionSignal,
   };
   return execution.execute(ctx);
 }
@@ -961,6 +961,32 @@ describe('ReadTool', () => {
     const result = await execute(tool, { path: '/tmp/sample.png' });
     expect(result.isError).toBe(true);
     expect(toolContentString(result)).toContain('does not support image input');
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('aborts merged media reads when the execution signal is cancelled', async () => {
+    const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const { fs } = createSpiedMapFs({
+      '/tmp/sample.png': { bytes: pngHeader },
+    });
+    const put = vi.fn(async () => 'kimi-file://f_merged');
+    const tool = createReadTool(
+      fs,
+      createTestEnv(),
+      PERMISSIVE_WORKSPACE,
+      undefined,
+      undefined,
+      stubProfileService({ image_in: true, video_in: true }),
+      undefined,
+      undefined,
+      undefined,
+      { put } as unknown as ISessionMediaStore,
+      stubFlag((id) => id === READ_MEDIA_MERGED_FLAG_ID),
+    );
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(execute(tool, { path: '/tmp/sample.png' }, controller.signal)).rejects.toThrow();
     expect(put).not.toHaveBeenCalled();
   });
 
