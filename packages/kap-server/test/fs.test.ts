@@ -19,7 +19,6 @@ import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authHeaders } from './helpers/auth';
 import { fakeModelCatalog } from './helpers/fakeModelCatalog';
-import { initRepo } from './helpers/gitRepo';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
 
 interface Envelope<T> {
@@ -740,7 +739,7 @@ describe('server-v2 /api/v1 fs routes', () => {
       vi.unstubAllEnvs();
       await rm(fakeBin, { recursive: true, force: true });
     });
-    await initRepo(work!, { 'main.txt': 'one\n' });
+    await createGitRepository(work!, { files: { 'main.txt': 'one\n' } });
     await writeFile(join(work!, 'fresh.txt'), 'one\ntwo\n');
     const id = await createSession();
 
