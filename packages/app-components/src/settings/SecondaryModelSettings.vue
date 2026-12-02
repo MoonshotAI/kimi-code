@@ -23,7 +23,6 @@ const props = defineProps<{
   defaultModel?: string;
   groups: SecondaryModelGroup[];
   modelInfoById: Record<string, ModelThinkingInfo>;
-  thinkingDisabled?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -38,7 +37,6 @@ const followMain = ref(true);
 const allProviders = ref<string[]>([]);
 const items = ref<SecondaryModelSelectionItem[]>([]);
 const rule = ref('');
-const defaultEffort = ref('');
 
 const editingDescAlias = ref<string | null>(null);
 const descDraft = ref('');
@@ -119,10 +117,7 @@ function supportsThinking(alias: string): boolean {
 function effectiveEffort(alias: string): string {
   const item = items.value.find((entry) => entry.alias === alias);
   if (item?.effort) return item.effort;
-  if (defaultEffort.value) return defaultEffort.value;
-  const info = props.modelInfoById[alias];
-  if (props.thinkingDisabled && modelThinkingAvailability(info) !== 'always-on') return 'off';
-  return defaultThinkingLevelFor(info);
+  return defaultThinkingLevelFor(props.modelInfoById[alias]);
 }
 
 function effortOptionsFor(alias: string): Array<{ value: string; label: string }> {
@@ -150,7 +145,6 @@ function emitSelection(): void {
       allProviders: allProviders.value,
       items: items.value,
       rule: rule.value,
-      defaultEffort: defaultEffort.value,
     }),
   );
 }
@@ -168,7 +162,6 @@ function syncFromConfig(next: AppConfig['secondaryModel']): void {
   allProviders.value = selection.allProviders;
   items.value = selection.items;
   rule.value = selection.rule;
-  defaultEffort.value = selection.defaultEffort;
 
   if (editingDescAlias.value !== null) {
     const current = items.value.find((item) => item.alias === editingDescAlias.value);
@@ -223,14 +216,6 @@ async function onToggleProvider(provider: string): Promise<void> {
         ),
         ...added,
       ];
-      if (
-        defaultEffort.value.length > 0 &&
-        group.options.some(
-          (option) => !segmentsFor(props.modelInfoById[option.id]).includes(defaultEffort.value),
-        )
-      ) {
-        defaultEffort.value = '';
-      }
     }
   }
   if (items.value.length === 0 && allProviders.value.length === 0) followMain.value = true;
@@ -246,13 +231,7 @@ function onToggleModel(alias: string): void {
     void removeModel(alias);
     return;
   }
-  const info = props.modelInfoById[alias];
-  const needsExplicitDefault =
-    defaultEffort.value.length > 0 && !segmentsFor(info).includes(defaultEffort.value);
-  items.value = [
-    ...items.value,
-    { alias, description: '', effort: needsExplicitDefault ? defaultThinkingLevelFor(info) : '' },
-  ];
+  items.value = [...items.value, { alias, description: '', effort: '' }];
   emitSelection();
 }
 
@@ -283,7 +262,6 @@ async function confirmAndResetPool(): Promise<void> {
   allProviders.value = [];
   items.value = [];
   rule.value = '';
-  defaultEffort.value = '';
   emitConfig(null);
 }
 

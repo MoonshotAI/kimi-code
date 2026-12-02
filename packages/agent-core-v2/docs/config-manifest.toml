@@ -411,7 +411,6 @@ merge_all_available_skills = true
 # default_model: string
 # models: record<string, string | object>
 # model: string
-# default_effort: string
 # follow_main: boolean
 # providers: string[]
 # rule: string

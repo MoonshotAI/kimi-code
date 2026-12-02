@@ -76,6 +76,9 @@ registerConfigSection(SUBAGENT_SECTION, SubagentConfigSchema, {
 export const SECONDARY_MODEL_FORCE_REMOVED_MESSAGE =
   "[secondary_model] 'force' is no longer supported and is ignored: a lone default_model already pins every Agent and AgentSwarm subagent to that model, and a [secondary_model.models] table only offers its own entries. Remove the key; run /update-config to fix it.";
 
+export const SECONDARY_MODEL_DEFAULT_EFFORT_REMOVED_MESSAGE =
+  "[secondary_model] 'default_effort' is no longer supported and is ignored: set the thinking effort on each [secondary_model.models] entry instead, for example \"<alias>\" = { effort = \"high\" }; entries without an effort use the bound model's own default. Remove the key; run /update-config to fix it.";
+
 const REMOVED_SECONDARY_MODEL_TUNING_KEYS = [
   'max_context_size',
   'max_input_size',
@@ -96,6 +99,9 @@ function collectRemovedSecondaryModelKeys(rawSection: unknown): ConfigDiagnostic
   if (!isPlainObject(rawSection)) return [];
   const messages: string[] = [];
   if (rawSection['force'] !== undefined) messages.push(SECONDARY_MODEL_FORCE_REMOVED_MESSAGE);
+  if (rawSection['default_effort'] !== undefined) {
+    messages.push(SECONDARY_MODEL_DEFAULT_EFFORT_REMOVED_MESSAGE);
+  }
   const tuningKeys = REMOVED_SECONDARY_MODEL_TUNING_KEYS.filter(
     (key) => rawSection[key] !== undefined,
   );
@@ -110,7 +116,6 @@ function collectRemovedSecondaryModelKeys(rawSection: unknown): ConfigDiagnostic
 const KNOWN_SECONDARY_MODEL_TOML_KEYS = [
   'default_model',
   'model',
-  'default_effort',
   'follow_main',
   'providers',
   'rule',
@@ -126,7 +131,6 @@ export function secondaryModelToToml(value: unknown, rawSnake: unknown): unknown
   }
   setDefined(out, 'default_model', section.defaultModel);
   setDefined(out, 'model', section.model);
-  setDefined(out, 'default_effort', section.defaultEffort);
   if (section.followMain === true) out['follow_main'] = true;
   if (section.providers !== undefined && section.providers.length > 0) {
     out['providers'] = [...new Set(section.providers)];
@@ -259,26 +263,6 @@ function assertCoherentSection(section: SecondaryModelConfig | null | undefined)
   }
 }
 
-interface ConfiguredEffortSetting {
-  readonly section: string;
-  readonly field: string;
-  readonly key: string;
-}
-
-const DEFAULT_EFFORT_SETTING: ConfiguredEffortSetting = {
-  section: SECONDARY_MODEL_SECTION,
-  field: 'defaultEffort',
-  key: '[secondary_model].default_effort',
-};
-
-function entryEffortSetting(alias: string): ConfiguredEffortSetting {
-  return {
-    section: SECONDARY_MODEL_SECTION,
-    field: 'models',
-    key: `[secondary_model.models]."${alias}".effort`,
-  };
-}
-
 export function assertValidSubagentModelConfig(
   config: IConfigService,
   modelCatalog: IProviderCatalogService,
@@ -329,27 +313,19 @@ export function assertValidSubagentModelConfig(
   }
   for (const [alias, model] of resolved) {
     const entryEffort = annotations[alias]?.effort;
-    if (entryEffort !== undefined) {
-      assertModelSupportsConfiguredEffort(entryEffortSetting(alias), entryEffort, alias, model);
-    } else if (section.defaultEffort !== undefined) {
-      assertModelSupportsConfiguredEffort(DEFAULT_EFFORT_SETTING, section.defaultEffort, alias, model);
-    }
+    if (entryEffort !== undefined) assertModelSupportsEntryEffort(entryEffort, alias, model);
   }
 }
 
-function assertModelSupportsConfiguredEffort(
-  setting: ConfiguredEffortSetting,
-  configured: string,
-  alias: string,
-  model: Model,
-): void {
+function assertModelSupportsEntryEffort(configured: string, alias: string, model: Model): void {
   const effort = normalizeRequestedThinkingEffort(configured);
   if (effort === undefined) return;
-  const details = { section: setting.section, field: setting.field, model: alias, effort };
+  const key = `[secondary_model.models]."${alias}".effort`;
+  const details = { section: SECONDARY_MODEL_SECTION, field: 'models', model: alias, effort };
   if (effort === 'off' && model.spec.thinking?.alwaysThinking === true) {
     throw new Error2(
       ErrorCodes.CONFIG_INVALID,
-      `${setting.key} "off" cannot disable thinking for model "${alias}", which always reasons. Choose a concrete thinking effort instead of "off".`,
+      `${key} "off" cannot disable thinking for model "${alias}", which always reasons. Choose a concrete thinking effort instead of "off".`,
       { details },
     );
   }
@@ -357,13 +333,13 @@ function assertModelSupportsConfiguredEffort(
   if (!modelSupportsThinking(model.spec)) {
     throw new Error2(
       ErrorCodes.CONFIG_INVALID,
-      `${setting.key} "${effort}" is set but model "${alias}" does not support thinking.`,
+      `${key} "${effort}" is set but model "${alias}" does not support thinking.`,
       { details },
     );
   }
   throw new Error2(
     ErrorCodes.CONFIG_INVALID,
-    `${setting.key} "${effort}" is not supported by model "${alias}". Supported efforts: ${model.spec.thinking?.supportEfforts?.join(', ')}.`,
+    `${key} "${effort}" is not supported by model "${alias}". Supported efforts: ${model.spec.thinking?.supportEfforts?.join(', ')}.`,
     { details },
   );
 }
@@ -419,16 +395,8 @@ export function resolveSubagentBinding(
   } catch (error) {
     throw wrapSubagentModelError(error, choice, own.modelAlias);
   }
-  const entryEffort = pool.models[choice]?.effort;
-  const configured = entryEffort ?? section?.defaultEffort;
-  if (configured !== undefined) {
-    assertModelSupportsConfiguredEffort(
-      entryEffort === undefined ? DEFAULT_EFFORT_SETTING : entryEffortSetting(choice),
-      configured,
-      choice,
-      model,
-    );
-  }
+  const configured = pool.models[choice]?.effort;
+  if (configured !== undefined) assertModelSupportsEntryEffort(configured, choice, model);
   return {
     model: choice,
     thinking:

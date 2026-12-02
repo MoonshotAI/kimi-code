@@ -14,24 +14,21 @@ describe('readSecondaryModelSelection', () => {
       allProviders: [],
       items: [],
       rule: '',
-      defaultEffort: '',
     });
     expect(readSecondaryModelSelection(null)).toEqual({
       followMain: true,
       allProviders: [],
       items: [],
       rule: '',
-      defaultEffort: '',
     });
   });
 
   it('maps a lone default_model or legacy model to one selected concrete model', () => {
-    expect(readSecondaryModelSelection({ defaultModel: 'kimi/k2', defaultEffort: 'low' })).toEqual({
+    expect(readSecondaryModelSelection({ defaultModel: 'kimi/k2' })).toEqual({
       followMain: false,
       allProviders: [],
       items: [{ alias: 'kimi/k2', description: '', effort: '' }],
       rule: '',
-      defaultEffort: 'low',
     });
     expect(readSecondaryModelSelection({ model: 'kimi/k2' }).items).toEqual([
       { alias: 'kimi/k2', description: '', effort: '' },
@@ -53,7 +50,6 @@ describe('readSecondaryModelSelection', () => {
         { alias: 'b', description: 'smart', effort: 'high' },
       ],
       rule: 'Cost first',
-      defaultEffort: '',
     });
   });
 
@@ -79,7 +75,6 @@ describe('readSecondaryModelSelection', () => {
         { alias: 'acme/fast', description: '', effort: '', providerLocked: true },
       ],
       rule: '',
-      defaultEffort: '',
     });
   });
 
@@ -136,10 +131,8 @@ describe('buildSecondaryModelConfig', () => {
           { alias: 'b', description: 'smart', effort: '' },
           { alias: 'a', description: '', effort: 'high' },
         ],
-        defaultEffort: 'low',
       }),
     ).toEqual({
-      defaultEffort: 'low',
       models: { b: 'smart', a: { effort: 'high' } },
     });
   });

@@ -22,7 +22,6 @@ export const SecondaryModelConfigSchema = z.object({
   defaultModel: z.string().min(1).optional(),
   models: z.record(z.string(), SecondaryModelEntrySchema).optional(),
   model: z.string().min(1).optional(),
-  defaultEffort: z.string().optional(),
   followMain: z.boolean().optional(),
   providers: z.array(z.string().min(1)).optional(),
   rule: z.string().optional(),
@@ -34,7 +33,6 @@ export const SecondaryModelConfigPatchSchema = z.object({
   defaultModel: z.string().min(1).nullable().optional(),
   models: z.record(z.string(), SecondaryModelEntrySchema.nullable()).nullable().optional(),
   model: z.string().min(1).nullable().optional(),
-  defaultEffort: z.string().nullable().optional(),
   followMain: z.boolean().nullable().optional(),
   providers: z.array(z.string().min(1)).nullable().optional(),
   rule: z.string().nullable().optional(),
@@ -245,7 +243,6 @@ export function reconcileSecondaryModelCatalogChange(
   if (nextDefaultModel !== undefined) out.defaultModel = nextDefaultModel;
   if (nextModelsMap !== undefined) out.models = nextModelsMap;
   if (effectiveLegacyModel !== undefined) out.model = effectiveLegacyModel;
-  if (current.defaultEffort !== undefined) out.defaultEffort = current.defaultEffort;
   if (current.followMain !== undefined) out.followMain = current.followMain;
   if (nextProvidersList !== undefined) out.providers = nextProvidersList;
   if (current.rule !== undefined) out.rule = current.rule;

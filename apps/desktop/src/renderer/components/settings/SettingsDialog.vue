@@ -1203,7 +1203,6 @@ defineExpose({ confirmDiscard });
             :default-model="config.defaultModel"
             :groups="modelGroups"
             :model-info-by-id="modelInfoById"
-            :thinking-disabled="config.thinking?.enabled === false"
             @update="updateSecondaryModel"
           />
 

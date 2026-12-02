@@ -18,12 +18,7 @@ import {
   type ExperimentalFeatureDraftChange,
 } from '../components/dialogs/experiments-selector';
 import { MermaidPreferenceSelectorComponent } from '../components/dialogs/mermaid-preference-selector';
-import {
-  effortsOf,
-  modelDisplayName,
-  segmentsFor,
-  thinkingAvailability,
-} from '../components/dialogs/model-selector';
+import { modelDisplayName, segmentsFor } from '../components/dialogs/model-selector';
 import { FollowUpBehaviorSelectorComponent } from '../components/dialogs/follow-up-behavior-selector';
 import { ModelSwitchConfirmDialogComponent } from '../components/dialogs/model-switch-confirm-dialog';
 import { TabbedModelSelectorComponent } from '../components/dialogs/tabbed-model-selector';
@@ -744,16 +739,6 @@ function showSecondaryModelPicker(
   );
 }
 
-function secondaryEffortSupported(model: ModelAlias | undefined, effort: string): boolean {
-  if (model === undefined) return false;
-  const normalized = effort.trim().toLowerCase();
-  const availability = thinkingAvailability(model);
-  if (normalized === 'off') return availability !== 'always-on';
-  if (availability === 'unsupported') return false;
-  const efforts = effortsOf(model);
-  return efforts.length === 0 || normalized === 'on' || efforts.includes(normalized);
-}
-
 type SecondaryModelSetting = Awaited<ReturnType<SlashCommandHost['harness']['getConfig']>>['secondaryModel'];
 type SecondaryModelPatch = NonNullable<
   Parameters<SlashCommandHost['harness']['setConfig']>[0]['secondaryModel']
@@ -783,9 +768,7 @@ function configuredSecondaryCandidates(
 
 async function performSecondaryModelSave(host: SlashCommandHost, alias: string): Promise<void> {
   const target = host.state.appState.availableModels[alias];
-  const effective = target === undefined ? undefined : effectiveModelForHost(host, target);
   const displayName = modelDisplayName(alias, target);
-  let clearedEffort: string | undefined;
   let replacedCount = 0;
   try {
     const config = await host.harness.getConfig({ reload: true });
@@ -809,19 +792,6 @@ async function performSecondaryModelSave(host: SlashCommandHost, alias: string):
       host.state.appState.availableModels,
       config.defaultProvider,
     );
-    const previousSingle =
-      candidates.length === 1 && secondary?.followMain !== true ? candidates[0] : undefined;
-    const entryEffort = typeof existingEntry === 'object' ? existingEntry.effort : undefined;
-    const effort = secondary?.defaultEffort;
-    if (
-      effort !== undefined &&
-      entryEffort === undefined &&
-      alias !== previousSingle &&
-      !secondaryEffortSupported(effective, effort)
-    ) {
-      patch.defaultEffort = null;
-      clearedEffort = effort;
-    }
     replacedCount =
       candidates.filter((candidate) => candidate !== alias).length +
       (secondary?.followMain === true ? 1 : 0);
@@ -834,10 +804,8 @@ async function performSecondaryModelSave(host: SlashCommandHost, alias: string):
     replacedCount === 0
       ? ''
       : ` Replaced ${replacedCount} other candidate${replacedCount === 1 ? '' : 's'}.`;
-  const effortNote =
-    clearedEffort === undefined ? '' : ` Cleared unsupported thinking effort "${clearedEffort}".`;
   host.showStatus(
-    `Subagents now run only on ${displayName}.${replacedNote}${effortNote} Run /secondary-model follow to reset.`,
+    `Subagents now run only on ${displayName}.${replacedNote} Run /secondary-model follow to reset.`,
     'success',
   );
 }

@@ -19,7 +19,6 @@ export interface SecondaryModelSelection {
   allProviders: string[];
   items: SecondaryModelSelectionItem[];
   rule: string;
-  defaultEffort: string;
 }
 
 export function readSecondaryModelSelection(
@@ -33,7 +32,7 @@ export function readSecondaryModelSelection(
     if (!lockedProviders.has(group.provider)) continue;
     for (const option of group.options) providerAliases.add(option.id);
   }
-  if (!config) return { followMain: true, allProviders, items: [], rule: '', defaultEffort: '' };
+  if (!config) return { followMain: true, allProviders, items: [], rule: '' };
   const items: SecondaryModelSelectionItem[] = Object.entries(config.models ?? {}).map(
     ([alias, raw]) => ({
       alias,
@@ -62,7 +61,6 @@ export function readSecondaryModelSelection(
     allProviders,
     items,
     rule: config.rule ?? '',
-    defaultEffort: config.defaultEffort ?? '',
   };
 }
 
@@ -76,7 +74,6 @@ export function buildSecondaryModelConfig(selection: {
     providerLocked?: boolean;
   }>;
   rule?: string;
-  defaultEffort?: string;
 }): SecondaryModelConfig | null {
   const allProviders = [...new Set(selection.allProviders ?? [])];
   if (selection.items.length === 0 && allProviders.length === 0) return null;
@@ -88,7 +85,6 @@ export function buildSecondaryModelConfig(selection: {
     models[item.alias] = entry;
   }
   if (selection.followMain) config.followMain = true;
-  if (selection.defaultEffort) config.defaultEffort = selection.defaultEffort;
   if (allProviders.length > 0) config.providers = allProviders;
   if (Object.keys(models).length > 0 || allProviders.length === 0) config.models = models;
   const rule = selection.rule?.trim();
@@ -132,7 +128,6 @@ export function toSecondaryModelConfigPatch(
   const patch: SecondaryModelConfigPatch = {
     model: scalarPatch(next.model, current?.model),
     defaultModel: scalarPatch(next.defaultModel, current?.defaultModel),
-    defaultEffort: scalarPatch(next.defaultEffort, current?.defaultEffort),
     followMain: scalarPatch(next.followMain, current?.followMain),
     providers: scalarPatch(next.providers, current?.providers),
     rule: scalarPatch(next.rule, current?.rule),

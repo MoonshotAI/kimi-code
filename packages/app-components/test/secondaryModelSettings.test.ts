@@ -35,7 +35,6 @@ afterEach(() => {
 function mount(
   initialConfig?: AppConfig['secondaryModel'],
   defaultModel = 'kimi/k2',
-  thinkingDisabled = false,
 ) {
   const config = ref<AppConfig['secondaryModel']>(initialConfig);
   const groups = ref([
@@ -56,7 +55,6 @@ function mount(
       h(SecondaryModelSettings, {
         config: config.value,
         defaultModel,
-        thinkingDisabled,
         groups: groups.value,
         modelInfoById: {
           'kimi/highspeed': {
@@ -175,7 +173,7 @@ describe('SecondaryModelSettings PRD states', () => {
   });
 
   it('maps an existing single model to concrete-only with effective effort and muted rule card', () => {
-    mount({ defaultModel: 'kimi/highspeed', defaultEffort: 'low' });
+    mount({ defaultModel: 'kimi/highspeed' });
     expect(trigger().textContent).toContain('Kimi Highspeed');
     expect(host.textContent).toContain('所有子智能体固定使用 Kimi Highspeed，主 Agent 不可改选');
     expect(host.textContent).toContain('仅选择 1 个模型时，无需设置模型选择规则');
@@ -184,7 +182,7 @@ describe('SecondaryModelSettings PRD states', () => {
     const effortTrigger = modelRow('Kimi Highspeed').querySelector<HTMLButtonElement>(
       'button[aria-label="Kimi Highspeed 思考强度"]',
     )!;
-    expect(effortTrigger.textContent).toContain('Low');
+    expect(effortTrigger.textContent).toContain('High');
   });
 
   it('shows concrete default effort without a model-default option, and marks non-thinking models', async () => {
@@ -204,23 +202,6 @@ describe('SecondaryModelSettings PRD states', () => {
     const plainRow = modelRow('Plain Model');
     expect(plainRow.textContent).toContain('不支持思考');
     expect(plainRow.querySelector('button[aria-label="Plain Model 思考强度"]')).toBeNull();
-  });
-
-  it('shows Off as the effective effort while thinking is disabled globally, except for always-thinking models', () => {
-    mount(
-      { defaultModel: 'kimi/highspeed', models: { 'kimi/highspeed': '', 'kimi/k2': '' } },
-      'kimi/k2',
-      true,
-    );
-
-    const highspeedEffort = modelRow('Kimi Highspeed').querySelector<HTMLButtonElement>(
-      'button[aria-label="Kimi Highspeed 思考强度"]',
-    )!;
-    expect(highspeedEffort.textContent).toContain('Off');
-    const k2Effort = modelRow('Kimi K2').querySelector<HTMLButtonElement>(
-      'button[aria-label="Kimi K2 思考强度"]',
-    )!;
-    expect(k2Effort.textContent).toContain('High');
   });
 
   it('saves effort changes immediately per model', async () => {
@@ -489,10 +470,9 @@ describe('SecondaryModelSettings selection rule card', () => {
 });
 
 describe('SecondaryModelSettings config preservation', () => {
-  it('keeps a hand-written default_effort and drops legacy default_model when editing descriptions', async () => {
+  it('drops legacy default_model when editing descriptions', async () => {
     mount({
       defaultModel: 'kimi/highspeed',
-      defaultEffort: 'high',
       models: { 'kimi/highspeed': '快速检索', 'kimi/k2': '复杂推理' },
     });
     modelRow('Kimi K2').querySelector<HTMLElement>('.sm-second')!.click();
@@ -504,23 +484,7 @@ describe('SecondaryModelSettings config preservation', () => {
     await nextTick();
 
     expect(updates.at(-1)).toEqual({
-      defaultEffort: 'high',
       models: { 'kimi/highspeed': '快速检索', 'kimi/k2': '深度调试' },
-    });
-  });
-
-  it('pins the model default effort on a newly added model that does not support default_effort', async () => {
-    mount({
-      defaultEffort: 'max',
-      models: { 'kimi/k2': '' },
-    });
-    await openDropdown();
-    menuOption('Kimi Highspeed').click();
-    await nextTick();
-
-    expect(updates.at(-1)).toEqual({
-      defaultEffort: 'max',
-      models: { 'kimi/k2': '', 'kimi/highspeed': { effort: 'high' } },
     });
   });
 
@@ -590,10 +554,9 @@ describe('SecondaryModelSettings provider all-models', () => {
     );
   });
 
-  it('clears an incompatible defaultEffort when selecting all models of a provider', async () => {
+  it('drops legacy default_model when selecting all models of a provider', async () => {
     mount({
       defaultModel: 'kimi/k2',
-      defaultEffort: 'max',
       models: { 'kimi/k2': '' },
     });
     await openDropdown();

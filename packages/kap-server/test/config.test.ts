@@ -1,5 +1,5 @@
 import { chmodSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -246,6 +246,25 @@ describe('server-v2 /api/v1/config', () => {
       rule: 'Prefer fast for search.',
       models: { 'provider/fast_model': { description: 'fast', effort: 'low' } },
     });
+  });
+
+  it('POST { secondary_model } from a stale client drops the removed default_effort instead of writing it', async () => {
+    await boot();
+    await patchConfig({
+      secondary_model: {
+        defaultModel: 'provider/fast',
+        defaultEffort: 'high',
+        models: { 'provider/fast': '' },
+      },
+    });
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+
+    expect((await getConfig()).secondary_model).toEqual({
+      defaultModel: 'provider/fast',
+      models: { 'provider/fast': '' },
+    });
+    const onDisk = await readFile(join(home as string, 'config.toml'), 'utf-8');
+    expect(onDisk).not.toContain('default_effort');
   });
 
   it('POST { secondary_model } preserves underscores in providers entries and deletes providers with null', async () => {

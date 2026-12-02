@@ -31,7 +31,6 @@ function makeHost(options?: {
     followMain?: boolean;
     providers?: string[];
     rule?: string;
-    defaultEffort?: string;
   };
 }) {
   const appState = {
@@ -192,11 +191,10 @@ describe('handleSecondaryModelCommand', () => {
     });
   });
 
-  it('drops follow_main along with the other candidates and leaves rule and a compatible defaultEffort in place', async () => {
+  it('drops follow_main along with the other candidates and leaves rule in place', async () => {
     const { host } = makeHost({
       secondaryModel: {
         followMain: true,
-        defaultEffort: 'high',
         rule: 'Cost first.',
         models: { cheap: 'fast', k2: 'strong' },
       },
@@ -335,97 +333,5 @@ describe('handleSecondaryModelCommand', () => {
     expect(host.showError).toHaveBeenCalledWith('Unknown model alias: all');
     expect(host.harness.setConfig).not.toHaveBeenCalled();
     expect(host.mountEditorReplacement).not.toHaveBeenCalled();
-  });
-
-  it('clears an unsupported defaultEffort when replacing a pool', async () => {
-    const { host } = makeHost({
-      secondaryModel: {
-        defaultEffort: 'max',
-        rule: 'Cost first.',
-        models: { k3: 'strong', cheap: 'fast' },
-      },
-    });
-
-    await pick(host, 'cheap');
-
-    expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: {
-        defaultModel: null,
-        model: null,
-        followMain: null,
-        providers: null,
-        models: { cheap: 'fast', k3: null },
-        defaultEffort: null,
-      },
-    });
-    expect(host.showStatus.mock.calls[0]![0]).toContain('Cleared unsupported thinking effort "max"');
-  });
-
-  it('clears an unsupported defaultEffort when changing a single model', async () => {
-    const { host } = makeHost({
-      secondaryModel: { models: { k3: '' }, defaultEffort: 'max' },
-    });
-
-    await pick(host, 'cheap');
-
-    expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: {
-        defaultModel: null,
-        model: null,
-        followMain: null,
-        providers: null,
-        models: { cheap: '', k3: null },
-        defaultEffort: null,
-      },
-    });
-  });
-
-  it('clears defaultEffort "off" when switching to an always-thinking model', async () => {
-    const { host } = makeHost({
-      secondaryModel: { defaultModel: 'cheap', defaultEffort: 'off' },
-    });
-
-    await pick(host, 'k3');
-
-    expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: {
-        defaultModel: null,
-        model: null,
-        followMain: null,
-        providers: null,
-        models: { k3: '' },
-        defaultEffort: null,
-      },
-    });
-  });
-
-  it('keeps defaultEffort when the new model supports it or declares no effort list', async () => {
-    const supported = makeHost({
-      secondaryModel: { defaultModel: 'k3', defaultEffort: 'high' },
-    });
-    await pick(supported.host, 'cheap');
-    expect(supported.host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: {
-        defaultModel: null,
-        model: null,
-        followMain: null,
-        providers: null,
-        models: { cheap: '' },
-      },
-    });
-
-    const undeclared = makeHost({
-      secondaryModel: { defaultModel: 'k3', defaultEffort: 'high' },
-    });
-    await pick(undeclared.host, 'k2');
-    expect(undeclared.host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: {
-        defaultModel: null,
-        model: null,
-        followMain: null,
-        providers: null,
-        models: { k2: '' },
-      },
-    });
   });
 });

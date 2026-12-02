@@ -1032,7 +1032,6 @@ export interface SecondaryModelConfigPatch {
   model?: string | null;
   defaultModel?: string | null;
   models?: Record<string, SecondaryModelEntry | null> | null;
-  defaultEffort?: string | null;
   followMain?: boolean | null;
   providers?: string[] | null;
   rule?: string | null;
@@ -1054,7 +1053,6 @@ export interface AppConfig {
     defaultModel?: string;
     models?: Record<string, SecondaryModelEntry>;
     force?: boolean;
-    defaultEffort?: string;
     followMain?: boolean;
     providers?: string[];
     rule?: string;
