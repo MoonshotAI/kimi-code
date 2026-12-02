@@ -31,10 +31,59 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 6; i++) await nextTick();
 }
 
-it('renders the context usage switch in Lab and writes the daemon flag when toggled', async () => {
-  const setConfig = vi.fn<(patch: unknown) => Promise<unknown>>().mockResolvedValue({ providers: {} });
+const DESKTOP_BETA = {
+  profile: 'desktop' as const,
+  enabled: false,
+  source: 'default' as const,
+  env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+};
+
+function contextInspectorFeature(enabled: boolean): Record<string, unknown> {
+  return {
+    id: 'context_inspector',
+    title: 'Context usage',
+    description: 'Context usage',
+    stage: 'beta',
+    effectTiming: 'immediate',
+    env: 'KIMI_CODE_EXPERIMENTAL_CONTEXT_INSPECTOR',
+    enabled,
+    active: enabled,
+    source: enabled ? 'config' : 'default',
+    ...(enabled ? { configValue: true } : {}),
+  };
+}
+
+function metaWith(contextEnabled: boolean): Record<string, unknown> {
+  return {
+    serverVersion: '1.0.0',
+    serverId: 'srv_t',
+    startedAt: '2026-01-01T00:00:00Z',
+    homeDir: '/home',
+    capabilities: {},
+    openInApps: [],
+    dangerousBypassAuth: false,
+    experimentalFlags: { context_inspector: contextEnabled },
+    experimentalBeta: DESKTOP_BETA,
+    experimentalFeatures: [contextInspectorFeature(contextEnabled)],
+    backend: 'v2',
+    webTitle: '',
+  };
+}
+
+interface ExperimentalPatch {
+  readonly experimental?: { readonly desktop?: Readonly<Record<string, boolean>> };
+}
+
+it('renders the context usage switch in Lab and writes the profile bucket when toggled', async () => {
+  let contextEnabled = false;
+  const setConfig = vi.fn<(patch: ExperimentalPatch) => Promise<Record<string, unknown>>>(
+    (patch) => {
+      contextEnabled = patch.experimental?.desktop?.['context_inspector'] === true;
+      return Promise.resolve({ providers: {} });
+    },
+  );
   const getConfig = vi.fn<() => Promise<unknown>>().mockResolvedValue({ providers: {} });
-  const getMeta = vi.fn<() => Promise<unknown>>().mockResolvedValue(null);
+  const getMeta = vi.fn<() => Promise<unknown>>(() => Promise.resolve(metaWith(contextEnabled)));
 
   const { IconResolverKey } = await import('@moonshot-ai/app-ui');
   const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
@@ -72,6 +121,12 @@ it('renders the context usage switch in Lab and writes the daemon flag when togg
   app.mount(host);
   await flush();
 
+  const { configStore } = await import('@moonshot-ai/app-client/stores');
+  const store = configStore();
+  store.experimentalBeta = DESKTOP_BETA;
+  store.experimentalFeatures = [contextInspectorFeature(false)] as never;
+  await flush();
+
   const labTabButton = [...document.querySelectorAll<HTMLButtonElement>('button.tab')].find((btn) =>
     btn.textContent?.includes('实验室'),
   );
@@ -88,21 +143,25 @@ it('renders the context usage switch in Lab and writes the daemon flag when togg
 
   contextSwitch.click();
   await vi.waitFor(() => {
-    expect(setConfig).toHaveBeenCalledWith({ experimental: { context_inspector: true } });
+    expect(setConfig).toHaveBeenCalledWith({
+      experimental: { desktop: { context_inspector: true } },
+    });
   });
   await flush();
 
   expect(contextSwitch.getAttribute('aria-checked')).toBe('true');
   expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
-  expect(localStorage.getItem(STORAGE_KEYS.contextInspector)).toBe('true');
+  expect(localStorage.getItem(STORAGE_KEYS.contextInspector)).toBeNull();
 
   contextSwitch.click();
   await vi.waitFor(() => {
-    expect(setConfig).toHaveBeenCalledWith({ experimental: { context_inspector: false } });
+    expect(setConfig).toHaveBeenCalledWith({
+      experimental: { desktop: { context_inspector: false } },
+    });
   });
   await flush();
 
   expect(contextSwitch.getAttribute('aria-checked')).toBe('false');
   expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
-  expect(localStorage.getItem(STORAGE_KEYS.contextInspector)).toBe('false');
+  expect(localStorage.getItem(STORAGE_KEYS.contextInspector)).toBeNull();
 }, 60_000);
