@@ -13,6 +13,8 @@ export class EnvironmentError extends Error {
 
 export interface EnvironmentResource {
   dispose(): void | Promise<void>;
+  forceKillSync?(): void;
+  wait?(): Promise<unknown>;
 }
 
 interface TrackedResource {
@@ -56,6 +58,7 @@ export interface EnvironmentRegistrationHandle {
 
 export class EnvironmentRegistry {
   private readonly entries = new Map<string, Entry>();
+  private readonly killable = new Map<TrackedResource, () => void>();
   private readonly changeEmitter = new Emitter<EnvironmentRegistryChange>();
   readonly onDidChange: Event<EnvironmentRegistryChange> = this.changeEmitter.event;
   private disposing = false;
@@ -141,6 +144,8 @@ export class EnvironmentRegistry {
       track: <T extends EnvironmentResource>(resource: T, sessionId?: string): T => {
         if (!active || entry.closed) throw new EnvironmentError('environment.unavailable', `environment ${binding.environmentId} is unavailable`);
         const originalDispose = resource.dispose.bind(resource);
+        const forceKillSync = resource.forceKillSync?.bind(resource);
+        const exited = forceKillSync === undefined ? undefined : resource.wait?.();
         let disposed = false;
         const record: TrackedResource = {
           sessionId,
@@ -148,10 +153,18 @@ export class EnvironmentRegistry {
             if (disposed) return;
             disposed = true;
             entry.resources.delete(record);
+            if (exited === undefined) this.killable.delete(record);
             return originalDispose();
           },
         };
         entry.resources.add(record);
+        if (forceKillSync !== undefined) {
+          this.killable.set(record, forceKillSync);
+          const release = (): void => {
+            this.killable.delete(record);
+          };
+          void exited?.then(release, release);
+        }
         return new Proxy(resource, {
           get: (target, property) => {
             if (property === 'dispose') {
@@ -175,6 +188,14 @@ export class EnvironmentRegistry {
         }
       },
     };
+  }
+
+  killTrackedProcessesSync(): void {
+    for (const forceKillSync of this.killable.values()) {
+      try {
+        forceKillSync();
+      } catch {}
+    }
   }
 
   async dispose(): Promise<void> {
