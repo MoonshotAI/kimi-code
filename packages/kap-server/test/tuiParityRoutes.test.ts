@@ -3,8 +3,21 @@ import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import {
+  IBootstrapService,
+  IConfigService,
+  ILogService,
+  IModelCatalog,
+  IModelService,
+  IProjectService,
+  IProviderService,
+  type Scope,
+} from '@moonshot-ai/agent-core-v2';
+
+import { registerSessionImportRoutes } from '../src/routes/sessionImport';
 import { type RunningServer, startServer } from '../src/start';
 import { authedFetch } from './helpers/auth';
+import { fakeModelCatalog } from './helpers/fakeModelCatalog';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { removeTempHome } from './helpers/tempHome';
 
@@ -13,6 +26,11 @@ interface JsonEnvelope<T> {
   readonly msg: string;
   readonly data: T;
 }
+
+type CapturedHandler = (
+  req: { id: string; body: unknown },
+  reply: { send(payload: unknown): unknown },
+) => Promise<void> | void;
 
 describe('kap-server TUI parity routes', () => {
   let server: RunningServer | undefined;
@@ -188,5 +206,101 @@ describe('kap-server TUI parity routes', () => {
     );
     expect(ops.code).toBe(40951);
     expect(ops.msg).toContain('Operation Log is disabled');
+  });
+});
+
+interface ImportBudgetHarness {
+  readonly core: Scope;
+  readonly warnings: Array<{ message: string; payload: unknown }>;
+  readonly catalogLookups: string[];
+}
+
+function importBudgetHarness(home: string): ImportBudgetHarness {
+  const warnings: Array<{ message: string; payload: unknown }> = [];
+  const catalogLookups: string[] = [];
+  const catalog = fakeModelCatalog();
+  const sourceHomes: Record<string, string> = {
+    CLAUDE_CONFIG_DIR: join(home, 'claude'),
+    CODEX_HOME: join(home, 'codex'),
+  };
+  const core = {
+    accessor: {
+      get: (token: unknown): unknown => {
+        if (token === IBootstrapService) {
+          return {
+            getEnv: (name: string): string | undefined => sourceHomes[name],
+            osHomeDir: home,
+            homeDir: home,
+          };
+        }
+        if (token === IModelService) {
+          return { ready: Promise.resolve(), getDefaultModel: () => 'ghost-model' };
+        }
+        if (token === IProviderService) return { ready: Promise.resolve() };
+        if (token === IConfigService) return { ready: Promise.resolve() };
+        if (token === IProjectService) return {};
+        if (token === IModelCatalog) {
+          return {
+            ...catalog,
+            get: (id: string) => {
+              catalogLookups.push(id);
+              return catalog.get(id);
+            },
+          };
+        }
+        if (token === ILogService) {
+          return {
+            warn: (message: string, payload: unknown): void => {
+              warnings.push({ message, payload });
+            },
+          };
+        }
+        throw new Error('unexpected service requested by the import route');
+      },
+    },
+  } as unknown as Scope;
+  return { core, warnings, catalogLookups };
+}
+
+function requiredHandler(handlers: Map<string, CapturedHandler>, key: string): CapturedHandler {
+  const handler = handlers.get(key);
+  if (handler === undefined) throw new Error(`route ${key} was not registered`);
+  return handler;
+}
+
+describe('session import budget fallback', () => {
+  it('warns with the model id and the fallback window when the default model cannot be resolved', async () => {
+    const harness = importBudgetHarness(join(tmpdir(), 'kimi-kap-import-budget-absent'));
+    const handlers = new Map<string, CapturedHandler>();
+    const host = {
+      get: (): void => undefined,
+      post: (path: string, _options: unknown, handler: CapturedHandler): void => {
+        handlers.set(`POST ${path}`, handler);
+      },
+    };
+    registerSessionImportRoutes(
+      host as unknown as Parameters<typeof registerSessionImportRoutes>[0],
+      harness.core,
+    );
+
+    const sent: unknown[] = [];
+    await requiredHandler(handlers, 'POST /sessions::import')(
+      { id: 'req-import-1', body: { session_ids: [] } },
+      { send: (payload: unknown) => sent.push(payload) },
+    );
+
+    expect(harness.catalogLookups).toEqual(['ghost-model']);
+    expect(harness.warnings).toHaveLength(1);
+    expect(harness.warnings[0]?.message.length).toBeGreaterThan(0);
+    const payload = harness.warnings[0]?.payload as {
+      error?: unknown;
+      model?: string;
+      contextWindow?: number;
+    };
+    expect(payload.model).toBe('ghost-model');
+    expect(payload.contextWindow).toBe(131_072);
+    expect(payload.error).toBeInstanceOf(Error);
+    expect(sent).toHaveLength(1);
+    expect((sent[0] as JsonEnvelope<{ imported: string[] }>).code).toBe(0);
   });
 });
