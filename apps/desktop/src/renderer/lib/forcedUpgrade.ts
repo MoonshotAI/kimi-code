@@ -28,6 +28,15 @@ export function isForcedUpgradeRequired(currentVersion: string, minimumVersion: 
 
 export type ForcedUpgradeChannel = 'stable' | 'canary' | 'enterprise';
 
+export function resolveForcedUpgradeChannel(
+  currentVersion: string,
+  configured: unknown,
+): ForcedUpgradeChannel {
+  if (currentVersion.includes('-canary.')) return 'canary';
+  if (configured === 'stable' || configured === 'canary' || configured === 'enterprise') return configured;
+  return 'stable';
+}
+
 export function desktopMinimumVersion(raw: unknown, channel: ForcedUpgradeChannel = 'stable'): string | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const record = raw as Record<string, unknown>;

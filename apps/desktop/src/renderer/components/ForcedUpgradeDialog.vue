@@ -5,7 +5,7 @@ import { Button, Dialog } from '@moonshot-ai/app-ui';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { useUpdateStatus } from '@moonshot-ai/app-client/composables';
 import { configStore } from '@moonshot-ai/app-client/stores';
-import { createForcedUpgradeController, type ForcedUpgradeChannel } from '../lib/forcedUpgrade';
+import { createForcedUpgradeController, resolveForcedUpgradeChannel } from '../lib/forcedUpgrade';
 import { getKimiWebApi } from '../api';
 
 const emit = defineEmits<{ 'update:visible': [value: boolean] }>();
@@ -14,11 +14,10 @@ const update = useUpdateStatus();
 const config = configStore();
 const currentVersion = typeof __KIMI_CLIENT_VERSION__ === 'string' ? __KIMI_CLIENT_VERSION__ : '';
 const ready = computed(() => config.config !== null);
-const channel = computed<ForcedUpgradeChannel>(() => {
-  const configured = config.config?.updateChannel;
-  if (configured === 'stable' || configured === 'canary' || configured === 'enterprise') return configured;
-  return currentVersion.includes('-canary.') ? 'canary' : 'stable';
-});
+const channel = computed(() => resolveForcedUpgradeChannel(
+  currentVersion,
+  config.config?.updateChannel,
+));
 const controller = createForcedUpgradeController({
   currentVersion,
   supported: !import.meta.env.DEV && currentVersion !== '' && !currentVersion.includes('-preview.') && update.canCheck,

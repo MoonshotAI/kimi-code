@@ -83,6 +83,7 @@ export interface StartAutoUpdaterDeps extends UpdateRestartDeps {
   isPackaged: boolean;
   initialDelayMs?: number;
   intervalMs?: number;
+  intervalMsForChannel?: (channel: string) => number;
   autoDownload?: boolean;
   fetchNotes?: (version: string) => Promise<ReleaseNotes>;
   resolveFeedUrl?: () => Promise<string>;
@@ -270,6 +271,7 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
   const canSwitchFeed = resolveFeed !== undefined && setFeed !== undefined;
   let activeChannel = deps.updateChannel ?? 'latest';
   let appliedFeedKey: string | undefined;
+  let rescheduleInterval = (): void => {};
   const applyFeedUrl = async (): Promise<boolean> => {
     if (!canSwitchFeed) {
       return true;
@@ -282,6 +284,7 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
       if (deps.resolveUpdateChannel !== undefined && resolvedChannel === null) {
         return false;
       }
+      const channelChanged = resolvedChannel !== null && activeChannel !== resolvedChannel;
       if (resolvedChannel !== null) {
         activeChannel = resolvedChannel;
       }
@@ -290,6 +293,7 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
         setFeed({ provider: 'generic', url, channel: activeChannel });
         appliedFeedKey = feedKey;
       }
+      if (channelChanged) rescheduleInterval();
       return true;
     } catch {
       return deps.resolveUpdateChannel === undefined;
@@ -388,9 +392,19 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
     });
   };
   const initialTimer = setTimeout(check, deps.initialDelayMs ?? INITIAL_DELAY_MS);
-  const intervalTimer = setInterval(check, deps.intervalMs ?? CHECK_INTERVAL_MS);
+  let intervalTimer: ReturnType<typeof setInterval> | undefined;
+  let scheduledIntervalMs: number | undefined;
+  rescheduleInterval = () => {
+    if (stopped) return;
+    const delay = deps.intervalMsForChannel?.(activeChannel) ?? deps.intervalMs ?? CHECK_INTERVAL_MS;
+    if (intervalTimer !== undefined && scheduledIntervalMs === delay) return;
+    if (intervalTimer !== undefined) clearInterval(intervalTimer);
+    scheduledIntervalMs = delay;
+    intervalTimer = setInterval(check, delay);
+    intervalTimer.unref();
+  };
+  rescheduleInterval();
   initialTimer.unref();
-  intervalTimer.unref();
 
   const checkNow = (): Promise<UpdateCheckResult> =>
     new Promise((resolve) => {
@@ -490,7 +504,7 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
     stop: () => {
       stopped = true;
       clearTimeout(initialTimer);
-      clearInterval(intervalTimer);
+      if (intervalTimer !== undefined) clearInterval(intervalTimer);
     },
   };
 }
@@ -535,7 +549,8 @@ export function initAutoUpdater(restart: UpdateRestartDeps): void {
     send: (status) => sendToRenderer(IPC.updateStatus, status),
     ...restart,
     isPackaged: app.isPackaged,
-    intervalMs: channel === 'canary' ? CANARY_CHECK_INTERVAL_MS : CHECK_INTERVAL_MS,
+    intervalMsForChannel: (resolvedChannel) =>
+      resolvedChannel === 'canary' ? CANARY_CHECK_INTERVAL_MS : CHECK_INTERVAL_MS,
     autoDownload: isUpdateAutoDownloadEnabled(),
     fetchNotes: fetchReleaseNotes,
     resolveFeedUrl: async () => {
@@ -547,7 +562,7 @@ export function initAutoUpdater(restart: UpdateRestartDeps): void {
       ? async () => {
           try {
             const configured = await fetchConfiguredUpdateChannel();
-            channel = configured ?? 'latest';
+            channel = configured === 'canary' || configured === 'enterprise' ? configured : 'latest';
             if (channel === 'canary') autoUpdater.allowPrerelease = true;
             channelResolved = true;
             return channel;

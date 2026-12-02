@@ -5,7 +5,7 @@ import type { UpdateStatus } from '@moonshot-ai/app-client/composables';
 const mocks = vi.hoisted(() => ({ track: vi.fn() }));
 vi.mock('../../src/renderer/lib/track', () => ({ track: mocks.track }));
 
-import { createForcedUpgradeController, desktopMinimumVersion, isForcedUpgradeRequired } from '../../src/renderer/lib/forcedUpgrade';
+import { createForcedUpgradeController, desktopMinimumVersion, isForcedUpgradeRequired, resolveForcedUpgradeChannel } from '../../src/renderer/lib/forcedUpgrade';
 
 function setup(overrides: { checkVersion?: string; minimum?: string } = {}) {
   const status = ref<UpdateStatus>({ state: 'idle' });
@@ -44,6 +44,14 @@ describe('forced upgrade controller', () => {
     expect(isForcedUpgradeRequired('1.1.0', '1.2.0')).toBe(true);
     expect(isForcedUpgradeRequired('1.2.0', '1.2.0')).toBe(false);
     expect(isForcedUpgradeRequired('1.2.0-canary.1', '1.2.0')).toBe(true);
+  });
+
+  it('keeps Canary builds on Canary and honors configured channels on stable builds', () => {
+    expect(resolveForcedUpgradeChannel('1.2.0-canary.1', 'enterprise')).toBe('canary');
+    expect(resolveForcedUpgradeChannel('1.2.0-canary.1', 'stable')).toBe('canary');
+    expect(resolveForcedUpgradeChannel('1.2.0', 'enterprise')).toBe('enterprise');
+    expect(resolveForcedUpgradeChannel('1.2.0', 'canary')).toBe('canary');
+    expect(resolveForcedUpgradeChannel('1.2.0', undefined)).toBe('stable');
   });
 
   it('resolves enterprise minimums only from channels.enterprise without global fallback', () => {
