@@ -73,7 +73,19 @@ const toolCalls = new WeakMap<ToolCallItem, { readonly sessionId: string; readon
 export function createConversationProjector(): ConversationProjector {
   let previous = new Map<string, Segment>();
   let previousOut: ChatTurn[] = [];
+  const liveThinkingStarts = new Map<string, Map<string, string>>();
   return (turns, options) => {
+    const previousStarts = liveThinkingStarts.get(options.sessionId);
+    const liveStarts = new Map<string, string>();
+    for (const turn of turns) {
+      for (const item of turn.items) {
+        if (item.type === 'reasoning' && item.status === 'running' && item.text.length > 0) {
+          liveStarts.set(item.item_id, previousStarts?.get(item.item_id) ?? new Date().toISOString());
+        }
+      }
+    }
+    if (liveStarts.size === 0) liveThinkingStarts.delete(options.sessionId);
+    else liveThinkingStarts.set(options.sessionId, liveStarts);
     const next = new Map<string, Segment>();
     const out: ChatTurn[] = [];
     let numbered = 0;
@@ -87,7 +99,7 @@ export function createConversationProjector(): ConversationProjector {
         sameOptions(cached.options, options) &&
         cached.turns.length === segmentTurns.length &&
         segmentTurns.every((turn, index) => cached.turns[index] === turn);
-      const segment = hit ? cached : { turns: segmentTurns, startNo, options, out: projectTurns(segmentTurns, startNo, options) };
+      const segment = hit ? cached : { turns: segmentTurns, startNo, options, out: projectTurns(segmentTurns, startNo, options, liveStarts) };
       if (!hit) reused = false;
       next.set(segmentTurns[0]!.turn_id, segment);
       for (const turn of segment.out) {
@@ -206,7 +218,12 @@ function sameOptions(a: ConversationProjectionOptions, b: ConversationProjection
   );
 }
 
-function projectTurns(turns: readonly ConversationTurn[], startNo: number, options: ConversationProjectionOptions): ChatTurn[] {
+function projectTurns(
+  turns: readonly ConversationTurn[],
+  startNo: number,
+  options: ConversationProjectionOptions,
+  liveThinkingStarts: ReadonlyMap<string, string>,
+): ChatTurn[] {
   const out: ChatTurn[] = [];
   let no = startNo;
   let group: AssistantGroup | undefined;
@@ -351,7 +368,7 @@ function projectTurns(turns: readonly ConversationTurn[], startNo: number, optio
           if (item.text.length === 0) break;
           const g = assistantGroup(turn, promptId, item.item_id, item.created_at);
           g.thinkingParts.push(item.text);
-          g.blocks.push({ kind: 'thinking', thinking: item.text, startedAt: item.started_at, durationMs: item.duration_ms, ...streaming(item.status), ...debugOf(item) });
+          g.blocks.push({ kind: 'thinking', thinking: item.text, startedAt: liveThinkingStarts.get(item.item_id) ?? item.started_at, durationMs: item.duration_ms, ...streaming(item.status), ...debugOf(item) });
           if (g.chat.id !== item.item_id) g.chat.endedAt = item.created_at;
           lastAssistant = g;
           break;

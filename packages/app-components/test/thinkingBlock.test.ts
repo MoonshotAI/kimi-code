@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { shallowRef } from 'vue';
 import { createConversationProjector, type ConversationProjector, type TurnBlock } from '@moonshot-ai/app-core/client';
 import type { ConversationTurn, ReasoningItem } from '@moonshot-ai/app-core/conversation';
 import ThinkingBlock from '../src/chat/ThinkingBlock.vue';
@@ -119,25 +120,24 @@ describe('ThinkingBlock live elapsed clock', () => {
   it('switches to the engine durationMs once streaming ends', async () => {
     const projector = createConversationProjector();
     const live = thinkingBlockOf([liveTurn([reasoning('r0', 'Done thinking', 'running')])], projector);
-    const state: Thinking = { ...live };
+    const state = shallowRef<Thinking>(live);
     const { host } = render(ThinkingBlock, () => ({
-      text: state.thinking,
-      streaming: state.streaming,
-      startedAt: state.startedAt,
-      durationMs: state.durationMs,
+      text: state.value.thinking,
+      streaming: state.value.streaming,
+      startedAt: state.value.startedAt,
+      durationMs: state.value.durationMs,
     }), { locale: 'zh' });
 
     await vi.advanceTimersByTimeAsync(4200);
     expect(elapsedText(host)).toBe('4s');
 
-    const ended = thinkingBlockOf([
+    state.value = thinkingBlockOf([
       {
         ...liveTurn([reasoning('r0', 'Done thinking', 'ended', { duration_ms: 3600 })]),
         status: 'ended' as const,
         outcome: 'completed' as const,
       },
     ], projector);
-    Object.assign(state, ended);
     await vi.advanceTimersByTimeAsync(0);
     expect(elapsedText(host)).toBe('· 3s');
   });
