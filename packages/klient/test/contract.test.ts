@@ -3,6 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { pluginManifestSchema } from '../src/contract/global/plugins.js';
 import { mcpServerAuthFlowHandleSchema } from '../src/contract/global/mcpManagement.js';
 import { createSessionOptionsSchema } from '../src/contract/session/lifecycle.js';
+import {
+  sessionMetaPatchSchema,
+  sessionMetaSchema,
+  sessionMetadataChangedEventSchema,
+} from '../src/contract/session/metadata.js';
 import { promptPayloadSchema } from '../src/contract/agent/schemas.js';
 
 type McpTimeoutField = 'startupTimeoutMs' | 'toolTimeoutMs';
@@ -94,6 +99,22 @@ describe('MCP timeout contract validation', () => {
       mcpServerAuthFlowHandleSchema.safeParse({ flowId: 'flow-1', timeoutMs: 2_147_483_648 })
         .success,
     ).toBe(false);
+  });
+});
+
+describe('session metadata contract validation', () => {
+  it('preserves session snapshots and snapshot change keys', () => {
+    const parsed = sessionMetaSchema.safeParse({
+      id: 's1',
+      createdAt: 1,
+      updatedAt: 1,
+      archived: false,
+      snapshot: { organizationInstructions: null },
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.snapshot).toEqual({ organizationInstructions: null });
+    expect(sessionMetaPatchSchema.safeParse({ snapshot: { organizationInstructions: 'RULE' } }).success).toBe(true);
+    expect(sessionMetadataChangedEventSchema.safeParse({ changed: ['snapshot'] }).success).toBe(true);
   });
 });
 

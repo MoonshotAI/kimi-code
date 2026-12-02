@@ -12,6 +12,10 @@ export const agentMetaSchema = z.object({
   swarmItem: z.string().optional(),
 });
 
+export const sessionSnapshotSchema = z.object({
+  organizationInstructions: z.union([z.string(), z.null()]).optional(),
+});
+
 export const sessionMetaSchema = z.object({
   id: z.string(),
   version: z.number().optional(),
@@ -28,6 +32,7 @@ export const sessionMetaSchema = z.object({
   forkedFrom: z.string().optional(),
   agents: z.record(z.string(), agentMetaSchema).optional(),
   custom: z.record(z.string(), z.unknown()).optional(),
+  snapshot: sessionSnapshotSchema.optional(),
   lastTurnReason: z.enum(['completed', 'cancelled', 'failed']).optional(),
 });
 
@@ -45,6 +50,7 @@ export const sessionMetaPatchSchema = z.object({
   forkedFrom: z.string().optional(),
   agents: z.record(z.string(), agentMetaSchema).optional(),
   custom: z.record(z.string(), z.unknown()).optional(),
+  snapshot: sessionSnapshotSchema.optional(),
   lastTurnReason: z.enum(['completed', 'cancelled', 'failed']).optional(),
 });
 
@@ -64,6 +70,7 @@ export const sessionMetaKeySchema = z.enum([
   'forkedFrom',
   'agents',
   'custom',
+  'snapshot',
   'lastTurnReason',
 ]);
 
