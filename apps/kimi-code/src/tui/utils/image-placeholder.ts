@@ -13,6 +13,7 @@ import {
 
 import { getCacheDir } from '#/utils/paths';
 
+import { isExperimentalFlagEnabled } from '../commands/experimental-flags';
 import { MEDIA_FILE_REF_MIN_REMAINING_MS } from '../constant/media';
 import type {
   ImageAttachment,
@@ -602,5 +603,6 @@ function originalImageTempDir(): string {
 }
 
 function formatMediaReference(kind: 'image' | 'video', path: string): string {
-  return `Attached ${kind} file: ${path} (open it with ReadMediaFile)`;
+  const tool = isExperimentalFlagEnabled('read_media_merged') ? 'Read' : 'ReadMediaFile';
+  return `Attached ${kind} file: ${path} (open it with ${tool})`;
 }

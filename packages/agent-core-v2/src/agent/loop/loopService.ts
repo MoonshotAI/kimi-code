@@ -12,6 +12,8 @@ import { parseBooleanEnv } from '#/_base/utils/env';
 import { timeoutOutcome } from '#/_base/utils/promise';
 import { AgentLoopRequestObserver } from './requestObservation';
 import { registerAgentMediaPolicy, registerAgentMediaTools } from './mediaPolicy';
+import { IFlagService } from '#/app/flag/flag';
+import { READ_MEDIA_MERGED_FLAG_ID } from '#/agent/media/flag';
 import type { RequestConfigSnapshot } from './requesterContract';
 import { AgentLoopProjector } from './projector';
 import { createStructureRecovery, createStructureResolver } from './projectionPolicy';
@@ -222,6 +224,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IAgentMediaResolverService private readonly mediaResolver: IAgentMediaResolverService,
     @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
+    @IFlagService private readonly flags: IFlagService,
   ) {
     super();
     const space = this.scopeContext.agentContext.space;
@@ -692,7 +695,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     loop.policy.addRecovery(credentialRecovery);
     loop.policy.addRecovery(createStructureRecovery(this.projector));
     loop.policy.addResolver(createToolSelectResolver(this.toolSelect));
-    registerAgentMediaTools(loop.policy);
+    registerAgentMediaTools(loop.policy, () => this.flags.enabled(READ_MEDIA_MERGED_FLAG_ID));
     loop.policy.addResolver(createStructureResolver(this.projector));
     registerAgentMediaPolicy(loop.policy, this.mediaResolver);
     loop.policy.addResolver(createRequestMetadataResolver(

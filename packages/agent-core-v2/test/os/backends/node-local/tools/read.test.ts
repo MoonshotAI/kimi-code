@@ -27,6 +27,10 @@ import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { EnvironmentRegistry } from '#/environment/environmentRegistry';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
+import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import type { IFlagService } from '#/app/flag/flag';
+import { READ_MEDIA_MERGED_FLAG_ID } from '#/agent/media/flag';
+import { stubFlag } from '../../../../app/flag/stubs';
 
 const signal = new AbortController().signal;
 const PERMISSIVE_WORKSPACE = stubWorkspaceContext('/');
@@ -93,6 +97,8 @@ function createReadTool(
   toolPolicy: IAgentToolPolicyService = { isToolActive: () => true } as unknown as IAgentToolPolicyService,
   toolRegistry: IAgentToolRegistryService = { resolve: () => ({}) } as unknown as IAgentToolRegistryService,
   config: IConfigService = stubConfigService(),
+  attachmentStore?: ISessionMediaStore,
+  flags?: IFlagService,
 ): ReadTool {
   const environment = Object.assign(
     new FakeEnvironment(
@@ -102,7 +108,24 @@ function createReadTool(
     { host: env, fs },
   );
   const resolver = stubAgentEnvironment(environment);
-  return new ReadTool(resolver, workspace, skillCatalog, truncation, config, profile, toolPolicy, toolRegistry);
+  return new ReadTool(
+    resolver,
+    workspace,
+    skillCatalog,
+    truncation,
+    config,
+    profile,
+    toolPolicy,
+    toolRegistry,
+    attachmentStore,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    flags,
+  );
 }
 
 function createSpiedFs(content: string) {
@@ -874,6 +897,71 @@ describe('ReadTool', () => {
     expect(result.isError).toBe(true);
     expect(output).toBe('"/tmp/sample.png" is an image file. Only text files can be read.');
     expect(readText).not.toHaveBeenCalled();
+  });
+
+  it('reads images and videos directly when read_media_merged is enabled', async () => {
+    const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const { fs } = createSpiedMapFs({
+      '/tmp/sample.png': { bytes: pngHeader },
+      '/tmp/note.txt': { bytes: Buffer.from('hello\n') },
+    });
+    const put = vi.fn(async () => 'kimi-file://f_merged');
+    const tool = createReadTool(
+      fs,
+      createTestEnv(),
+      PERMISSIVE_WORKSPACE,
+      undefined,
+      undefined,
+      stubProfileService({ image_in: true, video_in: true }),
+      undefined,
+      undefined,
+      undefined,
+      { put } as unknown as ISessionMediaStore,
+      stubFlag((id) => id === READ_MEDIA_MERGED_FLAG_ID),
+    );
+
+    expect(tool.description).toContain('an image, or a video file');
+    expect(JSON.stringify(tool.parameters)).toContain('Path to a text, image, or video file');
+
+    const result = await execute(tool, { path: '/tmp/sample.png' });
+    expect(result.isError).not.toBe(true);
+    expect(result.output).toEqual([
+      { type: 'text', text: '<image path="/tmp/sample.png">' },
+      { type: 'image_url', imageUrl: { url: 'kimi-file://f_merged' } },
+      { type: 'text', text: '</image>' },
+    ]);
+    expect(result.note).toContain('Read image file.');
+    expect(put).toHaveBeenCalledTimes(1);
+
+    const text = await execute(tool, { path: '/tmp/note.txt' });
+    expect(text.isError).not.toBe(true);
+    expect(toolContentString(text)).toBe('1\thello');
+  });
+
+  it('still rejects images in merged mode when the model lacks image_in', async () => {
+    const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const { fs } = createSpiedMapFs({
+      '/tmp/sample.png': { bytes: pngHeader },
+    });
+    const put = vi.fn(async () => 'kimi-file://f_merged');
+    const tool = createReadTool(
+      fs,
+      createTestEnv(),
+      PERMISSIVE_WORKSPACE,
+      undefined,
+      undefined,
+      stubProfileService({ image_in: false, video_in: false }),
+      undefined,
+      undefined,
+      undefined,
+      { put } as unknown as ISessionMediaStore,
+      stubFlag((id) => id === READ_MEDIA_MERGED_FLAG_ID),
+    );
+
+    const result = await execute(tool, { path: '/tmp/sample.png' });
+    expect(result.isError).toBe(true);
+    expect(toolContentString(result)).toContain('does not support image input');
+    expect(put).not.toHaveBeenCalled();
   });
 
   it('rejects an image-extension file whose bytes are not an image as not readable', async () => {

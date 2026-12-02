@@ -91,6 +91,7 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import { createFakeProcessRunner } from '../tools/fixtures/fake-exec';
 import { StubConfigService } from '../stubs';
 import { stubFlag } from '../app/flag/stubs';
+import { READ_MEDIA_MERGED_FLAG_ID } from '#/agent/media/flag';
 import {
   agentService,
   appService,
@@ -896,6 +897,32 @@ describe('Agent tool description', () => {
     const description = agentDescription();
 
     expect(description).toContain('ReadMediaFile');
+  });
+
+  it('omits ReadMediaFile from subagent types when read_media_merged is enabled', () => {
+    ctx = createTestAgent(
+      {
+        initialConfig: {
+          secondaryModel: {
+            defaultModel: 'provider/vision',
+            models: { 'provider/vision': 'vision-capable model' },
+          },
+          models: {
+            'provider/vision': {
+              provider: 'test-provider',
+              model: 'vision-model',
+              maxContextSize: 262_144,
+              capabilities: ['image_in'],
+            },
+          },
+        },
+      },
+      appService(IFlagService, stubFlag((id) => id === READ_MEDIA_MERGED_FLAG_ID)),
+    );
+
+    const description = agentDescription();
+
+    expect(description).not.toContain('ReadMediaFile');
   });
 
   it('omits ReadMediaFile when the tool policy disables it even with a vision-capable pool model', () => {

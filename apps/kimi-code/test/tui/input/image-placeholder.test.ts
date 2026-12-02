@@ -7,6 +7,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { parseDaemonFileUrl, type PromptPart, type Session } from '@moonshot-ai/kimi-code-sdk';
 
 import { KIMI_CODE_HOME_ENV } from '#/constant/app';
+import { setExperimentalFeatures } from '#/tui/commands/experimental-flags';
 import { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
 import {
   extractMediaAttachments,
@@ -741,6 +742,19 @@ describe('rewriteMediaPlaceholders', () => {
       expect(m[1]!.startsWith(getCacheDir())).toBe(true);
       expect(new Uint8Array(readFileSync(m[1]!))).toEqual(bytes);
     } finally {
+      cleanup();
+    }
+  });
+
+  it("points plain media references to Read when read_media_merged is enabled", () => {
+    const { cleanup } = setupTempCache();
+    setExperimentalFeatures([{ id: 'read_media_merged', enabled: true }]);
+    try {
+      const { store, placeholder } = storeWith(new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+      const r = rewriteMediaPlaceholders(placeholder, store, 'plain');
+      expect(r.text).toMatch(/^Attached image file: \S+ \(open it with Read\)$/);
+    } finally {
+      setExperimentalFeatures([]);
       cleanup();
     }
   });

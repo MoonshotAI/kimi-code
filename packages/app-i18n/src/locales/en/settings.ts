@@ -92,6 +92,8 @@ export default {
     notifyUserHint: 'Let the agent post progress updates in the conversation. Only applies to sessions created afterwards.',
     waitFor: 'Wait for background tasks',
     waitForHint: 'Let the agent use WaitFor to wait for background tasks within the current turn instead of ending the turn first.',
+    readMediaMerged: 'Read media with Read',
+    readMediaMergedHint: 'Let the agent read images and videos directly with Read instead of a separate ReadMediaFile tool.',
     sessionMentions: 'Session mentions',
     sessionMentionsHint: "Search for and reference other sessions from the {'@'} menu. The agent reads the referenced session logs on its own.",
     contextInspector: 'Context usage',
