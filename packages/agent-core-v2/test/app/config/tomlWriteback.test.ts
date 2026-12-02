@@ -142,10 +142,10 @@ describe('planConfigWriteback', () => {
     );
   });
 
-  it('falls back to re-serializing a dotted-key domain while preserving other domains', () => {
+  it('edits a dotted-key domain value in place while preserving other domains', () => {
     const text = 'a.b = 1\n\n[cool]\nx = 1\n';
     const result = edit(text, 'a', { b: 1 }, { b: 2 }, { a: { b: 2 }, cool: { x: 1 } });
-    expect(result).toBe('[a]\nb = 2\n\n[cool]\nx = 1\n');
+    expect(result).toBe('a.b = 2\n\n[cool]\nx = 1\n');
   });
 
   it('re-serializes a changed array-of-tables domain and keeps untouched ones byte-for-byte', () => {
@@ -225,9 +225,138 @@ describe('planConfigWriteback', () => {
     expect(result).toBe('override_models = [ "a", "c" ]\n');
   });
 
-  it('declines to plan when the file contains constructs it cannot map', () => {
-    const text = '"weird key" = 1\n';
-    expect(edit(text, 'weird_key', 1, 2, { weird_key: 2 })).toBeUndefined();
+  it('preserves quoted keys, TOML dates, special floats and multiline array comments on writeback', () => {
+    const text = [
+      '"weird key" = 1',
+      '',
+      '[custom]',
+      'local_date = 2026-01-01',
+      'local_time = 07:32:00',
+      'local_dt = 1979-05-27T07:32:00',
+      'offset_dt = 1979-05-27T07:32:00Z',
+      'ratio = inf',
+      'nan_value = nan',
+      'dirs = [',
+      '  "a", # don\'t expand "unclosed',
+      ']',
+      '',
+      '[image]',
+      '# edge note',
+      'max_edge_px = 1500',
+      '',
+    ].join('\n');
+    const parsed = parseToml(text) as Record<string, unknown>;
+    const result = edit(text, 'image', parsed['image'], { max_edge_px: 2000 }, {
+      ...parsed,
+      image: { max_edge_px: 2000 },
+    });
+    expect(result).toBe(text.replace('max_edge_px = 1500', 'max_edge_px = 2000'));
+    expect(edit('"weird key" = 1\n', 'weird key', 1, 2, { 'weird key': 2 })).toBe('"weird key" = 2\n');
+  });
+
+  it('inserts a new root scalar before managed hook tables without detaching their comments', () => {
+    const text = [
+      '# example-hook: managed Kimi hook - do not edit',
+      '[[hooks]]',
+      'event = "Stop"',
+      'command = "example-hook run"',
+      '',
+    ].join('\n');
+    const parsed = parseToml(text) as Record<string, unknown>;
+    const result = edit(text, 'default_model', undefined, 'acme/m1', {
+      ...parsed,
+      default_model: 'acme/m1',
+    });
+    expect(result).toBe(`default_model = "acme/m1"\n${text}`);
+
+    const afterMultiline = `# heading"""\n${text}`;
+    const multilineText = `[custom]\nnotes = """\n${afterMultiline}`;
+    const multilineParsed = parseToml(multilineText) as Record<string, unknown>;
+    expect(
+      edit(multilineText, 'default_model', undefined, 'acme/m1', {
+        ...multilineParsed,
+        default_model: 'acme/m1',
+      }),
+    ).toBe(`default_model = "acme/m1"\n[custom]\nnotes = """\n# heading"""\n${text}`);
+  });
+
+  it('handles EOF-without-newline deletion, inline table edits and dotted-key sibling insertion', () => {
+    for (const eol of ['\n', '\r\n']) {
+      const text = `# keep me${eol}[a]${eol}x = 1${eol}[b]${eol}y = 2`;
+      const planned = planConfigWriteback(
+        text,
+        [
+          { snakeKey: 'a', previousValue: { x: 1 }, nextValue: { x: 1, z: 3 } },
+          { snakeKey: 'b', previousValue: { y: 2 }, nextValue: undefined },
+        ],
+        { a: { x: 1, z: 3 } },
+      );
+      expect(planned).toBe(`# keep me${eol}[a]${eol}x = 1${eol}z = 3${eol}`);
+    }
+
+    const inlineText = '# keep sandbox\n[environments.sandbox]\nenv = { A = \'literal\', B = 0xff }\n';
+    const inlineParsed = parseToml(inlineText) as { environments: { sandbox: { env: Record<string, unknown> } } };
+    const inlineExpected = (env: Record<string, unknown>) => ({
+      environments: { sandbox: { env } },
+    });
+    expect(
+      edit(
+        inlineText,
+        'environments',
+        inlineParsed.environments,
+        inlineExpected({ A: 'literal', B: 255 }).environments,
+        inlineExpected({ A: 'literal', B: 255 }),
+      ),
+    ).toBe(inlineText);
+    expect(
+      edit(
+        inlineText,
+        'environments',
+        inlineParsed.environments,
+        inlineExpected({ A: 'literal', B: 256 }).environments,
+        inlineExpected({ A: 'literal', B: 256 }),
+      ),
+    ).toBe(inlineText.replace('0xff', '256'));
+    expect(
+      edit(
+        inlineText,
+        'environments',
+        inlineParsed.environments,
+        inlineExpected({ A: 'literal', B: 255, C: 'new' }).environments,
+        inlineExpected({ A: 'literal', B: 255, C: 'new' }),
+      ),
+    ).toBe('# keep sandbox\n[environments.sandbox]\nenv = { A = "literal", B = 255, C = "new" }\n');
+
+    const dottedText = '# keep\nexperimental.cli.beta = true\n';
+    expect(
+      edit(
+        dottedText,
+        'experimental',
+        { cli: { beta: true } },
+        { cli: { beta: true, swarm: true } },
+        { experimental: { cli: { beta: true, swarm: true } } },
+      ),
+    ).toBe('# keep\nexperimental.cli.beta = true\nexperimental.cli.swarm = true\n');
+
+    const inlineArrayText = 'custom = { items = [{ x = 1 }], enabled = true } # keep\n';
+    const inlineArrayParsed = parseToml(inlineArrayText) as { custom: Record<string, unknown> };
+    expect(
+      edit(
+        inlineArrayText,
+        'custom',
+        inlineArrayParsed.custom,
+        { items: [{ x: 1 }], enabled: true, extra: 'yes' },
+        { custom: { items: [{ x: 1 }], enabled: true, extra: 'yes' } },
+      ),
+    ).toBe('custom = { items = [ { x = 1 } ], enabled = true, extra = "yes" } # keep\n');
+
+    const dateText = 'd = 2026-01-01\n';
+    const localDate = (parseToml(dateText) as Record<string, Date>)['d']!;
+    const offsetDate = (parseToml('d = 2026-01-01T00:00:00Z\n') as Record<string, Date>)['d']!;
+    expect(edit(dateText, 'd', localDate, offsetDate, { d: offsetDate })).toBe(
+      'd = 2026-01-01T00:00:00.000Z\n',
+    );
+    expect(edit(dateText, 'd', localDate, localDate, { d: localDate })).toBe(dateText);
   });
 
   it('declines to plan when the data and the text disagree about a domain', () => {
