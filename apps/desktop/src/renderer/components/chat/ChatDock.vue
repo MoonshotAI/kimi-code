@@ -44,6 +44,8 @@ const props = defineProps<{
   approvalBusy?: boolean;
   mobile?: boolean;
   statusNote?: string;
+  sessionSubmitBlockedReason?: string;
+  sessionSubmitBlockedTooltip?: string;
   beforeSubmit?: () => boolean;
   onCaptureScreenshot?: () => void;
   screenshotShortcutKeys?: string[];
@@ -685,6 +687,8 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
       <Composer
         :style="hasPendingCard ? { display: 'none' } : undefined"
         :status-note="props.statusNote"
+        :session-submit-blocked-reason="props.sessionSubmitBlockedReason"
+        :session-submit-blocked-tooltip="props.sessionSubmitBlockedTooltip"
         :before-submit="props.beforeSubmit"
         ref="composerRef"
         :on-capture-screenshot="props.onCaptureScreenshot"

@@ -158,6 +158,7 @@ const recentSessions = computed(() => client.recentSessionsForWorkspace(client.a
 
 const {
   trustDenied,
+  trustReadPending,
   trustRejected,
   trustGateOpen,
   busy: trustBusy,
@@ -165,6 +166,13 @@ const {
   rejectTrust,
   gateSubmitForTrust,
 } = useWorkspaceTrust();
+
+const trustSubmitBlockedReason = computed(() =>
+  trustReadPending.value && !hostBlocked.value ? t('workspace.trust.checking') : undefined,
+);
+const trustSubmitBlockedTooltip = computed(() =>
+  trustReadPending.value && !hostBlocked.value ? t('workspace.trust.checkingHint') : undefined,
+);
 
 function gateSubmit(): boolean {
   return !hostBlocked.value && gateSubmitForTrust();
@@ -946,6 +954,8 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
               :interrupt-armed="escInterruptArmed"
               class="empty-composer"
               hide-context
+              :session-submit-blocked-reason="trustSubmitBlockedReason"
+              :session-submit-blocked-tooltip="trustSubmitBlockedTooltip"
               :before-submit="gateSubmit"
               :on-capture-screenshot="captureScreenshotAction"
               :screenshot-shortcut-keys="screenshotShortcutKeys"
@@ -1034,6 +1044,8 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         :pending-approval="pendingApproval"
         :approval-busy="approvalBusy"
         :mobile="mobile"
+        :session-submit-blocked-reason="trustSubmitBlockedReason"
+        :session-submit-blocked-tooltip="trustSubmitBlockedTooltip"
         :before-submit="gateSubmit"
         :on-capture-screenshot="captureScreenshotAction"
         :screenshot-shortcut-keys="screenshotShortcutKeys"

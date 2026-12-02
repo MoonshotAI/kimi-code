@@ -58,6 +58,8 @@ The `#token=` fragment is the access credential — don't share it. Stop the ser
 
 The web UI and the CLI share the same login state, configuration (`config.toml`), and session data.
 
+When Web shows **Checking project trust…**, your draft and attachments stay in the composer. You can send the message once the project is trusted.
+
 The web UI supports only a subset of the CLI's slash commands — see [Common slash commands](#common-slash-commands) above. Everything else usually has a point-and-click equivalent in the UI (the settings page, the model picker, the account menu, the task panel).
 
 How the two sides compare:
