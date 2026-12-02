@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+
 import { bash, say } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, test as base } from 'vitest';
 
@@ -18,8 +20,11 @@ afterEach(() => {
 
 function isRunning(pid: number): boolean {
   try {
-    process.kill(pid, 0);
-    return true;
+    const state = execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return state.length > 0 && !state.startsWith('Z');
   } catch {
     return false;
   }
