@@ -9,6 +9,7 @@ import {
   IAgentLifecycleService,
   ISessionIndex,
   ISessionManager,
+  ITelemetryService,
   IWireService,
   MAIN_AGENT_ID,
   getLiveSessionById,
@@ -89,7 +90,10 @@ async function createSessionWithLiveTasks() {
 
 describe('session cron routes', () => {
   it('reuses the in-memory cron service for live sessions and deletes through the dispatcher', async () => {
+    const r = server as RunningServer;
     const { sessionId, recurring, oneShot } = await createSessionWithLiveTasks();
+    const liveMain = getLiveSessionById(r.core.accessor, sessionId)!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+    const trackSpy = vi.spyOn(liveMain.accessor.get(ITelemetryService), 'track2');
     const listed = await listJobs(sessionId);
     expect(listed.jobs.map((job) => job.id)).toEqual([recurring.id, oneShot.id]);
     expect(listed.jobs[0]).toMatchObject({
@@ -104,6 +108,7 @@ describe('session cron routes', () => {
 
     const deleted = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
     expect((deleted.json() as Envelope)).toMatchObject({ code: 0, data: { deleted: true } });
+    expect(trackSpy).toHaveBeenCalledWith('cron_deleted', { task_id: oneShot.id, agent_id: undefined });
     expect((await listJobs(sessionId)).jobs.map((job) => job.id)).toEqual([recurring.id]);
   });
 
@@ -118,6 +123,7 @@ describe('session cron routes', () => {
 
     const resumeSpy = vi.spyOn(manager, 'resume');
     const createAgentSpy = vi.spyOn(AgentLifecycleService.prototype, 'create');
+    const trackSpy = vi.spyOn(r.core.accessor.get(ITelemetryService), 'track2');
 
     const coldSnapshot = await listJobs(sessionId);
     expect(coldSnapshot).toEqual(liveSnapshot);
@@ -130,6 +136,7 @@ describe('session cron routes', () => {
 
     const deleted = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
     expect((deleted.json() as Envelope)).toMatchObject({ code: 0, data: { deleted: true } });
+    expect(trackSpy).toHaveBeenCalledExactlyOnceWith('cron_deleted', { task_id: oneShot.id });
     expect(getLiveSessionById(r.core.accessor, sessionId)).toBeUndefined();
     expect(resumeSpy).not.toHaveBeenCalled();
     expect(createAgentSpy).not.toHaveBeenCalled();

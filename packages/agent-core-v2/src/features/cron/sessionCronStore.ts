@@ -10,7 +10,7 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { Error2, ErrorCodes } from '#/errors';
 import { CronAdd, CronCursor, CronDelete } from '#/features/cron/cronOps';
 import type { CronTask } from '#/features/cron/cronTask';
-import { IAgentCronService } from '#/features/cron/cronService';
+import { CRON_DELETED, IAgentCronService } from '#/features/cron/cronService';
 import {
   type AppendLogTruncation,
   IAppendLogStore,
@@ -162,7 +162,7 @@ export async function deleteSessionCronTask(
       const cron = agent.accessor.get(IAgentCronService);
       const removed = cron.removeTasks([jobId]);
       if (removed.length === 0) return 'job_not_found';
-      cron.emitDeleted(jobId, MAIN_AGENT_ID);
+      cron.emitDeleted(jobId);
       await agent.accessor.get(IEventDispatcher).flush();
       return 'deleted';
     }
@@ -181,38 +181,39 @@ export async function deleteSessionCronTask(
       if (first.type === 'metadata' && truncation === undefined) {
         appendLog.append(scope, AGENT_WIRE_RECORD_KEY, deletion);
         await appendLog.flushLog(scope, AGENT_WIRE_RECORD_KEY);
-        return 'deleted';
-      }
-      const records: WireRecord[] = first.type === 'metadata' ? [] : [createWireMetadataRecord()];
-      const migrations = isWireMetadataRecord(first)
-        ? resolveWireMigrations(first.protocol_version)
-        : [migrateV1_4ToV1_5];
-      for await (const record of appendLog.read<WireRecord>(scope, AGENT_WIRE_RECORD_KEY, { onTruncate: () => {} })) {
-        records.push(migrateWireRecord(record, migrations));
-      }
-      records.push(deletion);
-      if (truncation !== undefined) {
-        const outcome = await repairWireJournal(
-          {
-            appendLog,
-            storage: accessor.get(IFileSystemStorageService),
-            log: accessor.get(ILogService),
-            telemetry: accessor.get(ITelemetryService),
-          },
-          scope,
-          AGENT_WIRE_RECORD_KEY,
-          records,
-          truncation,
-        );
-        if (outcome !== 'repaired') {
-          throw new StorageError(
-            StorageErrors.codes.STORAGE_IO_FAILED,
-            `failed to repair wire journal for session ${sessionId}`,
-          );
+      } else {
+        const records: WireRecord[] = first.type === 'metadata' ? [] : [createWireMetadataRecord()];
+        const migrations = isWireMetadataRecord(first)
+          ? resolveWireMigrations(first.protocol_version)
+          : [migrateV1_4ToV1_5];
+        for await (const record of appendLog.read<WireRecord>(scope, AGENT_WIRE_RECORD_KEY, { onTruncate: () => {} })) {
+          records.push(migrateWireRecord(record, migrations));
         }
-        return 'deleted';
+        records.push(deletion);
+        if (truncation !== undefined) {
+          const outcome = await repairWireJournal(
+            {
+              appendLog,
+              storage: accessor.get(IFileSystemStorageService),
+              log: accessor.get(ILogService),
+              telemetry: accessor.get(ITelemetryService),
+            },
+            scope,
+            AGENT_WIRE_RECORD_KEY,
+            records,
+            truncation,
+          );
+          if (outcome !== 'repaired') {
+            throw new StorageError(
+              StorageErrors.codes.STORAGE_IO_FAILED,
+              `failed to repair wire journal for session ${sessionId}`,
+            );
+          }
+        } else {
+          await appendLog.rewrite(scope, AGENT_WIRE_RECORD_KEY, records);
+        }
       }
-      await appendLog.rewrite(scope, AGENT_WIRE_RECORD_KEY, records);
+      accessor.get(ITelemetryService).track2(CRON_DELETED, { task_id: jobId });
       return 'deleted';
     } finally {
       lease.release();

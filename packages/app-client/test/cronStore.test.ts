@@ -83,4 +83,23 @@ describe('cronStore', () => {
     expect(cronStore().isJobBusy('s1', 'a')).toBe(false);
     expect(cronStore().jobsOf('s1').map((job) => job.id)).toEqual(['b']);
   });
+
+  it('resets a forgotten session without touching other sessions or accepting in-flight loads', async () => {
+    const slow = deferred<AppCronJob[]>();
+    listCronJobs.mockReturnValueOnce(slow.promise);
+    const pending = cronStore().loadCronJobs('s1');
+    cronStore().applyCronFrame('s2', [makeJob('keep')]);
+
+    cronStore().$resetSession('s1');
+    expect(cronStore().jobsBySession['s1']).toBeUndefined();
+    expect(cronStore().isLoading('s1')).toBe(false);
+
+    listCronJobs.mockResolvedValueOnce([makeJob('fresh')]);
+    await cronStore().loadCronJobs('s1');
+    slow.resolve([makeJob('stale')]);
+    await pending;
+
+    expect(cronStore().jobsOf('s1').map((job) => job.id)).toEqual(['fresh']);
+    expect(cronStore().jobsOf('s2').map((job) => job.id)).toEqual(['keep']);
+  });
 });

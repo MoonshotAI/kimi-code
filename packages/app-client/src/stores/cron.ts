@@ -68,6 +68,16 @@ export const useCronStore = defineStore('kimi.cron', () => {
     }
   }
 
+  function $resetSession(sessionId: string): void {
+    loadGenerations.set(sessionId, (loadGenerations.get(sessionId) ?? 0) + 1);
+    delete jobsBySession.value[sessionId];
+    delete loadingBySession.value[sessionId];
+    delete errorBySession.value[sessionId];
+    for (const key of Object.keys(busyJobs.value)) {
+      if (key.startsWith(`${sessionId}:`)) delete busyJobs.value[key];
+    }
+  }
+
   function resetCron(): void {
     jobsBySession.value = {};
     loadingBySession.value = {};
@@ -87,6 +97,7 @@ export const useCronStore = defineStore('kimi.cron', () => {
     applyCronFrame,
     loadCronJobs,
     deleteCronJob,
+    $resetSession,
     resetCron,
   };
 });

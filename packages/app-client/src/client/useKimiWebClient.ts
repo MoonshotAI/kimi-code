@@ -535,6 +535,7 @@ function forgetSession(sessionId: string): void {
   tasksStore().$resetSession(sessionId);
   agentStatesStore().$resetSession(sessionId);
   goalStore().$resetSession(sessionId);
+  cronStore().$resetSession(sessionId);
   filesStore().clearSessionGitStatus(sessionId);
   filesStore().clearSessionFileTree(sessionId);
   sessionInfoStore().$resetSession(sessionId);
