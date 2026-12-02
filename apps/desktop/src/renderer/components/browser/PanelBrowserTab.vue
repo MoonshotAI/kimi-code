@@ -195,7 +195,7 @@ function adoptPeekedState(next: BrowserState): void {
 }
 
 function requestState(restore: boolean): void {
-  if (bridge === null || receivedState) return;
+  if (bridge === null || (!restore && receivedState)) return;
   if (restore) {
     if (restoreRequested) return;
     restoreRequested = true;

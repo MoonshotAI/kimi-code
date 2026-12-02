@@ -316,6 +316,18 @@ it('restores only the shown tab and restores a hidden tab when activated', async
   hidden.app.unmount();
 });
 
+it('restores an inactive tab after receiving a state push', async () => {
+  const hidden = mountTab(PAGE_STATE, false, 'browser-2');
+  await settle();
+  hidden.publish({ ...PAGE_STATE, title: 'Updated while hidden' });
+  await settle();
+  expect(hidden.bridge.getBrowserState).not.toHaveBeenCalled();
+  hidden.props.active = true;
+  await settle();
+  expect(hidden.bridge.getBrowserState).toHaveBeenCalledExactlyOnceWith('browser-2');
+  hidden.app.unmount();
+});
+
 it('never punches a hole for an inactive tab', async () => {
   const { app, props, bridge } = mountTab(PAGE_STATE, false);
   await settle();
