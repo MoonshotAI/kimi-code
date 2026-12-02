@@ -64,6 +64,15 @@ describe('permission status mapping', () => {
   });
 });
 
+describe('permission notification mapping', () => {
+  it('maps notification permission states', () => {
+    expect(mod.mapNotificationPermission('granted')).toEqual({ status: 'granted', action: 'none' });
+    expect(mod.mapNotificationPermission('denied')).toEqual({ status: 'denied', action: 'open-settings' });
+    expect(mod.mapNotificationPermission('default')).toEqual({ status: 'not-determined', action: 'request' });
+    expect(mod.mapNotificationPermission(undefined)).toEqual({ status: 'not-determined', action: 'request' });
+  });
+});
+
 describe('getSystemPermissions', () => {
   it('returns unsupported outside macOS without querying Electron', async () => {
     Object.defineProperty(process, 'platform', { value: 'linux' });
@@ -71,14 +80,16 @@ describe('getSystemPermissions', () => {
     expect(mocks.getMediaAccessStatus).not.toHaveBeenCalled();
   });
 
-  it('returns only local network and screen recording without probing local network on passive reads', async () => {
+  it('returns the four permissions without probing local network on passive reads', async () => {
     mockMediaStatus({ screen: 'denied' });
-    const snapshot = await mod.getSystemPermissions();
+    const snapshot = await mod.getSystemPermissions({ notificationPermission: 'denied' });
     expect(snapshot).toEqual({
       supported: true,
       items: [
         { id: 'localNetwork', status: null, action: 'check' },
         { id: 'screenRecording', status: 'denied', action: 'open-settings', requiresRestart: true },
+        { id: 'folderAccess', status: 'on-demand', action: 'open-settings' },
+        { id: 'notifications', status: 'denied', action: 'open-settings' },
       ],
     });
     expect(mocks.getMediaAccessStatus).toHaveBeenCalledTimes(1);
@@ -134,15 +145,35 @@ describe('requestSystemPermission', () => {
     mocks.getSources.mockRejectedValueOnce(new Error('capture service unavailable'));
     await expect(mod.requestSystemPermission('screenRecording')).rejects.toThrow('capture service unavailable');
   });
+
+  it('opens Files and Folders settings for folder access', async () => {
+    await mod.requestSystemPermission('folderAccess');
+    expect(mocks.openExternal).toHaveBeenCalledWith(
+      'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders',
+    );
+  });
+
+  it('only opens notification settings from request when already denied', async () => {
+    await mod.requestSystemPermission('notifications', { notificationPermission: 'default' });
+    expect(mocks.openExternal).not.toHaveBeenCalled();
+
+    await mod.requestSystemPermission('notifications', { notificationPermission: 'denied' });
+    expect(mocks.openExternal).toHaveBeenCalledWith(
+      'x-apple.systempreferences:com.apple.Notifications-Settings.extension',
+    );
+  });
 });
 
 describe('openSystemPermissionSettings', () => {
-  it('opens the macOS privacy pane for local network and screen recording', async () => {
-    await mod.openSystemPermissionSettings('localNetwork');
-    await mod.openSystemPermissionSettings('screenRecording');
+  it('opens the macOS settings pane for each permission', async () => {
+    for (const id of ['localNetwork', 'screenRecording', 'folderAccess', 'notifications'] as const) {
+      await mod.openSystemPermissionSettings(id);
+    }
     expect(mocks.openExternal.mock.calls.map(([url]) => url)).toEqual([
       'x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork',
       'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+      'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders',
+      'x-apple.systempreferences:com.apple.Notifications-Settings.extension',
     ]);
   });
 });

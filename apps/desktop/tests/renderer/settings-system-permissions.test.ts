@@ -33,6 +33,8 @@ async function mountDialog(platform: 'darwin' | 'linux') {
           ? [
               { id: 'localNetwork', status: null, action: 'check' },
               { id: 'screenRecording', status: 'granted', action: 'none' },
+              { id: 'folderAccess', status: 'on-demand', action: 'open-settings' },
+              { id: 'notifications', status: 'granted', action: 'none' },
             ]
           : [],
     })),
@@ -95,12 +97,14 @@ describe('SettingsDialog system permissions subpage', () => {
     const back = document.querySelector<HTMLButtonElement>('.settings-subpage-back')!;
     expect(back.closest('.settings-region-header')).not.toBeNull();
     expect(back.textContent).toContain('General');
-    expect(document.querySelectorAll('[data-permission-id]')).toHaveLength(2);
+    expect(document.querySelectorAll('[data-permission-id]')).toHaveLength(4);
     const localNetwork = document.querySelector('[data-permission-id="localNetwork"]')!;
     expect(localNetwork.textContent).toContain('Check permission');
     expect(localNetwork.textContent).not.toContain('Not requested');
     expect(localNetwork.querySelector('.ui-badge')).toBeNull();
     expect(document.querySelector('[data-permission-id="screenRecording"]')?.textContent).toContain('Allowed');
+    expect(document.querySelector('[data-permission-id="folderAccess"]')?.textContent).toContain('On demand');
+    expect(document.querySelector('[data-permission-id="notifications"]')?.textContent).toContain('Allowed');
 
     const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
     back.dispatchEvent(event);

@@ -20,6 +20,7 @@ const STATUS_LABEL_KEYS: Record<SystemPermissionStatus, string> = {
   denied: 'settings.systemPermissions.status.denied',
   restricted: 'settings.systemPermissions.status.restricted',
   'not-determined': 'settings.systemPermissions.status.notDetermined',
+  'on-demand': 'settings.systemPermissions.status.onDemand',
   unknown: 'settings.systemPermissions.status.unknown',
 };
 
@@ -41,6 +42,7 @@ function extraHintKey(item: SystemPermissionItem): string | null {
   if (item.id === 'screenRecording' && item.requiresRestart === true) {
     return 'settings.systemPermissions.screenRecordingRestartHint';
   }
+  if (item.id === 'folderAccess') return 'settings.systemPermissions.folderAccessHint';
   return null;
 }
 

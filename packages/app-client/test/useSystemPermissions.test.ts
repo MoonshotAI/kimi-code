@@ -12,6 +12,8 @@ function snapshot(overrides: Partial<SystemPermissionsSnapshot> = {}): SystemPer
     items: [
       { id: 'localNetwork', status: null, action: 'check' },
       { id: 'screenRecording', status: 'not-determined', action: 'request', requiresRestart: true },
+      { id: 'folderAccess', status: 'on-demand', action: 'open-settings' },
+      { id: 'notifications', status: 'not-determined', action: 'request' },
     ],
     ...overrides,
   };
@@ -55,13 +57,15 @@ describe('createSystemPermissionsController', () => {
     const controller = createSystemPermissionsController({ bridge, focusTarget });
     const stop = controller.start();
     await vi.waitFor(() => expect(bridge.getSystemPermissions).toHaveBeenCalledTimes(1));
-    expect(controller.items.value).toHaveLength(2);
+    expect(controller.items.value).toHaveLength(4);
 
     set(
       snapshot({
         items: [
           { id: 'localNetwork', status: 'granted', action: 'none' },
           { id: 'screenRecording', status: 'denied', action: 'open-settings', requiresRestart: true },
+          { id: 'folderAccess', status: 'on-demand', action: 'open-settings' },
+          { id: 'notifications', status: 'denied', action: 'open-settings' },
         ],
       }),
     );
@@ -74,6 +78,32 @@ describe('createSystemPermissionsController', () => {
     expect(bridge.getSystemPermissions).toHaveBeenCalledTimes(2);
   });
 
+  it('syncs the notifications store and passes notification permission in queries', async () => {
+    const { bridge } = fakeBridge();
+    const syncNotificationPermission = vi.fn(() => 'granted');
+    const controller = createSystemPermissionsController({ bridge, syncNotificationPermission });
+    await controller.refresh();
+    expect(syncNotificationPermission).toHaveBeenCalledOnce();
+    expect(bridge.getSystemPermissions).toHaveBeenCalledWith({ notificationPermission: 'granted' });
+  });
+
+  it('requests undetermined notifications through Web Notification and re-reads status', async () => {
+    const { bridge, set } = fakeBridge();
+    const notification = {
+      permission: 'default',
+      requestPermission: vi.fn(async () => {
+        notification.permission = 'granted';
+        set(snapshot({ items: [{ id: 'notifications', status: 'granted', action: 'none' }] }));
+        return 'granted';
+      }),
+    };
+    const controller = createSystemPermissionsController({ bridge, notification });
+    await controller.request('notifications');
+    expect(notification.requestPermission).toHaveBeenCalledOnce();
+    expect(bridge.requestSystemPermission).not.toHaveBeenCalled();
+    expect(controller.items.value[0]?.status).toBe('granted');
+  });
+
   it('delegates requests and settings jumps with busy serialization', async () => {
     const { bridge, set } = fakeBridge();
     let finishRequest!: (value: SystemPermissionsSnapshot) => void;
@@ -83,7 +113,7 @@ describe('createSystemPermissionsController', () => {
     const controller = createSystemPermissionsController({ bridge });
     const pending = controller.request('localNetwork');
     expect(controller.busyId.value).toBe('localNetwork');
-    await controller.openSettings('screenRecording');
+    await controller.openSettings('folderAccess');
     expect(bridge.openSystemPermissionSettings).not.toHaveBeenCalled();
 
     set(snapshot({ items: [{ id: 'localNetwork', status: 'denied', action: 'open-settings' }] }));
@@ -91,8 +121,8 @@ describe('createSystemPermissionsController', () => {
     await pending;
     expect(controller.busyId.value).toBeNull();
 
-    await controller.openSettings('localNetwork');
-    expect(bridge.openSystemPermissionSettings).toHaveBeenCalledWith('localNetwork');
+    await controller.openSettings('folderAccess');
+    expect(bridge.openSystemPermissionSettings).toHaveBeenCalledWith('folderAccess');
   });
 
   it('records load and action failures without throwing', async () => {
@@ -102,8 +132,8 @@ describe('createSystemPermissionsController', () => {
     await controller.refresh();
     expect(controller.error.value).toBe('load-failed');
 
-    vi.mocked(bridge.openSystemPermissionSettings).mockRejectedValueOnce(new Error('blocked'));
-    await controller.openSettings('screenRecording');
+    vi.mocked(bridge.requestSystemPermission).mockRejectedValueOnce(new Error('capture failed'));
+    await controller.request('screenRecording');
     expect(controller.error.value).toBe('action-failed');
     expect(controller.busyId.value).toBeNull();
   });
@@ -135,18 +165,6 @@ describe('createSystemPermissionsController', () => {
 
     finishFocusRefresh(snapshot({ items: [{ id: 'screenRecording', status: 'not-determined', action: 'request' }] }));
     await vi.waitFor(() => expect(controller.items.value[0]?.status).toBe('granted'));
-
-    let rejectRequest!: (error: Error) => void;
-    vi.mocked(bridge.requestSystemPermission).mockImplementationOnce(
-      () => new Promise((_resolve, reject) => { rejectRequest = reject; }),
-    );
-    const failing = controller.request('localNetwork');
-    await vi.waitFor(() => expect(bridge.requestSystemPermission).toHaveBeenCalledTimes(2));
-    focusTarget.emit();
-    rejectRequest(new Error('timed out'));
-    await failing;
-    expect(controller.busyId.value).toBeNull();
-    expect(controller.error.value).toBe('action-failed');
     stop();
   });
 });

@@ -2,6 +2,7 @@ import { desktopCapturer, shell, systemPreferences } from 'electron';
 import type {
   SystemPermissionAction,
   SystemPermissionId,
+  SystemPermissionsQuery,
   SystemPermissionsSnapshot,
   SystemPermissionStatus,
 } from '../../shared/system-permissions';
@@ -14,6 +15,8 @@ import {
 export const MAC_SYSTEM_PERMISSION_SETTINGS_URLS: Record<SystemPermissionId, string> = {
   localNetwork: 'x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork',
   screenRecording: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+  folderAccess: 'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders',
+  notifications: 'x-apple.systempreferences:com.apple.Notifications-Settings.extension',
 };
 
 interface StatusPresentation {
@@ -51,6 +54,12 @@ export function mapLocalNetworkProbeStatus(raw: LocalNetworkProbeStatus | null):
   }
 }
 
+export function mapNotificationPermission(raw: string | undefined): StatusPresentation {
+  if (raw === 'granted') return { status: 'granted', action: 'none' };
+  if (raw === 'denied') return { status: 'denied', action: 'open-settings' };
+  return { status: 'not-determined', action: 'request' };
+}
+
 let localNetworkArmed = false;
 let localNetworkLast: LocalNetworkProbeStatus | null = null;
 let localNetworkInFlight: Promise<LocalNetworkProbeStatus> | null = null;
@@ -69,7 +78,7 @@ function runLocalNetworkProbe(): Promise<LocalNetworkProbeStatus> {
   return pending;
 }
 
-export async function getSystemPermissions(): Promise<SystemPermissionsSnapshot> {
+export async function getSystemPermissions(query: SystemPermissionsQuery = {}): Promise<SystemPermissionsSnapshot> {
   if (process.platform !== 'darwin') {
     return { supported: false, items: [] };
   }
@@ -84,6 +93,8 @@ export async function getSystemPermissions(): Promise<SystemPermissionsSnapshot>
         ...screen,
         ...(screen.status !== 'granted' ? { requiresRestart: true } : {}),
       },
+      { id: 'folderAccess', status: 'on-demand', action: 'open-settings' },
+      { id: 'notifications', ...mapNotificationPermission(query.notificationPermission) },
     ],
   };
 }
@@ -94,20 +105,33 @@ export async function openSystemPermissionSettings(id: SystemPermissionId): Prom
   await shell.openExternal(MAC_SYSTEM_PERMISSION_SETTINGS_URLS[id]);
 }
 
-export async function requestSystemPermission(id: SystemPermissionId): Promise<SystemPermissionsSnapshot> {
+export async function requestSystemPermission(
+  id: SystemPermissionId,
+  query: SystemPermissionsQuery = {},
+): Promise<SystemPermissionsSnapshot> {
   if (process.platform !== 'darwin') {
     return { supported: false, items: [] };
   }
-  if (id === 'localNetwork') {
-    localNetworkArmed = true;
-    await triggerLocalNetworkPermissionPrompt();
-  } else {
-    const accessStatus = systemPreferences.getMediaAccessStatus('screen');
-    if (accessStatus === 'not-determined') {
-      await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 16, height: 16 } });
-    } else if (accessStatus === 'denied') {
-      await openSystemPermissionSettings('screenRecording');
+  switch (id) {
+    case 'localNetwork':
+      localNetworkArmed = true;
+      await triggerLocalNetworkPermissionPrompt();
+      break;
+    case 'screenRecording': {
+      const accessStatus = systemPreferences.getMediaAccessStatus('screen');
+      if (accessStatus === 'not-determined') {
+        await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 16, height: 16 } });
+      } else if (accessStatus === 'denied') {
+        await openSystemPermissionSettings('screenRecording');
+      }
+      break;
     }
+    case 'folderAccess':
+      await openSystemPermissionSettings('folderAccess');
+      break;
+    case 'notifications':
+      if (query.notificationPermission === 'denied') await openSystemPermissionSettings('notifications');
+      break;
   }
-  return getSystemPermissions();
+  return getSystemPermissions(query);
 }

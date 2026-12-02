@@ -289,21 +289,24 @@ describe('kimiDesktop preload bridge', () => {
       items: [
         { id: 'localNetwork', status: null, action: 'check' },
         { id: 'screenRecording', status: 'denied', action: 'open-settings', requiresRestart: true },
+        { id: 'folderAccess', status: 'on-demand', action: 'open-settings' },
+        { id: 'notifications', status: 'not-determined', action: 'request' },
       ],
     };
     invoke.mockResolvedValueOnce(snapshot);
-    await expect(exposed.getSystemPermissions()).resolves.toEqual(snapshot);
-    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-get-all');
+    await expect(exposed.getSystemPermissions({ notificationPermission: 'default' })).resolves.toEqual(snapshot);
+    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-get-all', { notificationPermission: 'default' });
 
     invoke.mockResolvedValueOnce(snapshot);
-    await expect(exposed.requestSystemPermission('localNetwork')).resolves.toEqual(snapshot);
-    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-request', 'localNetwork');
+    await expect(exposed.requestSystemPermission('localNetwork', { notificationPermission: 'granted' })).resolves.toEqual(snapshot);
+    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-request', 'localNetwork', { notificationPermission: 'granted' });
 
-    await exposed.openSystemPermissionSettings('screenRecording');
-    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-open-settings', 'screenRecording');
+    await exposed.openSystemPermissionSettings('folderAccess');
+    expect(invoke).toHaveBeenLastCalledWith('kimi:system-permissions-open-settings', 'folderAccess');
 
     invoke.mockClear();
-    for (const removed of ['camera', 'microphone', 'notifications', 'folders', 'fullDiskAccess', 'accessibility']) {
+    await expect(exposed.getSystemPermissions({ notificationPermission: 'bad' })).rejects.toThrow('invalid query');
+    for (const removed of ['camera', 'microphone', 'location', 'fullDiskAccess', 'accessibility']) {
       await expect(exposed.requestSystemPermission(removed)).rejects.toThrow('invalid request');
       await expect(exposed.openSystemPermissionSettings(removed)).rejects.toThrow('invalid permission');
     }
