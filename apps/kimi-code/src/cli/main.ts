@@ -74,7 +74,7 @@ export async function handleMainCommand(
   const updateOptions = validated.uiMode === 'print'
     ? { track, isTTY: false }
     : { track, configuredChannel: configuredChannel ?? undefined };
-  const shouldCheckUpdates = validated.uiMode === 'print' || configuredChannel !== null;
+  const shouldCheckUpdates = validated.uiMode !== 'print' && configuredChannel !== null;
   const forcedResult = shouldCheckUpdates
     ? await runForcedUpgradePreflight(version, updateOptions)
     : 'continue';
