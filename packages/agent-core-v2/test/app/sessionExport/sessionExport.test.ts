@@ -975,6 +975,9 @@ function registerSessionExportServices(
     create: async () => {
       throw new Error('create should not be called by session export');
     },
+    moveToWorkDir: () => {
+      throw new Error('move should not be called by session export');
+    },
     resume: async () => options.lifecycleHandle,
     get: () => options.lifecycleHandle,
     status: async () => options.summary,

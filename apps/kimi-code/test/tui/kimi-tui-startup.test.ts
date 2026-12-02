@@ -3,10 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 
 import { log, type GoalSnapshot } from '@moonshot-ai/kimi-code-sdk';
 import type { MigrationPlan } from '@moonshot-ai/migration-legacy';
-import { TuiMainScreen } from '@moonshot-ai/pi-tui';
+import { TuiMainScreen, type Component } from '@moonshot-ai/pi-tui';
 
 import {
   installMsys2,
@@ -14,7 +15,10 @@ import {
   setUserShellPath,
   shouldPromptMsys2,
 } from '#/cli/msys2-prompt';
+import { t } from '#/i18n';
 import { BannerProvider } from '#/tui/banner/banner-provider';
+import { WorktreeFormComponent } from '#/tui/components/dialogs/worktree-form';
+import { WorktreePanelComponent } from '#/tui/components/dialogs/worktree-panel';
 import { readBannerDisplayState } from '#/tui/banner/state';
 import { handleLoginCommand, handleLogoutCommand } from '#/tui/commands/auth';
 import { promptPlatformSelection, promptLogoutProviderSelection } from '#/tui/commands/prompts';
@@ -154,6 +158,7 @@ function makeStartupInput(
 function makeSession(overrides: Record<string, unknown> = {}) {
   return {
     id: 'ses-1',
+    workDir: '/tmp/proj-a',
     model: 'k2',
     summary: { title: 'Session title' },
     getStatus: mock(async () => ({
@@ -172,7 +177,9 @@ function makeSession(overrides: Record<string, unknown> = {}) {
     setPermission: mock(async () => {}),
     setPlanMode: mock(async () => {}),
     getGoal: mock(async () => ({ goal: null })),
+    getCronTasks: mock(() => Promise.resolve({ tasks: [] })),
     getEnvironment: mock(async () => ({ environmentId: 'local', cwd: '/tmp/proj-a' })),
+    setStaleReloadHandler: mock(),
     onEvent: mock(() => () => {}),
     getResumeState: mock(() => null),
     listSkills: mock(async () => []),
@@ -256,6 +263,7 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
     })),
     createSession: mock(async () => session),
     resumeSession: mock(async () => session),
+    moveSession: mock(() => Promise.resolve(session)),
     listSessions: mock(async () => []),
     resolveWorkLocation: mock((cwd: string) =>
       Promise.resolve({ cwd, projectRoot: cwd, isGitRepo: false }),
@@ -3334,5 +3342,198 @@ describe('KimiTUI same-project resume', () => {
       repoRoot: root,
     });
     rmSync(root, { recursive: true, force: true });
+  });
+});
+
+describe('KimiTUI session move into worktree', () => {
+  it('rejects precheckMoveSession before creating a worktree when scheduled cron tasks exist', async () => {
+    const session = makeSession({
+      getCronTasks: mock(() =>
+        Promise.resolve({
+          tasks: [
+            {
+              id: 'cron-1',
+              cron: '*/15 * * * *',
+              prompt: 'Check CI',
+              recurring: true,
+              createdAt: 1,
+              nextFireAt: 2,
+            },
+          ],
+        }),
+      ),
+    });
+    const driver = makeDriver(makeHarness(session), makeStartupInput());
+    await driver.setSession(session);
+
+    const failure = await (
+      driver as unknown as { precheckMoveSession(): Promise<void> }
+    )
+      .precheckMoveSession()
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toBe(t('tui.worktree.move.whileCronTasks'));
+  });
+
+  it('moves an active session into a created worktree without starting a new session', async () => {
+    const project = '/tmp/proj-a';
+    const newWt = '/tmp/proj-a/worktrees/feat-move';
+    const session = makeSession({ id: 'ses-1' });
+    const createWorktree = mock(() =>
+      Promise.resolve({
+        worktree: {
+          path: newWt,
+          name: 'feat-move',
+        head: 'abc1234567890',
+        branch: undefined,
+        missing: false,
+        managed: true,
+      },
+        repoRoot: project,
+        sourceRoot: project,
+        cwd: newWt,
+        cwdFallback: false,
+        copiedFiles: [],
+        sourceDirty: true,
+        setupScript: undefined,
+      }),
+    );
+    const moveSession = mock(({ workDir }: { id: string; workDir: string }) => {
+      Object.assign(session, { workDir });
+      return Promise.resolve(session);
+    });
+    const harness = makeHarness(session, {
+      createWorktree,
+      moveSession,
+      listWorktrees: mock(() =>
+        Promise.resolve({
+          repoRoot: project,
+          currentCheckoutRoot: project,
+          bare: false,
+          repoBranch: 'main',
+          repoHead: '11111112222222',
+          worktrees: [],
+        }),
+      ),
+      resolveWorkLocation: mock((cwd: string) =>
+        Promise.resolve({
+          cwd,
+          projectRoot: project,
+          isGitRepo: true,
+          worktree: { root: cwd, name: 'feat-move', repoRoot: project },
+        }),
+      ),
+      getGitStatus: mock(() => Promise.resolve(null)),
+      getGitPullRequest: mock(() => Promise.resolve(null)),
+    });
+    const driver = makeDriver(harness, makeStartupInput());
+    const initialized = await driver.init();
+    expect(initialized).toBe(false);
+    await driver.setSession(session);
+    await driver.syncRuntimeState(session);
+    driver.state.transcriptEntries.push({
+      id: 'u1',
+      kind: 'user',
+      renderMode: 'plain',
+      content: 'keep this context',
+    });
+    const marker: Component = {
+      render: () => ['keep-transcript-marker'],
+      invalidate: () => {},
+    };
+    driver.state.transcriptContainer.addChild(marker);
+
+    await (driver as unknown as { showWorktreePanel(): Promise<void> }).showWorktreePanel();
+    const panel = driver.state.editorContainer.children[0];
+    expect(panel).toBeInstanceOf(WorktreePanelComponent);
+    (panel as WorktreePanelComponent).handleInput('\u000E');
+    const form = driver.state.editorContainer.children[0];
+    expect(form).toBeInstanceOf(WorktreeFormComponent);
+    expect(stripVTControlCharacters((form as WorktreeFormComponent).render(90).join('\n'))).toContain(
+      '[ Move current ]',
+    );
+
+    (form as WorktreeFormComponent).handleInput('\r');
+
+    await waitForAssertion(() => {
+      expect(moveSession).toHaveBeenCalledWith({ id: 'ses-1', workDir: newWt });
+    });
+    expect(harness.createSession).not.toHaveBeenCalled();
+    expect(driver.state.appState).toMatchObject({
+      sessionId: 'ses-1',
+      workDir: newWt,
+      projectRoot: project,
+      worktree: { root: newWt, name: 'feat-move', repoRoot: project },
+    });
+    expect(driver.state.transcriptContainer.children).toContain(marker);
+  });
+
+  it('starts a new session instead of moving when the form keeps Start new', async () => {
+    const project = '/tmp/proj-a';
+    const newWt = '/tmp/proj-a/worktrees/feat-fresh';
+    const session = makeSession({ id: 'ses-1' });
+    const createWorktree = mock(() =>
+      Promise.resolve({
+        worktree: {
+          path: newWt,
+          name: 'feat-fresh',
+        head: 'def4567890123',
+        branch: undefined,
+        missing: false,
+        managed: true,
+      },
+        repoRoot: project,
+        sourceRoot: project,
+        cwd: newWt,
+        cwdFallback: false,
+        copiedFiles: [],
+        sourceDirty: false,
+        setupScript: undefined,
+      }),
+    );
+    const nextSession = makeSession({ id: 'ses-2' });
+    const harness = makeHarness(session, {
+      createWorktree,
+      listWorktrees: mock(() =>
+        Promise.resolve({
+          repoRoot: project,
+          currentCheckoutRoot: project,
+          bare: false,
+          repoBranch: 'main',
+          repoHead: '11111112222222',
+          worktrees: [],
+        }),
+      ),
+      resolveWorkLocation: mock((cwd: string) =>
+        Promise.resolve({
+          cwd,
+          projectRoot: project,
+          isGitRepo: true,
+          worktree: { root: cwd, name: 'feat-fresh', repoRoot: project },
+        }),
+      ),
+      getGitStatus: mock(() => Promise.resolve(null)),
+      getGitPullRequest: mock(() => Promise.resolve(null)),
+      createSession: mock(() => Promise.resolve(nextSession)),
+    });
+    const driver = makeDriver(harness, makeStartupInput());
+    const initialized = await driver.init();
+    expect(initialized).toBe(false);
+    await driver.setSession(session);
+    await driver.syncRuntimeState(session);
+
+    await (driver as unknown as { showWorktreePanel(): Promise<void> }).showWorktreePanel();
+    (driver.state.editorContainer.children[0] as WorktreePanelComponent).handleInput('\u000E');
+    const form = driver.state.editorContainer.children[0] as WorktreeFormComponent;
+    form.handleInput('\t');
+    form.handleInput('\t');
+    form.handleInput('\u001B[C');
+    form.handleInput('\r');
+
+    await waitForAssertion(() => {
+      expect(harness.createSession).toHaveBeenCalledTimes(1);
+    });
+    expect(harness.moveSession).not.toHaveBeenCalled();
+    expect(driver.state.appState.workDir).toBe(newWt);
   });
 });

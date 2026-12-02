@@ -21,6 +21,10 @@ import { resolveEffectiveWorkspaceRoots, type EffectiveWorkspaceRoots } from '#/
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
+import {
+  globalAgentsMdPaths,
+  isGlobalAgentsMdPath,
+} from '#/agent/workdirMove/workdirMoveReminder';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import {
@@ -37,7 +41,10 @@ import {
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
-import { type LoadedAgentsMd } from '#/agent/profile/context';
+import {
+  extractAgentsMdPathsFromSystemPrompt,
+  type LoadedAgentsMd,
+} from '#/agent/profile/context';
 import { isToolActiveComposed } from '#/agent/toolPolicy/evaluate';
 import { type ToolsConfig } from '#/agent/toolPolicy/configSection';
 import { TOOLS_SECTION } from '#/agent/toolPolicy/configSection';
@@ -428,6 +435,29 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
     } catch (error) {
       this.log.warn('workspace directory change notification failed', { error });
     }
+  }
+
+  async syncAgentsMdSnapshot(loaded: LoadedAgentsMd): Promise<void> {
+    if (this.scopeContext.agentId !== MAIN_AGENT_ID) return;
+    const globals = globalAgentsMdPaths(this.localEnvironment.homeDir, this.bootstrap.homeDir);
+    const profileData = this.profile.data();
+    const promptPaths =
+      profileData.agentsMdPaths ?? extractAgentsMdPathsFromSystemPrompt(profileData.systemPrompt);
+    const previousFiles =
+      this.snapshot.agentsMdFiles ??
+      hashAgentsMdContents(splitAgentsMdFiles(profileData.systemPrompt, promptPaths));
+    const agentsMdFiles: Record<string, string> = {};
+    for (const [path, fileHash] of Object.entries(previousFiles)) {
+      if (isGlobalAgentsMdPath(path, globals)) {
+        agentsMdFiles[path] = fileHash;
+      }
+    }
+    for (const [path, content] of loaded.files) {
+      if (!isGlobalAgentsMdPath(path, globals)) {
+        agentsMdFiles[path] = hashText(content);
+      }
+    }
+    await this.recordSnapshot({ agentsMdHash: undefined, agentsMdFiles });
   }
 
   private async recordSnapshot(patch: Partial<ChangeNotifierSnapshotState>): Promise<void> {

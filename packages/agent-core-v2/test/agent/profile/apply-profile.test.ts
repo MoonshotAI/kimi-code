@@ -182,6 +182,7 @@ describe('AgentProfileService.applyProfile', () => {
           restoreAfterFailure: async () => {},
         }),
         seedBeliefs,
+        syncAgentsMdSnapshot: async () => {},
         mute: () => {},
         unmute: () => {},
       }),

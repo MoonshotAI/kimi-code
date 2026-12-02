@@ -1332,7 +1332,7 @@ export class KimiTUI {
     // stderr for non-interactive runs.
     void this.showConfigWarningsIfAny();
     if (this.state.startupState === 'picker') {
-      void this.bootstrapFromPicker();
+      await this.bootstrapFromPicker();
       this.startSuperAgent();
       void this.backgroundRefreshPromise?.then(() => {
         this.modelMigration.request();
@@ -3023,11 +3023,30 @@ export class KimiTUI {
     const pending = this.state.transcriptEntries.filter((entry) =>
       this.messageDispatch.hasPendingPromptEntry(entry),
     );
+    if (
+      this.environmentIdOf(this.state.appState.environment) === 'local' &&
+      !sameDir(session.workDir, this.state.appState.workDir)
+    ) {
+      const exists = await isDirectoryAsync(session.workDir);
+      const fallback: WorkLocation = {
+        cwd: session.workDir,
+        projectRoot: this.state.appState.projectRoot ?? session.workDir,
+        isGitRepo: this.state.appState.isGitRepo ?? false,
+      };
+      const location = exists
+        ? ((await this.harness.resolveWorkLocation(session.workDir).catch(() => {})) ??
+          fallback)
+        : fallback;
+      if (this.session === session) {
+        await this.applyWorkLocation(location);
+      }
+    }
     await this.reloadCurrentSessionView(
       session,
       t('tui.statusMessages.loadedUpdatesFromAnotherClient'),
       { replayHistory: true },
     );
+    this.syncAdditionalDirs(session);
     for (const entry of pending) this.appendTranscriptEntry(entry);
     this.track('session_stale_reload');
   }
@@ -3784,6 +3803,67 @@ export class KimiTUI {
     return false;
   }
 
+  canMoveSessionToWorktree(): boolean {
+    return (
+      this.session !== undefined &&
+      !this.session.isClosed &&
+      this.hasSessionContent() &&
+      this.environmentIdOf(this.state.appState.environment) === 'local'
+    );
+  }
+
+  async precheckMoveSession(): Promise<void> {
+    const { isReplaying, streamingPhase, isCompacting } = this.state.appState;
+    if (isReplaying) {
+      throw new Error(t('tui.worktree.move.whileReplaying'));
+    }
+    if (streamingPhase !== 'idle' || isCompacting || this.sessionReplacementInFlight) {
+      throw new Error(t('tui.worktree.move.whileBusy'));
+    }
+    if (this.state.queuedMessages.length > 0) {
+      throw new Error(t('tui.worktree.move.whileQueued'));
+    }
+    for (const info of this.backgroundTasks.values()) {
+      if (info.status === 'running') {
+        throw new Error(t('tui.worktree.move.whileBackgroundTasks'));
+      }
+    }
+    const active = this.session;
+    if (active !== undefined && !active.isClosed && (await active.getCronTasks()).tasks.length > 0) {
+      throw new Error(t('tui.worktree.move.whileCronTasks'));
+    }
+  }
+
+  moveSessionTo(location: WorkLocation): Promise<boolean> {
+    return this.programResume.runHeld(async () => {
+      await this.waitForSessionAssembly();
+      const active = this.session;
+      if (active === undefined || active.isClosed) {
+        return this.startSessionAt(location);
+      }
+      await this.precheckMoveSession();
+      const moved = await this.harness.moveSession({
+        id: active.id,
+        workDir: location.cwd,
+      });
+      try {
+        await this.applyWorkLocation(location);
+        await this.reloadCurrentSessionView(moved);
+        this.syncAdditionalDirs(moved);
+      } catch (error) {
+        this.session = moved;
+        this.registerSessionHandlers(moved);
+        if (this.sessionEventUnsubscribe === undefined) {
+          this.sessionEventHandler.startSubscription();
+        }
+        this.showError(
+          t('tui.worktree.move.refreshFailed', { error: formatErrorMessage(error) }),
+        );
+      }
+      return true;
+    });
+  }
+
   patchLivePane(patch: Partial<LivePaneState>): void {
     if (!hasPatchChanges(this.state.livePane, patch)) return;
     Object.assign(this.state.livePane, patch);
@@ -4522,7 +4602,7 @@ export class KimiTUI {
 
   reloadCurrentSessionView(
     session: Session,
-    statusMessage: string,
+    statusMessage?: string,
     options?: { readonly replayHistory?: boolean },
   ): Promise<void> {
     return this.programResume.runHeld(async () => {
@@ -4543,31 +4623,36 @@ export class KimiTUI {
       );
       this.harness.setTelemetryContext({ sessionId: session.id });
       this.registerSessionHandlers(session);
-      await this.syncRuntimeState(session);
-      this.updateTerminalTitle();
       try {
-        await this.refreshSkillCommands(session);
-        await this.refreshPluginCommands(session);
-      } catch {
-        /* keep the reloaded session usable even if dynamic skills fail */
-      }
-      if (options?.replayHistory === true) {
-        this.clearTranscriptView();
+        await this.syncRuntimeState(session);
+        this.updateTerminalTitle();
         try {
-          await this.sessionReplay.hydrateFromReplay(session);
-        } catch (error) {
-          this.showError(
-            t('tui.statusMessages.replayFailed', { message: formatErrorMessage(error) }),
-          );
+          await this.refreshSkillCommands(session);
+          await this.refreshPluginCommands(session);
+        } catch {
+          /* keep the reloaded session usable even if dynamic skills fail */
         }
+        if (options?.replayHistory === true) {
+          this.clearTranscriptView();
+          try {
+            await this.sessionReplay.hydrateFromReplay(session);
+          } catch (error) {
+            this.showError(
+              t('tui.statusMessages.replayFailed', { message: formatErrorMessage(error) }),
+            );
+          }
+        }
+      } finally {
+        this.sessionEventHandler.startSubscription();
       }
-      this.sessionEventHandler.startSubscription();
       const resumeState = session.getResumeState();
       this.surveyController.seedFromResumedAgents(resumeState?.sessionMetadata.agents ?? {});
       if (resumeState?.warning !== undefined) {
         this.showStatus(`Warning: ${resumeState.warning}`, 'warning');
       }
-      this.showStatus(statusMessage);
+      if (statusMessage !== undefined && statusMessage !== '') {
+        this.showStatus(statusMessage);
+      }
       void this.showSessionWarnings(session);
     });
   }

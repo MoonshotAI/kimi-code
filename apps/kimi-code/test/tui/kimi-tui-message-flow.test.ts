@@ -231,6 +231,7 @@ function makeSession(overrides: Record<string, unknown> = {}) {
   let thinkingEffort = 'off';
   return {
     id: 'ses-1',
+    workDir: '/tmp/proj-a',
     model: 'k2',
     summary: { title: null },
     prompt: mock(async (_input: unknown) => {}),
@@ -251,9 +252,15 @@ function makeSession(overrides: Record<string, unknown> = {}) {
       contextUsage: 0,
     })),
     getGoal: mock(async () => ({ goal: null })),
+    getCronTasks: mock(() => Promise.resolve({ tasks: [] })),
     getEnvironment: mock(async () => ({ environmentId: 'local', cwd: '/tmp/proj-a' })),
+    listEnvironments: mock(() => Promise.resolve({ environments: [] })),
+    getEnvironmentState: mock(() =>
+      Promise.resolve({ environmentId: 'local', type: 'local', status: 'ready' }),
+    ),
     setApprovalHandler: mock(),
     setQuestionHandler: mock(),
+    setStaleReloadHandler: mock(),
     setModel: mock(async (alias: string) => {
       model = alias;
     }),
@@ -335,6 +342,16 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
       },
     })),
     setConfig: mock(async () => ({ providers: {} })),
+    resolveSessionEnvironment: mock((options: { environmentId?: string; environmentCwd?: string }) =>
+      Promise.resolve({ environmentId: options.environmentId ?? 'local', cwd: options.environmentCwd }),
+    ),
+    resolveWorkLocation: mock((cwd: string) =>
+      Promise.resolve({ cwd, projectRoot: '/tmp/proj-a', isGitRepo: true }),
+    ),
+    getWorkspaceAdditionalDirs: mock(() => Promise.resolve([])),
+    getGitStatus: mock(() => Promise.resolve(null)),
+    getGitPullRequest: mock(() => Promise.resolve(null)),
+    onConfigSectionChanged: mock(() => mock()),
     createSession: mock(async () => session),
     resumeSession: mock(async () => session),
     forkSession: mock(async () => session),
@@ -1838,6 +1855,86 @@ describe('KimiTUI message flow', () => {
     expect(session.close).not.toHaveBeenCalled();
     expect(session.prompt).toHaveBeenCalledTimes(1);
     releasePrompt();
+  });
+
+  it('applies the relocated work location when a stale reload moves the session into a worktree', async () => {
+    let staleReload!: () => Promise<void>;
+    let model = 'k2';
+    const movedDir = await mkdtemp(join(tmpdir(), 'kimi-stale-wt-'));
+    try {
+      const session = makeSession({
+        id: 'ses-moved',
+        setStaleReloadHandler: mock((handler: () => Promise<void>) => {
+          staleReload = handler;
+        }),
+        getStatus: mock(() =>
+          Promise.resolve({
+            model,
+            thinkingEffort: 'off',
+            permission: 'manual',
+            planMode: false,
+            contextTokens: 10,
+            maxContextTokens: 100,
+            contextUsage: 0.1,
+          }),
+        ),
+      });
+      const { driver, harness } = await makeDriver(session, {
+        resolveWorkLocation: mock((cwd: string) =>
+          Promise.resolve({
+            cwd,
+            projectRoot: '/tmp/proj-a',
+            isGitRepo: true,
+            worktree: { root: cwd, name: 'wt-moved', repoRoot: '/tmp/proj-a' },
+          }),
+        ),
+      });
+
+      model = 'k3';
+      Object.assign(session.summary, { title: 'Moved title' });
+      session.workDir = movedDir;
+      await staleReload();
+
+      expect(driver.state.appState.workDir).toBe(movedDir);
+      expect(driver.state.appState.worktree).toEqual({
+        root: movedDir,
+        name: 'wt-moved',
+        repoRoot: '/tmp/proj-a',
+      });
+      expect(driver.state.appState.model).toBe('k3');
+      expect(driver.state.appState.sessionTitle).toBe('Moved title');
+      expect(harness.resolveWorkLocation).toHaveBeenCalledWith(movedDir);
+    } finally {
+      await rm(movedDir, { recursive: true, force: true });
+    }
+  });
+
+  it('syncs runtime state and the terminal title when reloading the session view', async () => {
+    let model = 'k2';
+    const session = makeSession({
+      getStatus: mock(() =>
+        Promise.resolve({
+          model,
+          thinkingEffort: 'off',
+          permission: 'manual',
+          planMode: false,
+          contextTokens: 10,
+          maxContextTokens: 100,
+          contextUsage: 0.1,
+        }),
+      ),
+    });
+    const { driver } = await makeDriver(session);
+    expect(driver.state.appState.model).toBe('k2');
+
+    model = 'k3';
+    Object.assign(session.summary, { title: 'Reloaded title' });
+    const setTitle = spyOn(driver.state.terminal, 'setTitle');
+    await driver.reloadCurrentSessionView(session as unknown as Session, 'Reloaded.');
+
+    expect(driver.state.appState.model).toBe('k3');
+    expect(driver.state.appState.sessionTitle).toBe('Reloaded title');
+    expect(setTitle).toHaveBeenLastCalledWith('Reloaded title');
   });
 
   it('asks to rerun /undo after the SDK reloaded a stale session (v2 engine)', async () => {
