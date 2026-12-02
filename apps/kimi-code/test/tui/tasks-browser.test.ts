@@ -779,7 +779,7 @@ describe('TasksPanelComponent — mouse', () => {
 
     rows = panel.render(120).map(strip);
     const armed = rows.join('\n');
-    expect(armed).toContain('Stop?');
+    expect(armed).toContain(t('tui.dialogs.tasksBrowser.stopPrompt'));
     expect(armed).toContain('confirm');
     const confirmRow = rows.findIndex((line) => line.includes('confirm'));
     expect(confirmRow).toBeGreaterThan(0);
@@ -788,7 +788,7 @@ describe('TasksPanelComponent — mouse', () => {
     );
 
     expect(onStop).toHaveBeenCalledWith('bash-running');
-    expect(panel.render(120).map(strip).join('\n')).not.toContain('Stop?');
+    expect(panel.render(120).map(strip).join('\n')).not.toContain(t('tui.dialogs.tasksBrowser.stopPrompt'));
   });
 
   it('cancels an armed stop through the footer cancel action', () => {
@@ -805,7 +805,7 @@ describe('TasksPanelComponent — mouse', () => {
     panel.handleMouse(mouse('click', hintRow, undefined, columnOf(rows[hintRow], 'stop') + 1));
 
     rows = panel.render(120).map(strip);
-    const cancelRow = rowContaining(rows, 'cancel', 'Stop?');
+    const cancelRow = rowContaining(rows, 'cancel', t('tui.dialogs.tasksBrowser.stopPrompt'));
     expect(cancelRow).toBeGreaterThan(0);
     panel.handleMouse(
       mouse('click', cancelRow, undefined, columnOf(rows[cancelRow], 'cancel') + 1),
@@ -813,7 +813,7 @@ describe('TasksPanelComponent — mouse', () => {
 
     expect(onStop).not.toHaveBeenCalled();
     const after = panel.render(120).map(strip).join('\n');
-    expect(after).not.toContain('Stop?');
+    expect(after).not.toContain(t('tui.dialogs.tasksBrowser.stopPrompt'));
     expect(after).toContain('refresh');
   });
 
@@ -831,7 +831,7 @@ describe('TasksPanelComponent — mouse', () => {
     panel.handleInput('y');
 
     expect(onStop).toHaveBeenCalledWith('bash-running');
-    expect(panel.render(120).map(strip).join('\n')).not.toContain('Stop?');
+    expect(panel.render(120).map(strip).join('\n')).not.toContain(t('tui.dialogs.tasksBrowser.stopPrompt'));
   });
 
   it('only cancels an armed stop on keyboard Esc', () => {
@@ -850,7 +850,7 @@ describe('TasksPanelComponent — mouse', () => {
 
     expect(onStop).not.toHaveBeenCalled();
     expect(onCancel).not.toHaveBeenCalled();
-    expect(panel.render(120).map(strip).join('\n')).not.toContain('Stop?');
+    expect(panel.render(120).map(strip).join('\n')).not.toContain(t('tui.dialogs.tasksBrowser.stopPrompt'));
   });
 
   it('ignores task-row clicks while a stop is armed', () => {
@@ -873,7 +873,7 @@ describe('TasksPanelComponent — mouse', () => {
     panel.handleMouse(mouse('click', row, undefined, columnOf(rows[row], 'second task') + 1));
 
     expect(onSelect).not.toHaveBeenCalled();
-    expect(panel.render(120).map(strip).join('\n')).toContain('Stop?');
+    expect(panel.render(120).map(strip).join('\n')).toContain(t('tui.dialogs.tasksBrowser.stopPrompt'));
   });
 
   it('cancels an armed stop when a tab is clicked', () => {
@@ -895,7 +895,7 @@ describe('TasksPanelComponent — mouse', () => {
 
     expect(onTabChange).toHaveBeenCalledWith('finished');
     expect(onStop).not.toHaveBeenCalled();
-    expect(panel.render(120).map(strip).join('\n')).not.toContain('Stop?');
+    expect(panel.render(120).map(strip).join('\n')).not.toContain(t('tui.dialogs.tasksBrowser.stopPrompt'));
   });
 
   it('ignores right-clicks on the tab and hint bars', () => {
@@ -932,7 +932,7 @@ describe('TasksPanelComponent — mouse', () => {
       button: 'right',
     });
     expect(onStop).not.toHaveBeenCalled();
-    expect(panel.render(120).map(strip).join('\n')).not.toContain('Stop?');
+    expect(panel.render(120).map(strip).join('\n')).not.toContain(t('tui.dialogs.tasksBrowser.stopPrompt'));
   });
 
   it('keeps an armed stop when the pointer only hovers the tab strip', () => {
@@ -950,7 +950,7 @@ describe('TasksPanelComponent — mouse', () => {
     panel.handleMouse(mouse('move', tabRow, undefined, columnOf(rows[tabRow], 'Finished') + 1));
 
     rows = panel.render(120).map(strip);
-    expect(rows.join('\n')).toContain('Stop?');
+    expect(rows.join('\n')).toContain(t('tui.dialogs.tasksBrowser.stopPrompt'));
     const confirmRow = rowContaining(rows, 'confirm');
     panel.handleMouse(
       mouse('click', confirmRow, undefined, columnOf(rows[confirmRow], 'confirm') + 1),
@@ -977,7 +977,7 @@ describe('TasksPanelComponent — mouse', () => {
     });
 
     expect(onStop).not.toHaveBeenCalled();
-    expect(panel.render(120).map(strip).join('\n')).toContain('Stop?');
+    expect(panel.render(120).map(strip).join('\n')).toContain(t('tui.dialogs.tasksBrowser.stopPrompt'));
   });
 });
 

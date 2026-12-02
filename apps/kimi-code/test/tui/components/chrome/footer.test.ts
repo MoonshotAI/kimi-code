@@ -1,10 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, onTestFinished } from 'bun:test';
 
 import type { ModelAlias } from '@moonshot-ai/kimi-code-sdk';
 import type { TuiMouseEvent } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
 
 import { FooterComponent } from '#/tui/components/chrome/footer';
+import {
+  BRAILLE_SPINNER_FRAMES,
+  BRAILLE_SPINNER_INTERVAL_MS,
+} from '#/tui/constant/rendering';
 import { getTranscriptGroupingTip } from '#/tui/constant/tips';
 import { setRainbowDance, type RainbowDanceController } from '#/tui/easter-eggs/dance';
 import { currentTheme, darkColors, lightColors } from '#/tui/theme';
@@ -44,6 +48,12 @@ function truecolorCodes(text: string): Set<string> {
 
 function stripAnsi(text: string): string {
   return text.replaceAll(/\u001B\[[0-9;]*m/g, '');
+}
+
+/** Line 2 of the footer at test width, where the transient hint renders. */
+function footerLine2(footer: FooterComponent): string {
+  const [, line = ''] = footer.render(140);
+  return stripAnsi(line);
 }
 
 // Dark dance colors the footer never uses outside of /dance.
@@ -570,5 +580,60 @@ describe('FooterComponent ctrl+o hint beside an inline tips slot', () => {
     expect(line1.endsWith('ctrl+o expand')).toBe(true);
     expect(line1.length).toBeLessThanOrEqual(width);
     footer.dispose();
+  });
+});
+
+describe('FooterComponent spinning transient hints', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('animates a spinning transient hint and stops ticking when cleared or replaced', () => {
+    jest.useFakeTimers();
+    const onRefresh = jest.fn();
+    const footer = new FooterComponent(appState, onRefresh);
+    onTestFinished(() => {
+      footer.dispose();
+    });
+
+    footer.setTransientHint('Shutting down… (running shutdown hooks)', { spinning: true });
+    expect(footer.getTransientHint()).toBe('Shutting down… (running shutdown hooks)');
+    expect(footerLine2(footer)).toContain(
+      `${BRAILLE_SPINNER_FRAMES[0]} Shutting down… (running shutdown hooks)`,
+    );
+
+    jest.advanceTimersByTime(BRAILLE_SPINNER_INTERVAL_MS);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(footerLine2(footer)).toContain(
+      `${BRAILLE_SPINNER_FRAMES[1]} Shutting down… (running shutdown hooks)`,
+    );
+
+    footer.setTransientHint('Closing session…', { spinning: true });
+    expect(footerLine2(footer)).toContain(`${BRAILLE_SPINNER_FRAMES[1]} Closing session…`);
+
+    footer.setTransientHint('Press Ctrl+C again to exit');
+    onRefresh.mockClear();
+    jest.advanceTimersByTime(BRAILLE_SPINNER_INTERVAL_MS * 3);
+    expect(onRefresh).not.toHaveBeenCalled();
+    const staticLine = footerLine2(footer);
+    expect(staticLine).toContain('Press Ctrl+C again to exit');
+    expect(staticLine).not.toContain(BRAILLE_SPINNER_FRAMES[0]);
+
+    footer.setTransientHint('Shutting down…', { spinning: true });
+    footer.setTransientHint(null);
+    onRefresh.mockClear();
+    jest.advanceTimersByTime(BRAILLE_SPINNER_INTERVAL_MS * 3);
+    expect(onRefresh).not.toHaveBeenCalled();
+    expect(footer.getTransientHint()).toBeNull();
+  });
+
+  it('stops the transient hint spinner timer on dispose', () => {
+    jest.useFakeTimers();
+    const onRefresh = jest.fn();
+    const footer = new FooterComponent(appState, onRefresh);
+    footer.setTransientHint('Shutting down… (running shutdown hooks)', { spinning: true });
+    footer.dispose();
+    jest.advanceTimersByTime(BRAILLE_SPINNER_INTERVAL_MS * 5);
+    expect(onRefresh).not.toHaveBeenCalled();
   });
 });

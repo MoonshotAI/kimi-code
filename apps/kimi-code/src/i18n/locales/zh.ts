@@ -1969,6 +1969,7 @@ export default {
         hintRefresh: '刷新',
         hintRaw: '原始信息',
         hintCancel: '取消',
+        stopPrompt: '停止？',
         sectionWhat: '做什么',
         sectionWhere: '在哪里',
         sectionOutcome: '结果',

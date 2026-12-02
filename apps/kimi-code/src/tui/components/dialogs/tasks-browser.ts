@@ -578,7 +578,7 @@ export class TasksPanelComponent extends Container implements Focusable {
     if (this.pendingStopTaskId !== undefined) {
       // A stopped task is armed: the footer becomes the pointer's confirmation
       // bar. Without it the only way to confirm is the keyboard's second S.
-      return this.renderHintLine(width, 'Stop? ', [
+      return this.renderHintLine(width, `${t('tui.dialogs.tasksBrowser.stopPrompt')} `, [
         {
           key: 'Y',
           label: t('tui.dialogs.tasksBrowser.hintConfirm'),
