@@ -60,6 +60,16 @@ selfTest('expectAbsent', {
         await product.expectReply('The sky is blue.');
       },
     },
+    'fails when a reply that opens like a tool title, and runs past the screen, said the text': {
+      run: async ({ product, model }) => {
+        const paragraphs = Array.from({ length: 40 }, (_, index) => `Paragraph number ${index + 1}.`);
+        model.script(say(['Read 2 files before you deploy.', ...paragraphs].join('\n\n')));
+        await product.send('Tell me what to do before the deploy, at length.');
+        await product.waitIdle();
+        await expect(product.expectAbsent('before you deploy')).rejects.toThrow('found "before you deploy"');
+        await product.expectReply('Read 2 files before you deploy.');
+      },
+    },
     'fails when a later paragraph of the reply that reads like a tool title said the text': {
       run: async ({ product, model }) => {
         model.script(say('Done.\n\nRead 2 files before you deploy.'));

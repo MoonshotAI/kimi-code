@@ -106,6 +106,18 @@ selfTest('expectTool', {
         await product.expectReply('Paragraph number 40.');
       },
     },
+    'finds each of two edits made to one file in one step, one done and one failed': {
+      workspace: { 'a.txt': 'one\n' },
+      run: async ({ product, model, workspace }) => {
+        model.script(batch(edit({ path: 'a.txt', old_string: 'one', new_string: 'two' }), edit({ path: 'a.txt', old_string: 'missing', new_string: 'three' })), say('One edit applied.'));
+        await product.setPermissionMode('auto');
+        await product.send('Edit a.txt twice.');
+        await product.waitIdle();
+        await product.expectTool({ name: 'Edit', target: 'a.txt', status: 'done' });
+        await product.expectTool({ name: 'Edit', target: 'a.txt', status: 'failed' });
+        await workspace.expectFile('a.txt', 'two\n');
+      },
+    },
     'finds a shell command that ran after approval': {
       run: async ({ product, model, workspace }) => {
         model.script(bash('echo hi | tee out.txt'), say('Created out.txt.'));

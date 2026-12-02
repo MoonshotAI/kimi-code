@@ -369,6 +369,11 @@ interface ShownGroup {
 
 type IsGroup = (block: Block) => boolean;
 
+interface ReadingView {
+  readonly isGroup: IsGroup;
+  whole(shown: Screen, reached: (page: Screen) => boolean): Promise<Screen>;
+}
+
 interface GroupedRead {
   readonly path: string;
   readonly status: ToolStatus | undefined;
@@ -922,9 +927,12 @@ function noGroups(): boolean {
   return false;
 }
 
-function groupsBesides(collapsed: Screen): IsGroup {
-  const marked = new Set(blocksOf(collapsed).filter((block) => block.mark === DONE_MARK).map((block) => block.head));
-  return (block) => block.mark === DONE_MARK && isGroupTitle(block.head) && !marked.has(block.head);
+const PLAIN_VIEW: ReadingView = { isGroup: noGroups, whole: (shown) => Promise.resolve(shown) };
+
+function markedHeads(screen: Screen): string[] {
+  return blocksOf(screen)
+    .filter((block) => block.mark === DONE_MARK)
+    .map((block) => block.head);
 }
 
 function shownGroups(blocks: readonly Block[], isGroup: IsGroup): ShownGroup[] {
@@ -989,8 +997,12 @@ function memberStatus(group: ShownGroup, member: GroupMember, tool: Exclude<Grou
   const alike = group.members.filter((other) => other.tool !== undefined && GROUPED_TOOLS[other.tool].noun === kind.noun && GROUPED_TOOLS[other.tool].past === kind.past);
   const { working, counted } = kindProgress(group, kind);
   if (working) return alike.length === 1 || GROUP_ELAPSED.test(suffix) ? 'running' : undefined;
-  const expected = kind.distinct ? new Set(alike.map((other) => other.head.slice(GROUPED_TOOLS[other.tool ?? tool].row.length))).size : alike.length;
+  const expected = kind.distinct ? new Set(alike.map((other) => memberPath(other, other.tool ?? tool))).size : alike.length;
   return counted === expected ? 'done' : undefined;
+}
+
+function memberPath(member: GroupMember, tool: GroupedTool): string {
+  return member.head.slice(GROUPED_TOOLS[tool].row.length + 1).split(GROUP_SUFFIX)[0] ?? '';
 }
 
 function waitOutcomeOf(group: ShownGroup, member: GroupMember): WaitOutcome | 'running' | undefined {
@@ -1215,11 +1227,11 @@ class TuiDriver implements SurfaceDriver<'tui'> {
 
   async expectTranscript(text: string): Promise<void> {
     if (this.fullscreen) {
-      await this.inExpandedView(async (isGroup) => {
-        const settled = await this.settle(`${JSON.stringify(text)} in the conversation`, (screen) => (transcriptCount(screen, text, isGroup) > 0 ? screen : undefined));
+      await this.inExpandedView(async (view) => {
+        const settled = await this.settle(`${JSON.stringify(text)} in the conversation`, (screen) => (transcriptCount(screen, text, view.isGroup) > 0 ? screen : undefined));
         const shown = 'over' in settled ? settled.over : settled.found;
-        const screen = this.turnOver(shown) ? await this.readAcrossPages(shown, showsConversationStart) : shown;
-        this.checkTranscriptCount(text, screen, shown, isGroup);
+        const screen = this.turnOver(shown) ? await view.whole(shown, showsConversationStart) : shown;
+        this.checkTranscriptCount(text, screen, shown, view.isGroup);
       });
       return;
     }
@@ -2085,16 +2097,17 @@ class TuiDriver implements SurfaceDriver<'tui'> {
 
   async expectReply(text: string): Promise<void> {
     if (this.fullscreen) {
-      await this.inExpandedView((isGroup) => this.checkReply(text, isGroup));
+      await this.inExpandedView((view) => this.checkReply(text, view));
       return;
     }
-    await this.checkReply(text, noGroups);
+    await this.checkReply(text, PLAIN_VIEW);
   }
 
-  private async checkReply(text: string, isGroup: IsGroup): Promise<void> {
+  private async checkReply(text: string, view: ReadingView): Promise<void> {
+    const { isGroup } = view;
     const settled = await this.settle(`the reply ${JSON.stringify(text)}`, (screen) => (showsReply(screen, text, isGroup) ? screen : undefined));
     const shown = 'over' in settled ? settled.over : settled.found;
-    const screen = this.fullscreen && this.turnOver(shown) ? await this.readAcrossPages(shown, (page) => showsTurnStart(page, [])) : shown;
+    const screen = this.turnOver(shown) ? await view.whole(shown, (page) => showsTurnStart(page, [])) : shown;
     if (!showsReply(screen, text, isGroup)) {
       throw this.failure(`expectReply() did not find ${JSON.stringify(text)} in an assistant reply. The turn ended and it shows:\n${latestTurnEntries(screen)}`, shown);
     }
@@ -2128,9 +2141,9 @@ class TuiDriver implements SurfaceDriver<'tui'> {
         screen,
       );
     }
-    const count = async (isGroup: IsGroup): Promise<void> => {
-      const whole = this.fullscreen ? await this.readAcrossPages(await this.read(), (page) => showsTurnStart(page, [])) : screen;
-      const times = replyCount(whole, text, isGroup);
+    const count = async (view: ReadingView): Promise<void> => {
+      const whole = await view.whole(await this.read(), (page) => showsTurnStart(page, []));
+      const times = replyCount(whole, text, view.isGroup);
       if (times > 0) {
         throw this.failure(`expectAbsent() found ${JSON.stringify(text)} ${times} time(s) in the replies of the latest turn.\n${latestTurnEntries(whole)}`, screen);
       }
@@ -2139,7 +2152,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       await this.inExpandedView(count);
       return;
     }
-    await count(noGroups);
+    await count(PLAIN_VIEW);
   }
 
   async close(): Promise<void> {
@@ -2224,8 +2237,8 @@ class TuiDriver implements SurfaceDriver<'tui'> {
 
   private async expectGroupedTool(expectation: ToolExpectation): Promise<void> {
     const wanted = describeTool(expectation);
-    await this.inExpandedView(async (isGroup) => {
-      const shows = (screen: Screen): boolean => showsGroupedTool(screen, expectation, this.steered, isGroup) || showsTool(screen, expectation, this.steered);
+    await this.inExpandedView(async (view) => {
+      const shows = (screen: Screen): boolean => showsGroupedTool(screen, expectation, this.steered, view.isGroup) || showsTool(screen, expectation, this.steered);
       const settled = await this.settle(`the tool ${wanted}`, (screen) => {
         if (expectation.status === 'running' && this.turnOver(screen)) return undefined;
         if (shows(screen)) return 'card' as const;
@@ -2236,7 +2249,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       }
       if ('found' in settled) return;
       const steered = expectation.name === 'WaitFor' ? this.steered : [];
-      const whole = expectation.status === 'running' ? settled.over : await this.readAcrossPages(settled.over, (page) => showsTurnStart(page, steered));
+      const whole = expectation.status === 'running' ? settled.over : await view.whole(settled.over, (page) => showsTurnStart(page, steered));
       if (expectation.status !== 'running' && shows(whole)) return;
       const unnamed =
         expectation.name === 'AskUserQuestion' && dismissedQuestions(whole) > 0
@@ -2246,14 +2259,28 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     });
   }
 
-  private async inExpandedView<T>(use: (isGroup: IsGroup) => Promise<T>): Promise<T> {
+  private async inExpandedView<T>(use: (view: ReadingView) => Promise<T>): Promise<T> {
     const collapsed = await this.read();
-    const isGroup = groupsBesides(collapsed);
+    const marked = new Set(markedHeads(collapsed));
+    let markedWhole = false;
+    const view: ReadingView = {
+      isGroup: (block) => block.mark === DONE_MARK && isGroupTitle(block.head) && !marked.has(block.head),
+      whole: async (shown, reached) => {
+        if (reached(shown)) return shown;
+        if (!markedWhole) {
+          await this.toggleDetails('the tool calls to fold for a look at the whole transcript', shown);
+          for (const head of markedHeads(await this.readAcrossPages(await this.read(), reached))) marked.add(head);
+          markedWhole = true;
+          await this.toggleDetails('the folded tool calls to unfold again', await this.read());
+        }
+        return this.readAcrossPages(await this.read(), reached);
+      },
+    };
     await this.toggleDetails('the folded tool calls to unfold', collapsed);
     const folded = async (): Promise<void> => this.toggleDetails('the tool calls to fold again', await this.read());
     let result: T;
     try {
-      result = await use(isGroup);
+      result = await use(view);
     } catch (error) {
       await folded().catch(() => undefined);
       throw error;
