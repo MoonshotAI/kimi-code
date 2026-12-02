@@ -12,17 +12,21 @@ const props = withDefaults(defineProps<{
   followMain: boolean;
   followDisabled?: boolean;
   selected: readonly string[];
+  allProviders?: readonly string[];
   groups: SecondaryModelGroup[];
 }>(), {
   followDisabled: false,
+  allProviders: () => [],
 });
 
 const emit = defineEmits<{
   toggleFollow: [];
   toggleModel: [alias: string];
+  toggleProvider: [provider: string];
 }>();
 
 const FOLLOW_ID = '__follow_main__';
+const PROVIDER_PREFIX = '__provider_all__:';
 const VIEWPORT_MARGIN = 8;
 
 const { t } = useI18n();
@@ -39,13 +43,33 @@ const activeIndex = ref(0);
 const menuId = `sm-picker-${Math.random().toString(36).slice(2, 9)}`;
 
 const selectedSet = computed(() => new Set(props.selected));
+const allProviderSet = computed(() => new Set(props.allProviders));
+const providerByOptionId = computed(() => {
+  const map = new Map<string, string>();
+  for (const group of props.groups) {
+    for (const option of group.options) map.set(option.id, group.provider);
+  }
+  return map;
+});
 const optionIds = computed(() => [
   FOLLOW_ID,
-  ...props.groups.flatMap((group) => group.options.map((option) => option.id)),
+  ...props.groups.flatMap((group) => [
+    ...(group.provider.length > 0 ? [`${PROVIDER_PREFIX}${group.provider}`] : []),
+    ...group.options.map((option) => option.id),
+  ]),
 ]);
 
+function isSelected(id: string): boolean {
+  if (id === FOLLOW_ID) return props.followMain;
+  if (id.startsWith(PROVIDER_PREFIX)) return allProviderSet.value.has(id.slice(PROVIDER_PREFIX.length));
+  return selectedSet.value.has(id);
+}
+
 function isDisabled(id: string): boolean {
-  return id === FOLLOW_ID && props.followDisabled;
+  if (id === FOLLOW_ID) return props.followDisabled;
+  if (id.startsWith(PROVIDER_PREFIX)) return false;
+  const provider = providerByOptionId.value.get(id);
+  return provider !== undefined && allProviderSet.value.has(provider);
 }
 
 function positionMenu(): void {
@@ -73,9 +97,7 @@ function scrollActiveIntoView(): void {
 function openMenu(): void {
   if (open.value) return;
   open.value = true;
-  const firstSelected = optionIds.value.findIndex(
-    (id) => (id === FOLLOW_ID ? props.followMain : selectedSet.value.has(id)) && !isDisabled(id),
-  );
+  const firstSelected = optionIds.value.findIndex((id) => isSelected(id) && !isDisabled(id));
   activeIndex.value = firstSelected >= 0 ? firstSelected : 0;
   void nextTick(positionMenu);
 }
@@ -94,6 +116,7 @@ function toggleMenu(): void {
 function activate(id: string): void {
   if (isDisabled(id)) return;
   if (id === FOLLOW_ID) emit('toggleFollow');
+  else if (id.startsWith(PROVIDER_PREFIX)) emit('toggleProvider', id.slice(PROVIDER_PREFIX.length));
   else emit('toggleModel', id);
 }
 
@@ -227,17 +250,35 @@ onUnmounted(() => {
           <template v-for="group in groups" :key="group.provider">
             <div class="sm-picker__group">{{ providerDisplayName(group.provider, t, providerCatalog.providers) }}</div>
             <button
+              v-if="group.provider.length > 0"
+              class="sm-picker__option sm-picker__option--all"
+              :class="{
+                'is-selected': allProviderSet.has(group.provider),
+                'is-active': activeIndex === optionIds.indexOf(`${PROVIDER_PREFIX}${group.provider}`),
+                'is-kb-active': activeIndex === optionIds.indexOf(`${PROVIDER_PREFIX}${group.provider}`),
+              }"
+              type="button"
+              role="option"
+              :aria-selected="allProviderSet.has(group.provider)"
+              @mouseenter="activeIndex = optionIds.indexOf(`${PROVIDER_PREFIX}${group.provider}`)"
+              @click="activate(`${PROVIDER_PREFIX}${group.provider}`)"
+            >
+              <span class="sm-picker__checkbox" aria-hidden="true"><Icon name="check" size="sm" /></span>
+              <span class="sm-picker__option-label">{{ t('settings.secondaryModelAllProviderModels') }}</span>
+            </button>
+            <button
               v-for="option in group.options"
               :key="option.id"
               class="sm-picker__option"
               :class="{
-                'is-selected': selectedSet.has(option.id),
+                'is-selected': isSelected(option.id),
                 'is-active': activeIndex === optionIds.indexOf(option.id),
                 'is-kb-active': activeIndex === optionIds.indexOf(option.id),
               }"
               type="button"
               role="option"
-              :aria-selected="selectedSet.has(option.id)"
+              :aria-selected="isSelected(option.id)"
+              :disabled="isDisabled(option.id)"
               @mouseenter="activeIndex = optionIds.indexOf(option.id)"
               @click="activate(option.id)"
             >
@@ -375,4 +416,8 @@ onUnmounted(() => {
   color: var(--color-text-on-accent);
 }
 .sm-picker__option:disabled.is-selected .sm-picker__checkbox { opacity: 0.7; }
+.sm-picker__option--all .sm-picker__option-label {
+  color: var(--color-text-muted);
+  font-weight: var(--weight-medium);
+}
 </style>

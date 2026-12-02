@@ -113,6 +113,7 @@ const KNOWN_SECONDARY_MODEL_TOML_KEYS = [
   'model',
   'default_effort',
   'follow_main',
+  'providers',
   'rule',
   'models',
 ] as const;
@@ -128,6 +129,9 @@ export function secondaryModelToToml(value: unknown, rawSnake: unknown): unknown
   setDefined(out, 'model', section.model);
   setDefined(out, 'default_effort', section.defaultEffort);
   if (section.followMain === true) out['follow_main'] = true;
+  if (section.providers !== undefined && section.providers.length > 0) {
+    out['providers'] = [...new Set(section.providers)];
+  }
   if (section.rule !== undefined && section.rule.trim().length > 0) out['rule'] = section.rule;
   if (section.models !== undefined) {
     const models: Record<string, SecondaryModelEntry> = {};
@@ -198,11 +202,31 @@ function sectionDefaultModel(section: SecondaryModelConfig): string | undefined 
   return section.model;
 }
 
-export function resolveSubagentModelPool(config: IConfigService): SubagentModelPool | undefined {
+function providerModelAliases(
+  modelCatalog: IProviderCatalogService,
+  providers: readonly string[],
+): string[] {
+  if (providers.length === 0) return [];
+  const wanted = new Set(providers);
+  const out: string[] = [];
+  for (const alias of modelCatalog.aliases()) {
+    const bucket = modelCatalog.lookup(alias)?.spec.provider;
+    if (bucket !== undefined && wanted.has(bucket)) out.push(alias);
+  }
+  return out;
+}
+
+export function resolveSubagentModelPool(
+  config: IConfigService,
+  modelCatalog: IProviderCatalogService,
+): SubagentModelPool | undefined {
   const section = config.get<SecondaryModelConfig | null | undefined>(SECONDARY_MODEL_SECTION);
   if (!section) return undefined;
   const defaultModel = sectionDefaultModel(section);
   const models = normalizeSecondaryModelEntries(section.models);
+  for (const alias of providerModelAliases(modelCatalog, section.providers ?? [])) {
+    if (!Object.hasOwn(models, alias)) models[alias] = UNANNOTATED_ENTRY;
+  }
   if (defaultModel !== undefined && !Object.hasOwn(models, defaultModel)) {
     models[defaultModel] = UNANNOTATED_ENTRY;
   }
@@ -263,10 +287,29 @@ export function assertValidSubagentModelConfig(
   const section = config.get<SecondaryModelConfig | null | undefined>(SECONDARY_MODEL_SECTION);
   if (!section) return;
   assertCoherentSection(section);
+  if (section.providers !== undefined && section.providers.length > 0) {
+    const knownProviders = new Set(modelCatalog.providerIds());
+    for (const alias of modelCatalog.aliases()) {
+      const bucket = modelCatalog.lookup(alias)?.spec.provider;
+      if (bucket !== undefined) knownProviders.add(bucket);
+    }
+    for (const provider of section.providers) {
+      if (!knownProviders.has(provider)) {
+        throw new Error2(
+          ErrorCodes.CONFIG_INVALID,
+          `[secondary_model].providers entry "${provider}" is not a configured provider.`,
+          { details: { section: SECONDARY_MODEL_SECTION, field: 'providers', provider } },
+        );
+      }
+    }
+  }
   const annotations = normalizeSecondaryModelEntries(section.models);
   const defaultModel = sectionDefaultModel(section);
   const named = Object.keys(annotations);
-  if (defaultModel !== undefined && !Object.hasOwn(annotations, defaultModel)) {
+  for (const alias of providerModelAliases(modelCatalog, section.providers ?? [])) {
+    if (!Object.hasOwn(annotations, alias)) named.push(alias);
+  }
+  if (defaultModel !== undefined && !Object.hasOwn(annotations, defaultModel) && !named.includes(defaultModel)) {
     named.push(defaultModel);
   }
   const resolved = new Map<string, Model>();
@@ -274,9 +317,13 @@ export function assertValidSubagentModelConfig(
     try {
       resolved.set(alias, modelCatalog.get(alias));
     } catch (error) {
+      const source =
+        !Object.hasOwn(annotations, alias) && alias !== defaultModel
+          ? '[secondary_model].providers'
+          : '[secondary_model.models]';
       throw new Error2(
         ErrorCodes.CONFIG_INVALID,
-        `[secondary_model.models] entry "${alias}" could not be resolved: ${error instanceof Error ? error.message : String(error)}`,
+        `${source} entry "${alias}" could not be resolved: ${error instanceof Error ? error.message : String(error)}`,
         { cause: error, details: { model: alias } },
       );
     }
@@ -334,7 +381,7 @@ export function resolveSubagentBinding(
 ): SubagentBinding {
   const section = config.get<SecondaryModelConfig | null | undefined>(SECONDARY_MODEL_SECTION);
   assertCoherentSection(section);
-  const pool = resolveSubagentModelPool(config);
+  const pool = resolveSubagentModelPool(config, modelCatalog);
   const inherited: SubagentBinding = {
     model: own.modelAlias,
     thinking: own.thinkingLevel,

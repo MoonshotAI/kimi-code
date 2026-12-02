@@ -29,6 +29,7 @@ function makeHost(options?: {
     defaultModel?: string;
     models?: Record<string, string | { description?: string; effort?: string }>;
     followMain?: boolean;
+    providers?: string[];
     rule?: string;
     defaultEffort?: string;
   };
@@ -131,7 +132,7 @@ describe('handleSecondaryModelCommand', () => {
     await pick(host, 'k2');
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: { defaultModel: 'k2', model: null, followMain: null },
+      secondaryModel: { defaultModel: 'k2', model: null, followMain: null, providers: null },
     });
     expect(host.showStatus.mock.calls[0]![0]).toBe(
       'Subagents now run only on k2. Run /secondary-model follow to reset.',
@@ -154,6 +155,7 @@ describe('handleSecondaryModelCommand', () => {
         defaultModel: 'k2',
         model: null,
         followMain: null,
+        providers: null,
         models: { cheap: null },
       },
     });
@@ -178,6 +180,7 @@ describe('handleSecondaryModelCommand', () => {
         defaultModel: 'k2',
         model: null,
         followMain: null,
+        providers: null,
         models: { cheap: null },
       },
     });
@@ -200,10 +203,39 @@ describe('handleSecondaryModelCommand', () => {
         defaultModel: 'k2',
         model: null,
         followMain: null,
+        providers: null,
         models: { cheap: null },
       },
     });
     expect(host.showStatus.mock.calls[0]![0]).toContain('Replaced 2 other candidates.');
+  });
+
+  it('counts provider-expanded candidates in the picker title and clears providers on replace', async () => {
+    const { host } = makeHost({
+      secondaryModel: {
+        followMain: true,
+        providers: ['test'],
+      },
+    });
+
+    await handleSecondaryModelCommand(host, '');
+    expect(mountedPicker(host).title).toBe(
+      ' Use one model for subagents (replaces 5 candidates and their descriptions)',
+    );
+
+    mountedPicker(host).onSelect({ alias: 'k2' });
+    await vi.waitFor(() => {
+      expect(host.showStatus).toHaveBeenCalled();
+    });
+    expect(host.harness.setConfig).toHaveBeenCalledWith({
+      secondaryModel: {
+        defaultModel: 'k2',
+        model: null,
+        followMain: null,
+        providers: null,
+      },
+    });
+    expect(host.showStatus.mock.calls[0]![0]).toContain('Replaced 4 other candidates.');
   });
 
   it('pre-selects a valid alias argument instead of erroring', async () => {
@@ -315,6 +347,7 @@ describe('handleSecondaryModelCommand', () => {
         defaultModel: 'cheap',
         model: null,
         followMain: null,
+        providers: null,
         models: { k3: null },
         defaultEffort: null,
       },
@@ -330,7 +363,7 @@ describe('handleSecondaryModelCommand', () => {
     await pick(host, 'cheap');
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: { defaultModel: 'cheap', model: null, followMain: null, defaultEffort: null },
+      secondaryModel: { defaultModel: 'cheap', model: null, followMain: null, providers: null, defaultEffort: null },
     });
   });
 
@@ -342,7 +375,7 @@ describe('handleSecondaryModelCommand', () => {
     await pick(host, 'k3');
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: { defaultModel: 'k3', model: null, followMain: null, defaultEffort: null },
+      secondaryModel: { defaultModel: 'k3', model: null, followMain: null, providers: null, defaultEffort: null },
     });
   });
 
@@ -352,7 +385,7 @@ describe('handleSecondaryModelCommand', () => {
     });
     await pick(supported.host, 'cheap');
     expect(supported.host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: { defaultModel: 'cheap', model: null, followMain: null },
+      secondaryModel: { defaultModel: 'cheap', model: null, followMain: null, providers: null },
     });
 
     const undeclared = makeHost({
@@ -360,7 +393,7 @@ describe('handleSecondaryModelCommand', () => {
     });
     await pick(undeclared.host, 'k2');
     expect(undeclared.host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: { defaultModel: 'k2', model: null, followMain: null },
+      secondaryModel: { defaultModel: 'k2', model: null, followMain: null, providers: null },
     });
   });
 });

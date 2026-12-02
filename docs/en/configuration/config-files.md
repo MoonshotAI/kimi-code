@@ -212,6 +212,7 @@ default_model = "kimi-code/kimi-for-coding-highspeed"
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `models` | `table<string, string \| table>` | — | Candidate models with their selection hints and efforts; each key is the alias of a configured [`[models]`](#models) entry, each value a hint string or a `{ description, effort }` inline table |
+| `providers` | `string[]` | — | Add every model currently configured under these providers in [`[models]`](#models) to the candidates, following provider catalog refreshes automatically; an alias also listed in `models` uses its `models` entry |
 | `follow_main` | `boolean` | — | When `true`, the caller's current model is also a candidate; a subagent that picks it inherits the caller's model and thinking effort |
 | `default_model` | `string` | — | One model added to the candidates; on its own, it pins every subagent to that model |
 | `rule` | `string` | — | Overall selection rule, injected into the main agent's context alongside the available model list when there are at least two candidates |
@@ -219,17 +220,30 @@ default_model = "kimi-code/kimi-for-coding-highspeed"
 
 Constraints between the fields:
 
-- The candidates are the `models` keys plus `default_model`; with `follow_main`, the caller's current model joins them.
+- The candidates are the `models` keys, every configured model under `providers`, and `default_model`; with `follow_main`, the caller's current model joins them.
 - `models`: a string value is shorthand for `description` and may be Chinese or English; an empty string lists the alias with no hint. Entries without `effort` are still written as plain strings on save; only entries with an explicit `effort` are written as `{ description = "...", effort = "..." }`.
-- `follow_main`: takes effect only alongside `models` or `default_model`; `follow_main = true` on its own is the same as leaving the section unset.
+- `providers`: expands dynamically to the `[models]` entries under each listed provider ID; when a provider refresh adds or retires models, the available model list updates on the next turn. A provider with no configured models contributes no candidates. Listing one of its models in `models` overrides that model's description or `effort` without copying the whole group.
+- `follow_main`: takes effect only alongside `models`, `providers`, or `default_model`; `follow_main = true` on its own is the same as leaving the section unset.
 - `rule`: not injected while there is only one candidate, because the main agent has nothing to choose between; the rule stays in the configuration and applies again once there are two or more candidates.
-- `default_effort` vs. per-entry `effort`: a per-entry `effort` wins over the section's `default_effort`. Every model named in `models` or as `default_model` must support its effective effort.
+- `default_effort` vs. per-entry `effort`: a per-entry `effort` wins over the section's `default_effort`. Every model named in `models`, expanded from `providers`, or set as `default_model` must support its effective effort.
 
-Pool aliases reference the current `[models]` table: if a provider is later deleted or logged out, or its refreshed model list no longer contains an alias, session startup fails with a configuration error naming the broken alias. Fix or remove the entry to recover. The `[secondary_model]` section itself is never rewritten automatically.
+The following configuration adds every configured model from the Kimi subscription to the candidates and writes a custom hint for one of them:
 
-In the interactive TUI, the [`/secondary-model`](../reference/slash-commands.md) command (alias `/subagent-model`) makes subagents use a single model: run it with no argument or a model alias to open the model selector; picking a model writes `default_model` and removes the other candidates (with their descriptions) and `follow_main`. The picked model's own description and effort, the `rule`, and a compatible `default_effort` are kept; if the new model does not support the configured `default_effort`, it is cleared automatically. When several candidates are configured, the selector title says how many it will replace, and Esc cancels. Run `/secondary-model follow` (synonyms `reset`, `clear`, `off`) to clear the section and follow the primary model.
+```toml
+[secondary_model]
+follow_main = true
+providers = ["managed:kimi-code"]
+rule = "Prefer lightweight models for routine search and summaries, and higher-tier models for complex tasks."
 
-In Desktop or Web settings under "Agent & Sessions → Subagents", the "Available models" multi-select lets you check "Follow main model" (which maps to `follow_main`) together with concrete models. Selected models appear in check order, and each concrete model row lets you edit its description and pick the effective thinking effort (models without Thinking support show "Thinking not supported"; with `[thinking].enabled = false` the effort shows as Off). Removing the last concrete model asks for confirmation ("Switch to following the main model only?") before clearing existing descriptions or rules. When at least two candidates are selected (including "Follow main model" plus one concrete model), the peer "Model selection rule" card lets you add, edit, or clear the rule; with only one candidate, an existing rule is kept but not editable. Changes take effect immediately for the next spawn in the current session, with no restart needed.
+[secondary_model.models]
+"kimi-code/kimi-for-coding-highspeed" = "Fast, good for small edits and summaries."
+```
+
+Pool aliases reference the current `[models]` table: `providers` only expands models that currently exist, so a retired model does not fail on its own. However, session startup fails with a configuration error naming the broken entry if `providers` lists an unconfigured provider ID, or if a provider is later deleted or logged out while `models` or `default_model` still names one of its aliases. Fix or remove the entry to recover. The `[secondary_model]` section itself is never rewritten automatically.
+
+In the interactive TUI, the [`/secondary-model`](../reference/slash-commands.md) command (alias `/subagent-model`) makes subagents use a single model: run it with no argument or a model alias to open the model selector; picking a model writes `default_model` and removes the other candidates (with their descriptions), `providers`, and `follow_main`. The picked model's own description and effort, the `rule`, and a compatible `default_effort` are kept; if the new model does not support the configured `default_effort`, it is cleared automatically. When several candidates are configured, the selector title says how many it will replace, and Esc cancels. Run `/secondary-model follow` (synonyms `reset`, `clear`, `off`) to clear the section and follow the primary model.
+
+In Desktop or Web settings under "Agent & Sessions → Subagents", the "Available models" multi-select lets you check "Follow main model" (which maps to `follow_main`) together with concrete models. Each provider group also has an "All models" option: checking it adds the provider's current and future refreshed models to the candidates, checks and locks every model in that group in the dropdown, and marks the matching rows below as "Included by All models". You can still edit a locked row's description and thinking effort (saved as an override in `models`); unchecking "All models" keeps only the models with a custom description or effort. If an existing `default_effort` is incompatible with any model in the group, checking "All models" clears it. Each concrete model row lets you pick the effective thinking effort (models without Thinking support show "Thinking not supported"; with `[thinking].enabled = false` the effort shows as Off). Removing the last concrete model asks for confirmation ("Switch to following the main model only?") before clearing existing descriptions or rules. When at least two candidates are selected (including "Follow main model" plus one concrete model), the peer "Model selection rule" card lets you add, edit, or clear the rule; with only one candidate, an existing rule is kept but not editable. Changes take effect immediately for the next spawn in the current session, with no restart needed.
 
 Once a pool is configured, subagents only run on the candidates, and the main agent must name one through the `model` parameter of `Agent`, `AgentSwarm` (with `items`), and `TowerSpawn` (workers) for every new subagent; Tower reviewers may omit `model` and then inherit Tower's current model. The available models are injected into context via a system reminder, with the caller's current model marked `(your current model)`, per-entry efforts marked `[effort: ...]`, and `rule` appended under `Selection rule:`, keeping tool definitions static when `[secondary_model]` changes mid-session. With `follow_main`, the list is announced again after the main model switches. Pool keys can only reference configured [`[models]`](#models) entries. The `kimi-code/*` aliases below are provisioned by `/login`:
 
@@ -296,8 +310,8 @@ Note the asymmetry between the main agent and pool-bound subagents: for the main
 ::: warning Note
 Configuration errors fail loudly instead of falling back silently. Session creation, resume, and fork all fail at startup when:
 
-- `default_model` or a `models` key does not resolve to a configured [`[models]`](#models) entry.
-- A model named in `models` or as `default_model` does not support its effective effort (the entry's `effort`, otherwise `default_effort`).
+- `default_model` or a `models` key does not resolve to a configured [`[models]`](#models) entry, or `providers` lists an unconfigured provider ID.
+- A model named in `models`, expanded from `providers`, or set as `default_model` does not support its effective effort (the entry's `effort`, otherwise `default_effort`).
 
 The same checks run when a spawn binds a model, so a configuration changed mid-session fails that spawn instead of passing an unsupported effort through.
 :::

@@ -323,6 +323,8 @@ export default {
   secondaryModelSection: '子智能体',
   secondaryModelCandidates: '可选模型',
   secondaryModelFollowMain: '跟随主模型',
+  secondaryModelAllProviderModels: '全部模型',
+  secondaryModelProviderLocked: '随全部模型选中',
   secondaryModelFollowPlusCount: '跟随主模型 +{count}',
   secondaryModelSelectedCount: '已选 {count} 个模型',
   secondaryModelHintFollowOnly: '子智能体使用与主会话相同的模型',

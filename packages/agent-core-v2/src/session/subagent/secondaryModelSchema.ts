@@ -22,6 +22,7 @@ export const SecondaryModelConfigSchema = z.object({
   model: z.string().min(1).optional(),
   defaultEffort: z.string().optional(),
   followMain: z.boolean().optional(),
+  providers: z.array(z.string().min(1)).optional(),
   rule: z.string().optional(),
 });
 
@@ -33,6 +34,7 @@ export const SecondaryModelConfigPatchSchema = z.object({
   model: z.string().min(1).nullable().optional(),
   defaultEffort: z.string().nullable().optional(),
   followMain: z.boolean().nullable().optional(),
+  providers: z.array(z.string().min(1)).nullable().optional(),
   rule: z.string().nullable().optional(),
 });
 
@@ -73,8 +75,14 @@ export function mergeSecondaryModelPatch(
     const next =
       key === 'models' && isPlainObject(value)
         ? mergeSecondaryModelEntries(out['models'], value)
-        : value;
-    if (next === null || next === undefined) {
+        : key === 'providers' && Array.isArray(value)
+          ? [...new Set(value)]
+          : value;
+    if (
+      next === null ||
+      next === undefined ||
+      (key === 'providers' && Array.isArray(next) && next.length === 0)
+    ) {
       delete out[key];
     } else {
       out[key] = next;

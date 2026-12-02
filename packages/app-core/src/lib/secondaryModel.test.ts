@@ -11,12 +11,14 @@ describe('readSecondaryModelSelection', () => {
   it('maps an unconfigured section to follow-main only', () => {
     expect(readSecondaryModelSelection(undefined)).toEqual({
       followMain: true,
+      allProviders: [],
       items: [],
       rule: '',
       defaultEffort: '',
     });
     expect(readSecondaryModelSelection(null)).toEqual({
       followMain: true,
+      allProviders: [],
       items: [],
       rule: '',
       defaultEffort: '',
@@ -26,6 +28,7 @@ describe('readSecondaryModelSelection', () => {
   it('maps a lone default_model or legacy model to one selected concrete model', () => {
     expect(readSecondaryModelSelection({ defaultModel: 'kimi/k2', defaultEffort: 'low' })).toEqual({
       followMain: false,
+      allProviders: [],
       items: [{ alias: 'kimi/k2', description: '', effort: '' }],
       rule: '',
       defaultEffort: 'low',
@@ -44,11 +47,38 @@ describe('readSecondaryModelSelection', () => {
       }),
     ).toEqual({
       followMain: true,
+      allProviders: [],
       items: [
         { alias: 'a', description: 'fast', effort: '' },
         { alias: 'b', description: 'smart', effort: 'high' },
       ],
       rule: 'Cost first',
+      defaultEffort: '',
+    });
+  });
+
+  it('expands providers from groups and marks provider-covered items as locked', () => {
+    const groups = [
+      { provider: 'acme', options: [{ id: 'acme/fast' }, { id: 'acme/smart' }] },
+      { provider: 'other', options: [{ id: 'other/plain' }] },
+    ];
+    expect(
+      readSecondaryModelSelection(
+        {
+          providers: ['acme', 'missing-provider'],
+          models: { 'acme/smart': { description: 'hard', effort: 'high' }, solo: 'standalone' },
+        },
+        groups,
+      ),
+    ).toEqual({
+      followMain: false,
+      allProviders: ['acme', 'missing-provider'],
+      items: [
+        { alias: 'acme/smart', description: 'hard', effort: 'high', providerLocked: true },
+        { alias: 'solo', description: 'standalone', effort: '' },
+        { alias: 'acme/fast', description: '', effort: '', providerLocked: true },
+      ],
+      rule: '',
       defaultEffort: '',
     });
   });
@@ -114,6 +144,46 @@ describe('buildSecondaryModelConfig', () => {
       models: { b: 'smart', a: { effort: 'high' } },
     });
   });
+
+  it('persists providers without snapshotting unannotated provider-locked items', () => {
+    expect(
+      buildSecondaryModelConfig({
+        followMain: true,
+        allProviders: ['acme', 'acme'],
+        items: [
+          { alias: 'acme/fast', description: '', effort: '', providerLocked: true },
+          { alias: 'acme/smart', description: 'hard', effort: 'high', providerLocked: true },
+        ],
+        rule: 'Cost first',
+      }),
+    ).toEqual({
+      followMain: true,
+      providers: ['acme'],
+      rule: 'Cost first',
+      models: { 'acme/smart': { description: 'hard', effort: 'high' } },
+    });
+  });
+
+  it('omits defaultModel and empty models when only providers are selected without follow-main', () => {
+    expect(
+      buildSecondaryModelConfig({
+        followMain: false,
+        allProviders: ['acme'],
+        items: [{ alias: 'acme/fast', description: '', effort: '', providerLocked: true }],
+      }),
+    ).toEqual({ providers: ['acme'] });
+
+    expect(
+      buildSecondaryModelConfig({
+        followMain: false,
+        allProviders: ['acme'],
+        items: [
+          { alias: 'acme/fast', description: '', effort: '', providerLocked: true },
+          { alias: 'acme/smart', description: 'hard', effort: '', providerLocked: true },
+        ],
+      }),
+    ).toEqual({ defaultModel: 'acme/smart', providers: ['acme'], models: { 'acme/smart': 'hard' } });
+  });
 });
 
 describe('secondaryModel entries', () => {
@@ -160,5 +230,21 @@ describe('toSecondaryModelConfigPatch', () => {
         { followMain: true, models: { a: 'fast', b: '' } },
       ),
     ).toEqual({ defaultModel: null, followMain: true, models: { a: 'fast', b: '' } });
+  });
+
+  it('patches providers and clears dropped provider selections with null', () => {
+    expect(
+      toSecondaryModelConfigPatch(
+        { followMain: true, providers: ['acme'], models: { a: '' } },
+        { followMain: true, models: { a: '' } },
+      ),
+    ).toEqual({ followMain: true, providers: null, models: { a: '' } });
+
+    expect(
+      toSecondaryModelConfigPatch(
+        { followMain: true, providers: ['acme'] },
+        { followMain: true, providers: ['other'] },
+      ),
+    ).toEqual({ followMain: true, providers: ['other'] });
   });
 });

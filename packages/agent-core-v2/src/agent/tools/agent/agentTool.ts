@@ -242,7 +242,7 @@ export class SubagentTool implements ISubagentTool {
   private anySubagentModelSupports(
     supports: (capabilities: ModelCapability | undefined) => boolean,
   ): boolean {
-    const pool = resolveSubagentModelPool(this.config);
+    const pool = resolveSubagentModelPool(this.config, this.modelCatalog);
     const callerCandidate = pool === undefined || pool.followMain === true;
     if (callerCandidate && supports(this.loop.getModelCapabilities())) return true;
     if (pool === undefined) return false;

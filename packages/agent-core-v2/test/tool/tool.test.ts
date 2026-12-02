@@ -71,6 +71,7 @@ import type { Event2 } from '#/app/event/event2';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
 import { IWebSearchProviderService } from '#/app/auth/webSearch/webSearch';
+import { MODELS_SECTION } from '#/app/kosongConfig/configSection';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { normalizeAgentProfile, type AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
@@ -1489,6 +1490,59 @@ describe('subagent models reminder', () => {
 
     await runTurn('turn 4');
     expect(subagentModelReminders()).toHaveLength(3);
+  });
+
+  it('re-announces provider-expanded candidates when the model catalog changes', async () => {
+    ctx = createTestAgent(modelProviderServices(modelCatalogResolving('mock-model')), {
+      initialConfig: {
+        secondaryModel: {
+          providers: ['test-provider'],
+          rule: 'Prefer fast models.',
+        },
+        models: { 'provider/fast': POOL_MODEL_ENTRIES['provider/fast'] },
+      },
+    });
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+
+    await runTurn('turn 1');
+    expect(subagentModelReminders()).toEqual([
+      [
+        '<system-reminder>',
+        'Available subagent models (pass one via model for every new subagent):',
+        '- mock-model (your current model)',
+        '- provider/fast',
+        '',
+        'Selection rule:',
+        'Prefer fast models.',
+        '</system-reminder>',
+      ].join('\n'),
+    ]);
+
+    const config = ctx.get(IConfigService) as StubConfigService;
+    const mainRecord = ctx.get(IProviderCatalogService).getModelRecord('mock-model')!;
+    await config.replace(MODELS_SECTION, { 'mock-model': mainRecord, ...POOL_MODEL_ENTRIES });
+    await runTurn('turn 2');
+    expect(subagentModelReminders()[1]).toBe(
+      [
+        '<system-reminder>',
+        'The available subagent models changed; the list below replaces any earlier subagent model list.',
+        '',
+        'Available subagent models (pass one via model for every new subagent):',
+        '- mock-model (your current model)',
+        '- provider/fast',
+        '- provider/smart',
+        '',
+        'Selection rule:',
+        'Prefer fast models.',
+        '</system-reminder>',
+      ].join('\n'),
+    );
+
+    await config.replace(MODELS_SECTION, {});
+    await runTurn('turn 3');
+    expect(subagentModelReminders()[2]).toBe(
+      '<system-reminder>\nThe subagent model list was withdrawn: no [secondary_model] pool is configured now. Omit the model parameter; subagents inherit your model.\n</system-reminder>',
+    );
   });
 
   it('skips leaf profiles that have no active subagent-spawning tools', async () => {

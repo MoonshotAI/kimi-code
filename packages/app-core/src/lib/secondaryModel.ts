@@ -2,14 +2,21 @@ import type { AppConfig, SecondaryModelConfigPatch, SecondaryModelEntry } from '
 
 export type SecondaryModelConfig = NonNullable<AppConfig['secondaryModel']>;
 
+export interface SecondaryModelProviderGroup {
+  provider: string;
+  options: ReadonlyArray<{ id: string }>;
+}
+
 export interface SecondaryModelSelectionItem {
   alias: string;
   description: string;
   effort: string;
+  providerLocked?: boolean;
 }
 
 export interface SecondaryModelSelection {
   followMain: boolean;
+  allProviders: string[];
   items: SecondaryModelSelectionItem[];
   rule: string;
   defaultEffort: string;
@@ -17,12 +24,23 @@ export interface SecondaryModelSelection {
 
 export function readSecondaryModelSelection(
   config: AppConfig['secondaryModel'],
+  groups: readonly SecondaryModelProviderGroup[] = [],
 ): SecondaryModelSelection {
-  if (!config) return { followMain: true, items: [], rule: '', defaultEffort: '' };
-  const items = Object.entries(config.models ?? {}).map(([alias, raw]) => ({
-    alias,
-    ...readSecondaryModelEntry(raw),
-  }));
+  const allProviders = [...new Set(config?.providers ?? [])];
+  const lockedProviders = new Set(allProviders);
+  const providerAliases = new Set<string>();
+  for (const group of groups) {
+    if (!lockedProviders.has(group.provider)) continue;
+    for (const option of group.options) providerAliases.add(option.id);
+  }
+  if (!config) return { followMain: true, allProviders, items: [], rule: '', defaultEffort: '' };
+  const items: SecondaryModelSelectionItem[] = Object.entries(config.models ?? {}).map(
+    ([alias, raw]) => ({
+      alias,
+      ...readSecondaryModelEntry(raw),
+      ...(providerAliases.has(alias) ? { providerLocked: true } : {}),
+    }),
+  );
   const lone = config.defaultModel ?? (config.models === undefined ? config.model : undefined);
   if (lone !== undefined) {
     const index = items.findIndex((item) => item.alias === lone);
@@ -30,11 +48,23 @@ export function readSecondaryModelSelection(
       const [item] = items.splice(index, 1);
       items.unshift(item!);
     } else if (index === -1) {
-      items.unshift({ alias: lone, description: '', effort: '' });
+      items.unshift({
+        alias: lone,
+        description: '',
+        effort: '',
+        ...(providerAliases.has(lone) ? { providerLocked: true } : {}),
+      });
+    }
+  }
+  const listed = new Set(items.map((item) => item.alias));
+  for (const alias of providerAliases) {
+    if (!listed.has(alias)) {
+      items.push({ alias, description: '', effort: '', providerLocked: true });
     }
   }
   return {
-    followMain: items.length === 0 || config.followMain === true,
+    followMain: (items.length === 0 && allProviders.length === 0) || config.followMain === true,
+    allProviders,
     items,
     rule: config.rule ?? '',
     defaultEffort: config.defaultEffort ?? '',
@@ -43,23 +73,34 @@ export function readSecondaryModelSelection(
 
 export function buildSecondaryModelConfig(selection: {
   followMain: boolean;
-  items: ReadonlyArray<{ alias: string; description?: string; effort?: string }>;
+  allProviders?: readonly string[];
+  items: ReadonlyArray<{
+    alias: string;
+    description?: string;
+    effort?: string;
+    providerLocked?: boolean;
+  }>;
   rule?: string;
   defaultEffort?: string;
 }): SecondaryModelConfig | null {
-  if (selection.items.length === 0) return null;
+  const allProviders = [...new Set(selection.allProviders ?? [])];
+  if (selection.items.length === 0 && allProviders.length === 0) return null;
   const config: SecondaryModelConfig = {};
+  const models: Record<string, SecondaryModelEntry> = {};
+  for (const item of selection.items) {
+    const entry = serializeSecondaryModelEntry(item);
+    if (item.providerLocked === true && entry === '') continue;
+    models[item.alias] = entry;
+  }
   if (selection.followMain) {
     config.followMain = true;
   } else {
-    config.defaultModel = selection.items[0]!.alias;
+    const firstExplicit = selection.items.find((item) => Object.hasOwn(models, item.alias));
+    if (firstExplicit !== undefined) config.defaultModel = firstExplicit.alias;
   }
   if (selection.defaultEffort) config.defaultEffort = selection.defaultEffort;
-  const models: Record<string, SecondaryModelEntry> = {};
-  for (const item of selection.items) {
-    models[item.alias] = serializeSecondaryModelEntry(item);
-  }
-  config.models = models;
+  if (allProviders.length > 0) config.providers = allProviders;
+  if (Object.keys(models).length > 0 || allProviders.length === 0) config.models = models;
   const rule = selection.rule?.trim();
   if (rule) config.rule = rule;
   return config;
@@ -103,6 +144,7 @@ export function toSecondaryModelConfigPatch(
     defaultModel: scalarPatch(next.defaultModel, current?.defaultModel),
     defaultEffort: scalarPatch(next.defaultEffort, current?.defaultEffort),
     followMain: scalarPatch(next.followMain, current?.followMain),
+    providers: scalarPatch(next.providers, current?.providers),
     rule: scalarPatch(next.rule, current?.rule),
   };
   if (next.models !== undefined) {

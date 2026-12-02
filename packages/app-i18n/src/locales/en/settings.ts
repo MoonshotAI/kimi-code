@@ -323,6 +323,8 @@ export default {
   secondaryModelSection: 'Subagents',
   secondaryModelCandidates: 'Available models',
   secondaryModelFollowMain: 'Follow main model',
+  secondaryModelAllProviderModels: 'All models',
+  secondaryModelProviderLocked: 'Included by All models',
   secondaryModelFollowPlusCount: 'Follow main model +{count}',
   secondaryModelSelectedCount: '{count} models selected',
   secondaryModelHintFollowOnly: 'Subagents use the same model as the main session',

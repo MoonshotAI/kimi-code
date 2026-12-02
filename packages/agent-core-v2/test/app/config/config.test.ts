@@ -2151,6 +2151,11 @@ describe('subagent config section', () => {
   function catalogOf(...aliases: string[]): IProviderCatalogService {
     return {
       aliases: () => aliases,
+      providerIds: () => [...new Set(aliases.map((alias) => alias.split('/')[0]!))],
+      lookup: (alias: string) =>
+        aliases.includes(alias)
+          ? { id: alias, spec: { provider: alias.split('/')[0]!, name: alias } }
+          : undefined,
       get: (alias: string) => ({
         id: alias,
         spec: { provider: 'test', name: alias, capability: { thinking: true } },
@@ -2299,7 +2304,7 @@ describe('subagent config section', () => {
       model: 'provider/fast',
       defaultEffort: 'low',
     });
-    expect(resolveSubagentModelPool(config)).toEqual({
+    expect(resolveSubagentModelPool(config, EMPTY_CATALOG)).toEqual({
       models: { 'provider/fast': { description: '' } },
     });
     expect(resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/fast')).toEqual({
@@ -2490,7 +2495,7 @@ describe('subagent config section', () => {
       '[secondary_model]\nfollow_main = true\n\n[secondary_model.models]\n"provider/fast" = "fast and cheap"\n',
     );
 
-    expect(resolveSubagentModelPool(following.config)).toEqual({
+    expect(resolveSubagentModelPool(following.config, EMPTY_CATALOG)).toEqual({
       followMain: true,
       models: { 'provider/fast': { description: 'fast and cheap' } },
     });
@@ -2526,7 +2531,7 @@ describe('subagent config section', () => {
       '[secondary_model]\ndefault_model = "provider/smart"\n\n[secondary_model.models]\n"provider/fast" = "fast and cheap"\n',
     );
 
-    expect(resolveSubagentModelPool(config)).toEqual({
+    expect(resolveSubagentModelPool(config, EMPTY_CATALOG)).toEqual({
       models: {
         'provider/fast': { description: 'fast and cheap' },
         'provider/smart': { description: '' },
@@ -2590,6 +2595,85 @@ describe('subagent config section', () => {
     await config.set(SECONDARY_MODEL_SECTION, null);
     expect(config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toBeUndefined();
     expect(await readToml()).not.toContain('secondary_model');
+
+    disposables.dispose();
+  });
+
+  it('expands secondary_model.providers from the catalog and lets explicit entries win', async () => {
+    const own = { modelAlias: 'acme/main', thinkingLevel: 'medium' };
+    const { config, disposables } = await createConfig(
+      {},
+      [
+        '[secondary_model]',
+        'follow_main = true',
+        'providers = ["acme", "other"]',
+        'rule = "Prefer fast models."',
+        '',
+        '[secondary_model.models]',
+        '"acme/smart" = { description = "hard tasks", effort = "high" }',
+        '"solo/extra" = "standalone"',
+        '',
+      ].join('\n'),
+    );
+    const catalog = catalogOf('acme/fast', 'other/plus', 'acme/smart');
+
+    expect(resolveSubagentModelPool(config, catalog)).toEqual({
+      followMain: true,
+      rule: 'Prefer fast models.',
+      models: {
+        'acme/smart': { description: 'hard tasks', effort: 'high' },
+        'solo/extra': { description: 'standalone' },
+        'acme/fast': { description: '' },
+        'other/plus': { description: '' },
+      },
+    });
+    expect(resolveSubagentBinding(config, catalog, own, 'acme/fast')).toEqual({
+      model: 'acme/fast',
+      thinking: undefined,
+      modelSource: 'secondary_pool',
+    });
+    expect(resolveSubagentBinding(config, catalog, own, 'acme/smart')).toEqual({
+      model: 'acme/smart',
+      thinking: 'high',
+      modelSource: 'secondary_pool',
+    });
+    expect(() => resolveSubagentBinding(config, catalog, own, 'missing/nope')).toThrow(
+      'Available models: acme/main, acme/smart, solo/extra, acme/fast, other/plus.',
+    );
+
+    disposables.dispose();
+  });
+
+  it('round-trips secondary_model.providers to TOML and merges provider patches', async () => {
+    const { config, storage, disposables } = await createConfig(
+      {},
+      '[secondary_model]\nfollow_main = true\nproviders = ["acme"]\n',
+    );
+    const readToml = async () => new TextDecoder().decode(await storage.read('', 'config.toml'));
+
+    expect(config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
+      followMain: true,
+      providers: ['acme'],
+    });
+
+    await config.set(SECONDARY_MODEL_SECTION, { providers: ['other', 'other', 'acme'] });
+    expect(config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
+      followMain: true,
+      providers: ['other', 'acme'],
+    });
+    expect(await readToml()).toContain('providers = [ "other", "acme" ]');
+
+    await config.set(SECONDARY_MODEL_SECTION, { providers: [] });
+    expect(config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
+      followMain: true,
+    });
+    expect(await readToml()).not.toContain('providers');
+
+    await config.set(SECONDARY_MODEL_SECTION, { providers: ['acme'] });
+    await config.set(SECONDARY_MODEL_SECTION, { providers: null });
+    expect(config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
+      followMain: true,
+    });
 
     disposables.dispose();
   });

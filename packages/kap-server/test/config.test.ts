@@ -248,6 +248,25 @@ describe('server-v2 /api/v1/config', () => {
     });
   });
 
+  it('POST { secondary_model } preserves underscores in providers entries and deletes providers with null', async () => {
+    await boot();
+    await patchConfig({
+      secondary_model: {
+        follow_main: true,
+        providers: ['managed:kimi-code', 'my_provider'],
+      },
+    });
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+    expect((await getConfig()).secondary_model).toEqual({
+      followMain: true,
+      providers: ['managed:kimi-code', 'my_provider'],
+    });
+
+    await patchConfig({ secondary_model: { providers: null } });
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+    expect((await getConfig()).secondary_model).toEqual({ followMain: true });
+  });
+
   it('POST { providers } converts fields of a provider id colliding with a map-valued key', async () => {
     await boot();
     await patchConfig({

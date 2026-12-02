@@ -8,12 +8,14 @@ let app: App | null = null;
 let host: HTMLDivElement;
 let followToggles: number;
 let modelToggles: string[];
+let providerToggles: string[];
 
 beforeEach(() => {
   host = document.createElement('div');
   document.body.append(host);
   followToggles = 0;
   modelToggles = [];
+  providerToggles = [];
   Element.prototype.scrollIntoView = vi.fn();
 });
 
@@ -24,7 +26,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function mount(options?: { followMain?: boolean; followDisabled?: boolean; selected?: string[] }): void {
+function mount(options?: {
+  followMain?: boolean;
+  followDisabled?: boolean;
+  selected?: string[];
+  allProviders?: string[];
+}): void {
   const followMain = options?.followMain ?? true;
   const selected = options?.selected ?? [];
   app = createApp({
@@ -34,6 +41,7 @@ function mount(options?: { followMain?: boolean; followDisabled?: boolean; selec
         followMain,
         followDisabled: options?.followDisabled ?? false,
         selected,
+        allProviders: options?.allProviders ?? [],
         groups: [
           {
             provider: 'acme',
@@ -47,6 +55,7 @@ function mount(options?: { followMain?: boolean; followDisabled?: boolean; selec
           followToggles += 1;
         },
         onToggleModel: (alias: string) => modelToggles.push(alias),
+        onToggleProvider: (provider: string) => providerToggles.push(provider),
       }),
   });
   app.use(createKimiI18n({ locale: 'zh' }));
@@ -104,6 +113,8 @@ describe('SecondaryModelPicker multi-select', () => {
     expect(followToggles).toBe(0);
 
     await key('ArrowDown');
+    expect(option('全部模型').classList.contains('is-kb-active')).toBe(true);
+    await key('ArrowDown');
     expect(option('Alpha').classList.contains('is-kb-active')).toBe(true);
   });
 
@@ -123,5 +134,36 @@ describe('SecondaryModelPicker multi-select', () => {
 
     await key('Escape');
     expect(document.querySelector('.sm-picker__menu')).toBeNull();
+  });
+
+  it('toggles all provider models and locks individual options while selected', async () => {
+    mount({ followMain: true, selected: [], allProviders: [] });
+    await openMenu();
+
+    option('全部模型').click();
+    await nextTick();
+    expect(providerToggles).toEqual(['acme']);
+  });
+
+  it('skips locked provider models in keyboard navigation and ignores clicks on them', async () => {
+    mount({ followMain: false, selected: ['a', 'b'], allProviders: ['acme'] });
+    await openMenu();
+
+    const all = option('全部模型');
+    expect(all.getAttribute('aria-selected')).toBe('true');
+    expect(all.classList.contains('is-kb-active')).toBe(true);
+    expect(option('Alpha').disabled).toBe(true);
+    expect(option('Alpha').getAttribute('aria-selected')).toBe('true');
+    expect(option('Beta').disabled).toBe(true);
+
+    option('Alpha').click();
+    await nextTick();
+    expect(modelToggles).toEqual([]);
+
+    await key('ArrowDown');
+    expect(option('跟随主模型').classList.contains('is-kb-active')).toBe(true);
+
+    await key('End');
+    expect(all.classList.contains('is-kb-active')).toBe(true);
   });
 });

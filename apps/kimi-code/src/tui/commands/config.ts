@@ -266,8 +266,9 @@ export async function handleSecondaryModelCommand(host: SlashCommandHost, args: 
     host.showError(`Unknown model alias: ${alias}`);
     return;
   }
-  const secondary = (await host.harness.getConfig()).secondaryModel;
-  const candidates = configuredSecondaryCandidates(secondary);
+  const config = await host.harness.getConfig();
+  const secondary = config.secondaryModel;
+  const candidates = configuredSecondaryCandidates(secondary, models, config.defaultProvider);
   const candidateCount = candidates.length + (secondary?.followMain === true ? 1 : 0);
   const current = candidateCount === 1 ? (candidates[0] ?? '') : '';
   const title =
@@ -755,10 +756,23 @@ function secondaryEffortSupported(model: ModelAlias | undefined, effort: string)
 
 type SecondaryModelSetting = Awaited<ReturnType<SlashCommandHost['harness']['getConfig']>>['secondaryModel'];
 
-function configuredSecondaryCandidates(secondary: SecondaryModelSetting): string[] {
+function configuredSecondaryCandidates(
+  secondary: SecondaryModelSetting,
+  availableModels: Record<string, ModelAlias>,
+  defaultProvider?: string,
+): string[] {
   const aliases = Object.keys(secondary?.models ?? {});
   const lone = secondary?.defaultModel ?? (secondary?.models === undefined ? secondary?.model : undefined);
-  return lone === undefined || aliases.includes(lone) ? aliases : [lone, ...aliases];
+  const explicit = lone === undefined || aliases.includes(lone) ? aliases : [lone, ...aliases];
+  if (secondary?.providers === undefined || secondary.providers.length === 0) return explicit;
+  const wanted = new Set(secondary.providers);
+  const listed = new Set(explicit);
+  const expanded = Object.entries(availableModels)
+    .filter(
+      ([alias, model]) => !listed.has(alias) && wanted.has(model.provider ?? defaultProvider ?? ''),
+    )
+    .map(([alias]) => alias);
+  return [...explicit, ...expanded];
 }
 
 async function performSecondaryModelSave(host: SlashCommandHost, alias: string): Promise<void> {
@@ -778,12 +792,14 @@ async function performSecondaryModelSave(host: SlashCommandHost, alias: string):
       defaultModel: string;
       model: null;
       followMain: null;
+      providers: null;
       models?: Record<string, null>;
       defaultEffort?: null;
     } = {
       defaultModel: alias,
       model: null,
       followMain: null,
+      providers: null,
     };
     if (Object.keys(removedEntries).length > 0) patch.models = removedEntries;
     const effort = secondary?.defaultEffort;
@@ -793,8 +809,9 @@ async function performSecondaryModelSave(host: SlashCommandHost, alias: string):
       clearedEffort = effort;
     }
     replacedCount =
-      configuredSecondaryCandidates(secondary).filter((candidate) => candidate !== alias).length +
-      (secondary?.followMain === true ? 1 : 0);
+      configuredSecondaryCandidates(secondary, host.state.appState.availableModels, config.defaultProvider).filter(
+        (candidate) => candidate !== alias,
+      ).length + (secondary?.followMain === true ? 1 : 0);
     await host.harness.setConfig({ secondaryModel: patch });
   } catch (error) {
     host.showError(`Failed to save secondary model: ${formatErrorMessage(error)}`);

@@ -38,25 +38,26 @@ function mount(
   thinkingDisabled = false,
 ) {
   const config = ref<AppConfig['secondaryModel']>(initialConfig);
+  const groups = ref([
+    {
+      provider: 'managed:kimi-code',
+      options: [
+        { id: 'kimi/highspeed', label: 'Kimi Highspeed' },
+        { id: 'kimi/k2', label: 'Kimi K2' },
+      ],
+    },
+    {
+      provider: 'acme',
+      options: [{ id: 'acme/plain', label: 'Plain Model' }],
+    },
+  ]);
   app = createApp({
     render: () =>
       h(SecondaryModelSettings, {
         config: config.value,
         defaultModel,
         thinkingDisabled,
-        groups: [
-          {
-            provider: 'managed:kimi-code',
-            options: [
-              { id: 'kimi/highspeed', label: 'Kimi Highspeed' },
-              { id: 'kimi/k2', label: 'Kimi K2' },
-            ],
-          },
-          {
-            provider: 'acme',
-            options: [{ id: 'acme/plain', label: 'Plain Model' }],
-          },
-        ],
+        groups: groups.value,
         modelInfoById: {
           'kimi/highspeed': {
             capabilities: ['thinking'],
@@ -79,7 +80,7 @@ function mount(
   });
   app.use(createKimiI18n({ locale: 'zh' }));
   app.mount(host);
-  return { config };
+  return { config, groups };
 }
 
 function buttonWithText(label: string, root: ParentNode = host): HTMLButtonElement {
@@ -105,10 +106,15 @@ async function openDropdown(): Promise<void> {
   await nextTick();
 }
 
-function menuOption(label: string): HTMLButtonElement {
+function menuOption(label: string, index = 0): HTMLButtonElement {
   const menu = document.body.querySelector('.sm-picker__menu');
   if (!menu) throw new Error('Dropdown menu is not open');
-  return buttonWithText(label, menu);
+  const matches = [...menu.querySelectorAll<HTMLButtonElement>('button')].filter(
+    (element) => element.textContent?.trim() === label,
+  );
+  const match = matches[index];
+  if (!match) throw new Error(`Missing menu option ${label} at ${index}`);
+  return match;
 }
 
 function pointerEvent(type: string, x = 0, y = 0, bubbles = true): Event {
@@ -535,5 +541,126 @@ describe('SecondaryModelSettings config preservation', () => {
     );
     expect(source).not.toMatch(/import\s+['"]\.\/settings-common\.css['"]/);
     expect(source).toContain('<style scoped src="./settings-common.css"></style>');
+  });
+});
+
+describe('SecondaryModelSettings provider all-models', () => {
+  it('selects all provider models without snapshotting them, locks removal, and keeps overrides on uncheck', async () => {
+    mount(undefined);
+    await openDropdown();
+    menuOption('全部模型', 0).click();
+    await nextTick();
+
+    expect(updates.at(-1)).toEqual({
+      followMain: true,
+      providers: ['managed:kimi-code'],
+    });
+    expect(trigger().textContent).toContain('跟随主模型 +2');
+    expect(menuOption('Kimi Highspeed').disabled).toBe(true);
+    expect(menuOption('Kimi K2').disabled).toBe(true);
+
+    const highspeedRow = modelRow('Kimi Highspeed');
+    expect(highspeedRow.textContent).toContain('随全部模型选中');
+    expect(highspeedRow.querySelector('button[aria-label="移除"]')).toBeNull();
+    expect(modelRow('Kimi K2').querySelector('button[aria-label="移除"]')).toBeNull();
+
+    trigger().click();
+    await nextTick();
+    highspeedRow.querySelector<HTMLElement>('.sm-second')!.click();
+    await nextTick();
+    const textarea = highspeedRow.querySelector<HTMLTextAreaElement>('textarea')!;
+    textarea.value = '快速任务';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    buttonWithText('保存', highspeedRow).click();
+    await nextTick();
+
+    expect(updates.at(-1)).toEqual({
+      followMain: true,
+      providers: ['managed:kimi-code'],
+      models: { 'kimi/highspeed': '快速任务' },
+    });
+
+    await openDropdown();
+    menuOption('全部模型', 0).click();
+    await nextTick();
+    expect(updates.at(-1)).toEqual({
+      followMain: true,
+      models: { 'kimi/highspeed': '快速任务' },
+    });
+    expect(menuOption('Kimi Highspeed').disabled).toBe(false);
+    expect(host.querySelectorAll('.sm-model-row .sm-name')).toHaveLength(2);
+    expect(modelRow('Kimi Highspeed').querySelector('button[aria-label="移除"]')).not.toBeNull();
+  });
+
+  it('clears an incompatible defaultEffort when selecting all models of a provider', async () => {
+    mount({
+      defaultModel: 'kimi/k2',
+      defaultEffort: 'max',
+      models: { 'kimi/k2': '' },
+    });
+    await openDropdown();
+    menuOption('全部模型', 1).click();
+    await nextTick();
+
+    expect(updates.at(-1)).toEqual({
+      defaultModel: 'kimi/k2',
+      providers: ['acme'],
+      models: { 'kimi/k2': '' },
+    });
+  });
+
+  it('re-expands locked rows when the provider group gains a model without emitting config', async () => {
+    const { groups } = mount({ followMain: true, providers: ['managed:kimi-code'] });
+    expect(host.querySelectorAll('.sm-model-row .sm-name')).toHaveLength(3);
+
+    groups.value = [
+      {
+        ...groups.value[0]!,
+        options: [...groups.value[0]!.options, { id: 'kimi/new', label: 'Kimi New' }],
+      },
+      groups.value[1]!,
+    ];
+    await nextTick();
+
+    expect(host.querySelectorAll('.sm-model-row .sm-name')).toHaveLength(4);
+    expect(modelRow('Kimi New').textContent).toContain('随全部模型选中');
+    expect(updates).toHaveLength(0);
+  });
+
+  it('allows unchecking follow-main when providers are selected', async () => {
+    mount({ followMain: true, providers: ['acme'] });
+    await openDropdown();
+    expect(menuOption('跟随主模型').disabled).toBe(false);
+    menuOption('跟随主模型').click();
+    await nextTick();
+
+    expect(updates.at(-1)).toEqual({ providers: ['acme'] });
+    expect(trigger().textContent).toContain('Plain Model');
+  });
+});
+
+describe('SecondaryModelSettings provider all-models confirmation', () => {
+  it('prompts before clearing the last provider selection when a selection rule exists', async () => {
+    mount({ providers: ['acme'], rule: 'Cost first' });
+    await openDropdown();
+    menuOption('全部模型', 1).click();
+    await vi.waitFor(() => {
+      expect(useConfirmDialog().current.value).not.toBeNull();
+    });
+    expect(updates).toHaveLength(0);
+
+    useConfirmDialog().settle(false);
+    await nextTick();
+    expect(updates).toHaveLength(0);
+    expect(menuOption('全部模型', 1).getAttribute('aria-selected')).toBe('true');
+
+    menuOption('全部模型', 1).click();
+    await vi.waitFor(() => {
+      expect(useConfirmDialog().current.value).not.toBeNull();
+    });
+    useConfirmDialog().settle(true);
+    await vi.waitFor(() => {
+      expect(updates.at(-1)).toBeNull();
+    });
   });
 });

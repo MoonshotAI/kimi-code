@@ -2531,16 +2531,19 @@ key = "${titleOAuthRef.key}"
           models: { 'a/m1': { description: 'fast', effort: 'low' }, 'b/m1': 'smart' },
         },
       });
-      const widened = await harness.setConfig({ secondaryModel: { followMain: true } });
+      const widened = await harness.setConfig({
+        secondaryModel: { followMain: true, providers: ['acme'] },
+      });
       expect(widened.secondaryModel).toEqual({
         defaultModel: 'a/m1',
         rule: 'Cost first.',
         followMain: true,
+        providers: ['acme'],
         models: { 'a/m1': { description: 'fast', effort: 'low' }, 'b/m1': 'smart' },
       });
 
       const narrowed = await harness.setConfig({
-        secondaryModel: { followMain: null, rule: null, models: { 'b/m1': null } },
+        secondaryModel: { followMain: null, providers: null, rule: null, models: { 'b/m1': null } },
       });
       const reread = await harness.getConfig({ reload: true });
       expect(reread.secondaryModel).toEqual({

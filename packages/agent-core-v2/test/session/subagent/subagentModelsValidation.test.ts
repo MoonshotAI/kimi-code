@@ -22,12 +22,16 @@ describe('SessionSubagentModelsValidationService', () => {
   let ix: TestInstantiationService;
   let modelIds: Set<string>;
   let modelMeta: Map<string, Record<string, unknown>>;
+  let configuredProviders: Set<string>;
+  let modelProviders: Map<string, string>;
 
   beforeEach(() => {
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
     modelIds = new Set();
     modelMeta = new Map();
+    configuredProviders = new Set();
+    modelProviders = new Map();
   });
   afterEach(() => {
     disposables.dispose();
@@ -37,6 +41,12 @@ describe('SessionSubagentModelsValidationService', () => {
     ix.stub(IConfigService, new StubConfigService(configValues));
     ix.stub(IProviderCatalogService, {
       _serviceBrand: undefined,
+      aliases: () => [...modelIds],
+      providerIds: () => [...configuredProviders],
+      lookup: (id: string) =>
+        modelIds.has(id) && modelProviders.has(id)
+          ? { id, spec: { provider: modelProviders.get(id)!, name: id } }
+          : undefined,
       get: (id: string) => {
         if (!modelIds.has(id)) {
           throw new Error2(
@@ -426,6 +436,76 @@ describe('SessionSubagentModelsValidationService', () => {
         followMain: true,
         models: { 'provider/fast': 'fast' },
         rule: 'Prefer fast models for small tasks.',
+      },
+    });
+    expect(resolve()).toBeUndefined();
+  });
+
+  it('constructs fine when providers expand to configured models or are empty', () => {
+    configuredProviders.add('acme').add('empty');
+    modelIds.add('acme/fast').add('acme/smart');
+    modelProviders.set('acme/fast', 'acme').set('acme/smart', 'acme');
+    setup({
+      [SECONDARY_MODEL_SECTION]: {
+        providers: ['acme', 'empty'],
+      },
+    });
+    expect(resolve()).toBeUndefined();
+  });
+
+  it('fails session creation when providers names an unknown provider', () => {
+    setup({
+      [SECONDARY_MODEL_SECTION]: {
+        providers: ['typo-provider'],
+      },
+    });
+    const error = resolve();
+    expect(isError2(error)).toBe(true);
+    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
+    expect((error as Error2).message).toContain(
+      '[secondary_model].providers entry "typo-provider" is not a configured provider.',
+    );
+  });
+
+  it('fails session creation when default_effort is unsupported by a provider-expanded model', () => {
+    configuredProviders.add('acme');
+    modelIds.add('acme/smart').add('acme/plain');
+    modelProviders.set('acme/smart', 'acme').set('acme/plain', 'acme');
+    modelMeta.set('acme/smart', {
+      capabilities: { thinking: true },
+      supportEfforts: ['low', 'high'],
+    });
+    modelMeta.set('acme/plain', { capabilities: { thinking: false } });
+    setup({
+      [SECONDARY_MODEL_SECTION]: {
+        providers: ['acme'],
+        defaultEffort: 'high',
+      },
+    });
+    const error = resolve();
+    expect(isError2(error)).toBe(true);
+    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
+    expect((error as Error2).message).toContain(
+      '[secondary_model].default_effort "high" is set but model "acme/plain" does not support thinking.',
+    );
+  });
+
+  it('constructs fine when an explicit entry overrides effort for a provider-expanded model', () => {
+    configuredProviders.add('acme');
+    modelIds.add('acme/smart').add('acme/plain');
+    modelProviders.set('acme/smart', 'acme').set('acme/plain', 'acme');
+    modelMeta.set('acme/smart', {
+      capabilities: { thinking: true },
+      supportEfforts: ['low', 'high'],
+    });
+    modelMeta.set('acme/plain', { capabilities: { thinking: false } });
+    setup({
+      [SECONDARY_MODEL_SECTION]: {
+        providers: ['acme'],
+        defaultEffort: 'high',
+        models: {
+          'acme/plain': { description: 'no thinking', effort: 'off' },
+        },
       },
     });
     expect(resolve()).toBeUndefined();

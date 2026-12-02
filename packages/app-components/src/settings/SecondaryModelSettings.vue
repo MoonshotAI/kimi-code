@@ -35,6 +35,7 @@ const { confirm } = useConfirmDialog();
 const providerCatalog = modelsStore();
 
 const followMain = ref(true);
+const allProviders = ref<string[]>([]);
 const items = ref<SecondaryModelSelectionItem[]>([]);
 const rule = ref('');
 const defaultEffort = ref('');
@@ -68,7 +69,9 @@ const optionById = computed(() => {
 });
 
 const selectedAliases = computed(() => items.value.map((item) => item.alias));
-const followOnly = computed(() => followMain.value && items.value.length === 0);
+const followOnly = computed(
+  () => followMain.value && items.value.length === 0 && allProviders.value.length === 0,
+);
 const mainModelLabel = computed(() =>
   props.defaultModel ? optionLabel(props.defaultModel) : t('settings.noDefaultModel'),
 );
@@ -94,7 +97,7 @@ const summaryText = computed(() => {
 
 const candidatesHint = computed(() => {
   if (followOnly.value) return t('settings.secondaryModelHintFollowOnly');
-  if (!followMain.value && items.value.length === 1) {
+  if (!followMain.value && items.value.length === 1 && allProviders.value.length === 0) {
     return t('settings.secondaryModelHintFixedSingle', { model: optionLabel(items.value[0]!.alias) });
   }
   return t('settings.secondaryModelHintMulti');
@@ -144,6 +147,7 @@ function emitSelection(): void {
   emitConfig(
     buildSecondaryModelConfig({
       followMain: followMain.value,
+      allProviders: allProviders.value,
       items: items.value,
       rule: rule.value,
       defaultEffort: defaultEffort.value,
@@ -159,8 +163,9 @@ function syncFromConfig(next: AppConfig['secondaryModel']): void {
   }
   lastEmittedSignature = null;
 
-  const selection = readSecondaryModelSelection(next);
+  const selection = readSecondaryModelSelection(next, props.groups);
   followMain.value = selection.followMain;
+  allProviders.value = selection.allProviders;
   items.value = selection.items;
   rule.value = selection.rule;
   defaultEffort.value = selection.defaultEffort;
@@ -174,11 +179,65 @@ function syncFromConfig(next: AppConfig['secondaryModel']): void {
   void nextTick(measureRuleClamp);
 }
 
-watch(() => props.config, syncFromConfig, { immediate: true, deep: true });
+watch([() => props.config, () => props.groups], () => syncFromConfig(props.config), {
+  immediate: true,
+  deep: true,
+});
 
 function onToggleFollow(): void {
-  if (followMain.value && items.value.length === 0) return;
+  if (followOnly.value) return;
   followMain.value = !followMain.value;
+  if (!ruleApplicable.value) {
+    ruleEditing.value = false;
+    ruleExpanded.value = false;
+  }
+  emitSelection();
+}
+
+async function onToggleProvider(provider: string): Promise<void> {
+  const group = props.groups.find((entry) => entry.provider === provider);
+  if (allProviders.value.includes(provider)) {
+    const remainingProviders = allProviders.value.filter((id) => id !== provider);
+    const groupIds = new Set(group?.options.map((option) => option.id) ?? []);
+    const remainingItems = items.value.filter(
+      (item) =>
+        !groupIds.has(item.alias) || item.description.trim().length > 0 || item.effort.length > 0,
+    );
+    if (remainingItems.length === 0 && remainingProviders.length === 0) {
+      await confirmAndResetPool();
+      return;
+    }
+    allProviders.value = remainingProviders;
+    items.value = remainingItems.map((item) =>
+      groupIds.has(item.alias)
+        ? { alias: item.alias, description: item.description, effort: item.effort }
+        : item,
+    );
+  } else {
+    allProviders.value = [...allProviders.value, provider];
+    if (group) {
+      const groupIds = new Set(group.options.map((option) => option.id));
+      const existing = new Set(items.value.map((item) => item.alias));
+      const added = group.options
+        .filter((option) => !existing.has(option.id))
+        .map((option) => ({ alias: option.id, description: '', effort: '', providerLocked: true }));
+      items.value = [
+        ...items.value.map((item) =>
+          groupIds.has(item.alias) ? { ...item, providerLocked: true } : item,
+        ),
+        ...added,
+      ];
+      if (
+        defaultEffort.value.length > 0 &&
+        group.options.some(
+          (option) => !segmentsFor(props.modelInfoById[option.id]).includes(defaultEffort.value),
+        )
+      ) {
+        defaultEffort.value = '';
+      }
+    }
+  }
+  if (items.value.length === 0 && allProviders.value.length === 0) followMain.value = true;
   if (!ruleApplicable.value) {
     ruleEditing.value = false;
     ruleExpanded.value = false;
@@ -210,9 +269,8 @@ function hasUnsavedOrSavedMetadata(): boolean {
   );
 }
 
-async function removeModel(alias: string): Promise<void> {
-  const isLast = items.value.length === 1 && items.value[0]!.alias === alias;
-  if (isLast && hasUnsavedOrSavedMetadata()) {
+async function confirmAndResetPool(): Promise<void> {
+  if (hasUnsavedOrSavedMetadata()) {
     const confirmed = await confirm({
       title: t('settings.secondaryModelClearPoolTitle'),
       message: t('settings.secondaryModelClearPoolMessage'),
@@ -221,19 +279,31 @@ async function removeModel(alias: string): Promise<void> {
       variant: 'primary',
     });
     if (!confirmed) return;
-    editingDescAlias.value = null;
-    ruleEditing.value = false;
-    ruleExpanded.value = false;
-    followMain.value = true;
-    items.value = [];
-    rule.value = '';
-    defaultEffort.value = '';
-    emitConfig(null);
+  }
+  editingDescAlias.value = null;
+  ruleEditing.value = false;
+  ruleExpanded.value = false;
+  followMain.value = true;
+  allProviders.value = [];
+  items.value = [];
+  rule.value = '';
+  defaultEffort.value = '';
+  emitConfig(null);
+}
+
+async function removeModel(alias: string): Promise<void> {
+  if (items.value.find((item) => item.alias === alias)?.providerLocked === true) return;
+  if (
+    allProviders.value.length === 0 &&
+    items.value.length === 1 &&
+    items.value[0]!.alias === alias
+  ) {
+    await confirmAndResetPool();
     return;
   }
   if (editingDescAlias.value === alias) editingDescAlias.value = null;
   items.value = items.value.filter((item) => item.alias !== alias);
-  if (items.value.length === 0) followMain.value = true;
+  if (items.value.length === 0 && allProviders.value.length === 0) followMain.value = true;
   if (!ruleApplicable.value) {
     ruleEditing.value = false;
     ruleExpanded.value = false;
@@ -356,9 +426,11 @@ onBeforeUnmount(() => {
             :follow-main="followMain"
             :follow-disabled="followOnly"
             :selected="selectedAliases"
+            :all-providers="allProviders"
             :groups="groups"
             @toggle-follow="onToggleFollow"
             @toggle-model="onToggleModel"
+            @toggle-provider="onToggleProvider"
           />
         </div>
         <span v-else class="rvalue">{{ summaryText }}</span>
@@ -422,7 +494,11 @@ onBeforeUnmount(() => {
                 >
                   <Icon name="pencil" size="sm" />
                 </IconButton>
+                <span v-if="item.providerLocked" class="hint sm-follow-tag">
+                  {{ t('settings.secondaryModelProviderLocked') }}
+                </span>
                 <IconButton
+                  v-else
                   size="sm"
                   tone="danger"
                   :label="t('settings.secondaryModelRemove')"

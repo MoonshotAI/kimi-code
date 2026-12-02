@@ -413,6 +413,7 @@ merge_all_available_skills = true
 # model: string
 # default_effort: string
 # follow_main: boolean
+# providers: string[]
 # rule: string
 
 # ##########################################################################

@@ -6,6 +6,7 @@ import { IConfigService } from '#/app/config/config';
 import { LifecycleScope } from '#/app/scopes';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';
+import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 import {
   resolveSubagentModelPool,
   subagentModelCandidates,
@@ -30,6 +31,7 @@ export class AgentSubagentModelsReminderService
     @IAgentLoopService private readonly profile: IAgentLoopService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
     @IConfigService private readonly config: IConfigService,
+    @IProviderCatalogService private readonly modelCatalog: IProviderCatalogService,
   ) {
     super();
     this._register(
@@ -47,7 +49,7 @@ export class AgentSubagentModelsReminderService
     | undefined {
     if (this.profile.data().profileName === undefined) return undefined;
     if (!this.hasActiveSubagentTool()) return undefined;
-    const current = currentDisclosure(this.config, this.profile.data().modelAlias);
+    const current = currentDisclosure(this.config, this.modelCatalog, this.profile.data().modelAlias);
     const unchanged =
       lastDisclosure === undefined
         ? !offersModels(current)
@@ -72,9 +74,10 @@ const NO_SUBAGENT_MODELS: SubagentModelsDisclosure = { models: {} };
 
 function currentDisclosure(
   config: IConfigService,
+  modelCatalog: IProviderCatalogService,
   callerModel: string | undefined,
 ): SubagentModelsDisclosure {
-  const pool = resolveSubagentModelPool(config);
+  const pool = resolveSubagentModelPool(config, modelCatalog);
   if (pool === undefined) return NO_SUBAGENT_MODELS;
   const callerListed =
     callerModel !== undefined &&
