@@ -17,7 +17,7 @@ import { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileReg
 import { BuiltinAgentProfileLoaderService } from '#/app/agentProfileCatalog/builtinAgentProfileLoaderService';
 import { registerAgentProfile } from '#/app/agentProfileCatalog/contribution';
 import { ORGANIZATION_INSTRUCTIONS_HINT } from '#/app/agentProfileCatalog/organizationInstructions';
-import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
+import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import type { ToolCall } from '#human/message';
 import {
   IAgentProfileService,
@@ -138,43 +138,40 @@ describe('AgentProfileService.bind', () => {
     expect(svc.getSystemPrompt()).toContain('Kimi Code CLI');
   });
 
-  it('captures organization instructions once and freezes them in the binding', async () => {
-    const captureForNewSession = vi.fn().mockResolvedValue('ORGANIZATION');
-    ctx = createTestAgent(
-      appService(IBusinessSystemPromptService, {
-        _serviceBrand: undefined,
-        startupReady: Promise.resolve(),
-        captureForNewSession,
-        refreshInBackground: () => {},
-        clear: () => {},
-      }),
-      hostEnvironmentServices(homeDir),
+  it('injects session organization instructions on bind and re-render', async () => {
+    ctx = createTestAgent(hostEnvironmentServices(homeDir));
+    await ctx.get(ISessionSnapshotService).initializeOnce(
+      'organizationInstructions',
+      async () => 'ORGANIZATION',
     );
     const svc = ctx.get(IAgentLoopService);
 
     await svc.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
-    const first = svc.bindingSnapshot();
-    await svc.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+    expect(svc.getSystemPrompt()).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
+    expect(svc.getSystemPrompt()).toContain('ORGANIZATION');
 
-    expect(captureForNewSession).toHaveBeenCalledTimes(1);
-    expect(first.organizationInstructions).toBe('ORGANIZATION');
-    expect(first.systemPrompt).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
-    expect(svc.bindingSnapshot().organizationInstructions).toBe('ORGANIZATION');
+    await svc.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+    expect(svc.getSystemPrompt()).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
+    expect(svc.getSystemPrompt().split(ORGANIZATION_INSTRUCTIONS_HINT)).toHaveLength(2);
+
+    const coder = ctx.get(ISessionAgentProfileCatalog).get('coder')!;
+    await svc.applyProfile(coder);
+    expect(svc.getSystemPrompt()).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
+    expect(svc.getSystemPrompt()).toContain('ORGANIZATION');
+    expect(svc.getSystemPrompt().split(ORGANIZATION_INSTRUCTIONS_HINT)).toHaveLength(2);
   });
 
-  it('restores organization instructions without capturing again', async () => {
+  it('restores session organization instructions and applies them to new child agents', async () => {
     const persistence = new InMemoryWireRecordPersistence();
-    const firstCapture = vi.fn().mockResolvedValue('ORGANIZATION');
+    const documents = createAtomicDocumentStore();
     ctx = createTestAgent(
       { persistence },
-      appService(IBusinessSystemPromptService, {
-        _serviceBrand: undefined,
-        startupReady: Promise.resolve(),
-        captureForNewSession: firstCapture,
-        refreshInBackground: () => {},
-        clear: () => {},
-      }),
+      appService(IAtomicDocumentStore, documents),
       hostEnvironmentServices(homeDir),
+    );
+    await ctx.get(ISessionSnapshotService).initializeOnce(
+      'organizationInstructions',
+      async () => 'ORGANIZATION',
     );
     await ctx.get(IAgentLoopService).bindProfile({
       profile: DEFAULT_AGENT_PROFILE_NAME,
@@ -183,49 +180,38 @@ describe('AgentProfileService.bind', () => {
     await ctx.get(IWireService).flush();
     await ctx.dispose();
 
-    const resumedCapture = vi.fn().mockResolvedValue('LATEST');
     ctx = createTestAgent(
       { persistence },
-      appService(IBusinessSystemPromptService, {
-        _serviceBrand: undefined,
-        startupReady: Promise.resolve(),
-        captureForNewSession: resumedCapture,
-        refreshInBackground: () => {},
-        clear: () => {},
-      }),
+      appService(IAtomicDocumentStore, documents),
       hostEnvironmentServices(homeDir),
     );
     await ctx.restorePersisted();
 
-    expect(resumedCapture).not.toHaveBeenCalled();
-    expect(ctx.get(IAgentLoopService).data().organizationInstructions).toBe('ORGANIZATION');
+    expect(ctx.get(IAgentLoopService).getSystemPrompt()).toContain('ORGANIZATION');
+
+    const childContext = await ctx.get(IAgentLifecycleService).create({
+      binding: { profile: 'coder', model: MOCK_MODEL },
+    });
+    const child = ctx.get(IAgentLifecycleService).handleOf(childContext.agentId)!;
+    expect(child.accessor.get(IAgentLoopService).getSystemPrompt()).toContain('ORGANIZATION');
   });
 
-  it('uses an explicitly inherited empty organization value for a child agent', async () => {
-    const captureForNewSession = vi.fn().mockResolvedValue('LATEST');
-    ctx = createTestAgent(
-      appService(IBusinessSystemPromptService, {
-        _serviceBrand: undefined,
-        startupReady: Promise.resolve(),
-        captureForNewSession,
-        refreshInBackground: () => {},
-        clear: () => {},
-      }),
-      hostEnvironmentServices(homeDir),
+  it('omits organization instructions when the session snapshot is empty', async () => {
+    ctx = createTestAgent(hostEnvironmentServices(homeDir));
+    await ctx.get(ISessionSnapshotService).initializeOnce(
+      'organizationInstructions',
+      async () => null,
     );
     const lifecycle = ctx.get(IAgentLifecycleService);
 
     const childContext = await lifecycle.create({
-      binding: {
-        profile: 'coder',
-        model: MOCK_MODEL,
-        organizationInstructions: null,
-      },
+      binding: { profile: 'coder', model: MOCK_MODEL },
     });
     const child = lifecycle.handleOf(childContext.agentId)!;
 
-    expect(captureForNewSession).not.toHaveBeenCalled();
-    expect(child.accessor.get(IAgentLoopService).data().organizationInstructions).toBeUndefined();
+    expect(child.accessor.get(IAgentLoopService).getSystemPrompt()).not.toContain(
+      ORGANIZATION_INSTRUCTIONS_HINT,
+    );
   });
 
   it('unions discovered agent profiles into the bound subagents for the main agent', async () => {

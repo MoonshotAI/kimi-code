@@ -594,7 +594,6 @@ class WireReplayFoldState {
       profileName: readString(record, 'profileName'),
       thinkingLevel: readString(record, 'thinkingEffort') ?? readString(record, 'thinkingLevel'),
       systemPrompt: readString(record, 'systemPrompt'),
-      organizationInstructions: readString(record, 'organizationInstructions'),
     };
     this.push({ type: 'config_updated', config }, time);
   }

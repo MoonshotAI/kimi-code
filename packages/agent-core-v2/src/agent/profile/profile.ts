@@ -30,7 +30,6 @@ export interface AgentConfigData {
   profileName?: string;
   thinkingLevel: string;
   systemPrompt: string;
-  organizationInstructions?: string;
 }
 
 export type AgentConfigUpdateData = Partial<{
@@ -38,7 +37,6 @@ export type AgentConfigUpdateData = Partial<{
   profileName: string;
   thinkingLevel: string;
   systemPrompt: string;
-  organizationInstructions: string;
 }>;
 
 export interface SystemPromptContext extends AgentProfileContext {
@@ -62,7 +60,6 @@ export type ProfileUpdateData = Partial<{
   profileName: string;
   thinkingLevel: string;
   systemPrompt: string;
-  organizationInstructions: string;
   environmentDisclosure: EnvironmentDisclosureSnapshot;
   agentsMdPaths: readonly string[];
   disallowedTools: readonly string[];
@@ -74,7 +71,6 @@ export interface ProfileBindingSnapshot {
   readonly profileName?: string;
   readonly thinkingLevel: string;
   readonly systemPrompt: string;
-  readonly organizationInstructions?: string;
   readonly environmentDisclosure?: EnvironmentDisclosureSnapshot;
   readonly renderGeneration?: number;
   readonly agentsMdPaths?: readonly string[];
@@ -112,7 +108,6 @@ export interface BindAgentInput {
   readonly model?: string;
   readonly thinking?: string;
   readonly strictThinking?: boolean;
-  readonly organizationInstructions?: string | null;
 }
 
 export interface EffectiveProfileReader {

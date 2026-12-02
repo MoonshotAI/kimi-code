@@ -11,6 +11,9 @@ import { TestInstantiationService } from '#/_base/di/test';
 import { Event } from '#/_base/event';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import '#/agent/profile/profileService';
+import { ORGANIZATION_INSTRUCTIONS_HINT } from '#/app/agentProfileCatalog/organizationInstructions';
+import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
+import { SessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshotService';
 import { ProfileBind } from '#/agent/profile/profileOps';
 import type { ProfileBindingSnapshot } from '#/agent/profile/profile';
 import { TOWER_WORKER_PROFILE } from '#/features/tower/tower';
@@ -104,7 +107,7 @@ import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStor
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { IProjectTrust } from '#/project/projectTrust/projectTrust';
-import { ISessionMetadata, type AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
+import { ISessionMetadata, type AgentMeta, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { createWireMetadataRecord, type WireRecord } from '#/wire/record';
 import { IWireService } from '#/wire/wire';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
@@ -305,16 +308,21 @@ describe('AgentLifecycleService', () => {
       onDidChange: () => ({ dispose: () => {} }),
       get: () => undefined,
     });
+    let sessionMeta: SessionMeta = { id: 'sess_test', createdAt: 0, updatedAt: 0, archived: false };
     ix.stub(ISessionMetadata, {
       _serviceBrand: undefined,
       ready: Promise.resolve(),
       onDidChangeMetadata: () => ({ dispose: () => {} }),
-      read: () => Promise.resolve({ id: 'sess_test', createdAt: 0, updatedAt: 0, archived: false }),
-      update: () => Promise.resolve(),
+      read: () => Promise.resolve(sessionMeta),
+      update: (patch) => {
+        sessionMeta = { ...sessionMeta, ...patch };
+        return Promise.resolve();
+      },
       setTitle: () => Promise.resolve(),
       setArchived: () => Promise.resolve(),
       registerAgent,
     });
+    ix.set(ISessionSnapshotService, new SyncDescriptor(SessionSnapshotService));
     ix.stub(IBootstrapService, {
       _serviceBrand: undefined,
       homeDir: '/tmp/kimi-agentLifecycle-home',
@@ -1744,7 +1752,6 @@ describe('AgentLifecycleService', () => {
       profileName: 'deleted-profile',
       thinkingLevel: 'high',
       systemPrompt: 'original prompt',
-      organizationInstructions: 'ORGANIZATION',
       activeToolNames: ['Read'],
       disallowedTools: ['Bash'],
       subagents: ['explore'],
@@ -1756,14 +1763,17 @@ describe('AgentLifecycleService', () => {
       profileName: 'deleted-profile',
       thinkingLevel: 'high',
       systemPrompt: 'original prompt',
-      organizationInstructions: 'ORGANIZATION',
       activeToolNames: ['Read'],
       disallowedTools: ['Bash'],
       subagents: ['explore'],
     });
   });
 
-  it('fork keeps organization instructions when overriding the profile', async () => {
+  it('fork reads session organization instructions when overriding the profile', async () => {
+    await ix.get(ISessionSnapshotService).initializeOnce(
+      'organizationInstructions',
+      async () => 'ORGANIZATION',
+    );
     ix.stub(IProviderCatalogService, {
       _serviceBrand: undefined,
       get: () => ({
@@ -1787,7 +1797,6 @@ describe('AgentLifecycleService', () => {
       modelAlias: 'kimi-test',
       thinkingLevel: 'off',
       systemPrompt: 'original prompt',
-      organizationInstructions: 'ORGANIZATION',
       disallowedTools: [],
     });
 
@@ -1796,10 +1805,10 @@ describe('AgentLifecycleService', () => {
       binding: { profile: DEFAULT_AGENT_PROFILE_NAME },
     });
 
-    expect(svc.handleOf(child.agentId)!.accessor.get(IAgentLoopService).data()).toMatchObject({
-      profileName: DEFAULT_AGENT_PROFILE_NAME,
-      organizationInstructions: 'ORGANIZATION',
-    });
+    const forkedProfile = svc.handleOf(child.agentId)!.accessor.get(IAgentLoopService).data();
+    expect(forkedProfile.profileName).toBe(DEFAULT_AGENT_PROFILE_NAME);
+    expect(forkedProfile.systemPrompt).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
+    expect(forkedProfile.systemPrompt).toContain('ORGANIZATION');
   });
 
   it('fork snapshots the source environment and remains independent', async () => {

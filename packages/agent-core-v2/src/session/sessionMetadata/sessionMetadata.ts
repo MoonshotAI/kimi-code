@@ -1,5 +1,6 @@
 import type { Event } from '#/_base/event';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
+import type { SessionSnapshot } from '#/session/sessionSnapshot/sessionSnapshot';
 
 export interface AgentMeta {
   readonly homedir?: string;
@@ -30,6 +31,7 @@ export interface SessionMeta {
   readonly forkedFrom?: string;
   readonly agents?: Readonly<Record<string, AgentMeta>>;
   readonly custom?: Record<string, unknown>;
+  readonly snapshot?: SessionSnapshot;
   readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
 }
 

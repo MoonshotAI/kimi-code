@@ -35,7 +35,6 @@ import {
 } from '#/app/managedPolicy/managedPolicy';
 import { IProviderDiscoveryService } from '#/app/kosongConfig/discovery';
 import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
-import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
 import { ErrorCodes, Error2 } from "#/errors";
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -49,6 +48,7 @@ import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceCo
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
+import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import { IPluginService } from '#/app/plugin/plugin';
@@ -176,7 +176,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     @IProviderDiscoveryService private readonly discovery: IProviderDiscoveryService,
     @IInstantiationService private readonly instantiation: IInstantiationService,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
-    @IBusinessSystemPromptService private readonly businessSystemPrompt?: IBusinessSystemPromptService,
+    @ISessionSnapshotService private readonly sessionSnapshots: ISessionSnapshotService,
   ) {
     super();
     this.states.contributeState(profileAgentsMdWarningKey);
@@ -248,7 +248,6 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       profileName: snapshot.profileName,
       thinkingLevel: snapshot.thinkingLevel,
       systemPrompt: snapshot.systemPrompt,
-      organizationInstructions: snapshot.organizationInstructions,
       environmentDisclosure: snapshot.environmentDisclosure,
       agentsMdPaths: this.defaultBinding.agentsMdPaths,
       disallowedTools: snapshot.disallowedTools ?? [],
@@ -360,7 +359,6 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       profileName: snapshot.profileName,
       thinkingLevel: snapshot.thinkingLevel,
       systemPrompt: snapshot.systemPrompt,
-      organizationInstructions: snapshot.organizationInstructions,
       environmentDisclosure: snapshot.environmentDisclosure,
       renderGeneration: snapshot.renderGeneration,
       agentsMdPaths: snapshot.agentsMdPaths,
@@ -447,18 +445,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       this.assertThinkingEffortSupported(input.thinking, model, alias);
     }
     await this.sessionToolPolicy.ready;
-    const organizationInstructions = current?.profileName !== undefined
-      ? current.organizationInstructions
-      : input.organizationInstructions !== undefined
-        ? input.organizationInstructions ?? undefined
-        : this.scopeContext.agentId === MAIN_AGENT_ID
-          ? await this.businessSystemPrompt?.captureForNewSession()
-          : undefined;
-    const context = await this.buildSystemPromptContext(
-      profile,
-      undefined,
-      organizationInstructions,
-    );
+    const context = await this.buildSystemPromptContext(profile);
     this.assertBindable(profile.name, current?.profileName);
     const rendered = renderAgentProfilePrompt(profile, context);
     this.activeProfile = profile;
@@ -472,7 +459,6 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       profileName: profile.name,
       thinkingLevel,
       systemPrompt: rendered.text,
-      organizationInstructions,
       environmentDisclosure: rendered.environment,
       agentsMdPaths: context.agentsMdPaths ?? [],
       activeToolNames: profile.tools,
@@ -486,7 +472,6 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
         profileName: profile.name,
         thinkingLevel,
         systemPrompt: rendered.text,
-        organizationInstructions,
         disallowedTools: profile.disallowedTools ?? [],
       }, snapshot);
     }
@@ -531,16 +516,10 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
 
   useProfile(profile: ResolvedAgentProfile, context: SystemPromptContext): ProfileUpdateData {
     this.activeProfile = profile;
-    const effectiveContext = {
-      ...context,
-      organizationInstructions:
-        context.organizationInstructions ?? this.profileState.organizationInstructions,
-    };
-    const rendered = renderAgentProfilePrompt(profile, effectiveContext);
+    const rendered = renderAgentProfilePrompt(profile, context);
     return {
       profileName: profile.name,
       systemPrompt: rendered.text,
-      organizationInstructions: effectiveContext.organizationInstructions,
       environmentDisclosure: rendered.environment,
       agentsMdPaths: context.agentsMdPaths ?? [],
       disallowedTools: profile.disallowedTools ?? [],
@@ -591,7 +570,6 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       profileName: snapshot.profileName,
       thinkingLevel: this.thinkingLevelFor(snapshot),
       systemPrompt: snapshot.systemPrompt,
-      organizationInstructions: snapshot.organizationInstructions,
       agentsMdPaths: snapshot.agentsMdPaths,
       activeToolNames: snapshot.activeToolNames === undefined ? undefined : [...snapshot.activeToolNames],
       disallowedTools: [...(snapshot.disallowedTools ?? [])],
@@ -700,9 +678,6 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     }
     if (changed.systemPrompt !== undefined) {
       payload.systemPrompt = changed.systemPrompt;
-      if (changed.organizationInstructions !== undefined) {
-        payload.organizationInstructions = changed.organizationInstructions;
-      }
       if (changed.environmentDisclosure !== undefined) {
         payload.environmentDisclosure = changed.environmentDisclosure;
       }
@@ -946,9 +921,10 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
   private async buildSystemPromptContext(
     profile: ResolvedAgentProfile,
     options?: ApplyProfileOptions,
-    organizationInstructions = this.profileState.organizationInstructions,
   ): Promise<SystemPromptContext> {
     await this.notify.ready;
+    const organizationInstructions =
+      (await this.sessionSnapshots.get('organizationInstructions')) ?? undefined;
     const preloadedAgentsMd = await this.workspaceInstructionsSnapshot();
     const fsAvailable = this.environment.isAvailable(['fs']);
     const lease = this.environment.acquire(fsAvailable ? ['fs'] : []);

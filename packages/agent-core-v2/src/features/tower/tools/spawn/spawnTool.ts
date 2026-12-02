@@ -469,7 +469,6 @@ export class TowerSpawnTool implements ITowerSpawnTool {
     if (requester === undefined) {
       throw new Error(`Caller agent "${this.callerAgentId}" does not exist`);
     }
-    const callerProfile = this.profile.data();
 
     let createdContext: AgentContext;
     try {
@@ -479,14 +478,13 @@ export class TowerSpawnTool implements ITowerSpawnTool {
           profile: TOWER_WORKER_PROFILE,
           model: binding?.model,
           thinking: resolveSubagentThinking(this.config, model, binding?.thinking),
-          organizationInstructions: callerProfile.organizationInstructions ?? null,
         },
         labels: subagentLabels(this.callerAgentId),
       });
     } catch (error) {
       throw binding === undefined
         ? error
-        : wrapSubagentModelError(error, binding.model, callerProfile.modelAlias);
+        : wrapSubagentModelError(error, binding.model, this.profile.data().modelAlias);
     }
     const created = this.agentLifecycle.handleOf(createdContext.agentId)!;
     created.accessor.get(IAgentPermissionModeService).setMode('auto');

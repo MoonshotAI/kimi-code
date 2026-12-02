@@ -124,7 +124,6 @@ interface ConfigUpdatePayload {
   thinkingEffort?: ThinkingEffort;
   thinkingLevel?: ThinkingEffort;
   systemPrompt?: string;
-  organizationInstructions?: string;
   /** EnvironmentDisclosureSnapshot */
   environmentDisclosure?: {
     cwd: string;
@@ -639,7 +638,6 @@ interface ProfileBindPayload {
   profileName?: string;
   thinkingEffort: ThinkingEffort;
   systemPrompt: string;
-  organizationInstructions?: string;
   /** EnvironmentDisclosureSnapshot */
   environmentDisclosure?: {
     cwd: string;
