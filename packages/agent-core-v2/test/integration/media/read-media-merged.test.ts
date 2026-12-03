@@ -33,13 +33,6 @@ const visionCapabilities = {
 
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
 
-function flagChangeReminder(state: 'enabled' | 'disabled'): unknown {
-  return expect.stringContaining(
-    `Experimental feature "read_media_merged" is now ${state}. ` +
-      'This session keeps the tools it started with; start a new session (/new) to apply the change',
-  );
-}
-
 const mergedTest = base.extend<TestkitAgentFixtures>(
   testkitAgentFixtures(appService(IFlagService, stubFlag((id) => id === READ_MEDIA_MERGED_FLAG_ID))),
 );
@@ -82,7 +75,7 @@ mergedTest('keeps Read text-only in wire tools when ReadMediaFile is disabled by
     .toContain('Read a UTF-8 or UTF-16 text file');
   expect(JSON.stringify(request.view.tools.find((tool) => tool.name === 'Read')?.parameters))
     .toContain('Path to a text file');
-  expect(request.remindersSinceReply.join('\n')).not.toContain('read_media_merged');
+  expect(request.remindersSinceReply).toEqual([]);
 });
 
 mergedTest('keeps ReadMediaFile and a stable tool baseline when Read is disabled by tool policy', async ({ agent, model }) => {
@@ -143,7 +136,7 @@ const flippingTest = base.extend<TestkitAgentFixtures>(
   ),
 );
 
-flippingTest('keeps frozen split tools executable on an OFF to ON flip while reminding once', async ({ agent, model }) => {
+flippingTest('keeps frozen split tools executable on an OFF to ON flip', async ({ agent, model }) => {
   mergedFlag = false;
   agent.configure({ modelCapabilities: visionCapabilities });
   const tempDir = mkdtempSync(join(tmpdir(), 'read-media-merged-'));
@@ -167,31 +160,26 @@ flippingTest('keeps frozen split tools executable on an OFF to ON flip while rem
 
     const second = model.requests('main')[1]!;
     expect(second.view.tools).toEqual(first.view.tools);
-    expect(second.remindersSinceReply).toEqual([flagChangeReminder('enabled')]);
+    expect(second.remindersSinceReply).toEqual([]);
     expect(agent.get(IAgentReadMediaModeService).merged()).toBe(false);
     expect(model.requests('main')[2]!.texts('tool').join('\n')).toContain('Read image file. Mime type: image/png.');
     expect(model.requests('main')[2]!.rawBody).toContain('"type":"image_url"');
-
-    model.script(say('no repeated reminder'));
-    await agent.rpc.prompt({ input: [{ type: 'text', text: 'again' }] });
-    expect(await agent.untilTurnEnd()).toContainEqual(completed);
-    expect(model.requests('main')[3]!.remindersSinceReply).toEqual([]);
 
     mergedFlag = false;
     mergedFlagChanges.fire();
     model.script(say('back to baseline'));
     await agent.rpc.prompt({ input: [{ type: 'text', text: 'off again' }] });
     expect(await agent.untilTurnEnd()).toContainEqual(completed);
-    const fourth = model.requests('main')[4]!;
-    expect(fourth.view.tools).toEqual(first.view.tools);
-    expect(fourth.remindersSinceReply).toEqual([]);
+    const third = model.requests('main')[3]!;
+    expect(third.view.tools).toEqual(first.view.tools);
+    expect(third.remindersSinceReply).toEqual([]);
   } finally {
     mergedFlag = false;
     rmSync(tempDir, { recursive: true, force: true });
   }
 });
 
-flippingTest('keeps frozen merged Read executable on an ON to OFF flip while reminding once', async ({ agent, model }) => {
+flippingTest('keeps frozen merged Read executable on an ON to OFF flip', async ({ agent, model }) => {
   mergedFlag = true;
   agent.configure({ modelCapabilities: visionCapabilities });
   const tempDir = mkdtempSync(join(tmpdir(), 'read-media-merged-'));
@@ -214,7 +202,7 @@ flippingTest('keeps frozen merged Read executable on an ON to OFF flip while rem
 
     const second = model.requests('main')[1]!;
     expect(second.view.tools).toEqual(first.view.tools);
-    expect(second.remindersSinceReply).toEqual([flagChangeReminder('disabled')]);
+    expect(second.remindersSinceReply).toEqual([]);
     expect(agent.get(IAgentReadMediaModeService).merged()).toBe(true);
     expect(model.requests('main')[2]!.texts('tool').join('\n')).toContain('Read image file. Mime type: image/png.');
     expect(model.requests('main')[2]!.rawBody).toContain('"type":"image_url"');
@@ -225,12 +213,12 @@ flippingTest('keeps frozen merged Read executable on an ON to OFF flip while rem
 });
 
 flippingTest.for([
-  { created: false, resumed: true, reminder: 'enabled' },
-  { created: true, resumed: true, reminder: undefined },
-  { created: true, resumed: false, reminder: 'disabled' },
+  { created: false, resumed: true },
+  { created: true, resumed: true },
+  { created: true, resumed: false },
 ] as const)(
   'keeps settled tools on cold resume (created merged: $created, resumed merged: $resumed)',
-  async ({ created, resumed, reminder }, { agent, model }) => {
+  async ({ created, resumed }, { agent, model }) => {
     mergedFlag = created;
     agent.configure({ modelCapabilities: visionCapabilities });
     model.script(say('before resume'));
@@ -253,11 +241,11 @@ flippingTest.for([
 
       const resumedRequest = model.requests('main')[1]!;
       expect(resumedRequest.view.tools).toEqual(initial.view.tools);
-      expect(resumedRequest.remindersSinceReply).toEqual(reminder === undefined ? [] : [flagChangeReminder(reminder)]);
+      expect(resumedRequest.remindersSinceReply).toEqual([]);
 
       await resumedAgent.rpc.prompt({ input: [{ type: 'text', text: 'continue again' }] });
       expect(await resumedAgent.untilTurnEnd()).toContainEqual(completed);
-      expect(model.requests('main')[2]!.remindersSinceReply).toEqual([]);
+      expect(model.requests('main')[2]!.view.tools).toEqual(initial.view.tools);
     } finally {
       mergedFlag = false;
       await resumedAgent.dispose();
