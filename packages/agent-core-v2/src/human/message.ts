@@ -359,32 +359,11 @@ export function fromCorePart(part: CoreContentPart): ContentPart;
 export function fromCorePart(part: CoreStreamedMessagePart): StreamedMessagePart;
 export function fromCorePart(part: CoreStreamedMessagePart): StreamedMessagePart {
   if (part.type === 'function' || part.type === 'tool_call_part') return { ...part };
-  const converted = ((): ContentPart => {
-    switch (part.type) {
-      case 'text':
-        return {
-          type: 'text',
-          text: part.text,
-          ...(part.meta === undefined ? {} : { meta: part.meta }),
-        };
-      case 'think':
-        return {
-          type: 'think',
-          think: part.think,
-          ...(part.encrypted === undefined ? {} : { encrypted: part.encrypted }),
-          ...(part.detailsIndex === undefined ? {} : { detailsIndex: part.detailsIndex }),
-          ...(part.hidden === undefined ? {} : { hidden: part.hidden }),
-          ...(part.reasoningKey === undefined ? {} : { reasoningKey: part.reasoningKey }),
-        };
-      case 'image_url':
-        return { type: 'image_url', imageUrl: { ...part.imageUrl } };
-      case 'audio_url':
-        return { type: 'audio_url', audioUrl: { ...part.audioUrl } };
-      case 'video_url':
-        return { type: 'video_url', videoUrl: { ...part.videoUrl } };
-    }
-  })();
-  return preserveWireExtensions(part, converted);
+  const converted = toCorePart(part);
+  if (converted.type !== 'think') return converted;
+  return Object.fromEntries(
+    Object.entries(converted).filter(([, value]) => value !== undefined),
+  ) as ThinkPart;
 }
 
 export function fromCoreMessage(message: CoreMessage): Message {
