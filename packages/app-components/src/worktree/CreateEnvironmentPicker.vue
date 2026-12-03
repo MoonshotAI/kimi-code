@@ -72,10 +72,15 @@ watch(open, async (isOpen) => {
 });
 
 let stopAwaitingDiskUsage: (() => void) | null = null;
+let reminderSeq = 0;
 
-function awaitDiskUsage(): void {
+function cancelDiskUsageReminder(): void {
+  reminderSeq += 1;
+  stopAwaitingDiskUsage?.();
+}
+
+function watchDiskUsage(releaseBackfill: () => void): void {
   const worktrees = worktreesStore();
-  if (store.preferred !== 'worktree' || stopAwaitingDiskUsage !== null || worktrees.totalSizeBytes !== undefined) return;
   const stopWatch = watch(
     () => worktrees.totalSizeBytes,
     (total) => {
@@ -84,7 +89,6 @@ function awaitDiskUsage(): void {
       if (store.preferred === 'worktree') void remindDiskUsage();
     },
   );
-  const releaseBackfill = worktrees.acquireSizeBackfill();
   stopAwaitingDiskUsage = () => {
     stopAwaitingDiskUsage = null;
     stopWatch();
@@ -92,22 +96,34 @@ function awaitDiskUsage(): void {
   };
 }
 
-onBeforeUnmount(() => stopAwaitingDiskUsage?.());
+onBeforeUnmount(cancelDiskUsageReminder);
 
 async function remindDiskUsage(): Promise<void> {
+  const seq = ++reminderSeq;
+  stopAwaitingDiskUsage?.();
+  if (store.preferred !== 'worktree') return;
+  const worktrees = worktreesStore();
+  if (worktrees.totalSizeBytes === undefined) {
+    stopAwaitingDiskUsage = worktrees.acquireSizeBackfill();
+  }
   let bytes: number | null = null;
   try {
-    bytes = await worktreesStore().checkDiskUsageReminder();
+    bytes = await worktrees.checkDiskUsageReminder();
   } catch {
+    if (seq === reminderSeq) cancelDiskUsageReminder();
     return;
   }
-  if (store.preferred !== 'worktree') return;
+  if (seq !== reminderSeq || store.preferred !== 'worktree') return;
   if (bytes === null) {
-    awaitDiskUsage();
+    if (worktrees.totalSizeBytes === undefined && stopAwaitingDiskUsage !== null) {
+      watchDiskUsage(stopAwaitingDiskUsage);
+    } else {
+      cancelDiskUsageReminder();
+    }
     return;
   }
-  stopAwaitingDiskUsage?.();
-  worktreesStore().markDiskUsageReminded();
+  cancelDiskUsageReminder();
+  worktrees.markDiskUsageReminded();
   toastWithManage(t('worktreeCreate.disk.reminder', { size: formatWorktreeSize(bytes) }), { replace: false });
 }
 
@@ -116,7 +132,7 @@ function select(option: EnvironmentOption): void {
   store.selectEnvironment(option.id);
   picker.value?.close({ focusTrigger: true });
   if (option.id === 'worktree') void remindDiskUsage();
-  else stopAwaitingDiskUsage?.();
+  else cancelDiskUsageReminder();
 }
 
 function hover(option: EnvironmentOption, index: number): void {

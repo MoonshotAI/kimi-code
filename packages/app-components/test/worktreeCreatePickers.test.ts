@@ -2,7 +2,7 @@
 import { nextTick, type Component } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
-import type { AppWorkspace, WorkspaceGitBranches } from '@moonshot-ai/app-core/api';
+import type { AppWorkspace, WorkspaceGitBranches, WorktreeList } from '@moonshot-ai/app-core/api';
 import { initClientApi, onToast, resetClientApi, resetKimiClientDeps, setKimiClientDeps } from '@moonshot-ai/app-client/client';
 import { registerWorktreeSettingsOpener, resetWorktreeManageDialogs, useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
 import { workspacesStore, worktreesStore } from '@moonshot-ai/app-client/stores';
@@ -256,6 +256,28 @@ describe('CreateEnvironmentPicker', () => {
     await vi.advanceTimersByTimeAsync(50);
     expect(environment().preferred).toBe('local');
 
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(1);
+    expect(toasts).toHaveLength(0);
+  });
+
+  it('releases pending size polling when switching back to Local before the initial list resolves', async () => {
+    vi.useFakeTimers();
+    const initial = Promise.withResolvers<WorktreeList>();
+    const pending = { items: [appWorktree('a', { sizeStatus: 'measuring' })] };
+    api.listWorktrees.mockReturnValueOnce(initial.promise).mockResolvedValue(pending);
+    await mountOpen();
+    option('worktree').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(1);
+
+    chip().click();
+    await vi.advanceTimersByTimeAsync(0);
+    option('local').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(environment().preferred).toBe('local');
+
+    initial.resolve(pending);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(api.listWorktrees).toHaveBeenCalledTimes(1);
     expect(toasts).toHaveLength(0);
