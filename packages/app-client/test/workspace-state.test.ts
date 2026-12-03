@@ -28,13 +28,14 @@ import { goalStore } from '../src/stores/goal';
 import { tasksStore } from '../src/stores/tasks';
 import { configStore } from '../src/stores/config';
 import { warningsStore } from '../src/stores/warnings';
-import { setWorkspacesHooks, workspacesStore } from '../src/stores/workspaces';
+import { workspacesStore } from '../src/stores/workspaces';
 import type { ExtendedState } from '../src/client/types';
 import type { PersistSessionProfilePatch } from '../src/client/useModelProviderState';
 import { createWorkspaceRig, type WorkspaceRig, type WorkspaceRigDeps } from '../src/testing/workspaceRig';
 import { useApprovalActions } from '../src/composables/useApprovalActions';
 import { useConfirmDialog } from '../src/composables/useConfirmDialog';
 import { useWorkspaceFiles } from '../src/composables/useWorkspaceFiles';
+import { useWorkspaceActions } from '../src/composables/useWorkspaceActions';
 
 const { resetFilesSearch, searchFiles } = useWorkspaceFiles();
 const apiMock = {
@@ -758,14 +759,14 @@ describe('mergeWorkspaces', () => {
 });
 
 describe('kimi.workspaces — renameWorkspace', () => {
+  const { renameWorkspace } = useWorkspaceActions({ refreshWorkspaceSkills: vi.fn() });
+
   beforeEach(() => {
     apiMock.updateWorkspace.mockReset();
     installStorage(createMemoryStorage());
-    setWorkspacesHooks({ pushOperationFailure: (...args) => pushFailureSpy(...args) } as never);
   });
 
   afterEach(() => {
-    setWorkspacesHooks(null);
     installStorage(createMemoryStorage());
   });
 
@@ -774,7 +775,7 @@ describe('kimi.workspaces — renameWorkspace', () => {
     createState();
     workspacesStore().workspaces = [workspace('wd_1', '/abs/path', 'Old')];
 
-    await workspacesStore().renameWorkspace('wd_1', 'New');
+    await renameWorkspace('wd_1', 'New');
 
     expect(apiMock.updateWorkspace).toHaveBeenCalledWith('wd_1', { name: 'New' });
     expect(workspacesStore().workspaces[0]?.name).toBe('New');
@@ -789,7 +790,7 @@ describe('kimi.workspaces — renameWorkspace', () => {
     createState();
     workspacesStore().workspaces = [workspace('wd_1', '/abs/path', 'Old')];
 
-    await workspacesStore().renameWorkspace('wd_1', 'New');
+    await renameWorkspace('wd_1', 'New');
 
     expect(workspacesStore().workspaces[0]?.name).toBe('New');
     expect(loadWorkspaceNameOverridesById()).toEqual({ wd_1: 'New' });
@@ -803,7 +804,7 @@ describe('kimi.workspaces — renameWorkspace', () => {
     createState();
     workspacesStore().workspaces = [workspace('wd_1', '/abs/path', 'Old')];
 
-    await workspacesStore().renameWorkspace('wd_1', 'New');
+    await renameWorkspace('wd_1', 'New');
 
     expect(workspacesStore().workspaces[0]?.name).toBe('Old');
     expect(loadWorkspaceNameOverridesById()).toEqual({});
