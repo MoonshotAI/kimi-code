@@ -15,6 +15,7 @@ import {
   SESSION_INDEX_SCOPE,
   readSessionIndexEntries,
 } from '#/app/project/projectAlias';
+import { isVisibleToClient } from '#/app/clientKind/clientKind';
 import { isError2 } from '#/errors';
 import { databaseBaseEnabled } from '#/persistence/configSection';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
@@ -705,20 +706,28 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
           : { $in: [...query.workspaceIds] };
     }
     if (query.includeArchived !== true) filter['archived'] = false;
+    if (query.visibility !== undefined) filter['visibility'] = { $visibleTo: query.visibility };
     let total = await this.queryStore.count(SESSION_COLLECTION, filter);
     const pending = this.mirror
       .pending()
-      .filter((summary) => query.workspaceIds === undefined || query.workspaceIds.includes(summary.workspaceId));
+      .filter(
+        (summary) =>
+          (query.workspaceIds === undefined || query.workspaceIds.includes(summary.workspaceId)) &&
+          isVisibleToClient(summary.visibility, query.visibility),
+      );
     if (pending.length === 0) return total;
     const stored = await this.queryStore.getMany<SessionSummary>(
       SESSION_COLLECTION,
       pending.map((summary) => summary.id),
     );
-    const weight = (archived: boolean): number =>
-      query.includeArchived === true || !archived ? 1 : 0;
+    const weight = (summary: SessionSummary | undefined): number =>
+      summary !== undefined &&
+      (query.includeArchived === true || !summary.archived) &&
+      isVisibleToClient(summary.visibility, query.visibility)
+        ? 1
+        : 0;
     for (const summary of pending) {
-      const old = stored.get(summary.id);
-      total += weight(summary.archived) - (old === undefined ? 0 : weight(old.archived));
+      total += weight(summary) - weight(stored.get(summary.id));
     }
     return total;
   }
@@ -733,6 +742,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
       (summary) =>
         (query.workspaceIds === undefined || query.workspaceIds.includes(summary.workspaceId)) &&
         (query.includeArchived === true || !summary.archived) &&
+        isVisibleToClient(summary.visibility, query.visibility) &&
         summaryMatchesChildOf(summary, query.childOf) &&
         (position === undefined || matchesCursor(summary, position)),
     );
@@ -772,6 +782,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
       filter[`custom.${CHILD_SESSION_KIND_KEY}`] = CHILD_SESSION_KIND;
     }
     if (query.includeArchived !== true) filter['archived'] = false;
+    if (query.visibility !== undefined) filter['visibility'] = { $visibleTo: query.visibility };
     if (position !== undefined) {
       const { u, id } = position;
       filter['$or'] = position.before
@@ -789,6 +800,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
     return (
       (query.workspaceIds === undefined || query.workspaceIds.includes(summary.workspaceId)) &&
       (query.includeArchived === true || !summary.archived) &&
+      isVisibleToClient(summary.visibility, query.visibility) &&
       summaryMatchesChildOf(summary, query.childOf)
     );
   }
@@ -822,6 +834,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
       if (pendingById.has(summary.id)) continue;
       if (allowedWorkspaces !== undefined && !allowedWorkspaces.has(summary.workspaceId)) continue;
       if (query.includeArchived !== true && summary.archived) continue;
+      if (!isVisibleToClient(summary.visibility, query.visibility)) continue;
       if (!summaryMatchesChildOf(summary, query.childOf)) continue;
       if (position !== undefined && !matchesCursor(summary, position)) continue;
       top.offer(summary);
@@ -940,10 +953,12 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
     for (const summary of scan.summaries) {
       if (pendingById.has(summary.id)) continue;
       if (allowed !== undefined && !allowed.has(summary.workspaceId)) continue;
+      if (!isVisibleToClient(summary.visibility, query.visibility)) continue;
       if (query.includeArchived === true || !summary.archived) count += 1;
     }
     for (const summary of pendingById.values()) {
       if (allowed !== undefined && !allowed.has(summary.workspaceId)) continue;
+      if (!isVisibleToClient(summary.visibility, query.visibility)) continue;
       if (query.includeArchived === true || !summary.archived) count += 1;
     }
     return count;
