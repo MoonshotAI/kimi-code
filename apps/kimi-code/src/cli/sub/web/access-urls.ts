@@ -48,6 +48,28 @@ function canonicalizeHost(host: string): string {
   }
 }
 
+function allowedHostOrigin(host: string, port: number): string | undefined {
+  const formatted = formatHostForUrl(host, host.includes(':') ? 'IPv6' : 'IPv4');
+  const origin = `http://${formatted}:${port}`;
+  try {
+    const parsed = new URL(origin);
+    if (
+      parsed.username !== '' ||
+      parsed.password !== '' ||
+      parsed.hostname !== formatted ||
+      parsed.port !== (port === 80 ? '' : String(port)) ||
+      parsed.pathname !== '/' ||
+      parsed.search !== '' ||
+      parsed.hash !== ''
+    ) {
+      return undefined;
+    }
+    return origin;
+  } catch {
+    return undefined;
+  }
+}
+
 export function allowedHostUrls(
   host: string,
   port: number,
@@ -76,8 +98,10 @@ export function allowedHostUrls(
     const canonical = canonicalizeHost(entry);
     if (canonical === '' || isWildcard(canonical)) continue;
     if (isLoopbackHost(canonical) ? hasLoopback : seen.has(canonical)) continue;
+    const origin = allowedHostOrigin(canonical, port);
+    if (origin === undefined) continue;
     mark(canonical);
-    urls.push(buildOpenableUrl(hostOrigin(canonical, port), undefined));
+    urls.push(buildOpenableUrl(origin, undefined));
   }
   return urls;
 }

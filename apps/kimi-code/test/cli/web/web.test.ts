@@ -1295,6 +1295,31 @@ describe('accessUrlLines', () => {
     ]);
   });
 
+  it('omits allowed hosts containing URL authority, path, or invalid host syntax', async () => {
+    const { allowedHostUrls, accessUrlLines } = await import('#/cli/sub/web/access-urls');
+    const invalid = [
+      'dev.example@attacker.example',
+      'user:pass@attacker.example',
+      'dev.example.com/path',
+      'dev.example.com?query',
+      'dev.example.com#fragment',
+      'dev.example.com\\attacker.example',
+      'http://dev.example.com',
+      'foo:bar',
+      'fe80::1%eth0',
+    ];
+    expect(allowedHostUrls('127.0.0.1', 58627, [...invalid, 'dev.example.com'])).toEqual([
+      'http://dev.example.com:58627/',
+    ]);
+    expect(accessUrlLines('127.0.0.1', 58627, 'tok', [], invalid)).toEqual([
+      { label: 'Local:    ', url: 'http://127.0.0.1:58627/#token=tok' },
+    ]);
+    expect(allowedHostUrls('127.0.0.1', 80, ['Dev.Example.com.', '2001:db8::2'])).toEqual([
+      'http://dev.example.com:80/',
+      'http://[2001:db8::2]:80/',
+    ]);
+  });
+
   it('bracket-wraps a loopback IPv6 allowed host when the bind address is not loopback', async () => {
     const { accessUrlLines } = await import('#/cli/sub/web/access-urls');
     expect(accessUrlLines('192.0.2.66', 58627, 'tok', [], ['192.0.2.66', '::1'])).toEqual([
