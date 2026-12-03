@@ -134,7 +134,7 @@ const branchTooltip = computed(() => {
           <span>{{ t(ownWorktree ? 'worktreeSession.worktreeMissing' : 'worktreeSession.directoryMissing') }}</span>
         </div>
         <div v-if="branchLabel" class="sif-line sif-branch-line">
-          <span class="sif-ico"><Icon name="git-fork" size="md" /></span>
+          <span class="sif-ico"><Icon name="worktree-branch" size="md" /></span>
           <span class="sif-branch">{{ branchLabel }}</span>
         </div>
       </template>
@@ -156,7 +156,7 @@ const branchTooltip = computed(() => {
         </div>
 
         <div ref="branchLine" class="sif-line sif-branch-line">
-          <span class="sif-ico"><Icon name="git-fork" size="md" /></span>
+          <span class="sif-ico"><Icon name="worktree-branch" size="md" /></span>
           <Tooltip v-if="branchTooltip" :text="branchTooltip">
             <span class="sif-branch" :class="{ detached: git.detached }">{{ branchLabel }}</span>
           </Tooltip>
@@ -252,24 +252,24 @@ const branchTooltip = computed(() => {
 .sif-state { color: var(--color-text-faint); }
 .sif-error { color: var(--color-danger); }
 .sif-created-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sif-placeholder { flex: none; color: var(--color-text-faint); font-family: var(--font-mono); }
+.sif-placeholder { flex: none; color: var(--color-text-faint); font-family: var(--font-ui); }
 .sif-action { min-height: 28px; margin: var(--space-05) calc(-1 * var(--space-2)); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-md); background: transparent; text-align: left; cursor: pointer; }
 .sif-body > .sif-action { width: calc(100% + var(--space-4)); }
 .sif-row > .sif-action { margin-right: 0; }
 .sif-row > .sif-action:last-child { margin-right: calc(-1 * var(--space-2)); }
 .sif-action:hover { background: var(--color-hover); }
 .sif-action:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
-.sif-branch { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
+.sif-branch { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-ui); }
 .sif-not-pushed { flex: none; color: var(--color-text-faint); }
-.sif-sync { flex: none; display: inline-flex; gap: var(--space-2); font-family: var(--font-mono); }
+.sif-sync { flex: none; display: inline-flex; gap: var(--space-2); font-family: var(--font-ui); }
 .sif-ahead { color: var(--color-warning); }
 .sif-behind { color: var(--color-accent-hover); }
-.sif-changes { flex: 1; color: var(--color-text); }
-.sif-diff { flex: none; display: inline-flex; gap: var(--space-2); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.sif-changes { flex: 1; }
+.sif-diff { flex: none; display: inline-flex; gap: var(--space-2); font-family: var(--font-ui); font-variant-numeric: tabular-nums; }
 .sif-changes-loading { flex: none; color: var(--color-text-faint); }
 .sif-add { color: var(--color-diff-add-fg); }
 .sif-del { color: var(--color-diff-del-fg); }
-.sif-pr-number { flex: 1; font-family: var(--font-mono); }
+.sif-pr-number { flex: 1; font-family: var(--font-ui); }
 .sif-pr-state { flex: none; padding: 0 var(--space-1-5); border: var(--p-hairline) solid transparent; border-radius: var(--radius-full); font-size: 11px; line-height: 16px; }
 .sif-pr-state.pr-open { color: var(--color-success); background: var(--color-success-soft); border-color: var(--color-success-bd); }
 .sif-pr-state.pr-merged { color: var(--color-done); background: var(--color-done-soft); border-color: var(--color-done-bd); }
