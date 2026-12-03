@@ -178,7 +178,9 @@ export class WorktreeInventory {
   private closed = false;
   private readonly removing = new Set<string>();
   private readonly repoListings = new Map<string, CachedRepo>();
-  private knownCache: { readonly expiresAt: number; readonly value: readonly KnownWorktree[] } | undefined;
+  private knownCache:
+    | { readonly expiresAt: number; readonly value: readonly KnownWorktree[]; readonly repos: readonly RepoRef[] }
+    | undefined;
   private knownFlight: Promise<readonly KnownWorktree[]> | undefined;
   private sessionCache: { readonly expiresAt: number; readonly value: SessionIndexSnapshot } | undefined;
   private sessionFlight: Promise<SessionIndexSnapshot> | undefined;
@@ -310,19 +312,31 @@ export class WorktreeInventory {
     return before.some((stamp, index) => current[index] !== stamp);
   }
 
+  private async cachedReposChanged(repos: readonly RepoRef[]): Promise<boolean> {
+    const changed = await mapConcurrent(repos, REALPATH_CONCURRENCY, async (ref) => {
+      const cached = this.repoListings.get(ref.key);
+      if (cached === undefined) return true;
+      const stamp = await this.repoStamp(ref.controlDir);
+      return cached.stamp !== stamp || (await this.worktreeMarkersChanged(cached));
+    });
+    return changed.some(Boolean);
+  }
+
   private async known(force = false): Promise<readonly KnownWorktree[]> {
     const now = Date.now();
     if (!force && this.knownCache !== undefined && this.knownCache.expiresAt > now) {
-      return this.knownCache.value;
+      if (!(await this.cachedReposChanged(this.knownCache.repos))) {
+        return this.knownCache.value;
+      }
     }
     if (force && this.knownFlight !== undefined) {
       await this.knownFlight.catch(() => undefined);
     }
     if (this.knownFlight !== undefined) return this.knownFlight;
     const flight = this.scanKnown()
-      .then((value) => {
+      .then(({ value, repos }) => {
         if (this.knownFlight === flight) {
-          this.knownCache = { expiresAt: Date.now() + INVENTORY_CACHE_TTL_MS, value };
+          this.knownCache = { expiresAt: Date.now() + INVENTORY_CACHE_TTL_MS, value, repos };
         }
         return value;
       })
@@ -333,7 +347,7 @@ export class WorktreeInventory {
     return flight;
   }
 
-  private async scanKnown(): Promise<readonly KnownWorktree[]> {
+  private async scanKnown(): Promise<{ readonly value: readonly KnownWorktree[]; readonly repos: readonly RepoRef[] }> {
     const projects = await this.core.accessor.get(IProjectService).list();
     const projectByRoot = new Map<string, Project>();
     const roots = await mapConcurrent(projects, REALPATH_CONCURRENCY, (project) => canonical(project.root));
@@ -391,7 +405,7 @@ export class WorktreeInventory {
         exists: present[index]!,
       });
     }
-    return [...found.values()];
+    return { value: [...found.values()], repos: [...uniqueRepos.values()] };
   }
 
   private async find(path: string): Promise<KnownWorktree> {

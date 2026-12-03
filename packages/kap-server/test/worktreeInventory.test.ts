@@ -186,6 +186,60 @@ describe('server-v2 worktree inventory', () => {
     expect(repoCalls()).toBe(2);
   });
 
+  it('revalidates repository stamps before serving the short inventory TTL cache', async () => {
+    const settledRepo = await project('ttl-settled-repo');
+    const emptyRepo = await project('ttl-empty-repo');
+    const existing = join(fixture.scratch, 'ttl-existing');
+    const added = join(fixture.scratch, 'ttl-added');
+    const addedToEmpty = join(fixture.scratch, 'ttl-added-empty');
+    gitOutput(settledRepo.root, 'worktree', 'add', '-q', '-b', 'existing', existing);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 30_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const callsFor = (root: string) => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+    const mine = (page: { items: WorktreeWire[] }, root: string) =>
+      page.items.filter((item) => item.repo_root === root);
+
+    await listWorktrees();
+    await eventually(async () => {
+      expect((await listedAt(existing))?.size_status).toBe('ready');
+    });
+    const settledCalls = callsFor(settledRepo.root);
+    const emptyCalls = callsFor(emptyRepo.root);
+
+    offset = 30_500;
+    const settled = await listWorktrees();
+    expect(mine(settled, settledRepo.root).map((item) => [item.path, item.size_status])).toEqual([
+      [existing, 'ready'],
+    ]);
+    expect(mine(settled, emptyRepo.root)).toEqual([]);
+    expect(callsFor(settledRepo.root)).toBe(settledCalls);
+    expect(callsFor(emptyRepo.root)).toBe(emptyCalls);
+
+    gitOutput(settledRepo.root, 'worktree', 'add', '-q', '-b', 'added', added);
+    gitOutput(emptyRepo.root, 'worktree', 'add', '-q', '-b', 'added-empty', addedToEmpty);
+    offset = 31_000;
+    const revalidated = await listWorktrees();
+    expect(mine(revalidated, settledRepo.root).map((item) => item.path)).toEqual([existing, added].toSorted());
+    expect(mine(revalidated, emptyRepo.root).map((item) => item.path)).toEqual([addedToEmpty]);
+    expect(revalidated.items.find((item) => item.path === existing)?.size_status).toBe('ready');
+    expect(['pending', 'measuring', 'ready']).toContain(
+      revalidated.items.find((item) => item.path === added)?.size_status,
+    );
+    expect(['pending', 'measuring', 'ready']).toContain(
+      revalidated.items.find((item) => item.path === addedToEmpty)?.size_status,
+    );
+    expect(callsFor(settledRepo.root)).toBe(settledCalls + 1);
+    expect(callsFor(emptyRepo.root)).toBe(emptyCalls + 1);
+  });
+
   it('revalidates a cached listing when a previously missing external worktree is restored', async () => {
     const { root } = await project('restore-repo');
     const external = join(fixture.scratch, 'restore-external');
