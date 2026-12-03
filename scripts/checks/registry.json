@@ -41,6 +41,11 @@
       "why": "AGENTS.md rules out sleep- and timeout-based synchronization in tests; this check freezes the existing fixed waits per test file so new code waits for a signal instead."
     },
     {
+      "run": "node scripts/checks/cache-check-optouts.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "After a KAP scenario passes, the testkit restarts the server and sends each session one more message, so a product that rebuilds a resumed session's request differently fails the scenario. Each skipRestartCheck() or expectRestartBreak() is a test where such a break goes unnoticed; this check freezes them per test file so a new one is deliberate and visible in review."
+    },
+    {
       "run": "node scripts/checks/legacy-e2e.mjs",
       "in": "package.json#scripts.lint",
       "why": "The old Desktop and TUI E2E directories no longer run on pull requests or main; this check freezes their test cases per file so a new case lands in tests/e2e, where it runs, instead of looking like coverage that nothing executes."

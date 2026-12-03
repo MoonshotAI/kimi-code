@@ -109,6 +109,7 @@ export function pickedFields(record: Readonly<Record<string, unknown>>, keys: re
 export class PromptCacheLedger {
   private readonly observations: Observation[] = [];
   private readonly expectations: Expectation[] = [];
+  private readonly allowances = new Map<number, string>();
 
   constructor(private readonly options: PromptCacheLedgerOptions = {}) {}
 
@@ -146,6 +147,10 @@ export class PromptCacheLedger {
 
   expect(reason: string, options: CacheBreakOptions): void {
     this.expectations.push({ reason, at: options.at, keepsBefore: options.keepsBefore, declaredAfter: this.observations.length });
+  }
+
+  allow(request: number, reason: string): void {
+    this.allowances.set(request, reason);
   }
 
   entries(): readonly PromptCacheEntry[] {
@@ -208,8 +213,9 @@ export class PromptCacheLedger {
       const found = comparison.break;
       const request = comparison.observation.source.request;
       if (found === undefined || comparison.observation.rejected) return;
-      if (comparison.allowance !== undefined) {
-        explanations.set(request, comparison.allowance);
+      const allowance = comparison.allowance ?? this.allowances.get(request);
+      if (allowance !== undefined) {
+        explanations.set(request, allowance);
         return;
       }
       const index = remaining.findIndex(
