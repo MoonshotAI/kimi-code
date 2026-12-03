@@ -540,7 +540,7 @@ export interface PromptSubmitResult {
   promptId: string;
   userMessageId: string;
   origin?: unknown;
-  status?: 'running' | 'queued' | 'failed';
+  status?: 'running' | 'queued' | 'blocked' | 'failed';
 }
 
 export type ApprovalDecision = 'approved' | 'rejected' | 'cancelled';

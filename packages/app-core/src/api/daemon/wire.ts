@@ -388,7 +388,7 @@ export interface WirePromptSubmitResult {
   prompt_id: string;
   user_message_id: string;
   origin?: unknown;
-  status?: 'running' | 'queued' | 'failed';
+  status?: 'running' | 'queued' | 'blocked' | 'failed';
 }
 
 export interface WirePromptSteerResult {

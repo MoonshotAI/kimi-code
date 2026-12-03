@@ -863,8 +863,35 @@ function sessionBusyForAutoResume(sessionId: string): boolean {
   );
 }
 
+type LocalManagedAuthIdentity = { readonly userId: string; readonly workspaceKey: string } | null;
+
+const localManagedAuthIdentity = computed<LocalManagedAuthIdentity>(() => {
+  const auth = authStore();
+  if (!auth.signedIn) return null;
+  return {
+    userId: auth.managedUserInfo?.userId ?? '',
+    workspaceKey: auth.currentManagedWorkspace?.key ?? '',
+  };
+});
+
+function hasLocalManagedAuthIdentityChanged(
+  prev: LocalManagedAuthIdentity,
+  next: LocalManagedAuthIdentity,
+): boolean {
+  if (prev === null || next === null) return prev !== next;
+  return (
+    (prev.userId !== '' && next.userId !== '' && prev.userId !== next.userId) ||
+    (prev.workspaceKey !== '' && next.workspaceKey !== '' && prev.workspaceKey !== next.workspaceKey)
+  );
+}
+
 async function canAutoResumeSession(sessionId: string, failedTurnId: string): Promise<boolean> {
   if (sessionBusyForAutoResume(sessionId)) return false;
+  if (chatHostId(sessionId) === undefined && localManagedAuthIdentity.value !== null) {
+    const identityBefore = localManagedAuthIdentity.value;
+    await authStore().reloadManagedWorkspaces({ silent: true });
+    if (hasLocalManagedAuthIdentityChanged(identityBefore, localManagedAuthIdentity.value)) return false;
+  }
   if (!(await isManagedKimiSessionOnOwningHost(sessionId))) return false;
   const session = rawState.sessions.find((s) => s.id === sessionId);
   if (session === undefined) return false;
@@ -888,7 +915,9 @@ async function submitQuotaAutoResume(
     content: [{ type: 'text', text: t('conversation.quotaAutoResumePrompt') }],
     metadata: { kimi_quota_auto_resume: { turnId: input.turnId, resetAt: input.resetAt } },
   });
-  if (result.status === 'failed') throw new Error('Quota auto-resume prompt failed');
+  if (result.status === 'failed' || result.status === 'blocked') {
+    throw new Error('Quota auto-resume prompt failed');
+  }
   if (result.status === 'queued') {
     await getClientApi().abortPrompt(sessionId, input.promptId).catch(() => undefined);
     return false;
@@ -918,6 +947,14 @@ watch(quotaAutoResumeEnabled, (on) => {
     mainConversations.trim();
   }
 });
+
+watch(
+  localManagedAuthIdentity,
+  (next, prev) => {
+    if (hasLocalManagedAuthIdentityChanged(prev, next)) quotaAutoResumeController.clearAll();
+  },
+  { flush: 'sync' },
+);
 
 function conversationConnection(): ReturnType<typeof getEventConn> {
   connectEventsIfNeeded();

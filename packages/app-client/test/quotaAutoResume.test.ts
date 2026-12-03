@@ -777,9 +777,11 @@ async function bootClient(opts: {
   deferTurns?: boolean;
   failSubmits?: number;
   sessionCount?: number;
+  managedAuth?: boolean;
 }) {
   stubStorage();
   let labEnabled = opts.enabled;
+  let activeWorkspaceKey = 'personal';
   vi.stubGlobal('WebSocket', function () {});
   vi.resetModules();
 
@@ -881,7 +883,54 @@ async function bootClient(opts: {
     ? [{ id: 'local-custom', provider: 'custom-openai', model: 'local-custom', maxContextSize: 128000 }]
     : [{ id: 'k2', provider: MANAGED_KIMI_CODE_PROVIDER_ID, model: 'k2', maxContextSize: 200000 }];
   const api: Partial<KimiWebApi> = {
-    getAuth: vi.fn(async () => ({ modelsReady: true, providersCount: 1, managedProvider: null })),
+    getAuth: vi.fn(async () => ({
+      modelsReady: true,
+      providersCount: 1,
+      managedProvider: opts.managedAuth === true ? { status: 'authenticated' } : null,
+    })),
+    getUserInfo: vi.fn(async () => ({
+      kind: 'ok' as const,
+      userInfo: {
+        userId: 'u1',
+        nickname: 'Tester',
+        status: 'active',
+        region: 'mainland-cn',
+        userLevel: 1,
+        userLevelName: 'Pro',
+        domain: 0,
+        domainName: '',
+        ...(activeWorkspaceKey === 'personal' ? {} : { workspaceName: 'Biz' }),
+      },
+    })),
+    listManagedWorkspaces: vi.fn(async () => ({
+      kind: 'ok' as const,
+      workspaces: [
+        {
+          kind: 'personal' as const,
+          key: 'personal',
+          name: 'Personal',
+          current: activeWorkspaceKey === 'personal',
+          disabled: false,
+          switchable: true,
+          roles: [],
+        },
+        {
+          kind: 'business' as const,
+          key: 'business:b1',
+          businessId: 'b1',
+          name: 'Biz',
+          status: 'active',
+          current: activeWorkspaceKey === 'business:b1',
+          disabled: false,
+          switchable: true,
+          roles: [],
+        },
+      ],
+    })),
+    switchManagedWorkspace: vi.fn(async (target) => {
+      activeWorkspaceKey = target.kind === 'personal' ? 'personal' : `business:${target.businessId}`;
+      return { kind: 'ok' as const, provider: MANAGED_KIMI_CODE_PROVIDER_ID, target };
+    }),
     getHealth: vi.fn(async () => ({ status: 'ok', uptimeSec: 1 })),
     getMeta: vi.fn(async () => ({
       serverVersion: '0.0.0',
@@ -1023,6 +1072,9 @@ async function bootClient(opts: {
     api,
     sessions,
     connection,
+    setExternalWorkspaceKey: (key: string) => {
+      activeWorkspaceKey = key;
+    },
     getUsage,
     remoteGetUsage,
     remoteListModels,
@@ -1597,6 +1649,69 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
     expect(h.submitPrompt).not.toHaveBeenCalled();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it('treats a hook-blocked auto-resume prompt as a failure instead of consuming the window', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+    h.submitPrompt.mockImplementation(async (_sid, input) => ({
+      promptId: input.promptId!,
+      userMessageId: input.promptId!,
+      status: 'blocked',
+    }));
+    h.startLiveTurn('s1', 't-blocked');
+    h.failLiveTurn('s1', 't-blocked');
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    for (const delay of QUOTA_AUTO_RESUME_RETRY_DELAYS_MS) {
+      await vi.advanceTimersByTimeAsync(delay);
+    }
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1 + QUOTA_AUTO_RESUME_RETRY_DELAYS_MS.length);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(
+      h.warningsStore.warnings.some((notice) => notice.title === 'conversation.quotaAutoResumeFailedTitle'),
+    ).toBe(true);
+  });
+
+  it('cancels a pending local auto-resume when the managed workspace switches locally or in another window', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const local = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    await flushAsync();
+    local.startLiveTurn('s1', 't1');
+    local.failLiveTurn('s1', 't1');
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).not.toBeNull();
+
+    const switched = await local.client.switchManagedWorkspace({ kind: 'business', businessId: 'b1' }, 'Biz');
+    expect(switched.ok).toBe(true);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
+    expect(local.submitPrompt).not.toHaveBeenCalled();
+
+    vi.resetModules();
+    const remoteResetAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const remote = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt: remoteResetAt } }),
+    });
+    await flushAsync();
+    remote.startLiveTurn('s1', 't1');
+    remote.failLiveTurn('s1', 't1');
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).not.toBeNull();
+
+    remote.setExternalWorkspaceKey('business:b1');
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(remote.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
   });
 });
 
