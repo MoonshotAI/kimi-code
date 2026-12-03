@@ -36141,6 +36141,7 @@
                     "type": "array"
                   },
                   "goal_control": {
+                    "deprecated": true,
                     "enum": [
                       "pause",
                       "resume",
@@ -36149,6 +36150,7 @@
                     "type": "string"
                   },
                   "goal_objective": {
+                    "deprecated": true,
                     "type": "string"
                   },
                   "metadata": {
@@ -36159,10 +36161,12 @@
                     "type": "object"
                   },
                   "model": {
+                    "deprecated": true,
                     "minLength": 1,
                     "type": "string"
                   },
                   "permission_mode": {
+                    "deprecated": true,
                     "enum": [
                       "manual",
                       "yolo",
@@ -36171,6 +36175,7 @@
                     "type": "string"
                   },
                   "plan_mode": {
+                    "deprecated": true,
                     "type": "boolean"
                   },
                   "profile": {
@@ -36203,9 +36208,11 @@
                     "type": "array"
                   },
                   "swarm_mode": {
+                    "deprecated": true,
                     "type": "boolean"
                   },
                   "thinking": {
+                    "deprecated": true,
                     "minLength": 1,
                     "type": "string"
                   }
@@ -39372,6 +39379,7 @@
                     "type": "array"
                   },
                   "goal_control": {
+                    "deprecated": true,
                     "enum": [
                       "pause",
                       "resume",
@@ -39380,6 +39388,7 @@
                     "type": "string"
                   },
                   "goal_objective": {
+                    "deprecated": true,
                     "type": "string"
                   },
                   "metadata": {
@@ -39390,10 +39399,12 @@
                     "type": "object"
                   },
                   "model": {
+                    "deprecated": true,
                     "minLength": 1,
                     "type": "string"
                   },
                   "permission_mode": {
+                    "deprecated": true,
                     "enum": [
                       "manual",
                       "yolo",
@@ -39402,6 +39413,7 @@
                     "type": "string"
                   },
                   "plan_mode": {
+                    "deprecated": true,
                     "type": "boolean"
                   },
                   "profile": {
@@ -39434,9 +39446,11 @@
                     "type": "array"
                   },
                   "swarm_mode": {
+                    "deprecated": true,
                     "type": "boolean"
                   },
                   "thinking": {
+                    "deprecated": true,
                     "minLength": 1,
                     "type": "string"
                   }

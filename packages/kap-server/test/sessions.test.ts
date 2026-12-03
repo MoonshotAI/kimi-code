@@ -74,7 +74,7 @@ import { sessionWarningsResponseSchema } from '@moonshot-ai/agent-core-v2/app/se
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import { kapFixtures, kapTest } from '@moonshot-ai/testkit/bun';
 import { KapEnvelopeError } from '@moonshot-ai/testkit/kap';
-import { say } from '@moonshot-ai/testkit/model';
+import { fakeModelConfig, say } from '@moonshot-ai/testkit/model';
 import type { AgentTranscriptSnapshot } from '@moonshot-ai/transcript';
 
 import type { ConversationTurnsPage } from '../src/protocol/conversation';
@@ -4411,12 +4411,56 @@ kapTest(
   const handle = await ensureMainAgent(
     getLiveSessionById(kap.server.core.accessor, session.id)!,
   );
-  expect(readAgentState(handle, false).model).toBe('old');
+  const before = readAgentState(handle, false);
+  expect(before.model).toBe('old');
+  expect(before.missing_model).toBeUndefined();
+  expect(before.profile_revision).toEqual(expect.any(Number));
 
   await kap.writeConfig({ ...config, providers: {} } as never);
   await kap.server.core.accessor.get(IConfigService).reload();
 
-  expect(readAgentState(handle, false).model).toBeUndefined();
+  const after = readAgentState(handle, false);
+  expect(after.model).toBeUndefined();
+  expect(after.missing_model).toBe('old');
+  expect(after.profile_revision).toBeGreaterThan(before.profile_revision!);
+});
+
+kapTest(
+  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0' } }),
+  30_000,
+)('pushes missing_model to a connected client when the saved model is removed from the config', async ({
+  kap,
+  model,
+}) => {
+  const baseConfig = fakeModelConfig(model);
+  await kap.writeConfig({
+    ...baseConfig,
+    models: {
+      ...baseConfig.models,
+      old: { provider: 'testkit', model: 'old-model', maxContextSize: 100000 },
+    },
+  } as never);
+  await kap.server.core.accessor.get(IConfigService).reload();
+  const session = await kap.createSession({ agentConfig: { model: 'old' } });
+  const isMainAgentFrame = (frame: Record<string, unknown>): boolean =>
+    frame['type'] === 'agent' &&
+    frame['session_id'] === session.id &&
+    frame['agent_id'] === 'main';
+  const socket = await kap.connect();
+  await socket.subscribe(session.id);
+  const live = await socket.waitFor(
+    (frame) => isMainAgentFrame(frame) && frame['model'] === 'old',
+  );
+
+  await kap.writeConfig(baseConfig as never);
+  await kap.server.core.accessor.get(IConfigService).reload();
+
+  const removed = await socket.waitFor(
+    (frame) => isMainAgentFrame(frame) && frame['missing_model'] === 'old',
+  );
+  expect(removed['model']).toBeUndefined();
+  expect(removed['profile_revision']).toBeGreaterThan(live['profile_revision'] as number);
+  await socket.close();
 });
 
 const SLOW_TURN_END_WRITE_MS = 1_000;

@@ -160,6 +160,7 @@ interface ConversationAttachment {
 
 const GLOBAL_SESSION_ID = '__global__';
 const CONVERSATION_PAGE_TURNS = 10;
+const AGENT_STATE_CONFIG_DOMAINS = new Set(['tools', 'experimental', 'models', 'providers']);
 
 function releaseConversation(subscription: AgentSubscription): void {
   subscription.generation += 1;
@@ -1211,6 +1212,9 @@ export class SessionEventBroadcaster {
     if (event.type === 'event.config.changed') {
       const payload = configChangedPayload(corePayload);
       if (payload === undefined) return;
+      if (payload.changedFields.some((field) => AGENT_STATE_CONFIG_DOMAINS.has(field))) {
+        this.refreshAgentStates();
+      }
       void this.dispatchGlobal({
         type: 'event.config.changed',
         changedFields: payload.changedFields,
@@ -1226,6 +1230,7 @@ export class SessionEventBroadcaster {
     if (event.type === 'event.model_catalog.changed') {
       const payload = modelCatalogChangedPayload(corePayload);
       if (payload === undefined) return;
+      this.refreshAgentStates();
       void this.dispatchGlobal({
         type: 'event.model_catalog.changed',
         changed: payload.changed,
@@ -1488,6 +1493,10 @@ export class SessionEventBroadcaster {
         }
       }
     }
+  }
+
+  private refreshAgentStates(): void {
+    for (const state of this.sessions.values()) state.agents?.refresh();
   }
 
   private sendAgentFrame(

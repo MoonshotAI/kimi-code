@@ -69,6 +69,10 @@ export class SessionAgentFeed implements IDisposable {
     return this.watches.get(agentId)?.snapshot() ?? [];
   }
 
+  refresh(): void {
+    for (const watch of this.watches.values()) watch.refresh();
+  }
+
   dispose(): void {
     for (const watch of this.lifecycleWatches) watch.dispose();
     for (const watch of this.watches.values()) watch.dispose();
@@ -149,6 +153,10 @@ class AgentWatch implements IDisposable {
     this.subscriptions.length = 0;
     if (this.usageTimer !== undefined) clearTimeout(this.usageTimer);
     this.usageTimer = undefined;
+  }
+
+  refresh(): void {
+    this.schedule();
   }
 
   private onEvent(event: Event2<unknown>): void {
