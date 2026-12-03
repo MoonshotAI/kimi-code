@@ -545,7 +545,7 @@ const { readFileContent, loadFileDiff } = useFileDiffs();
 const {
   ensureWorkspaceTrust: requestWorkspaceTrust,
   trustWorkspace: grantWorkspaceTrust,
-} = useWorkspaceTrustActions({ t });
+} = useWorkspaceTrustActions(t);
 const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
 const { browseFs, getFsHome, mkdirFs } = useDeviceFs();
 const { saveWorkspace, setWorkspacePrimary, renameWorkspace } = useWorkspaceActions({
