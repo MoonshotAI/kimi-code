@@ -308,7 +308,12 @@ export class AcpServer {
     // notifications BEFORE settling, so the client re-renders prior turns
     // before the load response lands. This is the one differentiator vs.
     // `resumeSession`, which deliberately skips replay per the ACP spec.
-    await acpSession.replayHistory();
+    // `session/load` carries the editor's current cwd, which is not
+    // necessarily where the session's tools ran: resolve replayed file
+    // locations against the session's own workspace and fall back to the
+    // request cwd only when the session has none.
+    const summary = await this.klient.global.sessions.get(params.sessionId);
+    await acpSession.replayHistory(summary?.cwd ?? params.cwd);
     this.scheduleAvailableCommandsUpdate(acpSession);
     return { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
   }
