@@ -114,6 +114,8 @@ entries:
     operation: Switch the permission mode between two turns
     promise: keeps
     coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/permission-mode-changes-keep-the-prefix-across-a-restart.spec.ts
       - kind: implicit
         test: tests/e2e/scenarios/approval/permission-mode-changes-what-asks.spec.ts
       - kind: kap
@@ -292,6 +294,8 @@ entries:
     operation: Stop a turn, then send the next message
     promise: keeps
     coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/stopped-turns-keep-the-prefix-across-a-restart.spec.ts
       - kind: implicit
         test: tests/e2e/scenarios/turn/stop-mid-turn.spec.ts
       - kind: implicit
