@@ -26,7 +26,7 @@ test('writes manual permissions to the test config', async ({ testHome }) => {
 
 `testHome.dataDir` 放 `config.toml` 和产品数据，`testHome.workspace` 放待处理的项目文件，`testHome.home` 可以作为被测程序的 `HOME`。夹具在用例结束时清理这三处目录。手动创建时，用 `createTestHome()` 取得同样的对象，在 `finally` 里执行 `await home.remove()`。[临时目录和配置用例](../test/fixtures.test.ts)
 
-用例失败、要附上产品留下的记录时，用 `await productRecords(home)`：它列出 `dataDir/logs/` 下的所有文件（名字是 `product-log-<相对路径>`），以及每个会话目录里的文件，例如 `wire.jsonl`、会话日志和 `state.json`（名字是 `product-session-<会话 ID 前 8 位>/<会话目录里的相对路径>`）。工作区文件的历史副本（`file-history`）、在线标记（`presence`）和会话索引不在其中。超过 `PRODUCT_RECORD_MAX_BYTES`（16 MiB）的文件不附原文，换成一条写明路径和大小的说明。[实现](../src/fixtures/home.ts)
+用例失败、要附上产品留下的记录时，用 `await productRecords(home)`：它列出 `dataDir/logs/` 下的所有文件（名字是 `product-log-<相对路径>`），以及每个会话目录里的文件，例如 `wire.jsonl`、会话日志和 `state.json`（名字是 `product-session-<会话 ID 前 8 位>/<会话目录里的相对路径>`）。工作区文件的历史副本（`file-history`）、在线标记（`presence`）和会话索引不在其中。记录的 `path` 指向列出时复制出来的快照（在 `home.root/product-records/` 下），不是产品目录里的原文件：产品收尾时可能还在原子写入（先写 `state.json.tmp.*` 再改名），之后再去复制原文件会碰上它已经不在；列出时就已消失的文件直接跳过。超过 `PRODUCT_RECORD_MAX_BYTES`（16 MiB）的文件不附原文，换成一条写明路径和大小的说明。[实现](../src/fixtures/home.ts)
 
 要确认被测程序只改了该改的文件时，在动手前后各调用一次 `await snapshotDirectory(testHome.workspace)`，再用 `directoryChanges(before, after)` 取得新增、删除和内容变化的文件列表，空数组表示什么都没变。快照把每个文件的相对路径（统一用 `/` 分隔）映射到内容的 SHA-256，符号链接记录它指向的目标而不跟随，空目录不计入。预期某个文件变成指定内容时，把 `contentDigest(content)` 填进期望的快照再比较。[快照实现](../src/fixtures/snapshot.ts) · [用例](../test/fixtures.test.ts)
 
