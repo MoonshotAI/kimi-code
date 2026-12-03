@@ -781,6 +781,70 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     expect(cardUpdates().at(-1)?.text).toContain('ready');
   }, 30_000);
 
+  it('drops a live output chunk that does not continue the output already shown', async () => {
+    const c = await boot();
+    model!.script(call('Bash', { command: 'sleep 30' }, { id: 'call_gap' }));
+    c.onRequest('session/request_permission', () => ({
+      outcome: { outcome: 'selected', optionId: 'approve_once' },
+    }));
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+      sessionId: string;
+    };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+    const promptPromise = c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'run the slow command' }],
+    });
+
+    const create = await c.waitForSessionUpdate('tool_call', 10_000);
+    const wireId = (create.params as { update?: { toolCallId?: string } }).update?.toolCallId;
+    const turnId = Number(wireId?.split(':')[0]);
+    const session = getLiveSessionById(c.server.core.accessor, created.sessionId);
+    const agentHandle = session?.accessor.get(IAgentLifecycleService).handleOf('main');
+    const bus = agentHandle?.accessor.get(IEventBus);
+    expect(bus).toBeDefined();
+    const publishOutput = (offset: number, text: string): void => {
+      bus!.publish(
+        new ToolUpdated({
+          agentId: 'main',
+          origin: 'loop',
+          turnId,
+          toolCallId: 'call_gap',
+          taskId: 'task-gap',
+          status: 'running',
+          detached: false,
+          fields: {},
+          output: { offset, text },
+        }),
+      );
+    };
+
+    type ToolCallWire = {
+      sessionUpdate?: string;
+      toolCallId?: string;
+      content?: Array<{ type: string; content?: { type: string; text?: string } }>;
+    };
+    const cardTexts = () =>
+      c
+        .sessionUpdates()
+        .map((m) => (m.params as { update?: ToolCallWire }).update)
+        .filter((u): u is ToolCallWire => u?.sessionUpdate === 'tool_call_update')
+        .filter((u) => u.toolCallId === wireId)
+        .map((u) => toolCallText(u.content));
+
+    publishOutput(0, 'kept chunk');
+    publishOutput(5, 'dropped chunk');
+    await waitUntil(() => cardTexts().some((text) => text.includes('kept chunk')), {
+      timeout: 10_000,
+    });
+
+    c.notify('session/cancel', { sessionId: created.sessionId });
+    const result = (await promptPromise) as { stopReason: string };
+    expect(result.stopReason).toBe('cancelled');
+    expect(cardTexts().some((text) => text.includes('kept chunk'))).toBe(true);
+    expect(cardTexts().some((text) => text.includes('dropped chunk'))).toBe(false);
+  }, 30_000);
+
   describe('when the editor learns the turn id only after the model has called a tool', () => {
     type ReactToPending = (pending: readonly Interaction[], release: () => void) => void;
 

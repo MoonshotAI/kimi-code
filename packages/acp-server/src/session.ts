@@ -294,7 +294,7 @@ export class AcpSession {
    */
   private readonly terminalsAwaitingCall: AcpTerminalCreatedEvent[] = [];
   /**
-   * Live stdout of local command execution, forwarded to the card as
+   * Live output of local command execution, forwarded to the card as
    * `tool_call_update` text content while the command runs. Terminal-backed
    * calls are not forwarded here: the editor already renders those bytes.
    */
@@ -968,18 +968,6 @@ export class AcpSession {
   }
 
   private onToolProgress(event: AgentEventPayloads['tool.progress']): void {
-    // Live stdout of a locally-run command: ACP replaces the card's content on
-    // every update, so the card shows what the command has printed so far. A
-    // call rendered on an editor terminal is skipped — the bytes are already
-    // in the terminal pane — as is a call whose card does not exist yet.
-    const key = acpToolCallId(event.turnId, event.toolCallId);
-    if (
-      event.update.kind === 'stdout' &&
-      this.toolCallStreamArgs.has(key) &&
-      !this.terminalBackedCalls.has(key)
-    ) {
-      this.liveOutput.append(key, event.update.text ?? '');
-    }
     // The klient payload mirrors `ToolProgressEvent` field-for-field; the
     // helper forwards only `status` updates with text (as a title refresh)
     // and returns null for everything else, which `emit` drops.
@@ -987,6 +975,20 @@ export class AcpSession {
   }
 
   private onToolUpdated(event: AgentEventPayloads['tool.updated']): void {
+    // Live output of a locally-run command: ACP replaces the card's content on
+    // every update, so the card shows what the command has printed so far. The
+    // chunk carries its byte offset into the call's output log, which the feed
+    // uses to drop anything that does not continue the output it showed. A
+    // call rendered on an editor terminal is skipped — the bytes are already
+    // in the terminal pane — as is a call whose card does not exist yet.
+    const key = acpToolCallId(event.turnId, event.toolCallId);
+    if (
+      event.output !== undefined &&
+      this.toolCallStreamArgs.has(key) &&
+      !this.terminalBackedCalls.has(key)
+    ) {
+      this.liveOutput.append(key, event.output.offset, event.output.text);
+    }
     this.emit(toolUpdatedToSessionUpdate(this.sessionId, event as unknown as ToolUpdatedEvent));
   }
 
