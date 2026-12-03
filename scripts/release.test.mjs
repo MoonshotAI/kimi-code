@@ -355,7 +355,7 @@ void test('release workflow runs candidate tests directly and supports manual SH
   const workflow = readFileSync(fileURLToPath(new URL('../.github/workflows/release.yml', import.meta.url)), 'utf8');
   assert.match(workflow, /workflow_dispatch:[\s\S]*sha:/);
   assert.match(workflow, /candidate:[\s\S]*workflow_dispatch/);
-  assert.match(workflow, /candidate:[\s\S]*pnpm run test --exclude='[^']+\/test\/e2e\/tui\/[^']+'/);
+  assert.match(workflow, /candidate:[\s\S]*pnpm run test --exclude='[^']+\/test\/reconnect\/[^']+'/);
   assert.doesNotMatch(workflow, /gh workflow run ci\.yml/);
   assert.doesNotMatch(workflow, /gh run watch/);
   assert.doesNotMatch(workflow, /ci-run-id/);

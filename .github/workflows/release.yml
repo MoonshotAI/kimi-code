@@ -97,7 +97,7 @@ jobs:
         run: node scripts/release.mjs check
       - name: Run unit tests
         if: steps.trigger.outputs.publish == 'true'
-        run: pnpm run test --exclude='**/test/e2e/tui/**' --exclude='**/test/reconnect/**'
+        run: pnpm run test --exclude='**/test/reconnect/**'
       - name: Plan native build for the tested commit
         if: steps.trigger.outputs.publish == 'true'
         id: cli

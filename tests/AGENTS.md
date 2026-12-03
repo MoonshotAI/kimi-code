@@ -1,6 +1,6 @@
 # 测试指南
 
-新的 [E2E 工作流](../.github/workflows/e2e.yml)运行 TUI、Web、Desktop 和 ACP 场景：每次合并到 main 都跑，PR 上按需跑（规则见 `tests/e2e/AGENTS.md`）。旧的 Desktop E2E 和 Layered QA 工作流仅手动触发。主 CI 的构建任务用 CLI 构建产物运行[服务端重启重连用例](../packages/app-core/test/reconnect/server-restart.test.ts)。旧的 TUI 和 KAP 子进程旅程步骤暂停。测试分片排除 `apps/kimi-code/test/e2e/tui/` 和 `packages/app-core/test/reconnect/`。`packages/kap-server/test/` 和 `tests/scenarios/` 仍在主 CI 自动运行。PR 上的测试分片只跑改动沿工作区依赖波及的包，以及 `scripts/select-vitest-targets.mjs` 里登记的跨包读取；推送到 main、release 和手动触发 CI 时跑全量。测试跨包读取另一个包的文件、又没在 `package.json` 里依赖它时，要登记到该脚本的 `UNDECLARED_READS`。
+新的 [E2E 工作流](../.github/workflows/e2e.yml)运行 TUI、Web、Desktop 和 ACP 场景：每次合并到 main 都跑，PR 上按需跑（规则见 `tests/e2e/AGENTS.md`）。旧的 Desktop E2E 和 Layered QA 工作流仅手动触发。主 CI 的构建任务用 CLI 构建产物运行[服务端重启重连用例](../packages/app-core/test/reconnect/server-restart.test.ts)。测试分片排除 `packages/app-core/test/reconnect/`。`packages/kap-server/test/` 和 `tests/scenarios/` 仍在主 CI 自动运行。PR 上的测试分片只跑改动沿工作区依赖波及的包，以及 `scripts/select-vitest-targets.mjs` 里登记的跨包读取；推送到 main、release 和手动触发 CI 时跑全量。测试跨包读取另一个包的文件、又没在 `package.json` 里依赖它时，要登记到该脚本的 `UNDECLARED_READS`。
 
 Windows 桌面 Bash 的[专项检查](../.github/workflows/desktop-windows-bash.yml) 从干净 checkout 构建 Desktop，验证运行时及缺工具的失败路径，并在真实桌面会话中验证首轮回答和 Bash 对工作区、用户主目录的文件访问。
 

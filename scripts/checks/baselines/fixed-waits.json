@@ -216,7 +216,6 @@
     "packages/remote-control/test/remote-control.test.ts": 6
   },
   "timers-promises": {
-    "apps/kimi-code/test/e2e/tui/support/terminal-session.ts": 1,
     "apps/vscode/test/replay-resume.integration.test.ts": 1,
     "packages/agent-core-v2/test/features/tower/store.test.ts": 3,
     "packages/agent-core-v2/test/features/tower/tools/towerTools.test.ts": 1,
