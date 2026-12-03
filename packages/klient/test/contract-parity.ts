@@ -118,6 +118,7 @@ import type {
   ToolCallDeltaEvent,
   ToolCallStartedEvent,
   ToolProgressEvent,
+  ToolUpdatedEvent,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import type { ApprovalRequest, ApprovalResponse } from '@moonshot-ai/agent-core-v2/contract';
 import type {
@@ -158,6 +159,7 @@ import {
   toolCallStartedEventSchema,
   toolProgressEventSchema,
   toolResultEventSchema,
+  toolUpdatedEventSchema,
   turnEndedEventSchema,
   turnStartedEventSchema,
   warningEventSchema,
@@ -681,6 +683,9 @@ const _toolCallStartedEvent: AssertEngineToWire<
 > = true;
 const _toolCallDeltaEvent: AssertWire<typeof toolCallDeltaEventSchema, ToolCallDeltaEvent> = true;
 const _toolProgressEvent: AssertWire<typeof toolProgressEventSchema, ToolProgressEvent> = true;
+// One-directional: the wire mirrors the status as `z.string()` and omits the
+// engine-only `taskId`/`origin`; the live `output` chunk now crosses the wire.
+const _toolUpdatedEvent: AssertEngineToWire<typeof toolUpdatedEventSchema, ToolUpdatedEvent> = true;
 const _toolResultEvent: AssertWire<typeof toolResultEventSchema, ToolResultEvent> = true;
 const _promptCompletedEvent: AssertWire<typeof promptCompletedEventSchema, PromptCompletedEvent> =
   true;

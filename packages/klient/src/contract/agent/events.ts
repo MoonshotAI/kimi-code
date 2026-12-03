@@ -99,6 +99,13 @@ export const toolUpdatedEventSchema = z.object({
   status: z.string(),
   detached: z.boolean(),
   fields: z.record(z.string(), z.unknown()),
+  /** Engine `ToolUpdatedPayload.output` — a live output chunk and its byte offset. */
+  output: z
+    .object({
+      offset: z.number(),
+      text: z.string(),
+    })
+    .optional(),
 });
 
 export const toolProgressEventSchema = z.object({
