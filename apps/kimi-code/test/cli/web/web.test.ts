@@ -892,6 +892,36 @@ describe('`kimi web` option threading', () => {
     );
   });
 
+  it('keeps interface allowed-host URLs in one-line ready output when binding a wildcard host', async () => {
+    const { handleWebCommand } = await import('#/cli/sub/web/run');
+    const { runner } = makeRunner('http://0.0.0.0:58627');
+    const { stdout, stderr, readStdout } = makeIo();
+
+    await handleWebCommand(
+      {
+        host: '0.0.0.0',
+        port: '58627',
+        logLevel: 'info',
+        allowedHost: ['192.0.2.66'],
+        open: false,
+      },
+      {
+        startServerForeground: runner,
+        resolveToken: () => 'tok',
+        networkAddresses: [{ address: '192.0.2.66', family: 'IPv4' }],
+        openUrl: vi.fn(),
+        stdout,
+        stderr,
+      },
+    );
+
+    const plain = stripAnsi(readStdout());
+    expect(plain).toBe(
+      'Kimi server: http://0.0.0.0:58627/#token=tok\n' +
+        'Allowed:     http://192.0.2.66:58627/\n',
+    );
+  });
+
   it('parses comma-separated --allowed-host values', async () => {
     const { parseAllowedHostArgs } = await import('#/cli/sub/web/shared');
     expect(parseAllowedHostArgs(['.example.com, app.example.com'])).toEqual([

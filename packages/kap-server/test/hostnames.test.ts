@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -5,6 +6,7 @@ import { join } from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { createInstanceRegistry } from '../src/instanceRegistry';
 import {
   assertValidAllowedHost,
   createHostCheck,
@@ -310,18 +312,21 @@ describe('startServer allowedHosts — env + option merge', () => {
     expect(await probe('evil.example.com')).toBe(403);
   });
 
-  it('rejects malformed allowed hosts before listening', async () => {
+  it('rejects malformed allowed hosts before listening or allocating server resources', async () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-host-invalid-'));
+    const instancesDir = join(home, 'server', 'instances');
     await expect(
       startServer({
         hostIdentity: TEST_HOST_IDENTITY,
         host: '127.0.0.1',
         port: 0,
         homeDir: home,
+        instancesDir,
         logLevel: 'silent',
         allowedHosts: ['dev.example.com..'],
       }),
     ).rejects.toThrow(/Invalid allowed host "dev\.example\.com\.\.": repeated trailing dots/);
+    expect(existsSync(join(home, 'server'))).toBe(false);
 
     process.env[ENV_KEY] = 'env.example.com..';
     await expect(
@@ -330,9 +335,13 @@ describe('startServer allowedHosts — env + option merge', () => {
         host: '127.0.0.1',
         port: 0,
         homeDir: home,
+        instancesDir,
         logLevel: 'silent',
       }),
     ).rejects.toThrow(/Invalid allowed host "env\.example\.com\.\.": repeated trailing dots/);
+
+    expect(await createInstanceRegistry({ instancesDir }).listLive()).toEqual([]);
+    expect(existsSync(join(home, 'server'))).toBe(false);
   });
 
   it('accepts normalized banner URLs for unbracketed IPv6 and mixed-case trailing-dot hosts', async () => {

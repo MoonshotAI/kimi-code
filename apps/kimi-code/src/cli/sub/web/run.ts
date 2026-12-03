@@ -348,7 +348,7 @@ export async function handleWebCommand(
                 parsed.host,
                 Number(origin.slice(origin.lastIndexOf(':') + 1)),
                 parsed.allowedHosts,
-                deps.networkAddresses,
+                [],
               ),
             ),
       );
