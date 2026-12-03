@@ -1,10 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type {
-  IAuthTokenService,
-  ServerLogLevel,
-} from '@moonshot-ai/kap-server';
+import { assertValidAllowedHost } from '@moonshot-ai/kap-server';
+import type { IAuthTokenService, ServerLogLevel } from '@moonshot-ai/kap-server';
 
 export const LOCAL_SERVER_HOST = '127.0.0.1';
 export const DEFAULT_LAN_HOST = '0.0.0.0';
@@ -83,10 +81,14 @@ export function parseServerOptions(
 
 export function parseAllowedHostArgs(raw: readonly string[] | undefined): string[] {
   if (raw === undefined) return [];
-  return raw
+  const entries = raw
     .flatMap((entry) => entry.split(','))
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
+  for (const entry of entries) {
+    assertValidAllowedHost(entry);
+  }
+  return entries;
 }
 
 function parseHost(raw: string | boolean | undefined): string {

@@ -4,7 +4,7 @@ export { okEnvelope, errEnvelope } from './envelope';
 export type { Envelope } from './envelope';
 export { classify } from './security/bindClassify';
 export type { BindClass } from './security/bindClassify';
-export { canonicalHostname } from './middleware/hostnames';
+export { assertValidAllowedHost, canonicalHostname } from './middleware/hostnames';
 export {
   loadOrCreateServerToken,
   rotateServerToken,

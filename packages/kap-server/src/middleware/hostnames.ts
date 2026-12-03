@@ -64,6 +64,24 @@ export function canonicalHostname(host: string): string {
   return (unbracketed.endsWith('.') ? unbracketed.slice(0, -1) : unbracketed).toLowerCase();
 }
 
+export function assertValidAllowedHost(rawEntry: string): void {
+  if (/[\s@/\\?#]/.test(rawEntry)) {
+    throw new Error(
+      `Invalid allowed host "${rawEntry}": expected a hostname, IP, or .domain suffix without credentials, path, query, or fragment.`,
+    );
+  }
+  const canonical = canonicalHostname(rawEntry);
+  if (canonical.endsWith('.')) {
+    throw new Error(
+      `Invalid allowed host "${rawEntry}": repeated trailing dots are not allowed (use at most one trailing dot).`,
+    );
+  }
+  const name = canonical.startsWith('.') ? canonical.slice(1) : canonical;
+  if (name === '') {
+    throw new Error(`Invalid allowed host "${rawEntry}": hostname is empty.`);
+  }
+}
+
 export function isAllowedHost(host: string | undefined, opts: HostCheckOptions): boolean {
   if (opts.disable === true) {
     return true;
@@ -102,6 +120,9 @@ export function isAllowedHost(host: string | undefined, opts: HostCheckOptions):
 }
 
 export function createHostCheck(opts: HostCheckOptions): HostCheck {
+  for (const entry of opts.extra ?? []) {
+    assertValidAllowedHost(entry);
+  }
   const isAllowed = (host: string | undefined): boolean => isAllowedHost(host, opts);
   const onRequest = async (
     req: FastifyRequest,

@@ -96,7 +96,7 @@ export function allowedHostUrls(
   for (const entry of allowedHosts) {
     if (entry.startsWith('.')) continue;
     const canonical = canonicalizeHost(entry);
-    if (canonical === '' || isWildcard(canonical)) continue;
+    if (canonical === '' || canonical.endsWith('.') || isWildcard(canonical)) continue;
     if (isLoopbackHost(canonical) ? hasLoopback : seen.has(canonical)) continue;
     const origin = allowedHostOrigin(canonical, port);
     if (origin === undefined) continue;

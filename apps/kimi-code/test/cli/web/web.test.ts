@@ -870,6 +870,40 @@ describe('`kimi web` option threading', () => {
       'app.example.com',
     ]);
   });
+
+  it('rejects malformed --allowed-host and KIMI_CODE_ALLOWED_HOSTS before calling the runner', async () => {
+    const { handleWebCommand } = await import('#/cli/sub/web/run');
+    const { parseAllowedHostArgs } = await import('#/cli/sub/web/shared');
+    const startServerForeground = vi.fn(async () => undefined as never);
+    const { stdout, stderr } = makeIo();
+
+    expect(() => parseAllowedHostArgs(['dev.example.com..'])).toThrow(/repeated trailing dots/);
+    await expect(
+      handleWebCommand(
+        { allowedHost: ['dev.example.com..:443'], open: false },
+        { startServerForeground, openUrl: vi.fn(), stdout, stderr },
+      ),
+    ).rejects.toThrow(/Invalid allowed host "dev\.example\.com\.\.:443": repeated trailing dots/);
+    await expect(
+      handleWebCommand(
+        { allowedHost: ['dev.example@attacker.example'], open: false },
+        { startServerForeground, openUrl: vi.fn(), stdout, stderr },
+      ),
+    ).rejects.toThrow(/without credentials, path, query, or fragment/);
+
+    vi.stubEnv('KIMI_CODE_ALLOWED_HOSTS', 'ok.example.com, .bad.example.com..');
+    try {
+      await expect(
+        handleWebCommand(
+          { json: true },
+          { startServerForeground, openUrl: vi.fn(), stdout, stderr },
+        ),
+      ).rejects.toThrow(/Invalid allowed host "\.bad\.example\.com\.\.": repeated trailing dots/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(startServerForeground).not.toHaveBeenCalled();
+  });
 });
 
 describe('shared parsers stay strict', () => {
@@ -1307,6 +1341,9 @@ describe('accessUrlLines', () => {
       'http://dev.example.com',
       'foo:bar',
       'fe80::1%eth0',
+      'dev.example.com..',
+      'dev.example.com..:443',
+      '..',
     ];
     expect(allowedHostUrls('127.0.0.1', 58627, [...invalid, 'dev.example.com'])).toEqual([
       'http://dev.example.com:58627/',

@@ -6,6 +6,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  assertValidAllowedHost,
   createHostCheck,
   formatHostErrorMessage,
   isAllowedHost,
@@ -39,6 +40,57 @@ describe('formatHostErrorMessage', () => {
     expect(formatHostErrorMessage('APP.Example.com:443')).toBe(
       "Invalid Host header: app.example.com; allow this host with KIMI_CODE_ALLOWED_HOSTS=app.example.com or 'kimi web --allowed-host app.example.com'.",
     );
+  });
+});
+
+describe('assertValidAllowedHost', () => {
+  it('accepts valid hostnames, suffix wildcards, IPs, and optional ports', () => {
+    for (const entry of [
+      'dev.example.com',
+      'Dev.Example.com.',
+      '.Example.COM.',
+      'example.com:8080',
+      '[2001:db8::10]:443',
+      '2001:db8::10',
+      '0.0.0.0',
+      '[::]:443',
+      'fe80::1%eth0',
+    ]) {
+      expect(() => assertValidAllowedHost(entry)).not.toThrow();
+    }
+  });
+
+  it('rejects repeated trailing dots with or without a port or wildcard prefix', () => {
+    for (const entry of [
+      'dev.example.com..',
+      'dev.example.com...',
+      '.example.com..',
+      'dev.example.com..:443',
+      '..',
+    ]) {
+      expect(() => assertValidAllowedHost(entry)).toThrow(/repeated trailing dots/);
+      expect(() => createHostCheck({ extra: [entry] })).toThrow(/repeated trailing dots/);
+    }
+  });
+
+  it('rejects empty hostnames and URL authority, path, query, or fragment syntax', () => {
+    for (const entry of ['.', ':8080', '[]']) {
+      expect(() => assertValidAllowedHost(entry)).toThrow(/hostname is empty/);
+    }
+    for (const entry of [
+      'dev.example@attacker.example',
+      'user:pass@attacker.example',
+      'dev.example.com/path',
+      'dev.example.com?query',
+      'dev.example.com#fragment',
+      'dev.example.com\\attacker.example',
+      'http://dev.example.com',
+      'dev.example.com evil.example.com',
+    ]) {
+      expect(() => assertValidAllowedHost(entry)).toThrow(
+        /without credentials, path, query, or fragment/,
+      );
+    }
   });
 });
 
@@ -237,6 +289,31 @@ describe('startServer allowedHosts — env + option merge', () => {
     expect(await probe('env-only.example.com')).toBe(200);
     expect(await probe('opt-only.example.com')).toBe(200);
     expect(await probe('evil.example.com')).toBe(403);
+  });
+
+  it('rejects malformed allowed hosts before listening', async () => {
+    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-host-invalid-'));
+    await expect(
+      startServer({
+        hostIdentity: TEST_HOST_IDENTITY,
+        host: '127.0.0.1',
+        port: 0,
+        homeDir: home,
+        logLevel: 'silent',
+        allowedHosts: ['dev.example.com..'],
+      }),
+    ).rejects.toThrow(/Invalid allowed host "dev\.example\.com\.\.": repeated trailing dots/);
+
+    process.env[ENV_KEY] = 'env.example.com..';
+    await expect(
+      startServer({
+        hostIdentity: TEST_HOST_IDENTITY,
+        host: '127.0.0.1',
+        port: 0,
+        homeDir: home,
+        logLevel: 'silent',
+      }),
+    ).rejects.toThrow(/Invalid allowed host "env\.example\.com\.\.": repeated trailing dots/);
   });
 
   it('accepts normalized banner URLs for unbracketed IPv6 and mixed-case trailing-dot hosts', async () => {
