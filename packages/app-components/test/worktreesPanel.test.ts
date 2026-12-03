@@ -176,12 +176,37 @@ describe('Worktrees settings page', () => {
           project_count: 2,
           worktree_count: 5,
           total_size_bucket: bucket,
+          total_size_partial: false,
           disk_reminder_shown: reminder,
         },
       ],
     ]);
     expect(JSON.stringify(calls)).not.toContain('kimi-code-app');
     expect(JSON.stringify(calls)).not.toContain('/code/demo');
+  });
+
+  it('marks total size as partial instead of bucketing a lower bound when a size fails', async () => {
+    mount({
+      items: [
+        worktree('ready', { sizeBytes: 2 * GB, sizeStatus: 'ready' }),
+        worktree('broken', { sizeBytes: undefined, sizeStatus: 'failed' }),
+      ],
+      total: 2 * GB,
+    });
+    await settle();
+
+    expect(trackMock.mock.calls.filter(([event]) => event === 'worktree_manage_viewed')).toEqual([
+      [
+        'worktree_manage_viewed',
+        {
+          project_count: 1,
+          worktree_count: 2,
+          total_size_bucket: 'unknown',
+          total_size_partial: true,
+          disk_reminder_shown: false,
+        },
+      ],
+    ]);
   });
 
   it('reports the refreshed list rather than the cached one when the page opens again', async () => {
@@ -198,7 +223,13 @@ describe('Worktrees settings page', () => {
     expect(trackMock.mock.calls.filter(([event]) => event === 'worktree_manage_viewed')).toEqual([
       [
         'worktree_manage_viewed',
-        { project_count: 1, worktree_count: 1, total_size_bucket: '1-5gb', disk_reminder_shown: false },
+        {
+          project_count: 1,
+          worktree_count: 1,
+          total_size_bucket: '1-5gb',
+          total_size_partial: false,
+          disk_reminder_shown: false,
+        },
       ],
     ]);
   });

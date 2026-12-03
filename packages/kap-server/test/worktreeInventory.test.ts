@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
-import { ISessionIndex, ISessionManager, IWorktreeService } from '@moonshot-ai/agent-core-v2';
+import { IHostFileSystem, ISessionIndex, ISessionManager, IWorktreeService } from '@moonshot-ai/agent-core-v2';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { gitOutput, slashPathOf } from '@moonshot-ai/testkit/fixtures';
@@ -238,6 +238,133 @@ describe('server-v2 worktree inventory', () => {
     );
     expect(callsFor(settledRepo.root)).toBe(settledCalls + 1);
     expect(callsFor(emptyRepo.root)).toBe(emptyCalls + 1);
+  });
+
+  it('revalidates the workspace registry before serving the short inventory TTL cache', async () => {
+    const first = await project('registry-first');
+    const second = await createRepo('registry-second');
+    const firstWorktree = join(fixture.scratch, 'registry-first-wt');
+    const secondWorktree = join(fixture.scratch, 'registry-second-wt');
+    gitOutput(first.root, 'worktree', 'add', '-q', '-b', 'registry-first', firstWorktree);
+    gitOutput(second, 'worktree', 'add', '-q', '-b', 'registry-second', secondWorktree);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 35_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const callsFor = (root: string) => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+    const mine = (page: { items: WorktreeWire[] }, root: string) =>
+      page.items.filter((item) => item.repo_root === root);
+
+    await listWorktrees();
+    await eventually(async () => {
+      expect((await listedAt(firstWorktree))?.size_status).toBe('ready');
+    });
+    const firstCalls = callsFor(first.root);
+    expect(callsFor(second)).toBe(0);
+
+    offset = 35_500;
+    const created = await post<{ id: string }>('/workspaces', { root: second, name: 'registry-second-name' });
+    expect(created.code).toBe(0);
+    const withSecond = await listWorktrees();
+    expect(mine(withSecond, second).map((item) => [item.path, item.workspace_id, item.workspace_name])).toEqual([
+      [secondWorktree, created.data.id, 'registry-second-name'],
+    ]);
+    expect(['pending', 'measuring', 'ready']).toContain(mine(withSecond, second)[0]!.size_status);
+    expect(callsFor(first.root)).toBe(firstCalls);
+    expect(callsFor(second)).toBe(1);
+
+    offset = 36_000;
+    const renamed = await fixture.request<{ name: string }>('PATCH', `/workspaces/${first.workspaceId}`, {
+      name: 'registry-renamed',
+    });
+    expect(renamed.code).toBe(0);
+    const afterRename = await listWorktrees();
+    expect(mine(afterRename, first.root).map((item) => [item.path, item.workspace_name, item.size_status])).toEqual([
+      [firstWorktree, 'registry-renamed', 'ready'],
+    ]);
+    expect(callsFor(first.root)).toBe(firstCalls);
+
+    offset = 36_500;
+    const deleted = await fixture.request<{ deleted: boolean }>('DELETE', `/workspaces/${created.data.id}`);
+    expect(deleted.code).toBe(0);
+    expect(mine(await listWorktrees(), second)).toEqual([]);
+    expect(callsFor(second)).toBe(1);
+  });
+
+  it('rechecks cache currency when invalidated during asynchronous TTL validation', async () => {
+    const { root } = await project('ttl-invalidate');
+    const external = join(fixture.scratch, 'ttl-invalidate-wt');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'ttl-invalidate', external);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 40_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+    const mine = (page: { items: WorktreeWire[] }) => page.items.filter((item) => item.repo_root === root);
+
+    await listWorktrees();
+    await eventually(async () => {
+      expect((await listedAt(external))?.size_status).toBe('ready');
+    });
+    const initialCalls = repoCalls();
+
+    const inventoryProto = WorktreeInventory.prototype as unknown as {
+      cachedReposChanged(repos: readonly unknown[]): Promise<boolean>;
+    };
+    const originalCheck = inventoryProto.cachedReposChanged;
+    const validationStarted = withResolvers();
+    const invalidated = withResolvers();
+    const releaseValidation = withResolvers();
+    const checkSpy = vi.spyOn(inventoryProto, 'cachedReposChanged').mockImplementation(async function (
+      this: WorktreeInventory,
+      repos,
+    ) {
+      const check = originalCheck.call(this, repos);
+      await validationStarted.promise;
+      this.invalidate();
+      invalidated.resolve();
+      return check;
+    });
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalReaddir = hostFs.readdir.bind(hostFs);
+    let holdNext = true;
+    const worktreesControlDir = resolve(root, '.git', 'worktrees');
+    const readdirSpy = vi.spyOn(hostFs, 'readdir').mockImplementation(async (path) => {
+      if (holdNext && resolve(path) === worktreesControlDir) {
+        holdNext = false;
+        validationStarted.resolve();
+        await releaseValidation.promise;
+      }
+      return originalReaddir(path);
+    });
+    onTestFinished(() => {
+      releaseValidation.resolve();
+      checkSpy.mockRestore();
+      readdirSpy.mockRestore();
+    });
+
+    offset = 40_500;
+    const pending = listWorktrees();
+    pending.catch(() => undefined);
+    await invalidated.promise;
+    expect(checkSpy).toHaveBeenCalledOnce();
+    releaseValidation.resolve();
+
+    const listed = await pending;
+    expect(mine(listed).map((item) => [item.path, item.size_status])).toEqual([[external, 'ready']]);
+    expect(repoCalls()).toBe(initialCalls + 1);
   });
 
   it('revalidates a cached listing when a previously missing external worktree is restored', async () => {

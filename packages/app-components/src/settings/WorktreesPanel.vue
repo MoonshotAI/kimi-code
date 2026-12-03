@@ -184,11 +184,21 @@ function trackManageViewed(): void {
   manageViewTracked = true;
   const megabyte = 1024 * 1024;
   const gigabyte = 1024 * megabyte;
-  const bucket = total < 100 * megabyte ? '<100mb' : total < gigabyte ? '100mb-1gb' : total < 5 * gigabyte ? '1-5gb' : '5gb+';
+  const partial = store.sizesPending || hasFailedSizes.value;
+  const bucket = partial
+    ? 'unknown'
+    : total < 100 * megabyte
+      ? '<100mb'
+      : total < gigabyte
+        ? '100mb-1gb'
+        : total < 5 * gigabyte
+          ? '1-5gb'
+          : '5gb+';
   track('worktree_manage_viewed', {
     project_count: groups.value.length,
     worktree_count: store.items.length,
     total_size_bucket: bucket,
+    total_size_partial: partial,
     disk_reminder_shown: reminder.value,
   });
 }
