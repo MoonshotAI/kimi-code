@@ -436,6 +436,14 @@ export class ModelRequesterImpl implements ModelRequester {
       throw errorFromLlmMessage(emptyError);
     }
 
+    if (finish === undefined) {
+      throw errorFromLlmMessage({
+        kind: 'provider',
+        message: `The API stream ended without a finish event. Provider: ${config.model.provider}, model: ${config.model.model}`,
+        retryable: true,
+      });
+    }
+
     if (usage !== undefined) {
       queue.push({ type: 'usage', usage, model: this.model.name });
     }
