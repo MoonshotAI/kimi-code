@@ -84,6 +84,9 @@ entries:
       - kind: engine
         test: packages/agent-core-v2/test/wire/resume.test.ts
         case: carries every kind of tool result exactly as the live session sent it
+      - kind: engine
+        test: packages/agent-core-v2/test/wire/resume.test.ts
+        case: keeps a parallel batch in the order the model sent it when one of its calls is denied
 
   - id: A9
     operation: Restart the product or reload the session after tool calls of many kinds returned their results, then send the next message

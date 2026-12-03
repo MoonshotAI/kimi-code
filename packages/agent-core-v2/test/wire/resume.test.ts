@@ -1291,6 +1291,27 @@ describe('the first request after a resume', () => {
     await agent.expectResumeSendsTheSameHistory();
   });
 
+  testWithShapes('keeps a parallel batch in the order the model sent it when one of its calls is denied', async ({ agent, model }) => {
+    const registry = agent.get(IAgentToolRegistryService);
+    registry.register(shapeTool(SHAPE_TOOL, SHAPES));
+    registry.register(shapeTool(TIMED_TOOL, { text: { output: 'timed output' } }));
+    registry.register(shapeTool(DENIED_TOOL, {}));
+    await agent.restorePersisted();
+    model.script(
+      batch(
+        shapeCall('call_first', TIMED_TOOL, 'text'),
+        shapeCall('call_denied', DENIED_TOOL, 'text'),
+        shapeCall('call_last', SHAPE_TOOL, 'withNote'),
+      ),
+      say('The batch came back.'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Run the batch.' }] });
+    await agent.untilTurnEnd();
+
+    expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('was denied by permission rule');
+    await agent.expectResumeSendsTheSameHistory();
+  });
+
   testWithModel('reports how much of the prompt cache it reads, once per resume', async ({ model }) => {
     const persistence = new RecordingAgentPersistence([]);
     const liveTelemetry: TelemetryRecord[] = [];
