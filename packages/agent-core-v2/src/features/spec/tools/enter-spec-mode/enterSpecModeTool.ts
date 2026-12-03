@@ -1,6 +1,6 @@
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IAgentSpecService, SPEC_REQUIRED_FILES } from '#/features/spec/spec';
+import { IAgentSpecService, SPEC_PROGRESS_FILE, SPEC_REQUIRED_FILES } from '#/features/spec/spec';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { ToolSideEffects, type ToolExecution } from '#/tool/toolContract';
 
@@ -75,7 +75,7 @@ function enteredSpecModeMessage(specDir: string | null, evicted: string | null):
     '4. Write the tasks document — each task with acceptance criteria that can be checked.',
     '5. Call ExitSpecMode for approval.',
     '',
-    `Only these files may be written: ${SPEC_REQUIRED_FILES.join(', ')}.`,
-    'Every other write is rejected until the user approves the spec.',
+    'Writes are restricted to the spec directory until the user approves the spec; every write outside it is rejected.',
+    `Write ${SPEC_REQUIRED_FILES.join(', ')} there; add ${SPEC_PROGRESS_FILE} only when the spec or the user explicitly asks for it.`,
   ].join('\n');
 }

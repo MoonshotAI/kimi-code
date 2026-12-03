@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, mock, type Mock } from 'bu
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import type { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import {
   type ApprovalResponse,
@@ -20,14 +21,20 @@ import {
 } from '#/agent/toolExecutor/toolHooks';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
-import { IAgentSpecService, SPEC_DIR_NAME, SPEC_REQUIRED_FILES } from '#/features/spec/spec';
+import {
+  IAgentSpecService,
+  SPEC_ALL_FILES,
+  SPEC_DIR_NAME,
+  SPEC_REQUIRED_FILES,
+} from '#/features/spec/spec';
 import { AgentSpecService } from '#/features/spec/specService';
+import { EnterSpecModeTool } from '#/features/spec/tools/enter-spec-mode/enterSpecModeTool';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { BlobStoreService } from '#/persistence/backends/node-fs/blobStoreService';
 import { IBlobStore } from '#/persistence/interface/blobStore';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
-import { ToolAccesses } from '#/tool/toolContract';
+import { ToolAccesses, type ToolResult } from '#/tool/toolContract';
 import { type ToolCall } from '#human/llm/message';
 
 import { stubPermissionModeService } from '../../agent/permissionMode/stubs';
@@ -94,6 +101,32 @@ function mapResolution(
     throw new Error('the review stub only resolves synthetic results');
   }
   return { veto: resolution.result };
+}
+
+function makeEnterSpecModeTool(ix: TestInstantiationService): EnterSpecModeTool {
+  const mutex: IAgentModeMutexService = {
+    _serviceBrand: undefined,
+    activeMode: () => null,
+    switchTo: async (target) => {
+      if (target === 'spec') await ix.get(IAgentSpecService).enter(SPEC_ID);
+    },
+    leave: () => Promise.resolve(),
+  };
+  return new EnterSpecModeTool(ix.get(IAgentSpecService), mutex, ix.get(ITelemetryService));
+}
+
+async function runEnterSpecMode(tool: EnterSpecModeTool): Promise<ToolResult> {
+  const execution = await tool.resolveExecution({});
+  if (execution.isError === true) throw new Error('expected a runnable execution');
+  return execution.execute({
+    turnId: 0,
+    toolCallId: 'call_enter_spec_mode',
+    signal,
+  });
+}
+
+function outputText(result: ToolResult): string {
+  return typeof result.output === 'string' ? result.output : '';
 }
 
 describe('AgentSpecService write guard', () => {
@@ -212,6 +245,34 @@ describe('AgentSpecService write guard', () => {
       hookContext('Write', { accesses: ToolAccesses.writeFile(`${SPEC_DIR}/design.md`) }),
     );
     expect(decision).toBeUndefined();
+  });
+
+  it('allows a write to progress.md, which the enter guidance documents', async () => {
+    await enterSpec();
+    const decision = await run(
+      hookContext('Write', { accesses: ToolAccesses.writeFile(`${SPEC_DIR}/progress.md`) }),
+    );
+    expect(decision).toBeUndefined();
+  });
+
+  it('matches the write contract the EnterSpecMode guidance states', async () => {
+    const result = await runEnterSpecMode(makeEnterSpecModeTool(ix));
+    existing.add(SPEC_DIR);
+
+    const output = outputText(result);
+    expect(result.isError).toBeFalsy();
+    for (const name of SPEC_ALL_FILES) {
+      expect(output).toContain(name);
+      const decision = await run(
+        hookContext('Write', { accesses: ToolAccesses.writeFile(`${SPEC_DIR}/${name}`) }),
+      );
+      expect(decision).toBeUndefined();
+    }
+
+    const outside = await run(
+      hookContext('Write', { accesses: ToolAccesses.writeFile(`${WORK_DIR}/src/x.ts`) }),
+    );
+    expect(outside?.veto?.isError).toBe(true);
   });
 
   it('rejects a write outside the spec directory', async () => {
