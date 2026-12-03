@@ -74,6 +74,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
   let pumping = false;
   let sizeBackfillTimer: ReturnType<typeof setTimeout> | undefined;
   let sizeBackfillAttempts = 0;
+  let sizeBackfillEnabled = true;
 
   const groups = computed<WorktreeProjectGroup[]>(() => groupWorktreesByProject(items.value));
 
@@ -106,6 +107,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
 
   function scheduleSizeBackfill(continuing: boolean): void {
     cancelSizeBackfill();
+    if (!sizeBackfillEnabled) return;
     if (!continuing) sizeBackfillAttempts = 0;
     if (!items.value.some(worktreeSizePending)) return;
     const hasExplicitStatus = items.value.some((item) => item.sizeStatus !== undefined);
@@ -113,12 +115,13 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
     sizeBackfillAttempts += 1;
     sizeBackfillTimer = setTimeout(() => {
       sizeBackfillTimer = undefined;
-      if (refreshingSizes.value) return;
+      if (!sizeBackfillEnabled || refreshingSizes.value) return;
       void fetchList(false, true);
     }, WORKTREE_SIZE_BACKFILL_DELAY_MS);
   }
 
   function stopSizeBackfill(): void {
+    sizeBackfillEnabled = false;
     cancelSizeBackfill();
   }
 
@@ -150,10 +153,12 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
   }
 
   function load(): Promise<boolean> {
+    sizeBackfillEnabled = true;
     return fetchList(false);
   }
 
   function refreshSizes(): Promise<boolean> {
+    sizeBackfillEnabled = true;
     return fetchList(true);
   }
 
@@ -220,7 +225,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
     } finally {
       pumping = false;
     }
-    if (removedAny) void load();
+    if (removedAny) void fetchList(false);
   }
 
   function enqueueRemovals(requests: readonly WorktreeRemovalRequest[]): void {
@@ -299,6 +304,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
     deletedSessionTitles.value = {};
     cancelSizeBackfill();
     sizeBackfillAttempts = 0;
+    sizeBackfillEnabled = true;
     lastRemindedLevel.value = 0;
   }
 

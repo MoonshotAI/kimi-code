@@ -193,6 +193,27 @@ describe('worktree list', () => {
     expect(api.listWorktrees).toHaveBeenCalledTimes(3);
     expect(api.listWorktrees).toHaveBeenLastCalledWith(undefined);
   });
+
+  it('does not rearm size polling when an in-flight load resolves after the consumer leaves', async () => {
+    vi.useFakeTimers();
+    const pending = Promise.withResolvers<WorktreeList>();
+    api.listWorktrees.mockReturnValueOnce(pending.promise);
+    const store = freshStore();
+
+    const loading = store.load();
+    store.stopSizeBackfill();
+    pending.resolve({ items: [item('a', { sizeBytes: undefined, sizeStatus: 'pending' })] });
+    await loading;
+
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS * 3);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(1);
+
+    api.listWorktrees.mockResolvedValue({ items: [item('a', { sizeBytes: undefined, sizeStatus: 'measuring' })] });
+    await store.load();
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(3);
+    expect(api.listWorktrees).toHaveBeenLastCalledWith(undefined);
+  });
 });
 
 describe('worktree removal queue', () => {

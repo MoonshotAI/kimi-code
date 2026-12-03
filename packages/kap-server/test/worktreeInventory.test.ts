@@ -230,6 +230,56 @@ describe('server-v2 worktree inventory', () => {
     expect(duCwds.filter((cwd) => expectedPaths.has(cwd))).toHaveLength(count);
   });
 
+  it('keeps failed size measurements settled until an explicit refresh', async () => {
+    const { root } = await project('size-failed');
+    const path = join(fixture.scratch, 'size-failed-one');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'failed-one', path);
+    const realSpawn = HostProcessService.prototype.spawn;
+    let failDu = true;
+    let targetDuCalls = 0;
+    const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+      this: HostProcessService,
+      command,
+      args,
+      options,
+    ) {
+      if (command !== 'du' || options?.cwd !== path) return realSpawn.call(this, command, args, options);
+      targetDuCalls += 1;
+      if (!failDu) return realSpawn.call(this, command, args, options);
+      return realSpawn.call(
+        this,
+        process.execPath,
+        ['-e', 'process.stderr.write("du: permission denied"); process.exit(1)'],
+        options,
+      );
+    });
+    onTestFinished(() => {
+      spawnSpy.mockRestore();
+    });
+
+    await listWorktrees('?refresh=sizes');
+    await eventually(async () => {
+      expect((await listedAt(path))?.size_status).toBe('failed');
+    });
+    const settledCalls = targetDuCalls;
+    expect(settledCalls).toBe(1);
+
+    await listWorktrees();
+    await listWorktrees();
+    expect(targetDuCalls).toBe(settledCalls);
+    expect(await listedAt(path)).toMatchObject({ size_status: 'failed' });
+    expect(targetDuCalls).toBe(settledCalls);
+
+    failDu = false;
+    await listWorktrees('?refresh=sizes');
+    await eventually(async () => {
+      const item = await listedAt(path);
+      expect(item?.size_status).toBe('ready');
+      expect(item?.size_bytes).toBeGreaterThan(0);
+    });
+    expect(targetDuCalls).toBe(settledCalls + 1);
+  });
+
   it('matches sessions by directory boundary rather than string prefix', async () => {
     const { root, workspaceId } = await project('boundary');
     const app = join(fixture.scratch, 'app');

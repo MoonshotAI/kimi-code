@@ -373,7 +373,8 @@ export class WorktreeInventory {
 
   private enqueueSize(path: string, key: string, force: boolean): void {
     if (this.closed || this.queued.has(key) || this.sizing.has(key)) return;
-    if (!force && this.sizes.get(key)?.status === 'ready') return;
+    const settled = this.sizes.get(key)?.status;
+    if (!force && (settled === 'ready' || settled === 'failed')) return;
     this.queued.add(key);
     this.sizeQueue.push({ path, key });
     this.pumpSizes();
