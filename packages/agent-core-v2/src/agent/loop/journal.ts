@@ -30,7 +30,7 @@ import {
 import type { AssistantMessage, Message, ToolDescription, UserMessage } from '@moonshot-ai/core/llm/message';
 
 import { CoreLoopEvent, turnOutcomeReason } from './coreLoopEvent';
-import { contextFromHistoryEntry, historyFromContext } from './history';
+import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from './history';
 import type { TurnResult } from './loop';
 import { ToolsSettled, TurnCancel, TurnEnded, TurnPrompt, turnInterruptReason, type TurnReplyModel } from './turnOps';
 import type {
@@ -220,7 +220,7 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
             ...(systemPrompt === undefined ? {} : { systemPrompt }),
             ...(tools === undefined ? {} : { tools }),
           },
-      messages: historyFromContext(
+      messages: historyFromContextPreservingToolNotes(
         context.map((message) => message.llmTiming === undefined ? message : { ...message, llmTiming: undefined }),
       ),
       inbox: { normal: [], notify: [], remind: [] },
