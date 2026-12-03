@@ -339,6 +339,35 @@ describe('Worktrees settings page', () => {
     expect(demoToggle.getAttribute('aria-expanded')).toBe('false');
   });
 
+  it('re-expands a collapsed group when a retried removal fails again', async () => {
+    const retry = Promise.withResolvers<{ removed: boolean; branchDeleted: boolean }>();
+    api.removeWorktree.mockReturnValueOnce(retry.promise);
+    const { store } = mount({ removals: [failedRemoval('demo', 'in_use', 'first attempt')] });
+    await nextTick();
+
+    const demoToggle = projectToggle('kimi-worktree-demo');
+    expect(demoToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(within(row('demo')).getByText(msg('worktreeManage.failedInUse'))).toBeTruthy();
+
+    store.retryFailedRemovals(['/wt/demo']);
+    await nextTick();
+    expect(textOf(row('demo'))).toContain(msg('worktreeManage.deleting'));
+
+    demoToggle.click();
+    await nextTick();
+    await vi.waitFor(() => expect(rowPaths()).toEqual([]), { interval: 1 });
+    expect(demoToggle.getAttribute('aria-expanded')).toBe('false');
+
+    retry.reject(new Error('still locked'));
+    await vi.waitFor(() => expect(demoToggle.getAttribute('aria-expanded')).toBe('true'), { interval: 1 });
+    expect(textOf(row('demo'))).toContain(msg('worktreeManage.failedGeneric'));
+
+    demoToggle.click();
+    await nextTick();
+    rendered.unmount();
+    expect(store.removals).toEqual([]);
+  });
+
   it('states when there is nothing to manage and retries a failed load', async () => {
     const empty = mount({ items: [] });
     expect(view().getByText(msg('worktreeManage.empty'))).toBeTruthy();

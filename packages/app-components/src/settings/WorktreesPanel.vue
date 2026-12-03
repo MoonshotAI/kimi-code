@@ -110,11 +110,21 @@ watch(
   [groups, expanded],
   ([current]) => {
     for (const group of current) {
-      if (!isExpanded(group.key) && group.rows.some((row) => row.status === 'failed' && !viewedFailures.has(row.path))) {
-        expanded.add(group.key);
+      const open = isExpanded(group.key);
+      let hasUnviewedFailure = false;
+      for (const row of group.rows) {
+        if (row.status !== 'failed') {
+          viewedFailures.delete(row.path);
+        } else if (open) {
+          viewedFailures.add(row.path);
+        } else if (!viewedFailures.has(row.path)) {
+          hasUnviewedFailure = true;
+        }
       }
-      if (!isExpanded(group.key)) continue;
-      for (const row of group.rows) if (row.status === 'failed') viewedFailures.add(row.path);
+      if (hasUnviewedFailure) {
+        expanded.add(group.key);
+        for (const row of group.rows) if (row.status === 'failed') viewedFailures.add(row.path);
+      }
     }
   },
   { immediate: true },
