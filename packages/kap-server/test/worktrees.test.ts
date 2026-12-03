@@ -15,8 +15,8 @@ import {
   getLiveSessionById,
   patchSessionMetadata,
 } from '@moonshot-ai/agent-core-v2';
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { gitOutput, slashPathOf, startHangingGitRemote, type HangingGitRemote } from '@moonshot-ai/testkit/fixtures';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import type { Session } from '../src/protocol/session';
@@ -26,12 +26,18 @@ import {
 } from '../src/services/worktrees/sessionWorktreeService';
 import { writeStoredWorktree } from '../src/services/worktrees/sessionWorktreeState';
 import { WorktreeCreation } from '../src/services/worktrees/worktreeSetup';
-import { commitAll, git, useHangingRemote } from './helpers/gitRepo';
 import { eventually, failMetadataWriteOnce, useWorktreeServer, withResolvers } from './helpers/worktreeServer';
 
 describe('server-v2 session worktrees', () => {
   const fixture = useWorktreeServer('worktrees');
-  const hangingRemote = useHangingRemote();
+  let hangingRemote: HangingGitRemote;
+
+  beforeAll(async () => {
+    hangingRemote = await startHangingGitRemote();
+  });
+
+  afterAll(() => hangingRemote.close());
+
   const {
     post,
     get,
@@ -90,7 +96,7 @@ describe('server-v2 session worktrees', () => {
     expect(worktree.branch).toMatch(/^kimi\/\d{4}-[0-9a-f]{4}$/);
     const worktreeService = fixture.server.core.accessor.get(IWorktreeService);
     expect(worktree.path).toBe(join(worktreeService.worktreesDir(root), worktree.branch!.slice('kimi/'.length)));
-    expect(worktree.base).toEqual({ ref: 'main', remote: false, commit: git(root, 'rev-parse', 'main') });
+    expect(worktree.base).toEqual({ ref: 'main', remote: false, commit: gitOutput(root, 'rev-parse', 'main') });
     expect(worktree.included_local_changes).toBe(false);
     expect(worktree.missing).toBeUndefined();
     expect(worktree.setup.steps).toEqual([
@@ -103,7 +109,7 @@ describe('server-v2 session worktrees', () => {
     ]);
     expect(ready.cwd).toBe(slashPathOf(worktree.path!));
     expect(ready.workspace_id).toBe(workspaceId);
-    expect(git(worktree.path!, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(worktree.branch);
+    expect(gitOutput(worktree.path!, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(worktree.branch);
 
     expect(await branchOf(created.id)).toBe(worktree.branch);
     const agent = agentState(created.id);
@@ -130,7 +136,8 @@ describe('server-v2 session worktrees', () => {
     const { root, workspaceId } = await project('include-files');
     await writeFile(join(root, '.gitignore'), '.env\nbuild/\n');
     await writeFile(join(root, '.worktreeinclude'), '.env\n');
-    commitAll(root, 'ignore local files');
+    gitOutput(root, 'add', '.');
+    gitOutput(root, 'commit', '-q', '-m', 'ignore local files');
     await writeFile(join(root, '.env'), 'TOKEN=local\n');
     await mkdir(join(root, 'build'));
     await writeFile(join(root, 'build', 'out.js'), 'built\n');
@@ -149,7 +156,7 @@ describe('server-v2 session worktrees', () => {
   it('starts from the freshly fetched remote branch without moving the local branch', async () => {
     const { root, workspaceId } = await project('remote-create');
     const bare = addRemote(root);
-    const localTip = git(root, 'rev-parse', 'main');
+    const localTip = gitOutput(root, 'rev-parse', 'main');
     const remoteTip = await commitOnRemote(bare, 'remote.txt', 'from remote\n');
 
     const created = await createWorktreeSession(workspaceId, { use_remote: true });
@@ -166,11 +173,11 @@ describe('server-v2 session worktrees', () => {
     const ready = await settled(created.id);
     expect(ready.worktree?.setup).toMatchObject({ status: 'ready', commands_ran: 2 });
     expect(ready.worktree?.base).toEqual({ ref: 'origin/main', remote: true, commit: remoteTip });
-    expect(git(ready.worktree!.path!, 'rev-parse', 'HEAD')).toBe(remoteTip);
+    expect(gitOutput(ready.worktree!.path!, 'rev-parse', 'HEAD')).toBe(remoteTip);
     expect(existsSync(join(ready.worktree!.path!, 'remote.txt'))).toBe(true);
-    expect(git(root, 'rev-parse', 'main')).toBe(localTip);
+    expect(gitOutput(root, 'rev-parse', 'main')).toBe(localTip);
     expect(
-      git(root, 'for-each-ref', '--format=%(upstream)', `refs/heads/${ready.worktree!.branch}`),
+      gitOutput(root, 'for-each-ref', '--format=%(upstream)', `refs/heads/${ready.worktree!.branch}`),
     ).toBe('');
   });
 
@@ -212,10 +219,10 @@ describe('server-v2 session worktrees', () => {
   it('treats a branch that vanished from the remote as having no remote', async () => {
     const { root, workspaceId } = await project('stale-remote');
     const bare = addRemote(root);
-    git(root, 'checkout', '-q', '-b', 'feature');
-    git(root, 'push', '-q', '-u', 'origin', 'feature');
-    git(root, 'checkout', '-q', 'main');
-    git(bare, 'branch', '-D', 'feature');
+    gitOutput(root, 'checkout', '-q', '-b', 'feature');
+    gitOutput(root, 'push', '-q', '-u', 'origin', 'feature');
+    gitOutput(root, 'checkout', '-q', 'main');
+    gitOutput(bare, 'branch', '-D', 'feature');
 
     const created = await createWorktreeSession(workspaceId, { source_branch: 'feature', use_remote: true });
     expect(created.worktree?.setup.steps[0]).toMatchObject({ kind: 'fetch', ref: 'origin/feature' });
@@ -234,12 +241,12 @@ describe('server-v2 session worktrees', () => {
     const { root, workspaceId } = await project('local-changes');
     await writeFile(join(root, 'README.md'), 'hello\nedited\n');
     await writeFile(join(root, 'staged.txt'), 'staged\n');
-    git(root, 'add', 'staged.txt');
+    gitOutput(root, 'add', 'staged.txt');
     await rm(join(root, 'notes.txt'));
     await writeFile(join(root, 'untracked.txt'), 'new\n');
     await writeFile(join(root, '.gitignore'), 'ignored.log\n');
     await writeFile(join(root, 'ignored.log'), 'noise\n');
-    const statusBefore = git(root, 'status', '--porcelain');
+    const statusBefore = gitOutput(root, 'status', '--porcelain');
     const indexBefore = await readFile(join(root, '.git', 'index'));
 
     const created = await createWorktreeSession(workspaceId, { include_local_changes: true });
@@ -251,7 +258,7 @@ describe('server-v2 session worktrees', () => {
     expect(ready.worktree?.setup.steps[1]).toMatchObject({ kind: 'changes', state: 'done' });
     expect(ready.worktree?.setup.steps[1]?.command).toMatch(/^git cherry-pick --no-commit [0-9a-f]{10}$/);
     const path = ready.worktree!.path!;
-    expect(git(path, 'status', '--porcelain').split('\n').toSorted()).toEqual([
+    expect(gitOutput(path, 'status', '--porcelain').split('\n').toSorted()).toEqual([
       ' D notes.txt',
       ' M README.md',
       '?? .gitignore',
@@ -260,8 +267,8 @@ describe('server-v2 session worktrees', () => {
     ]);
     expect(await readFile(join(path, 'README.md'), 'utf-8')).toBe('hello\nedited\n');
     expect(existsSync(join(path, 'ignored.log'))).toBe(false);
-    expect(git(path, 'diff', '--cached', '--name-only')).toBe('');
-    expect(git(root, 'status', '--porcelain')).toBe(statusBefore);
+    expect(gitOutput(path, 'diff', '--cached', '--name-only')).toBe('');
+    expect(gitOutput(root, 'status', '--porcelain')).toBe(statusBefore);
     expect((await readFile(join(root, '.git', 'index'))).equals(indexBefore)).toBe(true);
   });
 
@@ -309,10 +316,11 @@ describe('server-v2 session worktrees', () => {
   it('fails the changes step instead of skipping it when git cannot read the local changes', async () => {
     const { root, workspaceId } = await project('unreadable-changes');
     await writeFile(join(root, '.gitattributes'), 'notes.txt filter=broken\n');
-    commitAll(root, 'route notes through a filter');
-    git(root, 'config', 'filter.broken.clean', 'false');
-    git(root, 'config', 'filter.broken.smudge', 'cat');
-    git(root, 'config', 'filter.broken.required', 'true');
+    gitOutput(root, 'add', '.');
+    gitOutput(root, 'commit', '-q', '-m', 'route notes through a filter');
+    gitOutput(root, 'config', 'filter.broken.clean', 'false');
+    gitOutput(root, 'config', 'filter.broken.smudge', 'cat');
+    gitOutput(root, 'config', 'filter.broken.required', 'true');
     await writeFile(join(root, 'notes.txt'), 'local rewrite\n');
     const before = await worktreeDirectories();
 
@@ -327,7 +335,7 @@ describe('server-v2 session worktrees', () => {
 
   it('cancels a running setup, leaving nothing behind', async () => {
     const { root, workspaceId } = await project('cancel');
-    hangingRemote(root);
+    hangingRemote.addTo(root);
     const before = await worktreeDirectories();
 
     const created = await createWorktreeSession(workspaceId, { use_remote: true });
@@ -473,7 +481,8 @@ describe('server-v2 session worktrees', () => {
         : join(root, 'custom-skills', 'held-skill');
     await mkdir(skillDir, { recursive: true });
     await writeFile(join(skillDir, 'SKILL.md'), '---\nname: held-skill\ndescription: held skill\n---\n\nSay hi.\n');
-    commitAll(root, 'add a repository skill');
+    gitOutput(root, 'add', '.');
+    gitOutput(root, 'commit', '-q', '-m', 'add a repository skill');
     if (source === 'configured') {
       const config = fixture.server.core.accessor.get(IConfigService);
       await config.set(EXTRA_SKILL_DIRS_SECTION, [join(root, 'custom-skills')]);
@@ -505,7 +514,8 @@ describe('server-v2 session worktrees', () => {
     const skillDir = join(root, '.kimi-code', 'skills', 'late-skill');
     await mkdir(skillDir, { recursive: true });
     await writeFile(join(skillDir, 'SKILL.md'), '---\nname: late-skill\ndescription: late skill\n---\n\nSay hi.\n');
-    commitAll(root, 'add a repository skill');
+    gitOutput(root, 'add', '.');
+    gitOutput(root, 'commit', '-q', '-m', 'add a repository skill');
     const ready = await settledWorktree(workspaceId);
     const path = join(skillDir, 'SKILL.md');
 
@@ -521,7 +531,7 @@ describe('server-v2 session worktrees', () => {
 
   it('keeps a held prompt across reloads, refuses a second one, and sends it when the session stays local', async () => {
     const { root, workspaceId } = await project('held-local');
-    hangingRemote(root);
+    hangingRemote.addTo(root);
     const created = await createWorktreeSession(workspaceId, { use_remote: true });
     await untilStep(created.id, 'fetch', 'running');
 
@@ -563,7 +573,7 @@ describe('server-v2 session worktrees', () => {
 
   it('withdraws a held prompt that is aborted by its id', async () => {
     const { root, workspaceId } = await project('held-abort');
-    hangingRemote(root);
+    hangingRemote.addTo(root);
     const created = await createWorktreeSession(workspaceId, { use_remote: true });
     await untilStep(created.id, 'fetch', 'running');
     const held = await post<{ prompt_id: string }>(`/sessions/${created.id}/prompts`, {
@@ -588,7 +598,7 @@ describe('server-v2 session worktrees', () => {
 
   it('holds a skill activation sent during setup', async () => {
     const { root, workspaceId } = await project('held-skill');
-    hangingRemote(root);
+    hangingRemote.addTo(root);
     const created = await createWorktreeSession(workspaceId, { use_remote: true });
     await untilStep(created.id, 'fetch', 'running');
 
@@ -673,7 +683,7 @@ describe('server-v2 session worktrees', () => {
       branches: [
         {
           name: 'main',
-          committed_at: new Date(Number(git(root, 'log', '-1', '--format=%ct')) * 1000).toISOString(),
+          committed_at: new Date(Number(gitOutput(root, 'log', '-1', '--format=%ct')) * 1000).toISOString(),
           remote_ref: 'origin/main',
           remote: 'origin',
           remote_source: 'upstream',
@@ -692,7 +702,8 @@ describe('server-v2 session worktrees', () => {
     const session = await settledWorktree(workspaceId);
     const { path, branch } = session.worktree as { path: string; branch: string };
     await writeFile(join(path, 'kept.txt'), 'committed in the worktree\n');
-    commitAll(path, 'work');
+    gitOutput(path, 'add', '.');
+    gitOutput(path, 'commit', '-q', '-m', 'work');
     await rm(path, { recursive: true, force: true });
     await closeSessionById(fixture.server.core.accessor, session.id);
 
@@ -755,8 +766,8 @@ describe('server-v2 session worktrees', () => {
     const session = await settledWorktree(workspaceId);
     const { path, branch } = session.worktree as { path: string; branch: string };
     await rm(path, { recursive: true, force: true });
-    git(root, 'worktree', 'prune');
-    git(root, 'branch', '-D', branch);
+    gitOutput(root, 'worktree', 'prune');
+    gitOutput(root, 'branch', '-D', branch);
 
     const missing = await get<Session>(`/sessions/${session.id}`);
     expect(missing.data.worktree).toMatchObject({ missing: true, branch_missing: true });
@@ -793,7 +804,14 @@ describe('server-v2 session worktrees', () => {
 
 describe('server-v2 session worktree recovery', () => {
   const fixture = useWorktreeServer('worktrees-recovery');
-  const hangingRemote = useHangingRemote();
+  let hangingRemote: HangingGitRemote;
+
+  beforeAll(async () => {
+    hangingRemote = await startHangingGitRemote();
+  });
+
+  afterAll(() => hangingRemote.close());
+
   const { post, get, project, createWorktreeSession, settledWorktree, untilStep, forceRunning, stored } = fixture;
 
   function recoveryService(options: SessionWorktreeServiceOptions = {}): SessionWorktreeService {
@@ -889,7 +907,7 @@ describe('server-v2 session worktree recovery', () => {
 
   it('marks a held prompt failed when a previous server process may have sent it', async () => {
     const { root, workspaceId } = await project('held-restart');
-    hangingRemote(root);
+    hangingRemote.addTo(root);
     const created = await createWorktreeSession(workspaceId, { use_remote: true });
     await untilStep(created.id, 'fetch', 'running');
     const held = await post<{ prompt_id: string }>(`/sessions/${created.id}/prompts`, {
@@ -920,7 +938,7 @@ describe('server-v2 session worktree recovery', () => {
     const { root, workspaceId } = await project('interrupted');
     const ready = await settledWorktree(workspaceId);
     const leftoverPath = join(fixture.home, 'worktrees', 'interrupted', 'left-over');
-    git(root, 'worktree', 'add', '-q', '-b', 'kimi/left-over', leftoverPath);
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'kimi/left-over', leftoverPath);
     const plain = await post<Session>('/sessions', { workspace_id: workspaceId });
     await forceRunning(
       plain.data.id,
@@ -937,7 +955,7 @@ describe('server-v2 session worktree recovery', () => {
       steps: [{ kind: 'create', state: 'stopped' }],
     });
     expect(existsSync(leftoverPath)).toBe(false);
-    expect(git(root, 'branch', '--list', 'kimi/left-over')).toBe('');
+    expect(gitOutput(root, 'branch', '--list', 'kimi/left-over')).toBe('');
     expect((await get<Session>(`/sessions/${ready.id}`)).data.worktree?.setup.status).toBe('ready');
     expect((await stored(plain.data.id))?.pending).toBeUndefined();
 

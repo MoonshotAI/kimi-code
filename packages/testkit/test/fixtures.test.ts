@@ -21,7 +21,15 @@ import { CLI_BUILD_ENV, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliE
 import { kimiConfigToml, mergeKimiConfig } from '#/fixtures/config';
 import { expectGolden, jsonDifferences, REFRESH_ENV, stableJson } from '#/fixtures/golden';
 import { isolateProcessEnv, TEST_ENV_DEFAULTS, testEnv, UNIT_TEST_SWITCHES } from '#/fixtures/env';
-import { bashPathOf, createGitRepository, createGitWorktree, runGit } from '#/fixtures/git';
+import {
+  bashPathOf,
+  createGitRepository,
+  createGitRepositoryTemplate,
+  createGitWorktree,
+  gitOutput,
+  runGit,
+  startHangingGitRemote,
+} from '#/fixtures/git';
 import { createTestHome, osHomeEnv, type TestHome } from '#/fixtures/home';
 import { fakeMcpServer, readMcpCalls, readMcpStarts, writeMcpConfig, type McpServerEntry } from '#/fixtures/mcp';
 import { startFakeMcpHttpServer } from '#/fixtures/mcp-http';
@@ -32,6 +40,7 @@ import { killProcessTree, readNetworkViolations, TestProcess, type StartTestProc
 import { repoPath } from '#/fixtures/repo';
 import { contentDigest, directoryChanges, snapshotDirectory } from '#/fixtures/snapshot';
 import { deferred, gate, until, waitForEvent } from '#/fixtures/wait';
+import { fakeModelConfig } from '#/model/provider-config';
 
 const BLOCKED_CONNECTION = `await new Promise((resolve) => {
   connect({ host: 'blocked.example.test', port: 443, lookup: (_host, _options, callback) => callback(new Error('lookup disabled')) }).once('error', resolve);
@@ -101,6 +110,70 @@ describe('createGitRepository', () => {
       expect(await readFile(join(dir, 'notes.txt'), 'utf8')).toBe('beta\n');
       expect((await runGit(dir, ['status', '--porcelain'])).trim()).toBe('');
     } finally {
+      await home.remove();
+    }
+  });
+});
+
+describe('gitOutput', () => {
+  it('runs git synchronously with the testkit identity and returns stdout without the trailing newline', async () => {
+    const home = await createTestHome('git-output');
+    try {
+      const dir = await createGitRepository(join(home.workspace, 'app'));
+      await writeFile(join(dir, 'notes.txt'), 'alpha\n');
+      gitOutput(dir, 'add', 'notes.txt');
+      gitOutput(dir, 'commit', '-q', '-m', 'add notes');
+
+      expect(gitOutput(dir, 'log', '-1', '--format=%an <%ae>|%s')).toBe('Testkit <testkit@example.com>|add notes');
+      expect(() => gitOutput(dir, 'config', '--local', '--get', 'user.email')).toThrow();
+    } finally {
+      await home.remove();
+    }
+  });
+});
+
+describe('createGitRepositoryTemplate', () => {
+  it('copies one committed repository into independent checkouts', async () => {
+    const home = await createTestHome('git-template');
+    const template = await createGitRepositoryTemplate({ files: { 'README.md': 'hello\r\n' } });
+    try {
+      const first = await template.copyTo(join(home.workspace, 'first'));
+      const second = await template.copyTo(join(home.workspace, 'second'));
+      gitOutput(first, 'checkout', '-q', '-b', 'only-in-first');
+
+      expect(gitOutput(second, 'symbolic-ref', '--short', 'HEAD')).toBe('main');
+      expect(gitOutput(second, 'branch', '--list', 'only-in-first')).toBe('');
+      expect(gitOutput(second, 'rev-parse', 'HEAD')).toBe(gitOutput(first, 'rev-parse', 'main'));
+      expect(gitOutput(second, 'config', '--local', '--get', 'core.autocrlf')).toBe('false');
+      expect(await readFile(join(second, 'README.md'), 'utf8')).toBe('hello\r\n');
+      expect(gitOutput(second, 'status', '--porcelain')).toBe('');
+    } finally {
+      await template.dispose();
+      await home.remove();
+    }
+  });
+});
+
+describe('startHangingGitRemote', () => {
+  it('adds an origin whose main tracks HEAD and accepts the fetch connection without ever answering', async () => {
+    const home = await createTestHome('git-hanging-remote');
+    const remote = await startHangingGitRemote();
+    try {
+      const dir = await createGitRepository(join(home.workspace, 'app'));
+      remote.addTo(dir);
+
+      expect(gitOutput(dir, 'remote', 'get-url', 'origin')).toBe(remote.url);
+      expect(gitOutput(dir, 'rev-parse', 'refs/remotes/origin/main')).toBe(gitOutput(dir, 'rev-parse', 'HEAD'));
+
+      const fetch = spawn('git', ['fetch', 'origin'], { cwd: dir, stdio: 'ignore' });
+      const exited = once(fetch, 'exit');
+      await until('git connects to the hanging remote', () => remote.connections > 0);
+      expect(fetch.exitCode).toBeNull();
+      await remote.close();
+      const [code] = await exited;
+      expect(code).not.toBe(0);
+    } finally {
+      await remote.close();
       await home.remove();
     }
   });
@@ -388,8 +461,9 @@ describe('kimiConfigToml', () => {
     const toml = kimiConfigToml({
       defaultModel: 'e2e/stub',
       defaultPermissionMode: 'yolo',
+      defaultPlanMode: true,
       providers: { e2e: { type: 'kimi', baseUrl: 'http://127.0.0.1:1/v1', apiKey: 'sk-test', customHeaders: { 'X-Test': '1' } } },
-      models: { 'e2e/stub': { provider: 'e2e', model: 'stub', maxContextSize: 128_000, capabilities: ['image_in'], extra: { default_effort: 'high' } } },
+      models: { 'e2e/stub': { provider: 'e2e', model: 'stub', maxContextSize: 128_000, capabilities: ['image_in'], supportEfforts: ['low', 'high'], defaultEffort: 'high' } },
       loopControl: { max_attempts_per_step: 1 },
       hooks: [{ event: 'Stop', command: 'echo stopped' }],
     });
@@ -397,6 +471,7 @@ describe('kimiConfigToml', () => {
       [
         'default_model = "e2e/stub"',
         'default_permission_mode = "yolo"',
+        'default_plan_mode = true',
         '',
         '[providers.e2e]',
         'type = "kimi"',
@@ -411,6 +486,7 @@ describe('kimiConfigToml', () => {
         'model = "stub"',
         'max_context_size = 128000',
         'capabilities = [ "image_in" ]',
+        'support_efforts = [ "low", "high" ]',
         'default_effort = "high"',
         '',
         '[loop_control]',
@@ -419,6 +495,34 @@ describe('kimiConfigToml', () => {
         '[[hooks]]',
         'event = "Stop"',
         'command = "echo stopped"',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('points a fake model config at any endpoint, so a test that never prompts needs no running model', () => {
+    const toml = kimiConfigToml(
+      fakeModelConfig(
+        { origin: 'http://127.0.0.1:1', baseUrl: 'http://127.0.0.1:1/v1' },
+        { type: 'openai', capabilities: ['thinking'], supportEfforts: ['low', 'high'], defaultEffort: 'low' },
+      ),
+    );
+    expect(toml).toBe(
+      [
+        'default_model = "testkit"',
+        '',
+        '[providers.testkit]',
+        'type = "openai"',
+        'base_url = "http://127.0.0.1:1/v1"',
+        'api_key = "sk-testkit"',
+        '',
+        '[models.testkit]',
+        'provider = "testkit"',
+        'model = "testkit-model"',
+        'max_context_size = 262144',
+        'capabilities = [ "thinking" ]',
+        'support_efforts = [ "low", "high" ]',
+        'default_effort = "low"',
         '',
       ].join('\n'),
     );

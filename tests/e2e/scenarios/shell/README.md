@@ -1,0 +1,27 @@
+# 运行命令
+
+模型要跑的命令，批准后只跑一次，拒绝了就不跑；命令打印的内容和退出码原样交给模型，界面上的命令卡片显示对的状态和输出，重启之后还在。命令可以转到后台，回合照常往下走，跑完了产品会告诉模型；停止回合不会顺手杀掉后台命令。
+
+三类断言（契约、现状、造景）的含义见 [`tests/e2e/README.md`](../../README.md)。
+
+## 用例
+
+| 场景 | 保障什么 | 来源 | 改动须知 |
+|---|---|---|---|
+| `run-command` | 批准后命令只跑一次，输出交给模型 | #5327，第一期 | 契约：输出里的 `hi` 恰好一行（只跑一次） |
+| `reject-command` | 拒绝后命令不跑，模型知道被拒 | #5327 | 契约。拒绝原文是发给模型的文字 |
+| `failing-command-shows-its-output` | 失败命令打印的内容（含 stderr）在卡片上看得到，模型收到输出和退出码 | #5373 | 契约：`Command failed with exit code: 3.` 是发给模型的文字 |
+| `read-workspace-and-home` | 用 Bash 能读工作区和用户主目录里的文件，路径带空格也行 | 修 bug #5387（Windows 桌面端打包 Bash 运行时） | 契约。价值主要在 Windows：守的是打包的 Bash 能用、`~` 指向用户主目录 |
+| `command-card-survives-restart` | 重启后，成功和失败的命令卡片都在，状态和输出不变 | #5423，迁自 P0 journey | 契约 |
+| `backgrounded-command-reports-back-when-it-finishes` | 用户把运行中的命令转到后台，回合照常结束；命令跑完时产品自动开一个回合告诉模型；重启后不重复通知 | #5623，迁自旧 Desktop journey | 契约：`detached_by_user: true` 和完成通知是发给模型的文字。ACP 排除是协议如此 |
+| `stopping-the-turn-leaves-background-commands-running` | 停止回合时后台命令继续跑；用户单独停掉这个命令时，模型收到 `task.killed` 通知 | #5623 | 契约：停止回合不杀后台命令。ACP 排除是协议如此：编辑器只能取消整个回合 |
+
+## 不在这里
+
+- 命令的审批：`approval/`。运行中停止命令：`turn/stop-running-command`。
+- 命令输出里的终端控制序列：`terminal/`。
+
+## 红了先看
+
+- 命令输出断言失败：场景里的命令都写成 `printf 'rea%s\n' dy` 这样，让要找的文字不出现在命令本身里（`tests/e2e/AGENTS.md` 的规矩）。先确认改动没有破坏这一点。
+- 只在 Windows 上红：先看 Bash 运行时和路径转换。

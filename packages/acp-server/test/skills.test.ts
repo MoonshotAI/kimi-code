@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createFakeModel, say, type FakeModel } from '@moonshot-ai/testkit/model';
+import { writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { createFakeModel, fakeModelConfig, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { SkillSummary } from '@moonshot-ai/agent-core-v2';
@@ -10,7 +11,6 @@ import type { SkillSummary } from '@moonshot-ai/agent-core-v2';
 import { ACP_BUILTIN_SLASH_COMMANDS } from '../src/builtin-commands';
 import { buildAcpSkillSlashCommands } from '../src/slash';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
-import { writeFakeModelConfig } from './_helpers/fakeModelConfig';
 
 interface AvailableCommand {
   readonly name: string;
@@ -120,7 +120,7 @@ describe('acp-server skills / available commands', () => {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-skills-turn-'));
     model = createFakeModel();
     await model.listen();
-    await writeFakeModelConfig(homeDir, { baseUrl: model.origin });
+    await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai' }));
     await mkdir(join(homeDir, '.kimi-code', 'skills', 'acp-fixture'), { recursive: true });
     await writeFile(
       join(homeDir, '.kimi-code', 'skills', 'acp-fixture', 'SKILL.md'),
@@ -293,7 +293,7 @@ describe('acp-server skills / available commands', () => {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-skills-sub-'));
     model = createFakeModel();
     await model.listen();
-    await writeFakeModelConfig(homeDir, { baseUrl: model.origin });
+    await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai' }));
     const bundle = join(homeDir, '.kimi-code', 'skills', 'bundle');
     await mkdir(join(bundle, 'child'), { recursive: true });
     await writeFile(

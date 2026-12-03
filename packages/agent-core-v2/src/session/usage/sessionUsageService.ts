@@ -20,9 +20,10 @@ export class SessionUsageService extends Service implements ISessionUsageService
     model: string,
     usage: TokenUsage | undefined,
     source?: AgentLLMRequestSource,
+    requestStartedAt?: number,
   ): Promise<void> {
     const recordedUsage = usage ?? emptyUsage();
-    const firstRecord = await agentSpaceOf(agent).use(UsageAgentModelDefinition, (m) =>
+    const { firstRecord, previousRecordedAt } = await agentSpaceOf(agent).use(UsageAgentModelDefinition, (m) =>
       m.record({ model, usage: recordedUsage, source }),
     );
     this.onDidRecordEmitter.fire({
@@ -31,7 +32,9 @@ export class SessionUsageService extends Service implements ISessionUsageService
       usage: copyUsage(recordedUsage),
       usageReported: usage !== undefined,
       source,
+      requestStartedAt,
       firstRecord,
+      previousRecordedAt,
     });
   }
 

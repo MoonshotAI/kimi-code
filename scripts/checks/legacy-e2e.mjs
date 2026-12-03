@@ -13,7 +13,7 @@ const SOURCE_FILE = /\.(?:[cm]?[jt]sx?)$/;
 const BUILT_IN_CASE_NAMES = ['test', 'it', 'testWithProvider'];
 const CASE_MODIFIERS = String.raw`(?:\.(?:only|skip|fixme|fail|slow|todo|concurrent|sequential))*(?:\.(?:runIf|skipIf)\((?:[^()]|\([^()]*\))*\))?`;
 
-export const LEGACY_E2E_DIRS = ['apps/desktop/e2e/', 'apps/desktop/test/e2e/', 'apps/kimi-code/test/e2e/tui/'];
+export const LEGACY_E2E_DIRS = ['apps/desktop/e2e/', 'apps/desktop/test/e2e/'];
 
 export function isLegacyE2eFile(file) {
   return SOURCE_FILE.test(file) && !file.includes('node_modules/') && LEGACY_E2E_DIRS.some((dir) => file.startsWith(dir));

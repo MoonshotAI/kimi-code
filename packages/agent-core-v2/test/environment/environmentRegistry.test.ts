@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EnvironmentError, EnvironmentRegistry } from '#/environment/environmentRegistry';
 import { fakeEnvironment } from './stubs';
@@ -7,6 +7,10 @@ describe('EnvironmentRegistry', () => {
   let registry: EnvironmentRegistry;
   beforeEach(() => {
     registry = new EnvironmentRegistry();
+  });
+
+  afterEach(async () => {
+    await registry.dispose();
   });
 
   it('rejects conflicts', () => {
@@ -207,6 +211,157 @@ describe('EnvironmentRegistry', () => {
     const lease = await pending;
     expect(settled).toBe(true);
     expect(lease.environment).toBe(current);
+    lease.dispose();
+  });
+
+  it('force-kills every tracked process that has not been disposed, across environments', () => {
+    registry.register(fakeEnvironment('local', 'one'));
+    registry.register(fakeEnvironment('ssh1', 'one'));
+    const local = registry.acquire({ environmentId: 'local' });
+    const remote = registry.acquire({ environmentId: 'ssh1' });
+    const trackedProcess = (name: string, killed: string[]) => ({
+      dispose: () => {},
+      forceKillSync: () => {
+        killed.push(name);
+      },
+    });
+    const killed: string[] = [];
+    const a = local.track(trackedProcess('a', killed), 'session-1');
+    local.track(trackedProcess('b', killed));
+    remote.track(trackedProcess('c', killed), 'session-2');
+    local.track({ dispose: () => {} });
+    a.dispose();
+
+    registry.killTrackedProcessesSync();
+
+    expect(killed).toEqual(['b', 'c']);
+    local.dispose();
+    remote.dispose();
+  });
+
+  it('keeps force-killing tracked processes while a dispose is still waiting on their owners', async () => {
+    registry.register(fakeEnvironment('local', 'one'));
+    const lease = registry.acquire({ environmentId: 'local' });
+    const killed: string[] = [];
+    lease.track({
+      dispose: () => {},
+      forceKillSync: () => {
+        killed.push('process');
+      },
+    });
+    let releaseOwner = (): void => {};
+    lease.track({
+      dispose: () => new Promise<void>((resolve) => {
+        releaseOwner = resolve;
+      }),
+    });
+
+    const disposal = registry.dispose();
+    await Promise.resolve();
+    registry.killTrackedProcessesSync();
+    expect(killed).toEqual(['process']);
+
+    releaseOwner();
+    await disposal;
+    registry.killTrackedProcessesSync();
+    expect(killed).toEqual(['process']);
+    lease.dispose();
+  });
+
+  it('keeps force-killing a disposed process until it has exited', async () => {
+    registry.register(fakeEnvironment('local', 'one'));
+    const lease = registry.acquire({ environmentId: 'local' });
+    const forceKillSync = vi.fn();
+    let exit = (_code: number): void => {};
+    const exited = new Promise<number>((resolve) => {
+      exit = resolve;
+    });
+    const tracked = lease.track({ dispose: () => {}, forceKillSync, wait: () => exited });
+
+    tracked.dispose();
+    registry.killTrackedProcessesSync();
+    expect(forceKillSync).toHaveBeenCalledOnce();
+
+    exit(0);
+    await exited;
+    await Promise.resolve();
+    registry.killTrackedProcessesSync();
+    expect(forceKillSync).toHaveBeenCalledOnce();
+    lease.dispose();
+  });
+
+  it('stops force-killing a process whose wait fails', async () => {
+    registry.register(fakeEnvironment('local', 'one'));
+    const lease = registry.acquire({ environmentId: 'local' });
+    const forceKillSync = vi.fn();
+    const failed = Promise.reject(new Error('spawn error'));
+    lease.track({ dispose: () => {}, forceKillSync, wait: () => failed });
+
+    await failed.catch(() => {});
+    await Promise.resolve();
+    registry.killTrackedProcessesSync();
+    expect(forceKillSync).not.toHaveBeenCalled();
+    lease.dispose();
+  });
+
+  it('force-kills tracked processes when the host process exits, and stops listening once they have exited', async () => {
+    const exitListeners = process.listenerCount('exit');
+    registry.register(fakeEnvironment('local', 'one'));
+    const lease = registry.acquire({ environmentId: 'local' });
+    let exitFirst = (_code: number): void => {};
+    const firstExited = new Promise<number>((resolve) => {
+      exitFirst = resolve;
+    });
+    let exitSecond = (_code: number): void => {};
+    const secondExited = new Promise<number>((resolve) => {
+      exitSecond = resolve;
+    });
+    const first = vi.fn();
+    const second = vi.fn();
+    lease.track({ dispose: () => {}, forceKillSync: first, wait: () => firstExited });
+    lease.track({ dispose: () => {}, forceKillSync: second, wait: () => secondExited });
+    lease.track({ dispose: () => {} });
+
+    expect(process.listenerCount('exit')).toBe(exitListeners + 1);
+    const onExit = process.listeners('exit').at(-1)!;
+    onExit(0);
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).toHaveBeenCalledOnce();
+
+    exitFirst(0);
+    await firstExited;
+    await Promise.resolve();
+    expect(process.listenerCount('exit')).toBe(exitListeners + 1);
+
+    exitSecond(0);
+    await secondExited;
+    await Promise.resolve();
+    expect(process.listenerCount('exit')).toBe(exitListeners);
+    lease.dispose();
+  });
+
+  it('stops listening for the host process exit once its tracked processes are disposed without a wait', () => {
+    const exitListeners = process.listenerCount('exit');
+    registry.register(fakeEnvironment('local', 'one'));
+    const lease = registry.acquire({ environmentId: 'local' });
+    const tracked = lease.track({ dispose: () => {}, forceKillSync: () => {} });
+    expect(process.listenerCount('exit')).toBe(exitListeners + 1);
+
+    tracked.dispose();
+
+    expect(process.listenerCount('exit')).toBe(exitListeners);
+    lease.dispose();
+  });
+
+  it('keeps sweeping the remaining processes when one force kill throws', () => {
+    registry.register(fakeEnvironment('local', 'one'));
+    const lease = registry.acquire({ environmentId: 'local' });
+    const survivor = vi.fn();
+    lease.track({ dispose: () => {}, forceKillSync: () => { throw new Error('kill failed'); } });
+    lease.track({ dispose: () => {}, forceKillSync: survivor });
+
+    expect(() => registry.killTrackedProcessesSync()).not.toThrow();
+    expect(survivor).toHaveBeenCalledOnce();
     lease.dispose();
   });
 });

@@ -82,6 +82,20 @@ function stdioConfig(server: StdioServerCommand = mockStdioServer()) {
   return { transport: 'stdio' as const, ...server };
 }
 
+async function dropAndReconnect(
+  cm: McpConnectionManager,
+  connect: { readonly mock: { readonly instances: readonly unknown[] } },
+  name: string,
+): Promise<number> {
+  (connect.mock.instances.at(-1) as Client | undefined)?.onclose?.();
+  const retryAt = cm.get(name)?.nextRetryAt;
+  expect(retryAt).toBeDefined();
+  const delay = retryAt! - Date.now();
+  await vi.advanceTimersByTimeAsync(Math.ceil(delay) + 1);
+  expect(cm.get(name)?.status).toBe('connected');
+  return delay;
+}
+
 const OAUTH_CHALLENGE = {
   status: 401,
   headers: { 'www-authenticate': 'Bearer realm="mcp", resource_metadata="http://x/.well-known/oauth-protected-resource"' },
@@ -1106,6 +1120,51 @@ describe('McpConnectionManager', () => {
       await vi.advanceTimersByTimeAsync(2_000);
       expect(cm.get('live')?.status).toBe('connected');
       expect(connect).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      await cm.shutdown();
+    }
+  });
+
+  it('backs off when an stdio server keeps dropping right after it connects', async () => {
+    vi.useFakeTimers();
+    const connect = vi.spyOn(Client.prototype, 'connect').mockResolvedValue();
+    vi.spyOn(Client.prototype, 'listTools').mockResolvedValue({ tools: [] });
+    vi.spyOn(Client.prototype, 'close').mockResolvedValue();
+    const cm = createManager({
+      reconnectRetryEnabled: true,
+      resolveDefaults: () => ({ reconnectInitialDelayMs: 1_000, reconnectMaxDelayMs: 100_000 }),
+    });
+    try {
+      await cm.connectAll({ flapping: stdioConfig() });
+      const delays: number[] = [];
+      for (let drop = 0; drop < 4; drop++) delays.push(await dropAndReconnect(cm, connect, 'flapping'));
+      delays.forEach((delay, drop) => {
+        expect(delay).toBeGreaterThanOrEqual(1_000 * 2 ** drop * 0.5);
+        expect(delay).toBeLessThanOrEqual(1_000 * 2 ** drop);
+      });
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      await cm.shutdown();
+    }
+  });
+
+  it('starts over from the first reconnect delay once a connection stayed up', async () => {
+    vi.useFakeTimers();
+    const connect = vi.spyOn(Client.prototype, 'connect').mockResolvedValue();
+    vi.spyOn(Client.prototype, 'listTools').mockResolvedValue({ tools: [] });
+    vi.spyOn(Client.prototype, 'close').mockResolvedValue();
+    const cm = createManager({
+      reconnectRetryEnabled: true,
+      resolveDefaults: () => ({ reconnectInitialDelayMs: 1_000, reconnectMaxDelayMs: 100_000 }),
+    });
+    try {
+      await cm.connectAll({ steady: stdioConfig() });
+      for (let drop = 0; drop < 3; drop++) await dropAndReconnect(cm, connect, 'steady');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await dropAndReconnect(cm, connect, 'steady')).toBeLessThanOrEqual(1_000);
     } finally {
       vi.useRealTimers();
       vi.restoreAllMocks();

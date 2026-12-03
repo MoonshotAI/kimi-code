@@ -417,6 +417,77 @@ describe('conversation events in the client', () => {
     expect(userTexts()).toEqual(['hello there']);
   });
 
+  it('keeps working from the echo of a sent prompt until both the conversation and the agent say the turn ended', async () => {
+    const h = await boot();
+    h.agentStatus('s1', 'idle');
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'hello there' }))).resolves.toBe('ok');
+    expect(h.client.inFlight.value).toBe(false);
+    expect(h.client.working.value).toBe(true);
+
+    const running: ConversationTurnHeader = {
+      turn_id: 't0',
+      ordinal: 0,
+      turn_number: 1,
+      kind: 'agent',
+      status: 'running',
+      started_at: AT,
+      steps: [],
+    };
+    h.frame('s1', { type: 'turn.started', turn: running });
+    h.frame('s1', { type: 'item.ended', turn_id: 't0', item: opener(h.sentPromptId(0), 'hello there') });
+    expect(h.client.working.value).toBe(true);
+    expect(h.client.activity.value).toBe('running');
+
+    h.agentStatus('s1', 'running');
+    h.agentStatus('s1', 'idle');
+    expect(h.client.working.value).toBe(true);
+
+    h.frame('s1', { type: 'turn.ended', turn: { ...running, status: 'ended', outcome: 'completed' } });
+    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    expect(h.client.activity.value).toBe('idle');
+  });
+
+  it('stops counting a running conversation turn once the conversation failed to load and the agent is idle', async () => {
+    const h = await boot();
+    h.startTurn('s1', 0, 'msg_before_restart', 'work');
+    await vi.waitFor(() => expect(h.client.turns.value.some((turn) => turn.role === 'user')).toBe(true));
+    expect(h.client.working.value).toBe(true);
+
+    h.frame('s1', { type: 'turns.failed', code: 'internal', msg: 'conversation unavailable' });
+    h.agentStatus('s1', 'idle');
+    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    expect(h.client.activity.value).toBe('idle');
+  });
+
+  it('holds a message queued while the echoed turn starts until the conversation shows the turn ended', async () => {
+    const h = await boot();
+    h.agentStatus('s1', 'idle');
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'first' }))).resolves.toBe('ok');
+    const running: ConversationTurnHeader = {
+      turn_id: 't0',
+      ordinal: 0,
+      turn_number: 1,
+      kind: 'agent',
+      status: 'running',
+      started_at: AT,
+      steps: [],
+    };
+    h.frame('s1', { type: 'turn.started', turn: running });
+    h.frame('s1', { type: 'item.ended', turn_id: 't0', item: opener(h.sentPromptId(0), 'first') });
+    await vi.waitFor(() => expect(h.client.turns.value[0]?.id).toBe(h.sentPromptId(0)));
+
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'second' }))).resolves.toBe('queued');
+    expect(h.client.queued.value.map((entry) => entry.text)).toEqual(['second']);
+    h.agentStatus('s1', 'running');
+    h.agentStatus('s1', 'idle');
+    expect(h.client.queued.value.map((entry) => entry.text)).toEqual(['second']);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+
+    h.frame('s1', { type: 'turn.ended', turn: { ...running, status: 'ended', outcome: 'completed' } });
+    await vi.waitFor(() => expect(h.submitPrompt).toHaveBeenCalledTimes(2));
+    expect(h.submitPrompt.mock.calls[1]![1].content).toEqual([{ type: 'text', text: 'second' }]);
+  });
+
   it('reads the main turn state and drives the prompt prediction lifecycle after a normal turn', async () => {
     vi.stubGlobal('document', {
       visibilityState: 'visible',

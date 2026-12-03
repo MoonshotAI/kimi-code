@@ -147,7 +147,7 @@ async function seedStagedUpdate(
       sha256: createHash('sha256').update(exeBytes).digest('hex'),
       exeSize: STAGED_EXE_SIZE,
       stagedAt: new Date().toISOString(),
-      channel: options?.channel ?? 'stable',
+      channel: options?.channel ?? 'latest',
       manual: options?.manual === true ? true : undefined,
       intent: options?.intent,
     }, null, 2)}\n`,
@@ -240,7 +240,7 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
     const CANARY_VERSION = '0.5.0-canary.20261028012345-0123456';
     const STABLE_VERSION = '0.5.0';
 
-    it('swaps stable over canary only when the stage carries confirmed switch intent', async () => {
+    it('swaps latest over canary only when the stage carries confirmed switch intent', async () => {
       await seedStagedUpdate(exePath, STABLE_VERSION, { manual: true, intent: 'switch-channel' });
       const { calls, spawnImpl } = createSpawnMock({ smokeStdout: `${STABLE_VERSION}\n` });
       const relaunched = await maybeRelaunchWithStagedNativeUpdate(
@@ -264,7 +264,7 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
       expect(await readFile(exePath, 'utf-8')).toBe('old-binary');
     });
 
-    it('swaps canary over stable when the switch was confirmed', async () => {
+    it('swaps canary over latest when the switch was confirmed', async () => {
       const target = '0.5.0-canary.20261029012345-89abcde';
       await seedStagedUpdate(exePath, target, {
         channel: 'canary',
@@ -753,7 +753,7 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
             sha256: 'b'.repeat(64),
             exeSize: Buffer.byteLength('newer-binary'),
             stagedAt: new Date().toISOString(),
-            channel: 'stable',
+            channel: 'latest',
           })}\n`,
         );
         return fakeChild({ code: 0, stdout: `${STAGED_VERSION}\n` }).child;

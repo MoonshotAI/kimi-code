@@ -60,6 +60,15 @@ selfTest('expectAbsent', {
         await product.expectReply('The sky is blue.');
       },
     },
+    'fails when a later paragraph of the reply that reads like a tool title said the text': {
+      run: async ({ product, model }) => {
+        model.script(say('Done.\n\nRead 2 files before you deploy.'));
+        await product.send('Tell me what to do before the deploy.');
+        await product.waitIdle();
+        await expect(product.expectAbsent('before you deploy')).rejects.toThrow('found "before you deploy"');
+        await product.expectReply('Done.');
+      },
+    },
     'fails when the words before a tool call said the text': {
       workspace: { 'a.txt': 'hello\n' },
       run: async ({ product, model }) => {

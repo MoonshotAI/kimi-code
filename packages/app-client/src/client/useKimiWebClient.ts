@@ -850,9 +850,20 @@ function mainTurnsOf(sessionId: string): readonly ConversationTurn[] {
 }
 
 function mainTurnRunning(sessionId: string): boolean {
+  return mainAgentRunning(sessionId) || latestMainAgentTurnRunning(sessionId);
+}
+
+function mainAgentRunning(sessionId: string): boolean {
   const state = agentStatesStore().stateOf(sessionId, MAIN_AGENT_ID);
   if (state === undefined) return rawState.sessions.find((session) => session.id === sessionId)?.mainTurnActive === true;
   return state.status === 'running';
+}
+
+function latestMainAgentTurnRunning(sessionId: string): boolean {
+  const entry = mainConversationOf(sessionId);
+  void entry?.version.value;
+  if (entry?.loaded !== true || entry.loadError !== undefined) return false;
+  return entry.view.turns.findLast((turn) => turn.kind === 'agent')?.status === 'running';
 }
 
 function mainCompacting(sessionId: string): boolean {
@@ -1880,9 +1891,11 @@ const continuePending = computed<boolean>(() => {
   return sid !== undefined && promptStore().isContinueTurnStarting(sid);
 });
 
-const working = computed<boolean>(
-  () => inFlight.value || turnActive.value || promptPending.value || continuePending.value,
-);
+const working = computed<boolean>(() => {
+  if (inFlight.value || turnActive.value || promptPending.value || continuePending.value) return true;
+  const sid = rawState.activeSessionId;
+  return sid !== undefined && latestMainAgentTurnRunning(sid);
+});
 
 watch(
   [() => rawState.activeSessionId, working],

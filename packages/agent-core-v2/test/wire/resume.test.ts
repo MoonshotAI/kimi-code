@@ -4,6 +4,7 @@ import { join } from 'pathe';
 
 import { deferred, ONE_PIXEL_PNG_BASE64 } from '@moonshot-ai/testkit/fixtures';
 import { batch, call, say } from '@moonshot-ai/testkit/model';
+import { modelFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { describe, expect, it, vi } from 'vitest';
 
 import { IInstantiationService } from '#/_base/di/instantiation';
@@ -30,9 +31,11 @@ import {
   taskHistoryRecords,
 } from '../agent/task/stubs';
 import { createFakeHostFs, createFakeProcessRunner } from '../tools/fixtures/fake-exec';
+import { recordingTelemetry, type TelemetryRecord } from '../app/telemetry/stubs';
 import {
   DEFAULT_TEST_SYSTEM_PROMPT,
   InMemoryWireRecordPersistence,
+  createTestAgent,
   execEnvServices,
   homeDirServices,
   permissionModeServices,
@@ -1254,6 +1257,12 @@ const testWithShapes = it.extend<TestkitAgentFixtures>(
   ),
 );
 
+const testWithModel = it.extend<ModelFixtures>(modelFixtures({ reportCachedTokens: true }));
+
+function promptCacheProbes(records: readonly TelemetryRecord[]): readonly Record<string, unknown>[] {
+  return records.filter((record) => record.event === 'prompt_cache_probe').map((record) => record.properties ?? {});
+}
+
 function shapeCall(id: string, name: string, shape: string) {
   return call(name, { shape }, { id });
 }
@@ -1280,6 +1289,45 @@ describe('the first request after a resume', () => {
 
     expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('Wrote 8 bytes to out.txt');
     await agent.expectResumeSendsTheSameHistory();
+  });
+
+  testWithModel('reports how much of the prompt cache it reads, once per resume', async ({ model }) => {
+    const persistence = new RecordingAgentPersistence([]);
+    const liveTelemetry: TelemetryRecord[] = [];
+    const live = createTestAgent({ model, persistence, telemetry: recordingTelemetry(liveTelemetry) });
+    try {
+      model.script(say('The plan is ready.'));
+      await live.rpc.prompt({ input: [{ type: 'text', text: 'Plan the trip.' }] });
+      await live.untilTurnEnd();
+    } finally {
+      await live.dispose();
+    }
+
+    const resumedTelemetry: TelemetryRecord[] = [];
+    const resumed = createTestAgent({
+      model,
+      persistence: new RecordingAgentPersistence(persistence.records),
+      telemetry: recordingTelemetry(resumedTelemetry),
+    });
+    const resumedAt = Date.now();
+    try {
+      await resumed.restorePersisted();
+      model.script(say('The hotel is booked.'), say('The train is booked.'));
+      await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Book the hotel.' }] });
+      await resumed.untilTurnEnd();
+      await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Book the train.' }] });
+      await resumed.untilTurnEnd();
+    } finally {
+      await resumed.dispose();
+    }
+
+    expect(promptCacheProbes(liveTelemetry)).toEqual([]);
+    const probes = promptCacheProbes(resumedTelemetry);
+    expect(probes).toHaveLength(1);
+    expect(probes[0]).toMatchObject({ source: 'resume', turn_id: 1 });
+    expect(probes[0]?.['input_cache_read']).toBeGreaterThan(0);
+    expect(probes[0]?.['gap_ms']).toBeGreaterThanOrEqual(0);
+    expect(probes[0]?.['gap_ms']).toBeLessThanOrEqual(Date.now() - resumedAt + 1);
   });
 });
 
