@@ -24,7 +24,7 @@ interface GroupView {
   deletable: string[];
 }
 
-const collapsed = reactive(new Set<string>());
+const expanded = reactive(new Set<string>());
 const batchMode = ref(false);
 const selected = reactive(new Set<string>());
 const outputPath = ref<string | null>(null);
@@ -65,7 +65,7 @@ function toggleIn(set: Set<string>, key: string): void {
 }
 
 function isExpanded(key: string): boolean {
-  return !collapsed.has(key);
+  return expanded.has(key);
 }
 
 function groupSelected(group: GroupView): boolean {
@@ -107,7 +107,7 @@ watch(
 );
 
 watch(
-  [groups, collapsed],
+  [groups, expanded],
   ([current]) => {
     for (const group of current) {
       if (!isExpanded(group.key)) continue;
@@ -204,7 +204,7 @@ onBeforeUnmount(() => {
             @update:model-value="toggleGroupSelection(group)"
           />
         </span>
-        <button type="button" class="disclosure-head wtp-card-toggle" :aria-expanded="isExpanded(group.key)" @click="toggleIn(collapsed, group.key)">
+        <button type="button" class="disclosure-head wtp-card-toggle" :aria-expanded="isExpanded(group.key)" @click="toggleIn(expanded, group.key)">
           <span class="wtp-card-name">{{ group.name }}</span>
           <span class="wtp-card-summary">{{ group.summary }}</span>
           <Icon class="wtp-card-chevron" :class="{ 'is-expanded': isExpanded(group.key) }" name="chevron-right" size="md" />
