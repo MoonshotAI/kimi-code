@@ -5,6 +5,7 @@ import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
@@ -21,6 +22,7 @@ import { SessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapsho
 import { ISessionStateService } from '#/session/state/sessionState';
 import { SessionStateService } from '#/session/state/sessionStateService';
 
+import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { stubSessionIndexMirror } from '../../app/sessionIndex/stubs';
 import { stubLog } from '../../_base/log/stubs';
 
@@ -34,6 +36,7 @@ describe('SessionSnapshotService', () => {
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
     ix.stub(ILogService, stubLog());
+    ix.stub(IBootstrapService, stubBootstrap());
     ix.stub(ISessionIndexMirror, stubSessionIndexMirror());
     ix.stub(ISessionLockService, new InMemorySessionLockService());
     ix.stub(ISessionContext, makeSessionContext({
