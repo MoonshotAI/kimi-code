@@ -111,7 +111,9 @@ export class ConversationService implements IDisposable {
   dispose(): void {
     this.creations?.dispose();
     this.external.dispose();
-    externalWatchersByCore.delete(this.core);
+    if (externalWatchersByCore.get(this.core) === this.external) {
+      externalWatchersByCore.delete(this.core);
+    }
     for (const [sessionId, entry] of this.sessions) this.drop(sessionId, entry.session);
     this.listeners.clear();
   }

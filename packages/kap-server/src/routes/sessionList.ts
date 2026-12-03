@@ -38,7 +38,6 @@ import { loadWorkspaceVisibility } from '../services/workspaceVisibility';
 import { withTimeout } from '../transport/errors';
 import type { HostSources } from '../services/hosts/hostFanout';
 import {
-  resolveSessionFacts,
   resolveSessionFactsAsync,
   toWireSession,
   type SessionFacts,
@@ -373,21 +372,13 @@ async function listSessionsHere(
       });
 
       const factsById = new Map<string, SessionFacts>();
-      const factsOf = (id: string): SessionFacts => {
-        let facts = factsById.get(id);
-        if (facts === undefined) {
-          facts = resolveSessionFacts(core, id);
-          factsById.set(id, facts);
-        }
-        return facts;
-      };
 
       const cwdOf = (summary: SessionSummary): string | undefined => {
         const candidate = summary.cwd ?? roots.get(summary.workspaceId);
         return candidate !== undefined && candidate.length > 0 ? candidate : undefined;
       };
 
-      const filtered = page.items.filter((summary) => {
+      const candidates = page.items.filter((summary) => {
         if (!visibleWorkspaceIds.has(summary.workspaceId)) return false;
         if (cwdOf(summary) === undefined) return false;
         if (!query.includeSuperAgent && isSuperAgentSession(summary)) return false;
@@ -404,12 +395,29 @@ async function listSessionsHere(
         if (query.updatedBefore !== undefined && summary.updatedAt > query.updatedBefore) {
           return false;
         }
-        if (query.busy !== undefined && factsOf(summary.id).busy !== query.busy) {
+        return true;
+      });
+
+      if (query.busy !== undefined || query.activities !== undefined) {
+        const missing = candidates.filter((summary) => !factsById.has(summary.id));
+        for (let start = 0; start < missing.length; start += 16) {
+          await Promise.all(
+            missing.slice(start, start + 16).map(async (summary) => {
+              factsById.set(summary.id, await resolveSessionFactsAsync(core, summary.id));
+            }),
+          );
+        }
+      }
+
+      const filtered = candidates.filter((summary) => {
+        const facts = factsById.get(summary.id);
+        if (facts === undefined) return true;
+        if (query.busy !== undefined && facts.busy !== query.busy) {
           return false;
         }
         if (
           query.activities !== undefined &&
-          !query.activities.includes(mapSessionActivity(factsOf(summary.id)))
+          !query.activities.includes(mapSessionActivity(facts))
         ) {
           return false;
         }

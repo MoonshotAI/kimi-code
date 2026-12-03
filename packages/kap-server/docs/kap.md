@@ -55,6 +55,7 @@ Omitting `workspace_id` on `GET /api/v1/sessions` queries across all workspaces 
 - **List & paginate**: `GET /api/v1/sessions?page_size=100&archived=false&sort=updated_at_desc` (`page_size` <= `100`, or `fields=id,archived&page_size=10000`; pass `page_token` from `next_page_token`; use `?view=by_workspace` to group).
 - **Rename vague titles**: Inspect `GET .../agents/main/turns?page_size=5`, then update via `POST /api/v1/sessions/{session_id}/profile` (`{ "title": "..." }`, omitting `metadata` unless replacing custom keys) or `POST /api/v1/sessions/{session_id}/title/generate`.
 - **Batch archive / restore**: `POST /api/v1/sessions:archive` (or `:restore`) with `{ "ids": ["s1", "s2"] }` -- inspect `data.results` and `data.failed`.
+- **Sessions owned by another local process**: while a `kimi` CLI/TUI, Desktop window, or VS Code window holds a session lock, `GET /api/v1/sessions` and `GET /api/v1/sessions/{session_id}` report that process's live `activity` / `busy` / `pending_interaction` and expose `{ client_identity, client_display_name?, pid }` under `metadata.external_lock`. `:wait`, `/agents/{agent_id}/turns`, and the WebSocket `turns` / `turn.*` / `item.*` frames keep following it read-only; actions that need this server to resume the session fail with `40931` until the user asks it to take over via `POST /api/v1/sessions/{session_id}:takeover`.
 
 ### C. Multi-turn Agent-to-Agent discussion & interactive turn loop
 

@@ -132,6 +132,8 @@ interface SessionState {
   deferredWork?: SessionActivityState;
   detached?: true;
   external?: true;
+  promotion?: Promise<void>;
+  reattaching?: Promise<void>;
   readonly targets: Map<BroadcastTarget, TargetSubscription>;
   queue: Promise<void>;
   readonly agentDisposables: Map<string, IDisposable>;
@@ -787,6 +789,8 @@ export class SessionEventBroadcaster {
     if (state !== undefined) {
       state.targets.clear();
       await state.queue.catch(() => undefined);
+      await state.promotion?.catch(() => {});
+      await state.reattaching?.catch(() => {});
       await disposeSessionState(state);
     }
     this.opts.conversations.external.dropSession(sessionId);
@@ -817,7 +821,18 @@ export class SessionEventBroadcaster {
     this.evictSession(sessionId);
   }
 
-  private async reattachSession(sessionId: string): Promise<void> {
+  private reattachSession(sessionId: string): Promise<void> {
+    const state = this.sessions.get(sessionId);
+    if (state === undefined) return Promise.resolve();
+    if (state.reattaching !== undefined) return state.reattaching;
+    const run = this.runReattach(sessionId).finally(() => {
+      if (state.reattaching === run) state.reattaching = undefined;
+    });
+    state.reattaching = run;
+    return run;
+  }
+
+  private async runReattach(sessionId: string): Promise<void> {
     await this.pendingStates.get(sessionId);
     const state = this.sessions.get(sessionId);
     if (state === undefined || (state.detached !== true && state.external !== true)) return;
@@ -937,22 +952,59 @@ export class SessionEventBroadcaster {
         void this.promoteExternalSession(sessionId);
       }),
     );
+    void this.seedExternalWork(state, sessionId);
     return state;
   }
 
-  private async promoteExternalSession(sessionId: string): Promise<void> {
-    if (this.closed) return;
+  private async seedExternalWork(state: SessionState, sessionId: string): Promise<void> {
+    try {
+      const facts = await this.opts.conversations.external.resolveFacts(sessionId);
+      if (this.sessions.get(sessionId) !== state) return;
+      if (facts === undefined) {
+        void this.promoteExternalSession(sessionId);
+        return;
+      }
+      if (state.external !== true) return;
+      this.enqueueWorkChanged(state, {
+        busy: facts.busy,
+        mainTurnActive: facts.mainTurnActive,
+        pendingInteraction: facts.pendingInteraction,
+        lastTurnReason: facts.lastTurnReason,
+      });
+    } catch (error) {
+      this.opts.logger?.warn(
+        { sessionId, err: error },
+        'external session work snapshot failed',
+      );
+    }
+  }
+
+  private promoteExternalSession(sessionId: string): Promise<void> {
+    if (this.closed) return Promise.resolve();
     const state = this.sessions.get(sessionId);
-    if (state === undefined || state.external !== true) return;
+    if (state === undefined || state.external !== true) return Promise.resolve();
+    if (state.promotion !== undefined) return state.promotion;
+    const run = this.runPromotion(sessionId, state).finally(() => {
+      if (state.promotion === run) state.promotion = undefined;
+    });
+    state.promotion = run;
+    return run;
+  }
+
+  private async runPromotion(sessionId: string, state: SessionState): Promise<void> {
     if (state.targets.size === 0 && state.conversations.size === 0) {
       this.evictSession(sessionId);
       return;
     }
     try {
-      const session = await resumeSessionById(this.opts.core.accessor, sessionId);
-      if (session === undefined || this.closed || this.sessions.get(sessionId) !== state) return;
+      const session = await this.resumeForPromotion(sessionId);
+      if (session === undefined || this.closed || this.sessions.get(sessionId) !== state) {
+        return;
+      }
       await ensureMainAgent(session);
-      await this.reattachSession(sessionId);
+      if (this.sessions.get(sessionId) !== state) return;
+      if (state.external === true) await this.reattachSession(sessionId);
+      if (this.sessions.get(sessionId) !== state) return;
       const work = session.accessor.get(ISessionActivityView).state();
       this.enqueueWorkChanged(state, work);
     } catch (error) {
@@ -960,15 +1012,7 @@ export class SessionEventBroadcaster {
         isSessionOccupiedError2(error) &&
         (await this.opts.conversations.external.hasExternalSession(sessionId))
       ) {
-        const refreshed = await this.opts.conversations.external.resolveFacts(sessionId);
-        if (refreshed !== undefined) {
-          this.enqueueWorkChanged(state, {
-            busy: refreshed.busy,
-            mainTurnActive: refreshed.mainTurnActive,
-            pendingInteraction: refreshed.pendingInteraction,
-            lastTurnReason: refreshed.lastTurnReason,
-          });
-        }
+        await this.refreshExternalWork(state, sessionId);
         return;
       }
       this.enqueueWorkChanged(state, {
@@ -976,6 +1020,38 @@ export class SessionEventBroadcaster {
         mainTurnActive: false,
         pendingInteraction: 'none',
       });
+    }
+  }
+
+  private async resumeForPromotion(sessionId: string): Promise<ISessionScopeHandle | undefined> {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await resumeSessionById(this.opts.core.accessor, sessionId);
+      } catch (error) {
+        if (!isSessionOccupiedError2(error)) throw error;
+        if (attempt >= 2 || (await this.opts.conversations.external.hasExternalSession(sessionId))) {
+          throw error;
+        }
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 50);
+        });
+      }
+    }
+  }
+
+  private async refreshExternalWork(state: SessionState, sessionId: string): Promise<void> {
+    const refreshed = await this.opts.conversations.external.resolveFacts(sessionId);
+    if (refreshed !== undefined) {
+      this.enqueueWorkChanged(state, {
+        busy: refreshed.busy,
+        mainTurnActive: refreshed.mainTurnActive,
+        pendingInteraction: refreshed.pendingInteraction,
+        lastTurnReason: refreshed.lastTurnReason,
+      });
+    }
+    if (this.sessions.get(sessionId) !== state || state.external !== true) return;
+    for (const [target, agents] of state.conversations) {
+      for (const agentId of agents.keys()) void this.sync(state, target, agentId);
     }
   }
 

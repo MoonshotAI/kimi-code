@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
-import fs, { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -353,5 +353,42 @@ describe('SessionLockService', () => {
       }),
     );
     expect(serviceB.inspect(SID)).toBeUndefined();
+  });
+
+  it('ignores unreadable, foreign-host, and disabled lock files when inspecting', () => {
+    mkdirSync(join(homeDir, 'locks', 'sessions'), { recursive: true });
+    writeFileSync(lockPath(homeDir, SID), 'not-json');
+    expect(serviceB.inspect(SID)).toBeUndefined();
+
+    writeFileSync(
+      lockPath(homeDir, SID),
+      JSON.stringify({
+        version: 1,
+        token: `${process.pid}:foreign`,
+        pid: process.pid,
+        hostname: 'foreign-host',
+        startedAt: Date.now(),
+        clientIdentity: 'kimi_code_cli',
+      }),
+    );
+    expect(serviceB.inspect(SID)).toBeUndefined();
+
+    writeFileSync(
+      lockPath(homeDir, SID),
+      JSON.stringify({
+        version: 1,
+        token: `${process.pid}:disabled`,
+        pid: process.pid,
+        hostname: '',
+        startedAt: Date.now(),
+        clientIdentity: 'kimi_code_cli',
+      }),
+    );
+    const disabled = new SessionLockService(
+      bootstrapStub(homeDir, 'test_client', { [SESSION_LOCK_ENV]: 'off' }),
+      noopLogger,
+    );
+    expect(disabled.inspect(SID)).toBeUndefined();
+    disabled.dispose();
   });
 });

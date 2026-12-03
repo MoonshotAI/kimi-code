@@ -75,6 +75,29 @@ describe('toAppSession', () => {
     });
     expect(toAppSession(wireItem('a')).externalOwner).toBeUndefined();
   });
+
+  it('keeps externalOwner optional display data and rejects malformed locks', () => {
+    const withoutDisplayName = toAppSession(
+      wireItem('a', {
+        metadata: { external_lock: { client_identity: 'kimi_code_cli', pid: 7 } },
+      }),
+    );
+    expect(withoutDisplayName.externalOwner).toEqual({
+      clientIdentity: 'kimi_code_cli',
+      pid: 7,
+    });
+
+    for (const external_lock of [
+      null,
+      { pid: 7 },
+      { client_identity: 'kimi_code_cli' },
+      { client_identity: 'kimi_code_cli', pid: Number.NaN },
+      { client_identity: 42, pid: 7 },
+      'kimi_code_cli',
+    ]) {
+      expect(toAppSession(wireItem('a', { metadata: { external_lock } })).externalOwner).toBeUndefined();
+    }
+  });
 });
 
 describe('DaemonKimiWebApi.listSessions', () => {
