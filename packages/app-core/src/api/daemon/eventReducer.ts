@@ -241,7 +241,6 @@ export function reduceAppEvent(
 
     default: {
       const _exhaustive: never = event;
-      void _exhaustive;
       break;
     }
   }

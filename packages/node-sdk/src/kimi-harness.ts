@@ -750,12 +750,10 @@ function resumeCoalesceKey(id: string, input: ResumeSessionInput): string {
 }
 
 function stripLegacyKaosOptions<T extends object>(input: T): T {
-  const { kaos, persistenceKaos, ...rest } = input as T & {
+  const { kaos: _kaos, persistenceKaos: _persistenceKaos, ...rest } = input as T & {
     kaos?: unknown;
     persistenceKaos?: unknown;
   };
-  void kaos;
-  void persistenceKaos;
   return rest as T;
 }
 

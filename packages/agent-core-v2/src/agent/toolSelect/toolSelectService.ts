@@ -209,7 +209,6 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
       if (!disclosure && tool.deferred === true) {
         if (shaped === undefined) shaped = tools.slice(0, index);
         const { deferred: _deferred, ...description } = tool;
-        void _deferred;
         shaped.push(description);
         continue;
       }
@@ -754,7 +753,6 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     if (kept.length > 0) return { ...message, tools: kept };
 
     const { tools: _tools, ...rest } = message;
-    void _tools;
     if (rest.content.length === 0) return undefined;
     return rest;
   }

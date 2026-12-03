@@ -892,7 +892,7 @@ function mainAgentRunning(sessionId: string): boolean {
 
 function latestMainAgentTurnRunning(sessionId: string): boolean {
   const entry = mainConversationOf(sessionId);
-  void entry?.version.value;
+  const _trackedVersion = entry?.version.value;
   if (entry?.loaded !== true || entry.loadError !== undefined) return false;
   return entry.view.turns.findLast((turn) => turn.kind === 'agent')?.status === 'running';
 }
@@ -953,7 +953,7 @@ function activeMainConversation(): ConversationEntry | null {
   const sid = rawState.activeSessionId;
   if (!sid) return null;
   const entry = mainConversationOf(sid);
-  void entry?.version.value;
+  const _trackedVersion = entry?.version.value;
   return entry !== undefined && entry.loaded ? entry : null;
 }
 
@@ -967,7 +967,7 @@ function awaitedInteractionIds(turn: ConversationTurn | undefined): string[] {
 
 function sessionExecutionState(sessionId: string): SessionExecutionState {
   const entry = mainConversationOf(sessionId);
-  void entry?.version.value;
+  const _trackedVersion = entry?.version.value;
   if (connection.value !== 'connected' || entry?.loaded !== true) {
     return { turnId: null, status: 'unknown' };
   }
@@ -1763,7 +1763,7 @@ const workspace = computed<Workspace>(() => {
 });
 
 const sessions = computed<Session[]>(() => {
-  void sessionViewsStore().sessionTimeClock;
+  const _trackedClock = sessionViewsStore().sessionTimeClock;
   return rawState.sessions
     .toSorted((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
     .map((s) => ({
@@ -1877,7 +1877,7 @@ function unechoedOptimisticMessages(sid: string): AppMessage[] {
   const optimistic = promptStore().optimisticMessagesBySession[sid] ?? [];
   if (optimistic.length === 0) return optimistic;
   const entry = mainConversationOf(sid);
-  void entry?.version.value;
+  const _trackedVersion = entry?.version.value;
   const turns = entry?.view.turns ?? [];
   return optimistic.filter((message) => {
     const promptId = promptIdOf(message);
@@ -2123,7 +2123,7 @@ function onMainNotice(sessionId: string, notice: ConversationNotice): void {
   warningsStore().pushWarning({ severity: notice.level, title: t('warnings.noteLabel'), message: notice.title });
 }
 const tasks = computed<TaskItem[]>(() => {
-  void taskClock.tick.value;
+  const _trackedTick = taskClock.tick.value;
   const items = activeAppTasks.value.map(toUiTask);
   const sid = rawState.activeSessionId;
   if (sid) {
@@ -2769,7 +2769,7 @@ const sessionMentionsAvailable = computed(
 
 const sessionMentionCandidates = computed<SessionMentionCandidate[]>(() => {
   if (!sessionMentionsAvailable.value) return [];
-  void sessionViewsStore().sessionTimeClock;
+  const _trackedClock = sessionViewsStore().sessionTimeClock;
   return mentionCandidatesFrom(rawState.sessions);
 });
 
@@ -3007,7 +3007,7 @@ function loadMoreSidebarFlatSessions(): void {
 const doneVisibleCount = ref(FLAT_SESSIONS_PAGE_SIZE);
 
 const doneSessionsAll = computed<Session[]>(() => {
-  void sessionViewsStore().sessionTimeClock;
+  const _trackedClock = sessionViewsStore().sessionTimeClock;
   const { visibleWorkspaceIds, workspaceById } = workspacesStore();
   return rawState.doneSessions
     .filter((s) => visibleWorkspaceIds.has(workspaceIdForSession(s)))
