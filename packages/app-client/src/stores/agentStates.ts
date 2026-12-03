@@ -54,8 +54,9 @@ export const useAgentStatesStore = defineStore('kimi.agentStates', () => {
     entry.state = current === undefined ? settings : { ...settings, status: current.status, compacting: current.compacting };
   }
 
-  function forgetProfileRevisions(): void {
-    for (const agents of Object.values(bySession.value)) {
+  function forgetProfileRevisions(servedBy: (sessionId: string) => boolean): void {
+    for (const [sessionId, agents] of Object.entries(bySession.value)) {
+      if (!servedBy(sessionId)) continue;
       for (const entry of Object.values(agents)) {
         if (entry.state?.profileRevision === undefined) continue;
         const { profileRevision: _forgotten, ...state } = entry.state;

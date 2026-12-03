@@ -829,7 +829,7 @@ export interface AgentTurnsQuery {
 export interface KimiEventHandlers {
   onEvent(event: AppEvent, meta: KimiEventMeta): void;
   onError(code: number, msg: string, fatal: boolean): void;
-  onConnectionChange(connected: boolean): void;
+  onConnectionChange(connected: boolean, hostId?: string): void;
   onConversation?(sessionId: string, agentId: string, frame: ConversationFrame): void;
   onConversationFailed?(sessionId: string, code: number, msg: string): void;
   onTaskList?(sessionId: string, agentId: string, tasks: readonly SessionTask[]): void;

@@ -1473,12 +1473,15 @@ function createOnErrorHandler(): KimiEventHandlers['onError'] {
 }
 
 function createOnConnectionChangeHandler(): KimiEventHandlers['onConnectionChange'] {
-  return (connected) => {
+  return (connected, hostId) => {
     traceKeyEvent('ws:connection', {
       status: connected ? 'connected' : 'disconnected',
     });
     if (connected) {
-      agentStatesStore().forgetProfileRevisions();
+      agentStatesStore().forgetProfileRevisions((sessionId) => {
+        const listed = rawState.sessions.some((row) => row.id === sessionId);
+        return (listed ? chatHostId(sessionId) : undefined) === hostId;
+      });
       const disconnectedAt = connectionStore().markConnected();
       if (disconnectedAt !== null) {
         warningsStore().forgetConfigWarnings();
