@@ -139,6 +139,10 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
           binding: { profile: 'coder', model: loop.getModel() },
         });
         const childLoop = lifecycle.handleOf(child.agentId)!.accessor.get(IAgentLoopService);
+        model.expectCacheBreak(
+          'the test harness keeps the wire records of every agent in one log, so the subagent restores the main conversation and sends it under its own system prompt',
+          { at: 'header' },
+        );
         const { id } = childLoop.submit({
           role: 'user',
           content: [{ type: 'text', text: 'inspect' }],

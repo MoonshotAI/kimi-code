@@ -29,6 +29,22 @@ export class KapInvariantError extends TestkitError {
   }
 }
 
+export class KapRestartCheckError extends TestkitError {
+  readonly problems: readonly string[];
+
+  constructor(problems: readonly string[]) {
+    super(
+      [
+        `The restart check found ${problems.length} problem(s). After a test that passed, it sends each session one more message, restarts the KAP server and sends one more; the request after the restart must extend the one before it:`,
+        ...problems.map((problem) => `- ${problem}`),
+        'Declare a known difference with kap.expectRestartBreak(reason); call kap.skipRestartCheck(reason) only when the test leaves sessions that cannot take another message.',
+      ].join('\n'),
+    );
+    this.name = 'KapRestartCheckError';
+    this.problems = problems;
+  }
+}
+
 export class KapSchemaError extends TestkitError {
   readonly problems: readonly string[];
 

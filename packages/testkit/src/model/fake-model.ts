@@ -73,7 +73,7 @@ export async function startFakeModel(options: FakeModelOptions = {}): Promise<Fa
 
 const DEFAULT_MODELS = ['testkit-model'];
 
-class FakeModelImpl implements FakeModel {
+export class FakeModelImpl implements FakeModel {
   readonly fetch: typeof fetch;
   private readonly closing = new AbortController();
   private readonly holds = new HoldRegistry(this.closing.signal);
@@ -216,6 +216,18 @@ class FakeModelImpl implements FakeModel {
 
   promptCacheProblems(): readonly string[] {
     return this.options.checkPromptCache === false ? [] : this.cache.problems();
+  }
+
+  allowCacheBreak(request: number, reason: string): void {
+    this.cache.allow(request, reason);
+  }
+
+  replyToUnscripted(step: Step): () => void {
+    const saved = [...this.builtIn.values(), ...this.routes].map((lane) => [lane, lane.unscriptedPolicy] as const);
+    for (const [lane] of saved) lane.unscripted({ reply: step });
+    return () => {
+      for (const [lane, policy] of saved) lane.unscripted(policy);
+    };
   }
 
   problems(): readonly string[] {

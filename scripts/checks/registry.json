@@ -43,7 +43,7 @@
     {
       "run": "node scripts/checks/cache-check-optouts.mjs",
       "in": "package.json#scripts.lint",
-      "why": "Every engine test compares its requests with those of an agent resumed from its wire records, so a resume that breaks the prompt cache fails a test. Each skipResumeCheck() or expectResumeBreak() is a test where such a break goes unnoticed; this check freezes them per test file so a new one is deliberate and visible in review."
+      "why": "Every engine test compares its requests with those of an agent resumed from its wire records, and after a KAP scenario passes the testkit restarts the server and sends each session one more message, so a resume or restart that breaks the prompt cache fails a test. Each skipResumeCheck(), expectResumeBreak(), skipRestartCheck() or expectRestartBreak() is a test where such a break goes unnoticed; this check freezes them per test file so a new one is deliberate and visible in review."
     },
     {
       "run": "node scripts/checks/legacy-e2e.mjs",
@@ -63,7 +63,7 @@
     {
       "run": "node scripts/checks/e2e-cache-catalog.mjs",
       "in": "package.json#scripts.lint",
-      "why": "tests/e2e/scenarios/cache/catalog.yaml lists what may change the requests the product sends to the model service; this check fails when an entry has neither a test nor a recorded gap, when a cache scenario is not listed, or when a scenario declares a different cache break than its entry promises."
+      "why": "tests/e2e/scenarios/cache/catalog.yaml lists what may change the requests the product sends to the model service; this check fails when an entry has neither a test nor a recorded gap, when a cache scenario is not listed, when a scenario declares a different cache break than its entry promises, or when its sources registry misses a request resolver, recovery, history rebuild, wire record type, config section or slash command found in product code, or lists one that is gone."
     },
     {
       "run": "node scripts/checks/e2e-readme.mjs",

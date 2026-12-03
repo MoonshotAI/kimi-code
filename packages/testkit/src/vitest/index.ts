@@ -9,6 +9,7 @@ import { createTestHome, osHomeEnv, type TestHome } from '#/fixtures/home';
 import { installNetworkGuard, type NetworkGuardOptions } from '#/fixtures/network';
 import { startKap, type KapHarness, type KapLaunchOptions, type KapRunningServer, type StartKapOptions } from '#/kap/harness';
 import { verifyKapInvariants } from '#/kap/invariants';
+import { verifyKapRestart } from '#/kap/restart-check';
 import { verifyKapSchemas } from '#/kap/schemas';
 import { createFakeModel, type FakeModel, type FakeModelOptions } from '#/model/fake-model';
 import { startKimiServices, type KimiServices, type KimiServicesOptions } from '#/services/kimi-services';
@@ -122,6 +123,7 @@ export function kapFixtures<O extends KapLaunchOptions, S extends KapRunningServ
           await verifyKapInvariants(kap);
           await verifyKapSchemas(kap);
           model.verify();
+          await verifyKapRestart(kap, model);
         }
       } finally {
         modelBeforeShutdown = describeModel(model);
