@@ -147,7 +147,7 @@ import { loadMcpServers } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configL
 import { ILogService } from '@moonshot-ai/agent-core-v2';
 import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2';
-import { bootstrap, DEFAULT_AGENT_PROFILE_NAME, drainLogCloses, drainQueryStoreDisposals, drainSessionIndexMirror, ensureKimiHome, ensureMainAgent, getOrRestoreAgent, reloadOnStale, agentContextOf, IAgentChangeNotifierService, IAgentContextMemoryService, IAgentConversationUndoService, IAgentCronService, IAgentFullCompactionService, IAgentGoalService, IAgentPluginService, IAgentLifecycleService, IAgentEnvironmentBindingService, IAgentEnvironmentService, IAgentLoopService, IAgentPermissionModeService, IAgentPermissionRulesService, IAgentPluginCommandService, IAgentProfileService, IAgentSkillService, IAgentSwarmService, IAgentHelloWorldService, IAgentTaskService, ISessionTokenCountingService, IAgentToolPolicyService, IAgentToolRegistryService, type HostUiCapability, type PluginNodeRunner, IAgentTowerService, IBootstrapService, IConfigService, IEventService, IFeedbackService, IFlagService, IHostEnvironment, IHostFileSystem, IMcpManagementService, IMcpOAuthService, IModelService, IProviderService, ISessionBtwService, ISessionContext, ISessionWorkdir, ISessionExportService, ISessionIndex, ISessionIndexMirror, ISessionInitService, ISessionManager, ISessionMcpHandle, ISessionMetadata, ISessionSkillCatalog, IAgentTodoService, ISessionWorkspaceContext, ITelemetryService, IProjectAliases, IProjectService, IProjectSessions, IProjectFsService, IWorktreeService, fsSuggestRequestSchema, ISessionActivityView, IProjectInstanceManager, IEnvironmentService, IEnvironmentDeclarationService, closeSessionById, followSessionLifecycles, getLiveSessionById, isError2, programForSession, environmentEntryInfo, snapshotAgentEnvironmentBinding, resumeSessionById, sessionDirOf, workspacePersistenceScope, logSeed, MAIN_AGENT_ID, prepareSystemPromptContext, PRINT_MAX_TURNS_DEFAULT, PRINT_WAIT_CEILING_S_DEFAULT, ProfileError, ProfileErrors, Error2, resolveAgentTaskConfig, resolveConfigPath, resolveKimiHome, resolveLoggingConfig, resolvePrintBackgroundMode, summarizeSkill, towerEnterFailureMessage, type IAgentScopeHandle, type IDisposable, type ISessionScopeHandle, type McpManagedServer, Scope, type ServicesAccessor, ProjectInstance, type SessionSummary as CoreSessionSummary, type SessionSummary as V2SessionSummary, type ScopeSeed, IAgentModeMutexService, IAgentSuperAgentModeService, IAgentSpecService, ISessionPromptOptimizerService, SPEC_REQUIRED_FILES } from '@moonshot-ai/agent-core-v2';
+import { bootstrap, DEFAULT_AGENT_PROFILE_NAME, drainLogCloses, drainQueryStoreDisposals, drainSessionIndexMirror, ensureKimiHome, ensureMainAgent, getOrRestoreAgent, reloadOnStale, agentContextOf, IAgentChangeNotifierService, IAgentContextMemoryService, IAgentConversationUndoService, IAgentCronService, IAgentFullCompactionService, IAgentGoalService, IAgentPluginService, IAgentLifecycleService, IAgentEnvironmentBindingService, IAgentEnvironmentService, IAgentLoopService, IAgentPermissionModeService, IAgentPermissionRulesService, IAgentPluginCommandService, IAgentProfileService, IAgentSkillService, IAgentSwarmService, IAgentHelloWorldService, IAgentTaskService, ISessionTokenCountingService, IAgentToolPolicyService, IAgentToolRegistryService, type HostUiCapability, type PluginNodeRunner, IAgentTowerService, IBootstrapService, IConfigService, IEventService, IFeedbackService, IFlagService, IHostEnvironment, IHostFileSystem, IMcpManagementService, IMcpOAuthService, IModelService, IProviderService, ISessionBtwService, ISessionContext, ISessionWorkdir, ISessionExportService, ISessionIndex, ISessionIndexMirror, ISessionInitService, ISessionManager, ISessionMcpHandle, ISessionMetadata, ISessionSkillCatalog, IAgentTodoService, ISessionWorkspaceContext, ITelemetryService, IProjectAliases, IProjectService, IProjectSessions, IProjectFsService, IWorktreeService, fsSuggestRequestSchema, ISessionActivityView, IProjectInstanceManager, IEnvironmentService, IEnvironmentDeclarationService, closeSessionById, followSessionLifecycles, getLiveSessionById, isError2, programForSession, environmentEntryInfo, snapshotAgentEnvironmentBinding, resumeSessionById, sessionDirOf, workspacePersistenceScope, logSeed, MAIN_AGENT_ID, missingConfiguredModelAlias, prepareSystemPromptContext, PRINT_MAX_TURNS_DEFAULT, PRINT_WAIT_CEILING_S_DEFAULT, ProfileError, ProfileErrors, Error2, resolveAgentTaskConfig, resolveConfigPath, resolveKimiHome, resolveLoggingConfig, resolvePrintBackgroundMode, summarizeSkill, towerEnterFailureMessage, type IAgentScopeHandle, type IDisposable, type ISessionScopeHandle, type McpManagedServer, Scope, type ServicesAccessor, ProjectInstance, type SessionSummary as CoreSessionSummary, type SessionSummary as V2SessionSummary, type ScopeSeed, IAgentModeMutexService, IAgentSuperAgentModeService, IAgentSpecService, ISessionPromptOptimizerService, SPEC_REQUIRED_FILES } from '@moonshot-ai/agent-core-v2';
 import { assertKimiHostIdentity, createKimiDefaultHeaders } from '@moonshot-ai/kimi-code-oauth';
 import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/app/auth/feedback';
 import {
@@ -296,7 +296,7 @@ import {
   v2MetaToSessionMeta,
   v2SummaryToSessionSummary,
 } from '#/v2/session-mapper';
-import { SessionEventWiring } from '#/v2/session-wiring';
+import { readStatusModelContext, SessionEventWiring } from '#/v2/session-wiring';
 import type {
   CreatedWorktree,
   CreateWorktreeInput,
@@ -1305,7 +1305,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * {@link foldAgentWireReplay} over the engine's `foldWireRecords`. The main
    * agent's fold may arrive already in flight via `mainWireFold` (started by
    * `resumeSession` ahead of the restore; subagents always fold lazily here).
-   * `warning` stays undefined — v2's resume has no migration-warning channel.
+   * `warning` reports when an implicit default model was missing and the
+   * previous session model was preserved instead, or when the session's
+   * bound model alias is no longer configured in `config.toml`.
    */
   private async resumedSessionSummary(
     handle: ISessionScopeHandle,
@@ -1323,6 +1325,20 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     const main = await this.materializeMainAgent(handle, undefined, (message) => {
       warning = message;
     });
+    try {
+      const missingModel = missingConfiguredModelAlias(main);
+      if (warning === undefined && missingModel !== undefined) {
+        warning = `Session model "${missingModel}" is not configured in config.toml. Use /model to select an available model.`;
+      }
+    } catch (error) {
+      if (
+        !isError2(error) ||
+        (error.code !== ErrorCodes.CONFIG_INVALID &&
+          error.code !== ProfileErrors.codes.MODEL_CONFIG_INVALID)
+      ) {
+        throw error;
+      }
+    }
     agents[MAIN_AGENT_ID] = await this.resumedAgentState(
       handle,
       main,
@@ -2351,8 +2367,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     ]);
     const spec = await agent.accessor.get(IAgentSpecService).status();
     const profile = agent.accessor.get(IAgentProfileService).data();
-    const capability = profile.modelCapabilities;
-    const maxContextTokens = capability.max_input_tokens ?? capability.max_context_tokens;
+    const { maxContextTokens } = readStatusModelContext(agent);
     const contextTokens = context.tokenCount;
     // Deliberately unclamped, same as the base class (>100% is the documented
     // overflow signal on this path).

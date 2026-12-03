@@ -13,14 +13,17 @@ import {
   IAgentProfileService,
   IAgentScopeContext,
   IEventBus,
+  IModelCatalog,
+  IModelService,
   ISessionTokenCountingService,
   ISessionUsageService,
+  MAIN_AGENT_ID,
   makeAgentScopeContext,
   type ISessionScopeHandle,
 } from '@moonshot-ai/agent-core-v2';
 
 import type { Event } from '#/index';
-import { SessionEventWiring, type SessionEventSink } from '#/v2/session-wiring';
+import { readStatusModelContext, SessionEventWiring, type SessionEventSink } from '#/v2/session-wiring';
 
 // ---------------------------------------------------------------------------
 // Fakes
@@ -256,5 +259,82 @@ describe('SessionEventWiring status snapshot fold', () => {
     }
 
     expect(events).toHaveLength(0);
+  });
+
+  it('falls back to the default model context window when the main agent model was removed from config', () => {
+    const main = new FakeAgentHandle(MAIN_AGENT_ID);
+    main.set(ISessionTokenCountingService, { statusSize: () => 10 });
+    main.set(IAgentProfileService, {
+      getModel: () => 'removed',
+      getModelCapabilities: () => ({ max_context_tokens: 0 }),
+    });
+    main.set(ISessionUsageService, { status: () => USAGE });
+    main.set(IModelService, { getDefaultModel: () => 'fallback' });
+    main.set(IModelCatalog, {
+      get: () => ({ maxInputSize: 64_000, maxContextSize: 128_000 }),
+    });
+    const { sink, events } = collectingSink();
+    const wiring = new SessionEventWiring(makeSession([main]), sink);
+    try {
+      main.bus.emit({ type: 'agent.status.updated', usage: USAGE });
+    } finally {
+      wiring.dispose();
+    }
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: 'agent.status.updated',
+      sessionId: 's1',
+      agentId: MAIN_AGENT_ID,
+      usage: USAGE,
+      contextTokens: 10,
+      maxContextTokens: 64_000,
+      contextUsage: 10 / 64_000,
+      model: 'removed',
+    });
+  });
+
+  it('reads zero max context tokens when the removed main agent model has no default fallback', () => {
+    const main = new FakeAgentHandle(MAIN_AGENT_ID);
+    main.set(IAgentProfileService, {
+      getModel: () => 'removed',
+      getModelCapabilities: () => ({ max_context_tokens: 0 }),
+    });
+
+    expect(readStatusModelContext(main as never)).toEqual({
+      modelAlias: 'removed',
+      maxContextTokens: 0,
+    });
+  });
+
+  it('does not lend the default model context window to a removed subagent model', () => {
+    const sub = new FakeAgentHandle('agent-1');
+    sub.set(ISessionTokenCountingService, { statusSize: () => 10 });
+    sub.set(IAgentProfileService, {
+      getModel: () => 'removed',
+      getModelCapabilities: () => ({ max_context_tokens: 0 }),
+    });
+    sub.set(ISessionUsageService, { status: () => USAGE });
+    sub.set(IModelService, { getDefaultModel: () => 'fallback' });
+    sub.set(IModelCatalog, { get: () => ({ maxInputSize: 64_000 }) });
+    const { sink, events } = collectingSink();
+    const wiring = new SessionEventWiring(makeSession([sub]), sink);
+    try {
+      sub.bus.emit({ type: 'agent.status.updated', usage: USAGE });
+    } finally {
+      wiring.dispose();
+    }
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: 'agent.status.updated',
+      sessionId: 's1',
+      agentId: 'agent-1',
+      contextTokens: 10,
+      model: 'removed',
+    });
+    const event = events[0] as unknown as Record<string, unknown>;
+    expect(event['maxContextTokens']).toBeUndefined();
+    expect(event['contextUsage']).toBeUndefined();
   });
 });
