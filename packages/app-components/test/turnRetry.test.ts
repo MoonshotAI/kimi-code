@@ -303,7 +303,9 @@ describe('cleanRetryErrorMessage', () => {
 
   it('falls back to generic error metadata and localized no-detail text in tooltips', () => {
     const t = (key: string, params?: Record<string, unknown>) =>
-      key === 'conversation.retryNoDetail' ? '(No detailed error message)' : `Attempt ${params?.n}/${params?.max}`;
+      key === 'conversation.retryNoDetail'
+        ? '(No detailed error message)'
+        : `Attempt ${String(params?.n)}/${String(params?.max)}`;
     expect(retryTooltipText({ nextAttempt: 1, maxAttempts: 10 }, t)).toBe('error\n(No detailed error message)\nAttempt 1/10');
   });
 });
