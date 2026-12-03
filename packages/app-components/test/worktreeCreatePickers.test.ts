@@ -401,6 +401,42 @@ describe('CreateSourceBranchPicker', () => {
     expect(panel()).not.toBeNull();
   });
 
+  it('scrolls the keyboard-active row into view on desktop even when the selected row comes first', async () => {
+    const manyBranches: WorkspaceGitBranches = {
+      ...repo,
+      dirty: false,
+      branches: Array.from({ length: 16 }, (_, index) => ({
+        name: `branch-${String(index).padStart(2, '0')}`,
+        committedAt: '2026-11-18T00:00:00.000Z',
+      })),
+    };
+    await loadBranches(manyBranches);
+    environment().selectEnvironment('worktree');
+    environment().selectSource('ws1', { branch: 'branch-00' });
+    const scrollSpy = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollSpy;
+    try {
+      mount(CreateSourceBranchPicker, { workspaceId: 'ws1' });
+      await settle();
+      chip().click();
+      await settle();
+
+      scrollSpy.mockClear();
+      press(search(), 'ArrowDown');
+      await settle();
+      press(search(), 'ArrowDown');
+      await settle();
+
+      const activeRow = active();
+      expect(textOf(activeRow!)).toBe('branch-02');
+      expect(selected()).not.toContain(activeRow);
+      expect(scrollSpy).toHaveBeenCalledTimes(2);
+      expect(scrollSpy.mock.instances.at(-1)).toBe(activeRow);
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    }
+  });
+
   it('keeps arrow-key navigation and returns focus to the search after a row or the remote switch takes focus', async () => {
     await mountOpen({ ...repo, dirty: false });
     remoteSwitch()!.focus();
