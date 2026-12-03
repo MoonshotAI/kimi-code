@@ -530,6 +530,7 @@ function forgetSession(sessionId: string): void {
   connectionStore().forgetSession(sessionId);
   auxiliaryConversations.forget(sessionId);
   mainConversations.forget(sessionId);
+  mainConversationProjector.forget(sessionId);
   sideChat.clearSideChatForSession(sessionId);
   removeSession(sessionId);
   sessionRuntimeStore().$resetSession(sessionId);
@@ -818,6 +819,8 @@ const auxiliaryConversations = createConversationPool({
   },
 });
 
+const mainConversationProjector = createConversationProjector();
+
 const mainConversations = createConversationPool({
   api: getClientApi,
   connection: conversationConnection,
@@ -837,6 +840,7 @@ const mainConversations = createConversationPool({
     onLoadFailed: reportConversationLoadFailure,
   },
   onEvicted: (entry) => {
+    mainConversationProjector.forget(entry.sessionId);
     agentStatesStore().forgetAgent(entry.sessionId, entry.agentId);
   },
 });
@@ -1849,7 +1853,6 @@ function pruneEchoedPrompts(sid: string): void {
   }
 }
 
-const mainConversationProjector = createConversationProjector();
 const turns = computed<ChatTurn[]>(() => {
   const sid = rawState.activeSessionId;
   if (!sid) return [];
