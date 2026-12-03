@@ -123,7 +123,6 @@ export interface IBootstrapService {
   readonly configPath: string;
   readonly clientIdentity: KimiHostIdentity;
   readonly args: HostArgs;
-  readonly clientKind: ClientKind | undefined;
   readonly sessionsDir: string;
   readonly blobsDir: string;
   readonly storeDir: string;
@@ -132,6 +131,7 @@ export interface IBootstrapService {
   getEnv(name: string): string | undefined;
   scope(name: PersistenceScopeName): string;
   readonly configKey: string;
+  readonly clientKind: ClientKind | undefined;
 }
 
 export const IBootstrapService: ServiceIdentifier<IBootstrapService> =
