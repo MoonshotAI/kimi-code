@@ -5,6 +5,12 @@ import { clientPinia } from './pinia';
 
 const NO_TODOS: readonly AppTodoItem[] = Object.freeze([]);
 
+function withLatestSettings(applied: AppAgentState | undefined, next: AppAgentState): AppAgentState {
+  if (applied?.profileRevision === undefined || next.profileRevision === undefined) return next;
+  if (next.profileRevision >= applied.profileRevision) return next;
+  return { ...applied, status: next.status, compacting: next.compacting };
+}
+
 interface AgentEntry {
   state?: AppAgentState;
   usage?: AppAgentUsage;
@@ -35,8 +41,27 @@ export const useAgentStatesStore = defineStore('kimi.agentStates', () => {
     return bySession.value[sessionId]?.[agentId]?.todos ?? NO_TODOS;
   }
 
-  function setState(sessionId: string, agentId: string, state: AppAgentState): void {
-    entryFor(sessionId, agentId).state = state;
+  function setState(sessionId: string, agentId: string, state: AppAgentState): AppAgentState {
+    const entry = entryFor(sessionId, agentId);
+    entry.state = withLatestSettings(entry.state, state);
+    return entry.state;
+  }
+
+  function applySettings(sessionId: string, agentId: string, state: AppAgentState): void {
+    const entry = entryFor(sessionId, agentId);
+    const current = entry.state;
+    const settings = withLatestSettings(current, state);
+    entry.state = current === undefined ? settings : { ...settings, status: current.status, compacting: current.compacting };
+  }
+
+  function forgetProfileRevisions(): void {
+    for (const agents of Object.values(bySession.value)) {
+      for (const entry of Object.values(agents)) {
+        if (entry.state?.profileRevision === undefined) continue;
+        const { profileRevision: _forgotten, ...state } = entry.state;
+        entry.state = state;
+      }
+    }
   }
 
   function setUsage(sessionId: string, agentId: string, usage: AppAgentUsage): void {
@@ -71,6 +96,8 @@ export const useAgentStatesStore = defineStore('kimi.agentStates', () => {
     usageOf,
     todosOf,
     setState,
+    applySettings,
+    forgetProfileRevisions,
     setUsage,
     setTodos,
     $resetSession,

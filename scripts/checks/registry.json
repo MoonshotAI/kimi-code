@@ -43,7 +43,7 @@
     {
       "run": "node scripts/checks/cache-check-optouts.mjs",
       "in": "package.json#scripts.lint",
-      "why": "After a KAP scenario passes, the testkit restarts the server and sends each session one more message, so a product that rebuilds a resumed session's request differently fails the scenario. Each skipRestartCheck() or expectRestartBreak() is a test where such a break goes unnoticed; this check freezes them per test file so a new one is deliberate and visible in review."
+      "why": "Every engine test compares its requests with those of an agent resumed from its wire records, and after a KAP scenario passes the testkit restarts the server and sends each session one more message, so a resume that breaks the prompt cache fails a test. Each skipResumeCheck(), expectResumeBreak(), skipRestartCheck() or expectRestartBreak() is a test where such a break goes unnoticed; this check freezes them per test file so a new one is deliberate and visible in review."
     },
     {
       "run": "node scripts/checks/legacy-e2e.mjs",

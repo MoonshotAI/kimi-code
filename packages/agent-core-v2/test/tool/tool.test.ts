@@ -4814,6 +4814,7 @@ describe('Agent tools', () => {
       ctx = createTestAgent(
         sessionService(IAgentLifecycleService, lifecycle),
         );
+      ctx.skipResumeCheck('the agent lifecycle stub is bound to the live session, so a resumed agent cannot share it');
       wireRealSubagentService(ctx, lifecycle);
     });
 

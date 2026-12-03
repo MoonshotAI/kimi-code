@@ -10,9 +10,19 @@ const CHECK_FILE = 'scripts/checks/cache-check-optouts.mjs';
 const BASELINE_FILE = 'scripts/checks/baselines/cache-check-optouts.json';
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?)$/;
 const TEST_FILE = /(?:^|\/)(?:test|tests|e2e|__tests__)\/|\.(?:test|spec|e2e)\.[cm]?[jt]sx?$/;
-const EXCLUDED_PREFIXES = ['scripts/checks/', 'packages/testkit/'];
+const EXCLUDED_PREFIXES = ['scripts/checks/', 'packages/agent-core-v2/test/harness/', 'packages/testkit/'];
 
 export const OPTOUTS = [
+  {
+    call: 'skipResumeCheck',
+    what: 'an engine test that turns off the check comparing its requests with those of an agent resumed from its wire records',
+    instead: 'leave the agent able to send a request when the test ends: release what it holds, keep the model and provider it uses, and give stubs every method the request path calls',
+  },
+  {
+    call: 'expectResumeBreak',
+    what: 'an engine test that expects the resumed agent to break the prompt cache',
+    instead: 'declare only a product bug you reproduced and recorded; the declaration fails as soon as the bug is fixed, so the fix removes it',
+  },
   {
     call: 'skipRestartCheck',
     what: 'a KAP test that turns off the check restarting the server after the test and sending every session one more message',

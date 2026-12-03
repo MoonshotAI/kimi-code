@@ -43,6 +43,7 @@ const PANEL_BODY = 'xpath=ancestor::*[2]/following-sibling::*[1]';
 const INTERRUPT = /^(?:Interrupt|Press Esc again to interrupt)$/;
 const SHOWN = ':not([inert], [inert] *)';
 const LIST = '[role="list"]';
+const LOAD_EARLIER = 'Load earlier messages';
 const ROW = '[role="listitem"]';
 const STATE = '[role="status"]';
 const MENU_BUTTON = 'button[aria-haspopup="menu"]';
@@ -268,14 +269,14 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
     await this.assertEmptyInput('undo()');
     const rows = this.userRows();
-    const count = await rows.count();
-    if (count === 0) throw new Error(`undo() found no user message to withdraw.\n${await this.describe()}`);
+    if ((await rows.count()) === 0) throw new Error(`undo() found no user message to withdraw.\n${await this.describe()}`);
+    const size = await this.conversationSize();
     const latest = rows.last();
     await latest.hover({ timeout: TIMEOUTS.wait });
     await this.press('undo()', UNDO_MESSAGE, latest.getByRole('button', { name: UNDO_MESSAGE, exact: true }));
     await this.press('undo()', CONFIRM, this.page.getByRole('dialog', { name: UNDO_DIALOG, exact: true }).getByRole('button', { name: CONFIRM, exact: true }));
     await this.wait('the withdrawn message to leave the conversation and come back to the message input', async () =>
-      (await rows.count()) < count && (await this.composerText()) !== '' ? true : undefined,
+      (await this.composerText()) !== '' && (await this.conversationSize()) < size ? true : undefined,
     );
     this.recalled = undefined;
   }
@@ -1097,9 +1098,19 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const target = others[0]!.id;
     const prompt = firstPromptOf(title);
     await this.press('openSession()', `the session ${JSON.stringify(title)} in the sidebar`, this.sessionRow(target).locator(SESSION_TITLE));
-    await this.wait(`the conversation of the session ${JSON.stringify(title)} to show its first prompt`, async () =>
-      this.openSessionId() === target && (await this.userMessages(1, prompt).count()) > 0 && ((await this.idle()) || (await this.approvalShown())) ? true : undefined,
-    );
+    let cutOff = false;
+    const outcome = await this.wait(`the conversation of the session ${JSON.stringify(title)} to show its first prompt`, async () => {
+      if (this.openSessionId() !== target || !((await this.idle()) || (await this.approvalShown()))) return undefined;
+      if ((await this.userMessages(1, prompt).count()) > 0) return 'shown' as const;
+      const before = cutOff;
+      cutOff = await this.startCutOff();
+      return before && cutOff ? ('cut off' as const) : undefined;
+    });
+    if (outcome === 'cut off') {
+      throw new Error(
+        `openSession() opened ${JSON.stringify(title)}, but the conversation shows only its later part, without the first prompt ${JSON.stringify(prompt)}; keep the scenario's session short enough to fit.\n${await this.describe()}`,
+      );
+    }
     this.recalled = undefined;
   }
 
@@ -1439,6 +1450,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       throw new Error(`send() could not tell how many messages the conversation holds.\n${await this.describe()}`);
     }
     return size;
+  }
+
+  private async startCutOff(): Promise<boolean> {
+    const rows = this.conversation().locator(`:scope > ${ROW}`);
+    if ((await rows.count()) === 0) return false;
+    const first = this.conversation().locator(`xpath=./*[@role="listitem" and @aria-posinset="1"]`);
+    return (await first.count()) === 0 || (await this.page.getByRole('button', { name: LOAD_EARLIER, exact: true }).isVisible());
   }
 
   private userRows(): Locator {
