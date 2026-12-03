@@ -1,3 +1,4 @@
+export type { HoldOutcome } from '#/services/hold';
 export {
   createKimiServices,
   serviceError,
