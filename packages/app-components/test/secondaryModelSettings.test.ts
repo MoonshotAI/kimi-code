@@ -3,7 +3,7 @@ import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
-import type { AppConfig } from '@moonshot-ai/app-core/api';
+import type { AppConfig, SecondaryModelConfigPatch } from '@moonshot-ai/app-core/api';
 import SecondaryModelSettings from '../src/settings/SecondaryModelSettings.vue';
 import ConfirmDialogHost from '../src/dialogs/ConfirmDialogHost.vue';
 
@@ -31,9 +31,39 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function applyPatch(
+  current: AppConfig['secondaryModel'],
+  patch: SecondaryModelConfigPatch | null,
+): AppConfig['secondaryModel'] {
+  if (patch === null) return null;
+  const { models: modelsPatch, ...scalars } = patch;
+  const next: NonNullable<AppConfig['secondaryModel']> = { ...current };
+  for (const [key, value] of Object.entries(scalars)) {
+    const field = key as keyof typeof scalars;
+    if (value === null || (field === 'providers' && Array.isArray(value) && value.length === 0)) {
+      delete next[field];
+    } else if (value !== undefined) {
+      Object.assign(next, { [field]: value });
+    }
+  }
+  if (modelsPatch === null) {
+    delete next.models;
+  } else if (modelsPatch !== undefined) {
+    const models = { ...next.models };
+    for (const [alias, entry] of Object.entries(modelsPatch)) {
+      if (entry === null) delete models[alias];
+      else models[alias] = entry;
+    }
+    if (Object.keys(models).length > 0) next.models = models;
+    else delete next.models;
+  }
+  return Object.keys(next).length > 0 ? next : null;
+}
+
 function mount(
   initialConfig?: AppConfig['secondaryModel'],
   defaultModel = 'kimi/k2',
+  onPatch?: (patch: SecondaryModelConfigPatch | null, apply: () => void) => void,
 ) {
   app?.unmount();
   document.body.innerHTML = '';
@@ -73,9 +103,14 @@ function mount(
             capabilities: [],
           },
         },
-        onUpdate: (value: AppConfig['secondaryModel']) => {
-          updates.push(value);
-          config.value = value;
+        onUpdate: (patch: SecondaryModelConfigPatch | null) => {
+          const apply = () => {
+            const next = applyPatch(config.value, patch);
+            updates.push(next);
+            config.value = next;
+          };
+          if (onPatch) onPatch(patch, apply);
+          else apply();
         },
       }),
       h(ConfirmDialogHost),
@@ -84,6 +119,26 @@ function mount(
   app.use(createKimiI18n({ locale: 'zh' }));
   app.mount(host);
   return { config, groups };
+}
+
+function mountQueued(initialConfig: AppConfig['secondaryModel']) {
+  const requests: Array<{ patch: SecondaryModelConfigPatch | null; respond: () => void }> = [];
+  let queue = Promise.resolve();
+  mount(initialConfig, 'kimi/k2', (patch, apply) => {
+    queue = queue.then(
+      () =>
+        new Promise<void>((resolve) => {
+          requests.push({
+            patch,
+            respond: () => {
+              apply();
+              resolve();
+            },
+          });
+        }),
+    );
+  });
+  return { requests };
 }
 
 function buttonWithText(label: string, root: ParentNode = host): HTMLButtonElement {
@@ -466,5 +521,71 @@ describe('SecondaryModelSettings', () => {
     expect(host.querySelectorAll('.sm-model-row .sm-name')).toHaveLength(4);
     expect(modelRow('Kimi New').querySelector('button[aria-label="移除"]')?.getAttribute('aria-disabled')).toBe('true');
     expect(updates).toHaveLength(0);
+  });
+});
+
+describe('SecondaryModelSettings async config writes', () => {
+  it('keeps a rapid check-then-uncheck of a model unchecked after queued writes settle', async () => {
+    const { requests } = mountQueued({ models: { 'kimi/k2': '' } });
+    await openDropdown();
+    menuOption('Kimi Highspeed').click();
+    await nextTick();
+    menuOption('Kimi Highspeed').click();
+    await nextTick();
+
+    expect(requests).toHaveLength(1);
+    requests[0]!.respond();
+    await nextTick();
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[1]!.patch?.models).toEqual({ 'kimi/k2': '', 'kimi/highspeed': null });
+    expect(menuOption('Kimi Highspeed').getAttribute('aria-selected')).toBe('false');
+
+    requests[1]!.respond();
+    await nextTick();
+    expect(updates.at(-1)).toEqual({ models: { 'kimi/k2': '' } });
+    expect(menuOption('Kimi Highspeed').getAttribute('aria-selected')).toBe('false');
+  });
+
+  it('clears a provider selected and unselected before the first write is acknowledged', async () => {
+    const { requests } = mountQueued({ models: { 'kimi/k2': '' } });
+    await openDropdown();
+    menuOption('全部模型', 1).click();
+    await nextTick();
+    menuOption('全部模型', 1).click();
+    await nextTick();
+
+    expect(requests).toHaveLength(1);
+    requests[0]!.respond();
+    await nextTick();
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[1]!.patch?.providers).toBeNull();
+
+    requests[1]!.respond();
+    await nextTick();
+    expect(updates.at(-1)).toEqual({ models: { 'kimi/k2': '' } });
+    expect(menuOption('全部模型', 1).getAttribute('aria-selected')).toBe('false');
+  });
+
+  it('ignores an earlier write acknowledgement while a newer selection is still saving', async () => {
+    const { requests } = mountQueued({ models: { 'kimi/k2': '' } });
+    await openDropdown();
+    menuOption('Kimi Highspeed').click();
+    await nextTick();
+    menuOption('Plain Model').click();
+    await nextTick();
+    trigger().click();
+    await nextTick();
+
+    requests[0]!.respond();
+    await nextTick();
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    expect(modelRow('Plain Model')).toBeDefined();
+
+    requests[1]!.respond();
+    await nextTick();
+    expect(updates.at(-1)).toEqual({
+      models: { 'kimi/k2': '', 'kimi/highspeed': '', 'acme/plain': '' },
+    });
+    expect(modelRow('Plain Model')).toBeDefined();
   });
 });

@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton, Select, Textarea, Tooltip } from '@moonshot-ai/app-ui';
-import type { AppConfig } from '@moonshot-ai/app-core/api';
+import type { AppConfig, SecondaryModelConfigPatch } from '@moonshot-ai/app-core/api';
 import {
   buildSecondaryModelConfig,
   defaultThinkingLevelFor,
@@ -11,6 +11,7 @@ import {
   providerDisplayName,
   readSecondaryModelSelection,
   segmentsFor,
+  toSecondaryModelConfigPatch,
   type ModelThinkingInfo,
   type SecondaryModelSelectionItem,
 } from '@moonshot-ai/app-core/lib';
@@ -26,7 +27,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  update: [value: AppConfig['secondaryModel']];
+  update: [patch: SecondaryModelConfigPatch | null];
 }>();
 
 const { t } = useI18n();
@@ -54,7 +55,7 @@ const ruleSavedTextRef = ref<HTMLElement | null>(null);
 
 const descTruncated = ref<Record<string, boolean>>({});
 
-let lastEmittedSignature: string | null = null;
+let lastEmitted: { value: AppConfig['secondaryModel']; sig: string } | null = null;
 let ruleResizeObserver: ResizeObserver | undefined;
 
 const optionById = computed(() => {
@@ -134,10 +135,12 @@ function signatureOf(value: AppConfig['secondaryModel']): string {
 }
 
 function emitConfig(next: AppConfig['secondaryModel']): void {
+  const base = lastEmitted === null ? props.config : lastEmitted.value;
   const sig = signatureOf(next);
-  if (sig === signatureOf(props.config)) return;
-  lastEmittedSignature = sig;
-  emit('update', next);
+  if (sig === signatureOf(base)) return;
+  const patch = toSecondaryModelConfigPatch(base, next);
+  lastEmitted = { value: next, sig };
+  emit('update', patch);
 }
 
 function emitSelection(): void {
@@ -156,12 +159,11 @@ function emitSelection(): void {
 }
 
 function syncFromConfig(next: AppConfig['secondaryModel']): void {
-  const sig = signatureOf(next);
-  if (lastEmittedSignature !== null && sig === lastEmittedSignature) {
-    lastEmittedSignature = null;
+  if (lastEmitted !== null) {
+    if (signatureOf(next) !== lastEmitted.sig) return;
+    lastEmitted = null;
     return;
   }
-  lastEmittedSignature = null;
 
   const selection = readSecondaryModelSelection(next, props.groups);
   followMain.value = selection.followMain;

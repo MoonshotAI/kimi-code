@@ -28,7 +28,6 @@ import {
   segmentsFor,
   thinkingLevelFromConfig,
   thinkingLevelToConfig,
-  toSecondaryModelConfigPatch,
   workspaceRootKey,
 } from '@moonshot-ai/app-core/lib';
 import { track } from '../../lib/track';
@@ -51,6 +50,7 @@ import type {
   AppModel,
   ManagedQuotaResult,
   ManagedUserInfo,
+  SecondaryModelConfigPatch,
   ThinkingLevel,
 } from '../../api/types';
 import PlanUsageCard from './PlanUsageCard.vue';
@@ -666,10 +666,8 @@ const modelInfoById = computed(() =>
   Object.fromEntries((props.models ?? []).map((model) => [model.id, model])),
 );
 
-function updateSecondaryModel(value: AppConfig['secondaryModel']): void {
-  emit('updateConfig', {
-    secondaryModel: toSecondaryModelConfigPatch(props.config?.secondaryModel, value),
-  });
+function updateSecondaryModel(patch: SecondaryModelConfigPatch | null): void {
+  emit('updateConfig', { secondaryModel: patch });
 }
 
 const defaultModelInfo = computed(() =>
