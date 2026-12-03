@@ -39,7 +39,11 @@ import {
   MERGE_ALL_AVAILABLE_SKILLS_SECTION,
 } from '#/features/skill/catalog/configSection';
 import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
-import { PERMISSION_SECTION } from '#/agent/permissionRules/configSection';
+import {
+  DANGEROUS_COMMAND_GUARD_ENV,
+  PERMISSION_SECTION,
+} from '#/agent/permissionRules/configSection';
+import type { PermissionConfig } from '#/agent/permissionRules/permissionConfig';
 import { IMAGE_SECTION, type ImageConfig } from '#/agent/media/configSection';
 import { READ_SECTION } from '#/agent/tools/os/read/configSection';
 import {
@@ -1681,6 +1685,85 @@ describe('invalid config section warnings', () => {
     expect(config.diagnostics()).toEqual([]);
 
     disposables.dispose();
+  });
+});
+
+describe('permission config section', () => {
+  async function createConfig(storage: InMemoryStorageService, env: Record<string, string>) {
+    const disposables = new DisposableStore();
+    const ix = disposables.add(new TestInstantiationService());
+    ix.stub(ILogService, stubLog());
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
+    ix.stub(IFileSystemStorageService, storage);
+    ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
+    ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.set(IConfigService, new SyncDescriptor(ConfigService));
+    const config = ix.get(IConfigService);
+    await config.ready;
+    return { config, disposables };
+  }
+
+  const GUARD_OFF = '[permission]\ndangerous_command_guard = false\n';
+  const DENY_RM: PermissionConfig['rules'] = [
+    { decision: 'deny', scope: 'user', pattern: 'Bash(rm *)' },
+  ];
+
+  it.each<{
+    name: string;
+    toml: string;
+    env?: Record<string, string>;
+    write: (config: IConfigService) => Promise<void>;
+    persisted: boolean | undefined;
+  }>([
+    {
+      name: 'persists a guard set on a file without one',
+      toml: '',
+      write: (config) => config.set(PERMISSION_SECTION, { dangerousCommandGuard: false }),
+      persisted: false,
+    },
+    {
+      name: 'persists turning the guard back on',
+      toml: GUARD_OFF,
+      write: (config) => config.set(PERMISSION_SECTION, { dangerousCommandGuard: true }),
+      persisted: true,
+    },
+    {
+      name: 'keeps the guard when only the rules change',
+      toml: GUARD_OFF,
+      write: (config) => config.set(PERMISSION_SECTION, { rules: DENY_RM }),
+      persisted: false,
+    },
+    {
+      name: 'keeps the guard when rules are appended over the whole section',
+      toml: GUARD_OFF,
+      write: async (config) => {
+        const current = config.inspect<PermissionConfig | undefined>(PERMISSION_SECTION).userValue;
+        await config.replace(PERMISSION_SECTION, { ...current, rules: DENY_RM });
+      },
+      persisted: false,
+    },
+    {
+      name: 'does not write the env override into config.toml',
+      toml: '',
+      env: { [DANGEROUS_COMMAND_GUARD_ENV]: 'false' },
+      write: (config) => config.set(PERMISSION_SECTION, { rules: DENY_RM }),
+      persisted: undefined,
+    },
+  ])('$name', async ({ toml, env = {}, write, persisted }) => {
+    const storage = new InMemoryStorageService();
+    await storage.write('', 'config.toml', new TextEncoder().encode(toml));
+    const running = await createConfig(storage, env);
+    await write(running.config);
+    running.disposables.dispose();
+
+    const restarted = await createConfig(storage, env);
+
+    expect(
+      restarted.config.inspect<PermissionConfig | undefined>(PERMISSION_SECTION).userValue
+        ?.dangerousCommandGuard,
+    ).toBe(persisted);
+
+    restarted.disposables.dispose();
   });
 });
 

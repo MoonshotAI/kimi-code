@@ -1,3 +1,4 @@
+import { PermissionConfigSchema } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionConfig';
 import {
   PermissionRuleDecisionSchema,
   PermissionRuleSchema,
@@ -131,11 +132,12 @@ export type ThinkingConfig = z.infer<typeof ThinkingConfigSchema>;
 
 export const PermissionModeSchema = z.enum(['yolo', 'manual', 'auto']);
 
-export { PermissionRuleDecisionSchema, PermissionRuleScopeSchema, PermissionRuleSchema };
-
-export const PermissionConfigSchema = z.object({
-  rules: z.array(PermissionRuleSchema).optional(),
-});
+export {
+  PermissionConfigSchema,
+  PermissionRuleDecisionSchema,
+  PermissionRuleScopeSchema,
+  PermissionRuleSchema,
+};
 
 export type PermissionConfig = z.infer<typeof PermissionConfigSchema>;
 
