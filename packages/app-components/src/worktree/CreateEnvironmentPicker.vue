@@ -74,16 +74,22 @@ watch(open, async (isOpen) => {
 let stopAwaitingDiskUsage: (() => void) | null = null;
 
 function awaitDiskUsage(): void {
-  if (stopAwaitingDiskUsage !== null || worktreesStore().totalSizeBytes !== undefined) return;
-  stopAwaitingDiskUsage = watch(
-    () => worktreesStore().totalSizeBytes,
+  const worktrees = worktreesStore();
+  if (stopAwaitingDiskUsage !== null || worktrees.totalSizeBytes !== undefined) return;
+  const stopWatch = watch(
+    () => worktrees.totalSizeBytes,
     (total) => {
       if (total === undefined) return;
       stopAwaitingDiskUsage?.();
-      stopAwaitingDiskUsage = null;
       if (store.preferred === 'worktree') void remindDiskUsage();
     },
   );
+  const releaseBackfill = worktrees.acquireSizeBackfill();
+  stopAwaitingDiskUsage = () => {
+    stopAwaitingDiskUsage = null;
+    stopWatch();
+    releaseBackfill();
+  };
 }
 
 onBeforeUnmount(() => stopAwaitingDiskUsage?.());
@@ -100,7 +106,6 @@ async function remindDiskUsage(): Promise<void> {
     return;
   }
   stopAwaitingDiskUsage?.();
-  stopAwaitingDiskUsage = null;
   worktreesStore().markDiskUsageReminded();
   toastWithManage(t('worktreeCreate.disk.reminder', { size: formatWorktreeSize(bytes) }), { replace: false });
 }

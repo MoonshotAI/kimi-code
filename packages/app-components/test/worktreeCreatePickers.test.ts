@@ -4,9 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
 import type { AppWorkspace, WorkspaceGitBranches } from '@moonshot-ai/app-core/api';
 import { initClientApi, onToast, resetClientApi, resetKimiClientDeps, setKimiClientDeps } from '@moonshot-ai/app-client/client';
-import { registerWorktreeSettingsOpener, useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
+import { registerWorktreeSettingsOpener, resetWorktreeManageDialogs, useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
 import { workspacesStore, worktreesStore } from '@moonshot-ai/app-client/stores';
-import { memoryStorage } from '@moonshot-ai/app-client/testing';
+import { appWorktree, memoryStorage } from '@moonshot-ai/app-client/testing';
+import WorktreesPanel from '../src/settings/WorktreesPanel.vue';
 import CreateEnvironmentPicker from '../src/worktree/CreateEnvironmentPicker.vue';
 import CreateSourceBranchPicker from '../src/worktree/CreateSourceBranchPicker.vue';
 import { accessibleName, cleanup, containing, msg, pointerDown, press, render, settle, textOf, typeInto, within, type Rendered } from './helpers/dom';
@@ -16,6 +17,9 @@ const GB = 1024 * 1024 * 1024;
 const api = {
   getWorkspaceGitBranches: vi.fn<(workspaceId: string) => Promise<WorkspaceGitBranches>>(),
   listWorktrees: vi.fn(),
+  inspectWorktrees: vi.fn(async () => ({ items: [], errors: {} })),
+  removeWorktree: vi.fn(),
+  getWorkspaceTrust: vi.fn(async () => ({ trusted: true })),
 };
 
 const repo: WorkspaceGitBranches = {
@@ -75,6 +79,7 @@ beforeEach(() => {
   workspacesStore().workspaces = [workspace('ws1'), workspace('ws2'), workspace('remote', { hostId: 'h1' })];
   environment().reset();
   worktreesStore().reset();
+  resetWorktreeManageDialogs();
   toasts = [];
   stopToasts = onToast((event) => {
     if (event.type === 'show' && event.options) toasts.push(event.options);
@@ -85,8 +90,10 @@ afterEach(() => {
   cleanup();
   rendered = null;
   stopToasts?.();
+  resetWorktreeManageDialogs();
   resetClientApi();
   resetKimiClientDeps();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -203,6 +210,34 @@ describe('CreateEnvironmentPicker', () => {
     expect(dismiss).toHaveBeenCalled();
     expect(openSettings).toHaveBeenCalled();
     expect(worktreesStore().shouldRemindDiskUsage).toBe(false);
+  });
+
+  it('keeps backfilling pending sizes for the reminder after the settings panel unmounts', async () => {
+    vi.useFakeTimers();
+    const pending = { items: [appWorktree('a', { sizeStatus: 'measuring' })] };
+    api.listWorktrees
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValue({
+        items: [appWorktree('a', { sizeBytes: 6 * GB, sizeStatus: 'ready' })],
+        totalSizeBytes: 6 * GB,
+      });
+    await mountOpen();
+    option('worktree').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(1);
+    expect(toasts).toHaveLength(0);
+
+    const panel = render(WorktreesPanel);
+    await vi.advanceTimersByTimeAsync(0);
+    panel.unmount();
+    await vi.advanceTimersByTimeAsync(0);
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatchObject({
+      title: msg('worktreeCreate.disk.reminder', { size: '6.0 GB' }),
+    });
   });
 });
 

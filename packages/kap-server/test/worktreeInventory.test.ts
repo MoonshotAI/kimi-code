@@ -229,6 +229,44 @@ describe('server-v2 worktree inventory', () => {
     expect(repoCalls()).toBe(2);
   });
 
+  it('revalidates a cached listing when a present external worktree loses its .git marker', async () => {
+    const { root } = await project('prunable-repo');
+    const external = join(fixture.scratch, 'prunable-external');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'prunable-me', external);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 100_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+    const mine = async () => (await listWorktrees()).items.filter((item) => item.repo_root === root);
+
+    expect((await mine()).map((item) => item.path)).toEqual([external]);
+    expect(repoCalls()).toBe(1);
+
+    offset = 105_000;
+    expect((await mine()).map((item) => item.path)).toEqual([external]);
+    expect(repoCalls()).toBe(1);
+
+    await rm(join(external, '.git'));
+    offset = 110_000;
+    expect(await mine()).toEqual([]);
+    expect(repoCalls()).toBe(2);
+
+    offset = 115_000;
+    expect(await mine()).toEqual([]);
+    expect(repoCalls()).toBe(2);
+
+    const forced = await listWorktrees('?refresh=sizes');
+    expect(forced.items.filter((item) => item.repo_root === root)).toEqual([]);
+    expect(repoCalls()).toBe(2);
+  });
+
   it('rescans known worktrees for forced reads that meet an older in-flight scan', async () => {
     const { root } = await project('scan-race');
     const existing = join(fixture.scratch, 'scan-existing');

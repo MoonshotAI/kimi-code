@@ -142,12 +142,16 @@ watch(
   () => store.markDiskUsageReminded(),
 );
 
+let releaseSizeBackfill: (() => void) | null = null;
+
 onMounted(() => {
+  releaseSizeBackfill = store.acquireSizeBackfill();
   void (store.loaded ? store.load() : store.ensureLoaded()).then(() => store.markDiskUsageReminded());
 });
 
 onBeforeUnmount(() => {
-  store.stopSizeBackfill();
+  releaseSizeBackfill?.();
+  releaseSizeBackfill = null;
   if (viewedFailures.size > 0) store.dismissRemovals([...viewedFailures], ['failed']);
 });
 </script>

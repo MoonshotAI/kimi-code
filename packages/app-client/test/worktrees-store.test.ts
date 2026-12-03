@@ -236,6 +236,44 @@ describe('worktree list', () => {
     expect(api.listWorktrees).toHaveBeenCalledTimes(2);
     expect(await store.checkDiskUsageReminder()).toBe(6 * GB);
   });
+
+  it('keeps polling until every size consumer releases its lease', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees.mockResolvedValue({ items: [item('a', { sizeBytes: undefined, sizeStatus: 'pending' })] });
+    const store = await loadedStore();
+
+    const releaseReminder = store.acquireSizeBackfill();
+    const releasePanel = store.acquireSizeBackfill();
+    releasePanel();
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+
+    releasePanel();
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(3);
+
+    releaseReminder();
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS * 3);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(3);
+  });
+
+  it('resumes pending size polling when a consumer acquires a lease after polling stopped', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees.mockResolvedValue({ items: [item('a', { sizeBytes: undefined, sizeStatus: 'pending' })] });
+    const store = await loadedStore();
+
+    store.stopSizeBackfill();
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS * 2);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(1);
+
+    const release = store.acquireSizeBackfill();
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+
+    release();
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS * 2);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('worktree removal queue', () => {

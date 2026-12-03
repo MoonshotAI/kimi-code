@@ -220,11 +220,13 @@ describe('Worktrees settings page', () => {
     expect(textOf(row('demo'))).toContain(msg('worktreeManage.sizeUnknown'));
   });
 
-  it('stops background size polling when the panel unmounts', () => {
-    const stop = vi.spyOn(worktreesStore(), 'stopSizeBackfill');
+  it('releases its size polling lease when the panel unmounts', () => {
+    const release = vi.fn();
+    const acquire = vi.spyOn(worktreesStore(), 'acquireSizeBackfill').mockReturnValue(release);
     mount();
     rendered.unmount();
-    expect(stop).toHaveBeenCalledOnce();
+    expect(acquire).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledOnce();
   });
 
   it.each<[string, { title: string; label?: string; notes: string[]; open: boolean; deletable: boolean }]>([

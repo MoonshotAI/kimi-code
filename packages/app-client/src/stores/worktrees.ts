@@ -75,6 +75,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
   let sizeBackfillTimer: ReturnType<typeof setTimeout> | undefined;
   let sizeBackfillAttempts = 0;
   let sizeBackfillEnabled = true;
+  let sizeBackfillConsumers = 0;
 
   const groups = computed<WorktreeProjectGroup[]>(() => groupWorktreesByProject(items.value));
 
@@ -123,6 +124,21 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
   function stopSizeBackfill(): void {
     sizeBackfillEnabled = false;
     cancelSizeBackfill();
+  }
+
+  function acquireSizeBackfill(): () => void {
+    sizeBackfillConsumers += 1;
+    sizeBackfillEnabled = true;
+    if (loaded.value && sizesPending.value && sizeBackfillTimer === undefined && listInFlight === undefined) {
+      scheduleSizeBackfill(true);
+    }
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      sizeBackfillConsumers = Math.max(0, sizeBackfillConsumers - 1);
+      if (sizeBackfillConsumers === 0) stopSizeBackfill();
+    };
   }
 
   function fetchList(refreshSizes: boolean, backfill = false): Promise<boolean> {
@@ -312,6 +328,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
     cancelSizeBackfill();
     sizeBackfillAttempts = 0;
     sizeBackfillEnabled = true;
+    sizeBackfillConsumers = 0;
     lastRemindedLevel.value = 0;
   }
 
@@ -330,6 +347,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
     load,
     refreshSizes,
     stopSizeBackfill,
+    acquireSizeBackfill,
     ensureLoaded,
     inspect,
     enqueueRemovals,

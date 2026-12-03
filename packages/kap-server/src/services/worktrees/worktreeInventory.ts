@@ -59,7 +59,7 @@ interface RepoRef {
 interface CachedRepo {
   readonly stamp: string;
   readonly listing: WorktreeListing;
-  readonly missingGitStamps: ReadonlyMap<string, string>;
+  readonly gitStamps: ReadonlyMap<string, string>;
 }
 
 interface SizeRecord {
@@ -261,18 +261,17 @@ export class WorktreeInventory {
     return [self, refs, packed, `${worktreesDirStamp}:${worktrees}`].join('|');
   }
 
-  private async missingGitStamps(listing: WorktreeListing): Promise<ReadonlyMap<string, string>> {
-    const missing = listing.worktrees.filter((worktree) => worktree.missing);
-    const stamps = await mapConcurrent(missing, REALPATH_CONCURRENCY, (worktree) =>
+  private async worktreeGitStamps(listing: WorktreeListing): Promise<ReadonlyMap<string, string>> {
+    const stamps = await mapConcurrent(listing.worktrees, REALPATH_CONCURRENCY, (worktree) =>
       this.statStamp(join(worktree.path, '.git')),
     );
-    return new Map(missing.map((worktree, index) => [worktree.path, stamps[index]!]));
+    return new Map(listing.worktrees.map((worktree, index) => [worktree.path, stamps[index]!]));
   }
 
-  private async missingWorktreeRestored(cached: CachedRepo): Promise<boolean> {
-    if (cached.missingGitStamps.size === 0) return false;
-    const before = [...cached.missingGitStamps.values()];
-    const current = await mapConcurrent([...cached.missingGitStamps.keys()], REALPATH_CONCURRENCY, (path) =>
+  private async worktreeMarkersChanged(cached: CachedRepo): Promise<boolean> {
+    if (cached.gitStamps.size === 0) return false;
+    const before = [...cached.gitStamps.values()];
+    const current = await mapConcurrent([...cached.gitStamps.keys()], REALPATH_CONCURRENCY, (path) =>
       this.statStamp(join(path, '.git')),
     );
     return before.some((stamp, index) => current[index] !== stamp);
@@ -318,12 +317,12 @@ export class WorktreeInventory {
     const listings = await mapConcurrent([...uniqueRepos.values()], REALPATH_CONCURRENCY, async (ref) => {
       const stamp = await this.repoStamp(ref.controlDir);
       const cached = this.repoListings.get(ref.key);
-      if (cached !== undefined && cached.stamp === stamp && !(await this.missingWorktreeRestored(cached))) {
+      if (cached !== undefined && cached.stamp === stamp && !(await this.worktreeMarkersChanged(cached))) {
         return cached.listing;
       }
       const listing = await service.list(ref.listDir).catch(() => undefined);
       if (listing === undefined) return undefined;
-      this.repoListings.set(ref.key, { stamp, listing, missingGitStamps: await this.missingGitStamps(listing) });
+      this.repoListings.set(ref.key, { stamp, listing, gitStamps: await this.worktreeGitStamps(listing) });
       return listing;
     });
 
