@@ -119,7 +119,10 @@ function updateFades(): void {
 }
 
 function revealActive(): void {
-  const row = listRef.value?.querySelector<HTMLElement>('.wsb-row.is-active, .wsb-row[aria-selected="true"]');
+  const list = listRef.value;
+  const row =
+    list?.querySelector<HTMLElement>('.wsb-row.is-active') ??
+    list?.querySelector<HTMLElement>('.wsb-row[aria-selected="true"]');
   row?.scrollIntoView?.({ block: 'nearest' });
 }
 
