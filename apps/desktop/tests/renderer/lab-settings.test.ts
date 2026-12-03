@@ -148,8 +148,8 @@ describe('SettingsDialog Lab two-tier layout', () => {
       },
       {
         id: 'read_media_merged',
-        title: 'Unified image and video reading',
-        description: 'Unified image and video reading',
+        title: 'Merged Read tool',
+        description: 'Merged Read tool',
         env: 'KIMI_CODE_EXPERIMENTAL_READ_MEDIA_MERGED',
         stage: 'experimental',
         effectTiming: 'immediate',

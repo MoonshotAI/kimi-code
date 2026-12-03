@@ -5,8 +5,8 @@ export const READ_MEDIA_MERGED_FLAG_ENV = 'KIMI_CODE_EXPERIMENTAL_READ_MEDIA_MER
 
 export const readMediaMergedFlag: FlagDefinitionInput = {
   id: READ_MEDIA_MERGED_FLAG_ID,
-  title: 'Unified image and video reading',
-  description: 'Let the agent read text, images, and videos with a single tool instead of a separate ReadMediaFile tool. Applies to new sessions; ongoing sessions keep their current tools.',
+  title: 'Merged Read tool',
+  description: 'Give the model a single Read tool for text, images, and videos instead of a separate ReadMediaFile tool.',
   env: READ_MEDIA_MERGED_FLAG_ENV,
   stages: {
     tui: 'experimental',
