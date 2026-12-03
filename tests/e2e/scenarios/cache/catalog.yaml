@@ -412,3 +412,10 @@ entries:
     coverage:
       - kind: implicit
         test: tests/e2e/scenarios/layout/narrow-window-keeps-the-reply-whole.spec.ts
+
+  - id: F3
+    operation: Refresh the Web page between two turns
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/page-refresh-keeps-the-prefix.spec.ts
