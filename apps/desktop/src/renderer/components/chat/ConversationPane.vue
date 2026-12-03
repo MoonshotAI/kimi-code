@@ -334,6 +334,10 @@ function isComposerEmpty(): boolean {
   return composer ? (composer.isEmpty?.() ?? true) : true;
 }
 
+function clearComposerAfterDispatch(expectedSnapshot?: ComposerDocumentSnapshot): void {
+  (dockedComposerRef.value ?? emptyComposerRef.value)?.clearAfterDispatch(expectedSnapshot);
+}
+
 const backgroundTasks = computed(() => tasks.value.filter((t) => t.runInBackground === true));
 const bashTasks = computed(() =>
   backgroundTasks.value.filter(
@@ -551,6 +555,7 @@ type ComposerHandle = {
   loadAttachmentsForEdit: (atts: TurnAttachment[]) => void;
   restoreDraftEntries?: (entries: AttachmentEntry[]) => void;
   focus: () => void;
+  clearAfterDispatch: (expectedSnapshot?: ComposerDocumentSnapshot) => void;
   openModelMenu?: (targetSid?: string) => void;
   anyPopupOpen?: boolean;
   isEmpty?: () => boolean;
@@ -596,6 +601,10 @@ function bindChatDock(el: RefArg): void {
           ? el.restoreDraftEntries.bind(el)
           : undefined,
       focus: el.focus.bind(el),
+      clearAfterDispatch:
+        'clearAfterDispatch' in el && typeof el.clearAfterDispatch === 'function'
+          ? el.clearAfterDispatch.bind(el)
+          : () => {},
       openModelMenu:
         'openModelMenu' in el && typeof el.openModelMenu === 'function'
           ? el.openModelMenu.bind(el)
@@ -807,7 +816,7 @@ const showEmptyToggles = computed(
   () => !props.mobile && turns.value.length === 0 && !sessionLoading.value,
 );
 
-defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
+defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
 </script>
 
 <template>
@@ -972,6 +981,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
               :session-submit-blocked-reason="trustSubmitBlockedReason"
               :session-submit-blocked-tooltip="trustSubmitBlockedTooltip"
               :before-submit="gateSubmit"
+              :defer-submit-reset="true"
               :on-capture-screenshot="captureScreenshotAction"
               :screenshot-shortcut-keys="screenshotShortcutKeys"
               :screenshot-shortcut-unavailable="!!osGlobalFailures.captureScreenshot"
@@ -1062,6 +1072,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         :session-submit-blocked-reason="trustSubmitBlockedReason"
         :session-submit-blocked-tooltip="trustSubmitBlockedTooltip"
         :before-submit="gateSubmit"
+        :defer-submit-reset="true"
         :on-capture-screenshot="captureScreenshotAction"
         :screenshot-shortcut-keys="screenshotShortcutKeys"
         :screenshot-shortcut-unavailable="!!osGlobalFailures.captureScreenshot"

@@ -9,7 +9,7 @@ import type { PromptEnvelope } from '../src/client';
 const client = vi.hoisted(() => ({
   onboarded: { value: true },
   activeWorkspaceId: { value: 'workspace:new' },
-  activeSessionId: { value: null as string | null },
+  activeSessionId: { value: undefined as string | undefined },
   activeWorkspaceTrust: { value: undefined as boolean | undefined },
   addWorkspaceByPath: vi.fn<(...args: unknown[]) => unknown>(),
   ensureWorkspaceTrust: vi.fn<(...args: unknown[]) => unknown>(),
@@ -23,7 +23,7 @@ vi.mock('../src/composables/useIsMobile', () => ({ useIsMobile: () => ref(false)
 
 beforeEach(() => {
   vi.resetAllMocks();
-  client.activeSessionId.value = null;
+  client.activeSessionId.value = undefined;
   client.activeWorkspaceId.value = 'workspace:new';
   client.activeWorkspaceTrust.value = undefined;
 });
@@ -86,8 +86,9 @@ it('sends the pending prompt after a project is created and confirmed trusted', 
   client.activeWorkspaceTrust.value = true;
   client.startSessionAndSendPrompt.mockResolvedValue({ sessionId: 'session:new', promptRejected: false });
   const restore = vi.fn<(...args: unknown[]) => unknown>();
+  const beforePendingPromptSend = vi.fn<(...args: unknown[]) => unknown>();
   const onWorkspaceAdded = vi.fn<(...args: unknown[]) => unknown>();
-  const dialogs = useAppDialogs({ restorePendingComposer: restore, onWorkspaceAdded });
+  const dialogs = useAppDialogs({ restorePendingComposer: restore, beforePendingPromptSend, onWorkspaceAdded });
   const prompt = { text: 'hello', attachments: [] } as unknown as PromptEnvelope;
   dialogs.pendingWorkspaceSubmit.value = { prompt };
 
@@ -95,6 +96,7 @@ it('sends the pending prompt after a project is created and confirmed trusted', 
 
   expect(client.addWorkspaceByPath).not.toHaveBeenCalled();
   expect(onWorkspaceAdded).toHaveBeenCalledOnce();
+  expect(beforePendingPromptSend).toHaveBeenCalledOnce();
   expect(client.startSessionAndSendPrompt).toHaveBeenCalledWith('workspace:new', prompt);
   expect(restore).not.toHaveBeenCalled();
 });
