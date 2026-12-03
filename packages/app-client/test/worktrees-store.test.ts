@@ -116,6 +116,27 @@ describe('worktree list', () => {
     expect(store.items[0]).toMatchObject({ name: 'a', sizeBytes: GB });
     expect(store.items[0]?.sizeStatus).toBeUndefined();
     expect(store.items[1]).toMatchObject({ name: 'b', sizeStatus: 'failed' });
+    expect(store.totalSizeBytes).toBe(GB);
+  });
+
+  it('reminds from the known byte sum when legacy polling exhausts above the threshold', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees.mockResolvedValue({
+      items: [item('known', { sizeBytes: 6 * GB }), item('slow', { sizeBytes: undefined })],
+    });
+    const store = freshStore();
+    const release = store.acquireSizeBackfill();
+
+    expect(await store.checkDiskUsageReminder()).toBeNull();
+    expect(store.totalSizeBytes).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS * (WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS + 1));
+
+    expect(store.sizesPending).toBe(false);
+    expect(store.items[1]?.sizeStatus).toBe('failed');
+    expect(store.totalSizeBytes).toBe(6 * GB);
+    expect(await store.checkDiskUsageReminder()).toBe(6 * GB);
+    release();
   });
 
   it('stops re-fetching once every size is known', async () => {

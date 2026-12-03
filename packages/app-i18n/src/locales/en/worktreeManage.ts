@@ -22,6 +22,7 @@ export default {
   loading: 'Loading Worktrees…',
   empty: 'No Worktrees yet.',
   loadFailed: 'Couldn’t load Worktrees.',
+  sizeLoadFailed: 'Couldn’t calculate disk usage.',
   retryLoad: 'Retry',
   labelArchived: 'Archived',
   labelDeleted: 'Deleted',

@@ -400,6 +400,28 @@ describe('CreateEnvironmentPicker', () => {
     expect(api.listWorktrees).toHaveBeenCalledTimes(7);
   });
 
+  it('reminds from known legacy sizes once legacy polling exhausts', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees.mockResolvedValue({
+      items: [appWorktree('known', { sizeBytes: 5.3 * GB }), appWorktree('slow')],
+    });
+    await mountOpen();
+    option('worktree').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(toasts).toHaveLength(0);
+    expect(worktreesStore().sizesPending).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(12_000);
+
+    expect(worktreesStore().sizesPending).toBe(false);
+    expect(worktreesStore().items[1]?.sizeStatus).toBe('failed');
+    expect(worktreesStore().totalSizeBytes).toBe(5.3 * GB);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatchObject({
+      title: msg('worktreeCreate.disk.reminder', { size: '5.3 GB' }),
+    });
+  });
+
   it('does not rearm size polling when a background reload runs after settings unmounts', async () => {
     vi.useFakeTimers();
     api.listWorktrees.mockResolvedValue({ items: [appWorktree('a', { sizeStatus: 'pending' })] });

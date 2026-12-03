@@ -319,6 +319,44 @@ describe('Worktrees settings page', () => {
     expect(store.shouldRemindDiskUsage).toBe(false);
   });
 
+  it('surfaces a failed size-backfill poll with a retry action instead of calculating forever', async () => {
+    const pending = worktree('demo', {
+      workspaceId: 'ws-demo',
+      workspaceName: 'kimi-worktree-demo',
+      sizeBytes: undefined,
+      sizeStatus: 'measuring',
+      sessions: [sessionRef('s-demo', 'Reply hello')],
+    });
+    const retry = Promise.withResolvers<boolean>();
+    const { store, load } = mount({ items: [pending], load: () => retry.promise });
+    load.mockClear();
+    await expandProject('kimi-worktree-demo');
+
+    store.loadError = 'offline';
+    await nextTick();
+
+    expect(view().queryByText(msg('worktreeManage.totalCalculating'))).toBeNull();
+    expect(view().queryByText(msg('worktreeManage.sizeCalculating'))).toBeNull();
+    expect(textOf(projectToggle('kimi-worktree-demo'))).toContain(msg('worktreeManage.sizeUnknown'));
+    expect(textOf(row('demo'))).toContain(msg('worktreeManage.sizeUnknown'));
+    expect(view().getByText(msg('worktreeManage.sizeLoadFailed'))).toBeTruthy();
+
+    view().getByRole('button', { name: msg('worktreeManage.retryLoad') }).click();
+    await nextTick();
+    expect(load).toHaveBeenCalledOnce();
+    expect(view().queryByText(msg('worktreeManage.sizeLoadFailed'))).toBeNull();
+    expect(view().getByText(msg('worktreeManage.totalCalculating'))).toBeTruthy();
+
+    store.items = [{ ...pending, sizeBytes: 60 * MB, sizeStatus: 'ready' }];
+    store.totalSizeBytes = 60 * MB;
+    store.loadError = null;
+    retry.resolve(true);
+    await settle();
+
+    expect(view().getByText(msg('worktreeManage.total', { size: '60 MB' }))).toBeTruthy();
+    expect(textOf(row('demo'))).toContain('60 MB');
+  });
+
   it('releases its size polling lease when the panel unmounts', () => {
     const release = vi.fn();
     const acquire = vi.spyOn(worktreesStore(), 'acquireSizeBackfill').mockReturnValue(release);

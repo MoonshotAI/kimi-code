@@ -20,6 +20,7 @@ export default {
   loading: '正在加载工作树…',
   empty: '暂无工作树。',
   loadFailed: '工作树加载失败。',
+  sizeLoadFailed: '磁盘占用计算失败。',
   retryLoad: '重试',
   labelArchived: '已归档',
   labelDeleted: '已删除',

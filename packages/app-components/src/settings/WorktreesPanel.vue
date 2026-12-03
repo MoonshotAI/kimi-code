@@ -31,13 +31,20 @@ const selected = reactive(new Set<string>());
 const outputPath = ref<string | null>(null);
 const viewedFailures = new Set<string>();
 
+const retryingSizes = ref(false);
+const sizePollFailed = computed(() => store.sizesPending && store.loadError !== null && !retryingSizes.value);
+
 const groups = computed<GroupView[]>(() =>
   store.groups.map((group) => {
     const rows = group.items.map((item) =>
-      worktreeManageRow(item, store.removalFor(item.path), store.deletedSessionTitles[item.path]),
+      worktreeManageRow(
+        sizePollFailed.value && worktreeSizePending(item) ? { ...item, sizeStatus: 'failed' } : item,
+        store.removalFor(item.path),
+        store.deletedSessionTitles[item.path],
+      ),
     );
     const size = group.items.some(worktreeSizePending)
-      ? t('worktreeManage.sizeCalculating')
+      ? t(sizePollFailed.value ? 'worktreeManage.sizeUnknown' : 'worktreeManage.sizeCalculating')
       : group.items.some((item) => item.sizeStatus === 'failed')
         ? t('worktreeManage.sizeUnknown')
         : formatWorktreeSize(group.sizeBytes);
@@ -63,7 +70,7 @@ const hasFailedSizes = computed(() => store.items.some((item) => item.sizeStatus
 
 const totalText = computed(() => {
   if (store.totalSizeBytes === undefined || (hasFailedSizes.value && store.sizesPending)) {
-    return store.sizesPending ? t('worktreeManage.totalCalculating') : '';
+    return store.sizesPending && !sizePollFailed.value ? t('worktreeManage.totalCalculating') : '';
   }
   const size = formatWorktreeSize(store.totalSizeBytes);
   if (size === '') return '';
@@ -110,6 +117,16 @@ function toggleOutput(path: string): void {
 function refresh(): void {
   if (store.refreshingSizes) return;
   void store.refreshSizes();
+}
+
+async function retrySizes(): Promise<void> {
+  if (retryingSizes.value) return;
+  retryingSizes.value = true;
+  try {
+    await store.load();
+  } finally {
+    retryingSizes.value = false;
+  }
 }
 
 watch(
@@ -247,6 +264,13 @@ onBeforeUnmount(() => {
       <span>{{ t('worktreeManage.loading') }}</span>
     </div>
     <div v-else-if="groups.length === 0" class="settings-group wtp-state">{{ t('worktreeManage.empty') }}</div>
+
+    <div v-if="sizePollFailed" class="settings-group wtp-state">
+      <span>{{ t('worktreeManage.sizeLoadFailed') }}</span>
+      <Button variant="secondary" size="sm" :disabled="retryingSizes" @click="retrySizes">
+        {{ t('worktreeManage.retryLoad') }}
+      </Button>
+    </div>
 
     <section v-for="group in groups" :key="group.key" class="settings-group wtp-card">
       <div class="wtp-card-head">

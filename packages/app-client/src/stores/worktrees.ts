@@ -118,6 +118,11 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
       items.value = items.value.map((item) =>
         item.sizeStatus === undefined && item.sizeBytes === undefined ? { ...item, sizeStatus: 'failed' } : item,
       );
+      const knownBytes = items.value.reduce<number | undefined>(
+        (sum, item) => (item.sizeBytes === undefined ? sum : (sum ?? 0) + item.sizeBytes),
+        undefined,
+      );
+      if (knownBytes !== undefined) setTotalSize(knownBytes);
       return;
     }
     sizeBackfillAttempts += 1;
