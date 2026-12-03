@@ -67,9 +67,10 @@ function withoutKept(kept: readonly string[], after: readonly string[]): readonl
 
 function mayRead(shown: string, text: string): boolean {
   const visible = shown.trimEnd();
-  const start = squash(visible.endsWith(CUT_SHORT) ? visible.slice(0, -CUT_SHORT.length) : visible);
   const whole = squash(text);
-  return start !== '' && (whole.startsWith(start) || start.startsWith(whole));
+  if (!visible.endsWith(CUT_SHORT)) return squash(visible).startsWith(whole);
+  const start = squash(visible.slice(0, -CUT_SHORT.length));
+  return start !== '' && whole.startsWith(start);
 }
 
 export function pinnedProvesSent(pinned: string | undefined, latest: string | undefined, text: string): boolean {

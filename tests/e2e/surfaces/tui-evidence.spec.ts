@@ -37,6 +37,11 @@ test('takes the pinned prompt as proof of a new message only when the latest ear
   expect(pinnedProvesSent('Draft the notes.', 'Draft the notes.', 'Use the release profile.')).toBe(false);
 });
 
+test('takes the pinned prompt as proof when the earlier prompt was only the start of it, written out in full', () => {
+  expect(pinnedProvesSent('Answer again.', 'Answer', 'Answer again.')).toBe(true);
+  expect(pinnedProvesSent('Answer again.', 'Answer again.', 'Answer again.')).toBe(false);
+});
+
 test('does not take a pinned prompt cut short for a new message when the earlier one was the same prompt cut short', () => {
   expect(pinnedProvesSent(PINNED_LONG_PROMPT, 'Draft the notes.', LONG_PROMPT)).toBe(true);
   expect(pinnedProvesSent(PINNED_LONG_PROMPT, PINNED_LONG_PROMPT, LONG_PROMPT)).toBe(false);
