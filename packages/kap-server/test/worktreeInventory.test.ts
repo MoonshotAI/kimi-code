@@ -819,6 +819,51 @@ describe('server-v2 worktree inventory', () => {
     expect(callsFor(offlineRoot)).toBe(1);
   });
 
+  it('revalidates an unresolved linked checkout when its gitdir target returns within the TTL', async () => {
+    const remoteMain = await createRepo('offline-gitdir-main');
+    const remoteParked = join(fixture.scratch, 'offline-gitdir-main-parked');
+    const linkedRoot = join(fixture.scratch, 'offline-gitdir-linked');
+    const sibling = join(fixture.scratch, 'offline-gitdir-sibling');
+    gitOutput(remoteMain, 'worktree', 'add', '-q', '-b', 'offline-linked', linkedRoot);
+    gitOutput(remoteMain, 'worktree', 'add', '-q', '-b', 'offline-sibling', sibling);
+    const workspace = await post<{ id: string }>('/workspaces', { root: linkedRoot });
+    expect(workspace.code).toBe(0);
+    await rename(remoteMain, remoteParked);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 230_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const calls = () => listSpy.mock.calls.filter(([cwd]) => cwd === linkedRoot).length;
+    const mine = (page: { items: WorktreeWire[] }) => page.items.filter((item) => item.repo_root === remoteMain);
+
+    expect(mine(await listWorktrees())).toEqual([]);
+
+    offset = 230_500;
+    expect(mine(await listWorktrees())).toEqual([]);
+    expect(calls()).toBe(0);
+
+    await rename(remoteParked, remoteMain);
+    offset = 231_000;
+    const restored = mine(await listWorktrees());
+    expect(restored.map((item) => [item.path, item.branch])).toEqual(
+      [
+        [linkedRoot, 'offline-linked'],
+        [sibling, 'offline-sibling'],
+      ].toSorted(([a], [b]) => String(a).localeCompare(String(b))),
+    );
+    expect(calls()).toBe(1);
+
+    offset = 231_500;
+    expect(mine(await listWorktrees())).toHaveLength(2);
+    expect(calls()).toBe(1);
+  });
+
   it('lists worktrees of an independent bare repository from its registered linked checkout', async () => {
     const source = await createRepo('bare-source');
     const bare = join(fixture.scratch, 'bare-source.git');

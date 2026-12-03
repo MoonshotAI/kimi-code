@@ -27,7 +27,7 @@ import {
   type WorktreeRemovalCheck,
 } from '@moonshot-ai/agent-core-v2';
 import { sameDir, toAbsoluteDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
-import { findGitWorkTree, locateCheckout } from '@moonshot-ai/agent-core-v2/app/git/workTree';
+import { findGitWorkTree, findNearestGitMarker, locateCheckout } from '@moonshot-ai/agent-core-v2/app/git/workTree';
 import type { Project } from '@moonshot-ai/agent-core-v2/app/project/project';
 import type { KimiWorktree, WorktreeListing } from '@moonshot-ai/agent-core-v2/app/worktree/worktree';
 import { SessionMetaUpdated } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetaEvents';
@@ -358,11 +358,15 @@ export class WorktreeInventory {
   }
 
   private async unresolvedRootStamp(root: string): Promise<string> {
-    const [marker, head] = await Promise.all([
+    const nearest = await findNearestGitMarker(this.fs, root).catch(() => undefined);
+    const [marker, head, nearestHead, pointerDir, pointerHead] = await Promise.all([
       this.worktreeMarkerStamp(root),
       this.statStamp(join(root, '.git', 'HEAD')),
+      nearest !== undefined ? this.statStamp(join(nearest.dotGitPath, 'HEAD')) : Promise.resolve('-'),
+      nearest?.kind === 'pointer' ? this.statStamp(nearest.gitDir) : Promise.resolve('-'),
+      nearest?.kind === 'pointer' ? this.statStamp(join(nearest.gitDir, 'HEAD')) : Promise.resolve('-'),
     ]);
-    return `${marker}:${head}`;
+    return [marker, head, nearestHead, pointerDir, pointerHead].join(':');
   }
 
   private async unresolvedRootStamps(roots: readonly string[]): Promise<ReadonlyMap<string, string>> {
