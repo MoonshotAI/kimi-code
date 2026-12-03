@@ -1,9 +1,13 @@
-import { askUserQuestion, read, say } from '@moonshot-ai/testkit/model';
+import { agent, askUserQuestion, held, read, say } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { expect, selfTest, selfTestCase } from '../support/scenario';
 
 const QUESTION = 'Which database should we use?';
 const ASK = askUserQuestion({ questions: [{ question: QUESTION, header: 'Database', options: [{ label: 'Postgres' }, { label: 'SQLite' }], multi_select: false }] });
+const NO_AGENT_OPENED_TURN_ON_ACP =
+  'An ACP editor sees no start of a turn the agent opens on its own, only the usage_update at its end, so the steps cannot wait for the reply of the report turn; turn/background-task-reply-reaches-acp-editor covers that delivery with waitForUsageUpdates.';
+const LONG_ANSWER = Array.from({ length: 40 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
+const COUNT = { prompt: 'Count the workspace files and report the number', description: 'Count files' };
 
 selfTest('expectTranscript', {
   positive: {
@@ -28,6 +32,16 @@ selfTest('expectTranscript', {
         await product.expectTranscript('The file says hello.');
       },
     },
+    'finds the start of a reply longer than the screen while a background agent still runs': selfTestCase({ except: { acp: NO_AGENT_OPENED_TURN_ON_ACP } }, async ({ product, model }) => {
+      model.script(agent({ ...COUNT, run_in_background: true }), say(`Started the count.\n\n${LONG_ANSWER}`), say('The count is done: 42 files.'));
+      model.scriptFor(COUNT.prompt, held('counting', say('Counted 42 files.')));
+      await product.send('Count the workspace files with a helper, and explain at length meanwhile.');
+      await model.hold('counting').reached();
+      await product.waitIdle();
+      await product.expectTranscript('Started the count.');
+      model.hold('counting').release();
+      await product.expectReply('The count is done: 42 files.');
+    }),
   },
   negative: {
     'fails when the conversation never had the text': {

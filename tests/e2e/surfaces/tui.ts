@@ -150,6 +150,7 @@ const READ_GROUP_PENDING = 'reading…';
 const READ_GROUP_FAILED = 'failed';
 const TURN_COMPLETED = 'Worked for ';
 const TURN_STOPPED = 'Interrupted by user';
+const BACKGROUND_WORK = /\[\d+ (?:tasks?|agents?) running\]/g;
 const DIFF_ROW = /^\d+ ([+-]) (.*)$/;
 const TURN_FAILED = 'Error: [';
 const FAILURE_CODE_END = '] ';
@@ -877,6 +878,14 @@ function showsActivity(screen: Screen): boolean {
   return screen.status.some((line) => ACTIVITY.test(line));
 }
 
+function backgroundWork(screen: Screen): string | undefined {
+  const lines = screen.viewport.map((row) => row.trim());
+  const bottom = lines.findLastIndex((line) => EDITOR_BOTTOM.test(line));
+  if (bottom < 0) return undefined;
+  const badges = lines.slice(bottom + 1).flatMap((line) => line.match(BACKGROUND_WORK) ?? []);
+  return badges.length > 0 ? badges.join(' ') : undefined;
+}
+
 function queuedMessages(screen: Screen): string[] {
   return screen.status.filter((line) => line.startsWith(QUEUED_ITEM)).map((line) => line.slice(QUEUED_ITEM.length));
 }
@@ -1244,14 +1253,15 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   async expectTranscript(text: string): Promise<void> {
     if (this.fullscreen) {
       await this.inExpandedView(async (view) => {
-        const settled = await this.settle(`${JSON.stringify(text)} in the conversation`, (screen) => (transcriptCount(screen, text, view.isGroup) > 0 ? screen : undefined));
+        const counted = (screen: Screen): Screen | undefined => (transcriptCount(screen, text, view.isGroup) > 0 ? screen : undefined);
+        const settled = await this.settleConversation(`${JSON.stringify(text)} in the conversation`, counted, async (shown) => counted(await view.whole(shown, showsConversationStart)));
         const shown = 'over' in settled ? settled.over : settled.found;
         const screen = this.turnOver(shown) ? await view.whole(shown, showsConversationStart) : shown;
         this.checkTranscriptCount(text, screen, shown, view.isGroup);
       });
       return;
     }
-    const settled = await this.settle(`${JSON.stringify(text)} in the conversation`, (screen) => (transcriptCount(screen, text) > 0 ? screen : undefined));
+    const settled = await this.settleConversation(`${JSON.stringify(text)} in the conversation`, (screen) => (transcriptCount(screen, text) > 0 ? screen : undefined));
     const screen = 'over' in settled ? settled.over : settled.found;
     this.checkTranscriptCount(text, screen, screen, noGroups);
   }
@@ -1861,7 +1871,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
 
   async expectApproval(expectation: ApprovalExpectation): Promise<void> {
     const wanted = describeApproval(expectation);
-    const settled = await this.settle(`an approval for ${wanted}`, (screen) => (showsQuestion(screen) ? QUESTION_TITLE : approvalPanel(screen)));
+    const settled = await this.settleConversation(`an approval for ${wanted}`, (screen) => (showsQuestion(screen) ? QUESTION_TITLE : approvalPanel(screen)));
     if ('over' in settled) {
       throw this.failure(`expectApproval() found no approval for ${wanted}: the turn ended without asking for one. It shows:\n${latestTurnEntries(settled.over)}`, settled.over);
     }
@@ -2097,7 +2107,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       return;
     }
     const wanted = describeTool(expectation);
-    const settled = await this.settle(`the tool ${wanted}`, (screen) => {
+    const settled = await this.settleConversation(`the tool ${wanted}`, (screen) => {
       if (expectation.status === 'running' && this.turnOver(screen)) return undefined;
       if (showsTool(screen, expectation, this.steered)) return 'card' as const;
       if (showsApproval(screen)) return expectation.status === 'running' ? ('approval' as const) : undefined;
@@ -2126,9 +2136,11 @@ class TuiDriver implements SurfaceDriver<'tui'> {
 
   private async checkReply(text: string, view: ReadingView): Promise<void> {
     const { isGroup } = view;
-    const settled = await this.settle(`the reply ${JSON.stringify(text)}`, (screen) => (showsReply(screen, text, isGroup) ? screen : undefined));
+    const whole = async (shown: Screen): Promise<Screen> => (this.turnOver(shown) ? view.whole(shown, (page) => showsTurnStart(page, [])) : shown);
+    const replied = (screen: Screen): Screen | undefined => (showsReply(screen, text, isGroup) ? screen : undefined);
+    const settled = await this.settleConversation(`the reply ${JSON.stringify(text)}`, replied, async (shown) => replied(await whole(shown)));
     const shown = 'over' in settled ? settled.over : settled.found;
-    const screen = this.turnOver(shown) ? await view.whole(shown, (page) => showsTurnStart(page, [])) : shown;
+    const screen = await whole(shown);
     if (!showsReply(screen, text, isGroup)) {
       throw this.failure(`expectReply() did not find ${JSON.stringify(text)} in an assistant reply. The turn ended and it shows:\n${latestTurnEntries(screen)}`, shown);
     }
@@ -2142,7 +2154,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   async expectError(text: string): Promise<void> {
-    const settled = await this.settle(`a failure that mentions ${JSON.stringify(text)}`, (screen) =>
+    const settled = await this.settleConversation(`a failure that mentions ${JSON.stringify(text)}`, (screen) =>
       failuresOf(screen).some((failure) => squash(failure).includes(squash(text))) ? true : undefined,
     );
     if ('found' in settled) return;
@@ -2260,17 +2272,22 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const wanted = describeTool(expectation);
     await this.inExpandedView(async (view) => {
       const shows = (screen: Screen): boolean => showsGroupedTool(screen, expectation, this.steered, view.isGroup) || showsTool(screen, expectation, this.steered);
-      const settled = await this.settle(`the tool ${wanted}`, (screen) => {
-        if (expectation.status === 'running' && this.turnOver(screen)) return undefined;
-        if (shows(screen)) return 'card' as const;
-        return showsApproval(screen) && expectation.status === 'running' ? ('approval' as const) : undefined;
-      });
+      const steered = expectation.name === 'WaitFor' ? this.steered : [];
+      const wholeTurn = (shown: Screen): Promise<Screen> => view.whole(shown, (page) => showsTurnStart(page, steered));
+      const settled = await this.settleConversation(
+        `the tool ${wanted}`,
+        (screen) => {
+          if (expectation.status === 'running' && this.turnOver(screen)) return undefined;
+          if (shows(screen)) return 'card' as const;
+          return showsApproval(screen) && expectation.status === 'running' ? ('approval' as const) : undefined;
+        },
+        expectation.status === 'running' ? undefined : async (shown) => (shows(await wholeTurn(shown)) ? ('card' as const) : undefined),
+      );
       if ('found' in settled && settled.found === 'approval') {
         throw this.failure(`expectTool() cannot find a running command while an approval is pending; answer it with approve() or reject() first.`, await this.read());
       }
       if ('found' in settled) return;
-      const steered = expectation.name === 'WaitFor' ? this.steered : [];
-      const whole = expectation.status === 'running' ? settled.over : await view.whole(settled.over, (page) => showsTurnStart(page, steered));
+      const whole = expectation.status === 'running' ? settled.over : await wholeTurn(settled.over);
       if (expectation.status !== 'running' && shows(whole)) return;
       const unnamed =
         expectation.name === 'AskUserQuestion' && dismissedQuestions(whole) > 0
@@ -2379,7 +2396,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.write(KEYS.toggleDetails);
     try {
       await this.wait('the grouped reads to list their files', (screen) => (groupedReads(screen).length > 0 ? true : undefined));
-      const settled = await this.settle(`the tool ${wanted} among the grouped reads`, (screen) =>
+      const settled = await this.settleConversation(`the tool ${wanted} among the grouped reads`, (screen) =>
         showsGroupedRead(screen, expectation) ? true : undefined,
       );
       return 'over' in settled ? settled.over : undefined;
@@ -2398,14 +2415,14 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   private async pendingApproval(verb: string): Promise<Screen> {
-    const settled = await this.settle('an approval request', (screen) => (showsApproval(screen) || showsQuestion(screen) ? screen : undefined));
+    const settled = await this.settleConversation('an approval request', (screen) => (showsApproval(screen) || showsQuestion(screen) ? screen : undefined));
     if ('over' in settled) throw this.failure(`${verb} found no approval: the turn ended without asking for one.`, settled.over);
     if (showsQuestion(settled.found)) throw this.failure(`${verb} found no approval: ${QUESTION_PENDING}.`, settled.found);
     return settled.found;
   }
 
   private async pendingQuestion(verb: string): Promise<PendingQuestion> {
-    const settled = await this.settle('a question', (screen): PendingQuestion | 'approval' | undefined => {
+    const settled = await this.settleConversation('a question', (screen): PendingQuestion | 'approval' | undefined => {
       const dialog = questionDialog(screen);
       if (dialog?.focused === true) return { dialog, screen };
       return showsApproval(screen) ? 'approval' : undefined;
@@ -2514,6 +2531,18 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       quiet = screen.text;
       return undefined;
     });
+  }
+
+  private async settleConversation<T>(label: string, evidence: (screen: Screen) => T | undefined, search?: (shown: Screen) => Promise<T | undefined>): Promise<Settled<T>> {
+    for (;;) {
+      const settled = await this.settle(label, evidence);
+      if ('found' in settled) return settled;
+      const work = backgroundWork(settled.over);
+      if (work === undefined) return settled;
+      const found = await search?.(settled.over);
+      if (found !== undefined) return { found };
+      await this.wait(`${label} while ${work}`, (screen) => (!this.turnOver(screen) || backgroundWork(screen) !== work ? true : undefined));
+    }
   }
 
   private async wait<T>(label: string, check: (screen: Screen) => T | undefined): Promise<T> {
