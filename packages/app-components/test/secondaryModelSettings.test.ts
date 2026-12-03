@@ -173,6 +173,10 @@ function menuOption(label: string, index = 0): HTMLButtonElement {
   return match;
 }
 
+function pointerEvent(type: string, x = 0, y = 0, bubbles = true): Event {
+  return new MouseEvent(type, { clientX: x, clientY: y, bubbles });
+}
+
 function modelRow(label: string): HTMLElement {
   const match = [...host.querySelectorAll<HTMLElement>('.sm-model-row')].find((row) =>
     row.querySelector('.sm-name')?.textContent?.trim() === label,
@@ -213,11 +217,17 @@ describe('SecondaryModelSettings', () => {
     await openDropdown();
     expect(menuOption('跟随主模型').disabled).toBe(true);
 
-    mount({ followMain: true, models: { 'kimi/k2': '' } }, 'kimi/k2');
+    mount({ followMain: true, rule: '复杂推理用 K2', models: { 'kimi/k2': '擅长推理' } }, 'kimi/k2');
+    expect(trigger().textContent?.trim()).toBe('跟随主模型');
     expect(host.textContent).toContain('子智能体使用与主会话相同的模型');
     expect(host.textContent).not.toContain('主 Agent 结合模型描述与选择规则');
+    const names = [...host.querySelectorAll('.sm-model-row .sm-name')].map((el) => el.textContent?.trim());
+    expect(names).toEqual(['Kimi K2']);
+    expect(modelRow('Kimi K2').textContent).toContain('擅长推理');
     expect(host.textContent).toContain('仅选择 1 个模型时，无需设置模型选择规则');
+    expect(host.querySelector('.sm-rule-card')?.textContent).toContain('复杂推理用 K2');
     expect(maybeButtonWithText('添加')).toBeUndefined();
+    expect(maybeButtonWithText('编辑')).toBeUndefined();
   });
 
   it('supports mixed follow-main + concrete models in check order and unchecking follow', async () => {
@@ -375,6 +385,7 @@ describe('SecondaryModelSettings', () => {
     await nextTick();
     expect(updates.at(-1)).toEqual({ rule, models: { 'kimi/highspeed': '' } });
     expect(host.textContent).toContain('仅选择 1 个模型时，无需设置模型选择规则');
+    expect(host.querySelector('.sm-rule-card')?.textContent).toContain(rule);
     expect(maybeButtonWithText('编辑')).toBeUndefined();
 
     menuOption('跟随主模型').click();
@@ -521,6 +532,35 @@ describe('SecondaryModelSettings', () => {
     expect(host.querySelectorAll('.sm-model-row .sm-name')).toHaveLength(4);
     expect(modelRow('Kimi New').querySelector('button[aria-label="移除"]')?.getAttribute('aria-disabled')).toBe('true');
     expect(updates).toHaveLength(0);
+  });
+
+  it('only enables the hover tooltip when the description is actually truncated', async () => {
+    vi.useFakeTimers();
+    try {
+      mount({ defaultModel: 'kimi/k2', models: { 'kimi/k2': '一段很长的描述' } });
+      await nextTick();
+      document.dispatchEvent(pointerEvent('pointermove', 0, 0));
+      document.dispatchEvent(pointerEvent('pointermove', 10, 10));
+
+      const second = modelRow('Kimi K2').querySelector<HTMLElement>('.sm-second')!;
+      Object.defineProperty(second, 'scrollWidth', { value: 180, configurable: true });
+      Object.defineProperty(second, 'clientWidth', { value: 200, configurable: true });
+      second.dispatchEvent(pointerEvent('pointerenter', 20, 20, false));
+      await nextTick();
+      second.dispatchEvent(pointerEvent('pointermove', 20, 20));
+      await vi.advanceTimersByTimeAsync(300);
+      expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
+
+      second.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: null }));
+      Object.defineProperty(second, 'scrollWidth', { value: 400, configurable: true });
+      second.dispatchEvent(pointerEvent('pointerenter', 30, 30, false));
+      await nextTick();
+      second.dispatchEvent(pointerEvent('pointermove', 30, 30));
+      await vi.advanceTimersByTimeAsync(300);
+      expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain('一段很长的描述');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

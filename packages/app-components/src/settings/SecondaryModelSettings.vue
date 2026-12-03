@@ -84,9 +84,10 @@ const candidateCount = computed(() => {
 });
 
 const ruleApplicable = computed(() => candidateCount.value >= 2);
+const effectiveFollowOnly = computed(() => followMain.value && candidateCount.value === 1);
 
 const summaryText = computed(() => {
-  if (followOnly.value) return t('settings.secondaryModelFollowMain');
+  if (effectiveFollowOnly.value) return t('settings.secondaryModelFollowMain');
   if (followMain.value) {
     return t('settings.secondaryModelFollowPlusCount', { count: items.value.length });
   }
@@ -95,9 +96,7 @@ const summaryText = computed(() => {
 });
 
 const candidatesHint = computed(() => {
-  if (followOnly.value || (followMain.value && candidateCount.value === 1)) {
-    return t('settings.secondaryModelHintFollowOnly');
-  }
+  if (effectiveFollowOnly.value) return t('settings.secondaryModelHintFollowOnly');
   if (!followMain.value && items.value.length === 1 && allProviders.value.length === 0) {
     return t('settings.secondaryModelHintFixedSingle', { model: optionLabel(items.value[0]!.alias) });
   }
@@ -432,7 +431,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-if="items.length > 0" class="sm-model-list">
-        <div v-if="followMain" class="sm-model-row">
+        <div v-if="followMain && !effectiveFollowOnly" class="sm-model-row">
           <div class="sm-model-head">
             <div class="sm-line1">
               <div class="sm-title">
@@ -552,86 +551,65 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="settings-group sm-rule-card">
-      <template v-if="!ruleApplicable">
-        <div class="row is-muted">
-          <span class="rlabel">
-            {{ t('settings.secondaryModelRuleLabel') }}
-            <span class="hint">
-              {{ followOnly ? t('settings.secondaryModelRuleHintFollowOnly') : t('settings.secondaryModelRuleHintSingle') }}
-            </span>
+      <div class="row" :class="{ 'is-muted': !ruleApplicable }">
+        <span class="rlabel">
+          {{ t('settings.secondaryModelRuleLabel') }}
+          <span v-if="!ruleApplicable" class="hint">
+            {{ followOnly ? t('settings.secondaryModelRuleHintFollowOnly') : t('settings.secondaryModelRuleHintSingle') }}
           </span>
-        </div>
-      </template>
+          <span v-else-if="ruleEditing || !rule" class="hint">{{ t('settings.secondaryModelRuleHint') }}</span>
+        </span>
+        <Button
+          v-if="ruleApplicable && !ruleEditing"
+          variant="secondary"
+          size="sm"
+          @click="openRuleEditor(rule)"
+        >
+          {{ rule ? t('settings.secondaryModelRuleEdit') : t('settings.secondaryModelRuleAdd') }}
+        </Button>
+      </div>
 
-      <template v-else-if="ruleEditing">
-        <div class="row">
-          <span class="rlabel">
-            {{ t('settings.secondaryModelRuleLabel') }}
-            <span class="hint">{{ t('settings.secondaryModelRuleHint') }}</span>
-          </span>
-        </div>
-        <div class="sm-rule-body">
-          <Textarea
-            ref="ruleTextareaRef"
-            v-model="ruleDraft"
-            class="sm-rule-ta"
-            size="sm"
-            :rows="3"
-            :autosize="true"
-            :placeholder="t('settings.secondaryModelRulePlaceholder')"
-            :aria-label="t('settings.secondaryModelRuleLabel')"
-            @keydown.esc.stop="cancelRuleEdit"
-          />
-          <div class="sm-rule-foot">
-            <div class="sm-btn-group">
-              <Button variant="secondary" size="sm" @click="cancelRuleEdit">
-                {{ t('common.cancel') }}
-              </Button>
-              <Button variant="primary" size="sm" @click="saveRule">
-                {{ t('settings.secondaryModelSave') }}
-              </Button>
-            </div>
+      <div v-if="ruleApplicable && ruleEditing" class="sm-rule-body">
+        <Textarea
+          ref="ruleTextareaRef"
+          v-model="ruleDraft"
+          class="sm-rule-ta"
+          size="sm"
+          :rows="3"
+          :autosize="true"
+          :placeholder="t('settings.secondaryModelRulePlaceholder')"
+          :aria-label="t('settings.secondaryModelRuleLabel')"
+          @keydown.esc.stop="cancelRuleEdit"
+        />
+        <div class="sm-rule-foot">
+          <div class="sm-btn-group">
+            <Button variant="secondary" size="sm" @click="cancelRuleEdit">
+              {{ t('common.cancel') }}
+            </Button>
+            <Button variant="primary" size="sm" @click="saveRule">
+              {{ t('settings.secondaryModelSave') }}
+            </Button>
           </div>
         </div>
-      </template>
+      </div>
 
-      <template v-else-if="rule">
-        <div class="row">
-          <span class="rlabel">{{ t('settings.secondaryModelRuleLabel') }}</span>
-          <Button variant="secondary" size="sm" @click="openRuleEditor(rule)">
-            {{ t('settings.secondaryModelRuleEdit') }}
-          </Button>
-        </div>
-        <div class="sm-rule-body">
-          <div class="sm-rule-saved-wrap" :class="{ 'is-clamped': ruleClamped && !ruleExpanded }">
-            <div ref="ruleSavedTextRef" class="sm-rule-saved-text" :class="{ 'is-expanded': ruleExpanded }">
-              {{ rule }}
-            </div>
+      <div v-else-if="rule" class="sm-rule-body" :class="{ 'is-muted': !ruleApplicable }">
+        <div class="sm-rule-saved-wrap" :class="{ 'is-clamped': ruleClamped && !ruleExpanded }">
+          <div ref="ruleSavedTextRef" class="sm-rule-saved-text" :class="{ 'is-expanded': ruleExpanded }">
+            {{ rule }}
           </div>
-          <button
-            v-if="ruleExpanded || ruleClamped"
-            type="button"
-            class="sm-rule-toggle"
-            :class="{ 'is-expanded': ruleExpanded }"
-            @click="toggleRuleExpanded"
-          >
-            <span>{{ ruleExpanded ? t('settings.secondaryModelRuleCollapse') : t('settings.secondaryModelRuleExpand') }}</span>
-            <Icon name="chevron-down" size="sm" />
-          </button>
         </div>
-      </template>
-
-      <template v-else>
-        <div class="row">
-          <span class="rlabel">
-            {{ t('settings.secondaryModelRuleLabel') }}
-            <span class="hint">{{ t('settings.secondaryModelRuleHint') }}</span>
-          </span>
-          <Button variant="secondary" size="sm" @click="openRuleEditor('')">
-            {{ t('settings.secondaryModelRuleAdd') }}
-          </Button>
-        </div>
-      </template>
+        <button
+          v-if="ruleExpanded || ruleClamped"
+          type="button"
+          class="sm-rule-toggle"
+          :class="{ 'is-expanded': ruleExpanded }"
+          @click="toggleRuleExpanded"
+        >
+          <span>{{ ruleExpanded ? t('settings.secondaryModelRuleCollapse') : t('settings.secondaryModelRuleExpand') }}</span>
+          <Icon name="chevron-down" size="sm" />
+        </button>
+      </div>
     </div>
   </section>
 </template>
@@ -793,7 +771,8 @@ onBeforeUnmount(() => {
   margin-top: var(--space-3);
 }
 .row.is-muted .rlabel,
-.row.is-muted .hint {
+.row.is-muted .hint,
+.sm-rule-body.is-muted .sm-rule-saved-text {
   color: var(--color-text-faint);
 }
 .sm-rule-body {
