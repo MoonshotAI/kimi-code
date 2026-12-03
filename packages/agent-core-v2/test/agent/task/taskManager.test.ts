@@ -1290,6 +1290,26 @@ describe('AgentTaskService', () => {
     });
   });
 
+  it('wait with a zero timeout returns the immediate snapshot before task completion', async () => {
+    const { manager } = createAgentTaskService();
+    const proc = manuallyResolvedProcess();
+    const taskId = registerProcess(manager, proc.proc, 'sleep 0', 'task completion');
+
+    await Promise.resolve();
+    setTimeout(() => {
+      proc.resolve(0);
+    }, 10);
+
+    expect(await manager.wait(taskId, 0)).toMatchObject({
+      status: 'running',
+      exitCode: null,
+    });
+    await expect(manager.wait(taskId)).resolves.toMatchObject({
+      status: 'completed',
+      exitCode: 0,
+    });
+  });
+
   it('clears task deadline timers when completion wins the race', async () => {
     jest.useFakeTimers();
     const { ctx, manager } = createAgentTaskService();
