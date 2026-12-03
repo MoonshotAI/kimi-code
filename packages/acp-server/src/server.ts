@@ -435,7 +435,7 @@ export class AcpServer {
       throw RequestError.invalidParams({ sessionId }, `Unknown sessionId: ${sessionId}`);
     }
     const previous = this.sessions.get(sessionId);
-    const acpSession = await this.wireSession(sessionId, previous);
+    const acpSession = await this.wireSession(sessionId, previous, false);
     if (previous !== undefined) {
       previous.transferAgentStartedTurnTo(acpSession);
       previous.dispose();
@@ -448,6 +448,7 @@ export class AcpServer {
   private async wireSession(
     sessionId: string,
     previous?: AcpSession,
+    cancelOnFailure = true,
   ): Promise<AcpSession> {
     const session = this.klient.session(sessionId);
     const acpSession = new AcpSession(
@@ -473,7 +474,7 @@ export class AcpServer {
         },
       );
     } catch (error) {
-      if (previous === undefined) acpSession.dispose();
+      if (cancelOnFailure) acpSession.dispose();
       else acpSession.detach();
       throw error;
     }

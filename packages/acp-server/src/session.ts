@@ -49,6 +49,7 @@ import {
   availableCommandsUpdateNotification,
   configOptionUpdateNotification,
   currentModeUpdateNotification,
+  inferToolKind,
   liveToolOutputToSessionUpdate,
   planFromDisplayBlock,
   sessionInfoUpdateNotification,
@@ -86,7 +87,7 @@ const SESSION_STALE_CODE = 'session.stale';
 
 const AGENT_STARTED_ORIGIN_KINDS: ReadonlySet<string> = new Set(['task', 'cron_job', 'cron_missed', 'system_trigger']);
 
-function isAgentStartedOrigin(origin: unknown): boolean {
+export function isAgentStartedOrigin(origin: unknown): boolean {
   if (typeof origin !== 'object' || origin === null || !('kind' in origin)) return false;
   return typeof origin.kind === 'string' && AGENT_STARTED_ORIGIN_KINDS.has(origin.kind);
 }
@@ -138,7 +139,7 @@ interface ResolvedCommands {
 
 export interface AgentStartedTurnSeed {
   readonly turnId: number;
-  readonly toolCallIds?: readonly string[];
+  readonly toolCalls?: ReadonlyArray<{ readonly toolCallId: string; readonly name?: string }>;
 }
 
 type EarlyDispatch =
@@ -168,6 +169,7 @@ export class AcpSession {
   private driver: TurnDriver | undefined;
   private agentStartedTurnId: number | undefined;
   private readonly agentStartedToolCallIds = new Set<string>();
+  private readonly seededToolCalls = new Map<string, string>();
   private readonly agentStartedTurnWaiters = new Set<() => void>();
   private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
   private readonly subscriptions: IDisposable[] = [];
@@ -328,8 +330,12 @@ export class AcpSession {
       const active = this.resolveMainAgentActiveTurn?.(this.sessionId);
       if (active !== undefined) {
         this.agentStartedTurnId = active.turnId;
-        for (const toolCallId of active.toolCallIds ?? []) {
-          this.agentStartedToolCallIds.add(toolCallId);
+        for (const call of active.toolCalls ?? []) {
+          this.agentStartedToolCallIds.add(call.toolCallId);
+          const key = acpToolCallId(active.turnId, call.toolCallId);
+          if (!this.toolCallStreamArgs.has(key)) {
+            this.seededToolCalls.set(key, call.name ?? 'tool');
+          }
         }
       }
     }
@@ -374,6 +380,7 @@ export class AcpSession {
       if (this.agentStartedTurnId !== undefined) {
         next.agentStartedTurnId = this.agentStartedTurnId;
         for (const id of this.agentStartedToolCallIds) next.agentStartedToolCallIds.add(id);
+        for (const [key, name] of this.seededToolCalls) next.seededToolCalls.set(key, name);
         for (const [turnId, steps] of this.streamToolIds) next.streamToolIds.set(turnId, steps);
         for (const [key, args] of this.toolCallStreamArgs) next.toolCallStreamArgs.set(key, args);
         for (const [key, status] of this.toolStatuses) next.toolStatuses.set(key, status);
@@ -401,6 +408,7 @@ export class AcpSession {
       }
       this.agentStartedTurnId = undefined;
       this.agentStartedToolCallIds.clear();
+      this.seededToolCalls.clear();
     }
   }
 
@@ -420,6 +428,7 @@ export class AcpSession {
     this.interactionBridge.dispose();
     this.liveOutput.dispose();
     this.streamToolIds.clear();
+    this.seededToolCalls.clear();
     this.replayBuffer = undefined;
     for (const subscription of this.subscriptions.splice(0)) {
       subscription.dispose();
@@ -505,20 +514,41 @@ export class AcpSession {
   ): void {
     const buffered = this.replayBuffer?.splice(0) ?? [];
     this.replayBuffer = undefined;
+    for (const key of replayedToolCalls) {
+      this.seededToolCalls.delete(key);
+    }
     for (const notification of buffered) {
       const update = notification.update;
-      if (update.sessionUpdate === 'tool_call' && replayedToolCalls.has(update.toolCallId)) {
-        continue;
-      }
       if (
-        update.sessionUpdate === 'tool_call_update' &&
-        (update.status === 'completed' || update.status === 'failed') &&
+        (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') &&
         replayedToolResults.has(update.toolCallId)
       ) {
         continue;
       }
+      if (update.sessionUpdate === 'tool_call' && replayedToolCalls.has(update.toolCallId)) {
+        continue;
+      }
       this.emit(notification);
     }
+  }
+
+  private ensureSeededToolCall(turnId: number, toolCallId: string): boolean {
+    const key = acpToolCallId(turnId, toolCallId);
+    const name = this.seededToolCalls.get(key);
+    if (name === undefined) return false;
+    this.seededToolCalls.delete(key);
+    this.emit({
+      sessionId: this.sessionId,
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: key,
+        title: name,
+        kind: inferToolKind(name),
+        status: 'in_progress',
+        content: [],
+      },
+    });
+    return true;
   }
 
   private liveAgentStartedToolCallTurnIds(): ReadonlyMap<string, number> | undefined {
@@ -881,6 +911,8 @@ export class AcpSession {
     }
     const streamArgs = { args: stringifyArgs(mapped.args) };
     const lazyCreated = this.toolCallStreamArgs.has(key);
+    if (lazyCreated) this.ensureSeededToolCall(event.turnId, event.toolCallId);
+    else this.seededToolCalls.delete(key);
     this.toolCallStreamArgs.set(key, streamArgs);
     this.emit(
       lazyCreated
@@ -905,10 +937,11 @@ export class AcpSession {
       this.agentStartedToolCallIds.add(event.toolCallId);
     }
     const key = acpToolCallId(event.turnId, event.toolCallId);
+    const seeded = this.ensureSeededToolCall(event.turnId, event.toolCallId);
     const acc = this.toolCallStreamArgs.get(key);
     if (acc === undefined) {
       this.toolCallStreamArgs.set(key, { args: event.argumentsPart ?? '' });
-      this.emit(toolCallLazyCreateToSessionUpdate(this.sessionId, mapped));
+      if (!seeded) this.emit(toolCallLazyCreateToSessionUpdate(this.sessionId, mapped));
       return;
     }
     this.emit(toolCallDeltaToSessionUpdate(this.sessionId, mapped, acc));
@@ -916,6 +949,7 @@ export class AcpSession {
 
   private onToolUpdated(event: AgentEventPayloads['tool.updated']): void {
     const key = acpToolCallId(event.turnId, event.toolCallId);
+    this.ensureSeededToolCall(event.turnId, event.toolCallId);
     if (event.output !== undefined && this.toolCallStreamArgs.has(key) && !this.terminalBackedCalls.has(key)) {
       this.liveOutput.append(key, event.output.offset, event.output.text);
     }
@@ -928,6 +962,7 @@ export class AcpSession {
 
   private onToolResult(event: AgentEventPayloads['tool.result']): void {
     const key = acpToolCallId(event.turnId, event.toolCallId);
+    this.ensureSeededToolCall(event.turnId, event.toolCallId);
     this.liveOutput.end(key);
     this.toolStatuses.delete(key);
     const locations = this.toolLocations.get(key);
@@ -1008,6 +1043,7 @@ export class AcpSession {
     if (event.turnId === this.agentStartedTurnId) {
       this.agentStartedTurnId = undefined;
       this.agentStartedToolCallIds.clear();
+      this.seededToolCalls.clear();
       for (const notify of this.agentStartedTurnWaiters) notify();
       this.agentStartedTurnWaiters.clear();
       void this.emitUsageUpdate();

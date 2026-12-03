@@ -36,6 +36,7 @@ import { IAcpConnection } from './acp-fs';
 import './acp-terminal';
 import { DEFAULT_MODE_ID } from './modes';
 import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
+import { isAgentStartedOrigin } from './session';
 
 const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
 
@@ -133,16 +134,20 @@ export async function runAcpServerWithStream(
     },
     resolveMainAgentActiveTurn: (sessionId) => {
       const session = getLiveSessionById(core.accessor, sessionId);
-      const snapshot = session?.accessor
+      const loop = session?.accessor
         .get(IAgentLifecycleService)
         .handleOf(MAIN_AGENT_ID)
-        ?.accessor.get(IAgentLoopService)
-        .snapshot();
+        ?.accessor.get(IAgentLoopService);
+      const snapshot = loop?.snapshot();
       const turnId = snapshot?.activeTurnId;
-      if (turnId === undefined) return undefined;
+      if (loop === undefined || snapshot === undefined || turnId === undefined) return undefined;
+      const origin = snapshot.activePromptId !== undefined
+        ? loop.promptHandle(snapshot.activePromptId)?.message.origin
+        : snapshot.queue[0]?.attributes?.origin;
+      if (!isAgentStartedOrigin(origin)) return undefined;
       return {
         turnId,
-        toolCallIds: snapshot?.turn?.activeToolCalls.map((call) => call.toolCallId) ?? [],
+        toolCalls: snapshot.turn?.activeToolCalls ?? [],
       };
     },
   });
