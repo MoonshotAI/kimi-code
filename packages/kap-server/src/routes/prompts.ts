@@ -280,6 +280,7 @@ export function registerPromptsRoutes(
           const resolvedSessionMedia = await resolvePromptSessionMediaRefs(
             req.body.content,
             session.accessor.get(ISessionMediaStore),
+            core.accessor.get(IFileService),
           );
           resolved ??= await resolvePromptFromSession(session, req.body.agent_id);
           if (req.body.agent_id !== undefined && req.body.agent_id !== MAIN_AGENT_ID) {

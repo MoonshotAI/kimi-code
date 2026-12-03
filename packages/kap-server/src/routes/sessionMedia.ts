@@ -3,18 +3,14 @@ import { Readable } from 'node:stream';
 import type { Scope } from '@moonshot-ai/agent-core-v2';
 import {
   ISessionMediaStore,
-  type SessionMediaFile,
 } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
-import {
-  FileErrors,
-  IFileService,
-  isFileError,
-} from '@moonshot-ai/agent-core-v2/app/file/fileService';
+import { IFileService } from '@moonshot-ai/agent-core-v2/app/file/fileService';
 import { resumeSessionById } from '@moonshot-ai/agent-core-v2/app/sessionManager/sessionLookup';
 import { z } from 'zod';
 
 import { buildContentDisposition } from '../lib/contentDisposition';
 import { parseRangeHeader, pickHeader } from '../lib/httpRange';
+import { openStagedUpload } from '../lib/promptMedia';
 import { defineRoute } from '../middleware/defineRoute';
 import { errEnvelope } from '../protocol/envelope';
 import { ErrorCode } from '../protocol/error-codes';
@@ -72,7 +68,7 @@ export function registerSessionMediaRoutes(app: SessionMediaRouteHost, core: Sco
           ) as unknown as void;
       }
       let file = await session.accessor.get(ISessionMediaStore).open(file_id);
-      file ??= await openStagedUpload(core, file_id);
+      file ??= await openStagedUpload(core.accessor.get(IFileService), file_id);
       if (file === undefined) {
         return r
           .code(404)
@@ -107,20 +103,4 @@ export function registerSessionMediaRoutes(app: SessionMediaRouteHost, core: Sco
   );
 }
 
-async function openStagedUpload(
-  core: Scope,
-  fileId: string,
-): Promise<SessionMediaFile | undefined> {
-  try {
-    const uploaded = await core.accessor.get(IFileService).get(fileId);
-    return {
-      name: uploaded.meta.name,
-      mediaType: uploaded.meta.media_type,
-      size: uploaded.meta.size,
-      stream: (range) => uploaded.stream(range),
-    };
-  } catch (error) {
-    if (isFileError(error, FileErrors.codes.FILE_NOT_FOUND)) return undefined;
-    throw error;
-  }
-}
+

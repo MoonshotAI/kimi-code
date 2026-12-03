@@ -3,6 +3,8 @@ import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises
 import { basename, extname, isAbsolute, join } from 'node:path';
 import { Readable } from 'node:stream';
 
+import { FileErrors, isFileError } from '@moonshot-ai/agent-core-v2/app/file/fileService';
+import type { SessionMediaFile } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
 import {
   buildDaemonFileUrl,
   buildImageCompressionCaption,
@@ -95,9 +97,28 @@ function isFsError(error: unknown): boolean {
   return error instanceof Error && typeof (error as NodeJS.ErrnoException).code === 'string';
 }
 
+export async function openStagedUpload(
+  files: IFileService,
+  fileId: string,
+): Promise<SessionMediaFile | undefined> {
+  try {
+    const uploaded = await files.get(fileId);
+    return {
+      name: uploaded.meta.name,
+      mediaType: uploaded.meta.media_type,
+      size: uploaded.meta.size,
+      stream: (range) => uploaded.stream(range),
+    };
+  } catch (error) {
+    if (isFileError(error, FileErrors.codes.FILE_NOT_FOUND)) return undefined;
+    throw error;
+  }
+}
+
 export async function resolvePromptSessionMediaRefs(
   content: WireContent,
   store: ISessionMediaStore,
+  files?: IFileService,
 ): Promise<WireContent> {
   const resolved: WireContent = [];
   let changed = false;
@@ -106,7 +127,10 @@ export async function resolvePromptSessionMediaRefs(
       resolved.push(part);
       continue;
     }
-    const file = await store.open(part.source.file_id);
+    let file = await store.open(part.source.file_id);
+    if (file === undefined && files !== undefined) {
+      file = await openStagedUpload(files, part.source.file_id);
+    }
     if (file === undefined) throw fileNotFoundError(part.source.file_id);
     if (part.name === undefined) {
       resolved.push({ ...part, name: file.name });

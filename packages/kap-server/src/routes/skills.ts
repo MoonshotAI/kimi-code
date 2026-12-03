@@ -275,6 +275,7 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
             const resolvedSessionMedia = await resolvePromptSessionMediaRefs(
               attachments,
               resolved.handle.accessor.get(ISessionMediaStore),
+              core.accessor.get(IFileService),
             );
             const telemetry = core.accessor.get(ITelemetryService).withContext({ session_id });
             const sessionDir = resolved.handle.accessor.get(ISessionContext).sessionDir;
