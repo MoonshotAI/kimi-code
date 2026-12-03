@@ -1304,7 +1304,7 @@ describe('AgentTaskService', () => {
       status: 'running',
       exitCode: null,
     });
-    await expect(manager.wait(taskId)).resolves.toMatchObject({
+    expect(await manager.wait(taskId)).toMatchObject({
       status: 'completed',
       exitCode: 0,
     });
