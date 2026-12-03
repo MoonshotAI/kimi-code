@@ -230,7 +230,7 @@ describe('SkillTool nested variants', () => {
       activate: vi.fn(),
       promptWithSkills: vi.fn(),
       recordModelToolActivation: vi.fn(),
-      modelToolContext: () => ({ queryDepth: 0 }),
+      modelToolContext: () => ({ nested: false }),
     };
 
     const reminders: unknown[] = [];
@@ -240,7 +240,7 @@ describe('SkillTool nested variants', () => {
       { remind: (...entries: unknown[]) => reminders.push(...entries) } as unknown as IAgentLoopService,
       stubToolResultTruncationService(),
       { skill: 'parent.child' },
-      1,
+      true,
       'session-1',
       'call_skill',
       '/work/B',
