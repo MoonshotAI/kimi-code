@@ -111,7 +111,6 @@ export interface WorkspacesHooks {
   selectSession: (sessionId: string, opts?: { skipTrack?: boolean }) => Promise<void>;
   openDraft: (entry?: 'newChat' | 'workspace') => void;
   leaveToDraft: () => void;
-  closeSessionAdmin: () => void;
   refreshWorkspaceSkills: (workspace: AppWorkspace, previousWorkspace?: AppWorkspace) => void;
   pushOperationFailure?: OperationFailureReporter;
 }
@@ -680,8 +679,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     selectWorkspace(id);
     const mostRecent = sessionsStore().sessions.find((s) => workspaceIdForSession(s) === id);
     if (mostRecent === undefined) workspacesHooks?.openDraft();
-    else if (mostRecent.id !== sessionsStore().activeSessionId) void workspacesHooks?.selectSession(mostRecent.id, { skipTrack: true });
-    else workspacesHooks?.closeSessionAdmin();
+    else void workspacesHooks?.selectSession(mostRecent.id, { skipTrack: true });
   }
 
   function applyWorkspaceEvent(event: WorkspaceLifecycleEvent): void {

@@ -953,7 +953,6 @@ describe('workspaces store session orchestration', () => {
     selectSession: vi.fn(async () => {}),
     openDraft: vi.fn(() => sessionsStore().setActiveSessionId(undefined)),
     leaveToDraft: vi.fn(() => sessionsStore().setActiveSessionId(undefined)),
-    closeSessionAdmin: vi.fn(),
     refreshWorkspaceSkills: vi.fn(),
   };
 
@@ -996,7 +995,7 @@ describe('workspaces store session orchestration', () => {
     expect(hooks.selectSession).not.toHaveBeenCalled();
   });
 
-  it('openWorkspace leaves the admin page when its most recent session is already open', () => {
+  it('openWorkspace selects its most recent session again even when it is already open', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wd_1', '/ws')];
     sessionsStore().setSessions([makeSession('s1', '2026-01-02T00:00:00.000Z')]);
@@ -1004,8 +1003,7 @@ describe('workspaces store session orchestration', () => {
 
     store.openWorkspace('wd_1');
 
-    expect(hooks.closeSessionAdmin).toHaveBeenCalled();
-    expect(hooks.selectSession).not.toHaveBeenCalled();
+    expect(hooks.selectSession).toHaveBeenCalledWith('s1', { skipTrack: true });
   });
 
   it('applyWorkspaceEvent upserts created and updated workspaces', () => {
@@ -1242,7 +1240,6 @@ describe('createWorkspace', () => {
     selectSession: vi.fn(async () => {}),
     openDraft: vi.fn(() => sessionsStore().setActiveSessionId(undefined)),
     leaveToDraft: vi.fn(() => sessionsStore().setActiveSessionId(undefined)),
-    closeSessionAdmin: vi.fn(),
     refreshWorkspaceSkills: vi.fn(),
   };
 

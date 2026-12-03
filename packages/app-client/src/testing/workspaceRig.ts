@@ -118,7 +118,6 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     selectSession: (sid, opts) => sessionSelection.selectSession(sid, opts),
     openDraft: sessionRoute.openDraft,
     leaveToDraft: sessionRoute.leaveToDraft,
-    closeSessionAdmin: () => sessionRoute.closeSessionAdmin(),
     refreshWorkspaceSkills: () => {},
   });
   configureWorkspaceHooks(deps.persistSessionProfile);

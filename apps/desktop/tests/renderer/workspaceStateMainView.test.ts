@@ -521,6 +521,7 @@ describe('back and forward between sessions', () => {
     ['a newer step', async () => goForward(), 's2'],
     ['opening another session', async (ws: ReturnType<typeof createState>['ws']) => ws.selectSession('s2'), 's2'],
     ['selecting the session on screen', async (ws: ReturnType<typeof createState>['ws']) => ws.selectSession('s1'), 's1'],
+    ['opening the project of the session on screen', async () => workspacesStore().openWorkspace('ws1'), 's1'],
   ])('drops a step that is still loading its session when %s takes over', async (_name, takeOver, landed) => {
     const { rawState, url, ws } = await createBoundState({
       initialPath: '/sessions/s1',

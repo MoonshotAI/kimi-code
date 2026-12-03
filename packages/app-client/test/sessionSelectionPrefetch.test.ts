@@ -112,7 +112,6 @@ describe('session selection transcript prefetch', () => {
         setLoading(false);
       },
       leaveToDraft: vi.fn(),
-      closeSessionAdmin: vi.fn(),
       refreshWorkspaceSkills: vi.fn(),
     });
 
