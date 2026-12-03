@@ -57,7 +57,7 @@ export function formatHostErrorMessage(host: string | undefined): string {
   return `Invalid Host header: ${hostLabel}; allow this host with KIMI_CODE_ALLOWED_HOSTS=${hostArg} or 'kimi web --allowed-host ${hostArg}'.`;
 }
 
-function canonicalHost(host: string): string {
+export function canonicalHostname(host: string): string {
   const stripped = stripPort(host);
   const unbracketed =
     stripped.startsWith('[') && stripped.endsWith(']') ? stripped.slice(1, -1) : stripped;
@@ -71,7 +71,7 @@ export function isAllowedHost(host: string | undefined, opts: HostCheckOptions):
   if (host === undefined || host.length === 0) {
     return false;
   }
-  const h = canonicalHost(host);
+  const h = canonicalHostname(host);
 
   if (h === 'localhost' || h === '127.0.0.1' || h === '::1') {
     return true;
@@ -82,12 +82,12 @@ export function isAllowedHost(host: string | undefined, opts: HostCheckOptions):
   if (net.isIP(h) !== 0) {
     return true;
   }
-  if (opts.boundHost !== undefined && h === canonicalHost(opts.boundHost)) {
+  if (opts.boundHost !== undefined && h === canonicalHostname(opts.boundHost)) {
     return true;
   }
   if (opts.extra !== undefined) {
     for (const rawEntry of opts.extra) {
-      const entry = canonicalHost(rawEntry);
+      const entry = canonicalHostname(rawEntry);
       if (entry.startsWith('.')) {
         const base = entry.slice(1);
         if (h === base || h.endsWith(entry)) {

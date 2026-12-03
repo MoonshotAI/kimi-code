@@ -193,7 +193,6 @@ function createEphemeralAuthTokenService(secret: string): IAuthTokenService {
 interface JsonBootOptions {
   host?: string;
   allowedHosts?: readonly string[];
-  networkAddresses?: NetworkAddress[];
 }
 
 export function formatJsonBootLine(
@@ -221,12 +220,7 @@ export function formatJsonBootLine(
   const wsProtocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = `${wsProtocol}//${url.host}/api/v1/ws`;
   const port = portSuffix === '' ? (url.protocol === 'https:' ? 443 : 80) : Number(portSuffix.slice(1));
-  const allowedUrls = allowedHostUrls(
-    opts.host ?? rawHost,
-    port,
-    opts.allowedHosts,
-    opts.networkAddresses,
-  );
+  const allowedUrls = allowedHostUrls(opts.host ?? rawHost, port, opts.allowedHosts, []);
   return `${JSON.stringify({
     origin: normalizedOrigin,
     ws_url: wsUrl,
@@ -282,7 +276,6 @@ export async function handleWebCommand(
           formatJsonBootLine(origin, ephemeralToken!, {
             host: parsed.host,
             allowedHosts: parsed.allowedHosts,
-            networkAddresses: deps.networkAddresses,
           }),
         );
         return;

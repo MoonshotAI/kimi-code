@@ -1262,6 +1262,22 @@ describe('accessUrlLines', () => {
     ).toEqual(['http://dev.example.com:58627/', 'http://[2001:db8::2]:58627/']);
   });
 
+  it('strips optional ports from allowed hosts before formatting URLs', async () => {
+    const { allowedHostUrls } = await import('#/cli/sub/web/access-urls');
+    expect(
+      allowedHostUrls('127.0.0.1', 58627, [
+        'Dev.Example.com:8080',
+        'dev.example.com.',
+        '192.0.2.99:9000',
+        '[2001:0db8:0:0:0:0:0:10]:443',
+      ]),
+    ).toEqual([
+      'http://dev.example.com:58627/',
+      'http://192.0.2.99:58627/',
+      'http://[2001:db8::10]:58627/',
+    ]);
+  });
+
   it('bracket-wraps a loopback IPv6 allowed host when the bind address is not loopback', async () => {
     const { accessUrlLines } = await import('#/cli/sub/web/access-urls');
     expect(accessUrlLines('192.0.2.66', 58627, 'tok', [], ['192.0.2.66', '::1'])).toEqual([
@@ -1657,6 +1673,29 @@ describe('kimi web --json', () => {
       'token',
       'kimi_agent_protocol_version',
     ]);
+  });
+
+  it('keeps explicit interface allowed hosts in allowed_urls for wildcard binds', async () => {
+    const { handleWebCommand } = await import('#/cli/sub/web/run');
+    const { runner } = makeRunner('http://0.0.0.0:49126');
+    const io = makeIo();
+
+    await handleWebCommand(
+      { host: '0.0.0.0', port: '0', json: true, allowedHost: ['192.0.2.66', '127.0.0.1'] },
+      {
+        startServerForeground: runner,
+        networkAddresses: [{ address: '192.0.2.66', family: 'IPv4' }],
+        openUrl: vi.fn(),
+        stdout: io.stdout,
+        stderr: io.stderr,
+      },
+    );
+
+    const parsed = JSON.parse(io.readStdout()) as Record<string, unknown>;
+    expect(parsed).toMatchObject({
+      origin: 'http://127.0.0.1:49126',
+      allowed_urls: ['http://192.0.2.66:49126/'],
+    });
   });
 
   it('rejects combining --json with incompatible flags', async () => {

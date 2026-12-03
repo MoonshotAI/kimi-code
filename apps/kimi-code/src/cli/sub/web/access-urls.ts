@@ -1,3 +1,5 @@
+import { canonicalHostname } from '@moonshot-ai/kap-server';
+
 import { formatHostForUrl, listNetworkAddresses, type NetworkAddress } from './networks';
 
 export function buildOpenableUrl(bareOrigin: string, token: string | undefined): string {
@@ -37,13 +39,12 @@ function hostOrigin(host: string, port: number): string {
 }
 
 function canonicalizeHost(host: string): string {
-  const unbracketed = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
-  const lower = (unbracketed.endsWith('.') ? unbracketed.slice(0, -1) : unbracketed).toLowerCase();
-  if (!lower.includes(':')) return lower;
+  const normalized = canonicalHostname(host);
+  if (!normalized.includes(':')) return normalized;
   try {
-    return new URL(`http://[${lower}]`).hostname.slice(1, -1);
+    return new URL(`http://[${normalized}]`).hostname.slice(1, -1);
   } catch {
-    return lower;
+    return normalized;
   }
 }
 
