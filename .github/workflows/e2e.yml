@@ -3,6 +3,12 @@ name: E2E
 # Every push to main runs the suite. A pull request runs it only when it is
 # ready for review and either carries the e2e label or changes the suite
 # itself, so the shared runner pool is not spent on every push of every PR.
+# A ready pull request that does not run the suite but changes the source of
+# the engine or of the hosts behind ACP and the TUI (src/ under agent-core-v2,
+# core, klient, node-sdk, acp-server, kap-server, product or apps/kimi-code)
+# runs only the prompt cache scenarios, on ACP and the TUI in one job, so a
+# change that breaks the prompt cache is caught before it merges. The suite
+# runs those scenarios too, so the job stays off whenever the suite runs.
 # The Windows jobs run on those pull requests, on manual runs and every night,
 # not on pushes to main, so each merge does not take another six runners.
 # The macOS jobs run every night, on manual runs with the macos input and on
@@ -74,6 +80,7 @@ jobs:
     outputs:
       run: ${{ steps.decide.outputs.run }}
       macos: ${{ steps.decide.outputs.macos }}
+      cache: ${{ steps.decide.outputs.cache }}
     steps:
       - id: decide
         shell: bash
@@ -106,6 +113,10 @@ jobs:
           files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename')
           if grep -qE '^(tests/e2e/|packages/testkit/|\.github/workflows/e2e\.yml$)' <<<"$files"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
+          elif grep -qE '^(packages/(agent-core-v2|core|klient|node-sdk|acp-server|kap-server|product)/src/|apps/kimi-code/src/)' <<<"$files"; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "cache=true" >> "$GITHUB_OUTPUT"
+            echo "E2E skipped except the prompt cache scenarios on ACP and the TUI: this pull request changes the source of the engine or of those hosts, not the E2E suite. Add the \`e2e\` label to run the whole suite, or \`e2e-macos\` to run it on macOS as well." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "E2E skipped: this pull request does not change the E2E suite. Add the \`e2e\` label to run it, or \`e2e-macos\` to run it on macOS as well." >> "$GITHUB_STEP_SUMMARY"
@@ -493,6 +504,57 @@ jobs:
         with:
           name: e2e-results-macos-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           path: ${{ runner.temp }}/e2e-results.json
+          retention-days: 7
+
+  cache:
+    name: Prompt cache scenarios on ACP and TUI (optional)
+    needs: gate
+    if: needs.gate.outputs.cache == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - name: Run the prompt cache scenarios over ACP
+        id: acp
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=acp scenarios/cache/
+        env:
+          TESTKIT_CLI_BUILD: dist
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.acp.outcome != 'skipped' }}
+        with:
+          name: e2e-acp-report
+          path: tests/e2e/playwright-report/
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.acp.outcome == 'failure' }}
+        with:
+          name: e2e-acp-failure
+          path: tests/e2e/test-results/
+          retention-days: 7
+      - name: Run the prompt cache scenarios on the TUI
+        id: tui
+        if: ${{ !cancelled() && steps.acp.outcome != 'skipped' }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=tui scenarios/cache/
+        env:
+          TESTKIT_CLI_BUILD: dist
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.tui.outcome != 'skipped' }}
+        with:
+          name: e2e-tui-report
+          path: tests/e2e/playwright-report/
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.tui.outcome == 'failure' }}
+        with:
+          name: e2e-tui-failure
+          path: tests/e2e/test-results/
           retention-days: 7
 
   notify:
