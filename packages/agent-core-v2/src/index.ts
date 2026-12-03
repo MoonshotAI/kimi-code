@@ -356,6 +356,7 @@ export * from '#/features/fileHistory/fileHistoryOps';
 export * from '#/features/fileHistory/fileHistoryService';
 import '#/features/fileHistory/fileHistoryFeature';
 export * from '#/features/externalHooks/configSection';
+export * from '#/features/externalHooks/hookConfig';
 export * from '#/features/externalHooks/app/externalHooksRunner';
 export * from '#/features/externalHooks/app/externalHooksRunnerService';
 export * from '#/features/externalHooks/session/sessionExternalHooks';

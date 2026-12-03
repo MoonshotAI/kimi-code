@@ -21,7 +21,8 @@ import { PermissionRuleSchema } from '#/agent/permissionRules/permissionRuleSche
 import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import type { PermissionRule } from '#/agent/permissionRules/permissionRules';
-import { HOOKS_SECTION, HooksConfigSchema, type HookDefConfig } from '#/features/externalHooks/configSection';
+import { HOOKS_SECTION } from '#/features/externalHooks/configSection';
+import { type HookDefConfig, HooksConfigSchema } from '#/features/externalHooks/hookConfig';
 import { watch } from '#/human/utils/watch';
 import {
   isMcpServerConfig,

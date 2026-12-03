@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -96,6 +96,15 @@ describe('KimiAuthFacade identity notifications', () => {
       providerName: KIMI_CODE_PROVIDER_NAME,
       kind: 'logged_out',
     });
+  });
+
+  it('logs out with a config.toml hook on an event the engine accepts', async () => {
+    const text = '[[hooks]]\nevent = "TurnStarted"\ncommand = "echo hi"\n';
+    await writeFile(configPath, text, 'utf8');
+
+    await facade.logout();
+
+    expect(await readFile(configPath, 'utf8')).toBe(text);
   });
 
   it('notifies after switching the managed workspace', async () => {

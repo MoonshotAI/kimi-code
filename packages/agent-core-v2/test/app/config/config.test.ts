@@ -56,8 +56,8 @@ import {
   LOOP_MAX_ATTEMPTS_PER_STEP_ENV,
   LOOP_MAX_RETRIES_PER_STEP_ENV,
   LOOP_MAX_STEPS_PER_TURN_ENV,
-  type LoopControl,
 } from '#/agent/loop/configSection';
+import type { LoopControl } from '#/agent/loop/loopControlConfig';
 import {
   DEFAULT_MODEL_SECTION,
   MODELS_SECTION,

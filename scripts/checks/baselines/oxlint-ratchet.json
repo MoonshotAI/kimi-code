@@ -797,7 +797,6 @@
     "packages/agent-core-v2/src/agent/toolExecutor/toolExecutorService.ts": 2,
     "packages/agent-core-v2/src/app/event/event2.ts": 1,
     "packages/agent-core-v2/src/app/plugin/availability.ts": 1,
-    "packages/agent-core-v2/src/features/externalHooks/configSection.ts": 2,
     "packages/agent-core-v2/src/program/program.ts": 1,
     "packages/agent-core-v2/src/remote/server/fsHandler.ts": 1,
     "packages/agent-core-v2/src/state/eventDispatcherService.ts": 4,
