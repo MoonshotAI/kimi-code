@@ -23,11 +23,21 @@ selfTest('send', {
         await product.expectReply('收到了。');
       },
     },
-    'tells a repeated prompt from the earlier one after a long answer': {
-      exceptVariants: {
-        fullscreen:
-          'The fullscreen terminal UI keeps no scrollback: once the earlier prompt scrolled off, the line pinned at the top repeats it, so counting the prompts on screen cannot show that a repeated one was sent.',
+    'tells a repeated long prompt, which the line pinned at the top cuts short, from the earlier one after a long answer': {
+      run: async ({ product, model }) => {
+        const prompt = `Answer me, and ${'take your time over every part of it, '.repeat(5)}then answer.`;
+        const long = Array.from({ length: 80 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
+        model.script(say(long), say('Second answer.'));
+        await product.send(prompt);
+        await product.waitIdle();
+        await product.expectReply('Paragraph number 80.');
+        await product.send(prompt);
+        await product.waitIdle();
+        expect(model.requests('main')).toHaveLength(2);
+        await product.expectReply('Second answer.');
       },
+    },
+    'tells a repeated prompt from the earlier one after a long answer': {
       run: async ({ product, model }) => {
         const long = Array.from({ length: 80 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
         model.script(say(long), say('Second answer.'));

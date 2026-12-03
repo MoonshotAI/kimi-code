@@ -2177,7 +2177,7 @@ export class AgentTestContext {
     await this.waitForSessionMetadata();
     await this.drainWirePersistence();
     const configSnapshot = structuredClone(this.get(IConfigService).getAll() as KimiConfig);
-    const records = (await this.wireHistory()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
+    const records = (await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
     const resumed = createTestAgent(
       { autoConfigure: false, cwd: this.cwd, model: this.options.model },
       ...this.serviceOverrides,
