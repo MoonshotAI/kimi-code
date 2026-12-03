@@ -44,7 +44,11 @@ export const createProviderModelSchema = z.object({
 export type CreateProviderModel = z.infer<typeof createProviderModelSchema>;
 
 function refineProviderForm(
-  value: { base_url?: string | null; models: Array<{ model: string }> },
+  value: {
+    base_url?: string | null;
+    default_model?: string | null;
+    models: Array<{ model: string }>;
+  },
   ctx: z.RefinementCtx,
 ): void {
   if (value.base_url !== null && value.base_url !== undefined && value.base_url.includes('${')) {
@@ -66,6 +70,17 @@ function refineProviderForm(
     }
     seen.add(entry.model);
   }
+  if (
+    value.default_model !== undefined &&
+    value.default_model !== null &&
+    !value.models.some((entry) => entry.model === value.default_model)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'default_model must be one of models[].model',
+      path: ['default_model'],
+    });
+  }
 }
 
 export const providerIdSchema = z
@@ -75,29 +90,22 @@ export const providerIdSchema = z
     'id must start with a letter or digit and may only contain letters, digits, "-", "_" and spaces',
   );
 
+const providerFormFields = {
+  display_name: z.string().trim().optional(),
+  type: providerWireTypeSchema,
+  api_key: z.string().optional(),
+  api_key_env: z.string().optional(),
+  models: z.array(createProviderModelSchema).min(1),
+};
+
 export const createProviderRequestSchema = z
   .object({
     id: providerIdSchema,
-    type: providerWireTypeSchema,
-    api_key: z.string().optional(),
-    api_key_env: z.string().optional(),
     base_url: z.string().trim().optional(),
     default_model: z.string().min(1).optional(),
-    models: z.array(createProviderModelSchema).min(1),
+    ...providerFormFields,
   })
-  .superRefine((value, ctx) => {
-    refineProviderForm(value, ctx);
-    if (
-      value.default_model !== undefined &&
-      !value.models.some((entry) => entry.model === value.default_model)
-    ) {
-      ctx.addIssue({
-        code: 'custom',
-        message: 'default_model must be one of models[].model',
-        path: ['default_model'],
-      });
-    }
-  })
+  .superRefine(refineProviderForm)
   .strict();
 export type CreateProviderRequest = z.infer<typeof createProviderRequestSchema>;
 
@@ -106,28 +114,12 @@ export type CreateProviderResponse = z.infer<typeof createProviderResponseSchema
 
 export const replaceProviderRequestSchema = z
   .object({
-    new_id: providerIdSchema.optional(),
-    type: providerWireTypeSchema,
-    api_key: z.string().optional(),
-    api_key_env: z.string().optional(),
+    new_id: providerIdSchema.optional().meta({ deprecated: true }),
     base_url: z.string().trim().nullable().optional(),
     default_model: z.string().min(1).nullable().optional(),
-    models: z.array(createProviderModelSchema).min(1),
+    ...providerFormFields,
   })
-  .superRefine((value, ctx) => {
-    refineProviderForm(value, ctx);
-    if (
-      value.default_model !== undefined &&
-      value.default_model !== null &&
-      !value.models.some((entry) => entry.model === value.default_model)
-    ) {
-      ctx.addIssue({
-        code: 'custom',
-        message: 'default_model must be one of models[].model',
-        path: ['default_model'],
-      });
-    }
-  })
+  .superRefine(refineProviderForm)
   .strict();
 export type ReplaceProviderRequest = z.infer<typeof replaceProviderRequestSchema>;
 
@@ -173,6 +165,7 @@ export const providerCollectionActionBodySchema = z
     api_key: z.string().optional(),
     base_url: z.string().optional(),
     id: providerIdSchema.optional(),
+    display_name: z.string().trim().optional(),
     url: z.string().min(1).optional(),
   })
   .strict();

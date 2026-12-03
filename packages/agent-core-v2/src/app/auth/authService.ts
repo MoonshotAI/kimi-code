@@ -575,13 +575,14 @@ export class OAuthService extends Disposable implements IOAuthService {
     loginBaseUrl: string | undefined,
   ): Promise<void> {
     if (oauthRef === undefined && provider !== KIMI_CODE_PROVIDER_NAME) return;
-    const baseUrl =
-      loginBaseUrl ?? this.providerService.get(provider)?.baseUrl ?? kimiCodeBaseUrl();
+    const existing = this.providerService.get(provider);
+    const baseUrl = loginBaseUrl ?? existing?.baseUrl ?? kimiCodeBaseUrl();
     await this.providerService.set(provider, {
       type: 'kimi',
       baseUrl,
       apiKey: '',
       oauth: oauthRef,
+      displayName: existing?.displayName,
     });
   }
 

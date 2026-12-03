@@ -25,6 +25,7 @@ import {
   IAgentEnvironmentBindingService,
   IAgentLifecycleService,
   IAgentProfileService,
+  IConfigService,
   IEnvironmentService,
   IHostFileSystem,
   IAtomicDocumentStore,
@@ -4387,4 +4388,28 @@ kapTest(
   } finally {
     cliLocks.dispose();
   }
+});
+
+kapTest(
+  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0' } }),
+  30_000,
+)('reports a model whose provider is gone as missing instead of throwing', async ({ kap }) => {
+  const config = {
+    providers: {
+      gone: { type: 'openai', baseUrl: 'http://127.0.0.1:9/v1', apiKey: 'gone-key' },
+    },
+    models: { old: { provider: 'gone', model: 'old-model', maxContextSize: 100000 } },
+  };
+  await kap.writeConfig(config as never);
+  await kap.server.core.accessor.get(IConfigService).reload();
+  const session = await kap.createSession({ agentConfig: { model: 'old' } });
+  const handle = await ensureMainAgent(
+    getLiveSessionById(kap.server.core.accessor, session.id)!,
+  );
+  expect(readAgentState(handle, false).model).toBe('old');
+
+  await kap.writeConfig({ ...config, providers: {} } as never);
+  await kap.server.core.accessor.get(IConfigService).reload();
+
+  expect(readAgentState(handle, false).model).toBeUndefined();
 });

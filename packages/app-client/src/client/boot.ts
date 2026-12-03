@@ -167,6 +167,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       deps.connectEventsIfNeeded?.();
       bootStage.value = 'server';
       void modelsStore().loadCatalogProviders();
+      void deps.modelProvider.loadProviders();
       void modelSwitchConfirmStore().refresh({ signal: run.signal });
       await Promise.all([
         trace('server', 'health', () => api.getHealth()).catch(() => null),

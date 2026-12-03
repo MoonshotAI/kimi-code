@@ -106,7 +106,7 @@ function setup() {
   });
   const backfillPinnedSession = vi.fn(async () => 'ok' as 'ok' | 'stale' | 'error');
   const deps = {
-    modelProvider: { loadModels: vi.fn(async () => {}) },
+    modelProvider: { loadModels: vi.fn(async () => {}), loadProviders: vi.fn<() => Promise<void>>(() => Promise.resolve()) },
     bindSessionRoute: vi.fn(),
     writeSessionUrl: vi.fn(),
     unpinSessions: vi.fn(),
@@ -244,6 +244,18 @@ describe('workspace boot foreground and follow-up reads', () => {
     await pending;
     expect(sessionsStore().activeSessionId).toBe('live');
     expect(api.getSession).toHaveBeenCalledOnce();
+  });
+
+  it('loads the provider list for provider display names without waiting for it', async () => {
+    const providers = deferred<void>();
+    const { boot, deps } = setup();
+    deps.modelProvider.loadProviders.mockReturnValue(providers.promise);
+
+    await boot.load();
+
+    expect(deps.modelProvider.loadProviders).toHaveBeenCalledOnce();
+    expect(boot.initialized.value).toBe(true);
+    providers.resolve();
   });
 
   it('refreshes the flat sidebar after reload without blocking completion', async () => {
