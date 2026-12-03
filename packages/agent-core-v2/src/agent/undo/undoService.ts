@@ -14,8 +14,10 @@ import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompacti
 import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentLoopService } from '#/agent/loop/loopService';
+import { recordLlmContextMutation } from '#/agent/loop/requestObservation';
 import { promptMetadataTextFromContentParts } from '#/agent/prompt/promptMetadataText';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { IAgentStateService } from '#/agent/state/agentState';
 import { IEventService } from '#/app/event/event';
 import { AgentEvent2 } from '#/app/event/event2';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -60,6 +62,7 @@ export class AgentConversationUndoService
     @IAgentConversationUndoParticipantRegistry
     private readonly participants: IAgentConversationUndoParticipantRegistry,
     @IAgentScopeContext private readonly agentCtx: IAgentScopeContext,
+    @IAgentStateService private readonly states: IAgentStateService,
     @ISessionContext private readonly session: ISessionContext,
     @ISessionMetadata private readonly metadata: ISessionMetadata,
     @IEventService private readonly eventService: IEventService,
@@ -140,6 +143,7 @@ export class AgentConversationUndoService
       await this.dispatcher.dispatch(
         new ContextUndone({ agentId: this.agentCtx.agentId, turns, fromTurnId }),
       );
+      recordLlmContextMutation(this.states, { kind: 'undo' });
       return turns;
     } finally {
       quiescence?.dispose();

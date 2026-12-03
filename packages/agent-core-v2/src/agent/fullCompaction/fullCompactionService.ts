@@ -13,6 +13,10 @@ import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import { llmErrorName, llmErrorRequestId, type LlmOutcome } from '@moonshot-ai/core/llm/response';
 import { retryBackoffDelay, sleepForRetry } from '#/_base/utils/retry';
 import { IAgentLoopService, type LoopErrorContext } from '#/agent/loop/loop';
+import {
+  llmRequesterLastMeasuredRequestKey,
+  recordLlmContextMutation,
+} from '#/agent/loop/requestObservation';
 import { TurnStarted } from '#/agent/loop/turnEvents';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import { isAbortError } from '#/_base/utils/abort';
@@ -71,6 +75,7 @@ import {
 import {
   type CompactionBeginData,
   type CompactionResult,
+  type CompactionTriggerKind,
 } from './types';
 import { Emitter, type Event } from '#/_base/event';
 import { OrderedHookSlot } from '#/hooks';
@@ -91,6 +96,7 @@ type CompactionTelemetryProperties = Pick<
 interface ActiveCompaction extends FullCompactionTask {
   readonly originTurnId?: number;
   readonly quiescence?: IDisposable;
+  readonly triggerKind: CompactionTriggerKind;
   trace?: LLMRequestTrace;
   blockedByTurn: boolean;
   historyChanged: boolean;
@@ -345,6 +351,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   begin(input: FullCompactionInput): boolean {
     if (this._compacting) return false;
     const data: CompactionBeginData = { source: input.source, instruction: input.instruction };
+    const triggerKind = input.trigger ?? (data.source === 'manual' ? 'manual' : 'threshold');
     if (data.source === 'manual') {
       this.runGate.begin();
     }
@@ -367,6 +374,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
       const active = this.createActiveCompaction(
         data.source,
+        triggerKind,
         tokenCount,
         data.source === 'auto' ? this.activeTurnId : undefined,
         quiescence,
@@ -411,6 +419,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
   private createActiveCompaction(
     trigger: CompactionBeginData['source'],
+    triggerKind: CompactionTriggerKind,
     tokenCount: number,
     originTurnId: number | undefined,
     quiescence: IDisposable | undefined,
@@ -431,6 +440,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         abortController,
         promise,
         trigger,
+        triggerKind,
         tokenCount,
         originTurnId,
         quiescence,
@@ -491,10 +501,10 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     context: LoopErrorContext,
   ): Promise<boolean> {
     this.recordOverflowRecovery(context.error);
-    const didStartCompaction = this.beginAutoCompaction();
+    const didStartCompaction = this.beginAutoCompaction('overflow_recovery');
     if (!didStartCompaction && !this._compacting) return false;
 
-    await this.block(context.signal, context.turnId);
+    await this.block(context.signal, context.turnId, 'overflow_recovery');
     return this.retryFailedDriver(context);
   }
 
@@ -539,10 +549,13 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     }
     const shouldCompact = this.strategy.shouldCompact(this.tokenCountWithPending());
     if (!shouldCompact) return false;
-    return this.beginAutoCompaction(throwOnLimit);
+    return this.beginAutoCompaction('threshold', throwOnLimit);
   }
 
-  private beginAutoCompaction(throwOnLimit = true): boolean {
+  private beginAutoCompaction(
+    reason: 'threshold' | 'overflow_recovery' = 'threshold',
+    throwOnLimit = true,
+  ): boolean {
     if (this._compacting) return true;
     const maxCompactions = this.strategy.maxCompactionPerTurn;
     if (this.compactionCountInTurn >= maxCompactions) {
@@ -553,12 +566,16 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       }
       return false;
     }
-    return this.begin({ source: 'auto' });
+    return this.begin({ source: 'auto', trigger: reason });
   }
 
-  private async block(signal?: AbortSignal, turnId?: number): Promise<void> {
+  private async block(
+    signal?: AbortSignal,
+    turnId?: number,
+    reason: 'threshold' | 'overflow_recovery' = 'threshold',
+  ): Promise<void> {
     const discarded = await this.waitForActiveCompaction(signal, turnId);
-    if (discarded && this.beginAutoCompaction()) {
+    if (discarded && this.beginAutoCompaction(reason)) {
       await this.waitForActiveCompaction(signal, turnId);
     }
   }
@@ -656,6 +673,17 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     const tokensBefore = this.historyRequestTokens(originalHistory);
     let retryCount = 0;
     let thinkingEffort = this.loopService.data().thinkingLevel;
+    const lastMeasured = this.states.get(llmRequesterLastMeasuredRequestKey);
+    const idleMs = lastMeasured === undefined ? undefined : startedAt - lastMeasured.finishedAt;
+    const telemetryModel = this.loopService.data().modelAlias;
+    const effectiveMax = this.getEffectiveMaxContextTokens();
+    const telemetryMaxContextTokens = effectiveMax > 0 ? effectiveMax : undefined;
+    const stripStrategies: string[] = [];
+    const noteStripStrategy = (strategy: string): void => {
+      if (!stripStrategies.includes(strategy)) stripStrategies.push(strategy);
+    };
+    const stripStrategySummary = (): string | undefined =>
+      stripStrategies.length === 0 ? undefined : stripStrategies.join('+');
 
     try {
       const signal = active.abortController.signal;
@@ -759,6 +787,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
               tokenProfile.estimateMessage,
             );
             if (historyForModel.length === 0) throw error;
+            noteStripStrategy('overflow_shrink');
             droppedCount += before - historyForModel.length;
             retryCount = 0;
             continue;
@@ -831,6 +860,11 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           droppedCount: dropped,
           wireLines,
         }));
+        recordLlmContextMutation(this.states, {
+          kind: 'compaction',
+          compactionTrigger: active.triggerKind,
+          compactionStripStrategy: stripStrategySummary(),
+        });
         this.tokenCounting.rebase(this.agent.agentContext, {
           length: compacted.messages.length,
           tokens: compacted.tokensAfter,
@@ -845,6 +879,11 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       const properties: CompactionFinishedEvent = {
         turn_id: active.originTurnId,
         source: data.source,
+        trigger_kind: active.triggerKind,
+        idle_ms: idleMs,
+        model: telemetryModel,
+        max_context_tokens: telemetryMaxContextTokens,
+        strip_strategy: stripStrategySummary(),
         tokens_before: result.tokensBefore,
         tokens_after: result.tokensAfter,
         duration_ms: Date.now() - startedAt,
@@ -863,6 +902,11 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       const properties: CompactionFailedEvent = {
         turn_id: active.originTurnId,
         source: data.source,
+        trigger_kind: active.triggerKind,
+        idle_ms: idleMs,
+        model: telemetryModel,
+        max_context_tokens: telemetryMaxContextTokens,
+        strip_strategy: stripStrategySummary(),
         tokens_before: tokensBefore,
         duration_ms: Date.now() - startedAt,
         round: 1,

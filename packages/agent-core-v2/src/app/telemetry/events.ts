@@ -133,6 +133,24 @@ export interface CacheBreakDetectedEvent {
   interval_ms: number;
 }
 
+export interface LlmRequestUsageEvent {
+  request_kind?: string;
+  turn_id?: number;
+  step_no?: number;
+  trace_id?: string;
+  model: string;
+  max_context_tokens?: number;
+  input_other: number;
+  input_cache_read?: number;
+  input_cache_creation?: number;
+  output: number;
+  gap_ms?: number;
+  history_rewritten?: boolean;
+  context_mutations?: string;
+  compaction_trigger_kind?: 'manual' | 'threshold' | 'overflow_recovery';
+  compaction_strip_strategy?: string;
+}
+
 export type ToolCallOutcome = 'success' | 'error' | 'cancelled';
 
 export interface ToolCallEvent {
@@ -327,6 +345,11 @@ export interface PredictionGeneratedEvent {
 export interface CompactionFinishedEvent {
   turn_id?: number;
   source: 'manual' | 'auto';
+  trigger_kind?: 'manual' | 'threshold' | 'overflow_recovery';
+  idle_ms?: number;
+  model?: string;
+  max_context_tokens?: number;
+  strip_strategy?: string;
   tokens_before: number;
   tokens_after: number;
   duration_ms: number;
@@ -345,6 +368,11 @@ export interface CompactionFinishedEvent {
 export interface CompactionFailedEvent {
   turn_id?: number;
   source: 'manual' | 'auto';
+  trigger_kind?: 'manual' | 'threshold' | 'overflow_recovery';
+  idle_ms?: number;
+  model?: string;
+  max_context_tokens?: number;
+  strip_strategy?: string;
   tokens_before: number;
   duration_ms: number;
   round: number;
@@ -883,6 +911,31 @@ export const telemetryEventDefinitions = {
       interval_ms: 'Milliseconds from the baseline request finishing to the current request finishing',
     },
   }),
+  llm_request_usage: defineAgentTelemetryEvent<LlmRequestUsageEvent>({
+    owner: 'kimi-code',
+    comment: 'A successfully measured LLM request reports its token usage and the context mutations it observed.',
+    properties: {
+      request_kind: "Request source vocabulary: 'turn' for turn requests, the operation's requestKind otherwise",
+      turn_id: 'Per-agent turn index of the request when available',
+      step_no: 'Step index of the request when available',
+      trace_id: 'Trace id of the request; absent for non-Kimi protocols',
+      model: 'Model alias of the request',
+      max_context_tokens: 'Configured context window of the request model (max input size when set); absent when unconfigured',
+      input_other: 'Non-cache input tokens of the request',
+      input_cache_read: 'Cache-read input tokens of the request; absent without response usage',
+      input_cache_creation: 'Cache-creation input tokens of the request; absent without response usage',
+      output: 'Output tokens of the request',
+      gap_ms: 'Milliseconds from the previous measured request finishing to this request starting; absent for the first measured request',
+      history_rewritten:
+        'Whether the conversation history was replaced since the previous measured request; absent when false or when there is no previous measured request',
+      context_mutations:
+        'Comma-separated kinds of context mutations observed by this request since the previous measured request (compaction, clear, fork, undo); absent when none',
+      compaction_trigger_kind:
+        'Trigger kind of the latest compaction among the observed mutations (manual, threshold, overflow_recovery); absent when no compaction was observed',
+      compaction_strip_strategy:
+        'History shaping applied to the latest observed compaction request (overflow_shrink, joined by + when multiple kinds apply); absent when no compaction was observed or nothing was stripped',
+    },
+  }),
   tool_call: defineAgentTelemetryEvent<ToolCallEvent>({
     owner: 'kimi-code',
     comment: 'A tool call finishes execution.',
@@ -1138,6 +1191,13 @@ export const telemetryEventDefinitions = {
     properties: {
       turn_id: 'Per-agent turn index when compaction ran inside a turn; omitted for manual compaction between turns',
       source: 'Whether compaction was triggered manually or automatically',
+      trigger_kind:
+        'What triggered the compaction: manual request, threshold check, or overflow recovery; absent on events from before this field existed',
+      idle_ms: 'Milliseconds from the last measured LLM request finishing to this compaction starting; absent when no request was measured yet',
+      model: 'Model alias used for the compaction request',
+      max_context_tokens: 'Effective context window of the compaction model, including learned overflow adjustments',
+      strip_strategy:
+        'History shaping applied to the compaction request (overflow_shrink, joined by + when multiple kinds apply); absent when nothing was stripped',
       tokens_before: 'Token count before compaction',
       tokens_after: 'Token count after compaction',
       duration_ms: 'Compaction wall-clock time in milliseconds',
@@ -1160,6 +1220,13 @@ export const telemetryEventDefinitions = {
     properties: {
       turn_id: 'Per-agent turn index when compaction ran inside a turn; omitted for manual compaction between turns',
       source: 'Whether compaction was triggered manually or automatically',
+      trigger_kind:
+        'What triggered the compaction: manual request, threshold check, or overflow recovery; absent on events from before this field existed',
+      idle_ms: 'Milliseconds from the last measured LLM request finishing to this compaction starting; absent when no request was measured yet',
+      model: 'Model alias used for the compaction request',
+      max_context_tokens: 'Effective context window of the compaction model, including learned overflow adjustments',
+      strip_strategy:
+        'History shaping applied to the compaction request before the failure (overflow_shrink, joined by + when multiple kinds apply); absent when nothing was stripped',
       tokens_before: 'Token count before compaction',
       duration_ms: 'Wall-clock time until failure in milliseconds',
       round: 'Compaction round index',

@@ -9,7 +9,7 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { cacheProbeUsage } from '#/agent/usage/cacheProbe';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { ApiErrorEvent, CacheBreakDetectedEvent } from '#/app/telemetry/events';
+import type { ApiErrorEvent, CacheBreakDetectedEvent, LlmRequestUsageEvent } from '#/app/telemetry/events';
 import { unwrapErrorCause } from '#/errors';
 import { countMediaParts } from '@moonshot-ai/core/llm/builtin/policy/media-degrade';
 import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
@@ -29,6 +29,7 @@ import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTok
 import { ISessionUsageService } from '#/session/usage/sessionUsage';
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { defineState } from '#/state/state';
+import type { CompactionTriggerKind } from '#/agent/fullCompaction/types';
 import { summarizeProjectionRepairs, type ProjectionAnomaly } from './projection';
 import { hasStrictStructureRecovery } from './projectionPolicy';
 import { llmRequestTraceKey, LlmToolsSnapshot, llmToolsSnapshotPayload } from './llmRequestOps';
@@ -120,6 +121,27 @@ export const llmRequesterEmittedThinkingEffortWarningsKey = defineState<Set<stri
   () => new Set(),
 );
 
+export interface LlmContextMutation {
+  readonly kind: 'compaction' | 'clear' | 'fork' | 'undo';
+  readonly compactionTrigger?: CompactionTriggerKind;
+  readonly compactionStripStrategy?: string;
+}
+
+export const llmRequesterContextMutationsKey = defineState<readonly LlmContextMutation[]>(
+  'llmRequester.contextMutations',
+  () => [],
+);
+
+export function recordLlmContextMutation(
+  states: IAgentStateService,
+  mutation: LlmContextMutation,
+): void {
+  states.set(llmRequesterContextMutationsKey, [
+    ...states.get(llmRequesterContextMutationsKey),
+    mutation,
+  ]);
+}
+
 export class AgentLoopRequestObserver implements LoopLlmRunObserver {
   private loopContext: () => ObserverLoopContext = () => ({
     historyRevision: 0,
@@ -141,6 +163,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     this.states.contributeState(llmRequesterLastConfigLogSignatureKey);
     this.states.contributeState(llmRequesterLastMeasuredRequestKey);
     this.states.contributeState(llmRequesterEmittedThinkingEffortWarningsKey);
+    this.states.contributeState(llmRequesterContextMutationsKey);
   }
 
   bindLoop(context: () => ObserverLoopContext): void {
@@ -358,6 +381,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
         usage,
       };
       this.trackCacheBreak(measured, recorded.messages);
+      this.trackRequestUsage(measured, request);
       this.states.set(llmRequesterLastMeasuredRequestKey, measured);
     }
     void this.usage.record(this.scopeContext.agentContext, request.modelAlias, usage, request.source);
@@ -530,6 +554,33 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     const currentTurn = this.usage.status(this.scopeContext.agentContext).currentTurn;
     if (currentTurn !== undefined) properties['input_tokens'] = inputTotal(currentTurn);
     this.telemetry.track2('api_error', properties);
+  }
+
+  private trackRequestUsage(curr: MeasuredRequest, request: ResolvedRequestContext): void {
+    const prev = this.states.get(llmRequesterLastMeasuredRequestKey);
+    const mutations = this.states.get(llmRequesterContextMutationsKey);
+    if (mutations.length > 0) this.states.set(llmRequesterContextMutationsKey, []);
+    const lastCompaction = mutations.findLast((mutation) => mutation.kind === 'compaction');
+    const properties: LlmRequestUsageEvent = {
+      request_kind: curr.requestKind,
+      turn_id: curr.turnId,
+      step_no: curr.step,
+      trace_id: curr.traceId,
+      model: curr.modelAlias,
+      max_context_tokens: request.model.spec.maxInputSize ?? request.model.spec.maxContextSize,
+      input_other: curr.usage.inputOther,
+      input_cache_read: curr.usage.inputCacheRead,
+      input_cache_creation: curr.usage.inputCacheCreation,
+      output: curr.usage.output,
+      gap_ms: prev === undefined ? undefined : curr.startedAt - prev.finishedAt,
+      history_rewritten:
+        prev !== undefined && prev.contextRevision !== curr.contextRevision ? true : undefined,
+      context_mutations:
+        mutations.length === 0 ? undefined : mutations.map((mutation) => mutation.kind).join(','),
+      compaction_trigger_kind: lastCompaction?.compactionTrigger,
+      compaction_strip_strategy: lastCompaction?.compactionStripStrategy,
+    };
+    this.telemetry.track2('llm_request_usage', properties);
   }
 
   private trackCacheBreak(curr: MeasuredRequest, messages: readonly Message[]): void {

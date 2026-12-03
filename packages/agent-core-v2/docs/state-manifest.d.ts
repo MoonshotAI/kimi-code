@@ -27,7 +27,7 @@
 // references become '(circular)', and class instances collapse to a '(ClassName)'
 // marker — the wire shape of an entry is the JSON projection of the type here.
 //
-// Index (App: 0 keys · Workspace: 8 keys · Session: 9 keys · Agent: 62 keys)
+// Index (App: 0 keys · Workspace: 8 keys · Session: 9 keys · Agent: 63 keys)
 //   App
 //   Workspace
 //     workspaceDirs.ephemeralDirs          src/project/projectDirs/projectDirsService.ts
@@ -66,6 +66,7 @@
 //     fullCompaction.wireRanges                       src/agent/fullCompaction/compactionOps.ts
 //     interruptionReminder                            src/agent/interruptionReminder/interruptionReminderOps.ts
 //     llm.requestTrace                                src/agent/loop/llmRequestOps.ts
+//     llmRequester.contextMutations                   src/agent/loop/requestObservation.ts
 //     llmRequester.emittedThinkingEffortWarnings      src/agent/loop/requestObservation.ts
 //     llmRequester.lastConfigLogSignature             src/agent/loop/requestObservation.ts
 //     llmRequester.lastMeasuredRequest                src/agent/loop/requestObservation.ts
@@ -959,6 +960,11 @@ export interface AgentStateSnapshot {
   'loop.disposing': boolean;
   // src/agent/loop/requestObservation.ts
   'contextProjector.lastRepairSignature': string | null;
+  'llmRequester.contextMutations': readonly /* LlmContextMutation — packages/agent-core-v2/src/agent/loop/requestObservation.ts */ {
+    readonly kind: 'compaction' | 'clear' | 'fork' | 'undo';
+    readonly compactionTrigger?: 'manual' | 'threshold' | 'overflow_recovery';
+    readonly compactionStripStrategy?: string;
+  }[];
   'llmRequester.emittedThinkingEffortWarnings': Set<string>;
   'llmRequester.lastConfigLogSignature': string | undefined;
   'llmRequester.lastMeasuredRequest': /* MeasuredRequest — packages/agent-core-v2/src/agent/loop/requestObservation.ts */ {
