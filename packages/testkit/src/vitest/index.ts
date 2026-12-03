@@ -154,13 +154,16 @@ export interface IsolatedTestProcessOptions {
 }
 
 export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {}): void {
-  const root = mkdtempSync(join(realpathSync(tmpdir()), 'testkit-process-'));
+  const systemTemp = tmpdir();
+  const root = mkdtempSync(join(realpathSync(systemTemp), 'testkit-process-'));
+  const temp = mkdtempSync(join(systemTemp, 'tk-'));
   const homeEnv = osHomeEnv(root);
   for (const appData of [homeEnv.APPDATA, homeEnv.LOCALAPPDATA]) mkdirSync(appData, { recursive: true });
-  const restoreEnv = isolateProcessEnv({ keep: options.keep, set: { ...homeEnv, ...options.set } });
+  const tempEnv = { TMPDIR: temp, TMP: temp, TEMP: temp };
+  const restoreEnv = isolateProcessEnv({ keep: options.keep, set: { ...homeEnv, ...tempEnv, ...options.set } });
   afterAll(() => {
     restoreEnv();
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    for (const dir of [temp, root]) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   useNetworkGuard(options.network);
   afterEach(failPassingRetry);
