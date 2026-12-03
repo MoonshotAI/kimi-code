@@ -1057,6 +1057,41 @@ describe('SessionEventBroadcaster', () => {
       }
     });
 
+    it('delivers the deletion of a visible subscribed session to every global target', async () => {
+      const visible = new FakeLifecycle('s-visible');
+      visible.visibility = ['desktop', 'cli'];
+      sessions.set('s-visible', visible);
+      const desktopBc = new SessionEventBroadcaster({
+        core: makeCore(sessions, eventBus, {}, managerEvents, 'desktop'),
+        conversations: conversationService(conversations),
+      });
+      const globalOnly = collectingTarget();
+      const subscribed = collectingTarget();
+      desktopBc.addGlobalTarget(globalOnly.target);
+      desktopBc.addGlobalTarget(subscribed.target);
+      await desktopBc.subscribe('s-visible', subscribed.target, ['main']);
+
+      try {
+        managerEvents.fireWillDelete('s-visible');
+        eventBus.emit({
+          type: 'event.session.deleted',
+          payload: {
+            sessionId: 's-visible',
+            workspaceId: 'wd_aaa_000000000000',
+            session: { ...sessionInfo('s-visible'), visibility: ['desktop', 'cli'] },
+          },
+        });
+        await vi.waitFor(() =>
+          expect(subscribed.envelopes.some((e) => e['type'] === 'session' && e['change'] === 'deleted')).toBe(true),
+        );
+        await vi.waitFor(() =>
+          expect(globalOnly.envelopes.some((e) => e['type'] === 'session' && e['change'] === 'deleted')).toBe(true),
+        );
+      } finally {
+        await desktopBc.close();
+      }
+    });
+
     it('delivers hidden-to-desktop sessions to a cli web host global target', async () => {
       sessions.set('s1', new FakeLifecycle('s1'));
       const cliBc = new SessionEventBroadcaster({

@@ -727,7 +727,11 @@ export class SessionEventBroadcaster {
     if (event.type === 'event.session.deleted') {
       const payload = sessionLifecyclePayload(corePayload);
       if (payload === undefined) return;
-      this.enqueueGlobal(event.type, () => this.sessionEvent('deleted', payload.sessionId, payload.session));
+      this.enqueueGlobal(event.type, async () => {
+        const deleted = await this.sessionEvent('deleted', payload.sessionId, payload.session);
+        if (deleted === undefined) this.deletedSessionTargets.delete(payload.sessionId);
+        return deleted;
+      });
       return;
     }
     if (event.type === 'event.workspace.created' || event.type === 'event.workspace.updated') {
@@ -849,13 +853,8 @@ export class SessionEventBroadcaster {
     if (event.type === 'session' && event.change === 'deleted') {
       this.deletedSessionTargets.delete(event.session.id);
     }
-    if (
-      event.type === 'session' &&
-      deletedTargets === undefined &&
-      !isVisibleToClient(event.session.visibility, clientKind)
-    ) {
-      return;
-    }
+    const hiddenSession = event.type === 'session' && !isVisibleToClient(event.session.visibility, clientKind);
+    if (hiddenSession && deletedTargets === undefined) return;
     if (
       event.type === 'workspace' &&
       !isVisibleToClient(event.workspace.visibility, clientKind)
@@ -869,7 +868,7 @@ export class SessionEventBroadcaster {
     } as EventEnvelope;
     for (const target of this.globalTargets) {
       if (onlyTarget !== undefined && target !== onlyTarget) continue;
-      if (deletedTargets !== undefined && !deletedTargets.has(target)) continue;
+      if (hiddenSession && deletedTargets !== undefined && !deletedTargets.has(target)) continue;
       try {
         target.send(envelope, 'immediate');
       } catch {
