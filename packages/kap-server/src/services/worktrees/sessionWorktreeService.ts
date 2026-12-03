@@ -161,8 +161,10 @@ export class SessionWorktreeService {
     return this.core.accessor.get(IBootstrapService).osHomeDir;
   }
 
-  private moveSession(sessionId: string, workDir: string): Promise<unknown> {
-    return this.core.accessor.get(ISessionManager).move({ sessionId, workDir });
+  private async moveSession(sessionId: string, workDir: string): Promise<unknown> {
+    const moved = await this.core.accessor.get(ISessionManager).move({ sessionId, workDir });
+    this.inventory.invalidateSessions();
+    return moved;
   }
 
   isActive(sessionId: string): boolean {

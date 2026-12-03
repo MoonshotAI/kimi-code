@@ -131,10 +131,10 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
       if (knownBytes !== undefined) setTotalSize(knownBytes);
       return;
     }
-    sizeBackfillAttempts += 1;
     sizeBackfillTimer = setTimeout(() => {
       sizeBackfillTimer = undefined;
       if (!sizeBackfillEnabled || refreshingSizes.value) return;
+      sizeBackfillAttempts += 1;
       void fetchList(false, true);
     }, WORKTREE_SIZE_BACKFILL_DELAY_MS);
   }

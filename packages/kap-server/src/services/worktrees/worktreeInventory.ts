@@ -6,6 +6,7 @@ import {
   ErrorCodes,
   IAgentLifecycleService,
   IAgentLoopService,
+  IEventService,
   IHostFileSystem,
   ISessionActivityView,
   ISessionAdmission,
@@ -13,9 +14,14 @@ import {
   IProjectService,
   ITelemetryService,
   IWorktreeService,
+  SessionArchived,
+  SessionCreated,
+  SessionDeleted,
+  SessionRestored,
   getLiveSessionById,
   isError2,
   unpushedCommitsBucket,
+  type IDisposable,
   type Scope,
   type WorktreeRemoveFinishedEvent,
   type WorktreeRemovalCheck,
@@ -24,6 +30,7 @@ import { sameDir, toAbsoluteDir } from '@moonshot-ai/agent-core-v2/_base/utils/w
 import { findGitWorkTree, locateCheckout } from '@moonshot-ai/agent-core-v2/app/git/workTree';
 import type { Project } from '@moonshot-ai/agent-core-v2/app/project/project';
 import type { KimiWorktree, WorktreeListing } from '@moonshot-ai/agent-core-v2/app/worktree/worktree';
+import { SessionMetaUpdated } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetaEvents';
 
 import { ErrorCode } from '../../protocol/error-codes';
 import type {
@@ -97,6 +104,14 @@ const WALK_YIELD_INTERVAL = 256;
 const LISTING_MARKER_ATTEMPTS = 3;
 
 export const WORKTREE_SIZE_CONCURRENCY = 3;
+
+const SESSION_SNAPSHOT_EVENT_TYPES: ReadonlySet<string> = new Set([
+  SessionCreated.type,
+  SessionArchived.type,
+  SessionRestored.type,
+  SessionDeleted.type,
+  SessionMetaUpdated.type,
+]);
 
 function sessionActive(core: Scope, sessionId: string): boolean {
   const live = getLiveSessionById(core.accessor, sessionId);
@@ -194,27 +209,37 @@ export class WorktreeInventory {
   private knownFlight: Promise<readonly KnownWorktree[]> | undefined;
   private sessionCache: { readonly expiresAt: number; readonly value: SessionIndexSnapshot } | undefined;
   private sessionFlight: Promise<SessionIndexSnapshot> | undefined;
+  private readonly sessionSubscription: IDisposable;
 
   constructor(
     private readonly core: Scope,
     private readonly settingUp: (key: string) => Promise<boolean>,
-  ) {}
+  ) {
+    this.sessionSubscription = core.accessor.get(IEventService).subscribe((event) => {
+      if (SESSION_SNAPSHOT_EVENT_TYPES.has(event.type)) this.invalidateSessions();
+    });
+  }
 
   private get fs(): IHostFileSystem {
     return this.core.accessor.get(IHostFileSystem);
+  }
+
+  invalidateSessions(): void {
+    this.sessionCache = undefined;
+    this.sessionFlight = undefined;
   }
 
   invalidate(): void {
     this.knownCache = undefined;
     this.knownFlight = undefined;
     this.repoListings.clear();
-    this.sessionCache = undefined;
-    this.sessionFlight = undefined;
+    this.invalidateSessions();
   }
 
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.sessionSubscription.dispose();
     this.sizeQueue.length = 0;
     this.queued.clear();
     this.sizeAbort.abort();

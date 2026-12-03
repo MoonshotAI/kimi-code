@@ -474,6 +474,57 @@ describe('worktree removal queue', () => {
 });
 
 describe('worktree disk reminder', () => {
+  it('does not count a canceled legacy poll timer toward the backfill attempt limit', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees.mockResolvedValue({ items: [item('a', { sizeBytes: undefined })] });
+    const store = freshStore();
+    const releasePanel = store.acquireSizeBackfill();
+    await store.load();
+    expect(api.listWorktrees).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS * (WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS - 1));
+    expect(api.listWorktrees).toHaveBeenCalledTimes(WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS);
+    expect(store.sizesPending).toBe(true);
+
+    releasePanel();
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS);
+    expect(store.sizesPending).toBe(true);
+
+    api.listWorktrees.mockResolvedValue(list([item('a', { sizeBytes: 6 * GB })], 6 * GB));
+    const releaseReminder = store.acquireSizeBackfill();
+    expect(store.items[0]?.sizeStatus).toBeUndefined();
+    expect(store.sizesPending).toBe(true);
+    expect(await store.checkDiskUsageReminder()).toBe(6 * GB);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS + 1);
+    expect(store.items[0]?.sizeStatus).toBeUndefined();
+    expect(store.totalSizeBytes).toBe(6 * GB);
+    releaseReminder();
+  });
+
+  it('still executes the remaining legacy poll when a consumer re-acquires after a canceled timer', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees.mockResolvedValue({ items: [item('a', { sizeBytes: undefined })] });
+    const store = freshStore();
+    const releasePanel = store.acquireSizeBackfill();
+    await store.load();
+
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS * (WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS - 1));
+    expect(api.listWorktrees).toHaveBeenCalledTimes(WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS);
+    releasePanel();
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+    expect(store.sizesPending).toBe(true);
+
+    api.listWorktrees.mockResolvedValue(list([item('a', { sizeBytes: 6 * GB })], 6 * GB));
+    const releaseReminder = store.acquireSizeBackfill();
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS + 1);
+    expect(store.items[0]?.sizeStatus).toBeUndefined();
+    expect(store.totalSizeBytes).toBe(6 * GB);
+    expect(await store.checkDiskUsageReminder()).toBe(6 * GB);
+    releaseReminder();
+  });
+
   it('resumes size backfill when the reminder consumer sees pending sizes after settings stopped polling', async () => {
     vi.useFakeTimers();
     api.listWorktrees

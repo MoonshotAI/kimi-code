@@ -367,6 +367,63 @@ describe('server-v2 worktree inventory', () => {
     expect(repoCalls()).toBe(initialCalls + 1);
   });
 
+  it('invalidates cached session snapshots within the TTL when sessions change', async () => {
+    const { root, workspaceId } = await project('session-ttl-invalidate');
+    const session = await settledWorktree(workspaceId);
+    const path = session.worktree!.path!;
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 45_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+
+    await listWorktrees();
+    await eventually(async () => {
+      expect((await listedAt(path))?.size_status).toBe('ready');
+    });
+    const cachedBytes = (await listedAt(path))?.size_bytes;
+    const initialCalls = repoCalls();
+    expect((await listedAt(path))?.sessions.map((ref) => ref.id)).toEqual([session.id]);
+
+    offset = 45_500;
+    const forked = await post<Session>(`/sessions/${session.id}:fork`, { title: 'forked-in-ttl' });
+    const afterFork = await listedAt(path);
+    expect(afterFork?.sessions).toHaveLength(2);
+    expect(afterFork?.sessions.find((ref) => ref.id === forked.data.id)).toMatchObject({
+      title: 'forked-in-ttl',
+      archived: false,
+    });
+    expect(afterFork?.sessions.some((ref) => ref.id === session.id)).toBe(true);
+    expect(afterFork?.size_bytes).toBe(cachedBytes);
+    expect(afterFork?.size_status).toBe('ready');
+    expect(repoCalls()).toBe(initialCalls);
+
+    offset = 45_800;
+    await post(`/sessions/${forked.data.id}:archive`);
+    expect((await listedAt(path))?.sessions.find((ref) => ref.id === forked.data.id)?.archived).toBe(true);
+    expect(repoCalls()).toBe(initialCalls);
+
+    offset = 46_100;
+    const renamed = await post<{ session: Session }>(`/sessions/${session.id}/profile`, {
+      title: 'renamed-in-ttl',
+    });
+    expect(renamed.code).toBe(0);
+    expect((await listedAt(path))?.sessions.find((ref) => ref.id === session.id)?.title).toBe('renamed-in-ttl');
+    expect(repoCalls()).toBe(initialCalls);
+
+    offset = 46_400;
+    const deleted = await deleteSession(forked.data.id);
+    expect(deleted.data.deleted).toBe(true);
+    expect((await listedAt(path))?.sessions.map((ref) => ref.id)).toEqual([session.id]);
+    expect(repoCalls()).toBe(initialCalls);
+  });
+
   it('revalidates a cached listing when a previously missing external worktree is restored', async () => {
     const { root } = await project('restore-repo');
     const external = join(fixture.scratch, 'restore-external');
