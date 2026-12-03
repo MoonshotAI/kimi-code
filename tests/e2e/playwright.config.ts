@@ -22,7 +22,7 @@ export default defineConfig<SurfaceOptions>({
   timeout: TIMEOUTS.server * 4,
   reporter: [['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }], ['./support/run-summary.ts']],
   projects: [
-    { name: 'tui', use: { surface: 'tui' } },
+    { name: 'tui', testMatch: [...SCENARIOS, 'surfaces/tui-*.spec.ts'], use: { surface: 'tui' } },
     { name: 'tui-kitty', use: { surface: 'tui', variant: 'kitty-keyboard' } },
     { name: 'tui-fullscreen', testIgnore: TUI_FULLSCREEN_UNSUPPORTED, use: { surface: 'tui', variant: 'fullscreen' } },
     { name: 'acp', testMatch: [...SCENARIOS, 'surfaces/acp-*.spec.ts'], use: { surface: 'acp' } },
