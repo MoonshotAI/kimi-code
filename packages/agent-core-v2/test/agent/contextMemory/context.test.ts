@@ -675,6 +675,7 @@ describe('Agent context', () => {
   });
 
   it('keeps the image compression caption inline and removes it with its prompt on undo', async () => {
+    ctx.expectResumeBreak('narrowing the active tools after the loop starts changes the tools sent only after a resume');
     profile.update({ activeToolNames: [] });
     const caption = buildImageCompressionCaption({
       original: { width: 3264, height: 666, byteLength: 344 * 1024, mimeType: 'image/png' },

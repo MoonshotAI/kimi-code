@@ -92,6 +92,7 @@ export async function startDesktopServer(
 
   const environments = handle.core.accessor.get(IEnvironmentService);
   const killChildProcessesSync = (): void => {
+    handle.core.dispose();
     environments.killTrackedProcessesSync();
   };
   let dialogCleanup: ReturnType<typeof registerBrowserDialogCleanup> | undefined;

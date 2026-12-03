@@ -105,7 +105,8 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IWireService } from '#/wire/wire';
-import { LOOP_CONTROL_SECTION, type LoopControl } from './configSection';
+import { LOOP_CONTROL_SECTION } from './configSection';
+import type { LoopControl } from './loopControlConfig';
 import {
   IAgentLoopService,
   type LoopCancelTarget,

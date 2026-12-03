@@ -317,6 +317,20 @@ describe('subagent task reminders and btw request parity', () => {
     },
   );
 
+  it('sends a restored child the history the live child sent, background task guidance included', async () => {
+    createSubagentTestCtx();
+    const original = await createDirectChild();
+    await runPrompt(original, 'start the task');
+    const lifecycle = ctx.get(IAgentLifecycleService);
+    await lifecycle.remove(lifecycle.get(original.id)!);
+    const restoredContext = await lifecycle.create({ agentId: original.id });
+    await runPrompt(lifecycle.handleOf(restoredContext.agentId)!);
+
+    const [live, resumed] = ctx.llmCalls;
+    expect(taskReminders(live!.history)).toHaveLength(1);
+    expect(resumed!.history.slice(0, live!.history.length)).toEqual(live!.history);
+  });
+
   it.each([false, true])(
     're-injects after compaction, including inside the next step hook chain=%s',
     async (insideStep) => {

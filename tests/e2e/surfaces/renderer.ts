@@ -43,6 +43,7 @@ const PANEL_BODY = 'xpath=ancestor::*[2]/following-sibling::*[1]';
 const INTERRUPT = /^(?:Interrupt|Press Esc again to interrupt)$/;
 const SHOWN = ':not([inert], [inert] *)';
 const LIST = '[role="list"]';
+const LOAD_EARLIER = 'Load earlier messages';
 const ROW = '[role="listitem"]';
 const STATE = '[role="status"]';
 const MENU_BUTTON = 'button[aria-haspopup="menu"]';
@@ -69,6 +70,7 @@ const DETAIL_PANEL = 'Detail panel';
 const STOP_TASK = 'stop';
 const RENDERER_TASK_STATUS: { readonly [S in TaskStatus]: string } = { running: 'running', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
 const TASKS_PILL = /^(?:Bash|Background tasks)\b/;
+const BACKGROUND_WORK = / \d+ running$/;
 const SETTINGS = 'Settings';
 const DISCLOSURE = 'button[aria-expanded]';
 const FOLDED = 'button[aria-expanded="false"]';
@@ -268,14 +270,14 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
     await this.assertEmptyInput('undo()');
     const rows = this.userRows();
-    const count = await rows.count();
-    if (count === 0) throw new Error(`undo() found no user message to withdraw.\n${await this.describe()}`);
+    if ((await rows.count()) === 0) throw new Error(`undo() found no user message to withdraw.\n${await this.describe()}`);
+    const size = await this.conversationSize();
     const latest = rows.last();
     await latest.hover({ timeout: TIMEOUTS.wait });
     await this.press('undo()', UNDO_MESSAGE, latest.getByRole('button', { name: UNDO_MESSAGE, exact: true }));
     await this.press('undo()', CONFIRM, this.page.getByRole('dialog', { name: UNDO_DIALOG, exact: true }).getByRole('button', { name: CONFIRM, exact: true }));
     await this.wait('the withdrawn message to leave the conversation and come back to the message input', async () =>
-      (await rows.count()) < count && (await this.composerText()) !== '' ? true : undefined,
+      (await this.composerText()) !== '' && (await this.conversationSize()) < size ? true : undefined,
     );
     this.recalled = undefined;
   }
@@ -643,7 +645,11 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async waitIdle(): Promise<void> {
-    const ask = await this.pendingAsk('the turn to end');
+    let ask: Ask | undefined;
+    await this.settle('the turn to end', async () => {
+      ask = await this.askShown();
+      return ask !== undefined;
+    });
     if (ask === 'question') throw new Error(`waitIdle() found the turn waiting: ${QUESTION_PENDING}.\n${await this.describe()}`);
     if (ask === 'approval') throw new Error(`waitIdle() found a pending approval; answer it with approve() or reject() first.\n${await this.describe()}`);
   }
@@ -652,7 +658,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const wanted = describeTool(expectation);
     const stuck: string[] = [];
     let waitingForApproval = false;
-    const settled = await this.settle(`the tool ${wanted}`, async () => {
+    const settled = await this.settleConversation(`the tool ${wanted}`, async () => {
       if (expectation.status === 'running' && (await this.idle()) && !(await this.approvalShown())) return false;
       stuck.push(...(await this.unfoldGroups(expectation.name === 'WaitFor' ? this.turnWithSteered() : this.turnItems())));
       if (await this.showsTool(expectation, stuck)) return true;
@@ -669,7 +675,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async expectReply(text: string): Promise<void> {
-    const settled = await this.settle(
+    const settled = await this.settleConversation(
       `the reply ${JSON.stringify(text)}`,
       async () => (await this.replies().filter({ hasText: containing(text) }).count()) > 0,
     );
@@ -684,7 +690,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async expectError(text: string): Promise<void> {
-    const settled = await this.settle(
+    const settled = await this.settleConversation(
       `a failure that mentions ${JSON.stringify(text)}`,
       async () => (await this.failureCards().filter({ hasText: containing(text) }).count()) > 0,
       [this.failureCards()],
@@ -741,7 +747,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async expectTranscript(text: string): Promise<void> {
-    const settled = await this.settle(`${JSON.stringify(text)} in the conversation`, async () => (await this.transcriptCount(text)) > 0);
+    const settled = await this.settleConversation(`${JSON.stringify(text)} in the conversation`, async () => (await this.transcriptCount(text)) > 0);
     if (settled === 'over') {
       throw new Error(`expectTranscript() did not find ${JSON.stringify(text)} in the conversation.\n${await this.describe()}`);
     }
@@ -1097,9 +1103,19 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const target = others[0]!.id;
     const prompt = firstPromptOf(title);
     await this.press('openSession()', `the session ${JSON.stringify(title)} in the sidebar`, this.sessionRow(target).locator(SESSION_TITLE));
-    await this.wait(`the conversation of the session ${JSON.stringify(title)} to show its first prompt`, async () =>
-      this.openSessionId() === target && (await this.userMessages(1, prompt).count()) > 0 && ((await this.idle()) || (await this.approvalShown())) ? true : undefined,
-    );
+    let cutOff = false;
+    const outcome = await this.wait(`the conversation of the session ${JSON.stringify(title)} to show its first prompt`, async () => {
+      if (this.openSessionId() !== target || !((await this.idle()) || (await this.approvalShown()))) return undefined;
+      if ((await this.userMessages(1, prompt).count()) > 0) return 'shown' as const;
+      const before = cutOff;
+      cutOff = await this.startCutOff();
+      return before && cutOff ? ('cut off' as const) : undefined;
+    });
+    if (outcome === 'cut off') {
+      throw new Error(
+        `openSession() opened ${JSON.stringify(title)}, but the conversation shows only its later part, without the first prompt ${JSON.stringify(prompt)}; keep the scenario's session short enough to fit.\n${await this.describe()}`,
+      );
+    }
     this.recalled = undefined;
   }
 
@@ -1441,6 +1457,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     return size;
   }
 
+  private async startCutOff(): Promise<boolean> {
+    const rows = this.conversation().locator(`:scope > ${ROW}`);
+    if ((await rows.count()) === 0) return false;
+    const first = this.conversation().locator(`xpath=./*[@role="listitem" and @aria-posinset="1"]`);
+    return (await first.count()) === 0 || (await this.page.getByRole('button', { name: LOAD_EARLIER, exact: true }).isVisible());
+  }
+
   private userRows(): Locator {
     return this.conversation()
       .locator(`:scope > ${ROW}`)
@@ -1655,11 +1678,16 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   private async pendingAsk(label: string): Promise<Ask | undefined> {
     let ask: Ask | undefined;
-    const settled = await this.settle(label, async () => {
-      ask = (await this.approvalShown()) ? 'approval' : (await this.questionShown()) ? 'question' : undefined;
+    const settled = await this.settleConversation(label, async () => {
+      ask = await this.askShown();
       return ask !== undefined;
     });
     return settled === 'over' ? undefined : ask;
+  }
+
+  private async askShown(): Promise<Ask | undefined> {
+    if (await this.approvalShown()) return 'approval';
+    return (await this.questionShown()) ? 'question' : undefined;
   }
 
   private async pendingApproval(verb: string): Promise<void> {
@@ -1713,11 +1741,16 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
   }
 
-  private settle(label: string, evidence: () => Promise<boolean>, watched: readonly Locator[] = []): Promise<'found' | 'over'> {
+  private settleConversation(label: string, evidence: () => Promise<boolean>, watched: readonly Locator[] = []): Promise<'found' | 'over'> {
+    const backgroundWork = this.page.locator(`.dock-workbar${SHOWN}`).getByRole('button', { name: BACKGROUND_WORK });
+    return this.settle(label, evidence, watched, async () => (await this.idle()) && (await backgroundWork.count()) === 0);
+  }
+
+  private settle(label: string, evidence: () => Promise<boolean>, watched: readonly Locator[] = [], quiet: () => Promise<boolean> = () => this.idle()): Promise<'found' | 'over'> {
     let settled: string | undefined;
     return this.wait(label, async () => {
       if (await evidence()) return 'found';
-      if (!(await this.idle())) {
+      if (!(await quiet())) {
         settled = undefined;
         return undefined;
       }

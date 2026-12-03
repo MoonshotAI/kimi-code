@@ -99,7 +99,7 @@ import { desktopServerSecret } from '../../../src/main/server/server-auth';
 
 describe('startDesktopServer', () => {
   function core(killTrackedProcessesSync = vi.fn()) {
-    return { accessor: { get: () => ({ ready: Promise.resolve(), shellPath: 'C:\\Git\\bin\\bash.exe', killTrackedProcessesSync }) } };
+    return { dispose: vi.fn(), accessor: { get: () => ({ ready: Promise.resolve(), shellPath: 'C:\\Git\\bin\\bash.exe', killTrackedProcessesSync }) } };
   }
 
   let exitListenersBefore: NodeJS.ExitListener[] = [];

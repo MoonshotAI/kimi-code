@@ -41,6 +41,11 @@
       "why": "AGENTS.md rules out sleep- and timeout-based synchronization in tests; this check freezes the existing fixed waits per test file so new code waits for a signal instead."
     },
     {
+      "run": "node scripts/checks/cache-check-optouts.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "Every engine test compares its requests with those of an agent resumed from its wire records, so a resume that breaks the prompt cache fails a test. Each skipResumeCheck() or expectResumeBreak() is a test where such a break goes unnoticed; this check freezes them per test file so a new one is deliberate and visible in review."
+    },
+    {
       "run": "node scripts/checks/legacy-e2e.mjs",
       "in": "package.json#scripts.lint",
       "why": "The old Desktop and TUI E2E directories no longer run on pull requests or main; this check freezes their test cases per file so a new case lands in tests/e2e, where it runs, instead of looking like coverage that nothing executes."
@@ -64,6 +69,11 @@
       "run": "node scripts/checks/e2e-readme.mjs",
       "in": "package.json#scripts.lint",
       "why": "Each scenario directory in tests/e2e has a README saying what every scenario guards, which pull request it came from and which assertions may change; this check fails when a directory has no README, a scenario is missing from its case table or listed without a file, a row names no source pull request, or the tests/e2e/README.md index misses a directory."
+    },
+    {
+      "run": "node scripts/checks/test-preset.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "Every Vitest project must load useIsolatedTestProcess() from testkit, which gives each test file an empty home, strips the developer's KIMI_*, GIT_*, credential and proxy variables, blocks connections that leave the machine and fails tests that only pass on retry; this check asks Vitest for every project, including packages without a config of their own, and fails on one whose setup files skip the preset unless test-preset.json lists it with a reason."
     },
     {
       "run": "pnpm run lint",

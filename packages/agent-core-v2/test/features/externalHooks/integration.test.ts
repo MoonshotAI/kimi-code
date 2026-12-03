@@ -18,12 +18,8 @@ import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import { appendContext, stubContextMemory } from '../../agent/contextMemory/stubs';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import {
-  HookDefSchema,
-  HOOKS_SECTION,
-  hooksFromToml,
-  hooksToToml,
-} from '#/features/externalHooks/configSection';
+import { HOOKS_SECTION } from '#/features/externalHooks/configSection';
+import { HookDefSchema, hooksFromToml, hooksToToml } from '#/features/externalHooks/hookConfig';
 import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
 import {
   AgentExternalHooksService,
