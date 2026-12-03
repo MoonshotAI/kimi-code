@@ -285,7 +285,7 @@ describe('worktree setup engine', () => {
     const root = await createRepo('branch-list');
     const commitAt = (branch: string, date: string) => {
       gitOutput(root, 'checkout', '-q', '-b', branch, 'main');
-      execFileSync('git', ['commit', '-q', '--allow-empty', '-m', branch], {
+      execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', branch], {
         cwd: root,
         env: {
           ...process.env,
