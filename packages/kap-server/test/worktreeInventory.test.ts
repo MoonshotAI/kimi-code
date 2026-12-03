@@ -665,6 +665,38 @@ describe('server-v2 worktree inventory', () => {
     expect(targetDuCalls).toBe(settledCalls + 1);
   });
 
+  it.skipIf(process.platform === 'win32')('falls back to walking when du cannot be spawned', async () => {
+    const { root } = await project('size-no-du');
+    const path = join(fixture.scratch, 'size-no-du-one');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'no-du-one', path);
+    await writeFile(join(path, 'payload.bin'), 'x'.repeat(4096));
+    const realSpawn = HostProcessService.prototype.spawn;
+    let targetDuCalls = 0;
+    const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+      this: HostProcessService,
+      command,
+      args,
+      options,
+    ) {
+      if (command !== 'du') return realSpawn.call(this, command, args, options);
+      if (options?.cwd === path) targetDuCalls += 1;
+      const error = new Error('spawn du ENOENT') as NodeJS.ErrnoException;
+      error.code = 'ENOENT';
+      throw error;
+    });
+    onTestFinished(() => {
+      spawnSpy.mockRestore();
+    });
+
+    await listWorktrees('?refresh=sizes');
+    await eventually(async () => {
+      const item = await listedAt(path);
+      expect(item?.size_status).toBe('ready');
+      expect(item?.size_bytes).toBeGreaterThanOrEqual(4096);
+    });
+    expect(targetDuCalls).toBe(1);
+  });
+
   it('keeps the ready size total as a lower bound when another worktree size fails', async () => {
     const { root } = await project('size-partial');
     const readyPath = join(fixture.scratch, 'size-partial-ready');

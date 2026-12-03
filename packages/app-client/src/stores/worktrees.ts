@@ -191,6 +191,11 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
     return fetchList(false);
   }
 
+  function revalidate(): Promise<boolean> {
+    if (sizeBackfillConsumers > 0) sizeBackfillEnabled = true;
+    return listInFlight ?? fetchList(false);
+  }
+
   function refreshSizes(): Promise<boolean> {
     if (sizeBackfillConsumers > 0) sizeBackfillEnabled = true;
     return fetchList(true);
@@ -198,11 +203,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
 
   function ensureLoaded(): Promise<boolean> {
     if (loaded.value && !sizesPending.value) return Promise.resolve(true);
-    if (listInFlight !== undefined) {
-      if (sizeBackfillConsumers > 0) sizeBackfillEnabled = true;
-      return listInFlight;
-    }
-    return load();
+    return revalidate();
   }
 
   async function checkDiskUsageReminder(): Promise<number | null> {
@@ -366,6 +367,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
     shouldRemindDiskUsage,
     sizesPending,
     load,
+    revalidate,
     refreshSizes,
     stopSizeBackfill,
     acquireSizeBackfill,

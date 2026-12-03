@@ -170,7 +170,7 @@ let releaseSizeBackfill: (() => void) | null = null;
 
 onMounted(() => {
   releaseSizeBackfill = store.acquireSizeBackfill();
-  void (store.loaded ? store.load() : store.ensureLoaded()).then(() => {
+  void (store.loaded ? store.revalidate() : store.ensureLoaded()).then(() => {
     store.markDiskUsageReminded();
     mountRefreshSettled.value = true;
   });

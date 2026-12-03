@@ -59,11 +59,12 @@ function mount(options: {
   store.removals = options.removals ?? [];
   store.deletedSessionTitles = options.deleted ?? {};
   const load = vi.spyOn(store, 'load').mockImplementation(options.load ?? (async () => true));
+  const revalidate = vi.spyOn(store, 'revalidate').mockImplementation(options.load ?? (async () => true));
   const ensureLoaded = vi.spyOn(store, 'ensureLoaded').mockResolvedValue(true);
   const refreshSizes = vi.spyOn(store, 'refreshSizes').mockResolvedValue(true);
   const markReminded = vi.spyOn(store, 'markDiskUsageReminded');
   rendered = render(WorktreesPanel, { onOpenSession: openSession });
-  return { store, load, ensureLoaded, refreshSizes, markReminded };
+  return { store, load, revalidate, ensureLoaded, refreshSizes, markReminded };
 }
 
 const view = () => within(rendered.host);
@@ -203,10 +204,11 @@ describe('Worktrees settings page', () => {
   });
 
   it('refreshes an already loaded list when the page opens again', async () => {
-    const { ensureLoaded, load } = mount();
+    const { ensureLoaded, load, revalidate } = mount();
     await settle();
 
-    expect(load).toHaveBeenCalledOnce();
+    expect(revalidate).toHaveBeenCalledOnce();
+    expect(load).not.toHaveBeenCalled();
     expect(ensureLoaded).not.toHaveBeenCalled();
   });
 

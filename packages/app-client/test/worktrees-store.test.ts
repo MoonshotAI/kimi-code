@@ -560,6 +560,34 @@ describe('worktree disk reminder', () => {
     release();
   });
 
+  it('shares an in-flight poll on revalidate and fetches again once idle', async () => {
+    vi.useFakeTimers();
+    const poll = Promise.withResolvers<WorktreeList>();
+    api.listWorktrees
+      .mockResolvedValueOnce({ items: [item('a', { sizeBytes: undefined, sizeStatus: 'measuring' })] })
+      .mockReturnValueOnce(poll.promise)
+      .mockResolvedValueOnce(list([item('a')], GB));
+    const store = await loadedStore();
+    const release = store.acquireSizeBackfill();
+
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+
+    const first = store.revalidate();
+    const second = store.revalidate();
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+
+    poll.resolve({ items: [item('a', { sizeBytes: 6 * GB, sizeStatus: 'ready' })], totalSizeBytes: 6 * GB });
+    expect(await first).toBe(true);
+    expect(await second).toBe(true);
+    expect(store.totalSizeBytes).toBe(6 * GB);
+
+    await store.revalidate();
+    expect(api.listWorktrees).toHaveBeenCalledTimes(3);
+    expect(store.totalSizeBytes).toBe(GB);
+    release();
+  });
+
   it('preserves the reminded level when failed measurements make the total a partial lower bound', async () => {
     storage.set(STORAGE_KEYS.worktreeDiskRemindedLevel, '6');
     api.listWorktrees.mockResolvedValueOnce(

@@ -269,6 +269,42 @@ describe('CreateEnvironmentPicker', () => {
     });
   });
 
+  it('shares an in-flight reminder poll when the settings panel mounts', async () => {
+    vi.useFakeTimers();
+    const poll = Promise.withResolvers<WorktreeList>();
+    api.listWorktrees
+      .mockResolvedValueOnce({ items: [appWorktree('a', { sizeStatus: 'measuring' })] })
+      .mockReturnValueOnce(poll.promise)
+      .mockRejectedValueOnce(new Error('duplicate failed'));
+    await mountOpen();
+    option('worktree').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+
+    const panel = render(WorktreesPanel);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+    panel.unmount();
+    await vi.advanceTimersByTimeAsync(0);
+
+    poll.resolve({
+      items: [appWorktree('a', { sizeBytes: 6 * GB, sizeStatus: 'ready' })],
+      totalSizeBytes: 6 * GB,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+    expect(worktreesStore().loadError).toBeNull();
+    expect(worktreesStore().totalSizeBytes).toBe(6 * GB);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatchObject({
+      title: msg('worktreeCreate.disk.reminder', { size: '6.0 GB' }),
+    });
+  });
+
   it('reminds about disk usage from ready sizes after another worktree size scan fails', async () => {
     vi.useFakeTimers();
     api.listWorktrees

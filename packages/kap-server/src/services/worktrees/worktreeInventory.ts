@@ -159,6 +159,7 @@ async function walkSize(directory: string, signal?: AbortSignal): Promise<number
 async function directorySize(directory: string, signal?: AbortSignal): Promise<number> {
   if (process.platform !== 'win32') {
     const du = await runCommand('du', ['-sk', directory], { cwd: directory, timeoutMs: DU_TIMEOUT_MS, signal });
+    if (du.spawnError !== undefined) return walkSize(directory, signal);
     if (du.exitCode !== 0) throw new Error(du.output.trim() || `du exited with ${String(du.exitCode)}`);
     const kilobytes = Number.parseInt(du.stdout, 10);
     if (!Number.isFinite(kilobytes)) throw new Error(`unexpected du output: ${du.stdout}`);
