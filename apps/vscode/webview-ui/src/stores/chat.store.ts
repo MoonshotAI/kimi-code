@@ -1,3 +1,4 @@
+import { v4 as randomUUID } from 'uuid';
 import { produce } from 'immer';
 import type { StatusUpdate, ContentPart, QuestionRequest, ToolResult } from 'shared/legacy-sdk';
 import type { UIStreamEvent } from 'shared/types';
@@ -460,7 +461,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   enqueue: (content, model) => {
     set((s) => ({
-      queue: [...s.queue, { id: crypto.randomUUID(), content, model }],
+      queue: [...s.queue, { id: randomUUID(), content, model }],
     }));
   },
 

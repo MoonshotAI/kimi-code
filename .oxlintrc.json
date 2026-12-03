@@ -13,7 +13,11 @@
     "promise",
     "node"
   ],
+  "jsPlugins": [
+    "./scripts/no-crypto-random-uuid-lint-plugin.mjs"
+  ],
   "rules": {
+    "kimi/no-crypto-random-uuid": "error",
     "eslint/no-useless-return": "off",
     "eslint/no-shadow": "off",
     "eslint/eqeqeq": "error",
@@ -225,6 +229,21 @@
         // or `adopt(undefined)`), and `--fix` then strips the argument,
         // producing TS2554. Keep explicit `undefined` in those call sites.
         "unicorn/no-useless-undefined": "off"
+      }
+    },
+    {
+      // Node-only packages: kosong is the CLI provider layer, the
+      // agent-core-v2 requester bases run inside the Node engine, and
+      // session-import runs in the CLI. None of them is ever loaded in a
+      // browser, so crypto.randomUUID is not the insecure-context hazard the
+      // rule targets. Replacing their calls with uuid v4 stays a follow-up.
+      "files": [
+        "packages/kosong/**/*.ts",
+        "packages/agent-core-v2/src/human/llm/requester/bases/**/*.ts",
+        "packages/session-import/**/*.ts"
+      ],
+      "rules": {
+        "kimi/no-crypto-random-uuid": "off"
       }
     },
     {
