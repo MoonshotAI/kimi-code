@@ -64,7 +64,7 @@
     "jsdom": "26.1.0",
     "lint-staged": "16.4.0",
     "oxc-parser": "0.159.0",
-    "oxlint": "1.94.0",
+    "oxlint": "1.96.0",
     "pkg-pr-new": "0.0.75",
     "pngjs": "7.0.0",
     "publint": "0.3.18",
