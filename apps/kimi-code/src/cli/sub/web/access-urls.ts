@@ -75,6 +75,7 @@ export function allowedHostUrls(
   port: number,
   allowedHosts: readonly string[] | undefined,
   networkAddresses?: NetworkAddress[],
+  token?: string,
 ): string[] {
   if (allowedHosts === undefined || allowedHosts.length === 0) return [];
   const seen = new Set<string>();
@@ -108,7 +109,7 @@ export function allowedHostUrls(
     const origin = allowedHostOrigin(canonical, port);
     if (origin === undefined) continue;
     mark(canonical);
-    urls.push(buildOpenableUrl(origin, undefined));
+    urls.push(buildOpenableUrl(origin, token));
   }
   return urls;
 }
@@ -136,7 +137,7 @@ export function accessUrlLines(
   } else {
     lines.push({ label: 'URL:      ', url: buildOpenableUrl(hostOrigin(host, port), token) });
   }
-  for (const url of allowedHostUrls(host, port, allowedHosts, addrs)) {
+  for (const url of allowedHostUrls(host, port, allowedHosts, addrs, token)) {
     lines.push({ label: 'Allowed:  ', url });
   }
   return lines;

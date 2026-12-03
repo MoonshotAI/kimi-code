@@ -55,9 +55,10 @@ export function formatRemoteControlOutput(options: RemoteControlOutputOptions): 
   const [localBase, localFrag] = splitTokenFragment(
     buildOpenableUrl(options.localOrigin, options.localServerToken),
   );
-  const allowedLines = (options.allowedUrls ?? []).map(
-    (allowedUrl) => `  ${label('Allowed:  ')}${accent(allowedUrl)}`,
-  );
+  const allowedLines = (options.allowedUrls ?? []).map((allowedUrl) => {
+    const [base, frag] = splitTokenFragment(allowedUrl);
+    return `  ${label('Allowed:  ')}${accent(base)}${frag === '' ? '' : dim(frag)}`;
+  });
   return [
     '',
     `  ${title('Kimi Remote Control ready')}  ${muted(getVersion())}`,

@@ -144,6 +144,38 @@ describe('handleWebCommand', () => {
     writeSpy.mockRestore();
   });
 
+  it('prints KIMI_CODE_ALLOWED_HOSTS URLs with #token= in the /web startup banner', async () => {
+    vi.stubEnv('KIMI_CODE_ALLOWED_HOSTS', 'tui.example.com, .example.org, 127.0.0.1');
+    mocks.tryResolveServerToken.mockReturnValue('tok-1');
+    const writeSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    mocks.startServerForeground.mockImplementation(
+      async (_options: unknown, hooks: { onReady?: (origin: string) => void }) => {
+        hooks.onReady?.('http://127.0.0.1:58627');
+      },
+    );
+    const host = makeHost();
+
+    try {
+      await handleWebCommand(host);
+      const task = host.setExitForegroundTask.mock.calls[0]![0] as (
+        exitCode: number,
+      ) => Promise<void>;
+      await task(0);
+
+      const written = writeSpy.mock.calls
+        .map((call) => String(call[0]))
+        .join('')
+        .replaceAll(/\u001B\[[0-9;]*m/g, '');
+      expect(written).toContain('  Local:    http://127.0.0.1:58627/#token=tok-1\n');
+      expect(written).toContain('  Allowed:  http://tui.example.com:58627/#token=tok-1\n');
+      expect(written).not.toContain('.example.org:58627');
+      expect(written.match(/Allowed:/g)).toHaveLength(1);
+    } finally {
+      writeSpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('reports malformed KIMI_CODE_ALLOWED_HOSTS to stderr and exits instead of rejecting the exit task', async () => {
     vi.stubEnv('KIMI_CODE_ALLOWED_HOSTS', 'dev..example.com');
     let stderr = '';
@@ -323,9 +355,8 @@ describe('handleRemoteControlCommand', () => {
       await task();
 
       const written = writeSpy.mock.calls.map((call) => String(call[0])).join('');
-      expect(written).toContain('  Allowed:  http://rc.example.com:58627/\n');
+      expect(written).toContain('  Allowed:  http://rc.example.com:58627/#token=local-server-token\n');
       expect(written).not.toContain('.example.org:58627');
-      expect(written).not.toContain('rc.example.com:58627/#token=');
       expect(written.indexOf('Local UI:')).toBeLessThan(written.indexOf('Allowed:'));
     } finally {
       writeSpy.mockRestore();

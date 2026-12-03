@@ -220,7 +220,7 @@ export function formatJsonBootLine(
   const wsProtocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = `${wsProtocol}//${url.host}/api/v1/ws`;
   const port = portSuffix === '' ? (url.protocol === 'https:' ? 443 : 80) : Number(portSuffix.slice(1));
-  const allowedUrls = allowedHostUrls(opts.host ?? rawHost, port, opts.allowedHosts, []);
+  const allowedUrls = allowedHostUrls(opts.host ?? rawHost, port, opts.allowedHosts, [], token);
   return `${JSON.stringify({
     origin: normalizedOrigin,
     ws_url: wsUrl,
@@ -330,6 +330,7 @@ export async function handleWebCommand(
               Number(origin.slice(origin.lastIndexOf(':') + 1)),
               parsed.allowedHosts,
               [],
+              token,
             ),
           }),
         );
@@ -355,6 +356,7 @@ export async function handleWebCommand(
                 Number(origin.slice(origin.lastIndexOf(':') + 1)),
                 parsed.allowedHosts,
                 [],
+                token,
               ),
             ),
       );

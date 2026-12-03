@@ -1,9 +1,11 @@
+import chalk, { Chalk } from 'chalk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   formatRemoteControlOutput,
   formatRemoteControlStatus,
 } from '#/cli/sub/web/remote-control';
+import { darkColors } from '#/tui/theme/colors';
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -56,22 +58,44 @@ describe('Remote Control output', () => {
     expect(output).not.toContain('Manage devices');
   });
 
-  it('lists concrete allowed URLs without tokens after Local UI', () => {
+  it('lists concrete allowed URLs with dimmed #token= fragments after Local UI', () => {
     vi.stubEnv('FORCE_HYPERLINK', '0');
-    const output = formatRemoteControlOutput({
-      ...outputOptions,
-      allowedUrls: ['http://dev.example.com:1234/', 'http://[2001:db8::10]:1234/'],
-    });
-    const plain = output.replaceAll(/\u001B\[[0-9;]*m/g, '');
-    expect(plain).toContain(
-      '  Local UI: http://127.0.0.1:1234/#token=example-token (LAN: --host)\n',
-    );
-    expect(plain).toContain('  Allowed:  http://dev.example.com:1234/\n');
-    expect(plain).toContain('  Allowed:  http://[2001:db8::10]:1234/\n');
-    expect(plain).not.toContain('dev.example.com:1234/#token=');
-    expect(plain.indexOf('Local UI:')).toBeLessThan(plain.indexOf('Allowed:'));
-    expect(plain.indexOf('Allowed:')).toBeLessThan(plain.indexOf('Logs: off'));
-    expect(formatRemoteControlOutput(outputOptions)).not.toContain('Allowed:');
+    const previousChalkLevel = chalk.level;
+    chalk.level = 3;
+
+    try {
+      const output = formatRemoteControlOutput({
+        ...outputOptions,
+        allowedUrls: [
+          'http://dev.example.com:1234/#token=example-token',
+          'http://[2001:db8::10]:1234/#token=example-token',
+        ],
+      });
+      const plain = output.replaceAll(/\u001B\[[0-9;]*m/g, '');
+      expect(plain).toContain(
+        '  Local UI: http://127.0.0.1:1234/#token=example-token (LAN: --host)\n',
+      );
+      expect(plain).toContain('  Allowed:  http://dev.example.com:1234/#token=example-token\n');
+      expect(plain).toContain('  Allowed:  http://[2001:db8::10]:1234/#token=example-token\n');
+      expect(plain.indexOf('Local UI:')).toBeLessThan(plain.indexOf('Allowed:'));
+      expect(plain.indexOf('Allowed:')).toBeLessThan(plain.indexOf('Logs: off'));
+      expect(formatRemoteControlOutput(outputOptions)).not.toContain('Allowed:');
+
+      const color = new Chalk({ level: 3 });
+      expect(output).toContain(
+        color.hex(darkColors.accent)('http://dev.example.com:1234/') +
+          color.hex(darkColors.textDim)('#token=example-token'),
+      );
+
+      const withoutToken = formatRemoteControlOutput({
+        ...outputOptions,
+        allowedUrls: ['http://dev.example.com:1234/'],
+      }).replaceAll(/\u001B\[[0-9;]*m/g, '');
+      expect(withoutToken).toContain('  Allowed:  http://dev.example.com:1234/\n');
+      expect(withoutToken).not.toContain('dev.example.com:1234/#token=');
+    } finally {
+      chalk.level = previousChalkLevel;
+    }
   });
 
   it('formats relay and device lifecycle states', () => {

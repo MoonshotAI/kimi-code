@@ -105,6 +105,7 @@ export async function handleRemoteControlCommand(host: SlashCommandHost): Promis
                 Number(origin.slice(origin.lastIndexOf(':') + 1)),
                 options.allowedHosts,
                 [],
+                token,
               ),
             }),
           );

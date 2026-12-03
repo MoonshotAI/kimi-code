@@ -329,7 +329,7 @@ describe('`kimi web` allowed hosts', () => {
     vi.unstubAllEnvs();
   });
 
-  it('prints aligned Allowed URLs without tokens for concrete --allowed-host entries', async () => {
+  it('prints aligned Allowed URLs with #token= for concrete --allowed-host entries when auth is enabled', async () => {
     const { handleWebCommand } = await import('#/cli/sub/web/run');
     const { runner, calls } = makeRunner('http://127.0.0.1:58628');
     const { stdout, stderr, readStdout } = makeIo();
@@ -356,14 +356,32 @@ describe('`kimi web` allowed hosts', () => {
     ]);
     const plain = stripAnsi(readStdout());
     expect(plain).toContain('  Local:    http://127.0.0.1:58628/#token=tok-secret\n');
-    expect(plain).toContain('  Allowed:  http://devbox.example.internal:58628/\n');
-    expect(plain).toContain('  Allowed:  http://[2001:db8::10]:58628/\n');
+    expect(plain).toContain('  Allowed:  http://devbox.example.internal:58628/#token=tok-secret\n');
+    expect(plain).toContain('  Allowed:  http://[2001:db8::10]:58628/#token=tok-secret\n');
     expect(plain).not.toContain('.example.com:58628');
-    expect(plain).not.toContain('devbox.example.internal:58628/#token=');
-    expect(plain).not.toContain('[2001:db8::10]:58628/#token=');
     expect(plain).toContain('  Token:    tok-secret\n');
     expect(plain.indexOf('Local:')).toBeLessThan(plain.indexOf('Allowed:'));
-    expect(plain.indexOf('Allowed:')).toBeLessThan(plain.indexOf('Logs:'));
+    expect(plain.indexOf('Allowed:')).toBeLessThan(plain.indexOf('Token:'));
+  });
+
+  it('dims the #token= fragment on Allowed banner lines just like Local and Network', async () => {
+    const { formatReadyBanner } = await import('#/cli/sub/web/run');
+    const previousChalkLevel = chalk.level;
+    chalk.level = 3;
+
+    try {
+      const out = formatReadyBanner('http://127.0.0.1:58627', '127.0.0.1', {
+        token: 'tok-secret',
+        allowedHosts: ['dev.example.com'],
+      });
+      const color = new Chalk({ level: 3 });
+      expect(out).toContain(
+        color.hex(darkColors.accent)('http://dev.example.com:58627/') +
+          color.hex(darkColors.textDim)('#token=tok-secret'),
+      );
+    } finally {
+      chalk.level = previousChalkLevel;
+    }
   });
 
   it('merges KIMI_CODE_ALLOWED_HOSTS with --allowed-host in the banner', async () => {
@@ -374,7 +392,13 @@ describe('`kimi web` allowed hosts', () => {
 
     await handleWebCommand(
       { port: '58627', allowedHost: ['cli.example.com'], open: false },
-      { startServerForeground: runner, openUrl: vi.fn(), stdout, stderr },
+      {
+        startServerForeground: runner,
+        resolveToken: () => 'tok',
+        openUrl: vi.fn(),
+        stdout,
+        stderr,
+      },
     );
 
     expect(calls.options?.allowedHosts).toEqual([
@@ -383,13 +407,13 @@ describe('`kimi web` allowed hosts', () => {
       'cli.example.com',
     ]);
     const plain = stripAnsi(readStdout());
-    expect(plain).toContain('  Allowed:  http://env.example.com:58627/\n');
-    expect(plain).toContain('  Allowed:  http://cli.example.com:58627/\n');
+    expect(plain).toContain('  Allowed:  http://env.example.com:58627/#token=tok\n');
+    expect(plain).toContain('  Allowed:  http://cli.example.com:58627/#token=tok\n');
     expect(plain.indexOf('env.example.com')).toBeLessThan(plain.indexOf('cli.example.com'));
     expect(plain).not.toContain('wild.example.com');
   });
 
-  it('prints Allowed URLs without a token section when auth is bypassed', async () => {
+  it('prints Allowed URLs without #token= or a token section when auth is bypassed', async () => {
     const { handleWebCommand } = await import('#/cli/sub/web/run');
     const { runner } = makeRunner();
     const { stdout, stderr, readStdout } = makeIo();
@@ -429,6 +453,7 @@ describe('`kimi web` allowed hosts', () => {
       },
       {
         startServerForeground: runner,
+        resolveToken: () => 'tok',
         networkAddresses: [{ address: '192.0.2.66', family: 'IPv4' }],
         openUrl: vi.fn(),
         stdout,
@@ -437,10 +462,12 @@ describe('`kimi web` allowed hosts', () => {
     );
 
     const plain = stripAnsi(readStdout());
-    expect(plain).toContain('  Local:    http://localhost:58627/\n');
-    expect(plain).toContain('  Network:  http://192.0.2.66:58627/\n');
+    expect(plain).toContain('  Local:    http://localhost:58627/#token=tok\n');
+    expect(plain).toContain('  Network:  http://192.0.2.66:58627/#token=tok\n');
     expect(plain).not.toContain('Allowed:');
-    expect(plain).toContain('  Network:  http://192.0.2.66:58627/\n  Logs:');
+    expect(plain).toContain(
+      '  Network:  http://192.0.2.66:58627/#token=tok\n\n  Token:    tok\n\n  Logs:',
+    );
   });
 
   it('keeps the banner byte-for-byte identical when no allowed hosts are configured', async () => {
@@ -620,9 +647,8 @@ describe('`kimi web` opens the browser', () => {
       ]);
       const plain = stripAnsi(readStdout());
       expect(plain).toContain('  Local UI: http://127.0.0.1:58628/#token=tok (LAN: --host)\n');
-      expect(plain).toContain('  Allowed:  http://dev.example.com:58628/\n');
+      expect(plain).toContain('  Allowed:  http://dev.example.com:58628/#token=tok\n');
       expect(plain).not.toContain('.example.org:58628');
-      expect(plain).not.toContain('dev.example.com:58628/#token=');
       expect(plain.indexOf('Local UI:')).toBeLessThan(plain.indexOf('Allowed:'));
     } finally {
       vi.unstubAllEnvs();
@@ -936,9 +962,39 @@ describe('`kimi web` option threading', () => {
     const plain = stripAnsi(readStdout());
     expect(plain).toBe(
       'Kimi server: http://127.0.0.1:58627/#token=tok\n' +
-        'Allowed:     http://dev.example.com:58627/\n' +
-        'Allowed:     http://[2001:db8::10]:58627/\n',
+        'Allowed:     http://dev.example.com:58627/#token=tok\n' +
+        'Allowed:     http://[2001:db8::10]:58627/#token=tok\n',
     );
+  });
+
+  it('omits #token= from one-line ready output when auth is bypassed', async () => {
+    const { handleWebCommand } = await import('#/cli/sub/web/run');
+    const { runner } = makeRunner();
+    const { stdout, stderr, readStdout } = makeIo();
+
+    await handleWebCommand(
+      {
+        port: '58627',
+        logLevel: 'info',
+        allowedHost: ['dev.example.com'],
+        dangerousBypassAuth: true,
+        open: false,
+      },
+      {
+        startServerForeground: runner,
+        resolveToken: () => 'tok',
+        openUrl: vi.fn(),
+        stdout,
+        stderr,
+      },
+    );
+
+    const plain = stripAnsi(readStdout());
+    expect(plain).toContain(
+      'Kimi server: http://127.0.0.1:58627/\n' +
+        'Allowed:     http://dev.example.com:58627/\n',
+    );
+    expect(plain).not.toContain('#token=');
   });
 
   it('keeps interface allowed-host URLs in one-line ready output when binding a wildcard host', async () => {
@@ -967,7 +1023,7 @@ describe('`kimi web` option threading', () => {
     const plain = stripAnsi(readStdout());
     expect(plain).toBe(
       'Kimi server: http://0.0.0.0:58627/#token=tok\n' +
-        'Allowed:     http://192.0.2.66:58627/\n',
+        'Allowed:     http://192.0.2.66:58627/#token=tok\n',
     );
   });
 
@@ -1426,38 +1482,80 @@ describe('accessUrlLines', () => {
           { address: '192.0.2.66', family: 'IPv4' },
           { address: '2001:db8::1', family: 'IPv6' },
         ],
+        'tok',
       ),
-    ).toEqual(['http://dev.example.com:58627/', 'http://[2001:db8::2]:58627/']);
+    ).toEqual([
+      'http://dev.example.com:58627/#token=tok',
+      'http://[2001:db8::2]:58627/#token=tok',
+    ]);
   });
 
   it('strips optional ports from allowed hosts before formatting URLs', async () => {
     const { allowedHostUrls } = await import('#/cli/sub/web/access-urls');
     expect(
-      allowedHostUrls('127.0.0.1', 58627, [
-        'Dev.Example.com:8080',
-        'dev.example.com.',
-        '192.0.2.99:9000',
-        '[2001:0db8:0:0:0:0:0:10]:443',
-      ]),
+      allowedHostUrls(
+        '127.0.0.1',
+        58627,
+        [
+          'Dev.Example.com:8080',
+          'dev.example.com.',
+          '192.0.2.99:9000',
+          '[2001:0db8:0:0:0:0:0:10]:443',
+        ],
+        [],
+        'tok',
+      ),
     ).toEqual([
-      'http://dev.example.com:58627/',
-      'http://192.0.2.99:58627/',
-      'http://[2001:db8::10]:58627/',
+      'http://dev.example.com:58627/#token=tok',
+      'http://192.0.2.99:58627/#token=tok',
+      'http://[2001:db8::10]:58627/#token=tok',
     ]);
+  });
+
+  it('appends #token= only after strict origin validation and omits it when token is undefined', async () => {
+    const { allowedHostUrls } = await import('#/cli/sub/web/access-urls');
+    const withToken = allowedHostUrls(
+      '127.0.0.1',
+      58627,
+      ['dev.example@attacker.example', 'dev.example.com', '2001:db8::10'],
+      [],
+      'tok-secret',
+    );
+    expect(withToken).toEqual([
+      'http://dev.example.com:58627/#token=tok-secret',
+      'http://[2001:db8::10]:58627/#token=tok-secret',
+    ]);
+    for (const href of withToken) {
+      const parsed = new URL(href);
+      expect(parsed.username).toBe('');
+      expect(parsed.password).toBe('');
+      expect(parsed.hash).toBe('#token=tok-secret');
+    }
+    expect(new URL(withToken[0]!).hostname).toBe('dev.example.com');
+    expect(new URL(withToken[1]!).hostname).toBe('[2001:db8::10]');
+    expect(
+      allowedHostUrls('127.0.0.1', 58627, ['dev.example.com'], [], undefined),
+    ).toEqual(['http://dev.example.com:58627/']);
   });
 
   it('skips unspecified listener addresses in allowed hosts', async () => {
     const { allowedHostUrls, accessUrlLines } = await import('#/cli/sub/web/access-urls');
     expect(
-      allowedHostUrls('127.0.0.1', 58627, [
-        '0.0.0.0',
-        '0.0.0.0:443',
-        '::',
-        '[::]:443',
-        '0:0:0:0:0:0:0:0',
-        'dev.example.com',
-      ]),
-    ).toEqual(['http://dev.example.com:58627/']);
+      allowedHostUrls(
+        '127.0.0.1',
+        58627,
+        [
+          '0.0.0.0',
+          '0.0.0.0:443',
+          '::',
+          '[::]:443',
+          '0:0:0:0:0:0:0:0',
+          'dev.example.com',
+        ],
+        [],
+        'tok',
+      ),
+    ).toEqual(['http://dev.example.com:58627/#token=tok']);
     expect(accessUrlLines('127.0.0.1', 58627, 'tok', [], ['0.0.0.0', '[::]'])).toEqual([
       { label: 'Local:    ', url: 'http://127.0.0.1:58627/#token=tok' },
     ]);
@@ -1481,15 +1579,17 @@ describe('accessUrlLines', () => {
       'foo|bar.example',
       '..',
     ];
-    expect(allowedHostUrls('127.0.0.1', 58627, [...invalid, 'dev.example.com'])).toEqual([
-      'http://dev.example.com:58627/',
-    ]);
+    expect(
+      allowedHostUrls('127.0.0.1', 58627, [...invalid, 'dev.example.com'], [], 'tok'),
+    ).toEqual(['http://dev.example.com:58627/#token=tok']);
     expect(accessUrlLines('127.0.0.1', 58627, 'tok', [], invalid)).toEqual([
       { label: 'Local:    ', url: 'http://127.0.0.1:58627/#token=tok' },
     ]);
-    expect(allowedHostUrls('127.0.0.1', 80, ['Dev.Example.com.', '2001:db8::2'])).toEqual([
-      'http://dev.example.com:80/',
-      'http://[2001:db8::2]:80/',
+    expect(
+      allowedHostUrls('127.0.0.1', 80, ['Dev.Example.com.', '2001:db8::2'], [], 'tok'),
+    ).toEqual([
+      'http://dev.example.com:80/#token=tok',
+      'http://[2001:db8::2]:80/#token=tok',
     ]);
   });
 
@@ -1497,7 +1597,7 @@ describe('accessUrlLines', () => {
     const { accessUrlLines } = await import('#/cli/sub/web/access-urls');
     expect(accessUrlLines('192.0.2.66', 58627, 'tok', [], ['192.0.2.66', '::1'])).toEqual([
       { label: 'URL:      ', url: 'http://192.0.2.66:58627/#token=tok' },
-      { label: 'Allowed:  ', url: 'http://[::1]:58627/' },
+      { label: 'Allowed:  ', url: 'http://[::1]:58627/#token=tok' },
     ]);
   });
 
@@ -1851,16 +1951,23 @@ describe('kimi web --json', () => {
 
     const lines = io.readStdout().trim().split('\n');
     expect(lines).toHaveLength(1);
-    const parsed = JSON.parse(lines[0]!) as Record<string, unknown>;
+    const parsed = JSON.parse(lines[0]!) as {
+      origin: string;
+      ws_url: string;
+      token: string;
+      kimi_agent_protocol_version: string;
+      allowed_urls: string[];
+    };
+    expect(parsed.token.length).toBeGreaterThan(20);
     expect(parsed).toEqual({
       origin: 'http://127.0.0.1:49124',
       ws_url: 'ws://127.0.0.1:49124/api/v1/ws',
-      token: expect.any(String),
+      token: parsed.token,
       kimi_agent_protocol_version: '1.0.0',
       allowed_urls: [
-        'http://env.example.com:49124/',
-        'http://dev.example.com:49124/',
-        'http://[2001:db8::5]:49124/',
+        `http://env.example.com:49124/#token=${parsed.token}`,
+        `http://dev.example.com:49124/#token=${parsed.token}`,
+        `http://[2001:db8::5]:49124/#token=${parsed.token}`,
       ],
     });
   });
@@ -1910,10 +2017,14 @@ describe('kimi web --json', () => {
       },
     );
 
-    const parsed = JSON.parse(io.readStdout()) as Record<string, unknown>;
+    const parsed = JSON.parse(io.readStdout()) as {
+      origin: string;
+      token: string;
+      allowed_urls: string[];
+    };
     expect(parsed).toMatchObject({
       origin: 'http://127.0.0.1:49126',
-      allowed_urls: ['http://192.0.2.66:49126/'],
+      allowed_urls: [`http://192.0.2.66:49126/#token=${parsed.token}`],
     });
   });
 
