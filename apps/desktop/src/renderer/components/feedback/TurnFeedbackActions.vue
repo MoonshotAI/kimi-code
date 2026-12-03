@@ -35,7 +35,6 @@ onBeforeUnmount(() => {
       size="sm"
       :label="t(activeRating === 'up' ? 'feedback.undoUp' : 'feedback.up')"
       :tooltip="t(activeRating === 'up' ? 'feedback.undoUp' : 'feedback.up')"
-      tooltip-arrow
       :pressed="activeRating === 'up'"
       :disabled="pending"
       @pointerenter="prefetchForm"
@@ -50,7 +49,6 @@ onBeforeUnmount(() => {
       size="sm"
       :label="t(activeRating === 'down' ? 'feedback.undoDown' : 'feedback.down')"
       :tooltip="open ? undefined : t(activeRating === 'down' ? 'feedback.undoDown' : 'feedback.down')"
-      tooltip-arrow
       :pressed="activeRating === 'down'"
       :aria-expanded="open"
       :aria-controls="open ? popoverId : undefined"
@@ -84,13 +82,17 @@ onBeforeUnmount(() => {
   gap: 2px;
 }
 .feedback-actions .ui-icon-button {
-  width: 20px;
-  height: 20px;
+  width: var(--icon-button-xs);
+  height: var(--icon-button-xs);
   border: 0;
-  border-radius: var(--radius-sm);
-  color: var(--color-send-bg);
+  border-radius: var(--radius-xs);
 }
-.feedback-actions .ui-icon-button[aria-pressed='true'] {
+.feedback-actions .ui-icon-button:hover:not(:disabled) {
+  background: var(--color-hover);
+  color: var(--color-accent);
+}
+.feedback-actions .ui-icon-button[aria-pressed='true'],
+.feedback-actions .ui-icon-button[aria-pressed='true']:hover:not(:disabled) {
   background: color-mix(in srgb, var(--color-accent) 10%, transparent);
   color: var(--color-accent);
 }
