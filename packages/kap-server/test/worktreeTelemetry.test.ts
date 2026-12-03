@@ -7,11 +7,11 @@ import {
   ITelemetryService,
   type TelemetryAppenderRecord,
 } from '@moonshot-ai/agent-core-v2';
-import { gitOutput } from '@moonshot-ai/testkit/fixtures';
 import { describe, expect, it, onTestFinished } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import type { Session } from '../src/protocol/session';
+import { commit, git } from './helpers/gitRepo';
 import { eventually, useWorktreeServer } from './helpers/worktreeServer';
 
 describe('server-v2 worktree telemetry', () => {
@@ -43,7 +43,7 @@ describe('server-v2 worktree telemetry', () => {
     await fixture.server.core.accessor.get(ISessionManager).resume(worktreeSession.id);
 
     const external = join(fixture.scratch, 'started-external');
-    gitOutput(root, 'worktree', 'add', '-q', '--detach', external);
+    git(root, 'worktree', 'add', '-q', '--detach', external);
     const externalWs = await post<{ id: string }>('/workspaces', { root: external });
     const externalSession = await post<Session>('/sessions', { workspace_id: externalWs.data.id });
     expect(externalSession.code).toBe(0);
@@ -90,8 +90,8 @@ describe('server-v2 worktree telemetry', () => {
     await writeFile(join(root, '.gitignore'), '.env.private\n');
     await writeFile(join(root, '.worktreeinclude'), '.env.private\n');
     await writeFile(join(root, '.env.private'), 'SECRET=classified\n');
-    gitOutput(root, 'add', '.gitignore', '.worktreeinclude');
-    gitOutput(root, 'commit', '-q', '-m', 'include config');
+    git(root, 'add', '.gitignore', '.worktreeinclude');
+    commit(root, 'include config');
 
     const session = await settledWorktree(workspaceId, { include_local_changes: true });
     expect(session.worktree?.setup.status).toBe('ready');
@@ -212,8 +212,8 @@ describe('server-v2 worktree telemetry', () => {
     const second = await settledWorktree(workspaceId);
     const firstPath = first.worktree!.path!;
     await writeFile(join(firstPath, 'dirty-secret.txt'), 'dirty\n');
-    gitOutput(firstPath, 'add', 'dirty-secret.txt');
-    gitOutput(firstPath, 'commit', '-q', '-m', 'unpushed secret work');
+    git(firstPath, 'add', 'dirty-secret.txt');
+    commit(firstPath, 'unpushed secret work');
     await writeFile(join(firstPath, 'uncommitted-secret.txt'), 'uncommitted\n');
     await closeSessionById(fixture.server.core.accessor, first.id);
 
