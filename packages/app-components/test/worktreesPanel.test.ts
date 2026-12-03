@@ -172,6 +172,61 @@ describe('Worktrees settings page', () => {
     expect(total.parentElement!.querySelector('[data-icon="alert-triangle"]')).not.toBeNull();
   });
 
+  it('shows calculating placeholders while sizes are pending and swaps in measured sizes', async () => {
+    const pending = worktree('demo', {
+      workspaceId: 'ws-demo',
+      workspaceName: 'kimi-worktree-demo',
+      sizeBytes: undefined,
+      sizeStatus: 'measuring',
+      sessions: [sessionRef('s-demo', 'Reply hello')],
+    });
+    const { store } = mount({ items: [pending] });
+
+    expect(textOf(projectToggle('kimi-worktree-demo'))).toBe(
+      `kimi-worktree-demo ${msg('worktreeManage.projectSummary', { n: 1 })} · ${msg('worktreeManage.sizeCalculating')}`,
+    );
+    expect(view().getByText(msg('worktreeManage.totalCalculating'))).toBeTruthy();
+
+    await expandProject('kimi-worktree-demo');
+    expect(textOf(row('demo'))).toContain(msg('worktreeManage.sizeCalculating'));
+
+    store.items = [{ ...pending, sizeBytes: 60 * MB, sizeStatus: 'ready' }];
+    store.totalSizeBytes = 60 * MB;
+    await nextTick();
+
+    expect(textOf(projectToggle('kimi-worktree-demo'))).toBe(
+      `kimi-worktree-demo ${msg('worktreeManage.projectSummary', { n: 1 })} · 60 MB`,
+    );
+    expect(textOf(row('demo'))).toContain('60 MB');
+    expect(view().getByText(msg('worktreeManage.total', { size: '60 MB' }))).toBeTruthy();
+  });
+
+  it('shows unknown size when measurement fails without a perpetual calculating state', async () => {
+    mount({
+      items: [
+        worktree('demo', {
+          workspaceId: 'ws-demo',
+          workspaceName: 'kimi-worktree-demo',
+          sizeBytes: undefined,
+          sizeStatus: 'failed',
+        }),
+      ],
+    });
+
+    expect(textOf(projectToggle('kimi-worktree-demo'))).toContain(msg('worktreeManage.sizeUnknown'));
+    expect(view().queryByText(msg('worktreeManage.totalCalculating'))).toBeNull();
+
+    await expandProject('kimi-worktree-demo');
+    expect(textOf(row('demo'))).toContain(msg('worktreeManage.sizeUnknown'));
+  });
+
+  it('stops background size polling when the panel unmounts', () => {
+    const stop = vi.spyOn(worktreesStore(), 'stopSizeBackfill');
+    mount();
+    rendered.unmount();
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
   it.each<[string, { title: string; label?: string; notes: string[]; open: boolean; deletable: boolean }]>([
     ['demo', { title: 'Reply hello', notes: ['kimi/demo', '60 MB'], open: true, deletable: true }],
     [

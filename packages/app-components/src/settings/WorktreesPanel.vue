@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Button, Checkbox, Icon, IconButton, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import { WORKTREE_DISK_REMINDER_THRESHOLD_BYTES } from '@moonshot-ai/app-core/lib';
 import { useWorktreeManageDialogs } from '@moonshot-ai/app-client/composables';
-import { formatWorktreeSize, worktreeManageRow, type WorktreeManageRow } from '@moonshot-ai/app-client/lib';
+import { formatWorktreeSize, worktreeManageRow, worktreeSizePending, type WorktreeManageRow } from '@moonshot-ai/app-client/lib';
 import { worktreesStore } from '@moonshot-ai/app-client/stores';
 import ManageWorktreeRow from '../worktree/ManageWorktreeRow.vue';
 
@@ -35,7 +35,11 @@ const groups = computed<GroupView[]>(() =>
     const rows = group.items.map((item) =>
       worktreeManageRow(item, store.removalFor(item.path), store.deletedSessionTitles[item.path]),
     );
-    const size = formatWorktreeSize(group.sizeBytes);
+    const size = group.items.some(worktreeSizePending)
+      ? t('worktreeManage.sizeCalculating')
+      : group.items.some((item) => item.sizeStatus === 'failed')
+        ? t('worktreeManage.sizeUnknown')
+        : formatWorktreeSize(group.sizeBytes);
     const count = t('worktreeManage.projectSummary', { n: rows.length });
     return {
       key: group.key,
@@ -55,6 +59,9 @@ const reminder = computed(
 );
 
 const totalText = computed(() => {
+  if (store.totalSizeBytes === undefined) {
+    return store.sizesPending ? t('worktreeManage.totalCalculating') : '';
+  }
   const size = formatWorktreeSize(store.totalSizeBytes);
   if (size === '') return '';
   return t(reminder.value ? 'worktreeManage.totalReminder' : 'worktreeManage.total', { size });
@@ -127,6 +134,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  store.stopSizeBackfill();
   if (viewedFailures.size > 0) store.dismissRemovals([...viewedFailures], ['failed']);
 });
 </script>

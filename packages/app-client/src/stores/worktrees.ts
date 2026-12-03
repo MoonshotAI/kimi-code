@@ -17,6 +17,7 @@ import {
   type WorktreeProjectGroup,
 } from '@moonshot-ai/app-core/lib';
 import { getClientApi } from '../client/api';
+import { worktreeSizePending } from '../lib/worktreeManage';
 import { clientPinia } from './pinia';
 
 export type WorktreeRemovalState = 'waiting' | 'deleting' | 'deleted' | 'failed';
@@ -80,6 +81,8 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
     shouldRemindWorktreeDisk(totalSizeBytes.value, lastRemindedLevel.value),
   );
 
+  const sizesPending = computed<boolean>(() => items.value.some(worktreeSizePending));
+
   function setRemindedLevel(level: number): void {
     if (level === lastRemindedLevel.value) return;
     lastRemindedLevel.value = level;
@@ -104,14 +107,19 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
   function scheduleSizeBackfill(continuing: boolean): void {
     cancelSizeBackfill();
     if (!continuing) sizeBackfillAttempts = 0;
-    if (!items.value.some((item) => item.sizeBytes === undefined)) return;
-    if (sizeBackfillAttempts >= WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS) return;
+    if (!items.value.some(worktreeSizePending)) return;
+    const hasExplicitStatus = items.value.some((item) => item.sizeStatus !== undefined);
+    if (!hasExplicitStatus && sizeBackfillAttempts >= WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS) return;
     sizeBackfillAttempts += 1;
     sizeBackfillTimer = setTimeout(() => {
       sizeBackfillTimer = undefined;
       if (refreshingSizes.value) return;
       void fetchList(false, true);
     }, WORKTREE_SIZE_BACKFILL_DELAY_MS);
+  }
+
+  function stopSizeBackfill(): void {
+    cancelSizeBackfill();
   }
 
   function fetchList(refreshSizes: boolean, backfill = false): Promise<boolean> {
@@ -305,8 +313,10 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
     deletedSessionTitles,
     lastRemindedLevel,
     shouldRemindDiskUsage,
+    sizesPending,
     load,
     refreshSizes,
+    stopSizeBackfill,
     ensureLoaded,
     inspect,
     enqueueRemovals,

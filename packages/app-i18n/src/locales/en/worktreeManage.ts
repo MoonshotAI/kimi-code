@@ -3,6 +3,9 @@ export default {
   title: 'Created Worktrees',
   total: 'Total: {size}.',
   totalReminder: 'Total: {size}. Consider deleting Worktrees you no longer need to free up space.',
+  totalCalculating: 'Calculating disk usage…',
+  sizeCalculating: 'Calculating…',
+  sizeUnknown: 'Size unknown',
   batchDelete: 'Batch Delete',
   batchDeleteTip:
     'Select Worktrees to delete ({n} can be deleted). Deleting removes the Worktree directory, and uncommitted changes in it are lost.',
