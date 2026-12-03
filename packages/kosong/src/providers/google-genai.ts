@@ -4,6 +4,8 @@
  * shared kosong contract layer instead; this class is kept for the standalone
  * `createProvider` surface and its tests.
  */
+import { randomUUID } from 'node:crypto';
+
 import { ApiError as GoogleApiError, GoogleGenAI as GenAIClient } from '@google/genai';
 
 import {
@@ -651,8 +653,8 @@ export class GoogleGenAIStreamedMessage implements StreamedMessage {
           // different turns both became `AgentSwarm_0` and the web client
           // merged their member lists into one card. Append entropy so ids
           // stay unique across the whole session.
-          const id_ = (fc['id'] as string) ?? crypto.randomUUID();
-          const toolCallId = `${name}_${id_}_${crypto.randomUUID().replaceAll('-', '').slice(0, 8)}`;
+          const id_ = (fc['id'] as string) ?? randomUUID();
+          const toolCallId = `${name}_${id_}_${randomUUID().replaceAll('-', '').slice(0, 8)}`;
           const thoughtSigB64 = p['thoughtSignature'] ?? p['thought_signature'];
           const toolCall: ToolCall = {
             type: 'function',

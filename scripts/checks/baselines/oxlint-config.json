@@ -86,19 +86,6 @@
     {
       "env": null,
       "files": [
-        "packages/kosong/**/*.ts",
-        "packages/agent-core-v2/src/human/llm/requester/bases/**/*.ts",
-        "packages/session-import/**/*.ts"
-      ],
-      "globals": null,
-      "plugins": null,
-      "rules": {
-        "kimi/no-crypto-random-uuid": "allow"
-      }
-    },
-    {
-      "env": null,
-      "files": [
         "packages/kosong/src/providers/**/*.ts"
       ],
       "globals": null,

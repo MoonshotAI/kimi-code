@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import type OpenAI from 'openai';
 
 import type { LlmRemoteErrorMessage } from '#/llm/errors';
@@ -167,7 +169,7 @@ function requireFunctionCallName(item: { name?: string }): string {
 }
 
 function functionCallId(callId: string | undefined): string {
-  return callId === undefined || callId.length === 0 ? crypto.randomUUID() : callId;
+  return callId === undefined || callId.length === 0 ? randomUUID() : callId;
 }
 
 function formatResponsesErrorEvent(

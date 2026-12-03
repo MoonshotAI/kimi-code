@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import OpenAI, {
   APIConnectionError as RawOpenAISDKConnectionError,
   APIConnectionTimeoutError as RawOpenAISDKConnectionTimeoutError,
@@ -233,7 +235,7 @@ export function createOpenAIFormat(log?: LlmLogger): OpenAIProtocolFormat {
             return [
               {
                 type: 'function',
-                id: toolCall.id ?? crypto.randomUUID(),
+                id: toolCall.id ?? randomUUID(),
                 name: functionName,
                 arguments: functionArguments ?? null,
               },
@@ -267,7 +269,7 @@ export function createOpenAIFormat(log?: LlmLogger): OpenAIProtocolFormat {
           return [
             {
               type: 'function',
-              id: buffered.id ?? toolCall.id ?? crypto.randomUUID(),
+              id: buffered.id ?? toolCall.id ?? randomUUID(),
               name: functionName,
               arguments: initialArguments,
               _streamIndex: streamIndex,

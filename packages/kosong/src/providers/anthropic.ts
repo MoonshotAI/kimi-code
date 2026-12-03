@@ -4,6 +4,8 @@
  * kosong contract layer instead; this class is kept for the standalone
  * `createProvider` surface and its tests.
  */
+import { randomUUID } from 'node:crypto';
+
 import Anthropic, {
   APIError as AnthropicAPIError,
   APIConnectionError as AnthropicConnectionError,
@@ -803,7 +805,7 @@ class AnthropicStreamedMessage implements StreamedMessage {
         case 'tool_use':
           parts.push({
             type: 'function',
-            id: block.id ?? crypto.randomUUID(),
+            id: block.id ?? randomUUID(),
             name: block.name ?? '',
             arguments: block.input !== undefined ? JSON.stringify(block.input) : null,
           } satisfies ToolCall);

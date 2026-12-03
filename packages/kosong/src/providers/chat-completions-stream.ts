@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import type { StreamedMessagePart, ToolCall } from '#/message';
 
 export interface ChatCompletionStreamToolFunctionDelta {
@@ -45,7 +47,7 @@ export function convertChatCompletionStreamToolCall(
       return [
         {
           type: 'function',
-          id: toolCall.id ?? crypto.randomUUID(),
+          id: toolCall.id ?? randomUUID(),
           name: functionName,
           arguments: functionArguments ?? null,
         } satisfies ToolCall,
@@ -85,7 +87,7 @@ export function convertChatCompletionStreamToolCall(
 
     const toolCallHeader: ToolCall = {
       type: 'function',
-      id: buffered.id ?? toolCall.id ?? crypto.randomUUID(),
+      id: buffered.id ?? toolCall.id ?? randomUUID(),
       name: functionName,
       arguments: initialArguments,
       _streamIndex: streamIndex,

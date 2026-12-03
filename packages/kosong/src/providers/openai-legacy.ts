@@ -4,6 +4,8 @@
  * providers built from the shared kosong contract layer instead; this class
  * is kept for the standalone `createProvider` surface and its tests.
  */
+import { randomUUID } from 'node:crypto';
+
 import OpenAI from 'openai';
 
 /**
@@ -23,12 +25,12 @@ import type {
   ResponseFormat,
   StreamedMessage,
   ThinkingEffort,
+  ToolCallIdPolicy,
 } from '#/provider';
 import type { Tool } from '#/tool';
 import type { TokenUsage } from '#/usage';
 
 import { createSharedFetch } from '../http/undici-agent';
-import type { ToolCallIdPolicy } from '../provider';
 import {
   convertChatCompletionStreamToolCall,
   type BufferedChatCompletionToolCall,
@@ -435,7 +437,7 @@ export class OpenAILegacyStreamedMessage implements StreamedMessage {
         if (!isFunctionToolCall(toolCall)) continue;
         yield {
           type: 'function',
-          id: toolCall.id || crypto.randomUUID(),
+          id: toolCall.id || randomUUID(),
           name: toolCall.function.name,
           arguments: toolCall.function.arguments,
         } satisfies ToolCall;

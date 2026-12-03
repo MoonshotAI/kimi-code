@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import {
   ApiError as RawGoogleGenAISDKApiError,
   type GenerateContentParameters,
@@ -143,8 +145,8 @@ function extractChunkParts(response: Record<string, unknown>): StreamedMessagePa
         const name = fc['name'] as string;
         if (!name) continue;
         const rawId = typeof fc['id'] === 'string' && fc['id'].length > 0 ? fc['id'] : undefined;
-        const id_ = rawId ?? crypto.randomUUID();
-        const toolCallId = `${name}_${id_}_${crypto.randomUUID().replaceAll('-', '').slice(0, 8)}`;
+        const id_ = rawId ?? randomUUID();
+        const toolCallId = `${name}_${id_}_${randomUUID().replaceAll('-', '').slice(0, 8)}`;
         const toolCall: ToolCall = {
           type: 'function',
           id: toolCallId,

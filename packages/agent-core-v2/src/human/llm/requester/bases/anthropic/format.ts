@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import Anthropic, {
   APIConnectionError as RawAnthropicSDKConnectionError,
   APIConnectionTimeoutError as RawAnthropicSDKConnectionTimeoutError,
@@ -266,7 +268,7 @@ export function createAnthropicFormat(): ProtocolFormat<AnthropicRawStreamEvent>
           if (block.type === 'tool_use') {
             sink.onDelta({
               type: 'function',
-              id: block.id ?? crypto.randomUUID(),
+              id: block.id ?? randomUUID(),
               name: block.name ?? '',
               arguments: '',
               _streamIndex: index,

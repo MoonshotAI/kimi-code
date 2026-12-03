@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { chmod, copyFile, link, lstat, mkdir, open, unlink } from 'node:fs/promises';
 import { isAbsolute, join, resolve, win32 } from 'node:path';
@@ -134,7 +135,7 @@ export async function writeAttachmentFile(
     await chmod(destination, 0o700);
     const digest = new Bun.CryptoHasher('sha256');
     const chunks = bytes instanceof Uint8Array ? [bytes] : bytes;
-    const temporaryPath = join(destination, `.import-${crypto.randomUUID()}.tmp`);
+    const temporaryPath = join(destination, `.import-${randomUUID()}.tmp`);
     const handle = await open(
       temporaryPath,
       constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,

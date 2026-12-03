@@ -232,21 +232,6 @@
       }
     },
     {
-      // Node-only packages: kosong is the CLI provider layer, the
-      // agent-core-v2 requester bases run inside the Node engine, and
-      // session-import runs in the CLI. None of them is ever loaded in a
-      // browser, so crypto.randomUUID is not the insecure-context hazard the
-      // rule targets. Replacing their calls with uuid v4 stays a follow-up.
-      "files": [
-        "packages/kosong/**/*.ts",
-        "packages/agent-core-v2/src/human/llm/requester/bases/**/*.ts",
-        "packages/session-import/**/*.ts"
-      ],
-      "rules": {
-        "kimi/no-crypto-random-uuid": "off"
-      }
-    },
-    {
       "files": [
         "packages/kosong/src/providers/**/*.ts"
       ],

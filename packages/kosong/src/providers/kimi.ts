@@ -4,6 +4,8 @@
  * kosong contract layer instead; this class is kept for the standalone
  * `createProvider` surface and its tests.
  */
+import { randomUUID } from 'node:crypto';
+
 import OpenAI from 'openai';
 
 import { KIMI_OPEN_PLATFORM_API_BASE_GLOBAL } from '@moonshot-ai/runtime-shared';
@@ -346,7 +348,7 @@ class KimiStreamedMessage implements StreamedMessage {
         if (!isFunctionToolCall(toolCall)) continue;
         yield {
           type: 'function',
-          id: toolCall.id || crypto.randomUUID(),
+          id: toolCall.id || randomUUID(),
           name: toolCall.function.name,
           arguments: toolCall.function.arguments,
         } satisfies ToolCall;
