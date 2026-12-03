@@ -408,3 +408,15 @@ describe('fake Remote Control relay', () => {
     expect(() => relay.verify()).not.toThrow();
   });
 });
+
+describe('fake Kimi services: plugin marketplace', () => {
+  it('records a catalog request and answers that no catalog is published', async () => {
+    const services = track(createKimiServices());
+
+    const response = await services.fetch(`${services.baseUrl}/plugins/marketplace`);
+
+    expect(response.status).toBe(404);
+    expect(services.requests().map((request) => request.endpoint)).toEqual(['plugin-marketplace']);
+    expect(() => services.verify()).not.toThrow();
+  });
+});

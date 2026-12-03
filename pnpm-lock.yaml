@@ -1200,6 +1200,9 @@ importers:
       '@copilotkit/aimock':
         specifier: 1.47.0
         version: 1.47.0(vitest@4.1.4)
+      '@moonshot-ai/testkit':
+        specifier: workspace:^
+        version: link:../testkit
       pino:
         specifier: ^9.5.0
         version: 9.14.0
