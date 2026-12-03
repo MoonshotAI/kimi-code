@@ -569,9 +569,18 @@ describe('SecondaryModelSettings provider all-models', () => {
     expect(menuOption('Kimi K2').disabled).toBe(true);
 
     const highspeedRow = modelRow('Kimi Highspeed');
-    expect(highspeedRow.textContent).toContain('随全部模型选中');
-    expect(highspeedRow.querySelector('button[aria-label="移除"]')).toBeNull();
-    expect(modelRow('Kimi K2').querySelector('button[aria-label="移除"]')).toBeNull();
+    const highspeedRemove = highspeedRow.querySelector<HTMLButtonElement>('button[aria-label="移除"]')!;
+    expect(highspeedRemove.getAttribute('aria-disabled')).toBe('true');
+    expect(highspeedRemove.classList.contains('is-unavailable')).toBe(true);
+    expect(modelRow('Kimi K2').querySelector('button[aria-label="移除"]')?.getAttribute('aria-disabled')).toBe('true');
+    expect(modelRow('Plain Model').querySelector('button[aria-label="移除"]')?.getAttribute('aria-disabled')).toBe(
+      'false',
+    );
+
+    const beforeClickCount = updates.length;
+    highspeedRemove.click();
+    await nextTick();
+    expect(updates).toHaveLength(beforeClickCount);
 
     trigger().click();
     await nextTick();
@@ -591,11 +600,27 @@ describe('SecondaryModelSettings provider all-models', () => {
 
     await openDropdown();
     menuOption('全部模型', 0).click();
+    await vi.waitFor(() => {
+      expect(useConfirmDialog().current.value?.title).toBe('移除「Kimi 订阅」的全部模型？');
+    });
+    useConfirmDialog().settle(false);
     await nextTick();
-    expect(useConfirmDialog().current.value).toBeNull();
     expect(updates.at(-1)).toEqual({
       followMain: true,
-      models: { 'acme/plain': '备用模型' },
+      providers: ['managed:kimi-code'],
+      models: { 'acme/plain': '备用模型', 'kimi/highspeed': '快速任务' },
+    });
+
+    menuOption('全部模型', 0).click();
+    await vi.waitFor(() => {
+      expect(useConfirmDialog().current.value).not.toBeNull();
+    });
+    useConfirmDialog().settle(true);
+    await vi.waitFor(() => {
+      expect(updates.at(-1)).toEqual({
+        followMain: true,
+        models: { 'acme/plain': '备用模型' },
+      });
     });
     expect(menuOption('Kimi Highspeed').disabled).toBe(false);
     expect(menuOption('Kimi Highspeed').getAttribute('aria-selected')).toBe('false');
@@ -603,6 +628,23 @@ describe('SecondaryModelSettings provider all-models', () => {
     expect(Array.from(host.querySelectorAll('.sm-model-row .sm-name'), (el) => el.textContent)).not.toContain(
       'Kimi Highspeed',
     );
+  });
+
+  it('removes a provider group without confirmation when none of its models have descriptions', async () => {
+    mount({
+      followMain: true,
+      providers: ['managed:kimi-code'],
+      models: { 'acme/plain': '备用模型' },
+    });
+    await openDropdown();
+    menuOption('全部模型', 0).click();
+    await nextTick();
+
+    expect(useConfirmDialog().current.value).toBeNull();
+    expect(updates.at(-1)).toEqual({
+      followMain: true,
+      models: { 'acme/plain': '备用模型' },
+    });
   });
 
   it('drops legacy default_model when selecting all models of a provider', async () => {
@@ -634,8 +676,28 @@ describe('SecondaryModelSettings provider all-models', () => {
     await nextTick();
 
     expect(host.querySelectorAll('.sm-model-row .sm-name')).toHaveLength(4);
-    expect(modelRow('Kimi New').textContent).toContain('随全部模型选中');
+    expect(modelRow('Kimi New').querySelector('button[aria-label="移除"]')?.getAttribute('aria-disabled')).toBe('true');
     expect(updates).toHaveLength(0);
+  });
+
+  it('explains why removal is locked when hovering the disabled remove button', async () => {
+    vi.useFakeTimers();
+    try {
+      mount({ followMain: true, providers: ['managed:kimi-code'] });
+      await nextTick();
+      document.dispatchEvent(pointerEvent('pointermove', 0, 0));
+      document.dispatchEvent(pointerEvent('pointermove', 10, 10));
+
+      const removeBtn = modelRow('Kimi Highspeed').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!;
+      removeBtn.dispatchEvent(pointerEvent('pointermove', 24, 24));
+      await vi.advanceTimersByTimeAsync(300);
+
+      expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain(
+        '已勾选该供应商的「全部模型」，取消后可单独移除',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('allows unchecking follow-main when providers are selected', async () => {

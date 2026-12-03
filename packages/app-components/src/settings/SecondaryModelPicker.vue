@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, Menu } from '@moonshot-ai/app-ui';
+import { Checkbox, Icon, Menu } from '@moonshot-ai/app-ui';
 import { providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { modelsStore } from '@moonshot-ai/app-client/stores';
 
@@ -233,17 +233,17 @@ onUnmounted(() => {
             class="sm-picker__option"
             :class="{
               'is-selected': followMain,
-              'is-active': activeIndex === 0,
-              'is-kb-active': activeIndex === 0,
+              'is-active': !followDisabled && activeIndex === 0,
+              'is-kb-active': !followDisabled && activeIndex === 0,
             }"
             type="button"
             role="option"
             :aria-selected="followMain"
             :disabled="followDisabled"
-            @mouseenter="activeIndex = 0"
+            @mouseenter="!followDisabled && (activeIndex = 0)"
             @click="activate(FOLLOW_ID)"
           >
-            <span class="sm-picker__checkbox" aria-hidden="true"><Icon name="check" size="sm" /></span>
+            <Checkbox :model-value="followMain" decorative />
             <span class="sm-picker__option-label">{{ t('settings.secondaryModelFollowMain') }}</span>
           </button>
           <div class="sm-picker__divider" role="separator" />
@@ -263,7 +263,7 @@ onUnmounted(() => {
               @mouseenter="activeIndex = optionIds.indexOf(`${PROVIDER_PREFIX}${group.provider}`)"
               @click="activate(`${PROVIDER_PREFIX}${group.provider}`)"
             >
-              <span class="sm-picker__checkbox" aria-hidden="true"><Icon name="check" size="sm" /></span>
+              <Checkbox :model-value="allProviderSet.has(group.provider)" decorative />
               <span class="sm-picker__option-label">{{ t('settings.secondaryModelAllProviderModels') }}</span>
             </button>
             <button
@@ -272,17 +272,17 @@ onUnmounted(() => {
               class="sm-picker__option"
               :class="{
                 'is-selected': isSelected(option.id),
-                'is-active': activeIndex === optionIds.indexOf(option.id),
-                'is-kb-active': activeIndex === optionIds.indexOf(option.id),
+                'is-active': !isDisabled(option.id) && activeIndex === optionIds.indexOf(option.id),
+                'is-kb-active': !isDisabled(option.id) && activeIndex === optionIds.indexOf(option.id),
               }"
               type="button"
               role="option"
               :aria-selected="isSelected(option.id)"
               :disabled="isDisabled(option.id)"
-              @mouseenter="activeIndex = optionIds.indexOf(option.id)"
+              @mouseenter="!isDisabled(option.id) && (activeIndex = optionIds.indexOf(option.id))"
               @click="activate(option.id)"
             >
-              <span class="sm-picker__checkbox" aria-hidden="true"><Icon name="check" size="sm" /></span>
+              <Checkbox :model-value="isSelected(option.id)" decorative />
               <span class="sm-picker__option-label">{{ option.label }}</span>
             </button>
           </template>
@@ -388,36 +388,14 @@ onUnmounted(() => {
 .sm-picker__option.is-active { background: var(--color-hover); color: var(--color-text-strong); }
 .sm-picker__option:focus,
 .sm-picker__option:focus-visible { outline: none; }
-.sm-picker__option:disabled { background: transparent; color: var(--color-text); cursor: default; }
+.sm-picker__option:disabled { opacity: 0.5; cursor: not-allowed; }
 .sm-picker__option-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sm-picker__checkbox {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  flex: none;
-  border: 1px solid var(--color-line-strong);
-  border-radius: var(--radius-xs);
-  background: var(--color-surface-raised);
-  color: transparent;
-  transition: background var(--duration-base) var(--ease-out),
-    border-color var(--duration-base) var(--ease-out);
-}
-.sm-picker__checkbox :deep(svg) { width: 11px; height: 11px; }
-.sm-picker__option.is-selected .sm-picker__checkbox {
-  border-color: var(--color-accent);
-  background: var(--color-accent);
-  color: var(--color-text-on-accent);
-}
-.sm-picker__option:disabled.is-selected .sm-picker__checkbox { opacity: 0.7; }
 .sm-picker__option--all .sm-picker__option-label {
-  color: var(--color-text-muted);
   font-weight: var(--weight-medium);
 }
 </style>

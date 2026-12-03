@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
@@ -108,6 +110,8 @@ describe('SecondaryModelPicker multi-select', () => {
 
     const follow = option('跟随主模型');
     expect(follow.disabled).toBe(true);
+    expect(follow.classList.contains('is-active')).toBe(false);
+    expect(follow.classList.contains('is-kb-active')).toBe(false);
     follow.click();
     await nextTick();
     expect(followToggles).toBe(0);
@@ -156,6 +160,9 @@ describe('SecondaryModelPicker multi-select', () => {
     expect(option('Alpha').getAttribute('aria-selected')).toBe('true');
     expect(option('Beta').disabled).toBe(true);
 
+    option('Alpha').dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+    await nextTick();
+    expect(option('Alpha').classList.contains('is-active')).toBe(false);
     option('Alpha').click();
     await nextTick();
     expect(modelToggles).toEqual([]);
@@ -165,5 +172,11 @@ describe('SecondaryModelPicker multi-select', () => {
 
     await key('End');
     expect(all.classList.contains('is-kb-active')).toBe(true);
+  });
+
+  it('uses whole-row disabled dimming and primary label contrast on All models', () => {
+    const source = readFileSync(resolve(__dirname, '../src/settings/SecondaryModelPicker.vue'), 'utf8');
+    expect(source).toMatch(/\.sm-picker__option:disabled\s*\{\s*opacity:\s*0\.5;\s*cursor:\s*not-allowed;\s*\}/);
+    expect(source).not.toMatch(/\.sm-picker__option--all[\s\S]*?--color-text-muted/);
   });
 });

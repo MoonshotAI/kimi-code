@@ -193,6 +193,18 @@ async function onToggleProvider(provider: string): Promise<void> {
       await confirmAndResetPool();
       return;
     }
+    if (hasGroupDescription(groupIds)) {
+      const confirmed = await confirm({
+        title: t('settings.secondaryModelClearProviderTitle', {
+          provider: providerDisplayName(provider, t, providerCatalog.providers),
+        }),
+        message: t('settings.secondaryModelClearProviderMessage'),
+        confirmLabel: t('settings.secondaryModelRemove'),
+        cancelLabel: t('common.cancel'),
+        variant: 'danger',
+      });
+      if (!confirmed) return;
+    }
     if (editingDescAlias.value !== null && groupIds.has(editingDescAlias.value)) {
       editingDescAlias.value = null;
     }
@@ -229,6 +241,15 @@ function onToggleModel(alias: string): void {
   }
   items.value = [...items.value, { alias, description: '', effort: '' }];
   emitSelection();
+}
+
+function hasGroupDescription(groupIds: ReadonlySet<string>): boolean {
+  return (
+    items.value.some((item) => groupIds.has(item.alias) && item.description.trim().length > 0) ||
+    (editingDescAlias.value !== null &&
+      groupIds.has(editingDescAlias.value) &&
+      descDraft.value.trim().length > 0)
+  );
 }
 
 function hasUnsavedOrSavedMetadata(): boolean {
@@ -467,15 +488,18 @@ onBeforeUnmount(() => {
                 >
                   <Icon name="pencil" size="sm" />
                 </IconButton>
-                <span v-if="item.providerLocked" class="hint sm-follow-tag">
-                  {{ t('settings.secondaryModelProviderLocked') }}
-                </span>
                 <IconButton
-                  v-else
+                  class="sm-remove"
+                  :class="{ 'is-unavailable': item.providerLocked === true }"
                   size="sm"
                   tone="danger"
                   :label="t('settings.secondaryModelRemove')"
-                  :tooltip="t('settings.secondaryModelRemove')"
+                  :tooltip="
+                    item.providerLocked
+                      ? t('settings.secondaryModelProviderLocked')
+                      : t('settings.secondaryModelRemove')
+                  "
+                  :aria-disabled="item.providerLocked === true"
                   @click="removeModel(item.alias)"
                 >
                   <Icon name="close" size="sm" />
@@ -698,6 +722,13 @@ onBeforeUnmount(() => {
 .sm-no-thinking {
   padding: 0 var(--space-1);
   white-space: nowrap;
+}
+.sm-remove.is-unavailable,
+.sm-remove.is-unavailable:hover {
+  opacity: 0.5;
+  cursor: not-allowed;
+  background: transparent;
+  color: var(--color-text-muted);
 }
 .sm-second {
   width: 100%;
