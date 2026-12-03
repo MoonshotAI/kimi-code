@@ -31,7 +31,7 @@ export const PermissionRuleSchema = z.object({
   decision: PermissionRuleDecisionSchema,
   scope: PermissionRuleScopeSchema.default('user'),
   pattern: z.string().min(1).refine(isValidPermissionPattern, {
-    message: 'Invalid permission rule pattern',
+    error: 'Invalid permission rule pattern',
   }),
   reason: z.string().optional(),
 });
