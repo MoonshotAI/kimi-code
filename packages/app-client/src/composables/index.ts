@@ -51,4 +51,5 @@ export * from './usePinnedOrdering';
 export * from './useWarningActions';
 export * from './useWorkspaceFiles';
 export * from './useFileDiffs';
+export * from './useWorkspaceTrustActions';
 export * from './useWorktreeManageDialogs';
