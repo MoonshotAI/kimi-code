@@ -45,6 +45,8 @@ export interface SessionIndexProjectorDeps {
   readonly log: ILogService;
   readonly sessionsScope: string;
   readonly primaryByWorkspace: () => Promise<Readonly<Record<string, string>>>;
+  readonly isSafeBucket?: (workspaceId: string) => boolean;
+  readonly isSafeEntry?: (workspaceId: string, sessionId: string) => boolean;
 }
 
 export interface ProjectionResult {
@@ -193,10 +195,12 @@ export class SessionIndexProjector {
     const workspaceSignals: Record<string, number> = {};
     let signalsComplete = true;
     for (const workspaceId of workspaceIds) {
+      if (this.deps.isSafeBucket?.(workspaceId) === false) continue;
       const signal = await storage.mtime(sessionsScope, workspaceId);
       if (signal === undefined) signalsComplete = false;
       else workspaceSignals[workspaceId] = signal;
       for (const sessionId of await listSessionIds(storage, sessionsScope, workspaceId)) {
+        if (this.deps.isSafeEntry?.(workspaceId, sessionId) === false) continue;
         authoritative.set(sessionId, workspaceId);
       }
     }
@@ -321,10 +325,13 @@ export class SessionIndexProjector {
     let signalsComplete = true;
     let sourceSessionCount = 0;
     for (const workspaceId of await listProjectIds(storage, sessionsScope)) {
+      if (this.deps.isSafeBucket?.(workspaceId) === false) continue;
       const signal = await storage.mtime(sessionsScope, workspaceId);
       if (signal === undefined) signalsComplete = false;
       else workspaceSignals[workspaceId] = signal;
-      const sessionIds = await listSessionIds(storage, sessionsScope, workspaceId);
+      const sessionIds = (await listSessionIds(storage, sessionsScope, workspaceId)).filter(
+        (sessionId) => this.deps.isSafeEntry?.(workspaceId, sessionId) !== false,
+      );
       sourceSessionCount += sessionIds.length;
       const checks = await mapBounded(sessionIds, STAT_CONCURRENCY, async (sessionId) => {
         const cached = cache.get(sessionId);

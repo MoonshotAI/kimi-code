@@ -741,6 +741,25 @@ describe('SessionManager closeIfIdle', () => {
     expect(fake.manager.get('session-1')).toBeDefined();
   });
 
+  it('rejects path-traversal custom IDs on create and fork before persistence with SESSION_ID_INVALID', async () => {
+    const fake = setup();
+    await expect(
+      fake.manager.create({ sessionId: '../evil', workDir: '/tmp' }),
+    ).rejects.toMatchObject({ code: 'session.id_invalid' });
+    await expect(
+      fake.manager.create({ sessionId: '..', workDir: '/tmp' }),
+    ).rejects.toMatchObject({ code: 'session.id_invalid' });
+    await expect(
+      fake.manager.create({ sessionId: 'a\\..\\b', workDir: '/tmp' }),
+    ).rejects.toMatchObject({ code: 'session.id_invalid' });
+    await expect(
+      fake.manager.fork({ sourceSessionId: 'session-1', newSessionId: '../evil' }),
+    ).rejects.toMatchObject({ code: 'session.id_invalid' });
+    await expect(
+      fake.manager.fork({ sourceSessionId: '../source', newSessionId: 'session-2' }),
+    ).rejects.toMatchObject({ code: 'session.id_invalid' });
+  });
+
   it('serializes a reclaim with a racing resume', async () => {
     const fake = setup();
     await create(fake);
