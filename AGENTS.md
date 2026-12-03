@@ -58,13 +58,13 @@
 | minidb | `pnpm --filter @moonshot-ai/minidb test` | 不在根目录的测试里，CI 也不跑 |
 | pi-tui | `pnpm --filter @moonshot-ai/pi-tui test` | 用的是 `node --test` |
 
-- 修 bug 要带修复前会失败的回归测试。选择能稳定复现故障、观察到对应契约的最小边界。模块公开接口能复现时就测该接口。跨层故障从真实入口验证：KAP 的行为用 `tests/scenarios`，用户在 TUI、Web、Desktop 或 ACP 编辑器里看得到的行为用 `tests/e2e`。覆盖同一 bug 的其他触发方式。
+- 修 bug 和做功能都按 [`tests/AGENTS.md`](tests/AGENTS.md)「测试放哪层」选层，并写进 PR 的 Tests 一节：修 bug 交修复前会失败的回归守卫，做功能交一条走正常路径的验收测试。选跨过实现代码、在依赖方看得到的边界上观察的最低一层；模块公开接口能复现时就测该接口，对引擎来说就是会话 RPC。`tests/e2e` 只放每个面各自实现的部分和宿主的接线，同一行为的其他触发方式放在能复现的最低一层。
 - 常规 PR 测试运行在 Linux。涉及桌面端等特定路径时还跑 Windows 专项测试。改动涉及路径、子进程、shell 或终端输入时，在 PR 里写明在哪些平台核对过、怎么核对的。
 - 只汇报你实际运行过的命令和结果。某项检查没法运行，就写「未验证」和原因；不要把已有的失败写成通过。
 
 ## 环境要求
 
-- **Node.js**：`>=24.15.0`（来自根 `package.json` 的 `engines`；`.nvmrc` 是 `24.15.0`，nvm / fnm / mise 用它选择推荐的最低版本）。
+- **Node.js**：`>=24.16.0`（来自根 `package.json` 的 `engines`；`.nvmrc` 是 `24.16.0`，nvm / fnm / mise 用它选择推荐的最低版本）。
 - **pnpm**：`10.33.0`（来自根 `package.json` 的 `packageManager`）。
 - Node 版本不满足时，`pnpm install` 会失败，因为 `.npmrc` 设置了 `engine-strict=true`。
 
@@ -120,8 +120,11 @@
 
 ## 实验特性
 
-- 还没公开的功能，放在实验开关后面。开关由环境变量驱动，默认关闭：`KIMI_CODE_EXPERIMENTAL_<NAME>` 控制单个开关，`KIMI_CODE_EXPERIMENTAL_FLAG` 打开全部。优先级是：单个开关的环境变量 > 配置里的 `[experimental]` > 总开关环境变量 > 开关的 `default`。正式发布时，把对应条目的 `default` 改成 `true`。
-  - `packages/agent-core-v2` 和 kap-server 的模块：没有集中的开关目录。在所属领域里用 `registerFlagDefinition` 在导入时声明开关，再用 `IFlagService.enabled(id)` 检查。
+- 还没公开的功能放在实验开关后面，未配置时一律默认关闭，注册结构不设 `default` 字段；全量转正时直接移除开关（某端先行转正时可在 `stages` 中将该端设为 `'ga'`，不再出现在该端实验列表中，也不受该档案 `config.toml` 子表里写入的关闭值影响）。
+- 实验开关分 `beta` 与 `experimental` 两档，并在 `config.toml` 中按宿主档案拆为 `[experimental.cli]`（`kimi`、`kimi web`、`kimi rc` 共用）和 `[experimental.desktop]`（桌面端及其 Remote Control Web 共用）两张子表；跨端功能共用单一规范 ID，不拆 `_app` 变体。`KIMI_CODE_EXPERIMENTAL_<NAME>` 控制单个开关（桌面端不从登录 Shell 导入 `KIMI_CODE_EXPERIMENTAL_*`）；`KIMI_CODE_EXPERIMENTAL_FLAG` 与对应子表的 `beta = true` 只开启全部 `beta` 功能，不开启 `experimental` 功能。优先级：`beta` 为单项环境变量 > Beta 总开关（`KIMI_CODE_EXPERIMENTAL_FLAG` 或 `[experimental.<profile>].beta`）> `[experimental.<profile>].<id>` > `false`；`experimental` 为单项环境变量 > `[experimental.<profile>].<id>` > `false`。
+  - `packages/agent-core-v2` 和 kap-server 的模块：没有集中的开关目录。在所属领域里用 `registerFlagDefinition` 声明各端 `stages` 与 `effectTiming`，再用 `IFlagService.enabled(id)` 检查。
+- 新增实验开关在各端默认设为 `'experimental'`；某端升入 `'beta'` 会对该端开启 Beta 总开关的用户默认生效，没有明确要求和可用性验证依据时不要直接设为 `'beta'`。阶段按端独立演进且流转可逆：某端已处于 `'beta'` 的功能若推倒重做该端交互或核心实现，应将该端退回 `'experimental'`（不影响未重做的其他端）。
+- 正式功能不得依赖仍处于 `'experimental'` 或 `'beta'` 阶段的能力；建立在未转正实验能力之上的入口、UI 或子功能，必须直接复用底层实验开关，或使用在对应端阶段不高于底层开关（底层为 `'experimental'` 时上层不得设为 `'beta'`）的独立开关并同时校验底层开关已启用（除非先将底层能力独立转正）。
 
 ## 技能
 

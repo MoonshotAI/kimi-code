@@ -1,10 +1,9 @@
 
 import { effectScope, watch } from 'vue';
-import { anyMenuOpen, ensurePointerTracking, isSyntheticPointerMove, openDialogCount, openSheetCount } from '@moonshot-ai/app-ui';
+import { anyMenuOpen, ensurePointerTracking, installImeCompositionLatch, isImeKeyEvent, isSyntheticPointerMove, openDialogCount, openSheetCount } from '@moonshot-ai/app-ui';
 import { lastPointerPosition } from '@moonshot-ai/app-core/lib';
 import { isPointInTooltipHoverRegion } from '@moonshot-ai/app-composer/transcript';
-import { iconSvg } from '@moonshot-ai/app-client/icons';
-import { installImeCompositionLatch, isImeKeyEvent } from '@moonshot-ai/app-client/lib';
+import { iconSvg } from '@moonshot-ai/app-ui/icons';
 import { linkUrlParts } from './linkUrl';
 
 export interface LinkTooltipHost {
@@ -368,9 +367,10 @@ function onKeyDown(event: KeyboardEvent): void {
   if (!visible) return;
   if (event.key === 'Escape') {
     const fromBubble = event.target instanceof Node && bubble.contains(event.target);
+    const fromAnchor = event.target === anchor;
     if (fromBubble) anchor.focus();
     hide();
-    if (fromBubble || event.target === anchor) {
+    if (fromBubble || fromAnchor) {
       event.preventDefault();
       event.stopImmediatePropagation();
     }

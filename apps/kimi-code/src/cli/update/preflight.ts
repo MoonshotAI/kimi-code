@@ -57,6 +57,7 @@ export interface RunUpdatePreflightOptions {
   readonly isTTY?: boolean;
   readonly track?: (event: string, properties?: TelemetryProperties) => void;
   readonly logger?: UpdateLogger;
+  readonly configuredChannel?: UpdateChannel;
 }
 
 const AUTO_INSTALL_FAILURE_PROMPT_THRESHOLD = 2;
@@ -77,12 +78,15 @@ export function installCommandFor(
   source: InstallSource,
   version: string,
   platform: NodeJS.Platform,
-  channel: UpdateChannel = 'stable',
+  channel: UpdateChannel = 'latest',
 ): string {
   if (source === 'native' && channel === 'canary') {
     return platform === 'win32'
       ? `$env:KIMI_CODE_UPDATE_CHANNEL='canary'; ${CLI_COMMAND_NAME} update --yes`
       : `KIMI_CODE_UPDATE_CHANNEL=canary ${CLI_COMMAND_NAME} update --yes`;
+  }
+  if (source === 'native' && channel === 'stable') {
+    return `${CLI_COMMAND_NAME} update --yes`;
   }
   switch (source) {
     case 'npm-global':
@@ -165,7 +169,7 @@ function resolveInstallSpawn(
   const { cmd, args } = spawnForSource(source, plan.target.version, platform);
   if (source === 'native') {
     const nativeArgs = [...args];
-    if (plan.target.channel === 'canary') nativeArgs.push('--channel', 'canary');
+    if (plan.target.channel !== 'latest') nativeArgs.push('--channel', plan.target.channel);
     if (options?.manual === true) nativeArgs.push('--manual');
     if (plan.kind === 'switch-channel') nativeArgs.push('--switch-channel');
     return { resolvedCmd: cmd, args: nativeArgs, shell: false };
@@ -769,7 +773,7 @@ export async function runUpdatePreflight(
     const isInteractive = options.isTTY ?? (process.stdin.isTTY && process.stdout.isTTY);
     const deviceId = resolveUpdateDeviceId();
     const sourceHint = await detectInstallSource({ allowGlobalPrefix: false }).catch(() => null);
-    const selection = resolveUpdateChannel(currentVersion, sourceHint ?? 'unsupported');
+    const selection = resolveUpdateChannel(currentVersion, sourceHint ?? 'unsupported', process.env, options.configuredChannel);
     const channelWarning = formatUpdateChannelWarning(selection);
     if (channelWarning !== null) stderr.write(channelWarning);
     const check: UpdateCheckContext = {
@@ -808,7 +812,11 @@ export async function runUpdatePreflight(
     );
 
     if (decision.plan.kind === 'none') {
-      if (!isInteractive || selection.channel === updateChannelForVersion(currentVersion)) {
+      if (
+        !isInteractive ||
+        selection.channel === 'stable' ||
+        selection.channel === updateChannelForVersion(currentVersion)
+      ) {
         refreshAndMaybeInstallInBackground(
           currentVersion,
           deviceId,

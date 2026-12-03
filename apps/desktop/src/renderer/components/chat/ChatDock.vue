@@ -6,22 +6,23 @@ import type { ApprovalBlock, TaskItem, TodoView, TurnAttachment, UIQuestion } fr
 import type { GlobalShortcutFailureReason } from '../../../shared/global-shortcut';
 import type { QuestionResponse, SessionPlan } from '../../api/types';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useAppearance } from '@moonshot-ai/app-core';
+import { useAppearance } from '@moonshot-ai/app-core/composables';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import { Composer, type ComposerEmits } from '@moonshot-ai/app-components';
 import { GoalPanel } from '@moonshot-ai/app-components';
 import { PlanPanel } from '@moonshot-ai/app-components';
 import { QuestionCard } from '@moonshot-ai/app-components';
+import { CreateDecisionCard, useCreateCardActions } from '@moonshot-ai/app-components';
 import ApprovalCard from './ApprovalCard.vue';
 import { TasksPane } from '@moonshot-ai/app-components';
 import { SubagentGrid } from '@moonshot-ai/app-components';
 import { TodoCard } from '@moonshot-ai/app-components';
 import { WorkPill } from '@moonshot-ai/app-components';
 import { WorkPanelHead } from '@moonshot-ai/app-components';
-import { Icon, IconButton, StatusDot } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, installImeCompositionLatch, isImeKeyEvent, StatusDot } from '@moonshot-ai/app-ui';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { createDockMetricsPublisher, dockTasksPillPriority, installImeCompositionLatch, isImeKeyEvent, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '@moonshot-ai/app-client/lib';
+import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '@moonshot-ai/app-client/lib';
 import type { DockPillKey } from '@moonshot-ai/app-client/lib';
 import type { SlashCommand } from '@moonshot-ai/app-core/lib';
 import { formatDuration } from '@moonshot-ai/app-components';
@@ -87,6 +88,8 @@ const focusComposer = computed(
 const panelExpanded = computed(() => panelApi?.isExpanded() === true);
 const pfcHost = computed(() => panelApi?.pfcHost() ?? null);
 const hasPendingCard = computed(() => props.pendingQuestion != null || props.pendingApproval != null);
+const { card: worktreeCard, busyAction: worktreeBusyAction, run: runWorktreeAction } = useCreateCardActions();
+const composerHidden = computed(() => hasPendingCard.value || worktreeCard.value !== null);
 
 const goalStatusLabel = computed(() => {
   switch (goal.value?.status) {
@@ -218,7 +221,7 @@ function addFiles(files: File[]): boolean {
 }
 
 function hasInsertableComposer(): boolean {
-  return composerRef.value !== null && !hasPendingCard.value;
+  return composerRef.value !== null && !composerHidden.value;
 }
 
 function loadAttachmentsForEdit(atts: TurnAttachment[]): void {
@@ -308,8 +311,8 @@ watch(
   },
 );
 
-watch(hasPendingCard, (pending) => {
-  if (pending) composerRef.value?.closeOverlays?.();
+watch(composerHidden, (hidden) => {
+  if (hidden) composerRef.value?.closeOverlays?.();
 });
 
 let dockResizeObserver: ResizeObserver | null = null;
@@ -682,8 +685,14 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
     </Teleport>
     <slot name="notice" />
     <Teleport :to="pfcHost" :disabled="!focusComposer || pfcHost === null">
+      <CreateDecisionCard
+        v-if="!hasPendingCard && worktreeCard"
+        :view="worktreeCard"
+        :busy-action="worktreeBusyAction"
+        @action="runWorktreeAction"
+      />
       <Composer
-        :style="hasPendingCard ? { display: 'none' } : undefined"
+        :style="composerHidden ? { display: 'none' } : undefined"
         :status-note="props.statusNote"
         :session-submit-blocked-reason="props.sessionSubmitBlockedReason"
         :session-submit-blocked-tooltip="props.sessionSubmitBlockedTooltip"
@@ -860,6 +869,9 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
 }
 .dock-workbar ~ :deep(.composer) {
   padding-top: var(--space-1);
+}
+.dock-workbar ~ :deep(.composer:has(.composer-tip)) {
+  padding-top: var(--space-2);
 }
 .dock-workbar :deep(.ui-pill) {
   position: relative;

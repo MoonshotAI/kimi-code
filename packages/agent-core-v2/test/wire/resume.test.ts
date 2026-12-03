@@ -2,7 +2,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
-import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { deferred, ONE_PIXEL_PNG_BASE64 } from '@moonshot-ai/testkit/fixtures';
+import { batch, call, say } from '@moonshot-ai/testkit/model';
+import { modelFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { describe, expect, it, vi } from 'vitest';
 
 import { IInstantiationService } from '#/_base/di/instantiation';
@@ -19,6 +21,8 @@ import {
 } from '#/index';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import type { ExecutableTool, ExecutableToolResult } from '#/tool/toolContract';
 import { turnKey } from '#/agent/loop/turnOps';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
@@ -27,12 +31,18 @@ import {
   taskHistoryRecords,
 } from '../agent/task/stubs';
 import { createFakeHostFs, createFakeProcessRunner } from '../tools/fixtures/fake-exec';
+import { recordingTelemetry, type TelemetryRecord } from '../app/telemetry/stubs';
 import {
   DEFAULT_TEST_SYSTEM_PROMPT,
   InMemoryWireRecordPersistence,
+  createTestAgent,
   execEnvServices,
   homeDirServices,
+  permissionModeServices,
+  permissionRulesServices,
   testAgent,
+  testkitAgentFixtures,
+  type TestkitAgentFixtures,
 } from '../harness';
 
 const MOCK_PROVIDER = {
@@ -206,7 +216,7 @@ describe('Agent resume', () => {
       expect(ctx.llmInputs()).toMatchInlineSnapshot(`
         call 1:
           system: <system-prompt>
-          tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, WaitFor, Write
+          tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, Write
           messages:
             user: text "Run lookup"
             assistant: []  calls call_open:Lookup { "query": "moon" }
@@ -565,7 +575,7 @@ describe('Agent resume', () => {
     expect(ctx.llmInputs()).toMatchInlineSnapshot(`
       call 1:
         system: <system-prompt>
-        tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, WaitFor, Write
+        tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, ExitPlanMode, FetchURL, GetGoal, Glob, Grep, Read, SetGoalBudget, Skill, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, Write
         messages:
           user: text "Historical prompt before skill"
           assistant: []  calls call_resume_write:Write { "path": "result.txt" }, call_resume_skill:Skill { "skill": "review" }
@@ -1197,6 +1207,148 @@ describe('Agent resume', () => {
         resetUnexpectedErrorHandler();
       }
     }
+  });
+});
+
+const NOTE = '<system>The change is applied; there is no need to Read the file back to check it.</system>';
+const TRUNCATED_NOTE = '<system>Output truncated.</system>';
+const SHAPE_TOOL = 'Shape';
+const TIMED_TOOL = 'mcp__probe__timed';
+const DENIED_TOOL = 'mcp__probe__denied';
+
+const SHAPES: Readonly<Record<string, ExecutableToolResult>> = {
+  text: { output: 'plain output' },
+  withNote: { output: 'Wrote 8 bytes to out.txt', note: NOTE },
+  failedWithNote: { output: 'Permission denied: out.txt', isError: true, note: NOTE },
+  emptyWithNote: { output: '', note: NOTE },
+  empty: { output: '' },
+  partsWithNote: { output: [{ type: 'text', text: 'first part' }, { type: 'text', text: 'second part' }], note: NOTE },
+  failed: { output: 'the tool failed', isError: true },
+  truncated: { output: 'the start of a long output', truncated: true, note: TRUNCATED_NOTE },
+  imageWithNote: {
+    output: [
+      { type: 'text', text: 'here is the picture' },
+      { type: 'image_url', imageUrl: { url: `data:image/png;base64,${ONE_PIXEL_PNG_BASE64}` } },
+    ],
+    note: '<system>Image compressed.</system>',
+  },
+};
+
+function shapeTool(name: string, results: Readonly<Record<string, ExecutableToolResult>>): ExecutableTool<{ shape: string }> {
+  return {
+    name,
+    description: 'Return a tool result of the requested shape.',
+    parameters: { type: 'object', properties: { shape: { type: 'string' } }, required: ['shape'], additionalProperties: false },
+    resolveExecution: ({ shape }) => ({
+      approvalRule: name,
+      execute: async () => {
+        const result = results[shape];
+        if (result === undefined) throw new Error(`the ${shape} tool crashed`);
+        return result;
+      },
+    }),
+  };
+}
+
+const testWithShapes = it.extend<TestkitAgentFixtures>(
+  testkitAgentFixtures(
+    permissionModeServices('yolo'),
+    permissionRulesServices([{ decision: 'deny', scope: 'user', pattern: DENIED_TOOL, reason: 'This test denies it.' }]),
+  ),
+);
+
+const testWithModel = it.extend<ModelFixtures>(modelFixtures({ reportCachedTokens: true }));
+
+function promptCacheProbes(records: readonly TelemetryRecord[]): readonly Record<string, unknown>[] {
+  return records.filter((record) => record.event === 'prompt_cache_probe').map((record) => record.properties ?? {});
+}
+
+function shapeCall(id: string, name: string, shape: string) {
+  return call(name, { shape }, { id });
+}
+
+describe('the first request after a resume', () => {
+  testWithShapes('carries every kind of tool result exactly as the live session sent it', async ({ agent, model }) => {
+    const registry = agent.get(IAgentToolRegistryService);
+    registry.register(shapeTool(SHAPE_TOOL, SHAPES));
+    registry.register(shapeTool(TIMED_TOOL, { withNote: { output: 'timed output', note: TRUNCATED_NOTE }, text: { output: 'timed output' } }));
+    registry.register(shapeTool(DENIED_TOOL, {}));
+    await agent.restorePersisted();
+    model.script(
+      ...[...Object.keys(SHAPES), 'crash'].map((shape, index) => shapeCall(`call_${String(index)}`, SHAPE_TOOL, shape)),
+      shapeCall('call_denied', DENIED_TOOL, 'text'),
+      batch(
+        shapeCall('call_timed_note', TIMED_TOOL, 'withNote'),
+        shapeCall('call_timed_text', TIMED_TOOL, 'text'),
+        shapeCall('call_batch_note', SHAPE_TOOL, 'withNote'),
+      ),
+      say('Every shape came back.'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Return every shape.' }] });
+    await agent.untilTurnEnd();
+
+    expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('Wrote 8 bytes to out.txt');
+    await agent.expectResumeSendsTheSameHistory();
+  });
+
+  testWithShapes('keeps a parallel batch in the order the model sent it when one of its calls is denied', async ({ agent, model }) => {
+    const registry = agent.get(IAgentToolRegistryService);
+    registry.register(shapeTool(SHAPE_TOOL, SHAPES));
+    registry.register(shapeTool(TIMED_TOOL, { text: { output: 'timed output' } }));
+    registry.register(shapeTool(DENIED_TOOL, {}));
+    await agent.restorePersisted();
+    model.script(
+      batch(
+        shapeCall('call_first', TIMED_TOOL, 'text'),
+        shapeCall('call_denied', DENIED_TOOL, 'text'),
+        shapeCall('call_last', SHAPE_TOOL, 'withNote'),
+      ),
+      say('The batch came back.'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Run the batch.' }] });
+    await agent.untilTurnEnd();
+
+    expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('was denied by permission rule');
+    await agent.expectResumeSendsTheSameHistory();
+  });
+
+  testWithModel('reports how much of the prompt cache it reads, once per resume', async ({ model }) => {
+    const persistence = new RecordingAgentPersistence([]);
+    const liveTelemetry: TelemetryRecord[] = [];
+    const live = createTestAgent({ model, persistence, telemetry: recordingTelemetry(liveTelemetry) });
+    try {
+      model.script(say('The plan is ready.'));
+      await live.rpc.prompt({ input: [{ type: 'text', text: 'Plan the trip.' }] });
+      await live.untilTurnEnd();
+    } finally {
+      await live.dispose();
+    }
+
+    const resumedTelemetry: TelemetryRecord[] = [];
+    const resumed = createTestAgent({
+      model,
+      persistence: new RecordingAgentPersistence(persistence.records),
+      telemetry: recordingTelemetry(resumedTelemetry),
+    });
+    const resumedAt = Date.now();
+    try {
+      await resumed.restorePersisted();
+      model.script(say('The hotel is booked.'), say('The train is booked.'));
+      await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Book the hotel.' }] });
+      await resumed.untilTurnEnd();
+      await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Book the train.' }] });
+      await resumed.untilTurnEnd();
+    } finally {
+      await resumed.dispose();
+    }
+
+    expect(promptCacheProbes(liveTelemetry)).toEqual([]);
+    const probes = promptCacheProbes(resumedTelemetry);
+    expect(probes).toHaveLength(1);
+    expect(probes[0]).toMatchObject({ source: 'resume', turn_id: 1 });
+    expect(probes[0]?.['input_cache_read']).toBeGreaterThan(0);
+    expect(probes[0]?.['gap_ms']).toBeGreaterThanOrEqual(0);
+    expect(probes[0]?.['gap_ms']).toBeLessThanOrEqual(Date.now() - resumedAt + 1);
   });
 });
 

@@ -2,20 +2,97 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DaemonApiError, DaemonNetworkError } from '@moonshot-ai/app-core/api';
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { traceKeyEvent } from '../src/lib/trace';
+import { configStore, setConfigHooks } from '../src/stores/config';
 import { warningsStore, operationFailureNotice, warningDetail } from '../src/stores/warnings';
 import { sessionsStore } from '../src/stores/sessions';
 
-const traceKeyEvent = vi.fn();
+vi.mock('../src/lib/trace', () => ({
+  traceKeyEvent: vi.fn(),
+}));
 
 beforeEach(() => {
   warningsStore().resetWarnings();
-  traceKeyEvent.mockReset();
-  setKimiClientDeps({ t: (key) => key, traceKeyEvent });
+  vi.mocked(traceKeyEvent).mockReset();
+  setKimiClientDeps({ t: (key) => key });
 });
 
 afterEach(() => {
+  resetClientApi();
+  setConfigHooks(null);
   resetKimiClientDeps();
+});
+
+describe('warningsStore config warnings', () => {
+  it('dedupes repeated pushes across dismissal and re-notifies after the diagnostic clears', () => {
+    const store = warningsStore();
+    const item = { domain: 'managed', message: 'Skipping untrusted managed file /etc/kimi/code/policy.toml' };
+
+    store.pushConfigWarnings([item]);
+    expect(store.warnings).toEqual([
+      {
+        severity: 'warning',
+        title: 'warnings.configWarningTitle (managed)',
+        message: item.message,
+        persistent: true,
+        position: 'top-right',
+      },
+    ]);
+
+    store.dismissWarning(store.warnings[0]);
+    store.pushConfigWarnings([item]);
+    expect(store.warnings).toEqual([]);
+
+    store.pushConfigWarnings([]);
+    store.pushConfigWarnings([item]);
+    expect(store.warnings).toHaveLength(1);
+  });
+
+  it('removes the warning of a section that was fixed, and keeps a closed one closed while it still applies', () => {
+    const store = warningsStore();
+    const permission = { domain: 'permission', message: 'Ignored invalid config section [permission]: rules[0]: bad' };
+    const loop = { domain: 'loopControl', message: 'Ignored invalid config section [loop_control]: max_steps_per_turn: bad' };
+    store.pushWarning({ severity: 'info', title: 'unrelated' });
+
+    store.pushConfigWarnings([permission]);
+    store.pushConfigWarnings([permission]);
+    expect(store.warnings.map((notice) => notice.message)).toEqual([undefined, permission.message]);
+    expect(store.warnings[1]).toMatchObject({ persistent: true, position: 'top-right' });
+
+    store.dismissWarning(store.warnings[1]);
+    store.pushConfigWarnings([permission, loop]);
+    expect(store.warnings.map((notice) => notice.message)).toEqual([undefined, loop.message]);
+
+    store.pushConfigWarnings([permission]);
+    expect(store.warnings.map((notice) => notice.title)).toEqual(['unrelated']);
+  });
+
+  it('pushes diagnostics returned by GET /config when loadConfig commits', async () => {
+    const getConfig = vi.fn<KimiWebApi['getConfig']>().mockResolvedValue({
+      providers: {},
+      defaultModel: 'org-final-model',
+      warnings: [{ message: 'Ignoring unknown keys in managed policy file /etc/kimi/code/policy.toml: models.allowd_models' }],
+    });
+    initClientApi({ getConfig } as never);
+    setConfigHooks({
+      pushOperationFailure: warningsStore().pushOperationFailure,
+      pushConfigWarnings: warningsStore().pushConfigWarnings,
+    });
+
+    expect(await configStore().loadConfig()).toBe('committed');
+    expect(await configStore().loadConfig()).toBe('committed');
+    expect(warningsStore().warnings).toEqual([
+      {
+        severity: 'warning',
+        title: 'warnings.configWarningTitle',
+        message: 'Ignoring unknown keys in managed policy file /etc/kimi/code/policy.toml: models.allowd_models',
+        persistent: true,
+        position: 'top-right',
+      },
+    ]);
+  });
 });
 
 describe('warningsStore refreshSessionWarnings', () => {
@@ -25,10 +102,9 @@ describe('warningsStore refreshSessionWarnings', () => {
     getSessionWarnings.mockReset();
     warningsStore().forgetSessionWarnings('s1');
     sessionsStore().setSessions([{ id: 's1', cwd: '/repo' } as never]);
+    initClientApi({ getSessionWarnings } as never);
     setKimiClientDeps({
-      api: () => ({ getSessionWarnings }) as unknown as KimiWebApi,
       t: (key) => key,
-      traceKeyEvent,
     });
   });
 

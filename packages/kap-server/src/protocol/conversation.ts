@@ -28,6 +28,7 @@ export const errorInfoSchema = z.object({
   status_code: z.number().int().optional(),
   request_id: z.string().optional(),
   retryable: z.boolean().optional(),
+  provider_error_code: z.string().optional(),
 });
 export type ErrorInfo = z.infer<typeof errorInfoSchema>;
 
@@ -193,7 +194,6 @@ export const toolCallItemSchema = z.object({
   ...itemFields,
   name: z.string(),
   stage: toolStageSchema.optional(),
-  auto_review: z.boolean().optional(),
   input: z.unknown().optional(),
   input_text: z.string().optional(),
   display: z.unknown().optional(),

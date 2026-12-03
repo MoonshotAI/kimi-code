@@ -32,7 +32,7 @@ export interface PromptRunIO {
 }
 
 export interface PromptProcess {
-  once(signal: NodeJS.Signals, listener: () => Promise<void>): unknown;
+  on(signal: NodeJS.Signals, listener: () => Promise<void>): unknown;
   off(signal: NodeJS.Signals, listener: () => Promise<void>): unknown;
   exit(code?: number): never | void;
 }
@@ -65,25 +65,25 @@ export function installPromptTerminationCleanup(
   cleanup: () => Promise<void>,
 ): () => void {
   let terminating = false;
-  const exitAfterCleanup = async (signal: NodeJS.Signals): Promise<void> => {
-    if (terminating) return;
-    terminating = true;
-    try {
-      await cleanup();
-    } finally {
-      promptProcess.exit(signalExitCode(signal));
-    }
-  };
-  const onSigint = () => exitAfterCleanup('SIGINT');
-  const onSigterm = () => exitAfterCleanup('SIGTERM');
-  const onSighup = () => exitAfterCleanup('SIGHUP');
-  promptProcess.once('SIGINT', onSigint);
-  promptProcess.once('SIGTERM', onSigterm);
-  promptProcess.once('SIGHUP', onSighup);
+  const handlers = (['SIGINT', 'SIGTERM', 'SIGHUP'] as const).map((signal) => {
+    const exitCode = signalExitCode(signal);
+    const handler = async (): Promise<void> => {
+      if (terminating) {
+        promptProcess.exit(exitCode);
+        return;
+      }
+      terminating = true;
+      try {
+        await cleanup();
+      } finally {
+        promptProcess.exit(exitCode);
+      }
+    };
+    promptProcess.on(signal, handler);
+    return [signal, handler] as const;
+  });
   return () => {
-    promptProcess.off('SIGINT', onSigint);
-    promptProcess.off('SIGTERM', onSigterm);
-    promptProcess.off('SIGHUP', onSighup);
+    for (const [signal, handler] of handlers) promptProcess.off(signal, handler);
   };
 }
 

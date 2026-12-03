@@ -1,9 +1,17 @@
-import { aroundEach, type TestContext } from 'vitest';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { createTestHome, type TestHome } from '#/fixtures/home';
+import { afterAll, afterEach, aroundEach, beforeAll, type TestContext } from 'vitest';
+
+import { isolateProcessEnv } from '#/fixtures/env';
+import { createTestHome, osHomeEnv, type TestHome } from '#/fixtures/home';
 import { installNetworkGuard, type NetworkGuardOptions } from '#/fixtures/network';
 import { startKap, type KapHarness, type KapLaunchOptions, type KapRunningServer, type StartKapOptions } from '#/kap/harness';
+import { verifyKapInvariants } from '#/kap/invariants';
+import { verifyKapSchemas } from '#/kap/schemas';
 import { createFakeModel, type FakeModel, type FakeModelOptions } from '#/model/fake-model';
+import { startKimiServices, type KimiServices, type KimiServicesOptions } from '#/services/kimi-services';
 
 export type Use<T> = (value: T) => Promise<void>;
 
@@ -30,11 +38,12 @@ export interface HomeFixtureDefinitions {
 }
 
 export interface KapFixtureDefinitions<S extends KapRunningServer> extends ModelFixtureDefinitions {
-  readonly kap: FixtureDefinition<ModelFixtures, KapHarness<S>>;
+  readonly kap: FixtureDefinition<ModelFixtures & TestContext, KapHarness<S>>;
 }
 
 export interface KapFixtureOptions<O extends KapLaunchOptions, S extends KapRunningServer> extends Omit<StartKapOptions<O, S>, 'model'> {
   readonly modelOptions?: FakeModelOptions;
+  readonly verifyInvariants?: boolean;
   readonly createServerLogger?: (options: { level: 'info'; stream: { write(line: string): void } }) => O['logger'];
 }
 
@@ -79,10 +88,10 @@ export function homeFixtures(): HomeFixtureDefinitions {
 }
 
 export function kapFixtures<O extends KapLaunchOptions, S extends KapRunningServer>(options: KapFixtureOptions<O, S>): KapFixtureDefinitions<S> {
-  const { modelOptions, createServerLogger, ...kapOptions } = options;
+  const { modelOptions, createServerLogger, verifyInvariants, ...kapOptions } = options;
   return {
     ...modelFixtures(modelOptions),
-    kap: async ({ model }, use) => {
+    kap: async ({ model, task }, use) => {
       const frames: string[] = [];
       const logs: string[] = [];
       let modelBeforeShutdown: string | undefined;
@@ -109,6 +118,11 @@ export function kapFixtures<O extends KapLaunchOptions, S extends KapRunningServ
       try {
         await use(kap);
         verifyModelOnce(model);
+        if (verifyInvariants === true && task.result?.state !== 'fail') {
+          await verifyKapInvariants(kap);
+          await verifyKapSchemas(kap);
+          model.verify();
+        }
       } finally {
         modelBeforeShutdown = describeModel(model);
         await kap.close();
@@ -128,6 +142,52 @@ function summarizeLog(line: string): string {
     return JSON.stringify({ level, msg, reqId });
   } catch {
     return '(unstructured log entry)';
+  }
+}
+
+export interface IsolatedTestProcessOptions {
+  readonly set?: Readonly<Record<string, string | undefined>>;
+  readonly network?: NetworkGuardOptions;
+}
+
+export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {}): void {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'testkit-process-'));
+  const restoreEnv = isolateProcessEnv({ set: { ...osHomeEnv(root), GIT_CONFIG_NOSYSTEM: '1', ...options.set } });
+  afterAll(() => {
+    restoreEnv();
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  });
+  useNetworkGuard(options.network);
+  afterEach(failPassingRetry);
+}
+
+export function useKimiServices(options: KimiServicesOptions = {}): () => KimiServices {
+  let services: KimiServices | undefined;
+  let previousBaseUrl: string | undefined;
+  beforeAll(async () => {
+    services = await startKimiServices(options);
+    previousBaseUrl = process.env['KIMI_CODE_BASE_URL'];
+    process.env['KIMI_CODE_BASE_URL'] = services.baseUrl;
+  });
+  afterAll(async () => {
+    if (previousBaseUrl === undefined) delete process.env['KIMI_CODE_BASE_URL'];
+    else process.env['KIMI_CODE_BASE_URL'] = previousBaseUrl;
+    if (services === undefined) return;
+    try {
+      services.verify();
+    } finally {
+      await services.close();
+    }
+  });
+  return () => {
+    if (services === undefined) throw new Error('useKimiServices() is only ready inside tests, after its beforeAll hook started the fake services.');
+    return services;
+  };
+}
+
+function failPassingRetry({ task }: TestContext): void {
+  if ((task.result?.retryCount ?? 0) > 0 && task.result?.state === 'pass') {
+    throw new Error(`"${task.name}" failed and then passed on retry, so it is flaky. Find the cause instead of relying on the retry.`);
   }
 }
 

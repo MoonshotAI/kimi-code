@@ -164,26 +164,26 @@ describe('decidePassiveUpdate', () => {
   const now = secondsAfterPublish(60);
 
   it('reports no-latest when nothing is known yet', () => {
-    const decision = decidePassiveUpdate('1.0.0', { channel: 'stable', latest: null, manifest: null }, 'device-a', now);
+    const decision = decidePassiveUpdate('1.0.0', { channel: 'latest', latest: null, manifest: null }, 'device-a', now);
     expect(decision).toMatchObject({ plan: { kind: 'none' }, reason: 'no-latest' });
   });
 
   it('reports not-newer when the known version is not an upgrade', () => {
-    expect(decidePassiveUpdate('2.0.0', { channel: 'stable', latest: '2.0.0', manifest: null }, 'device-a', now)).toMatchObject({
+    expect(decidePassiveUpdate('2.0.0', { channel: 'latest', latest: '2.0.0', manifest: null }, 'device-a', now)).toMatchObject({
       plan: { kind: 'none' },
       reason: 'not-newer',
     });
     const manifest = makeManifest({ rollout: [] });
-    expect(decidePassiveUpdate('2.0.0', { channel: 'stable', latest: '2.0.0', manifest }, 'device-a', now)).toMatchObject({
+    expect(decidePassiveUpdate('2.0.0', { channel: 'latest', latest: '2.0.0', manifest }, 'device-a', now)).toMatchObject({
       plan: { kind: 'none' },
       reason: 'not-newer',
     });
   });
 
   it('reports no-manifest legacy visibility when only plain latest is known', () => {
-    const decision = decidePassiveUpdate('1.0.0', { channel: 'stable', latest: '2.0.0', manifest: null }, 'device-a', now);
+    const decision = decidePassiveUpdate('1.0.0', { channel: 'latest', latest: '2.0.0', manifest: null }, 'device-a', now);
     expect(decision).toMatchObject({
-      plan: { kind: 'upgrade', target: { channel: 'stable', version: '2.0.0' } },
+      plan: { kind: 'upgrade', target: { channel: 'latest', version: '2.0.0' } },
       reason: 'no-manifest',
       bucket: null,
       delaySeconds: null,
@@ -195,7 +195,7 @@ describe('decidePassiveUpdate', () => {
     const manifest = makeManifest({ rollout: [{ percent: 100, delaySeconds: 86_400 }] });
     const decision = decidePassiveUpdate(
       '1.0.0',
-      { channel: 'stable', latest: '2.0.0', manifest },
+      { channel: 'latest', latest: '2.0.0', manifest },
       'device-a',
       secondsAfterPublish(60),
     );
@@ -212,7 +212,7 @@ describe('decidePassiveUpdate', () => {
     const manifest = makeManifest({ rollout: [{ percent: 100, delaySeconds: 8_640_000_000_000 }] });
     const decision = decidePassiveUpdate(
       '1.0.0',
-      { channel: 'stable', latest: '2.0.0', manifest },
+      { channel: 'latest', latest: '2.0.0', manifest },
       'device-a',
       now,
     );
@@ -228,12 +228,12 @@ describe('decidePassiveUpdate', () => {
     const manifest = makeManifest({ rollout: [{ percent: 100, delaySeconds: 43_200 }] });
     const decision = decidePassiveUpdate(
       '1.0.0',
-      { channel: 'stable', latest: '2.0.0', manifest },
+      { channel: 'latest', latest: '2.0.0', manifest },
       'device-a',
       secondsAfterPublish(43_200),
     );
     expect(decision).toMatchObject({
-      plan: { kind: 'upgrade', target: { channel: 'stable', version: '2.0.0' } },
+      plan: { kind: 'upgrade', target: { channel: 'latest', version: '2.0.0' } },
       reason: 'eligible',
       delaySeconds: 43_200,
     });
@@ -254,11 +254,11 @@ describe('decidePassiveUpdate', () => {
     });
   });
 
-  it('returns a channel switch without applying the stable rollout hold', () => {
+  it('returns a channel switch without applying the latest rollout hold', () => {
     const manifest = makeManifest({ version: '2.4.1', rollout: [{ percent: 100, delaySeconds: 86_400 }] });
     const decision = decidePassiveUpdate(
       '2.4.1-canary.20261028012345-0123456',
-      { channel: 'stable', latest: '2.4.1', manifest },
+      { channel: 'latest', latest: '2.4.1', manifest },
       'device-a',
       now,
     );
@@ -266,7 +266,7 @@ describe('decidePassiveUpdate', () => {
       plan: {
         kind: 'switch-channel',
         sourceChannel: 'canary',
-        target: { channel: 'stable', version: '2.4.1' },
+        target: { channel: 'latest', version: '2.4.1' },
       },
       reason: 'switch-channel',
       bucket: null,
@@ -351,13 +351,13 @@ describe('experimental flag bypass', () => {
   it('bypasses a held rollout and reports experimental', () => {
     const decision = decidePassiveUpdate(
       '1.0.0',
-      { channel: 'stable', latest: '2.0.0', manifest: heldManifest },
+      { channel: 'latest', latest: '2.0.0', manifest: heldManifest },
       'device-a',
       now,
       true,
     );
     expect(decision).toMatchObject({
-      plan: { kind: 'upgrade', target: { channel: 'stable', version: '2.0.0' } },
+      plan: { kind: 'upgrade', target: { channel: 'latest', version: '2.0.0' } },
       reason: 'experimental',
       bucket: null,
       delaySeconds: null,
@@ -368,14 +368,14 @@ describe('experimental flag bypass', () => {
   it('still reports not-newer and no-latest under bypass', () => {
     expect(decidePassiveUpdate(
       '2.0.0',
-      { channel: 'stable', latest: '2.0.0', manifest: heldManifest },
+      { channel: 'latest', latest: '2.0.0', manifest: heldManifest },
       'device-a',
       now,
       true,
     )).toMatchObject({ plan: { kind: 'none' }, reason: 'not-newer' });
     expect(decidePassiveUpdate(
       '1.0.0',
-      { channel: 'stable', latest: null, manifest: null },
+      { channel: 'latest', latest: null, manifest: null },
       'device-a',
       now,
       true,
@@ -385,13 +385,13 @@ describe('experimental flag bypass', () => {
   it('marks plain-latest visibility as experimental when bypassing', () => {
     const decision = decidePassiveUpdate(
       '1.0.0',
-      { channel: 'stable', latest: '2.0.0', manifest: null },
+      { channel: 'latest', latest: '2.0.0', manifest: null },
       'device-a',
       now,
       true,
     );
     expect(decision).toMatchObject({
-      plan: { kind: 'upgrade', target: { channel: 'stable', version: '2.0.0' } },
+      plan: { kind: 'upgrade', target: { channel: 'latest', version: '2.0.0' } },
       reason: 'experimental',
     });
   });
@@ -407,7 +407,7 @@ describe('experimental flag bypass', () => {
     expect(decision).toMatchObject({
       plan: {
         kind: 'switch-channel',
-        sourceChannel: 'stable',
+        sourceChannel: 'latest',
         target: { channel: 'canary', version: '2.4.1-canary.20261028012345-0123456' },
       },
       reason: 'switch-channel',

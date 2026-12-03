@@ -8,6 +8,7 @@ import type { ISessionScopeHandle } from '#/_base/di/scope';
 import { Emitter, Event } from '#/_base/event';
 import type { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IProjectService } from '#/app/project/project';
 import type { IConfigService } from '#/app/config/config';
 import { IEventService } from '#/app/event/event';
 import { ISessionManager, type UnguardedSessionLifecycle } from '#/app/sessionManager/sessionManager';
@@ -27,6 +28,7 @@ import {
   setSessionArchived,
   setSessionArchivedBatch,
 } from '#/project/sessionLifecycle/coldSessionArchive';
+import { patchSessionMetadata } from '#/project/sessionLifecycle/sessionMetadataPatch';
 import type { SessionCreatedEvent } from '#/project/sessionLifecycle/sessionLifecycle';
 import type { SessionLifecycleService } from '#/project/sessionLifecycle/sessionLifecycleService';
 import type { ProjectInstance } from '#/project/projectInstance/projectInstance';
@@ -99,6 +101,7 @@ function coldPathAccessor(options: ColdPathOptions): ServicesAccessor {
     ],
     [IEventService, { publish: () => {} }],
     [ISessionLockService, new InMemorySessionLockService()],
+    [IProjectService, { get: async () => ({ root: '/workspace' }) }],
   ]);
 }
 
@@ -155,6 +158,28 @@ describe('setSessionArchivedBatch', () => {
       archived: true,
     });
     expect(typeof recorded[0]?.archivedAt).toBe('number');
+  });
+
+  it('indexes the directory the session works in, not the repository it was created from', async () => {
+    const recorded: SessionSummary[] = [];
+    await setSessionArchivedBatch(
+      coldPathAccessor({
+        indexSummary: { ...summary, cwd: '/wt/a' },
+        storeGet: async () => ({
+          id: 's1',
+          cwd: '/workspace',
+          environmentCwd: '/wt/a',
+          createdAt: 1,
+          updatedAt: 1,
+          archived: false,
+        }),
+        onMirrorRecord: (r) => recorded.push(r),
+      }),
+      ['s1'],
+      true,
+    );
+
+    expect(recorded).toMatchObject([{ cwd: '/wt/a', archived: true }]);
   });
 
   it('normalizes legacy v1 metadata before persisting and mirroring', async () => {
@@ -299,5 +324,25 @@ describe('setSessionArchived', () => {
     });
     await expect(resumed).resolves.toMatchObject({ id: 's1' });
     manager.dispose();
+  });
+});
+
+describe('patchSessionMetadata', () => {
+  it('stores the local directories a patch moves a cold session to in forward-slash form', async () => {
+    const written: unknown[] = [];
+    const recorded: SessionSummary[] = [];
+    const patched = await patchSessionMetadata(
+      coldPathAccessor({
+        storeGet: async () => ({ id: 's1', cwd: 'C:/repo', createdAt: 1, updatedAt: 1, archived: false }),
+        onStoreSet: (_scope, _key, value) => written.push(value),
+        onMirrorRecord: (r) => recorded.push(r),
+      }),
+      's1',
+      () => ({ environmentCwd: 'C:\\repo\\.worktrees\\fix\\' }),
+    );
+
+    expect(patched).toMatchObject({ cwd: 'C:/repo', environmentCwd: 'C:/repo/.worktrees/fix' });
+    expect(written).toEqual([expect.objectContaining({ environmentCwd: 'C:/repo/.worktrees/fix' })]);
+    expect(recorded.at(-1)).toMatchObject({ cwd: 'C:/repo/.worktrees/fix', environmentCwd: 'C:/repo/.worktrees/fix' });
   });
 });

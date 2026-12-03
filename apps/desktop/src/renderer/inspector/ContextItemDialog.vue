@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Button, Dialog, EmptyState, Icon, IconButton, ScrollArea, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
-import { getKimiWebApi } from '@moonshot-ai/app-client/client';
+import { getClientApi } from '@moonshot-ai/app-client/client';
 import { copyTextToClipboard, formatTokens } from '@moonshot-ai/app-core/lib';
 import type { SessionContextItemDetail, SessionContextItemSummary } from '@moonshot-ai/app-core/api';
 import ContextPartView from './ContextPartView.vue';
@@ -37,7 +37,7 @@ async function loadDetail(): Promise<void> {
   loading.value = true;
   error.value = '';
   try {
-    const res = await getKimiWebApi().getSessionContextItem(sid, itemId);
+    const res = await getClientApi().getSessionContextItem(sid, itemId);
     if (seq !== fetchSeq) return;
     detail.value = res;
   } catch (err) {

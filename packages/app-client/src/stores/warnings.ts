@@ -1,6 +1,8 @@
+import { getClientApi } from '../client/api';
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
-import type { AppNotice, AppNoticeDetail, AppWarning, ReadRequestOptions } from '@moonshot-ai/app-core/api';
+import type { AppNotice, AppWarning, ReadRequestOptions } from '@moonshot-ai/app-core/api';
+import type { AppNoticeDetail } from '@moonshot-ai/app-core/contracts';
 import { isDaemonApiError, isDaemonNetworkError, isDaemonTimeoutError } from '@moonshot-ai/app-core/api';
 import {
   errorInfo,
@@ -10,7 +12,8 @@ import {
   formatTimestamp,
 } from '@moonshot-ai/app-core/client';
 import { logError } from '@moonshot-ai/app-core/lib';
-import { getKimiWebApi, t, traceKeyEvent } from '../client/deps';
+import { t } from '../client/deps';
+import { traceKeyEvent } from '../lib/trace';
 import { sessionConflictErrorMessage } from '../lib/sessionConflictErrors';
 import { clientPinia } from './pinia';
 import { connectionStore } from './connection';
@@ -110,7 +113,7 @@ export function operationFailureNotice(
         ? t('warnings.daemonTimeoutMessage')
         : t('warnings.daemonNetworkMessage')
       : api
-        ? (sessionConflictErrorMessage(err) ?? err.message)
+        ? (sessionConflictErrorMessage(t, err) ?? err.message)
         : t('warnings.operationFailedMessage'));
   return {
     severity: 'error',
@@ -123,10 +126,33 @@ export function operationFailureNotice(
 export const useWarningsStore = defineStore('kimi.warnings', () => {
   const warnings = ref<AppNotice[]>([]);
   const shownSessionWarningKeys = new Map<string, Set<string>>();
+  let configWarningKeys = new Set<string>();
+
+  function pushConfigWarnings(list: readonly { domain?: string; message: string }[]): void {
+    const label = t('warnings.configWarningTitle');
+    const notices = list.map((item) =>
+      normalizeWarning({
+        severity: 'warning',
+        title: item.domain ? `${label} (${item.domain})` : label,
+        message: item.message,
+        persistent: true,
+        position: 'top-right',
+      }),
+    );
+    const nextKeys = new Set(notices.map(warningKey));
+    const previousKeys = configWarningKeys;
+    configWarningKeys = nextKeys;
+    const kept = warnings.value.filter((shown) => {
+      const key = warningKey(shown);
+      return !previousKeys.has(key) || nextKeys.has(key);
+    });
+    const appeared = notices.filter((notice) => !previousKeys.has(warningKey(notice)));
+    warnings.value = [...kept, ...appeared];
+  }
 
   function refreshSessionWarnings(sessionId: string, options?: ReadRequestOptions): void {
     if (options?.signal?.aborted) return;
-    const api = getKimiWebApi();
+    const api = getClientApi();
     void (options === undefined
       ? api.getSessionWarnings(sessionId)
       : api.getSessionWarnings(sessionId, options))
@@ -203,17 +229,26 @@ export const useWarningsStore = defineStore('kimi.warnings', () => {
     pushWarning(operationFailureNotice(operation, err, opts));
   }
 
+  function forgetConfigWarnings(): void {
+    const forgotten = configWarningKeys;
+    configWarningKeys = new Set();
+    warnings.value = warnings.value.filter((shown) => !forgotten.has(warningKey(shown)));
+  }
+
   function resetWarnings(): void {
     warnings.value = [];
+    configWarningKeys = new Set();
   }
 
   return {
     warnings,
+    pushConfigWarnings,
     refreshSessionWarnings,
     markSessionWarningShown,
     forgetSessionWarnings,
     setWarnings,
     pushWarning,
+    forgetConfigWarnings,
     dismissWarning,
     dismissWsError,
     pushOperationFailure,

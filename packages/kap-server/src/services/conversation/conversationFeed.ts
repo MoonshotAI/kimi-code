@@ -1,6 +1,4 @@
 import {
-  AutoReviewCompleted,
-  AutoReviewStarted,
   CompactionCancelled,
   Error2,
   ErrorCodes,
@@ -17,6 +15,7 @@ import {
   InteractionResolvedEvent,
   PromptCompleted,
   SubagentSpawned,
+  onCoreLoopEvent,
   type DurableAgentRuntimeParticipant,
   type IAgentScopeHandle,
   type IDisposable,
@@ -28,20 +27,16 @@ import {
   ContextClear,
 } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import {
-  AssistantDelta,
-  ThinkingDelta,
-  ToolCallDelta,
   TurnStepInterrupted,
   TurnStepRetrying,
   TurnStepStarted,
-  TurnStepStreamReset,
 } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
 import { TurnCancel, TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { AgentErrorEvent } from '@moonshot-ai/agent-core-v2/agent/mcp/mcpEvents';
 import { WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 import { TaskStarted } from '@moonshot-ai/agent-core-v2/agent/task/taskOps';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
-import { isMediaPart } from '@moonshot-ai/core/llm/message';
+import { isMediaPart, type StreamedMessagePart } from '@moonshot-ai/core/llm/message';
 
 import type {
   AssistantMessageItem,
@@ -91,6 +86,12 @@ interface LiveTool {
   readonly outputOffset: number;
 }
 
+interface RetryReset {
+  readonly turnId: number;
+  readonly step: number;
+  readonly stepId?: string;
+}
+
 const RECORD_EVENTS = [
   TurnPrompt,
   ContextAppendMessage,
@@ -133,6 +134,8 @@ export class ConversationFeed implements IDisposable {
   private firstReplay: ((ok: boolean) => void) | undefined;
   private readonly live = new Map<string, LiveItem>();
   private readonly tools = new Map<string, LiveTool>();
+  private readonly streamToolIds = new Map<string, Map<number | string | undefined, string>>();
+  private retryReset: RetryReset | undefined;
   private readonly listeners = new Set<ConversationListener>();
   private readonly disposables: IDisposable[] = [];
   private undoQueue: Promise<unknown> = Promise.resolve();
@@ -250,32 +253,38 @@ export class ConversationFeed implements IDisposable {
     this.listeners.clear();
     this.live.clear();
     this.tools.clear();
+    this.streamToolIds.clear();
+    this.retryReset = undefined;
   }
 
   private async start(): Promise<void> {
     const bus = this.handle.accessor.get(IEventBus);
     this.disposables.push(
-      bus.subscribe(AssistantDelta, (event) => {
-        this.onTextDelta('assistant_message', event.turnId, event.block, event.delta);
-      }),
-      bus.subscribe(ThinkingDelta, (event) => {
-        this.onTextDelta('reasoning', event.turnId, event.block, event.delta);
-      }),
-      bus.subscribe(ToolCallDelta, (event) => {
-        this.onToolCallDelta(event.turnId, event.toolCallId, event.name, event.argumentsPart);
-      }),
-      bus.subscribe(AutoReviewStarted, (event) => {
-        this.onAutoReviewStarted(event.turnId, event.toolCallId, event.toolName);
-      }),
-      bus.subscribe(AutoReviewCompleted, (event) => {
-        this.onAutoReviewCompleted(event.toolCallId);
+      onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
+        this.onStreamPart(event.turnId, event.step, event.block, event.part);
       }),
       bus.subscribe(ToolUpdated, (event) => {
         this.onToolUpdated(event);
       }),
-      bus.subscribe(TurnStepStreamReset, (event) => {
-        this.flushPending();
-        this.dropLive((entry) => entry.stepId === event.stepId);
+      onCoreLoopEvent(bus, 'llm.retry', (event) => {
+        this.onLlmRetry(event.turnId, event.step);
+      }),
+      onCoreLoopEvent(bus, 'llm.requested', (event) => {
+        this.clearRetryReset(event.turnId, event.step);
+      }),
+      onCoreLoopEvent(bus, 'step.started', (event) => {
+        this.clearRetryReset(event.turnId, event.step);
+      }),
+      onCoreLoopEvent(bus, 'step.ended', (event) => {
+        this.streamToolIds.delete(stepKey(event.turnId, event.step));
+        this.clearRetryReset(event.turnId, event.step);
+      }),
+      onCoreLoopEvent(bus, 'turn.ended', (event) => {
+        const prefix = `${event.turnId}:`;
+        for (const key of this.streamToolIds.keys()) {
+          if (key.startsWith(prefix)) this.streamToolIds.delete(key);
+        }
+        if (this.retryReset?.turnId === event.turnId) this.retryReset = undefined;
       }),
       bus.subscribe(WarningIssued, (event) => {
         this.notify({ level: 'warning', title: event.message, code: event.code });
@@ -331,6 +340,8 @@ export class ConversationFeed implements IDisposable {
     this.beforeReplay ??= this.state;
     this.dropLive(() => true);
     this.tools.clear();
+    this.streamToolIds.clear();
+    this.retryReset = undefined;
   }
 
   private didReplay(replayed: ConversationState, ok: boolean): void {
@@ -349,11 +360,18 @@ export class ConversationFeed implements IDisposable {
 
   private commit(next: ConversationState): void {
     this.state = next;
-    if (!this.started || this.beforeReplay !== undefined || this.flushQueued) return;
-    this.flushQueued = true;
-    queueMicrotask(() => {
-      this.flushPending();
-    });
+    if (!this.started || this.beforeReplay !== undefined) return;
+    if (!this.flushQueued) {
+      this.flushQueued = true;
+      queueMicrotask(() => {
+        this.flushPending();
+      });
+    }
+    const reset = this.retryReset;
+    if (reset === undefined || !retryStepSettled(next, reset)) return;
+    this.retryReset = undefined;
+    this.flushPending();
+    if (reset.stepId !== undefined) this.dropLive((entry) => entry.stepId === reset.stepId);
   }
 
   private flush(): void {
@@ -434,6 +452,58 @@ export class ConversationFeed implements IDisposable {
     if (Object.keys(set).length > 0) this.emit({ type: 'item.updated', turn_id: turnId, item_id: after.item_id, set });
   }
 
+  private onStreamPart(
+    turnNumber: number,
+    step: number,
+    block: number | undefined,
+    part: StreamedMessagePart,
+  ): void {
+    if (this.beforeReplay !== undefined) return;
+    switch (part.type) {
+      case 'text':
+        this.onTextDelta('assistant_message', turnNumber, block, part.text);
+        return;
+      case 'think':
+        if (part.hidden === true) return;
+        this.onTextDelta('reasoning', turnNumber, block, part.think);
+        return;
+      case 'function': {
+        const key = stepKey(turnNumber, step);
+        const ids = this.streamToolIds.get(key) ?? new Map<number | string | undefined, string>();
+        ids.set(part._streamIndex, part.id);
+        this.streamToolIds.set(key, ids);
+        this.onToolCallDelta(turnNumber, part.id, part.name, part.arguments ?? undefined);
+        return;
+      }
+      case 'tool_call_part': {
+        const toolCallId = this.streamToolIds.get(stepKey(turnNumber, step))?.get(part.index);
+        if (toolCallId === undefined) return;
+        this.onToolCallDelta(turnNumber, toolCallId, undefined, part.argumentsPart ?? undefined);
+        return;
+      }
+      case 'image_url':
+      case 'audio_url':
+      case 'video_url':
+        return;
+    }
+  }
+
+  private onLlmRetry(turnNumber: number, step: number): void {
+    this.streamToolIds.delete(stepKey(turnNumber, step));
+    this.clearRetryReset(turnNumber, step);
+    if (this.beforeReplay !== undefined || !this.started) return;
+    const target = this.liveTarget(turnNumber);
+    this.retryReset = {
+      turnId: turnNumber,
+      step,
+      stepId: target?.stepIndex === step ? target.stepId : undefined,
+    };
+  }
+
+  private clearRetryReset(turnNumber: number, step: number): void {
+    if (this.retryReset?.turnId === turnNumber && this.retryReset.step === step) this.retryReset = undefined;
+  }
+
   private onTextDelta(
     type: 'assistant_message' | 'reasoning',
     turnNumber: number,
@@ -478,39 +548,6 @@ export class ConversationFeed implements IDisposable {
       return;
     }
     if (name === undefined || entry !== undefined) return;
-    this.startLiveToolCall(turnNumber, toolCallId, name, false, argumentsPart ?? '');
-  }
-
-  private onAutoReviewStarted(turnNumber: number, toolCallId: string, name: string): void {
-    if (this.beforeReplay !== undefined) return;
-    this.flushPending();
-    const entry = this.live.get(toolCallId);
-    if (entry?.item.type === 'tool_call') {
-      if (entry.item.auto_review === true) return;
-      entry.item = { ...entry.item, auto_review: true };
-      this.emit({ type: 'item.updated', turn_id: entry.turnId, item_id: toolCallId, set: { auto_review: true } });
-      return;
-    }
-    if (entry !== undefined) return;
-    this.startLiveToolCall(turnNumber, toolCallId, name, true, '');
-  }
-
-  private onAutoReviewCompleted(toolCallId: string): void {
-    if (this.beforeReplay !== undefined) return;
-    this.flushPending();
-    const entry = this.live.get(toolCallId);
-    if (entry?.item.type !== 'tool_call' || entry.item.auto_review !== true) return;
-    entry.item = { ...entry.item, auto_review: false };
-    this.emit({ type: 'item.updated', turn_id: entry.turnId, item_id: toolCallId, set: { auto_review: false } });
-  }
-
-  private startLiveToolCall(
-    turnNumber: number,
-    toolCallId: string,
-    name: string,
-    autoReview: boolean,
-    inputText: string,
-  ): void {
     const target = this.liveTarget(turnNumber);
     if (target === undefined || target.turn.items.some((item) => item.item_id === toolCallId)) return;
     const now = Date.now();
@@ -522,8 +559,7 @@ export class ConversationFeed implements IDisposable {
       created_at: isoTime(now),
       name,
       stage: 'input',
-      ...(autoReview ? { auto_review: true } : {}),
-      input_text: inputText,
+      input_text: argumentsPart ?? '',
       started_at: isoTime(now),
     };
     this.live.set(toolCallId, { turnId: target.turn.turn_id, stepId: target.stepId, item });
@@ -631,6 +667,16 @@ export class ConversationFeed implements IDisposable {
       }
     }
   }
+}
+
+function stepKey(turnId: number, step: number): string {
+  return `${turnId}:${step}`;
+}
+
+function retryStepSettled(state: ConversationState, reset: RetryReset): boolean {
+  const turn = state.turns.findLast((candidate) => candidate.turn_number === reset.turnId);
+  if (turn === undefined || turn.status !== 'running') return true;
+  return state.steps[turn.turn_id]?.findLast((candidate) => candidate.index === reset.step)?.ended ?? false;
 }
 
 function opensWithUserInput(turn: ConversationTurn): boolean {

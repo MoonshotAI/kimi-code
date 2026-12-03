@@ -92,6 +92,7 @@ const DEFAULT_STARTUP_TIMEOUT_MS = 30_000;
 const DEFAULT_RECONNECT_INITIAL_DELAY_MS = 5_000;
 const DEFAULT_RECONNECT_MAX_DELAY_MS = 300_000;
 const MAX_FAILURE_STREAK = 31;
+const STABLE_CONNECTION_MS = 60_000;
 
 type RuntimeMcpClient = StdioMcpClient | HttpMcpClient | SseMcpClient;
 const defaultLog: Logger = {
@@ -234,7 +235,7 @@ export class McpConnectionManager implements McpConnectionView {
   }
 
   private resolveDeferred(config: McpServerConfig): boolean {
-    return config.deferred ?? this.options.resolveDefaults?.().defaultDeferred ?? false;
+    return config.deferred ?? this.options.resolveDefaults?.().defaultDeferred ?? true;
   }
 
   resolved(
@@ -497,6 +498,7 @@ export class McpConnectionManager implements McpConnectionView {
   }
 
   private transition(entry: InternalEntry, event: McpEntryEvent): void {
+    if (this.connectionProvedStable(entry)) entry.failureStreak = 0;
     const plan = this.planTransition(entry, event);
     if (plan === undefined) return;
     const automaticRetry = entry.state === 'connecting' && entry.failureStreak > 0;
@@ -545,8 +547,7 @@ export class McpConnectionManager implements McpConnectionView {
       }
       case 'connected': {
         if (plan.client !== undefined) {
-          entry.connectedAt = this.oauthService?.now() ?? Date.now();
-          entry.failureStreak = 0;
+          entry.connectedAt = this.now();
           this.attachSessionEvidence(entry, plan.client, entry.attemptId);
         }
         break;
@@ -626,7 +627,7 @@ export class McpConnectionManager implements McpConnectionView {
           if (event.client !== undefined) this.closeForLifecycle(entry, event.client);
           return undefined;
         }
-        const target = this.failureTarget(classifyStartupFailure(event.error));
+        const target = this.failureTarget(entry, classifyStartupFailure(event.error));
         if (target === 'needsAuth') return { target, error: needsAuthHint(entry.name) };
         return { target, error: formatStartupError(event.error, event.client) };
       }
@@ -676,14 +677,24 @@ export class McpConnectionManager implements McpConnectionView {
     }
   }
 
-  private failureTarget(kind: McpFailureKind): 'failed' | 'needsAuth' | 'retryWaiting' {
+  private failureTarget(entry: InternalEntry, kind: McpFailureKind): 'failed' | 'needsAuth' | 'retryWaiting' {
     if (kind === 'config' || kind === 'protocol' || kind === 'auth-static') return 'failed';
     if (kind === 'auth-oauth' && this.oauthService !== undefined) return 'needsAuth';
+    if (entry.config.transport === 'stdio' && entry.failureStreak === 0) return 'failed';
     return this.retryOrFailed();
   }
 
   private retryOrFailed(): 'retryWaiting' | 'failed' {
     return this.options.reconnectRetryEnabled === true ? 'retryWaiting' : 'failed';
+  }
+
+  private connectionProvedStable(entry: InternalEntry): boolean {
+    if (entry.state !== 'connected' && entry.state !== 'probing') return false;
+    return entry.connectedAt !== undefined && this.now() - entry.connectedAt >= STABLE_CONNECTION_MS;
+  }
+
+  private now(): number {
+    return this.oauthService?.now() ?? Date.now();
   }
 
   private nextRetryDelayMs(streak: number): number {

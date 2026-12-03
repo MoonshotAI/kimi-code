@@ -16,7 +16,8 @@ export interface UpdateTarget {
   readonly version: string;
 }
 
-export const UPDATE_CHANNELS = ['stable', 'canary'] as const;
+export const UPDATE_CHANNELS = ['latest', 'canary', 'stable'] as const;
+export const ENV_UPDATE_CHANNELS = ['latest', 'canary'] as const;
 
 export type UpdateChannel = (typeof UPDATE_CHANNELS)[number];
 
@@ -32,8 +33,9 @@ export interface UpdateFeed extends UpdatePointer {
 export type ChannelSelection =
   | { readonly channel: UpdateChannel; readonly origin: 'default' }
   | { readonly channel: UpdateChannel; readonly origin: 'env' }
+  | { readonly channel: UpdateChannel; readonly origin: 'config' }
   | { readonly channel: UpdateChannel; readonly origin: 'invalid'; readonly raw: string }
-  | { readonly channel: 'stable'; readonly origin: 'homebrew' };
+  | { readonly channel: 'latest'; readonly origin: 'homebrew' };
 
 export type UpdatePlan =
   | { readonly kind: 'none' }
@@ -94,7 +96,7 @@ export type UpdatePreflightResult = 'continue' | 'exit';
 export function emptyUpdateCache(): UpdateCache {
   return {
     source: 'cdn',
-    channel: 'stable',
+    channel: 'latest',
     checkedAt: null,
     latest: null,
     manifest: null,

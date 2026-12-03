@@ -41,6 +41,7 @@ import type { ProgramDependencies } from './programDependencies';
 export interface ProgramHarness {
   readonly userAgentProfiles: IUserAgentProfileLoader;
   readonly pluginSkills: IPluginSkillSource;
+  readonly managedPluginSkills: IPluginSkillSource;
 }
 
 export interface ProgramConfiguredSources {
@@ -74,7 +75,6 @@ export interface ProgramWorkdir {
   readonly hostFs: IHostFileSystem;
   readonly localConfig: FileProjectLocalConfigService;
   readonly dirs: IProjectDirs;
-  readonly git: IProjectGitService;
   readonly fs: IProjectFsService;
   readonly instructions: IProjectInstructionsService;
   readonly skills: IProjectSkillCatalog;
@@ -196,7 +196,6 @@ export class ProgramWorkdirs {
       hostFs: acquired.view.hostFs,
       localConfig: acquired.view.localConfig,
       dirs: acquired.view.dirs,
-      git: acquired.view.git,
       fs: acquired.view.fs,
       instructions: acquired.view.instructions,
       skills: acquired.view.skills,
@@ -269,6 +268,7 @@ export class ProgramWorkdirs {
         contextKey: workdirContextKey(binding),
         userAgentProfiles: this.harness.userAgentProfiles,
         pluginSkills: this.harness.pluginSkills,
+        managedPluginSkills: this.harness.managedPluginSkills,
       };
     } finally {
       lease.dispose();
@@ -297,7 +297,7 @@ export class ProgramWorkdirs {
       : { _serviceBrand: undefined, ready: Promise.resolve(), reload: () => Promise.resolve() };
     const configuredSources = launchSources ?? this.buildConfiguredSources(own, input, dirs);
     const workspaceSkills = own(new ProjectRootSkillSource(new EnvironmentSkillDiscovery(this.dependencies.log, input.hostFs), input.context, this.dependencies.config, this.dependencies.bootstrap, dirs, input.hostFs, this.dependencies.log, input.watch));
-    const skills = own(new ProjectSkillCatalogService(this.dependencies.builtinSkills, this.dependencies.userSkills, configuredSources.explicitSkills, configuredSources.extraSkills, workspaceSkills, input.pluginSkills, state, this.dependencies.log));
+    const skills = own(new ProjectSkillCatalogService(this.dependencies.builtinSkills, this.dependencies.userSkills, configuredSources.explicitSkills, configuredSources.extraSkills, workspaceSkills, input.pluginSkills, state, this.dependencies.log, input.managedPluginSkills));
     return { localConfig, hostFs: input.hostFs, dirs, git, fs, instructions, skills, agentProfiles, configuredSources };
   }
 
@@ -309,7 +309,7 @@ export class ProgramWorkdirs {
     return {
       contextKey,
       explicitSkills: own(new ExplicitFileSkillSource(discovery, input.context, bootstrap, input.hostFs, log)),
-      extraSkills: own(new ExtraFileSkillSource(discovery, config, input.context, bootstrap, input.hostFs, log)),
+      extraSkills: own(new ExtraFileSkillSource(discovery, config, input.context, dirs, bootstrap, input.hostFs, log)),
       explicitAgentProfiles: own(new ExplicitAgentProfileLoaderService(input.context, dirs, bootstrap, input.hostFs, log, input.userAgentProfiles, agentProfiles)),
       extraAgentProfiles: own(new ExtraAgentProfileLoaderService(input.context, dirs, config, bootstrap, input.hostFs, log, input.userAgentProfiles, agentProfiles)),
     };

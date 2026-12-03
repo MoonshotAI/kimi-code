@@ -11,6 +11,7 @@ export const FAKE_MCP_SERVER = fileURLToPath(new URL('./mcp-server-process.ts', 
 export interface FakeMcpExit {
   readonly code?: number;
   readonly stderr?: string;
+  readonly leaveChildLog?: string;
 }
 
 export interface FakeMcpProcessTool extends FakeMcpTool {
@@ -21,8 +22,11 @@ export interface FakeMcpServerOptions extends FakeMcpCatalog<FakeMcpProcessTool>
   readonly startLog?: string;
   readonly startDelayMs?: number;
   readonly ignoreSigterm?: boolean;
+  readonly sigtermLog?: string;
+  readonly outliveStdin?: boolean;
   readonly exitBeforeConnect?: FakeMcpExit;
   readonly exitAfterConnect?: FakeMcpExit & { readonly whenFile: string };
+  readonly closeStdoutAfterConnect?: { readonly whenFile: string };
 }
 
 export interface FakeMcpProcessSpec extends FakeMcpServerOptions {
@@ -32,6 +36,7 @@ export interface FakeMcpProcessSpec extends FakeMcpServerOptions {
 export interface FakeMcpStart {
   readonly server: string;
   readonly cwd: string;
+  readonly pid: number;
 }
 
 export interface McpServerEntry {
@@ -71,6 +76,10 @@ export function readMcpCalls(callLog: string): Promise<readonly McpCall[]> {
 
 export function readMcpStarts(startLog: string): Promise<readonly FakeMcpStart[]> {
   return readJsonLines<FakeMcpStart>(startLog);
+}
+
+export async function readMcpLeftChildren(childLog: string): Promise<readonly number[]> {
+  return (await readJsonLines<{ readonly pid: number }>(childLog)).map((child) => child.pid);
 }
 
 async function readJsonLines<Line>(path: string): Promise<readonly Line[]> {

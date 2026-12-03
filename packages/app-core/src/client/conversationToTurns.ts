@@ -156,6 +156,7 @@ export function conversationTurnError(turn: ConversationTurn | undefined): AppTu
     retryable: turn.error.retryable,
     statusCode: turn.error.status_code,
     requestId: turn.error.request_id,
+    providerErrorCode: turn.error.provider_error_code,
     endReason: turn.end_reason,
   };
 }
@@ -575,7 +576,6 @@ function toolCallOf(item: ToolCallItem, options: ConversationProjectionOptions):
     arg: typeof input === 'string' ? input : JSON.stringify(input),
     mcpAuth: mcpAuthCardOf(item),
     status: !ended ? 'running' : item.outcome === 'failed' ? 'error' : item.outcome === 'interrupted' ? 'cancelled' : 'ok',
-    autoReviewing: !ended && item.auto_review === true ? true : undefined,
     agentId:
       (normalizeToolName(item.name) === 'task' ? (refs?.find((ref) => ref.role !== 'member') ?? refs?.[0])?.agent_id : undefined) ??
       agentIdFromOutput(item.name, output),

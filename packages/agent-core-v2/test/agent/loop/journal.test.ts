@@ -1,16 +1,28 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { TestInstantiationService } from '#/_base/di/test';
 
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import {
   dehydrateLoopJournalRecord,
   LoopJournal,
   restoreLoopJournal,
 } from '#/agent/loop/journal';
-import { createLoop } from '@moonshot-ai/core/loop/index';
+import {
+  createLoop,
+  createMaxStepsExceededError,
+  createProviderFilteredError,
+  type LoopEmitted,
+} from '@moonshot-ai/core/loop/index';
 import { successfulExecutor } from './core/executor';
 import { usableOutputOf } from '@moonshot-ai/core/llm/policy/settle';
 import { contextFromHistoryEntry } from '#/agent/loop/history';
 import { createAssistantMessage, createUserMessage, type ToolCall, type UserMessage } from '@moonshot-ai/core/llm/message';
+import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
+import { TurnCancel, TurnEnded } from '#/agent/loop/turnOps';
+import { PromptCompleted } from '#/agent/prompt/promptEvents';
+import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
+import { AgentEventBusView, EventBusService } from '#/app/event/eventBusService';
+import type { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import type { IWireService } from '#/wire/wire';
 import type { WireRecord } from '#/wire/record';
 import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
@@ -166,6 +178,74 @@ describe('loop journal restore', () => {
     expect(historical.at(-1)).toMatchObject({ turnId: 2 });
   });
 
+  it('reuses step.started stepId for the first attempt and allocates a fresh wire uuid on retry', () => {
+    const records: WireRecord[] = [];
+    const journal = new LoopJournal(memoryWire(records), 'main');
+    journal.append({ type: 'turn.started', turnId: 0, trigger: 'normal', message: prompt('p1') });
+    journal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'logical-step-1' });
+    journal.append({ type: 'llm.started', turnId: 0, step: 1, provider: 'test', model: 'm', messageCount: 1 });
+    journal.append({
+      type: 'llm.requested',
+      turnId: 0,
+      step: 1,
+      provider: 'test',
+      model: 'm',
+      systemPromptHash: 'h',
+      toolsHash: 't',
+      messageCount: 1,
+      attempt: '1',
+    });
+    journal.append({
+      type: 'llm.retry',
+      turnId: 0,
+      step: 1,
+      reason: 'backoff',
+      failedAttempt: 1,
+      nextAttempt: 2,
+      maxAttempts: 3,
+      delayMs: 1,
+      error: {
+        kind: 'rate_limit',
+        message: 'slow down',
+        statusCode: 429,
+        requestId: null,
+        retryAfterMs: 1,
+        headers: null,
+        retryable: true,
+      },
+    });
+    journal.append({
+      type: 'llm.requested',
+      turnId: 0,
+      step: 1,
+      provider: 'test',
+      model: 'm',
+      systemPromptHash: 'h',
+      toolsHash: 't',
+      messageCount: 1,
+      attempt: '2',
+    });
+    journal.append({ type: 'message.appended', turnId: 0, step: 1, source: 'llm', message: assistant('recovered') });
+    journal.append({ type: 'step.ended', turnId: 0, step: 1, outcome: { type: 'done' } });
+
+    const loopEvents = records
+      .filter((record) => record.type === 'context.append_loop_event')
+      .map((record) => record['event'] as LoopRecordedEvent);
+    const begins = loopEvents.filter((event) => event.type === 'step.begin');
+    const ends = loopEvents.filter((event) => event.type === 'step.end');
+    const parts = loopEvents.filter((event) => event.type === 'content.part');
+
+    expect(begins).toHaveLength(2);
+    expect(begins[0]).toMatchObject({ uuid: 'logical-step-1', turnId: '0', step: 1 });
+    expect(begins[1]?.uuid).toEqual(expect.any(String));
+    expect(begins[1]?.uuid).not.toBe('logical-step-1');
+    expect(ends).toMatchObject([
+      { uuid: 'logical-step-1', finishReason: 'error' },
+      { uuid: begins[1]!.uuid, finishReason: 'end_turn' },
+    ]);
+    expect(parts).toMatchObject([{ stepUuid: begins[1]!.uuid }]);
+  });
+
   it('round-trips public message media and rich metadata through persistent Wire encoding', () => {
     const entry: UserMessage = {
       role: 'user',
@@ -217,7 +297,7 @@ describe('loop journal restore', () => {
       ]);
       journal.append({ type: 'turn.started', turnId: 0, trigger: 'normal' });
       journal.append({ type: 'message.appended', turnId: 0, step: 0, source: 'normal', message: entry });
-      journal.append({ type: 'step.started', turnId: 0, step: 1 });
+      journal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'step-1' });
       journal.append({ type: 'message.appended', turnId: 0, step: 1, source: 'llm', message: answer });
       journal.append({
         type: 'tool.started',
@@ -400,5 +480,238 @@ describe('loop journal restore', () => {
     ]);
     expect(Object.isFrozen(restored.input.messages![0]!.content)).toBe(true);
     expect(Object.isFrozen(restored.input.messages![3]!.content)).toBe(true);
+  });
+
+  it('restores settled baseline tools verbatim and deduplicates settled writes', () => {
+    const baselineTools = [
+      {
+        name: 'Read',
+        description: 'Persisted Read schema',
+        parameters: { type: 'object', properties: { path: { type: 'string' } } },
+      },
+      {
+        name: 'mcp__srv__echo',
+        description: 'Persisted deferred echo schema',
+        parameters: { type: 'object', properties: {} },
+        deferred: true as const,
+      },
+    ];
+    const restored = restoreLoopJournal([
+      { type: 'profile.bind', agentId: 'main', systemPrompt: 'sp', disallowedTools: [] },
+      { type: 'tools.settled', agentId: 'main', tools: baselineTools },
+      { type: 'context.append_message', message: contextFromHistoryEntry(prompt('hello')) },
+    ]);
+    expect(restored.input.profile?.tools).toEqual(baselineTools);
+
+    const legacy = restoreLoopJournal([
+      {
+        type: 'tool_select.initialized',
+        agentId: 'main',
+        tools: [
+          { name: 'Read', description: 'Legacy Read', parameters: { type: 'object' }, source: 'builtin', origin: 'initial' },
+          {
+            name: 'mcp__srv__echo',
+            description: 'Legacy echo',
+            parameters: { type: 'object' },
+            source: 'mcp',
+            disclosure: 'deferred',
+            origin: 'initial',
+          },
+        ],
+      },
+    ]);
+    expect(legacy.input.profile?.tools).toBeUndefined();
+    expect(restoreLoopJournal([]).input.profile?.tools).toBeUndefined();
+
+    const records: WireRecord[] = [];
+    const journal = new LoopJournal(memoryWire(records), 'main');
+    journal.settleTools(baselineTools);
+    journal.append({ type: 'tools.settled', tools: [...baselineTools] });
+    journal.append({ type: 'tools.settled', tools: [...baselineTools] });
+    expect(records.filter((record) => record.type === 'tools.settled')).toHaveLength(1);
+    expect(journal.snapshot().input.profile?.tools).toEqual(baselineTools);
+
+    journal.settleTools([baselineTools[0]!]);
+    expect(records.filter((record) => record.type === 'tools.settled')).toHaveLength(2);
+    expect(journal.snapshot().input.profile?.tools).toEqual([baselineTools[0]!]);
+  });
+});
+
+describe('loop journal terminal records', () => {
+  it('keeps filtered step.end finishReason and writes coded turn.ended errors without a dispatcher', () => {
+    const records: WireRecord[] = [];
+    const journal = new LoopJournal(memoryWire(records), 'main');
+    const filteredAssistant = createAssistantMessage([{ type: 'text', text: 'partial' }], [], {
+      source: 'llm',
+      finish: { finishReason: 'filtered', rawFinishReason: 'content_filter' },
+    });
+
+    journal.append({ type: 'turn.started', turnId: 0, trigger: 'normal', message: prompt('p0') });
+    journal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'step-filtered' });
+    journal.append({ type: 'message.appended', turnId: 0, step: 1, source: 'llm', message: filteredAssistant });
+    journal.append({ type: 'step.ended', turnId: 0, step: 1, outcome: { type: 'done' } });
+    journal.append({
+      type: 'turn.ended',
+      turnId: 0,
+      outcome: { type: 'failed', error: createProviderFilteredError() },
+      stopReason: 'filtered',
+      continuation: 'none',
+    });
+    journal.append({ type: 'turn.started', turnId: 1, trigger: 'normal', message: prompt('p1') });
+    journal.append({
+      type: 'turn.ended',
+      turnId: 1,
+      outcome: { type: 'failed', error: createMaxStepsExceededError(2) },
+      continuation: 'none',
+    });
+    journal.append({ type: 'turn.started', turnId: 2, trigger: 'normal', message: prompt('p2') });
+    journal.append({
+      type: 'turn.ended',
+      turnId: 2,
+      outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+      continuation: 'none',
+    });
+
+    expect(records.filter((record) => record.type === 'context.append_loop_event' && (record['event'] as LoopRecordedEvent).type === 'step.end')).toMatchObject([
+      { event: { type: 'step.end', finishReason: 'filtered', providerFinishReason: 'filtered' } },
+    ]);
+    expect(records.filter((record) => record.type === 'turn.ended')).toMatchObject([
+      {
+        turnId: 0,
+        reason: 'failed',
+        error: {
+          code: 'provider.filtered',
+          name: 'ProviderFilteredError',
+          message: 'Provider safety policy blocked the response.',
+          details: { finishReason: 'filtered' },
+          retryable: false,
+        },
+      },
+      {
+        turnId: 1,
+        reason: 'failed',
+        error: {
+          code: 'loop.max_steps_exceeded',
+          name: 'LoopError',
+          message: 'Turn exceeded maxSteps=2. If max_steps_per_turn is too small, raise it in config.toml (loop_control.max_steps_per_turn), or run "/update-config" to update it, then "/reload".',
+          details: { maxSteps: 2 },
+          retryable: false,
+        },
+      },
+      { turnId: 2, reason: 'blocked' },
+    ]);
+    expect(records.filter((record) => record.type === 'turn.ended')[2]?.['error']).toBeUndefined();
+  });
+
+  it('commits TurnEnded through the dispatcher and publishes CoreLoopEvent after wire enqueue before drain and flush', async () => {
+    const persisted: WireRecord[] = [];
+    const sessionBus = new EventBusService();
+    const ix = new TestInstantiationService();
+    ix.stub(ISessionEventBus, sessionBus);
+    try {
+      const wire = registerTestAgentWire(ix, 'wire/loop-journal-commit', {
+        log: recordingWireLog(persisted),
+        agentId: 'main',
+        eventBus: sessionBus,
+      });
+      const bus = ix.createInstance(AgentEventBusView);
+      ix.stub(IEventBus, bus);
+      const dispatcher = registerTestEventDispatcher(ix);
+      const modelSteps = [{
+        step: 1,
+        role: 'step' as const,
+        model: 'test-model',
+        provider: 'test',
+        isKfc: false,
+        requestId: 'req-1',
+      }];
+      const attribution = {
+        finishModelSteps: vi.fn(() => modelSteps),
+      } as unknown as ISessionRequestAttributionService;
+      const journal = new LoopJournal(wire, 'main', dispatcher, { events: bus, attribution });
+      const order: string[] = [];
+      const enqueued: string[] = [];
+      let flushes = 0;
+      const originalAppendRecord = wire.appendRecord.bind(wire);
+      vi.spyOn(wire, 'appendRecord').mockImplementation((record, dehydrate) => {
+        enqueued.push(record.type);
+        order.push(`wire:${record.type}`);
+        originalAppendRecord(record, dehydrate);
+      });
+      vi.spyOn(wire, 'flush').mockImplementation(async () => {
+        flushes += 1;
+      });
+      let corePublications = 0;
+      bus.subscribe(CoreLoopEvent, (envelope) => {
+        if (envelope.event.type !== 'turn.ended') return;
+        corePublications += 1;
+        expect(enqueued).toEqual(['turn.prompt', 'turn.ended']);
+        expect(flushes).toBe(0);
+        order.push('core:turn.ended');
+        void dispatcher.dispatch(new TurnCancel({ agentId: 'main', turnId: 0, target: 'active', reason: 'aborted' }));
+      });
+      bus.subscribe(TurnEnded, (event) => {
+        order.push(`v2:TurnEnded:${event.reason}`);
+        void dispatcher.dispatch(new TurnCancel({ agentId: 'main', turnId: 1, target: 'active', reason: 'aborted' }));
+      });
+      bus.subscribe(PromptCompleted, () => order.push('v2:PromptCompleted'));
+
+      const event: Extract<LoopEmitted, { type: 'turn.ended' }> = {
+        type: 'turn.ended',
+        turnId: 0,
+        outcome: { type: 'done' },
+        stopReason: 'completed',
+        requestId: 'req-1',
+        continuation: 'none',
+      };
+      journal.append({ type: 'turn.started', turnId: 0, trigger: 'normal', message: prompt('p0') });
+      const committed = journal.commitTurnEnded({
+        event,
+        result: { type: 'completed', steps: 1, truncated: false, stopReason: 'guard_stop' },
+        durationMs: 42,
+        requestId: 'req-1',
+        replyModel: { requestId: 'req-1', model: { provider: 'test', model: 'test-model' } },
+      });
+      await dispatcher.dispatch(new PromptCompleted({
+        agentId: 'main',
+        promptId: 'p0',
+        finishedAt: new Date(0).toISOString(),
+        reason: 'completed',
+      }));
+      await committed;
+      journal.append(event);
+      await wire.settled();
+
+      expect(corePublications).toBe(1);
+      expect(order).toEqual([
+        'wire:turn.prompt',
+        'wire:turn.ended',
+        'core:turn.ended',
+        'v2:TurnEnded:completed',
+        'wire:turn.cancel',
+        'wire:turn.cancel',
+        'wire:prompt.completed',
+        'v2:PromptCompleted',
+      ]);
+      expect(flushes).toBe(0);
+      expect(persisted.filter((record) => record.type === 'turn.ended')).toEqual([
+        expect.objectContaining({
+          type: 'turn.ended',
+          agentId: 'main',
+          turnId: 0,
+          reason: 'completed',
+          durationMs: 42,
+          stopReason: 'guard_stop',
+          requestId: 'req-1',
+          replyModel: { provider: 'test', model: 'test-model' },
+          modelSteps,
+          continuation: 'none',
+        }),
+      ]);
+      journal.dispose();
+    } finally {
+      ix.dispose();
+      sessionBus.dispose();
+    }
   });
 });

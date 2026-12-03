@@ -13,6 +13,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       activity: vue.ref('idle'),
       working: vue.ref(false),
       isStartingFirstPrompt: vue.ref(false),
+      activeSessionEnvironment: vue.ref('local'),
       queued: vue.ref([]),
       searchFiles: vi.fn(async () => []),
       uploadImage: vi.fn(),
@@ -52,6 +53,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 });
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/model';
 import Composer from '../src/composer/Composer.vue';
 
@@ -83,6 +85,7 @@ beforeEach(() => {
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   }));
+  initClientApi({} as never);
   host = document.createElement('div');
   document.body.append(host);
 });
@@ -92,6 +95,7 @@ afterEach(() => {
   app = undefined;
   host.remove();
   vi.unstubAllGlobals();
+  resetClientApi();
 });
 
 describe('Composer project trust overlay', () => {

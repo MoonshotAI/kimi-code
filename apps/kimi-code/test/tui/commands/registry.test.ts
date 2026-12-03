@@ -1,3 +1,7 @@
+import { mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
 import {
   BUILTIN_SLASH_COMMANDS,
   findBuiltInSlashCommand,
@@ -110,6 +114,8 @@ describe('built-in slash command registry', () => {
     expect(directoryCompletions.every((value) => value.startsWith('/') && value.endsWith('/'))).toBe(true);
     expect(directoryCompletions.some((value) => value.startsWith('/.'))).toBe(false);
     expect(values('/.')).toBeNull();
+    mkdirSync(join(homedir(), 'projects'), { recursive: true });
+    mkdirSync(join(homedir(), '.hidden-settings'), { recursive: true });
     const homeCompletions = values('~/') ?? [];
     expect(homeCompletions.length).toBeGreaterThan(0);
     expect(homeCompletions.every((value) => value.startsWith('~/') && value.endsWith('/'))).toBe(true);
@@ -230,10 +236,10 @@ describe('built-in slash command registry', () => {
     expect((command as KimiSlashCommand).experimentalFlag).toBe('tower');
   });
 
-  it('gates worktree behind the worktree experiment and keeps it idle-only', () => {
+  it('registers worktree without an experimental flag and keeps it idle-only', () => {
     const command = findBuiltInSlashCommand('worktree');
     expect(command).toBeDefined();
-    expect((command as KimiSlashCommand).experimentalFlag).toBe('worktree');
+    expect((command as KimiSlashCommand).experimentalFlag).toBeUndefined();
     expect(resolveSlashCommandAvailability(command!, '')).toBe('idle-only');
   });
 
@@ -284,4 +290,11 @@ describe('built-in slash command registry', () => {
     });
   });
 
+  it('registers workspace as idle-only without an experimental flag', () => {
+    const command = findBuiltInSlashCommand('workspace');
+    expect(command).toBeDefined();
+    expect(command?.description).toBe('Switch to a business or personal workspace');
+    expect((command as KimiSlashCommand).experimentalFlag).toBeUndefined();
+    expect(resolveSlashCommandAvailability(command!, '')).toBe('idle-only');
+  });
 });

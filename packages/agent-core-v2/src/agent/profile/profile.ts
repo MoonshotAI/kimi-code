@@ -125,6 +125,7 @@ export interface EffectiveProfileReader {
   getSystemPrompt(): string;
   getActiveToolNames(): readonly string[] | undefined;
   getAgentsMdWarning(): string | undefined;
+  getManagedFallbackWarnings(): readonly string[];
   republishStatus(): void;
 }
 
@@ -145,11 +146,14 @@ export interface IAgentProfileService extends EffectiveProfileReader {
   ): import('./profileOps').ProfileUpdatePlan;
   afterConfigDispatch(changed: Omit<ProfileUpdateData, 'activeToolNames'>, current?: ProfileBindingSnapshot): void;
   resolveModel(model: string): ProfileSetModelResult;
+  alignRestoredModel(alias: string): { readonly modelAlias: string; readonly violation?: string };
   resolveThinkingLevel(level: string, current?: ProfileBindingSnapshot): string;
   republishStatus(current?: ProfileBindingSnapshot): void;
   useProfile(profile: ResolvedAgentProfile, context: SystemPromptContext): ProfileUpdateData;
   applyProfile(profile: ResolvedAgentProfile, options?: ApplyProfileOptions): Promise<ProfileUpdateData>;
   getAgentsMdWarning(): string | undefined;
+  getManagedFallbackWarnings(): readonly string[];
+  warnManagedFallback(message: string): void;
   data(snapshot?: ProfileBindingSnapshot): ProfileData;
   getEffectiveThinkingLevel(snapshot?: ProfileBindingSnapshot): ThinkingEffort;
   resolveModelContext(snapshot?: ProfileBindingSnapshot): ProfileModelContext;

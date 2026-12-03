@@ -13,6 +13,7 @@ export interface ConversationError {
   readonly status_code?: number;
   readonly request_id?: string;
   readonly retryable?: boolean;
+  readonly provider_error_code?: string;
 }
 
 export interface ConversationUsage {
@@ -161,7 +162,6 @@ export interface ToolCallItem extends ConversationItemBase {
   readonly type: 'tool_call';
   readonly name: string;
   readonly stage?: 'input' | 'awaiting_approval' | 'executing';
-  readonly auto_review?: boolean;
   readonly input?: unknown;
   readonly input_text?: string;
   readonly fields?: Readonly<Record<string, unknown>>;

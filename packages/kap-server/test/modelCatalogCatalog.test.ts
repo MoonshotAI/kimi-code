@@ -397,6 +397,27 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
     expect(providers['openai']?.['api_key']).toBe('sk-one');
   });
 
+  it('sets, keeps and clears the provider display name on import (tri-state like PUT)', async () => {
+    await boot();
+    const named = await postJson<{ provider: Record<string, unknown> }>('/api/v1/providers:import_catalog', {
+      catalog_id: 'openai',
+      api_key: 'sk-one',
+      display_name: 'OpenAI (work)',
+    });
+    expect(named.status).toBe(201);
+    expect(named.body.data.provider['display_name']).toBe('OpenAI (work)');
+
+    const reimported = await postJson('/api/v1/providers:import_catalog', { catalog_id: 'openai' });
+    expect(reimported.status).toBe(201);
+    let providers = (await readConfigToml())['providers'] as Record<string, Record<string, unknown>>;
+    expect(providers['openai']?.['display_name']).toBe('OpenAI (work)');
+
+    const cleared = await postJson('/api/v1/providers:import_catalog', { catalog_id: 'openai', display_name: '' });
+    expect(cleared.status).toBe(201);
+    providers = (await readConfigToml())['providers'] as Record<string, Record<string, unknown>>;
+    expect(providers['openai']).not.toHaveProperty('display_name');
+  });
+
   it('answers 40417 for prototype-chain catalog ids (constructor/__proto__)', async () => {
     await boot();
     const first = await getJson('/api/v1/catalog/providers/constructor');

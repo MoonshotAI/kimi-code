@@ -13,8 +13,7 @@ import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import { llmErrorName, llmErrorRequestId, type LlmOutcome } from '@moonshot-ai/core/llm/response';
 import { retryBackoffDelay, sleepForRetry } from '#/_base/utils/retry';
 import { IAgentLoopService, type LoopErrorContext } from '#/agent/loop/loop';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { isAbortError } from '#/_base/utils/abort';
 import type { ProfileModelContext } from '#/agent/profile/profile';
 import {
@@ -98,6 +97,7 @@ interface ActiveCompaction extends FullCompactionTask {
 
 interface CompactionAttemptResult {
   readonly summary: string;
+  readonly summaryOutputTokens?: number;
   readonly usage: TokenUsage | null;
   readonly requestId?: string;
 }
@@ -173,11 +173,11 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       }),
     );
     this._register(
-      this.eventBus.subscribe(TurnStarted, () => this.resetForTurn()),
-    );
-    this._register(
-      this.eventBus.subscribe(TurnEnded, () => {
-        this.activeTurnId = undefined;
+      onCoreTurnLifecycle(this.eventBus, {
+        onStarted: () => this.resetForTurn(),
+        onEnded: () => {
+          this.activeTurnId = undefined;
+        },
       }),
     );
     this._register(
@@ -651,7 +651,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     const startedAt = Date.now();
     this.loopService.flushReminders();
     const originalRaw = [...this.loopService.rawHistory()];
-    const originalHistory = originalRaw.map((entry) => contextFromHistoryEntry(entry));
+    const originalHistory = this.loopService.previewRequestContent().messages.map((entry) => contextFromHistoryEntry(entry));
     const tokensBefore = this.historyRequestTokens(originalHistory);
     let retryCount = 0;
     let thinkingEffort = this.loopService.data().thinkingLevel;
@@ -708,6 +708,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         requestAttempts += 1;
 
         try {
+          thinkingEffort = this.loopService.resolveModelContext().thinkingLevel;
           const outcome = await this.loopService.requester.with({
             model: { maxOutputTokens: this.loopService.resolveMaxOutputTokens(compactionMaxOutputSize) },
             content: { messages: historyFromContext(messages), usedTokens: usedContextTokens },
@@ -731,7 +732,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
             throw new DOMException(message, 'AbortError');
           }
           cacheProbePending = false;
-          attempt = collectSummary(outcome);
+          attempt = collectSummary(outcome, thinkingEffort);
           break;
         } catch (error) {
           const isContextOverflow = this.shouldRecoverFromContextOverflow(
@@ -789,10 +790,11 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       const recoveryFooter = this.renderRecoveryFooter(wireLines);
       const summaryText = buildCompactionSummaryText(summary);
       const contextSummary = recoveryFooter === undefined ? summaryText : `${summaryText}\n\n${recoveryFooter}`;
-      const summaryOutputTokens = attempt.usage === null
-        ? undefined
-        : attempt.usage.output +
-          (recoveryFooter === undefined ? 0 : this.tokenCounting.estimateText(recoveryFooter));
+      const summaryOutputTokens =
+        attempt.summaryOutputTokens === undefined
+          ? undefined
+          : attempt.summaryOutputTokens +
+            (recoveryFooter === undefined ? 0 : this.tokenCounting.estimateText(recoveryFooter));
       const dropped = droppedCount === 0 ? undefined : droppedCount;
       this.loopService.flushReminders();
       const currentRaw = this.loopService.rawHistory();
@@ -1049,11 +1051,17 @@ function findRequestId(error: unknown): string | undefined {
   return findAPIStatusError(error)?.requestId ?? undefined;
 }
 
-function collectSummary(outcome: Extract<LlmOutcome, { type: 'done' }>): CompactionAttemptResult {
+function collectSummary(
+  outcome: Extract<LlmOutcome, { type: 'done' }>,
+  thinkingEffort: ProfileModelContext['thinkingLevel'],
+): CompactionAttemptResult {
   if (outcome.finish?.finishReason === 'truncated') {
     throw new CompactionTruncatedError();
   }
 
+  const hasThinking =
+    thinkingEffort !== 'off' ||
+    outcome.message.content.some((part) => part.type === 'think');
   const summary = outcome.message.content
     .filter((part) => part.type === 'text')
     .map((part) => part.text)
@@ -1065,7 +1073,15 @@ function collectSummary(outcome: Extract<LlmOutcome, { type: 'done' }>): Compact
     );
   }
 
-  return { summary, usage: outcome.usage ?? emptyUsage(), requestId: outcome.requestId };
+  const summaryOutputTokens =
+    !hasThinking && outcome.usage !== undefined ? outcome.usage.output : undefined;
+
+  return {
+    summary,
+    summaryOutputTokens,
+    usage: outcome.usage ?? emptyUsage(),
+    requestId: outcome.requestId,
+  };
 }
 
 function historySafeToCompact(

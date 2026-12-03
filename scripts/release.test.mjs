@@ -6,6 +6,8 @@ import { delimiter, join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { parse } from 'yaml';
+
 const desktop = true;
 const releaseScript = fileURLToPath(new URL('./release.mjs', import.meta.url));
 const versionScript = fileURLToPath(new URL('./version-release.mjs', import.meta.url));
@@ -137,6 +139,7 @@ test('prepares a draft and retries an interrupted release from the same SHA', ()
   assert.equal(f.state().releases[tag].draft, true);
   assert.equal(f.state().releases[tag].title, 'Kimi Code Desktop 1.0.1');
   assert.match(f.state().releases[tag].notes, /Fix a bug/);
+  assert.ok(f.state().releases[tag].notes.includes(`/releases/download/${tag}/Windows-Bash-Sources.tar`));
   assert.doesNotMatch(f.state().releases[tag].notes, /Old notes/);
   assert.match(readFileSync(join(f.dir, 'output'), 'utf8'), /build=true/);
   assert.equal(run(f, 'prepare').status, 0);
@@ -266,11 +269,93 @@ void test('workflow release titles use product names and full versions', () => {
   assert.doesNotMatch(desktop, /--title "Kimi Code Canary/);
 });
 
+void test('Windows Bash verification handles literal executable names and the Actions summary file', async (t) => {
+  const workflow = readFileSync(new URL('../.github/workflows/desktop-build.yml', import.meta.url), 'utf8');
+  const step = workflow.split('      - name: Verify Windows Bash runtime\n')[1]?.split('\n      - name:')[0];
+  assert.ok(step);
+  await t.test('does not treat [.exe as a wildcard when checking signatures', () => {
+    assert.match(step, /Get-AuthenticodeSignature -LiteralPath \$file\.FullName/);
+  });
+  await t.test('appends both size reports to the PowerShell environment path', () => {
+    for (const label of ['Windows Bash runtime:', 'Windows installer size:']) {
+      const report = step.split('\n').find(line => line.trimStart().startsWith(`"${label}`));
+      assert.match(report ?? '', />> "\$env:GITHUB_STEP_SUMMARY"$/);
+    }
+  });
+});
+
+void test('Windows installers and their corresponding sources ship through the same release channels', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/desktop-build.yml', import.meta.url), 'utf8');
+  const steps = workflow.split('      - name: ');
+  const release = steps.find(step => step.startsWith('Upload release bundle\n'));
+  const preview = steps.find(step => step.startsWith('Upload Windows Preview Bash sources\n'));
+  assert.ok(release?.includes('apps/desktop/dist-app/Windows-Bash-Sources.tar'));
+  assert.ok(preview?.includes('apps/desktop/dist-app/Windows-Bash-Sources.tar'));
+  assert.ok(preview.includes("runner.os == 'Windows' && inputs.preview"));
+  assert.match(workflow, /steps\.upload-preview-sources\.outputs\.artifact-url/);
+  assert.match(workflow, /--bundle-sources apps\/desktop\/dist-app/);
+});
+
+void test('a regular Desktop build prepares Bash without running dev or dist first', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-build-hook-'));
+  dirs.push(dir);
+  const { scripts } = JSON.parse(readFileSync(new URL('../apps/desktop/package.json', import.meta.url), 'utf8'));
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: {
+    prebuild: scripts.prebuild,
+    'prepare:windows-bash': `node -e "require('node:fs').writeFileSync('runtime-ready', 'yes')"`,
+    'build:renderer': `node -e "require('node:fs').writeFileSync('renderer-ready', 'yes')"`,
+    build: `node -e "for (const f of ['runtime-ready','renderer-ready']) require('node:fs').accessSync(f)"`,
+  } }));
+  const result = spawnSync('npm', ['run', 'build', '--silent'], { cwd: dir, encoding: 'utf8', shell: process.platform === 'win32' });
+  assert.equal(result.status, 0, result.stderr);
+});
+
+void test('the Windows Bash smoke checks reject broken command lookup and diff errors', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'windows-bash-smoke-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  const script = fileURLToPath(new URL('../apps/desktop/scripts/verify-windows-bash.sh', import.meta.url)).replaceAll('\\', '/');
+  const runCheck = (command, ...args) => spawnSync('bash', ['--noprofile', '--norc', '-c', `source "$1"; shift; ${command} "$@"`, 'smoke-test', script, ...args], {
+    cwd: dir, env: { ...process.env, BASH_ENV: '' }, encoding: 'utf8',
+  });
+  const commands = () => runCheck('PATH="$PWD/bin"; check_commands', 'cat', 'awk', 'sed');
+  for (const tool of ['cat', 'awk', 'sed']) writeFileSync(join(bin, tool), '#!/bin/sh\n', { mode: 0o755 });
+  const complete = commands();
+  assert.equal(complete.status, 0, complete.stderr);
+  await t.test('Git on the isolated PATH is a hard failure', () => {
+    writeFileSync(join(bin, 'git'), '#!/bin/sh\n', { mode: 0o755 });
+    const result = spawnSync('bash', ['-c', 'PATH="$PWD/bin"; exec "$BASH" -s -- marker'], {
+      cwd: dir, env: { ...process.env, BASH_ENV: '' }, input: readFileSync(script), encoding: 'utf8',
+    });
+    rmSync(join(bin, 'git'));
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /unexpected git/i);
+  });
+  await t.test('one missing command fails even when the others exist', () => {
+    rmSync(join(bin, 'awk'));
+    const result = commands();
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /missing.*command: awk/i);
+  });
+  writeFileSync(join(dir, 'left'), 'alpha\nbeta\n');
+  writeFileSync(join(dir, 'right'), 'alpha\n');
+  const different = runCheck('check_different_files', 'left', 'right');
+  assert.equal(different.status, 0, different.stderr);
+  for (const [file, code] of [['left', 0], ['missing-file', 2]]) {
+    await t.test(`diff exit ${code} is not an expected difference`, () => {
+      const result = runCheck('check_different_files', 'left', file);
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, new RegExp(`diff.*expected 1.*got ${code}`));
+    });
+  }
+});
+
 void test('release workflow runs candidate tests directly and supports manual SHA reruns', () => {
   const workflow = readFileSync(fileURLToPath(new URL('../.github/workflows/release.yml', import.meta.url)), 'utf8');
   assert.match(workflow, /workflow_dispatch:[\s\S]*sha:/);
   assert.match(workflow, /candidate:[\s\S]*workflow_dispatch/);
-  assert.match(workflow, /candidate:[\s\S]*pnpm run test --exclude='[^']+\/test\/e2e\/tui\/[^']+'/);
+  assert.match(workflow, /candidate:[\s\S]*pnpm run test --exclude='[^']+\/test\/reconnect\/[^']+'/);
   assert.doesNotMatch(workflow, /gh workflow run ci\.yml/);
   assert.doesNotMatch(workflow, /gh run watch/);
   assert.doesNotMatch(workflow, /ci-run-id/);
@@ -278,6 +363,17 @@ void test('release workflow runs candidate tests directly and supports manual SH
   const ci = readFileSync(fileURLToPath(new URL('../.github/workflows/ci.yml', import.meta.url)), 'utf8');
   assert.doesNotMatch(ci, /branches:\n\s+- 'release\/\*'/);
   assert.match(ci, /pull_request:\n\s+branches-ignore:\n\s+- 'release\/\*'/);
+});
+
+void test('desktop canary fetches the main base ref when resolving versions on main', () => {
+  const workflow = parse(readFileSync(fileURLToPath(new URL('../.github/workflows/desktop-build.yml', import.meta.url)), 'utf8'));
+  const steps = workflow.jobs['matrix-source'].steps;
+  const fetchBase = steps.find((step) => step.name === 'Fetch Changesets base branch');
+  assert.ok(fetchBase);
+  assert.equal(fetchBase.run, 'git fetch --no-tags origin main:refs/heads/main');
+  assert.match(fetchBase.if, /startsWith\(github\.ref, 'refs\/heads\/release\/'\)/);
+  assert.match(fetchBase.if, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(fetchBase.if, /inputs\.canary/);
 });
 
 test('version command records the consumed changesets and changed package versions', () => {

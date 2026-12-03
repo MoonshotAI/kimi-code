@@ -6,7 +6,7 @@ import { Icon, IconButton, Spinner } from '@moonshot-ai/app-ui';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
 import { ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey } from '@moonshot-ai/app-client/contracts';
-import { toolLabel } from '@moonshot-ai/app-components';
+import { toolLabel } from '../../lib/toolMeta';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 
@@ -41,7 +41,7 @@ function parseAgentInput(arg: string): AgentInput {
 const input = computed(() => parseAgentInput(props.tool.arg));
 const status = computed<'running' | 'ok' | 'error'>(() => props.tool.status as 'running' | 'ok' | 'error');
 
-const task = computed(() => input.value.description || input.value.subagentType || toolLabel(props.tool.name));
+const task = computed(() => input.value.description || input.value.subagentType || toolLabel(t, props.tool.name));
 const agentType = computed(() => (input.value.description ? input.value.subagentType : ''));
 
 const resolveAgentTaskId = inject(ResolveAgentTaskIdKey);

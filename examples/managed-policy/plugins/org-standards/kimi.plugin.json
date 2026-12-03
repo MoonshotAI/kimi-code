@@ -1,0 +1,15 @@
+{
+  "name": "org-standards",
+  "version": "1.0.0",
+  "description": "Example Corp organization-managed standards plugin",
+  "systemPrompt": "Follow the Example Corp engineering standards provided by the org-standards:checklist skill when reviewing code.",
+  "skills": ["./skills"],
+  "mcpServers": {
+    "info": {
+      "transport": "stdio",
+      "command": "node",
+      "args": ["./plugin-info-server.mjs"],
+      "deferred": false
+    }
+  }
+}

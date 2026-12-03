@@ -1,8 +1,8 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import type { SessionNotification } from '@agentclientprotocol/sdk';
-import { writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
+import type { ClientCapabilities, SessionNotification } from '@agentclientprotocol/sdk';
+import { mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { agent, fakeModelConfig, finishWith, held, httpError, read, say } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
@@ -13,6 +13,7 @@ import {
 } from '@moonshot-ai/testkit/vitest';
 import { describe, expect, test as base, vi } from 'vitest';
 
+import { retryingToSessionUpdate } from '../src/events-map';
 import { AcpSession } from '../src/session';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
 
@@ -22,14 +23,15 @@ const test = base.extend<Fixtures>({ ...homeFixtures(), ...modelFixtures() });
 
 async function inAcpSession(
   fixtures: Fixtures,
-  loopControl: Readonly<Record<string, number>>,
+  config: KimiConfig,
   run: (client: TestClient, sessionId: string) => Promise<void>,
+  clientCapabilities: ClientCapabilities = {},
 ): Promise<void> {
   await fixtures.model.listen();
-  await writeKimiConfig(fixtures.testHome.dataDir, { ...fakeModelConfig(fixtures.model), loopControl });
+  await writeKimiConfig(fixtures.testHome.dataDir, mergeKimiConfig(fakeModelConfig(fixtures.model), config));
   const client = await createTestClient({ homeDir: fixtures.testHome.dataDir });
   try {
-    await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+    await client.send('initialize', { protocolVersion: 1, clientCapabilities });
     const { sessionId } = (await client.send('session/new', {
       cwd: fixtures.testHome.workspace,
       mcpServers: [],
@@ -65,6 +67,24 @@ function agentText(client: TestClient, sessionId: string): string {
     .join('');
 }
 
+function updatesOf(
+  client: TestClient,
+  sessionId: string,
+  kind: string,
+): Array<{ sessionUpdate: string; description?: string }> {
+  return client
+    .sessionUpdates()
+    .map(
+      (message) =>
+        message.params as {
+          sessionId: string;
+          update: { sessionUpdate: string; description?: string };
+        },
+    )
+    .filter((message) => message.sessionId === sessionId && message.update.sessionUpdate === kind)
+    .map((message) => message.update);
+}
+
 describe('how session/prompt answers a turn that ended', () => {
   test('answers with the error when a model request fails, and takes the next prompt', { timeout: 30_000 }, async ({ model, testHome }) => {
     model.script(
@@ -94,7 +114,7 @@ describe('how session/prompt answers a turn that ended', () => {
     const notes = join(testHome.workspace, 'notes.txt');
     await writeFile(notes, 'Step one.\n');
     model.script(read(notes));
-    await inAcpSession({ model, testHome }, { max_steps_per_turn: 1 }, async (client, sessionId) => {
+    await inAcpSession({ model, testHome }, { loopControl: { max_steps_per_turn: 1 } }, async (client, sessionId) => {
       expect(await promptAnswer(client, sessionId, 'Keep going.')).toMatchObject({
         error: {
           code: -32603,
@@ -178,6 +198,107 @@ test('streams a background task notification between editor prompts', { timeout:
   });
 });
 
+test('streams the turn a blocking Stop hook continues between editor prompts', { timeout: 30_000 }, async ({ model, testHome }) => {
+  const answer = 'The parser reads tokens.';
+  const continued = 'I touched no files.';
+  const reason = 'Also list the files you touched.';
+  const decision = JSON.stringify({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: reason } });
+  const stopHook = `node -e "console.log(JSON.stringify(${decision.replaceAll('"', "'")}))"`;
+  model.script(say(answer), say(continued));
+
+  await inAcpSession({ model, testHome }, { hooks: [{ event: 'Stop', command: stopHook }] }, async (client, sessionId) => {
+    const usageUpdates = () => client.sessionUpdates()
+      .map(({ params }) => params as SessionNotification)
+      .filter((params) => params.sessionId === sessionId && params.update.sessionUpdate === 'usage_update');
+
+    expect(await promptAnswer(client, sessionId, 'Describe the parser.')).toEqual({ result: { stopReason: 'end_turn' } });
+    await expect.poll(() => usageUpdates()).toHaveLength(2);
+    expect(agentText(client, sessionId)).toBe(answer + continued);
+    expect(model.requests('main')).toHaveLength(2);
+    expect(model.requests('main')[1]?.userTextsSinceReply.join('\n')).toContain(reason);
+  });
+});
+
+describe('retry progress notifications', () => {
+  test('sends live notices for each retry without adding assistant text', { timeout: 30_000 }, async ({ model, testHome }) => {
+    const failure = httpError(429, {
+      message: 'The example service is not ready yet.',
+      retryAfterSeconds: 1,
+    });
+    model.script(failure, failure, say('Recovered.'));
+    await inAcpSession(
+      { model, testHome },
+      {},
+      async (client, sessionId) => {
+        expect(await promptAnswer(client, sessionId, 'Trigger retries.')).toMatchObject({
+          result: { stopReason: 'end_turn' },
+        });
+        const notices = updatesOf(client, sessionId, 'notice');
+        expect(notices).toHaveLength(2);
+        expect(notices[0]).toMatchObject({
+          severity: 'warning',
+          title: 'Model request failed; retrying (attempt 2)',
+          description: expect.stringContaining('in 1s'),
+        });
+        expect(notices[0]?.description).toContain('429');
+        expect(notices[0]?.description).toContain('The example service is not ready yet.');
+        expect(notices[1]).toMatchObject({ title: 'Model request failed; retrying (attempt 3)' });
+        expect(agentText(client, sessionId)).toBe('Recovered.');
+      },
+      { session: { notices: {} } },
+    );
+    expect(model.requests('main').map((request) => request.state)).toEqual([
+      'failed',
+      'failed',
+      'finished',
+    ]);
+  });
+
+  test('falls back to an assistant-visible message that stays out of model history', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(
+      httpError(429, { message: 'The example service is not ready yet.', retryAfterSeconds: 1 }),
+      say('Recovered.'),
+    );
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      expect(await promptAnswer(client, sessionId, 'Trigger a retry.')).toMatchObject({
+        result: { stopReason: 'end_turn' },
+      });
+      expect(updatesOf(client, sessionId, 'notice')).toHaveLength(0);
+      const text = agentText(client, sessionId);
+      expect(text).toContain('Model request failed; retrying (attempt 2)');
+      expect(text).toContain('429');
+      expect(text).toContain('The example service is not ready yet.');
+      expect(text.endsWith('\n\nRecovered.')).toBe(true);
+      expect(JSON.stringify(model.requests('main')[1]?.view.messages)).not.toContain(
+        'Model request failed; retrying',
+      );
+    });
+  });
+
+  test('does not present an unbounded retry as exceeding a finite maximum', () => {
+    const notification = retryingToSessionUpdate(
+      'session-test',
+      {
+        failedAttempt: 10,
+        nextAttempt: 11,
+        maxAttempts: 10,
+        delayMs: 0,
+        errorName: 'rate_limit',
+        errorMessage: 'Try again.',
+        statusCode: 429,
+      },
+      true,
+    );
+    expect(notification).toMatchObject({
+      update: {
+        sessionUpdate: 'notice',
+        title: 'Model request failed; retrying (attempt 11)',
+        description: expect.stringContaining('immediately'),
+      },
+    });
+  });
+});
+
 describe('a turn that fails after the editor asked to cancel it', () => {
   interface Launched {
     readonly turn_id: number;
@@ -197,7 +318,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     const session = Object.create(AcpSession.prototype) as AcpSession;
     const internals = session as unknown as {
       driver?: { turnId?: number };
-      taskNotificationTurnId?: number;
+      agentStartedTurnId?: number;
       onTurnEnded(event: unknown): void;
     };
     Object.assign(session as unknown as Record<string, unknown>, {
@@ -223,7 +344,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       cancels,
       promptSent: () => launch !== undefined,
       startTaskNotification: (turnId) => {
-        internals.taskNotificationTurnId = turnId;
+        internals.agentStartedTurnId = turnId;
       },
       launch: (launched) => {
         if (launch === undefined) throw new Error('the session has not launched a turn yet');

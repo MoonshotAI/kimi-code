@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Icon } from '@moonshot-ai/app-ui';
 import { formatDuration, parseWaitForResult, type WaitForResult } from '@moonshot-ai/app-core/lib';
-import { str } from '@moonshot-ai/app-components';
+import { str } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import OutputPanel from './OutputPanel.vue';
@@ -106,7 +106,7 @@ const details = computed(() => {
 });
 
 const { t } = useI18n();
-const { status, args, hasOutput, toolNameLabel } = useToolCard(props);
+const { status, args, hasOutput, toolNameLabel } = useToolCard(props, t);
 const canExpand = computed(() => details.value.length > 0 || hasOutput.value);
 const { open } = useToolCardExpansion(props, canExpand);
 </script>

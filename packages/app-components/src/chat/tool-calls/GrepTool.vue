@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
-import { str } from '@moonshot-ai/app-components';
+import { str } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import OutputPanel from './OutputPanel.vue';
@@ -16,7 +16,7 @@ interface GrepMatch {
 
 const props = withDefaults(defineProps<ToolCardProps>(), { mobile: false });
 const { t } = useI18n();
-const { panelApi, status, kind, args, argText } = useToolCard(props);
+const { panelApi, status, kind, args, argText } = useToolCard(props, t);
 const isContentSearch = computed(() => kind.value === 'grep');
 const pattern = computed(() => {
   const d = args.value;

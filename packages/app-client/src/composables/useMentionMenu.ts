@@ -1,9 +1,8 @@
 import { computed, getCurrentScope, nextTick, onScopeDispose, ref, watch, type Ref } from 'vue';
 import type { FileItem } from '@moonshot-ai/app-core/client';
 import type { AppSkill } from '@moonshot-ai/app-core/api';
-import { skillIdentity } from '@moonshot-ai/app-core/lib';
+import { hasMultipleSkillWorkspaces, skillDirectoryName, skillIdentity, skillSourceKind, type SkillSourceKind } from '@moonshot-ai/app-core/lib';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
-import { sessionMentionPath } from '@moonshot-ai/app-composer/model';
 import type { TextFieldLike } from '@moonshot-ai/app-composer/runtime';
 import type { SessionMentionCandidate } from '../lib/sessionReferences';
 
@@ -33,6 +32,8 @@ export type MentionItem =
       kind: 'skill';
       skill: AppSkill;
       matchPositions?: number[];
+      sourceKind?: SkillSourceKind;
+      workspaceLabel?: string;
     }
   | { kind: 'session-group' }
   | {
@@ -274,8 +275,15 @@ export function useMentionMenu(deps: MentionMenuDeps) {
     const prefixSkills: MentionItem[] = [];
     const substringSkills: MentionItem[] = [];
     const subsequenceSkills: MentionItem[] = [];
+    const multiWorkspace = hasMultipleSkillWorkspaces(skills?.() ?? []);
     for (const { skill, tier, positions } of skillItems.value) {
-      const item: MentionItem = { kind: 'skill', skill, matchPositions: positions };
+      const item: MentionItem = {
+        kind: 'skill',
+        skill,
+        matchPositions: positions,
+        sourceKind: skillSourceKind(skill.source),
+        workspaceLabel: multiWorkspace ? skillDirectoryName(skill.workspaceDir) : undefined,
+      };
       if (tier === 4) exactSkills.push(item);
       else if (tier === 3) prefixSkills.push(item);
       else if (tier === 2) substringSkills.push(item);
@@ -567,10 +575,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
 
   function toEntry(item: Exclude<MentionItem, { kind: 'session-group' }>): MentionEntry {
     if (item.kind === 'browser') return { kind: 'browser', captureId: item.browser.captureId, name: item.browser.label };
-    if (item.kind === 'session') {
-      const path = sessionMentionPath({ workspaceId: item.session.workspaceId, sessionId: item.session.id });
-      return { kind: 'session', name: item.session.title, path };
-    }
+    if (item.kind === 'session') return { kind: 'session', name: item.session.title, path: item.session.id };
     if (item.kind === 'attachment') {
       return {
         kind: 'attachment',

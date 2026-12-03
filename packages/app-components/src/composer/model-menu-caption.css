@@ -1,0 +1,8 @@
+.model-menu-caption {
+  overflow: hidden;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: calc(18px + var(--ui-shift));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

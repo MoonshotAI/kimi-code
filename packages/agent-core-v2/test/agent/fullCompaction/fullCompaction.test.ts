@@ -15,6 +15,15 @@ import {
   DefaultCompactionStrategy,
 } from '#/agent/fullCompaction/strategy';
 import {
+  fullCompactionActiveTurnIdKey,
+  fullCompactionCompactionCountInTurnKey,
+  fullCompactionConsecutiveOverflowCompactionsKey,
+  fullCompactionLastCompactedTokenCountKey,
+} from '#/agent/fullCompaction/fullCompactionService';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { IEventBus } from '#/app/event/eventBus';
+import { IAgentStateService } from '#/agent/state/agentState';
+import {
   buildCompactionContinuationText,
   COMPACTION_SUMMARY_PREFIX,
 } from '#/agent/contextMemory/compactionHandoff';
@@ -44,7 +53,7 @@ import {
   type TestkitAgentFixtures,
   type MockProviderResponse,
 } from '../../harness';
-import { batch, call, held, say, withUsage } from '@moonshot-ai/testkit/model';
+import { batch, call, held, say, think, withUsage } from '@moonshot-ai/testkit/model';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
@@ -1599,7 +1608,114 @@ describe('FullCompaction', () => {
   const testkitTest = base.extend<TestkitAgentFixtures>(testkitAgentFixtures(permissionModeServices('yolo')));
 
   testkitTest(
-    'sends turn and compaction requests the same raw history for a failed turn with unanswered tool calls',
+    'resets turn-scoped state at core step.started and clears activeTurnId at core turn.ended',
+    async ({ agent: ctx, model }) => {
+      ctx.configure({ modelCapabilities: CATALOGUED_MODEL_CAPABILITIES });
+      ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
+      ctx.appendExchange(2, 'recent user two', 'recent assistant two', 950_000);
+
+      model.lane('compaction').script(say('Auto compacted summary.'));
+      model.script(say('First turn answer.'));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'First turn' }] });
+      await ctx.untilTurnEnd();
+
+      const states = ctx.get(IAgentStateService);
+      const floorAfterFirstTurn = states.get(fullCompactionLastCompactedTokenCountKey);
+      expect(states.get(fullCompactionCompactionCountInTurnKey)).toBe(1);
+      expect(floorAfterFirstTurn).not.toBeNull();
+      expect(states.get(fullCompactionActiveTurnIdKey)).toBeUndefined();
+
+      const observations: Array<{
+        readonly point: string;
+        readonly count: number;
+        readonly floor: number | null;
+        readonly activeTurnId: number | undefined;
+      }> = [];
+      const record = (point: string): void => {
+        observations.push({
+          point,
+          count: states.get(fullCompactionCompactionCountInTurnKey),
+          floor: states.get(fullCompactionLastCompactedTokenCountKey),
+          activeTurnId: states.get(fullCompactionActiveTurnIdKey),
+        });
+      };
+      const subscription = ctx.get(IEventBus).subscribe(CoreLoopEvent, (envelope) => {
+        const { event } = envelope;
+        if (event.type !== 'turn.started' && event.type !== 'step.started' && event.type !== 'turn.ended') return;
+        if (event.turnId !== 1) return;
+        record(`core.${event.type}`);
+      });
+      const hook = ctx.get(IAgentLoopService).hooks.onWillBeginStep.register('test-observe', async (hookCtx, next) => {
+        if (hookCtx.turnId === 1) record('onWillBeginStep');
+        await next();
+      });
+      try {
+        model.script(say('Second turn answer.'));
+        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Second turn' }] });
+        await ctx.untilTurnEnd();
+      } finally {
+        subscription.dispose();
+        hook.dispose();
+      }
+
+      expect(observations).toEqual([
+        { point: 'core.turn.started', count: 1, floor: floorAfterFirstTurn, activeTurnId: undefined },
+        { point: 'core.step.started', count: 0, floor: null, activeTurnId: undefined },
+        { point: 'onWillBeginStep', count: 0, floor: null, activeTurnId: 1 },
+        { point: 'core.turn.ended', count: 0, floor: null, activeTurnId: undefined },
+      ]);
+      await ctx.expectResumeMatches();
+    },
+  );
+
+  testkitTest(
+    'resets on promptOnly core turns and ignores gate-blocked or unannounced-cancelled core turns',
+    async ({ agent: ctx }) => {
+      const states = ctx.get(IAgentStateService);
+      const bus = ctx.get(IEventBus);
+      states.set(fullCompactionCompactionCountInTurnKey, 2);
+      states.set(fullCompactionLastCompactedTokenCountKey, 123);
+      states.set(fullCompactionConsecutiveOverflowCompactionsKey, 1);
+      states.set(fullCompactionActiveTurnIdKey, 7);
+
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 0, trigger: 'normal' } }));
+      bus.publish(new CoreLoopEvent({
+        agentId: 'main',
+        event: {
+          type: 'turn.ended',
+          turnId: 0,
+          outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } },
+        },
+      }));
+      bus.publish(new CoreLoopEvent({
+        agentId: 'main',
+        event: { type: 'turn.ended', turnId: 1, outcome: { type: 'aborted' } },
+      }));
+
+      expect(states.get(fullCompactionCompactionCountInTurnKey)).toBe(2);
+      expect(states.get(fullCompactionLastCompactedTokenCountKey)).toBe(123);
+      expect(states.get(fullCompactionConsecutiveOverflowCompactionsKey)).toBe(1);
+      expect(states.get(fullCompactionActiveTurnIdKey)).toBe(7);
+
+      bus.publish(new CoreLoopEvent({
+        agentId: 'main',
+        event: { type: 'turn.started', turnId: 2, trigger: 'notify', promptOnly: true },
+      }));
+      expect(states.get(fullCompactionCompactionCountInTurnKey)).toBe(0);
+      expect(states.get(fullCompactionLastCompactedTokenCountKey)).toBeNull();
+      expect(states.get(fullCompactionConsecutiveOverflowCompactionsKey)).toBe(0);
+      expect(states.get(fullCompactionActiveTurnIdKey)).toBe(7);
+
+      bus.publish(new CoreLoopEvent({
+        agentId: 'main',
+        event: { type: 'turn.ended', turnId: 2, outcome: { type: 'done' } },
+      }));
+      expect(states.get(fullCompactionActiveTurnIdKey)).toBeUndefined();
+    },
+  );
+
+  testkitTest(
+    'sends turn and compaction requests the same paired history for a failed turn with unanswered tool calls',
     async ({ agent: ctx, model }) => {
       const lookupTool: ExecutableTool<{ query: string }> = {
         name: 'Lookup',
@@ -1638,6 +1754,8 @@ describe('FullCompaction', () => {
       ]);
       const projectedAssistant = loop.history().find((message) => message.role === 'assistant');
       expect(projectedAssistant?.role === 'assistant' ? projectedAssistant.toolCalls : []).toEqual([]);
+      const previewAssistant = loop.previewRequestContent().messages.find((message) => message.role === 'assistant');
+      expect(previewAssistant?.role === 'assistant' ? previewAssistant.toolCalls : []).toEqual([]);
 
       model.script(say('turn two ok'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
@@ -1655,14 +1773,164 @@ describe('FullCompaction', () => {
       for (const request of [turnRequest, compactionRequest]) {
         const messages = request.view.messages;
         const assistantIndex = messages.findIndex((message) => message.role === 'assistant');
-        expect(messages[assistantIndex]?.calls.map((entry) => entry.id)).toEqual(['call_dangling']);
-        const placeholder = messages[assistantIndex + 1];
-        expect(placeholder).toMatchObject({ role: 'tool', callId: 'call_dangling' });
-        expect(placeholder?.text).toContain('Tool result is not available in the current context');
+        expect(messages[assistantIndex]).toMatchObject({
+          role: 'assistant',
+          text: 'I will call Lookup.',
+          calls: [],
+        });
+        expect(messages[assistantIndex + 1]).toMatchObject({ role: 'user', text: 'continue' });
+        expect(messages.some((message) => message.role === 'tool' && message.callId === 'call_dangling')).toBe(false);
       }
       expect(compactionRequest.view.messages.slice(0, turnRequest.view.messages.length)).toEqual(
         turnRequest.view.messages,
       );
+      await ctx.expectResumeMatches();
+    },
+  );
+
+  function findEventArgs(
+    events: ReturnType<TestAgentContext['newEvents']>,
+    type: string,
+  ): Record<string, unknown> | undefined {
+    const match = events.find((event) => {
+      if (typeof event !== 'object' || event === null) return false;
+      return (event as { readonly event?: unknown }).event === type;
+    });
+    return (match as { readonly args?: Record<string, unknown> } | undefined)?.args;
+  }
+
+  function expectedEstimatedCompactionTokensAfter(
+    ctx: TestAgentContext,
+    contextSummary: string,
+  ): number {
+    const tokenCounting = ctx.get(ISessionTokenCountingService);
+    const requestOverhead = tokenCounting.requestSize({
+      systemPrompt: ctx.context.getSystemPrompt(),
+      tools: ctx
+        .get(IAgentToolSelectService)
+        .defaultTools()
+        .filter((tool) => tool.deferred !== true),
+      messages: [],
+    });
+    const nonSummaryMessages = ctx.context
+      .history()
+      .filter((message) => message.origin?.kind !== 'compaction_summary');
+    return (
+      requestOverhead +
+      tokenCounting.estimateText(contextSummary) +
+      tokenCounting.estimateMessages(nonSummaryMessages)
+    );
+  }
+
+  testkitTest.for([
+    {
+      label: 'discarded think blocks with thinking enabled',
+      thinkingLevel: 'high' as const,
+      expectedEffort: 'on',
+      step: () =>
+        withUsage(
+          { input: 50_000, output: 8_000 },
+          think('Extended reasoning discarded from the compacted context.', say('Concise summary.')),
+        ),
+    },
+    {
+      label: 'hidden reasoning output tokens when thinking is enabled without think blocks',
+      thinkingLevel: 'high' as const,
+      expectedEffort: 'on',
+      step: () => withUsage({ input: 50_000, output: 8_000 }, say('Concise summary.')),
+    },
+    {
+      label: 'discarded think blocks even when thinking level is off',
+      thinkingLevel: 'off' as const,
+      expectedEffort: 'off',
+      step: () =>
+        withUsage(
+          { input: 50_000, output: 8_000 },
+          think('Unsolicited gateway reasoning block.', say('Concise summary.')),
+        ),
+    },
+  ])(
+    'excludes reasoning output tokens from tokensAfter ($label)',
+    async ({ label: _label, thinkingLevel, expectedEffort, step }, { agent: ctx, model }) => {
+      ctx.configure({ modelCapabilities: CATALOGUED_MODEL_CAPABILITIES });
+      if (thinkingLevel !== 'off') {
+        ctx.get(IAgentLoopService).update({ thinkingLevel });
+      }
+      const track2 = vi.spyOn(ctx.get(ITelemetryService), 'track2');
+      ctx.appendExchange(1, 'old user one', 'old assistant one', 20_000);
+      ctx.appendExchange(2, 'recent user two', 'recent assistant two', 50_000);
+
+      model.lane('compaction').script(step());
+      const compacted = ctx.once('full_compaction.complete');
+      const completed = ctx.once('compaction.completed');
+      await ctx.rpc.beginCompaction({});
+      await compacted;
+      await completed;
+
+      const events = ctx.newEvents();
+      const completedArgs = findEventArgs(events, 'compaction.completed');
+      const applyArgs = findEventArgs(events, 'context.apply_compaction');
+      const tokensAfter = (completedArgs?.['result'] as { tokensAfter: number } | undefined)?.tokensAfter;
+      const contextSummary = applyArgs?.['contextSummary'] as string;
+      const expectedTokensAfter = expectedEstimatedCompactionTokensAfter(ctx, contextSummary);
+      expect(tokensAfter).toBe(expectedTokensAfter);
+      expect(tokensAfter).toBe(ctx.tokenCounting.get().size);
+      expect(applyArgs?.['summaryOutputTokens']).toBeUndefined();
+      expect(track2).toHaveBeenCalledWith(
+        'compaction_finished',
+        expect.objectContaining({
+          tokens_after: expectedTokensAfter,
+          output_tokens: 8_000,
+          thinking_effort: expectedEffort,
+        }),
+      );
+      await ctx.expectResumeMatches();
+    },
+  );
+
+  testkitTest(
+    'estimates summary text when thinking is off and provider omits usage',
+    async ({ agent: ctx, model }) => {
+      ctx.configure({ modelCapabilities: CATALOGUED_MODEL_CAPABILITIES });
+      ctx.appendExchange(1, 'old user one', 'old assistant one', 20_000);
+      ctx.appendExchange(2, 'recent user two', 'recent assistant two', 50_000);
+
+      model.lane('compaction').script(withUsage(null, say('Concise summary.')));
+      const compacted = ctx.once('full_compaction.complete');
+      const completed = ctx.once('compaction.completed');
+      await ctx.rpc.beginCompaction({});
+      await compacted;
+      await completed;
+
+      const events = ctx.newEvents();
+      const completedArgs = findEventArgs(events, 'compaction.completed');
+      const applyArgs = findEventArgs(events, 'context.apply_compaction');
+      const tokensAfter = (completedArgs?.['result'] as { tokensAfter: number } | undefined)?.tokensAfter;
+      const contextSummary = applyArgs?.['contextSummary'] as string;
+      expect(tokensAfter).toBe(expectedEstimatedCompactionTokensAfter(ctx, contextSummary));
+      expect(applyArgs?.['summaryOutputTokens']).toBeUndefined();
+      await ctx.expectResumeMatches();
+    },
+  );
+
+  testkitTest(
+    'uses measured summary output tokens when thinking is off and response has no think blocks',
+    async ({ agent: ctx, model }) => {
+      ctx.configure({ modelCapabilities: CATALOGUED_MODEL_CAPABILITIES });
+      ctx.appendExchange(1, 'old user one', 'old assistant one', 20_000);
+      ctx.appendExchange(2, 'recent user two', 'recent assistant two', 50_000);
+
+      model.lane('compaction').script(
+        withUsage({ input: 50_000, output: 600 }, say('Concise summary.')),
+      );
+      const compacted = ctx.once('full_compaction.complete');
+      const completed = ctx.once('compaction.completed');
+      await ctx.rpc.beginCompaction({});
+      await compacted;
+      await completed;
+
+      const applyArgs = findEventArgs(ctx.newEvents(), 'context.apply_compaction');
+      expect(applyArgs?.['summaryOutputTokens']).toBeGreaterThanOrEqual(600);
       await ctx.expectResumeMatches();
     },
   );
@@ -2004,7 +2272,7 @@ describe('FullCompaction', () => {
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
-      tools: SNAPSHOT_VISIBLE_TOOLS,
+      tools: [...SNAPSHOT_VISIBLE_TOOLS, 'mcp__demo__alpha'],
     });
     await ctx.restorePersisted();
     const registry = ctx.get(IAgentToolRegistryService);

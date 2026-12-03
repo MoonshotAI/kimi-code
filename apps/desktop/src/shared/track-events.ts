@@ -21,7 +21,13 @@ const forcedUpgradeProperties = {
   current_version: shortStringSchema,
   minimum_version: shortStringSchema,
   target_version: optionalCappedStringSchema,
-  channel: z.enum(['stable', 'canary']),
+  channel: z.enum(['latest', 'canary', 'stable']),
+};
+
+const feedbackClientErrorProperties = {
+  error_class: optionalCappedStringSchema,
+  error_code: optionalCappedStringSchema,
+  http_status: z.number().int().min(100).max(599).optional().catch(undefined),
 };
 
 const shortcutBindingChangedPropertiesSchema = z.discriminatedUnion('op', [
@@ -51,6 +57,12 @@ const settingsChangedPropertiesSchema = z.discriminatedUnion('key', [
   z.object({ key: z.literal('dock-icon'), value: z.enum(['light', 'dark']), ...settingsSourcePanel }),
   z.object({ key: z.literal('sidebar-multi-tab'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('session-mentions'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
+  z.object({ key: z.literal('context-inspector'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
+  z.object({ key: z.literal('beta-features'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
+  z.object({ key: z.literal('notify-user'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
+  z.object({ key: z.literal('prompt-prediction'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
+  z.object({ key: z.literal('tower'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
+  z.object({ key: z.literal('wait-for'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('native-title-bar'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('update-auto-download'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('browser-autoplay'), value: z.enum(['allow', 'block']), ...settingsSourcePanel }),
@@ -89,7 +101,7 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     event: z.literal('update_prompt_shown'),
     properties: z.object({
       version: optionalCappedStringSchema,
-      channel: z.enum(['stable', 'canary']).optional().catch(undefined),
+      channel: z.enum(['latest', 'canary', 'stable']).optional().catch(undefined),
     }),
   }),
   z.object({
@@ -97,7 +109,7 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     properties: z.object({
       action: z.enum(['skip', 'download', 'restart', 'retry', 'open-installer']),
       version: optionalCappedStringSchema,
-      channel: z.enum(['stable', 'canary']).optional().catch(undefined),
+      channel: z.enum(['latest', 'canary', 'stable']).optional().catch(undefined),
     }),
   }),
   z.object({
@@ -273,6 +285,7 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
         'notification',
         'search',
         'slash_command',
+        'mention',
         'deep_link',
       ]),
     }),
@@ -299,6 +312,14 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
   z.object({
     event: z.literal('logout'),
     properties: z.object({}),
+  }),
+  z.object({
+    event: z.literal('identity_switch'),
+    properties: z.object({
+      from_type: z.enum(['personal', 'enterprise']),
+      to_type: z.enum(['personal', 'enterprise']),
+      enterprise_id: z.string().max(128),
+    }),
   }),
   z.object({
     event: z.literal('plan_usage_card_viewed'),
@@ -433,6 +454,151 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
       edited: z.boolean(),
     }),
   }),
+  z.object({
+    event: z.literal('webbridge_guide_show'),
+    properties: z.object({
+      plugin_id: z.literal('kimi-webbridge'),
+      entry: z.enum(['install', 'detail']),
+    }),
+  }),
+  z.object({
+    event: z.literal('webbridge_guide_click'),
+    properties: z.object({
+      plugin_id: z.literal('kimi-webbridge'),
+      action: z.enum(['chrome', 'edge', 'later', 'done']),
+      connected: z.boolean(),
+    }),
+  }),
+  z.object({
+    event: z.literal('webbridge_connect_result'),
+    properties: z.object({
+      plugin_id: z.literal('kimi-webbridge'),
+      connected: z.boolean(),
+      duration_ms: optionalDurationSchema,
+    }),
+  }),
+  z.object({
+    event: z.literal('cu_permission_click'),
+    properties: z.object({
+      plugin_id: z.literal('kimi-cu'),
+      entry: z.enum(['install', 'detail']),
+    }),
+  }),
+  z.object({
+    event: z.literal('cu_permission_result'),
+    properties: z.object({
+      plugin_id: z.literal('kimi-cu'),
+      accessibility_granted: z.boolean(),
+      screen_granted: z.boolean(),
+      result: z.enum(['granted', 'partial', 'cancelled']),
+    }),
+  }),
+  z.object({
+    event: z.literal('feedback_submit_result'),
+    properties: z.object({
+      kind: z.enum(['global', 'turn_details']),
+      outcome: z.enum(['succeeded', 'failed', 'aborted']),
+      duration_ms: clampedPerfMsSchema,
+      upload_session: z.boolean(),
+      upload_logs: optionalBooleanSchema,
+      media_count: clampedCountSchema.optional().catch(undefined),
+      feedback_id: z.number().int().positive().optional().catch(undefined),
+      session_id: shortStringSchema.optional().catch(undefined),
+      host_kind: z.enum(['local', 'ssh', 'none']).optional().catch(undefined),
+      ...feedbackClientErrorProperties,
+    }),
+  }),
+  z.object({
+    event: z.literal('feedback_attachment_upload'),
+    properties: z.object({
+      emitter: z.literal('client'),
+      attachment_kind: z.enum(['session', 'diagnostics', 'media']),
+      stage: z.enum(['validation', 'authorize', 'collect', 'upload']),
+      outcome: z.enum(['succeeded', 'failed', 'aborted', 'skipped', 'validation_rejected']),
+      duration_ms: clampedPerfMsSchema,
+      feedback_id: z.number().int().positive().optional().catch(undefined),
+      upload_id: z.number().int().positive().optional().catch(undefined),
+      attempt: z.enum(['initial', 'retry']),
+      session_id: shortStringSchema.optional().catch(undefined),
+      host_kind: z.enum(['local', 'ssh']).optional().catch(undefined),
+      media_kind: z.enum(['image', 'video']).optional().catch(undefined),
+      size_bytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional().catch(undefined),
+      ...feedbackClientErrorProperties,
+    }),
+  }),
+  z.object({
+    event: z.literal('global_feedback_dialog'),
+    properties: z.discriminatedUnion('action', [
+      z.object({
+        action: z.literal('blocked'),
+        source: z.enum(['user_menu', 'sidebar', 'command', 'menu']),
+        host_kind: z.enum(['local', 'ssh', 'none']),
+        session_id: shortStringSchema.optional().catch(undefined),
+      }),
+      z.object({
+        action: z.literal('opened'),
+        source: z.enum(['user_menu', 'sidebar', 'command', 'menu']),
+        restored_draft: z.boolean(),
+        host_kind: z.enum(['local', 'ssh', 'none']),
+        session_id: shortStringSchema.optional().catch(undefined),
+      }),
+      z.object({
+        action: z.literal('closed'),
+        source: z.enum(['user_menu', 'sidebar', 'command', 'menu']),
+        outcome: z.enum(['submitted', 'abandoned']),
+        category: z.enum(['bug', 'suggestion', 'other']),
+        has_text: z.boolean(),
+        over_limit: z.boolean(),
+        media_count: clampedCountSchema,
+        upload_session: z.boolean(),
+        upload_logs: z.boolean(),
+        feedback_id: z.number().int().positive().optional().catch(undefined),
+        session_id: shortStringSchema.optional().catch(undefined),
+        host_kind: z.enum(['local', 'ssh', 'none']),
+      }),
+    ]),
+  }),
+  z.object({
+    event: z.literal('reply_feedback_action'),
+    properties: z.object({
+      action: z.enum(['up', 'down', 'cancel']),
+      outcome: z.enum(['succeeded', 'failed', 'blocked', 'aborted']),
+      duration_ms: clampedPerfMsSchema,
+      feedback_id: z.number().int().positive().optional().catch(undefined),
+      session_id: shortStringSchema,
+      turn_id: shortStringSchema,
+      reply_id: shortStringSchema,
+      host_kind: z.enum(['local', 'ssh']),
+      ...feedbackClientErrorProperties,
+    }),
+  }),
+  z.object({
+    event: z.literal('reply_feedback_popover_closed'),
+    properties: z.object({
+      outcome: z.enum(['submitted', 'abandoned']),
+      close_reason: z.enum([
+        'submitted',
+        'cancelled_rating',
+        'switched_session',
+        'left_chat',
+        'opened_dialog',
+        'dismissed',
+        'error',
+        'account_switched',
+        'unmounted',
+      ]),
+      has_draft: z.boolean(),
+      reason_count: clampedCountSchema,
+      has_text: z.boolean(),
+      over_limit: z.boolean(),
+      form_source: z.enum(['remote', 'builtin', 'loading']),
+      feedback_id: z.number().int().positive().optional().catch(undefined),
+      session_id: shortStringSchema,
+      turn_id: shortStringSchema,
+      reply_id: shortStringSchema,
+      host_kind: z.enum(['local', 'ssh']),
+    }),
+  }),
 ]);
 
 export type RendererTrackEvent = z.infer<typeof rendererTrackEventSchema>;
@@ -465,6 +631,7 @@ export type NotificationKindEvent = RendererEventPayloads['notification_shown'];
 export type OnboardingCompletedEvent = RendererEventPayloads['onboarding_completed'];
 export type OnboardingAbandonedEvent = RendererEventPayloads['onboarding_abandoned'];
 export type SearchExecutedEvent = RendererEventPayloads['search_executed'];
+export type IdentitySwitchEvent = RendererEventPayloads['identity_switch'];
 export type PlanUsageCardViewedEvent = RendererEventPayloads['plan_usage_card_viewed'];
 export type TelemetryConsentChangedEvent = RendererEventPayloads['telemetry_consent_changed'];
 export type RendererErrorEvent = RendererEventPayloads['renderer_error'];

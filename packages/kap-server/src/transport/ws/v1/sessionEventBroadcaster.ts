@@ -1,6 +1,7 @@
 import type {
   ApprovalRequest,
   ApprovalResponse,
+  ConfigDiagnostic,
   Event2,
   IDisposable,
   Interaction,
@@ -41,6 +42,7 @@ import type {
   ModelCatalogRetiredDefault,
   SessionCreatedEvent,
   SessionMetaUpdatedEvent,
+  UiPreferencesGlobalEvent,
   Event,
   PushEvent,
 } from './events';
@@ -62,6 +64,7 @@ import type { AgentFeedMessage } from '../../../protocol/ws-agent';
 import type { TaskEventMessage, TaskListMessage } from '../../../protocol/ws-task';
 import { toConfigResponse } from '../../../routes/config';
 import { resolveSessionFacts, toWireSession, type SessionFacts, type SessionWireFields } from '../../../routes/sessions';
+import type { SessionWorktreeService } from '../../../services/worktrees/sessionWorktreeService';
 import { toWireWorkspace } from '../../../routes/workspaces';
 import type { ConversationEvent, ConversationFeed } from '../../../services/conversation/conversationFeed';
 import type {
@@ -157,6 +160,7 @@ export class SessionEventBroadcaster {
       readonly core: Scope;
       readonly logger?: BroadcastLogger;
       readonly conversations: ConversationService;
+      readonly worktrees?: Pick<SessionWorktreeService, 'refreshFacts'>;
     },
   ) {
     const sessionManager = opts.core.accessor.get(ISessionManager);
@@ -203,8 +207,13 @@ export class SessionEventBroadcaster {
     }));
   }
 
+  publishUiPreferencesChanged(event: Omit<UiPreferencesGlobalEvent, 'type'>): void {
+    this.enqueueGlobal('ui_preferences', () => ({ type: 'ui_preferences', ...event }));
+  }
+
   addGlobalTarget(target: BroadcastTarget): void {
     this.globalTargets.add(target);
+    this.replayConfigWarnings(target);
   }
 
   removeGlobalTarget(target: BroadcastTarget): void {
@@ -631,6 +640,7 @@ export class SessionEventBroadcaster {
       if (summary === undefined) return undefined;
       const cwd = summary.cwd ?? (await this.opts.core.accessor.get(IProjectService).get(summary.workspaceId))?.root;
       if (cwd === undefined) return undefined;
+      await this.opts.worktrees?.refreshFacts([summary]);
       const workspaceRoot = await workspaceRootOf(this.opts.core, summary.workspaceId);
       session = toWireSession(
         { ...summary, workspaceRoot },
@@ -774,27 +784,43 @@ export class SessionEventBroadcaster {
     }
   }
 
+  private replayConfigWarnings(target: BroadcastTarget): void {
+    this.enqueueGlobal(
+      'event.config.warning',
+      async () => {
+        const config = this.opts.core.accessor.get(IConfigService);
+        await config.ready;
+        const warnings = toConfigWarningItems(config.diagnostics());
+        if (warnings.length === 0) return undefined;
+        return { type: 'config', config: await this.currentConfig(), warnings };
+      },
+      target,
+    );
+  }
+
   private enqueueGlobal(
     eventType: string,
     build: () => Event | undefined | Promise<Event | undefined>,
+    onlyTarget?: BroadcastTarget,
   ): void {
     if (this.closed) return;
     this.globalQueue = this.globalQueue
       .then(async () => {
         const event = await build();
         if (event === undefined) return;
-        this.sendGlobal(event);
+        this.sendGlobal(event, onlyTarget);
       })
       .catch((error: unknown) => this.logDispatchError(eventType, error));
   }
 
-  private sendGlobal(event: Event): void {
+  private sendGlobal(event: Event, onlyTarget?: BroadcastTarget): void {
     const { agentId: _agentId, sessionId: _sessionId, time, ...fields } = this.withCurrentPendingInteraction(event);
     const envelope = {
       ...fields,
       event_created_at: time !== undefined ? new Date(time).toISOString() : new Date().toISOString(),
     } as EventEnvelope;
     for (const target of this.globalTargets) {
+      if (onlyTarget !== undefined && target !== onlyTarget) continue;
       try {
         target.send(envelope, 'immediate');
       } catch {
@@ -904,7 +930,6 @@ function interactionMessage(
         tool_name: request.toolName,
         action: request.action,
         tool_input_display: request.display,
-        approval_detail: request.approvalDetail,
         expires_at: approvalExpiresAt(interaction),
       },
       response:
@@ -1082,6 +1107,14 @@ function capabilityChangedPayload(payload: unknown): CapabilityChangedPayload | 
   const percent = (install as { percent?: unknown }).percent;
   if (typeof percent === 'number') out.percent = percent;
   return { capability_id: id, install: out };
+}
+
+export function toConfigWarningItems(diagnostics: readonly ConfigDiagnostic[]): ConfigWarningItem[] {
+  return diagnostics.map((diagnostic) =>
+    diagnostic.domain === undefined
+      ? { message: diagnostic.message }
+      : { domain: diagnostic.domain, message: diagnostic.message },
+  );
 }
 
 function configWarningPayload(payload: unknown): { warnings: ConfigWarningItem[] } | undefined {

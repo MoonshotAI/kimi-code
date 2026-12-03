@@ -38,13 +38,16 @@ selfTest('expectReply', {
     },
     'finds a reply whose first words read like the start of a tool card': {
       run: async ({ product, model }) => {
-        model.script(say('Used the cached answer because nothing changed.'), say('Read 2 files and found nothing new.'));
+        model.script(say('Used the cached answer because nothing changed.'), say('Read 2 files and found nothing new.'), say('Waited for a background task and it is done.'));
         await product.send('Answer from the cache.');
         await product.waitIdle();
         await product.expectReply('Used the cached answer because nothing changed.');
         await product.send('Summarise what you read.');
         await product.waitIdle();
         await product.expectReply('Read 2 files and found nothing new.');
+        await product.send('Report on the task.');
+        await product.waitIdle();
+        await product.expectReply('Waited for a background task and it is done.');
       },
     },
     'finds text after a line of the reply that quotes a prompt marker': {
@@ -86,6 +89,16 @@ selfTest('expectReply', {
         await expect(product.expectReply('the gateway refused this request')).rejects.toThrow('did not find');
         await product.expectError('the gateway refused this request');
         await product.expectReply('Looking at the file now.');
+      },
+    },
+    'fails when the text opens and closes a reply longer than the screen': {
+      run: async ({ product, model }) => {
+        const paragraphs = Array.from({ length: 40 }, (_, index) => `Paragraph number ${index + 1}.`);
+        model.script(say(['Marker sentence.', ...paragraphs, 'Marker sentence.'].join('\n\n')));
+        await product.send('Answer at length, and open and close with the marker.');
+        await product.waitIdle();
+        await expect(product.expectReply('Marker sentence.')).rejects.toThrow('2 times');
+        await product.expectReply('Paragraph number 40.');
       },
     },
     'fails when the text appears twice in the replies of this turn': {

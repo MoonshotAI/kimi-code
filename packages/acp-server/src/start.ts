@@ -13,6 +13,8 @@ import {
   IAgentStateService,
   ISessionContext,
   IAppendLogStore,
+  IEventBus,
+  IFlagService,
   ISessionIndexMirror,
   logSeed,
   MAIN_AGENT_ID,
@@ -33,12 +35,13 @@ import './acp-terminal';
 import { DEFAULT_MODE_ID } from './modes';
 import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
-export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode'> {
+export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolveMainAgentBus'> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
   readonly output?: NodeJS.WritableStream;
   readonly extraSeeds?: ScopeSeed;
+  readonly signal?: AbortSignal;
 }
 
 export interface RunningAcpServer {
@@ -69,6 +72,7 @@ export async function runAcpServerWithStream(
     {
       homeDir,
       configPath,
+      env: process.env,
       clientIdentity: {
         productName: opts.agentInfo?.name ?? 'kimi-code-acp',
         version: opts.agentInfo?.version ?? '0.0.0',
@@ -77,6 +81,7 @@ export async function runAcpServerWithStream(
     },
     [...logSeed(logging), ...(opts.extraSeeds ?? [])],
   );
+  await core.accessor.get(IFlagService).ready;
 
   const klient = createKlient({ scope: core });
   const acpConnection = core.accessor.get(IAcpConnection);
@@ -111,6 +116,10 @@ export async function runAcpServerWithStream(
       return handle === undefined
         ? undefined
         : sessionMediaOriginalsDir(handle.accessor.get(ISessionContext).sessionDir);
+    },
+    resolveMainAgentBus: (sessionId) => {
+      const session = getLiveSessionById(core.accessor, sessionId);
+      return session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IEventBus);
     },
   });
   resolveServer(server);
@@ -150,6 +159,19 @@ export async function runAcpServer(opts: RunAcpServerOptions = {}): Promise<void
   const output = (opts.output ?? process.stdout) as Writable;
   const stream = ndJsonStream(Writable.toWeb(output), Readable.toWeb(input));
   const server = await runAcpServerWithStream(stream, opts);
-  await server.conn.closed;
+  await Promise.race([server.conn.closed, abortedPromise(opts.signal)]);
   await server.close();
+}
+
+function abortedPromise(signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal === undefined) return;
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    signal.addEventListener('abort', () => {
+      resolve();
+    }, { once: true });
+  });
 }
