@@ -245,10 +245,11 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
 
   function retryFailedRemovals(paths?: readonly string[]): void {
     const only = paths === undefined ? undefined : new Set(paths);
+    const retrying = (item: WorktreeRemovalItem): boolean =>
+      item.state === 'failed' && (only === undefined || only.has(item.path));
+    const batchCount = removals.value.filter(retrying).length;
     removals.value = removals.value.map((item) =>
-      item.state === 'failed' && (only === undefined || only.has(item.path))
-        ? { ...item, state: 'waiting', reason: undefined, output: undefined }
-        : item,
+      retrying(item) ? { ...item, state: 'waiting', reason: undefined, output: undefined, batchCount } : item,
     );
     void pump();
   }

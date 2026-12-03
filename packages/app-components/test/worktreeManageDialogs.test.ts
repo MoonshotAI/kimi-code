@@ -223,7 +223,7 @@ describe('deletion progress and result', () => {
     api.removeWorktree.mockReturnValueOnce(retry.promise);
     button(msg('worktreeManage.retryFailed')).click();
     await nextTick();
-    expect(api.removeWorktree).toHaveBeenLastCalledWith({ path: '/wt/c', deleteBranch: false, batchCount: 3 });
+    expect(api.removeWorktree).toHaveBeenLastCalledWith({ path: '/wt/c', deleteBranch: false, batchCount: 1 });
     expect(dialogText()).toContain(msg('worktreeManage.progressCount', { done: 0, total: 1 }));
     expect(listItems()).toEqual([entry('kimi/c', 'worktreeManage.stateDeleting')]);
 
