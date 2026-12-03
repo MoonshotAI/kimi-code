@@ -12,6 +12,13 @@ export interface ProcessEntry {
   binary: string;
 }
 
+export interface ProcessMemoryEntry {
+  pid: number;
+  ppid: number;
+  rssBytes: number;
+  binary: string;
+}
+
 export function binaryName(value: string): string {
   return value.trim().replace(/^\((.+)\)$/, '$1').replace(/\\/g, '/').split('/').at(-1)?.replace(/^-/, '').replace(/\.exe$/i, '') ?? value;
 }
@@ -22,6 +29,41 @@ export function parseUnixProcesses(output: string): ProcessEntry[] {
     if (!match || match[5]?.includes('Z')) return [];
     return [{ pid: Number(match[1]), ppid: Number(match[2]), pgid: Number(match[3]), foregroundGroup: Number(match[4]), binary: binaryName(match[6]!) }];
   });
+}
+
+export function parseUnixProcessMemory(output: string): ProcessMemoryEntry[] {
+  return output.split('\n').flatMap(line => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(\S+)/.exec(line);
+    if (!match || match[3]?.includes('Z')) return [];
+    return [{ pid: Number(match[1]), ppid: Number(match[2]), rssBytes: Number(match[4]) * 1024, binary: binaryName(match[5]!) }];
+  });
+}
+
+export async function readUnixProcessMemory(): Promise<ProcessMemoryEntry[]> {
+  const pending = run('/bin/ps', ['-axo', 'pid=,ppid=,stat=,rss=,ucomm='], { timeout: 3000, maxBuffer: 8 * 1024 * 1024 });
+  const samplerPid = pending.child.pid;
+  const { stdout } = await pending;
+  return parseUnixProcessMemory(stdout).filter(entry => entry.pid !== samplerPid);
+}
+
+export function descendantsOf<T extends { pid: number; ppid: number }>(entries: readonly T[], rootPid: number): T[] {
+  const children = new Map<number, T[]>();
+  for (const entry of entries) {
+    const siblings = children.get(entry.ppid) ?? [];
+    siblings.push(entry);
+    children.set(entry.ppid, siblings);
+  }
+  const descendants: T[] = [];
+  const visited = new Set([rootPid]);
+  const queue = [...(children.get(rootPid) ?? [])];
+  for (let index = 0; index < queue.length; index += 1) {
+    const entry = queue[index]!;
+    if (visited.has(entry.pid)) continue;
+    visited.add(entry.pid);
+    descendants.push(entry);
+    queue.push(...(children.get(entry.pid) ?? []));
+  }
+  return descendants;
 }
 
 export async function readTerminalProcesses(platform: NodeJS.Platform = process.platform): Promise<ProcessEntry[]> {
@@ -52,23 +94,7 @@ export function terminalActivityOf(
   const base = { id: terminal.id, binary: terminal.shell, cwd: terminal.cwd, processes: [] };
   const root = entries?.find(entry => entry.pid === terminal.pid);
   if (!entries || !root) return { ...base, state: 'unknown' };
-  const children = new Map<number, ProcessEntry[]>();
-  for (const entry of entries) {
-    const siblings = children.get(entry.ppid) ?? [];
-    siblings.push(entry);
-    children.set(entry.ppid, siblings);
-  }
-  const descendants: ProcessEntry[] = [];
-  const visited = new Set([root.pid]);
-  const queue = [...(children.get(root.pid) ?? [])];
-  for (let index = 0; index < queue.length; index += 1) {
-    const entry = queue[index]!;
-    if (visited.has(entry.pid)) continue;
-    visited.add(entry.pid);
-    descendants.push(entry);
-    queue.push(...(children.get(entry.pid) ?? []));
-  }
-  const processes = descendants.filter(entry => !['conhost', 'OpenConsole'].includes(entry.binary));
+  const processes = descendantsOf(entries, root.pid).filter(entry => !['conhost', 'OpenConsole'].includes(entry.binary));
   if (root.binary !== terminal.shell) processes.unshift(root);
   const foreground = processes.filter(entry => root.foregroundGroup !== undefined && entry.pgid === root.foregroundGroup);
   const active = foreground.at(-1) ?? (root.foregroundGroup === undefined ? processes.at(-1) : root);

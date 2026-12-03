@@ -54,6 +54,7 @@ export class StreamingUIController {
   private pendingAssistantFlush = false;
   private pendingThinkingFlush = false;
   readonly pendingToolCallFlushIds = new Set<string>();
+  readonly backgroundNotificationTurnIds = new Set<string>();
 
   private _currentTurnId: string | undefined = undefined;
   private lastCompletedTurnKey: string | undefined;

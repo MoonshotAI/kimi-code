@@ -1,5 +1,5 @@
 {
-  "pattern": "{packages/*/src/**,apps/**/src/**,apps/vscode/shared/**,scripts/**,build/**,apps/*/scripts/**,packages/*/scripts/**,tests/scenarios/support/**,apps/kimi-code/test/e2e/tui/support/**,apps/desktop/e2e/{fixtures,pages}/**,packages/klient/test/helpers/**,packages/pi-tui/test/virtual-terminal.ts}",
+  "pattern": "{packages/*/src/**,apps/**/src/**,apps/vscode/shared/**,scripts/**,build/**,apps/*/scripts/**,packages/*/scripts/**,tests/scenarios/support/**,apps/desktop/e2e/{fixtures,pages}/**,packages/klient/test/helpers/**,packages/pi-tui/test/virtual-terminal.ts}",
   "format": ["typescript", "tsx", "javascript", "jsx", "vue"],
   "formatsExts": {
     "javascript": ["js", "mjs", "cjs"],

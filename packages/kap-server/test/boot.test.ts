@@ -6,6 +6,7 @@ import { Writable } from 'node:stream';
 
 import { pino } from 'pino';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WebSocket } from 'ws';
 
 import {
   createDecorator,
@@ -260,6 +261,33 @@ describe('server-v2 boot', () => {
     }
     await closing;
     expect(events).toEqual(['dispose started', 'dispose finished', 'close resolved']);
+  });
+
+  it('disconnects open WebSocket clients and finishes closing without waiting for them to leave', async () => {
+    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-ws-close-'));
+    server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+      disableAuth: true,
+    });
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/api/v1/ws`);
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', reject);
+    });
+    const disconnected = new Promise<number>((resolve) => {
+      ws.once('close', (code) => resolve(code));
+    });
+    const core = server.core;
+
+    await server.close();
+    server = undefined;
+
+    expect(await disconnected).toBe(1001);
+    expect(() => core.accessor.get(IBootstrapService)).toThrow();
   });
 
   it('completes server cleanup when owned telemetry shutdown fails', async () => {

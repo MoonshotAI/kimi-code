@@ -2,7 +2,7 @@ import type { KimiEventConnection, TaskCommandResult } from '@moonshot-ai/app-co
 import { getEventConn } from '../stores/connection';
 import { sessionsStore } from '../stores/sessions';
 import { tasksStore } from '../stores/tasks';
-import { warningsStore } from '../stores/warnings';
+import { useWarningActions } from './useWarningActions';
 
 const MAIN_AGENT_ID = 'main';
 const TASK_NOT_FOUND_CODE = 40406;
@@ -12,16 +12,17 @@ async function runTaskCommand(
   sessionId: string,
   send: (connection: KimiEventConnection) => Promise<TaskCommandResult>,
 ): Promise<void> {
+  const { pushOperationFailure } = useWarningActions();
   try {
     const connection = getEventConn();
     if (connection === null) throw new Error('WebSocket is not connected');
     const result = await send(connection);
     if (result.code === 0 || result.code === TASK_NOT_FOUND_CODE) return;
-    warningsStore().pushOperationFailure(operation, new Error(result.msg ?? `code ${result.code}`), {
+    pushOperationFailure(operation, new Error(result.msg ?? `code ${result.code}`), {
       sessionId,
     });
   } catch (err) {
-    warningsStore().pushOperationFailure(operation, err, { sessionId });
+    pushOperationFailure(operation, err, { sessionId });
   }
 }
 

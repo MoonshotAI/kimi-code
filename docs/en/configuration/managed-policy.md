@@ -12,9 +12,9 @@ The managed root directory is a local system directory that holds all organizati
 | --- | --- |
 | macOS | `/Library/Application Support/Kimi/Code/` |
 | Linux | `/etc/kimi/code/` |
-| Windows | `%ProgramData%\Kimi\Code\` (falls back to `C:\ProgramData\Kimi\Code\` when `ProgramData` is unset) |
+| Windows | `C:\Program Files\Kimi\Code\` |
 
-The managed root path is fixed per operating system and cannot be changed through environment variables or user configuration, preventing regular users from redirecting lookups to an empty directory to bypass enforcement. Managed directories and files must still pass [administrator trust checks](#trust-checks-and-failure-semantics). Even when a session binds to a [remote environment](../guides/remote-environment.md), the managed directory is always read from the **local** filesystem running the Kimi Code engine.
+The managed root path is fixed per operating system and cannot be changed through environment variables or user configuration, preventing regular users from redirecting lookups to an empty directory to bypass enforcement. On Windows, `C:\Program Files` is writable only by Administrators by default, so regular users cannot pre-create or modify the managed directory, and no environment-variable lookup or subprocess ACL check is needed. Managed directories and files must still pass [trust checks](#trust-checks-and-failure-semantics). Even when a session binds to a [remote environment](../guides/remote-environment.md), the managed directory is always read from the **local** filesystem running the Kimi Code engine.
 
 When the managed root directory does not exist, the managed layer stays inactive and Kimi Code behaves exactly as an unmanaged installation.
 
@@ -53,12 +53,12 @@ Built-in defaults → user config.toml → section env bindings → environment 
 ```
 
 - **Deep merge**: nested tables (such as `[thinking]` and `[providers]`) merge recursively by key, and later files override only the fields they explicitly set.
-- **Array replacement**: except for `[[hooks]]` and `[[permission.rules]]`, ordinary arrays (such as `extra_skill_dirs`) are replaced as a whole rather than concatenated.
+- **Array merging**: `[[hooks]]` and `[[permission.rules]]` **accumulate in file order** across `config.toml` and `config.d/*.toml`, so later fragments never replace earlier managed hooks or permission rules. Ordinary arrays (such as `extra_skill_dirs`) are replaced as a whole rather than concatenated.
 - **Two additive sections**: `[[hooks]]` and `[[permission.rules]]` are extracted from the configuration overlay and run before user configuration instead of replacing the user's hooks or permission rules.
 
 ### What can be configured
 
-`config.toml` and `config.d/*.toml` in the managed root can override every configuration section in the user `config.toml`. The 32 registered configuration sections go through strict schema validation, and an invalid field type or value blocks startup:
+`config.toml` and `config.d/*.toml` in the managed root can override every configuration section in the user `config.toml`. The 33 registered configuration sections go through strict schema validation, and an invalid field type or value blocks startup:
 
 | Category | Sections / top-level fields | Purpose |
 | --- | --- | --- |
@@ -68,7 +68,7 @@ Built-in defaults → user config.toml → section env bindings → environment 
 | Loop and background tasks | `[loop_control]`, `[task]`, `[background]`, `[subagent]`, `[swarm]`, `[cron]` | Steps per turn, retry and compaction thresholds, background task retention and timeouts, subagent / swarm timeouts, and scheduled task switches |
 | MCP and external services | `[mcp]`, `[services]`, `[environments]` | Global MCP timeouts and lazy-loading defaults, built-in search / fetch endpoints, and remote environment declarations |
 | Tools and media | `[read]`, `[image]`, `[token_counting]` | `Read` character budgets, image compression and read budgets, and context token counting strategies |
-| System and identity | `telemetry`, `auto_session_title`, `disable_feedback_survey`, `[identity]`, `[database]`, `[watch]` | Telemetry, automatic session titles, rating prompts, Agent identity name and slug, session index, and the global file-watch switch |
+| System and identity | `telemetry`, `auto_session_title`, `disable_feedback_survey`, `update_channel`, `[identity]`, `[database]`, `[watch]` | Telemetry, automatic session titles, rating prompts, update channel, Agent identity name and slug, session index, and the global file-watch switch |
 
 See [Config files](./config-files.md) for the fields of each section.
 
@@ -84,6 +84,26 @@ Most managed fields override configuration reads. Two fields also lock live sess
 | --- | --- |
 | `default_model = "<alias>"` | Blocks CLI `-m` / `--model`, TUI `/model`, in-session model switching, subagent model selection, and disallowed models when resuming an older session |
 | `default_permission_mode = "manual" \| "auto" \| "yolo"` | Blocks CLI `--yolo` / `--auto`, TUI permission mode switching, and permission inheritance or changes from subagent, Tower, and goal modes |
+
+### Managed update channel (`update_channel`)
+
+Administrators can set `update_channel` in managed `config.toml` or `config.d/*.toml` to control which update channel devices follow:
+
+```toml
+update_channel = "stable"
+```
+
+| Value | Behavior |
+| --- | --- |
+| `"latest"` | Follows the latest channel |
+| `"canary"` | Follows the Canary channel |
+| `"stable"` | Follows the managed stable channel, which receives verified releases after an observation period and updates less frequently |
+
+- **Highest priority**: a managed value overrides user `config.toml` and the CLI `KIMI_CODE_UPDATE_CHANNEL` environment variable (the environment variable itself accepts only `"latest"` and `"canary"`).
+- **No automatic downgrade**: after a device enters the `"stable"` channel, if its installed version is newer than or equal to the stable pointer, the client waits until the stable channel publishes a newer version instead of downgrading automatically.
+- **Unpublished pointer**: if the `"stable"` channel pointer has not been published yet (HTTP 404), clients treat it as no available update instead of reporting a check error or falling back to `"latest"`.
+- **Scope**: the CLI (startup update checks, background installs, `kimi upgrade`) and Desktop (update checks on packaged latest builds and the forced-upgrade dialog) both read the merged value through the standard configuration interfaces. Desktop Canary and Preview builds keep their build-defined behavior.
+- **Forced upgrades**: the cloud `client_upgrade_policy` can configure `channels.stable.cli_min_version` / `channels.stable.desktop_min_version` separately for the stable channel. When unset, stable devices do not fall back to the global minimum version and are not forced to upgrade.
 
 ### Managed hooks (`[[hooks]]`)
 
@@ -148,7 +168,7 @@ Restricts available permission modes and non-managed permission rules.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `allowed_modes` | `array<"manual" \| "auto" \| "yolo">` | — | Allowed permission modes; if it conflicts with a pinned `default_permission_mode` in `config.toml`, resuming a session falls back to the first entry in this list |
+| `allowed_modes` | `array<"manual" \| "auto" \| "yolo">` | — | Allowed permission modes (must contain at least one entry; an empty array is invalid and blocks startup). If it conflicts with a pinned `default_permission_mode` in `config.toml`, new and resumed sessions fall back to the first entry in this list and emit a configuration-conflict diagnostic warning |
 | `allow_managed_rules_only` | `boolean` | `false` | When `true`, ignores `allow` rules from all non-managed sources (user, project, session runtime) and clears remembered session approvals; non-managed `deny` / `ask` rules still apply |
 
 ### `[hooks]`
@@ -207,8 +227,8 @@ Organization instructions deliver company security red lines, coding standards, 
 ```
 
 - **Size limit**: leading and trailing whitespace is trimmed per file and empty files are skipped. The combined UTF-8 size (including headings and separators) must not exceed **64 KB** (`65536` bytes); exceeding the limit blocks startup.
-- **Dynamic request-time injection**: appended to the end of the system prompt on every real conversation turn (`turn`) of the main agent and every built-in or custom subagent. Internal operations (`operation`) such as context compaction, session-title generation, and prompt prediction do not receive managed instructions.
-- **Never snapshotted or watched as project files**: managed instructions are not written to the session snapshot (`wire.jsonl`); resuming an older session strips stale remnants and injects the current instructions. Managed `AGENTS.md` is not treated as a project `AGENTS.md` and does not trigger project instruction reload reminders.
+- **Dynamic request-time injection**: appended to the end of the system prompt for conversation turns of the main agent and every built-in or custom subagent, as well as internal calls that reuse the agent profile such as context compaction and prompt prediction. Compaction shares the same system-prompt prefix as normal turns, preserving the model prompt cache.
+- **Never snapshotted, never truncates user prompts**: managed instructions are not written to the session snapshot (`wire.jsonl`); resuming an older session appends the current instructions on outbound requests. Injection never truncates or rewrites user-authored custom agent or `SYSTEM.md` content by heading. Managed `AGENTS.md` is not treated as a project `AGENTS.md` and does not trigger project instruction reload reminders.
 
 ## Managed MCP source: `mcp.json`
 
@@ -314,7 +334,7 @@ The managed root, `config.d/`, `rules/`, `plugins/`, and every managed file must
 | Platform | Trust requirements |
 | --- | --- |
 | macOS / Linux | Owned by `root` (`uid = 0`); not a symbolic link; must be a regular file or directory; no group/other write bits (`mode & 0o022 == 0`, recommended `755` for directories and `644` for files) |
-| Windows | Owned by `SYSTEM` or `Administrators`; not a symbolic link or reparse point; ACL must not grant `Write`, `Modify`, `FullControl`, `Delete`, `ChangePermissions`, or `TakeOwnership` to non-administrator principals |
+| Windows | Protected by the `C:\Program Files` system ACL (only Administrators can create or modify entries by default); must be a regular file or directory and not a symbolic link or reparse point (including junctions), checked directly via filesystem metadata without spawning subprocesses |
 
 ### Tiered failure behavior
 

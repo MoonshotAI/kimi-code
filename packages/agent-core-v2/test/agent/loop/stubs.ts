@@ -109,6 +109,7 @@ export class StubEffectiveProfileReader {
   getSystemPrompt() { return ''; }
   getActiveToolNames() { return undefined; }
   getAgentsMdWarning() { return undefined; }
+  getManagedFallbackWarnings() { return []; }
   republishStatus(): void {}
   addActiveTool(): void {}
   removeActiveTool(): void {}
@@ -170,6 +171,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     getSystemPrompt: () => '',
     getActiveToolNames: () => undefined,
     getAgentsMdWarning: () => undefined,
+    getManagedFallbackWarnings: () => [],
     republishStatus: () => {},
     addActiveTool: () => {},
     removeActiveTool: () => {},

@@ -4,6 +4,7 @@ import { join } from 'pathe';
 
 import { deferred, ONE_PIXEL_PNG_BASE64 } from '@moonshot-ai/testkit/fixtures';
 import { batch, call, say, type ViewTool } from '@moonshot-ai/testkit/model';
+import { modelFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { describe, expect, it, vi } from 'vitest';
 
 import { IInstantiationService } from '#/_base/di/instantiation';
@@ -25,19 +26,25 @@ import { IReadTool } from '#/agent/tools/os/read/read';
 import { IFlagService } from '#/app/flag/flag';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import type { ExecutableTool, ExecutableToolResult } from '#/tool/toolContract';
+import type { ExecutableToolResult } from '#/tool/toolContract';
 import { turnKey } from '#/agent/loop/turnOps';
+import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
+import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
 import {
   createAgentTaskPersistence,
   taskHistoryRecords,
 } from '../agent/task/stubs';
 import { createFakeHostFs, createFakeProcessRunner } from '../tools/fixtures/fake-exec';
+import { shapeTool, toolResultCombinations } from '../harness/toolResultShapes';
+import { recordingTelemetry, type TelemetryRecord } from '../app/telemetry/stubs';
 import {
   type TestAgentContext,
+  appService,
   DEFAULT_TEST_SYSTEM_PROMPT,
   InMemoryWireRecordPersistence,
+  createTestAgent,
   execEnvServices,
   homeDirServices,
   permissionModeServices,
@@ -439,11 +446,17 @@ describe('Agent resume', () => {
     const cwd = await mkdtemp(join(tmpdir(), 'kimi-read-media-merged-resume-'));
     await writeFile(join(cwd, 'pixel.png'), Buffer.from(ONE_PIXEL_PNG_BASE64, 'base64'));
     const persistence = new RecordingAgentPersistence([]);
+    const storage = new InMemoryStorageService();
     try {
-      const liveFixtures = testkitAgentFixtures(READ_MEDIA_MERGED, { persistence, autoConfigure: false, cwd });
+      const liveFixtures = testkitAgentFixtures(
+        READ_MEDIA_MERGED,
+        appService(IFileSystemStorageService, storage),
+        { persistence, autoConfigure: false, cwd },
+      );
       await liveFixtures.model(context, async (model) => {
         let liveConfig: TestAgentContext['kimiConfig'] | undefined;
         await liveFixtures.agent({ model }, async (live) => {
+          live.skipResumeCheck('the test resumes the session explicitly with read_media_merged turned off');
           live.configure({
             modelCapabilities: {
               image_in: true,
@@ -463,12 +476,15 @@ describe('Agent resume', () => {
           liveConfig = live.kimiConfig;
         });
 
-        const resumedFixtures = testkitAgentFixtures({
-          persistence: new RecordingAgentPersistence(persistence.records as unknown as WireRecord[]),
-          autoConfigure: false,
-          cwd,
-          initialConfig: { ...liveConfig, experimental: { cli: { [READ_MEDIA_MERGED_FLAG_ID]: false } } },
-        });
+        const resumedFixtures = testkitAgentFixtures(
+          appService(IFileSystemStorageService, storage),
+          {
+            persistence,
+            autoConfigure: false,
+            cwd,
+            initialConfig: { ...liveConfig, experimental: { cli: { [READ_MEDIA_MERGED_FLAG_ID]: false } } },
+          },
+        );
         await resumedFixtures.agent({ model }, async (resumed) => {
           await resumed.restorePersisted();
           model.script(call('Read', { path: 'pixel.png' }), say('Seen after resume.'));
@@ -557,12 +573,17 @@ describe('Agent resume', () => {
     const cwd = await mkdtemp(join(tmpdir(), 'kimi-read-media-legacy-resume-'));
     await writeFile(join(cwd, 'pixel.png'), Buffer.from(ONE_PIXEL_PNG_BASE64, 'base64'));
     const persistence = new RecordingAgentPersistence([]);
+    const storage = new InMemoryStorageService();
     try {
-      const liveFixtures = testkitAgentFixtures({ persistence, autoConfigure: false, cwd });
+      const liveFixtures = testkitAgentFixtures(
+        appService(IFileSystemStorageService, storage),
+        { persistence, autoConfigure: false, cwd },
+      );
       await liveFixtures.model(context, async (model) => {
         let liveConfig: TestAgentContext['kimiConfig'] | undefined;
         let liveTools: readonly ViewTool[] = [];
         await liveFixtures.agent({ model }, async (live) => {
+          live.skipResumeCheck('the test resumes the session explicitly with read_media_merged enabled');
           live.configure({
             modelCapabilities: {
               image_in: true,
@@ -581,12 +602,15 @@ describe('Agent resume', () => {
           liveConfig = live.kimiConfig;
         });
 
-        const resumedFixtures = testkitAgentFixtures({
-          persistence: new RecordingAgentPersistence(persistence.records as unknown as WireRecord[]),
-          autoConfigure: false,
-          cwd,
-          initialConfig: { ...liveConfig, experimental: { cli: { [READ_MEDIA_MERGED_FLAG_ID]: true } } },
-        });
+        const resumedFixtures = testkitAgentFixtures(
+          appService(IFileSystemStorageService, storage),
+          {
+            persistence,
+            autoConfigure: false,
+            cwd,
+            initialConfig: { ...liveConfig, experimental: { cli: { [READ_MEDIA_MERGED_FLAG_ID]: true } } },
+          },
+        );
         await resumedFixtures.agent({ model }, async (resumed) => {
           await resumed.restorePersisted();
           model.script(
@@ -1580,28 +1604,18 @@ const SHAPES: Readonly<Record<string, ExecutableToolResult>> = {
   },
 };
 
-function shapeTool(name: string, results: Readonly<Record<string, ExecutableToolResult>>): ExecutableTool<{ shape: string }> {
-  return {
-    name,
-    description: 'Return a tool result of the requested shape.',
-    parameters: { type: 'object', properties: { shape: { type: 'string' } }, required: ['shape'], additionalProperties: false },
-    resolveExecution: ({ shape }) => ({
-      approvalRule: name,
-      execute: async () => {
-        const result = results[shape];
-        if (result === undefined) throw new Error(`the ${shape} tool crashed`);
-        return result;
-      },
-    }),
-  };
-}
-
 const testWithShapes = it.extend<TestkitAgentFixtures>(
   testkitAgentFixtures(
     permissionModeServices('yolo'),
     permissionRulesServices([{ decision: 'deny', scope: 'user', pattern: DENIED_TOOL, reason: 'This test denies it.' }]),
   ),
 );
+
+const testWithModel = it.extend<ModelFixtures>(modelFixtures({ reportCachedTokens: true }));
+
+function promptCacheProbes(records: readonly TelemetryRecord[]): readonly Record<string, unknown>[] {
+  return records.filter((record) => record.event === 'prompt_cache_probe').map((record) => record.properties ?? {});
+}
 
 function shapeCall(id: string, name: string, shape: string) {
   return call(name, { shape }, { id });
@@ -1628,7 +1642,111 @@ describe('the first request after a resume', () => {
     await agent.untilTurnEnd();
 
     expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('Wrote 8 bytes to out.txt');
-    await agent.expectResumeSendsTheSameHistory();
+    await agent.expectResumeMatches();
+  });
+
+  testWithShapes('keeps a parallel batch in the order the model sent it when one of its calls is denied', async ({ agent, model }) => {
+    const registry = agent.get(IAgentToolRegistryService);
+    registry.register(shapeTool(SHAPE_TOOL, SHAPES));
+    registry.register(shapeTool(TIMED_TOOL, { text: { output: 'timed output' } }));
+    registry.register(shapeTool(DENIED_TOOL, {}));
+    await agent.restorePersisted();
+    model.script(
+      batch(
+        shapeCall('call_first', TIMED_TOOL, 'text'),
+        shapeCall('call_denied', DENIED_TOOL, 'text'),
+        shapeCall('call_last', SHAPE_TOOL, 'withNote'),
+      ),
+      say('The batch came back.'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Run the batch.' }] });
+    await agent.untilTurnEnd();
+
+    expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('was denied by permission rule');
+    await agent.expectResumeMatches();
+  });
+
+  testWithShapes('carries every combination of output, note, error and wall time exactly as the live session sent it', async ({ agent, model }) => {
+    const combinations = toolResultCombinations();
+    const registry = agent.get(IAgentToolRegistryService);
+    registry.register(shapeTool(SHAPE_TOOL, combinations));
+    registry.register(shapeTool(TIMED_TOOL, combinations));
+    await agent.restorePersisted();
+    const shapes = Object.keys(combinations);
+    model.script(
+      ...shapes.map((shape, index) => shapeCall(`call_${String(index)}`, SHAPE_TOOL, shape)),
+      ...shapes.map((shape, index) => shapeCall(`call_timed_${String(index)}`, TIMED_TOOL, shape)),
+      say('Every combination came back.'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Return every combination.' }] });
+    await agent.untilTurnEnd();
+
+    expect(model.requests('main').at(-1)?.view.messages.filter((message) => message.role === 'tool')).toHaveLength(shapes.length * 2);
+    await agent.expectResumeMatches();
+  });
+
+  testWithShapes('keeps every combination of tool result on the prefix when the resumed session compacts', async ({ agent, model }) => {
+    const combinations = toolResultCombinations();
+    agent.get(IAgentToolRegistryService).register(shapeTool(SHAPE_TOOL, combinations));
+    await agent.restorePersisted();
+    const shapes = Object.keys(combinations);
+    model.script(
+      ...shapes.map((shape, index) => shapeCall(`call_${String(index)}`, SHAPE_TOOL, shape)),
+      say('Every combination came back.'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Return every combination.' }] });
+    await agent.untilTurnEnd();
+
+    const resumed = await agent.resumeFromWire();
+    try {
+      model.lane('compaction').script(say('Summary of every combination.'));
+      const compacted = resumed.once('compaction.completed');
+      await resumed.rpc.beginCompaction({});
+      await compacted;
+    } finally {
+      await resumed.dispose();
+    }
+
+    expect(model.requests('compaction')).toHaveLength(1);
+  });
+
+  testWithModel('reports how much of the prompt cache it reads, once per resume', async ({ model }) => {
+    const persistence = new RecordingAgentPersistence([]);
+    const liveTelemetry: TelemetryRecord[] = [];
+    const live = createTestAgent({ model, persistence, telemetry: recordingTelemetry(liveTelemetry) });
+    const beforeFirstRequest = Date.now();
+    try {
+      model.script(say('The plan is ready.'));
+      await live.rpc.prompt({ input: [{ type: 'text', text: 'Plan the trip.' }] });
+      await live.untilTurnEnd();
+    } finally {
+      await live.dispose();
+    }
+
+    const resumedTelemetry: TelemetryRecord[] = [];
+    const resumed = createTestAgent({
+      model,
+      persistence: new RecordingAgentPersistence(persistence.records),
+      telemetry: recordingTelemetry(resumedTelemetry),
+    });
+    try {
+      await resumed.restorePersisted();
+      model.script(say('The hotel is booked.'), say('The train is booked.'));
+      await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Book the hotel.' }] });
+      await resumed.untilTurnEnd();
+      await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Book the train.' }] });
+      await resumed.untilTurnEnd();
+    } finally {
+      await resumed.dispose();
+    }
+
+    expect(promptCacheProbes(liveTelemetry)).toEqual([]);
+    const probes = promptCacheProbes(resumedTelemetry);
+    expect(probes).toHaveLength(1);
+    expect(probes[0]).toMatchObject({ source: 'resume', turn_id: 1 });
+    expect(probes[0]?.['input_cache_read']).toBeGreaterThan(0);
+    expect(probes[0]?.['gap_ms']).toBeGreaterThanOrEqual(0);
+    expect(probes[0]?.['gap_ms']).toBeLessThanOrEqual(Date.now() - beforeFirstRequest);
   });
 });
 

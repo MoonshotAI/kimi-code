@@ -37,7 +37,7 @@ For the full project map, see [AGENTS.md](AGENTS.md).
 
 ## Development Setup
 
-Prerequisites: Node.js >= 24.15.0, pnpm 10.33.0, Git.
+Prerequisites: Node.js >= 24.16.0, pnpm 10.33.0, Git.
 
 ```sh
 git clone https://github.com/MoonshotAI/kimi-code.git

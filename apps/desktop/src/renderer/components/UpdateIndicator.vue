@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '@moonshot-ai/app-ui';
 import type { IconName } from '@moonshot-ai/app-ui/icons';
 import { useCanaryChannel, useUpdateStatus } from '@moonshot-ai/app-client/composables';
+import { configStore } from '@moonshot-ai/app-client/stores';
 import { track } from '../lib/track';
 
 const { t } = useI18n();
@@ -19,7 +20,9 @@ const currentVersion =
     ? __KIMI_CLIENT_VERSION__
     : '';
 
-const trackChannel = currentVersion.includes('-canary.') ? 'canary' : 'stable';
+const trackChannel = computed(
+  () => configStore().config?.updateChannel ?? (currentVersion.includes('-canary.') ? 'canary' : 'latest'),
+);
 
 const pillText = computed(() => {
   switch (status.value.state) {
@@ -55,7 +58,7 @@ function versionProps(): { version?: string } {
 }
 
 function trackShown(properties: { version?: string }): void {
-  track('update_prompt_shown', { ...properties, channel: trackChannel });
+  track('update_prompt_shown', { ...properties, channel: trackChannel.value });
 }
 
 const shownForVersions = new Set<string>();

@@ -1,0 +1,32 @@
+# 审批与权限模式
+
+模型要改文件、跑命令时，用户在动手之前看得到要做什么，批准、拒绝、停止的结果和用户选的一样：拒绝了文件就不动，批准一次只管一次，「本会话批准」不越过会话，权限模式决定问不问，并且换会话、重启之后还在。
+
+三类断言（契约、现状、造景）的含义见 [`tests/e2e/README.md`](../../README.md)。
+
+## 用例
+
+| 场景 | 保障什么 | 来源 | 改动须知 |
+|---|---|---|---|
+| `approval-shows-the-change-before-it-runs` | 审批卡上看得到 Edit 增删的行，批准之前文件不变 | #5623，迁自旧 Desktop journey | 契约：批准前磁盘不变。造景：文件内容 |
+| `approval-shows-what-will-run` | 审批卡上显示完整的命令和文件路径，长命令不被截断 | 修 bug #5403（ACP 的审批详情不完整） | 契约：命令完整显示。造景：命令只需超过 50 个字符 |
+| `approve-for-session-skips-the-next-ask` | 「本会话批准」后同一条命令不再问，别的命令照问 | #5373 | 契约：只免同一条命令 |
+| `new-session-asks-again` | 上个会话里「本会话批准」过的命令，新会话里重新问 | #5423，迁自 P0 journey | 契约：批准不跨会话；新会话的请求里没有旧会话的消息 |
+| `new-session-starts-in-the-last-picked-permission-mode` | 新会话沿用用户最后选的权限模式 | #5654（默认权限设置删掉后改守这条） | 契约。ACP 排除是协议如此：编辑器自己给每个会话设模式 |
+| `parallel-approvals-resolve-in-order` | 一次回复里的两条命令依次审批，各跑一次 | #5373 | 契约：各跑一次，下一次请求带两个工具结果 |
+| `permission-mode-changes-what-asks` | `auto` 下普通编辑和命令不问；`yolo` 下 `rm -rf` 这类危险命令仍然问 | #5373 | 契约：哪些操作在哪个模式下问。工具结果里的拒绝原文是发给模型的文字，改了要同步 |
+| `permission-mode-stays-after-restart` | 重启后会话的权限模式不变 | #5623 | 契约 |
+| `reject-keeps-file` | 拒绝编辑后文件不变，模型知道被拒 | #5327，第一期 | 契约。拒绝原文同上 |
+| `reject-with-feedback-tells-the-model` | 带理由拒绝时，理由原样到达模型 | #5373 | 契约：`Reason: <理由>` 的格式是发给模型的文字。ACP 排除是协议如此：权限选项只带 id |
+| `stop-while-waiting-drops-the-command` | 审批挂着时停止回合，命令不跑；下一条消息里模型知道上一回合被打断 | #5373 | 契约：命令没跑、打断提醒出现。工具结果接受两种措辞，是现状（两条代码路径）。TUI 排除是现状：审批面板上的 Esc、Ctrl+C、Ctrl+D 都会拒绝它 |
+
+## 不在这里
+
+- 配置文件里的权限规则（`permission.rules`）：`config/permission-rules-from-the-config-file-apply`。
+- 计划模式的审阅和批准流程：目前没有场景，只有 `cache/plan-mode-keeps-the-prefix` 查切换计划模式不破坏缓存前缀。
+- 哪些命令算危险、各模式的判定表：引擎的单元测试（`packages/agent-core-v2/test/agent/permissionMode/`、`permissionPolicy/`），这里只守几条代表性的。
+
+## 红了先看
+
+- `expectApproval` 等不到：先看这个模式下产品是不是不再问了（权限判定改了），再看审批卡的标题或目标路径的显示是不是改了。
+- 文件被改了或者命令跑了：这是最严重的一类，先当产品回归查，不要改断言。

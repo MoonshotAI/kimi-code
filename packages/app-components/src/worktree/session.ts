@@ -11,4 +11,3 @@ export {
   type PullRequestStateKey,
   type SessionWorktreeDisplay,
 } from './sessionDirectoryDisplay';
-export { useOpenPullRequest } from './sessionPullRequest';

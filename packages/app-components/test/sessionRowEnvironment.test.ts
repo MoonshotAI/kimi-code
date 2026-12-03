@@ -22,9 +22,9 @@ function session(overrides: Partial<Session> = {}): Session {
   } as Session;
 }
 
-function mountRow(row: Session, openInApp?: (url: string) => void): void {
+function mountRow(row: Session, openInApp?: (url: string) => void, compactPinned = false): void {
   const state = reactive({ row });
-  rendered = render(SessionRow, () => ({ session: state.row, active: false }), {
+  rendered = render(SessionRow, () => ({ session: state.row, active: false, compactPinned }), {
     plugins: [clientPinia],
     provide: openInApp === undefined ? [] : [[OpenSidebarBrowserUrlKey, () => openInApp]],
   });
@@ -154,17 +154,17 @@ describe('SessionRow pull request tag', () => {
   const pullRequest = { number: 12, state: 'open' as const, url: 'https://github.com/acme/repo/pull/12' };
   const tag = () => view().getByRole('button', { name: 'PR #12' });
 
-  it('opens the pull request in the built-in browser when one is available', () => {
+  it.each([false, true])('opens the pull request in the system browser when built-in browser is available (compactPinned=%s)', (compactPinned) => {
     const openInApp = vi.fn();
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
-    mountRow(session({ pullRequest, cwdLabel: 'project' }), openInApp);
+    mountRow(session({ pullRequest, cwdLabel: 'project' }), openInApp, compactPinned);
 
     tag().click();
-    expect(openInApp).toHaveBeenCalledExactlyOnceWith(pullRequest.url);
-    expect(open).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledExactlyOnceWith(pullRequest.url, '_blank', 'noopener');
+    expect(openInApp).not.toHaveBeenCalled();
   });
 
-  it('falls back to a new window without a built-in browser', () => {
+  it('opens the pull request in the system browser without a built-in browser', () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
     mountRow(session({ pullRequest, cwdLabel: 'project' }));
 

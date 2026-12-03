@@ -1,5 +1,6 @@
 import {
   applyCatalogProvider,
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   catalogProviderModels,
   CatalogFetchError,
   RegistryImportError,
@@ -28,6 +29,7 @@ import {
 import { TabbedModelSelectorComponent, type TabbedModelSelectorOptions } from '../components/dialogs/tabbed-model-selector';
 import { DOCK_MODEL_SELECTOR_ROWS } from '../constant/rendering';
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '../constant/kimi-tui';
+import { revokeCliBusinessMembership } from '../utils/business-membership';
 import { formatErrorMessage } from '../utils/event-payload';
 import { thinkingEffortToConfig } from '../utils/thinking-config';
 import { effectiveModelForHost } from '../utils/model-switch';
@@ -77,16 +79,16 @@ async function handleProviderRefresh(
     return;
   }
   spinner.stop({ ok: true, label: 'Refresh finished.' });
-  reportProviderRefresh(host, result);
+  await reportProviderRefresh(host, result);
   if (result.retired_default !== undefined) {
     await host.modelMigration.retire(result.retired_default);
   }
 }
 
-function reportProviderRefresh(
+async function reportProviderRefresh(
   host: SlashCommandHost,
   result: RefreshProviderModelsResponse,
-): void {
+): Promise<void> {
   for (const change of result.changed) {
     if (change.added === 0 && change.removed === 0) {
       host.showStatus(`${change.provider_name}: model metadata updated.`);
@@ -101,8 +103,21 @@ function reportProviderRefresh(
       change.removed > 0 ? 'warning' : undefined,
     );
   }
+  let membershipRevoked = false;
   for (const failure of result.failed) {
+    if (
+      failure.provider === DEFAULT_OAUTH_PROVIDER_NAME &&
+      failure.reason === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
+    ) {
+      const message = revokeCliBusinessMembership(host);
+      host.showError(message);
+      membershipRevoked = true;
+      continue;
+    }
     host.showStatus(`Skipped refreshing ${failure.provider}: ${failure.reason}`, 'warning');
+  }
+  if (membershipRevoked) {
+    await host.authFlow.waitForRevocationLogout?.();
   }
   if (result.changed.length === 0 && result.failed.length === 0) {
     const count = result.unchanged.length;
