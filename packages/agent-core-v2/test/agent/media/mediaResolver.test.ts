@@ -65,7 +65,7 @@ import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { registerStateServices } from '../../state/stubs';
 import { createStaticCredentialProvider } from '#human/credentials/credentials';
 import { ImageUploadUnsupportedError } from '#/provider-catalog/errors';
-import { ProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { ProviderCatalogService, resolveOutboundHeaders } from '#/provider-catalog/providerCatalogService';
 
 const FILE_ID = 'file_abc';
 const VIDEO_BYTES = Buffer.from('tiny fake mp4 bytes');
@@ -1335,12 +1335,15 @@ describe('AgentMediaResolverService image upload', () => {
     const retried = await generateKimiMediaRequest(service, messages, mockFetch, 'YOUR_API_KEY', true);
     expect(retried.type).toBe('done');
     expect(uploads).toEqual(ids);
-    expect(checks.toSorted()).toEqual([...ids, ...ids].toSorted());
+    expect(checks.toSorted()).toEqual([...ids].toSorted());
     expect(bodies).toHaveLength(5);
-    expect(bodies[3]).toBe(bodies[0]);
-    expect(bodies[2]).not.toContain('ms://');
-    expect(bodies[4]).not.toContain('ms://');
-    for (const id of ids) expect(bodies[3]).toContain(`ms://${id}`);
+    expect(bodies[2]).toContain('ms://pending');
+    expect(bodies[2]).not.toContain('ms://unauthorized');
+    expect(bodies[2]).not.toContain('ms://connection-failed');
+    expect(bodies[2]!.split(PNG_DATA_URL)).toHaveLength(3);
+    expect(bodies[3]).not.toContain('ms://');
+    expect(bodies[3]).not.toContain('data:image/');
+    expect(bodies[4]).toBe(bodies[0]);
   });
 
   it('does not upload an image again after its upload response reports a definitive failure', async () => {
@@ -2600,9 +2603,12 @@ describe('AgentMediaResolverService restored and rejected media', () => {
     return `blobref:${mimeType};${hash}`;
   }
 
-  function serviceWith(blobs: IBlobStore): AgentMediaResolverService {
+  function serviceWith(
+    blobs: IBlobStore,
+    files: Map<string, { name: string; bytes: Buffer }> = new Map(),
+  ): AgentMediaResolverService {
     return new AgentMediaResolverService(
-      fileService(new Map()),
+      fileService(files),
       blobs,
       telemetry,
       new AgentStateService(),
@@ -2965,6 +2971,82 @@ describe('AgentMediaResolverService restored and rejected media', () => {
     expect(persistSpy).not.toHaveBeenCalled();
     const next = await resolveMedia(serviceWith(blobs), messages, resolution);
     expect(firstPart(next)).toEqual({ type: 'image_url', imageUrl: { url: PNG_DATA_URL } });
+  });
+
+  it('scopes persisted media rejections by effective outbound routing headers', async () => {
+    const blobs = blobStore();
+    const messages = [imageMessage(PNG_DATA_URL)];
+    const inlinePart = { type: 'image_url', imageUrl: { url: PNG_DATA_URL } };
+    const strippedPart = { type: 'text', text: mediaPlaceholderText('image', 'stripped') };
+    const routed = (
+      headers: Record<string, string>,
+      credentialProvider: LlmCredentialProvider = createStaticCredentialProvider('sk-shared'),
+    ) => requester({ baseUrl: 'https://gateway.test/v1', headers, credentialProvider });
+
+    await serviceWith(blobs).persistRejectedMedia(messages, routed({ 'X-Gateway-Cluster': 'cluster-a' }).model);
+    const same = await resolveMedia(serviceWith(blobs), messages, routed({ 'x-gateway-cluster': ' cluster-a ' }));
+    expect(firstPart(same)).toEqual(strippedPart);
+    const other = await resolveMedia(serviceWith(blobs), messages, routed({ 'X-Gateway-Cluster': 'cluster-b' }));
+    expect(firstPart(other)).toEqual(inlinePart);
+
+    const overridden = await resolveMedia(serviceWith(blobs), messages, routed(
+      { 'X-Gateway-Cluster': 'cluster-a' },
+      { resolve: async () => ({ apiKey: 'sk-shared', headers: { 'x-gateway-cluster': 'cluster-b' } }) },
+    ));
+    expect(firstPart(overridden)).toEqual(inlinePart);
+
+    vi.stubEnv('KIMI_CODE_CUSTOM_HEADERS', 'X-Gateway-Cluster: env-a');
+    const envA = resolveOutboundHeaders('custom', undefined, { headers: {}, thirdPartyHeaders: {} });
+    vi.stubEnv('KIMI_CODE_CUSTOM_HEADERS', 'X-Gateway-Cluster: env-b');
+    const envB = resolveOutboundHeaders('custom', undefined, { headers: {}, thirdPartyHeaders: {} });
+    vi.unstubAllEnvs();
+    await serviceWith(blobs).persistRejectedMedia(messages, routed({ ...envA }).model);
+    expect(firstPart(await resolveMedia(serviceWith(blobs), messages, routed({ ...envA })))).toEqual(strippedPart);
+    expect(firstPart(await resolveMedia(serviceWith(blobs), messages, routed({ ...envB })))).toEqual(inlinePart);
+  });
+
+  it('falls back to non-persistent inline media without persisting rejections when a stale-upload probe is inconclusive', async () => {
+    const blobs = blobStore();
+    const files = new Map([['img', { name: 'pic.png', bytes: PNG_BYTES }]]);
+    const messages = [imageMessage(buildKimiFileUrl('img'))];
+    const bodies: string[] = [];
+    let probeHealthy = false;
+    const mockFetch: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/files') return Response.json({ id: 'img-1', status: 'ready' });
+      if (pathname.startsWith('/v1/files/')) {
+        if (!probeHealthy) return Response.json({ error: { message: 'Unauthorized' } }, { status: 401 });
+        return Response.json({ id: 'img-1', status: 'ready' });
+      }
+      const body = await request.text();
+      bodies.push(body);
+      if (!probeHealthy && body.includes('ms://img-1')) {
+        return Response.json({
+          error: { message: 'Invalid request: failed to validate image_url content: blob ID img-1 does not exist', type: 'invalid_request_error' },
+        }, { status: 400 });
+      }
+      return mockCompletion();
+    };
+
+    const firstService = serviceWith(blobs, files);
+    const persistSpy = vi.spyOn(firstService, 'persistRejectedMedia');
+    const first = await generateKimiMediaRequest(firstService, messages, mockFetch, 'YOUR_API_KEY', false, 10, 'stub', createRequestObserver(firstService));
+    expect(first.type).toBe('done');
+    expect(persistSpy).not.toHaveBeenCalled();
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).toContain('ms://img-1');
+    expect(bodies[1]).not.toContain('ms://img-1');
+    expect(bodies[1]).toContain(PNG_DATA_URL);
+    expect(await blobs.list('media-rejected-cache')).toEqual([]);
+    expect(await blobs.list('image-upload-cache')).toHaveLength(1);
+
+    probeHealthy = true;
+    const secondService = serviceWith(blobs, files);
+    const recovered = await generateKimiMediaRequest(secondService, messages, mockFetch, 'YOUR_API_KEY', false, 10, 'stub', createRequestObserver(secondService));
+    expect(recovered.type).toBe('done');
+    expect(bodies).toHaveLength(3);
+    expect(bodies[2]).toContain('ms://img-1');
   });
 
   it('persists multi-media generic-400 rejections as a cohort without blacklisting individual siblings', async () => {

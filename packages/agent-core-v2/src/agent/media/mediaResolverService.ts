@@ -121,6 +121,11 @@ interface UploadCoords {
   readonly modelScoped?: boolean;
 }
 
+interface TentativeInlineOnlyUpload {
+  readonly coords: UploadCoords;
+  readonly persist: boolean;
+}
+
 function inlineOnlyUploadKey(coords: UploadCoords, modelScoped = coords.modelScoped === true): string {
   return modelScoped
     ? `${coords.scope}\0${coords.cacheKey}\0model\0${coords.modelKey}`
@@ -184,7 +189,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   private readonly uploadCoords = new WeakMap<ContentPart, UploadCoords>();
   private readonly resolvedFingerprints = new WeakMap<ContentPart, string>();
   private readonly inlineOnlyUploads = new Set<string>();
-  private readonly tentativeInlineOnlyUploads = new Map<AbortSignal | undefined, Map<string, UploadCoords>>();
+  private readonly tentativeInlineOnlyUploads = new Map<AbortSignal | undefined, Map<string, TentativeInlineOnlyUpload>>();
   private readonly rejectedMedia = new Set<string>();
   private readonly rejectedCohortEntries = new Map<string, readonly string[]>();
   private readonly pendingWrites = new Set<Promise<void>>();
@@ -399,8 +404,10 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       if (outcome.failed) {
         for (const coords of outcome.coordsByKey.values()) await this.markUploadInlineOnly(coords);
         recovered = true;
-      } else if (fallbackOnGeneric400 && allConclusive && !anyFailed) {
-        for (const coords of outcome.coordsByKey.values()) this.deferUploadInlineOnly(coords, signal, true);
+      } else if (fallbackOnGeneric400 && (!outcome.conclusive || (allConclusive && !anyFailed))) {
+        for (const coords of outcome.coordsByKey.values()) {
+          this.deferUploadInlineOnly(coords, signal, true, outcome.conclusive);
+        }
         recovered = true;
       }
     }
@@ -411,8 +418,10 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     const pending = this.tentativeInlineOnlyUploads.get(signal);
     if (pending === undefined) return Promise.resolve();
     this.tentativeInlineOnlyUploads.delete(signal);
+    const durable = [...pending.values()].filter((entry) => entry.persist);
+    if (durable.length === 0) return Promise.resolve();
     return this.trackWrite((async () => {
-      for (const coords of pending.values()) await this.markUploadInlineOnly(coords);
+      for (const { coords } of durable) await this.markUploadInlineOnly(coords);
     })());
   }
 
@@ -631,7 +640,12 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     return occurrence;
   }
 
-  private deferUploadInlineOnly(coords: UploadCoords, signal: AbortSignal | undefined, modelScoped = false): void {
+  private deferUploadInlineOnly(
+    coords: UploadCoords,
+    signal: AbortSignal | undefined,
+    modelScoped = false,
+    persist = true,
+  ): void {
     let pending = this.tentativeInlineOnlyUploads.get(signal);
     if (pending === undefined) {
       pending = new Map();
@@ -639,7 +653,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       signal?.addEventListener('abort', () => this.discardInlineOnlyUploads(signal), { once: true });
     }
     const scoped: UploadCoords = { ...coords, modelScoped };
-    pending.set(inlineOnlyUploadKey(scoped), scoped);
+    pending.set(inlineOnlyUploadKey(scoped), { coords: scoped, persist });
     this.resolved.delete(coords.cacheKey);
   }
 
@@ -1124,6 +1138,10 @@ async function accountHashFor(model: RequestModel): Promise<string | undefined> 
       return undefined;
     }
   }
+  return accountHashOf(model, credential);
+}
+
+function accountHashOf(model: RequestModel, credential: LlmCredential | undefined): string {
   let identity: string | undefined;
   const authorization =
     (credential?.headers !== undefined ? headerValue(credential.headers, 'authorization') : undefined) ??
@@ -1137,15 +1155,40 @@ async function accountHashFor(model: RequestModel): Promise<string | undefined> 
   return createHash('sha256').update(identity).digest('hex').slice(0, 16);
 }
 
+function routingHeadersHash(
+  endpointHeaders: Readonly<Record<string, string>> | undefined,
+  credentialHeaders: Readonly<Record<string, string>> | undefined,
+): string {
+  const normalized = new Map<string, string>();
+  for (const headers of [endpointHeaders, credentialHeaders]) {
+    if (headers === undefined) continue;
+    for (const [name, value] of Object.entries(headers)) {
+      const lower = name.trim().toLowerCase();
+      if (lower.length === 0 || lower === 'authorization') continue;
+      normalized.set(lower, value.trim());
+    }
+  }
+  if (normalized.size === 0) return '';
+  const canonical = [...normalized.entries()].toSorted(([a], [b]) => a.localeCompare(b));
+  return createHash('sha256').update(JSON.stringify(canonical)).digest('hex').slice(0, 16);
+}
+
 async function mediaRejectionScopeFor(model: RequestModel): Promise<string | undefined> {
-  const accountHash = await accountHashFor(model);
-  if (accountHash === undefined) return undefined;
+  let credential: LlmCredential | undefined;
+  if (model.endpoint.credentials !== undefined) {
+    try {
+      credential = await model.endpoint.credentials.resolve();
+    } catch {
+      return undefined;
+    }
+  }
   return [
     model.providerType ?? model.protocol,
     model.protocol,
     model.spec.name,
     model.endpoint.baseUrl ?? '',
-    accountHash,
+    accountHashOf(model, credential),
+    routingHeadersHash(model.endpoint.headers, credential?.headers),
   ].join('\0');
 }
 
