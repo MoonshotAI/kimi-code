@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { compareCounts, countFindings, exitMatchesFindings, ratchetBaseline, ratchetConfigProblems, ratchetRules, reportChanges, ruleOf, runCountCheck, trackedFiles } from './ratchet.mjs';
+import { compareCounts, countFindings, enabledRules, exitMatchesFindings, isUnreadConfig, main, ratchetBaseline, ratchetConfigProblems, reportChanges, ruleOf, runCountCheck, trackedFiles } from './ratchet.mjs';
 
+const BIN = join(import.meta.dirname, '../../node_modules/.bin');
 const OXLINT = join(import.meta.dirname, '../../node_modules/oxlint/bin/oxlint');
 
 await test('ruleOf turns an oxlint diagnostic code into the config rule name', () => {
@@ -17,17 +18,17 @@ await test('ruleOf turns an oxlint diagnostic code into the config rule name', (
   assert.equal(ruleOf(''), undefined);
 });
 
-await test('ratchetRules collects the rules that a config turns on at the root and in overrides', () => {
-  const rules = ratchetRules({
-    rules: { 'eslint/no-empty': 'error', 'eslint/no-console': 'off' },
+await test('enabledRules collects the rules that a config turns on at the root and in overrides', () => {
+  const rules = enabledRules({
+    rules: { 'eslint/no-empty': 'error', 'eslint/no-console': 'off', 'eslint/no-var': 0, 'eslint/eqeqeq': 1 },
     overrides: [
-      { rules: { 'eslint/no-console': 'error', 'vitest/valid-title': 'allow' } },
-      { rules: { 'typescript/switch-exhaustiveness-check': ['error', { considerDefaultExhaustiveForUnions: false }] } },
+      { rules: { 'eslint/no-console': 'warn', 'vitest/valid-title': 'allow' } },
+      { rules: { 'typescript/switch-exhaustiveness-check': ['deny', { considerDefaultExhaustiveForUnions: false }] } },
     ],
   });
   assert.deepEqual(
     rules,
-    new Set(['eslint/no-console', 'eslint/no-empty', 'typescript/switch-exhaustiveness-check']),
+    new Set(['eslint/eqeqeq', 'eslint/no-console', 'eslint/no-empty', 'typescript/switch-exhaustiveness-check']),
   );
 });
 
@@ -157,6 +158,113 @@ await test('ratchetConfigProblems reports a rule that a later main override enfo
   };
   const ratchet = { ...main, overrides: [...main.overrides, { files: ['legacy/**'], rules: { eqeqeq: 'warn' } }] };
   assert.deepEqual(ratchetConfigProblems(main, ratchet), ['override legacy/**: eqeqeq is enforced by .oxlintrc.json for some of these files']);
+});
+
+await test('ratchetConfigProblems reports a root rule that the main config enforces only inside an override', () => {
+  assert.deepEqual(
+    ratchetConfigProblems(MAIN_CONFIG, ratchetConfig({ rules: { 'vitest/no-focused-tests': 'warn' } })),
+    ['vitest/no-focused-tests is enforced by .oxlintrc.json and changed at the root'],
+  );
+});
+
+await test('ratchetConfigProblems reports an added override that sets anything besides files, excludeFiles, plugins and rules', () => {
+  const override = { files: ['src/**'], env: { browser: false }, globals: { Object: 'writable' }, plugins: ['react'], rules: {} };
+  assert.deepEqual(ratchetConfigProblems(MAIN_CONFIG, ratchetConfig({ overrides: [override] })), [
+    'override src/**: sets env',
+    'override src/**: sets globals',
+  ]);
+  const printedAsNull = { files: ['src/**'], env: null, globals: null, plugins: null, rules: { 'prefer-const': 'warn' } };
+  assert.deepEqual(ratchetConfigProblems(MAIN_CONFIG, ratchetConfig({ overrides: [printedAsNull] })), []);
+});
+
+await test('ratchetConfigProblems re-enables a rule only for the exact files and excludeFiles the main config turns it off for', () => {
+  const main = {
+    rules: { eqeqeq: 'deny' },
+    overrides: [{ files: ['legacy/**'], excludeFiles: ['legacy/new/**'], rules: { eqeqeq: 'allow' } }],
+  };
+  const withOverride = (override) => ratchetConfigProblems(main, { ...main, overrides: [...main.overrides, override] });
+  assert.deepEqual(withOverride({ files: ['legacy/**'], excludeFiles: ['legacy/new/**'], rules: { eqeqeq: 'warn' } }), []);
+  assert.deepEqual(withOverride({ files: ['legacy/**'], rules: { eqeqeq: 'warn' } }), [
+    'override legacy/**: eqeqeq is enforced by .oxlintrc.json for some of these files',
+  ]);
+});
+
+await test('ratchetConfigProblems ignores a differing $schema, which does not change what is linted', () => {
+  assert.deepEqual(ratchetConfigProblems({ ...MAIN_CONFIG, $schema: './a.json' }, ratchetConfig({ $schema: './b.json' })), []);
+});
+
+await test('isUnreadConfig picks out every oxlint config other than the root one', () => {
+  const files = ['.oxlintrc.json', '.oxlintrc.ratchet.json', 'docs/oxlintrc.json', 'packages/core/.oxlintrc.json', 'oxlint.config.ts', 'apps/vscode/oxlint.config.mjs'];
+  assert.deepEqual(files.filter(isUnreadConfig), ['packages/core/.oxlintrc.json', 'oxlint.config.ts', 'apps/vscode/oxlint.config.mjs']);
+});
+
+await test('main passes a repository that matches its baseline and fails on enforced findings, new frozen findings and configs that weaken the gate', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'ratchet-main-'));
+  const backend = process.env.OXLINT_TSGOLINT_PATH;
+  process.env.OXLINT_TSGOLINT_PATH = join(BIN, 'tsgolint');
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true });
+    if (backend === undefined) delete process.env.OXLINT_TSGOLINT_PATH;
+    else process.env.OXLINT_TSGOLINT_PATH = backend;
+  });
+  const output = [];
+  t.mock.method(process.stdout, 'write', (text) => output.push(text));
+  t.mock.method(process.stderr, 'write', (text) => output.push(text));
+  const run = (args = []) => {
+    output.length = 0;
+    return { code: main(args, root), text: output.join('') };
+  };
+  const write = (file, content) => {
+    mkdirSync(join(root, file, '..'), { recursive: true });
+    writeFileSync(join(root, file), content);
+  };
+  const mainConfig = {
+    categories: { correctness: 'off' },
+    ignorePatterns: ['dist/'],
+    rules: { 'eslint/eqeqeq': 'error' },
+    overrides: [{ files: ['legacy/**'], rules: { 'eslint/eqeqeq': 'off' } }],
+  };
+  const ratchet = {
+    extends: ['./.oxlintrc.json'],
+    ignorePatterns: ['dist/'],
+    rules: { 'eslint/no-var': 'warn' },
+    overrides: [{ files: ['legacy/**'], rules: { 'eslint/eqeqeq': 'warn' } }],
+  };
+  const baseline = `${JSON.stringify({ 'eslint/eqeqeq': { 'legacy/a.js': 1 }, 'eslint/no-var': { 'legacy/a.js': 1 } }, null, 2)}\n`;
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  write('.oxlintrc.json', JSON.stringify(mainConfig));
+  write('.oxlintrc.ratchet.json', JSON.stringify(ratchet));
+  write('scripts/checks/baselines/oxlint-ratchet.json', baseline);
+  write('legacy/a.js', 'var a = 1;\nexport const b = a == 2;\n');
+  write('src/a.js', 'export const c = 1;\n');
+
+  const clean = run();
+  assert.equal(clean.code, 0, clean.text);
+  assert.match(clean.text, /✓ ratchet: 2 rules frozen at 2 findings in 1 files/);
+
+  write('src/b.js', 'export const d = Math.random() == 2;\n');
+  const enforced = run();
+  assert.equal(enforced.code, 1);
+  assert.match(enforced.text, /✗ oxlint: 1 finding\(s\) that must be fixed\n {4}src\/b\.js:1:32 .*\[eslint\(eqeqeq\)\]/);
+  assert.equal(run(['--update', '--allow-increase']).code, 1);
+  assert.equal(readFileSync(join(root, 'scripts/checks/baselines/oxlint-ratchet.json'), 'utf8'), baseline);
+
+  write('src/b.js', 'var e = 1;\nexport const f = e;\n');
+  const frozen = run();
+  assert.equal(frozen.code, 1);
+  assert.match(frozen.text, /eslint\/no-var in src\/b\.js: 0 → 1/);
+  rmSync(join(root, 'src/b.js'));
+
+  write('pkg/.oxlintrc.json', '{}');
+  const nested = run();
+  assert.equal(nested.code, 1);
+  assert.match(nested.text, /pkg\/\.oxlintrc\.json is an oxlint config that this run does not read/);
+  rmSync(join(root, 'pkg'), { recursive: true });
+
+  write('.oxlintrc.ratchet.json', JSON.stringify({ ...ratchet, rules: { ...ratchet.rules, 'eslint/eqeqeq': 'off' } }));
+  const weakened = run();
+  assert.equal(weakened.code, 1);
+  assert.match(weakened.text, /eqeqeq is enforced by \.oxlintrc\.json and changed at the root/);
 });
 
 await test('ratchetConfigProblems reports main overrides that the ratchet config changes or no longer puts first', () => {

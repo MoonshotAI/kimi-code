@@ -11,8 +11,11 @@ const RATCHET_CONFIG = '.oxlintrc.ratchet.json';
 const BASELINE_FILE = 'scripts/checks/baselines/oxlint-ratchet.json';
 const UNUSED_DIRECTIVE = /^Unused (?:eslint|oxlint)-disable directive/;
 const DIAGNOSTIC_SCOPES = new Map([['react-hooks', 'react']]);
-const LEVELS = { allow: 'off', off: 'off', warn: 'warn', deny: 'error', error: 'error' };
-const OWN_KEYS = new Set(['rules', 'overrides', 'options']);
+const LEVELS = { 0: 'off', allow: 'off', off: 'off', 1: 'warn', warn: 'warn', 2: 'error', deny: 'error', error: 'error' };
+const UNCOMPARED_KEYS = new Set(['$schema', 'rules', 'overrides', 'options']);
+const OVERRIDE_KEYS = new Set(['files', 'excludeFiles', 'plugins', 'rules']);
+const OXLINT_CONFIG = /(?:^|\/)(?:\.oxlintrc\.json|oxlint\.config\.[cm]?[jt]s)$/;
+const OXLINT = join(ROOT, 'node_modules/oxlint/bin/oxlint');
 
 export function levelOf(setting) {
   return LEVELS[Array.isArray(setting) ? setting[0] : setting] ?? 'off';
@@ -26,19 +29,13 @@ export function describeFiles(files) {
   return files.length <= 2 ? files.join(', ') : `${files[0]} (+${files.length - 1} more)`;
 }
 
-function enforcedRules(config) {
-  const rules = new Set();
-  for (const entries of [config.rules, ...(config.overrides ?? []).map((override) => override.rules)]) {
-    for (const [rule, setting] of Object.entries(entries ?? {})) {
-      if (levelOf(setting) !== 'off') rules.add(rule);
-    }
-  }
-  return rules;
+function scopeOf(override) {
+  return JSON.stringify([override.files, override.excludeFiles ?? null]);
 }
 
-function offForThoseFiles(overrides, files, rule) {
+function offForThoseFiles(overrides, scope, rule) {
   const turnedOff = overrides.findLastIndex(
-    (override) => sameJson(override.files, files) && rule in (override.rules ?? {}) && levelOf(override.rules[rule]) === 'off',
+    (override) => scopeOf(override) === scope && rule in (override.rules ?? {}) && levelOf(override.rules[rule]) === 'off',
   );
   return turnedOff !== -1 && overrides.slice(turnedOff + 1).every((override) => levelOf(override.rules?.[rule]) === 'off');
 }
@@ -46,15 +43,16 @@ function offForThoseFiles(overrides, files, rule) {
 export function ratchetConfigProblems(main, ratchet) {
   const problems = [];
   for (const key of new Set([...Object.keys(main), ...Object.keys(ratchet)])) {
-    if (!OWN_KEYS.has(key) && !sameJson(main[key], ratchet[key])) problems.push(`${key} differs from ${MAIN_CONFIG}`);
+    if (!UNCOMPARED_KEYS.has(key) && !sameJson(main[key], ratchet[key])) problems.push(`${key} differs from ${MAIN_CONFIG}`);
   }
   for (const [option, value] of Object.entries(main.options ?? {})) {
     if (!sameJson(value, ratchet.options?.[option])) problems.push(`options.${option} differs from ${MAIN_CONFIG}`);
   }
+  const enforced = enabledRules(main);
   const mainRules = main.rules ?? {};
   const ratchetRootRules = ratchet.rules ?? {};
   for (const rule of new Set([...Object.keys(mainRules), ...Object.keys(ratchetRootRules)])) {
-    if (levelOf(mainRules[rule]) !== 'off') {
+    if (enforced.has(rule)) {
       if (!sameJson(mainRules[rule], ratchetRootRules[rule])) problems.push(`${rule} is enforced by ${MAIN_CONFIG} and changed at the root`);
     } else if (levelOf(ratchetRootRules[rule]) === 'error') {
       problems.push(`${rule} is set to error at the root`);
@@ -65,17 +63,23 @@ export function ratchetConfigProblems(main, ratchet) {
   if (!mainOverrides.every((override, index) => sameJson(override, ratchetOverrides[index]))) {
     return [...problems, `the overrides of ${MAIN_CONFIG} no longer come first and unchanged`];
   }
-  const enforced = enforcedRules(main);
   for (const override of ratchetOverrides.slice(mainOverrides.length)) {
+    const where = `override ${describeFiles(override.files)}`;
+    for (const key of Object.keys(override)) {
+      if (!OVERRIDE_KEYS.has(key) && override[key] !== null) problems.push(`${where}: sets ${key}`);
+    }
     for (const [rule, setting] of Object.entries(override.rules ?? {})) {
-      const scope = `override ${describeFiles(override.files)}: ${rule}`;
-      if (levelOf(setting) === 'error') problems.push(`${scope} is set to error`);
-      if (enforced.has(rule) && !offForThoseFiles(mainOverrides, override.files, rule)) {
-        problems.push(`${scope} is enforced by ${MAIN_CONFIG} for some of these files`);
+      if (levelOf(setting) === 'error') problems.push(`${where}: ${rule} is set to error`);
+      if (enforced.has(rule) && !offForThoseFiles(mainOverrides, scopeOf(override), rule)) {
+        problems.push(`${where}: ${rule} is enforced by ${MAIN_CONFIG} for some of these files`);
       }
     }
   }
   return problems;
+}
+
+export function isUnreadConfig(file) {
+  return OXLINT_CONFIG.test(file) && file !== MAIN_CONFIG;
 }
 
 export function ruleOf(code) {
@@ -83,12 +87,11 @@ export function ruleOf(code) {
   return match === null ? undefined : `${DIAGNOSTIC_SCOPES.get(match[1]) ?? match[1]}/${match[2]}`;
 }
 
-export function ratchetRules(config) {
+export function enabledRules(config) {
   const rules = new Set();
   for (const entries of [config.rules, ...(config.overrides ?? []).map((override) => override.rules)]) {
     for (const [rule, setting] of Object.entries(entries ?? {})) {
-      const level = Array.isArray(setting) ? setting[0] : setting;
-      if (level !== 'off' && level !== 'allow') rules.add(rule);
+      if (levelOf(setting) !== 'off') rules.add(rule);
     }
   }
   return rules;
@@ -209,9 +212,9 @@ function totals(counts) {
   return { findings, files: files.size };
 }
 
-function runOxlint(args) {
-  const result = spawnSync(process.execPath, [join(ROOT, 'node_modules/oxlint/bin/oxlint'), ...args], {
-    cwd: ROOT,
+function runOxlint(root, args) {
+  const result = spawnSync(process.execPath, [OXLINT, ...args], {
+    cwd: root,
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024,
   });
@@ -239,10 +242,10 @@ function byLocation(a, b) {
 
 function formatConfigProblems(problems) {
   return [
-    `✗ ratchet: ${RATCHET_CONFIG} changes what ${MAIN_CONFIG} enforces`,
+    `✗ ratchet: linting with ${RATCHET_CONFIG} would not enforce what ${MAIN_CONFIG} does`,
     ...problems.map((problem) => `  - ${problem}`),
     `  Why: \`pnpm lint\` runs oxlint once, with ${RATCHET_CONFIG}. That run stands in for ${MAIN_CONFIG} only while the ratchet config adds frozen rules on top of it and changes nothing else; a rule it turned off or a path it ignored would stop being checked without a word.`,
-    `  What to do: keep every root setting except rules, overrides and options identical to ${MAIN_CONFIG} (extends does not carry ignorePatterns over, so copy that list). Give a frozen rule the level warn; a rule that must have no findings belongs in ${MAIN_CONFIG}. Re-enable a rule that ${MAIN_CONFIG} enforces only in an override with the same files as the ${MAIN_CONFIG} override that turns it off.`,
+    `  What to do: keep every root setting except rules, overrides and options identical to ${MAIN_CONFIG} (extends does not carry ignorePatterns over, so copy that list). Give a frozen rule the level warn; a rule that must have no findings belongs in ${MAIN_CONFIG}. Re-enable a rule that ${MAIN_CONFIG} enforces only in an override with the same files and excludeFiles as the ${MAIN_CONFIG} override that turns it off. An override here may set only files, excludeFiles, plugins and rules. Move the rules of any other oxlint config file into an override in ${MAIN_CONFIG}: this run reads no nested config.`,
   ];
 }
 
@@ -306,7 +309,7 @@ function formatReport(changes, unused, diagnostics) {
   return lines;
 }
 
-export function main(args) {
+export function main(args, root = ROOT) {
   const known = new Set(['--update', '--allow-increase']);
   const unknown = args.filter((arg) => !known.has(arg));
   if (unknown.length > 0 || (args.includes('--allow-increase') && !args.includes('--update'))) {
@@ -318,20 +321,23 @@ export function main(args) {
   let mainConfig;
   let ratchetConfig;
   try {
-    mainConfig = runOxlint(['--type-aware', '--print-config']).output;
-    ratchetConfig = runOxlint(['-c', RATCHET_CONFIG, '--type-aware', '--print-config']).output;
+    mainConfig = runOxlint(root, ['-c', MAIN_CONFIG, '--type-aware', '--print-config']).output;
+    ratchetConfig = runOxlint(root, ['-c', RATCHET_CONFIG, '--type-aware', '--print-config']).output;
   } catch (error) {
     process.stderr.write(`✗ ratchet: could not read the oxlint configs. ${error.message}\n`);
     return 1;
   }
-  const problems = ratchetConfigProblems(mainConfig, ratchetConfig);
+  const problems = [
+    ...ratchetConfigProblems(mainConfig, ratchetConfig),
+    ...trackedFiles(root, isUnreadConfig).map((file) => `${file} is an oxlint config that this run does not read`),
+  ];
   if (problems.length > 0) {
     process.stderr.write(`${formatConfigProblems(problems).join('\n')}\n`);
     return 1;
   }
   let run;
   try {
-    run = runOxlint(['-c', RATCHET_CONFIG, '--type-aware', '--format', 'json']);
+    run = runOxlint(root, ['-c', RATCHET_CONFIG, '--type-aware', '--format', 'json']);
   } catch (error) {
     process.stderr.write(`✗ ratchet: could not run oxlint. ${error.message}\n`);
     return 1;
@@ -347,13 +353,13 @@ export function main(args) {
     );
     return 1;
   }
-  const rules = ratchetRules(JSON.parse(readFileSync(join(ROOT, RATCHET_CONFIG), 'utf8')));
+  const rules = enabledRules(JSON.parse(readFileSync(join(root, RATCHET_CONFIG), 'utf8')));
   const { counts, unused, enforced, unmatched } = countFindings(diagnostics, rules);
   if (enforced.length > 0 || unmatched.length > 0) {
     process.stderr.write(`${[...formatEnforced(enforced), ...formatUnmatched(unmatched)].join('\n')}\n`);
     return 1;
   }
-  const outcome = ratchetBaseline(join(ROOT, BASELINE_FILE), counts, args);
+  const outcome = ratchetBaseline(join(root, BASELINE_FILE), counts, args);
   if (outcome.status === 'written') {
     const { findings, files } = totals(counts);
     process.stdout.write(`✓ ratchet: wrote ${BASELINE_FILE} (${findings} findings in ${files} files)\n`);
