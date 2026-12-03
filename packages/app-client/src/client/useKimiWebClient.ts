@@ -548,7 +548,8 @@ const {
 } = useWorkspaceTrustActions(t);
 const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
 const { browseFs, getFsHome, mkdirFs } = useDeviceFs();
-const { saveWorkspace, setWorkspacePrimary, renameWorkspace } = useWorkspaceActions({
+const { addWorkspaceByPath, createWorkspace, saveWorkspace, setWorkspacePrimary, renameWorkspace } = useWorkspaceActions({
+  t,
   refreshWorkspaceSkills: refreshSkillsForRoots,
 });
 observeSessionMoves();
@@ -3251,7 +3252,6 @@ setWorkspacesHooks({
     rawState.sessionLoading = loading;
   },
   setActiveSessionId,
-  pushOperationFailure,
 });
 
 setSessionListHooks({
@@ -3867,7 +3867,8 @@ export function useKimiWebClient() {
     startSessionAndActivateSkill: promptPipeline.startSessionAndActivateSkill,
     startSessionAndOpenSideChat: promptPipeline.startSessionAndOpenSideChat,
     getDraftPromotion,
-    addWorkspaceByPath: workspacesStore().addWorkspaceByPath,
+    addWorkspaceByPath,
+    createWorkspace,
     browseFs,
     getFsHome,
     mkdirFs,

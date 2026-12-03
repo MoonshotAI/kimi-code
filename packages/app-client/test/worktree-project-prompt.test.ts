@@ -7,6 +7,7 @@ import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { onToast } from '../src/client/toast';
 import { resetWorktreeManageDialogs, useWorktreeManageDialogs } from '../src/composables/useWorktreeManageDialogs';
+import { useWorkspaceActions } from '../src/composables/useWorkspaceActions';
 import { noopProductTracker, setProductTracker } from '../src/contracts';
 import { sessionsStore } from '../src/stores/sessions';
 import { workspacesStore } from '../src/stores/workspaces';
@@ -16,6 +17,9 @@ const memStorage = new Map<string, string>();
 vi.stubGlobal('localStorage', memoryStorage(memStorage));
 
 const i18n = createKimiI18n({ locale: 'en' });
+const translate = (key: string, params?: Record<string, unknown>) =>
+  (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params));
+const { addWorkspaceByPath, createWorkspace } = useWorkspaceActions({ t: translate, refreshWorkspaceSkills: vi.fn() });
 
 const api = {
   addWorkspace: vi.fn<(input: { root: string; name?: string; hostId?: string }) => Promise<AppWorkspace>>(),
@@ -49,9 +53,7 @@ beforeEach(() => {
   api.addWorkspace.mockImplementation(async (input) => makeWorkspace('wm_new', input.root));
   api.lookupWorktree.mockResolvedValue(null);
   initClientApi(api as never);
-  setKimiClientDeps({
-    t: (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params)),
-  });
+  setKimiClientDeps({ t: translate });
   setProductTracker(noopProductTracker);
   const store = workspacesStore();
   store.workspaces = [project];
@@ -77,7 +79,7 @@ describe('adding a directory that is a worktree of an existing project', () => {
   it('adds an ordinary directory without asking', async () => {
     const store = workspacesStore();
 
-    expect(await store.addWorkspaceByPath('/code/other')).toBe(true);
+    expect(await addWorkspaceByPath('/code/other')).toBe(true);
 
     expect(api.lookupWorktree).toHaveBeenCalledWith('/code/other');
     expect(dialogs.projectPrompt.value).toBeNull();
@@ -89,7 +91,7 @@ describe('adding a directory that is a worktree of an existing project', () => {
   it('does not ask for a worktree whose repository is not a project', async () => {
     api.lookupWorktree.mockResolvedValue({ repoRoot: '/code/unknown', branch: 'kimi/a', sessionCount: 1 });
 
-    expect(await workspacesStore().addWorkspaceByPath('/wt/a')).toBe(true);
+    expect(await addWorkspaceByPath('/wt/a')).toBe(true);
 
     expect(dialogs.projectPrompt.value).toBeNull();
     expect(api.addWorkspace).toHaveBeenCalledOnce();
@@ -98,7 +100,7 @@ describe('adding a directory that is a worktree of an existing project', () => {
   it('still adds the directory when the lookup fails', async () => {
     api.lookupWorktree.mockRejectedValue(new Error('offline'));
 
-    expect(await workspacesStore().addWorkspaceByPath('/wt/a')).toBe(true);
+    expect(await addWorkspaceByPath('/wt/a')).toBe(true);
 
     expect(api.addWorkspace).toHaveBeenCalledOnce();
   });
@@ -108,7 +110,7 @@ describe('adding a directory that is a worktree of an existing project', () => {
     store.workspaces = [project, makeWorkspace('wm_wt', '/wt/a')];
     api.lookupWorktree.mockResolvedValue({ repoRoot: '/code/repo', branch: 'kimi/a', workspace: project, sessionCount: 0 });
 
-    expect(await store.addWorkspaceByPath('/wt/a')).toBe(true);
+    expect(await addWorkspaceByPath('/wt/a')).toBe(true);
 
     expect(api.lookupWorktree).not.toHaveBeenCalled();
     expect(dialogs.projectPrompt.value).toBeNull();
@@ -118,7 +120,7 @@ describe('adding a directory that is a worktree of an existing project', () => {
     api.lookupWorktree.mockResolvedValue({ repoRoot: '/code/repo', branch: 'kimi/a', workspace: project, sessionCount: 2 });
     const store = workspacesStore();
 
-    const adding = store.addWorkspaceByPath('/wt/a');
+    const adding = addWorkspaceByPath('/wt/a');
     await prompted();
     expect(dialogs.projectPrompt.value).toEqual({ project: 'repo', branch: 'kimi/a', sessionCount: 2 });
     expect(api.addWorkspace).not.toHaveBeenCalled();
@@ -138,7 +140,7 @@ describe('adding a directory that is a worktree of an existing project', () => {
     api.lookupWorktree.mockResolvedValue({ repoRoot: '/code/repo', workspace: project, sessionCount: 0 });
     const store = workspacesStore();
 
-    const adding = store.addWorkspaceByPath('/wt/a');
+    const adding = addWorkspaceByPath('/wt/a');
     await prompted();
     expect(dialogs.projectPrompt.value).toEqual({ project: 'repo', sessionCount: 0 });
     dialogs.answerExistingWorktreeProject('create');
@@ -153,7 +155,7 @@ describe('adding a directory that is a worktree of an existing project', () => {
     api.lookupWorktree.mockResolvedValue({ repoRoot: '/code/repo', branch: 'kimi/a', workspace: project, sessionCount: 0 });
     const store = workspacesStore();
 
-    const adding = store.addWorkspaceByPath('/wt/a');
+    const adding = addWorkspaceByPath('/wt/a');
     await prompted();
     dialogs.answerExistingWorktreeProject('dismiss');
 
@@ -166,30 +168,27 @@ describe('adding a directory that is a worktree of an existing project', () => {
 
   it('applies the same prompt to the project dialog', async () => {
     api.lookupWorktree.mockResolvedValue({ repoRoot: '/code/repo', branch: 'kimi/a', workspace: project, sessionCount: 0 });
-    const store = workspacesStore();
 
-    const switching = store.createWorkspace({ paths: ['/wt/a'], name: 'Mine' });
+    const switching = createWorkspace({ paths: ['/wt/a'], name: 'Mine' });
     await prompted();
     dialogs.answerExistingWorktreeProject('switch');
     expect(await switching).toEqual(project);
     expect(api.addWorkspace).not.toHaveBeenCalled();
 
-    const cancelling = store.createWorkspace({ paths: ['/wt/a'], name: 'Mine' });
+    const cancelling = createWorkspace({ paths: ['/wt/a'], name: 'Mine' });
     await prompted();
     dialogs.answerExistingWorktreeProject('dismiss');
     expect(await cancelling).toBeUndefined();
     expect(api.addWorkspace).not.toHaveBeenCalled();
 
-    const creating = store.createWorkspace({ paths: ['/wt/a'], name: 'Mine' });
+    const creating = createWorkspace({ paths: ['/wt/a'], name: 'Mine' });
     await prompted();
     dialogs.answerExistingWorktreeProject('create');
     expect((await creating)?.id).toBe('wm_new');
   });
 
   it('skips the lookup for a project on a remote host', async () => {
-    const store = workspacesStore();
-
-    await store.createWorkspace({ paths: ['/wt/a'], hostId: 'devbox' });
+    await createWorkspace({ paths: ['/wt/a'], hostId: 'devbox' });
 
     expect(api.lookupWorktree).not.toHaveBeenCalled();
     expect(api.addWorkspace).toHaveBeenCalledOnce();

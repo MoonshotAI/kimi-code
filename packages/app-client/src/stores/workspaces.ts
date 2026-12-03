@@ -3,8 +3,8 @@ import { getClientApi } from '../client/api';
 import { computed, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { v4 as uuidv4 } from 'uuid';
-import type { AppSession, AppWorkspace, WorktreeLookup } from '@moonshot-ai/app-core/api';
-import { isDaemonApiError, shallowEqualArray } from '@moonshot-ai/app-core/api';
+import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
+import { shallowEqualArray } from '@moonshot-ai/app-core/api';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import { createRowMemo, errorInfo } from '@moonshot-ai/app-core/client';
 import {
@@ -38,17 +38,13 @@ import {
   sortByWorkspaceOrder,
   sortWorkspacesByRecent,
   STORAGE_KEYS,
-  stripSurroundingQuotes,
   UI_PREFERENCE_KEYS,
   workspaceRootKey,
   type PanelRoots,
   type SessionUrlMode,
   type WorkspaceSortMode,
 } from '@moonshot-ai/app-core/lib';
-import { t } from '../client/deps';
-import { toast } from '../client/toast';
-import { WORKTREE_RESULT_TOAST_MS, askExistingWorktreeProject } from '../composables/worktreeProjectPrompt';
-import { track, type OperationFailureReporter } from '../contracts';
+import { track } from '../contracts';
 import { sessionsStore } from './sessions';
 import { filesStore } from './files';
 import { hostsStore } from './hosts';
@@ -56,8 +52,6 @@ import { promptStore } from './prompt';
 import { clientPinia } from './pinia';
 
 export const SESSIONS_INITIAL_PAGE_SIZE = 5;
-
-const WORKSPACE_DUPLICATE_DIR_CODE = 40006;
 
 export interface WorkspaceTrustError {
   operation: 'read' | 'write';
@@ -79,18 +73,6 @@ export interface WorkspaceTrustRequest {
   promise: Promise<WorkspaceTrustResult>;
 }
 
-export function workspaceErrorMessage(error: unknown): string | undefined {
-  if (!isDaemonApiError(error) || error.code !== WORKSPACE_DUPLICATE_DIR_CODE || !Array.isArray(error.details)) {
-    return undefined;
-  }
-  const detail: unknown = error.details[0];
-  if (typeof detail !== 'object' || detail === null || !('directory' in detail)) return undefined;
-  const directory = detail.directory;
-  return typeof directory === 'string' && directory.length > 0
-    ? t('workspace.dialog.duplicateDir', { directory })
-    : undefined;
-}
-
 export type WorkspaceLifecycleEvent =
   | { type: 'workspaceCreated'; workspace: AppWorkspace }
   | { type: 'workspaceUpdated'; workspace: AppWorkspace }
@@ -102,7 +84,6 @@ export interface WorkspacesHooks {
   setMainView: (view: 'chat' | 'sessionAdmin') => void;
   setSessionLoading: (loading: boolean) => void;
   setActiveSessionId: (id: string | undefined) => void;
-  pushOperationFailure?: OperationFailureReporter;
 }
 
 let workspacesHooks: WorkspacesHooks | null = null;
@@ -771,112 +752,23 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     return existing;
   }
 
-  async function resolveWorktreeProject(root: string): Promise<AppWorkspace | 'proceed' | 'cancelled'> {
-    const rootKey = workspaceRootKey(root);
-    if (mergedWorkspaces.value.some((workspace) => workspace.hostId === undefined && workspaceRootKey(workspace.root) === rootKey)) {
-      return 'proceed';
-    }
-    let lookup: WorktreeLookup | null;
-    try {
-      lookup = await getClientApi().lookupWorktree(root);
-    } catch {
-      return 'proceed';
-    }
-    const existing = lookup?.workspace;
-    if (lookup === null || existing === undefined || workspaceRootKey(existing.root) === rootKey) return 'proceed';
-    const project = workspaceById.value.get(existing.id)?.name ?? existing.name;
-    const choice = await askExistingWorktreeProject({
-      project,
-      sessionCount: lookup.sessionCount,
-      ...(lookup.branch === undefined ? {} : { branch: lookup.branch }),
-    });
-    if (choice === 'create') return 'proceed';
-    if (choice === 'dismiss') return 'cancelled';
-    upsertWorkspacePreserveOrder(existing);
-    openWorkspaceDraft(existing.id, { entry: 'workspace' });
-    toast({
-      layout: 'bar',
-      mode: 'replace',
-      title: t('worktreeManage.switchedToProject', { project: workspaceById.value.get(existing.id)?.name ?? project }),
-      duration: WORKTREE_RESULT_TOAST_MS,
-    });
-    return existing;
-  }
-
   function takeAddWorkspaceCancelled(): boolean {
     const cancelled = addWorkspaceCancelled;
     addWorkspaceCancelled = false;
     return cancelled;
   }
 
-  async function addWorkspaceByPath(root: string): Promise<boolean> {
-    const trimmed = stripSurroundingQuotes(root);
-    if (!trimmed) return false;
-    addWorkspaceCancelled = false;
-    const resolution = await resolveWorktreeProject(trimmed);
-    if (resolution === 'cancelled') {
-      addWorkspaceCancelled = true;
-      return false;
-    }
-    if (resolution !== 'proceed') return true;
-    const fingerprint = JSON.stringify({ paths: [trimmed], name: null });
-    const attempt =
-      createAttempt?.fingerprint === fingerprint
-        ? createAttempt
-        : { fingerprint, idempotencyKey: uuidv4() };
-    createAttempt = attempt;
-    const api = getClientApi();
-    try {
-      const ws = await api.addWorkspace({ root: trimmed, idempotencyKey: attempt.idempotencyKey });
-      upsertWorkspacePreserveOrder(ws);
-      openWorkspaceDraft(ws.id, { entry: 'workspace' });
-      createAttempt = undefined;
-      return true;
-    } catch (err) {
-      logWarn('[kimi-code] addWorkspaceByPath failed for', trimmed, err);
-      return false;
-    }
+  function setAddWorkspaceCancelled(cancelled: boolean): void {
+    addWorkspaceCancelled = cancelled;
+  }
+
+  function createAttemptKey(fingerprint: string): string {
+    if (createAttempt?.fingerprint !== fingerprint) createAttempt = { fingerprint, idempotencyKey: uuidv4() };
+    return createAttempt.idempotencyKey;
   }
 
   function resetCreateWorkspaceAttempt(): void {
     createAttempt = undefined;
-  }
-
-  async function createWorkspace(input: {
-    paths: string[];
-    name?: string;
-    hostId?: string;
-  }): Promise<AppWorkspace | undefined> {
-    const [root, ...additionalDirs] = input.paths;
-    if (root === undefined) return undefined;
-    if (input.hostId === undefined) {
-      const resolution = await resolveWorktreeProject(root);
-      if (resolution === 'cancelled') return undefined;
-      if (resolution !== 'proceed') return resolution;
-    }
-    const fingerprint = JSON.stringify({ paths: input.paths, name: input.name ?? null, hostId: input.hostId ?? null });
-    const attempt =
-      createAttempt?.fingerprint === fingerprint
-        ? createAttempt
-        : { fingerprint, idempotencyKey: uuidv4() };
-    createAttempt = attempt;
-    try {
-      const ws = await getClientApi().addWorkspace({
-        root,
-        name: input.name,
-        additionalDirs: additionalDirs.length > 0 ? additionalDirs : undefined,
-        idempotencyKey: attempt.idempotencyKey,
-        hostId: input.hostId,
-      });
-      upsertWorkspacePreserveOrder(ws);
-      track('workspace_created', { roots_count: 1 + ws.additionalDirs.length });
-      openWorkspaceDraft(ws.id, { entry: 'workspace' });
-      createAttempt = undefined;
-      return ws;
-    } catch (err) {
-      workspacesHooks?.pushOperationFailure?.('createWorkspace', err, { message: workspaceErrorMessage(err) });
-      return undefined;
-    }
   }
 
   async function deleteWorkspace(id: string): Promise<void> {
@@ -985,9 +877,9 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     defaultCreateHostId,
     removeWorkspaceMessage,
     openMostRecentWorkspaceByRoot,
-    addWorkspaceByPath,
     takeAddWorkspaceCancelled,
-    createWorkspace,
+    setAddWorkspaceCancelled,
+    createAttemptKey,
     resetCreateWorkspaceAttempt,
     deleteWorkspace,
     trustByWorkspaceId,
