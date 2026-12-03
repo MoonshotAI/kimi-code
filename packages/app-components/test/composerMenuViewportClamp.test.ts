@@ -124,6 +124,8 @@ let menuDimensions = { modelWidth: 360, modelHeight: 305, permWidth: 390, permHe
 
 const origOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
 const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+const origClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+const origScrollWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
 
 function mockRect(el: Element, rect: Partial<DOMRect>): void {
   const left = rect.left ?? 0;
@@ -216,6 +218,10 @@ afterEach(() => {
   document.querySelectorAll('body > .sheet-root').forEach((el) => el.remove());
   if (origOffsetWidth) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', origOffsetWidth);
   if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
+  if (origClientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', origClientWidth);
+  else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
+  if (origScrollWidth) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', origScrollWidth);
+  else Reflect.deleteProperty(HTMLElement.prototype, 'scrollWidth');
   Reflect.deleteProperty(window, 'visualViewport');
   vi.unstubAllGlobals();
   vi.resetModules();
@@ -238,7 +244,7 @@ async function mountComposer(viewportWidth: number, viewportHeight: number): Pro
 
 async function mountComposerWithNativeMenu(): Promise<{
   dispatchModelAction: (action: QuickModelMenuAction) => void;
-  closeMenu: () => void;
+  closeMenu: (reason?: string) => void;
 }> {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: 820 });
@@ -247,7 +253,7 @@ async function mountComposerWithNativeMenu(): Promise<{
     import('../src/composer/nativeMenus'),
   ]);
   let dispatchModelAction: (action: QuickModelMenuAction) => void = () => {};
-  let closeMenu: () => void = () => {};
+  let closeMenu: (reason?: string) => void = () => {};
   app = createApp({
     render: () => h(Composer, { ref: (el) => { composerInstance = el as typeof composerInstance; } }),
   });
@@ -257,7 +263,10 @@ async function mountComposerWithNativeMenu(): Promise<{
       const open = ref(false);
       if (options.modelMenu !== undefined) {
         dispatchModelAction = (action) => options.onModelAction?.(action);
-        closeMenu = () => options.onClose?.({ reason: 'blur' });
+        closeMenu = (reason = 'blur') => {
+          open.value = false;
+          options.onClose?.({ reason });
+        };
       }
       return {
         available: true,
@@ -272,8 +281,15 @@ async function mountComposerWithNativeMenu(): Promise<{
   await nextTick();
   return {
     dispatchModelAction: (action) => dispatchModelAction(action),
-    closeMenu: () => closeMenu(),
+    closeMenu: (reason?: string) => closeMenu(reason),
   };
+}
+
+function mockUncrushedToolbar(): void {
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 200 });
+  Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, value: 100 });
+  const toolbar = host.querySelector<HTMLElement>('.toolbar');
+  if (toolbar) mockRect(toolbar, { left: 0, right: 1000, width: 1000, top: 0, bottom: 44, height: 44 });
 }
 
 async function setContextInspectorEnabled(enabled: boolean): Promise<void> {
@@ -644,6 +660,122 @@ describe('Composer recent model menu', () => {
     expect(clientState.activeSessionId!.value).toBe('sess-1');
     expect(clientState.selectModel).not.toHaveBeenCalled();
     expect(clientState.setSessionModel).toHaveBeenCalledWith('sess-bg', 'gpt-6-astra', 'high');
+  });
+
+  it('previews staged model and effort on the outer pill until the native menu closes', async () => {
+    const nativeMenu = await mountComposerWithNativeMenu();
+    mockUncrushedToolbar();
+
+    const modelPill = host.querySelector<HTMLButtonElement>('.model-pill')!;
+    expect(modelPill.querySelector('.mp-name')?.textContent).toBe('GPT-6.1 Sol');
+    expect(modelPill.querySelector('.think-suffix')?.textContent).toBe(' · Max');
+
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+
+    nativeMenu.dispatchModelAction({ type: 'select-model', modelId: 'gpt-6-astra' });
+    await nextTick();
+    await nextTick();
+
+    expect(modelPill.querySelector('.mp-name')?.textContent).toBe('GPT-6 Astra');
+    expect(modelPill.querySelector('.think-suffix')?.textContent).toBe(' · High');
+    expect(clientState.status!.value?.modelId).toBe('gpt-6.1-sol');
+    expect(clientState.selectModel).not.toHaveBeenCalled();
+    expect(clientState.setThinking).not.toHaveBeenCalled();
+
+    nativeMenu.dispatchModelAction({ type: 'select-effort', effort: 'low' });
+    await nextTick();
+    await nextTick();
+
+    expect(modelPill.querySelector('.mp-name')?.textContent).toBe('GPT-6 Astra');
+    expect(modelPill.querySelector('.think-suffix')?.textContent).toBe(' · Low');
+    expect(clientState.selectModel).not.toHaveBeenCalled();
+    expect(clientState.setThinking).not.toHaveBeenCalled();
+
+    nativeMenu.closeMenu('dismiss');
+    await nextTick();
+
+    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'));
+    expect(clientState.setThinking).toHaveBeenCalledWith('low');
+  });
+
+  it('reverts the outer pill preview without applying when the native menu is dismissed with Escape', async () => {
+    const nativeMenu = await mountComposerWithNativeMenu();
+    mockUncrushedToolbar();
+
+    const modelPill = host.querySelector<HTMLButtonElement>('.model-pill')!;
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+
+    nativeMenu.dispatchModelAction({ type: 'select-model', modelId: 'gpt-6-astra', effort: 'low' });
+    await nextTick();
+    await nextTick();
+
+    expect(modelPill.querySelector('.mp-name')?.textContent).toBe('GPT-6 Astra');
+    expect(modelPill.querySelector('.think-suffix')?.textContent).toBe(' · Low');
+
+    nativeMenu.closeMenu('escape');
+    await nextTick();
+    await nextTick();
+
+    expect(modelPill.querySelector('.mp-name')?.textContent).toBe('GPT-6.1 Sol');
+    expect(modelPill.querySelector('.think-suffix')?.textContent).toBe(' · Max');
+    expect(clientState.selectModel).not.toHaveBeenCalled();
+    expect(clientState.setThinking).not.toHaveBeenCalled();
+  });
+
+  it('updates the collapsed pill label during preview and restores it when dismissed', async () => {
+    const nativeMenu = await mountComposerWithNativeMenu();
+    const toolbar = host.querySelector<HTMLElement>('.toolbar')!;
+    mockRect(toolbar, { left: 0, right: 300, width: 300, top: 0, bottom: 44, height: 44 });
+
+    const modelPill = host.querySelector<HTMLButtonElement>('.model-pill')!;
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+
+    nativeMenu.dispatchModelAction({ type: 'select-model', modelId: 'gpt-6-astra' });
+
+    await vi.waitFor(() => expect(modelPill.classList.contains('icon-only')).toBe(true));
+    expect(modelPill.getAttribute('aria-label')).toBe('GPT-6 Astra · High');
+    expect(clientState.selectModel).not.toHaveBeenCalled();
+
+    nativeMenu.closeMenu('escape');
+
+    await vi.waitFor(() => expect(modelPill.getAttribute('aria-label')).toBe('GPT-6.1 Sol · Max'));
+    expect(clientState.selectModel).not.toHaveBeenCalled();
+  });
+
+  it('does not preview a background session selection on the active session pill', async () => {
+    await mountComposer(1200, 820);
+    mockUncrushedToolbar();
+    const { sessionsStore } = await import('@moonshot-ai/app-client/stores');
+    sessionsStore().sessions = [
+      { id: 'sess-1', model: 'gpt-6.1-sol', cwd: '/project' },
+      { id: 'sess-bg', model: 'missing/model', cwd: '/project' },
+    ] as ReturnType<typeof sessionsStore>['sessions'];
+
+    composerInstance?.openModelMenu?.('sess-bg');
+    await nextTick();
+    await nextTick();
+
+    const modelPill = host.querySelector<HTMLButtonElement>('.model-pill')!;
+    host.querySelectorAll<HTMLElement>('.mqm-provider-scroll .mqm-row')[0]?.click();
+    await nextTick();
+    await nextTick();
+
+    expect(modelPill.querySelector('.mp-name')?.textContent).toBe('GPT-6.1 Sol');
+    expect(modelPill.querySelector('.think-suffix')?.textContent).toBe(' · Max');
+
+    document.body.click();
+    await nextTick();
+    await nextTick();
+
+    expect(clientState.selectModel).not.toHaveBeenCalled();
+    expect(clientState.setSessionModel).toHaveBeenCalledWith('sess-bg', 'gpt-6-astra', 'high');
+    expect(modelPill.querySelector('.mp-name')?.textContent).toBe('GPT-6.1 Sol');
   });
 });
 
