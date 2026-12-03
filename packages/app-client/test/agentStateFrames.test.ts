@@ -6,6 +6,7 @@ import type {
   KimiWebApi,
 } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 
 const usage = {
@@ -54,7 +55,7 @@ function makeConnection(): KimiEventConnection {
 const clientApiMock: Record<string, unknown> = {};
 
 beforeEach(() => {
-  initClientApi(clientApiMock as never);
+  initClientApi(createFakeKimiWebApi(clientApiMock as never));
   setKimiClientDeps({ t: (key) => key });
 });
 
@@ -133,7 +134,7 @@ describe('agent state frames', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as never);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
 
     const connection = makeConnection();
     const handlersRef: { handlers?: KimiEventHandlers } = {};
@@ -175,7 +176,7 @@ describe('agent state frames', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as never);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
 
     const connection = makeConnection();
     const handlersRef: { handlers?: KimiEventHandlers } = {};
@@ -210,7 +211,7 @@ describe('agent state frames', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as never);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
 
     const connection = makeConnection();
     const handlersRef: { handlers?: KimiEventHandlers } = {};
@@ -256,7 +257,7 @@ describe('agent state frames', () => {
     vi.stubGlobal('WebSocket', vi.fn());
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as never);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
 
     const connection = makeConnection();
     const handlersRef: { handlers?: KimiEventHandlers } = {};
@@ -308,7 +309,7 @@ describe('agent state frames', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as never);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
 
     const connection = makeConnection();
     const handlersRef: { handlers?: KimiEventHandlers } = {};
@@ -348,7 +349,7 @@ describe('agent state frames', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as never);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
 
     const connection = makeConnection();
     const handlersRef: { handlers?: KimiEventHandlers } = {};
@@ -381,7 +382,7 @@ describe('agent state frames', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as never);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
 
     const connection = makeConnection();
     const handlersRef: { handlers?: KimiEventHandlers } = {};
@@ -407,7 +408,7 @@ describe('agent state frames', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as never);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
 
     const connection = makeConnection();
     const handlersRef: { handlers?: KimiEventHandlers } = {};
@@ -440,7 +441,7 @@ describe('agent state frames', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as never);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
 
     const connection = makeConnection();
     const handlersRef: { handlers?: KimiEventHandlers } = {};
@@ -472,7 +473,7 @@ describe('agent state frames', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as never);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
 
     const connection = makeConnection();
     const handlersRef: { handlers?: KimiEventHandlers } = {};

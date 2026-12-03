@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSession, KimiEventHandlers } from '@moonshot-ai/app-core/api';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { browserReferenceNode, composerSchema, createComposerSnapshot, docToText } from '@moonshot-ai/app-composer/model';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
@@ -9,7 +10,7 @@ import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
 const clientApiMock: Record<string, unknown> = {};
 
 beforeEach(() => {
-  initClientApi(clientApiMock as never);
+  initClientApi(createFakeKimiWebApi(clientApiMock as never));
   setKimiClientDeps({ t: (key) => key });
   for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
   clientApiMock.getWorkspaceTrust = vi.fn(async () => ({ trusted: true }));
@@ -52,7 +53,7 @@ async function freshFacade() {
   vi.stubGlobal('WebSocket', class {});
   vi.resetModules();
   const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-  initFreshClientApi(clientApiMock as never);
+  initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
   const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
   const { authStore } = await import('../src/stores/auth');
   const { modelsStore } = await import('../src/stores/models');
@@ -596,6 +597,7 @@ describe('remote chat isolation', () => {
     const { client, models, workspaces, nextTick } = await remoteFacade();
     models.setModels([MODEL]);
     models.setDefaultModel('openai/gpt-4o');
+    clientApiMock.getConfig = vi.fn(async () => ({ providers: {}, defaultModel: 'openai/gpt-4o' }));
     clientApiMock.setConfig = vi.fn(async (patch) => patch);
     await client.selectModel('managed:kimi-code/kimi-k2');
     expect(clientApiMock.setConfig).not.toHaveBeenCalled();
