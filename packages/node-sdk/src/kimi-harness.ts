@@ -267,13 +267,12 @@ export class KimiHarness {
     const id = normalizeSessionId(input.id);
     const active = this.activeSessions.get(id);
     if (active !== undefined && !active.isClosed) {
-      await active.moveSession(input.workDir, input.source);
+      await active.moveSession(input.workDir);
       return active;
     }
     const summary = await this.rpc.moveSession({
       sessionId: id,
       workDir: input.workDir,
-      source: input.source,
     });
     return this.registerActiveSession(summary);
   }

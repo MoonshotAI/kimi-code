@@ -135,10 +135,7 @@ export class SessionManager implements ISessionManager {
           if (targetLease.instance.id !== entry.workspaceId) {
             this.telemetry
               .withContext({ session_id: options.sessionId })
-              .track2('worktree_resume_relocated', {
-                outcome: 'rejected_cross_project',
-                source: options.source ?? 'resume',
-              });
+              .track2('worktree_resume_relocated', { outcome: 'rejected_cross_project' });
             throw new Error2(
               ErrorCodes.REQUEST_INVALID,
               `Directory "${options.workDir}" belongs to a different project`,
@@ -159,7 +156,6 @@ export class SessionManager implements ISessionManager {
             sessionId: options.sessionId,
             workDir: canonicalWorkDir,
             environmentCwd,
-            ...(options.source !== undefined ? { source: options.source } : {}),
           });
         } finally {
           targetLease.dispose();

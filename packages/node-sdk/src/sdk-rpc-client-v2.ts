@@ -2003,7 +2003,6 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         this.engineAccessor.get(ISessionManager).move({
           sessionId,
           workDir,
-          source: input.source,
         }),
       );
       this.wireSession(handle);

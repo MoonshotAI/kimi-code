@@ -1070,11 +1070,9 @@ describe('SessionManager creation environment', () => {
       },
     );
 
-    await manager.move({ sessionId: 'session-1', workDir: 'C:\\repo\\wt\\', source: 'session_picker' });
+    await manager.move({ sessionId: 'session-1', workDir: 'C:\\repo\\wt\\' });
 
-    expect(moves).toEqual([
-      { sessionId: 'session-1', workDir: 'C:/repo/wt', environmentCwd: 'C:/repo/wt', source: 'session_picker' },
-    ]);
+    expect(moves).toEqual([{ sessionId: 'session-1', workDir: 'C:/repo/wt', environmentCwd: 'C:/repo/wt' }]);
   });
 
   it('records rejected_cross_project without leaking paths when moving a session into another project', async () => {
@@ -1129,14 +1127,14 @@ describe('SessionManager creation environment', () => {
     );
 
     await expect(
-      manager.move({ sessionId: 'session-1', workDir: '/secret/other-repo/wt', source: 'sidebar' }),
+      manager.move({ sessionId: 'session-1', workDir: '/secret/other-repo/wt' }),
     ).rejects.toMatchObject({ code: ErrorCodes.REQUEST_INVALID });
 
     expect(tracked).toEqual([
       {
         event: 'worktree_resume_relocated',
         context: { session_id: 'session-1' },
-        properties: { outcome: 'rejected_cross_project', source: 'sidebar' },
+        properties: { outcome: 'rejected_cross_project' },
       },
     ]);
     expect(JSON.stringify(tracked)).not.toContain('/secret/');

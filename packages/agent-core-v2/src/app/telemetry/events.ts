@@ -790,7 +790,6 @@ export interface WorktreeEntrySelectedEvent {
 
 export interface WorktreeResumeRelocatedEvent {
   outcome: 'switched_to_worktree' | 'switched_to_project' | 'missing_fallback' | 'rejected_cross_project';
-  source: 'cli_flag' | 'session_picker' | 'sidebar' | 'resume';
 }
 
 export const telemetryEventDefinitions = {
@@ -1807,7 +1806,6 @@ export const telemetryEventDefinitions = {
       'Moving or resuming a session switches it between a project checkout and a worktree, falls back from a missing worktree directory, or is rejected for crossing project boundaries.',
     properties: {
       outcome: 'Relocation settlement result',
-      source: 'Entry that triggered the session relocation',
     },
   }),
 } as const;

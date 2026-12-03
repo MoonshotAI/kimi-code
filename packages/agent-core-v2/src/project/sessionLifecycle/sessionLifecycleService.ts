@@ -153,7 +153,6 @@ import {
   type SessionCloseReason,
   type SessionCreatedEvent,
   type SessionCreateSource,
-  type SessionRelocationSource,
   type SessionForkedEvent,
   type SessionWillCloseEvent,
   type SessionWillCreateEvent,
@@ -433,9 +432,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         }).catch(() => undefined);
         throw error;
       });
-      await this.trackWorktreeRelocation(oldWorkDir, nextWorkDir, opts.source ?? 'resume', relocated).catch(
-        () => undefined,
-      );
+      await this.trackWorktreeRelocation(oldWorkDir, nextWorkDir, relocated).catch(() => undefined);
       return relocated;
     } finally {
       lease.release();
@@ -987,7 +984,6 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
   private async trackWorktreeRelocation(
     oldWorkDir: string,
     nextWorkDir: string,
-    source: SessionRelocationSource,
     handle: ISessionScopeHandle,
   ): Promise<void> {
     const [oldCheckout, nextCheckout] = await Promise.all([
@@ -1008,7 +1004,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       );
       outcome = exists ? 'switched_to_project' : 'missing_fallback';
     }
-    const relocatedEvent: WorktreeResumeRelocatedEvent = { outcome, source };
+    const relocatedEvent: WorktreeResumeRelocatedEvent = { outcome };
     handle.accessor.get(ITelemetryService).track2('worktree_resume_relocated', relocatedEvent);
   }
 

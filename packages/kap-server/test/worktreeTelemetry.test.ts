@@ -108,7 +108,7 @@ describe('server-v2 worktree telemetry', () => {
     });
     expect(finished[0]!.properties['duration_ms']).toBeGreaterThanOrEqual(0);
     expect(eventsOf(records, 'worktree_resume_relocated').map((row) => row.properties)).toEqual([
-      expect.objectContaining({ outcome: 'switched_to_worktree', source: 'resume' }),
+      expect.objectContaining({ outcome: 'switched_to_worktree' }),
     ]);
     const serialized = JSON.stringify(records);
     for (const forbidden of ['.env.private', 'classified', session.worktree!.branch!, session.worktree!.path!]) {
@@ -201,7 +201,7 @@ describe('server-v2 worktree telemetry', () => {
     expect(local.code).toBe(0);
 
     expect(eventsOf(records, 'worktree_resume_relocated').map((row) => row.properties)).toContainEqual(
-      expect.objectContaining({ outcome: 'missing_fallback', source: 'resume' }),
+      expect.objectContaining({ outcome: 'missing_fallback' }),
     );
   });
 

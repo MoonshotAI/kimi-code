@@ -3487,7 +3487,6 @@ export class KimiTUI {
       const moved = await this.harness.moveSession({
         id: active.id,
         workDir: location.cwd,
-        source: 'session_picker',
       });
       try {
         await this.applyWorkLocation(location, { environmentId: 'local' });
