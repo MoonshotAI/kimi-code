@@ -1934,16 +1934,13 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
   });
 
-  it('declines reconnect-replayed SSH quota failures whose failure-time identity cannot be proven', async () => {
+  it('declines reconnect-replayed SSH quota failures whose start-time identity was never pinned', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const h = await bootClient({
       enabled: true,
       sshBackground: true,
       usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
     });
-    h.startLiveTurn('s1', 't-ssh-replay');
-    h.setRemoteUserId('ssh-u2');
-    h.setAgentStatus('s1', 'idle');
     h.pushTurnsPage('s1', [
       {
         turn_id: 't-ssh-replay',
@@ -1963,6 +1960,29 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
 
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
     expect(h.submitPrompt).not.toHaveBeenCalled();
+  });
+
+  it('declines a live SSH quota failure when the remote account changed while the turn was running', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      sshBackground: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    await flushAsync();
+    h.modelsStore.removeHosts(['ssh-remote']);
+    h.startLiveTurn('s1', 't-ssh-running');
+    await flushAsync();
+    expect(h.remoteGetUserInfo).toHaveBeenCalledTimes(1);
+
+    h.setRemoteUserId('ssh-u2');
+    h.failLiveTurn('s1', 't-ssh-running');
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
   });
 
   it('does not resume an SSH session when the initial remote identity snapshot failed on transport', async () => {
@@ -2941,6 +2961,72 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(h.submitPrompt).toHaveBeenCalledTimes(1);
   });
 
+  it('revalidates SSH identity after a profile write started during the final identity lookup settles', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      sshBackground: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    await flushAsync();
+    h.startLiveTurn('s1', 't-ssh-profile-race');
+    h.failLiveTurn('s1', 't-ssh-profile-race');
+    await flushAsync();
+
+    const baseGetUserInfo = h.remoteGetUserInfo.getMockImplementation()!;
+    const baseGetAgentTurns = h.getAgentTurns.getMockImplementation()!;
+    let turnLookups = 0;
+    h.getAgentTurns.mockImplementation(async (sid: string) => {
+      turnLookups += 1;
+      return baseGetAgentTurns(sid);
+    });
+    let identityReached!: () => void;
+    let releaseIdentity!: () => void;
+    const identityPending = new Promise<void>((resolve) => {
+      identityReached = resolve;
+    });
+    let blocked = false;
+    h.remoteGetUserInfo.mockImplementation(async () => {
+      if (!blocked && turnLookups >= 2) {
+        blocked = true;
+        identityReached();
+        await new Promise<void>((resolve) => {
+          releaseIdentity = resolve;
+        });
+      }
+      return baseGetUserInfo();
+    });
+
+    let releaseProfile!: (value: AppSession) => void;
+    let profileStarted!: () => void;
+    const profilePending = new Promise<void>((resolve) => {
+      profileStarted = resolve;
+    });
+    vi.mocked(h.api.updateSession!).mockImplementationOnce(
+      () =>
+        new Promise<AppSession>((resolve) => {
+          releaseProfile = resolve;
+          profileStarted();
+        }),
+    );
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await identityPending;
+    h.permissionsStore.setPermission('manual');
+    await profilePending;
+    releaseIdentity();
+    await flushAsync();
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+
+    h.setRemoteUserId('ssh-u2');
+    releaseProfile(clientSession('s1'));
+    await flushAsync();
+
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+  });
+
   it('declines a live local quota failure when the managed account changed while the turn was running', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const h = await bootClient({
@@ -3619,5 +3705,102 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
       await flushAsync();
       expect(rig.submitResume).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it('records consumption for a confirmed ambiguous launch even when cancelled while the submit was in flight', async () => {
+    for (const mode of ['disable', 'cancel'] as const) {
+      stubStorage();
+      vi.setSystemTime(BASE_MS);
+      const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+      const rig = controllerRig({
+        usages: [
+          quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+          quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+        ],
+        confirmResumed: async () => true,
+        submit: async () => {
+          if (mode === 'disable') {
+            rig.setEnabled(false);
+            rig.controller.clearAll();
+          } else {
+            rig.controller.cancelSession('s1');
+          }
+          throw new Error('network response lost');
+        },
+      });
+      rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+      await flushAsync();
+      expect(rig.submitResume).toHaveBeenCalledTimes(1);
+      expect(rig.confirmSessionResumed).toHaveBeenCalledTimes(1);
+      expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+      expect(rig.onGiveUp).not.toHaveBeenCalled();
+
+      rig.setEnabled(true);
+      rig.controller.handleTurnFailed('s2', 't2', QUOTA_403);
+      await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+      await flushAsync();
+      expect(rig.submitResume).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('reclaims an expired null-reset reservation after renderer suspension while the slot stays free', async () => {
+    stubStorage();
+    vi.setSystemTime(BASE_MS);
+    const wakeMs = BASE_MS + 45 * 60 * 1000;
+    const resetAt = new Date(wakeMs + 10 * 60 * 1000).toISOString();
+    const rig = controllerRig({
+      usages: [
+        quotaOk({}),
+        { kind: 'error', message: 'network offline on wake' },
+        quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      ],
+    });
+    rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await flushAsync();
+    expect(storedPending()).toMatchObject({ sessionId: 's1', failedTurnId: 't1', resetAt: null });
+
+    vi.setSystemTime(wakeMs);
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_FALLBACK_DELAYS_MS[0]);
+    await flushAsync();
+    expect(rig.getUsage).toHaveBeenCalledTimes(2);
+    expect(rig.controller.hasPending()).toBe(true);
+    expect(storedPending()).toMatchObject({ sessionId: 's1', failedTurnId: 't1' });
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_FALLBACK_DELAYS_MS[1]);
+    await flushAsync();
+    expect(rig.getUsage).toHaveBeenCalledTimes(3);
+
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(rig.submitResume).toHaveBeenCalledTimes(1);
+    expect(storedPending()).toBeNull();
+  });
+
+  it('yields an expired null-reset reservation after suspension when another session claimed the slot', async () => {
+    stubStorage();
+    vi.setSystemTime(BASE_MS);
+    const resetAt = new Date(BASE_MS + 90 * 60 * 1000).toISOString();
+    const rig = controllerRig({
+      usages: [quotaOk({}), quotaOk({ limit5h: { usedRatio: 1, resetAt } })],
+    });
+    rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await flushAsync();
+    expect(storedPending()).toMatchObject({ sessionId: 's1', failedTurnId: 't1', resetAt: null });
+
+    vi.setSystemTime(BASE_MS + 45 * 60 * 1000);
+    safeSetJson(STORAGE_KEYS.quotaAutoResumePending, {
+      sessionId: 's2',
+      failedTurnId: 't2',
+      resetAt,
+      updatedAt: BASE_MS + 45 * 60 * 1000,
+    });
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_FALLBACK_DELAYS_MS[0]);
+    await flushAsync();
+    expect(rig.controller.hasPending()).toBe(false);
+    expect(storedPending()).toMatchObject({ sessionId: 's2', failedTurnId: 't2' });
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+    expect(rig.submitResume).not.toHaveBeenCalled();
   });
 });

@@ -250,6 +250,26 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     return active === null || !isSameReservation(active, task.sessionId, task.failedTurnId);
   }
 
+  async function reclaimStoredReservation(task: PendingResume): Promise<boolean> {
+    if (!task.hasStoredReservation || !isCurrent(task)) return isCurrent(task);
+    const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
+    if (stored !== null) {
+      if (!isSameReservation(stored, task.sessionId, task.failedTurnId)) {
+        if (!isExpiredReservation(stored, now())) {
+          dropPending(task, { release: false });
+          return false;
+        }
+      } else if (stored.consumedAt !== undefined || !isExpiredReservation(stored, now())) {
+        return true;
+      }
+    }
+    if (!(await claimReservation(task))) {
+      if (isCurrent(task)) dropPending(task, { release: false });
+      return false;
+    }
+    return isCurrent(task);
+  }
+
   function jitterMs(): number {
     return QUOTA_AUTO_RESUME_MIN_JITTER_MS + Math.floor(random() * QUOTA_AUTO_RESUME_JITTER_SPAN_MS);
   }
@@ -446,6 +466,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       if (!isCurrent(task)) return;
       const usage = await host.getUsage(task.sessionId);
       if (!isCurrent(task)) return;
+      if (!(await reclaimStoredReservation(task))) return;
       const known = knownWindows(usage);
       if (known === null || known.length === 0) {
         scheduleFallbackPoll(task);
@@ -484,7 +505,11 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       const dueAtMs = Math.max(currentNow, resetAtMs) + jitterMs();
       scheduleAt(task, new Date(resetAtMs).toISOString(), resetAtMs, dueAtMs);
     } catch {
-      if (isCurrent(task)) scheduleFallbackPoll(task);
+      try {
+        if (isCurrent(task) && (await reclaimStoredReservation(task))) scheduleFallbackPoll(task);
+      } catch {
+        if (isCurrent(task)) scheduleFallbackPoll(task);
+      }
     } finally {
       task.refreshing = false;
     }
@@ -597,10 +622,18 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
             failure = { error: err };
             return;
           }
-          if (!stillEligible()) return;
-          if (await host.confirmSessionResumed(task.sessionId, task.failedTurnId, task.promptId)) {
+          let confirmed = false;
+          try {
+            confirmed = await host.confirmSessionResumed(task.sessionId, task.failedTurnId, task.promptId);
+          } catch (confirmErr) {
+            if (!stillEligible()) return;
+            failure = { error: confirmErr };
+            return;
+          }
+          if (confirmed) {
             resumed = true;
           } else {
+            if (!stillEligible()) return;
             if (isPromptIdConflict(err)) task.promptId = newPromptId();
             failure = { error: err };
             return;

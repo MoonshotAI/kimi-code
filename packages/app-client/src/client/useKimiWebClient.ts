@@ -926,10 +926,26 @@ function pinQuotaResumeIdentity(sessionId: string, failedTurnId: string): void {
   if (quotaResumeIdentityPins.size > QUOTA_RESUME_PIN_LIMIT) {
     for (const pinnedKey of quotaResumeIdentityPins.keys()) {
       if (pinnedKey === activeQuotaResumePinKey) continue;
+      const separator = pinnedKey.lastIndexOf(':');
+      const pinnedTurnId = pinnedKey.slice(separator + 1);
+      const stillRunning = mainTurnsOf(pinnedKey.slice(0, separator)).some(
+        (turn) => turn.turn_id === pinnedTurnId && turn.status === 'running',
+      );
+      if (stillRunning) continue;
       quotaResumeIdentityPins.delete(pinnedKey);
       break;
     }
   }
+}
+
+function pinQuotaResumeIdentityAtTurnStart(sessionId: string, turnId: string): void {
+  if (!quotaAutoResumeEnabled.value) return;
+  const hostId = chatHostId(sessionId);
+  if (hostId !== undefined && !modelsStore().hasHostCatalog(hostId)) {
+    pinQuotaResumeIdentity(sessionId, turnId);
+    return;
+  }
+  if (isManagedKimiSessionModelLoaded(sessionId)) pinQuotaResumeIdentity(sessionId, turnId);
 }
 
 async function hasQuotaResumeIdentityChanged(sessionId: string, failedTurnId: string): Promise<boolean> {
@@ -1069,12 +1085,18 @@ async function submitQuotaAutoResume(
     return false;
   }
   if (options?.recheckReady !== undefined && !(await options.recheckReady())) return false;
-  if (!(await whenSessionProfileSettled(sessionId))) return false;
-  if (options?.isCancelled?.() === true || !quotaAutoResumeEnabled.value || sessionBusyForAutoResume(sessionId)) {
-    return false;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (!(await whenSessionProfileSettled(sessionId))) return false;
+    if (options?.isCancelled?.() === true || !quotaAutoResumeEnabled.value || sessionBusyForAutoResume(sessionId)) {
+      return false;
+    }
+    if (await hasQuotaResumeIdentityChanged(sessionId, input.turnId)) return false;
+    const profilePending =
+      sessionRuntimeStore().profileWriteChainBySid.has(sessionId) ||
+      (chatHostId(sessionId) === undefined && authStore().switchingWorkspaceKey !== null);
+    if (!profilePending) break;
+    if (attempt === 2) return false;
   }
-  if (await hasQuotaResumeIdentityChanged(sessionId, input.turnId)) return false;
-  if (!(await whenSessionProfileSettled(sessionId))) return false;
   if (options?.isCancelled?.() === true || !quotaAutoResumeEnabled.value || sessionBusyForAutoResume(sessionId)) {
     return false;
   }
@@ -2388,8 +2410,10 @@ function onMainPage(entry: ConversationEntry, previous: readonly ConversationTur
     const ours = opener !== undefined && pending.has(opener);
     const fresh = phase === 'running' || (phase === undefined && (turn.ordinal > frontier || ours));
     if (fresh && phase === undefined) observeAutoResumeTurn(entry, turn);
-    if (turn.status === 'running') phases.set(turn.turn_id, 'running');
-    else if (fresh) settleMainTurnEnd(entry, turn, { replayed: true });
+    if (turn.status === 'running') {
+      if (phase === undefined) pinQuotaResumeIdentityAtTurnStart(sessionId, turn.turn_id);
+      phases.set(turn.turn_id, 'running');
+    } else if (fresh) settleMainTurnEnd(entry, turn);
     else phases.set(turn.turn_id, 'settled');
   }
   if (initial || mainTurnRunning(sessionId) || promptStore().inFlightBySession[sessionId] === true || promptStore().isSteerInFlight(sessionId)) {
@@ -2404,19 +2428,19 @@ function onMainTurnsRemoved(entry: ConversationEntry, turnIds: readonly string[]
   quotaAutoResumeController.cancelSession(entry.sessionId);
   promptStore().settleContinueTurnStart(entry.sessionId);
   const phases = turnPhasesOf(entry);
-  for (const turnId of turnIds) phases.delete(turnId);
+  for (const turnId of turnIds) {
+    phases.delete(turnId);
+    const pinKey = quotaResumePinKey(entry.sessionId, turnId);
+    quotaResumeIdentityPins.delete(pinKey);
+    invalidatedQuotaResumePinKeys.delete(pinKey);
+    if (activeQuotaResumePinKey === pinKey) activeQuotaResumePinKey = undefined;
+  }
   clearTurnFileHistorySession(entry.sessionId);
   pruneEchoedPrompts(entry.sessionId);
 }
 
 function onMainTurnStarted(entry: ConversationEntry, turn: ConversationTurn): void {
-  if (
-    quotaAutoResumeEnabled.value &&
-    chatHostId(entry.sessionId) === undefined &&
-    isManagedKimiSessionModelLoaded(entry.sessionId)
-  ) {
-    pinQuotaResumeIdentity(entry.sessionId, turn.turn_id);
-  }
+  pinQuotaResumeIdentityAtTurnStart(entry.sessionId, turn.turn_id);
   if (autoResumeSubmitStates.has(entry.sessionId)) {
     observeAutoResumeTurn(entry, turn);
   } else {
@@ -2431,11 +2455,7 @@ function onMainTurnEnded(entry: ConversationEntry, turn: ConversationTurn): void
   if (turnPhasesOf(entry).get(turn.turn_id) === 'running') settleMainTurnEnd(entry, turn);
 }
 
-function settleMainTurnEnd(
-  entry: ConversationEntry,
-  turn: ConversationTurn,
-  options?: { readonly replayed?: boolean },
-): void {
+function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): void {
   const sessionId = entry.sessionId;
   const submitState = autoResumeSubmitStates.get(sessionId);
   if (submitState?.withdrawing === true && submitState.launchedTurnId === turn.turn_id) {
@@ -2457,8 +2477,7 @@ function settleMainTurnEnd(
   ) {
     const pinKey = quotaResumePinKey(sessionId, turn.turn_id);
     const authInvalidated = invalidatedQuotaResumePinKeys.delete(pinKey);
-    const provableIdentity =
-      !authInvalidated && (options?.replayed !== true || quotaResumeIdentityPins.has(pinKey));
+    const provableIdentity = !authInvalidated && quotaResumeIdentityPins.has(pinKey);
     if (
       provableIdentity &&
       quotaAutoResumeController.handleTurnFailed(sessionId, turn.turn_id, turn.error, turn.ended_at)
