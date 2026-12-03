@@ -27,7 +27,7 @@ export interface QuotaAutoResumeHost {
   submitResume: (
     sessionId: string,
     input: { turnId: string; resetAt: string | null; promptId: string },
-    options?: { isCancelled?: () => boolean },
+    options?: { isCancelled?: () => boolean; recheckReady?: () => Promise<boolean> },
   ) => Promise<boolean>;
   onGiveUp?: (sessionId: string, error: unknown) => void;
   withLock?: <T>(fn: () => Promise<T>) => Promise<T>;
@@ -467,7 +467,15 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
               resetAt: task.resetAt,
               promptId: task.promptId,
             },
-            { isCancelled: () => task.cancelled || !host.enabled() },
+            {
+              isCancelled: () => task.cancelled || !host.enabled(),
+              recheckReady: async () => {
+                if (task.cancelled || !host.enabled() || reservationRevoked(task)) return false;
+                if (task.resetAtMs !== null && isConsumedWindow(task.resetAtMs)) return false;
+                if (task.resetAtMs === null && isNullResetCoolingDown(now())) return false;
+                return host.checkSessionReady(task.sessionId, task.failedTurnId);
+              },
+            },
           );
         } catch (err) {
           if (err instanceof QuotaAutoResumeTerminalError) {

@@ -55,7 +55,7 @@ function controllerRig(overrides: {
   submit?: (
     sessionId: string,
     input: { turnId: string; resetAt: string | null; promptId: string },
-    options?: { isCancelled?: () => boolean },
+    options?: { isCancelled?: () => boolean; recheckReady?: () => Promise<boolean> },
   ) => Promise<boolean>;
   onGiveUp?: (sessionId: string, error: unknown) => void;
 } = {}) {
@@ -191,7 +191,7 @@ describe('createQuotaAutoResume', () => {
       turnId: 't-kimi',
       resetAt,
       promptId: expect.stringMatching(/^msg_[0-9a-f]{32}$/),
-    }, { isCancelled: expect.any(Function) });
+    }, { isCancelled: expect.any(Function), recheckReady: expect.any(Function) });
   });
 
   it('does not arm if the session is cancelled while provider eligibility is still resolving', async () => {
@@ -228,7 +228,7 @@ describe('createQuotaAutoResume', () => {
       turnId: 't1',
       resetAt,
       promptId: expect.stringMatching(/^msg_[0-9a-f]{32}$/),
-    }, { isCancelled: expect.any(Function) });
+    }, { isCancelled: expect.any(Function), recheckReady: expect.any(Function) });
     expect(rig.controller.hasPending()).toBe(false);
   });
 
@@ -247,7 +247,7 @@ describe('createQuotaAutoResume', () => {
       turnId: 't1',
       resetAt: reset7d,
       promptId: expect.stringMatching(/^msg_[0-9a-f]{32}$/),
-    }, { isCancelled: expect.any(Function) });
+    }, { isCancelled: expect.any(Function), recheckReady: expect.any(Function) });
   });
 
   it('falls back to 1m / 5m / 15m usage polling when resetAt is missing or usage fails', async () => {
@@ -274,7 +274,7 @@ describe('createQuotaAutoResume', () => {
       turnId: 't1',
       resetAt: null,
       promptId: expect.stringMatching(/^msg_[0-9a-f]{32}$/),
-    }, { isCancelled: expect.any(Function) });
+    }, { isCancelled: expect.any(Function), recheckReady: expect.any(Function) });
   });
 
   it('fires an elapsed reset observed near the grace deadline even when the jittered timer lands past it', async () => {
@@ -326,7 +326,7 @@ describe('createQuotaAutoResume', () => {
       turnId: 't1',
       resetAt,
       promptId: expect.stringMatching(/^msg_[0-9a-f]{32}$/),
-    }, { isCancelled: expect.any(Function) });
+    }, { isCancelled: expect.any(Function), recheckReady: expect.any(Function) });
 
     rig.controller.handleTurnFailed('s2', 't9', QUOTA_403);
     await flushAsync();
@@ -444,7 +444,7 @@ describe('createQuotaAutoResume', () => {
       turnId: 't1',
       resetAt: null,
       promptId: expect.stringMatching(/^msg_[0-9a-f]{32}$/),
-    }, { isCancelled: expect.any(Function) });
+    }, { isCancelled: expect.any(Function), recheckReady: expect.any(Function) });
     expect(rig.controller.hasPending()).toBe(false);
   });
 
@@ -560,7 +560,7 @@ describe('createQuotaAutoResume', () => {
       turnId: 't1',
       resetAt,
       promptId: expect.stringMatching(/^msg_[0-9a-f]{32}$/),
-    }, { isCancelled: expect.any(Function) });
+    }, { isCancelled: expect.any(Function), recheckReady: expect.any(Function) });
   });
 
   it('skips submission when the session is busy before firing', async () => {
@@ -669,7 +669,7 @@ describe('createQuotaAutoResume', () => {
     expect(submitResume).toHaveBeenCalledWith(
       's1',
       expect.objectContaining({ turnId: 't1', resetAt }),
-      { isCancelled: expect.any(Function) },
+      { isCancelled: expect.any(Function), recheckReady: expect.any(Function) },
     );
     expect(tabA.hasPending()).toBe(false);
     expect(tabB.hasPending()).toBe(false);
@@ -976,6 +976,7 @@ async function bootClient(opts: {
   const remoteGetConfig = vi.fn(async () => ({ providers: {}, defaultModel: 'k2' }));
   const remoteGetUsage = vi.fn(async () => opts.usage);
   let remoteUserId = 'ssh-u1';
+  let remoteWorkspaceKey = 'personal';
   const remoteGetUserInfo = vi.fn(async () => ({
     kind: 'ok' as const,
     userInfo: {
@@ -987,7 +988,44 @@ async function bootClient(opts: {
       userLevelName: 'Pro',
       domain: 0,
       domainName: '',
+      ...(remoteWorkspaceKey === 'personal' ? {} : { workspaceName: 'Biz' }),
     },
+  }));
+  const remoteListManagedWorkspaces = vi.fn(async () => ({
+    kind: 'ok' as const,
+    workspaces: [
+      {
+        kind: 'personal' as const,
+        key: 'personal',
+        name: 'Personal',
+        current: remoteWorkspaceKey === 'personal',
+        disabled: false,
+        switchable: true,
+        roles: [],
+      },
+      {
+        kind: 'business' as const,
+        key: 'business:b1',
+        businessId: 'b1',
+        name: 'Biz',
+        status: 'active',
+        current: remoteWorkspaceKey === 'business:b1',
+        disabled: false,
+        switchable: true,
+        roles: [],
+      },
+      {
+        kind: 'business' as const,
+        key: 'business:b2',
+        businessId: 'b2',
+        name: 'Biz',
+        status: 'active',
+        current: remoteWorkspaceKey === 'business:b2',
+        disabled: false,
+        switchable: true,
+        roles: [],
+      },
+    ],
   }));
   const remoteApi = {
     listModels: remoteListModels,
@@ -995,6 +1033,7 @@ async function bootClient(opts: {
     listProviders: vi.fn(async () => []),
     getUsage: remoteGetUsage,
     getUserInfo: remoteGetUserInfo,
+    listManagedWorkspaces: remoteListManagedWorkspaces,
   } as unknown as KimiWebApi;
   const routedApi = new Proxy(
     { deviceApi: (hostId: string | undefined) => (hostId === 'ssh-remote' ? remoteApi : clientApiMock) },
@@ -1218,8 +1257,12 @@ async function bootClient(opts: {
     remoteGetUsage,
     remoteListModels,
     remoteGetUserInfo,
+    remoteListManagedWorkspaces,
     setRemoteUserId: (id: string) => {
       remoteUserId = id;
+    },
+    setRemoteWorkspaceKey: (key: string) => {
+      remoteWorkspaceKey = key;
     },
     getAgentTurns,
     releaseTurnLookups: () => {
@@ -1628,6 +1671,127 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     h.setRemoteUserId('ssh-u2');
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
     expect(h.remoteGetUserInfo).toHaveBeenCalledTimes(2);
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it('cancels a pending SSH auto-resume when the remote host switches between same-named business workspaces', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      sshBackground: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.setRemoteWorkspaceKey('business:b1');
+    h.startLiveTurn('s1', 't-ssh');
+    h.failLiveTurn('s1', 't-ssh');
+    await flushAsync();
+    expect(h.remoteListManagedWorkspaces).toHaveBeenCalledTimes(1);
+
+    h.setRemoteWorkspaceKey('business:b2');
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it('keeps per-candidate SSH identity pins when concurrent quota failures race host model lookups', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      sshBackground: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.modelsStore.removeHosts(['ssh-remote']);
+    const releases: Array<() => void> = [];
+    h.remoteListModels.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          releases.push(() =>
+            resolve([
+              { id: 'k2', provider: MANAGED_KIMI_CODE_PROVIDER_ID, model: 'k2', maxContextSize: 200000 },
+            ]),
+          );
+        }),
+    );
+
+    h.startLiveTurn('s1', 't-ssh-1');
+    await flushAsync();
+    h.failLiveTurn('s1', 't-ssh-1');
+    const lease = h.client.retainSessionExecution('s3');
+    await lease.ready;
+    h.startLiveTurn('s3', 't-ssh-3');
+    await flushAsync();
+    h.failLiveTurn('s3', 't-ssh-3');
+    await flushAsync();
+    expect(releases).toHaveLength(2);
+
+    releases[0]!();
+    await flushAsync();
+    releases[1]!();
+    await flushAsync();
+    expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)!)).toMatchObject({
+      sessionId: 's1',
+      failedTurnId: 't-ssh-1',
+    });
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(h.submitPrompt.mock.calls[0]![0]).toBe('s1');
+  });
+
+  it('does not submit when the shared reservation is revoked while waiting for a profile write', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+    h.startLiveTurn('s1', 't-profile');
+    h.failLiveTurn('s1', 't-profile');
+    await flushAsync();
+
+    let releaseProfile!: (value: AppSession) => void;
+    vi.mocked(h.api.updateSession!).mockImplementationOnce(
+      () =>
+        new Promise<AppSession>((resolve) => {
+          releaseProfile = resolve;
+        }),
+    );
+    h.permissionsStore.setPermission('manual');
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.getAgentTurns).toHaveBeenCalledTimes(1);
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+
+    globalThis.localStorage.removeItem(STORAGE_KEYS.quotaAutoResumePending);
+    releaseProfile(clientSession('s1'));
+    await flushAsync();
+    expect(h.getAgentTurns).toHaveBeenCalledTimes(1);
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+  });
+
+  it('does not submit when the remote SSH account changes while waiting for a profile write', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      sshBackground: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.startLiveTurn('s1', 't-profile');
+    h.failLiveTurn('s1', 't-profile');
+    await flushAsync();
+
+    let releaseProfile!: (value: AppSession) => void;
+    vi.mocked(h.api.updateSession!).mockImplementationOnce(
+      () =>
+        new Promise<AppSession>((resolve) => {
+          releaseProfile = resolve;
+        }),
+    );
+    h.permissionsStore.setPermission('manual');
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+
+    h.setRemoteUserId('ssh-u2');
+    releaseProfile(clientSession('s1'));
+    await flushAsync();
     expect(h.submitPrompt).not.toHaveBeenCalled();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
   });
@@ -2505,6 +2669,25 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     await flushAsync();
     expect(submitResume).not.toHaveBeenCalled();
     expect(tabA2.hasPending()).toBe(false);
+  });
+
+  it('exposes a post-await recheck that rejects a reservation revoked during submission', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    stubStorage();
+    const rig = controllerRig({
+      usages: [quotaOk({ limit5h: { usedRatio: 1, resetAt } })],
+      submit: async (_sid, _input, options) => {
+        globalThis.localStorage.removeItem(STORAGE_KEYS.quotaAutoResumePending);
+        return (await options?.recheckReady?.()) ?? false;
+      },
+    });
+    rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(rig.checkSessionReady).toHaveBeenCalledTimes(1);
+    expect(rig.submitResume).toHaveBeenCalledTimes(1);
+    expect(rig.controller.hasPending()).toBe(false);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
   });
 
   it('shares the null-reset cooldown across windows so only one session fires without a resetAt', async () => {

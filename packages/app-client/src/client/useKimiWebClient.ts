@@ -886,51 +886,61 @@ function hasLocalManagedAuthIdentityChanged(
 }
 
 type RemoteQuotaResumeIdentity =
-  | { readonly kind: 'ok'; readonly userId: string; readonly workspaceName: string }
+  | { readonly kind: 'ok'; readonly userId: string; readonly workspaceKey: string }
   | { readonly kind: 'error'; readonly status: number | undefined }
   | { readonly kind: 'unknown' };
 
-let sshQuotaResumeIdentity:
-  | {
-      readonly sessionId: string;
-      readonly failedTurnId: string;
-      readonly identity: Promise<RemoteQuotaResumeIdentity | null>;
-    }
-  | undefined;
+const REMOTE_QUOTA_RESUME_PIN_LIMIT = 8;
+const remoteQuotaResumeIdentityPins = new Map<string, Promise<RemoteQuotaResumeIdentity | null>>();
 
-async function readRemoteQuotaResumeIdentity(sessionId: string): Promise<RemoteQuotaResumeIdentity | null> {
-  const hostId = chatHostId(sessionId);
-  if (hostId === undefined) return null;
-  const info = await getDeviceApi(hostId).getUserInfo().catch((): null => null);
-  if (info === null) return { kind: 'unknown' };
-  if (info.kind === 'ok') {
-    return { kind: 'ok', userId: info.userInfo.userId, workspaceName: info.userInfo.workspaceName ?? '' };
-  }
-  return { kind: 'error', status: info.status };
+async function fetchRemoteQuotaResumeIdentity(hostId: string): Promise<RemoteQuotaResumeIdentity> {
+  const api = getDeviceApi(hostId);
+  const info = await api.getUserInfo();
+  if (info.kind !== 'ok') return { kind: 'error', status: info.status };
+  const workspaces = await api.listManagedWorkspaces().catch((): null => null);
+  const currentWorkspace =
+    workspaces?.kind === 'ok' ? workspaces.workspaces.find((workspace) => workspace.current) : undefined;
+  return {
+    kind: 'ok',
+    userId: info.userInfo.userId,
+    workspaceKey: currentWorkspace?.key ?? info.userInfo.workspaceName ?? '',
+  };
+}
+
+function remoteQuotaResumePinKey(sessionId: string, failedTurnId: string): string {
+  return `${sessionId}:${failedTurnId}`;
 }
 
 function pinRemoteQuotaResumeIdentity(sessionId: string, failedTurnId: string): void {
-  if (chatHostId(sessionId) === undefined) return;
-  sshQuotaResumeIdentity = { sessionId, failedTurnId, identity: readRemoteQuotaResumeIdentity(sessionId) };
+  const hostId = chatHostId(sessionId);
+  if (hostId === undefined) return;
+  const key = remoteQuotaResumePinKey(sessionId, failedTurnId);
+  remoteQuotaResumeIdentityPins.delete(key);
+  remoteQuotaResumeIdentityPins.set(
+    key,
+    fetchRemoteQuotaResumeIdentity(hostId).catch((): RemoteQuotaResumeIdentity => ({ kind: 'unknown' })),
+  );
+  if (remoteQuotaResumeIdentityPins.size > REMOTE_QUOTA_RESUME_PIN_LIMIT) {
+    const oldest = remoteQuotaResumeIdentityPins.keys().next().value;
+    if (oldest !== undefined) remoteQuotaResumeIdentityPins.delete(oldest);
+  }
 }
 
 async function hasRemoteQuotaResumeIdentityChanged(sessionId: string, failedTurnId: string): Promise<boolean> {
   const hostId = chatHostId(sessionId);
   if (hostId === undefined) return false;
-  const pinned =
-    sshQuotaResumeIdentity?.sessionId === sessionId && sshQuotaResumeIdentity.failedTurnId === failedTurnId
-      ? await sshQuotaResumeIdentity.identity
-      : null;
+  const pin = remoteQuotaResumeIdentityPins.get(remoteQuotaResumePinKey(sessionId, failedTurnId));
+  const pinned = pin === undefined ? null : await pin;
   if (pinned === null) return true;
-  const current = await getDeviceApi(hostId).getUserInfo();
-  if (pinned.kind === 'unknown') {
+  const current = await fetchRemoteQuotaResumeIdentity(hostId);
+  if (pinned.kind === 'unknown' || current.kind === 'unknown') {
     throw new Error('Failed to snapshot remote account identity for quota auto-resume');
   }
   if (pinned.kind === 'ok') {
     return (
       current.kind !== 'ok' ||
-      current.userInfo.userId !== pinned.userId ||
-      (current.userInfo.workspaceName ?? '') !== pinned.workspaceName
+      current.userId !== pinned.userId ||
+      current.workspaceKey !== pinned.workspaceKey
     );
   }
   return current.kind !== 'error' || current.status !== pinned.status;
@@ -976,9 +986,13 @@ function cancelQuotaAutoResumeForTurnActivity(sessionId: string): void {
 async function submitQuotaAutoResume(
   sessionId: string,
   input: { turnId: string; resetAt: string | null; promptId: string },
-  options?: { isCancelled?: () => boolean },
+  options?: { isCancelled?: () => boolean; recheckReady?: () => Promise<boolean> },
 ): Promise<boolean> {
   if (!(await whenSessionProfileSettled(sessionId))) return false;
+  if (options?.isCancelled?.() === true || !quotaAutoResumeEnabled.value || sessionBusyForAutoResume(sessionId)) {
+    return false;
+  }
+  if (options?.recheckReady !== undefined && !(await options.recheckReady())) return false;
   if (options?.isCancelled?.() === true || !quotaAutoResumeEnabled.value || sessionBusyForAutoResume(sessionId)) {
     return false;
   }
@@ -1039,6 +1053,7 @@ watch(quotaAutoResumeEnabled, (on) => {
     return;
   }
   quotaAutoResumeController.clearAll();
+  remoteQuotaResumeIdentityPins.clear();
   mainConversations.trim();
 });
 
