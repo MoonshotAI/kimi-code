@@ -81,7 +81,7 @@ function controllerRig(overrides: {
     return usageQueue.length > 0 ? usageQueue.shift()! : quotaOk({ limit5h: { usedRatio: 0.2 } });
   });
   const checkSessionReady = vi.fn(overrides.ready ?? (async () => true));
-  const confirmSessionResumed = vi.fn(overrides.confirmResumed ?? (async () => true));
+  const confirmSessionResumed = vi.fn(overrides.confirmResumed ?? (async () => false));
   const submitResume = vi.fn(overrides.submit ?? (async () => true));
   const isManagedKimiSession = vi.fn((sessionId: string) =>
     typeof overrides.managed === 'function' ? overrides.managed(sessionId) : (overrides.managed ?? true),
@@ -738,6 +738,67 @@ describe('createQuotaAutoResume', () => {
     expect(rig.controller.hasPending()).toBe(false);
     expect(rig.onGiveUp).not.toHaveBeenCalled();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+  });
+
+  it('records the consumed window when a lost submit response actually launched the prompt', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const rig = controllerRig({
+      usages: [quotaOk({ limit5h: { usedRatio: 1, resetAt } }), quotaOk({ limit5h: { usedRatio: 1, resetAt } })],
+      confirmResumed: async () => true,
+      submit: async () => {
+        throw new Error('network response lost');
+      },
+    });
+    rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(rig.submitResume).toHaveBeenCalledTimes(1);
+    expect(rig.confirmSessionResumed).toHaveBeenCalledWith('s1', 't1', stablePromptId('kimi-quota-auto-resume:s1:t1'));
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+    expect(rig.controller.hasPending()).toBe(false);
+    expect(rig.onGiveUp).not.toHaveBeenCalled();
+
+    rig.controller.handleTurnFailed('s1', 't2', QUOTA_403);
+    await flushAsync();
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+    expect(rig.submitResume).toHaveBeenCalledTimes(1);
+  });
+
+  it('confirms an ambiguous launch on retry before the readiness gate releases the reservation', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    let confirmCalls = 0;
+    let readyCalls = 0;
+    const rig = controllerRig({
+      usages: [quotaOk({ limit5h: { usedRatio: 1, resetAt } }), quotaOk({ limit5h: { usedRatio: 1, resetAt } })],
+      ready: async () => {
+        readyCalls += 1;
+        return readyCalls === 1;
+      },
+      confirmResumed: async () => {
+        confirmCalls += 1;
+        if (confirmCalls === 1) throw new Error('still offline');
+        return true;
+      },
+      submit: async () => {
+        throw new Error('network response lost');
+      },
+    });
+    rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(rig.controller.hasPending()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]);
+    await flushAsync();
+    expect(rig.submitResume).toHaveBeenCalledTimes(1);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(rig.controller.hasPending()).toBe(false);
+
+    rig.controller.handleTurnFailed('s1', 't2', QUOTA_403);
+    await flushAsync();
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+    expect(rig.submitResume).toHaveBeenCalledTimes(1);
   });
 
   it('gives up without consuming the window when prompt_id conflicts never start a turn', async () => {
@@ -2698,6 +2759,127 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
   });
+
+  it('does not submit when auto-resume is disabled during the final identity lookup', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      sshBackground: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.startLiveTurn('s1', 't-ssh');
+    h.failLiveTurn('s1', 't-ssh');
+    await flushAsync();
+    expect(h.remoteGetUserInfo).toHaveBeenCalledTimes(1);
+
+    let identityChecks = 0;
+    let releaseIdentity!: () => void;
+    let identityReached!: () => void;
+    const identityPending = new Promise<void>((resolve) => {
+      identityReached = resolve;
+    });
+    const baseRemoteGetUserInfo = h.remoteGetUserInfo.getMockImplementation()!;
+    h.remoteGetUserInfo.mockImplementation(async () => {
+      identityChecks += 1;
+      if (identityChecks === 3) {
+        identityReached();
+        await new Promise<void>((resolve) => {
+          releaseIdentity = resolve;
+        });
+      }
+      return baseRemoteGetUserInfo();
+    });
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await identityPending;
+    await flushAsync();
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(await h.configStore.setExperimentalFlag('quota_auto_resume', false)).toBe(true);
+    await flushAsync();
+    releaseIdentity();
+    await flushAsync();
+
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it('records the consumed window when a lost submit response launched a turn without socket events', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    await flushAsync();
+    h.startLiveTurn('s1', 't1');
+    h.failLiveTurn('s1', 't1');
+    await flushAsync();
+
+    h.submitPrompt.mockImplementationOnce(async (_sid, input) => {
+      h.getAgentTurns.mockImplementation(async () => ({
+        turns: [
+          {
+            turn_id: 't-auto-launched',
+            ordinal: 1,
+            kind: 'agent',
+            status: 'running',
+            started_at: new Date().toISOString(),
+            steps: [],
+            items: [openerItem(input.promptId!)],
+          },
+        ],
+        has_more: false,
+      }));
+      throw new Error('network response lost');
+    });
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(
+      h.warningsStore.warnings.some((notice) => notice.title === 'conversation.quotaAutoResumeFailedTitle'),
+    ).toBe(false);
+  });
+
+  it('keeps the pending failure identity pin across more than eight subsequent completed turns', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    await flushAsync();
+    h.startLiveTurn('s1', 't-pending');
+    h.failLiveTurn('s1', 't-pending');
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).not.toBeNull();
+
+    const lease = h.client.retainSessionExecution('s2');
+    await lease.ready;
+    for (let index = 0; index < 10; index += 1) {
+      const turnId = `t-later-${index}`;
+      h.startLiveTurn('s2', turnId);
+      h.endLiveTurn('s2', {
+        turn_id: turnId,
+        ordinal: index,
+        kind: 'agent',
+        status: 'ended',
+        outcome: 'completed',
+        started_at: new Date().toISOString(),
+        ended_at: new Date().toISOString(),
+        steps: [],
+      });
+      await flushAsync();
+    }
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(h.submitPrompt.mock.calls[0]![0]).toBe('s1');
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+  });
 });
 
 describe('createQuotaAutoResume cross-window shared pending record', () => {
@@ -3123,5 +3305,25 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     await flushAsync();
     expect(rig.controller.hasPending()).toBe(false);
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+  });
+
+  it('revokes another tab shared reservation when an unarmed tab cancels the session', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const { makeTab, submitResume } = windowRig(() => quotaOk({ limit5h: { usedRatio: 1, resetAt } }));
+    const tabB = makeTab('s1', 't1');
+    tabB.arm();
+    await flushAsync();
+    expect(tabB.controller.hasPending()).toBe(true);
+    expect(storedPending()).toMatchObject({ sessionId: 's1', failedTurnId: 't1' });
+
+    const tabA = makeTab('s2', 't2');
+    expect(tabA.controller.hasPending()).toBe(false);
+    tabA.controller.cancelSession('s1');
+    expect(storedPending()).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitResume).not.toHaveBeenCalled();
+    expect(tabB.controller.hasPending()).toBe(false);
   });
 });

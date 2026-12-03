@@ -893,6 +893,7 @@ type QuotaResumeIdentity =
 
 const QUOTA_RESUME_PIN_LIMIT = 8;
 const quotaResumeIdentityPins = new Map<string, Promise<QuotaResumeIdentity | null>>();
+let activeQuotaResumePinKey: string | undefined;
 
 async function fetchQuotaResumeIdentity(hostId: string | undefined): Promise<QuotaResumeIdentity> {
   const api = getDeviceApi(hostId);
@@ -921,8 +922,11 @@ function pinQuotaResumeIdentity(sessionId: string, failedTurnId: string): void {
     fetchQuotaResumeIdentity(hostId).catch((): QuotaResumeIdentity => ({ kind: 'unknown' })),
   );
   if (quotaResumeIdentityPins.size > QUOTA_RESUME_PIN_LIMIT) {
-    const oldest = quotaResumeIdentityPins.keys().next().value;
-    if (oldest !== undefined) quotaResumeIdentityPins.delete(oldest);
+    for (const pinnedKey of quotaResumeIdentityPins.keys()) {
+      if (pinnedKey === activeQuotaResumePinKey) continue;
+      quotaResumeIdentityPins.delete(pinnedKey);
+      break;
+    }
   }
 }
 
@@ -1037,6 +1041,9 @@ async function submitQuotaAutoResume(
     return false;
   }
   if (await hasQuotaResumeIdentityChanged(sessionId, input.turnId)) return false;
+  if (options?.isCancelled?.() === true || !quotaAutoResumeEnabled.value || sessionBusyForAutoResume(sessionId)) {
+    return false;
+  }
   const submitState: AutoResumeSubmitState = {
     promptId: input.promptId,
     withdrawing: false,
@@ -1123,13 +1130,18 @@ watch(quotaAutoResumeEnabled, (on) => {
   }
   quotaAutoResumeController.clearAll();
   quotaResumeIdentityPins.clear();
+  activeQuotaResumePinKey = undefined;
   mainConversations.trim();
 });
 
 watch(
   localManagedAuthIdentity,
   (next, prev) => {
-    if (hasLocalManagedAuthIdentityChanged(prev, next)) quotaAutoResumeController.clearAll();
+    if (hasLocalManagedAuthIdentityChanged(prev, next)) {
+      quotaAutoResumeController.clearAll();
+      quotaResumeIdentityPins.clear();
+      activeQuotaResumePinKey = undefined;
+    }
   },
   { flush: 'sync' },
 );
@@ -2404,13 +2416,19 @@ function settleMainTurnEnd(
     const provableIdentity = options?.replayed !== true || quotaResumeIdentityPins.has(pinKey);
     if (
       provableIdentity &&
-      quotaAutoResumeController.handleTurnFailed(sessionId, turn.turn_id, turn.error, turn.ended_at) &&
-      !quotaResumeIdentityPins.has(pinKey)
+      quotaAutoResumeController.handleTurnFailed(sessionId, turn.turn_id, turn.error, turn.ended_at)
     ) {
-      pinQuotaResumeIdentity(sessionId, turn.turn_id);
+      activeQuotaResumePinKey = pinKey;
+      if (!quotaResumeIdentityPins.has(pinKey)) {
+        pinQuotaResumeIdentity(sessionId, turn.turn_id);
+      }
+    } else if (pinKey !== activeQuotaResumePinKey) {
+      quotaResumeIdentityPins.delete(pinKey);
     }
   } else {
     cancelQuotaAutoResumeForTurnActivity(sessionId);
+    const pinKey = quotaResumePinKey(sessionId, turn.turn_id);
+    if (pinKey !== activeQuotaResumePinKey) quotaResumeIdentityPins.delete(pinKey);
   }
   scheduleSessionRowRefresh(sessionId);
   onMainTurnEnd(sessionId, turnResult(turn) === 'completed' ? 'idle' : 'aborted', {
