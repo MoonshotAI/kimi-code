@@ -9,10 +9,14 @@ import {
   ISessionAdmission,
   ISessionIndex,
   IProjectService,
+  ITelemetryService,
   IWorktreeService,
   getLiveSessionById,
   isError2,
+  unpushedCommitsBucket,
   type Scope,
+  type WorktreeRemoveFinishedEvent,
+  type WorktreeRemovalCheck,
 } from '@moonshot-ai/agent-core-v2';
 import type { Project } from '@moonshot-ai/agent-core-v2/app/project/project';
 
@@ -274,12 +278,14 @@ export class WorktreeInventory {
     return { items, errors };
   }
 
-  async remove(path: string, deleteBranch: boolean): Promise<RemoveWorktreeResponse> {
+  async remove(path: string, deleteBranch: boolean, batchCount = 1): Promise<RemoveWorktreeResponse> {
+    const startedAt = Date.now();
     const worktree = await this.find(path);
     if (this.removing.has(worktree.key)) {
       throw removeFailed(path, 'session_busy', 'this worktree is already being removed');
     }
     this.removing.add(worktree.key);
+    let check: WorktreeRemovalCheck | undefined;
     try {
       if (await this.settingUp(worktree.key)) {
         throw removeFailed(path, 'session_busy', 'a session is still setting up this worktree');
@@ -293,15 +299,88 @@ export class WorktreeInventory {
         if (sessions.some((session) => session.busy || sessionActive(this.core, session.id))) {
           throw removeFailed(path, 'session_busy', 'a session that uses this worktree is running');
         }
+        check = await this.inspectRisk(worktree, deleteBranch, sessionIds);
         const branchDeleted = await this.discard(worktree, deleteBranch, sessionIds);
+        this.trackRemoveFinished({
+          trigger: 'manage_panel',
+          outcome: 'removed',
+          batch_count: batchCount,
+          delete_branch: deleteBranch,
+          duration_ms: Date.now() - startedAt,
+          worktree,
+          check,
+        });
         for (const session of sessions) publishSessionUpdated(this.core, session.id);
         return { removed: true, branch_deleted: branchDeleted };
       } finally {
         suspension.dispose();
       }
+    } catch (error) {
+      const reason =
+        error instanceof WorktreeError
+          ? (error.details as WorktreeRemoveFailedDetails | undefined)?.reason ?? 'unknown'
+          : 'unknown';
+      this.trackRemoveFinished({
+        trigger: 'manage_panel',
+        outcome: 'failed',
+        batch_count: batchCount,
+        delete_branch: deleteBranch,
+        duration_ms: Date.now() - startedAt,
+        worktree,
+        check,
+        failureReason: reason,
+        errorCode: error instanceof WorktreeError ? error.code : undefined,
+      });
+      throw error;
     } finally {
       this.removing.delete(worktree.key);
     }
+  }
+
+  private inspectRisk(
+    worktree: KnownWorktree,
+    deleteBranch: boolean,
+    excludeSessionIds: readonly string[],
+  ): Promise<WorktreeRemovalCheck | undefined> {
+    return this.core.accessor
+      .get(IWorktreeService)
+      .inspectRemoval({
+        repoRoot: worktree.repoRoot,
+        path: worktree.path,
+        deleteBranch,
+        excludeSessionIds,
+      })
+      .catch(() => undefined);
+  }
+
+  private trackRemoveFinished(input: {
+    readonly trigger: 'manage_panel' | 'delete_session';
+    readonly outcome: 'removed' | 'kept_in_use' | 'failed';
+    readonly batch_count: number;
+    readonly delete_branch: boolean;
+    readonly duration_ms: number;
+    readonly worktree: KnownWorktree;
+    readonly check?: WorktreeRemovalCheck;
+    readonly failureReason?: 'in_use' | 'session_busy' | 'unknown';
+    readonly errorCode?: number;
+  }): void {
+    const props: WorktreeRemoveFinishedEvent = {
+      trigger: input.trigger,
+      outcome: input.outcome,
+      batch_count: input.batch_count,
+      delete_branch: input.delete_branch,
+      duration_ms: input.duration_ms,
+      worktree_origin: input.worktree.origin,
+      ...(input.check !== undefined
+        ? {
+            has_uncommitted: input.check.uncommittedFiles > 0,
+            unpushed_commits_bucket: unpushedCommitsBucket(input.check.uniqueCommits),
+          }
+        : {}),
+      ...(input.failureReason !== undefined ? { failure_reason: input.failureReason } : {}),
+      ...(input.errorCode !== undefined ? { error_code: input.errorCode } : {}),
+    };
+    this.core.accessor.get(ITelemetryService).track2('worktree_remove_finished', props);
   }
 
   private async discard(
@@ -330,20 +409,54 @@ export class WorktreeInventory {
     directory: string,
     deleteBranch: boolean,
   ): Promise<DeleteSessionWorktreeOutcome | undefined> {
+    const startedAt = Date.now();
     const key = await canonical(directory);
     const worktree = (await this.known()).find((candidate) => candidate.key === key);
     if (worktree === undefined) return undefined;
     let others = (await this.sessionsByDirectory()).under(key).length;
     if (others === 0 && (await this.settingUp(key))) others = 1;
-    if (others > 0) return { outcome: 'kept_in_use', other_sessions: others };
+    if (others > 0) {
+      this.trackRemoveFinished({
+        trigger: 'delete_session',
+        outcome: 'kept_in_use',
+        batch_count: 1,
+        delete_branch: deleteBranch,
+        duration_ms: Date.now() - startedAt,
+        worktree,
+        failureReason: 'in_use',
+      });
+      return { outcome: 'kept_in_use', other_sessions: others };
+    }
+    const check = await this.inspectRisk(worktree, deleteBranch, []);
     try {
       const branchDeleted = await this.discard(worktree, deleteBranch, []);
+      this.trackRemoveFinished({
+        trigger: 'delete_session',
+        outcome: 'removed',
+        batch_count: 1,
+        delete_branch: deleteBranch,
+        duration_ms: Date.now() - startedAt,
+        worktree,
+        check,
+      });
       return { outcome: worktree.exists ? 'removed' : 'missing', branch_deleted: branchDeleted };
     } catch (error) {
       const details = error instanceof WorktreeError ? (error.details as WorktreeRemoveFailedDetails) : undefined;
+      const reason = details?.reason ?? 'unknown';
+      this.trackRemoveFinished({
+        trigger: 'delete_session',
+        outcome: 'failed',
+        batch_count: 1,
+        delete_branch: deleteBranch,
+        duration_ms: Date.now() - startedAt,
+        worktree,
+        check,
+        failureReason: reason,
+        errorCode: error instanceof WorktreeError ? error.code : undefined,
+      });
       return {
         outcome: 'failed',
-        reason: details?.reason ?? 'unknown',
+        reason,
         output: details?.output ?? (error instanceof Error ? error.message : String(error)),
       };
     }

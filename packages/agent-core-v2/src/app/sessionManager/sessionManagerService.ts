@@ -17,6 +17,7 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { workDirToPin } from '#/session/workspaceContext/workspaceRoots';
 import { locateCheckout } from '#/app/git/workTree';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { normalizeDir, sameDir, toAbsoluteDir } from '#/_base/utils/workdir-slug';
 import {
   type CreateChildSessionOptions,
@@ -83,6 +84,7 @@ export class SessionManager implements ISessionManager {
     @IEnvironmentService private readonly environments: IEnvironmentService,
     @IHostFileSystem private readonly hostFs: IHostFileSystem,
     @ISessionLockService private readonly sessionLocks: ISessionLockService,
+    @ITelemetryService private readonly telemetry: ITelemetryService,
   ) {}
 
   async resolveCreationEnvironment(options: CreateManagedSessionOptions) {
@@ -131,6 +133,12 @@ export class SessionManager implements ISessionManager {
         const targetLease = await this.acquireMoveTarget(entry.workspaceId, options.workDir);
         try {
           if (targetLease.instance.id !== entry.workspaceId) {
+            this.telemetry
+              .withContext({ session_id: options.sessionId })
+              .track2('worktree_resume_relocated', {
+                outcome: 'rejected_cross_project',
+                source: options.source ?? 'resume',
+              });
             throw new Error2(
               ErrorCodes.REQUEST_INVALID,
               `Directory "${options.workDir}" belongs to a different project`,
@@ -151,6 +159,7 @@ export class SessionManager implements ISessionManager {
             sessionId: options.sessionId,
             workDir: canonicalWorkDir,
             environmentCwd,
+            source: options.source,
           });
         } finally {
           targetLease.dispose();

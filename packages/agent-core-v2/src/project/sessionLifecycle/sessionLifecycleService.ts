@@ -54,6 +54,8 @@ import { IEventService } from '#/app/event/event';
 import { IFlagService } from '#/app/flag/flag';
 import { sessionIndexLine } from '#/app/project/projectAlias';
 import { ISessionPresence, SESSION_PRESENCE_DIR } from '#/app/sessionPresence/sessionPresence';
+import { resolveWorktreeCheckout } from '#/app/worktree/worktreeCheckout';
+import { worktreeOriginOf, worktreeSessionProperties } from '#/app/worktree/worktreeTelemetry';
 import { CHILD_SESSION_KIND,
   CHILD_SESSION_KIND_KEY,
   ISessionIndex,
@@ -61,7 +63,7 @@ import { CHILD_SESSION_KIND,
   PARENT_SESSION_ID_KEY,
 } from '#/app/sessionIndex/sessionIndex';
 import { buildSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
-import type { SessionEndedEvent } from '#/app/telemetry/events';
+import type { SessionEndedEvent, SessionStartedEvent, WorktreeResumeRelocatedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { bindTelemetryScope } from '#/app/telemetry/telemetryService';
 import { ErrorCodes, Error2, isError2 } from '#/errors';
@@ -151,6 +153,7 @@ import {
   type SessionCloseReason,
   type SessionCreatedEvent,
   type SessionCreateSource,
+  type SessionRelocationSource,
   type SessionForkedEvent,
   type SessionWillCloseEvent,
   type SessionWillCreateEvent,
@@ -408,18 +411,16 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
 
       await this.teardownLiveSession(sessionId, oldHandle, 'reclaim', true);
 
-      try {
-        return await this.rematerializeRelocatedSession({
-          sessionId,
-          nextWorkDir,
-          nextEnv,
-          nextWorkdir,
-          additionalDirs,
-          mcpServers,
-          disabledMcpSources,
-          hadMainAgent,
-        });
-      } catch (error) {
+      const relocated = await this.rematerializeRelocatedSession({
+        sessionId,
+        nextWorkDir,
+        nextEnv,
+        nextWorkdir,
+        additionalDirs,
+        mcpServers,
+        disabledMcpSources,
+        hadMainAgent,
+      }).catch(async (error: unknown) => {
         await this.rollbackFailedRelocation({
           sessionId,
           oldMeta,
@@ -431,7 +432,11 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           disabledMcpSources,
         }).catch(() => undefined);
         throw error;
-      }
+      });
+      await this.trackWorktreeRelocation(oldWorkDir, nextWorkDir, opts.source ?? 'resume', relocated).catch(
+        () => undefined,
+      );
+      return relocated;
     } finally {
       lease.release();
     }
@@ -965,11 +970,44 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
 
   private async announceCreated(event: SessionCreatedEvent): Promise<void> {
     await this._onDidCreateSession.fireAsync(event, NO_ABORT);
-    event.handle.accessor.get(ITelemetryService).track2('session_started', {
+    const ctx = event.handle.accessor.get(ISessionContext);
+    const isLocal = event.handle.accessor.get(ISessionWorkdir).environmentId === LOCAL_ENVIRONMENT_ID;
+    const checkout = isLocal
+      ? await resolveWorktreeCheckout(this.hostFs, this.bootstrap.homeDir, ctx.cwd).catch(() => undefined)
+      : undefined;
+    const started: SessionStartedEvent = {
       resumed: event.source !== 'startup',
       experimental_flags: this.flags.exposedIds().toSorted().join(','),
       experimental_beta: this.flags.betaState().enabled,
-    });
+      ...worktreeSessionProperties(checkout),
+    };
+    event.handle.accessor.get(ITelemetryService).track2('session_started', started);
+  }
+
+  private async trackWorktreeRelocation(
+    oldWorkDir: string,
+    nextWorkDir: string,
+    source: SessionRelocationSource,
+    handle: ISessionScopeHandle,
+  ): Promise<void> {
+    const [oldCheckout, nextCheckout] = await Promise.all([
+      resolveWorktreeCheckout(this.hostFs, this.bootstrap.homeDir, oldWorkDir).catch(() => undefined),
+      resolveWorktreeCheckout(this.hostFs, this.bootstrap.homeDir, nextWorkDir).catch(() => undefined),
+    ]);
+    const oldOrigin = worktreeOriginOf(oldCheckout);
+    const nextOrigin = worktreeOriginOf(nextCheckout);
+    if (oldOrigin === undefined && nextOrigin === undefined) return;
+    let outcome: WorktreeResumeRelocatedEvent['outcome'] = 'switched_to_worktree';
+    if (nextOrigin === undefined) {
+      const oldRoot = oldCheckout!.checkoutRoot;
+      const exists = await this.hostFs.stat(oldRoot).then(
+        (stat) => stat.isDirectory,
+        () => false,
+      );
+      outcome = exists ? 'switched_to_project' : 'missing_fallback';
+    }
+    const relocatedEvent: WorktreeResumeRelocatedEvent = { outcome, source };
+    handle.accessor.get(ITelemetryService).track2('worktree_resume_relocated', relocatedEvent);
   }
 
   get(sessionId: string): ISessionScopeHandle | undefined {

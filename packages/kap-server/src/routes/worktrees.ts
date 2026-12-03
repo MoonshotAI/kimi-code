@@ -222,7 +222,11 @@ export function registerWorktreeRoutes(
     },
     async (req, reply) => {
       try {
-        const removed = await worktrees.inventory.remove(req.body.path, req.body.delete_branch === true);
+        const removed = await worktrees.inventory.remove(
+          req.body.path,
+          req.body.delete_branch === true,
+          req.body.batch_count,
+        );
         requestLog(req)?.info({ path: req.body.path, action: 'worktree:remove' }, 'worktree removed');
         reply.send(okEnvelope(removed, req.id));
       } catch (error) {

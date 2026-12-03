@@ -1808,6 +1808,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async removeWorktree(input: RemoveWorktreeInput): Promise<RemoveWorktreeResult> {
     const body: Record<string, unknown> = { path: input.path };
     if (input.deleteBranch !== undefined) body['delete_branch'] = input.deleteBranch;
+    if (input.batchCount !== undefined) body['batch_count'] = input.batchCount;
     const data = await this.http.post<WireRemoveWorktreeResponse>('/worktrees:remove', body, {
       timeoutMs: WORKTREE_SLOW_REQUEST_TIMEOUT_MS,
     });
