@@ -767,6 +767,10 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.wait(`the conversation to show the user message ${JSON.stringify(text)}`, async () => ((await this.userMessages(1, text).count()) > 0 ? true : undefined));
   }
 
+  async awaitConversation(size: number): Promise<void> {
+    await this.wait(`the conversation to show its ${String(size)} message(s) again`, async () => ((await this.conversationSize()) >= size ? true : undefined));
+  }
+
   async idle(): Promise<boolean> {
     if (await this.approvalShown()) return false;
     if (await this.questionShown()) return false;
@@ -1427,7 +1431,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       .first();
   }
 
-  private async conversationSize(): Promise<number> {
+  async conversationSize(): Promise<number> {
     const rows = this.conversation().locator(`:scope > ${ROW}`);
     if ((await rows.count()) === 0) return 0;
     const size = Number(await rows.last().getAttribute('aria-setsize', { timeout: TIMEOUTS.wait }));

@@ -11,24 +11,19 @@
       "why": "AGENTS.md forbids comments in JS/TS code, and this check is what enforces it."
     },
     {
-      "run": "oxlint --type-aware --deny-warnings",
-      "in": "package.json#scripts.lint",
-      "why": "This is the lint gate itself. Without it nothing in .oxlintrc.json is enforced, and any extra path argument would narrow what gets linted."
-    },
-    {
       "run": "node packages/agent-core-v2/scripts/check-import-boundaries.mjs",
       "in": "package.json#scripts.lint",
       "why": "AGENTS.md states that the agent-core-v2 layering, including the light remote executor, is enforced by this check."
     },
     {
+      "run": "node scripts/checks/ratchet.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "This is the lint gate itself: the only oxlint run over the whole repository. It fails on any finding from a rule .oxlintrc.json enforces, freezes rules that already have findings at their current count per file, and reports suppressions that no longer suppress anything. Without it nothing in .oxlintrc.json is enforced, and new code could add to the frozen debt unnoticed."
+    },
+    {
       "run": "node scripts/checks/guards.mjs",
       "in": "package.json#scripts.lint",
       "why": "The guards keep the oxlint config and the wiring of these checks from changing unnoticed."
-    },
-    {
-      "run": "node scripts/checks/ratchet.mjs",
-      "in": "package.json#scripts.lint",
-      "why": "It freezes rules that already have findings at their current count per file and reports suppressions that no longer suppress anything; without it new code could add to that debt unnoticed."
     },
     {
       "run": "node scripts/checks/app-boundaries.mjs",
