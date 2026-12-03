@@ -1037,7 +1037,7 @@ describe('cropImageForModel', () => {
 });
 
 describe('buildImageCompressionCaption', () => {
-  it('describes the original and sent variants with a readback path', () => {
+  it('describes the original and sent variants with a readback path without tool-specific guidance', () => {
     const caption = buildImageCompressionCaption({
       original: { width: 5184, height: 3456, byteLength: 13002342, mimeType: 'image/png' },
       final: { width: 2000, height: 1333, byteLength: 1153433, mimeType: 'image/jpeg' },
@@ -1046,8 +1046,9 @@ describe('buildImageCompressionCaption', () => {
     expect(caption).toMatch(/^<system>.*<\/system>$/s);
     expect(caption).toContain('5184x3456 image/png (12.4 MB)');
     expect(caption).toContain('2000x1333 image/jpeg (1.1 MB)');
-    expect(caption).toContain('/tmp/originals/ab.png');
-    expect(caption).toContain('region');
+    expect(caption).toContain('The uncompressed original is saved at "/tmp/originals/ab.png".');
+    expect(caption).not.toContain('ReadMediaFile');
+    expect(caption).not.toContain('region');
   });
 
   it('omits dimensions when unknown and notes a missing original', () => {

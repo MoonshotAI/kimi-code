@@ -146,12 +146,24 @@ describe('SettingsDialog Lab two-tier layout', () => {
         source: 'config',
         configValue: true,
       },
+      {
+        id: 'read_media_merged',
+        title: 'Merged Read tool',
+        description: 'Merged Read tool',
+        env: 'KIMI_CODE_EXPERIMENTAL_READ_MEDIA_MERGED',
+        stage: 'experimental',
+        effectTiming: 'immediate',
+        enabled: false,
+        active: false,
+        source: 'default',
+      },
     ];
     configStore().experimentalFlags = {
       context_inspector: false,
       prompt_prediction: false,
       notify_user: false,
       wait_for: false,
+      read_media_merged: false,
       session_mentions: false,
       sidebar_multi_tab: false,
       tower: false,
@@ -215,7 +227,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
       labSections[0]!.querySelector('.settings-group button[role="switch"][aria-label="开启全部 Beta 功能"]'),
     ).toBeNull();
     expect(labSections[0]!.querySelectorAll('.settings-group .row')).toHaveLength(2);
-    expect(labSections[1]!.querySelectorAll('.settings-group .row')).toHaveLength(5);
+    expect(labSections[1]!.querySelectorAll('.settings-group .row')).toHaveLength(6);
 
     const betaMasterSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="开启全部 Beta 功能"]',
@@ -232,6 +244,9 @@ describe('SettingsDialog Lab two-tier layout', () => {
     const waitForSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="等待后台任务"]',
     )!;
+    const readMediaMergedSwitch = document.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="统一读取图片和视频"]',
+    )!;
     const sessionMentionsSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="引用会话"]',
     )!;
@@ -246,6 +261,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('false');
     expect(notifySwitch.getAttribute('aria-checked')).toBe('false');
     expect(waitForSwitch.getAttribute('aria-checked')).toBe('false');
+    expect(readMediaMergedSwitch.getAttribute('aria-checked')).toBe('false');
     expect(sessionMentionsSwitch.getAttribute('aria-checked')).toBe('false');
     expect(sidebarTabsSwitch.getAttribute('aria-checked')).toBe('false');
     expect(towerSwitch.getAttribute('aria-checked')).toBe('true');
@@ -318,6 +334,11 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(setConfig).toHaveBeenCalledWith({ experimental: { desktop: { wait_for: true } } });
     expect(waitForSwitch.getAttribute('aria-checked')).toBe('true');
 
+    readMediaMergedSwitch.click();
+    await flush();
+    expect(setConfig).toHaveBeenCalledWith({ experimental: { desktop: { read_media_merged: true } } });
+    expect(readMediaMergedSwitch.getAttribute('aria-checked')).toBe('true');
+
     sessionMentionsSwitch.click();
     await flush();
     expect(setConfig).toHaveBeenCalledWith({
@@ -368,6 +389,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(contextSwitch.disabled).toBe(true);
     expect(notifySwitch.disabled).toBe(true);
     expect(waitForSwitch.disabled).toBe(true);
+    expect(readMediaMergedSwitch.disabled).toBe(true);
     expect(sessionMentionsSwitch.disabled).toBe(true);
     expect(sidebarTabsSwitch.disabled).toBe(true);
     expect(towerSwitch.disabled).toBe(true);

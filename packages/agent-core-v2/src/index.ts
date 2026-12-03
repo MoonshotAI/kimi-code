@@ -719,6 +719,7 @@ export * from '#/mcpCore/config-schema';
 export * from '#/mcpCore/config-override';
 export * from '#/agent/media/mediaTools';
 export * from '#/agent/media/mediaToolsRegistrar';
+export * from '#/agent/media/readMediaMode';
 export * from '#/agent/media/registerMediaTools';
 export {
   buildDaemonFileUrl,
