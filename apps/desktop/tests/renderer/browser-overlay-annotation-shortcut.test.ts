@@ -65,16 +65,22 @@ function pressEnter(root: HTMLElement, init: KeyboardEventInit): void {
   root.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...init }));
 }
 
-beforeEach(async () => {
+// Importing the overlay graph is the expensive part of this suite, so it is
+// warmed here at module scope, where collection is not time-boxed the way hooks
+// and tests are. Warm-up inside beforeEach failed on a saturated machine: both
+// tests hit the runner's 10s default hook budget ("Hook timed out in 10000ms")
+// in a full desktop suite run, and an explicit 60s hook budget was exceeded too.
+// The warm instance is thrown away by the reset in the hook below, and the two
+// tests carry their own budgets because each one re-imports the graph after it.
+// Every assertion is unchanged.
+await import('@moonshot-ai/app-ui');
+await import('../../src/renderer/components/browser-overlay/BrowserOverlayMenu.vue');
+
+beforeEach(() => {
   vi.resetModules();
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   submitForm.mockReset();
-  // Warm the overlay component graph in the hook: importing it costs more than
-  // the per-test budget, and the instance is thrown away by the reset below.
-  await import('@moonshot-ai/app-ui');
-  await import('../../src/renderer/components/browser-overlay/BrowserOverlayMenu.vue');
-  vi.resetModules();
-});
+}, 60_000);
 
 afterEach(() => {
   app?.unmount();
@@ -93,7 +99,7 @@ describe('browser annotation confirm shortcut', () => {
     expect(submitForm).not.toHaveBeenCalled();
     pressEnter(root, { metaKey: true });
     expect(submitForm).toHaveBeenCalledWith(expect.objectContaining({ requestId: 1, action: 'confirm' }));
-  });
+  }, 60_000);
 
   it('shows Ctrl and Enter on other platforms and confirms with Ctrl+Enter', async () => {
     const root = await mountAnnotationDialog('Win32');
@@ -102,5 +108,5 @@ describe('browser annotation confirm shortcut', () => {
     expect(submitForm).not.toHaveBeenCalled();
     pressEnter(root, { ctrlKey: true });
     expect(submitForm).toHaveBeenCalledWith(expect.objectContaining({ requestId: 1, action: 'confirm' }));
-  });
+  }, 60_000);
 });
