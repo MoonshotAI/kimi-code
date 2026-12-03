@@ -52,7 +52,7 @@ import {
   type WindowSize,
 } from '../support/verbs';
 import { productEnv } from './environment';
-import { pinnedProvesSent, rowsSince, squash } from './tui-evidence';
+import { mayRead, pinnedProvesSent, rowsSince, squash } from './tui-evidence';
 import { offlineStubs } from './offline';
 import { loadNodePty } from './terminal-process';
 
@@ -444,7 +444,7 @@ function screenOf(rows: readonly string[], viewport: readonly string[]): Screen 
   if (editor < 0) return { ...frame, input: 'none', transcript: rows, status: [], panel: [] };
   const gap = lines.findLastIndex((line, index) => index < editor && line === '');
   const belowGap = rows.slice(gap + 1, editor);
-  const transcriptReachesEditor = belowGap.some(startsEntry) && !belowGap.some((row) => ACTIVITY.test(row.trim()));
+  const transcriptReachesEditor = belowGap.some((row) => startsEntry(row) || row.trim().startsWith(SESSION_RESUMED)) && !belowGap.some((row) => ACTIVITY.test(row.trim()));
   const statusStart = transcriptReachesEditor ? editor : gap + 1;
   return { ...frame, input: 'editor', transcript: rows.slice(0, statusStart), status: lines.slice(statusStart, editor), panel: [] };
 }
@@ -1433,11 +1433,21 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     }
     const failed = resumeFailures(await this.read());
     this.write(KEYS.enter);
+    const firstPrompt = firstPromptOf(title);
     const outcome = await this.wait(`the terminal UI to resume session ${target.id} and show ${JSON.stringify(title)} in its conversation`, (screen) => {
       if (resumeFailures(screen) > failed) return 'failed' as const;
-      return screen.input === 'editor' && resumedSession(screen, target.id) && userMessages(screen, firstPromptOf(title)) > 0 ? ('resumed' as const) : undefined;
+      if (screen.input !== 'editor' || !resumedSession(screen, target.id)) return undefined;
+      if (userMessages(screen, firstPrompt) > 0) return 'resumed' as const;
+      return this.fullscreen ? ('scrolled' as const) : undefined;
     });
     if (outcome === 'failed') throw this.failure(`openSession() picked ${JSON.stringify(title)}, but the terminal UI could not resume it.`, await this.read());
+    if (outcome === 'scrolled') {
+      const resumed = await this.read();
+      const whole = await this.readAcrossPages(resumed, showsConversationStart);
+      if (userMessages(whole, firstPrompt) === 0) {
+        throw this.failure(`openSession() resumed session ${target.id}, but its conversation does not show ${JSON.stringify(firstPrompt)}. It shows:\n${conversationEntries(whole)}`, resumed);
+      }
+    }
     this.turn = undefined;
     this.queued = [];
     this.recalled = undefined;
@@ -1641,16 +1651,21 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       throw this.failure('undo() needs an idle product: the terminal UI refuses /undo while a turn runs, a message is queued or an approval is pending.', screen);
     }
     this.assertEmptyInput('undo()', screen);
-    const latest = blocksOf(screen).findLast((block) => block.mark === USER_MARK);
+    const latest = this.fullscreen ? latestUserMessage(screen) : blocksOf(screen).findLast((block) => block.mark === USER_MARK)?.text;
     if (latest === undefined) throw this.failure('undo() found no user message to withdraw.', screen);
-    const shown = userMessages(screen, latest.text);
+    const shown = userMessages(screen, latest);
     this.write(paste('/undo'));
     this.write(KEYS.enter);
     await this.wait('the terminal UI to list the prompts it can undo', (current) => (current.text.includes(UNDO_PICKER) ? true : undefined));
     this.write(KEYS.enter);
-    const outcome = await this.wait(`the user message ${JSON.stringify(latest.head)} to leave the transcript and come back to the input box`, (current) => {
+    const outcome = await this.wait(`the user message ${JSON.stringify(latest.split('\n')[0])} to leave the transcript and come back to the input box`, (current) => {
       if (current.text.includes(UNDO_FAILED)) return 'failed' as const;
-      return !current.text.includes(UNDO_PICKER) && userMessages(current, latest.text) < shown && (composerText(current) ?? '') !== '' ? ('undone' as const) : undefined;
+      const restored = composerText(current) ?? '';
+      if (current.text.includes(UNDO_PICKER) || restored === '') return undefined;
+      const undone = this.fullscreen
+        ? mayRead(latest, restored) && scrolledTranscript(current).join('\n') !== scrolledTranscript(screen).join('\n')
+        : userMessages(current, latest) < shown;
+      return undone ? ('undone' as const) : undefined;
     });
     if (outcome === 'failed') throw this.failure('undo() picked the latest prompt, but the terminal UI could not undo it.', await this.read());
     this.recalled = undefined;
@@ -2267,13 +2282,14 @@ class TuiDriver implements SurfaceDriver<'tui'> {
 
   private async inExpandedView<T>(use: (view: ReadingView) => Promise<T>): Promise<T> {
     const collapsed = await this.read();
+    const settledBefore = this.turnOver(collapsed);
     const marked = new Set(markedHeads(collapsed));
     let markedWhole = false;
     let unfolded = false;
     const view: ReadingView = {
       isGroup: (block) => block.mark === DONE_MARK && isGroupTitle(block.head) && !marked.has(block.head),
       whole: async (shown, reached) => {
-        if (reached(shown)) return shown;
+        if (reached(shown) && settledBefore) return shown;
         if (!markedWhole) {
           await this.toggleDetails('the tool calls to fold for a look at the whole transcript', shown);
           unfolded = false;
