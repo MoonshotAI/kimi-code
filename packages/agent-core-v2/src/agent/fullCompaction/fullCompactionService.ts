@@ -6,7 +6,7 @@ import { defineState } from '#/state/state';
 import { estimateTokensForMessage } from "#/session/tokenCounting/tokens";
 import { buildCompactionSummaryText, buildContextCompactionShape, isRealUserInput } from '#/agent/contextMemory/compactionHandoff';
 import { ContextApplyCompaction } from '#/agent/contextMemory/contextEvents';
-import { contextFromHistoryEntry, historyFromContext } from '#/agent/loop/history';
+import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
 import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
@@ -712,7 +712,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           thinkingEffort = this.loopService.resolveModelContext().thinkingLevel;
           const outcome = await this.loopService.requester.with({
             model: { maxOutputTokens: this.loopService.resolveMaxOutputTokens(compactionMaxOutputSize) },
-            content: { messages: historyFromContext(messages), usedTokens: usedContextTokens },
+            content: { messages: historyFromContextPreservingToolNotes(messages), usedTokens: usedContextTokens },
             attributes: {
               kind: 'compaction',
               turnId: active.originTurnId,
@@ -816,7 +816,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         message: (message) => this.tokenCounting.estimateMessage(message),
         messages: (messages) => this.tokenCounting.estimateMessages(messages),
       });
-      if (!this.loopService.replaceHistory(historyFromContext(compacted.messages), 'compaction', () => {
+      if (!this.loopService.replaceHistory(historyFromContextPreservingToolNotes(compacted.messages), 'compaction', () => {
         void this.dispatcher.dispatch(new ContextApplyCompaction({
           agentId: this.agent.agentId,
           summary: compacted.summary,

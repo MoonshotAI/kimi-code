@@ -2189,6 +2189,40 @@ export class AgentTestContext {
     });
   }
 
+  resumeCheckSkipReason: string | undefined;
+
+  skipResumeCheck(reason: string): void {
+    this.resumeCheckSkipReason = reason;
+  }
+
+  async resumeFromWire(): Promise<AgentTestContext> {
+    await this.waitForSessionMetadata();
+    await this.drainWirePersistence();
+    const configSnapshot = structuredClone(this.get(IConfigService).getAll() as KimiConfig);
+    const records = (await this.wireHistory()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
+    const resumed = createTestAgent(
+      { autoConfigure: false, cwd: this.cwd, model: this.options.model },
+      ...this.serviceOverrides,
+      configServices(() => configSnapshot),
+      wireRecordPersistenceServices(new InMemoryWireRecordPersistence(withMetadata(records))),
+    );
+    try {
+      await resumed.restorePersisted();
+      const liveTools = this.get(IAgentToolRegistryService);
+      const resumedTools = resumed.get(IAgentToolRegistryService);
+      for (const reference of liveTools.listReferences()) {
+        const tool = liveTools.resolve(reference.name);
+        if (tool !== undefined && resumedTools.resolve(reference.name) === undefined) {
+          resumedTools.register(tool, { source: reference.source });
+        }
+      }
+      return resumed;
+    } catch (error) {
+      await resumed.dispose();
+      throw error;
+    }
+  }
+
   expectResumeSendsTheSameHistory(): Promise<void> {
     return this.checkResume((resumed) => {
       // oxlint-disable-next-line jest/no-standalone-expect -- the harness checks the resume for the test that awaits it
