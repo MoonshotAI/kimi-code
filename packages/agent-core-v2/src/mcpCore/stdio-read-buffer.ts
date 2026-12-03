@@ -1,7 +1,10 @@
+import { constants as bufferConstants } from 'node:buffer';
+
 import { deserializeMessage } from '@modelcontextprotocol/sdk/shared/stdio.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 
 export const DEFAULT_MAX_STDIO_MESSAGE_BYTES = 32 * 1024 * 1024;
+export const MAX_STDIO_MESSAGE_BYTES = bufferConstants.MAX_STRING_LENGTH;
 
 const LF = 0x0a;
 const COMPACT_MIN_SOURCE_BYTES = 64 * 1024;
@@ -25,8 +28,8 @@ export class StdioReadBuffer {
   private retainedBytes = 0;
 
   constructor(maxMessageBytes: number = DEFAULT_MAX_STDIO_MESSAGE_BYTES) {
-    if (!Number.isSafeInteger(maxMessageBytes) || maxMessageBytes < 1) {
-      throw new RangeError(`maxMessageBytes must be a positive safe integer, got ${String(maxMessageBytes)}`);
+    if (!Number.isSafeInteger(maxMessageBytes) || maxMessageBytes < 1 || maxMessageBytes > MAX_STDIO_MESSAGE_BYTES) {
+      throw new RangeError(`maxMessageBytes must be an integer from 1 to ${MAX_STDIO_MESSAGE_BYTES}, got ${String(maxMessageBytes)}`);
     }
     this.maxMessageBytes = maxMessageBytes;
   }

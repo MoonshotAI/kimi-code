@@ -95,10 +95,13 @@ Slow startups and temporary drops do not block conversation: initial discovery h
 | Initial discovery wait cap | `startup_wait_ms` / `KIMI_MCP_STARTUP_WAIT_MS` | `2000` ms; `0` skips waiting |
 | Connection timeout | `startup_timeout_ms` / `KIMI_MCP_STARTUP_TIMEOUT_MS` | `30000` ms |
 | Single tool-call timeout | `tool_timeout_ms` / `KIMI_MCP_TOOL_TIMEOUT_MS` | Per-server `toolTimeoutMs` |
+| stdio single-message size limit | `max_stdio_message_bytes` / `KIMI_MCP_MAX_STDIO_MESSAGE_BYTES` | `33554432` bytes (32 MiB) |
 | First reconnect delay | `reconnect_initial_delay_ms` / `KIMI_MCP_RECONNECT_INITIAL_DELAY_MS` | `5000` ms |
 | Maximum reconnect delay | `reconnect_max_delay_ms` / `KIMI_MCP_RECONNECT_MAX_DELAY_MS` | `300000` ms |
 
 Timeout precedence is: server field > environment variable > `config.toml` > built-in default. See [Configuration files](../configuration/config-files.md#mcp).
+
+**stdio message size limit**: Each newline-delimited message a stdio server writes to stdout (the channel it uses to send responses back) is capped at 32 MiB to keep host memory bounded. A larger message or an unterminated stream reports an error, closes the connection, and stops the server; if this happens during startup, the server is marked `failed` without retrying. If a server legitimately returns larger results, raise `max_stdio_message_bytes` and reconnect the server, or have the server return resource links or paginated results instead.
 
 **Startup waiting**: When the wait cap is reached, the session freezes its tool baseline with the tools already available and starts the conversation. Servers still starting keep connecting in the background up to their `startupTimeoutMs` before timing out. Once a slow server connects, its tools are announced in a reminder: models with dynamic tool loading can load and call them in subsequent steps, while models without dynamic tool loading do not receive them in the top-level tool list for the current session. Increase `[mcp] startup_wait_ms` if those models need a slow server's tools from the first request.
 

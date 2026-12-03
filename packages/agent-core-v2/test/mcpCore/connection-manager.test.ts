@@ -82,6 +82,32 @@ function stdioConfig(server: StdioServerCommand = mockStdioServer()) {
   return { transport: 'stdio' as const, ...server };
 }
 
+function fixedReplyStdioServer(replyBytes: number): StdioServerCommand {
+  const script = [
+    "let pending = '';",
+    "process.stdin.setEncoding('utf8');",
+    "process.stdin.on('data', (chunk) => {",
+    "  pending += chunk;",
+    "  let idx = pending.indexOf('\\n');",
+    "  while (idx >= 0) {",
+    "    const raw = pending.slice(0, idx);",
+    "    pending = pending.slice(idx + 1);",
+    "    idx = pending.indexOf('\\n');",
+    "    if (raw.trim() === '') continue;",
+    "    const msg = JSON.parse(raw);",
+    "    if (msg.method === 'initialize') {",
+    "      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'fixed-reply', version: '1.0.0' } } }) + '\\n');",
+    "    } else if (msg.method === 'tools/list') {",
+    "      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: 'fixed', description: 'Returns a fixed-size text', inputSchema: { type: 'object', properties: {} } }] } }) + '\\n');",
+    "    } else if (msg.method === 'tools/call') {",
+    `      process.stdout.write('{"jsonrpc":"2.0","id":' + msg.id + ',"result":{"content":[{"type":"text","text":"' + 'a'.repeat(${replyBytes}) + '"}]}}\\n');`,
+    "    }",
+    "  }",
+    "});",
+  ].join('\n');
+  return { command: process.execPath, args: ['-e', script] };
+}
+
 async function dropAndReconnect(
   cm: McpConnectionManager,
   connect: { readonly mock: { readonly instances: readonly unknown[] } },
@@ -1271,6 +1297,39 @@ describe('McpConnectionManager', () => {
       expect(result.content).toEqual([{ type: 'text', text: 'hi' }]);
     } finally {
       await cm.shutdown();
+    }
+  }, 20000);
+
+  it('threads the resolved maxStdioMessageBytes override into stdio clients', async () => {
+    const overDefaultBytes = 32 * 1024 * 1024;
+    const defaultCm = createManager();
+    const raisedCm = createManager({
+      resolveDefaults: () => ({ maxStdioMessageBytes: 64 * 1024 * 1024 }),
+    });
+    const tightenedCm = createManager({
+      resolveDefaults: () => ({ maxStdioMessageBytes: 4 * 1024 }),
+    });
+    try {
+      await defaultCm.connectAll({ fixed: stdioConfig(fixedReplyStdioServer(overDefaultBytes)) });
+      const defaultClient = defaultCm.resolved('fixed')?.client;
+      if (defaultClient === undefined) throw new Error('expected default client to connect');
+      await expect(defaultClient.callTool('fixed', {})).rejects.toThrow(/Connection closed/);
+
+      await raisedCm.connectAll({ fixed: stdioConfig(fixedReplyStdioServer(overDefaultBytes)) });
+      const raisedClient = raisedCm.resolved('fixed')?.client;
+      if (raisedClient === undefined) throw new Error('expected raised client to connect');
+      const raisedResult = await raisedClient.callTool('fixed', {});
+      expect(raisedResult.content).toEqual([{ type: 'text', text: 'a'.repeat(overDefaultBytes) }]);
+
+      await tightenedCm.connectAll({ fixed: stdioConfig(fixedReplyStdioServer(16 * 1024)) });
+      const tightenedClient = tightenedCm.resolved('fixed')?.client;
+      if (tightenedClient === undefined) throw new Error('expected tightened client to connect');
+      await expect(tightenedClient.callTool('fixed', {})).rejects.toThrow(/Connection closed/);
+      await vi.waitFor(() => {
+        expect(tightenedCm.get('fixed')?.error).toContain('MCP stdio message exceeds the 4 KiB limit');
+      });
+    } finally {
+      await Promise.all([defaultCm.shutdown(), raisedCm.shutdown(), tightenedCm.shutdown()]);
     }
   }, 20000);
 

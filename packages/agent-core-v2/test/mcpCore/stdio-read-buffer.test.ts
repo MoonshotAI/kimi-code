@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   DEFAULT_MAX_STDIO_MESSAGE_BYTES,
+  MAX_STDIO_MESSAGE_BYTES,
   StdioMessageTooLargeError,
   StdioReadBuffer,
 } from '#/mcpCore/stdio-read-buffer';
@@ -39,7 +40,7 @@ function drain(buffer: StdioReadBuffer): unknown[] {
 }
 
 describe('StdioReadBuffer', () => {
-  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, MAX_STDIO_MESSAGE_BYTES + 1])(
     'rejects an invalid byte limit %s',
     (limit) => {
       expect(() => new StdioReadBuffer(limit)).toThrow(RangeError);
