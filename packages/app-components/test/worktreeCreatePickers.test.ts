@@ -9,7 +9,7 @@ import { workspacesStore, worktreesStore } from '@moonshot-ai/app-client/stores'
 import { memoryStorage } from '@moonshot-ai/app-client/testing';
 import CreateEnvironmentPicker from '../src/worktree/CreateEnvironmentPicker.vue';
 import CreateSourceBranchPicker from '../src/worktree/CreateSourceBranchPicker.vue';
-import { accessibleName, cleanup, containing, msg, pointerDown, press, render, settle, textOf, typeInto, within, type Rendered } from './helpers/dom';
+import { accessibleName, cleanup, containing, msg, pointerDown, press, render, screen, settle, textOf, typeInto, within, type Rendered } from './helpers/dom';
 
 const GB = 1024 * 1024 * 1024;
 
@@ -62,6 +62,19 @@ function mount(component: Component, props: Record<string, unknown>): void {
 async function loadBranches(info: WorkspaceGitBranches): Promise<void> {
   api.getWorkspaceGitBranches.mockResolvedValue(info);
   await environment().refreshBranches('ws1');
+}
+
+function stubMobileViewport(): void {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 640px)',
+    media: query,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  }));
 }
 
 beforeEach(() => {
@@ -204,6 +217,55 @@ describe('CreateEnvironmentPicker', () => {
     expect(openSettings).toHaveBeenCalled();
     expect(worktreesStore().shouldRemindDiskUsage).toBe(false);
   });
+
+  it('opens a bottom sheet on mobile and skips the disk usage settings reminder when choosing Worktree', async () => {
+    stubMobileViewport();
+    api.listWorktrees.mockResolvedValue({ items: [], totalSizeBytes: 5.3 * GB });
+    const openSettings = vi.fn();
+    registerWorktreeSettingsOpener(openSettings);
+    await loadBranches(repo);
+    mount(CreateEnvironmentPicker, { workspaceId: 'ws1' });
+    await nextTick();
+
+    expect(chip().getAttribute('aria-haspopup')).toBe('dialog');
+    chip().click();
+    await settle();
+
+    const sheet = screen.getByRole('dialog', { name: msg('worktreeCreate.environment.label') });
+    expect(menu()).toBeNull();
+    const worktreeOption = within(sheet).getByRole('menuitemradio', {
+      name: new RegExp(`^${msg('worktreeCreate.environment.worktree')} `),
+    }) as HTMLButtonElement;
+    worktreeOption.click();
+    await settle();
+
+    expect(environment().preferred).toBe('worktree');
+    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: msg('worktreeCreate.environment.label') })).toBeNull());
+    expect(api.listWorktrees).not.toHaveBeenCalled();
+
+    await worktreesStore().load();
+    await settle();
+    expect(worktreesStore().shouldRemindDiskUsage).toBe(true);
+    expect(worktreesStore().lastRemindedLevel).toBe(0);
+    expect(toasts).toEqual([]);
+    expect(openSettings).not.toHaveBeenCalled();
+  });
+
+  it('does not load disk usage for the settings reminder on mobile when Worktree is already selected', async () => {
+    stubMobileViewport();
+    api.listWorktrees.mockResolvedValue({ items: [], totalSizeBytes: 5.3 * GB });
+    environment().selectEnvironment('worktree');
+    await loadBranches(repo);
+    mount(CreateEnvironmentPicker, { workspaceId: 'ws1' });
+    await settle();
+
+    expect(api.listWorktrees).not.toHaveBeenCalled();
+    await worktreesStore().load();
+    await settle();
+    expect(worktreesStore().shouldRemindDiskUsage).toBe(true);
+    expect(worktreesStore().lastRemindedLevel).toBe(0);
+    expect(toasts).toEqual([]);
+  });
 });
 
 describe('CreateSourceBranchPicker', () => {
@@ -339,6 +401,42 @@ describe('CreateSourceBranchPicker', () => {
     expect(panel()).not.toBeNull();
   });
 
+  it('scrolls the keyboard-active row into view on desktop even when the selected row comes first', async () => {
+    const manyBranches: WorkspaceGitBranches = {
+      ...repo,
+      dirty: false,
+      branches: Array.from({ length: 16 }, (_, index) => ({
+        name: `branch-${String(index).padStart(2, '0')}`,
+        committedAt: '2026-11-18T00:00:00.000Z',
+      })),
+    };
+    await loadBranches(manyBranches);
+    environment().selectEnvironment('worktree');
+    environment().selectSource('ws1', { branch: 'branch-00' });
+    const scrollSpy = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollSpy;
+    try {
+      mount(CreateSourceBranchPicker, { workspaceId: 'ws1' });
+      await settle();
+      chip().click();
+      await settle();
+
+      scrollSpy.mockClear();
+      press(search(), 'ArrowDown');
+      await settle();
+      press(search(), 'ArrowDown');
+      await settle();
+
+      const activeRow = active();
+      expect(textOf(activeRow!)).toBe('branch-02');
+      expect(selected()).not.toContain(activeRow);
+      expect(scrollSpy).toHaveBeenCalledTimes(2);
+      expect(scrollSpy.mock.instances.at(-1)).toBe(activeRow);
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    }
+  });
+
   it('keeps arrow-key navigation and returns focus to the search after a row or the remote switch takes focus', async () => {
     await mountOpen({ ...repo, dirty: false });
     remoteSwitch()!.focus();
@@ -427,5 +525,41 @@ describe('CreateSourceBranchPicker', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('opens a bottom sheet on mobile without autofocusing search and closes after picking a branch', async () => {
+    stubMobileViewport();
+    await mountOpen();
+
+    const sheet = screen.getByRole('dialog', { name: msg('worktreeCreate.branch.label') });
+    expect(panel()).toBeNull();
+    const input = within(sheet).getByRole('textbox', { name: msg('worktreeCreate.branch.searchPlaceholder') }) as HTMLInputElement;
+    expect(document.activeElement).not.toBe(input);
+
+    typeInto(input, 'feature');
+    await settle();
+    const matched = within(sheet).getAllByRole('option');
+    expect(matched.map((item) => textOf(item))).toEqual(['feature/login']);
+
+    matched[0]!.click();
+    await settle();
+
+    expect(environment().worktreeRequest('ws1')).toMatchObject({ sourceBranch: 'feature/login' });
+    expect(chip().getAttribute('aria-label')).toBe(chipName('feature/login'));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: msg('worktreeCreate.branch.label') })).toBeNull());
+  });
+
+  it('toggles the latest remote code inside the mobile sheet without closing it', async () => {
+    stubMobileViewport();
+    await mountOpen();
+
+    const sheet = screen.getByRole('dialog', { name: msg('worktreeCreate.branch.label') });
+    const remote = within(sheet).getByRole('switch', { name: msg('worktreeCreate.branch.useRemote') });
+    expect(remote.classList.contains('ui-switch--lg')).toBe(true);
+    remote.click();
+    await settle();
+
+    expect(environment().worktreeRequest('ws1')).toMatchObject({ sourceBranch: 'main', useRemote: true });
+    expect(screen.getByRole('dialog', { name: msg('worktreeCreate.branch.label') })).toBe(sheet);
   });
 });

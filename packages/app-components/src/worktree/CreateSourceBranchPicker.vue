@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
+import { useIsMobile, useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
 import { Icon, MenuItem, MenuSearch, StatusDot, Switch, menuNavigationIndex, useImeComposition } from '@moonshot-ai/app-ui';
 import CreatePicker from './CreatePicker.vue';
 
@@ -22,6 +22,7 @@ const PANEL_WIDTH_PX = 320;
 
 const { t } = useI18n();
 const store = useNewSessionEnvironment();
+const isMobile = useIsMobile();
 
 const view = computed(() => store.view(props.workspaceId));
 const selection = computed(() => view.value.selection);
@@ -34,6 +35,7 @@ const hoverRef = computed(() =>
 );
 
 const open = ref(false);
+const picker = ref<InstanceType<typeof CreatePicker> | null>(null);
 const searchRef = ref<InstanceType<typeof MenuSearch> | null>(null);
 const listRef = ref<HTMLElement | null>(null);
 
@@ -117,7 +119,10 @@ function updateFades(): void {
 }
 
 function revealActive(): void {
-  const row = listRef.value?.querySelector<HTMLElement>('.wsb-row.is-active');
+  const list = listRef.value;
+  const row =
+    list?.querySelector<HTMLElement>('.wsb-row.is-active') ??
+    list?.querySelector<HTMLElement>('.wsb-row[aria-selected="true"]');
   row?.scrollIntoView?.({ block: 'nearest' });
 }
 
@@ -130,7 +135,7 @@ watch(open, async (isOpen) => {
   void store.refreshBranches(props.workspaceId);
   activeIndex.value = rows.value.findIndex((row) => row.selected);
   await nextTick();
-  searchRef.value?.focus();
+  if (!isMobile.value) searchRef.value?.focus();
   revealActive();
   updateFades();
 });
@@ -147,6 +152,7 @@ watch(rows, () => {
 function selectRow(row: BranchRow): void {
   if (props.workspaceId === undefined || props.workspaceId === null) return;
   store.selectSource(props.workspaceId, { branch: row.branch, includeLocalChanges: row.includeLocalChanges });
+  if (isMobile.value) picker.value?.close();
 }
 
 const { isComposingKeyEvent } = useImeComposition();
@@ -181,7 +187,7 @@ const hoverOpen = ref(false);
 let hoverTimer: ReturnType<typeof setTimeout> | null = null;
 
 function showHover(): void {
-  if (open.value || hoverTimer !== null) return;
+  if (isMobile.value || open.value || hoverTimer !== null) return;
   hoverTimer = setTimeout(() => {
     hoverTimer = null;
     if (!open.value) hoverOpen.value = true;
@@ -202,6 +208,7 @@ onUnmounted(hideHover);
 <template>
   <CreatePicker
     v-if="visible"
+    ref="picker"
     v-model:open="open"
     class="wsb"
     data-worktree-source-branch
@@ -243,7 +250,7 @@ onUnmounted(hideHover);
       ref="searchRef"
       v-model="query"
       class="wsb-search"
-      divider
+      :divider="!isMobile"
       :placeholder="t('worktreeCreate.branch.searchPlaceholder')"
       :active-descendant="activeDescendant"
       :controls="listId"
@@ -271,7 +278,7 @@ onUnmounted(hideHover);
           role="option"
           tabindex="-1"
           :selected="row.selected"
-          :active="activeIndex === index"
+          :active="!isMobile && activeIndex === index"
           :data-row="row.includeLocalChanges ? 'local' : row.branch"
           @mousemove="activeIndex = index"
           @click.stop="selectRow(row)"
@@ -297,6 +304,7 @@ onUnmounted(hideHover);
         <span class="wsb-foot-label">{{ t('worktreeCreate.branch.useRemote') }}</span>
         <Switch
           :model-value="view.useRemote"
+          :size="isMobile ? 'lg' : 'md'"
           :label="t('worktreeCreate.branch.useRemote')"
           @update:model-value="setUseRemote"
         />
@@ -466,5 +474,63 @@ onUnmounted(hideHover);
   flex: 1;
   min-width: 0;
   line-height: var(--leading-normal);
+}
+:global(.cp-sheet.wsb-panel .wsb-search) {
+  flex: none;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: var(--p-hairline) solid transparent;
+  border-radius: var(--radius-lg);
+  background: var(--color-fill-1);
+}
+:global(.cp-sheet.wsb-panel .wsb-search:focus-within) {
+  border-color: var(--color-line-strong);
+  background: var(--color-surface-raised);
+}
+:global(.cp-sheet.wsb-panel .wsb-search__input) {
+  font-size: 16px;
+  line-height: 24px;
+}
+:global(.cp-sheet.wsb-panel .wsb-list) {
+  --wsb-row-h: 44px;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: none;
+  margin-inline: calc(-1 * var(--space-1));
+}
+:global(.cp-sheet.wsb-panel .wsb-group) {
+  padding: var(--space-2) var(--space-3) var(--space-1);
+}
+:global(.cp-sheet.wsb-panel .wsb-row.ui-menu-item) {
+  gap: var(--space-3);
+  min-height: var(--wsb-row-h);
+  padding: var(--space-1-5) var(--space-3);
+  border-radius: var(--radius-lg);
+}
+:global(.cp-sheet.wsb-panel .wsb-row.ui-menu-item:active) {
+  background: var(--color-hover);
+}
+:global(.cp-sheet.wsb-panel .wsb-row-name) {
+  font-size: var(--text-base);
+}
+:global(.cp-sheet.wsb-panel .wsb-row-remote) {
+  font-size: var(--text-sm);
+}
+:global(.cp-sheet.wsb-panel .wsb-sep) {
+  margin: var(--space-2) 0 0;
+}
+:global(.cp-sheet.wsb-panel .wsb-foot) {
+  padding: var(--space-1) 0 0;
+}
+:global(.cp-sheet.wsb-panel .wsb-foot-row) {
+  min-height: 44px;
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-text);
+  font-size: var(--text-base);
+}
+:global(.cp-sheet.wsb-panel .wsb-foot-row.is-note) {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
 }
 </style>
