@@ -755,11 +755,11 @@ function buildUnsignedElf64(payload: Buffer): Buffer {
 
 async function buildOhosRgTarGz(dir: string, rgBytes: Buffer): Promise<Buffer> {
   const actual = await vi.importActual<typeof import('tar')>('tar');
-  mkdirSync(join(dir, 'bin'), { recursive: true });
-  writeFileSync(join(dir, 'bin', 'rg'), rgBytes, { mode: 0o755 });
-  writeFileSync(join(dir, 'hnp.json'), '{"type":"hnp-config","name":"ripgrep","version":"15.1.0"}');
+  const packageDir = 'ripgrep-15.1.0-aarch64-unknown-linux-ohos';
+  mkdirSync(join(dir, packageDir), { recursive: true });
+  writeFileSync(join(dir, packageDir, 'rg'), rgBytes, { mode: 0o755 });
   const chunks: Buffer[] = [];
-  const stream = actual.create({ gzip: true, cwd: dir, portable: true }, ['bin', 'hnp.json']);
+  const stream = actual.create({ gzip: true, cwd: dir, portable: true }, [packageDir]);
   for await (const chunk of stream) {
     chunks.push(Buffer.from(chunk));
   }
@@ -810,7 +810,10 @@ describe('ensureRgPath OpenHarmony branch', () => {
     vi.restoreAllMocks();
   });
 
-  it('requests the pinned ohos-ripgrep archive over HTTPS and enforces its SHA-256', async () => {
+  it.each([
+    { region: 'mainland-cn' as const, cdnBase: 'https://code.kimi.com/kimi-code' },
+    { region: 'global' as const, cdnBase: 'https://code.kimi.ai/kimi-code' },
+  ])('requests the pinned ohos-ripgrep archive from the $region CDN and enforces its SHA-256', async ({ region, cdnBase }) => {
     const tarBuf = await buildOhosRgTarGz(
       join(fakeShare, 'fixture'),
       buildUnsignedElf64(Buffer.from('fixture rg')),
@@ -824,41 +827,44 @@ describe('ensureRgPath OpenHarmony branch', () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     await expect(
-      ensureRgPath(noRgProbe(), { shareDir: fakeShare, allowCachedFallback: true }),
+      ensureRgPath(noRgProbe(), {
+        shareDir: fakeShare,
+        allowCachedFallback: true,
+        resolveRegion: () => region,
+      }),
     ).rejects.toThrow(/checksum mismatch for ripgrep-15\.1\.0-aarch64-unknown-linux-ohos\.tar\.gz/);
 
     const [url] = fetchMock.mock.calls[0] as [string];
-    expect(url).toBe(
-      'https://raw.atomgit.com/OpenHarmonyPCDeveloper/ohos-ripgrep/blobs/82766f57856322add0eb7bb393b1393ef58190c8/output/ripgrep_15.1.0.tar.gz',
-    );
+    expect(url).toBe(`${cdnBase}/rg/ripgrep-15.1.0-aarch64-unknown-linux-ohos.tar.gz`);
     expect(existsSync(join(fakeShare, 'bin', 'rg'))).toBe(false);
   });
 
-  it('extracts bin/rg from an OpenHarmony tar.gz archive and rejects archives missing it', async () => {
+  it('extracts <archive>/rg from an OpenHarmony tar.gz archive and rejects archives missing it', async () => {
     const actual = await vi.importActual<typeof import('tar')>('tar');
     vi.mocked(extractTar).mockImplementation(actual.extract);
     const payload = Buffer.from('ohos rg payload from archive');
-    const archivePath = join(fakeShare, 'ripgrep_15.1.0.tar.gz');
+    const archivePath = join(fakeShare, 'ripgrep-15.1.0-aarch64-unknown-linux-ohos.tar.gz');
+    const relativeBinaryPath = join('ripgrep-15.1.0-aarch64-unknown-linux-ohos', 'rg');
     writeFileSync(
       archivePath,
       await buildOhosRgTarGz(join(fakeShare, 'fixture'), buildUnsignedElf64(payload)),
     );
 
-    const extracted = await extractRgFromTarGz(archivePath, join('bin', 'rg'), join(fakeShare, 'out'));
+    const extracted = await extractRgFromTarGz(archivePath, relativeBinaryPath, join(fakeShare, 'out'));
     const extractedBytes = readFileSync(extracted);
     expect(extractedBytes.subarray(64, 64 + payload.length)).toEqual(payload);
 
     Object.defineProperty(process, 'platform', { value: 'win32' });
     const fromWinClient = await extractRgFromTarGz(
       archivePath,
-      join('bin', 'rg'),
+      relativeBinaryPath,
       join(fakeShare, 'out-win-client'),
     );
     expect(readFileSync(fromWinClient).subarray(64, 64 + payload.length)).toEqual(payload);
     Object.defineProperty(process, 'platform', { value: 'openharmony' });
 
     await expect(
-      extractRgFromTarGz(archivePath, join('missing', 'rg'), join(fakeShare, 'out-missing')),
+      extractRgFromTarGz(archivePath, join('bin', 'rg'), join(fakeShare, 'out-missing')),
     ).rejects.toThrow(/CDN content may have changed/);
   });
 
@@ -955,8 +961,8 @@ describe('ensureRgPath OpenHarmony branch', () => {
     ).rejects.toThrow(/checksum mismatch for ripgrep-15\.1\.0-aarch64-unknown-linux-ohos\.tar\.gz/);
 
     const [url] = fetchMock.mock.calls[0] as [string];
-    expect(url).toBe(
-      'https://raw.atomgit.com/OpenHarmonyPCDeveloper/ohos-ripgrep/blobs/82766f57856322add0eb7bb393b1393ef58190c8/output/ripgrep_15.1.0.tar.gz',
+    expect(url).toMatch(
+      /^https:\/\/code\.kimi\.(?:com|ai)\/kimi-code\/rg\/ripgrep-15\.1\.0-aarch64-unknown-linux-ohos\.tar\.gz$/,
     );
     expect(probe.exec).toHaveBeenCalledWith(['/home/remote/.kimi-code/bin/rg', '--version']);
     expect(writeBytes).not.toHaveBeenCalled();

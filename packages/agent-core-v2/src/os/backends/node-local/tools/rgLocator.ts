@@ -21,14 +21,12 @@ export { getShareBinRgPath } from '#/environment/shareBinRg';
 const RG_VERSION = '15.0.0';
 const OHOS_RG_VERSION = '15.1.0';
 const OHOS_RG_TARGET = 'aarch64-unknown-linux-ohos';
-const OHOS_RG_ARCHIVE_URL =
-  'https://raw.atomgit.com/OpenHarmonyPCDeveloper/ohos-ripgrep/blobs/82766f57856322add0eb7bb393b1393ef58190c8/output/ripgrep_15.1.0.tar.gz';
 const DOWNLOAD_TIMEOUT_MS = 600_000;
 const RG_ARCHIVE_SHA256: Record<string, string> = {
   'ripgrep-15.0.0-aarch64-apple-darwin.tar.gz':
     '98bb2e61e7277ba0ea72d2ae2592497fd8d2940934a16b122448d302a6637e3b',
   'ripgrep-15.1.0-aarch64-unknown-linux-ohos.tar.gz':
-    '65932fb647372a27d699eceebbb87186e5c1034c2a7ccdee007648a883362908',
+    '176387eba84133e3208c58099da3c0dbfb87c708fa47d952ffdb1553ab337569',
   'ripgrep-15.0.0-aarch64-pc-windows-msvc.zip':
     '572709c8770cb7f9385d725cb06d2bcd9537ec24d4dd17b1be1d65a876f8b591',
   'ripgrep-15.0.0-aarch64-unknown-linux-gnu.tar.gz':
@@ -358,10 +356,8 @@ function rgArchiveForTarget(
     );
   }
   const binName = isWindows ? 'rg.exe' : 'rg';
-  const extractedBinaryPath = isOhos
-    ? join('bin', binName)
-    : join(`ripgrep-${version}-${target}`, binName);
-  const url = isOhos ? OHOS_RG_ARCHIVE_URL : `${rgBaseUrl(resolveRegion)}/${archiveName}`;
+  const extractedBinaryPath = join(`ripgrep-${version}-${target}`, binName);
+  const url = `${rgBaseUrl(resolveRegion)}/${archiveName}`;
   return { archiveName, expectedSha256, url, isWindows, extractedBinaryPath };
 }
 
