@@ -11,13 +11,22 @@
  * Usage, from the package directory:
  *   bun ../../scripts/run-split-suite.mjs [--shard=N/M] [--bail] [--timeout=MS]
  *                                         [--test-name-pattern=...] [bun test flags]
+ *
+ * Both legs bound a test with DEFAULT_TEST_TIMEOUT_MS unless `--timeout=MS`
+ * overrides it. That budget catches a hang; it is not a speed limit, and the
+ * timeout guard aborts the leg on the first timeout marker so a hang is
+ * reported once instead of repeated per remaining file.
  */
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 
 import { killProcessTree } from './lib/kill-process-tree.mjs';
 import { discoverSuiteFiles } from './lib/suite-files.mjs';
-import { TEST_TIMEOUT_EXIT_CODE, detectTestTimeout } from './lib/test-timeout-guard.mjs';
+import {
+  DEFAULT_TEST_TIMEOUT_MS,
+  TEST_TIMEOUT_EXIT_CODE,
+  detectTestTimeout,
+} from './lib/test-timeout-guard.mjs';
 
 const packageDir = process.cwd();
 const preload = resolve(packageDir, '../../scripts/test/bun-vitest-compat.ts');
@@ -82,7 +91,9 @@ if (bunFiles.length > 0) {
   // `vi.mock()` in one file would leak into every later file. One process per
   // file keeps the mocks scoped the way Vitest scopes them.
   const isolate = args.includes('--isolate') ? [] : ['--isolate'];
-  const timeoutArgs = args.some((arg) => arg.startsWith('--timeout=')) ? [] : ['--timeout=1000'];
+  const timeoutArgs = args.some((arg) => arg.startsWith('--timeout='))
+    ? []
+    : [`--timeout=${DEFAULT_TEST_TIMEOUT_MS}`];
   const status = await runLeg('bun:test', [
     'test',
     ...isolate,
@@ -110,7 +121,7 @@ if (vitestFiles.length > 0) {
       vitestArgs.push(`--testNamePattern=${arg.slice('--test-name-pattern='.length)}`);
     }
   }
-  if (!timeoutPushed) vitestArgs.push('--testTimeout=1000');
+  if (!timeoutPushed) vitestArgs.push(`--testTimeout=${DEFAULT_TEST_TIMEOUT_MS}`);
   vitestArgs.push(...vitestFiles);
   const status = await runLeg('vitest', vitestArgs);
   if (status === TEST_TIMEOUT_EXIT_CODE) process.exit(TEST_TIMEOUT_EXIT_CODE);
