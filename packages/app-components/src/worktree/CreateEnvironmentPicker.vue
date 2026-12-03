@@ -130,7 +130,7 @@ function select(option: EnvironmentOption): void {
   if (option.id === 'worktree') void remindDiskUsage();
 }
 
-function onOptionPointerDown(option: EnvironmentOption): void {
+function onOptionPointerCapture(option: EnvironmentOption): void {
   if (option.id === 'worktree' && option.disabled) {
     track('worktree_entry_selected', { source: 'new_session_picker', available: false });
   }
@@ -175,28 +175,32 @@ function onPanelKeydown(event: KeyboardEvent): void {
       <Icon class="wce-chip-icon" :name="current.icon" size="md" />
       <span class="wce-chip-name">{{ current.label }}</span>
     </template>
-    <MenuItem
+    <div
       v-for="(option, index) in options"
       :key="option.id"
-      :id="`${rowId}-${index}`"
-      class="wce-row"
-      role="menuitemradio"
-      tabindex="-1"
-      :selected="option.id === current.id"
-      :active="!isMobile && index === activeIndex"
-      :disabled="option.disabled"
-      :data-option="option.id"
-      @mousemove="hover(option, index)"
-      @pointerdown.capture="onOptionPointerDown(option)"
-      @click.stop="select(option)"
+      role="none"
+      @pointerdown.capture="onOptionPointerCapture(option)"
     >
-      <template #icon><Icon :name="option.icon" size="md" /></template>
-      <span class="wce-row-text">
-        <span class="wce-row-label">{{ option.label }}</span>
-        <span class="wce-row-desc">{{ option.description }}</span>
-      </span>
-      <Spinner v-if="option.loading" class="wce-row-spinner" size="sm" :label="t('worktreeCreate.environment.checking')" />
-    </MenuItem>
+      <MenuItem
+        :id="`${rowId}-${index}`"
+        class="wce-row"
+        role="menuitemradio"
+        tabindex="-1"
+        :selected="option.id === current.id"
+        :active="!isMobile && index === activeIndex"
+        :disabled="option.disabled"
+        :data-option="option.id"
+        @mousemove="hover(option, index)"
+        @click.stop="select(option)"
+      >
+        <template #icon><Icon :name="option.icon" size="md" /></template>
+        <span class="wce-row-text">
+          <span class="wce-row-label">{{ option.label }}</span>
+          <span class="wce-row-desc">{{ option.description }}</span>
+        </span>
+        <Spinner v-if="option.loading" class="wce-row-spinner" size="sm" :label="t('worktreeCreate.environment.checking')" />
+      </MenuItem>
+    </div>
   </CreatePicker>
 </template>
 

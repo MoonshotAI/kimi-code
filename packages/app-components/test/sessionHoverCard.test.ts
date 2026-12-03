@@ -33,6 +33,7 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
 
 import SessionHoverCard from '../src/worktree/SessionHoverCard.vue';
 import hoverCardSource from '../src/worktree/SessionHoverCard.vue?raw';
+import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
 import { cleanup, render, textOf, translator, within } from './helpers/dom';
 
 const WORKTREE = '/Users/me/.kimi-code/worktrees/cursor-worktree-entry-test';
@@ -215,9 +216,21 @@ describe('SessionHoverCard', () => {
     expect(textOf(card)).not.toContain(zh('worktreeSession.notPushed'));
     const pullRequest = within(card).getByRole('button', { name: zh('header.openPr') });
     expect(textOf(pullRequest)).toBe('PR #1312 Merged');
-    pullRequest.click();
-    expect(open).toHaveBeenCalledExactlyOnceWith('https://example.test/pr/1312', '_blank', 'noopener');
-    expect(openInApp).not.toHaveBeenCalled();
+    const trackMock = vi.fn();
+    setProductTracker({ track: trackMock });
+    try {
+      pullRequest.click();
+      expect(open).toHaveBeenCalledExactlyOnceWith('https://example.test/pr/1312', '_blank', 'noopener');
+      expect(openInApp).not.toHaveBeenCalled();
+      expect(trackMock).toHaveBeenCalledExactlyOnceWith('worktree_artifact_opened', {
+        target: 'pr',
+        source: 'session_row',
+        outcome: 'ok',
+      });
+      expect(JSON.stringify(trackMock.mock.calls)).not.toContain('example.test');
+    } finally {
+      setProductTracker(noopProductTracker);
+    }
   });
 
   it('is read-only: no buttons, no change counts and no status request', async () => {
