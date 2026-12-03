@@ -2459,7 +2459,7 @@ describe('KimiTUI startup', () => {
     });
     expect(resumeSession).not.toHaveBeenCalled();
     expect(driver.state.activeDialog).toBeNull();
-    const transcript = driver.state.transcriptContainer.render(160).join('\n');
+    const transcript = driver.state.transcriptContainer.render(160 + expectedResumeCmd.length).join('\n');
     expect(transcript).toContain('Current session is in a different working directory.');
     expect(transcript).toContain(`To resume, run: ${expectedResumeCmd}`);
     expect(transcript).toContain('Command copied to clipboard');
@@ -2498,7 +2498,7 @@ describe('KimiTUI startup', () => {
       expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResumeCmd);
     });
     expect(resumeSession).not.toHaveBeenCalled();
-    const transcript = driver.state.transcriptContainer.render(160).join('\n');
+    const transcript = driver.state.transcriptContainer.render(160 + expectedResumeCmd.length).join('\n');
     expect(transcript).toContain(`To resume, run: ${expectedResumeCmd}`);
   });
 
