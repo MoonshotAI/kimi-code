@@ -221,6 +221,7 @@ import {
   programForSession,
   environmentEntryInfo,
   snapshotAgentEnvironmentBinding,
+  worktreeSessionProperties,
   reloadProgramForSession,
   resumeSessionById,
   sessionDirOf,
@@ -2002,6 +2003,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         this.engineAccessor.get(ISessionManager).move({
           sessionId,
           workDir,
+          source: input.source,
         }),
       );
       this.wireSession(handle);
@@ -3314,10 +3316,17 @@ export function createKimiHarness(options: KimiHarnessOptions): KimiHarness {
     onClose: () => rpc.close(),
     imageLimits: undefined,
     sessionStartedProperties: options.sessionStartedProperties,
-    sessionStartedDynamicProperties: () => ({
-      experimental_flags: rpc.enabledExperimentalFlags(),
-      experimental_beta: rpc.experimentalBetaEnabled(),
-    }),
+    sessionStartedDynamicProperties: async ({ workDir }) => {
+      const checkout = await rpc.engineAccessor
+        .get(IWorktreeService)
+        .resolveCheckout(workDir)
+        .catch(() => undefined);
+      return {
+        experimental_flags: rpc.enabledExperimentalFlags(),
+        experimental_beta: rpc.experimentalBetaEnabled(),
+        ...worktreeSessionProperties(checkout),
+      };
+    },
   });
 }
 

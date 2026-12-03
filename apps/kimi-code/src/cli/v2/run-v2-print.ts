@@ -228,7 +228,7 @@ export async function runV2Print(
     }
 
     if (opts.worktree !== undefined) {
-      worktree = await preparePrintWorktree(client, opts, workDir, stderr);
+      worktree = await preparePrintWorktree(client, opts, workDir, stderr, telemetryService);
       if (worktree === undefined) {
         process.exitCode = 1;
         return;
@@ -331,7 +331,13 @@ async function preparePrintWorktree(
   opts: CLIOptions,
   cwd: string,
   stderr: PromptOutput,
+  telemetry?: ITelemetryService,
 ): Promise<CreatedWorktree | undefined> {
+  const available = await client.resolveWorkLocation(cwd).then(
+    (location) => location.isGitRepo,
+    () => false,
+  );
+  telemetry?.track2('worktree_entry_selected', { source: 'cli_flag', available });
   let created: CreatedWorktree;
   try {
     created = await client.createWorktree({ cwd, name: opts.worktree, base: opts.worktreeBase });

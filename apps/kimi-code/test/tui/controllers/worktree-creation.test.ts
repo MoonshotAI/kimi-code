@@ -85,6 +85,7 @@ function makeHost() {
     applyWorkLocation: vi.fn(async () => {}),
     showError: vi.fn(),
     exitWithError: vi.fn(),
+    track: vi.fn(),
   };
   const controller = new WorktreeCreationController(host as unknown as WorktreeCreationHost);
   const text = (): string =>

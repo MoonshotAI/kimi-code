@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { NewSessionEnvironment } from '@moonshot-ai/app-core/lib';
 import { toastWithManage, useIsMobile, useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
+import { track } from '@moonshot-ai/app-client/contracts';
 import { formatWorktreeSize } from '@moonshot-ai/app-client/lib';
 import { worktreesStore } from '@moonshot-ai/app-client/stores';
 import { Icon, MenuItem, Spinner, menuNavigationIndex } from '@moonshot-ai/app-ui';
@@ -117,10 +118,22 @@ async function remindDiskUsage(): Promise<void> {
 }
 
 function select(option: EnvironmentOption): void {
+  if (option.id === 'worktree') {
+    track('worktree_entry_selected', {
+      source: 'new_session_picker',
+      available: !option.disabled && !option.loading,
+    });
+  }
   if (option.disabled) return;
   store.selectEnvironment(option.id);
   picker.value?.close({ focusTrigger: true });
   if (option.id === 'worktree') void remindDiskUsage();
+}
+
+function onOptionPointerDown(option: EnvironmentOption): void {
+  if (option.id === 'worktree' && option.disabled) {
+    track('worktree_entry_selected', { source: 'new_session_picker', available: false });
+  }
 }
 
 function hover(option: EnvironmentOption, index: number): void {
@@ -174,6 +187,7 @@ function onPanelKeydown(event: KeyboardEvent): void {
       :disabled="option.disabled"
       :data-option="option.id"
       @mousemove="hover(option, index)"
+      @pointerdown.capture="onOptionPointerDown(option)"
       @click.stop="select(option)"
     >
       <template #icon><Icon :name="option.icon" size="md" /></template>

@@ -3,6 +3,7 @@ import type { AppSession, ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import { sessionReadScope } from './observationScope';
 import { isDaemonApiError } from '@moonshot-ai/app-core/api';
 import type { SessionUrlMode } from '@moonshot-ai/app-core/lib';
+import { isWorktreeSession } from '@moonshot-ai/app-core/lib';
 import { t } from './deps';
 import { track } from '../contracts';
 import { startSessionOpenTiming } from '../lib/perfTracking';
@@ -118,7 +119,13 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
       sessionReadScope.activate(sessionId);
       deps.setActiveSessionId(sessionId);
       if (!opts?.skipTrack && isResumedNavigation) {
-        track('session_created', { kind: 'resumed', source: sessionSource });
+        const isWorktree = isWorktreeSession(sessionsStore().sessions.find((s) => s.id === sessionId));
+        track('session_created', {
+          kind: 'resumed',
+          source: sessionSource,
+          is_worktree: isWorktree,
+          ...(isWorktree ? { worktree_origin: 'product' } : {}),
+        });
       }
       if (sessionViewsStore().unreadBySession[sessionId]) {
         sessionViewsStore().clearUnread(sessionId);

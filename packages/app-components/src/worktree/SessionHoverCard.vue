@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { Session } from '@moonshot-ai/app-core/client/types';
 import { basename, summarizeGitStatus } from '@moonshot-ai/app-core/lib';
 import { sessionInfoStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { track } from '@moonshot-ai/app-client/contracts';
 import { Badge, Icon, Menu } from '@moonshot-ai/app-ui';
 import SessionPullRequestState from './SessionPullRequestState.vue';
 import SessionWorktreeIcon from './SessionWorktreeIcon.vue';
@@ -28,12 +29,21 @@ const props = defineProps<{
 
 const { t } = useI18n();
 
-function openPullRequest(url: string): void {
-  window.open(url, '_blank', 'noopener');
-}
-
 const record = computed(() => sessionsStore().sessions.find((item) => item.id === props.session.id));
 const worktree = computed(() => sessionWorktreeDisplay(record.value));
+
+function openPullRequest(url: string): void {
+  if (worktree.value !== null) {
+    track('worktree_artifact_opened', {
+      target: 'pr',
+      source: 'session_row',
+      outcome: url.length > 0 ? 'ok' : 'error',
+    });
+  } else {
+    track('session_menu_action', { action: 'openPr' });
+  }
+  window.open(url, '_blank', 'noopener');
+}
 const home = computed(() => (props.session.hostId === undefined ? workspacesStore().fsHome : null));
 
 const roots = computed<readonly string[]>(() => {
