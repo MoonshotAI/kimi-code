@@ -201,7 +201,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
           const result = await getClientApi().removeWorktree({
             path: next.path,
             deleteBranch: next.deleteBranch,
-            batchCount: next.batchCount,
+            ...(next.batchCount !== undefined ? { batchCount: next.batchCount } : {}),
           });
           patchRemoval(next.path, { state: 'deleted', branchDeleted: result.branchDeleted });
           forgetWorktree(next.path);

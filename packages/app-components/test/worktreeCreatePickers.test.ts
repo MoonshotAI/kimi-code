@@ -5,6 +5,7 @@ import type { ToastOptions } from '@moonshot-ai/app-ui';
 import type { AppWorkspace, WorkspaceGitBranches } from '@moonshot-ai/app-core/api';
 import { initClientApi, onToast, resetClientApi, resetKimiClientDeps, setKimiClientDeps } from '@moonshot-ai/app-client/client';
 import { registerWorktreeSettingsOpener, useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
+import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
 import { workspacesStore, worktreesStore } from '@moonshot-ai/app-client/stores';
 import { memoryStorage } from '@moonshot-ai/app-client/testing';
 import CreateEnvironmentPicker from '../src/worktree/CreateEnvironmentPicker.vue';
@@ -51,6 +52,7 @@ function workspace(id: string, extra: Partial<AppWorkspace> = {}): AppWorkspace 
 let rendered: Rendered | null = null;
 let toasts: ToastOptions[] = [];
 let stopToasts: (() => void) | undefined;
+const trackMock = vi.fn();
 
 const environment = () => useNewSessionEnvironment();
 const view = () => within(rendered!.host);
@@ -75,6 +77,8 @@ beforeEach(() => {
   workspacesStore().workspaces = [workspace('ws1'), workspace('ws2'), workspace('remote', { hostId: 'h1' })];
   environment().reset();
   worktreesStore().reset();
+  trackMock.mockReset();
+  setProductTracker({ track: trackMock });
   toasts = [];
   stopToasts = onToast((event) => {
     if (event.type === 'show' && event.options) toasts.push(event.options);
@@ -87,6 +91,7 @@ afterEach(() => {
   stopToasts?.();
   resetClientApi();
   resetKimiClientDeps();
+  setProductTracker(noopProductTracker);
   vi.unstubAllGlobals();
 });
 
@@ -134,6 +139,10 @@ describe('CreateEnvironmentPicker', () => {
     expect(chip().getAttribute('aria-label')).toBe(chipName('worktree'));
     expect(chip().getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(chip());
+    expect(trackMock).toHaveBeenCalledWith('worktree_entry_selected', {
+      source: 'new_session_picker',
+      available: true,
+    });
   });
 
   it('disables Worktree with the reason for a project that is not a Git repository and falls back to Local', async () => {
@@ -146,6 +155,13 @@ describe('CreateEnvironmentPicker', () => {
     expect(textOf(option('worktree'))).toContain(msg('worktreeCreate.environment.notGitRepo'));
     expect(checking()).toBeNull();
     expect(option('local').getAttribute('aria-checked')).toBe('true');
+
+    option('worktree').dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(trackMock).toHaveBeenCalledWith('worktree_entry_selected', {
+      source: 'new_session_picker',
+      available: false,
+    });
+    expect(JSON.stringify(trackMock.mock.calls)).not.toContain('/repo/');
   });
 
   it('rechecks on open and enables a repository that became available', async () => {

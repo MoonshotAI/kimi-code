@@ -8,6 +8,7 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
 import { panelApiKey, type PanelApi } from '@moonshot-ai/app-client/panel';
+import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
 import type { SessionContextInfoState, SessionFolderInfoRow } from '@moonshot-ai/app-client/stores';
 import { appSession, sessionWorktree } from '@moonshot-ai/app-client/testing';
 import type { AppSession, AppSessionWorktree, AppWorktreeSetup, GitStatusEntry } from '@moonshot-ai/app-core/api';
@@ -204,8 +205,35 @@ describe('SessionInfoFolder', () => {
 
     host.querySelector<HTMLButtonElement>('.sif-diff-button')!.click();
     expect(openDiff).toHaveBeenCalledExactlyOnceWith('/repo/a');
-    host.querySelector<HTMLButtonElement>('.sif-pr')!.click();
-    expect(openPr).toHaveBeenCalledExactlyOnceWith('https://github.com/acme/repo/pull/1287');
+    const trackMock = vi.fn();
+    setProductTracker({ track: trackMock });
+    try {
+      host.querySelector<HTMLButtonElement>('.sif-pr')!.click();
+      expect(openPr).toHaveBeenCalledExactlyOnceWith('https://github.com/acme/repo/pull/1287');
+      expect(trackMock).toHaveBeenCalledExactlyOnceWith('session_menu_action', { action: 'openPr' });
+    } finally {
+      setProductTracker(noopProductTracker);
+    }
+  });
+
+  it('tracks worktree diff and PR clicks from the info panel without emitting overlapping menu events', async () => {
+    const trackMock = vi.fn();
+    setProductTracker({ track: trackMock });
+    try {
+      await mountFolder({ row: readyRow(), worktree: worktree() });
+
+      host!.querySelector<HTMLButtonElement>('.sif-diff-button')!.click();
+      host!.querySelector<HTMLButtonElement>('.sif-pr')!.click();
+
+      expect(trackMock.mock.calls).toEqual([
+        ['worktree_artifact_opened', { target: 'changes', source: 'info_panel', outcome: 'ok' }],
+        ['worktree_artifact_opened', { target: 'pr', source: 'info_panel', outcome: 'ok' }],
+      ]);
+      expect(JSON.stringify(trackMock.mock.calls)).not.toContain('github.com');
+      expect(JSON.stringify(trackMock.mock.calls)).not.toContain('feat/session-info');
+    } finally {
+      setProductTracker(noopProductTracker);
+    }
   });
 
   it('shows the rows in the specified order for a worktree main directory', async () => {
