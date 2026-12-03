@@ -2889,20 +2889,23 @@ describe('FullCompaction', () => {
     await ctx.expectResumeMatches();
   });
 
-  it('compacts and retries when the provider reports context overflow', async () => {
+  it('compacts and retries when provider context overflow follows an earlier LLM retry', async () => {
     let callCount = 0;
     const inputs: string[][] = [];
+    const failures = new Map<number, Error>([
+      [1, new APIStatusError(429, 'first attempt rate limited', true, 'req-first-429', 1)],
+      [2, new APIContextOverflowError(400, 'Context length exceeded', 'req-context-overflow')],
+    ]);
     const generate: GenerateFn = requesterFromGenerateFn(
       async (_provider, _system, _tools, history, callbacks) => {
         callCount += 1;
         inputs.push(inputHistorySnapshot(history));
-        if (callCount === 1) {
-          throw new APIContextOverflowError(400, 'Context length exceeded', 'req-context-overflow');
-        }
-        if (callCount === 2) {
+        const failure = failures.get(callCount);
+        if (failure !== undefined) throw failure;
+        if (callCount === 3) {
           return textResult('Overflow compacted summary.');
         }
-        if (callCount === 3) {
+        if (callCount === 4) {
           await callbacks?.onMessagePart?.({
             type: 'text',
             text: 'Recovered after overflow compaction.',
@@ -2923,7 +2926,7 @@ describe('FullCompaction', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Retry after provider overflow' }] });
     const events = await ctx.untilTurnEnd();
 
-    expect(callCount).toBe(3);
+    expect(callCount).toBe(4);
     expect(events).toContainEqual(
       expect.objectContaining({
         event: 'compaction.started',
@@ -2949,6 +2952,11 @@ describe('FullCompaction', () => {
     );
     expect(inputs).toMatchInlineSnapshot(`
       [
+        [
+          "user: old user one",
+          "assistant: old assistant one",
+          "user: Retry after provider overflow",
+        ],
         [
           "user: old user one",
           "assistant: old assistant one",
