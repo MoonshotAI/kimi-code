@@ -1357,9 +1357,13 @@ describe('Agent loop', () => {
         record.type === 'context.append_loop_event' && (record['event'] as { type?: string }).type === 'step.end',
       );
       expect(endedSteps.map((record) => (record['event'] as { usage?: unknown }).usage)).toMatchObject([
-        undefined,
         { inputOther: 11, output: 5 },
       ]);
+      const begunSteps = (await local.persistedWireRecords()).filter((record) =>
+        record.type === 'context.append_loop_event' && (record['event'] as { type?: string }).type === 'step.begin',
+      );
+      expect(begunSteps).toHaveLength(1);
+      expect((begunSteps[0]!['event'] as { uuid: string }).uuid).toBe((endedSteps[0]!['event'] as { uuid: string }).uuid);
 
       const cancelling = createTestAgent({ initialConfig: { providers: {}, loopControl: { maxAttemptsPerStep: 2 } } });
       try {

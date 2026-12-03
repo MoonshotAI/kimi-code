@@ -45,13 +45,13 @@ import type {
   Media,
   Notice,
   ReasoningItem,
-  RetryState,
   ToolCallItem,
   TurnsFailedMessage,
   TurnsMessage,
 } from '../../protocol/conversation';
 import {
   applyConversationRecord,
+  clearConversationRetry,
   createConversationState,
   settleOrphanTurns,
   undoConversationTurns,
@@ -83,13 +83,6 @@ interface LiveTool {
   readonly turnId: string;
   readonly fields: LiveToolFields;
   readonly outputOffset: number;
-}
-
-interface RetryReset {
-  readonly turnId: number;
-  readonly step: number;
-  readonly stepId?: string;
-  readonly retry?: RetryState;
 }
 
 const RECORD_EVENTS = [
@@ -132,7 +125,6 @@ export class ConversationFeed implements IDisposable {
   private readonly live = new Map<string, LiveItem>();
   private readonly tools = new Map<string, LiveTool>();
   private readonly streamToolIds = new Map<string, Map<number | string | undefined, string>>();
-  private retryReset: RetryReset | undefined;
   private readonly listeners = new Set<ConversationListener>();
   private readonly disposables: IDisposable[] = [];
   private undoQueue: Promise<unknown> = Promise.resolve();
@@ -251,7 +243,6 @@ export class ConversationFeed implements IDisposable {
     this.live.clear();
     this.tools.clear();
     this.streamToolIds.clear();
-    this.retryReset = undefined;
   }
 
   private async start(): Promise<void> {
@@ -267,21 +258,18 @@ export class ConversationFeed implements IDisposable {
         this.onLlmRetry(event);
       }),
       onCoreLoopEvent(bus, 'llm.requested', (event) => {
-        this.clearRetryReset(event.turnId, event.step);
-      }),
-      onCoreLoopEvent(bus, 'step.started', (event) => {
-        this.clearRetryReset(event.turnId, event.step);
+        if (this.beforeReplay !== undefined || !this.started) return;
+        const cleared = clearConversationRetry(this.state, event.turnId);
+        if (cleared !== this.state) this.commit(cleared);
       }),
       onCoreLoopEvent(bus, 'step.ended', (event) => {
         this.streamToolIds.delete(stepKey(event.turnId, event.step));
-        this.clearRetryReset(event.turnId, event.step);
       }),
       onCoreLoopEvent(bus, 'turn.ended', (event) => {
         const prefix = `${event.turnId}:`;
         for (const key of this.streamToolIds.keys()) {
           if (key.startsWith(prefix)) this.streamToolIds.delete(key);
         }
-        if (this.retryReset?.turnId === event.turnId) this.retryReset = undefined;
       }),
       bus.subscribe(WarningIssued, (event) => {
         this.notify({ level: 'warning', title: event.message, code: event.code });
@@ -338,7 +326,6 @@ export class ConversationFeed implements IDisposable {
     this.dropLive(() => true);
     this.tools.clear();
     this.streamToolIds.clear();
-    this.retryReset = undefined;
   }
 
   private didReplay(replayed: ConversationState, ok: boolean): void {
@@ -357,22 +344,11 @@ export class ConversationFeed implements IDisposable {
 
   private commit(next: ConversationState): void {
     this.state = next;
-    if (!this.started || this.beforeReplay !== undefined) return;
-    if (!this.flushQueued) {
-      this.flushQueued = true;
-      queueMicrotask(() => {
-        this.flushPending();
-      });
-    }
-    const reset = this.retryReset;
-    if (reset === undefined || !retryStepSettled(next, reset)) return;
-    this.retryReset = undefined;
-    this.flushPending();
-    if (reset.stepId !== undefined) this.dropLive((entry) => entry.stepId === reset.stepId);
-    if (reset.retry === undefined) return;
-    const withRetry = withConversationRetry(this.state, reset.turnId, reset.retry);
-    if (withRetry === this.state) return;
-    this.commit(withRetry);
+    if (!this.started || this.beforeReplay !== undefined || this.flushQueued) return;
+    this.flushQueued = true;
+    queueMicrotask(() => {
+      this.flushPending();
+    });
   }
 
   private flush(): void {
@@ -492,36 +468,26 @@ export class ConversationFeed implements IDisposable {
   private onLlmRetry(event: Extract<LoopEmitted, { type: 'llm.retry' }>): void {
     const { turnId, step } = event;
     this.streamToolIds.delete(stepKey(turnId, step));
-    this.clearRetryReset(turnId, step);
     if (this.beforeReplay !== undefined || !this.started) return;
+    this.flushPending();
     const target = this.liveTarget(turnId);
-    if (event.reason === 'recovery') {
-      this.retryReset = {
-        turnId,
-        step,
-        stepId: target?.stepIndex === step ? target.stepId : undefined,
-      };
-      return;
+    if (target?.stepIndex === step) {
+      const stepId = target.stepId;
+      this.dropLive((entry) => entry.stepId === stepId);
     }
+    if (event.reason === 'recovery') return;
     const fields = retryErrorFields(event.error);
-    this.retryReset = {
-      turnId,
-      step,
-      stepId: target?.stepIndex === step ? target.stepId : undefined,
-      retry: retryStateOf({
-        attempt: event.failedAttempt,
-        nextAttempt: event.nextAttempt,
-        maxAttempts: event.maxAttempts,
-        delayMs: event.delayMs,
-        errorName: fields.errorName,
-        errorMessage: fields.errorMessage,
-        statusCode: fields.statusCode,
-      }),
-    };
-  }
-
-  private clearRetryReset(turnNumber: number, step: number): void {
-    if (this.retryReset?.turnId === turnNumber && this.retryReset.step === step) this.retryReset = undefined;
+    const withRetry = withConversationRetry(this.state, turnId, retryStateOf({
+      attempt: event.failedAttempt,
+      nextAttempt: event.nextAttempt,
+      maxAttempts: event.maxAttempts,
+      delayMs: event.delayMs,
+      errorName: fields.errorName,
+      errorMessage: fields.errorMessage,
+      statusCode: fields.statusCode,
+    }));
+    if (withRetry === this.state) return;
+    this.commit(withRetry);
   }
 
   private onTextDelta(
@@ -691,12 +657,6 @@ export class ConversationFeed implements IDisposable {
 
 function stepKey(turnId: number, step: number): string {
   return `${turnId}:${step}`;
-}
-
-function retryStepSettled(state: ConversationState, reset: RetryReset): boolean {
-  const turn = state.turns.findLast((candidate) => candidate.turn_number === reset.turnId);
-  if (turn === undefined || turn.status !== 'running') return true;
-  return state.steps[turn.turn_id]?.findLast((candidate) => candidate.index === reset.step)?.ended ?? false;
 }
 
 function opensWithUserInput(turn: ConversationTurn): boolean {

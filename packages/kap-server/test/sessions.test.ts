@@ -4871,7 +4871,7 @@ kapTest('streams live conversation deltas from core loop events across backoff a
     frames.map((frame) => {
       if (frame.type === 'item.started' || frame.type === 'item.ended') {
         const item = frame['item'] as KapItem;
-        if (item.item_id === reasoningId) return `${frame.type}:<partial-reasoning>`;
+        if (item.type === 'reasoning' && item.item_id === reasoningId) return `${frame.type}:<partial-reasoning>`;
         if (item.type === 'assistant_message') return `${frame.type}:assistant_message:${String(item['text'])}`;
         if (item.type === 'tool_call') return `${frame.type}:${item.item_id}`;
         return `${frame.type}:${item.type}`;
@@ -4900,7 +4900,6 @@ kapTest('streams live conversation deltas from core loop events across backoff a
     'item.delta:call_partial_retry:input_text',
     'item.removed:<partial-reasoning>',
     'item.removed:call_partial_retry',
-    { type: 'turn.updated', step: 'failed', retry: undefined },
     { type: 'turn.updated', step: undefined, retry: 1 },
     { type: 'turn.updated', step: undefined, retry: undefined },
     'item.started:assistant_message:recovered after backoff',
@@ -4911,7 +4910,6 @@ kapTest('streams live conversation deltas from core loop events across backoff a
   expect(summarize(streamFrames.slice(secondTurnIndex))).toEqual([
     'turn.started',
     'item.ended:user_message',
-    { type: 'turn.updated', step: 'failed', retry: undefined },
     'item.started:assistant_message:recovered after structure recovery',
     'item.ended:assistant_message:recovered after structure recovery',
     { type: 'turn.updated', step: 'completed', retry: undefined },

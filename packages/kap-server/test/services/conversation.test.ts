@@ -1133,7 +1133,7 @@ const streamPart = (
 
 const retryAttempt = (
   h: FeedHarness,
-  options: { turnId?: number; step?: number; fromUuid: string; reason: 'backoff' | 'recovery' },
+  options: { turnId?: number; step?: number; reason: 'backoff' | 'recovery' },
 ): void => {
   const turnId = options.turnId ?? 0;
   const step = options.step ?? 1;
@@ -1161,12 +1161,10 @@ const retryAttempt = (
       delayMs: 1,
     });
   }
-  void h.dispatcher.dispatch(loopEvent({ type: 'step.end', uuid: options.fromUuid, turnId: String(turnId), step, finishReason: 'error' }));
 };
 
 const beginAttempt = (
   h: FeedHarness,
-  uuid: string,
   options: { turnId?: number; step?: number } = {},
 ): void => {
   const turnId = options.turnId ?? 0;
@@ -1182,7 +1180,6 @@ const beginAttempt = (
     messageCount: 1,
     attempt: '2',
   });
-  void h.dispatcher.dispatch(loopEvent({ type: 'step.begin', uuid, turnId: String(turnId), step }));
 };
 
 const frameSummary = (events: readonly ConversationEvent[]): unknown[] => {
@@ -1457,7 +1454,7 @@ describe('conversation feed', () => {
     h.dispatcher.dispose();
   });
 
-  it('flushes the failed step and drops partial live items after the journal step.end and before the backoff retry state', async () => {
+  it('drops partial live items immediately on llm.retry and reuses the logical step id across attempts', async () => {
     const h = feedHarness([]);
     await runningTurn(h);
 
@@ -1465,7 +1462,7 @@ describe('conversation feed', () => {
     streamPart(h, { type: 'function', id: 'call-retry', name: 'Bash', arguments: '{"command":', _streamIndex: 0 });
     streamPart(h, { type: 'tool_call_part', index: 0, argumentsPart: '"ls"}' });
 
-    retryAttempt(h, { fromUuid: 's1', reason: 'backoff' });
+    retryAttempt(h, { reason: 'backoff' });
 
     expect(frameSummary(h.events)).toEqual([
       'item.started:s1:0',
@@ -1473,31 +1470,30 @@ describe('conversation feed', () => {
       'item.delta:call-retry:input_text:"ls"}',
       'item.removed:s1:0',
       'item.removed:call-retry',
-      { type: 'turn.updated', step: { index: 1, outcome: 'failed' }, retry: undefined },
     ]);
 
     streamPart(h, { type: 'tool_call_part', index: 0, argumentsPart: 'ignored-after-retry' });
     await flushed();
-    expect(frameSummary(h.events.slice(6))).toEqual([
+    expect(frameSummary(h.events.slice(5))).toEqual([
       { type: 'turn.updated', step: undefined, retry: 1 },
     ]);
 
-    beginAttempt(h, 's2');
+    beginAttempt(h);
     streamPart(h, { type: 'text', text: 'Affected regions are eu-west and us-east.' }, { block: 0 });
-    await h.dispatcher.dispatch(loopEvent({ type: 'content.part', turnId: '0', step: 1, stepUuid: 's2', block: 0, part: { type: 'text', text: 'Affected regions are eu-west and us-east.' } }));
-    await h.dispatcher.dispatch(loopEvent({ type: 'step.end', uuid: 's2', turnId: '0', step: 1, finishReason: 'end_turn' }));
+    await h.dispatcher.dispatch(loopEvent({ type: 'content.part', turnId: '0', step: 1, stepUuid: 's1', block: 0, part: { type: 'text', text: 'Affected regions are eu-west and us-east.' } }));
+    await h.dispatcher.dispatch(loopEvent({ type: 'step.end', uuid: 's1', turnId: '0', step: 1, finishReason: 'end_turn' }));
     await h.dispatcher.dispatch(new TurnEnded({ agentId: 'main', turnId: 0, reason: 'completed' }));
     await flushed();
 
-    expect(frameSummary(h.events.slice(7))).toEqual([
+    expect(frameSummary(h.events.slice(6))).toEqual([
       { type: 'turn.updated', step: undefined, retry: undefined },
-      'item.started:s2:0',
-      'item.ended:s2:0',
+      'item.started:s1:0',
+      'item.ended:s1:0',
       { type: 'turn.updated', step: { index: 1, outcome: 'completed' }, retry: undefined },
       'turn.ended',
     ]);
     const page = (await h.feed.page(undefined, 20)).turns;
-    expect(page[0]?.items.map((item) => item.item_id)).toEqual(['p1', 's2:0']);
+    expect(page[0]?.items.map((item) => item.item_id)).toEqual(['p1', 's1:0']);
     expect(page[0]?.retry).toBeUndefined();
 
     const replayed = feedHarness([
@@ -1528,21 +1524,20 @@ describe('conversation feed', () => {
     await runningTurn(h);
 
     streamPart(h, { type: 'text', text: 'partial before recovery' }, { block: 0 });
-    retryAttempt(h, { fromUuid: 's1', reason: 'recovery' });
+    retryAttempt(h, { reason: 'recovery' });
     await flushed();
 
     expect(frameSummary(h.events)).toEqual([
       'item.started:s1:0',
       'item.removed:s1:0',
-      { type: 'turn.updated', step: { index: 1, outcome: 'failed' }, retry: undefined },
     ]);
 
-    beginAttempt(h, 's2');
+    beginAttempt(h);
     streamPart(h, { type: 'text', text: 'recovered' }, { block: 0 });
     await flushed();
 
-    expect(frameSummary(h.events.slice(3))).toEqual(['item.started:s2:0']);
-    expect((await h.feed.page(undefined, 20)).turns[0]?.items.map((item) => item.item_id)).toEqual(['p1', 's2:0']);
+    expect(frameSummary(h.events.slice(2))).toEqual(['item.started:s1:0']);
+    expect((await h.feed.page(undefined, 20)).turns[0]?.items.map((item) => item.item_id)).toEqual(['p1', 's1:0']);
     h.dispatcher.dispose();
   });
 

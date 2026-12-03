@@ -1688,7 +1688,7 @@ testkitTest(
 );
 
 testkitTest(
-  'unifies step.started stepId across projection and first wire attempt while keeping retry attempt isolation',
+  'unifies step.started stepId across projection and a single durable step pair across retries',
   async ({ agent, model }) => {
     const bus = agent.get(IEventBus);
     const coreSteps: Array<Extract<LoopEmitted, { type: 'step.started' }>> = [];
@@ -1732,19 +1732,71 @@ testkitTest(
     const ends = loopEvents.filter((event) => event.type === 'step.end');
     const parts = loopEvents.filter((event) => event.type === 'content.part');
 
-    expect(begins).toHaveLength(3);
-    expect(begins[0]!.uuid).toBe(stepId);
-    expect(begins[1]!.uuid).not.toBe(stepId);
-    expect(begins[2]!.uuid).not.toBe(stepId);
-    expect(new Set(begins.map((event) => event.uuid)).size).toBe(3);
-    expect(ends).toMatchObject([
-      { uuid: stepId, finishReason: 'error' },
-      { uuid: begins[1]!.uuid, finishReason: 'error' },
-      { uuid: begins[2]!.uuid, finishReason: 'end_turn' },
-    ]);
-    expect(parts).toMatchObject([{ stepUuid: begins[2]!.uuid }]);
+    expect(begins).toMatchObject([{ uuid: stepId, turnId: '0', step: 1 }]);
+    expect(ends).toMatchObject([{ uuid: stepId, finishReason: 'end_turn' }]);
+    expect(parts).toMatchObject([{ stepUuid: stepId }]);
+    expect(parts.every((part) => part.type !== 'content.part' || part.part.type !== 'text' || part.part.text !== 'partial-429')).toBe(true);
   },
 );
+testkitTest(
+  'persists setup reminders before step.begin so a wire 1.5 rollback keeps request history order',
+  async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const loop = agent.get(IAgentLoopService);
+    let injected = false;
+    loop.hooks.onWillBeginStep.register('inject-setup-reminder', async (_hookCtx, next) => {
+      if (!injected) {
+        injected = true;
+        loop.remind({ role: 'user', content: [{ type: 'text', text: '<setup-reminder>' }] });
+      }
+      await next();
+    });
+
+    model.script(say('answer after reminder'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
+    await agent.untilTurnEnd();
+    await agent.get(IWireService).flush();
+
+    const records = await agent.persistedWireRecords();
+    const reminderIndex = records.findIndex(
+      (record) => record.type === 'context.append_message' && JSON.stringify(record['message']).includes('<setup-reminder>'),
+    );
+    const stepBeginIndex = records.findIndex(
+      (record) => record.type === 'context.append_loop_event' && (record['event'] as LoopRecordedEvent).type === 'step.begin',
+    );
+    expect(reminderIndex).toBeGreaterThan(-1);
+    expect(stepBeginIndex).toBeGreaterThan(-1);
+    expect(reminderIndex).toBeLessThan(stepBeginIndex);
+
+    const legacyHistory: Array<{ role: string; text: string }> = [];
+    let openAssistant: { role: string; text: string } | undefined;
+    for (const record of records) {
+      if (record.type === 'context.append_message') {
+        const message = record['message'] as { role: string; content: Array<{ type: string; text?: string }> };
+        legacyHistory.push({
+          role: message.role,
+          text: message.content.filter((part) => part.type === 'text').map((part) => part.text ?? '').join(''),
+        });
+      } else if (record.type === 'context.append_loop_event') {
+        const event = record['event'] as LoopRecordedEvent;
+        if (event.type === 'step.begin') {
+          openAssistant = { role: 'assistant', text: '' };
+          legacyHistory.push(openAssistant);
+        } else if (event.type === 'content.part' && event.part.type === 'text' && openAssistant !== undefined) {
+          openAssistant.text += event.part.text;
+        } else if (event.type === 'step.end') {
+          openAssistant = undefined;
+        }
+      }
+    }
+    expect(legacyHistory).toEqual([
+      { role: 'user', text: 'hello' },
+      { role: 'user', text: '<setup-reminder>' },
+      { role: 'assistant', text: 'answer after reminder' },
+    ]);
+  },
+);
+
 testkitTest(
   'does not publish CoreLoopEvent after the agent context is deactivated while still journaling',
   async ({ agent }) => {
