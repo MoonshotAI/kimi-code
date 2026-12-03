@@ -28,7 +28,7 @@
     "lint": "node scripts/checks/cli-dependencies.mjs && node scripts/check-comments.mjs && node scripts/checks/ratchet.mjs && node packages/agent-core-v2/scripts/check-import-boundaries.mjs && node scripts/checks/guards.mjs && node scripts/checks/app-boundaries.mjs && node scripts/checks/test-doubles.mjs && node scripts/checks/fixed-waits.mjs && node scripts/checks/legacy-e2e.mjs && node scripts/checks/instructions.mjs && node scripts/checks/e2e-boundary.mjs && node scripts/checks/e2e-cache-catalog.mjs && node scripts/checks/e2e-readme.mjs",
     "lint:fix": "oxlint --type-aware --fix",
     "lint:pkg": "pnpm --filter @moonshot-ai/kimi-code exec publint && npm_config_cache=${TMPDIR:-/tmp}/kimi-code-npm-cache pnpm --filter @moonshot-ai/kimi-code exec attw --pack . --profile node16",
-    "sherif": "sherif -i @agentclientprotocol/sdk -i vite -i fuse.js -i jsdom -i tsdown -i typescript -i diff -i @vitejs/plugin-vue",
+    "sherif": "sherif -i @agentclientprotocol/sdk -i vite -i fuse.js -i tsdown -i typescript -i diff -i @vitejs/plugin-vue",
     "test": "vitest run",
     "qa:layers": "pnpm run qa:layers:in-process && pnpm run qa:layers:subprocess",
     "qa:layers:in-process": "vitest run tests/scenarios/replay.test.ts packages/app-core/test/replay packages/kap-server/test/apiSurface.test.ts packages/acp-server/test/kap-parity.test.ts packages/app-client/test/conversation-events.test.ts",
