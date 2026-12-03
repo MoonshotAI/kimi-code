@@ -949,6 +949,21 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
               <HostNotice class="empty-host-notice" :host-id="activeHostId" />
               <KimiMascotPeek ref="mascotRef" class="ws-mascot" />
             </div>
+            <div v-if="externalOwner" class="external-sync-notice empty-external-sync-notice" role="status">
+              <Icon class="external-sync-notice__icon" name="refresh" size="sm" />
+              <span class="external-sync-notice__copy" :title="externalSyncLabel">{{ externalSyncLabel }}</span>
+              <button type="button" class="external-sync-notice__action" @click="toggleExternalSync">
+                {{ t(externalSyncEnabled ? 'conversation.externalSync.pause' : 'conversation.externalSync.resume') }}
+              </button>
+              <button
+                type="button"
+                class="external-sync-notice__action"
+                :disabled="takingOverExternal"
+                @click="takeoverExternal"
+              >
+                {{ t('conversation.externalSync.takeover') }}
+              </button>
+            </div>
             <Composer
               ref="emptyComposerRef"
               :interrupt-armed="escInterruptArmed"
@@ -1587,6 +1602,9 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   line-height: var(--leading-normal);
+}
+.empty-external-sync-notice {
+  margin: 0 var(--dock-inline-right, 16px) var(--space-2) calc(var(--dock-inline-left, 16px) + var(--space-4));
 }
 .external-sync-notice__icon { flex: none; color: var(--color-text-faint); }
 .external-sync-notice__copy {

@@ -5,11 +5,17 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import { ModelDisplayKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
+import type { ExternalSessionOwner } from '@moonshot-ai/app-core/api';
 import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 
 const mockWorkspacesView = ref<WorkspaceView[]>([]);
 const mockActiveWorkspaceId = ref<string | null>(null);
 const mockVisibleWorkspace = ref<WorkspaceView | null>(null);
+const mockExternalOwner = ref<ExternalSessionOwner | undefined>(undefined);
+const mockExternalSyncEnabled = ref(true);
+const mockSetExternalSyncEnabled = vi.fn<(enabled: boolean) => void>((enabled) => {
+  mockExternalSyncEnabled.value = enabled;
+});
 
 vi.mock('@moonshot-ai/app-client/client', () => ({
   sessionObservationOptions: () => ({}),
@@ -41,8 +47,15 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
     activeTurnError: ref(null),
     activeTurnRetry: ref(null),
     activeTurnEnd: ref(null),
+    planMode: ref(false),
+    planArmed: ref(false),
+    goalModeAvailable: ref(false),
+    activeExternalOwner: mockExternalOwner,
+    externalSessionSyncEnabled: mockExternalSyncEnabled,
+    setExternalSessionSyncEnabled: mockSetExternalSyncEnabled,
+    takeoverExternalSession: vi.fn<() => Promise<boolean>>(() => Promise.resolve(true)),
     recentSessionsForWorkspace: () => [],
-    activeSessionId: ref(undefined),
+    activeSessionId: ref('s1'),
     sessionById: () => undefined,
     loadOlderMessages: vi.fn(),
     reorderQueuedPrompts: vi.fn(),
@@ -142,6 +155,9 @@ beforeEach(() => {
   mockWorkspacesView.value = [];
   mockActiveWorkspaceId.value = null;
   mockVisibleWorkspace.value = null;
+  mockExternalOwner.value = undefined;
+  mockExternalSyncEnabled.value = true;
+  mockSetExternalSyncEnabled.mockClear();
   workspacesStore().workspaces = [];
   hostsStore().byId = {};
   hostsStore().loaded = true;
@@ -205,5 +221,24 @@ describe('ConversationPane document listeners', () => {
     } finally {
       tracker.restore();
     }
+  });
+
+  it('shows the external session notice in the empty session state and pauses sync from it', async () => {
+    mockExternalOwner.value = { clientIdentity: 'kimi_code_cli', clientDisplayName: 'Kimi Code CLI', pid: 7 };
+    mountPane(DesktopConversationPane);
+    await nextTick();
+
+    const notice = document.querySelector('.empty-external-sync-notice');
+    expect(notice).not.toBeNull();
+    expect(notice?.querySelector('.external-sync-notice__copy')?.textContent).toBe(
+      '正在从 Kimi Code CLI (PID 7) 同步实时会话（只读）',
+    );
+
+    notice?.querySelector<HTMLButtonElement>('.external-sync-notice__action')?.click();
+    await nextTick();
+    expect(mockSetExternalSyncEnabled).toHaveBeenCalledExactlyOnceWith(false);
+    expect(notice?.querySelector<HTMLButtonElement>('.external-sync-notice__action')?.textContent?.trim()).toBe(
+      '开启同步',
+    );
   });
 });
