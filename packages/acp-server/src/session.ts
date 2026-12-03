@@ -162,6 +162,7 @@ export class AcpSession {
   private skills: readonly SkillSummary[] = [];
   private driver: TurnDriver | undefined;
   private agentStartedTurnId: number | undefined;
+  private readonly agentStartedToolCallIds = new Set<string>();
   private readonly agentStartedTurnWaiters = new Set<() => void>();
   private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
   private readonly subscriptions: IDisposable[] = [];
@@ -185,7 +186,7 @@ export class AcpSession {
     elicitationForm: boolean,
     private readonly resolveOriginalsDir: ((sessionId: string) => string | undefined) | undefined,
     private readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined,
-    private readonly hostCommands:
+    private hostCommands:
       | ReadonlyArray<AvailableCommand>
       | HostSlashCommandsSnapshot = [],
     private readonly notices = false,
@@ -206,9 +207,28 @@ export class AcpSession {
     );
   }
 
-  async init(readMode?: () => AcpModeId | undefined): Promise<void> {
+  async init(
+    readMode?: () => AcpModeId | undefined,
+    prepare?: () => Promise<ReadonlyArray<AvailableCommand> | HostSlashCommandsSnapshot>,
+  ): Promise<void> {
     this.readMode = readMode;
     this.currentModeId = readMode?.() ?? DEFAULT_MODE_ID;
+    const bus = this.resolveMainAgentBus(this.sessionId);
+    if (bus === undefined) {
+      throw new Error(`acp: main agent event bus is unavailable for session ${this.sessionId}`);
+    }
+    this.subscriptions.push(
+      bus.subscribe('turn.started', (event) => {
+        const { turnId, origin } = event as unknown as AgentEventPayloads['turn.started'];
+        this.onTurnStarted(turnId, origin);
+      }),
+      bus.subscribe('turn.ended', (event) => {
+        const ended = event as unknown as AgentEventPayloads['turn.ended'];
+        this.dispatchTurnEvent(ended.turnId, () => {
+          this.onTurnEnded(ended);
+        });
+      }),
+    );
     const events = this.agent.events;
     this.subscriptions.push(
       events.on('agent.status.updated', (event) => {
@@ -218,7 +238,7 @@ export class AcpSession {
         if (mode !== undefined && mode !== this.currentModeId) void this.publishMode(mode);
       }),
       events.on('turn.started', ({ turnId, origin }) => {
-        if (isAgentStartedOrigin(origin)) this.agentStartedTurnId = turnId;
+        this.onTurnStarted(turnId, origin);
       }),
       events.on('turn.step.retrying', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
@@ -260,10 +280,6 @@ export class AcpSession {
         );
       }),
     );
-    const bus = this.resolveMainAgentBus(this.sessionId);
-    if (bus === undefined) {
-      throw new Error(`acp: main agent event bus is unavailable for session ${this.sessionId}`);
-    }
     this.subscriptions.push(
       onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
@@ -300,6 +316,9 @@ export class AcpSession {
       this.onTerminalCreated(event);
     });
     this.subscriptions.push({ dispose: unsubscribeTerminal });
+    if (prepare !== undefined) {
+      this.hostCommands = await prepare();
+    }
     try {
       this.currentModelId = await this.agent.getModel();
       this.currentThinkingLevel = await this.agent.getThinking();
@@ -323,16 +342,21 @@ export class AcpSession {
     }
   }
 
+  private onTurnStarted(turnId: number, origin: unknown): void {
+    if (isAgentStartedOrigin(origin)) this.agentStartedTurnId = turnId;
+  }
+
   get dispatchedInteractionIds(): ReadonlySet<string> {
     return this.interactionBridge.dispatchedIds;
   }
 
   transferAgentStartedTurnTo(next: AcpSession): void {
     this.interactionBridge.handoffTo(next.interactionBridge);
-    next.agentStartedTurnId = this.agentStartedTurnId;
     const driver = this.driver;
     if (driver === undefined || driver.settled) {
       if (this.agentStartedTurnId !== undefined) {
+        next.agentStartedTurnId = this.agentStartedTurnId;
+        for (const id of this.agentStartedToolCallIds) next.agentStartedToolCallIds.add(id);
         for (const [turnId, steps] of this.streamToolIds) next.streamToolIds.set(turnId, steps);
         for (const [key, args] of this.toolCallStreamArgs) next.toolCallStreamArgs.set(key, args);
         for (const [key, status] of this.toolStatuses) next.toolStatuses.set(key, status);
@@ -344,17 +368,22 @@ export class AcpSession {
         for (const [key, terminalId] of this.terminalBackedCalls) {
           next.terminalBackedCalls.set(key, terminalId);
         }
-        if (transferredTerminalIds.size > 0 && next.terminalsAwaitingCall.length > 0) {
-          const unmatched = next.terminalsAwaitingCall.filter(
-            (terminal) => !transferredTerminalIds.has(terminal.terminalId),
-          );
-          next.terminalsAwaitingCall.length = 0;
-          next.terminalsAwaitingCall.push(...unmatched);
+        const unmatchedTerminals = new Map<string, AcpTerminalCreatedEvent>();
+        for (const terminal of [
+          ...next.terminalsAwaitingCall,
+          ...this.terminalsAwaitingCall.splice(0),
+        ]) {
+          if (transferredTerminalIds.has(terminal.terminalId)) continue;
+          if (!unmatchedTerminals.has(terminal.terminalId)) {
+            unmatchedTerminals.set(terminal.terminalId, terminal);
+          }
         }
-        next.terminalsAwaitingCall.push(...this.terminalsAwaitingCall.splice(0));
+        next.terminalsAwaitingCall.length = 0;
+        next.terminalsAwaitingCall.push(...unmatchedTerminals.values());
         this.liveOutput.transferTo(next.liveOutput);
       }
       this.agentStartedTurnId = undefined;
+      this.agentStartedToolCallIds.clear();
     }
   }
 
@@ -377,7 +406,6 @@ export class AcpSession {
   }
 
   async replayHistory(cwd?: string): Promise<void> {
-    const liveToolCallTurnIds = this.liveAgentStartedToolCallTurnIds();
     let messages: readonly ContextMessage[];
     try {
       messages = (await this.agent.getContext()).history.map((message) => ({
@@ -401,6 +429,7 @@ export class AcpSession {
       });
       return;
     }
+    const liveToolCallTurnIds = this.liveAgentStartedToolCallTurnIds();
     const updates = projectHistoryToSessionUpdates(this.sessionId, messages, {
       cwd,
       skillCommandMap: this.resolveCommands().skillCommandMap,
@@ -423,10 +452,13 @@ export class AcpSession {
     if (turnId === undefined) return undefined;
     const prefix = `${turnId}:`;
     const ids = new Map<string, number>();
+    for (const id of this.agentStartedToolCallIds) ids.set(id, turnId);
     const sources: ReadonlyArray<ReadonlyMap<string, unknown>> = [
       this.toolCallStreamArgs,
       this.toolStatuses,
       this.terminalBackedCalls,
+      this.toolLocations,
+      this.bashCallsAwaitingTerminal,
     ];
     for (const source of sources) {
       for (const key of source.keys()) {
@@ -761,6 +793,9 @@ export class AcpSession {
 
   private onToolCallStarted(event: AgentEventPayloads['tool.call.started']): void {
     const mapped = event as unknown as ToolCallStartedEvent;
+    if (event.turnId === this.agentStartedTurnId) {
+      this.agentStartedToolCallIds.add(event.toolCallId);
+    }
     const key = acpToolCallId(event.turnId, event.toolCallId);
     const locations = toolCallLocations(mapped.name, mapped.args, mapped.display);
     if (locations !== undefined) {
@@ -792,6 +827,9 @@ export class AcpSession {
 
   private onToolCallDelta(event: AgentEventPayloads['tool.call.delta']): void {
     const mapped = event as unknown as ToolCallDeltaEvent;
+    if (event.turnId === this.agentStartedTurnId) {
+      this.agentStartedToolCallIds.add(event.toolCallId);
+    }
     const key = acpToolCallId(event.turnId, event.toolCallId);
     const acc = this.toolCallStreamArgs.get(key);
     if (acc === undefined) {
@@ -849,7 +887,9 @@ export class AcpSession {
       this.attachTerminal(key, event.terminalId);
       return;
     }
-    this.terminalsAwaitingCall.push(event);
+    if (!this.terminalsAwaitingCall.some((terminal) => terminal.terminalId === event.terminalId)) {
+      this.terminalsAwaitingCall.push(event);
+    }
   }
 
   private attachTerminal(key: string, terminalId: string): void {
@@ -893,6 +933,7 @@ export class AcpSession {
     this.terminalsAwaitingCall.length = 0;
     if (event.turnId === this.agentStartedTurnId) {
       this.agentStartedTurnId = undefined;
+      this.agentStartedToolCallIds.clear();
       for (const notify of this.agentStartedTurnWaiters) notify();
       this.agentStartedTurnWaiters.clear();
       void this.emitUsageUpdate();

@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { ClientCapabilities, SessionNotification } from '@agentclientprotocol/sdk';
-import { getLiveSessionById, IAgentGoalService, IAgentLifecycleService, type IEventBus } from '@moonshot-ai/agent-core-v2';
+import { getLiveSessionById, IAgentGoalService, IAgentLifecycleService, IAgentLoopService, type IEventBus } from '@moonshot-ai/agent-core-v2';
 import type { Klient, SessionHandle } from '@moonshot-ai/klient';
 import { mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { agent, call, fakeModelConfig, finishWith, held, httpError, read, say } from '@moonshot-ai/testkit/model';
@@ -683,6 +683,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       skills: [],
       hostCommands: [],
       pendingPromptAborts: new Set(),
+      agentStartedToolCallIds: new Set(),
       agentStartedTurnWaiters: new Set(),
       terminalsAwaitingCall: [],
       conn: { sessionUpdate: async () => {} },
@@ -861,6 +862,60 @@ describe('a turn that fails after the editor asked to cancel it', () => {
 });
 
 describe('AcpServer reattachment', () => {
+  test('captures an autonomous turn that starts while a first session/load resolves host commands', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(
+      held('cron_turn', say('Cron finished.')),
+      say('Direct answer.'),
+    );
+    await model.listen();
+    await writeKimiConfig(testHome.dataDir, fakeModelConfig(model));
+    let sessionId = '';
+    const client = await createTestClient({
+      homeDir: testHome.dataDir,
+      slashCommands: async () => {
+        const session = getLiveSessionById(client.server.core.accessor, sessionId);
+        const handle = session?.accessor.get(IAgentLifecycleService).handleOf('main');
+        handle?.accessor.get(IAgentLoopService).notify({
+          message: {
+            role: 'user',
+            content: [{ type: 'text', text: 'Run the scheduled check.' }],
+            origin: {
+              kind: 'cron_job',
+              jobId: 'job-load',
+              cron: '* * * * *',
+              recurring: false,
+              coalescedCount: 1,
+              stale: false,
+            },
+          },
+        });
+        await model.hold('cron_turn').reached();
+        return [];
+      },
+    });
+    try {
+      await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+      const meta = await client.server.klient.global.sessions.create({
+        workDir: testHome.workspace,
+        environmentId: 'local',
+      });
+      sessionId = meta.id;
+      await client.server.klient.session(sessionId).agent('main').getModel();
+
+      await client.send('session/load', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+      await model.hold('cron_turn').reached();
+
+      expect(await promptAnswer(client, sessionId, 'Answer before the cron turn finishes.')).toEqual({
+        result: { stopReason: 'end_turn' },
+      });
+      expect(model.requests('main')[0]?.state).toBe('aborted');
+      expect(model.requests('main')[1]?.texts('user').join('\n')).toContain('Answer before the cron turn finishes.');
+      expect(agentText(client, sessionId)).toBe('Direct answer.');
+    } finally {
+      await client.close();
+    }
+  });
+
   test('serializes overlapping resume calls so the active wrapper keeps the autonomous turn', async () => {
     const disposable = { dispose: () => {} };
     const events = { on: () => disposable };
@@ -933,9 +988,11 @@ describe('AcpServer reattachment', () => {
 
 interface HandoffInternals {
   agentStartedTurnId?: number;
+  agentStartedToolCallIds: Set<string>;
   terminalBackedCalls: Map<string, string>;
   terminalsAwaitingCall: AcpTerminalCreatedEvent[];
   onToolCallStarted(event: unknown): void;
+  onToolResult(event: unknown): void;
 }
 
 describe('agent-started turn handoff', () => {
@@ -949,6 +1006,9 @@ describe('agent-started turn handoff', () => {
     Object.assign(session as unknown as Record<string, unknown>, {
       sessionId: 'session-test',
       conn,
+      skills: [],
+      hostCommands: [],
+      agentStartedToolCallIds: new Set(),
       streamToolIds: new Map(),
       toolCallStreamArgs: new Map(),
       toolStatuses: new Map(),
@@ -983,5 +1043,114 @@ describe('agent-started turn handoff', () => {
     expect(next.terminalBackedCalls.get('1:first')).toBe('term-1');
     expect(next.terminalBackedCalls.has('1:second')).toBe(false);
     expect(next.terminalsAwaitingCall.map((terminal) => terminal.terminalId)).toEqual(['term-2']);
+  });
+
+  test('deduplicates unmatched terminals observed by both wrappers during handoff', () => {
+    const previous = handoffSession() as unknown as HandoffInternals;
+    const next = handoffSession() as unknown as HandoffInternals;
+    previous.agentStartedTurnId = 1;
+    const terminal: AcpTerminalCreatedEvent = {
+      sessionId: 'session-test',
+      terminalId: 'term-shared',
+      shellCommand: 'bash -lc echo same',
+    };
+    previous.terminalsAwaitingCall.push(terminal);
+    next.terminalsAwaitingCall.push(terminal);
+
+    (previous as unknown as AcpSession).transferAgentStartedTurnTo(next as unknown as AcpSession);
+    expect(next.terminalsAwaitingCall.map((entry) => entry.terminalId)).toEqual(['term-shared']);
+
+    next.onToolCallStarted({
+      turnId: 1,
+      toolCallId: 'first',
+      name: 'Bash',
+      args: { command: 'echo same' },
+    });
+    next.onToolCallStarted({
+      turnId: 1,
+      toolCallId: 'second',
+      name: 'Bash',
+      args: { command: 'echo same' },
+    });
+
+    expect(next.terminalBackedCalls.get('1:first')).toBe('term-shared');
+    expect(next.terminalBackedCalls.has('1:second')).toBe(false);
+    expect(next.terminalsAwaitingCall).toHaveLength(0);
+  });
+
+  test('keeps an autonomous turn captured by the replacement wrapper when the previous wrapper was idle', () => {
+    const previous = handoffSession() as unknown as HandoffInternals;
+    const next = handoffSession() as unknown as HandoffInternals;
+    next.agentStartedTurnId = 9;
+    next.agentStartedToolCallIds.add('live_call');
+
+    (previous as unknown as AcpSession).transferAgentStartedTurnTo(next as unknown as AcpSession);
+
+    expect(next.agentStartedTurnId).toBe(9);
+    expect([...next.agentStartedToolCallIds]).toEqual(['live_call']);
+  });
+
+  test('correlates tool calls that start or finish while session/load reads context history', async () => {
+    const emitted: SessionNotification[] = [];
+    const session = handoffSession() as unknown as HandoffInternals & {
+      agent: { getContext(): Promise<{ history: unknown[]; tokenCount: number }> };
+      conn: { sessionUpdate(update: SessionNotification): Promise<void> };
+      replayHistory(cwd?: string): Promise<void>;
+    };
+    session.agentStartedTurnId = 7;
+    session.conn = {
+      sessionUpdate: async (update) => {
+        emitted.push(update);
+      },
+    };
+    session.agent = {
+      getContext: async () => {
+        session.onToolCallStarted({
+          turnId: 7,
+          toolCallId: 'started_during_read',
+          name: 'Bash',
+          args: { command: 'sleep 1' },
+        });
+        session.onToolCallStarted({
+          turnId: 7,
+          toolCallId: 'finished_during_read',
+          name: 'Read',
+          args: { path: 'a.ts' },
+        });
+        session.onToolResult({
+          turnId: 7,
+          toolCallId: 'finished_during_read',
+          output: [{ type: 'text', text: 'file body' }],
+        });
+        return {
+          tokenCount: 0,
+          history: [
+            {
+              role: 'assistant',
+              content: [],
+              toolCalls: [
+                { type: 'function', id: 'started_during_read', name: 'Bash', arguments: '{"command":"sleep 1"}' },
+                { type: 'function', id: 'finished_during_read', name: 'Read', arguments: '{"path":"a.ts"}' },
+              ],
+            },
+            {
+              role: 'tool',
+              toolCallId: 'finished_during_read',
+              content: [{ type: 'text', text: 'file body' }],
+            },
+          ],
+        };
+      },
+    };
+
+    await session.replayHistory();
+    const toolIds = emitted
+      .filter((update) =>
+        update.update.sessionUpdate === 'tool_call' || update.update.sessionUpdate === 'tool_call_update',
+      )
+      .map((update) => (update.update as { toolCallId: string }).toolCallId);
+
+    expect(toolIds).toHaveLength(6);
+    expect(new Set(toolIds)).toEqual(new Set(['7:started_during_read', '7:finished_during_read']));
   });
 });

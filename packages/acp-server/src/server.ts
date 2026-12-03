@@ -446,8 +446,6 @@ export class AcpServer {
     priorDispatchedInteractionIds?: ReadonlySet<string>,
   ): Promise<AcpSession> {
     const session = this.klient.session(sessionId);
-    await this.bindDefaultModel(session.agent('main'));
-    const hostCommands = await this.resolveSlashCommands(session);
     const acpSession = new AcpSession(
       this.conn,
       this.klient,
@@ -456,11 +454,22 @@ export class AcpServer {
       Boolean(this.clientCapabilities?.elicitation?.form),
       this.resolveOriginalsDir,
       this.resolveMainAgentBus,
-      hostCommands,
+      [],
       Boolean(this.clientCapabilities?.session?.notices),
       priorDispatchedInteractionIds,
     );
-    await acpSession.init(() => this.resolveSessionMode?.(sessionId));
+    try {
+      await acpSession.init(
+        () => this.resolveSessionMode?.(sessionId),
+        async () => {
+          await this.bindDefaultModel(session.agent('main'));
+          return this.resolveSlashCommands(session);
+        },
+      );
+    } catch (error) {
+      acpSession.dispose();
+      throw error;
+    }
     return acpSession;
   }
 
@@ -468,6 +477,7 @@ export class AcpServer {
     configOptions: Awaited<ReturnType<AcpSession['configOptions']>>;
     modes: ReturnType<AcpSession['modeState']>;
   }> {
+    await this.bindDefaultModel(this.klient.session(sessionId).agent('main'));
     const acpSession = await this.wireSession(sessionId);
     this.sessions.set(sessionId, acpSession);
     this.scheduleAvailableCommandsUpdate(acpSession);
