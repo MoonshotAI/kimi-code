@@ -892,7 +892,9 @@ type QuotaResumeIdentity =
   | { readonly kind: 'unknown' };
 
 const QUOTA_RESUME_PIN_LIMIT = 8;
+const QUOTA_RESUME_INVALIDATED_LIMIT = 32;
 const quotaResumeIdentityPins = new Map<string, Promise<QuotaResumeIdentity | null>>();
+const invalidatedQuotaResumePinKeys = new Set<string>();
 let activeQuotaResumePinKey: string | undefined;
 
 async function fetchQuotaResumeIdentity(hostId: string | undefined): Promise<QuotaResumeIdentity> {
@@ -978,20 +980,51 @@ function turnOpenerHasPrompt(turn: ConversationTurn | undefined, promptId: strin
   return opener !== undefined && (opener.item_id === promptId || opener.prompt_ids.includes(promptId));
 }
 
+const QUOTA_RESUME_CONFIRM_PAGE_SIZE = 20;
+const QUOTA_RESUME_CONFIRM_MAX_PAGES = 5;
+
+function findTurnWithPromptAfterFailure(
+  turns: readonly ConversationTurn[],
+  failedTurnId: string,
+  promptId: string,
+): ConversationTurn | undefined | null {
+  for (let index = turns.length - 1; index >= 0; index -= 1) {
+    const turn = turns[index]!;
+    if (turnOpenerHasPrompt(turn, promptId)) return turn;
+    if (turn.turn_id === failedTurnId) return null;
+  }
+  return undefined;
+}
+
+async function findRecentQuotaResumeTurn(
+  sessionId: string,
+  failedTurnId: string,
+  promptId: string,
+): Promise<ConversationTurn | undefined> {
+  const loaded = findTurnWithPromptAfterFailure(mainTurnsOf(sessionId), failedTurnId, promptId);
+  if (loaded !== undefined && loaded !== null) return loaded;
+  let beforeOrdinal: number | undefined;
+  for (let depth = 0; depth < QUOTA_RESUME_CONFIRM_MAX_PAGES; depth += 1) {
+    const page = await getClientApi().getAgentTurns(sessionId, MAIN_AGENT_ID, {
+      ...(beforeOrdinal === undefined ? {} : { beforeOrdinal }),
+      pageSize: QUOTA_RESUME_CONFIRM_PAGE_SIZE,
+    });
+    const found = findTurnWithPromptAfterFailure(page.turns, failedTurnId, promptId);
+    if (found !== undefined) return found ?? undefined;
+    if (!page.has_more || page.turns.length === 0) return undefined;
+    const oldestOrdinal = page.turns[0]!.ordinal;
+    if (beforeOrdinal !== undefined && oldestOrdinal >= beforeOrdinal) return undefined;
+    beforeOrdinal = oldestOrdinal;
+  }
+  return undefined;
+}
+
 async function confirmQuotaAutoResumeStarted(
   sessionId: string,
   failedTurnId: string,
   promptId: string,
 ): Promise<boolean> {
-  const tail = mainTurnsOf(sessionId).at(-1);
-  if (tail !== undefined && mainTurnRunning(sessionId) && turnOpenerHasPrompt(tail, promptId)) {
-    return true;
-  }
-  const page = await getClientApi().getAgentTurns(sessionId, MAIN_AGENT_ID, { pageSize: 1 });
-  const latest = page.turns.at(-1);
-  if (latest === undefined) return false;
-  if (latest.turn_id === failedTurnId && latest.status === 'ended' && latest.outcome === 'failed') return false;
-  return turnOpenerHasPrompt(latest, promptId);
+  return (await findRecentQuotaResumeTurn(sessionId, failedTurnId, promptId)) !== undefined;
 }
 
 type AutoResumeSubmitState = {
@@ -1041,6 +1074,7 @@ async function submitQuotaAutoResume(
     return false;
   }
   if (await hasQuotaResumeIdentityChanged(sessionId, input.turnId)) return false;
+  if (!(await whenSessionProfileSettled(sessionId))) return false;
   if (options?.isCancelled?.() === true || !quotaAutoResumeEnabled.value || sessionBusyForAutoResume(sessionId)) {
     return false;
   }
@@ -1084,12 +1118,8 @@ async function submitQuotaAutoResume(
         if (await confirmQuotaAutoResumeStarted(sessionId, input.turnId, input.promptId)) return true;
         throw new Error('Failed to withdraw queued quota auto-resume prompt');
       }
-      const page = await getClientApi().getAgentTurns(sessionId, MAIN_AGENT_ID, { pageSize: 1 });
-      const latest = page.turns.at(-1);
-      if (latest !== undefined && latest.turn_id !== input.turnId) {
-        return turnOpenerHasPrompt(latest, input.promptId) && !isCancelledAutoResumeTurn(latest);
-      }
-      return false;
+      const launched = await findRecentQuotaResumeTurn(sessionId, input.turnId, input.promptId);
+      return launched !== undefined && !isCancelledAutoResumeTurn(launched);
     }
     return true;
   } finally {
@@ -1134,13 +1164,26 @@ watch(quotaAutoResumeEnabled, (on) => {
   mainConversations.trim();
 });
 
+function invalidateQuotaResumePinsForAuthChange(): void {
+  for (const key of quotaResumeIdentityPins.keys()) {
+    if (key === activeQuotaResumePinKey) continue;
+    invalidatedQuotaResumePinKeys.add(key);
+  }
+  while (invalidatedQuotaResumePinKeys.size > QUOTA_RESUME_INVALIDATED_LIMIT) {
+    const oldest = invalidatedQuotaResumePinKeys.values().next().value;
+    if (oldest === undefined) break;
+    invalidatedQuotaResumePinKeys.delete(oldest);
+  }
+  quotaResumeIdentityPins.clear();
+  activeQuotaResumePinKey = undefined;
+}
+
 watch(
   localManagedAuthIdentity,
   (next, prev) => {
     if (hasLocalManagedAuthIdentityChanged(prev, next)) {
       quotaAutoResumeController.clearAll();
-      quotaResumeIdentityPins.clear();
-      activeQuotaResumePinKey = undefined;
+      invalidateQuotaResumePinsForAuthChange();
     }
   },
   { flush: 'sync' },
@@ -2413,7 +2456,9 @@ function settleMainTurnEnd(
     turn.end_reason !== 'aborted'
   ) {
     const pinKey = quotaResumePinKey(sessionId, turn.turn_id);
-    const provableIdentity = options?.replayed !== true || quotaResumeIdentityPins.has(pinKey);
+    const authInvalidated = invalidatedQuotaResumePinKeys.delete(pinKey);
+    const provableIdentity =
+      !authInvalidated && (options?.replayed !== true || quotaResumeIdentityPins.has(pinKey));
     if (
       provableIdentity &&
       quotaAutoResumeController.handleTurnFailed(sessionId, turn.turn_id, turn.error, turn.ended_at)
