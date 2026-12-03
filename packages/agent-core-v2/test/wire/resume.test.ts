@@ -1316,6 +1316,7 @@ describe('the first request after a resume', () => {
     const persistence = new RecordingAgentPersistence([]);
     const liveTelemetry: TelemetryRecord[] = [];
     const live = createTestAgent({ model, persistence, telemetry: recordingTelemetry(liveTelemetry) });
+    const beforeFirstRequest = Date.now();
     try {
       model.script(say('The plan is ready.'));
       await live.rpc.prompt({ input: [{ type: 'text', text: 'Plan the trip.' }] });
@@ -1330,7 +1331,6 @@ describe('the first request after a resume', () => {
       persistence: new RecordingAgentPersistence(persistence.records),
       telemetry: recordingTelemetry(resumedTelemetry),
     });
-    const resumedAt = Date.now();
     try {
       await resumed.restorePersisted();
       model.script(say('The hotel is booked.'), say('The train is booked.'));
@@ -1348,7 +1348,7 @@ describe('the first request after a resume', () => {
     expect(probes[0]).toMatchObject({ source: 'resume', turn_id: 1 });
     expect(probes[0]?.['input_cache_read']).toBeGreaterThan(0);
     expect(probes[0]?.['gap_ms']).toBeGreaterThanOrEqual(0);
-    expect(probes[0]?.['gap_ms']).toBeLessThanOrEqual(Date.now() - resumedAt + 1);
+    expect(probes[0]?.['gap_ms']).toBeLessThanOrEqual(Date.now() - beforeFirstRequest);
   });
 });
 
