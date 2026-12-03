@@ -1,8 +1,8 @@
-import { getClientApi } from '../client/api';
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
-import type { AppNotice, AppWarning, ReadRequestOptions } from '@moonshot-ai/app-core/api';
+import type { AppNotice, AppWarning } from '@moonshot-ai/app-core/api';
 import type { AppNoticeDetail } from '@moonshot-ai/app-core/contracts';
+import type { ConnectionState } from '@moonshot-ai/app-core/client/types';
 import { isDaemonApiError, isDaemonNetworkError, isDaemonTimeoutError } from '@moonshot-ai/app-core/api';
 import {
   errorInfo,
@@ -13,11 +13,17 @@ import {
 } from '@moonshot-ai/app-core/client';
 import { logError } from '@moonshot-ai/app-core/lib';
 import { t } from '../client/deps';
+import type { OperationFailureOptions } from '../contracts';
 import { traceKeyEvent } from '../lib/trace';
 import { sessionConflictErrorMessage } from '../lib/sessionConflictErrors';
 import { clientPinia } from './pinia';
-import { connectionStore } from './connection';
-import { sessionsStore } from './sessions';
+
+export type { OperationFailureOptions } from '../contracts';
+
+export interface WarningContext {
+  activeSessionId?: string;
+  connection?: ConnectionState;
+}
 
 export function warningKey(warning: AppNotice): string {
   return `notice:${warning.severity}:${warning.title}:${warning.message ?? ''}:${JSON.stringify(warning.details ?? [])}:${JSON.stringify(warning.copyLink ?? null)}`;
@@ -43,7 +49,12 @@ export function warningDetail(labelKey: string, value: unknown): AppNoticeDetail
   return { label: t(`warnings.details.${labelKey}`), value: formatDetailValue(value) };
 }
 
-function errorDetails(operation: string, err: unknown, sessionId?: string): AppNoticeDetail[] {
+function errorDetails(
+  operation: string,
+  err: unknown,
+  sessionId: string | undefined,
+  context: WarningContext,
+): AppNoticeDetail[] {
   const network = isDaemonNetworkError(err);
   const api = isDaemonApiError(err);
   const timestamp = network || api ? err.timestamp : undefined;
@@ -51,8 +62,8 @@ function errorDetails(operation: string, err: unknown, sessionId?: string): AppN
 
   const details: Array<AppNoticeDetail | undefined> = [
     warningDetail('operation', operation),
-    warningDetail('sessionId', sessionId ?? sessionsStore().activeSessionId),
-    warningDetail('connection', connectionStore().connection),
+    warningDetail('sessionId', sessionId ?? context.activeSessionId),
+    warningDetail('connection', context.connection),
     warningDetail('timestamp', formatTimestamp(timestamp ?? Date.now())),
   ];
 
@@ -92,7 +103,8 @@ function errorDetails(operation: string, err: unknown, sessionId?: string): AppN
 export function operationFailureNotice(
   operation: string,
   err: unknown,
-  opts: { title?: string; message?: string; sessionId?: string } = {},
+  opts: OperationFailureOptions = {},
+  context: WarningContext = {},
 ): AppNotice {
   const network = isDaemonNetworkError(err);
   const api = isDaemonApiError(err);
@@ -119,7 +131,7 @@ export function operationFailureNotice(
     severity: 'error',
     title,
     message,
-    details: errorDetails(operation, err, opts.sessionId),
+    details: errorDetails(operation, err, opts.sessionId, context),
   };
 }
 
@@ -150,26 +162,8 @@ export const useWarningsStore = defineStore('kimi.warnings', () => {
     warnings.value = [...kept, ...appeared];
   }
 
-  function refreshSessionWarnings(sessionId: string, options?: ReadRequestOptions): void {
-    if (options?.signal?.aborted) return;
-    const api = getClientApi();
-    void (options === undefined
-      ? api.getSessionWarnings(sessionId)
-      : api.getSessionWarnings(sessionId, options))
-      .then((list) => {
-        if (options?.signal?.aborted || !sessionsStore().sessions.some((s) => s.id === sessionId)) return;
-        const shown = shownSessionWarningKeys.get(sessionId) ?? new Set<string>();
-        shownSessionWarningKeys.set(sessionId, shown);
-        const label = t('warnings.noteLabel');
-        for (const warning of list) {
-          const key = `${warning.code} ${warning.message}`;
-          if (shown.has(key)) continue;
-          shown.add(key);
-          pushWarning({ severity: warning.severity, title: `${label}: ${warning.message}` });
-        }
-      })
-      .catch(() => {
-      });
+  function hasSessionWarningShown(sessionId: string, key: string): boolean {
+    return shownSessionWarningKeys.get(sessionId)?.has(key) ?? false;
   }
 
   function markSessionWarningShown(sessionId: string, key: string): void {
@@ -211,7 +205,8 @@ export const useWarningsStore = defineStore('kimi.warnings', () => {
   function pushOperationFailure(
     operation: string,
     err: unknown,
-    opts?: { title?: string; message?: string; sessionId?: string },
+    opts?: OperationFailureOptions,
+    context: WarningContext = {},
   ): void {
     logError(`[kimi-code] operation failed: ${operation}`, err);
     const api = isDaemonApiError(err);
@@ -226,7 +221,7 @@ export const useWarningsStore = defineStore('kimi.warnings', () => {
       phase: network ? err.phase : undefined,
       httpStatus: network ? err.status : undefined,
     });
-    pushWarning(operationFailureNotice(operation, err, opts));
+    pushWarning(operationFailureNotice(operation, err, opts, context));
   }
 
   function forgetConfigWarnings(): void {
@@ -243,7 +238,7 @@ export const useWarningsStore = defineStore('kimi.warnings', () => {
   return {
     warnings,
     pushConfigWarnings,
-    refreshSessionWarnings,
+    hasSessionWarningShown,
     markSessionWarningShown,
     forgetSessionWarnings,
     setWarnings,

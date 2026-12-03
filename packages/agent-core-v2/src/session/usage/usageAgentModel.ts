@@ -17,6 +17,11 @@ export interface UsageRecordInput {
   readonly source?: AgentLLMRequestSource;
 }
 
+export interface UsageRecordOutcome {
+  readonly firstRecord: boolean;
+  readonly previousRecordedAt?: number;
+}
+
 export class UsageAgentModel extends AgentModel<UsageModelState> {
   private currentTurnId: number | undefined;
   private currentTurn: TokenUsage | undefined;
@@ -27,11 +32,15 @@ export class UsageAgentModel extends AgentModel<UsageModelState> {
       const current = this.state.byModel[event.model];
       this.state.byModel[event.model] =
         current === undefined ? copyUsage(event.usage) : addUsage(current, event.usage);
+      this.state.lastRecordedAt = event.time;
     });
   }
 
-  record(input: UsageRecordInput): Promise<boolean> {
-    const firstRecord = Object.keys(this.state.byModel).length === 0;
+  record(input: UsageRecordInput): Promise<UsageRecordOutcome> {
+    const outcome: UsageRecordOutcome = {
+      firstRecord: Object.keys(this.state.byModel).length === 0,
+      previousRecordedAt: this.state.lastRecordedAt,
+    };
     const usageScope: UsageRecordScope = input.source?.type === 'turn'
       ? 'turn'
       : input.source?.type === 'operation' && input.source.requestKind === 'prompt_prediction'
@@ -60,7 +69,7 @@ export class UsageAgentModel extends AgentModel<UsageModelState> {
     const notified = this.emit(
       new AgentStatusUpdated({ agentId: this.agent.agentId, usage: this.status() }),
     );
-    return recorded.then(() => notified).then(() => firstRecord);
+    return recorded.then(() => notified).then(() => outcome);
   }
 
   status(): UsageStatus {

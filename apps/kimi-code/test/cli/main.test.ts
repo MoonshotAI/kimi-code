@@ -255,29 +255,30 @@ describe('main entry command handling', () => {
 
     expect(exitCode).toBeNull();
     expect(validateOptions).toHaveBeenCalledWith(opts);
-    expect(runUpdatePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', { track: expect.any(Function) });
+    expect(runUpdatePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
+      track: expect.any(Function),
+      configuredChannel: undefined,
+    });
     expect(mocks.runUpdatePreflight.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.runShell.mock.invocationCallOrder[0]!,
     );
     expect(runShell).toHaveBeenCalledWith(opts, '0.0.1-alpha.2');
   });
 
-  it('runs prompt mode without interactive update preflight', async () => {
+  it('runs prompt mode without loading config or running update preflights', async () => {
     const opts: CLIOptions = {
       ...defaultOpts(),
       prompt: 'explain the repo',
     };
     mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'print' });
-    mocks.runUpdatePreflight.mockResolvedValue('continue');
     mocks.runPrompt.mockResolvedValue(void 0);
 
     const exitCode = await runHandleMainCommand(opts);
 
     expect(exitCode).toBeNull();
-    expect(runUpdatePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
-      track: expect.any(Function),
-      isTTY: false,
-    });
+    expect(mocks.harness.getConfig).not.toHaveBeenCalled();
+    expect(mocks.runForcedUpgradePreflight).not.toHaveBeenCalled();
+    expect(runUpdatePreflight).not.toHaveBeenCalled();
     expect(runPrompt).toHaveBeenCalledWith(opts, '0.0.1-alpha.2');
     expect(runShell).not.toHaveBeenCalled();
   });
@@ -364,8 +365,43 @@ describe('main entry command handling', () => {
     expect(exitCode).toBeNull();
     expect(runUpdatePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
       track: expect.any(Function),
+      configuredChannel: undefined,
     });
     expect(runShell).toHaveBeenCalledWith(opts, '0.0.1-alpha.2');
+  });
+
+  it('passes the resolved updateChannel from SDK config into shell preflight and closes the reader harness', async () => {
+    const opts = defaultOpts();
+    mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'shell' });
+    mocks.harness.getConfig.mockResolvedValue({ telemetry: true, updateChannel: 'stable' });
+    mocks.runUpdatePreflight.mockResolvedValue('continue');
+    mocks.runForcedUpgradePreflight.mockResolvedValue('continue');
+
+    await handleMainCommand(opts, '0.0.1-alpha.2');
+
+    expect(runUpdatePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
+      track: expect.any(Function),
+      configuredChannel: 'stable',
+    });
+    expect(mocks.runForcedUpgradePreflight).toHaveBeenCalledWith('0.0.1-alpha.2', {
+      track: expect.any(Function),
+      configuredChannel: 'stable',
+    });
+    expect(mocks.harness.close).toHaveBeenCalled();
+  });
+
+  it('skips update processing when interactive config resolution fails', async () => {
+    const opts = defaultOpts();
+    mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'shell' });
+    mocks.harness.getConfig.mockRejectedValue(new Error('config unavailable'));
+    mocks.runShell.mockResolvedValue(undefined);
+
+    await handleMainCommand(opts, '0.0.1-alpha.2');
+
+    expect(mocks.runForcedUpgradePreflight).not.toHaveBeenCalled();
+    expect(mocks.runUpdatePreflight).not.toHaveBeenCalled();
+    expect(mocks.harness.close).toHaveBeenCalled();
+    expect(mocks.runShell).toHaveBeenCalledWith(opts, '0.0.1-alpha.2');
   });
 
   it('installs crash handlers before parsing CLI arguments', async () => {
@@ -576,18 +612,13 @@ describe('main entry command handling', () => {
     }
   });
 
-  it('strips OSC7577_TOKEN before update preflight and runPrompt in print mode', async () => {
+  it('strips OSC7577_TOKEN before runPrompt in print mode', async () => {
     const previousToken = process.env['OSC7577_TOKEN'];
     process.env['OSC7577_TOKEN'] = 'osc-print-token';
     const opts: CLIOptions = { ...defaultOpts(), prompt: 'explain the repo' };
-    let preflightToken: string | undefined = 'unobserved';
     let promptToken: string | undefined = 'unobserved';
 
     mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'print' });
-    mocks.runUpdatePreflight.mockImplementation(async () => {
-      preflightToken = process.env['OSC7577_TOKEN'];
-      return 'continue';
-    });
     mocks.runPrompt.mockImplementation(async () => {
       promptToken = process.env['OSC7577_TOKEN'];
     });
@@ -602,7 +633,8 @@ describe('main entry command handling', () => {
       await waitForAssertion(() => {
         expect(mocks.runPrompt).toHaveBeenCalledTimes(1);
       });
-      expect(preflightToken).toBeUndefined();
+      expect(mocks.runForcedUpgradePreflight).not.toHaveBeenCalled();
+      expect(mocks.runUpdatePreflight).not.toHaveBeenCalled();
       expect(promptToken).toBeUndefined();
     } finally {
       if (previousToken === undefined) {

@@ -58,7 +58,7 @@ export async function runUpdateDownloadCommand(
   version: string,
   manual: boolean = false,
   intent: InstallIntent = 'upgrade',
-  channel: UpdateChannel = 'stable',
+  channel: UpdateChannel = 'latest',
 ): Promise<number> {
   if (!detectNativeInstall()) {
     process.stderr.write('error: update download is only available in the native build\n');

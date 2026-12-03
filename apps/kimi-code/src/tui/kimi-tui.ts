@@ -47,6 +47,7 @@ import {
 
 import { resolveAdditionalDirs, resolveLaunchPaths } from '#/cli/launch-paths';
 import type { CLIOptions } from '#/cli/options';
+import { signalExitCode } from '#/cli/run-prompt';
 import { MigrationScreenComponent, type MigrationScreenResult } from '#/migration/index';
 import { TuiModePromptController } from '#/tui/controllers/tui-mode-prompt';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
@@ -1424,7 +1425,6 @@ export class KimiTUI {
     if (this.isShuttingDown) return;
     this.isShuttingDown = true;
     this.programResume.clearForExit();
-    this.unregisterSignalHandlers();
     this.aborted = true;
     const removeForceExitListener = this.state.ui.addInputListener((data) => {
       if (!matchesKey(data, Key.ctrl('c'))) return undefined;
@@ -1492,6 +1492,7 @@ export class KimiTUI {
       try {
         this.stopUiForExit();
       } catch {}
+      this.unregisterSignalHandlers();
     }
     if (this.onExit) {
       await this.onExit(exitCode);
@@ -1511,6 +1512,7 @@ export class KimiTUI {
     } catch {
       restoreTerminalModes();
     }
+    this.unregisterSignalHandlers();
     if (this.onExit) {
       void this.onExit(130);
     } else {
@@ -1521,24 +1523,30 @@ export class KimiTUI {
   private registerSignalHandlers(): void {
     this.unregisterSignalHandlers();
 
-    const signals: NodeJS.Signals[] = ['SIGTERM'];
+    const signals: NodeJS.Signals[] = ['SIGTERM', 'SIGINT'];
     if (process.platform !== 'win32') {
       signals.push('SIGHUP');
     }
 
     for (const signal of signals) {
+      const exitCode = signalExitCode(signal);
       const handler = (): void => {
-        this.programResume.preserveForSignal();
-        if (signal === 'SIGHUP') {
-          this.emergencyTerminalExit();
+        if (this.isShuttingDown) {
+          this.emergencyTerminalExit(exitCode);
           return;
         }
-        this.stop(143).then(
+        if (signal === 'SIGINT' && this.state.externalEditorRunning) return;
+        this.programResume.preserveForSignal();
+        if (signal === 'SIGHUP') {
+          this.emergencyTerminalExit(exitCode);
+          return;
+        }
+        this.stop(exitCode).then(
           () => {
-            process.exit(143);
+            process.exit(exitCode);
           },
           () => {
-            this.emergencyTerminalExit(143);
+            this.emergencyTerminalExit(exitCode);
           },
         );
       };

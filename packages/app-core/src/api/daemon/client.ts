@@ -2027,6 +2027,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       experimental: 'experimental',
       telemetry: 'telemetry',
       disableFeedbackSurvey: 'disable_feedback_survey',
+      updateChannel: 'update_channel',
       raw: 'raw',
     };
     for (const [key, value] of Object.entries(patch)) {

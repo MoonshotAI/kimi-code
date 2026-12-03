@@ -161,6 +161,7 @@ function createHarness(deps: HarnessOptions = {}): Harness {
     clearTimer: timers.clearTimer,
     terminalWidth: () => 120,
     terminalHeight: () => 24,
+    telemetryDisabled: () => false,
     ...restDeps,
   });
 

@@ -91,8 +91,9 @@ export interface TurnEndedEvent {
 }
 
 export interface PromptCacheProbeEvent {
-  source: 'fork' | 'compaction';
+  source: 'fork' | 'compaction' | 'resume';
   turn_id?: number;
+  gap_ms?: number;
   provider_type?: string;
   protocol?: string;
   input_tokens?: number;
@@ -832,10 +833,12 @@ export const telemetryEventDefinitions = {
   }),
   prompt_cache_probe: defineAgentTelemetryEvent<PromptCacheProbeEvent>({
     owner: 'kimi-code',
-    comment: 'A fork or compaction request reports the cache usage of its own response.',
+    comment: 'A fork, compaction or resume request reports the cache usage of its own response.',
     properties: {
       source: 'Why a cache hit was expected for this request',
       turn_id: 'Per-agent turn index of the probed request; absent for manual compaction between turns',
+      gap_ms:
+        "Resume only: milliseconds from the end of the agent's last request before the session was loaded to the start of the probed request; absent when that earlier request has no recorded time",
       provider_type: 'Provider protocol type',
       protocol: 'Request protocol',
       input_tokens:

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach, onTestFinished } from 'vitest';
 import { createServer } from 'node:http';
 import { connect, type AddressInfo, type Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
@@ -98,11 +98,22 @@ import { browserAgentControl, browserSubagentControl } from '../../../src/main/b
 import { desktopServerSecret } from '../../../src/main/server/server-auth';
 
 describe('startDesktopServer', () => {
-  function core() {
-    return { accessor: { get: () => ({ ready: Promise.resolve(), shellPath: 'C:\\Git\\bin\\bash.exe' }) } };
+  function core(killTrackedProcessesSync = vi.fn()) {
+    return { accessor: { get: () => ({ ready: Promise.resolve(), shellPath: 'C:\\Git\\bin\\bash.exe', killTrackedProcessesSync }) } };
   }
 
+  let exitListenersBefore: NodeJS.ExitListener[] = [];
+
+  function addedExitListeners(): NodeJS.ExitListener[] {
+    return process.listeners('exit').filter(listener => !exitListenersBefore.includes(listener));
+  }
+
+  afterEach(() => {
+    for (const listener of addedExitListeners()) process.off('exit', listener);
+  });
+
   beforeEach(() => {
+    exitListenersBefore = process.listeners('exit');
     vi.mocked(logWindowsBashSelection).mockClear();
     registerDialogCleanupMock.mockReset().mockReturnValue({ dispose: registrationDisposeMock });
     registrationDisposeMock.mockReset();
@@ -394,6 +405,57 @@ describe('startDesktopServer', () => {
     expect(telemetryShutdown.mock.invocationCallOrder[0]).toBeLessThan(
       close.mock.invocationCallOrder[0]!,
     );
+  });
+
+  it('kills the tracked child processes on demand and leaves the process exit sweep to the engine', async () => {
+    const killTrackedProcessesSync = vi.fn();
+    startServerMock.mockResolvedValue({
+      host: '127.0.0.1',
+      port: 54321,
+      core: core(killTrackedProcessesSync),
+      close: vi.fn().mockResolvedValue(undefined),
+    });
+
+    const handle = await startDesktopServer({});
+    expect(addedExitListeners()).toHaveLength(0);
+    expect(killTrackedProcessesSync).not.toHaveBeenCalled();
+
+    handle.killChildProcessesSync();
+    expect(killTrackedProcessesSync).toHaveBeenCalledOnce();
+  });
+
+  it('sweeps the tracked child processes once close settles, even when the server close fails', async () => {
+    const killTrackedProcessesSync = vi.fn();
+    const close = vi.fn().mockRejectedValue(new Error('close failure'));
+    startServerMock.mockResolvedValue({
+      host: '127.0.0.1',
+      port: 54321,
+      core: core(killTrackedProcessesSync),
+      close,
+    });
+
+    const handle = await startDesktopServer({});
+    await expect(handle.close()).rejects.toThrow('Server cleanup failed');
+
+    expect(killTrackedProcessesSync).toHaveBeenCalledOnce();
+    expect(killTrackedProcessesSync.mock.invocationCallOrder[0]).toBeGreaterThan(close.mock.invocationCallOrder[0]!);
+  });
+
+  it('does not sweep the tracked child processes while the server close is still running', async () => {
+    const killTrackedProcessesSync = vi.fn();
+    const close = vi.fn(() => new Promise<void>(() => {}));
+    startServerMock.mockResolvedValue({
+      host: '127.0.0.1',
+      port: 54321,
+      core: core(killTrackedProcessesSync),
+      close,
+    });
+
+    const handle = await startDesktopServer({});
+    void handle.close();
+    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+
+    expect(killTrackedProcessesSync).not.toHaveBeenCalled();
   });
 
   it('forwards recoverHosts to the embedded server hostBridges', async () => {

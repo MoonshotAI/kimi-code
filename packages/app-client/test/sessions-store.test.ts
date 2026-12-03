@@ -24,7 +24,7 @@ beforeEach(() => {
   const store = sessionsStore();
   store.setSessions([]);
   store.setActiveSessionId(undefined);
-  store.unpinSessions([...store.pinnedSessionIds]);
+  store.setPinnedSessionIds([]);
 });
 
 describe('sessionsStore (mutation funnel)', () => {
@@ -84,36 +84,16 @@ describe('sessionsStore (mutation funnel)', () => {
   });
 });
 
-describe('sessionsStore (pins)', () => {
-  it('pins to the end of the section and persists', () => {
+describe('sessionsStore (pinnedSessionIds)', () => {
+  it('replaces pinned session ids and persists them', () => {
     const store = sessionsStore();
-    store.pinSession('a');
-    store.pinSession('b');
+    store.setPinnedSessionIds(['a', 'b']);
     expect(store.pinnedSessionIds).toEqual(['a', 'b']);
     expect(loadPinnedSessions()).toEqual(['a', 'b']);
-  });
 
-  it('pinning twice is a no-op', () => {
-    const store = sessionsStore();
-    store.pinSession('a');
-    store.pinSession('a');
-    expect(store.pinnedSessionIds).toEqual(['a']);
-  });
-
-  it('unpins singly, in batch, and via toggle', () => {
-    const store = sessionsStore();
-    store.pinSession('a');
-    store.pinSession('b');
-    store.pinSession('c');
-    store.unpinSession('b');
-    expect(store.pinnedSessionIds).toEqual(['a', 'c']);
-    store.unpinSessions(['a', 'missing']);
-    expect(store.pinnedSessionIds).toEqual(['c']);
-    store.togglePinSession('c');
-    expect(store.pinnedSessionIds).toEqual([]);
-    store.togglePinSession('a');
-    expect(store.pinnedSessionIds).toEqual(['a']);
-    expect(loadPinnedSessions()).toEqual(['a']);
+    store.setPinnedSessionIds(['b']);
+    expect(store.pinnedSessionIds).toEqual(['b']);
+    expect(loadPinnedSessions()).toEqual(['b']);
   });
 });
 

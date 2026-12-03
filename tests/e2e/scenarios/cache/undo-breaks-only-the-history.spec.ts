@@ -25,7 +25,7 @@ scenario(
     await product.expectComposer(question);
     await product.expectReply('Hello there.');
 
-    model.expectCacheBreak(UNDO, { at: 'history' });
+    model.expectCacheBreak(UNDO, { at: 'history', keepsBefore: question });
     await product.submit(question);
     await product.waitIdle();
     await product.expectReply('It still says alpha.');

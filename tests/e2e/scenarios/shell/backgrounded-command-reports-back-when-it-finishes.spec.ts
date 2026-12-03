@@ -8,7 +8,7 @@ scenario(
   async ({ product, model, workspace }) => {
     const command = "printf 'rea%s\\n' dy; while [ ! -f gate.txt ]; do sleep 0.1; done; printf 'don%s\\n' e";
     const description = 'Run the slow build';
-    model.script(bash({ command, description }), say('The build runs in the background.'), held('notified', say('The build finished.')));
+    model.script(bash({ command, description }), say('The build runs in the background.'), held('notified', say('The build finished.')), say('The build is done.'));
 
     await product.send('Run the slow build.');
     await product.approve();
@@ -33,5 +33,10 @@ scenario(
     await product.restart();
     await product.expectReply('The build finished.');
     expect(model.requests('main')).toHaveLength(3);
+
+    await product.send('Is the build done?');
+    await product.waitIdle();
+    await product.expectReply('The build is done.');
+    expect(model.requests('main')).toHaveLength(4);
   },
 );

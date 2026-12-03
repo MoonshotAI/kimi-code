@@ -10,6 +10,9 @@ import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { configStore } from '../src/stores/config';
 import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList';
 import { sessionsStore } from '../src/stores/sessions';
+import { useWorkspaceFiles } from '../src/composables/useWorkspaceFiles';
+
+const { loadFileTreeChildren, observeSessionMoves } = useWorkspaceFiles();
 
 function makeSession(id: string, updatedAt: string): AppSession {
   return { id, title: `Session ${id}`, createdAt: updatedAt, updatedAt, cwd: '/workspace' } as AppSession;
@@ -525,6 +528,7 @@ describe('session directories after a project moves', () => {
   const listDirectory = vi.fn();
   const getGitStatus = vi.fn();
   const setWorkspacePrimary = vi.fn();
+  let stopObserving: (() => void) | undefined;
 
   function project(root: string, extra: Partial<AppWorkspace> = {}): AppWorkspace {
     return { id: 'wm_m', root, name: 'M', kind: 'managed', additionalDirs: ['/m1', '/m2'].filter((dir) => dir !== root), sessionCount: 3, ...extra };
@@ -546,6 +550,7 @@ describe('session directories after a project moves', () => {
 
   beforeEach(() => {
     sessionListStore();
+    stopObserving = observeSessionMoves();
     listDirectory.mockReset().mockResolvedValue({ items: [], truncated: false });
     getGitStatus.mockReset().mockResolvedValue({ pullRequest: null });
     setWorkspacePrimary.mockReset().mockImplementation(async (_id: string, path: string) => project(path));
@@ -564,6 +569,8 @@ describe('session directories after a project moves', () => {
   });
 
   afterEach(() => {
+    stopObserving?.();
+    stopObserving = undefined;
     for (const id of Object.keys(filesStore().fileTreeBySession)) filesStore().clearSessionFileTree(id);
     sessionsStore().setActiveSessionId(undefined);
     sessionsStore().setSessions([]);
@@ -587,7 +594,7 @@ describe('session directories after a project moves', () => {
   it('reads the files of moved sessions again and keeps those of the others', async () => {
     listDirectory.mockResolvedValue({ items: [{ path: 'm1.txt', name: 'm1.txt', kind: 'file' }], truncated: false });
     sessionsStore().setSessions([row('follows', '/m1'), row('also-follows', '/m1'), row('worktree', '/m1-wt')]);
-    for (const id of ['follows', 'also-follows', 'worktree']) await filesStore().loadFileTreeChildren(id, '.');
+    for (const id of ['follows', 'also-follows', 'worktree']) await loadFileTreeChildren(id, '.');
     listDirectory.mockReset().mockResolvedValue({ items: [{ path: 'm2.txt', name: 'm2.txt', kind: 'file' }], truncated: false });
     await moveProject('/m2');
 
@@ -609,7 +616,7 @@ describe('session directories after a project moves', () => {
       const name = `${serverDir.slice(1)}.txt`;
       return new Promise((resolve) => answers.push(() => resolve({ items: [{ path: name, name, kind: 'file' }], truncated: false })));
     });
-    const oldListing = filesStore().loadFileTreeChildren('follows', '.');
+    const oldListing = loadFileTreeChildren('follows', '.');
     serverDir = '/m2';
     await move();
     await nextTick();

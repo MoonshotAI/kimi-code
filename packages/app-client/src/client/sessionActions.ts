@@ -14,6 +14,7 @@ import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionRatingStore } from '../stores/sessionRating';
 import { sessionsStore } from '../stores/sessions';
 import { warningsStore } from '../stores/warnings';
+import { useWarningActions } from '../composables/useWarningActions';
 
 export type CompactRequestResult = 'sent' | 'queued' | 'duplicate' | 'compacting';
 
@@ -28,6 +29,7 @@ export interface SessionActionsDeps {
 }
 
 export function createSessionActions(deps: SessionActionsDeps) {
+  const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
   let exportInFlight = false;
 
   async function exportSession(targetSessionId?: string): Promise<boolean> {
@@ -36,7 +38,7 @@ export function createSessionActions(deps: SessionActionsDeps) {
     if (!sessionId) {
       const message = t('commands.export.noSession');
       traceKeyEvent('export:failed', { status: 'no-session' });
-      warningsStore().pushOperationFailure('exportSession', new Error(message), { message });
+      pushOperationFailure('exportSession', new Error(message), { message });
       return false;
     }
     exportInFlight = true;
@@ -94,7 +96,7 @@ export function createSessionActions(deps: SessionActionsDeps) {
         phase: typeof failure?.phase === 'string' ? failure.phase : undefined,
         httpStatus: typeof failure?.status === 'number' ? failure.status : undefined,
       });
-      warningsStore().pushOperationFailure('exportSession', error, {
+      pushOperationFailure('exportSession', error, {
         sessionId,
         ...(isDaemonApiError(error) && error.code === SESSION_EXPORT_TOO_LARGE_CODE
           ? { message: t('commands.export.tooLarge', { sessionId }) }
@@ -129,7 +131,7 @@ export function createSessionActions(deps: SessionActionsDeps) {
         store.settleCompactStart(sid);
         hooks?.onRequestRejected?.(err);
         if (isSessionOccupiedError(err)) return;
-        warningsStore().pushOperationFailure('compact', err, { sessionId: sid });
+        pushOperationFailure('compact', err, { sessionId: sid });
       },
     );
     return 'sent';
@@ -146,14 +148,14 @@ export function createSessionActions(deps: SessionActionsDeps) {
       try {
         await notifySessionForked(sid, forked.id);
       } catch (error) {
-        warningsStore().pushOperationFailure('fork', error, {
+        pushOperationFailure('fork', error, {
           sessionId: forked.id,
           message: t('browser.forkTabsFailed'),
         });
       }
       await deps.selectSession(forked.id, { skipTrack: true });
     } catch (err) {
-      warningsStore().pushOperationFailure('fork', err, { sessionId: sid });
+      pushOperationFailure('fork', err, { sessionId: sid });
     } finally {
       delete sessionRuntimeStore().forkInFlightBySession[sid];
     }
@@ -180,7 +182,7 @@ export function createSessionActions(deps: SessionActionsDeps) {
     } catch (err) {
       if (isSessionOccupiedError(err)) return null;
       if (notifySessionStale(err, 'operation')) return null;
-      warningsStore().pushOperationFailure('undo', err, { sessionId: sid });
+      pushOperationFailure('undo', err, { sessionId: sid });
       return null;
     }
   }
@@ -191,7 +193,7 @@ export function createSessionActions(deps: SessionActionsDeps) {
     const target = sessionsStore().sessions.find((session) => session.id === sid);
     if (target?.archived === true) {
       track('session_reload_result', { result: 'archived' });
-      warningsStore().pushOperationFailure('reloadSession', new Error(t('commands.reload.archived')), {
+      pushOperationFailure('reloadSession', new Error(t('commands.reload.archived')), {
         sessionId: sid,
         message: t('commands.reload.archived'),
       });
@@ -220,14 +222,14 @@ export function createSessionActions(deps: SessionActionsDeps) {
       deps.upsertSessionSorted(merged);
       await modelsStore().loadSkillsForSession(sid).catch(() => {
       });
-      warningsStore().refreshSessionWarnings(sid);
+      refreshSessionWarnings(sid);
       warningsStore().pushWarning({ severity: 'success', title: t('header.sessionReloaded') });
       track('session_reload_result', { result: 'success' });
       return true;
     } catch (err) {
       const busy = isDaemonApiError(err) && err.code === SESSION_BUSY_CODE;
       track('session_reload_result', { result: busy ? 'busy' : 'error' });
-      warningsStore().pushOperationFailure('reloadSession', err, {
+      pushOperationFailure('reloadSession', err, {
         sessionId: sid,
         ...(busy ? { message: t('commands.reload.busy') } : {}),
       });

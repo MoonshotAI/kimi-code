@@ -46,5 +46,7 @@ export interface UsageRecordedContext {
   readonly usage: Readonly<TokenUsage>;
   readonly usageReported: boolean;
   readonly source?: AgentLLMRequestSource;
+  readonly requestStartedAt?: number;
   readonly firstRecord: boolean;
+  readonly previousRecordedAt?: number;
 }

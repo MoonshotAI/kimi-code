@@ -2,10 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { initClientApi, resetClientApi } from '../../../../packages/app-client/src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../../packages/app-client/src/client/deps';
-import { warningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { setWorkspacesHooks, warningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { useWarningActions } from '../../../../packages/app-client/src/composables/useWarningActions';
 
+const { pushOperationFailure } = useWarningActions();
 
 beforeEach(() => {
+  setWorkspacesHooks({
+    selectSession: vi.fn(async () => {}),
+    writeSessionUrl: vi.fn(),
+    setMainView: vi.fn(),
+    setSessionLoading: vi.fn(),
+    setActiveSessionId: vi.fn(),
+    refreshWorkspaceSkills: vi.fn(),
+    pushOperationFailure,
+  });
   setKimiClientDeps({ t: (key) => key });
   const store = workspacesStore();
   store.removeWorkspaceEntries('ws/1', '/repo/ws1');
@@ -18,6 +29,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setWorkspacesHooks(null);
   warningsStore().resetWarnings();
   resetClientApi();
   resetKimiClientDeps();
@@ -69,6 +81,35 @@ describe('workspacesStore workspace trust', () => {
     await pending;
 
     expect(store.trustByWorkspaceId['ws/1']).toBeUndefined();
+  });
+
+  it('still notifies an identical retry once the failure reporter is installed', async () => {
+    const failure = Object.assign(new Error('trust storage unavailable'), {
+      name: 'DaemonApiError',
+      code: 50001,
+      requestId: 'req-trust-read',
+    });
+    const getWorkspaceTrust = vi.fn().mockRejectedValue(failure);
+    initClientApi({ getWorkspaceTrust } as never);
+    const store = workspacesStore();
+    setWorkspacesHooks(null);
+
+    const beforeInstall = await store.ensureWorkspaceTrust('ws/1');
+    expect(beforeInstall.status).toBe('error');
+    expect(warningsStore().warnings).toHaveLength(0);
+
+    setWorkspacesHooks({
+      selectSession: vi.fn(async () => {}),
+      writeSessionUrl: vi.fn(),
+      setMainView: vi.fn(),
+      setSessionLoading: vi.fn(),
+      setActiveSessionId: vi.fn(),
+      refreshWorkspaceSkills: vi.fn(),
+      pushOperationFailure,
+    });
+    const afterInstall = await store.ensureWorkspaceTrust('ws/1');
+    expect(afterInstall.status).toBe('error');
+    expect(warningsStore().warnings).toHaveLength(1);
   });
 
   it('returns the original read error, dedupes its toast, and allows a later retry', async () => {

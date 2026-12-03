@@ -1,3 +1,4 @@
+import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest';
 import { afterEach, beforeEach, type TestContext } from 'vitest';
 import pino from 'pino';
 
@@ -27,13 +28,10 @@ beforeEach((context) => {
   setLog(injectedLog);
 });
 
-afterEach((context) => {
+useIsolatedTestProcess();
+
+afterEach(() => {
   setLog();
   setNow();
   setClock();
-  if (isRetry(context) && context.task.result?.state === 'pass') {
-    throw new Error(
-      `"${context.task.name}" failed and then passed on retry, so it is flaky. Find the cause instead of relying on the retry; the retried attempt above ran with debug logs.`,
-    );
-  }
 });

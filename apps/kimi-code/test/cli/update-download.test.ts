@@ -160,7 +160,7 @@ describe('runUpdateDownloadCommand', () => {
     mocks.readUpdateInstallLockVersion.mockResolvedValue('2.3.3-canary.20261028012345-0123456');
     mocks.readStagedNativeUpdate.mockResolvedValue({
       version: '2.3.3-canary.20261028012345-0123456',
-      channel: 'stable',
+      channel: 'latest',
       sha256: STAGED_HASH,
     });
 
@@ -176,7 +176,7 @@ describe('runUpdateDownloadCommand', () => {
   it('waits for and adopts the result when another instance downloads the same version', async () => {
     mocks.tryAcquireUpdateInstallLock.mockResolvedValue(null);
     mocks.readUpdateInstallLockVersion.mockResolvedValue('0.7.0');
-    mocks.readStagedNativeUpdate.mockResolvedValue({ version: '0.7.0', channel: 'stable', sha256: STAGED_HASH });
+    mocks.readStagedNativeUpdate.mockResolvedValue({ version: '0.7.0', channel: 'latest', sha256: STAGED_HASH });
     const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     await expect(runUpdateDownloadCommand('0.7.0')).resolves.toBe(0);
     expect(mocks.stageNativeUpdate).not.toHaveBeenCalled();
@@ -187,7 +187,7 @@ describe('runUpdateDownloadCommand', () => {
   it('promotes the adopted stage to manual when an explicit upgrade waited for it', async () => {
     mocks.tryAcquireUpdateInstallLock.mockResolvedValue(null);
     mocks.readUpdateInstallLockVersion.mockResolvedValue('0.7.0');
-    mocks.readStagedNativeUpdate.mockResolvedValue({ version: '0.7.0', channel: 'stable', sha256: STAGED_HASH });
+    mocks.readStagedNativeUpdate.mockResolvedValue({ version: '0.7.0', channel: 'latest', sha256: STAGED_HASH });
     vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     await expect(runUpdateDownloadCommand('0.7.0', true)).resolves.toBe(0);
     expect(mocks.stageNativeUpdate).not.toHaveBeenCalled();
@@ -197,7 +197,7 @@ describe('runUpdateDownloadCommand', () => {
   it('keeps waiting until the manual promotion is confirmed persisted', async () => {
     mocks.tryAcquireUpdateInstallLock.mockResolvedValue(null);
     mocks.readUpdateInstallLockVersion.mockResolvedValue('0.7.0');
-    mocks.readStagedNativeUpdate.mockResolvedValue({ version: '0.7.0', channel: 'stable', sha256: STAGED_HASH });
+    mocks.readStagedNativeUpdate.mockResolvedValue({ version: '0.7.0', channel: 'latest', sha256: STAGED_HASH });
     mocks.promoteStagedUpdateToManual
       .mockResolvedValueOnce(false)
       .mockResolvedValueOnce(true);
@@ -210,7 +210,7 @@ describe('runUpdateDownloadCommand', () => {
   it('waits instead of adopting when the recorded payload fails the checksum', async () => {
     mocks.tryAcquireUpdateInstallLock.mockResolvedValue(null);
     mocks.readUpdateInstallLockVersion.mockResolvedValue('0.7.0');
-    mocks.readStagedNativeUpdate.mockResolvedValue({ version: '0.7.0', channel: 'stable', sha256: STAGED_HASH });
+    mocks.readStagedNativeUpdate.mockResolvedValue({ version: '0.7.0', channel: 'latest', sha256: STAGED_HASH });
     mocks.hashFileSha256.mockResolvedValueOnce('corrupt').mockResolvedValue(STAGED_HASH);
     vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     await expect(runUpdateDownloadCommand('0.7.0')).resolves.toBe(0);
@@ -224,7 +224,7 @@ describe('runUpdateDownloadCommand', () => {
       .mockResolvedValueOnce(null)
       .mockResolvedValue({ filePath: '/tmp/install.lock', release });
     mocks.readUpdateInstallLockVersion.mockResolvedValueOnce('0.7.0');
-    mocks.readStagedNativeUpdate.mockResolvedValue({ version: '0.7.0', channel: 'stable', sha256: STAGED_HASH });
+    mocks.readStagedNativeUpdate.mockResolvedValue({ version: '0.7.0', channel: 'latest', sha256: STAGED_HASH });
     mocks.hashFileSha256.mockResolvedValue('corrupt');
     await expect(runUpdateDownloadCommand('0.7.0')).resolves.toBe(0);
     expect(mocks.stageNativeUpdate).toHaveBeenCalledWith(
