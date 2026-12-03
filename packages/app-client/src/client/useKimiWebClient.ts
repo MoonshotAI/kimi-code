@@ -113,6 +113,7 @@ import { usePinnedOrdering } from '../composables/usePinnedOrdering';
 import { useSessionInfo } from '../composables/useSessionInfo';
 import { useTaskActions } from '../composables/useTaskActions';
 import { useWarningActions } from '../composables/useWarningActions';
+import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
 import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
@@ -137,7 +138,6 @@ import { setUiPreferencesHooks, uiPreferencesStore } from '../stores/uiPreferenc
 import { hostsStore, setHostsHooks } from '../stores/hosts';
 import { tasksStore } from '../stores/tasks';
 import { agentStatesStore } from '../stores/agentStates';
-import { setFilesHooks } from '../stores/files';
 import { authStore, setAuthHooks } from '../stores/auth';
 import { computeGateVerdict, mapDaemonAuthError, AUTH_MODEL_NOT_RESOLVED_CODE, type ChatGateInput, type ChatGateVerdict } from '../lib/chatGate';
 import { permissionsStore } from '../stores/permissions';
@@ -523,6 +523,20 @@ const { respondApproval, respondQuestion, dismissQuestion } = useApprovalActions
 const { cancelTask, detachTask } = useTaskActions();
 const { refresh: refreshSessionInfo } = useSessionInfo();
 const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
+const {
+  loadGitStatus,
+  refreshFileTree,
+  observeSessionMoves,
+  searchFiles,
+  readHostFileContent,
+  readWorkspaceFileBlob,
+  probeWorkspacePath,
+  getFileDownloadUrl,
+  openWorkspaceFile,
+  revealWorkspaceFile,
+  resolveImageUrl,
+} = useWorkspaceFiles();
+observeSessionMoves();
 const {
   pinSession,
   unpinSession,
@@ -1308,13 +1322,13 @@ function refreshActiveHostWorkspace(hostId: string): void {
   if (hasFailedSkillsRefresh(workspace)) refreshSkillsForRoots(workspace);
   const sid = rawState.activeSessionId;
   if (sid !== undefined) {
-    void filesStore().loadGitStatus(sid, sessionReadScope.options(sid));
-    if (filesStore().fileTreeBySession[sid] !== undefined) void filesStore().refreshFileTree(sid);
+    void loadGitStatus(sid, sessionReadScope.options(sid));
+    if (filesStore().fileTreeBySession[sid] !== undefined) void refreshFileTree(sid);
     return;
   }
   const treeKey = `workspace:${workspace.root}`;
   if (filesStore().fileTreeBySession[treeKey] !== undefined) {
-    void filesStore().refreshFileTree(treeKey, { workspaceId: workspace.id, root: workspace.root });
+    void refreshFileTree(treeKey, { workspaceId: workspace.id, root: workspace.root });
   }
 }
 
@@ -3131,7 +3145,7 @@ function reloadSessionDirectoryViews(id: string): void {
     ? sessionReadScope.options(id)
     : sessionReadScope.offscreenOptions(id);
   filesStore().clearSessionFileTree(id);
-  void filesStore().loadGitStatus(id, readOptions);
+  void loadGitStatus(id, readOptions);
   void refreshSessionInfo(id, readOptions);
 }
 
@@ -3186,7 +3200,6 @@ const workspaceBoot = createWorkspaceBoot(rawState, {
 const { confirm } = useConfirmDialog();
 configureWorkspaceHooks(persistSessionProfile);
 const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
-setFilesHooks({ pushOperationFailure });
 setConfigHooks({
   pushOperationFailure,
   pushConfigWarnings: warningsStore().pushConfigWarnings,
@@ -3532,13 +3545,13 @@ function onMainTurnEnd(
   const readOptions = sid === rawState.activeSessionId
     ? sessionReadScope.options(sid)
     : sessionReadScope.offscreenOptions(sid);
-  void filesStore().loadGitStatus(sid, readOptions);
+  void loadGitStatus(sid, readOptions);
   void refreshSessionInfo(sid, readOptions);
   refreshSessionWarnings(sid, readOptions);
   void modelsStore().loadSkillsForSession(sid, readOptions);
   if (sid === rawState.activeSessionId) {
     const diffRoot = filesStore().selectedDiffRoot;
-    if (diffRoot !== undefined) void filesStore().loadGitStatus(sid, { ...readOptions, root: diffRoot });
+    if (diffRoot !== undefined) void loadGitStatus(sid, { ...readOptions, root: diffRoot });
     if (status === 'idle' && !goalActive && isWindowHidden()) {
       sessionViewsStore().markUnread(sid);
     }
@@ -3933,19 +3946,19 @@ export function useKimiWebClient() {
 
     unqueue: promptPipeline.unqueue,
     reorderQueue: promptPipeline.reorderQueue,
-    searchFiles: filesStore().searchFiles,
-    loadGitStatus: filesStore().loadGitStatus,
+    searchFiles,
+    loadGitStatus,
     loadFileDiff: filesStore().loadFileDiff,
     clearFileDiff: filesStore().clearFileDiff,
 
     readFileContent: filesStore().readFileContent,
-    readHostFileContent: filesStore().readHostFileContent,
-    readWorkspaceFileBlob: filesStore().readWorkspaceFileBlob,
-    probeWorkspacePath: filesStore().probeWorkspacePath,
-    getFileDownloadUrl: filesStore().getFileDownloadUrl,
-    openWorkspaceFile: filesStore().openWorkspaceFile,
-    revealWorkspaceFile: filesStore().revealWorkspaceFile,
-    resolveImageUrl: filesStore().resolveImageUrl,
+    readHostFileContent,
+    readWorkspaceFileBlob,
+    probeWorkspacePath,
+    getFileDownloadUrl,
+    openWorkspaceFile,
+    revealWorkspaceFile,
+    resolveImageUrl,
 
     loadModels: modelProvider.loadModels,
     loadProviders: modelProvider.loadProviders,

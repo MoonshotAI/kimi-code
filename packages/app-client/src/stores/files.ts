@@ -1,37 +1,20 @@
-
-import { getClientApi, getDeviceApi } from '../client/api';
-import { ref, watch } from 'vue';
+import { getClientApi } from '../client/api';
+import { ref } from 'vue';
 import { defineStore } from 'pinia';
 import { isDaemonApiError } from '@moonshot-ai/app-core/api';
-import type { AppSession, FsEntry, KimiWebApi, ReadRequestOptions } from '@moonshot-ai/app-core/api';
-import { isAbsoluteLocalPath, logWarn, pathRelativeTo, resolveLocalPath, workspaceRootKey } from '@moonshot-ai/app-core/lib';
+import type { FsEntry } from '@moonshot-ai/app-core/api';
+import { logWarn, resolveLocalPath } from '@moonshot-ai/app-core/lib';
 import { parseDiff, type DiffViewLine } from '@moonshot-ai/app-core/client';
 import { buildFullDiffTexts, type DiffFullTexts } from '@moonshot-ai/app-core/client';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import type { GitStatusEntry } from '../client/types';
-import type { FileSearch } from '../composables/useMentionMenu';
-import { track, type OperationFailureReporter } from '../contracts';
+import { track } from '../contracts';
 import { sessionsStore } from './sessions';
-import { workspacesStore } from './workspaces';
 import { clientPinia } from './pinia';
 
 const FS_PATH_NOT_FOUND_CODE = 40409;
 const FS_TOO_LARGE_CODE = 41302;
-const IMAGE_READ_MAX_BYTES = 10_485_760;
 const WORKSPACE_READ_MAX_BYTES = 10_485_760;
-
-export interface FilesHooks {
-  pushOperationFailure: OperationFailureReporter;
-}
-
-let filesHooks: FilesHooks | null = null;
-
-export function setFilesHooks(next: FilesHooks | null): void {
-  filesHooks = next;
-}
-
-type SuggestRequest = [input: { query: string; limit: number }, options: { signal?: AbortSignal }];
-type SuggestResult = Awaited<ReturnType<KimiWebApi['suggestFiles']>>;
 
 export interface FileTreeWorkspaceScope {
   workspaceId?: string;
@@ -52,19 +35,6 @@ function emptyFileTreeSessionState(): FileTreeSessionState {
     expanded: Object.create(null) as Record<string, boolean>,
     failed: Object.create(null) as Record<string, boolean>,
   };
-}
-
-function toSessionPullRequest(
-  pr: { number: number; state: string; url: string } | null,
-): AppSession['pullRequest'] {
-  if (!pr) return null;
-  if (pr.state !== 'open' && pr.state !== 'closed' && pr.state !== 'merged') return null;
-  return { number: pr.number, state: pr.state, url: pr.url };
-}
-
-function samePullRequest(a: AppSession['pullRequest'], b: AppSession['pullRequest']): boolean {
-  if (a == null || b == null) return a == null && b == null;
-  return a.number === b.number && a.state === b.state && a.url === b.url;
 }
 
 export const useFilesStore = defineStore('kimi.files', () => {
@@ -125,20 +95,6 @@ export const useFilesStore = defineStore('kimi.files', () => {
       }
       return null;
     }
-  }
-
-  async function readWorkspaceFileBlob(path: string, opts?: { prefixBytes?: number }): Promise<Blob | null> {
-    const sid = sessionsStore().activeSessionId;
-    if (sid) {
-      return getClientApi().downloadSessionFile(sid, path, {
-        prefixBytes: opts?.prefixBytes,
-        allowExternalSymlinks: true,
-      });
-    }
-    const workspace = workspacesStore().visibleWorkspace;
-    if (!workspace?.root) return null;
-    const absolutePath = isAbsoluteLocalPath(path) ? path : `${workspace.root.replace(/[\\/]+$/, '')}/${path}`;
-    return getDeviceApi(workspace.hostId).downloadHostFile(absolutePath, opts);
   }
 
   let fileDiffAbortController: AbortController | undefined;
@@ -225,31 +181,22 @@ export const useFilesStore = defineStore('kimi.files', () => {
     fileDiffLoadedKey.value = null;
   }
 
-  async function loadGitStatus(sessionId: string, options?: ReadRequestOptions & { root?: string }): Promise<void> {
-    if (options?.signal?.aborted) return;
-    const root = options?.root;
-    const requestKey = root === undefined ? undefined : `${sessionId}\0${root}`;
-    const requestSeq = requestKey === undefined ? 0 : (gitStatusRequestSeqBySessionRoot.get(requestKey) ?? 0) + 1;
-    if (requestKey !== undefined) gitStatusRequestSeqBySessionRoot.set(requestKey, requestSeq);
-    try {
-      const api = getClientApi();
-      const result = await (options === undefined
-        ? api.getGitStatus(sessionId)
-        : options.root === undefined
-          ? api.getGitStatus(sessionId, undefined, options)
-          : api.getGitStatus(sessionId, { root: options.root }, options));
-      if (options?.signal?.aborted) return;
-      if (requestKey !== undefined && gitStatusRequestSeqBySessionRoot.get(requestKey) !== requestSeq) return;
-      if (options?.root !== undefined) {
-        gitStatusBySessionRoot.value[sessionId] = { ...gitStatusBySessionRoot.value[sessionId], [options.root]: result };
-        return;
-      }
-      gitStatusBySession.value[sessionId] = result;
-      const pr = toSessionPullRequest(result.pullRequest);
-      sessionsStore().updateSession(sessionId, (s) =>
-        samePullRequest(s.pullRequest, pr) ? s : { ...s, pullRequest: pr },
-      );
-    } catch {}
+  function nextGitStatusRequestSeq(requestKey: string): number {
+    const next = (gitStatusRequestSeqBySessionRoot.get(requestKey) ?? 0) + 1;
+    gitStatusRequestSeqBySessionRoot.set(requestKey, next);
+    return next;
+  }
+
+  function isGitStatusRequestCurrent(requestKey: string, requestSeq: number): boolean {
+    return gitStatusRequestSeqBySessionRoot.get(requestKey) === requestSeq;
+  }
+
+  function setSessionGitStatus(sessionId: string, status: GitStatusEntry): void {
+    gitStatusBySession.value[sessionId] = status;
+  }
+
+  function setSessionRootGitStatus(sessionId: string, root: string, status: GitStatusEntry): void {
+    gitStatusBySessionRoot.value[sessionId] = { ...gitStatusBySessionRoot.value[sessionId], [root]: status };
   }
 
   function gitStatusForRoot(sessionId: string, root: string): GitStatusEntry | undefined {
@@ -286,74 +233,76 @@ export const useFilesStore = defineStore('kimi.files', () => {
     return fileTreeBySession.value[sid]!;
   }
 
-  async function loadFileTreeChildren(sessionId: string, path: string, workspace?: FileTreeWorkspaceScope): Promise<void> {
-    const state = fileTreeState(sessionId);
-    if (state.loading[path]) return;
-    const key = `${sessionId}:${path}`;
+  function isFileTreeLoading(sid: string, path: string): boolean {
+    return fileTreeBySession.value[sid]?.loading[path] === true;
+  }
+
+  function nextFileTreeSeq(key: string): number {
     const seq = (fileTreeSeqs.get(key) ?? 0) + 1;
     fileTreeSeqs.set(key, seq);
+    return seq;
+  }
+
+  function isFileTreeSeqCurrent(sid: string, key: string, seq: number): boolean {
+    return fileTreeSeqs.get(key) === seq && fileTreeBySession.value[sid] !== undefined;
+  }
+
+  function beginFileTreeLoad(sid: string, path: string): void {
+    const state = fileTreeState(sid);
     state.loading[path] = true;
     state.failed[path] = false;
-    try {
-      const api = getClientApi();
-      let items: FsEntry[];
-      if (workspace === undefined) {
-        const result = await api.listDirectory(sessionId, {
-          path,
-          showHidden: true,
-          allowIgnoredGlobs: ['.tmp', '.tmp/**'],
-          allowExternalSymlinks: true,
-        });
-        items = result.items;
-      } else {
-        const result = await api.listWorkspaceDirectory(workspace.workspaceId ?? workspace.root, {
-          path,
-          showHidden: true,
-          allowIgnoredGlobs: ['.tmp', '.tmp/**'],
-          allowExternalSymlinks: true,
-        });
-        items = result.items;
-      }
-      const current = fileTreeBySession.value[sessionId];
-      if (fileTreeSeqs.get(key) !== seq || current === undefined) return;
-      current.children[path] = items;
-    } catch (err) {
-      const current = fileTreeBySession.value[sessionId];
-      if (fileTreeSeqs.get(key) !== seq || current === undefined) return;
-      logWarn('[kimi-code] loadFileTreeChildren failed for', path, err);
-      current.failed[path] = true;
-    } finally {
-      const current = fileTreeBySession.value[sessionId];
-      if (fileTreeSeqs.get(key) === seq && current !== undefined) {
-        current.loading[path] = false;
-      }
-    }
   }
 
-  async function toggleFileTreeDir(sessionId: string, path: string, workspace?: FileTreeWorkspaceScope): Promise<void> {
-    const state = fileTreeState(sessionId);
-    if (state.expanded[path]) {
-      delete state.expanded[path];
-      return;
-    }
-    state.expanded[path] = true;
-    if (state.children[path] === undefined) {
-      await loadFileTreeChildren(sessionId, path, workspace);
-    }
+  function commitFileTreeChildren(sid: string, key: string, seq: number, path: string, items: FsEntry[]): void {
+    if (!isFileTreeSeqCurrent(sid, key, seq)) return;
+    fileTreeBySession.value[sid]!.children[path] = items;
   }
 
-  async function refreshFileTree(sessionId: string, workspace?: FileTreeWorkspaceScope): Promise<void> {
-    const state = fileTreeBySession.value[sessionId];
+  function failFileTreeLoad(sid: string, path: string): void {
+    const state = fileTreeBySession.value[sid];
+    if (state !== undefined) state.failed[path] = true;
+  }
+
+  function endFileTreeLoad(sid: string, key: string, seq: number, path: string): void {
+    if (!isFileTreeSeqCurrent(sid, key, seq)) return;
+    fileTreeBySession.value[sid]!.loading[path] = false;
+  }
+
+  function isFileTreeExpanded(sid: string, path: string): boolean {
+    return fileTreeBySession.value[sid]?.expanded[path] === true;
+  }
+
+  function setFileTreeExpanded(sid: string, path: string, expanded: boolean): void {
+    const state = fileTreeState(sid);
+    if (expanded) state.expanded[path] = true;
+    else delete state.expanded[path];
+  }
+
+  function hasFileTreeChildren(sid: string, path: string): boolean {
+    return fileTreeBySession.value[sid]?.children[path] !== undefined;
+  }
+
+  function pruneFileTreeForRefresh(sid: string): string[] {
     const paths = new Set<string>(['.']);
-    if (state !== undefined) {
-      for (const [path, on] of Object.entries(state.expanded)) {
-        if (on) paths.add(path);
-      }
-      for (const path of Object.keys(state.children)) {
-        if (!paths.has(path)) delete state.children[path];
-      }
+    const state = fileTreeBySession.value[sid];
+    if (state === undefined) return [...paths];
+    for (const [path, on] of Object.entries(state.expanded)) {
+      if (on) paths.add(path);
     }
-    await Promise.all([...paths].map((path) => loadFileTreeChildren(sessionId, path, workspace)));
+    for (const path of Object.keys(state.children)) {
+      if (!paths.has(path)) delete state.children[path];
+    }
+    return [...paths];
+  }
+
+  function invalidateSessionFileTree(sid: string): boolean {
+    const tree = fileTreeBySession.value[sid];
+    if (tree === undefined) return false;
+    for (const [key, seq] of fileTreeSeqs) {
+      if (key.startsWith(`${sid}:`)) fileTreeSeqs.set(key, seq + 1);
+    }
+    for (const path of Object.keys(tree.loading)) delete tree.loading[path];
+    return true;
   }
 
   function clearSessionFileTree(sid: string): void {
@@ -366,210 +315,12 @@ export const useFilesStore = defineStore('kimi.files', () => {
 
   const filePreviewTargetBySession = ref<Record<string, FilePreviewRequest | null>>({});
 
-  function onSessionMoved(sid: string): void {
-    if (sessionsStore().activeSessionId !== sid) {
-      clearSessionFileTree(sid);
-      clearSessionGitStatus(sid);
-      return;
-    }
-    void loadGitStatus(sid);
-    const tree = fileTreeBySession.value[sid];
-    if (tree === undefined) return;
-    for (const [key, seq] of fileTreeSeqs) {
-      if (key.startsWith(`${sid}:`)) fileTreeSeqs.set(key, seq + 1);
-    }
-    for (const path of Object.keys(tree.loading)) delete tree.loading[path];
-    void refreshFileTree(sid);
-  }
-
-  watch(
-    () => new Map(sessionsStore().sessions.map((s) => [s.id, s.cwd] as const)),
-    (next, previous) => {
-      for (const [sid, cwd] of next) {
-        if ((previous.get(sid) ?? cwd) !== cwd) onSessionMoved(sid);
-      }
-    },
-  );
-
   function filePreviewTargetOf(sid: string): FilePreviewRequest | null {
     return filePreviewTargetBySession.value[sid] ?? null;
   }
 
   function setFilePreviewTarget(sid: string, target: FilePreviewRequest | null): void {
     filePreviewTargetBySession.value[sid] = target;
-  }
-
-  async function probeWorkspacePath(path: string, kind: 'file' | 'folder'): Promise<boolean> {
-    const sid = sessionsStore().activeSessionId;
-    if (!sid) {
-      let abs = path;
-      if (!isAbsoluteLocalPath(path)) {
-        const wid = workspacesStore().activeWorkspaceId;
-        const root = wid ? workspacesStore().mergedWorkspaces.find((w) => w.id === wid)?.root : undefined;
-        if (!root) return true;
-        abs = `${root.replace(/[\\/]+$/, '')}/${path}`;
-      }
-      try {
-        await readHostFileContent(abs);
-        return true;
-      } catch (err) {
-        return !(isDaemonApiError(err) && err.code === FS_PATH_NOT_FOUND_CODE);
-      }
-    }
-    try {
-      if (isAbsoluteLocalPath(path)) {
-        await readHostFileContent(path);
-        return true;
-      }
-      const api = getClientApi();
-      if (kind === 'folder') {
-        await api.listDirectory(sid, { path, allowExternalSymlinks: true });
-      } else {
-        await api.readFile(sid, { path, length: 1, allowExternalSymlinks: true });
-      }
-      return true;
-    } catch (err) {
-      return !(isDaemonApiError(err) && err.code === FS_PATH_NOT_FOUND_CODE);
-    }
-  }
-
-  function workspaceMachineApi(workspaceId: string | null | undefined) {
-    return getDeviceApi(workspaceId ? workspacesStore().workspaceById.get(workspaceId)?.hostId : undefined);
-  }
-
-  async function readHostFileContent(path: string) {
-    return workspaceMachineApi(workspacesStore().activeWorkspaceId).readHostFileContent(path);
-  }
-
-  function getFileDownloadUrl(path: string): string | null {
-    const sid = sessionsStore().activeSessionId;
-    if (!sid) return null;
-    return getClientApi().getFileDownloadUrl(sid, path, { allowExternalSymlinks: true });
-  }
-
-  async function openWorkspaceFile(path: string, line?: number): Promise<boolean> {
-    const sid = sessionsStore().activeSessionId;
-    if (!sid) return false;
-    try {
-      await getClientApi().openFile(sid, { path, line });
-      return true;
-    } catch (err) {
-      filesHooks?.pushOperationFailure('openFile', err, { sessionId: sid });
-      return false;
-    }
-  }
-
-  async function revealWorkspaceFile(path: string): Promise<boolean> {
-    const sid = sessionsStore().activeSessionId;
-    if (!sid) return false;
-    try {
-      await getClientApi().revealFile(sid, { path });
-      return true;
-    } catch (err) {
-      filesHooks?.pushOperationFailure('revealFile', err, { sessionId: sid });
-      return false;
-    }
-  }
-
-  async function resolveImageUrl(src: string): Promise<string> {
-    if (/^(https?:|data:|blob:)/i.test(src)) return src;
-    const sid = sessionsStore().activeSessionId;
-    if (!sid) return src;
-
-    let path = src;
-    if (isAbsoluteLocalPath(path)) {
-      const cwd = sessionsStore().sessions.find((s) => s.id === sid)?.cwd;
-      const relative = cwd ? pathRelativeTo(path, cwd) : null;
-      if (relative) {
-        path = relative;
-      } else {
-        try {
-          const result = await readHostFileContent(path);
-          if (!result.isBinary || result.encoding !== 'base64') return src;
-          return `data:${result.mime};base64,${result.content}`;
-        } catch {
-          return src;
-        }
-      }
-    }
-
-    try {
-      const api = getClientApi();
-      const result = await api.readFile(sid, {
-        path,
-        length: IMAGE_READ_MAX_BYTES,
-        allowExternalSymlinks: true,
-      });
-      if (!result.isBinary || result.encoding !== 'base64' || result.truncated) return src;
-      return `data:${result.mime};base64,${result.content}`;
-    } catch {
-      return src;
-    }
-  }
-
-  let suggestUnavailable = false;
-
-  async function suggestInWorkspace(workspaceId: string, ...request: SuggestRequest): Promise<SuggestResult> {
-    const api = getClientApi();
-    if (!suggestUnavailable) {
-      try {
-        return await api.suggestFiles(workspaceId, ...request);
-      } catch (err) {
-        if (!isDaemonApiError(err) || err.code !== 404) throw err;
-        suggestUnavailable = true;
-      }
-    }
-    return api.searchFiles(workspaceId, ...request);
-  }
-
-  async function suggestAtRoots(
-    api: KimiWebApi,
-    roots: readonly string[],
-    ...request: SuggestRequest
-  ): Promise<SuggestResult> {
-    try {
-      return await api.suggestFilesAtRoots(roots, ...request);
-    } catch (err) {
-      if (roots.length === 1 || !isDaemonApiError(err)) throw err;
-      const [workDir, ...additional] = roots as [string, ...string[]];
-      const [input, options] = request;
-      const reachable = await Promise.all(
-        additional.map((root) => api.suggestFilesAtRoots([root], { ...input, limit: 1 }, options).then(() => [root], () => [])),
-      );
-      return api.suggestFilesAtRoots([workDir, ...reachable.flat()], ...request);
-    }
-  }
-
-  function rootsUnlessInPrimary(session: AppSession): readonly string[] {
-    const { root, roots } = workspacesStore().sessionPanelRoots(session);
-    const workspaceId = workspacesStore().workspaceIdForSession(session);
-    const project = workspacesStore().workspaces.find((w) => w.id === workspaceId);
-    return project !== undefined && workspaceRootKey(project.root) === workspaceRootKey(root) ? [] : roots;
-  }
-
-  const searchFiles: FileSearch = async (query, options) => {
-    const session = sessionsStore().sessions.find((s) => s.id === sessionsStore().activeSessionId);
-    const root = options?.root;
-    const workspaceId =
-      session === undefined
-        ? workspacesStore().activeWorkspaceId
-        : workspacesStore().workspaceIdForSession(session);
-    if (!(root ?? workspaceId)) return [];
-    const roots = root === undefined ? (session === undefined ? [] : rootsUnlessInPrimary(session)) : [root];
-    const request: SuggestRequest = [{ query, limit: 20 }, { signal: options?.signal }];
-    try {
-      const { items } =
-        roots.length > 0
-          ? await suggestAtRoots(workspaceMachineApi(workspaceId), roots, ...request)
-          : await suggestInWorkspace(workspaceId!, ...request);
-      return items.map((item) => ({ path: item.path, name: item.name, kind: item.kind, matchPositions: item.matchPositions }));
-    } catch {
-      return [];
-    }
-  };
-
-  function resetFilesSearch(): void {
-    suggestUnavailable = false;
   }
 
   return {
@@ -587,28 +338,31 @@ export const useFilesStore = defineStore('kimi.files', () => {
     readFileContent,
     loadFileDiff,
     clearFileDiff,
-    loadGitStatus,
+    nextGitStatusRequestSeq,
+    isGitStatusRequestCurrent,
+    setSessionGitStatus,
+    setSessionRootGitStatus,
     gitStatusForRoot,
     clearSessionGitStatus,
     fileTreeBySession,
     fileTreeRootByWorkspace,
     resolveFileTreeRoot,
     selectFileTreeRoot,
-    loadFileTreeChildren,
-    toggleFileTreeDir,
-    refreshFileTree,
+    isFileTreeLoading,
+    nextFileTreeSeq,
+    isFileTreeSeqCurrent,
+    beginFileTreeLoad,
+    commitFileTreeChildren,
+    failFileTreeLoad,
+    endFileTreeLoad,
+    isFileTreeExpanded,
+    setFileTreeExpanded,
+    hasFileTreeChildren,
+    pruneFileTreeForRefresh,
+    invalidateSessionFileTree,
     clearSessionFileTree,
     filePreviewTargetOf,
     setFilePreviewTarget,
-    probeWorkspacePath,
-    readHostFileContent,
-    readWorkspaceFileBlob,
-    getFileDownloadUrl,
-    openWorkspaceFile,
-    revealWorkspaceFile,
-    resolveImageUrl,
-    searchFiles,
-    resetFilesSearch,
   };
 });
 

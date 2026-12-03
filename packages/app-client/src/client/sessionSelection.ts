@@ -12,6 +12,7 @@ import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
 import { useSessionInfo } from '../composables/useSessionInfo';
 import { useWarningActions } from '../composables/useWarningActions';
+import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
 import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
 import type { UseModelProviderState } from './useModelProviderState';
@@ -35,12 +36,13 @@ export interface SessionSelectionDeps {
 export function createSessionSelection(deps: SessionSelectionDeps) {
   const { refresh: refreshSessionInfo } = useSessionInfo();
   const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
+  const { loadGitStatus } = useWorkspaceFiles();
   let navigationAttempt = 0;
   let selectionGeneration = 0;
 
   function refreshSessionSidecars(sessionId: string, opts?: { skipStatus?: boolean }): void {
     const options = sessionReadScope.options(sessionId);
-    void filesStore().loadGitStatus(sessionId, options);
+    void loadGitStatus(sessionId, options);
     void refreshSessionInfo(sessionId, options);
     if (opts?.skipStatus === true) deps.markSessionStatusSettled(sessionId);
     refreshSessionWarnings(sessionId, options);
