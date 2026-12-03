@@ -2,7 +2,8 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { ClientCapabilities, SessionNotification } from '@agentclientprotocol/sdk';
-import { getLiveSessionById, IAgentGoalService, IAgentLifecycleService } from '@moonshot-ai/agent-core-v2';
+import { getLiveSessionById, IAgentGoalService, IAgentLifecycleService, type IEventBus } from '@moonshot-ai/agent-core-v2';
+import type { Klient, SessionHandle } from '@moonshot-ai/klient';
 import { mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { agent, call, fakeModelConfig, finishWith, held, httpError, read, say } from '@moonshot-ai/testkit/model';
 import {
@@ -14,7 +15,12 @@ import {
 } from '@moonshot-ai/testkit/vitest';
 import { describe, expect, test as base, vi } from 'vitest';
 
+import type { AcpClient } from '../src/acp-client';
+import type { AcpTerminalCreatedEvent, IAcpConnection } from '../src/acp-fs';
 import { retryingToSessionUpdate } from '../src/events-map';
+import { AcpInteractionBridge } from '../src/interaction-bridge';
+import { LiveToolOutput } from '../src/live-output';
+import { AcpServer } from '../src/server';
 import { AcpSession } from '../src/session';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
 import { solidPngBase64 } from './_helpers/png';
@@ -400,6 +406,18 @@ describe('engine-started turns between editor prompts', () => {
       beforeLoad = client.sessionUpdates().length;
       await client.send('session/load', { sessionId, cwd: testHome.workspace, mcpServers: [] });
       afterLoad = client.sessionUpdates().length;
+      const liveToolCallId = liveToolUpdates()[0]?.toolCallId;
+      expect(liveToolCallId).toBeDefined();
+      const replayedToolCallIds = client
+        .sessionUpdates()
+        .slice(beforeLoad, afterLoad)
+        .map(({ params }) => (params as SessionNotification).update as ToolUpdate)
+        .filter(
+          (update) =>
+            update.sessionUpdate === 'tool_call' && update.toolCallId?.endsWith(':report_bash'),
+        )
+        .map((update) => update.toolCallId);
+      expect(replayedToolCallIds).toEqual([liveToolCallId]);
       await writeFile(join(testHome.workspace, '.release'), 'go');
 
       await expect.poll(() => liveTextsOf()).toContain('first\nsecond\n');
@@ -465,6 +483,42 @@ describe('engine-started turns between editor prompts', () => {
       await expect.poll(() => model.requests('main')[2]?.state).toBe('finished');
       await expect.poll(() => updatesOf(client, sessionId, 'usage_update')).toHaveLength(2);
       expect(model.requests('main')).toHaveLength(3);
+    });
+  });
+
+  test('does not prompt a second permission dialog when reattaching during a pending approval', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(
+      agent({ prompt: 'Check the deploy.', description: 'Check deploy', run_in_background: true }),
+      say('Checking in the background.'),
+      call('Bash', { command: 'printf approved > approval-reattach.txt' }, { id: 'report_bash_approval' }),
+      say('Approval handled.'),
+    );
+    model.lane('subagent').script(held('subtask_approval', say('done')));
+
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      const permissionRequests: unknown[] = [];
+      let answerPermission!: (response: unknown) => void;
+      client.onRequest('session/request_permission', (params) => {
+        permissionRequests.push(params);
+        return new Promise((resolve) => {
+          answerPermission = resolve;
+        });
+      });
+
+      expect(await promptAnswer(client, sessionId, 'Check the deploy.')).toEqual({
+        result: { stopReason: 'end_turn' },
+      });
+      await model.hold('subtask_approval').reached();
+      model.hold('subtask_approval').release();
+      await expect.poll(() => permissionRequests).toHaveLength(1);
+
+      await client.send('session/resume', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+      await client.send('session/load', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+      expect(permissionRequests).toHaveLength(1);
+
+      answerPermission({ outcome: { outcome: 'selected', optionId: 'approve_once' } });
+      await expect.poll(() => agentText(client, sessionId)).toContain('Approval handled.');
+      expect(permissionRequests).toHaveLength(1);
     });
   });
 
@@ -803,5 +857,131 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     expect(editor.cancels).toEqual([{ turnId: 8 }]);
     editor.endTurnWithFailure(8);
     await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
+  });
+});
+
+describe('AcpServer reattachment', () => {
+  test('serializes overlapping resume calls so the active wrapper keeps the autonomous turn', async () => {
+    const disposable = { dispose: () => {} };
+    const events = { on: () => disposable };
+    const agentHandle = {
+      events,
+      getModel: async () => 'test-model',
+      getThinking: async () => 'off',
+      cancel: async () => {},
+    };
+    const sessionHandle = {
+      events,
+      agent: () => agentHandle,
+      interactions: { list: async () => [], respond: async () => {} },
+      skills: { list: async () => [] },
+      restore: async () => ({ id: 'session-test' }),
+    };
+    let barrierArmed = false;
+    let authCalls = 0;
+    let releaseAuth!: () => void;
+    const authBarrier = new Promise<void>((resolve) => {
+      releaseAuth = resolve;
+    });
+    const klient = {
+      session: () => sessionHandle,
+      global: {
+        auth: {
+          ensureReady: async () => {
+            if (!barrierArmed) return;
+            authCalls += 1;
+            if (authCalls === 2) releaseAuth();
+            await authBarrier;
+          },
+        },
+        config: { inspect: async () => ({ value: undefined }) },
+        kosong: { listModels: async () => [] },
+      },
+    } as unknown as Klient;
+    const acpConnection = {
+      onTerminalCreated: () => () => {},
+    } as unknown as IAcpConnection;
+    const bus = { subscribe: () => disposable } as unknown as IEventBus;
+    const conn = { sessionUpdate: async () => {} } as unknown as AcpClient;
+    const server = new AcpServer(conn, klient, acpConnection, {
+      resolveMainAgentBus: () => bus,
+    });
+    const params = { sessionId: 'session-test', cwd: '/workspace', mcpServers: [] };
+    await server.resumeSession(params);
+    const initial = server.getSession('session-test')!;
+    (initial as unknown as HandoffInternals).agentStartedTurnId = 7;
+
+    const disposeSpy = vi.spyOn(AcpSession.prototype, 'dispose');
+    try {
+      barrierArmed = true;
+      await Promise.all([server.resumeSession(params), server.resumeSession(params)]);
+
+      const active = server.getSession('session-test')!;
+      expect((active as unknown as HandoffInternals).agentStartedTurnId).toBe(7);
+      const disposed = new Set(disposeSpy.mock.contexts);
+      expect(disposed.has(initial)).toBe(true);
+      expect(disposed.has(active)).toBe(false);
+      expect(disposed.size).toBe(2);
+      const queues = server as unknown as { sessionReattachments: Map<string, Promise<void>> };
+      expect(queues.sessionReattachments.size).toBe(0);
+    } finally {
+      disposeSpy.mockRestore();
+      server.getSession('session-test')?.dispose();
+    }
+  });
+});
+
+interface HandoffInternals {
+  agentStartedTurnId?: number;
+  terminalBackedCalls: Map<string, string>;
+  terminalsAwaitingCall: AcpTerminalCreatedEvent[];
+  onToolCallStarted(event: unknown): void;
+}
+
+describe('agent-started turn handoff', () => {
+  function handoffSession(): AcpSession {
+    const session = Object.create(AcpSession.prototype) as AcpSession;
+    const handle = {
+      events: { on: () => ({ dispose: () => {} }) },
+      interactions: { list: async () => [], respond: async () => {} },
+    } as unknown as SessionHandle;
+    const conn = { sessionUpdate: async () => {} } as unknown as AcpClient;
+    Object.assign(session as unknown as Record<string, unknown>, {
+      sessionId: 'session-test',
+      conn,
+      streamToolIds: new Map(),
+      toolCallStreamArgs: new Map(),
+      toolStatuses: new Map(),
+      toolLocations: new Map(),
+      bashCallsAwaitingTerminal: new Map(),
+      terminalBackedCalls: new Map(),
+      terminalsAwaitingCall: [],
+      liveOutput: new LiveToolOutput(() => {}),
+      interactionBridge: new AcpInteractionBridge(conn, handle, 'session-test'),
+    });
+    return session;
+  }
+
+  test('drops terminals already attached by the previous wrapper from the replacement queue', () => {
+    const previous = handoffSession() as unknown as HandoffInternals;
+    const next = handoffSession() as unknown as HandoffInternals;
+    previous.agentStartedTurnId = 1;
+    previous.terminalBackedCalls.set('1:first', 'term-1');
+    next.terminalsAwaitingCall.push(
+      { sessionId: 'session-test', terminalId: 'term-1', shellCommand: 'bash -lc echo same' },
+      { sessionId: 'session-test', terminalId: 'term-2', shellCommand: 'bash -lc echo other' },
+    );
+
+    (previous as unknown as AcpSession).transferAgentStartedTurnTo(next as unknown as AcpSession);
+    next.onToolCallStarted({
+      turnId: 1,
+      toolCallId: 'second',
+      name: 'Bash',
+      args: { command: 'echo same' },
+    });
+
+    expect(next.terminalBackedCalls.get('1:first')).toBe('term-1');
+    expect(next.terminalBackedCalls.has('1:second')).toBe(false);
+    expect(next.terminalsAwaitingCall.map((terminal) => terminal.terminalId)).toEqual(['term-2']);
   });
 });

@@ -189,13 +189,21 @@ export class AcpSession {
       | ReadonlyArray<AvailableCommand>
       | HostSlashCommandsSnapshot = [],
     private readonly notices = false,
+    priorDispatchedInteractionIds?: ReadonlySet<string>,
   ) {
     this.klient = klient;
     this.session = klient.session(sessionId);
     this.agent = this.session.agent('main');
-    this.interactionBridge = new AcpInteractionBridge(conn, this.session, sessionId, elicitationForm, (dispatch) => {
-      this.dispatchInteraction(dispatch);
-    });
+    this.interactionBridge = new AcpInteractionBridge(
+      conn,
+      this.session,
+      sessionId,
+      elicitationForm,
+      (dispatch) => {
+        this.dispatchInteraction(dispatch);
+      },
+      priorDispatchedInteractionIds,
+    );
   }
 
   async init(readMode?: () => AcpModeId | undefined): Promise<void> {
@@ -315,7 +323,12 @@ export class AcpSession {
     }
   }
 
+  get dispatchedInteractionIds(): ReadonlySet<string> {
+    return this.interactionBridge.dispatchedIds;
+  }
+
   transferAgentStartedTurnTo(next: AcpSession): void {
+    this.interactionBridge.handoffTo(next.interactionBridge);
     next.agentStartedTurnId = this.agentStartedTurnId;
     const driver = this.driver;
     if (driver === undefined || driver.settled) {
@@ -327,8 +340,16 @@ export class AcpSession {
         for (const [key, command] of this.bashCallsAwaitingTerminal) {
           next.bashCallsAwaitingTerminal.set(key, command);
         }
+        const transferredTerminalIds = new Set(this.terminalBackedCalls.values());
         for (const [key, terminalId] of this.terminalBackedCalls) {
           next.terminalBackedCalls.set(key, terminalId);
+        }
+        if (transferredTerminalIds.size > 0 && next.terminalsAwaitingCall.length > 0) {
+          const unmatched = next.terminalsAwaitingCall.filter(
+            (terminal) => !transferredTerminalIds.has(terminal.terminalId),
+          );
+          next.terminalsAwaitingCall.length = 0;
+          next.terminalsAwaitingCall.push(...unmatched);
         }
         next.terminalsAwaitingCall.push(...this.terminalsAwaitingCall.splice(0));
         this.liveOutput.transferTo(next.liveOutput);
@@ -356,6 +377,7 @@ export class AcpSession {
   }
 
   async replayHistory(cwd?: string): Promise<void> {
+    const liveToolCallTurnIds = this.liveAgentStartedToolCallTurnIds();
     let messages: readonly ContextMessage[];
     try {
       messages = (await this.agent.getContext()).history.map((message) => ({
@@ -382,6 +404,7 @@ export class AcpSession {
     const updates = projectHistoryToSessionUpdates(this.sessionId, messages, {
       cwd,
       skillCommandMap: this.resolveCommands().skillCommandMap,
+      liveToolCallTurnIds,
     });
     for (const update of updates) {
       try {
@@ -393,6 +416,24 @@ export class AcpSession {
         });
       }
     }
+  }
+
+  private liveAgentStartedToolCallTurnIds(): ReadonlyMap<string, number> | undefined {
+    const turnId = this.agentStartedTurnId;
+    if (turnId === undefined) return undefined;
+    const prefix = `${turnId}:`;
+    const ids = new Map<string, number>();
+    const sources: ReadonlyArray<ReadonlyMap<string, unknown>> = [
+      this.toolCallStreamArgs,
+      this.toolStatuses,
+      this.terminalBackedCalls,
+    ];
+    for (const source of sources) {
+      for (const key of source.keys()) {
+        if (key.startsWith(prefix)) ids.set(key.slice(prefix.length), turnId);
+      }
+    }
+    return ids.size > 0 ? ids : undefined;
   }
 
   private resolveCommands(): ResolvedCommands {
