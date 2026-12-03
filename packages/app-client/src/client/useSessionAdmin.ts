@@ -1,7 +1,7 @@
 
 import { getClientApi } from './api';
 import { reactive } from 'vue';
-import { workspacesStore } from '../stores/workspaces';
+import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
 import type {
   AppSession,
   BatchSessionResponse,
@@ -102,6 +102,7 @@ export interface SessionAdminBatchOutcome {
 }
 
 export function useSessionAdmin(deps: UseSessionAdminDeps) {
+  const { listUnseenWorkspaces } = useWorkspaceLoader();
   const state = reactive<SessionAdminState>({
     filters: { workspaceIds: [], status: 'all', updatedFrom: '', updatedTo: '' },
     page: 1,
@@ -133,7 +134,7 @@ export function useSessionAdmin(deps: UseSessionAdminDeps) {
       if (serial !== requestSerial) return;
       state.items = page.items;
       state.total = page.total;
-      void workspacesStore().listUnseenWorkspaces(page.items);
+      void listUnseenWorkspaces(page.items);
       for (const item of page.items) {
         if (state.selectedArchivedById.has(item.id)) {
           state.selectedArchivedById.set(item.id, item.archived);

@@ -109,6 +109,7 @@ import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
 import type { ShortcutActionId } from '../shared/action-ids';
 import { useAppDialogs, useContextSwitchFrame, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
 import { useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
+import { useDeviceFs } from '@moonshot-ai/app-client/composables';
 import { shortcutActionById } from './lib/keymap';
 import {
   canOpenInNative,
@@ -213,6 +214,7 @@ const { confirm, confirmWithCheckbox, isConfirmOpen, settle: settleConfirm, busy
 
 const workspaces = workspacesStore();
 const { visibleWorkspace, activeWorkspaceId } = storeToRefs(workspaces);
+const { browseFs, searchFs, getFsHome, mkdirFs, fetchWorkspaceProjectConfigDirs } = useDeviceFs();
 const { mobileWorkspaceGroups, pinnedSessions, attentionBySession, attentionByWorkspace } =
   storeToRefs(sessionViews);
 const { models, activeModels } = storeToRefs(modelsStore());
@@ -260,9 +262,6 @@ const {
   loadMoreSessions,
   ensureFlatSessions,
   loadMoreFlatSessions,
-  browseFs,
-  getFsHome,
-  mkdirFs,
   getUsage,
 } = client;
 watchStartupMilestones(initialized, bootStage);
@@ -2337,7 +2336,7 @@ function openWorkspaceEditor(ws: WorkspaceView): void {
 }
 
 async function importProjectConfigDirs(primary: string, hostId?: string): Promise<string[] | undefined> {
-  return workspaces.fetchWorkspaceProjectConfigDirs(primary, hostId);
+  return fetchWorkspaceProjectConfigDirs(primary, hostId);
 }
 
 async function pickMoreWorkspaceDirs(): Promise<string[]> {
@@ -2794,11 +2793,11 @@ function openPr(url: string): void {
       v-if="folderPickerRequest !== null"
       :multiple="folderPickerRequest.multiple"
       :browse-fs="(path, signal) => browseFs(path, signal, folderPickerRequest?.hostId)"
-      :search-fs="(root, query, signal) => workspaces.searchFs(root, query, signal, folderPickerRequest?.hostId)"
+      :search-fs="(root, query, signal) => searchFs(root, query, signal, folderPickerRequest?.hostId)"
       :get-fs-home="() => getFsHome(folderPickerRequest?.hostId)"
       :default-path="folderPickerRequest.defaultPath"
       :host-id="folderPickerRequest.hostId"
-      :mkdir-fs="(path) => workspaces.mkdirFs(path, folderPickerRequest?.hostId)"
+      :mkdir-fs="(path) => mkdirFs(path, folderPickerRequest?.hostId)"
       @add="completeWorkspaceFolderPicker([$event])"
       @add-many="completeWorkspaceFolderPicker"
       @close="cancelWorkspaceFolderPicker"
@@ -2807,7 +2806,7 @@ function openPr(url: string): void {
     <AddWorkspaceDialog
       v-if="showAddWorkspace"
       :browse-fs="(path, signal) => browseFs(path, signal)"
-      :search-fs="(root, query, signal) => workspaces.searchFs(root, query, signal)"
+      :search-fs="(root, query, signal) => searchFs(root, query, signal)"
       :get-fs-home="getFsHome"
       :mkdir-fs="mkdirFs"
       :default-path="visibleWorkspace?.root ?? status.cwd"

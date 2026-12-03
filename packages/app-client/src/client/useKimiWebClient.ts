@@ -116,6 +116,8 @@ import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
 import { useFileDiffs } from '../composables/useFileDiffs';
 import { useWorkspaceTrustActions } from '../composables/useWorkspaceTrustActions';
+import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
+import { useDeviceFs } from '../composables/useDeviceFs';
 import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
@@ -543,7 +545,10 @@ const {
   ensureWorkspaceTrust: requestWorkspaceTrust,
   trustWorkspace: grantWorkspaceTrust,
 } = useWorkspaceTrustActions(t);
+const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
+const { browseFs, getFsHome, mkdirFs } = useDeviceFs();
 observeSessionMoves();
+observeUnseenWorkspaces();
 const {
   pinSession,
   unpinSession,
@@ -1367,7 +1372,7 @@ function createOnEventHandler(): KimiEventHandlers['onEvent'] {
     if (appEvent.type === 'hostsChanged') {
       const { becameReady: ready } = hostsStore().applySnapshot(appEvent.hosts);
       if (ready.length > 0) {
-        void workspacesStore().loadWorkspaces().then(() => {
+        void loadWorkspaces().then(() => {
           for (const hostId of ready) loadHostSessions(hostId);
         });
       }
@@ -1490,7 +1495,7 @@ function createOnConnectionChangeHandler(): KimiEventHandlers['onConnectionChang
       void uiPreferencesStore().refresh();
       sideChat.flushPendingCloses();
       if (connectionStore().connectionGeneration > 1) {
-        void workspacesStore().loadWorkspaces();
+        void loadWorkspaces();
         void reconcileSessionWorkAfterReconnect();
       }
     } else {
@@ -3824,7 +3829,7 @@ export function useKimiWebClient() {
       if (entry !== undefined) await mainConversations.loadOlder(entry);
     },
 
-    loadWorkspaces: () => workspacesStore().loadWorkspaces(),
+    loadWorkspaces: () => loadWorkspaces(),
     loadMoreSessions: sessionListStore().loadMoreSessions,
     loadAllSessions: sessionListStore().loadAllSessions,
     ensureFlatSessions: sessionListStore().ensureFlatSessions,
@@ -3860,9 +3865,9 @@ export function useKimiWebClient() {
     startSessionAndOpenSideChat: promptPipeline.startSessionAndOpenSideChat,
     getDraftPromotion,
     addWorkspaceByPath: workspacesStore().addWorkspaceByPath,
-    browseFs: workspacesStore().browseFs,
-    getFsHome: workspacesStore().getFsHome,
-    mkdirFs: workspacesStore().mkdirFs,
+    browseFs,
+    getFsHome,
+    mkdirFs,
 
     sendPrompt: promptPipeline.sendPrompt,
     wouldEnqueuePrompt: promptPipeline.wouldEnqueuePrompt,
