@@ -57,7 +57,6 @@ import { clientPinia } from './pinia';
 
 export const SESSIONS_INITIAL_PAGE_SIZE = 5;
 
-const WORKSPACE_NOT_FOUND_CODE = 40410;
 const WORKSPACE_DUPLICATE_DIR_CODE = 40006;
 
 export interface WorkspaceTrustError {
@@ -103,20 +102,7 @@ export interface WorkspacesHooks {
   setMainView: (view: 'chat' | 'sessionAdmin') => void;
   setSessionLoading: (loading: boolean) => void;
   setActiveSessionId: (id: string | undefined) => void;
-  refreshWorkspaceSkills: (workspace: AppWorkspace, previousWorkspace?: AppWorkspace) => void;
   pushOperationFailure?: OperationFailureReporter;
-}
-
-function workspaceRootsChanged(previous: AppWorkspace | undefined, next: AppWorkspace): boolean {
-  if (previous === undefined) return true;
-  const previousDirs = previous.additionalDirs ?? [];
-  const nextDirs = next.additionalDirs ?? [];
-  return (
-    previous.root !== next.root ||
-    previous.hostId !== next.hostId ||
-    previousDirs.length !== nextDirs.length ||
-    previousDirs.some((dir, index) => dir !== nextDirs[index])
-  );
 }
 
 let workspacesHooks: WorkspacesHooks | null = null;
@@ -625,6 +611,11 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     workspaces.value = workspaces.value.map((w) => (w.id === id ? { ...w, name } : w));
   }
 
+  function overrideWorkspaceName(id: string, name: string): void {
+    saveWorkspaceNameOverridesById({ ...loadWorkspaceNameOverridesById(), [id]: name });
+    applyWorkspaceRename(id, name);
+  }
+
   function commitSessionGroupPagination(
     mapped: SessionGroupsMapping,
     prior?: SessionGroupsMapping,
@@ -888,95 +879,6 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     }
   }
 
-  async function saveWorkspace(input: {
-    id: string;
-    name?: string;
-    additionalDirs?: string[];
-    primary?: string;
-    projectConfigDirs?: string[];
-  }): Promise<boolean> {
-    const current = workspaces.value.find((w) => w.id === input.id);
-    const primary = input.primary;
-    const primaryKey = primary === undefined ? undefined : workspaceRootKey(primary);
-    if (primary !== undefined && current !== undefined && primaryKey !== workspaceRootKey(current.root)) {
-      if (!current.additionalDirs.some((dir) => workspaceRootKey(dir) === primaryKey)) {
-        const added = await saveWorkspace({
-          id: input.id,
-          additionalDirs: [...current.additionalDirs, primary],
-          projectConfigDirs: input.projectConfigDirs,
-        });
-        if (!added) return false;
-      }
-      const promoted = await setWorkspacePrimary({ id: input.id, path: primary });
-      if (!promoted) return false;
-    }
-    const registered = workspaces.value.some((w) => w.id === input.id);
-    const patch: { name?: string; additionalDirs?: string[] } = {};
-    if (input.name !== undefined) patch.name = input.name;
-    if (input.additionalDirs !== undefined) patch.additionalDirs = input.additionalDirs;
-    const previousWorkspace = workspaces.value.find((w) => w.id === input.id);
-    const previousDirs = new Set((previousWorkspace?.additionalDirs ?? []).map(workspaceRootKey));
-    const projectConfigDirs = new Set((input.projectConfigDirs ?? []).map(workspaceRootKey));
-    try {
-      const ws = await getClientApi().updateWorkspace(input.id, patch);
-      forgetWorkspaceNameOverride(input.id);
-      upsertWorkspacePreserveOrder(ws);
-      if (input.additionalDirs !== undefined) {
-        const nextDirs = new Set(ws.additionalDirs.map(workspaceRootKey));
-        for (const dir of nextDirs) {
-          if (!previousDirs.has(dir)) {
-            track('workspace_dir_added', {
-              source: projectConfigDirs.has(dir) ? 'project-config' : 'registry',
-            });
-          }
-        }
-        for (const dir of previousDirs) {
-          if (!nextDirs.has(dir)) track('workspace_dir_removed', { source: 'registry' });
-        }
-      }
-      if (input.additionalDirs !== undefined && workspaceRootsChanged(previousWorkspace, ws)) {
-        workspacesHooks?.refreshWorkspaceSkills(ws, previousWorkspace);
-      }
-      return true;
-    } catch (err) {
-      if (
-        input.additionalDirs === undefined &&
-        input.name !== undefined &&
-        registered &&
-        isDaemonApiError(err) &&
-        err.code === WORKSPACE_NOT_FOUND_CODE
-      ) {
-        saveWorkspaceNameOverridesById({
-          ...loadWorkspaceNameOverridesById(),
-          [input.id]: input.name,
-        });
-        applyWorkspaceRename(input.id, input.name);
-        return true;
-      }
-      workspacesHooks?.pushOperationFailure?.('saveWorkspace', err, { message: workspaceErrorMessage(err) });
-      return false;
-    }
-  }
-
-  async function setWorkspacePrimary(input: { id: string; path: string }): Promise<boolean> {
-    const previousWorkspace = workspaces.value.find((w) => w.id === input.id);
-    try {
-      const ws = await getClientApi().setWorkspacePrimary(input.id, input.path);
-      upsertWorkspacePreserveOrder(ws);
-      if (workspaceRootsChanged(previousWorkspace, ws)) {
-        workspacesHooks?.refreshWorkspaceSkills(ws, previousWorkspace);
-      }
-      return true;
-    } catch (err) {
-      workspacesHooks?.pushOperationFailure?.('setWorkspacePrimary', err);
-      return false;
-    }
-  }
-
-  async function renameWorkspace(id: string, name: string): Promise<void> {
-    await saveWorkspace({ id, name });
-  }
-
   async function deleteWorkspace(id: string): Promise<void> {
     const workspace =
       workspaces.value.find((w) => w.id === id) ??
@@ -1068,6 +970,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     removeHostWorkspaces,
     migrateActiveWorkspaceAfterRemoval,
     applyWorkspaceRename,
+    overrideWorkspaceName,
     commitSessionGroupPagination,
     resetSessionGroupPagination,
     clearSessionsHasMore,
@@ -1086,9 +989,6 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     takeAddWorkspaceCancelled,
     createWorkspace,
     resetCreateWorkspaceAttempt,
-    saveWorkspace,
-    setWorkspacePrimary,
-    renameWorkspace,
     deleteWorkspace,
     trustByWorkspaceId,
     trustErrorByWorkspaceId,

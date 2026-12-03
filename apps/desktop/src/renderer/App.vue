@@ -262,6 +262,7 @@ const {
   loadMoreSessions,
   ensureFlatSessions,
   loadMoreFlatSessions,
+  saveWorkspace,
   getUsage,
 } = client;
 watchStartupMilestones(initialized, bootStage);
@@ -2367,7 +2368,7 @@ async function onWorkspaceDialogSubmit(payload: { name: string; dirs: string[]; 
       track('native_feature_used', { feature: 'workspace_picker' });
     } else {
       const current = workspaces.workspaces.find((w) => w.id === dialog.id);
-      const saved = await workspaces.saveWorkspace({
+      const saved = await saveWorkspace({
         id: dialog.id,
         ...(payload.name !== (current?.name ?? dialog.name) ? { name: payload.name } : {}),
         additionalDirs: payload.dirs.slice(1),

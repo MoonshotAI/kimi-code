@@ -118,6 +118,7 @@ import { useFileDiffs } from '../composables/useFileDiffs';
 import { useWorkspaceTrustActions } from '../composables/useWorkspaceTrustActions';
 import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
 import { useDeviceFs } from '../composables/useDeviceFs';
+import { useWorkspaceActions } from '../composables/useWorkspaceActions';
 import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
@@ -547,6 +548,9 @@ const {
 } = useWorkspaceTrustActions(t);
 const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
 const { browseFs, getFsHome, mkdirFs } = useDeviceFs();
+const { saveWorkspace, setWorkspacePrimary, renameWorkspace } = useWorkspaceActions({
+  refreshWorkspaceSkills: refreshSkillsForRoots,
+});
 observeSessionMoves();
 observeUnseenWorkspaces();
 const {
@@ -3247,7 +3251,6 @@ setWorkspacesHooks({
     rawState.sessionLoading = loading;
   },
   setActiveSessionId,
-  refreshWorkspaceSkills: refreshSkillsForRoots,
   pushOperationFailure,
 });
 
@@ -3931,7 +3934,9 @@ export function useKimiWebClient() {
     enqueue: promptPipeline.enqueue,
     renameSession: sessionListStore().renameSession,
     regenerateSessionTitle: sessionListStore().regenerateSessionTitle,
-    renameWorkspace: workspacesStore().renameWorkspace,
+    renameWorkspace,
+    saveWorkspace,
+    setWorkspacePrimary,
     deleteWorkspace,
     reorderWorkspaces,
     setWorkspaceSortMode,
