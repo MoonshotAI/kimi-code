@@ -162,6 +162,7 @@ export class AcpSession {
   private skills: readonly SkillSummary[] = [];
   private driver: TurnDriver | undefined;
   private agentStartedTurnId: number | undefined;
+  private readonly agentStartedTurnWaiters = new Set<() => void>();
   private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
   private readonly subscriptions: IDisposable[] = [];
   private readonly streamToolIds = new Map<number, Map<number, Map<number | string | undefined, string>>>();
@@ -322,6 +323,8 @@ export class AcpSession {
         driver.resolve({ stopReason: 'cancelled' });
       });
     }
+    for (const notify of this.agentStartedTurnWaiters) notify();
+    this.agentStartedTurnWaiters.clear();
     this.interactionBridge.dispose();
     this.liveOutput.dispose();
     this.streamToolIds.clear();
@@ -467,7 +470,9 @@ export class AcpSession {
   private driveSkillActivation(skillName: string, args: string): Promise<PromptResponse> {
     this.assertNoActiveTurn();
     return this.driveLaunch(
-      this.agent.activateSkill({ name: skillName, args: args.length > 0 ? args : undefined }),
+      this.launchAfterPreemption(() =>
+        this.agent.activateSkill({ name: skillName, args: args.length > 0 ? args : undefined }),
+      ),
     );
   }
 
@@ -515,7 +520,7 @@ export class AcpSession {
   }
 
   private assertNoActiveTurn(): void {
-    if (this.agentStartedTurnId !== undefined || (this.driver !== undefined && !this.driver.settled)) {
+    if (this.driver !== undefined && !this.driver.settled) {
       throw RequestError.invalidRequest(
         { code: TURN_AGENT_BUSY_CODE },
         'another turn is already in progress',
@@ -525,7 +530,35 @@ export class AcpSession {
 
   private driveTurn(input: readonly ContentPart[]): Promise<PromptResponse> {
     this.assertNoActiveTurn();
-    return this.driveLaunch(this.agent.prompt({ input, rejectIfBusy: true }));
+    return this.driveLaunch(
+      this.launchAfterPreemption(() => this.agent.prompt({ input, rejectIfBusy: true })),
+    );
+  }
+
+  private async launchAfterPreemption(
+    launch: () => Promise<PromptLaunchResult>,
+  ): Promise<PromptLaunchResult> {
+    if (this.agentStartedTurnId !== undefined) {
+      do {
+        const turnId: number = this.agentStartedTurnId;
+        let notifyEnded!: () => void;
+        const ended = new Promise<void>((resolve) => {
+          notifyEnded = resolve;
+        });
+        this.agentStartedTurnWaiters.add(notifyEnded);
+        try {
+          await this.agent.cancel({ turnId });
+          if (this.agentStartedTurnId === turnId) await ended;
+        } finally {
+          this.agentStartedTurnWaiters.delete(notifyEnded);
+        }
+        const driver = this.driver;
+        if (driver === undefined || driver.settled || driver.cancelRequested === true) {
+          return undefined;
+        }
+      } while (this.agentStartedTurnId !== undefined);
+    }
+    return launch();
   }
 
   private driveLaunch(launch: Promise<PromptLaunchResult>): Promise<PromptResponse> {
@@ -797,6 +830,8 @@ export class AcpSession {
     this.terminalsAwaitingCall.length = 0;
     if (event.turnId === this.agentStartedTurnId) {
       this.agentStartedTurnId = undefined;
+      for (const notify of this.agentStartedTurnWaiters) notify();
+      this.agentStartedTurnWaiters.clear();
       void this.emitUsageUpdate();
       return;
     }
@@ -872,7 +907,17 @@ export class AcpSession {
       pending.aborted = true;
     }
     const driver = this.driver;
-    if (driver === undefined || driver.settled) return;
+    if (driver === undefined || driver.settled) {
+      const turnId = this.agentStartedTurnId;
+      if (turnId === undefined) return;
+      void this.agent.cancel({ turnId }).catch((error) => {
+        log.warn('acp: cancel (agent-started turn) failed', {
+          sessionId: this.sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+      return;
+    }
     driver.cancelRequested = true;
     const turnId = driver.turnId;
     if (turnId === undefined) {

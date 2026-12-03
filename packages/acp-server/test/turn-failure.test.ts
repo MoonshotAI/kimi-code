@@ -2,8 +2,9 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { ClientCapabilities, SessionNotification } from '@agentclientprotocol/sdk';
+import { getLiveSessionById, IAgentGoalService, IAgentLifecycleService } from '@moonshot-ai/agent-core-v2';
 import { mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
-import { agent, fakeModelConfig, finishWith, held, httpError, read, say } from '@moonshot-ai/testkit/model';
+import { agent, call, fakeModelConfig, finishWith, held, httpError, read, say } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
   modelFixtures,
@@ -85,6 +86,12 @@ function updatesOf(
     .map((message) => message.update);
 }
 
+function goalStatus(client: TestClient, sessionId: string): string | undefined {
+  const session = getLiveSessionById(client.server.core.accessor, sessionId);
+  const handle = session?.accessor.get(IAgentLifecycleService).handleOf('main');
+  return handle?.accessor.get(IAgentGoalService).getGoal().goal?.status;
+}
+
 describe('how session/prompt answers a turn that ended', () => {
   test('answers with the error when a model request fails, and takes the next prompt', { timeout: 30_000 }, async ({ model, testHome }) => {
     model.script(
@@ -149,7 +156,6 @@ test('streams a background task notification between editor prompts', { timeout:
   const started = 'Started the count in the background.';
   const finished = 'The background count is done: 42 files.';
   const next = 'Here is the next answer.';
-  const overlapping = 'Send a prompt while the report is running.';
   const notes = join(testHome.workspace, 'notes.txt');
   await writeFile(notes, 'Example notes.\n');
   model.script(
@@ -175,9 +181,6 @@ test('streams a background task notification between editor prompts', { timeout:
 
     model.hold('counting').release();
     await model.hold('report').reached();
-    expect(await promptAnswer(client, sessionId, overlapping)).toMatchObject({
-      error: { code: -32600, data: { code: 'turn.agent_busy' } },
-    });
     model.hold('report').release();
     await expect.poll(() => agentText(client, sessionId)).toBe(started + finished);
     const readCallId = updates()
@@ -194,7 +197,121 @@ test('streams a background task notification between editor prompts', { timeout:
     await expect.poll(() => updates().filter((update) => update.sessionUpdate === 'usage_update')).toHaveLength(2);
     expect(await promptAnswer(client, sessionId, 'What is next?')).toEqual({ result: { stopReason: 'end_turn' } });
     expect(agentText(client, sessionId)).toBe(started + finished + next);
-    expect(model.requests('main').map((request) => request.texts('user').join('\n')).join('\n')).not.toContain(overlapping);
+  });
+});
+
+describe('engine-started turns between editor prompts', () => {
+  test('cancels a background task notification turn and stops its in-flight model request', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(
+      agent({ prompt: 'Count the files.', description: 'Count files', run_in_background: true }),
+      say('Counting in the background.'),
+      held('report', say('The count is done.')),
+      say('Next answer.'),
+    );
+    model.lane('subagent').script(held('counting', say('42 files')));
+
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      expect(await promptAnswer(client, sessionId, 'Count the files.')).toEqual({
+        result: { stopReason: 'end_turn' },
+      });
+      await model.hold('counting').reached();
+      model.hold('counting').release();
+      await model.hold('report').reached();
+
+      client.notify('session/cancel', { sessionId });
+      await expect.poll(() => model.requests('main')[2]?.state).toBe('aborted');
+      expect(model.requests('main')).toHaveLength(3);
+
+      expect(await promptAnswer(client, sessionId, 'What is next?')).toEqual({
+        result: { stopReason: 'end_turn' },
+      });
+      expect(agentText(client, sessionId)).toBe('Counting in the background.Next answer.');
+      expect(model.requests('main')).toHaveLength(4);
+    });
+  });
+
+  test('preempts a background task notification turn when the editor sends a prompt', { timeout: 30_000 }, async ({ model, testHome }) => {
+    const question = 'Answer this before the report finishes.';
+    model.script(
+      agent({ prompt: 'Count the files.', description: 'Count files', run_in_background: true }),
+      say('Counting in the background.'),
+      held('report', say('The count is done.')),
+      say('Direct answer.'),
+    );
+    model.lane('subagent').script(held('counting', say('42 files')));
+
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      expect(await promptAnswer(client, sessionId, 'Count the files.')).toEqual({
+        result: { stopReason: 'end_turn' },
+      });
+      await model.hold('counting').reached();
+      model.hold('counting').release();
+      await model.hold('report').reached();
+
+      expect(await promptAnswer(client, sessionId, question)).toEqual({
+        result: { stopReason: 'end_turn' },
+      });
+      expect(model.requests('main')[2]?.state).toBe('aborted');
+      expect(model.requests('main')[3]?.texts('user').join('\n')).toContain(question);
+      expect(agentText(client, sessionId)).toBe('Counting in the background.Direct answer.');
+      expect(model.requests('main')).toHaveLength(4);
+    });
+  });
+
+  test('cancels a goal continuation turn and pauses the goal', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(
+      call('CreateGoal', { objective: 'Monitor the build until it passes.' }, { id: 'create_goal' }),
+      say('Goal started.'),
+      held('goal_poll', say('Checking the build again.')),
+      say('Stopped polling.'),
+    );
+
+    await inAcpSession({ model, testHome }, { defaultPermissionMode: 'auto' }, async (client, sessionId) => {
+      expect(await promptAnswer(client, sessionId, 'Monitor the build.')).toEqual({
+        result: { stopReason: 'end_turn' },
+      });
+      await model.hold('goal_poll').reached();
+      expect(goalStatus(client, sessionId)).toBe('active');
+
+      client.notify('session/cancel', { sessionId });
+      await expect.poll(() => model.requests('main')[2]?.state).toBe('aborted');
+      await expect.poll(() => goalStatus(client, sessionId)).toBe('paused');
+      expect(model.requests('main')).toHaveLength(3);
+
+      expect(await promptAnswer(client, sessionId, 'Stop polling and report status.')).toEqual({
+        result: { stopReason: 'end_turn' },
+      });
+      expect(agentText(client, sessionId)).toBe('Goal started.Stopped polling.');
+      expect(goalStatus(client, sessionId)).toBe('paused');
+      expect(model.requests('main')).toHaveLength(4);
+    });
+  });
+
+  test('preempts a goal continuation turn when the editor sends a prompt', { timeout: 30_000 }, async ({ model, testHome }) => {
+    const question = 'Pause the goal and answer me directly.';
+    model.script(
+      call('CreateGoal', { objective: 'Monitor the build until it passes.' }, { id: 'create_goal' }),
+      say('Goal started.'),
+      held('goal_poll', say('Checking the build again.')),
+      say('Here is the direct answer.'),
+    );
+
+    await inAcpSession({ model, testHome }, { defaultPermissionMode: 'auto' }, async (client, sessionId) => {
+      expect(await promptAnswer(client, sessionId, 'Monitor the build.')).toEqual({
+        result: { stopReason: 'end_turn' },
+      });
+      await model.hold('goal_poll').reached();
+      expect(goalStatus(client, sessionId)).toBe('active');
+
+      expect(await promptAnswer(client, sessionId, question)).toEqual({
+        result: { stopReason: 'end_turn' },
+      });
+      expect(model.requests('main')[2]?.state).toBe('aborted');
+      expect(model.requests('main')[3]?.texts('user').join('\n')).toContain(question);
+      expect(agentText(client, sessionId)).toBe('Goal started.Here is the direct answer.');
+      expect(goalStatus(client, sessionId)).toBe('paused');
+      expect(model.requests('main')).toHaveLength(4);
+    });
   });
 });
 
@@ -311,6 +428,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     startTaskNotification(turnId: number): void;
     launch(launched: Launched): void;
     turnId(): number | undefined;
+    endTurn(turnId: number, reason: 'completed' | 'cancelled'): void;
     endTurnWithFailure(turnId: number): void;
   } {
     const cancels: unknown[] = [];
@@ -326,6 +444,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       skills: [],
       hostCommands: [],
       pendingPromptAborts: new Set(),
+      agentStartedTurnWaiters: new Set(),
       terminalsAwaitingCall: [],
       conn: { sessionUpdate: async () => {} },
       klient: { global: { kosong: { listModels: async () => [] } } },
@@ -351,6 +470,9 @@ describe('a turn that fails after the editor asked to cancel it', () => {
         launch(launched);
       },
       turnId: () => internals.driver?.turnId,
+      endTurn: (turnId, reason) => {
+        internals.onTurnEnded({ turnId, reason });
+      },
       endTurnWithFailure: (turnId) => {
         internals.onTurnEnded({
           turnId,
@@ -360,6 +482,78 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       },
     };
   }
+
+  test('cancels an agent-started turn when no editor prompt is in flight', () => {
+    const editor = cancellableSession();
+    editor.startTaskNotification(7);
+    editor.session.cancel();
+    expect(editor.cancels).toEqual([{ turnId: 7 }]);
+  });
+
+  test('preempts an agent-started turn before launching an editor prompt', async () => {
+    const editor = cancellableSession();
+    editor.startTaskNotification(7);
+    const answer = editor.session.prompt([{ type: 'text', text: 'Hello.' }]);
+    const observed = answer.catch((error: unknown) => ({ error }));
+    await vi.waitFor(() => {
+      expect(editor.cancels).toEqual([{ turnId: 7 }]);
+    });
+    expect(editor.promptSent()).toBe(false);
+
+    editor.endTurn(7, 'cancelled');
+    await vi.waitFor(() => {
+      expect(editor.promptSent()).toBe(true);
+    });
+    editor.launch({ turn_id: 8 });
+    await vi.waitFor(() => {
+      expect(editor.turnId()).toBe(8);
+    });
+    editor.endTurn(8, 'completed');
+
+    await expect(answer).resolves.toEqual({ stopReason: 'end_turn' });
+    await observed;
+  });
+
+  test('rejects a second editor prompt while preemption waits for the agent-started turn to end', async () => {
+    const editor = cancellableSession();
+    editor.startTaskNotification(7);
+    const first = editor.session.prompt([{ type: 'text', text: 'First.' }]);
+    const observed = first.catch((error: unknown) => ({ error }));
+    await vi.waitFor(() => {
+      expect(editor.cancels).toEqual([{ turnId: 7 }]);
+    });
+    await expect(editor.session.prompt([{ type: 'text', text: 'Second.' }])).rejects.toMatchObject({
+      data: { code: 'turn.agent_busy' },
+    });
+
+    editor.endTurn(7, 'cancelled');
+    await vi.waitFor(() => {
+      expect(editor.promptSent()).toBe(true);
+    });
+    editor.launch({ turn_id: 8 });
+    await vi.waitFor(() => {
+      expect(editor.turnId()).toBe(8);
+    });
+    editor.endTurn(8, 'completed');
+    await expect(first).resolves.toEqual({ stopReason: 'end_turn' });
+    await observed;
+  });
+
+  test('settles as cancelled without launching when cancelled while preempting an agent-started turn', async () => {
+    const editor = cancellableSession();
+    editor.startTaskNotification(7);
+    const answer = editor.session.prompt([{ type: 'text', text: 'Hello.' }]);
+    const observed = answer.catch((error: unknown) => ({ error }));
+    await vi.waitFor(() => {
+      expect(editor.cancels).toEqual([{ turnId: 7 }]);
+    });
+    editor.session.cancel();
+    editor.endTurn(7, 'cancelled');
+
+    await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
+    expect(editor.promptSent()).toBe(false);
+    await observed;
+  });
 
   test('ends with cancelled when the cancel arrived before the turn started', async () => {
     const editor = cancellableSession();
