@@ -4870,7 +4870,7 @@
     "packages/node-sdk/test/mcp-config.test.ts": 11,
     "packages/node-sdk/test/rename-session.test.ts": 1,
     "packages/node-sdk/test/replay.test.ts": 1,
-    "packages/node-sdk/test/sdk-rpc-client-v2.test.ts": 52,
+    "packages/node-sdk/test/sdk-rpc-client-v2.test.ts": 50,
     "packages/node-sdk/test/session-approval-handler.test.ts": 6,
     "packages/node-sdk/test/session-cancel.test.ts": 3,
     "packages/node-sdk/test/session-context.test.ts": 8,

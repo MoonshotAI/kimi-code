@@ -204,9 +204,11 @@ export async function runV2Print(
   }
   const telemetryEnabled = shouldEnableTelemetry({ enabled: configTelemetryEnabled });
   for (const diagnostic of configService.diagnostics()) {
-    if (diagnostic.severity === 'warning') {
-      stderr.write(t('tui.statusMessages.warningPrefix', { message: diagnostic.message }) + '\n');
-    }
+    const key =
+      diagnostic.severity === 'error'
+        ? 'tui.statusMessages.errorPrefix'
+        : 'tui.statusMessages.warningPrefix';
+    stderr.write(t(key, { message: diagnostic.message }) + '\n');
   }
   let restorePermission = async (): Promise<void> => {};
   let quiesceAgents = async (): Promise<void> => {};

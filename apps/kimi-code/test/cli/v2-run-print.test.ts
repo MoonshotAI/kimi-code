@@ -436,7 +436,12 @@ describe('runV2Print', () => {
   it('submits a prompt, renders native events, awaits completion, and drains', async () => {
     const stdout = writer();
     const stderr = writer();
-    const { app, agent, agentServices } = makeFakeHarness();
+    const { app, agent, agentServices, appServices } = makeFakeHarness();
+    const config = appServices.get(IConfigService) as { diagnostics: ReturnType<typeof jest.fn> };
+    config.diagnostics.mockReturnValue([
+      { severity: 'warning', message: 'deprecated setting' },
+      { severity: 'error', message: 'config could not be read' },
+    ]);
 
     mocks.bootstrap.mockReturnValue({ app });
     mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
@@ -458,6 +463,12 @@ describe('runV2Print', () => {
     );
     // Version banner is first, then the rendered assistant output.
     expect(stderr.write).toHaveBeenNthCalledWith(1, 'kimi version 1.2.3-test\n');
+    expect(stderr.text()).toContain(
+      t('tui.statusMessages.warningPrefix', { message: 'deprecated setting' }) + '\n',
+    );
+    expect(stderr.text()).toContain(
+      t('tui.statusMessages.errorPrefix', { message: 'config could not be read' }) + '\n',
+    );
     expect(stdout.text()).toContain('hello world');
     expect(app.dispose).toHaveBeenCalled();
   });
