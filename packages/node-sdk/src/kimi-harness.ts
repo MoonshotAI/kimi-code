@@ -89,7 +89,10 @@ export interface KimiHarnessEnvironmentOptions {
    * engine-owned: they win over both the static and the per-call
    * session-scoped properties, and lose only to the canonical harness fields.
    */
-  readonly sessionStartedDynamicProperties?: () => TelemetryProperties;
+  readonly sessionStartedDynamicProperties?: (session: {
+    sessionId: string;
+    workDir: string;
+  }) => TelemetryProperties | Promise<TelemetryProperties>;
   readonly imageLimits?: ImageLimits | undefined;
 }
 
@@ -109,7 +112,9 @@ export class KimiHarness {
   private readonly ensureConfigFileImpl: () => Promise<void>;
   private readonly closeImpl: () => void | Promise<void>;
   private readonly sessionStartedProperties: TelemetryProperties;
-  private readonly sessionStartedDynamicProperties: (() => TelemetryProperties) | undefined;
+  private readonly sessionStartedDynamicProperties:
+    | ((session: { sessionId: string; workDir: string }) => TelemetryProperties | Promise<TelemetryProperties>)
+    | undefined;
 
   /**
    * Ingestion-side [image] limits owned by this harness's core; undefined for
@@ -173,7 +178,7 @@ export class KimiHarness {
     if (planMode === true) {
       await session.setPlanMode(true);
     }
-    this.trackSessionStarted(summary.id, false, sessionStartedProperties);
+    this.trackSessionStarted(summary.id, false, summary.workDir, sessionStartedProperties);
     this.trackSessionEvent(session.id, 'session_new');
     return session;
   }
@@ -221,19 +226,19 @@ export class KimiHarness {
     return session;
   }
 
-  private registerActiveSession(
+  private async registerActiveSession(
     summary: SessionSummary,
     sessionStartedProperties?: ResumeSessionInput['sessionStartedProperties'],
-  ): Session {
+  ): Promise<Session> {
     const session = this.bindSessionInstance(summary);
-    this.trackSessionStarted(summary.id, true, sessionStartedProperties);
+    await this.trackSessionStarted(summary.id, true, summary.workDir, sessionStartedProperties);
     return session;
   }
 
   private async doResumeSession(input: ResumeSessionInput, id: string): Promise<Session> {
     const { sessionStartedProperties, ...resumeInput } = stripLegacyKaosOptions(input);
     const summary = await this.rpc.resumeSession({ ...resumeInput, id });
-    const session = this.registerActiveSession(summary, sessionStartedProperties);
+    const session = await this.registerActiveSession(summary, sessionStartedProperties);
     this.trackSessionEvent(session.id, 'session_resume');
     return session;
   }
@@ -253,7 +258,7 @@ export class KimiHarness {
       sessionId: id,
       forcePluginSessionStartReminder: input.forcePluginSessionStartReminder,
     });
-    const session = this.registerActiveSession(summary);
+    const session = await this.registerActiveSession(summary);
     this.trackSessionEvent(session.id, 'session_reload');
     return session;
   }
@@ -262,12 +267,13 @@ export class KimiHarness {
     const id = normalizeSessionId(input.id);
     const active = this.activeSessions.get(id);
     if (active !== undefined && !active.isClosed) {
-      await active.moveSession(input.workDir);
+      await active.moveSession(input.workDir, input.source);
       return active;
     }
     const summary = await this.rpc.moveSession({
       sessionId: id,
       workDir: input.workDir,
+      source: input.source,
     });
     return this.registerActiveSession(summary);
   }
@@ -280,7 +286,7 @@ export class KimiHarness {
       metadata: input.metadata,
       turnIndex: input.turnIndex,
     });
-    const session = this.registerActiveSession(summary);
+    const session = await this.registerActiveSession(summary);
     this.trackSessionEvent(session.id, 'session_fork');
     return session;
   }
@@ -718,15 +724,17 @@ export class KimiHarness {
     withTelemetryContext(this.telemetry, { sessionId: eventSessionId }).track(event);
   }
 
-  private trackSessionStarted(
+  private async trackSessionStarted(
     eventSessionId: string,
     resumed: boolean,
+    workDir: string,
     sessionScoped?: TelemetryProperties,
-  ): void {
+  ): Promise<void> {
+    const dynamic = await this.sessionStartedDynamicProperties?.({ sessionId: eventSessionId, workDir });
     withTelemetryContext(this.telemetry, { sessionId: eventSessionId }).track('session_started', {
       ...this.sessionStartedProperties,
       ...sessionScoped,
-      ...this.sessionStartedDynamicProperties?.(),
+      ...dynamic,
       client_id: '',
       client_name: this.identity?.productName ?? '',
       client_version: this.identity?.version ?? '',

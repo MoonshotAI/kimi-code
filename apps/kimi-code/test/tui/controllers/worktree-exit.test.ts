@@ -68,6 +68,7 @@ function makeHost() {
       await controller.finishShutdown();
       events.push('harnessClose');
     }),
+    track: vi.fn(),
   };
   const controller = new WorktreeExitController(host as unknown as WorktreeExitHost);
   const dialog = async (): Promise<{ text: string; press: (...keys: string[]) => void }> => {
@@ -188,6 +189,7 @@ describe('WorktreeExitController', () => {
         path: spacedPath,
         branch: undefined,
         uniqueCommits: 1,
+        uncommittedFiles: 0,
       }),
     ).toEqual([
       'Kept worktree fix-login at ~/.kimi-code/worktrees/wd_repo/fix-login (detached HEAD).',

@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Badge, Icon, Skeleton, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import { basename, summarizeGitStatus } from '@moonshot-ai/app-core/lib';
 import type { SessionFolderInfoRow } from '@moonshot-ai/app-client/stores';
+import { track } from '@moonshot-ai/app-client/contracts';
 import {
   SessionInfoPopover,
   SessionWorktreeIcon,
@@ -103,6 +104,23 @@ const branchTooltip = computed(() => {
   if (git.value?.detached === true) return t('worktreeSession.detachedTooltip');
   return branchTruncated.value ? branchLabel.value : null;
 });
+
+function openDiff(): void {
+  if (props.worktree !== null && props.worktree !== undefined) {
+    track('worktree_artifact_opened', { target: 'changes', source: 'info_panel', outcome: 'ok' });
+  }
+  emit('openDiff', props.row.path);
+}
+
+function openPr(url: string): void {
+  const outcome = url.length > 0 ? 'ok' : 'error';
+  if (props.worktree !== null && props.worktree !== undefined) {
+    track('worktree_artifact_opened', { target: 'pr', source: 'info_panel', outcome });
+  } else {
+    track('session_menu_action', { action: 'openPr' });
+  }
+  emit('openPr', url);
+}
 </script>
 
 <template>
@@ -172,7 +190,7 @@ const branchTooltip = computed(() => {
         </div>
 
         <div class="sif-row">
-          <button type="button" class="sif-line sif-action sif-diff-button" @click="emit('openDiff', row.path)">
+          <button type="button" class="sif-line sif-action sif-diff-button" @click="openDiff">
             <span class="sif-ico"><Icon name="file-diff" size="md" /></span>
             <span class="sif-changes">{{ changesLabel }}</span>
             <span v-if="git.statsError != null" class="sif-placeholder sif-stats-failed">—</span>
@@ -212,7 +230,7 @@ const branchTooltip = computed(() => {
           <button
             type="button"
             class="sif-line sif-action sif-pr"
-            @click="emit('openPr', pr.url)"
+            @click="openPr(pr.url)"
           >
             <span class="sif-ico"><Icon :name="pullRequestIcon(pr.state)" size="md" /></span>
             <span class="sif-pr-number">PR #{{ pr.number }}</span>

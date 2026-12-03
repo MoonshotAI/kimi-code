@@ -432,6 +432,7 @@ export interface ReloadSessionInput extends ResumeSessionInput {
 export interface MoveSessionInput {
   readonly id: string;
   readonly workDir: string;
+  readonly source?: 'cli_flag' | 'session_picker' | 'sidebar' | 'resume';
 }
 
 export interface AddAdditionalDirInput {

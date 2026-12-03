@@ -558,6 +558,7 @@ export * from '#/app/worktree/worktree';
 export {
   unpushedCommitsBucket,
   worktreeOriginOf,
+  worktreeSessionProperties,
   type UnpushedCommitsBucket,
   type WorktreeOrigin,
 } from '#/app/worktree/worktreeTelemetry';

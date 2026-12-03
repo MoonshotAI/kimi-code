@@ -132,6 +132,7 @@ export interface ReloadSessionRpcInput extends SessionIdRpcInput {
 
 export interface MoveSessionRpcInput extends SessionIdRpcInput {
   readonly workDir: string;
+  readonly source?: 'cli_flag' | 'session_picker' | 'sidebar' | 'resume';
 }
 
 export interface SetSessionModelRpcInput extends SessionIdRpcInput {
