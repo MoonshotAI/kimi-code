@@ -5543,7 +5543,9 @@ describe('KimiHarness worktrees', () => {
     return stdout;
   }
 
-  async function makeWorktreeHarness(): Promise<{ harness: KimiHarness; homeDir: string; repo: string }> {
+  async function makeWorktreeHarness(
+    records?: TelemetryRecord[],
+  ): Promise<{ harness: KimiHarness; homeDir: string; repo: string }> {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-home-'));
     const repoDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-repo-'));
     tempDirs.push(homeDir, repoDir);
@@ -5555,7 +5557,11 @@ describe('KimiHarness worktrees', () => {
     await git(repoDir, 'add', 'README.md');
     await git(repoDir, 'commit', '-q', '-m', 'init');
     const repo = await realpath(repoDir);
-    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+    const harness = createKimiHarness({
+      homeDir,
+      identity: TEST_IDENTITY,
+      ...(records === undefined ? {} : { telemetry: recordingTelemetry(records) }),
+    });
     return { harness, homeDir, repo };
   }
 
@@ -5623,6 +5629,30 @@ describe('KimiHarness worktrees', () => {
       const serialized = JSON.stringify(records);
       expect(serialized).not.toContain('secret-wt-name');
       expect(serialized).not.toContain(repo);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('reports missing_fallback when a session in a subdirectory of a deleted managed worktree moves back', async () => {
+    const records: TelemetryRecord[] = [];
+    const { harness, repo } = await makeWorktreeHarness(records);
+    try {
+      const source = join(repo, 'packages', 'app');
+      await mkdir(source, { recursive: true });
+      await writeFile(join(source, 'index.ts'), 'export {};\n');
+      await git(repo, 'add', 'packages/app/index.ts');
+      await git(repo, 'commit', '-q', '-m', 'add app');
+      const created = await harness.createWorktree({ cwd: source, name: 'nested-wt' });
+      expect(created.cwd).toBe(slashPathOf(join(created.worktree.path, 'packages', 'app')));
+      const session = await harness.createSession({ workDir: created.cwd });
+
+      await rm(created.worktree.path, { recursive: true, force: true });
+      await harness.moveSession({ id: session.id, workDir: repo });
+
+      expect(records.filter((record) => record.event === 'worktree_resume_relocated').map((record) => record.properties)).toEqual([
+        expect.objectContaining({ outcome: 'missing_fallback' }),
+      ]);
     } finally {
       await harness.close();
     }

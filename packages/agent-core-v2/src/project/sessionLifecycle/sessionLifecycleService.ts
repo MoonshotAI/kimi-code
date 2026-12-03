@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { dirname, join } from 'pathe';
+import { join } from 'pathe';
 
 import type { IInstantiationService } from '#/_base/di/instantiation';
 import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
@@ -26,7 +26,7 @@ import {
   relocateFileHistorySession,
   touchForkedFileHistory,
 } from '#/features/fileHistory/fileHistoryRetention';
-import { sameDir } from '#/_base/utils/workdir-slug';
+import { isAncestorOrSelf, sameDir } from '#/_base/utils/workdir-slug';
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import {
@@ -1014,7 +1014,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       canonicalPath(this.hostFs, dir).catch(() => dir),
       canonicalPath(this.hostFs, managedParent).catch(() => managedParent),
     ]);
-    return !sameDir(canonicalDir, canonicalParent) && sameDir(dirname(canonicalDir), canonicalParent);
+    return !sameDir(canonicalDir, canonicalParent) && isAncestorOrSelf(canonicalParent, canonicalDir);
   }
 
   get(sessionId: string): ISessionScopeHandle | undefined {
