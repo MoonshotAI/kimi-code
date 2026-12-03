@@ -4,7 +4,7 @@ import { Service } from '#/_base/di/service';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { isPlainRecord } from '#/_base/utils/canonical-args';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import { USER_PROMPT_ORIGIN } from '#/agent/contextMemory/types';
+import { USER_PROMPT_ORIGIN, type ContextMessage } from '#/agent/contextMemory/types';
 import {
   IAgentFullCompactionService,
   type FullCompactionTask,
@@ -16,7 +16,6 @@ import { TurnStarted } from '#/agent/loop/turnEvents';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import { PromptQueued } from '#/agent/prompt/promptEvents';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentStateService } from '#/agent/state/agentState';
 import {
   IAgentTaskService,
   type AgentTaskInfo,
@@ -29,10 +28,12 @@ import {
 } from '#/agent/toolApproval/toolApprovalService';
 import { denyToolExecution } from '#/agent/toolExecutor/beforeToolExecuteEvent';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type {
-  ResolvedToolExecutionHookContext,
-  ToolDidExecuteContext,
-} from '#/agent/toolExecutor/toolHooks';
+import {
+  legacyDidExecuteContext,
+  legacyResultToToolResult,
+  type LegacyAfterContext,
+} from '#/agent/toolExecutor/legacyHooks';
+import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { AgentEvent2 } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
 import { toKimiErrorPayload } from '#/errors';
@@ -40,16 +41,31 @@ import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { defineState } from '#/state/state';
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import type { ExecutableToolResult } from '#/tool/toolContract';
+import {
+  toLegacyToolReturn,
+  type LegacyToolAgentContext,
+  type ToolDecision,
+  type ToolPrepareContext,
+  type ToolResult,
+} from '#/tool/executor';
+import { IWireService } from '#/wire/wire';
 
 import { IAgentExternalHooksService } from './agentExternalHooks';
 import { IExternalHooksRunnerService, type HookExecutionError } from '../app/externalHooksRunner';
+import {
+  blockDecision,
+  updatedInputDecision,
+  updatedToolOutputDecision,
+} from '../internal/matchHooks';
+import { sessionStartHookEntry } from '../internal/sessionStart';
 import type { HookMatcherValue } from '../internal/types';
 import {
   renderUserPromptHookBlockResult,
   renderUserPromptHookResult,
 } from '../internal/userPrompt';
+import { ISessionExternalHooksService } from '../session/sessionExternalHooks';
 
 export interface HookResultPayload {
   readonly agentId: string;
@@ -69,11 +85,6 @@ export interface HookResultEvent extends Omit<HookResultPayload, 'agentId'> {
   readonly type: 'hook.result';
 }
 
-export const externalHooksStopHookContinuationUsedKey = defineState<boolean>(
-  'externalHooks.stopHookContinuationUsed',
-  () => false,
-);
-
 type StepFacts = Pick<AfterStepContext, 'turnId' | 'step' | 'firstStepOfTurn' | 'finishReason' | 'usage'>;
 
 export class AgentExternalHooksService extends Service implements IAgentExternalHooksService {
@@ -91,12 +102,13 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     @IInstantiationService private readonly instantiation: IInstantiationService,
     @ISessionContext private readonly sessionContext: ISessionContext,
     @ISessionMetadata private readonly sessionMetadata: ISessionMetadata,
-    @IAgentStateService private readonly states: IAgentStateService,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
+    @IAgentToolResultTruncationService private readonly truncation: IAgentToolResultTruncationService,
+    @IWireService private readonly wire: IWireService,
+    @ISessionExternalHooksService private readonly sessionHooks: ISessionExternalHooksService,
   ) {
     super();
-    this.states.contributeState(externalHooksStopHookContinuationUsedKey);
     this._register({
       dispose: () => {
         this.stopHookAbortController.abort();
@@ -122,6 +134,19 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       }),
     );
     this.registerListeners();
+    if (this.scopeContext.agentId === MAIN_AGENT_ID && this.loop !== undefined) {
+      const loop = this.loop;
+      const sessionStartContext = this.sessionHooks.takeSessionStartContext();
+      if (sessionStartContext !== undefined) {
+        loop.remind(sessionStartHookEntry(sessionStartContext));
+      }
+      this._register(
+        loop.hooks.onWillBeginStep.register('externalHooksSessionStart', async (_ctx, next) => {
+          await this.sessionHooks.whenSessionStartSettled?.();
+          await next();
+        }),
+      );
+    }
   }
 
   private sessionTitle: string | undefined;
@@ -132,14 +157,6 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
 
   private withSessionFacts(inputData: Record<string, unknown>): Record<string, unknown> {
     return { sessionTitle: this.sessionTitle, ...inputData };
-  }
-
-  private get stopHookContinuationUsed(): boolean {
-    return this.states.get(externalHooksStopHookContinuationUsedKey);
-  }
-
-  private set stopHookContinuationUsed(value: boolean) {
-    this.states.set(externalHooksStopHookContinuationUsedKey, value);
   }
 
   private async hookCwd(): Promise<string> {
@@ -216,17 +233,9 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
 
   private registerToolHooks(toolExecutor: IAgentToolExecutorService): void {
     this._register(
-      toolExecutor.onBeforeExecuteTool(async (event) => {
-        const reason = await this.runPreToolUse(event);
-        if (reason !== undefined) {
-          event.veto(denyToolExecution(reason));
-        }
-      }),
-    );
-    this._register(
-      toolExecutor.hooks.onDidExecuteTool.register('externalHooks', async (ctx, next) => {
-        this.notifyPostToolUse(ctx);
-        await next();
+      toolExecutor.registerHook({
+        validating: (context) => this.runPreToolUse(context),
+        afterExecute: (context) => this.runPostToolUse(context),
       }),
     );
   }
@@ -341,39 +350,97 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     );
   }
 
-  private async runPreToolUse(ctx: ResolvedToolExecutionHookContext): Promise<string | undefined> {
-    ctx.signal.throwIfAborted();
-    const toolInput = isPlainRecord(ctx.args) ? ctx.args : {};
-    const block = await this.runner.triggerBlock('PreToolUse', {
-      matcherValue: ctx.toolCall.name,
-      signal: ctx.signal,
+  private async runPreToolUse(
+    context: ToolPrepareContext<unknown, LegacyToolAgentContext>,
+  ): Promise<ToolDecision | void> {
+    await this.runner.ready;
+    if (!this.runner.hasHooksFor('PreToolUse')) return;
+    context.signal.throwIfAborted();
+    const toolInput = isPlainRecord(context.args) ? context.args : {};
+    const results = await this.runner.trigger('PreToolUse', {
+      matcherValue: context.call.name,
+      signal: context.signal,
       cwd: await this.hookCwd(),
       sessionId: this.sessionContext.sessionId,
       inputData: this.withSessionFacts({
-        toolName: ctx.toolCall.name,
+        toolName: context.call.name,
         toolInput,
-        toolCallId: ctx.toolCall.id,
+        toolCallId: context.call.id,
       }),
     });
-    ctx.signal.throwIfAborted();
-    return block?.reason;
+    context.signal.throwIfAborted();
+    const block = blockDecision('PreToolUse', results);
+    if (block !== undefined) {
+      return {
+        reject: block.reason,
+        result: toLegacyToolReturn(denyToolExecution(block.reason), context.call.name),
+      };
+    }
+    const mutation = updatedInputDecision(results);
+    if (mutation.invalid !== undefined) {
+      return { reject: `PreToolUse hook returned a malformed updatedInput: ${mutation.invalid}` };
+    }
+    if (mutation.value !== undefined) return { args: mutation.value };
+    return undefined;
   }
 
-  private notifyPostToolUse(ctx: ToolDidExecuteContext): void {
+  private async runPostToolUse(context: LegacyAfterContext): Promise<ToolResult | void> {
+    const ctx = legacyDidExecuteContext(context);
     const output = toolOutputText(ctx.result.output);
     const isError = ctx.result.isError === true;
-    this.fireAndForget(
-      isError ? 'PostToolUseFailure' : 'PostToolUse',
-      {
-        toolName: ctx.toolCall.name,
-        toolInput: isPlainRecord(ctx.args) ? ctx.args : {},
-        toolCallId: ctx.toolCall.id,
-        error: isError ? toKimiErrorPayload(output) : undefined,
-        toolOutput: isError ? undefined : output.slice(0, 2000),
-      },
-      ctx.toolCall.name,
-      ctx.signal,
-    );
+    const event = isError ? 'PostToolUseFailure' : 'PostToolUse';
+    await this.runner.ready;
+    if (!this.runner.hasHooksFor(event)) return;
+    const payload = {
+      toolName: ctx.toolCall.name,
+      toolInput: isPlainRecord(ctx.args) ? ctx.args : {},
+      toolCallId: ctx.toolCall.id,
+      error: isError ? toKimiErrorPayload(output) : undefined,
+      toolOutput: isError ? undefined : output.slice(0, 2000),
+    };
+    if (isError) {
+      this.fireAndForget(event, payload, ctx.toolCall.name, ctx.signal);
+      return;
+    }
+    const signal = context.context.steerSignal === undefined
+      ? ctx.signal
+      : AbortSignal.any([ctx.signal, context.context.steerSignal]);
+    const results = await this.runner.trigger(event, {
+      matcherValue: ctx.toolCall.name,
+      signal,
+      cwd: await this.hookCwd(),
+      sessionId: this.sessionContext.sessionId,
+      inputData: this.withSessionFacts(payload),
+    });
+    const mutation = updatedToolOutputDecision(results);
+    if (mutation.invalid !== undefined) {
+      this.warnHookFailure({
+        event,
+        sessionId: this.sessionContext.sessionId,
+        message: `PostToolUse hook returned a malformed updatedToolOutput: ${mutation.invalid}`,
+      });
+      return;
+    }
+    if (mutation.value === undefined) return;
+    const replacedOutput = updatedToolOutputValue(mutation.value);
+    if (replacedOutput === undefined) {
+      this.warnHookFailure({
+        event,
+        sessionId: this.sessionContext.sessionId,
+        message:
+          'PostToolUse hook returned updatedToolOutput content parts that are not valid content parts',
+      });
+      return;
+    }
+    const replaced = await this.truncation.truncateForModel({
+      toolName: ctx.toolCall.name,
+      toolCallId: ctx.toolCall.id,
+      result: { ...ctx.result, output: replacedOutput },
+    });
+    if (context.prepared?.kind === 'execute' || context.prepared?.kind === 'synthetic') {
+      context.prepared.result = replaced;
+    }
+    return legacyResultToToolResult(context, replaced);
   }
 
   private async runPromptSubmitHook(ctx: PromptSubmitContext): Promise<boolean> {
@@ -441,9 +508,11 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       this.fireAndForget('Interrupt', { turnId: event.turnId, reason: 'cancelled' });
     }
     if (event.reason !== 'completed' || facts === undefined) return;
-    if (this.loop === undefined || this.loop.snapshot().hasPendingRequests) return;
+    const loop = this.loop;
+    if (loop === undefined || loop.snapshot().hasPendingRequests) return;
+    const responseText = lastAssistantText(loop.history());
     this.stopHookQueue = this.stopHookQueue
-      .then(() => this.runStop(facts, stopHookContinuation))
+      .then(() => this.runStop(facts, stopHookContinuation, responseText))
       .catch((error: unknown) => {
         if (this.stopHookAbortController.signal.aborted) return;
         this.warnHookFailure({
@@ -467,10 +536,16 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     );
   }
 
-  private async runStop(facts: StepFacts, stopHookContinuation: boolean): Promise<void> {
+  private async runStop(
+    facts: StepFacts,
+    stopHookContinuation: boolean,
+    responseText: string | undefined,
+  ): Promise<void> {
     const signal = this.stopHookAbortController.signal;
     signal.throwIfAborted();
-    if (stopHookContinuation && this.stopHookContinuationUsed) return;
+    await this.runner.ready;
+    if (!this.runner.hasHooksFor('Stop')) return;
+    await this.wire.flush().catch(() => {});
 
     const block = await this.runner.triggerBlock('Stop', {
       signal,
@@ -482,13 +557,15 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         firstStepOfTurn: facts.firstStepOfTurn,
         finishReason: facts.finishReason,
         usage: facts.usage,
+        responseText: responseText ?? null,
+        transcriptPath: this.wire.journalPath() ?? null,
         stopHookActive: stopHookContinuation,
       }),
     });
     signal.throwIfAborted();
     const reason = block?.reason;
     if (reason === undefined) return;
-    this.stopHookContinuationUsed = true;
+    if (stopHookContinuation) return;
     this.loop?.notify({
       message: {
         role: 'user',
@@ -540,4 +617,50 @@ function toolOutputText(output: ExecutableToolResult['output']): string {
     })
     .map((part) => part.text)
     .join('');
+}
+
+function updatedToolOutputValue(
+  value: string | readonly unknown[],
+): ExecutableToolResult['output'] | undefined {
+  if (typeof value === 'string') return value;
+  const parts: ContentPart[] = [];
+  for (const item of value) {
+    const part = asContentPart(item);
+    if (part === undefined) return undefined;
+    parts.push(part);
+  }
+  return parts;
+}
+
+function asContentPart(item: unknown): ContentPart | undefined {
+  if (!isPlainRecord(item)) return undefined;
+  switch (item['type']) {
+    case 'text':
+      return typeof item['text'] === 'string' ? (item as unknown as ContentPart) : undefined;
+    case 'image_url':
+      return hasPartUrl(item['imageUrl']) ? (item as unknown as ContentPart) : undefined;
+    case 'audio_url':
+      return hasPartUrl(item['audioUrl']) ? (item as unknown as ContentPart) : undefined;
+    case 'video_url':
+      return hasPartUrl(item['videoUrl']) ? (item as unknown as ContentPart) : undefined;
+    default:
+      return undefined;
+  }
+}
+
+function hasPartUrl(value: unknown): boolean {
+  return isPlainRecord(value) && typeof value['url'] === 'string';
+}
+
+function lastAssistantText(history: readonly ContextMessage[]): string | undefined {
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const message = history[index];
+    if (message?.role !== 'assistant') continue;
+    const text = message.content
+      .filter((part): part is Extract<ContentPart, { type: 'text' }> => part.type === 'text')
+      .map((part) => part.text)
+      .join('');
+    return text.length === 0 ? undefined : text;
+  }
+  return undefined;
 }

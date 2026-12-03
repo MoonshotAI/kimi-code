@@ -46,6 +46,11 @@ export interface HookResult {
   readonly structuredOutput?: boolean;
   readonly error?: string;
   readonly outputTruncated?: boolean;
+  readonly additionalContext?: string;
+  readonly updatedInput?: Record<string, unknown>;
+  readonly invalidUpdatedInput?: string;
+  readonly updatedToolOutput?: string | readonly unknown[];
+  readonly invalidUpdatedToolOutput?: string;
 }
 
 export interface HookBlockDecision {

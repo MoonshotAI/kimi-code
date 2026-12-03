@@ -5062,7 +5062,7 @@
     "packages/core/src/llm/builtin/protocol/antigravity/antigravity.ts": 2,
     "packages/core/src/llm/protocol/protocol.ts": 4,
     "packages/core/src/llm/request.ts": 1,
-    "packages/core/src/tool/tool-executor.ts": 34,
+    "packages/core/src/tool/tool-executor.ts": 33,
     "packages/core/src/tool/types.ts": 7,
     "packages/core/src/tool/validate.ts": 4,
     "packages/kap-server/src/transport/ws/v1/sessionEventBroadcaster.ts": 3,
