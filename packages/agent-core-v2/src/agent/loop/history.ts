@@ -60,6 +60,7 @@ function historyEntryFromContextWithOptions(
         content: entry.content,
         toolCalls: entry.toolCalls,
         ...(attributes === undefined ? {} : { attributes }),
+        ...(entry.wireExtensions === undefined ? {} : { wireExtensions: entry.wireExtensions }),
       };
     }
     case 'tool': {

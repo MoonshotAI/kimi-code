@@ -2,7 +2,7 @@ import { ErrorCodes, Error2 } from '#/errors';
 import { renderToolResultForModel, shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { isVacuousContentPart } from '#/agent/contextMemory/vacuousContent';
-import type { ContentPart, Message } from '@moonshot-ai/core/llm/message';
+import { hasWireExtensions, mergeWireExtensions, type ContentPart, type Message } from '@moonshot-ai/core/llm/message';
 
 export type ProjectionAnomaly =
   | { readonly kind: 'tool_result_reordered'; readonly toolCallId: string }
@@ -265,10 +265,12 @@ function mergeConsecutiveAssistantMessages(
   for (const message of messages) {
     const previous = out.at(-1);
     if (previous !== undefined && previous.role === 'assistant' && message.role === 'assistant') {
+      const wireExtensions = mergeWireExtensions(previous.wireExtensions, message.wireExtensions);
       out[out.length - 1] = {
         ...previous,
         content: [...previous.content, ...message.content],
         toolCalls: [...previous.toolCalls, ...message.toolCalls],
+        ...(wireExtensions === undefined ? {} : { wireExtensions }),
       };
       onAnomaly?.({ kind: 'consecutive_assistants_merged' });
       continue;
@@ -370,6 +372,7 @@ function isInterruptedToolResult(message: Message | undefined): boolean {
 
 function isBlankText(part: ContentPart): boolean {
   return part.type === 'text' &&
+    !hasWireExtensions(part.wireExtensions) &&
     part.meta?.['thought_signature_b64'] === undefined &&
     part.text.trim().length === 0;
 }
@@ -399,6 +402,7 @@ function toWireMessage(message: ContextMessage, content: ContentPart[]): Message
         content,
         toolCalls: message.toolCalls,
         ...(message.attributes === undefined ? {} : { attributes: message.attributes }),
+        ...(message.wireExtensions === undefined ? {} : { wireExtensions: message.wireExtensions }),
       };
     case 'tool': {
       if (message.attributes === undefined) {

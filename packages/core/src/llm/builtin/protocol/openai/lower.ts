@@ -1,7 +1,7 @@
 import type OpenAI from 'openai';
 import { shake } from 'radashi';
 
-import { extractText, type ContentPart, type Message, type ToolDescription } from '#/llm/message';
+import { extractText, hasWireExtensions, type ContentPart, type Message, type ToolDescription } from '#/llm/message';
 import type { LlmModelSpec, LlmSampling, ResponseFormat, ThinkingRequestOptions } from '#/llm/request';
 import { resolveThinkingEffort } from '#/llm/thinking';
 import { mediaFileIdOf, mediaUrlOf } from '#/llm/protocol/kit/media';
@@ -51,16 +51,20 @@ export interface Request {
 const OMITTED_AUDIO_PLACEHOLDER = '(audio omitted: not supported by this provider)';
 const OMITTED_VIDEO_PLACEHOLDER = '(video omitted: not supported by this provider)';
 
-function convertContentPart(part: ContentPart): NativePart | null {
+function convertContentPart(
+  part: ContentPart,
+  extensions?: Record<string, unknown>,
+): NativePart | null {
   switch (part.type) {
     case 'text':
-      return { type: 'text', text: part.text };
+      return { ...extensions, type: 'text', text: part.text };
     case 'think':
       return null;
     case 'image_url': {
       const url = mediaUrlOf(part);
       const id = mediaFileIdOf(part);
       return {
+        ...extensions,
         type: 'image_url',
         image_url: id === undefined ? { url } : { url, id },
       };
@@ -69,6 +73,7 @@ function convertContentPart(part: ContentPart): NativePart | null {
       const url = mediaUrlOf(part);
       const id = mediaFileIdOf(part);
       return {
+        ...extensions,
         type: 'audio_url',
         audio_url: id === undefined ? { url } : { url, id },
       };
@@ -77,6 +82,7 @@ function convertContentPart(part: ContentPart): NativePart | null {
       const url = mediaUrlOf(part);
       const id = mediaFileIdOf(part);
       return {
+        ...extensions,
         type: 'video_url',
         video_url: id === undefined ? { url } : { url, id },
       };
@@ -131,17 +137,25 @@ export function lowerMessage(message: Message, lower: OpenAILowerContext): Nativ
       : extractText(message);
   } else {
     const firstPart = nonThinkParts[0];
-    if (nonThinkParts.length === 1 && firstPart?.type === 'text') {
+    if (
+      nonThinkParts.length === 1 &&
+      firstPart?.type === 'text' &&
+      !hasWireExtensions(firstPart.wireExtensions)
+    ) {
       content = firstPart.text;
     } else if (nonThinkParts.length > 0) {
       content = nonThinkParts
-        .map((part) => convertContentPart(part))
+        .map((part) => convertContentPart(
+          part,
+          message.role === 'assistant' ? part.wireExtensions?.['openai'] : undefined,
+        ))
         .filter((part): part is NativePart => part !== null);
     }
   }
   let converted: NativeMessage;
   if (message.role === 'assistant') {
     converted = {
+      ...message.wireExtensions?.['openai'],
       role: 'assistant',
       content:
         content !== undefined
@@ -152,6 +166,7 @@ export function lowerMessage(message: Message, lower: OpenAILowerContext): Nativ
       tool_calls:
         message.toolCalls.length > 0
           ? message.toolCalls.map((toolCall) => ({
+              ...toolCall.wireExtensions?.['openai'],
               id: toolCall.id,
               type: 'function' as const,
               function: { name: toolCall.name, arguments: toolCall.arguments ?? '' },

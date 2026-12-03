@@ -425,6 +425,7 @@ export class LoopJournal {
             finishReason: 'error',
             usage: step.assistant?.attributes?.usage,
             messageId: step.assistant?.attributes?.messageId,
+            wireExtensions: step.assistant?.wireExtensions,
           });
           this.steps.delete(key);
         }
@@ -462,6 +463,7 @@ export class LoopJournal {
           name: event.toolCall.name,
           ...toolArguments(assistant, event.toolCall.id),
           extras: event.toolCall.extras,
+          wireExtensions: event.toolCall.wireExtensions,
           display: event.display as ToolInputDisplay | undefined,
         });
         return;
@@ -508,6 +510,7 @@ export class LoopJournal {
           llmClientConsumeMs: event.timing?.clientConsumeMs,
           llmClientBlockedMs: event.timing?.clientBlockedMs,
           messageId: assistant?.attributes?.messageId,
+          wireExtensions: assistant?.wireExtensions,
           providerFinishReason: assistant?.attributes?.finish?.finishReason ?? undefined,
           rawFinishReason: assistant?.attributes?.finish?.rawFinishReason ?? undefined,
         });
@@ -609,6 +612,7 @@ export class LoopJournal {
           name: toolCall?.name ?? toolCallId,
           ...toolArguments(assistant, toolCallId),
           extras: toolCall?.extras,
+          wireExtensions: toolCall?.wireExtensions,
         });
       }
       this.appendContextMessage(entry);

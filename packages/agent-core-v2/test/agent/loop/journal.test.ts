@@ -274,16 +274,25 @@ describe('loop journal restore', () => {
         ],
         attributes: { source: 'input', promptId: 'media' },
       };
-      const answer = assistant('answer', [
-        {
-          type: 'function',
-          id: 'local_call',
-          rawId: 'call_native',
-          name: 'get_weather',
-          arguments: '{}',
-          extras: { thought_signature_b64: 'sig-tool' },
-        },
-      ]);
+      const answer = {
+        ...assistant('answer', [
+          {
+            type: 'function',
+            id: 'local_call',
+            rawId: 'call_native',
+            name: 'get_weather',
+            arguments: '{}',
+            extras: { thought_signature_b64: 'sig-tool' },
+            wireExtensions: { openai: { x_tool: { source: 'tool' } } },
+          },
+        ]),
+        content: [{
+          type: 'text' as const,
+          text: 'answer',
+          wireExtensions: { openai: { x_part: { source: 'part' } } },
+        }],
+        wireExtensions: { openai: { x_message: { source: 'message' } } },
+      };
       journal.append({ type: 'turn.started', turnId: 0, trigger: 'normal' });
       journal.append({ type: 'message.appended', turnId: 0, step: 0, source: 'normal', message: entry });
       journal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'step-1' });
@@ -320,6 +329,7 @@ describe('loop journal restore', () => {
           toolCallId: 'local_call',
           rawId: 'call_native',
           extras: { thought_signature_b64: 'sig-tool' },
+          wireExtensions: { openai: { x_tool: { source: 'tool' } } },
         }),
       });
       expect(persisted.some((record) => record.type === 'context.append_message')).toBe(true);
@@ -336,12 +346,18 @@ describe('loop journal restore', () => {
           llmServerDecodeMs: 150,
           llmClientConsumeMs: 50,
           llmClientBlockedMs: 20,
+          wireExtensions: { openai: { x_message: { source: 'message' } } },
         }),
       }));
       const restored = journal.snapshot().input.messages!;
       expect(restored.slice(0, 2)).toMatchObject([
         { role: 'user', content: entry.content },
-        { role: 'assistant', content: answer.content, toolCalls: answer.toolCalls },
+        {
+          role: 'assistant',
+          content: answer.content,
+          toolCalls: answer.toolCalls,
+          wireExtensions: answer.wireExtensions,
+        },
       ]);
       expect(restored[0]?.content[0]).not.toHaveProperty('meta');
       expect(restored.every((item) => item.attributes?.llmTiming === undefined)).toBe(true);

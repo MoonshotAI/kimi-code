@@ -1021,6 +1021,9 @@ export interface AgentStateSnapshot {
       readonly kind?: string;
       [key: string]: unknown;
     };
+    wireExtensions?: /* WireExtensions — packages/core/src/llm/message.ts */ {
+      [key: string]: Record<string, unknown>;
+    };
   } | /* ThinkPart — packages/core/src/llm/message.ts */ {
     type: 'think';
     think: string;
@@ -1033,6 +1036,9 @@ export interface AgentStateSnapshot {
       readonly kind?: string;
       [key: string]: unknown;
     };
+    wireExtensions?: /* WireExtensions — packages/core/src/llm/message.ts */ {
+      [key: string]: Record<string, unknown>;
+    };
   } | /* ImageURLPart — packages/core/src/llm/message.ts */ {
     type: 'image_url';
     imageUrl: {
@@ -1041,6 +1047,14 @@ export interface AgentStateSnapshot {
       name?: string;
     };
     omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
+    contentType?: string;
+    meta?: /* ContentPartMeta — packages/core/src/llm/message.ts */ {
+      readonly kind?: string;
+      [key: string]: unknown;
+    };
+    wireExtensions?: /* WireExtensions — packages/core/src/llm/message.ts */ {
+      [key: string]: Record<string, unknown>;
+    };
   } | /* AudioURLPart — packages/core/src/llm/message.ts */ {
     type: 'audio_url';
     audioUrl: {
@@ -1048,6 +1062,14 @@ export interface AgentStateSnapshot {
       id?: string;
     };
     omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
+    contentType?: string;
+    meta?: /* ContentPartMeta — packages/core/src/llm/message.ts */ {
+      readonly kind?: string;
+      [key: string]: unknown;
+    };
+    wireExtensions?: /* WireExtensions — packages/core/src/llm/message.ts */ {
+      [key: string]: Record<string, unknown>;
+    };
   } | /* VideoURLPart — packages/core/src/llm/message.ts */ {
     type: 'video_url';
     videoUrl: {
@@ -1056,6 +1078,14 @@ export interface AgentStateSnapshot {
       name?: string;
     };
     omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
+    contentType?: string;
+    meta?: /* ContentPartMeta — packages/core/src/llm/message.ts */ {
+      readonly kind?: string;
+      [key: string]: unknown;
+    };
+    wireExtensions?: /* WireExtensions — packages/core/src/llm/message.ts */ {
+      [key: string]: Record<string, unknown>;
+    };
   }>;
   // src/agent/media/mediaToolsRegistrar.ts
   'media.registeredKey': string | undefined;

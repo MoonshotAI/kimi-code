@@ -1,5 +1,5 @@
 import type { ResolvedEndpoint } from '#/llm/endpoint';
-import type { StreamedMessagePart } from '#/llm/message';
+import type { StreamedMessagePart, WireExtensions } from '#/llm/message';
 import type {
   LlmRequestContent,
   LlmRequestModel,
@@ -35,7 +35,8 @@ export interface DecodeSink {
   onMessageId(messageId: string): void;
   onUsage(usage: Partial<TokenUsage>): void;
   onError(message: LlmRemoteErrorMessage): void;
-  onToolCallEnd(index?: number | string): void;
+  onWireExtensions?(extensions: WireExtensions): void;
+  onToolCallEnd(index?: number | string, wireExtensions?: WireExtensions): void;
 }
 
 export interface Decoder<TChunk = unknown> {

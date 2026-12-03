@@ -1,4 +1,5 @@
 import { resolveEndpoint } from '#/llm/endpoint';
+import type { WireExtensions } from '#/llm/message';
 import { isAbortError, toLlmErrorMessage, toLlmSyntaxErrorMessage } from '#/llm/protocol/errors';
 import type { DecodeSink, LlmModule, ProtocolReply } from '#/llm/protocol/protocol';
 import type { LlmRequest } from '#/llm/request';
@@ -22,7 +23,8 @@ export interface LlmGenerateFailure {
 export interface LlmGenerateControl {
   readonly signal: AbortSignal;
   readonly onEvent?: (event: LlmGenerateEvent) => void;
-  readonly onToolCallEnd?: (index?: number | string) => void;
+  readonly onWireExtensions?: (extensions: WireExtensions) => void;
+  readonly onToolCallEnd?: (index?: number | string, wireExtensions?: WireExtensions) => void;
 }
 
 function moduleOf(request: LlmRequest): LlmModule {
@@ -115,10 +117,10 @@ function createAttemptClock(): AttemptClock {
 }
 
 function createEventSink(
-  control: Pick<LlmGenerateControl, 'onEvent' | 'onToolCallEnd'>,
+  control: Pick<LlmGenerateControl, 'onEvent' | 'onWireExtensions' | 'onToolCallEnd'>,
   attemptClock: AttemptClock,
 ): EventSink {
-  const { onEvent, onToolCallEnd } = control;
+  const { onEvent, onWireExtensions, onToolCallEnd } = control;
   let messageId: string | undefined;
   let failure: LlmGenerateFailure | undefined;
   return {
@@ -150,9 +152,12 @@ function createEventSink(
       failure = { error: message };
       log.info({ error: message }, 'llm decoder failed');
     },
-    onToolCallEnd: (index) => {
+    onWireExtensions: (extensions) => {
+      onWireExtensions?.(extensions);
+    },
+    onToolCallEnd: (index, wireExtensions) => {
       log.info({ index }, 'llm tool call ended');
-      onToolCallEnd?.(index);
+      onToolCallEnd?.(index, wireExtensions);
     },
     failure: () => failure,
   };
@@ -182,7 +187,7 @@ export async function generate(
   control: LlmGenerateControl,
 ): Promise<LlmGenerateFailure | undefined> {
   const { base, options, stream = true } = request.protocol;
-  const { signal, onEvent, onToolCallEnd } = control;
+  const { signal, onEvent, onWireExtensions, onToolCallEnd } = control;
   const attemptClock = createAttemptClock();
   const emitTiming = (): void => {
     const timing = attemptClock.timing();
@@ -214,7 +219,7 @@ export async function generate(
       clientFactory === undefined
         ? base.client(endpoint, options)
         : clientFactory(endpoint);
-    const sink = createEventSink({ onEvent, onToolCallEnd }, attemptClock);
+    const sink = createEventSink({ onEvent, onWireExtensions, onToolCallEnd }, attemptClock);
     attemptClock.sent();
     const chunks = stream
       ? receive(request, await base.sendStream(client, encodedRequest, signal), onEvent)

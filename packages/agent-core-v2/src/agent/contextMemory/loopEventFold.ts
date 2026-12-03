@@ -1,7 +1,7 @@
 import { freeze, isDraft, original } from 'immer';
 
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
-import { createToolMessage, type ContentPart, type ToolCall } from '@moonshot-ai/core/llm/message';
+import { createToolMessage, type ContentPart, type ToolCall, type WireExtensions } from '@moonshot-ai/core/llm/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
@@ -15,6 +15,7 @@ export interface AssistantSealMeta {
   readonly usage?: TokenUsage;
   readonly llmTiming?: ContextMessageTiming;
   readonly providerMessageId?: string;
+  readonly wireExtensions?: WireExtensions;
 }
 
 export type LoopRecordedEvent =
@@ -39,6 +40,7 @@ export type LoopRecordedEvent =
       readonly llmClientConsumeMs?: number;
       readonly llmClientBlockedMs?: number;
       readonly messageId?: string;
+      readonly wireExtensions?: WireExtensions;
       readonly providerFinishReason?: FinishReason;
       readonly rawFinishReason?: string;
     }
@@ -63,6 +65,7 @@ export type LoopRecordedEvent =
       readonly args?: unknown;
       readonly argsRaw?: string;
       readonly extras?: Record<string, unknown>;
+      readonly wireExtensions?: WireExtensions;
       readonly display?: ToolInputDisplay;
       readonly uuid?: string;
       readonly turnId?: string;
@@ -241,6 +244,7 @@ function createLoopEventFoldWithState(
             arguments:
               event.argsRaw ?? (event.args === undefined ? null : JSON.stringify(event.args)),
             extras: event.extras,
+            wireExtensions: event.wireExtensions,
             rawId: event.rawId,
           };
           sink.insertOpenToolCall(call, event.display, placeOpenCall(event.toolCallId, event.callIndex));
@@ -419,6 +423,7 @@ function createFoldSink(initial: readonly ContextMessage[], initialMutable: bool
         usage: meta?.usage,
         llmTiming: meta?.llmTiming,
         providerMessageId: meta?.providerMessageId,
+        wireExtensions: meta?.wireExtensions,
         partial: undefined,
       }));
       openIndex = -1;
@@ -483,10 +488,18 @@ function stepEndSealMeta(
     llmStreamDurationMs: event.llmStreamDurationMs,
   };
   const hasTiming = Object.values(timing).some((value) => value !== undefined);
-  if (event.usage === undefined && !hasTiming && event.messageId === undefined) return undefined;
+  if (
+    event.usage === undefined &&
+    !hasTiming &&
+    event.messageId === undefined &&
+    event.wireExtensions === undefined
+  ) {
+    return undefined;
+  }
   return {
     usage: event.usage,
     llmTiming: hasTiming ? timing : undefined,
     providerMessageId: event.messageId,
+    wireExtensions: event.wireExtensions,
   };
 }
