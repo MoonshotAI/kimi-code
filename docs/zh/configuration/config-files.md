@@ -108,6 +108,7 @@ timeout = 5
 | [`providers`](#providers) | `table` | `{}` | API 供应商表 |
 | [`models`](#models) | `table` | — | 模型别名表 |
 | [`secondary_model`](#secondary-model) | `table` | — | subagent 模型池与默认绑定 |
+| [`advisor`](#advisor) | `table` | — | 顾问模式配置（独立评审模型的开关、别名与推理强度） |
 | [`prompt_optimizer`](#prompt-optimizer) | `table` | — | Ctrl+P 重写的思考等级与时间预算 |
 | [`thinking`](#thinking) | `table` | — | Thinking 模式默认参数 |
 | [`loop_control`](#loop-control) | `table` | — | Agent 循环控制参数 |
@@ -318,6 +319,17 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 
 - `default_model` 缺失、不是池中 key，或池中 key 无法解析到已配置的 [`[models]`](#models) 条目。
 :::
+
+## `advisor`
+
+`advisor` 配置顾问模式（Advisor Mode），允许 main agent 在关键卡点或最终答复前调用零参数的 `advisor` 工具，向独立评审模型请求二审建议。关闭开关或 `model` 未设置/不可用时，不会暴露 `advisor` 工具，也不会静默回退到当前主模型。在交互式 TUI 中，可用 [`/advisor`](../reference/slash-commands.md) 打开模型选择器或执行 `on` / `off` / `status`。
+
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `enabled` | `boolean` | `false` | 是否启用顾问模式（需要同时配置有效的 `model` 别名） |
+| `model` | `string` | — | 引用自 [`[models]`](#models) 的顾问模型别名 |
+| `effort` | `string` | — | 顾问模型的 Thinking 思考档位（`off` / `low` / `medium` / `high` / `xhigh` / `max`）；不设置则使用顾问模型的默认档位 |
+| `timeout_ms` | `integer` | `300000` | 单次顾问请求的超时上限（毫秒） |
 
 ## `prompt_optimizer`
 

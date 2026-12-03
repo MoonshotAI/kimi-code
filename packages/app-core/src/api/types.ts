@@ -877,6 +877,7 @@ export interface AppConfig {
   background?: unknown;
   experimental?: AppExperimentalConfig;
   promptOptimizer?: { timeoutMs?: number; effort?: string };
+  advisor?: { enabled?: boolean; model?: string; effort?: string; timeoutMs?: number };
   telemetry?: boolean;
   disableFeedbackSurvey?: boolean;
   raw?: Record<string, unknown>;

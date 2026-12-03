@@ -29,6 +29,7 @@ const AGENT_TOOLS = [
   'TodoList',
   'Skill',
   'SnapshotList',
+  'advisor',
   'WebSearch',
   'Agent',
   'AgentSwarm',

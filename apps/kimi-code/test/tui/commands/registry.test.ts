@@ -12,11 +12,17 @@ import {
   resolveSlashCommandAvailability,
   setExperimentalFeatures,
   addDirArgumentCompletions,
+  advisorArgumentCompletions,
   sortSlashCommands,
   swarmArgumentCompletions,
   towerArgumentCompletions,
   type KimiSlashCommand,
 } from '#/tui/commands/index';
+
+function advisorCompletionValues(prefix: string): string[] | null {
+  const items = advisorArgumentCompletions(prefix);
+  return items === null ? null : items.map((item) => item.value);
+}
 
 describe('parseSlashInput', () => {
   it('parses command names and trimmed args', () => {
@@ -98,6 +104,16 @@ describe('built-in slash command registry', () => {
     expect(values('status')).toBeNull();
     expect(values('on')).toBeNull();
     expect(values('Ship feature X')).toBeNull();
+  });
+
+  it('offers advisor subcommand argument completions', () => {
+    expect(advisorCompletionValues('')).toEqual(['on', 'off', 'status']);
+    expect(advisorCompletionValues('S')).toEqual(['status']);
+    expect(advisorArgumentCompletions('of')).toEqual([
+      { value: 'off', label: 'off', description: t('tui.messages.registryAdvisorOff') },
+    ]);
+    expect(advisorCompletionValues('on')).toBeNull();
+    expect(advisorCompletionValues('opus')).toBeNull();
   });
 
   it('offers add-dir list and directory argument completions', () => {

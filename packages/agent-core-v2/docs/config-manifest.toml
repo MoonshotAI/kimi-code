@@ -8,7 +8,8 @@
 # commented "# field: type" lines describe the remaining schema fields.
 # Values resolve as: default -> config.toml -> env overlay -> memory.
 
-# Index (42 sections · 3 overlay(s))
+# Index (43 sections · 3 overlay(s))
+#   advisor                  (unresolved)
 #   background               src/agent/task/configSection.ts
 #   builtinProductSkills     src/features/skill/catalog/configSection.ts
 #   cron                     src/features/cron/configSection.ts
@@ -54,6 +55,19 @@
 #   (overlay) githubEnvOverlay  src/agent/tools/github/envOverlay.ts
 #   (overlay) servicesCredentialEnvOverlay  src/app/auth/configSection.ts
 #   (overlay) kimiModelEnvOverlay  src/app/kosongConfig/envOverlay.ts
+
+# ##########################################################################
+# advisor
+#   owner: (unresolved)
+#   scope: core
+#   hooks: custom toToml
+# ##########################################################################
+
+[advisor]
+# enabled: boolean
+# model: string
+# effort: string
+# timeout_ms: integer
 
 # ##########################################################################
 # background

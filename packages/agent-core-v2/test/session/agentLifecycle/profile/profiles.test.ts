@@ -23,6 +23,11 @@ describe('builtin agent profiles', () => {
     expect(agent.subagents).toEqual(['coder', 'explore', 'plan']);
   });
 
+  it('exposes the advisor tool to the default profile only', () => {
+    expect(profile('agent').tools).toContain('advisor');
+    expect(profile('coder').tools).not.toContain('advisor');
+  });
+
   it('keeps plan mode entry out of every builtin profile and plan review on the default one', () => {
     for (const builtin of getAgentProfileContributions()) {
       expect(builtin.tools ?? []).not.toContain('EnterPlanMode');

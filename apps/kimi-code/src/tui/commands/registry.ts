@@ -64,6 +64,14 @@ function addDirArgCompletions(): readonly ArgCompletionSpec[] {
   return [{ value: 'list', description: t('tui.messages.registryAddDirShow') }];
 }
 
+function advisorArgCompletions(): readonly ArgCompletionSpec[] {
+  return [
+    { value: 'on', description: t('tui.messages.registryAdvisorOn') },
+    { value: 'off', description: t('tui.messages.registryAdvisorOff') },
+    { value: 'status', description: t('tui.messages.registryAdvisorStatus') },
+  ];
+}
+
 /** Argument autocompletion for the `/goal` command (subcommands). */
 export function goalArgumentCompletions(argumentPrefix: string): AutocompleteItem[] | null {
   const nextMatch = argumentPrefix.match(/^next\s+(\S*)$/i);
@@ -91,6 +99,11 @@ export function helloWorldArgumentCompletions(argumentPrefix: string): Autocompl
 /** Argument autocompletion for the `/tower` command (subcommands). */
 export function towerArgumentCompletions(argumentPrefix: string): AutocompleteItem[] | null {
   return completeLeadingArg(towerArgCompletions(), argumentPrefix);
+}
+
+/** Argument autocompletion for the `/advisor` command (subcommands). */
+export function advisorArgumentCompletions(argumentPrefix: string): AutocompleteItem[] | null {
+  return completeLeadingArg(advisorArgCompletions(), argumentPrefix);
 }
 
 /** Argument autocompletion for the `/add-dir` command. */
@@ -305,6 +318,16 @@ export const BUILTIN_SLASH_COMMANDS = [
       return t('tui.slashCommands.secondaryModel');
     },
     priority: 90,
+    availability: 'always',
+  },
+  {
+    name: 'advisor',
+    aliases: [],
+    get description() {
+      return t('tui.slashCommands.advisor');
+    },
+    priority: 90,
+    completeArgs: advisorArgumentCompletions,
     availability: 'always',
   },
   {

@@ -1175,6 +1175,27 @@
                     "data": {
                       "additionalProperties": {},
                       "properties": {
+                        "advisor": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "effort": {
+                              "type": "string"
+                            },
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "model": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "timeout_ms": {
+                              "exclusiveMinimum": true,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            }
+                          },
+                          "type": "object"
+                        },
                         "attachment": {},
                         "auto_session_title": {
                           "type": "boolean"
@@ -1354,6 +1375,26 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "advisor": {
+                    "properties": {
+                      "effort": {
+                        "type": "string"
+                      },
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "model": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "timeout_ms": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      }
+                    },
+                    "type": "object"
+                  },
                   "attachment": {},
                   "auto_session_title": {
                     "type": "boolean"
@@ -1533,6 +1574,27 @@
                         "data": {
                           "additionalProperties": {},
                           "properties": {
+                            "advisor": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "effort": {
+                                  "type": "string"
+                                },
+                                "enabled": {
+                                  "type": "boolean"
+                                },
+                                "model": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "timeout_ms": {
+                                  "exclusiveMinimum": true,
+                                  "maximum": 9007199254740991,
+                                  "type": "integer"
+                                }
+                              },
+                              "type": "object"
+                            },
                             "attachment": {},
                             "auto_session_title": {
                               "type": "boolean"

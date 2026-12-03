@@ -35,6 +35,7 @@ const TOOL_LABEL_KEYS: Record<string, string> = {
   cronlist: 'tools.label.cron_list',
   crondelete: 'tools.label.cron_delete',
   notifyuser: 'tools.label.notify_user',
+  advisor: 'tools.label.advisor',
   skill: 'tools.label.skill',
 };
 

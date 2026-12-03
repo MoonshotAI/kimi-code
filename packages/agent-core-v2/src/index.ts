@@ -400,6 +400,10 @@ import '#/features/btw/btwFeature';
 export * from '#/features/promptOptimizer/promptOptimizer';
 export * from '#/features/promptOptimizer/promptOptimizerService';
 import '#/features/promptOptimizer/promptOptimizerFeature';
+export * from '#/features/advisor/advisor';
+export * from '#/features/advisor/advisorService';
+export * from '#/features/advisor/advisorTranscript';
+export { AdvisorFeature } from '#/features/advisor/advisorFeature';
 import '#/features/promptPrediction/promptPredictionFeature';
 export * from '#/features/promptPrediction/promptPrediction';
 export * from '#/agent/toolExecutor/legacyHooks';
@@ -573,10 +577,8 @@ export * from '#/features/cron/tools/cron-list/cron-list';
 export * from '#/features/cron/tools/cron-delete/cron-delete';
 
 import '#/features/lsp/lspFeature';
-
 import '#/features/sessionQuery/sessionQueryFeature';
 import '#/features/codeRuntime/codeRuntimeFeature';
-
 import '#/session/agentLifecycle/profile/profiles';
 export * from '#/session/agentLifecycle/agentLifecycle';
 export * from '#/session/agentLifecycle/agentLifecycleService';

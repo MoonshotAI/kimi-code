@@ -964,6 +964,15 @@ export function toAppConfig(wire: WireConfig): AppConfig {
             timeoutMs: wire.prompt_optimizer.timeout_ms,
             effort: wire.prompt_optimizer.effort,
           },
+    advisor:
+      wire.advisor === undefined
+        ? undefined
+        : {
+            enabled: wire.advisor.enabled,
+            model: wire.advisor.model,
+            effort: wire.advisor.effort,
+            timeoutMs: wire.advisor.timeout_ms,
+          },
     telemetry: wire.telemetry,
     disableFeedbackSurvey: wire.disable_feedback_survey,
     raw: wire.raw,

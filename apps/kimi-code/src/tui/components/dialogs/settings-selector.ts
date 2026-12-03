@@ -32,6 +32,7 @@ const SETTINGS_SELECTION_MEMBERS = [
   'experiments',
   'upgrade',
   'usage',
+  'advisor',
   'github_token',
   'promptOptimizer',
 ] as const;
@@ -131,6 +132,11 @@ function getSettingsOptions(): readonly SettingsChoiceOption[] {
       value: 'usage',
       label: t('tui.dialogs.settingsSelector.usage'),
       description: t('tui.dialogs.settingsSelector.usageDesc'),
+    },
+    {
+      value: 'advisor',
+      label: t('tui.dialogs.settingsSelector.advisor'),
+      description: t('tui.dialogs.settingsSelector.advisorDesc'),
     },
     {
       value: 'github_token',

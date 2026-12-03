@@ -1944,6 +1944,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       background: 'background',
       experimental: 'experimental',
       promptOptimizer: 'prompt_optimizer',
+      advisor: 'advisor',
       telemetry: 'telemetry',
       disableFeedbackSurvey: 'disable_feedback_survey',
       raw: 'raw',
@@ -1957,6 +1958,14 @@ export class DaemonKimiWebApi implements KimiWebApi {
           if (po.timeoutMs !== undefined) wirePo['timeout_ms'] = po.timeoutMs;
           if (po.effort !== undefined) wirePo['effort'] = po.effort;
           wirePatch[wireKey] = wirePo;
+        } else if (key === 'advisor' && value && typeof value === 'object') {
+          const adv = value as { enabled?: boolean; model?: string; effort?: string; timeoutMs?: number };
+          const wireAdv: Record<string, unknown> = {};
+          if (adv.enabled !== undefined) wireAdv['enabled'] = adv.enabled;
+          if (adv.model !== undefined) wireAdv['model'] = adv.model;
+          if (adv.effort !== undefined) wireAdv['effort'] = adv.effort;
+          if (adv.timeoutMs !== undefined) wireAdv['timeout_ms'] = adv.timeoutMs;
+          wirePatch[wireKey] = wireAdv;
         } else {
           wirePatch[wireKey] = value;
         }

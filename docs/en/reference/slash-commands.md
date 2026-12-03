@@ -18,6 +18,7 @@ Some commands are only available in the idle state. Executing these commands whi
 | `/provider refresh [providerId]` | — | Re-fetch model lists from providers at runtime: without an argument, refresh every provider; with one, refresh only that provider. Added and removed models are reported per provider | Yes |
 | `/model` | — | Switch the LLM model used in the current session; while the agent is busy the switch applies from the next turn | Yes |
 | `/secondary-model` | `/subagent-model` | Pick the default model for subagents (writes `[secondary_model] default_model`; see the [subagent model pool](../configuration/config-files.md#subagent-model-pool)) | Yes |
+| `/advisor [<on \| off \| status \| model>]` | — | Configure or toggle Advisor Mode (`[advisor]`; see [advisor](../configuration/config-files.md#advisor)) | Yes |
 | `/settings` | `/config` | Open the settings panel inside the TUI | Yes |
 | `/experiments` | `/experimental` | Open the experimental feature panel | Yes |
 | `/permission` | — | Select a permission mode | Yes |

@@ -528,6 +528,7 @@ export interface WireConfig {
   background?: unknown;
   experimental?: { cli?: Record<string, boolean>; desktop?: Record<string, boolean> };
   prompt_optimizer?: { timeout_ms?: number; effort?: string };
+  advisor?: { enabled?: boolean; model?: string; effort?: string; timeout_ms?: number };
   telemetry?: boolean;
   disable_feedback_survey?: boolean;
   raw?: Record<string, unknown>;

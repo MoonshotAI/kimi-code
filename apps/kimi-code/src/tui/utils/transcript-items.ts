@@ -168,6 +168,7 @@ const TOOL_PROFILES: Readonly<Record<string, ToolProfile>> = {
   TaskOutput: { foldClass: 'all', event: 'taskCheck' },
   CronCreate: { foldClass: 'never', event: 'other' },
   CronDelete: { foldClass: 'never', event: 'other' },
+  advisor: { foldClass: 'never', event: 'other', detailWhile: ['running', 'failed'] },
 };
 
 const MCP_AUTHENTICATE_PROFILE: ToolProfile = {
@@ -582,6 +583,7 @@ function toolLabel(component: ToolCallComponent): ItemLabel {
       );
     }
     case 'TaskList': return label(t(`${labels}.listTasks`));
+    case 'advisor': return label(t(`${labels}.advisor`));
     default: {
       const decoded = decodeMcpToolName(name);
       if (decoded !== null) return label(`${decoded.serverName}:`, decoded.toolName);

@@ -53,6 +53,14 @@ export const configResponseSchema = z
         effort: z.string().optional(),
       })
       .optional(),
+    advisor: z
+      .object({
+        enabled: z.boolean().optional(),
+        model: z.string().min(1).optional(),
+        effort: z.string().optional(),
+        timeout_ms: z.number().int().positive().optional(),
+      })
+      .optional(),
     sandbox: z.unknown().optional(),
     attachment: z.unknown().optional(),
     spill: z.unknown().optional(),
@@ -118,6 +126,14 @@ export const patchConfigRequestSchema = z
       .object({
         timeout_ms: z.number().int().positive().optional(),
         effort: z.string().optional(),
+      })
+      .optional(),
+    advisor: z
+      .object({
+        enabled: z.boolean().optional(),
+        model: z.string().min(1).optional(),
+        effort: z.string().optional(),
+        timeout_ms: z.number().int().positive().optional(),
       })
       .optional(),
     sandbox: z.unknown().optional(),

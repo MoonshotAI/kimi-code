@@ -49,6 +49,7 @@ export const KIMI_CONFIG_DOMAINS = [
   'agent',
   'secondaryModel',
   'promptOptimizer',
+  'advisor',
   'mcp',
   'image',
   'modelCatalog',

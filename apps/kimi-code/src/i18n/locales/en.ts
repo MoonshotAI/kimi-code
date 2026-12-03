@@ -1048,6 +1048,7 @@ export default {
       workflowStatusUsage: 'Usage: /workflow status <runId>',
       workflowCancelUsage: 'Usage: /workflow cancel <runId>',
       secondaryModel: 'Configure the secondary model for subagents',
+      advisor: 'Configure the advisor reviewer model (on / off / status)',
       model: 'Switch LLM model',
       effort: 'Switch thinking effort',
       provider: 'Manage AI providers (add / delete / refresh)',
@@ -1640,6 +1641,7 @@ export default {
       modelSelector: {
         title: 'Select a model',
         secondaryTitle: ' Select a secondary model (subagents)',
+        advisorTitle: ' Select an advisor model',
         searchHint: '(type to search)',
         searchLabel: 'Search: ',
         hintTab: 'Tab toggle provider',
@@ -1706,6 +1708,8 @@ export default {
         usageDesc: 'Show session tokens, context window, and plan quotas.',
         githubToken: 'GitHub Token',
         githubTokenDesc: 'Set the GitHub personal access token for built-in GitHub tools.',
+        advisor: 'Advisor model',
+        advisorDesc: 'Configure or toggle the second-opinion reviewer model (/advisor).',
         promptOptimizer: 'Prompt optimizer',
         promptOptimizerDesc: 'Thinking effort and time budget for the Ctrl+P rewrite.',
       },
@@ -3387,6 +3391,7 @@ export default {
           waitFor: 'Wait for',
           readOutput: 'Read output',
           listTasks: 'List tasks',
+          advisor: 'Consult advisor',
           anyTask: 'any task',
           outputOf: 'of {{taskId}}',
           todoSuffix: '· {{title}}',
@@ -3713,6 +3718,12 @@ export default {
       configSecondaryModelSaveFailed: 'Failed to save secondary model: {{error}}',
       configSecondaryModelSet:
         'Secondary model set to {{model}}. Newly spawned subagents will use it by default.',
+      configAdvisorSaveFailed: 'Failed to save advisor setting: {{error}}',
+      configAdvisorSet:
+        'Advisor enabled with {{model}} ({{effort}}). The main model can consult it via the advisor tool.',
+      configAdvisorDisabled: 'Advisor mode turned off.',
+      configAdvisorStatusOn: 'Advisor mode is on: {{model}} ({{effort}}).',
+      configAdvisorStatusOff: 'Advisor mode is off.',
       configSurveyAlreadyEnabled: 'Feedback survey already enabled.',
       configSurveyAlreadyDisabled: 'Feedback survey already disabled.',
       configSurveyEnabled: 'Feedback survey enabled.',
@@ -3936,6 +3947,9 @@ export default {
       registryTowerTeardown: 'Tear down the tower',
       registryTowerOn: 'Turn tower mode on',
       registryTowerOff: 'Turn tower mode off',
+      registryAdvisorOn: 'Enable advisor mode with the saved model',
+      registryAdvisorOff: 'Turn advisor mode off',
+      registryAdvisorStatus: 'Show current advisor status',
       registryDesktop: 'Open the current session in Kimi Code desktop (use `install` to open download page)',
       desktopOpenedInBrowser: '{{url}} — opened in your browser',
       desktopLaunchFailed:
@@ -3991,6 +4005,10 @@ export default {
       waitForInterrupted: 'Wait interrupted by new input',
       waitForAnyTaskDone: 'Waited for a background task',
       waitForTaskDone: 'Waited for background task',
+      // tui/components/messages/tool-renderers/advisor.ts
+      advisorConsulting: 'Consulting advisor',
+      advisorConsulted: 'Consulted advisor',
+      advisorFailed: 'Advisor consultation failed',
       // tui/constant/survey.ts
       surveyQuestion: 'How is Kimi doing this session? (optional)',
       surveyOptionBad: '1: Bad',

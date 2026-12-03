@@ -510,6 +510,7 @@ export default {
     cron_list: '定时任务列表',
     cron_delete: '删除定时任务',
     notify_user: '进展',
+    advisor: '顾问',
     skill: 'Skill',
   },
   cron: {

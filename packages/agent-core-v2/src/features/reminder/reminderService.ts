@@ -1,9 +1,9 @@
+import type { Message as CoreMessage } from '@moonshot-ai/core/llm/message';
 import { fromCallback, setup } from 'xstate';
 
 import { createDecorator, IInstantiationService } from '#/_base/di/instantiation';
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
-import type { Message as CoreMessage } from '@moonshot-ai/core/llm/message';
 import {
   AgentActorService,
   type AgentActorContext,
@@ -16,8 +16,8 @@ import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService, type BeforeStepContext } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventBus } from '#/app/event/eventBus';
-import { toCoreMessage } from '#/human/message';
 import { estimateTokensForMessages } from '#/human/llm/tokens';
+import { toCoreMessage } from '#/human/message';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
 import { wrapSystemReminder } from './systemReminder';
@@ -55,6 +55,7 @@ const REMINDER_VARIANT_PRIORITY = new Map<string, number>([
   ['tower_mode', 6],
   ['swarm_mode', 6],
   ['hello_world_mode', 6],
+  ['advisor_mode', 6],
   ['active_background_tasks', 8],
   ['subagent_background_task', 8],
   ['goal', 10],

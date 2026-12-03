@@ -177,6 +177,11 @@ GET /api/v1/catalog/providers/{catalog_id} response 200<code=50004>: shape 83ada
 GET /api/v1/catalog/providers/{catalog_id}: operation
 GET /api/v1/catalog/providers: operation
 GET /api/v1/config response 200.code: enum 0
+GET /api/v1/config response 200.data.advisor.effort: string optional
+GET /api/v1/config response 200.data.advisor.enabled: boolean optional
+GET /api/v1/config response 200.data.advisor.model: string minLength=1 optional
+GET /api/v1/config response 200.data.advisor.timeout_ms: integer maximum=9007199254740991 exclusiveMinimum=true optional
+GET /api/v1/config response 200.data.advisor: object closed optional
 GET /api/v1/config response 200.data.attachment: any optional
 GET /api/v1/config response 200.data.auto_session_title: boolean optional
 GET /api/v1/config response 200.data.background: any optional
@@ -2612,6 +2617,11 @@ POST /api/v1/capabilities/{tail} response 200<code=40925>.msg: string
 POST /api/v1/capabilities/{tail} response 200<code=40925>.request_id: string
 POST /api/v1/capabilities/{tail} response 200<code=40925>: object closed
 POST /api/v1/capabilities/{tail}: operation
+POST /api/v1/config request.advisor.effort: string optional
+POST /api/v1/config request.advisor.enabled: boolean optional
+POST /api/v1/config request.advisor.model: string minLength=1 optional
+POST /api/v1/config request.advisor.timeout_ms: integer maximum=9007199254740991 exclusiveMinimum=0 optional
+POST /api/v1/config request.advisor: object optional
 POST /api/v1/config request.attachment: any optional
 POST /api/v1/config request.auto_session_title: boolean optional
 POST /api/v1/config request.background: any optional
@@ -2683,6 +2693,11 @@ POST /api/v1/config request.yolo: boolean optional
 POST /api/v1/config request: object closed
 POST /api/v1/config response 200: oneOf
 POST /api/v1/config response 200<code=0>.code: enum 0
+POST /api/v1/config response 200<code=0>.data.advisor.effort: string optional
+POST /api/v1/config response 200<code=0>.data.advisor.enabled: boolean optional
+POST /api/v1/config response 200<code=0>.data.advisor.model: string minLength=1 optional
+POST /api/v1/config response 200<code=0>.data.advisor.timeout_ms: integer maximum=9007199254740991 exclusiveMinimum=true optional
+POST /api/v1/config response 200<code=0>.data.advisor: object closed optional
 POST /api/v1/config response 200<code=0>.data.attachment: any optional
 POST /api/v1/config response 200<code=0>.data.auto_session_title: boolean optional
 POST /api/v1/config response 200<code=0>.data.background: any optional
@@ -5518,6 +5533,11 @@ ws server message session_event.payload<event.config.changed>.changedFields: arr
 ws server message session_event.payload<event.config.changed>.changedFields[]: string minLength=1
 ws server message session_event.payload<event.config.changed>.changed_fields: array optional
 ws server message session_event.payload<event.config.changed>.changed_fields[]: string minLength=1
+ws server message session_event.payload<event.config.changed>.config.advisor.effort: string optional
+ws server message session_event.payload<event.config.changed>.config.advisor.enabled: boolean optional
+ws server message session_event.payload<event.config.changed>.config.advisor.model: string minLength=1 optional
+ws server message session_event.payload<event.config.changed>.config.advisor.timeout_ms: integer maximum=9007199254740991 exclusiveMinimum=0 optional
+ws server message session_event.payload<event.config.changed>.config.advisor: object optional
 ws server message session_event.payload<event.config.changed>.config.attachment: any optional
 ws server message session_event.payload<event.config.changed>.config.auto_session_title: boolean optional
 ws server message session_event.payload<event.config.changed>.config.background: any optional

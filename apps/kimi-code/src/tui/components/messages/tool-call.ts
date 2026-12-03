@@ -97,6 +97,7 @@ import {
 } from './tool-renderers/todo';
 import { TruncatedOutputComponent, trimTrailingEmptyLines } from './tool-renderers/truncated';
 import { CardOnly, isSpilledToolOutput } from './tool-renderers/types';
+import { buildAdvisorHeader } from './tool-renderers/advisor';
 import { buildWaitForHeader, parseWaitForOutput } from './tool-renderers/wait-for';
 import {
   renderHeaderContent,
@@ -2118,6 +2119,14 @@ export class ToolCallComponent extends Container {
       chip: isFinished && result !== undefined ? this.buildHeaderChip(result) : '',
     });
     if (waitForHeader !== undefined) return waitForHeader;
+
+    const advisorHeader = buildAdvisorHeader({
+      toolCall,
+      result,
+      bullet,
+      chip: isFinished && result !== undefined ? this.buildHeaderChip(result) : '',
+    });
+    if (advisorHeader !== undefined) return advisorHeader;
 
     if (this.isSingleSubagentView()) {
       return this.buildSingleSubagentHeader();

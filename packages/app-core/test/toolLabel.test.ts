@@ -34,6 +34,7 @@ describe('toolLabel', () => {
     ['CronCreate', '{"recurring":false}', 'Schedule One-Shot Job', '创建单次定时任务'],
     ['CronList', undefined, 'Cron Jobs', '定时任务列表'],
     ['CronDelete', undefined, 'Delete Cron Job', '删除定时任务'],
+    ['advisor', undefined, 'Advisor', '顾问'],
   ])('renders %s in en and zh', (name, arg, en, zh) => {
     const i18n = createKimiI18n({ locale: 'en' });
     const translate: Translator = (key, params) =>

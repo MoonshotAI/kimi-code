@@ -1,3 +1,7 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { mkdir, open } from 'node:fs/promises';
+import { dirname } from 'node:path';
+
 /**
  * Localized port of v1's config.toml read/write layer
  * (`agent-core/src/config/toml.ts`) — the strict readers, the lenient
@@ -13,14 +17,10 @@ import {
   experimentalFromToml,
   experimentalToToml as coreExperimentalToToml,
 } from '@moonshot-ai/agent-core-v2/app/flag/flag';
-import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, open } from 'node:fs/promises';
-import { dirname } from 'node:path';
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
-
 
 import { isRecord } from '@moonshot-ai/runtime-shared';
 import { parse as parseToml, stringify as stringifyToml, TomlError } from 'smol-toml';
@@ -47,6 +47,7 @@ import {
   type OAuthRef,
   type PermissionConfig,
   type PromptOptimizerConfig,
+  type AdvisorConfig,
   type ProviderConfig,
   type SecondaryModelConfig,
   type ServicesConfig,
@@ -362,6 +363,8 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'promptOptimizer' && isRecord(value)) {
       result[targetKey] = transformPlainObject(value);
+    } else if (targetKey === 'advisor' && isRecord(value)) {
+      result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'mcp' && isRecord(value)) {
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'modelCatalog' && isRecord(value)) {
@@ -550,6 +553,7 @@ export function configToTomlData(config: KimiConfig): Record<string, unknown> {
   setSection(out, 'subagent', config.subagent, subagentToToml);
   setSection(out, 'secondary_model', config.secondaryModel, secondaryModelToToml);
   setSection(out, 'prompt_optimizer', config.promptOptimizer, promptOptimizerToToml);
+  setSection(out, 'advisor', config.advisor, advisorToToml);
   setSection(out, 'mcp', config.mcp, mcpToToml);
   setSection(out, 'image', config.image, imageToToml);
   setSection(out, 'model_catalog', config.modelCatalog, modelCatalogToToml);
@@ -783,6 +787,14 @@ function promptOptimizerToToml(
 ): Record<string, unknown> {
   const out = cloneRecord(rawPromptOptimizer);
   for (const [key, value] of Object.entries(promptOptimizer)) {
+    setDefined(out, camelToSnake(key), value);
+  }
+  return out;
+}
+
+function advisorToToml(advisor: AdvisorConfig, rawAdvisor: unknown): Record<string, unknown> {
+  const out = cloneRecord(rawAdvisor);
+  for (const [key, value] of Object.entries(advisor)) {
     setDefined(out, camelToSnake(key), value);
   }
   return out;

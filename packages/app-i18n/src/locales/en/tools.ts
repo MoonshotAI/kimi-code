@@ -510,6 +510,7 @@ export default {
     cron_list: 'Cron Jobs',
     cron_delete: 'Delete Cron Job',
     notify_user: 'Progress update',
+    advisor: 'Advisor',
     skill: 'Skill',
   },
   cron: {

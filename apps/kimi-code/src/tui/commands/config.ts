@@ -117,8 +117,7 @@ export function currentTuiConfig(host: Pick<SlashCommandHost, 'state'>): TuiConf
     editorCommand: host.state.appState.editorCommand,
     disablePasteBurst:
       host.state.appState.disablePasteBurst ?? DEFAULT_TUI_CONFIG.disablePasteBurst,
-    copyOnSelect:
-      host.state.appState.copyOnSelect ?? DEFAULT_TUI_CONFIG.copyOnSelect,
+    copyOnSelect: host.state.appState.copyOnSelect ?? DEFAULT_TUI_CONFIG.copyOnSelect,
     wheelScrollLines: host.state.appState.wheelScrollLines,
     renderLatex: host.state.appState.renderLatex ?? DEFAULT_TUI_CONFIG.renderLatex ?? true,
     cacheExpiryHint: host.state.appState.cacheExpiryHint ?? DEFAULT_TUI_CONFIG.cacheExpiryHint,
@@ -339,6 +338,88 @@ export async function handleSecondaryModelCommand(
   // default — reflect it as the picker's current value.
   const current = secondary?.defaultModel ?? secondary?.model ?? '';
   showSecondaryModelPicker(host, models, current, alias.length > 0 ? alias : undefined);
+}
+
+export async function handleAdvisorCommand(host: SlashCommandHost, args: string): Promise<void> {
+  const trimmed = args.trim();
+  const lowered = trimmed.toLowerCase();
+  if (lowered === 'off' || lowered === 'disable') {
+    try {
+      await host.harness.setConfig({ advisor: { enabled: false } });
+    } catch (error) {
+      host.showError(
+        t('tui.messages.configAdvisorSaveFailed', { error: formatErrorMessage(error) }),
+      );
+      return;
+    }
+    host.showStatus(t('tui.messages.configAdvisorDisabled'));
+    return;
+  }
+
+  const config = await host.harness.getConfig({ reload: true });
+  const advisor = config.advisor;
+  if (lowered === 'status') {
+    if (advisor?.enabled === true && advisor.model) {
+      const displayName = modelDisplayName(
+        advisor.model,
+        host.state.appState.availableModels[advisor.model],
+      );
+      host.showStatus(
+        t('tui.messages.configAdvisorStatusOn', {
+          model: displayName,
+          effort: advisor.effort ?? 'off',
+        }),
+      );
+    } else {
+      host.showStatus(t('tui.messages.configAdvisorStatusOff'));
+    }
+    return;
+  }
+
+  if ((lowered === 'on' || lowered === 'enable') && advisor?.model) {
+    const displayName = modelDisplayName(
+      advisor.model,
+      host.state.appState.availableModels[advisor.model],
+    );
+    try {
+      await host.harness.setConfig({ advisor: { enabled: true } });
+    } catch (error) {
+      host.showError(
+        t('tui.messages.configAdvisorSaveFailed', { error: formatErrorMessage(error) }),
+      );
+      return;
+    }
+    host.showStatus(
+      t('tui.messages.configAdvisorSet', {
+        model: displayName,
+        effort: advisor.effort ?? 'off',
+      }),
+      'success',
+    );
+    return;
+  }
+
+  await refreshModelsForPicker(host);
+  const models = pickerModelsForHost(host);
+  if (Object.keys(models).length === 0) {
+    host.showNotice(
+      t('tui.statusMessages.noModelsConfigured'),
+      t('tui.statusMessages.noModelsConfiguredSub'),
+    );
+    return;
+  }
+  const preselected = lowered === 'on' || lowered === 'enable' ? '' : trimmed;
+  if (preselected.length > 0 && models[preselected] === undefined) {
+    host.showError(t('tui.messages.configUnknownModelAlias', { alias: preselected }));
+    return;
+  }
+  showAdvisorModelPicker(
+    host,
+    models,
+    advisor?.model ?? '',
+    advisor?.effort ?? 'off',
+    preselected.length > 0 ? preselected : undefined,
+  );
 }
 
 export async function handleEffortCommand(host: SlashCommandHost, args: string): Promise<void> {
@@ -839,6 +920,61 @@ async function performSecondaryModelSave(host: SlashCommandHost, alias: string):
     return;
   }
   host.showStatus(t('tui.messages.configSecondaryModelSet', { model: displayName }), 'success');
+}
+
+function showAdvisorModelPicker(
+  host: SlashCommandHost,
+  models: Record<string, ModelAlias>,
+  currentValue: string,
+  currentThinkingEffort: string,
+  selectedValue?: string,
+): void {
+  host.mountEditorReplacement(
+    new TabbedModelSelectorComponent({
+      models,
+      providers: host.state.appState.availableProviders,
+      currentValue,
+      selectedValue,
+      currentThinkingEffort,
+      layout:
+        host.state.dockContainer === undefined
+          ? undefined
+          : { maxBodyRows: DOCK_MODEL_SELECTOR_ROWS },
+      thinkingControl: true,
+      title: t('tui.dialogs.modelSelector.advisorTitle'),
+      onSelect: ({ alias, thinking }) => {
+        host.restoreEditor();
+        void performAdvisorModelSave(host, alias, thinking);
+      },
+      onCancel: () => {
+        host.restoreEditor();
+      },
+    }),
+  );
+}
+
+async function performAdvisorModelSave(
+  host: SlashCommandHost,
+  alias: string,
+  thinkingEffort: string,
+): Promise<void> {
+  const displayName = modelDisplayName(alias, host.state.appState.availableModels[alias]);
+  try {
+    await host.harness.setConfig({
+      advisor: {
+        enabled: true,
+        model: alias,
+        effort: thinkingEffort,
+      },
+    });
+  } catch (error) {
+    host.showError(t('tui.messages.configAdvisorSaveFailed', { error: formatErrorMessage(error) }));
+    return;
+  }
+  host.showStatus(
+    t('tui.messages.configAdvisorSet', { model: displayName, effort: thinkingEffort }),
+    'success',
+  );
 }
 
 function showThemePicker(host: SlashCommandHost): void {
@@ -1360,7 +1496,8 @@ export function showToolCallDensityPicker(host: SlashCommandHost): void {
   host.mountEditorReplacement(
     new ToolCallDensitySelectorComponent({
       current: host.state.appState.transcript,
-      layout: host.state.dockContainer === undefined ? undefined : { maxBodyRows: DOCK_PREVIEW_ROWS },
+      layout:
+        host.state.dockContainer === undefined ? undefined : { maxBodyRows: DOCK_PREVIEW_ROWS },
       onSelect: (toolCallDensity) => {
         host.restoreEditor();
         void applyTranscriptConfigChoice(host, {
@@ -1379,7 +1516,8 @@ export function showThinkingDisplayPicker(host: SlashCommandHost): void {
   host.mountEditorReplacement(
     new ThinkingDisplaySelectorComponent({
       current: host.state.appState.transcript,
-      layout: host.state.dockContainer === undefined ? undefined : { maxBodyRows: DOCK_PREVIEW_ROWS },
+      layout:
+        host.state.dockContainer === undefined ? undefined : { maxBodyRows: DOCK_PREVIEW_ROWS },
       onSelect: (thinking) => {
         host.restoreEditor();
         void applyTranscriptConfigChoice(host, {
@@ -1533,9 +1671,7 @@ export async function applyFollowUpBehaviorChoice(
   followUpBehavior: FollowUpBehavior,
 ): Promise<void> {
   if (followUpBehavior === host.state.appState.followUpBehavior) {
-    host.showStatus(
-      t('tui.messages.configFollowUpBehaviorAlready', { value: followUpBehavior }),
-    );
+    host.showStatus(t('tui.messages.configFollowUpBehaviorAlready', { value: followUpBehavior }));
     return;
   }
 
@@ -1620,6 +1756,9 @@ function handleSettingsSelection(host: SlashCommandHost, value: SettingsSelectio
       return;
     case 'usage':
       void showUsage(host);
+      return;
+    case 'advisor':
+      void handleAdvisorCommand(host, '');
       return;
     case 'github_token':
       void handleGitHubTokenInput(host);

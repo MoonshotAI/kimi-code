@@ -108,6 +108,7 @@ Fields in the config file fall into two categories: **top-level scalars** that d
 | [`providers`](#providers) | `table` | `{}` | API provider table |
 | [`models`](#models) | `table` | — | Model alias table |
 | [`secondary_model`](#secondary-model) | `table` | — | Subagent model pool and default binding |
+| [`advisor`](#advisor) | `table` | — | Advisor Mode configuration (second-opinion reviewer model) |
 | [`prompt_optimizer`](#prompt-optimizer) | `table` | — | The Ctrl+P rewrite: thinking effort and time budget |
 | [`thinking`](#thinking) | `table` | — | Default parameters for Thinking mode |
 | [`loop_control`](#loop-control) | `table` | — | Agent loop control parameters |
@@ -318,6 +319,17 @@ Configuration errors fail loudly instead of falling back silently. Session creat
 
 - `default_model` is missing, is not a pool key, or a pool key does not resolve to a configured [`[models]`](#models) entry.
 :::
+
+## `advisor`
+
+`advisor` configures Advisor Mode, letting the main agent call the zero-parameter `advisor` tool to consult an independent reviewer model at hard stops and before delivering a final answer. When disabled or when `model` is unset (or unavailable), the `advisor` tool is not exposed and never falls back silently to the main model. In the interactive TUI, [`/advisor`](../reference/slash-commands.md) opens a model selector or toggles `on` / `off` / `status`.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `enabled` | `boolean` | `false` | Whether Advisor Mode is active (requires a valid `model` alias) |
+| `model` | `string` | — | Model alias from [`[models]`](#models) used for advisor consultations |
+| `effort` | `string` | — | Thinking effort for advisor requests (`off` / `low` / `medium` / `high` / `xhigh` / `max`); defaults to the advisor model's default effort |
+| `timeout_ms` | `integer` | `300000` | Single-consultation deadline in milliseconds |
 
 ## `prompt_optimizer`
 

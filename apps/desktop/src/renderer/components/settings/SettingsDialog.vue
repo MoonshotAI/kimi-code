@@ -796,6 +796,57 @@ async function setSecondaryModel(value: { model: string | null; effort?: string 
   });
 }
 
+const advisorEnabled = computed(() => props.config?.advisor?.enabled === true);
+const advisorModel = computed(() => props.config?.advisor?.model ?? '');
+const advisorEffort = computed(() => props.config?.advisor?.effort ?? '');
+const advisorSelectOptions = computed(() => [
+  { value: '', label: t('settings.advisorNoModel') },
+  ...modelOptions.value.map((option) => ({ value: option.id, label: option.label })),
+]);
+const advisorEffortSelectOptions = computed(() => {
+  const model = advisorModel.value ? modelInfoById.value[advisorModel.value] : undefined;
+  const segments = model ? segmentsFor(model) : ['off', 'low', 'medium', 'high'];
+  const options = [
+    { value: '', label: t('settings.advisorEffortDefault') },
+    ...segments.map((segment) => ({ value: segment, label: effortLabel(segment) })),
+  ];
+  if (advisorEffort.value && !segments.includes(advisorEffort.value)) {
+    options.push({ value: advisorEffort.value, label: effortLabel(advisorEffort.value) });
+  }
+  return options;
+});
+
+function setAdvisorEnabled(enabled: boolean): void {
+  emit('updateConfig', {
+    advisor: {
+      enabled,
+      model: advisorModel.value || undefined,
+      effort: advisorEffort.value || undefined,
+    },
+  });
+}
+
+function setAdvisorModel(model: string): void {
+  const trimmed = model.trim();
+  emit('updateConfig', {
+    advisor: {
+      enabled: trimmed.length > 0,
+      model: trimmed || undefined,
+      effort: advisorEffort.value || undefined,
+    },
+  });
+}
+
+function setAdvisorEffort(effort: string): void {
+  emit('updateConfig', {
+    advisor: {
+      enabled: advisorEnabled.value,
+      model: advisorModel.value || undefined,
+      effort: effort || undefined,
+    },
+  });
+}
+
 function toggleConfigBoolean(key: 'defaultPlanMode'): void {
   const current = props.config?.[key];
   emit('updateConfig', { [key]: !configBool(current) } as Partial<AppConfig>);
@@ -1390,6 +1441,57 @@ defineExpose({ confirmDiscard });
                   />
                 </div>
                 <span v-else class="rvalue mono">{{ secondaryModel || t('settings.noSecondaryModel') }}</span>
+              </div>
+            </div>
+          </section>
+
+          <section v-if="config" class="sec">
+            <div class="sec-head">
+              <h3 class="sec-title">{{ t('settings.advisorSection') }}</h3>
+            </div>
+
+            <div class="settings-group">
+              <div class="row">
+                <span class="rlabel">
+                  {{ t('settings.advisorEnabled') }}
+                  <span class="hint">{{ t('settings.advisorEnabledHint') }}</span>
+                </span>
+                <Switch
+                  :model-value="advisorEnabled"
+                  :label="t('settings.advisorEnabled')"
+                  @update:model-value="setAdvisorEnabled"
+                />
+              </div>
+
+              <div class="row">
+                <span class="rlabel">
+                  {{ t('settings.advisorModel') }}
+                  <span class="hint">{{ t('settings.advisorModelHint') }}</span>
+                </span>
+                <div v-if="modelOptions.length > 0" class="select-wrap">
+                  <Select
+                    :model-value="advisorModel"
+                    :options="advisorSelectOptions"
+                    :aria-label="t('settings.advisorModel')"
+                    @update:model-value="setAdvisorModel($event as string)"
+                  />
+                </div>
+                <span v-else class="rvalue mono">{{ advisorModel || t('settings.advisorNoModel') }}</span>
+              </div>
+
+              <div v-if="advisorModel" class="row">
+                <span class="rlabel">
+                  {{ t('settings.advisorEffort') }}
+                  <span class="hint">{{ t('settings.advisorEffortHint') }}</span>
+                </span>
+                <div class="select-wrap">
+                  <Select
+                    :model-value="advisorEffort"
+                    :options="advisorEffortSelectOptions"
+                    :aria-label="t('settings.advisorEffort')"
+                    @update:model-value="setAdvisorEffort($event as string)"
+                  />
+                </div>
               </div>
             </div>
           </section>

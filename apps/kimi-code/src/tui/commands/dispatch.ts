@@ -30,6 +30,7 @@ import { handleLoginCommand, handleLogoutCommand } from './auth';
 import { handleBtwCommand } from './btw';
 import { handleClipboardCommand } from './clipboard';
 import {
+  handleAdvisorCommand,
   handleCompactCommand,
   handleEditorCommand,
   handleEffortCommand,
@@ -49,6 +50,7 @@ import { handleGoalCommand } from './goal';
 import { handleHelloWorldCommand } from './hello-world';
 import { handleImportSessionsCommand } from './import-sessions';
 import { handleFeedbackCommand, showMcpServers, showStatusReport, showUsage } from './info';
+import { handleOperationCommand } from './operation';
 import { parseSlashInput } from './parse';
 import { handlePluginsCommand } from './plugins';
 import { handleProviderCommand } from './provider';
@@ -73,11 +75,10 @@ import {
   handleTitleCommand,
 } from './session';
 import type { SkillListSession } from './skills';
-import { handleSwarmCommand } from './swarm';
 import { handleSuperagentCommand, type SuperAgentClient } from './superagent';
+import { handleSwarmCommand } from './swarm';
 import { handleTowerCommand } from './tower';
 import { handleUndoCommand } from './undo';
-import { handleOperationCommand } from './operation';
 import { handleRemoteControlCommand, handleWebCommand } from './web';
 import { handleWorkflowCommand } from './workflow';
 
@@ -94,6 +95,7 @@ export { handleDesktopCommand } from './desktop';
 import { handleAddDirCommand } from './add-dir';
 export { handleAddDirCommand } from './add-dir';
 export {
+  handleAdvisorCommand,
   handleCompactCommand,
   handleEditorCommand,
   handleEffortCommand,
@@ -240,7 +242,11 @@ export interface SlashCommandHost {
   >;
   showSessionPicker(): Promise<void>;
   showWorktreePanel(): Promise<void>;
-  sendNormalUserInput(text: string, preExtracted?: ExtractionResult, delivery?: FollowUpDelivery): void;
+  sendNormalUserInput(
+    text: string,
+    preExtracted?: ExtractionResult,
+    delivery?: FollowUpDelivery,
+  ): void;
   /**
    * Submit a prompt that explicitly activates one or more skills inline
    * (v2 engine only): all activations ride the same submission as the prompt
@@ -260,7 +266,10 @@ export interface SlashCommandHost {
   ): void;
   readonly skillCommandMap: Map<string, string>;
   readonly pluginCommandMap: Map<string, string>;
-  readonly skillVariantPathForCommand?: (commandName: string, tokenStart: number) => string | undefined;
+  readonly skillVariantPathForCommand?: (
+    commandName: string,
+    tokenStart: number,
+  ) => string | undefined;
   readonly defaultSkillPathForCommand?: (commandName: string) => string | undefined;
 
   // Controller refs
@@ -542,6 +551,9 @@ async function handleBuiltInSlashCommand(
       return;
     case 'secondary-model':
       await handleSecondaryModelCommand(host, args);
+      return;
+    case 'advisor':
+      await handleAdvisorCommand(host, args);
       return;
     case 'effort':
       await handleEffortCommand(host, args);

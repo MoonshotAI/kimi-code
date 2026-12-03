@@ -1,3 +1,4 @@
+import { EnvironmentsSectionSchema } from '@moonshot-ai/agent-core-v2';
 /**
  * Localized port of the v1 config document schema
  * (`agent-core/src/config/schema.ts`) — the `KimiConfig` TOML document shape
@@ -15,7 +16,6 @@ import {
   ExperimentalBucketSchema as CoreExperimentalBucketSchema,
   ExperimentalConfigSchema as CoreExperimentalConfigSchema,
 } from '@moonshot-ai/agent-core-v2/app/flag/flag';
-import { EnvironmentsSectionSchema } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
 
 const HOOK_EVENT_TYPES = [
@@ -40,7 +40,6 @@ const HOOK_EVENT_TYPES = [
   'PostCompact',
   'Notification',
 ] as const;
-
 
 import { ErrorCodes, KimiError } from '#/errors';
 
@@ -248,6 +247,15 @@ export const PromptOptimizerConfigSchema = z.object({
 
 export type PromptOptimizerConfig = z.infer<typeof PromptOptimizerConfigSchema>;
 
+export const AdvisorConfigSchema = z.object({
+  enabled: z.boolean().optional(),
+  model: z.string().min(1).optional(),
+  effort: z.string().optional(),
+  timeoutMs: z.number().int().positive().optional(),
+});
+
+export type AdvisorConfig = z.infer<typeof AdvisorConfigSchema>;
+
 export const MAX_MCP_TIMEOUT_MS = 2_147_483_647;
 const McpTimeoutMsSchema = z.number().int().min(1).max(MAX_MCP_TIMEOUT_MS);
 
@@ -443,6 +451,7 @@ export const KimiConfigSchema = z.object({
   subagent: SubagentConfigSchema.optional(),
   secondaryModel: SecondaryModelConfigSchema.optional(),
   promptOptimizer: PromptOptimizerConfigSchema.optional(),
+  advisor: AdvisorConfigSchema.optional(),
   mcp: McpConfigSchema.optional(),
   image: ImageConfigSchema.optional(),
   modelCatalog: ModelCatalogConfigSchema.optional(),
@@ -464,6 +473,7 @@ const BackgroundConfigPatchSchema = BackgroundConfigSchema.partial();
 const SubagentConfigPatchSchema = SubagentConfigSchema.partial();
 const SecondaryModelConfigPatchSchema = SecondaryModelConfigSchema.partial();
 const PromptOptimizerConfigPatchSchema = PromptOptimizerConfigSchema.partial();
+const AdvisorConfigPatchSchema = AdvisorConfigSchema.partial();
 const McpConfigPatchSchema = McpConfigSchema.partial();
 const ImageConfigPatchSchema = ImageConfigSchema.partial();
 const ModelCatalogConfigPatchSchema = ModelCatalogConfigSchema.partial();
@@ -499,6 +509,7 @@ export const KimiConfigPatchSchema = z
     subagent: SubagentConfigPatchSchema.optional(),
     secondaryModel: SecondaryModelConfigPatchSchema.optional(),
     promptOptimizer: PromptOptimizerConfigPatchSchema.optional(),
+    advisor: AdvisorConfigPatchSchema.optional(),
     mcp: McpConfigPatchSchema.optional(),
     image: ImageConfigPatchSchema.optional(),
     modelCatalog: ModelCatalogConfigPatchSchema.optional(),

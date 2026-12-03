@@ -520,6 +520,15 @@ export const useConfigStore = defineStore('kimi.config', () => {
     return updateConfig({ promptOptimizer: patch });
   }
 
+  function setAdvisorConfig(patch: {
+    enabled?: boolean;
+    model?: string;
+    effort?: string;
+    timeoutMs?: number;
+  }): Promise<boolean> {
+    return updateConfig({ advisor: patch });
+  }
+
   function resetConfig(): void {
     storeEpoch += 1;
     pendingLegacyMigrationPatch = {};
@@ -564,6 +573,7 @@ export const useConfigStore = defineStore('kimi.config', () => {
     setNotifyUserEnabled,
     setPromptPredictionEnabled,
     setPromptOptimizerConfig,
+    setAdvisorConfig,
     refreshServerMeta,
     resetConfig,
   };

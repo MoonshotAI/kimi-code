@@ -111,7 +111,7 @@ function profileToolNames(): Set<string> {
 const ACTIVATION_EXCEPTIONS = new Set(['select_tools']);
 const DYNAMIC_NAME_SITES = new Set(['features/tower/towerFeature.ts']);
 const TOOL_ARRAYS = ['AGENT_TOOLS', 'CODER_TOOLS', 'EXPLORE_TOOLS', 'TOWER_WORKER_TOOLS'];
-const DYNAMIC_TOOL_FAMILIES = [/^Tower[A-Z]/u, /^mcp__\*/u];
+const DYNAMIC_TOOL_FAMILIES = [/^Tower[A-Z]/u, /^mcp__\*/u, /^advisor$/u];
 
 function allowlistNames(): Set<string> {
   const names = new Set<string>();

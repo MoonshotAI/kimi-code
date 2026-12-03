@@ -6259,4 +6259,18 @@ describe('context_inspector through setExperimentalFlag', () => {
     await configStore().refreshServerMeta();
     expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
   });
+
+  it('writes advisor configuration through setAdvisorConfig', async () => {
+    apiMock.setConfig.mockResolvedValue({
+      providers: {},
+      advisor: { enabled: true, model: 'opus', effort: 'high' },
+    });
+
+    expect(
+      await configStore().setAdvisorConfig({ enabled: true, model: 'opus', effort: 'high' }),
+    ).toBe(true);
+    expect(apiMock.setConfig).toHaveBeenCalledWith({
+      advisor: { enabled: true, model: 'opus', effort: 'high' },
+    });
+  });
 });
