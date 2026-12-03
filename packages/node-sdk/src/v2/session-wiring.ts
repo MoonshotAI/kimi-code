@@ -5,6 +5,8 @@ import {
   IAgentLifecycleService,
   IAgentProfileService,
   IEventBus,
+  IModelCatalog,
+  IModelService,
   interactions,
   ISessionTokenCountingService,
   ISessionUsageService,
@@ -295,20 +297,57 @@ function withStatusSnapshot(agent: IAgentScopeHandle, event: Event2<any>): Event
   // strategy inside the service (`ISessionTokenCountingService.statusSize`).
   const context = agentContextOf(agent);
   const contextTokens = tokenCounting.statusSize(context);
-  const capabilities = profile.getModelCapabilities();
-  const maxContextTokens = capabilities.max_input_tokens ?? capabilities.max_context_tokens;
+  const { modelAlias, maxContextTokens } = readStatusModelContext(agent);
   const contextUsage =
-    Number.isFinite(contextTokens) &&
-    maxContextTokens !== undefined &&
-    Number.isFinite(maxContextTokens) &&
-    maxContextTokens > 0
+    Number.isFinite(contextTokens) && maxContextTokens > 0
       ? contextTokens / maxContextTokens
       : undefined;
   return Object.assign({}, event, {
     usage: usageService.status(context),
     contextTokens,
-    maxContextTokens,
+    maxContextTokens: maxContextTokens > 0 ? maxContextTokens : undefined,
     contextUsage,
-    model: profile.getModel(),
+    model: modelAlias,
   }) as unknown as Event2<any>;
+}
+
+/**
+ * The live model slice of a v1 status payload: the agent's bound alias plus
+ * the context window behind it. A main agent whose saved alias was removed
+ * from `config.toml` — or that is not bound yet — still has to report a
+ * window, so fall back to the default model's, the same fallback the
+ * kap-server status bridge applies to an unbound main agent. Subagents keep
+ * their own window: borrowing the session default would misreport a delegated
+ * agent's context.
+ */
+export function readStatusModelContext(agent: IAgentScopeHandle): {
+  readonly modelAlias: string;
+  readonly maxContextTokens: number;
+} {
+  const profile = agent.accessor.get(IAgentProfileService) as IAgentProfileService | undefined;
+  const modelAlias = profile?.getModel() ?? '';
+  const capabilities = profile?.getModelCapabilities();
+  let maxContextTokens =
+    capabilities === undefined
+      ? 0
+      : capabilities.max_input_tokens ?? capabilities.max_context_tokens;
+  if (maxContextTokens === 0 && agent.id === MAIN_AGENT_ID) {
+    maxContextTokens = defaultModelContextTokens(agent) ?? 0;
+  }
+  return { modelAlias, maxContextTokens };
+}
+
+function defaultModelContextTokens(agent: IAgentScopeHandle): number | undefined {
+  const models = agent.accessor.get(IModelService) as IModelService | undefined;
+  const catalog = agent.accessor.get(IModelCatalog) as IModelCatalog | undefined;
+  const defaultModel = models?.getDefaultModel();
+  if (defaultModel === undefined || defaultModel.length === 0 || catalog === undefined) {
+    return undefined;
+  }
+  try {
+    const model = catalog.get(defaultModel);
+    return model.maxInputSize ?? model.maxContextSize;
+  } catch {
+    return undefined;
+  }
 }
