@@ -2,6 +2,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, normalize, basename, dirname } from 'pathe';
 
+import { say } from '@moonshot-ai/testkit/model';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Draft } from 'immer';
 
@@ -40,6 +42,7 @@ import type { SkillCatalog } from '#/features/skill/catalog/types';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import type { SecondaryModelConfig } from '#/session/subagent/configSection';
+import { normalizeAgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
 import { AgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifierService';
 import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextEvents';
@@ -52,6 +55,7 @@ import {
 } from '#/agent/changeNotifier/changeNotifierOps';
 import { registerLogServices } from '../../_base/log/stubs';
 import { stubAgentContext } from '../agentContext/stubs';
+import { testkitAgentFixtures } from '../../harness';
 
 let disposables: DisposableStore;
 let homeDir: string;
@@ -610,6 +614,39 @@ describe('notifyAgentsMdChanges', () => {
     h.instructionsChange.fire([{ path: agentsMdPath, action: 'modified', kind: 'file' }]);
     await flushWatch();
     expect(h.reminders).toHaveLength(0);
+  });
+});
+
+describe('notifyAgentsMdChanges in a real turn', () => {
+  it('tells the model which AGENTS.md changed on disk after its system prompt was rendered', async (context) => {
+    const agentsMdPath = join(workDir, 'AGENTS.md');
+    await writeFile(agentsMdPath, 'Indent with tabs.\n');
+    const profile = normalizeAgentProfile({
+      name: 'agents-md-change',
+      systemPrompt: ({ agentsMd }) => `Follow the project instructions.\n${agentsMd ?? ''}`,
+    });
+    const fixtures = testkitAgentFixtures({ cwd: workDir });
+    await fixtures.model(context, async (model) => {
+      await fixtures.agent({ model }, async (agent) => {
+        await agent.get(IAgentLoopService).applyProfile(profile);
+        model.script(say('Using tabs.'), say('Switched to spaces.'));
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'Format the file' }] });
+        await agent.untilTurnEnd();
+
+        await writeFile(agentsMdPath, 'Indent with spaces.\n');
+        await agent.get(IAgentChangeNotifierService).notifyAgentsMdChanges();
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'Format it again' }] });
+        await agent.untilTurnEnd();
+
+        const [first, second] = model
+          .requests('main')
+          .map((request) => request.remindersSinceReply.filter((reminder) => reminder.includes('AGENTS.md')));
+        expect(first).toEqual([]);
+        expect(second).toEqual([
+          expect.stringMatching(/^The AGENTS\.md instruction file\(s\) below changed on disk after they were injected into the system prompt:\n- \S*\/AGENTS\.md\n/),
+        ]);
+      });
+    });
   });
 });
 

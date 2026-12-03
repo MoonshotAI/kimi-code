@@ -92,11 +92,11 @@ describe('LLMRequester service migration coverage', () => {
     });
 
     afterEach(async () => {
-      vi.unstubAllEnvs();
       try {
         if (shouldVerifyResume) await ctx.expectResumeMatches();
       } finally {
         await ctx.dispose();
+        vi.unstubAllEnvs();
       }
     });
 

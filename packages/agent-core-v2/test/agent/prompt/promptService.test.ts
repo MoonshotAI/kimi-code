@@ -774,6 +774,7 @@ describe('prompt queue', () => {
       { type: 'text', text: '<skill>review</skill>', meta: { activationId: 'act-review', source: 'skill activation' } },
       { type: 'text', text: 'launching' },
     ]);
+    loop.hooks.onBeforeSubmitPrompt.delete('gate');
   });
 
   it('delivers a blocked prompt’s compression captions inline in their host message', async () => {
@@ -909,6 +910,7 @@ describe('prompt queue', () => {
         materialize: intake.materialize,
       } as unknown as ISessionMediaStore),
     );
+    ctx.skipResumeCheck('the session media store stub cannot open the steered image, so neither agent can send a request after the test');
     const hold = holdNextStep();
     ctx.mockNextResponse({ type: 'text', text: 'active' });
 

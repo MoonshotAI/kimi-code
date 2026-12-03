@@ -908,6 +908,7 @@ describe('Agent loop', () => {
       const settledRequestCount = requests.length;
 
       const frozenBase = coreLoop.baseRequester;
+      local.skipResumeCheck('the test removes the provider of the current model, so neither agent can send a request after it');
       await local.get(IConfigService).replace('providers', { kimi: firstProvider });
       local.get(IProviderCatalogService).resync();
       expect(coreLoop.baseRequester).not.toBe(frozenBase);
