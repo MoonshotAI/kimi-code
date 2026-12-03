@@ -494,7 +494,6 @@
   },
   "eslint/prefer-const": {
     "apps/desktop/src/main/screenshot/screenshot-output.ts": 1,
-    "apps/desktop/src/main/window/main-window.ts": 1,
     "apps/desktop/tests/renderer/browser-live-view.test.ts": 2,
     "apps/desktop/tests/renderer/latest-frame.test.ts": 1,
     "apps/desktop/tests/renderer/panelAdapters.test.ts": 1,
@@ -5105,7 +5104,6 @@
   "typescript/no-floating-promises": {
     "apps/desktop/e2e/focus-watch/steal-control.cjs": 1,
     "apps/desktop/src/main/ipc/register.ts": 1,
-    "apps/desktop/src/main/shell/menu.ts": 1,
     "packages/app-client/test/useUpdateStatus.test.ts": 2,
     "scripts/canary-linux.test.mjs": 1,
     "scripts/desktop-artifact-prefix.test.mjs": 2,
@@ -8134,7 +8132,6 @@
     "packages/agent-core-v2/test/agent/task/tools/task-tools.test.ts": 1,
     "packages/agent-core-v2/test/features/gitMemory/gitMemoryService.test.ts": 2,
     "packages/agent-core-v2/test/os/backends/node-local/tools/bash.test.ts": 1,
-    "packages/app-client/src/composables/useUpdateStatus.ts": 1,
     "packages/app-components/test/rcDeviceSwitcher.test.ts": 2
   },
   "unicorn/no-useless-spread": {
@@ -9065,7 +9062,7 @@
     "apps/desktop/tests/main/shell/external-links.test.ts": 4,
     "apps/desktop/tests/main/shell/jump-list.test.ts": 3,
     "apps/desktop/tests/main/shell/menu-external-link-failures.test.ts": 32,
-    "apps/desktop/tests/main/shell/menu.test.ts": 42,
+    "apps/desktop/tests/main/shell/menu.test.ts": 40,
     "apps/desktop/tests/main/shell/shortcuts.test.ts": 6,
     "apps/desktop/tests/main/shell/tray.test.ts": 10,
     "apps/desktop/tests/main/system/open-in.test.ts": 62,
@@ -9233,7 +9230,7 @@
     "packages/app-client/test/usePageTitle.test.ts": 6,
     "packages/app-client/test/usePlugins.test.ts": 11,
     "packages/app-client/test/useTerminalFonts.test.ts": 6,
-    "packages/app-client/test/useUpdateStatus.test.ts": 18,
+    "packages/app-client/test/useUpdateStatus.test.ts": 15,
     "packages/app-client/test/warnings-store.test.ts": 1,
     "packages/app-client/test/workspace-boot-observation.test.ts": 14,
     "packages/app-client/test/workspace-boot.test.ts": 21,
