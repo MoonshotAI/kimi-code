@@ -178,7 +178,7 @@ export class KimiHarness {
     if (planMode === true) {
       await session.setPlanMode(true);
     }
-    this.trackSessionStarted(summary.id, false, summary.workDir, sessionStartedProperties);
+    await this.trackSessionStarted(summary.id, false, summary.workDir, sessionStartedProperties);
     this.trackSessionEvent(session.id, 'session_new');
     return session;
   }

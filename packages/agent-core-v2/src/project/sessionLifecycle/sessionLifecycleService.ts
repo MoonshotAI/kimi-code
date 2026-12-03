@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { join } from 'pathe';
+import { dirname, join } from 'pathe';
 
 import type { IInstantiationService } from '#/_base/di/instantiation';
 import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
@@ -54,7 +54,7 @@ import { IEventService } from '#/app/event/event';
 import { IFlagService } from '#/app/flag/flag';
 import { sessionIndexLine } from '#/app/project/projectAlias';
 import { ISessionPresence, SESSION_PRESENCE_DIR } from '#/app/sessionPresence/sessionPresence';
-import { resolveWorktreeCheckout } from '#/app/worktree/worktreeCheckout';
+import { canonicalPath, resolveWorktreeCheckout, worktreesDirFor } from '#/app/worktree/worktreeCheckout';
 import { worktreeOriginOf, worktreeSessionProperties } from '#/app/worktree/worktreeTelemetry';
 import { CHILD_SESSION_KIND,
   CHILD_SESSION_KIND_KEY,
@@ -994,12 +994,14 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       resolveWorktreeCheckout(this.hostFs, this.bootstrap.homeDir, oldWorkDir).catch(() => undefined),
       resolveWorktreeCheckout(this.hostFs, this.bootstrap.homeDir, nextWorkDir).catch(() => undefined),
     ]);
-    const oldOrigin = worktreeOriginOf(oldCheckout);
+    const oldOrigin =
+      worktreeOriginOf(oldCheckout) ??
+      ((await this.isManagedWorktreePath(oldWorkDir)) ? ('product' as const) : undefined);
     const nextOrigin = worktreeOriginOf(nextCheckout);
     if (oldOrigin === undefined && nextOrigin === undefined) return;
     let outcome: WorktreeResumeRelocatedEvent['outcome'] = 'switched_to_worktree';
     if (nextOrigin === undefined) {
-      const oldRoot = oldCheckout!.checkoutRoot;
+      const oldRoot = oldCheckout?.checkoutRoot ?? oldWorkDir;
       const exists = await this.hostFs.stat(oldRoot).then(
         (stat) => stat.isDirectory,
         () => false,
@@ -1008,6 +1010,15 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     }
     const relocatedEvent: WorktreeResumeRelocatedEvent = { outcome, source };
     handle.accessor.get(ITelemetryService).track2('worktree_resume_relocated', relocatedEvent);
+  }
+
+  private async isManagedWorktreePath(dir: string): Promise<boolean> {
+    const managedParent = worktreesDirFor(this.bootstrap.homeDir, this.projectContext.meta.root);
+    const [canonicalDir, canonicalParent] = await Promise.all([
+      canonicalPath(this.hostFs, dir).catch(() => dir),
+      canonicalPath(this.hostFs, managedParent).catch(() => managedParent),
+    ]);
+    return !sameDir(canonicalDir, canonicalParent) && sameDir(dirname(canonicalDir), canonicalParent);
   }
 
   get(sessionId: string): ISessionScopeHandle | undefined {

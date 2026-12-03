@@ -159,7 +159,7 @@ export class SessionManager implements ISessionManager {
             sessionId: options.sessionId,
             workDir: canonicalWorkDir,
             environmentCwd,
-            source: options.source,
+            ...(options.source !== undefined ? { source: options.source } : {}),
           });
         } finally {
           targetLease.dispose();
