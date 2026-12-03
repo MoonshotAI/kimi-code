@@ -399,6 +399,60 @@ export function stripPriorCompactionScaffolding<T extends ContextMessage>(
   return changed ?? [...messages];
 }
 
+const ACTIVE_SKILL_PATH_SEPARATOR = ' (';
+const ACTIVE_SKILL_ARGS_SEPARATOR = ' — args: ';
+
+interface RecoveredSkillLine {
+  readonly name: string;
+  readonly line: string;
+}
+
+function renderActiveSkillLine(skill: SkillActivationOrigin): string {
+  const pathPart = skill.skillPath !== undefined ? ` (${skill.skillPath})` : '';
+  const argsPart =
+    skill.skillArgs !== undefined && skill.skillArgs.length > 0
+      ? ` — args: ${skill.skillArgs}`
+      : '';
+  return `- ${skill.skillName}${pathPart}${argsPart}`;
+}
+
+function skillNameFromRecoveryLine(line: string): string | undefined {
+  const body = line.startsWith('- ') ? line.slice(2).trim() : '';
+  if (body.length === 0) return undefined;
+  const pathIndex = body.indexOf(ACTIVE_SKILL_PATH_SEPARATOR);
+  const argsIndex = body.indexOf(ACTIVE_SKILL_ARGS_SEPARATOR);
+  const cut = Math.min(
+    pathIndex >= 0 ? pathIndex : body.length,
+    argsIndex >= 0 ? argsIndex : body.length,
+  );
+  const name = body.slice(0, cut).trim();
+  return name.length > 0 ? name : undefined;
+}
+
+function priorActiveSkillLines(history: readonly ContextMessage[]): readonly RecoveredSkillLine[] {
+  for (const message of history.toReversed()) {
+    if (!isCompactionSummaryMessage(message)) continue;
+    const lines: string[] = [];
+    for (const part of message.content) {
+      if (part.type === 'text') lines.push(...part.text.split('\n'));
+    }
+    const headingIndex = lines.findIndex(
+      (line) => line.trim() === COMPACTION_ACTIVE_SKILLS_HEADING,
+    );
+    if (headingIndex < 0) continue;
+    const recovered: RecoveredSkillLine[] = [];
+    for (const line of lines.slice(headingIndex + 1)) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('## ')) break;
+      if (!trimmed.startsWith('- ')) continue;
+      const name = skillNameFromRecoveryLine(trimmed);
+      if (name !== undefined) recovered.push({ name, line: trimmed });
+    }
+    if (recovered.length > 0) return recovered;
+  }
+  return [];
+}
+
 export function renderActiveSkillsRecoverySection(
   history: readonly ContextMessage[],
 ): string | undefined {
@@ -415,16 +469,18 @@ export function renderActiveSkillsRecoverySection(
     latestByName.delete(message.origin.skillName);
     latestByName.set(message.origin.skillName, message.origin);
   }
-  if (latestByName.size === 0) return undefined;
-  const entries = [...latestByName.values()].slice(-MAX_RECOVERED_ACTIVE_SKILLS);
-  const lines = entries.map((skill) => {
-    const pathPart = skill.skillPath !== undefined ? ` (${skill.skillPath})` : '';
-    const argsPart =
-      skill.skillArgs !== undefined && skill.skillArgs.length > 0
-        ? ` — args: ${skill.skillArgs}`
-        : '';
-    return `- ${skill.skillName}${pathPart}${argsPart}`;
-  });
+  const fresh = [...latestByName.values()].slice(-MAX_RECOVERED_ACTIVE_SKILLS);
+  const lines = fresh.map(renderActiveSkillLine);
+  if (lines.length < MAX_RECOVERED_ACTIVE_SKILLS) {
+    const seen = new Set(fresh.map((skill) => skill.skillName));
+    for (const recovered of priorActiveSkillLines(history)) {
+      if (lines.length >= MAX_RECOVERED_ACTIVE_SKILLS) break;
+      if (seen.has(recovered.name) || slashKept.has(recovered.name)) continue;
+      seen.add(recovered.name);
+      lines.push(recovered.line);
+    }
+  }
+  if (lines.length === 0) return undefined;
   return [
     COMPACTION_ACTIVE_SKILLS_HEADING,
     'Model-loaded skill instructions were dropped during compaction; re-read SKILL.md (or re-invoke Skill) before continuing skill-governed work:',

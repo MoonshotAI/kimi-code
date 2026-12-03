@@ -121,7 +121,8 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
       }),
     );
     this._register(
-      eventBus.subscribe(CompactionCompleted, () => {
+      eventBus.subscribe(CompactionCompleted, (event) => {
+        if (event.agentId !== this.scopeContext.agentId) return;
         this.pendingLoaded.clear();
         this.restorePreCompactionLoadedTools();
       }),

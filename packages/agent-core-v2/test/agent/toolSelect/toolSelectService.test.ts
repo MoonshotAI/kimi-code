@@ -13,6 +13,7 @@ import { type UndoCut } from '#/agent/contextMemory/contextOps';
 import { type LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import { type ContextMessage } from '#/agent/contextMemory/types';
 import {
+  CompactionCancelled,
   CompactionCompleted,
   FullCompactionBegin,
 } from '#/agent/fullCompaction/compactionOps';
@@ -1642,6 +1643,83 @@ describe('AgentToolSelectService.load', () => {
     expect(h.sut.load([MCP_ALPHA]).alreadyAvailable).toEqual([MCP_ALPHA]);
     const redeclared = await declareSchemas(h);
     expect(redeclared?.tools?.map((tool) => tool.name)).toEqual([MCP_ALPHA]);
+  });
+
+  it('ignores compaction lifecycle events addressed to another agent', () => {
+    const h = createHarness();
+    registerMcp(h, new StubMcpTool(MCP_ALPHA));
+
+    h.sut.load([MCP_ALPHA]);
+    h.eventBus.publish(new FullCompactionBegin({ agentId: 'other', source: 'auto' }));
+    h.contextMemory.clear();
+    h.eventBus.publish(
+      new CompactionCompleted({
+        agentId: 'other',
+        result: { summary: '', compactedCount: 1, tokensBefore: 100, tokensAfter: 50 },
+      }),
+    );
+
+    expect(h.sut.load([MCP_ALPHA]).alreadyAvailable).toEqual([MCP_ALPHA]);
+  });
+
+  it('drops the pre-compaction snapshot when the compaction is cancelled', async () => {
+    const h = createHarness();
+    registerMcp(h, new StubMcpTool(MCP_ALPHA));
+
+    h.sut.load([MCP_ALPHA]);
+    await declareSchemas(h);
+    h.eventBus.publish(new FullCompactionBegin({ agentId: 'main', source: 'auto' }));
+    h.eventBus.publish(new CompactionCancelled({ agentId: 'main' }));
+    h.contextMemory.clear();
+    h.eventBus.publish(
+      new CompactionCompleted({
+        agentId: 'main',
+        result: { summary: '', compactedCount: 1, tokensBefore: 100, tokensAfter: 50 },
+      }),
+    );
+
+    expect(h.sut.load([MCP_ALPHA]).toLoad).toEqual([MCP_ALPHA]);
+  });
+
+  it('does not restore loaded tools the policy deactivated during compaction', async () => {
+    const h = createHarness();
+    registerMcp(h, new StubMcpTool(MCP_ALPHA));
+
+    h.sut.load([MCP_ALPHA]);
+    await declareSchemas(h);
+    h.eventBus.publish(new FullCompactionBegin({ agentId: 'main', source: 'auto' }));
+    activeToolNames = new Set();
+    h.contextMemory.clear();
+    h.eventBus.publish(
+      new CompactionCompleted({
+        agentId: 'main',
+        result: { summary: '', compactedCount: 1, tokensBefore: 100, tokensAfter: 50 },
+      }),
+    );
+
+    expect(h.sut.load([MCP_ALPHA]).policyDenied).toEqual([MCP_ALPHA]);
+  });
+
+  it('restores a loaded deferred user tool after full compaction removes its schema', async () => {
+    const h = createHarness();
+    registerUser(h, new EchoTool(USER_DEFERRED), 'deferred');
+
+    h.sut.load([USER_DEFERRED]);
+    await declareSchemas(h);
+    expect(h.sut.load([USER_DEFERRED]).alreadyAvailable).toEqual([USER_DEFERRED]);
+
+    h.eventBus.publish(new FullCompactionBegin({ agentId: 'main', source: 'auto' }));
+    h.contextMemory.clear();
+    h.eventBus.publish(
+      new CompactionCompleted({
+        agentId: 'main',
+        result: { summary: '', compactedCount: 1, tokensBefore: 100, tokensAfter: 50 },
+      }),
+    );
+
+    expect(h.sut.load([USER_DEFERRED]).alreadyAvailable).toEqual([USER_DEFERRED]);
+    const redeclared = await declareSchemas(h);
+    expect(redeclared?.tools?.map((tool) => tool.name)).toEqual([USER_DEFERRED]);
   });
 
   it('clears the pending ledger after a full-prefix context splice', () => {

@@ -169,7 +169,115 @@ describe('renderActiveSkillsRecoverySection', () => {
     expect(rendered).toContain('write-tui (C:/skills/write-tui/SKILL.md) — args: compact view');
     expect(rendered).not.toContain('user-skill');
   });
+
+  it('carries model-loaded skills forward from the previous compaction summary', () => {
+    const history = [
+      priorSummaryMessage([
+        '## Active Skills',
+        '- write-tui (C:/skills/write-tui/SKILL.md)',
+        '- older-skill — args: fix the view',
+        '',
+        '## Context Recovery',
+        'older journal',
+      ]),
+    ];
+    const rendered = renderActiveSkillsRecoverySection(history);
+    expect(rendered).toContain('## Active Skills');
+    expect(rendered).toContain('- write-tui (C:/skills/write-tui/SKILL.md)');
+    expect(rendered).toContain('- older-skill — args: fix the view');
+    expect(rendered).not.toContain('older journal');
+  });
+
+  it('lists fresh activations before carried skills and does not repeat a reactivated skill', () => {
+    const history: ContextMessage[] = [
+      priorSummaryMessage(['## Active Skills', '- write-tui (C:/skills/write-tui/SKILL.md)']),
+      {
+        role: 'user',
+        content: [{ type: 'text', text: 'skill prompt' }],
+        toolCalls: [],
+        origin: {
+          kind: 'skill_activation',
+          activationId: 's3',
+          skillName: 'write-tui',
+          trigger: 'model-tool',
+          skillPath: 'C:/skills/write-tui/SKILL.md',
+        },
+      },
+      {
+        role: 'user',
+        content: [{ type: 'text', text: 'skill prompt' }],
+        toolCalls: [],
+        origin: {
+          kind: 'skill_activation',
+          activationId: 's4',
+          skillName: 'fresh-skill',
+          trigger: 'model-tool',
+        },
+      },
+    ];
+    const rendered = renderActiveSkillsRecoverySection(history);
+    expect(rendered).toContain('- fresh-skill');
+    expect(rendered?.match(/\n- write-tui/g)).toHaveLength(1);
+  });
+
+  it('drops a carried skill the user reactivated with a slash command', () => {
+    const history: ContextMessage[] = [
+      priorSummaryMessage(['## Active Skills', '- write-tui (C:/skills/write-tui/SKILL.md)']),
+      {
+        role: 'user',
+        content: [{ type: 'text', text: '/write-tui' }],
+        toolCalls: [],
+        origin: {
+          kind: 'skill_activation',
+          activationId: 's5',
+          skillName: 'write-tui',
+          trigger: 'user-slash',
+          skillPath: 'C:/skills/write-tui/SKILL.md',
+        },
+      },
+    ];
+    expect(renderActiveSkillsRecoverySection(history)).toBeUndefined();
+  });
+
+  it('keeps the six most recent model activations', () => {
+    const history: ContextMessage[] = Array.from({ length: 7 }, (_, index) => ({
+      role: 'user' as const,
+      content: [{ type: 'text' as const, text: 'skill prompt' }],
+      toolCalls: [],
+      origin: {
+        kind: 'skill_activation' as const,
+        activationId: `s-${String(index)}`,
+        skillName: `skill-${String(index)}`,
+        trigger: 'model-tool' as const,
+      },
+    }));
+    const rendered = renderActiveSkillsRecoverySection(history);
+    expect(rendered).not.toContain('skill-0');
+    expect(rendered).toContain('skill-6');
+  });
 });
+
+function priorSummaryMessage(sectionLines: readonly string[]): ContextMessage {
+  return {
+    role: 'user',
+    content: [
+      {
+        type: 'text',
+        text: wrapSystemReminder(
+          [
+            COMPACTION_SUMMARY_PREFIX,
+            '## Current request',
+            'Fix compaction IQ.',
+            '',
+            ...sectionLines,
+          ].join('\n'),
+        ),
+      },
+    ],
+    toolCalls: [],
+    origin: { kind: 'compaction_summary' },
+  };
+}
 
 describe('renderRecentWorkingSetSection', () => {
   it('extracts recently read and modified file paths with line ranges and error status', () => {

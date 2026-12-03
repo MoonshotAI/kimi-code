@@ -28,6 +28,29 @@ export const COMPLETION_BUDGET_ESTIMATE_MARGIN_RATIO = 0.02;
 export const COMPACTION_SNIP_CONTEXT_TRIGGER_RATIO = 0.78;
 export const MAX_COMPACTION_OVERFLOW_SHRINK_ATTEMPTS = 3;
 
+export interface CompactionSnipDecisionInput {
+  readonly effectiveMaxTokens: number;
+  readonly usedContextTokens: number | undefined;
+  readonly compactionMaxOutputSize: number | undefined;
+  readonly overflowShrinkCount: number;
+}
+
+export function shouldSnipCompactionHistory(input: CompactionSnipDecisionInput): boolean {
+  if (input.effectiveMaxTokens <= 0) return true;
+  if (input.overflowShrinkCount > 0) return true;
+  if (input.usedContextTokens === undefined) return false;
+  if (
+    input.compactionMaxOutputSize !== undefined &&
+    input.effectiveMaxTokens - input.usedContextTokens < input.compactionMaxOutputSize
+  ) {
+    return true;
+  }
+  return (
+    input.usedContextTokens >=
+    Math.floor(input.effectiveMaxTokens * COMPACTION_SNIP_CONTEXT_TRIGGER_RATIO)
+  );
+}
+
 export interface CompactionGenerationState {
   retryCount: number;
 }
@@ -94,17 +117,12 @@ export async function generateCompactionSummary(
     const rawEstimatedTokens = tokenProfile.estimateRequest(rawMessages);
     const rawUsedContextTokens =
       effectiveMaxTokens > 0 ? rawEstimatedTokens + completionMargin : undefined;
-    const rawOutputSqueezed =
-      effectiveMaxTokens > 0 &&
-      rawUsedContextTokens !== undefined &&
-      compactionMaxOutputSize !== undefined &&
-      effectiveMaxTokens - rawUsedContextTokens < compactionMaxOutputSize;
-    const shouldSnip =
-      overflowShrinkCount > 0 ||
-      rawOutputSqueezed ||
-      (rawUsedContextTokens !== undefined &&
-        rawUsedContextTokens >=
-          Math.floor(effectiveMaxTokens * COMPACTION_SNIP_CONTEXT_TRIGGER_RATIO));
+    const shouldSnip = shouldSnipCompactionHistory({
+      effectiveMaxTokens,
+      usedContextTokens: rawUsedContextTokens,
+      compactionMaxOutputSize,
+      overflowShrinkCount,
+    });
     const compactedBody = shouldSnip ? snipLargeToolResults(messagesToCompact) : messagesToCompact;
     const messages: Message[] =
       compactedBody === messagesToCompact
