@@ -1,7 +1,7 @@
 import { isDaemonApiError, type ManagedQuotaResult, type QuotaEntry } from '@moonshot-ai/app-core/api';
 import type { ConversationError } from '@moonshot-ai/app-core/conversation';
 import { STORAGE_KEYS, safeGetJson, safeGetString, safeRemove, safeSetJson } from '@moonshot-ai/app-core/lib';
-import { stablePromptId } from './promptId';
+import { newPromptId, stablePromptId } from './promptId';
 
 export const QUOTA_AUTO_RESUME_MAX_WAIT_MS = 24 * 60 * 60 * 1000;
 export const QUOTA_AUTO_RESUME_GRACE_MS = 30 * 60 * 1000;
@@ -23,6 +23,7 @@ export interface QuotaAutoResumeHost {
   isManagedKimiSession: (sessionId: string) => boolean | Promise<boolean>;
   getUsage: (sessionId: string) => Promise<ManagedQuotaResult>;
   checkSessionReady: (sessionId: string, failedTurnId: string) => Promise<boolean>;
+  confirmSessionResumed?: (sessionId: string, failedTurnId: string) => Promise<boolean>;
   submitResume: (sessionId: string, input: { turnId: string; resetAt: string | null; promptId: string }) => Promise<boolean>;
   onGiveUp?: (sessionId: string, error: unknown) => void;
   withLock?: <T>(fn: () => Promise<T>) => Promise<T>;
@@ -40,7 +41,7 @@ export interface QuotaAutoResumePendingRecord {
 interface PendingResume {
   readonly sessionId: string;
   readonly failedTurnId: string;
-  readonly promptId: string;
+  promptId: string;
   readonly failedAt: number;
   resetAt: string | null;
   resetAtMs: number | null;
@@ -432,12 +433,19 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
             promptId: task.promptId,
           });
         } catch (err) {
-          if (!isPromptIdConflict(err)) {
+          if (!isPromptIdConflict(err) || host.confirmSessionResumed === undefined) {
             failure = { error: err };
             return;
           }
-          resumed = true;
+          if (await host.confirmSessionResumed(task.sessionId, task.failedTurnId)) {
+            resumed = true;
+          } else {
+            task.promptId = newPromptId();
+            failure = { error: err };
+            return;
+          }
         }
+        if (task.cancelled || !host.enabled()) return;
         if (!resumed) {
           releaseAndStop();
           return;

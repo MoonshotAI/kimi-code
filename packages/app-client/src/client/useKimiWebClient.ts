@@ -906,6 +906,15 @@ async function canAutoResumeSession(sessionId: string, failedTurnId: string): Pr
   return latest?.turn_id === failedTurnId && latest.status === 'ended' && latest.outcome === 'failed';
 }
 
+async function confirmQuotaAutoResumeStarted(sessionId: string, failedTurnId: string): Promise<boolean> {
+  if (mainTurnRunning(sessionId)) return true;
+  const page = await getClientApi().getAgentTurns(sessionId, MAIN_AGENT_ID, { pageSize: 1 });
+  const latest = page.turns.at(-1);
+  if (latest === undefined) return false;
+  if (latest.turn_id !== failedTurnId) return true;
+  return latest.status !== 'ended' || latest.outcome !== 'failed';
+}
+
 async function submitQuotaAutoResume(
   sessionId: string,
   input: { turnId: string; resetAt: string | null; promptId: string },
@@ -931,6 +940,7 @@ const quotaAutoResumeController = createQuotaAutoResume({
   isManagedKimiSession: isManagedKimiSessionOnOwningHost,
   getUsage: getUsageForSession,
   checkSessionReady: canAutoResumeSession,
+  confirmSessionResumed: confirmQuotaAutoResumeStarted,
   submitResume: submitQuotaAutoResume,
   onGiveUp: (sessionId, err) => {
     warningsStore().pushOperationFailure('quotaAutoResume', err, {

@@ -50,6 +50,7 @@ function controllerRig(overrides: {
   managed?: boolean | ((sessionId: string) => boolean | Promise<boolean>);
   usages?: ManagedQuotaResult[];
   ready?: () => Promise<boolean>;
+  confirmResumed?: () => Promise<boolean>;
   submit?: (sessionId: string, input: { turnId: string; resetAt: string | null; promptId: string }) => Promise<boolean>;
   onGiveUp?: (sessionId: string, error: unknown) => void;
 } = {}) {
@@ -59,6 +60,7 @@ function controllerRig(overrides: {
     return usageQueue.length > 0 ? usageQueue.shift()! : quotaOk({ limit5h: { usedRatio: 0.2 } });
   });
   const checkSessionReady = vi.fn(overrides.ready ?? (async () => true));
+  const confirmSessionResumed = vi.fn(overrides.confirmResumed ?? (async () => true));
   const submitResume = vi.fn(overrides.submit ?? (async () => true));
   const isManagedKimiSession = vi.fn((sessionId: string) =>
     typeof overrides.managed === 'function' ? overrides.managed(sessionId) : (overrides.managed ?? true),
@@ -69,6 +71,7 @@ function controllerRig(overrides: {
     isManagedKimiSession,
     getUsage,
     checkSessionReady,
+    confirmSessionResumed,
     submitResume,
     onGiveUp,
     random: () => 0,
@@ -79,6 +82,7 @@ function controllerRig(overrides: {
     getUsage,
     isManagedKimiSession,
     checkSessionReady,
+    confirmSessionResumed,
     submitResume,
     onGiveUp,
     setEnabled: (value: boolean) => {
@@ -632,10 +636,11 @@ describe('createQuotaAutoResume', () => {
     expect(tabB.hasPending()).toBe(false);
   });
 
-  it('treats a server prompt_id conflict from another client as already resumed', async () => {
+  it('treats a server prompt_id conflict from another client as already resumed only when a turn started', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const rig = controllerRig({
       usages: [quotaOk({ limit5h: { usedRatio: 1, resetAt } }), quotaOk({ limit5h: { usedRatio: 1, resetAt } })],
+      confirmResumed: async () => true,
       submit: async () => {
         throw new DaemonApiError({ code: 40927, msg: 'prompt_id already used', requestId: 'r1' });
       },
@@ -643,10 +648,60 @@ describe('createQuotaAutoResume', () => {
     rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
     expect(rig.submitResume).toHaveBeenCalledTimes(1);
+    expect(rig.confirmSessionResumed).toHaveBeenCalledWith('s1', 't1');
     expect(rig.onGiveUp).not.toHaveBeenCalled();
 
     rig.controller.handleTurnFailed('s2', 't2', QUOTA_403);
     await flushAsync();
+    expect(rig.controller.hasPending()).toBe(false);
+  });
+
+  it('does not consume the window on an unconfirmed prompt_id conflict and retries with a fresh prompt id', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    let conflict = true;
+    const rig = controllerRig({
+      usages: [quotaOk({ limit5h: { usedRatio: 1, resetAt } })],
+      confirmResumed: async () => false,
+      submit: async () => {
+        if (conflict) {
+          conflict = false;
+          throw new DaemonApiError({ code: 40927, msg: 'prompt_id already used', requestId: 'r1' });
+        }
+        return true;
+      },
+    });
+    rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    expect(rig.submitResume).toHaveBeenCalledTimes(1);
+    expect(rig.confirmSessionResumed).toHaveBeenCalledWith('s1', 't1');
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+    expect(rig.controller.hasPending()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]);
+    expect(rig.submitResume).toHaveBeenCalledTimes(2);
+    expect(rig.submitResume.mock.calls[1]![1].promptId).not.toBe(rig.submitResume.mock.calls[0]![1].promptId);
+    expect(rig.controller.hasPending()).toBe(false);
+    expect(rig.onGiveUp).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+  });
+
+  it('gives up without consuming the window when prompt_id conflicts never start a turn', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const rig = controllerRig({
+      usages: [quotaOk({ limit5h: { usedRatio: 1, resetAt } })],
+      confirmResumed: async () => false,
+      submit: async () => {
+        throw new DaemonApiError({ code: 40927, msg: 'prompt_id already used', requestId: 'r1' });
+      },
+    });
+    rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    for (const delay of QUOTA_AUTO_RESUME_RETRY_DELAYS_MS) {
+      await vi.advanceTimersByTimeAsync(delay);
+    }
+    expect(rig.submitResume).toHaveBeenCalledTimes(1 + QUOTA_AUTO_RESUME_RETRY_DELAYS_MS.length);
+    expect(rig.onGiveUp).toHaveBeenCalledTimes(1);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
     expect(rig.controller.hasPending()).toBe(false);
   });
 
@@ -1673,6 +1728,63 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(
       h.warningsStore.warnings.some((notice) => notice.title === 'conversation.quotaAutoResumeFailedTitle'),
     ).toBe(true);
+  });
+
+  it('treats a prompt_id conflict as resumed when another client already started a turn', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+    h.submitPrompt.mockImplementationOnce(async () => {
+      h.getAgentTurns.mockResolvedValueOnce({
+        turns: [
+          {
+            turn_id: 't-other-client',
+            ordinal: 1,
+            kind: 'agent',
+            status: 'running',
+            started_at: new Date(BASE_MS + 60 * 60 * 1000).toISOString(),
+            steps: [],
+          },
+        ],
+        has_more: false,
+      });
+      throw new DaemonApiError({ code: 40927, msg: 'prompt_id already used', requestId: 'r1' });
+    });
+    h.startLiveTurn('s1', 't-live');
+    h.failLiveTurn('s1', 't-live');
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(
+      h.warningsStore.warnings.some((notice) => notice.title === 'conversation.quotaAutoResumeFailedTitle'),
+    ).toBe(false);
+  });
+
+  it('retries with a fresh prompt id when a prompt_id conflict left no running turn', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+    h.submitPrompt.mockImplementationOnce(async () => {
+      throw new DaemonApiError({ code: 40927, msg: 'prompt_id already used', requestId: 'r1' });
+    });
+    h.startLiveTurn('s1', 't-live');
+    h.failLiveTurn('s1', 't-live');
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).not.toBeNull();
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(2);
+    expect(h.submitPrompt.mock.calls[1]![1].promptId).not.toBe(h.submitPrompt.mock.calls[0]![1].promptId);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(
+      h.warningsStore.warnings.some((notice) => notice.title === 'conversation.quotaAutoResumeFailedTitle'),
+    ).toBe(false);
   });
 
   it('cancels a pending local auto-resume when the managed workspace switches locally or in another window', async () => {
