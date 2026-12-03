@@ -362,7 +362,13 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     markDraftPromotion({ workspaceId, sessionId: sid });
     modeStore().draftThinkingExplicit = false;
     workspacesStore().selectWorkspace(session.workspaceId ?? workspaceIdForCreate ?? workspaceId);
-    track('session_created', { kind: 'new', source: sessionSource });
+    const isWorktree = session.worktree !== undefined && session.worktree.setup.status !== 'local';
+    track('session_created', {
+      kind: 'new',
+      source: sessionSource,
+      is_worktree: isWorktree,
+      ...(isWorktree ? { worktree_origin: 'product' } : {}),
+    });
     await selectSession(session.id, {
       skipTrack: true,
       skipStatusRefresh: true,

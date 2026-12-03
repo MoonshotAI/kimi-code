@@ -1,5 +1,51 @@
 # @moonshot-ai/kimi-code-sdk
 
+## 0.25.0
+
+### Minor Changes
+
+- [#5657](https://github.com/MoonshotAI/kimi-code/pull/5657) [`262d0ce`](https://github.com/MoonshotAI/kimi-code/commit/262d0ce45f485fe0ecdb3c1a92f4e5bdbbf3e864) Thanks [@RealKai42](https://github.com/RealKai42)! - Add a harness subscription that reports the current config warnings whenever they change, for example after config.toml is edited and reloaded.
+
+- [#5333](https://github.com/MoonshotAI/kimi-code/pull/5333) [`a731006`](https://github.com/MoonshotAI/kimi-code/commit/a731006e0204ffb2aafd5eb5b4f24996fbaaa3d8) Thanks [@wbxl2000](https://github.com/wbxl2000)! - Replace single-tier experimental flag defaults with per-surface `experimental` / `beta` / `ga` stages, profile-isolated `[experimental.cli]` / `[experimental.desktop]` config buckets, effect-timing metadata, `getExperimentalBetaState()`, and one-time `KIMI_CODE_EXPERIMENTAL_FLAG=1` startup migration for `tower`; `WaitFor` is no longer enabled by default unless configured via `[experimental.cli] wait_for = true` or `KIMI_CODE_EXPERIMENTAL_WAIT_FOR=1`.
+
+- [#5562](https://github.com/MoonshotAI/kimi-code/pull/5562) [`f3beb18`](https://github.com/MoonshotAI/kimi-code/commit/f3beb188c18664088d223e33b1d5c13e48954546) Thanks [@Grapedge](https://github.com/Grapedge)! - Add workspace listing, profile lookup, and silent workspace switching for Kimi Code OAuth accounts.
+
+- [#5617](https://github.com/MoonshotAI/kimi-code/pull/5617) [`5f7f90a`](https://github.com/MoonshotAI/kimi-code/commit/5f7f90a98fe2e5d9ce21f1eabcb96699f26c7b93) Thanks [@RealKai42](https://github.com/RealKai42)! - Resume replay records gain a `turn_ended` variant with the turn id, the end reason and the error of a failed turn, in full replay and in replay limited by `replayTurnLimit`. The replay record type now takes every record that resume passes through unchanged from the engine's definition, so the declared type matches what resume returns; only `message` and `config_updated` keep SDK-specific shapes. Code that handles every replay record type needs a case for `turn_ended`.
+
+- [#5204](https://github.com/MoonshotAI/kimi-code/pull/5204) [`e6b16c4`](https://github.com/MoonshotAI/kimi-code/commit/e6b16c44d53d8573c8c624d4e67d0bf02f74d75d) Thanks [@Grapedge](https://github.com/Grapedge)! - Answer directory queries as a session started in that directory would see them, and add `resolveSessionPlacement`.
+
+- [#5460](https://github.com/MoonshotAI/kimi-code/pull/5460) [`46beafd`](https://github.com/MoonshotAI/kimi-code/commit/46beafd3da53441749d6d0ceadebad7f75b320e8) Thanks [@RealKai42](https://github.com/RealKai42)! - Add the `turn.step.stream_reset` event to the public event type so clients can discard what a retried model request had already streamed for that step. Clients already received this event at runtime; exhaustive switches over session events now need a case for it.
+
+- [#5292](https://github.com/MoonshotAI/kimi-code/pull/5292) [`8286e8f`](https://github.com/MoonshotAI/kimi-code/commit/8286e8f626bf56d5d56adec1e76f8a1cfb698b73) Thanks [@Grapedge](https://github.com/Grapedge)! - Add Git worktree APIs, project-scoped session listing, and the project directory on session summaries.
+
+- [#5646](https://github.com/MoonshotAI/kimi-code/pull/5646) [`9304e3b`](https://github.com/MoonshotAI/kimi-code/commit/9304e3b26dc67cecbcdccc5c6af584f26713cf4c) Thanks [@Grapedge](https://github.com/Grapedge)! - Add session relocation support on the harness and session client to move an existing local session to another working directory in the same project.
+
+### Patch Changes
+
+- [#5785](https://github.com/MoonshotAI/kimi-code/pull/5785) [`83fa756`](https://github.com/MoonshotAI/kimi-code/commit/83fa7566e55579a8b2978390fcbbe86aa62bbcac) Thanks [@sailist](https://github.com/sailist)! - Write config.toml updates through format-preserving local edits during login and logout instead of re-serializing the entire file.
+
+- [#5651](https://github.com/MoonshotAI/kimi-code/pull/5651) [`ca5a5c2`](https://github.com/MoonshotAI/kimi-code/commit/ca5a5c217fa8d971ce7039f565303fffcaacb055) Thanks [@sailist](https://github.com/sailist)! - Bundle the 30-second FetchURL execution timeout across provider fallback and response body handling.
+
+- [#5651](https://github.com/MoonshotAI/kimi-code/pull/5651) [`ca5a5c2`](https://github.com/MoonshotAI/kimi-code/commit/ca5a5c217fa8d971ce7039f565303fffcaacb055) Thanks [@sailist](https://github.com/sailist)! - Bundle guarded direct HTTPS FetchURL connections that tolerate unreachable dual-stack candidates without process crashes.
+
+- [#5599](https://github.com/MoonshotAI/kimi-code/pull/5599) [`a271189`](https://github.com/MoonshotAI/kimi-code/commit/a27118918d9d170bf7b003d5a5dc058a0518d5e8) Thanks [@sailist](https://github.com/sailist)! - Keep withdrawn prompts out of turn-input matching and pair legacy steered follow-ups with their original messages before normalization for restoration, replay, and turn-based forks.
+
+- [#5762](https://github.com/MoonshotAI/kimi-code/pull/5762) [`8b154cb`](https://github.com/MoonshotAI/kimi-code/commit/8b154cb6b06f007eb41cf072f0e6c853db3d6858) Thanks [@sailist](https://github.com/sailist)! - Include organization-managed policy fallback notices in session warnings after resuming a session.
+
+- [#5555](https://github.com/MoonshotAI/kimi-code/pull/5555) [`25b3431`](https://github.com/MoonshotAI/kimi-code/commit/25b343109e15acaadcbc3df2457f6071ad2a3264) Thanks [@sailist](https://github.com/sailist)! - Bundle the session-scoped MCP source management with per-source toggles, partial project disable overrides, and ref-counted shared connections across sessions in the same project, and keep unpersisted `addSessionMcpServer` and explicit-config `reconnectMcpServer` upserts scoped to their own session instead of leaking into sibling sessions of the same directory.
+
+- [#5433](https://github.com/MoonshotAI/kimi-code/pull/5433) [`357a311`](https://github.com/MoonshotAI/kimi-code/commit/357a3118c5cebea4991fa4c6beb4d6db251499e5) Thanks [@sailist](https://github.com/sailist)! - Bundle deferred-by-default MCP tools, the configurable 2000ms initial MCP discovery wait budget (`[mcp] startup_wait_ms`) that keeps slow-starting stdio processes alive up to their 30000ms startup timeout, and manual-only recovery for failed initial stdio startups.
+
+- [#5206](https://github.com/MoonshotAI/kimi-code/pull/5206) [`c6dec96`](https://github.com/MoonshotAI/kimi-code/commit/c6dec96ae1713925ba8d02b09f1ecdb21c9d2cab) Thanks [@Grapedge](https://github.com/Grapedge)! - Rename the Workspace concept in code to Project; on-disk formats, KAP fields and behavior are unchanged.
+
+- [#5643](https://github.com/MoonshotAI/kimi-code/pull/5643) [`31b168d`](https://github.com/MoonshotAI/kimi-code/commit/31b168d300f0a6386391e793154d2fe2d8d8609d) Thanks [@wbxl2000](https://github.com/wbxl2000)! - Provider config now includes an optional `displayName`, read from and written to `display_name` in config.toml.
+
+- [#5649](https://github.com/MoonshotAI/kimi-code/pull/5649) [`da8bdbb`](https://github.com/MoonshotAI/kimi-code/commit/da8bdbb8a5ed87ec011ecac1e36803477a92a2da) Thanks [@7Sageer](https://github.com/7Sageer)! - Remove the Auto Review event types, approval review detail types and title formatter, and denial details in ACP approval prompts.
+
+- [#5709](https://github.com/MoonshotAI/kimi-code/pull/5709) [`6173962`](https://github.com/MoonshotAI/kimi-code/commit/617396220423ccb1a3ef538567725f47be7075da) Thanks [@wbxl2000](https://github.com/wbxl2000)! - Include `experimental_beta` on `session_started` telemetry across engine and harness session openers to record whether the host profile's Beta master switch is active.
+
+- [#5638](https://github.com/MoonshotAI/kimi-code/pull/5638) [`1f2f714`](https://github.com/MoonshotAI/kimi-code/commit/1f2f71446afd323119650e99b5466aaa29bc0ebb) Thanks [@sailist](https://github.com/sailist)! - Bundle the frozen session tool baseline so MCP tools discovered after startup are announced in reminders only and no longer invalidate the prompt cache prefix for models without dynamic tool loading.
+
 ## 0.24.0
 
 ### Minor Changes

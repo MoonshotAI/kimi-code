@@ -74,6 +74,7 @@ import type {
   SessionMetadataChangedEvent,
   SessionMetaPatch,
 } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadata';
+import type { SessionSnapshot } from '@moonshot-ai/agent-core-v2/session/sessionSnapshot/sessionSnapshot';
 import type { ISessionPromptPredictionService } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
 import type { ISessionTitleService } from '@moonshot-ai/agent-core-v2/session/sessionTitle/sessionTitle';
 import type {
@@ -231,6 +232,7 @@ import {
   sessionMetaPatchSchema,
   sessionMetaSchema,
   sessionMetadataChangedEventSchema,
+  sessionSnapshotSchema,
 } from '../src/contract/session/metadata.js';
 import {
   questionAnswersSchema,
@@ -515,6 +517,7 @@ type AssertStringProps<T> = T extends Record<string, string> ? true : never;
 const _envProps: _bootstrapStringProps = true;
 
 const _sessionMeta: AssertWire<typeof sessionMetaSchema, SessionMeta> = true;
+const _sessionSnapshot: AssertWire<typeof sessionSnapshotSchema, SessionSnapshot> = true;
 const _agentMeta: AssertWire<typeof agentMetaSchema, AgentMeta> = true;
 const _sessionMetaPatch: AssertWire<typeof sessionMetaPatchSchema, SessionMetaPatch> = true;
 const _sessionMetadataChangedEvent: AssertWire<

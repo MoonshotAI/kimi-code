@@ -31,7 +31,7 @@ import {
   runGit,
   startHangingGitRemote,
 } from '#/fixtures/git';
-import { createTestHome, osHomeEnv, type TestHome } from '#/fixtures/home';
+import { createTestHome, osHomeEnv, PRODUCT_RECORD_MAX_BYTES, productRecords, type TestHome } from '#/fixtures/home';
 import { fakeMcpServer, readMcpCalls, readMcpStarts, writeMcpConfig, type McpServerEntry } from '#/fixtures/mcp';
 import { startFakeMcpHttpServer } from '#/fixtures/mcp-http';
 import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
@@ -651,6 +651,60 @@ describe('createTestHome', () => {
     }
     await home.remove();
     expect(existsSync(home.root)).toBe(false);
+  });
+
+  it('lists the logs and the files inside each session the product left in the data directory, named by a short session id', async () => {
+    const home = await createTestHome('testkit-records');
+    try {
+      expect(await productRecords(home)).toEqual([]);
+      const session = join(home.dataDir, 'sessions', 'wm_1', 'session_062f87fe-8ae5-4768-864b-3dbdca8414a1');
+      const written = [
+        join(home.dataDir, 'logs', 'kimi-code.log'),
+        join(home.dataDir, 'logs', 'incidents', 'incident.json'),
+        join(session, 'agents', 'main', 'wire.jsonl'),
+        join(session, 'agents', 'agent-1', 'wire.jsonl'),
+        join(session, 'logs', 'kimi-code.log'),
+        join(session, 'state.json'),
+        join(session, 'agents', 'main', 'file-history', 'blob@v1'),
+        join(session, 'presence', '1234.json'),
+        join(home.dataDir, 'sessions', '.index-cache', 'scan.json'),
+        join(home.dataDir, 'sessions', '.index-dirty', 'session_062f87fe-8ae5-4768-864b-3dbdca8414a1.1796292527341'),
+        join(home.dataDir, 'config.toml'),
+        join(home.dataDir, 'session_index.jsonl'),
+        join(home.dataDir, 'cache', 'query-store', 'cluster.meta.json'),
+      ];
+      for (const path of written) {
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, '{}\n');
+      }
+      expect(await productRecords(home)).toEqual([
+        { name: 'product-log-incidents/incident.json', path: join(home.dataDir, 'logs', 'incidents', 'incident.json') },
+        { name: 'product-log-kimi-code.log', path: join(home.dataDir, 'logs', 'kimi-code.log') },
+        { name: 'product-session-062f87fe/agents/agent-1/wire.jsonl', path: join(session, 'agents', 'agent-1', 'wire.jsonl') },
+        { name: 'product-session-062f87fe/agents/main/wire.jsonl', path: join(session, 'agents', 'main', 'wire.jsonl') },
+        { name: 'product-session-062f87fe/logs/kimi-code.log', path: join(session, 'logs', 'kimi-code.log') },
+        { name: 'product-session-062f87fe/state.json', path: join(session, 'state.json') },
+      ]);
+    } finally {
+      await home.remove();
+    }
+  });
+
+  it('names a product record over the size limit instead of attaching it', async () => {
+    const home = await createTestHome('testkit-records');
+    try {
+      const wire = join(home.dataDir, 'sessions', 'wm_1', 'session_062f87fe-8ae5-4768-864b-3dbdca8414a1', 'agents', 'main', 'wire.jsonl');
+      await mkdir(dirname(wire), { recursive: true });
+      await writeFile(wire, Buffer.alloc(PRODUCT_RECORD_MAX_BYTES + 1));
+      expect(await productRecords(home)).toEqual([
+        {
+          name: 'product-session-062f87fe/agents/main/wire.jsonl.too-large.txt',
+          body: `${wire} was not attached: it has ${PRODUCT_RECORD_MAX_BYTES + 1} bytes, over the limit of ${PRODUCT_RECORD_MAX_BYTES} bytes.`,
+        },
+      ]);
+    } finally {
+      await home.remove();
+    }
   });
 });
 

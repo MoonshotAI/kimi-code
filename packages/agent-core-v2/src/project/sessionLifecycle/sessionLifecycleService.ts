@@ -26,7 +26,7 @@ import {
   relocateFileHistorySession,
   touchForkedFileHistory,
 } from '#/features/fileHistory/fileHistoryRetention';
-import { sameDir } from '#/_base/utils/workdir-slug';
+import { isAncestorOrSelf, sameDir } from '#/_base/utils/workdir-slug';
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import {
@@ -48,12 +48,15 @@ import { IAgentPlanService } from '#/features/plan/plan';
 import { IAgentSwarmService, SWARM_MODE_ENV } from '#/features/swarm/agent/swarm';
 import { LifecycleScope } from '#/app/scopes';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
 import { IConfigService } from '#/app/config/config';
 import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
 import { IEventService } from '#/app/event/event';
 import { IFlagService } from '#/app/flag/flag';
 import { sessionIndexLine } from '#/app/project/projectAlias';
 import { ISessionPresence, SESSION_PRESENCE_DIR } from '#/app/sessionPresence/sessionPresence';
+import { canonicalPath, resolveWorktreeCheckout, worktreesDirFor } from '#/app/worktree/worktreeCheckout';
+import { sessionWorktreeProperties, worktreeOriginOf } from '#/app/worktree/worktreeTelemetry';
 import { CHILD_SESSION_KIND,
   CHILD_SESSION_KIND_KEY,
   ISessionIndex,
@@ -61,7 +64,7 @@ import { CHILD_SESSION_KIND,
   PARENT_SESSION_ID_KEY,
 } from '#/app/sessionIndex/sessionIndex';
 import { buildSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
-import type { SessionEndedEvent } from '#/app/telemetry/events';
+import type { SessionEndedEvent, SessionStartedEvent, WorktreeResumeRelocatedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { bindTelemetryScope } from '#/app/telemetry/telemetryService';
 import { ErrorCodes, Error2, isError2 } from '#/errors';
@@ -101,6 +104,7 @@ import {
 } from '#/session/mcp/mcpSource';
 import { ISessionMcpService, SessionMcpService } from '#/session/mcp/sessionMcpService';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
+import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import { normalizeSessionDirs, resolveEffectiveWorkspaceRoots } from '#/session/workspaceContext/workspaceRoots';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
 import {
@@ -242,6 +246,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     private readonly acquireWorkdir: (environmentId: string, cwd: string, followsPrimary?: boolean, launchDir?: string) => Promise<ProgramWorkdir>,
     onDispose?: () => void,
     private readonly managedPluginAgentProfileLoader?: IPluginAgentProfileLoader,
+    @IBusinessSystemPromptService private readonly businessSystemPrompt?: IBusinessSystemPromptService,
   ) {
     super();
     if (onDispose !== undefined) this._register({ dispose: onDispose });
@@ -278,6 +283,10 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           { touchUpdatedAt: false },
         );
       }
+      await handle.accessor.get(ISessionSnapshotService).initializeOnce(
+        'organizationInstructions',
+        async () => await this.businessSystemPrompt?.captureForNewSession() ?? null,
+      );
       const agents = handle.accessor.get(IAgentLifecycleService);
       const main =
         opts.mainAgentBinding !== undefined || opts.ensureMainAgent === true
@@ -408,18 +417,16 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
 
       await this.teardownLiveSession(sessionId, oldHandle, 'reclaim', true);
 
-      try {
-        return await this.rematerializeRelocatedSession({
-          sessionId,
-          nextWorkDir,
-          nextEnv,
-          nextWorkdir,
-          additionalDirs,
-          mcpServers,
-          disabledMcpSources,
-          hadMainAgent,
-        });
-      } catch (error) {
+      const relocated = await this.rematerializeRelocatedSession({
+        sessionId,
+        nextWorkDir,
+        nextEnv,
+        nextWorkdir,
+        additionalDirs,
+        mcpServers,
+        disabledMcpSources,
+        hadMainAgent,
+      }).catch(async (error: unknown) => {
         await this.rollbackFailedRelocation({
           sessionId,
           oldMeta,
@@ -431,7 +438,9 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           disabledMcpSources,
         }).catch(() => undefined);
         throw error;
-      }
+      });
+      await this.trackWorktreeRelocation(oldWorkDir, nextWorkDir, relocated).catch(() => undefined);
+      return relocated;
     } finally {
       lease.release();
     }
@@ -965,11 +974,52 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
 
   private async announceCreated(event: SessionCreatedEvent): Promise<void> {
     await this._onDidCreateSession.fireAsync(event, NO_ABORT);
-    event.handle.accessor.get(ITelemetryService).track2('session_started', {
+    const worktree = await sessionWorktreeProperties(event.handle, (cwd) =>
+      resolveWorktreeCheckout(this.hostFs, this.bootstrap.homeDir, cwd),
+    );
+    const started: SessionStartedEvent = {
       resumed: event.source !== 'startup',
       experimental_flags: this.flags.exposedIds().toSorted().join(','),
       experimental_beta: this.flags.betaState().enabled,
-    });
+      ...worktree,
+    };
+    event.handle.accessor.get(ITelemetryService).track2('session_started', started);
+  }
+
+  private async trackWorktreeRelocation(
+    oldWorkDir: string,
+    nextWorkDir: string,
+    handle: ISessionScopeHandle,
+  ): Promise<void> {
+    const [oldCheckout, nextCheckout] = await Promise.all([
+      resolveWorktreeCheckout(this.hostFs, this.bootstrap.homeDir, oldWorkDir).catch(() => undefined),
+      resolveWorktreeCheckout(this.hostFs, this.bootstrap.homeDir, nextWorkDir).catch(() => undefined),
+    ]);
+    const oldOrigin =
+      worktreeOriginOf(oldCheckout) ??
+      ((await this.isManagedWorktreePath(oldWorkDir)) ? ('product' as const) : undefined);
+    const nextOrigin = worktreeOriginOf(nextCheckout);
+    if (oldOrigin === undefined && nextOrigin === undefined) return;
+    let outcome: WorktreeResumeRelocatedEvent['outcome'] = 'switched_to_worktree';
+    if (nextOrigin === undefined) {
+      const oldRoot = oldCheckout?.checkoutRoot ?? oldWorkDir;
+      const exists = await this.hostFs.stat(oldRoot).then(
+        (stat) => stat.isDirectory,
+        () => false,
+      );
+      outcome = exists ? 'switched_to_project' : 'missing_fallback';
+    }
+    const relocatedEvent: WorktreeResumeRelocatedEvent = { outcome };
+    handle.accessor.get(ITelemetryService).track2('worktree_resume_relocated', relocatedEvent);
+  }
+
+  private async isManagedWorktreePath(dir: string): Promise<boolean> {
+    const managedParent = worktreesDirFor(this.bootstrap.homeDir, this.projectContext.meta.root);
+    const [canonicalDir, canonicalParent] = await Promise.all([
+      canonicalPath(this.hostFs, dir).catch(() => dir),
+      canonicalPath(this.hostFs, managedParent).catch(() => managedParent),
+    ]);
+    return !sameDir(canonicalDir, canonicalParent) && isAncestorOrSelf(canonicalParent, canonicalDir);
   }
 
   get(sessionId: string): ISessionScopeHandle | undefined {
@@ -1031,6 +1081,10 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       disabledMcpSources: opts?.disabledMcpSources,
     }, environment, await this.openWorkdir(environment, workDir, environment?.environmentId !== LOCAL_ENVIRONMENT_ID));
     try {
+      await handle.accessor.get(ISessionSnapshotService).initializeOnce(
+        'organizationInstructions',
+        async () => null,
+      );
       const agents = handle.accessor.get(IAgentLifecycleService);
       if (agents.get(MAIN_AGENT_ID) === undefined) {
         await agents.create({ agentId: MAIN_AGENT_ID });
@@ -1342,6 +1396,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         environmentId: sourceMeta?.environmentId,
         environmentCwd: sourceMeta?.environmentCwd,
         custom: forkCustomMetadata(sourceMeta?.custom, opts.metadata),
+        snapshot: sourceMeta?.snapshot === undefined ? undefined : { ...sourceMeta.snapshot },
         lastPrompt: turnSlice === undefined ? sourceMeta?.lastPrompt : turnSlice.lastPrompt,
         lastTurnReason: turnSlice === undefined ? sourceMeta?.lastTurnReason : turnSlice.lastTurnReason,
       };

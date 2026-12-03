@@ -208,8 +208,7 @@ export function compactionUserMessageDisposition(
     case 'retry':
       return 'drop';
     default: {
-      const exhaustive: never = origin;
-      void exhaustive;
+      const _exhaustive: never = origin;
       return 'drop';
     }
   }

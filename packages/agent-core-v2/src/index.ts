@@ -179,6 +179,8 @@ export * from '#/session/sessionTitle/agentTitlePromptSource';
 import '#/session/sessionTitle/agentTitlePromptSourceService';
 export * from '#/session/sessionTitle/sessionTitle';
 export * from '#/session/sessionTitle/sessionTitleService';
+export * from '#/session/sessionSnapshot/sessionSnapshot';
+export * from '#/session/sessionSnapshot/sessionSnapshotService';
 export * from '#/session/sessionToolPolicy/sessionToolPolicy';
 export * from '#/session/sessionToolPolicy/sessionToolPolicyService';
 export * from '#/app/config/config';
@@ -230,6 +232,7 @@ export * from '#/app/agentProfileCatalog/agentProfileRegistry';
 export * from '#/app/agentProfileCatalog/agentProfileRegistryService';
 export * from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 export * from '#/app/agentProfileCatalog/builtinAgentProfileLoaderService';
+export * from '#/app/agentProfileCatalog/organizationInstructions';
 export * from '#/app/agentProfileCatalog/profile-shared';
 export * from '#/app/agentProfileCatalog/promptPrefix';
 export {
@@ -555,6 +558,13 @@ export * from '#/app/projectSessions/projectSessions';
 import '#/app/projectSessions/projectSessionsService';
 import '#/app/git/gitService';
 export * from '#/app/worktree/worktree';
+export {
+  sessionWorktreeProperties,
+  unpushedCommitsBucket,
+  worktreeOriginOf,
+  type UnpushedCommitsBucket,
+  type WorktreeOrigin,
+} from '#/app/worktree/worktreeTelemetry';
 import '#/app/worktree/worktreeService';
 export * from '#/app/sessionAdmission/sessionAdmission';
 import '#/app/sessionAdmission/sessionAdmissionService';
@@ -603,6 +613,8 @@ export * from '#/agent/tools/web-search/web-search';
 import '#/agent/tools/web-search/webSearchTool';
 export * from '#/app/auth/auth';
 export * from '#/app/auth/authService';
+export * from '#/app/businessSystemPrompt/businessSystemPrompt';
+export * from '#/app/businessSystemPrompt/businessSystemPromptService';
 export * from '#/app/auth/feedback';
 import '#/app/auth/feedbackService';
 export * from '#/app/region/region';
@@ -714,6 +726,7 @@ export * from '#/mcpCore/config-schema';
 export * from '#/mcpCore/config-override';
 export * from '#/agent/media/mediaTools';
 export * from '#/agent/media/mediaToolsRegistrar';
+export * from '#/agent/media/readMediaMode';
 export * from '#/agent/media/registerMediaTools';
 export {
   buildDaemonFileUrl,

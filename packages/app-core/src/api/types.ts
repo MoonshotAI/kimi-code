@@ -242,6 +242,7 @@ export interface WorktreeInspection {
 export interface RemoveWorktreeInput {
   path: string;
   deleteBranch?: boolean;
+  batchCount?: number;
 }
 
 export interface RemoveWorktreeResult {

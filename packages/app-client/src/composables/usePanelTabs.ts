@@ -722,8 +722,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
       ...target,
       subagentId: resolveAgentTarget(target.subagentId),
     };
-    const { entry, version } = agentConversationStateOf(resolvedTarget);
-    void version;
+    const { entry, version: _version } = agentConversationStateOf(resolvedTarget);
     const task = agentTaskOf(target.subagentId);
     if (task) {
       const member = toAgentMember(task, client.findBashCommandForTask(task));

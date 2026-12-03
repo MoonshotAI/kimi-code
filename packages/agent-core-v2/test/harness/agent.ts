@@ -477,6 +477,7 @@ export interface TestAgentOptions {
   readonly providerCatalog?: TestModelProviderOptions | undefined;
   readonly telemetry?: ITelemetryService | undefined;
   readonly persistence?: WireRecordPersistence | undefined;
+  readonly storage?: IFileSystemStorageService;
   readonly hookEngine?:
   | (Pick<IExternalHooksRunnerService, 'trigger' | 'triggerBlock' | 'fireAndForgetTrigger'> &
     Partial<Pick<IExternalHooksRunnerService, 'hasHooksFor'>>)
@@ -1118,6 +1119,7 @@ export class AgentTestContext {
   private readonly serviceOverrides: readonly TestAgentScopedServiceOverride[];
   private readonly options: TestAgentOptions;
   private readonly scriptedGenerate: ReturnType<typeof createScriptedGenerate>;
+  private readonly storage: IFileSystemStorageService;
   private readonly root: Scope;
   private readonly session: Scope;
   private readonly agent: Scope;
@@ -1171,6 +1173,7 @@ export class AgentTestContext {
     const sessionId = 'test-session';
     const agentId = 'main';
     const persistence = options.persistence ?? new InMemoryWireRecordPersistence();
+    this.storage = options.storage ?? new InMemoryStorageService();
 
     const appSeeds = collectScopeSeed(
       [
@@ -1184,9 +1187,7 @@ export class AgentTestContext {
           })) {
             reg.defineInstance(id, value);
           }
-          const memoryStorage = (): SyncDescriptor<IFileSystemStorageService> =>
-            new SyncDescriptor(InMemoryStorageService, []);
-          reg.defineDescriptor(IFileSystemStorageService, memoryStorage());
+          reg.defineInstance(IFileSystemStorageService, this.storage);
           const sessionLocks = new InMemorySessionLockService();
           reg.defineInstance(ISessionLockService, sessionLocks);
           reg.defineInstance(ISessionRunGate, stubSessionRunGate(sessionLocks));
@@ -2172,7 +2173,7 @@ export class AgentTestContext {
     const configSnapshot = structuredClone(this.get(IConfigService).getAll() as KimiConfig);
     const records = (await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
     const resumed = createTestAgent(
-      { autoConfigure: false, cwd: this.cwd, model: this.options.model },
+      { autoConfigure: false, cwd: this.cwd, model: this.options.model, storage: this.storage },
       ...this.serviceOverrides,
       configServices(() => configSnapshot),
       wireRecordPersistenceServices(new InMemoryWireRecordPersistence(withMetadata(records))),
@@ -2201,7 +2202,7 @@ export class AgentTestContext {
     let wireHistory = (await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
     let resumedThroughRecord = wireHistory.length;
     const resumed = createTestAgent(
-      { autoConfigure: false, cwd: this.cwd },
+      { autoConfigure: false, cwd: this.cwd, storage: this.storage },
       ...this.serviceOverrides,
       configServices(() => configSnapshot),
       llmGenerateServices(failOnResumeRequester),

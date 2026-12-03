@@ -97,6 +97,8 @@ it('wires feedbackProxy and export lock counters through upload telemetry, keeps
   onTestFinished(() => rm(home, { recursive: true, force: true }));
   const oauth: IOAuthService = {
     _serviceBrand: undefined,
+    onDidChangeIdentity: () => ({ dispose: () => {} }),
+    notifyIdentityChanged: () => {},
     startLogin: async () => { throw new Error('Unexpected OAuth login.'); },
     getFlow: () => undefined,
     cancelLogin: async () => { throw new Error('Unexpected OAuth cancellation.'); },
@@ -216,6 +218,8 @@ it('fails closed without direct requests when system proxy resolution rejects', 
   onTestFinished(() => rm(home, { recursive: true, force: true }));
   const oauth: IOAuthService = {
     _serviceBrand: undefined,
+    onDidChangeIdentity: () => ({ dispose: () => {} }),
+    notifyIdentityChanged: () => {},
     startLogin: async () => { throw new Error('Unexpected OAuth login.'); },
     getFlow: () => undefined,
     cancelLogin: async () => { throw new Error('Unexpected OAuth cancellation.'); },
@@ -313,6 +317,8 @@ it.each([
   try {
     const oauth: IOAuthService = {
       _serviceBrand: undefined,
+      onDidChangeIdentity: () => ({ dispose: () => {} }),
+      notifyIdentityChanged: () => {},
       startLogin: async () => { throw new Error('Unexpected OAuth login.'); },
       getFlow: () => undefined,
       cancelLogin: async () => { throw new Error('Unexpected OAuth cancellation.'); },
@@ -457,6 +463,8 @@ default_model = "alternate"
 `);
     const oauth: IOAuthService = {
       _serviceBrand: undefined,
+      onDidChangeIdentity: () => ({ dispose: () => {} }),
+      notifyIdentityChanged: () => {},
       startLogin: async () => { throw new Error('Unexpected OAuth login.'); },
       getFlow: () => undefined,
       cancelLogin: async () => { throw new Error('Unexpected OAuth cancellation.'); },

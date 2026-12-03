@@ -16,10 +16,8 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigRegistry, type ResolvedConfig } from '#/app/config/config';
 import { deepMerge, describeUnknownError, isPlainObject } from '#/app/config/configPure';
 import { cloneRecord, describeTomlSyntaxError, transformTomlData } from '#/app/config/toml';
-import {
-  PERMISSION_SECTION,
-  PermissionRuleSchema,
-} from '#/agent/permissionRules/configSection';
+import { PERMISSION_SECTION } from '#/agent/permissionRules/configSection';
+import { PermissionRuleSchema } from '#/agent/permissionRules/permissionRuleSchema';
 import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import type { PermissionRule } from '#/agent/permissionRules/permissionRules';

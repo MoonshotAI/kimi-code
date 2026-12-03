@@ -153,8 +153,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { artifact: tui, projects: '--project=tui --project=tui-kitty' }
-          - { artifact: tui-fullscreen, projects: '--project=tui-fullscreen', variant: fullscreen }
+          - { artifact: tui, projects: '--project=tui' }
+          - { artifact: tui-kitty, projects: '--project=tui-kitty', variant: kitty }
+          - { artifact: tui-regular, projects: '--project=tui-regular', variant: regular }
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -173,6 +174,7 @@ jobs:
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_ARTIFACT: ${{ matrix.artifact }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -247,14 +249,14 @@ jobs:
           retention-days: 7
 
   desktop:
-    name: Desktop (optional, ${{ matrix.shard }}/2)
+    name: Desktop (optional, ${{ matrix.shard }}/4)
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 40 || 20 }}
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -275,7 +277,7 @@ jobs:
         run: pnpm --filter kimi-code-app exec node -e "require('electron')"
       - name: Run the scenarios and driver self-tests on Desktop
         id: suite
-        run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --shard=${{ matrix.shard }}/2
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --shard=${{ matrix.shard }}/4
         env:
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
       - uses: actions/upload-artifact@v7

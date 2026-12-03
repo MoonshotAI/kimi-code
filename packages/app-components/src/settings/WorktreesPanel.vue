@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Button, Checkbox, Icon, IconButton, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import { WORKTREE_DISK_REMINDER_THRESHOLD_BYTES } from '@moonshot-ai/app-core/lib';
 import { useWorktreeManageDialogs } from '@moonshot-ai/app-client/composables';
+import { track } from '@moonshot-ai/app-client/contracts';
 import { formatWorktreeSize, worktreeManageRow, worktreeSizePending, type WorktreeManageRow } from '@moonshot-ai/app-client/lib';
 import { worktreesStore } from '@moonshot-ai/app-client/stores';
 import ManageWorktreeRow from '../worktree/ManageWorktreeRow.vue';
@@ -142,12 +143,35 @@ watch(
   () => store.markDiskUsageReminded(),
 );
 
+const mountRefreshSettled = ref(false);
 let releaseSizeBackfill: (() => void) | null = null;
 
 onMounted(() => {
   releaseSizeBackfill = store.acquireSizeBackfill();
-  void (store.loaded ? store.load() : store.ensureLoaded()).then(() => store.markDiskUsageReminded());
+  void (store.loaded ? store.load() : store.ensureLoaded()).then(() => {
+    store.markDiskUsageReminded();
+    mountRefreshSettled.value = true;
+  });
 });
+
+let manageViewTracked = false;
+
+function trackManageViewed(): void {
+  const total = store.totalSizeBytes;
+  if (manageViewTracked || !mountRefreshSettled.value || !store.loaded || total === undefined) return;
+  manageViewTracked = true;
+  const megabyte = 1024 * 1024;
+  const gigabyte = 1024 * megabyte;
+  const bucket = total < 100 * megabyte ? '<100mb' : total < gigabyte ? '100mb-1gb' : total < 5 * gigabyte ? '1-5gb' : '5gb+';
+  track('worktree_manage_viewed', {
+    project_count: groups.value.length,
+    worktree_count: store.items.length,
+    total_size_bucket: bucket,
+    disk_reminder_shown: reminder.value,
+  });
+}
+
+watch([mountRefreshSettled, () => store.totalSizeBytes], trackManageViewed);
 
 onBeforeUnmount(() => {
   releaseSizeBackfill?.();

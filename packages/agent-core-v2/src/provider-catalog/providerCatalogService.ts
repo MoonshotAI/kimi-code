@@ -922,8 +922,7 @@ function buildProtocolProviderOptions(
       if (model.offEffort !== undefined) options.offEffort = model.offEffort;
       break;
     default: {
-      const exhaustive: never = protocol;
-      void exhaustive;
+      const _exhaustive: never = protocol;
     }
   }
 
