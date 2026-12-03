@@ -66,12 +66,17 @@ export interface KimiAuthWorkspaceSwitchResult {
   readonly warning?: string;
 }
 
+export type KimiAuthIdentityChange =
+  | { readonly providerName: string; readonly kind: 'authenticated' }
+  | { readonly providerName: string; readonly kind: 'logged_out' };
+
 export interface KimiAuthFacadeOptions {
   readonly homeDir: string;
   readonly configPath: string;
   readonly identity?: KimiHostIdentity | undefined;
   readonly onConfigUpdated?: ((config: KimiConfig) => void) | undefined;
   readonly onRefresh?: ((outcome: OAuthRefreshOutcome) => void) | undefined;
+  readonly onIdentityChanged?: ((change: KimiAuthIdentityChange) => void) | undefined;
 }
 
 type SDKManagedConfig = KimiConfig & ManagedKimiConfigShape;
@@ -119,12 +124,22 @@ export class KimiAuthFacade {
       oauthHost: loginAuth.oauthHost,
       oauthRef: loginOptions.oauthRef ?? loginAuth.oauthRef,
       provisionConfig: true,
+      onTokenGranted: () => {
+        this.options.onIdentityChanged?.({
+          providerName,
+          kind: 'logged_out',
+        });
+      },
     });
     if (result.provision === undefined) {
       throw new Error('Kimi auth login did not provision model config.');
     }
     const updated = readConfigFile(this.options.configPath);
     this.options.onConfigUpdated?.(updated);
+    this.options.onIdentityChanged?.({
+      providerName: result.providerName,
+      kind: 'authenticated',
+    });
     return {
       providerName: result.providerName,
       ok: true,
@@ -141,6 +156,10 @@ export class KimiAuthFacade {
     );
     const updated = readConfigFile(this.options.configPath);
     this.options.onConfigUpdated?.(updated);
+    this.options.onIdentityChanged?.({
+      providerName: result.providerName,
+      kind: 'logged_out',
+    });
     return {
       providerName: result.providerName,
       ok: result.ok,
@@ -194,6 +213,10 @@ export class KimiAuthFacade {
       const updated = readConfigFile(this.options.configPath);
       this.options.onConfigUpdated?.(updated);
     }
+    this.options.onIdentityChanged?.({
+      providerName: result.providerName,
+      kind: 'authenticated',
+    });
     return {
       providerName: result.providerName,
       ok: true,

@@ -886,6 +886,9 @@ export interface SessionStateSnapshot {
       readonly swarmItem?: string;
     }>>;
     readonly custom?: Record<string, unknown>;
+    readonly snapshot?: /* SessionSnapshot — packages/agent-core-v2/src/session/sessionSnapshot/sessionSnapshot.ts */ {
+      readonly organizationInstructions?: string | null;
+    };
     readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
   } | undefined;
   // src/session/sessionToolPolicy/sessionToolPolicyService.ts

@@ -632,6 +632,45 @@ describe('OAuthService', () => {
     expect(configReplace).toHaveBeenCalledWith('defaultModel', 'kimi-code/kimi-k2');
   });
 
+  it('publishes an authenticated identity change after fast-path provisioning', async () => {
+    stubManagedModelsFetch();
+    toolkit.login.mockResolvedValue({ providerName: OAUTH_PROVIDER, ok: true });
+    const svc = createService();
+    const changed = vi.fn();
+    svc.onDidChangeIdentity(changed);
+
+    await svc.startLogin(OAUTH_PROVIDER);
+
+    expect(changed).toHaveBeenNthCalledWith(1, {
+      provider: OAUTH_PROVIDER,
+      kind: 'logged_out',
+    });
+    expect(changed).toHaveBeenNthCalledWith(2, {
+      provider: OAUTH_PROVIDER,
+      kind: 'authenticated',
+    });
+  });
+
+  it('clears the previous identity when login provisioning fails after token grant', async () => {
+    stubManagedModelsFetch();
+    toolkit.login.mockImplementation((_provider, options) => {
+      options.onDeviceCode(deviceAuth);
+      return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
+    });
+    providerSet.mockRejectedValue(new Error('config is read-only'));
+    const svc = createService();
+    const changed = vi.fn();
+    svc.onDidChangeIdentity(changed);
+
+    await svc.startLogin(OAUTH_PROVIDER);
+    await vi.waitFor(() => expect(svc.getFlow(OAUTH_PROVIDER)?.status).toBe('authenticated'));
+
+    expect(changed).toHaveBeenCalledExactlyOnceWith({
+      provider: OAUTH_PROVIDER,
+      kind: 'logged_out',
+    });
+  });
+
   it('startLogin returns authenticated when model refresh fails on the already-authenticated fast path', async () => {
     const fetchMock = vi.fn().mockRejectedValue(new Error('network disabled in test'));
     vi.stubGlobal('fetch', fetchMock);
@@ -823,6 +862,19 @@ describe('OAuthService', () => {
     expect(result).toEqual({ cancelled: true, status: 'cancelled' });
     expect(capturedSignal?.aborted).toBe(true);
     expect(svc.getFlow(OAUTH_PROVIDER)?.status).toBe('cancelled');
+  });
+
+  it('publishes a logged-out identity change after token removal', async () => {
+    const svc = createService();
+    const changed = vi.fn();
+    svc.onDidChangeIdentity(changed);
+
+    await svc.logout(OAUTH_PROVIDER);
+
+    expect(changed).toHaveBeenCalledExactlyOnceWith({
+      provider: OAUTH_PROVIDER,
+      kind: 'logged_out',
+    });
   });
 
   it('logout delegates to the toolkit and clears any pending flow', async () => {
@@ -1285,6 +1337,8 @@ describe('OAuthService', () => {
       target: { kind: 'business', businessId: 'biz_1' },
     });
     const svc = createService();
+    const identityChanged = vi.fn();
+    svc.onDidChangeIdentity(identityChanged);
 
     const response = await svc.switchManagedWorkspace(
       { kind: 'business', business_id: 'biz_1' },
@@ -1295,6 +1349,10 @@ describe('OAuthService', () => {
       kind: 'ok',
       provider: OAUTH_PROVIDER,
       target: { kind: 'business', business_id: 'biz_1' },
+    });
+    expect(identityChanged).toHaveBeenCalledExactlyOnceWith({
+      provider: OAUTH_PROVIDER,
+      kind: 'authenticated',
     });
     expect(events.filter((event) => event.type === 'event.model_catalog.changed')).toHaveLength(1);
   });
