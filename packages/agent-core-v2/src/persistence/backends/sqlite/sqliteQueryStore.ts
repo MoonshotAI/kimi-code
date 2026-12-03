@@ -10,6 +10,15 @@ import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { parseBooleanEnv } from '#/_base/utils/env';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import {
+  isVisibilityClientKind,
+  isVisibleToClient,
+  parseClientKind,
+  parseVisibility,
+  visibilityBit,
+  visibilityFromMask,
+  visibilityMask,
+} from '#/app/clientKind/clientKind';
 import { LifecycleScope } from '#/app/scopes';
 import { SESSION_COLLECTION } from '#/app/sessionIndex/sessionIndexModel';
 import {
@@ -50,15 +59,17 @@ const SCHEMA_V1 = `
     cwd TEXT,
     title TEXT,
     last_prompt TEXT,
+    client_kind TEXT,
+    visibility_mask INTEGER NOT NULL DEFAULT 0,
     extra TEXT NOT NULL
   );
   CREATE INDEX session_summary_recent
-    ON session_summary (archived, updated_at DESC, id DESC);
+    ON session_summary (archived, updated_at DESC, id DESC, visibility_mask);
   CREATE INDEX session_summary_workspace_recent
-    ON session_summary (workspace_id, archived, updated_at DESC, id DESC)
+    ON session_summary (workspace_id, archived, updated_at DESC, id DESC, visibility_mask)
     WHERE workspace_id IS NOT NULL;
   CREATE INDEX session_summary_parent_recent
-    ON session_summary (parent_id, updated_at DESC, id DESC)
+    ON session_summary (parent_id, updated_at DESC, id DESC, visibility_mask)
     WHERE parent_id IS NOT NULL;
   CREATE TABLE query_documents (
     collection TEXT NOT NULL,
@@ -285,6 +296,8 @@ interface SessionSummaryRow {
   readonly cwd: string | null;
   readonly title: string | null;
   readonly last_prompt: string | null;
+  readonly client_kind: string | null;
+  readonly visibility_mask: number;
   readonly extra: string;
 }
 
@@ -307,6 +320,8 @@ const SESSION_SCALAR_COLUMNS: Readonly<Record<string, string>> = {
   cwd: 'cwd',
   title: 'title',
   lastPrompt: 'last_prompt',
+  clientKind: 'client_kind',
+  visibility: 'visibility_mask',
 };
 
 function isSessionCollection(collection: string): boolean {
@@ -349,6 +364,8 @@ function encodeSessionRow(key: string, value: unknown): SQLInputValue[] {
     typeof record['cwd'] === 'string' ? record['cwd'] : null,
     typeof record['title'] === 'string' ? record['title'] : null,
     typeof record['lastPrompt'] === 'string' ? record['lastPrompt'] : null,
+    parseClientKind(record['clientKind']) ?? null,
+    visibilityMask(parseVisibility(record['visibility'])),
     JSON.stringify(extra),
   ];
 }
@@ -367,6 +384,8 @@ function decodeSessionRow(row: SessionSummaryRow): unknown {
     archivedAt: row.archived_at ?? undefined,
     title: row.title ?? undefined,
     lastPrompt: row.last_prompt ?? undefined,
+    clientKind: parseClientKind(row.client_kind ?? undefined),
+    visibility: visibilityFromMask(row.visibility_mask),
   };
 }
 
@@ -466,6 +485,11 @@ function matchCond(value: unknown, cond: unknown): boolean {
       }
       case '$exists':
         if ((value !== undefined) !== !!arg) return false;
+        break;
+      case '$visibleTo':
+        if (!isVisibleToClient(parseVisibility(value), isVisibilityClientKind(arg) ? arg : undefined)) {
+          return false;
+        }
         break;
       case '$contains':
         if (!Array.isArray(value) || !value.includes(arg)) return false;
@@ -615,8 +639,9 @@ function readStoreEpoch(db: DatabaseSync): number {
 function writeSessionBatch(db: DatabaseSync, ops: readonly WriteOp[]): void {
   const upsert = db.prepare(`
     INSERT INTO session_summary (
-      id, created_at, updated_at, archived, archived_at, parent_id, workspace_id, cwd, title, last_prompt, extra
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      id, created_at, updated_at, archived, archived_at, parent_id, workspace_id, cwd, title, last_prompt,
+      client_kind, visibility_mask, extra
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       created_at = excluded.created_at,
       updated_at = excluded.updated_at,
@@ -627,6 +652,8 @@ function writeSessionBatch(db: DatabaseSync, ops: readonly WriteOp[]): void {
       cwd = excluded.cwd,
       title = excluded.title,
       last_prompt = excluded.last_prompt,
+      client_kind = excluded.client_kind,
+      visibility_mask = excluded.visibility_mask,
       extra = excluded.extra
   `);
   const remove = db.prepare('DELETE FROM session_summary WHERE id = ?');
@@ -755,6 +782,15 @@ function compileSessionCond(
       case '$exists':
         clauses.push(arg ? `${columnSql} IS NOT NULL` : `${columnSql} IS NULL`);
         break;
+      case '$visibleTo': {
+        if (arg === undefined) break;
+        if (!isVisibilityClientKind(arg) || columnSql !== SESSION_SCALAR_COLUMNS['visibility']) {
+          return undefined;
+        }
+        clauses.push(`(${columnSql} = 0 OR (${columnSql} & ?) != 0)`);
+        params.push(visibilityBit(arg));
+        break;
+      }
       default:
         return undefined;
     }

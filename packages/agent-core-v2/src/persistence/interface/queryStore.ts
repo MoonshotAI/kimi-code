@@ -17,6 +17,7 @@ export interface ComparisonOp {
   readonly $in?: readonly unknown[];
   readonly $nin?: readonly unknown[];
   readonly $exists?: boolean;
+  readonly $visibleTo?: string;
 }
 
 export type QueryFilter = {

@@ -1,7 +1,7 @@
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { normalizeSessionDirs, sessionWorkDir } from '#/session/workspaceContext/workspaceRoots';
-import { parseClientKind, parseVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
+import { parseClientKind, parseVisibility, visibilityMask, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 
 import { CHILD_SESSION_KIND, CHILD_SESSION_KIND_KEY, type SessionSummary } from './sessionIndex';
 import { SESSION_INDEX_DIRTY_DIR } from './sessionIndexDirtyJournal';
@@ -222,10 +222,11 @@ export function summaryEquals(a: SessionSummary, b: SessionSummary): boolean {
   );
 }
 
-function visibilityEquals(a: readonly ClientKind[] | undefined, b: readonly ClientKind[] | undefined): boolean {
-  if (a === b) return true;
-  if (a === undefined || b === undefined || a.length !== b.length) return false;
-  return a.every((surface, index) => surface === b[index]);
+function visibilityEquals(
+  a: readonly VisibilityClientKind[] | undefined,
+  b: readonly VisibilityClientKind[] | undefined,
+): boolean {
+  return visibilityMask(a) === visibilityMask(b);
 }
 
 export async function listProjectIds(

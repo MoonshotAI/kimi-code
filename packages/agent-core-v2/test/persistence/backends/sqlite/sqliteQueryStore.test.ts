@@ -494,6 +494,68 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
     expect(details).not.toContain('SCAN session_summary\n');
   });
 
+  it('pushes visibility filtering and pagination down to covering indexes', async () => {
+    const store = build();
+    await store.batch([
+      { kind: 'put', collection: SESSION_COLLECTION, key: 'legacy', value: session('legacy', { updatedAt: 50 }) },
+      { kind: 'put', collection: SESSION_COLLECTION, key: 'cli-new', value: session('cli-new', { updatedAt: 60, clientKind: 'cli', visibility: ['cli'] }) },
+      { kind: 'put', collection: SESSION_COLLECTION, key: 'desk-web', value: session('desk-web', { updatedAt: 55, clientKind: 'cli/web', visibility: ['desktop', 'cli'] }) },
+      { kind: 'put', collection: SESSION_COLLECTION, key: 'vscode', value: session('vscode', { updatedAt: 45, clientKind: 'vscode', visibility: ['vscode'] }) },
+      { kind: 'put', collection: SESSION_COLLECTION, key: 'desk-old', value: session('desk-old', { updatedAt: 40, clientKind: 'desktop', visibility: ['desktop', 'cli'] }) },
+    ]);
+
+    expect(await store.get(SESSION_COLLECTION, 'desk-web')).toMatchObject({
+      clientKind: 'cli/web',
+      visibility: ['desktop', 'cli'],
+    });
+    expect(await store.get(SESSION_COLLECTION, 'legacy')).toMatchObject({
+      clientKind: undefined,
+      visibility: undefined,
+    });
+
+    const first = await store.pageByColumn<{ id: string }>(SESSION_COLLECTION, {
+      column: 'updatedAt',
+      dir: 'desc',
+      filter: { archived: false, visibility: { $visibleTo: 'desktop' } },
+      limit: 2,
+    });
+    expect(first.items.map((item) => item.id)).toEqual(['desk-web', 'legacy']);
+
+    const second = await store.pageByColumn<{ id: string }>(SESSION_COLLECTION, {
+      column: 'updatedAt',
+      dir: 'desc',
+      filter: {
+        archived: false,
+        visibility: { $visibleTo: 'desktop' },
+        $or: [{ updatedAt: { $lt: 50 } }, { updatedAt: 50, id: { $lt: 'legacy' } }],
+      },
+      limit: 2,
+    });
+    expect(second.items.map((item) => item.id)).toEqual(['desk-old']);
+
+    expect(await store.count(SESSION_COLLECTION, { archived: false, visibility: { $visibleTo: 'desktop' } })).toBe(3);
+    expect(await store.count(SESSION_COLLECTION, { archived: false, visibility: { $visibleTo: 'cli' } })).toBe(4);
+    expect(await store.count(SESSION_COLLECTION, { archived: false, visibility: { $visibleTo: 'vscode' } })).toBe(2);
+    expect(await store.count(SESSION_COLLECTION, { archived: false, visibility: { $visibleTo: 'acp' } })).toBe(1);
+
+    await store.put(
+      SESSION_COLLECTION,
+      'cli-new',
+      session('cli-new', { updatedAt: 60, clientKind: 'cli', visibility: ['desktop', 'cli'] }),
+    );
+    expect(await store.count(SESSION_COLLECTION, { archived: false, visibility: { $visibleTo: 'desktop' } })).toBe(4);
+
+    const db = await connectionOf(store);
+    const plans = [
+      db.prepare('EXPLAIN QUERY PLAN SELECT id, updated_at FROM session_summary WHERE archived = 0 AND (visibility_mask = 0 OR (visibility_mask & ?) != 0) ORDER BY updated_at DESC, id DESC LIMIT ?').all(1, 3),
+      db.prepare('EXPLAIN QUERY PLAN SELECT count(*) AS n FROM session_summary WHERE workspace_id = ? AND archived = 0 AND (visibility_mask = 0 OR (visibility_mask & ?) != 0)').all('ws-1', 1),
+    ].flat() as { detail: string }[];
+    const details = plans.map((plan) => plan.detail).join('\n');
+    expect(details).toContain('COVERING INDEX session_summary_recent');
+    expect(details).toContain('COVERING INDEX session_summary_workspace_recent');
+    expect(details).not.toContain('TEMP B-TREE');
+  });
+
   it('pageByColumn stays cheap as the collection grows', async () => {
     const store = build();
     const seed = async (from: number, to: number): Promise<void> => {

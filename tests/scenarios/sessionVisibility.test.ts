@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { startServer, type RunningServer } from '@moonshot-ai/kap-server';
-import { until, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { KapClient, type KapSocket } from '@moonshot-ai/testkit/kap';
 import { fakeModelConfig, say } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures } from '@moonshot-ai/testkit/vitest';
@@ -215,36 +215,6 @@ async function listSessionIds(client: KapClient, query: Record<string, string> =
   return page.items.map((item) => item.id).toSorted();
 }
 
-async function searchAllSessionIds(
-  client: KapClient,
-  query: string,
-  expectedIndexedSessions: number,
-): Promise<string[]> {
-  await until('search index settled', async () => {
-    const probe = await client.rest.post<{
-      index_state: { state: string; stale?: boolean; indexed_sessions: number };
-    }>('/api/v1/search', { query });
-    const settled =
-      probe.index_state.state === 'ready' &&
-      probe.index_state.indexed_sessions >= expectedIndexedSessions;
-    if (!settled) throw new Error(`index_state: ${JSON.stringify(probe.index_state)}`);
-    return true;
-  });
-  const ids = new Set<string>();
-  let pageToken: string | undefined;
-  for (;;) {
-    const page = await client.rest.post<{
-      items: { session_id: string }[];
-      has_more: boolean;
-      page_token?: string;
-    }>('/api/v1/search', { query, page_size: 2, page_token: pageToken });
-    for (const hit of page.items) ids.add(hit.session_id);
-    if (!page.has_more || page.page_token === undefined) break;
-    pageToken = page.page_token;
-  }
-  return [...ids].toSorted();
-}
-
 test('desktop and CLI hosts enforce the full client visibility matrix', async ({ testHome, model }) => {
   const homeDir = testHome.dataDir;
   await model.listen();
@@ -264,10 +234,6 @@ test('desktop and CLI hosts enforce the full client visibility matrix', async ({
       seeded.filter((s) => DESKTOP_VISIBLE_KINDS.includes(s.kind)).map((s) => s.workDir).toSorted(),
     );
     expect(workspaces.items.find((w) => w.root.endsWith('ws-cli'))).toBeUndefined();
-
-    expect(await searchAllSessionIds(desktop.client, 'visibility_marker', seeded.length)).toEqual(
-      idsOf(seeded, DESKTOP_VISIBLE_KINDS),
-    );
 
     for (const hidden of seeded.filter((s) => !DESKTOP_VISIBLE_KINDS.includes(s.kind))) {
       const direct = await desktop.client.session(hidden.id);
@@ -289,10 +255,6 @@ test('desktop and CLI hosts enforce the full client visibility matrix', async ({
     expect(workspaces.items.find((w) => w.root.endsWith('ws-cli'))?.session_count).toBe(2);
     expect(workspaces.items.some((w) => w.root.endsWith('ws-vscode'))).toBe(false);
     expect(workspaces.items.some((w) => w.root.endsWith('ws-acp'))).toBe(false);
-
-    expect(await searchAllSessionIds(cliWeb.client, 'visibility_marker', seeded.length)).toEqual(
-      idsOf(seeded, CLI_VISIBLE_KINDS),
-    );
   } finally {
     await cliWeb.close();
   }

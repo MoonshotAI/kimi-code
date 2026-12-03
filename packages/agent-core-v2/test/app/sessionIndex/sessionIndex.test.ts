@@ -25,6 +25,7 @@ import { IProjectPersistence } from '#/app/project/projectPersistence';
 import {
   ISessionIndex,
   ISessionIndexMirror,
+  type SessionListQuery,
   type SessionSummary,
 } from '#/app/sessionIndex/sessionIndex';
 import {
@@ -34,7 +35,7 @@ import {
 } from '#/app/sessionIndex/sessionIndexModel';
 import { markSessionDirty } from '#/app/sessionIndex/sessionIndexDirtyJournal';
 import { FileSessionIndex } from '#/app/sessionIndex/sessionIndexService';
-import { readSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
+import { readSessionSummary, summaryEquals } from '#/app/sessionIndex/sessionIndexSource';
 import {
   drainSessionIndexMirror,
   SessionIndexMirror,
@@ -378,6 +379,26 @@ describe('FileSessionIndex (legacy)', () => {
     expect(unknown.nextCursor).toBeUndefined();
   });
 
+  it('filters legacy pagination and count by client visibility', async () => {
+    await seedSession('cli-only', { createdAt: 3, updatedAt: 30, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('gui', { createdAt: 2, updatedAt: 20, clientKind: 'desktop', visibility: ['desktop', 'cli'] });
+    await seedSession('legacy', { createdAt: 1, updatedAt: 10 });
+    const store = build();
+
+    const page = await store.listRecent({ workspaceIds: [workspaceId], visibility: 'desktop', limit: 1 });
+    expect(page.items.map((s) => s.id)).toEqual(['gui']);
+    const rest = await store.listRecent({
+      workspaceIds: [workspaceId],
+      visibility: 'desktop',
+      limit: 2,
+      before: page.nextCursor,
+    });
+    expect(rest.items.map((s) => s.id)).toEqual(['legacy']);
+    expect(rest.nextCursor).toBeUndefined();
+    expect(await store.count({ workspaceIds: [workspaceId], visibility: 'desktop' })).toBe(2);
+    expect(await store.count({ workspaceIds: [workspaceId], visibility: 'cli' })).toBe(3);
+  });
+
   class CountingStorage extends FileStorageService {
     listCalls = 0;
     override async list(scope: string, prefix?: string): Promise<readonly string[]> {
@@ -527,7 +548,7 @@ describe('FileSessionIndex (read model)', () => {
 
   async function walkPages(
     store: FileSessionIndex,
-    query: { workspaceIds?: readonly string[]; includeArchived?: boolean },
+    query: Omit<SessionListQuery, 'limit' | 'before'>,
     pageSize: number,
   ): Promise<string[]> {
     const ids: string[] = [];
@@ -894,6 +915,58 @@ describe('FileSessionIndex (read model)', () => {
     await store.prepare();
     const page = await store.listRecent({ childOf: 'parent' });
     expect(page.items.map((s) => s.id)).toEqual(['child-a', 'child-b']);
+  });
+
+  it('pushes visibility pagination and count to the read model while keeping default queries unfiltered', async () => {
+    const otherId = encodeWorkDirKey('/home/user/other');
+    await seedSession('cli-new', { createdAt: 5, updatedAt: 50, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('gui-web', { createdAt: 4, updatedAt: 40, clientKind: 'cli/web', visibility: ['cli', 'desktop'] });
+    await seedSession('vscode-only', { createdAt: 3, updatedAt: 30, clientKind: 'vscode', visibility: ['vscode'] });
+    await seedSession('archived-gui', { createdAt: 2, updatedAt: 25, archived: true, clientKind: 'desktop', visibility: ['desktop', 'cli'] });
+    await seedSession('legacy', { createdAt: 1, updatedAt: 20 });
+    await seedSession('other-gui', { createdAt: 1, updatedAt: 45, clientKind: 'desktop/rc', visibility: ['desktop', 'cli'] }, otherId);
+
+    const store = build();
+    await store.prepare();
+
+    expect(
+      summaryEquals(
+        summary('gui-web', { visibility: ['desktop', 'cli'] }),
+        summary('gui-web', { visibility: ['cli', 'desktop'] }),
+      ),
+    ).toBe(true);
+    expect((await store.listRecent({ workspaceIds: [workspaceId] })).items.map((s) => s.id)).toEqual([
+      'cli-new',
+      'gui-web',
+      'vscode-only',
+      'legacy',
+    ]);
+    expect(await walkPages(store, { workspaceIds: [workspaceId], visibility: 'desktop' }, 1)).toEqual([
+      'gui-web',
+      'legacy',
+    ]);
+    expect(await store.count({ workspaceIds: [workspaceId], visibility: 'desktop' })).toBe(2);
+    expect(await store.count({ workspaceIds: [workspaceId], visibility: 'vscode' })).toBe(2);
+    expect(await store.count({ visibility: 'desktop', includeArchived: true })).toBe(4);
+
+    mirror.record(
+      summary('cli-new', {
+        createdAt: 5,
+        updatedAt: 50,
+        clientKind: 'cli',
+        visibility: ['desktop', 'cli'],
+      }),
+    );
+    expect(await walkPages(store, { workspaceIds: [workspaceId], visibility: 'desktop' }, 2)).toEqual([
+      'cli-new',
+      'gui-web',
+      'legacy',
+    ]);
+    expect(await store.count({ workspaceIds: [workspaceId], visibility: 'desktop' })).toBe(3);
+    expect(await store.count({ workspaceIds: [workspaceId], visibility: 'vscode' })).toBe(2);
+
+    await mirror.drain();
+    expect(await store.count({ workspaceIds: [workspaceId], visibility: 'desktop' })).toBe(3);
   });
 
   it('listRecent merges a workspace-id set into one recency-ordered page', async () => {
