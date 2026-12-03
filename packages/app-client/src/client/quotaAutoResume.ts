@@ -52,6 +52,7 @@ interface PendingResume {
   retryAttempt: number;
   refreshing: boolean;
   cancelled: boolean;
+  hasStoredReservation: boolean;
   timer: ReturnType<typeof setTimeout> | undefined;
 }
 
@@ -178,8 +179,8 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   }
 
   function refreshStoredReservation(task: PendingResume): void {
-    const active = readActiveReservation();
-    if (active !== null && isSameReservation(active, task.sessionId, task.failedTurnId)) {
+    const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
+    if (stored !== null && isSameReservation(stored, task.sessionId, task.failedTurnId)) {
       writeStoredReservation(task);
     }
   }
@@ -196,8 +197,15 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       const active = readActiveReservation();
       if (active !== null && !isSameReservation(active, task.sessionId, task.failedTurnId)) return false;
       writeStoredReservation(task);
+      task.hasStoredReservation = readActiveReservation() !== null;
       return true;
     });
+  }
+
+  function reservationRevoked(task: PendingResume): boolean {
+    const active = readActiveReservation();
+    if (active === null) return task.hasStoredReservation;
+    return !isSameReservation(active, task.sessionId, task.failedTurnId);
   }
 
   function jitterMs(): number {
@@ -402,9 +410,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     const releaseAndStop = (): void => releaseStoredReservation(task);
     try {
       await withLock(async () => {
-        if (task.cancelled || !host.enabled()) return;
-        const active = readActiveReservation();
-        if (active !== null && !isSameReservation(active, task.sessionId, task.failedTurnId)) return;
+        if (task.cancelled || !host.enabled() || reservationRevoked(task)) return;
         if (task.resetAtMs !== null && isConsumedWindow(task.resetAtMs)) {
           releaseAndStop();
           return;
@@ -424,6 +430,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
           releaseAndStop();
           return;
         }
+        if (reservationRevoked(task)) return;
         if (task.resetAtMs !== null && isConsumedWindow(task.resetAtMs)) {
           releaseAndStop();
           return;
@@ -535,6 +542,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
         retryAttempt: 0,
         refreshing: false,
         cancelled: false,
+        hasStoredReservation: false,
         timer: undefined,
       };
       pending = task;

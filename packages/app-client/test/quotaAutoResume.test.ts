@@ -935,11 +935,26 @@ async function bootClient(opts: {
   ]);
   const remoteGetConfig = vi.fn(async () => ({ providers: {}, defaultModel: 'k2' }));
   const remoteGetUsage = vi.fn(async () => opts.usage);
+  let remoteUserId = 'ssh-u1';
+  const remoteGetUserInfo = vi.fn(async () => ({
+    kind: 'ok' as const,
+    userInfo: {
+      userId: remoteUserId,
+      nickname: 'Remote',
+      status: 'active',
+      region: 'mainland-cn',
+      userLevel: 1,
+      userLevelName: 'Pro',
+      domain: 0,
+      domainName: '',
+    },
+  }));
   const remoteApi = {
     listModels: remoteListModels,
     getConfig: remoteGetConfig,
     listProviders: vi.fn(async () => []),
     getUsage: remoteGetUsage,
+    getUserInfo: remoteGetUserInfo,
   } as unknown as KimiWebApi;
   const routedApi = new Proxy(
     { deviceApi: (hostId: string | undefined) => (hostId === 'ssh-remote' ? remoteApi : clientApiMock) },
@@ -1108,6 +1123,7 @@ async function bootClient(opts: {
   const { useQuotaAutoResume } = await import('@moonshot-ai/app-core/composables');
   const { configStore } = await import('../src/stores/config');
   const { modelsStore } = await import('../src/stores/models');
+  const { permissionsStore } = await import('../src/stores/permissions');
   const { promptStore } = await import('../src/stores/prompt');
   const { sessionsStore } = await import('../src/stores/sessions');
   const { warningsStore } = await import('../src/stores/warnings');
@@ -1160,6 +1176,10 @@ async function bootClient(opts: {
     getUsage,
     remoteGetUsage,
     remoteListModels,
+    remoteGetUserInfo,
+    setRemoteUserId: (id: string) => {
+      remoteUserId = id;
+    },
     getAgentTurns,
     releaseTurnLookups: () => {
       for (const release of pendingTurnLookups.splice(0)) release();
@@ -1175,6 +1195,7 @@ async function bootClient(opts: {
     useQuotaAutoResume,
     configStore: configStore(),
     modelsStore: modelsStore(),
+    permissionsStore: permissionsStore(),
     promptStore: promptStore(),
     sessionsStore: sessionsStore(),
     warningsStore: warningsStore(),
@@ -1273,6 +1294,33 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
     expect(h.connection.unsubscribeConversation).not.toHaveBeenCalledWith('s1', ['main']);
 
     h.failLiveTurn('s1', 't-bg');
+    await flushAsync();
+    expect(h.getUsage).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(h.submitPrompt.mock.calls[0]![0]).toBe('s1');
+  });
+
+  it('resubscribes evicted running sessions when auto-resume is enabled after parking', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: false,
+      sessionCount: 7,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    for (const sid of ['s2', 's3', 's4', 's5', 's6', 's7']) {
+      await h.client.selectSession(sid);
+      await flushAsync();
+    }
+    expect(h.connection.unsubscribeConversation).toHaveBeenCalledWith('s1', ['main']);
+
+    h.sessionsStore.updateSession('s1', (s) => ({ ...s, busy: true, mainTurnActive: true }));
+    expect(await h.configStore.setExperimentalFlag('quota_auto_resume', true)).toBe(true);
+    await flushAsync();
+    expect(h.connection.subscribeConversation).toHaveBeenCalledWith('s1', 'main');
+
+    h.startLiveTurn('s1', 't-late-enable');
+    h.failLiveTurn('s1', 't-late-enable');
     await flushAsync();
     expect(h.getUsage).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
@@ -1484,6 +1532,39 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(h.submitPrompt.mock.calls[0]![0]).toBe('s1');
   });
 
+  it('cancels a pending SSH auto-resume when the remote host signs out or switches accounts', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const switched = await bootClient({
+      enabled: true,
+      sshBackground: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    switched.startLiveTurn('s1', 't-ssh');
+    switched.failLiveTurn('s1', 't-ssh');
+    await flushAsync();
+    expect(switched.remoteGetUserInfo).toHaveBeenCalledTimes(1);
+
+    switched.setRemoteUserId('ssh-u2');
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(switched.remoteGetUserInfo).toHaveBeenCalledTimes(2);
+    expect(switched.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+
+    vi.resetModules();
+    const signedOut = await bootClient({
+      enabled: true,
+      sshBackground: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    signedOut.startLiveTurn('s1', 't-ssh');
+    signedOut.failLiveTurn('s1', 't-ssh');
+    await flushAsync();
+    signedOut.remoteGetUserInfo.mockResolvedValueOnce({ kind: 'error', status: 401, message: 'signed out' });
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(signedOut.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
   it('does not resume if the session switched to a custom model while waiting or during turn lookup', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const h = await bootClient({
@@ -1525,6 +1606,32 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
     expect(h.getAgentTurns).not.toHaveBeenCalled();
     expect(h.submitPrompt).not.toHaveBeenCalled();
+  });
+
+  it('waits for in-flight permission profile writes to settle before auto-resuming', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+    h.startLiveTurn('s1', 't-profile');
+    h.failLiveTurn('s1', 't-profile');
+    await flushAsync();
+
+    let releaseProfile!: (value: AppSession) => void;
+    vi.mocked(h.api.updateSession!).mockImplementationOnce(
+      () =>
+        new Promise<AppSession>((resolve) => {
+          releaseProfile = resolve;
+        }),
+    );
+    h.permissionsStore.setPermission('manual');
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.api.updateSession).toHaveBeenCalledWith('s1', { permissionMode: 'manual' });
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+
+    releaseProfile(clientSession('s1'));
+    await flushAsync();
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(h.submitPrompt.mock.calls[0]![0]).toBe('s1');
   });
 
   it('rechecks session activity after the turn lookup and cancels on manual prompt initiation', async () => {
@@ -1716,6 +1823,54 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
 
     await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
     expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the reservation and retries when aborting a queued auto-resume prompt fails', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+    h.submitPrompt.mockImplementationOnce(async (_sid, input) => ({
+      promptId: input.promptId!,
+      userMessageId: input.promptId!,
+      status: 'queued',
+    }));
+    h.abortPrompt.mockRejectedValueOnce(new Error('network offline'));
+    h.startLiveTurn('s1', 't-held');
+    h.failLiveTurn('s1', 't-held');
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(h.abortPrompt).toHaveBeenCalledTimes(1);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).not.toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(2);
+    expect(h.submitPrompt.mock.calls[1]![1].promptId).toBe(h.submitPrompt.mock.calls[0]![1].promptId);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it('records the consumed window when a queued auto-resume prompt had already started before abort', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+    h.submitPrompt.mockImplementationOnce(async (sid, input) => {
+      h.startLiveTurn(sid, 't-launched-from-hold');
+      return { promptId: input.promptId!, userMessageId: input.promptId!, status: 'queued' };
+    });
+    h.abortPrompt.mockResolvedValueOnce({ aborted: false });
+    h.startLiveTurn('s1', 't-held');
+    h.failLiveTurn('s1', 't-held');
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(h.abortPrompt).toHaveBeenCalledTimes(1);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(
+      h.warningsStore.warnings.some((notice) => notice.title === 'conversation.quotaAutoResumeFailedTitle'),
+    ).toBe(false);
   });
 
   it('skips auto-resume when /compact has started locally before the server compaction event arrives', async () => {
@@ -2123,6 +2278,57 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     expect(tabA1.controller.hasPending()).toBe(false);
     expect(tabA2.controller.hasPending()).toBe(false);
     expect(storedPending()).toBeNull();
+  });
+
+  it('honours a shared reservation cancellation from another tab for the same failed turn', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const { makeTab, submitResume } = windowRig(() => quotaOk({ limit5h: { usedRatio: 1, resetAt } }));
+    const tabA1 = makeTab('s1', 't1');
+    const tabA2 = makeTab('s1', 't1');
+
+    tabA1.arm();
+    await flushAsync();
+    tabA2.arm();
+    await flushAsync();
+    expect(tabA1.controller.hasPending()).toBe(true);
+    expect(tabA2.controller.hasPending()).toBe(true);
+
+    tabA1.controller.cancelSession('s1');
+    expect(storedPending()).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitResume).not.toHaveBeenCalled();
+    expect(tabA2.controller.hasPending()).toBe(false);
+  });
+
+  it('rechecks the shared reservation after the readiness lookup before submitting', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const { makeTab, submitResume } = windowRig(() => quotaOk({ limit5h: { usedRatio: 1, resetAt } }));
+    let releaseReady!: () => void;
+    const tabA1 = makeTab('s1', 't1');
+    const tabA2 = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: () =>
+        new Promise<boolean>((resolve) => {
+          releaseReady = () => resolve(true);
+        }),
+      submitResume,
+      random: () => 0,
+    });
+    tabA2.handleTurnFailed('s1', 't1', QUOTA_403);
+    await flushAsync();
+    tabA1.arm();
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    tabA1.controller.cancelSession('s1');
+    releaseReady();
+    await flushAsync();
+    expect(submitResume).not.toHaveBeenCalled();
+    expect(tabA2.hasPending()).toBe(false);
   });
 
   it('shares the null-reset cooldown across windows so only one session fires without a resetAt', async () => {
