@@ -259,8 +259,12 @@ function compared(observation: Observation, previous: Observation): Comparison {
 }
 
 function compactedSince(baseline: Observation, pool: readonly Observation[]): boolean {
+  const history = historyOf(baseline);
   return pool.some(
-    (candidate) => candidate.source.request > baseline.source.request && (candidate.source.role === 'compaction' || candidate.source.compacts === true),
+    (candidate) =>
+      candidate.source.request > baseline.source.request &&
+      (candidate.source.role === 'compaction' || candidate.source.compacts === true) &&
+      sharedSegments(history, historyOf(candidate)) === history.length,
   );
 }
 

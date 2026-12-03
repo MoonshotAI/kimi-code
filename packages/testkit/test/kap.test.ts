@@ -620,6 +620,7 @@ describe('verifyKapRestart', () => {
 
   interface StubOptions {
     readonly keyed?: boolean;
+    readonly rekeyOnRestart?: boolean;
     readonly restore?: (history: readonly Message[]) => Message[];
   }
 
@@ -659,7 +660,7 @@ describe('verifyKapRestart', () => {
       session.outcome = 'failed';
       if (session.refuses) return;
       const messages = [{ role: 'system' as const, content: state.system }, ...session.history, { role: 'user' as const, content: text }];
-      const key = options.keyed === false ? {} : { prompt_cache_key: session.id };
+      const key = options.keyed === false ? {} : { prompt_cache_key: options.rekeyOnRestart === true && state.starts > 1 ? `${session.id}-resumed` : session.id };
       const completion = await openai.chat.completions.create({ model: 'testkit-model', messages, tools: [READ_TOOL], ...key }).catch(() => undefined);
       if (completion === undefined) return;
       session.history.push({ role: 'user', content: text }, { role: 'assistant', content: completion.choices[0]?.message.content ?? '' });
@@ -762,6 +763,18 @@ describe('verifyKapRestart', () => {
     expect(await restartProblems(stub)).toEqual([
       expect.stringMatching(/^request #2 \(main\) does not extend request #1 under prompt cache key "s1": messages\[1\] user changed from /),
     ]);
+  });
+
+  it('reports a session that sends its request after the restart under another prompt cache key, which the ledger cannot compare with the live one', async () => {
+    const stub = await stubKap({ rekeyOnRestart: true, restore: (history) => history.slice(2) });
+    const session = await stub.kap.createSession();
+    await talk(stub, session.id, 'Read notes.txt.', 'It says launch on friday.');
+
+    expect(await restartProblems(stub)).toEqual([
+      `session ${session.id} changed its prompt cache key from "${session.id}" to "${session.id}-resumed" across the restart (request #1 before, #2 after), ` +
+        'so the provider cannot reuse the cached prefix and the ledger cannot compare the restored conversation with the live one',
+    ]);
+    expect(stub.model.promptCache()[2]).toMatchObject({ cacheKey: `${session.id}-resumed`, baseline: undefined });
   });
 
   it('does not judge the message before the restart, which picks up what the test changed after its last request', async () => {

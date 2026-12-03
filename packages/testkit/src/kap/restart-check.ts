@@ -41,7 +41,7 @@ export async function verifyKapRestart(kap: KapHarness, model: FakeModel): Promi
     await kap.restart();
     for (const { reason, ...options } of breaks) model.expectCacheBreak(reason, options);
     const after = await sendToEach(kap, model, sessionIds, AFTER_RESTART);
-    problems.push(...after.problems, ...(await invariantProblems(kap)));
+    problems.push(...after.problems, ...movedThreadProblems(before.sent, after.sent), ...(await invariantProblems(kap)));
   } finally {
     restore();
   }
@@ -110,6 +110,27 @@ function sharedThreadProblems(sent: readonly Sent[]): string[] {
         `${main.cacheKey === undefined ? 'without a prompt cache key' : `under the same prompt cache key ${JSON.stringify(main.cacheKey)}`}, ` +
         'so the ledger cannot tell their conversations apart and would compare the request after the restart with another session; give each session its own model',
     );
+}
+
+function movedThreadProblems(before: readonly Sent[], after: readonly Sent[]): string[] {
+  return after.flatMap(({ sessionId, main }) => {
+    const baseline = before.find((sent) => sent.sessionId === sessionId)?.main;
+    if (main === undefined || baseline === undefined) return [];
+    const changes = [
+      ...(main.protocol === baseline.protocol ? [] : [`its protocol from ${baseline.protocol} to ${main.protocol}`]),
+      ...(main.model === baseline.model ? [] : [`its model from ${baseline.model ?? '(none)'} to ${main.model ?? '(none)'}`]),
+      ...(main.cacheKey === baseline.cacheKey ? [] : [`its prompt cache key from ${describeCacheKey(baseline.cacheKey)} to ${describeCacheKey(main.cacheKey)}`]),
+    ];
+    if (changes.length === 0) return [];
+    return [
+      `session ${sessionId} changed ${changes.join(' and ')} across the restart (request #${baseline.request} before, #${main.request} after), ` +
+        'so the provider cannot reuse the cached prefix and the ledger cannot compare the restored conversation with the live one',
+    ];
+  });
+}
+
+function describeCacheKey(cacheKey: string | undefined): string {
+  return cacheKey === undefined ? 'none' : JSON.stringify(cacheKey);
 }
 
 async function invariantProblems(kap: KapHarness): Promise<string[]> {

@@ -492,6 +492,26 @@ describe('prompt cache ledger', () => {
     expect(problemsOf(model)).toEqual([]);
   });
 
+  it("does not let the main agent's or another subagent's compaction restart a subagent's history, so a rewrite in its new turn is still reported", async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const exploring: ChatCompletionMessageParam[] = [SYSTEM, { role: 'user', content: 'Explore the repository.' }, { role: 'assistant', content: 'Listing files.' }];
+    const reviewing: ChatCompletionMessageParam[] = [SYSTEM, { role: 'user', content: 'Review the tests.' }, { role: 'assistant', content: 'Reading tests.' }, { role: 'user', content: 'x.test.ts' }];
+    const rewritten: ChatCompletionMessageParam[] = [...exploring, { role: 'user', content: 'a.ts c.ts' }, { role: 'assistant', content: 'Found two files.' }, { role: 'user', content: 'Keep going.' }];
+
+    await ask({ messages: SECOND_TURN, role: 'main' });
+    await ask({ messages: [...exploring, { role: 'user', content: 'a.ts b.ts' }], role: 'subagent', step: 'tool_results' });
+    await ask({ messages: reviewing, role: 'subagent', step: 'tool_results' });
+    await ask({ messages: [...SECOND_TURN, { role: 'assistant', content: 'Done.' }, { role: 'user', content: 'Summarize the conversation.' }], role: 'compaction' });
+    await ask({ messages: [...reviewing, { role: 'user', content: 'Summarize the conversation.' }], role: 'subagent-compaction' });
+    await ask({ messages: rewritten, role: 'subagent' });
+
+    const entry = model.promptCache()[5];
+    expect(entry).toMatchObject({ baseline: 1, break: { part: 'history', previous: 'messages[3] user' } });
+    expect(entry?.explanation).toBeUndefined();
+    expect(problemsOf(model)).toEqual([expect.stringContaining('request #5 (every request) does not extend request #1')]);
+  });
+
   const SUBAGENT_NEW_TURN = { 'x-msh-client-metadata': JSON.stringify({ agent_role: 'explore', step_reason: 'turn_start', parent_request_id: 'request-2' }) };
 
   interface Said {
