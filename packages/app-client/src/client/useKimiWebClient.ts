@@ -3092,7 +3092,8 @@ const sessionRoute = createSessionRoute(rawState, {
   selectSession: sessionSelection.selectSession,
   fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
   setActiveSessionId,
-  cancelPendingSelection: sessionSelection.cancelPendingSelection,
+  beginNavigation: sessionSelection.beginNavigation,
+  isCurrentNavigation: sessionSelection.isCurrentNavigation,
 });
 
 const promptPipeline = usePromptPipeline(rawState, {

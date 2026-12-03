@@ -418,6 +418,50 @@ describe('back and forward between sessions', () => {
     expect(url.path()).toBe('/sessions/s9');
   });
 
+  it.each([
+    ['no longer exists', new DaemonApiError({ code: 40401, msg: 'not found', requestId: 'r' }), 'sessions.notFound'],
+    ['cannot be loaded right now', new Error('network down'), 'sessions.openFailed'],
+  ])('warns and keeps the address on the shown session when the session behind an older entry %s', async (_name, failure, warning) => {
+    window.history.pushState(null, '', '/sessions/s9');
+    const { rawState, url } = await createBoundState({
+      initialPath: '/sessions/s1',
+      sessions: [pooledSession('s1')],
+      activeSessionId: 's1',
+    });
+    (getClientApi().getSession as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(failure);
+
+    await goBack();
+
+    await vi.waitFor(() => expect(warningsStore().warnings).toEqual([expect.objectContaining({ title: warning })]));
+    await vi.waitFor(() => expect(url.path()).toBe('/sessions/s1'));
+    expect(rawState.activeSessionId).toBe('s1');
+  });
+
+  it('drops a step that is still loading its session when another unloaded session is opened', async () => {
+    const { rawState, url, ws } = await createBoundState({
+      initialPath: '/sessions/s1',
+      sessions: [pooledSession('s1')],
+      activeSessionId: 's1',
+    });
+    ws.writeSessionUrl('s9', 'push');
+    ws.writeSessionUrl('s1', 'push');
+    const step = deferSessionFetch();
+    await goBack();
+    await vi.waitFor(() => expect(url.path()).toBe('/sessions/s1'));
+    const open = deferSessionFetch();
+    const opening = ws.selectSession('s7');
+    const go = vi.spyOn(ws.sessionRouter(), 'go');
+
+    step.resolve(pooledSession('s9'));
+    await vi.waitFor(() => expect(rawState.sessions.some((s) => s.id === 's9')).toBe(true));
+    expect(go).not.toHaveBeenCalled();
+    open.resolve(pooledSession('s7'));
+    await opening;
+
+    expect(rawState.activeSessionId).toBe('s7');
+    expect(url.path()).toBe('/sessions/s7');
+  });
+
   it('replaces the entry of a session that no longer exists with the most recent session', async () => {
     const { rawState, url, ws } = await createBoundState({
       initialPath: '/sessions/s1',

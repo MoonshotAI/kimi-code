@@ -174,8 +174,12 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
     await selectSession(sessionId, { source });
   }
 
-  function cancelPendingSelection(): void {
-    navigationAttempt += 1;
+  function beginNavigation(): number {
+    return ++navigationAttempt;
+  }
+
+  function isCurrentNavigation(navigation: number): boolean {
+    return navigation === navigationAttempt;
   }
 
   return {
@@ -184,7 +188,8 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
     backfillPinnedSession,
     selectSession,
     openSessionLink,
-    cancelPendingSelection,
+    beginNavigation,
+    isCurrentNavigation,
   };
 }
 
