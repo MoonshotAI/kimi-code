@@ -31,6 +31,22 @@ selfTest('openSession', {
         expect(back?.texts('user').some((text) => text.includes('Ask the later question.'))).toBe(false);
       },
     },
+    'goes back to a session whose first prompt a long answer pushed out of sight': {
+      run: async ({ product, model }) => {
+        const long = Array.from({ length: 80 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
+        model.script(say('The earlier answer.'), say(long), say('The later answer.'));
+        await product.send('Ask the earlier question.');
+        await product.waitIdle();
+        await product.send('Ask for a long answer.');
+        await product.waitIdle();
+        await product.newSession();
+        await product.send('Ask the later question.');
+        await product.waitIdle();
+        await product.openSession('Ask the earlier question.');
+        await product.expectReply('Paragraph number 80.');
+        await product.expectTranscript('The earlier answer.');
+      },
+    },
     'goes back to the later session as well': {
       run: async ({ product, model }) => {
         model.script(say('The first answer.'), say('The second answer.'), say('More in the first session.'), say('More in the second session.'));

@@ -50,6 +50,17 @@ selfTest('expectReply', {
         await product.expectReply('Waited for a background task and it is done.');
       },
     },
+    'finds a reply that reads like a tool title and arrives after the check started': {
+      run: async ({ product, model }) => {
+        model.script(held('later', say('Read 2 files before you deploy.')));
+        await product.send('Tell me what to do before the deploy.');
+        await model.hold('later').reached();
+        const found = product.expectReply('Read 2 files before you deploy.');
+        model.hold('later').release();
+        await found;
+        await product.waitIdle();
+      },
+    },
     'finds text after a line of the reply that quotes a prompt marker': {
       run: async ({ product, model }) => {
         model.script(say('Terminal transcript:\n\n❯ echo one\n\nThe command printed one line.'));
