@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+
+import { TestkitError } from '#/errors';
 import { createFetchTransport } from '#/model/fetch-transport';
 import { serveHttp, type HttpEndpoint } from '#/model/http-transport';
 import type { PlaybackSink } from '#/model/playback';
@@ -6,6 +9,7 @@ import { HoldGate, type HoldHandle } from '#/services/hold';
 import { RequestLog, unusedReplies } from '#/services/request-log';
 
 const VIRTUAL_ORIGIN = 'http://kimi-services.testkit.invalid';
+const PLUGIN_ARCHIVE_PREFIX = '/kimi-code/plugins/';
 
 export type KimiEndpoint =
   | 'title'
@@ -17,6 +21,7 @@ export type KimiEndpoint =
   | 'client-configs'
   | 'resource-configs'
   | 'plugin-marketplace'
+  | 'plugin-archive'
   | 'unknown';
 
 export type ConfigEndpoint = Extract<KimiEndpoint, 'client-configs' | 'resource-configs'>;
@@ -58,6 +63,16 @@ export interface FeedbackRecord {
   readonly uploads: readonly UploadRecord[];
 }
 
+export interface PluginArchiveOptions {
+  readonly requireToken?: boolean;
+}
+
+export interface PublishedPluginArchive {
+  readonly url: string;
+  readonly sha256: string;
+  readonly size: number;
+}
+
 export interface ServiceHold extends HoldHandle<ServiceRequest> {
   readonly endpoint: HoldableEndpoint;
 }
@@ -75,6 +90,8 @@ export interface KimiServices {
   uploadMethod(method: string): void;
   clientConfig(name: string, reply: unknown): void;
   resourceConfig(name: string, reply: unknown): void;
+  pluginMarketplace(reply: unknown): void;
+  pluginArchive(name: string, bytes: Uint8Array, options?: PluginArchiveOptions): PublishedPluginArchive;
   holdNext(endpoint: HoldableEndpoint): ServiceHold;
   feedback(): readonly FeedbackRecord[];
   requests(endpoint?: KimiEndpoint): readonly ServiceRequest[];
@@ -118,6 +135,18 @@ interface ScriptedConfig {
   requested: number;
 }
 
+interface ScriptedMarketplace {
+  readonly reply: unknown;
+  requested: number;
+}
+
+interface HostedArchive {
+  readonly name: string;
+  readonly bytes: Uint8Array;
+  readonly requireToken: boolean;
+  downloaded: number;
+}
+
 interface MutableFeedback {
   readonly id: number;
   readonly body: Record<string, unknown>;
@@ -133,6 +162,8 @@ class KimiServicesImpl implements KimiServices {
   private readonly feedbacks: MutableFeedback[] = [];
   private readonly uploads: MutableUpload[] = [];
   private readonly configs: ScriptedConfig[] = [];
+  private readonly marketplaces: ScriptedMarketplace[] = [];
+  private readonly archives = new Map<string, HostedArchive>();
   private nextUploadMethod = 'PUT';
 
   constructor(private readonly options: KimiServicesOptions) {
@@ -166,6 +197,19 @@ class KimiServicesImpl implements KimiServices {
 
   resourceConfig(name: string, reply: unknown): void {
     this.configs.push({ endpoint: 'resource-configs', name, reply, requested: 0 });
+  }
+
+  pluginMarketplace(reply: unknown): void {
+    this.marketplaces.push({ reply, requested: 0 });
+  }
+
+  pluginArchive(name: string, bytes: Uint8Array, options: PluginArchiveOptions = {}): PublishedPluginArchive {
+    if (name.length === 0 || name.includes('/') || name.includes('\\')) {
+      throw new TestkitError(`pluginArchive() takes a plain file name, got ${JSON.stringify(name)}`);
+    }
+    const path = `${PLUGIN_ARCHIVE_PREFIX}${encodeURIComponent(name)}`;
+    this.archives.set(path, { name, bytes, requireToken: options.requireToken === true, downloaded: 0 });
+    return { url: `${this.origin}${path}`, sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length };
   }
 
   holdNext(endpoint: HoldableEndpoint): ServiceHold {
@@ -207,6 +251,12 @@ class KimiServicesImpl implements KimiServices {
     for (const config of this.configs) {
       if (config.requested === 0) problems.push(`the scripted ${config.endpoint} reply for ${JSON.stringify(config.name)} was never requested`);
     }
+    for (const marketplace of this.marketplaces) {
+      if (marketplace.requested === 0) problems.push('a scripted plugin marketplace catalog was never requested');
+    }
+    for (const archive of this.archives.values()) {
+      if (archive.downloaded === 0) problems.push(`the plugin archive ${JSON.stringify(archive.name)} was never downloaded`);
+    }
     for (const state of this.holds) {
       const request = state.gate.value;
       if (request === undefined) problems.push(`a hold on the next ${state.endpoint} request was never reached`);
@@ -239,6 +289,7 @@ class KimiServicesImpl implements KimiServices {
       return (sink) => respond(sink, 404, { message: `the fake Kimi services have no endpoint ${request.method} ${path}` });
     }
     if (request.endpoint === 'storage') return (sink) => this.store(request, path, sink);
+    if (request.endpoint === 'plugin-archive') return (sink) => this.serveArchive(request, path, sink);
     if (this.options.accessToken !== undefined && request.authorization !== `Bearer ${this.options.accessToken}`) {
       this.log.problem(`request #${String(request.index)} to ${path} used the wrong access token`);
       return (sink) => respond(sink, 401, { message: 'invalid access token' });
@@ -279,8 +330,41 @@ class KimiServicesImpl implements KimiServices {
       case 'resource-configs':
         return this.answerConfig(request, body);
       case 'plugin-marketplace':
-        return (sink) => respond(sink, 404, { message: 'the fake Kimi services publish no plugin marketplace catalog' });
+        return this.answerMarketplace();
     }
+  }
+
+  private answerMarketplace(): (sink: PlaybackSink) => void {
+    const marketplace = this.marketplaces.at(-1);
+    if (marketplace === undefined) return (sink) => respond(sink, 404, { message: 'the fake Kimi services publish no plugin marketplace catalog' });
+    marketplace.requested += 1;
+    const reply = marketplace.reply;
+    return isServiceFailure(reply)
+      ? (sink) => respond(sink, reply.status, { message: reply.message })
+      : (sink) => respond(sink, 200, reply);
+  }
+
+  private serveArchive(request: ServiceRequest, path: string, sink: PlaybackSink): void {
+    const archive = this.archives.get(path);
+    if (archive === undefined) {
+      this.log.problem(`plugin archive request ${request.method} ${path} names no archive the test published`);
+      respond(sink, 404, { message: 'unknown plugin archive' });
+      return;
+    }
+    const expected = this.options.accessToken === undefined ? undefined : `Bearer ${this.options.accessToken}`;
+    if (request.authorization !== undefined && expected !== undefined && request.authorization !== expected) {
+      this.log.problem(`request #${String(request.index)} to ${path} used the wrong access token`);
+      respond(sink, 401, { message: 'invalid access token' });
+      return;
+    }
+    if (archive.requireToken && request.authorization === undefined) {
+      respond(sink, 401, { message: 'sign in to download this plugin' });
+      return;
+    }
+    archive.downloaded += 1;
+    sink.head(200, { 'content-type': 'application/zip', 'content-length': String(archive.bytes.length) });
+    sink.write(archive.bytes);
+    sink.end();
   }
 
   private answerConfig(request: ServiceRequest, body: Record<string, unknown>): (sink: PlaybackSink) => void {
@@ -381,6 +465,7 @@ class KimiServicesImpl implements KimiServices {
 
   private endpointOf(method: string, path: string): KimiEndpoint {
     if (/\/storage\/\d+$/.test(path)) return 'storage';
+    if (method === 'GET' && path.startsWith(PLUGIN_ARCHIVE_PREFIX)) return 'plugin-archive';
     if (method === 'GET' && path.endsWith('/plugins/marketplace')) return 'plugin-marketplace';
     if (method !== 'POST') return 'unknown';
     if (path.endsWith('/tools')) return 'title';
@@ -399,13 +484,13 @@ function etagOf(upload: MutableUpload): string {
 }
 
 
-function respond(sink: PlaybackSink, status: number, body: unknown): void {
+export function respond(sink: PlaybackSink, status: number, body: unknown): void {
   sink.head(status, { 'content-type': 'application/json' });
   sink.write(JSON.stringify(body));
   sink.end();
 }
 
-function isServiceFailure(value: unknown): value is ServiceFailure {
+export function isServiceFailure(value: unknown): value is ServiceFailure {
   return isRecord(value) && value['kind'] === 'failure' && typeof value['status'] === 'number' && typeof value['message'] === 'string';
 }
 

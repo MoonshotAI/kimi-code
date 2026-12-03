@@ -1,14 +1,23 @@
+import { createHash } from 'node:crypto';
+import { createServer as createHttpServer, request as httpRequest } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 
 import { TestkitError } from '#/errors';
 import {
   createKimiServices,
+  createModelCatalog,
   registrationRejected,
   serviceError,
+  startHttpProxy,
   startKimiServices,
+  startModelCatalog,
   startRemoteControlRelay,
+  type HttpProxy,
   type KimiServices,
+  type ModelCatalog,
   type RemoteControlRelay,
 } from '#/services/index';
 
@@ -418,5 +427,233 @@ describe('fake Kimi services: plugin marketplace', () => {
     expect(response.status).toBe(404);
     expect(services.requests().map((request) => request.endpoint)).toEqual(['plugin-marketplace']);
     expect(() => services.verify()).not.toThrow();
+  });
+
+  it('serves the latest scripted catalog on every request and a scripted failure with its status', async () => {
+    const services = track(createKimiServices({ accessToken: 'token' }));
+    const headers = { authorization: 'Bearer token' };
+    services.pluginMarketplace({ plugins: [{ id: 'first' }] });
+
+    const first = await services.fetch(`${services.baseUrl}/plugins/marketplace`, { headers });
+    const again = await services.fetch(`${services.baseUrl}/plugins/marketplace`, { headers });
+    services.pluginMarketplace(serviceError(503, 'catalog unavailable'));
+    const failed = await services.fetch(`${services.baseUrl}/plugins/marketplace`, { headers });
+
+    expect(await first.json()).toEqual({ plugins: [{ id: 'first' }] });
+    expect(await again.json()).toEqual({ plugins: [{ id: 'first' }] });
+    expect(failed.status).toBe(503);
+    expect(await failed.json()).toEqual({ message: 'catalog unavailable' });
+    expect(services.requests('plugin-marketplace').map((request) => request.authorization)).toEqual(['Bearer token', 'Bearer token', 'Bearer token']);
+    expect(() => services.verify()).not.toThrow();
+  });
+
+  it('fails verify for a catalog nobody requested', () => {
+    const services = track(createKimiServices());
+    services.pluginMarketplace({ plugins: [] });
+
+    expect(() => services.verify()).toThrow(/a scripted plugin marketplace catalog was never requested/);
+  });
+
+  it('hosts plugin archives on its origin with their digest and size', async () => {
+    const services = track(createKimiServices());
+    const bytes = new TextEncoder().encode('zip bytes');
+    const archive = services.pluginArchive('demo-1.0.0.zip', bytes);
+
+    const response = await services.fetch(archive.url);
+
+    expect(archive).toEqual({
+      url: `${services.origin}/kimi-code/plugins/demo-1.0.0.zip`,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      size: bytes.length,
+    });
+    expect(response.headers.get('content-type')).toBe('application/zip');
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+    expect(services.requests('plugin-archive')).toHaveLength(1);
+    expect(() => services.verify()).not.toThrow();
+  });
+
+  it('asks for a token before serving an archive that requires one, without counting that as a problem', async () => {
+    const services = track(createKimiServices({ accessToken: 'token' }));
+    const archive = services.pluginArchive('private.zip', new Uint8Array([1, 2, 3]), { requireToken: true });
+
+    const anonymous = await services.fetch(archive.url);
+    const signed = await services.fetch(archive.url, { headers: { authorization: 'Bearer token' } });
+
+    expect(anonymous.status).toBe(401);
+    expect(signed.status).toBe(200);
+    expect(() => services.verify()).not.toThrow();
+  });
+
+  it('refuses an archive request with the wrong token and fails verify', async () => {
+    const services = track(createKimiServices({ accessToken: 'token' }));
+    const archive = services.pluginArchive('demo.zip', new Uint8Array([1]));
+
+    const response = await services.fetch(archive.url, { headers: { authorization: 'Bearer other' } });
+
+    expect(response.status).toBe(401);
+    expect(() => services.verify()).toThrow(/used the wrong access token/);
+  });
+
+  it('fails verify for an unknown archive and for an archive nobody downloaded', async () => {
+    const services = track(createKimiServices());
+    services.pluginArchive('unused.zip', new Uint8Array([1]));
+
+    const response = await services.fetch(`${services.origin}/kimi-code/plugins/missing.zip`);
+
+    expect(response.status).toBe(404);
+    expect(() => services.verify()).toThrow(/names no archive the test published[\s\S]*"unused.zip" was never downloaded/);
+  });
+
+  it('rejects an archive name that is not a plain file name', () => {
+    const services = track(createKimiServices());
+
+    expect(() => services.pluginArchive('nested/demo.zip', new Uint8Array([1]))).toThrow(TestkitError);
+  });
+});
+
+function connectThrough(proxy: HttpProxy, authority: string, path: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest({ host: '127.0.0.1', port: proxy.port, method: 'CONNECT', path: authority });
+    request.once('error', reject);
+    request.once('connect', (response, socket) => {
+      if (response.statusCode !== 200) {
+        socket.destroy();
+        reject(new Error(`CONNECT answered ${String(response.statusCode)}`));
+        return;
+      }
+      const chunks: Buffer[] = [];
+      socket.on('data', (chunk: Buffer) => chunks.push(chunk));
+      socket.once('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      socket.once('error', reject);
+      socket.write(`GET ${path} HTTP/1.1\r\nhost: ${authority}\r\nconnection: close\r\n\r\n`);
+    });
+    request.end();
+  });
+}
+
+async function startTarget(): Promise<{ port: number; close: () => Promise<void> }> {
+  const server = createHttpServer((request, response) => {
+    response.setHeader('connection', 'close');
+    response.end(`target:${request.url ?? ''}`);
+  });
+  await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  return {
+    port: (server.address() as AddressInfo).port,
+    close: () =>
+      new Promise((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+describe('fake HTTP proxy', () => {
+  const proxies: HttpProxy[] = [];
+  const targets: Array<{ close: () => Promise<void> }> = [];
+
+  afterEach(async () => {
+    await Promise.all([...proxies.splice(0), ...targets.splice(0)].map((server) => server.close()));
+  });
+
+  it('tunnels CONNECT to the requested port on 127.0.0.1 and records each target', async () => {
+    const target = await startTarget();
+    targets.push(target);
+    const proxy = await startHttpProxy();
+    proxies.push(proxy);
+
+    const reply = await connectThrough(proxy, `api.example.test:${String(target.port)}`, '/feedback');
+
+    expect(reply).toContain('target:/feedback');
+    expect(proxy.url).toBe(`http://127.0.0.1:${String(proxy.port)}`);
+    expect(proxy.targets()).toEqual([`api.example.test:${String(target.port)}`]);
+    expect(() => proxy.verify()).not.toThrow();
+  });
+
+  it('answers a plain proxied request with 501 and fails verify', async () => {
+    const proxy = await startHttpProxy();
+    proxies.push(proxy);
+
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const request = httpRequest({ host: '127.0.0.1', port: proxy.port, method: 'GET', path: 'http://api.example.test/feedback' }, (response) => {
+        response.resume();
+        resolve(response.statusCode);
+      });
+      request.once('error', reject);
+      request.end();
+    });
+
+    expect(status).toBe(501);
+    expect(proxy.requests('unknown').map((request) => request.target)).toEqual(['http://api.example.test/feedback']);
+    expect(() => proxy.verify()).toThrow(/only tunnels with CONNECT, but got GET http:\/\/api.example.test\/feedback/);
+  });
+});
+
+describe('fake model catalog', () => {
+  const catalogs: ModelCatalog[] = [];
+
+  afterEach(async () => {
+    await Promise.all(catalogs.splice(0).map((catalog) => catalog.close()));
+  });
+
+  function trackCatalog(catalog: ModelCatalog): ModelCatalog {
+    catalogs.push(catalog);
+    return catalog;
+  }
+
+  it('serves the catalog on any GET path, so a test can use the URL the product expects', async () => {
+    const catalog = trackCatalog(createModelCatalog());
+    catalog.providers({ acme: { id: 'acme', models: {} } });
+
+    const response = await catalog.fetch(`${catalog.origin}/v1/models/catalog.json`);
+
+    expect(await response.json()).toEqual({ acme: { id: 'acme', models: {} } });
+    expect(catalog.requests('catalog').map((request) => request.path)).toEqual(['/v1/models/catalog.json']);
+  });
+
+  it('serves the latest scripted providers at api.json and records the API key', async () => {
+    const catalog = trackCatalog(createModelCatalog({ apiKey: 'sk-registry' }));
+    catalog.providers({ acme: { id: 'acme', models: {} } });
+
+    const response = await catalog.fetch(catalog.url, { headers: { authorization: 'Bearer sk-registry' } });
+
+    expect(catalog.url).toBe(`${catalog.origin}/api.json`);
+    expect(await response.json()).toEqual({ acme: { id: 'acme', models: {} } });
+    expect(catalog.requests('catalog').map((request) => request.authorization)).toEqual(['Bearer sk-registry']);
+    expect(() => catalog.verify()).not.toThrow();
+  });
+
+  it('answers a scripted failure with its status', async () => {
+    const catalog = trackCatalog(createModelCatalog());
+    catalog.providers(serviceError(503, 'registry down'));
+
+    const response = await catalog.fetch(catalog.url);
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: { message: 'registry down' } });
+    expect(() => catalog.verify()).not.toThrow();
+  });
+
+  it('serves over HTTP after listen()', async () => {
+    const catalog = trackCatalog(await startModelCatalog());
+    catalog.providers({});
+
+    const response = await fetch(catalog.url);
+
+    expect(catalog.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/api\.json$/);
+    expect(await response.json()).toEqual({});
+  });
+
+  it('fails verify for a wrong API key, a request with no scripted catalog, a request that is not GET and an unused catalog', async () => {
+    const keyed = trackCatalog(createModelCatalog({ apiKey: 'sk-registry' }));
+    keyed.providers({});
+    expect((await keyed.fetch(keyed.url)).status).toBe(401);
+    expect(() => keyed.verify()).toThrow(/used the wrong API key[\s\S]*a scripted model catalog was never requested/);
+
+    const empty = trackCatalog(createModelCatalog());
+    expect((await empty.fetch(empty.url)).status).toBe(500);
+    expect((await empty.fetch(empty.url, { method: 'POST' })).status).toBe(404);
+    expect(() => empty.verify()).toThrow(/no catalog was scripted[\s\S]*unexpected request POST \/api.json/);
   });
 });

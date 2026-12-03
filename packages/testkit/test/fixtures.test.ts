@@ -9,7 +9,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
-import { inflateSync } from 'node:zlib';
+import { crc32, inflateSync } from 'node:zlib';
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -41,6 +41,7 @@ import { killProcessTree, readNetworkViolations, TestProcess, type StartTestProc
 import { repoPath } from '#/fixtures/repo';
 import { contentDigest, directoryChanges, snapshotDirectory } from '#/fixtures/snapshot';
 import { deferred, gate, until, waitForEvent } from '#/fixtures/wait';
+import { zipArchive } from '#/fixtures/zip';
 import { fakeModelConfig } from '#/model/provider-config';
 import { useKimiServices } from '#/vitest/index';
 
@@ -847,6 +848,23 @@ describe('media fixtures', () => {
   it('builds data URLs and keeps the broken variants broken', () => {
     expect(dataUrl('image/png', Buffer.from('ab'))).toBe('data:image/png;base64,YWI=');
     expect(BROKEN_DATA_URLS.missingComma.includes(',')).toBe(false);
+  });
+});
+
+describe('zipArchive', () => {
+  it('stores each entry uncompressed with its CRC and lists them in the central directory', () => {
+    const archive = Buffer.from(zipArchive({ 'plugin.json': '{"name":"demo"}', 'skills/demo/SKILL.md': new Uint8Array([104, 105]) }));
+
+    expect(archive.readUInt32LE(0)).toBe(0x04034b50);
+    expect(archive.readUInt16LE(8)).toBe(0);
+    expect(archive.readUInt32LE(14)).toBe(crc32('{"name":"demo"}'));
+    expect(archive.subarray(30, 30 + 'plugin.json'.length).toString('utf8')).toBe('plugin.json');
+    const end = archive.length - 22;
+    expect(archive.readUInt32LE(end)).toBe(0x06054b50);
+    expect(archive.readUInt16LE(end + 10)).toBe(2);
+    const central = archive.readUInt32LE(end + 16);
+    expect(archive.readUInt32LE(central)).toBe(0x02014b50);
+    expect(archive.includes(Buffer.from('skills/demo/SKILL.md'))).toBe(true);
   });
 });
 

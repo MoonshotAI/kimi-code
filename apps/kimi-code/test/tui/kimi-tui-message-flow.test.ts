@@ -665,7 +665,7 @@ afterEach(async () => {
   }
 });
 
-useKimiServices();
+const kimiServices = useKimiServices();
 
 describe('KimiTUI message flow', () => {
   it('tracks editor shortcut and paste hooks', async () => {
@@ -13937,35 +13937,26 @@ capabilities = ["image_in", "video_in"]
   });
 
   it('installs default marketplace entries through plain install', async () => {
-    const originalFetch = globalThis.fetch;
-    const originalBaseUrl = process.env['KIMI_CODE_BASE_URL'];
-    process.env['KIMI_CODE_BASE_URL'] = 'https://api.kimi.com/coding/v1';
     const { KimiOAuthToolkit } = await import('@moonshot-ai/kimi-code-oauth');
     const tokenProvider = vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        async () =>
-          new Response(
-            JSON.stringify({
-              plugins: [
-                {
-                  id: 'kimi-datasource',
-                  version: '1.0.0',
-                  sha256sum: 'a'.repeat(64),
-                  platforms: ['macos', 'windows', 'linux'],
-                  distribution: { category: 'official' },
-                  displayName: 'Kimi Datasource',
-                  description: 'Datasource plugin',
-                  source: 'https://code.kimi.com/kimi-code/plugins/official/kimi-datasource.zip',
-                },
-              ],
-            }),
-          ),
-      ),
-    );
+    const services = kimiServices();
+    const earlierCatalogRequests = services.requests('plugin-marketplace').length;
+    services.pluginMarketplace({
+      plugins: [
+        {
+          id: 'kimi-datasource',
+          version: '1.0.0',
+          sha256sum: 'a'.repeat(64),
+          platforms: ['macos', 'windows', 'linux'],
+          distribution: { category: 'official' },
+          displayName: 'Kimi Datasource',
+          description: 'Datasource plugin',
+          source: 'https://code.kimi.com/kimi-code/plugins/official/kimi-datasource.zip',
+        },
+      ],
+    });
     const session = makeSession();
     const { driver } = await makeDriver(session);
 
@@ -13991,18 +13982,14 @@ capabilities = ["image_in", "video_in"]
           marketplaceSource: undefined,
         });
       });
-      expect(globalThis.fetch).toHaveBeenCalledWith(
-        kimiCodePluginMarketplaceUrl(),
-        expect.objectContaining({ headers: expect.any(Headers) }),
-      );
+      const catalogRequests = services.requests('plugin-marketplace').slice(earlierCatalogRequests);
+      expect(catalogRequests.length).toBeGreaterThan(0);
+      for (const request of catalogRequests) {
+        expect(`${services.origin}${request.path}`).toBe(kimiCodePluginMarketplaceUrl());
+        expect(request.authorization).toBe('Bearer managed-token');
+      }
     } finally {
       tokenProvider.mockRestore();
-      if (originalBaseUrl === undefined) {
-        delete process.env['KIMI_CODE_BASE_URL'];
-      } else {
-        process.env['KIMI_CODE_BASE_URL'] = originalBaseUrl;
-      }
-      vi.stubGlobal('fetch', originalFetch);
     }
   });
 
