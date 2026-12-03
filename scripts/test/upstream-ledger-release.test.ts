@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -14,6 +14,8 @@ import {
   releaseRowFromCommit,
   releaseTitleOf,
   runProbe,
+  setLedgerProbe,
+  setLedgerVerdict,
   writeTsvLedger,
   RELEASE_LEDGER_COLUMNS,
 } from '../lib/upstream-ledger-probes.mjs';
@@ -287,5 +289,147 @@ describe('the release ledger file', () => {
     writeFileSync(path, `${RELEASE_LEDGER_COLUMNS.join('\t')}\n1\t2\n`, 'utf8');
 
     expect(() => readTsvLedger(path, RELEASE_LEDGER_COLUMNS)).toThrow('has 2 fields, expected 12');
+  });
+});
+
+describe('a release row verdict and probe', () => {
+  const registry = () => [releaseRowFromCommit(bySha(releaseFirst), 1, '2026-12-02')];
+
+  test('a probe is attached to the named row and no other row is touched', () => {
+    const target = releaseRowFromCommit(bySha(releaseFirst), 1, '2026-12-02');
+    const other = releaseRowFromCommit(bySha(releaseSecond), 1, '2026-12-02');
+    const rows = [target, other];
+
+    const row = setLedgerProbe(
+      rows,
+      releaseFirst.slice(0, 10),
+      'grep:releaseOnlySymbol@src/release-only.ts',
+      '2026-12-03',
+    );
+
+    expect(row).toBe(target);
+    expect(target.probe).toBe('grep:releaseOnlySymbol@src/release-only.ts');
+    expect(target.updated).toBe('2026-12-03');
+    expect(other.probe).toBe('-');
+    expect(other.updated).toBe('2026-12-02');
+  });
+
+  test('a probe the runner could not execute is rejected at write time', () => {
+    const rows = registry();
+
+    expect(() => setLedgerProbe(rows, releaseFirst, 'test:only-a-path', '2026-12-03')).toThrow(
+      'test: probe needs <path>#<name>',
+    );
+    expect(() =>
+      setLedgerProbe(rows, releaseFirst, 'test:a.ts#x; test:b.ts#y', '2026-12-03'),
+    ).toThrow('one probe per row');
+  });
+
+  test('a row cannot be closed without a probe, and partial needs an approver', () => {
+    const rows = registry();
+    expect(() =>
+      setLedgerVerdict(rows, releaseFirst, 'ported', { evidence: 'the port' }, '2026-12-03'),
+    ).toThrow('refusing to close a row that has no probe');
+
+    setLedgerProbe(rows, releaseFirst, 'grep:releaseOnlySymbol@src/release-only.ts', '2026-12-03');
+    expect(() =>
+      setLedgerVerdict(rows, releaseFirst, 'partial', { evidence: 'one half' }, '2026-12-03'),
+    ).toThrow('partial requires --approved-by');
+  });
+
+  test('a verdict keeps its evidence, its approver and the tags column', () => {
+    const rows = registry();
+    setLedgerProbe(rows, releaseFirst, 'grep:releaseOnlySymbol@src/release-only.ts', '2026-12-03');
+    setLedgerVerdict(
+      rows,
+      releaseFirst,
+      'partial',
+      {
+        evidence: 'the tests/e2e half is not carried',
+        approvedBy: 'M110 file-level audit',
+      },
+      '2026-12-03',
+    );
+
+    expect(rows[0]).toMatchObject({
+      verdict: 'partial',
+      evidence: 'the tests/e2e half is not carried',
+      approved_by: 'M110 file-level audit',
+      updated: '2026-12-03',
+      tags: '9.9.0,9.9.1',
+    });
+    expect(Object.keys(rows[0])).toEqual(RELEASE_LEDGER_COLUMNS);
+  });
+});
+
+describe('the release-ledger commands', () => {
+  const cliRoot = mkdtempSync(join(tmpdir(), 'release-ledger-cli-'));
+  const cliPath = join(cliRoot, 'scripts', 'upstream-ledger.mjs');
+  const ledgerPath = join(cliRoot, '.upstream', 'release-ledger.tsv');
+  const repoRoot = join(import.meta.dirname, '..', '..');
+  const runCli = (...args: string[]) =>
+    Bun.spawnSync(['bun', cliPath, ...args], { cwd: cliRoot });
+  const seed = (row = releaseRowFromCommit(bySha(releaseFirst), 1, '2026-12-02')) => {
+    mkdirSync(join(cliRoot, '.upstream'), { recursive: true });
+    writeTsvLedger(ledgerPath, [row], RELEASE_LEDGER_COLUMNS);
+  };
+  const load = () => readTsvLedger(ledgerPath, RELEASE_LEDGER_COLUMNS);
+
+  mkdirSync(join(cliRoot, 'scripts', 'lib'), { recursive: true });
+  cpSync(join(repoRoot, 'scripts', 'upstream-ledger.mjs'), cliPath);
+  cpSync(
+    join(repoRoot, 'scripts', 'lib', 'upstream-ledger-probes.mjs'),
+    join(cliRoot, 'scripts', 'lib', 'upstream-ledger-probes.mjs'),
+  );
+
+  afterAll(() => {
+    rmSync(cliRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  });
+
+  test('--release-probe writes the probe into the release ledger', () => {
+    seed();
+    const result = runCli(
+      '--release-probe',
+      releaseFirst,
+      'grep:releaseOnlySymbol@src/release-only.ts',
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toContain('release-probe');
+    expect(load()[0]?.probe).toBe('grep:releaseOnlySymbol@src/release-only.ts');
+  });
+
+  test('--release-set closes the row with its evidence and keeps twelve columns', () => {
+    seed();
+    runCli('--release-probe', releaseFirst, 'grep:releaseOnlySymbol@src/release-only.ts');
+    const result = runCli(
+      '--release-set',
+      releaseFirst,
+      'ported',
+      '--evidence',
+      'ported in the fixture',
+    );
+
+    expect(result.exitCode).toBe(0);
+    const [row] = load();
+    expect(row).toMatchObject({ verdict: 'ported', evidence: 'ported in the fixture' });
+    expect(Object.keys(row ?? {})).toEqual(RELEASE_LEDGER_COLUMNS);
+  });
+
+  test('--release-set refuses a release row that has no probe yet', () => {
+    seed();
+    const result = runCli('--release-set', releaseFirst, 'ported', '--evidence', 'no probe');
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain('refusing to close a row that has no probe');
+    expect(load()[0]?.verdict).toBe('pending');
+  });
+
+  test('--release-set reports the same validation as --set for an unknown row', () => {
+    seed();
+    const result = runCli('--release-set', 'ffffffffffff', 'ported', '--evidence', 'nothing');
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain('no ledger row matches');
   });
 });
