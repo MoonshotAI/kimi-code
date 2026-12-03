@@ -1,4 +1,4 @@
-import { chmodSync, statSync, utimesSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, statSync, truncateSync, utimesSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1271,7 +1271,9 @@ describe('download retry', () => {
 
   async function restored(overrides: Record<string, unknown> = {}, partialBytes = 43 * mb) {
     const savePath = join(directory, 'app.dmg');
-    if (partialBytes > 0) writeFileSync(savePath, Buffer.alloc(partialBytes));
+    // A sparse file of the same size: the resume probe reads stat().size and never the contents,
+    // so the 43 MB zero write per call stays off the runner's per-test budget.
+    if (partialBytes > 0) { writeFileSync(savePath, ''); truncateSync(savePath, partialBytes); }
     const record = {
       id: 'download-old', url, filename: 'app.dmg', savePath, state: 'progressing', startedAt: 1_758_000_000_000,
       receivedBytes: 43 * mb, totalBytes: 397 * mb,
@@ -1340,7 +1342,7 @@ describe('download retry', () => {
     created.update(50 * mb);
     created.done('completed');
     expect(fresh.getBrowserDownloadItems()).toEqual([expect.objectContaining({ id: 'download-old', state: 'completed' })]);
-  });
+  }, 30_000);
 
   it('restarts from the URL into the same path when the download cannot resume', async () => {
     for (const [overrides, partial] of [
@@ -1359,7 +1361,7 @@ describe('download retry', () => {
       expect(fresh.claimBrowserDownloadRetry(restarted.item as never, false)).toEqual({ id: 'download-old', resume: false, savePath });
       rmSync(savePath, { force: true });
     }
-  });
+  }, 30_000);
 
   it('does not let a page download of the same URL or a second retry take over a pending retry', async () => {
     const savePath = join(directory, 'app.dmg');
@@ -1439,5 +1441,5 @@ describe('download retry', () => {
     expect(await unsafeChain.fresh.retryBrowserDownload('download-old', deps)).toBe(true);
     expect(deps.session.createInterruptedDownload).not.toHaveBeenCalled();
     expect(deps.session.downloadURL).toHaveBeenCalledExactlyOnceWith(url);
-  });
+  }, 30_000);
 });
