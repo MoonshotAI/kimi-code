@@ -111,6 +111,8 @@ describe('ImportSessionsDialog candidate refresh after an import', () => {
     expect(fakes.listImportCandidates).toHaveBeenCalledTimes(2);
     expect(bannerTexts()).toContain('refresh failed');
     expect(document.querySelectorAll('.ui-banner')).toHaveLength(2);
+    expect(document.querySelectorAll('.ui-banner--info')).toHaveLength(1);
+    expect(document.querySelectorAll('.ui-banner--danger')).toHaveLength(1);
     expect(rows()).toHaveLength(2);
   });
 });

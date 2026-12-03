@@ -85,7 +85,7 @@ watch(
 <template>
   <Dialog :open="open" :title="t('settings.toolsDialogs.cronTitle')" @close="emit('close')">
     <div class="cron-dialog">
-      <Banner v-if="errorText" tone="error">{{ errorText }}</Banner>
+      <Banner v-if="errorText" variant="danger">{{ errorText }}</Banner>
 
       <div class="cron-dialog__form">
         <Field :label="t('settings.toolsDialogs.cronExprLabel')">

@@ -88,8 +88,8 @@ watch(
   <Dialog :open="open" :title="t('settings.toolsDialogs.importSessionsTitle')" @close="emit('close')">
     <div class="imp-dialog">
       <p class="imp-dialog__hint">{{ t('settings.toolsDialogs.importSessionsHint') }}</p>
-      <Banner v-if="errorText" tone="error">{{ errorText }}</Banner>
-      <Banner v-if="report" tone="success">
+      <Banner v-if="errorText" variant="danger">{{ errorText }}</Banner>
+      <Banner v-if="report" variant="info">
         {{
           t('settings.toolsDialogs.importResult', {
             imported: report.imported.length,

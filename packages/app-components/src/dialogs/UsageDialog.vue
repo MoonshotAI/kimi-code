@@ -82,7 +82,7 @@ onMounted(() => {
       <div class="usage-dialog__card">
         <h4>{{ t('settings.toolsDialogs.usageAccountQuota') }}</h4>
         <div v-if="loading && !quota" class="usage-dialog__loading"><Spinner /></div>
-        <Banner v-else-if="!quota || quota.kind === 'error'" tone="info">
+        <Banner v-else-if="!quota || quota.kind === 'error'" variant="info">
           {{ quota?.kind === 'error' ? quota.message : t('settings.toolsDialogs.usageUnavailable') }}
         </Banner>
         <div v-else class="usage-dialog__bars">

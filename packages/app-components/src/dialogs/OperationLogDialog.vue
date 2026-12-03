@@ -114,8 +114,8 @@ onMounted(() => {
         </Button>
       </div>
 
-      <Banner v-if="disabled" tone="info">{{ t('settings.toolsDialogs.operationLogDisabled') }}</Banner>
-      <Banner v-else-if="errorText" tone="error">{{ errorText }}</Banner>
+      <Banner v-if="disabled" variant="info">{{ t('settings.toolsDialogs.operationLogDisabled') }}</Banner>
+      <Banner v-else-if="errorText" variant="danger">{{ errorText }}</Banner>
 
       <div v-if="loading && operations.length === 0" class="op-dialog__loading"><Spinner /></div>
       <EmptyState

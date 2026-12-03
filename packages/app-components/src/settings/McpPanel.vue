@@ -250,8 +250,8 @@ onMounted(() => {
       </div>
     </div>
 
-    <Banner v-if="errorText" tone="error">{{ errorText }}</Banner>
-    <Banner v-if="feedback" :tone="feedback.severity === 'success' ? 'success' : 'warning'">
+    <Banner v-if="errorText" variant="danger">{{ errorText }}</Banner>
+    <Banner v-if="feedback" :variant="feedback.severity === 'success' ? 'info' : 'warning'">
       {{ feedback.text }}
     </Banner>
 
