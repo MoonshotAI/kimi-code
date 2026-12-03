@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { WORKTREE_NOT_FOUND_CODE, type WorktreeInspection } from '@moonshot-ai/app-core/api';
 import { t } from '../client/deps';
 import { toast } from '../client/toast';
+import { track } from '../contracts';
 import {
   worktreeRemovalProgress,
   worktreeRemovalSummaryText,
@@ -34,6 +35,7 @@ export interface WorktreeDeleteConfirmState {
   phase: 'confirm';
   targets: WorktreeDeleteTarget[];
   deleteBranch: boolean;
+  openedAt: number;
 }
 
 export interface WorktreeDeleteProgressState {
@@ -51,6 +53,7 @@ export interface WorktreeSessionDeleteState {
   risk: WorktreeDeleteRisk | null;
   deleteBranch: boolean;
   busy: boolean;
+  openedAt: number;
 }
 
 export type WorktreeDeleteDialogState =
@@ -245,7 +248,7 @@ async function requestWorktreeDeletion(paths: readonly string[]): Promise<boolea
   }
   if (gone) void store.load();
   if (targets.length === 0) return false;
-  deleteDialog.value = { kind: 'worktrees', phase: 'confirm', targets, deleteBranch: false };
+  deleteDialog.value = { kind: 'worktrees', phase: 'confirm', targets, deleteBranch: false, openedAt: Date.now() };
   return true;
 }
 
@@ -278,6 +281,7 @@ function confirmDeletion(): void {
     state.targets.map((target) => ({
       path: target.path,
       deleteBranch: state.deleteBranch && target.branch !== undefined,
+      batchCount: state.targets.length,
     })),
   );
 }
@@ -302,8 +306,25 @@ function closeDeleteDialog(): void {
   if (state.kind === 'session') {
     if (state.busy) return;
     deleteDialog.value = null;
+    track('worktree_remove_finished', {
+      trigger: 'delete_session',
+      outcome: 'cancelled',
+      batch_count: 1,
+      delete_branch: state.deleteBranch && state.branch !== undefined && state.otherSessions === 0,
+      duration_ms: Date.now() - state.openedAt,
+      worktree_origin: 'product',
+    });
     sessionCancel?.();
     return;
+  }
+  if (state.phase === 'confirm') {
+    track('worktree_remove_finished', {
+      trigger: 'manage_panel',
+      outcome: 'cancelled',
+      batch_count: state.targets.length,
+      delete_branch: state.deleteBranch,
+      duration_ms: Date.now() - state.openedAt,
+    });
   }
   if (state.phase === 'result') dropBatch(state.batchId);
   deleteDialog.value = null;
@@ -351,6 +372,7 @@ async function requestSessionDeletion<T>(
       risk: riskFrom(inspection, request.path),
       deleteBranch: false,
       busy: false,
+      openedAt: Date.now(),
     };
     if (branch !== undefined) state.branch = branch;
     deleteDialog.value = state;

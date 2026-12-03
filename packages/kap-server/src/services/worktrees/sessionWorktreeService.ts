@@ -5,10 +5,13 @@ import {
   ISessionIndex,
   ISessionManager,
   IProjectService,
+  ITelemetryService,
   IWorktreeService,
   isError2,
   patchSessionMetadata,
   type Scope,
+  type WorktreeActionInvokedEvent,
+  type WorktreeSetupFinishedEvent,
 } from '@moonshot-ai/agent-core-v2';
 import type { Project } from '@moonshot-ai/agent-core-v2/app/project/project';
 import { SessionErrors } from '@moonshot-ai/agent-core-v2/session/errors';
@@ -62,6 +65,8 @@ type StoredChange = (stored: StoredSessionWorktree) => StoredSessionWorktree;
 class SetupRecorder implements SetupProgress {
   readonly steps: SetupStep[];
   commandsRan = 0;
+  includedFilesCount: number | undefined;
+  errorCode: number | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private writes: Promise<void> = Promise.resolve();
 
@@ -181,42 +186,61 @@ export class SessionWorktreeService {
     workspace: Pick<Project, 'id' | 'root' | 'name'>,
     request: WorktreeSetupRequest,
   ): Promise<PlannedWorktreeSetup> {
-    const worktreeService = this.core.accessor.get(IWorktreeService);
-    if ((await worktreeService.resolveCheckout(workspace.root))?.relativePath !== '') {
-      throw new WorktreeError(
-        ErrorCode.WORKTREE_UNSUPPORTED,
-        `workspace root ${workspace.root} is not the root of a git repository`,
-      );
-    }
-    if (!(await branchExists(workspace.root, request.source_branch))) {
-      throw new WorktreeError(
-        ErrorCode.VALIDATION_FAILED,
-        `worktree.source_branch: branch ${request.source_branch} does not exist`,
-      );
-    }
-    const creation = await WorktreeCreation.plan({
-      repoRoot: workspace.root,
-      copyIncludedFiles: (input, options) => worktreeService.copyIncludedFiles(input, options),
-      projectDir: worktreeService.worktreesDir(await realpath(workspace.root).catch(() => workspace.root)),
-      osHomeDir: this.osHomeDir,
-      request,
-      fetchTimeoutMs: this.options.fetchTimeoutMs,
-    });
-    return {
-      workspaceId: workspace.id,
-      creation,
-      stored: {
-        repo_root: workspace.root,
-        setup: {
-          status: 'running',
-          purpose: 'create',
-          request,
-          steps: creation.plannedSteps(),
-          commands_ran: 0,
-          started_at: new Date().toISOString(),
+    const startedAt = Date.now();
+    try {
+      const worktreeService = this.core.accessor.get(IWorktreeService);
+      if ((await worktreeService.resolveCheckout(workspace.root))?.relativePath !== '') {
+        throw new WorktreeError(
+          ErrorCode.WORKTREE_UNSUPPORTED,
+          `workspace root ${workspace.root} is not the root of a git repository`,
+        );
+      }
+      if (!(await branchExists(workspace.root, request.source_branch))) {
+        throw new WorktreeError(
+          ErrorCode.VALIDATION_FAILED,
+          `worktree.source_branch: branch ${request.source_branch} does not exist`,
+        );
+      }
+      const creation = await WorktreeCreation.plan({
+        repoRoot: workspace.root,
+        copyIncludedFiles: (input, options) => worktreeService.copyIncludedFiles(input, options),
+        projectDir: worktreeService.worktreesDir(await realpath(workspace.root).catch(() => workspace.root)),
+        osHomeDir: this.osHomeDir,
+        request,
+        fetchTimeoutMs: this.options.fetchTimeoutMs,
+      });
+      return {
+        workspaceId: workspace.id,
+        creation,
+        stored: {
+          repo_root: workspace.root,
+          setup: {
+            status: 'running',
+            purpose: 'create',
+            request,
+            steps: creation.plannedSteps(),
+            commands_ran: 0,
+            started_at: new Date().toISOString(),
+          },
         },
-      },
-    };
+      };
+    } catch (error) {
+      const props: WorktreeSetupFinishedEvent = {
+        purpose: 'create',
+        outcome: 'failed',
+        duration_ms: Date.now() - startedAt,
+        ...(request.use_remote !== undefined ? { use_remote: request.use_remote } : {}),
+        ...(request.include_local_changes !== undefined
+          ? { include_local_changes: request.include_local_changes }
+          : {}),
+        failed_step: 'create',
+        failure_kind: 'create_failed',
+        head_mode: 'branch',
+        ...(error instanceof WorktreeError ? { error_code: error.code } : {}),
+      };
+      this.core.accessor.get(ITelemetryService).track2('worktree_setup_finished', props);
+      throw error;
+    }
   }
 
   start(sessionId: string, planned: PlannedWorktreeSetup): void {
@@ -239,12 +263,54 @@ export class SessionWorktreeService {
           { sessionId, err: error instanceof Error ? error.message : String(error) },
           'worktree setup failed unexpectedly',
         );
+        recorder.errorCode = error instanceof WorktreeError ? error.code : undefined;
         await this.failUnexpectedly(recorder, error).catch(() => undefined);
+      })
+      .then(() => {
+        const final = recorder.current.setup;
+        if (final.status === 'running') return;
+        this.trackSetupFinished(sessionId, final, {
+          includedFilesCount: recorder.includedFilesCount,
+          errorCode: recorder.errorCode,
+        });
       })
       .finally(() => {
         if (this.runs.get(sessionId)?.controller === controller) this.runs.delete(sessionId);
       });
     this.runs.set(sessionId, { controller, done, target });
+  }
+
+  private trackSetupFinished(
+    sessionId: string,
+    setup: WorktreeSetup,
+    extras: { readonly includedFilesCount?: number; readonly errorCode?: number } = {},
+  ): void {
+    const endedAt = setup.ended_at ?? new Date().toISOString();
+    const durationMs = Math.max(0, Date.parse(endedAt) - Date.parse(setup.started_at));
+    const conflictCount =
+      setup.failure?.kind === 'conflict' ? (setup.failure.conflict_files?.length ?? 0) : undefined;
+    const props: WorktreeSetupFinishedEvent = {
+      purpose: setup.purpose,
+      outcome: setup.status === 'running' ? 'stopped' : setup.status,
+      duration_ms: Number.isFinite(durationMs) ? durationMs : 0,
+      ...(setup.request.use_remote !== undefined ? { use_remote: setup.request.use_remote } : {}),
+      ...(setup.request.include_local_changes !== undefined
+        ? { include_local_changes: setup.request.include_local_changes }
+        : {}),
+      has_include_file: setup.steps.some((step) => step.kind === 'include'),
+      ...(extras.includedFilesCount !== undefined
+        ? { included_files_count: extras.includedFilesCount }
+        : {}),
+      ...(setup.stopped_step !== undefined ? { failed_step: setup.stopped_step } : {}),
+      ...(setup.failure !== undefined ? { failure_kind: setup.failure.kind } : {}),
+      ...(conflictCount !== undefined ? { conflict_count: conflictCount } : {}),
+      head_mode: 'branch',
+      ...(extras.errorCode !== undefined ? { error_code: extras.errorCode } : {}),
+    };
+    this.core.accessor
+      .get(ITelemetryService)
+      .withContext({ session_id: sessionId })
+      .track2('worktree_setup_finished', props);
   }
 
   private async failUnexpectedly(recorder: SetupRecorder, error: unknown): Promise<void> {
@@ -285,6 +351,7 @@ export class SessionWorktreeService {
     signal: AbortSignal,
   ): Promise<void> {
     const outcome = await planned.creation.run(recorder, signal);
+    recorder.includedFilesCount = planned.creation.includedFilesCount;
     if (outcome.kind !== 'done') {
       await this.finishUnsuccessfully(recorder, outcome);
       return;
@@ -415,6 +482,20 @@ export class SessionWorktreeService {
     if (stored === undefined) {
       throw stateInvalid(`session ${sessionId} has no worktree setup`);
     }
+    const useRemote = body.use_remote ?? stored.setup.request.use_remote;
+    const includeLocalChanges = body.include_local_changes ?? stored.setup.request.include_local_changes;
+    const actionProps: WorktreeActionInvokedEvent = {
+      action,
+      source: stored.setup.purpose === 'recreate' || stored.path !== undefined ? 'invalid_card' : 'decision_card',
+      ...(action === 'retry' && useRemote !== undefined ? { use_remote: useRemote } : {}),
+      ...(action === 'retry' && includeLocalChanges !== undefined
+        ? { include_local_changes: includeLocalChanges }
+        : {}),
+    };
+    this.core.accessor
+      .get(ITelemetryService)
+      .withContext({ session_id: sessionId })
+      .track2('worktree_action_invoked', actionProps);
     const status = stored.setup.status;
     const missing = stored.path !== undefined && (await isMissing(stored.path));
     const halted = status === 'failed' || status === 'stopped';
@@ -459,9 +540,11 @@ export class SessionWorktreeService {
       case 'use_local': {
         if (stored.path === undefined) {
           if (!halted) throw stateInvalid(`worktree setup is ${status}; it cannot switch to local mode`);
+          const localSetup = ended(stored.setup, 'local');
           await writeStoredWorktree(this.core, sessionId, (current) =>
             current === undefined ? undefined : { ...current, setup: ended(current.setup, 'local') },
           );
+          this.trackSetupFinished(sessionId, localSetup);
           void this.held.release(sessionId);
           return;
         }
@@ -469,11 +552,13 @@ export class SessionWorktreeService {
           throw stateInvalid('the session can only leave its worktree when the directory is missing');
         }
         await this.moveSession(sessionId, stored.repo_root);
+        const localSetup = ended(stored.setup, 'local');
         await writeStoredWorktree(this.core, sessionId, (current) => {
           if (current === undefined) return undefined;
           const { path: _path, branch: _branch, base: _base, included_local_changes: _included, ...rest } = current;
           return { ...rest, setup: ended(current.setup, 'local') };
         });
+        this.trackSetupFinished(sessionId, localSetup);
         void this.held.release(sessionId);
         return;
       }
@@ -516,17 +601,21 @@ export class SessionWorktreeService {
 
   private async settleInterrupted(sessionId: string): Promise<void> {
     let leftovers: StoredSessionWorktree | undefined;
+    let settledSetup: WorktreeSetup | undefined;
     try {
       await writeStoredWorktree(this.core, sessionId, (current) => {
         if (current === undefined || current.setup.status !== 'running') return undefined;
         leftovers = current;
-        return settleInterruptedSetup(current);
+        const settled = settleInterruptedSetup(current);
+        settledSetup = settled.setup;
+        return settled;
       });
     } catch (error) {
       if (isError2(error) && error.code === SessionErrors.codes.SESSION_OCCUPIED) return;
       throw error;
     }
     if (leftovers === undefined) return;
+    if (settledSetup !== undefined) this.trackSetupFinished(sessionId, settledSetup);
     const { repo_root: repoRoot, path, pending } = leftovers;
     if (leftovers.setup.purpose === 'recreate') {
       if (pending !== undefined) await removeWorktreeArtifacts(repoRoot, pending, false);
