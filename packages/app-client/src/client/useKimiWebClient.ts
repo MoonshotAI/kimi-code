@@ -707,7 +707,8 @@ async function writeSessionProfile(
 ): Promise<boolean> {
   let ok = true;
   try {
-    await getClientApi().updateSession(sid, patch);
+    const updated = await getClientApi().updateSession(sid, patch);
+    if (updated.agent !== undefined) agentStatesStore().applySettings(sid, MAIN_AGENT_ID, updated.agent);
   } catch (err) {
     ok = false;
     pushOperationFailure('persistSessionProfile', err, { sessionId: sid });
@@ -1477,6 +1478,7 @@ function createOnConnectionChangeHandler(): KimiEventHandlers['onConnectionChang
       status: connected ? 'connected' : 'disconnected',
     });
     if (connected) {
+      agentStatesStore().forgetProfileRevisions();
       const disconnectedAt = connectionStore().markConnected();
       if (disconnectedAt !== null) {
         warningsStore().forgetConfigWarnings();
@@ -1548,10 +1550,10 @@ export function connectEventsIfNeeded(): void {
           sideChat.handleAgentEnded(sessionId, agentId);
           return;
         }
-        agentStatesStore().setState(sessionId, agentId, state);
+        const applied = agentStatesStore().setState(sessionId, agentId, state);
         if (agentId !== MAIN_AGENT_ID) return;
         promptStore().settleContinueTurnStart(sessionId);
-        applyMainAgentState(sessionId, state);
+        applyMainAgentState(sessionId, applied);
         observeMainCompaction(sessionId);
         if (state.status === 'idle') promptPipeline.resumeQueueIfIdle(sessionId);
       },
