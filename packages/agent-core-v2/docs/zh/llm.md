@@ -64,6 +64,14 @@ llm/
 
 动态工具披露只决定请求视图，不是执行权限。最终 `legalize-tools` 阶段优先保留顶层声明（同名取最后一项），再从最新到最旧扫描 system message；每个重名工具聚合发出一条 `llm.notice` 和一条 warn 日志。`tool_lifecycle` 文本 part 的 meta 会把这些已移除的名字从重名扫描中清除，因此跨过卸载边界的声明都能保留；没有该 meta 的旧式重名仍按同名取最后一项处理。即使工具数组因此变空，这一阶段也不会删除 system message，空消息清理由其他 pipeline 负责。Agent 在 MCP 初始化后持久化初始注册表快照，并按顺序保存运行期变更；后续请求把实时注册表协调进这份账本，不再重建初始快照。支持动态加载的模型会由 ToolSelect Resolver 从解析后的顶层工具列表中移除 deferred 项。step reminder provider 持久化 added/removed delta，第一个 delta 即列出 baseline 中的 deferred 名称；`shapeHistory` 若收到 shaping 前的 deferred baseline，则改为在消息开头投影一个初始工具变更 snapshot。SelectTools 再把选中的 schema 通过 `loop.remind` 写入 system message。loaded 状态要求精确匹配 active schema 版本。deferred 或运行期披露工具的同名修改会在同一条 delta 中记录旧版本的移除和新版本的加入。它的公告在所有 provider 上都是同样的 wrapped reminder 文本，并携带包含新旧名称的 `tool_lifecycle` meta。Kimi Chat Completions 会把每个非空的 removed 列表转换为紧随其后的 system `unload_tools` 消息，且不带 `content` 或 `type`；每个 delta 都会产生自己的卸载消息，不检查声明历史，也不跨公告去重。加载结果仍是带 `tools` 的 system message。重新选择之前，执行会拒绝过期 schema，并提示模型调用 `select_tools`；重新选择之后，当前 schema 和执行器正常运行。纯 inline 工具的同名修改会让 active schema 和执行器在当前运行会话内保持不动，并在每个服务实例内只发送一次原有 reminder。不支持动态加载的模型保留请求里的顶层工具；Loop baseline 冻结后才连接上的 deferred MCP 工具只会通过 reminder 公告，永远不会追加到这份顶层列表，因此 prompt cache 前缀保持不变。Resolver 移除 `select_tools` 和 system tool schema，把生命周期公告转换为不带生命周期 meta 的普通运行期 reminder，并去掉 `deferred` 元数据；`legalize` 保留同样的 deferred 清理，作为绕过 ToolSelect 的请求入口的边界保障。运行期新增的工具不会被抄进 `tool[]`，名字变化仍以文字 reminder 保留。模型切换不会改写持久化快照、变更账本或 context history；显式 tools override 保持不变。
 
+## Full compaction 旁路操作
+
+full compaction 不属于请求库，但它是同一个 requester 的直接调用方。它的摘要请求基于当前历史构建，并先剥离上一份压缩摘要的提示脚手架；大体积工具结果默认保留，只有窗口相关条件满足时才截断：窗口未知、请求达到有效窗口的 78%、期望的摘要输出放不下，或已经因 overflow 收缩过一次。有空间时保持摘要保真，只有窗口迫使时才裁剪。
+
+写回上下文的摘要由模型摘要加系统生成的段组成：仍处于激活状态的模型加载技能（激活消息已被压掉时，从上一份摘要延续）、最近读取或修改的文件路径、实时 TODO 列表，以及 journal 恢复指针。这些段每次压缩都会重新生成，不会被当作任何用户授权。
+
+动态加载工具与提示分开恢复：ToolSelect 在 `full_compaction.begin` 快照已加载工具，并在 `compaction.completed` 把 schema 未随替换保留下来的工具重新放入 `toolSelect.pendingLoaded`，由下一步重新声明为 system 工具消息。已取消的压缩丢弃快照；只恢复仍可加载且被当前策略允许的工具，因此选中的工具能跨压缩存活，而用户已禁用的工具不会被重新唤醒。
+
 ## 已被否决的方案（不要再引入）
 
 - 拆分 llmActor / llmStreamActor 两个 actor —— 每次请求一个 actor，非流式也走流式累积。

@@ -11,6 +11,10 @@ import {
 import { ILogService } from '#/_base/log/log';
 import { IAssociativeMemoryService } from '#/features/associativeMemory/service';
 import { renderCompactionInstruction } from '#/agent/fullCompaction/compactionInstruction';
+import {
+  COMPACTION_SNIP_CONTEXT_TRIGGER_RATIO,
+  shouldSnipCompactionHistory,
+} from '#/agent/fullCompaction/compactionGeneration';
 import { SNIPPED_TOOL_RESULT_MARKER } from '#/agent/fullCompaction/compactionUtils';
 import { DefaultCompactionStrategy } from '#/agent/fullCompaction/strategy';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -3884,6 +3888,56 @@ describe('FullCompaction', () => {
     await ctx.expectResumeMatches();
   });
 
+  it('carries active skills into a later compaction after the activation message was compacted away', async () => {
+    const ctx = testAgent();
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
+    });
+    ctx.context.append(
+      {
+        role: 'user',
+        content: [{ type: 'text', text: 'Review the auth module.' }],
+        toolCalls: [],
+        origin: { kind: 'user' },
+      },
+      {
+        role: 'user',
+        content: [{ type: 'text', text: 'Loaded security skill rules.' }],
+        toolCalls: [],
+        origin: {
+          kind: 'skill_activation',
+          activationId: 'act-1',
+          skillName: 'security-audit',
+          trigger: 'model-tool',
+          skillPath: '/repo/skills/security-audit/SKILL.md',
+        },
+      },
+    );
+
+    const first = ctx.once('compaction.completed');
+    ctx.mockNextResponse({ type: 'text', text: 'First summary.' });
+    await ctx.rpc.beginCompaction({});
+    await first;
+
+    const firstEntry = ctx
+      .compactHistory()
+      .find((entry) => entry.text.includes('First summary.'));
+    expect(firstEntry?.text).toContain('## Active Skills');
+
+    ctx.appendExchange(2, 'recent user two', 'recent assistant two', 80);
+    const second = ctx.once('compaction.completed');
+    ctx.mockNextResponse({ type: 'text', text: 'Second summary.' });
+    await ctx.rpc.beginCompaction({});
+    await second;
+
+    const secondEntry = ctx
+      .compactHistory()
+      .find((entry) => entry.text.includes('Second summary.'));
+    expect(secondEntry?.text).toContain('## Active Skills');
+    expect(secondEntry?.text).toContain('security-audit');
+  });
+
   it('discards the summary when the todo store changes during compaction', async () => {
     const ctx = testAgent();
     ctx.configure({
@@ -4125,6 +4179,70 @@ describe('FullCompaction context recovery pointer', () => {
     expect(withPointer).toContain('format for the final answer.\n\nThis conversation');
     expect(withPointer).not.toContain('${');
     expect(withCustom).toContain('Optional user instruction:\nkeep the API facts');
+  });
+});
+
+describe('shouldSnipCompactionHistory', () => {
+  it('preserves full tool results while the request stays well inside the window', () => {
+    expect(
+      shouldSnipCompactionHistory({
+        effectiveMaxTokens: 256_000,
+        usedContextTokens: 100_000,
+        compactionMaxOutputSize: 64_000,
+        overflowShrinkCount: 0,
+      }),
+    ).toBe(false);
+  });
+
+  it('snips from the context trigger ratio onwards', () => {
+    const effectiveMaxTokens = 100_000;
+    const threshold = Math.floor(effectiveMaxTokens * COMPACTION_SNIP_CONTEXT_TRIGGER_RATIO);
+    expect(
+      shouldSnipCompactionHistory({
+        effectiveMaxTokens,
+        usedContextTokens: threshold - 1,
+        compactionMaxOutputSize: undefined,
+        overflowShrinkCount: 0,
+      }),
+    ).toBe(false);
+    expect(
+      shouldSnipCompactionHistory({
+        effectiveMaxTokens,
+        usedContextTokens: threshold,
+        compactionMaxOutputSize: undefined,
+        overflowShrinkCount: 0,
+      }),
+    ).toBe(true);
+  });
+
+  it('snips when the desired summary output would not fit', () => {
+    expect(
+      shouldSnipCompactionHistory({
+        effectiveMaxTokens: 256_000,
+        usedContextTokens: 200_000,
+        compactionMaxOutputSize: 64_000,
+        overflowShrinkCount: 0,
+      }),
+    ).toBe(true);
+  });
+
+  it('snips after an overflow shrink and when the context window is unknown', () => {
+    expect(
+      shouldSnipCompactionHistory({
+        effectiveMaxTokens: 256_000,
+        usedContextTokens: 1_000,
+        compactionMaxOutputSize: 64_000,
+        overflowShrinkCount: 1,
+      }),
+    ).toBe(true);
+    expect(
+      shouldSnipCompactionHistory({
+        effectiveMaxTokens: 0,
+        usedContextTokens: undefined,
+        compactionMaxOutputSize: undefined,
+        overflowShrinkCount: 0,
+      }),
+    ).toBe(true);
   });
 });
 
