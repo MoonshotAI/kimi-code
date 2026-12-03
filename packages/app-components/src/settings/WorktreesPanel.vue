@@ -117,8 +117,21 @@ watch(
   [groups, expanded],
   ([current]) => {
     for (const group of current) {
-      if (!isExpanded(group.key)) continue;
-      for (const row of group.rows) if (row.status === 'failed') viewedFailures.add(row.path);
+      const open = isExpanded(group.key);
+      let hasUnviewedFailure = false;
+      for (const row of group.rows) {
+        if (row.status !== 'failed') {
+          viewedFailures.delete(row.path);
+        } else if (open) {
+          viewedFailures.add(row.path);
+        } else if (!viewedFailures.has(row.path)) {
+          hasUnviewedFailure = true;
+        }
+      }
+      if (hasUnviewedFailure) {
+        expanded.add(group.key);
+        for (const row of group.rows) if (row.status === 'failed') viewedFailures.add(row.path);
+      }
     }
   },
   { immediate: true },
