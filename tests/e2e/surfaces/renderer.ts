@@ -69,6 +69,7 @@ const DETAIL_PANEL = 'Detail panel';
 const STOP_TASK = 'stop';
 const RENDERER_TASK_STATUS: { readonly [S in TaskStatus]: string } = { running: 'running', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
 const TASKS_PILL = /^(?:Bash|Background tasks)\b/;
+const BACKGROUND_WORK = / \d+ running$/;
 const SETTINGS = 'Settings';
 const DISCLOSURE = 'button[aria-expanded]';
 const FOLDED = 'button[aria-expanded="false"]';
@@ -643,7 +644,11 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async waitIdle(): Promise<void> {
-    const ask = await this.pendingAsk('the turn to end');
+    let ask: Ask | undefined;
+    await this.settle('the turn to end', async () => {
+      ask = await this.askShown();
+      return ask !== undefined;
+    });
     if (ask === 'question') throw new Error(`waitIdle() found the turn waiting: ${QUESTION_PENDING}.\n${await this.describe()}`);
     if (ask === 'approval') throw new Error(`waitIdle() found a pending approval; answer it with approve() or reject() first.\n${await this.describe()}`);
   }
@@ -652,7 +657,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const wanted = describeTool(expectation);
     const stuck: string[] = [];
     let waitingForApproval = false;
-    const settled = await this.settle(`the tool ${wanted}`, async () => {
+    const settled = await this.settleConversation(`the tool ${wanted}`, async () => {
       if (expectation.status === 'running' && (await this.idle()) && !(await this.approvalShown())) return false;
       stuck.push(...(await this.unfoldGroups(expectation.name === 'WaitFor' ? this.turnWithSteered() : this.turnItems())));
       if (await this.showsTool(expectation, stuck)) return true;
@@ -669,7 +674,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async expectReply(text: string): Promise<void> {
-    const settled = await this.settle(
+    const settled = await this.settleConversation(
       `the reply ${JSON.stringify(text)}`,
       async () => (await this.replies().filter({ hasText: containing(text) }).count()) > 0,
     );
@@ -684,7 +689,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async expectError(text: string): Promise<void> {
-    const settled = await this.settle(
+    const settled = await this.settleConversation(
       `a failure that mentions ${JSON.stringify(text)}`,
       async () => (await this.failureCards().filter({ hasText: containing(text) }).count()) > 0,
       [this.failureCards()],
@@ -741,7 +746,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async expectTranscript(text: string): Promise<void> {
-    const settled = await this.settle(`${JSON.stringify(text)} in the conversation`, async () => (await this.transcriptCount(text)) > 0);
+    const settled = await this.settleConversation(`${JSON.stringify(text)} in the conversation`, async () => (await this.transcriptCount(text)) > 0);
     if (settled === 'over') {
       throw new Error(`expectTranscript() did not find ${JSON.stringify(text)} in the conversation.\n${await this.describe()}`);
     }
@@ -1655,11 +1660,16 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   private async pendingAsk(label: string): Promise<Ask | undefined> {
     let ask: Ask | undefined;
-    const settled = await this.settle(label, async () => {
-      ask = (await this.approvalShown()) ? 'approval' : (await this.questionShown()) ? 'question' : undefined;
+    const settled = await this.settleConversation(label, async () => {
+      ask = await this.askShown();
       return ask !== undefined;
     });
     return settled === 'over' ? undefined : ask;
+  }
+
+  private async askShown(): Promise<Ask | undefined> {
+    if (await this.approvalShown()) return 'approval';
+    return (await this.questionShown()) ? 'question' : undefined;
   }
 
   private async pendingApproval(verb: string): Promise<void> {
@@ -1713,11 +1723,16 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
   }
 
-  private settle(label: string, evidence: () => Promise<boolean>, watched: readonly Locator[] = []): Promise<'found' | 'over'> {
+  private settleConversation(label: string, evidence: () => Promise<boolean>, watched: readonly Locator[] = []): Promise<'found' | 'over'> {
+    const backgroundWork = this.page.locator(`.dock-workbar${SHOWN}`).getByRole('button', { name: BACKGROUND_WORK });
+    return this.settle(label, evidence, watched, async () => (await this.idle()) && (await backgroundWork.count()) === 0);
+  }
+
+  private settle(label: string, evidence: () => Promise<boolean>, watched: readonly Locator[] = [], quiet: () => Promise<boolean> = () => this.idle()): Promise<'found' | 'over'> {
     let settled: string | undefined;
     return this.wait(label, async () => {
       if (await evidence()) return 'found';
-      if (!(await this.idle())) {
+      if (!(await quiet())) {
         settled = undefined;
         return undefined;
       }
