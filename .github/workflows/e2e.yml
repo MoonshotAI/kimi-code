@@ -7,9 +7,13 @@ name: E2E
 # not on pushes to main, so each merge does not take another six runners.
 # The macOS jobs run every night, on manual runs with the macos input and on
 # pull requests that carry the e2e-macos label, which also runs the rest of
-# the suite; they stay off pushes to main and other pull requests. Each run
-# starts at most two of them at once: the organization runs at most five
-# macOS jobs at once, and the release and desktop builds need them too.
+# the suite; they stay off pushes to main and other pull requests. The
+# organization runs at most five macOS jobs at once, and the release, canary
+# and desktop builds need them too. Those builds run in the Beijing day and
+# evening, well before 04:07, so the nightly run starts up to five macOS jobs
+# at once, while any other run starts at most three and leaves two for them.
+# Desktop and Web each take two macOS jobs, so no macOS job comes near its
+# time limit.
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
 # minutes past the hour keep it off the top of the hour, when GitHub delays
 # and sometimes drops scheduled runs. If any job does not pass, the notify
@@ -435,10 +439,11 @@ jobs:
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 80 || 60 }}
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: ${{ github.event_name == 'schedule' && 5 || 3 }}
       matrix:
         include:
-          - { surface: desktop, shard: 1, shards: 1 }
+          - { surface: desktop, shard: 1, shards: 2 }
+          - { surface: desktop, shard: 2, shards: 2 }
           - { surface: web, shard: 1, shards: 2 }
           - { surface: web, shard: 2, shards: 2 }
           - { surface: tui, shard: 1, shards: 1 }
