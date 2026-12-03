@@ -299,7 +299,7 @@ kimi app ~/project
 kimi install-desktop
 ```
 
-该子命令没有任何选项。旧名称 `kimi install-app` 仍可作为隐藏别名使用。在 TUI 中也可以通过斜杠命令 `/desktop`（别名 `/install-desktop`）打开同一页面。
+该子命令没有任何选项。旧名称 `kimi install-app` 仍可作为隐藏别名使用。在 TUI 中，直接运行 `/desktop`（别名 `/install-desktop`）会通过 `kimi-code://sessions/<id>` 链接把当前会话交给桌面端并退出 TUI；没有活动会话时会改为打开本页，无法打开桌面端时会打印本页地址。加上 `install` 参数（即 `/desktop install`）可直接打开本页；别名同样接受该参数。
 
 ### `kimi doctor`
 

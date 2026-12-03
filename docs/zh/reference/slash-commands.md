@@ -46,7 +46,7 @@
 | `/clipboard` | — | 诊断剪贴板粘贴：平台、原生模块、剪贴板格式与一次真实读取 | 否 |
 | `/add-dir [<path>]` | — | 为当前会话添加额外的工作目录。不带路径（或传入 `list`）运行时列出已配置的目录。添加时可选择是否将目录记入工作区 registry | 否 |
 | `/web` | — | 在 web UI 中打开当前会话：选择一个运行中的实例进行连接，或在 TUI 退出后新开一个前台服务器。参见 [`kimi web`](./kimi-command.md#kimi-web) | 是 |
-| `/desktop` | `/install-desktop` | 在浏览器中打开 Kimi Code 桌面端页面（地址随当前区域而定：`https://www.kimi.com/code` 或 `https://www.kimi.ai/code`）。参见 [`kimi install-desktop`](./kimi-command.md#kimi-install-desktop) | 是 |
+| `/desktop` | `/install-desktop` | 通过 `kimi-code://sessions/<id>` 链接在 Kimi Code 桌面端中打开当前会话，随后退出 TUI；无法打开桌面端时会打印下载页面地址。使用 `/desktop install` 可改为打开桌面端下载页面（地址随当前区域而定：`https://www.kimi.com/code` 或 `https://www.kimi.ai/code`）。参见 [`kimi install-desktop`](./kimi-command.md#kimi-install-desktop) | 是 |
 | `/remote-control` | `/rc` | 通过 Kimi Remote Control 打开当前会话。参见[远程控制](../guides/remote-control.md) | 是 |
 
 ### Operation Log（实验性）
