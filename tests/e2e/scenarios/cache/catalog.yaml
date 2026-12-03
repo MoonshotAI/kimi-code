@@ -98,6 +98,18 @@ entries:
         test: packages/agent-core-v2/test/wire/resume.test.ts
         case: carries every kind of tool result exactly as the live session sent it
 
+  - id: A10
+    operation: Fork the session with /fork, then go back to the source session and continue it
+    promise: keeps
+    coverage:
+      - kind: implicit
+        test: tests/e2e/scenarios/sessions/fork-and-source-continue-apart.spec.ts
+
+  - id: A11
+    operation: Fork the session with /fork, then continue in the forked session
+    promise: unknown
+    gap: The forked session sends the source's prefix under its own session id as the prompt cache key, so the ledger has nothing to compare its first request with, and the product keeps that new key on purpose. Find out on the real model service whether a request under a new prompt cache key reuses a prefix cached under another key.
+
   - id: B1
     operation: Switch the permission mode between two turns
     promise: keeps
