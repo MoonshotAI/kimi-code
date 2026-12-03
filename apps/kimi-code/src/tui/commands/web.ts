@@ -46,9 +46,9 @@ export async function handleRemoteControlCommand(host: SlashCommandHost): Promis
   }
 
   host.setExitForegroundTask(async () => {
-    const options = parseServerOptions({});
     let remoteControl: Awaited<ReturnType<typeof startRemoteControl>> | undefined;
     try {
+      const options = parseServerOptions({});
       await startServerForeground(options, {
         onReady: async (origin, controls) => {
           const dataDir = getDataDir();
@@ -126,8 +126,8 @@ export async function handleRemoteControlCommand(host: SlashCommandHost): Promis
 
 function startNewServerAfterExit(host: SlashCommandHost, sessionId: string): void {
   host.setExitForegroundTask(async () => {
-    const options = parseServerOptions({});
     try {
+      const options = parseServerOptions({});
       await startServerForeground(options, {
         onReady: (origin) => {
           const token = tryResolveServerToken(getDataDir());

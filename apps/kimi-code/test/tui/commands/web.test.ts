@@ -143,6 +143,36 @@ describe('handleWebCommand', () => {
     expect(written).toContain('/sessions/ses-1');
     writeSpy.mockRestore();
   });
+
+  it('reports malformed KIMI_CODE_ALLOWED_HOSTS to stderr and exits instead of rejecting the exit task', async () => {
+    vi.stubEnv('KIMI_CODE_ALLOWED_HOSTS', 'dev..example.com');
+    let stderr = '';
+    const errSpy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      stderr += String(chunk);
+      return true;
+    });
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+    const host = makeHost();
+
+    try {
+      await handleWebCommand(host);
+      const task = host.setExitForegroundTask.mock.calls[0]![0] as (
+        exitCode: number,
+      ) => Promise<void>;
+      await expect(task(0)).resolves.toBeUndefined();
+
+      expect(stderr).toContain(
+        'Failed to start server: Invalid allowed host "dev..example.com": hostname labels must not be empty.',
+      );
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(host.showError).not.toHaveBeenCalled();
+      expect(mocks.startServerForeground).not.toHaveBeenCalled();
+    } finally {
+      errSpy.mockRestore();
+      exitSpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe('handleRemoteControlCommand', () => {
@@ -364,6 +394,37 @@ describe('handleRemoteControlCommand', () => {
     } finally {
       writeSpy.mockRestore();
       rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('reports malformed KIMI_CODE_ALLOWED_HOSTS to stderr and exits instead of rejecting the exit task', async () => {
+    vi.clearAllMocks();
+    mocks.getDataDir.mockReturnValue('/tmp/kimi-home');
+    vi.stubEnv('KIMI_CODE_ALLOWED_HOSTS', 'dev..example.com');
+    let stderr = '';
+    const errSpy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      stderr += String(chunk);
+      return true;
+    });
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+    const host = makeHost();
+
+    try {
+      await handleRemoteControlCommand(host);
+      const task = host.setExitForegroundTask.mock.calls[0]![0] as () => Promise<void>;
+      await expect(task()).resolves.toBeUndefined();
+
+      expect(stderr).toContain(
+        'Failed to start Remote Control: Invalid allowed host "dev..example.com": hostname labels must not be empty.',
+      );
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(host.showError).not.toHaveBeenCalled();
+      expect(mocks.startServerForeground).not.toHaveBeenCalled();
+      expect(mocks.startRemoteControl).not.toHaveBeenCalled();
+    } finally {
+      errSpy.mockRestore();
+      exitSpy.mockRestore();
+      vi.unstubAllEnvs();
     }
   });
 });

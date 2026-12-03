@@ -75,6 +75,21 @@ describe('assertValidAllowedHost', () => {
     }
   });
 
+  it('rejects empty hostname labels before advertising allowed URLs', () => {
+    for (const entry of [
+      'dev..example.com',
+      'dev..example.com:443',
+      '.dev..example.com',
+      '.dev..example.com.',
+      '..example.com',
+    ]) {
+      expect(() => assertValidAllowedHost(entry)).toThrow(/hostname labels must not be empty/);
+      expect(() => createHostCheck({ extra: [entry] })).toThrow(
+        /hostname labels must not be empty/,
+      );
+    }
+  });
+
   it('rejects empty hostnames and URL authority, path, query, or fragment syntax', () => {
     for (const entry of ['.', ':8080', '[]']) {
       expect(() => assertValidAllowedHost(entry)).toThrow(/hostname is empty/);

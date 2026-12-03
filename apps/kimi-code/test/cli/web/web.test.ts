@@ -986,6 +986,15 @@ describe('`kimi web` option threading', () => {
     const { stdout, stderr } = makeIo();
 
     expect(() => parseAllowedHostArgs(['dev.example.com..'])).toThrow(/repeated trailing dots/);
+    expect(() => parseAllowedHostArgs(['dev..example.com'])).toThrow(
+      /hostname labels must not be empty/,
+    );
+    await expect(
+      handleWebCommand(
+        { allowedHost: ['dev..example.com'], open: false },
+        { startServerForeground, openUrl: vi.fn(), stdout, stderr },
+      ),
+    ).rejects.toThrow(/Invalid allowed host "dev\.\.example\.com": hostname labels must not be empty/);
     await expect(
       handleWebCommand(
         { allowedHost: ['dev.example.com..:443'], open: false },
