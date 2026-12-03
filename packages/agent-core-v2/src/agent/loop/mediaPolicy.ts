@@ -5,7 +5,7 @@ import type { LlmErrorMessage } from '@moonshot-ai/core/llm/response';
 import type { IConfigService } from '#/app/config/config';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { buildMediaPathTag, matchMediaPathTags, type MediaPathTag } from '#/agent/media/mediaRef';
-import { mergedReadToolDefinition } from '#/agent/tools/os/read/mergedDefinition';
+import { isMergedReadTool, textReadToolDefinition } from '#/agent/tools/os/read/mergedDefinition';
 import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
 
 const READ_TOOL_NAME = 'Read';
@@ -70,26 +70,19 @@ function hideReadMediaResults(messages: readonly Message[]): readonly Message[] 
 
 export function registerAgentMediaTools(
   policy: PolicyRegistry,
-  isMediaMerged: () => boolean = () => false,
   config?: IConfigService,
 ): () => void {
   return policy.addResolver({
     id: 'agent-media-tools',
     recoveryRequest: 'resolved',
     resolve: async (current) => {
-      const merged = isMediaMerged();
       const capability = current.model.spec.capability;
-      const supportsMedia = capability?.image_in === true || capability?.video_in === true;
-      if (!merged && supportsMedia) {
+      if (capability?.image_in === true || capability?.video_in === true) {
         return current;
       }
       const tools = current.profile?.tools
         ?.filter((tool) => tool.name !== READ_MEDIA_FILE_TOOL_NAME)
-        .map((tool) =>
-          merged && supportsMedia && tool.name === READ_TOOL_NAME
-            ? mergedReadToolDefinition(tool, config)
-            : tool,
-        );
+        .map((tool) => (isMergedReadTool(tool) ? textReadToolDefinition(tool, config) : tool));
       return {
         ...current,
         profile:
@@ -99,9 +92,7 @@ export function registerAgentMediaTools(
                 ...current.profile,
                 tools,
               },
-        content: supportsMedia
-          ? current.content
-          : { ...current.content, messages: hideReadMediaResults(current.content.messages) },
+        content: { ...current.content, messages: hideReadMediaResults(current.content.messages) },
       };
     },
   });

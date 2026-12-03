@@ -148,6 +148,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     started: false,
     hasPersistedState: false,
     baselineTools: () => [],
+    isReadMediaMerged: () => false,
     bindingSnapshot: () => ({ thinkingLevel: 'off', systemPrompt: '' }),
     setProfile: async () => {},
     bindProfile: async () => {},

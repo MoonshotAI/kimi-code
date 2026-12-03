@@ -28,9 +28,6 @@ import { EnvironmentRegistry } from '#/environment/environmentRegistry';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
-import type { IFlagService } from '#/app/flag/flag';
-import { READ_MEDIA_MERGED_FLAG_ID } from '#/agent/media/flag';
-import { stubFlag } from '../../../../app/flag/stubs';
 
 const signal = new AbortController().signal;
 const PERMISSIVE_WORKSPACE = stubWorkspaceContext('/');
@@ -98,7 +95,7 @@ function createReadTool(
   toolRegistry: IAgentToolRegistryService = { resolve: () => ({}) } as unknown as IAgentToolRegistryService,
   config: IConfigService = stubConfigService(),
   attachmentStore?: ISessionMediaStore,
-  flags?: IFlagService,
+  mediaMerged = false,
 ): ReadTool {
   const environment = Object.assign(
     new FakeEnvironment(
@@ -114,17 +111,13 @@ function createReadTool(
     skillCatalog,
     truncation,
     config,
-    profile,
+    {
+      ...profile,
+      isReadMediaMerged: () => mediaMerged && toolPolicy.isToolActive('ReadMediaFile'),
+    },
     toolPolicy,
     toolRegistry,
     attachmentStore,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    flags,
   );
 }
 
@@ -917,7 +910,7 @@ describe('ReadTool', () => {
       undefined,
       undefined,
       { put } as unknown as ISessionMediaStore,
-      stubFlag((id) => id === READ_MEDIA_MERGED_FLAG_ID),
+      true,
     );
 
     expect(tool.description).toContain('Read a UTF-8 or UTF-16 text file');
@@ -955,7 +948,7 @@ describe('ReadTool', () => {
       undefined,
       undefined,
       { put } as unknown as ISessionMediaStore,
-      stubFlag((id) => id === READ_MEDIA_MERGED_FLAG_ID),
+      true,
     );
 
     const result = await execute(tool, { path: '/tmp/sample.png' });
@@ -981,7 +974,7 @@ describe('ReadTool', () => {
       undefined,
       undefined,
       { put } as unknown as ISessionMediaStore,
-      stubFlag((id) => id === READ_MEDIA_MERGED_FLAG_ID),
+      true,
     );
     const controller = new AbortController();
     controller.abort();
@@ -1010,7 +1003,7 @@ describe('ReadTool', () => {
       undefined,
       undefined,
       { put } as unknown as ISessionMediaStore,
-      stubFlag((id) => id === READ_MEDIA_MERGED_FLAG_ID),
+      true,
     );
 
     expect(tool.description).not.toContain('an image, or a video file');
@@ -1041,7 +1034,7 @@ describe('ReadTool', () => {
       undefined,
       undefined,
       { put } as unknown as ISessionMediaStore,
-      stubFlag((id) => id === READ_MEDIA_MERGED_FLAG_ID),
+      true,
     );
 
     const mpegResult = await execute(tool, { path: '/tmp/clip.mpg' });

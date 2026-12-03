@@ -241,6 +241,10 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
     return [];
   }
 
+  isReadMediaMerged(): boolean {
+    return false;
+  }
+
   override getModelCapabilities(): LegacyModelCapability {
     return fromLlmModelSpec({ provider: 'stub', name: 'stub', capability: capabilities });
   }

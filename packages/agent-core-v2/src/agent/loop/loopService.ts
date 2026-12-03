@@ -25,6 +25,9 @@ import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-me
 import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolSelectService } from '#/agent/toolSelect/toolSelect';
+import { isMergedReadTool, mergedReadBaseline } from '#/agent/tools/os/read/mergedDefinition';
+import { IAgentReminderService } from '#/features/reminder/reminderService';
+import { systemReminderContent } from '#/features/reminder/systemReminder';
 
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -227,6 +230,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
     @IFlagService private readonly flags: IFlagService,
+    @IAgentReminderService private readonly reminder: IAgentReminderService,
   ) {
     super();
     const space = this.scopeContext.agentContext.space;
@@ -313,6 +317,21 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this._register(this.discovery.onDidRetireModel(({ from, to }) => {
       if (this.profileAdapter.snapshot().modelAlias === from) void this.profileAdapter.setModel(to).catch(() => {});
     }));
+    this._register(
+      this.reminder.register('read_media_merged_change', ({ lastInjection }) => {
+        const frozen = this.frozenBaselineTools();
+        if (frozen === undefined || !frozen.some((tool) => tool.name === 'Read')) return undefined;
+        const merged = this.wantsMergedReadTools();
+        if (merged === frozen.some(isMergedReadTool)) return undefined;
+        const content =
+          `Experimental feature "read_media_merged" is now ${merged ? 'enabled' : 'disabled'}. ` +
+          'This session keeps the tools it started with; start a new session (/new) to apply the change, ' +
+          'and tell the user if they expect it now.';
+        return lastInjection !== undefined && systemReminderContent(lastInjection) === content
+          ? undefined
+          : content;
+      }),
+    );
     this._register(toDisposable(() => this.turns.close(abortError('Agent loop disposed'))));
   }
 
@@ -357,10 +376,24 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   baselineTools(): readonly Tool[] {
-    const live = this.loop?.state.profile.tools;
-    if (live !== undefined) return live;
-    const restored = this.journal.snapshot().input.profile?.tools;
-    return restored === undefined ? this.toolSelect.initialTools() : restored;
+    return this.frozenBaselineTools() ?? this.toolSelect.initialTools();
+  }
+
+  private frozenBaselineTools(): readonly Tool[] | undefined {
+    return this.loop?.state.profile.tools ?? this.journal.snapshot().input.profile?.tools;
+  }
+
+  private wantsMergedReadTools(): boolean {
+    return (
+      this.flags.enabled(READ_MEDIA_MERGED_FLAG_ID) &&
+      this.toolPolicy.isToolActive(READ_MEDIA_FILE_TOOL_NAME)
+    );
+  }
+
+  isReadMediaMerged(): boolean {
+    const frozen = this.frozenBaselineTools();
+    if (frozen !== undefined) return frozen.some(isMergedReadTool);
+    return this.wantsMergedReadTools();
   }
 
   private get toolSelect(): IAgentToolSelectService {
@@ -627,6 +660,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         // are still connecting at the deadline stay out of the baseline (without cancelling the
         // connection); they are only announced later and are never appended to top-level tools.
         tools = this.toolSelect.initialTools();
+        if (this.wantsMergedReadTools()) {
+          tools = mergedReadBaseline(tools, this.config);
+        }
       }
       const taskHistory = this.instantiation.invokeFunction((accessor) => accessor.get(IAgentTaskHistoryService));
       await taskHistory.reconcile();
@@ -701,11 +737,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     loop.policy.addRecovery(credentialRecovery);
     loop.policy.addRecovery(createStructureRecovery(this.projector));
     loop.policy.addResolver(createToolSelectResolver(this.toolSelect));
-    registerAgentMediaTools(
-      loop.policy,
-      () => this.flags.enabled(READ_MEDIA_MERGED_FLAG_ID) && this.toolPolicy.isToolActive(READ_MEDIA_FILE_TOOL_NAME),
-      this.config,
-    );
+    registerAgentMediaTools(loop.policy, this.config);
     loop.policy.addResolver(createStructureResolver(this.projector));
     registerAgentMediaPolicy(loop.policy, this.mediaResolver);
     loop.policy.addResolver(createRequestMetadataResolver(

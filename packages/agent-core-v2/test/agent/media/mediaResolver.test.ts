@@ -17,6 +17,7 @@ import { createScopedTestHost, createServices, stubPair } from '#/_base/di/test'
 import type { Event2 } from '#/app/event/event2';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
 import { registerAgentMediaPolicy, registerAgentMediaTools } from '#/agent/loop/mediaPolicy';
+import { isMergedReadTool, mergedReadBaseline } from '#/agent/tools/os/read/mergedDefinition';
 import { createStructureResolver } from '#/agent/loop/projectionPolicy';
 import { AgentLoopProjector } from '#/agent/loop/projector';
 import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
@@ -2201,13 +2202,13 @@ describe('registerAgentMediaTools', () => {
   async function resolveTools(
     capability: { image_in: boolean; video_in: boolean },
     messages: readonly Message[],
-    merged = false,
+    baseline: readonly { name: string; description: string; parameters: Record<string, unknown> }[] = tools,
   ): Promise<LlmRequest> {
     const policy = createPolicyRegistry();
-    registerAgentMediaTools(policy, () => merged);
+    registerAgentMediaTools(policy);
     const request = {
       model: { spec: { capability } },
-      profile: { systemPrompt: '', tools },
+      profile: { systemPrompt: '', tools: baseline },
       content: { messages },
     } as unknown as LlmRequest;
     return policy.resolvers[0]!.resolve(request, {
@@ -2217,19 +2218,26 @@ describe('registerAgentMediaTools', () => {
     });
   }
 
-  it('keeps ReadMediaFile for vision models until the merged flag is enabled', async () => {
-    const off = await resolveTools({ image_in: true, video_in: true }, []);
-    expect(off.profile?.tools?.map((tool) => tool.name)).toEqual(['Read', 'ReadMediaFile']);
-    expect(off.profile?.tools?.find((tool) => tool.name === 'Read')?.description).toBe('read');
+  it('freezes merged Read without ReadMediaFile only when Read is in the baseline', () => {
+    const merged = mergedReadBaseline(tools);
+    expect(merged.map((tool) => tool.name)).toEqual(['Read']);
+    expect(isMergedReadTool(merged[0]!)).toBe(true);
+    expect(merged[0]!.description).toContain('an image, or a video file');
 
-    const on = await resolveTools({ image_in: true, video_in: true }, [], true);
-    expect(on.profile?.tools?.map((tool) => tool.name)).toEqual(['Read']);
-    const mergedRead = on.profile?.tools?.find((tool) => tool.name === 'Read');
-    expect(mergedRead?.description).toContain('an image, or a video file');
-    expect(JSON.stringify(mergedRead?.parameters)).toContain('Path to a text, image, or video file');
+    const withoutRead = [tools[1]!];
+    expect(mergedReadBaseline(withoutRead)).toBe(withoutRead);
   });
 
-  it('keeps historical media visible for vision models when the merged flag is enabled', async () => {
+  it('keeps split and merged baselines byte-identical for vision models', async () => {
+    const split = await resolveTools({ image_in: true, video_in: true }, []);
+    expect(split.profile?.tools).toBe(tools);
+
+    const mergedBaseline = mergedReadBaseline(tools);
+    const merged = await resolveTools({ image_in: true, video_in: true }, [], mergedBaseline);
+    expect(merged.profile?.tools).toBe(mergedBaseline);
+  });
+
+  it('keeps historical media visible for vision models with a merged Read baseline', async () => {
     const messages: Message[] = [
       {
         role: 'assistant',
@@ -2246,12 +2254,12 @@ describe('registerAgentMediaTools', () => {
         ],
       },
     ];
-    const out = await resolveTools({ image_in: true, video_in: false }, messages, true);
+    const out = await resolveTools({ image_in: true, video_in: false }, messages, mergedReadBaseline(tools));
     expect(out.profile?.tools?.map((tool) => tool.name)).toEqual(['Read']);
     expect(out.content.messages).toBe(messages);
   });
 
-  it('hides Read and ReadMediaFile media results for non-vision models while keeping text Read results', async () => {
+  it('downgrades merged Read and hides Read and ReadMediaFile media results for non-vision models while keeping text Read results', async () => {
     const messages: Message[] = [
       {
         role: 'assistant',
@@ -2286,9 +2294,17 @@ describe('registerAgentMediaTools', () => {
         ],
       },
     ];
-    const out = await resolveTools({ image_in: false, video_in: false }, messages, true);
+    const mergedOut = await resolveTools({ image_in: false, video_in: false }, messages, mergedReadBaseline(tools));
+    expect(mergedOut.profile?.tools?.map((tool) => tool.name)).toEqual(['Read']);
+    const downgraded = (mergedOut.profile?.tools ?? []).find((tool) => tool.name === 'Read')!;
+    expect(isMergedReadTool(downgraded)).toBe(false);
+    expect(downgraded.description).toContain('Read a UTF-8 or UTF-16 text file');
+    expect(JSON.stringify(downgraded.parameters)).toContain('Path to a text file');
+
+    const out = await resolveTools({ image_in: false, video_in: false }, messages);
     expect(out.profile?.tools?.map((tool) => tool.name)).toEqual(['Read']);
     expect(out.profile?.tools?.find((tool) => tool.name === 'Read')?.description).toBe('read');
+    expect(out.content.messages).toEqual(mergedOut.content.messages);
     expect(out.content.messages).toEqual([
       {
         role: 'assistant',
