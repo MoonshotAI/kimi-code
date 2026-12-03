@@ -245,7 +245,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
       'button[role="switch"][aria-label="等待后台任务"]',
     )!;
     const readMediaMergedSwitch = document.querySelector<HTMLButtonElement>(
-      'button[role="switch"][aria-label="用 Read 读取媒体文件"]',
+      'button[role="switch"][aria-label="统一读取图片和视频"]',
     )!;
     const sessionMentionsSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="引用会话"]',
