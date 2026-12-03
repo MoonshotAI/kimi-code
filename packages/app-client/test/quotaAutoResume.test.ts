@@ -902,6 +902,7 @@ async function bootClient(opts: {
   stubStorage();
   let labEnabled = opts.enabled;
   let activeWorkspaceKey = 'personal';
+  let activeUserId = 'u1';
   vi.stubGlobal('WebSocket', function () {});
   vi.resetModules();
 
@@ -1067,7 +1068,7 @@ async function bootClient(opts: {
     getUserInfo: vi.fn(async () => ({
       kind: 'ok' as const,
       userInfo: {
-        userId: 'u1',
+        userId: activeUserId,
         nickname: 'Tester',
         status: 'active',
         region: 'mainland-cn',
@@ -1228,6 +1229,10 @@ async function bootClient(opts: {
     });
     handlers!.onAgentState?.(sid, 'main', agentState('idle'));
   };
+  const endLiveTurn = (sid: string, turn: ConversationTurnHeader) => {
+    handlers!.onConversation?.(sid, 'main', { type: 'turn.ended', turn });
+    handlers!.onAgentState?.(sid, 'main', agentState('idle'));
+  };
   const setAgentStatus = (sid: string, status: AppAgentState['status']) => {
     handlers!.onAgentState?.(sid, 'main', agentState(status));
   };
@@ -1253,6 +1258,9 @@ async function bootClient(opts: {
     setExternalWorkspaceKey: (key: string) => {
       activeWorkspaceKey = key;
     },
+    setExternalUserId: (id: string) => {
+      activeUserId = id;
+    },
     getUsage,
     remoteGetUsage,
     remoteListModels,
@@ -1273,6 +1281,7 @@ async function bootClient(opts: {
     cancelSession,
     startLiveTurn,
     failLiveTurn,
+    endLiveTurn,
     setAgentStatus,
     removeTurns,
     deleteSession,
@@ -2254,14 +2263,50 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
   });
 
-  it('records the consumed window when a queued auto-resume prompt had already started before abort', async () => {
+  it('does not abort a queued auto-resume prompt that had already started before abort', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
     h.submitPrompt.mockImplementationOnce(async (sid, input) => {
       h.startLiveTurn(sid, 't-launched-from-hold');
       return { promptId: input.promptId!, userMessageId: input.promptId!, status: 'queued' };
     });
-    h.abortPrompt.mockResolvedValueOnce({ aborted: false });
+    h.startLiveTurn('s1', 't-held');
+    h.failLiveTurn('s1', 't-held');
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(h.abortPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(
+      h.warningsStore.warnings.some((notice) => notice.title === 'conversation.quotaAutoResumeFailedTitle'),
+    ).toBe(false);
+  });
+
+  it('does not consume the reset window when withdrawing a queued auto-resume cancels its just-launched turn', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+    h.submitPrompt.mockImplementationOnce(async (_sid, input) => ({
+      promptId: input.promptId!,
+      userMessageId: input.promptId!,
+      status: 'queued',
+    }));
+    h.abortPrompt.mockImplementationOnce(async (sid) => {
+      h.startLiveTurn(sid, 't-cancelled-launch');
+      h.endLiveTurn(sid, {
+        turn_id: 't-cancelled-launch',
+        ordinal: 1,
+        kind: 'agent',
+        status: 'ended',
+        outcome: 'interrupted',
+        end_reason: 'user_cancelled',
+        started_at: new Date(BASE_MS + 60 * 60 * 1000 + 15_000).toISOString(),
+        ended_at: new Date(BASE_MS + 60 * 60 * 1000 + 15_001).toISOString(),
+        steps: [],
+      });
+      return { aborted: true };
+    });
     h.startLiveTurn('s1', 't-held');
     h.failLiveTurn('s1', 't-held');
     await flushAsync();
@@ -2269,11 +2314,14 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
     expect(h.submitPrompt).toHaveBeenCalledTimes(1);
     expect(h.abortPrompt).toHaveBeenCalledTimes(1);
-    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
     expect(
       h.warningsStore.warnings.some((notice) => notice.title === 'conversation.quotaAutoResumeFailedTitle'),
     ).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
   });
 
   it('skips auto-resume when /compact has started locally before the server compaction event arrives', async () => {
@@ -2457,6 +2505,68 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(
       h.warningsStore.warnings.some((notice) => notice.title === 'conversation.quotaAutoResumeFailedTitle'),
     ).toBe(false);
+  });
+
+  it('declines reconnect-replayed local quota failures whose failure-time identity was never pinned', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.setExternalUserId('u2');
+    h.pushTurnsPage('s1', [
+      {
+        turn_id: 't-unseen-local-replay',
+        ordinal: 0,
+        kind: 'agent',
+        status: 'ended',
+        outcome: 'failed',
+        started_at: new Date(BASE_MS - 30_000).toISOString(),
+        ended_at: new Date(BASE_MS).toISOString(),
+        steps: [],
+        error: QUOTA_403,
+      },
+    ]);
+    await flushAsync();
+    expect(h.getUsage).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it('cancels a reconnect-replayed local auto-resume when the host account changes in another window', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    await flushAsync();
+    h.startLiveTurn('s1', 't-local-replay');
+    h.setAgentStatus('s1', 'idle');
+    h.pushTurnsPage('s1', [
+      {
+        turn_id: 't-local-replay',
+        ordinal: 0,
+        kind: 'agent',
+        status: 'ended',
+        outcome: 'failed',
+        started_at: new Date(BASE_MS - 30_000).toISOString(),
+        ended_at: new Date(BASE_MS).toISOString(),
+        steps: [],
+        error: QUOTA_403,
+      },
+    ]);
+    await flushAsync();
+    expect(h.getUsage).toHaveBeenCalledTimes(1);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).not.toBeNull();
+
+    h.setExternalUserId('u2');
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
   });
 
   it('cancels a pending local auto-resume when the managed workspace switches locally or in another window', async () => {
@@ -2862,6 +2972,35 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     await flushAsync();
     expect(tabB.controller.hasPending()).toBe(false);
     expect(submitResume).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves a known shared resetAt when another tab falls back to polling and later closes', async () => {
+    const resetAt = new Date(BASE_MS + 3 * 60 * 60 * 1000).toISOString();
+    const { makeTab, submitResume } = windowRig(() => quotaOk({ limit5h: { usedRatio: 1, resetAt } }));
+    const tabA = makeTab('s1', 't1');
+    const tabB = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => ({ kind: 'error' as const, message: 'usage offline' }),
+      checkSessionReady: async () => true,
+      submitResume,
+      random: () => 0,
+    });
+
+    tabA.arm();
+    await flushAsync();
+    expect(storedPending()).toMatchObject({ sessionId: 's1', failedTurnId: 't1', resetAt });
+
+    tabB.handleTurnFailed('s1', 't1', QUOTA_403);
+    await flushAsync();
+    expect(storedPending()).toMatchObject({ sessionId: 's1', failedTurnId: 't1', resetAt });
+
+    await vi.advanceTimersByTimeAsync(3 * 60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitResume).toHaveBeenCalledTimes(1);
+    expect(submitResume.mock.calls[0]![0]).toBe('s1');
+    expect(submitResume.mock.calls[0]![1].resetAt).toBe(resetAt);
+    expect(storedPending()).toBeNull();
   });
 
   it('rechecks reservation revocation after the post-profile readiness await', async () => {

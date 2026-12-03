@@ -183,13 +183,23 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   readActiveReservation();
 
   function writeStoredReservation(task: PendingResume): boolean {
-    const record: QuotaAutoResumePendingRecord = {
-      sessionId: task.sessionId,
-      failedTurnId: task.failedTurnId,
-      resetAt: task.resetAt,
-      updatedAt: now(),
-      ...(task.recoveredAtMs !== undefined ? { recoveredAt: new Date(task.recoveredAtMs).toISOString() } : {}),
-    };
+    const existing = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
+    const keepKnownReset =
+      existing !== null &&
+      isSameReservation(existing, task.sessionId, task.failedTurnId) &&
+      existing.resetAt !== null &&
+      !isExpiredReservation(existing, now()) &&
+      task.resetAt === null &&
+      task.recoveredAtMs === undefined;
+    const record: QuotaAutoResumePendingRecord = keepKnownReset
+      ? existing
+      : {
+          sessionId: task.sessionId,
+          failedTurnId: task.failedTurnId,
+          resetAt: task.resetAt,
+          updatedAt: now(),
+          ...(task.recoveredAtMs !== undefined ? { recoveredAt: new Date(task.recoveredAtMs).toISOString() } : {}),
+        };
     safeSetJson(STORAGE_KEYS.quotaAutoResumePending, record);
     const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
     return stored !== null && isSameReservation(stored, task.sessionId, task.failedTurnId);
@@ -320,7 +330,33 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     if (pending === undefined) stopWatchdog();
   }
 
+  function adoptStoredSchedule(task: PendingResume): boolean {
+    const stored = readActiveReservation();
+    if (stored === null || !isSameReservation(stored, task.sessionId, task.failedTurnId) || stored.resetAt === null) {
+      return false;
+    }
+    const resetAtMs = parseResetMs(stored.resetAt);
+    if (resetAtMs === null || isConsumedWindow(resetAtMs)) {
+      dropPending(task);
+      return true;
+    }
+    if (stored.recoveredAt !== undefined) {
+      task.recoveredAtMs = parseResetMs(stored.recoveredAt) ?? undefined;
+    }
+    const currentNow = now();
+    if (currentNow >= resetAtMs && task.recoveredAtMs === undefined) {
+      task.recoveredAtMs = currentNow;
+    }
+    if (isExpired(task, currentNow)) {
+      dropPending(task);
+      return true;
+    }
+    scheduleAt(task, stored.resetAt, resetAtMs, Math.max(currentNow, resetAtMs) + jitterMs());
+    return true;
+  }
+
   function scheduleFallbackPoll(task: PendingResume): void {
+    if (adoptStoredSchedule(task)) return;
     if (now() - task.failedAt >= QUOTA_AUTO_RESUME_MAX_WAIT_MS) {
       dropPending(task);
       return;

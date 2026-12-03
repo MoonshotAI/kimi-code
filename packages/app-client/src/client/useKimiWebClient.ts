@@ -885,15 +885,15 @@ function hasLocalManagedAuthIdentityChanged(
   );
 }
 
-type RemoteQuotaResumeIdentity =
+type QuotaResumeIdentity =
   | { readonly kind: 'ok'; readonly userId: string; readonly workspaceKey: string }
   | { readonly kind: 'error'; readonly status: number | undefined }
   | { readonly kind: 'unknown' };
 
-const REMOTE_QUOTA_RESUME_PIN_LIMIT = 8;
-const remoteQuotaResumeIdentityPins = new Map<string, Promise<RemoteQuotaResumeIdentity | null>>();
+const QUOTA_RESUME_PIN_LIMIT = 8;
+const quotaResumeIdentityPins = new Map<string, Promise<QuotaResumeIdentity | null>>();
 
-async function fetchRemoteQuotaResumeIdentity(hostId: string): Promise<RemoteQuotaResumeIdentity> {
+async function fetchQuotaResumeIdentity(hostId: string | undefined): Promise<QuotaResumeIdentity> {
   const api = getDeviceApi(hostId);
   const info = await api.getUserInfo();
   if (info.kind !== 'ok') return { kind: 'error', status: info.status };
@@ -907,34 +907,32 @@ async function fetchRemoteQuotaResumeIdentity(hostId: string): Promise<RemoteQuo
   };
 }
 
-function remoteQuotaResumePinKey(sessionId: string, failedTurnId: string): string {
+function quotaResumePinKey(sessionId: string, failedTurnId: string): string {
   return `${sessionId}:${failedTurnId}`;
 }
 
-function pinRemoteQuotaResumeIdentity(sessionId: string, failedTurnId: string): void {
+function pinQuotaResumeIdentity(sessionId: string, failedTurnId: string): void {
   const hostId = chatHostId(sessionId);
-  if (hostId === undefined) return;
-  const key = remoteQuotaResumePinKey(sessionId, failedTurnId);
-  remoteQuotaResumeIdentityPins.delete(key);
-  remoteQuotaResumeIdentityPins.set(
+  const key = quotaResumePinKey(sessionId, failedTurnId);
+  quotaResumeIdentityPins.delete(key);
+  quotaResumeIdentityPins.set(
     key,
-    fetchRemoteQuotaResumeIdentity(hostId).catch((): RemoteQuotaResumeIdentity => ({ kind: 'unknown' })),
+    fetchQuotaResumeIdentity(hostId).catch((): QuotaResumeIdentity => ({ kind: 'unknown' })),
   );
-  if (remoteQuotaResumeIdentityPins.size > REMOTE_QUOTA_RESUME_PIN_LIMIT) {
-    const oldest = remoteQuotaResumeIdentityPins.keys().next().value;
-    if (oldest !== undefined) remoteQuotaResumeIdentityPins.delete(oldest);
+  if (quotaResumeIdentityPins.size > QUOTA_RESUME_PIN_LIMIT) {
+    const oldest = quotaResumeIdentityPins.keys().next().value;
+    if (oldest !== undefined) quotaResumeIdentityPins.delete(oldest);
   }
 }
 
-async function hasRemoteQuotaResumeIdentityChanged(sessionId: string, failedTurnId: string): Promise<boolean> {
+async function hasQuotaResumeIdentityChanged(sessionId: string, failedTurnId: string): Promise<boolean> {
   const hostId = chatHostId(sessionId);
-  if (hostId === undefined) return false;
-  const pin = remoteQuotaResumeIdentityPins.get(remoteQuotaResumePinKey(sessionId, failedTurnId));
+  const pin = quotaResumeIdentityPins.get(quotaResumePinKey(sessionId, failedTurnId));
   const pinned = pin === undefined ? null : await pin;
   if (pinned === null) return true;
-  const current = await fetchRemoteQuotaResumeIdentity(hostId);
+  const current = await fetchQuotaResumeIdentity(hostId);
   if (pinned.kind === 'unknown' || current.kind === 'unknown') {
-    throw new Error('Failed to snapshot remote account identity for quota auto-resume');
+    throw new Error('Failed to snapshot account identity for quota auto-resume');
   }
   if (pinned.kind === 'ok') {
     return (
@@ -948,12 +946,7 @@ async function hasRemoteQuotaResumeIdentityChanged(sessionId: string, failedTurn
 
 async function canAutoResumeSession(sessionId: string, failedTurnId: string): Promise<boolean> {
   if (sessionBusyForAutoResume(sessionId)) return false;
-  if (chatHostId(sessionId) === undefined && localManagedAuthIdentity.value !== null) {
-    const identityBefore = localManagedAuthIdentity.value;
-    await authStore().reloadManagedWorkspaces({ silent: true });
-    if (hasLocalManagedAuthIdentityChanged(identityBefore, localManagedAuthIdentity.value)) return false;
-  }
-  if (await hasRemoteQuotaResumeIdentityChanged(sessionId, failedTurnId)) return false;
+  if (await hasQuotaResumeIdentityChanged(sessionId, failedTurnId)) return false;
   if (!(await isManagedKimiSessionOnOwningHost(sessionId))) return false;
   const session = rawState.sessions.find((s) => s.id === sessionId);
   if (session === undefined) return false;
@@ -977,10 +970,20 @@ async function confirmQuotaAutoResumeStarted(sessionId: string, failedTurnId: st
   return latest.status !== 'ended' || latest.outcome !== 'failed';
 }
 
-const autoResumeSubmittingSessions = new Set<string>();
+type AutoResumeSubmitState = {
+  withdrawing: boolean;
+  launchedTurnId: string | undefined;
+  settledLaunch: ConversationTurnHeader | undefined;
+};
+
+const autoResumeSubmitStates = new Map<string, AutoResumeSubmitState>();
+
+function isCancelledAutoResumeTurn(turn: ConversationTurnHeader): boolean {
+  return turn.end_reason === 'user_cancelled' || turn.end_reason === 'aborted';
+}
 
 function cancelQuotaAutoResumeForTurnActivity(sessionId: string): void {
-  if (!autoResumeSubmittingSessions.has(sessionId)) quotaAutoResumeController.cancelSession(sessionId);
+  if (!autoResumeSubmitStates.has(sessionId)) quotaAutoResumeController.cancelSession(sessionId);
 }
 
 async function submitQuotaAutoResume(
@@ -997,7 +1000,12 @@ async function submitQuotaAutoResume(
   if (options?.isCancelled?.() === true || !quotaAutoResumeEnabled.value || sessionBusyForAutoResume(sessionId)) {
     return false;
   }
-  autoResumeSubmittingSessions.add(sessionId);
+  const submitState: AutoResumeSubmitState = {
+    withdrawing: false,
+    launchedTurnId: undefined,
+    settledLaunch: undefined,
+  };
+  autoResumeSubmitStates.set(sessionId, submitState);
   try {
     const result = await getClientApi().submitPrompt(sessionId, {
       promptId: input.promptId,
@@ -1008,17 +1016,39 @@ async function submitQuotaAutoResume(
       throw new QuotaAutoResumeTerminalError(`Quota auto-resume prompt ${result.status}`);
     }
     if (result.status === 'queued') {
+      if (
+        submitState.launchedTurnId !== undefined ||
+        (await confirmQuotaAutoResumeStarted(sessionId, input.turnId))
+      ) {
+        return true;
+      }
+      submitState.withdrawing = true;
       const withdrawn = await getClientApi()
         .abortPrompt(sessionId, input.promptId)
         .then((res) => res.aborted)
         .catch(() => false);
-      if (await confirmQuotaAutoResumeStarted(sessionId, input.turnId)) return true;
-      if (!withdrawn) throw new Error('Failed to withdraw queued quota auto-resume prompt');
+      if (submitState.launchedTurnId !== undefined) {
+        const settled = submitState.settledLaunch;
+        if (settled !== undefined && settled.status === 'ended' && !isCancelledAutoResumeTurn(settled)) {
+          return true;
+        }
+        if (withdrawn || settled !== undefined) return false;
+        return await confirmQuotaAutoResumeStarted(sessionId, input.turnId);
+      }
+      if (!withdrawn) {
+        if (await confirmQuotaAutoResumeStarted(sessionId, input.turnId)) return true;
+        throw new Error('Failed to withdraw queued quota auto-resume prompt');
+      }
+      const page = await getClientApi().getAgentTurns(sessionId, MAIN_AGENT_ID, { pageSize: 1 });
+      const latest = page.turns.at(-1);
+      if (latest !== undefined && latest.turn_id !== input.turnId) {
+        return !isCancelledAutoResumeTurn(latest);
+      }
       return false;
     }
     return true;
   } finally {
-    autoResumeSubmittingSessions.delete(sessionId);
+    autoResumeSubmitStates.delete(sessionId);
   }
 }
 
@@ -1054,7 +1084,7 @@ watch(quotaAutoResumeEnabled, (on) => {
     return;
   }
   quotaAutoResumeController.clearAll();
-  remoteQuotaResumeIdentityPins.clear();
+  quotaResumeIdentityPins.clear();
   mainConversations.trim();
 });
 
@@ -2281,8 +2311,17 @@ function onMainTurnsRemoved(entry: ConversationEntry, turnIds: readonly string[]
 }
 
 function onMainTurnStarted(entry: ConversationEntry, turn: ConversationTurn): void {
-  if (autoResumeSubmittingSessions.has(entry.sessionId)) {
-    quotaAutoResumeController.markTurnStarted(entry.sessionId);
+  if (
+    quotaAutoResumeEnabled.value &&
+    chatHostId(entry.sessionId) === undefined &&
+    isManagedKimiSessionModelLoaded(entry.sessionId)
+  ) {
+    pinQuotaResumeIdentity(entry.sessionId, turn.turn_id);
+  }
+  const submitState = autoResumeSubmitStates.get(entry.sessionId);
+  if (submitState !== undefined) {
+    submitState.launchedTurnId = turn.turn_id;
+    if (!submitState.withdrawing) quotaAutoResumeController.markTurnStarted(entry.sessionId);
   } else {
     quotaAutoResumeController.cancelSession(entry.sessionId);
   }
@@ -2301,6 +2340,10 @@ function settleMainTurnEnd(
   options?: { readonly replayed?: boolean },
 ): void {
   const sessionId = entry.sessionId;
+  const submitState = autoResumeSubmitStates.get(sessionId);
+  if (submitState?.withdrawing === true && submitState.launchedTurnId === turn.turn_id) {
+    submitState.settledLaunch = turn;
+  }
   promptStore().settleContinueTurnStart(sessionId);
   turnPhasesOf(entry).set(turn.turn_id, 'settled');
   pruneEchoedPrompts(sessionId);
@@ -2315,12 +2358,14 @@ function settleMainTurnEnd(
     turn.end_reason !== 'user_cancelled' &&
     turn.end_reason !== 'aborted'
   ) {
-    const provableRemoteIdentity = options?.replayed !== true || chatHostId(sessionId) === undefined;
+    const pinKey = quotaResumePinKey(sessionId, turn.turn_id);
+    const provableIdentity = options?.replayed !== true || quotaResumeIdentityPins.has(pinKey);
     if (
-      provableRemoteIdentity &&
-      quotaAutoResumeController.handleTurnFailed(sessionId, turn.turn_id, turn.error, turn.ended_at)
+      provableIdentity &&
+      quotaAutoResumeController.handleTurnFailed(sessionId, turn.turn_id, turn.error, turn.ended_at) &&
+      !quotaResumeIdentityPins.has(pinKey)
     ) {
-      pinRemoteQuotaResumeIdentity(sessionId, turn.turn_id);
+      pinQuotaResumeIdentity(sessionId, turn.turn_id);
     }
   } else {
     cancelQuotaAutoResumeForTurnActivity(sessionId);
