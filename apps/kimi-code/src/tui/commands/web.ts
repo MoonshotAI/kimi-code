@@ -126,7 +126,9 @@ function startNewServerAfterExit(host: SlashCommandHost, sessionId: string): voi
         onReady: (origin) => {
           const token = tryResolveServerToken(getDataDir());
           const url = webSessionUrl(origin, sessionId, token);
-          process.stdout.write(formatReadyBanner(origin, options.host, { token }));
+          process.stdout.write(
+            formatReadyBanner(origin, options.host, { token, allowedHosts: options.allowedHosts }),
+          );
           process.stdout.write(`\n  ${sessionLine(url)}\n`);
           openUrl(url);
         },
