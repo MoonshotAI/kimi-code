@@ -26,6 +26,7 @@ import type { ILogService } from '#/_base/log/log';
 import { ISessionUsageService } from '#/session/usage/sessionUsage';
 import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
 import { SessionRequestAttributionService } from '#/session/requestAttribution/requestAttributionService';
+import { resolveEndpoint } from '@moonshot-ai/core/llm/endpoint';
 import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import { createStructureRecovery, createStructureResolver } from '#/agent/loop/projectionPolicy';
 import { AgentLoopProjector } from '#/agent/loop/projector';
@@ -3155,6 +3156,54 @@ describe('AgentMediaResolverService restored and rejected media', () => {
     expect(firstPart(await resolveMedia(serviceWith(blobs), messages, routed({ ...envB })))).toEqual(inlinePart);
   });
 
+  it('scopes media rejections by the same canonical mixed-case headers sent on the wire', async () => {
+    const blobs = blobStore();
+    const messages = [imageMessage(PNG_DATA_URL)];
+    const inlinePart = { type: 'image_url', imageUrl: { url: PNG_DATA_URL } };
+    const strippedPart = { type: 'text', text: mediaPlaceholderText('image', 'stripped') };
+    const routed = (
+      headers: Record<string, string>,
+      credentialHeaders: Record<string, string> = { 'x-tenant': 'credential' },
+    ) => requester({
+      baseUrl: 'https://gateway.test/v1',
+      headers,
+      credentialProvider: {
+        resolve: async () => ({ apiKey: 'sk-shared', headers: credentialHeaders }),
+      },
+    });
+
+    const overridden = routed({ 'X-Tenant': 'cluster-a' });
+    const sameWire = routed({ 'x-tenant': ' credential ' }, {});
+    const otherCredential = routed({ 'X-Tenant': 'cluster-a' }, { 'X-Tenant': 'other' });
+    const unoverriddenB = routed({ 'X-Tenant': 'cluster-b' }, {});
+    expect((await resolveEndpoint(overridden.model.endpoint)).headers).toEqual({ 'x-tenant': 'credential' });
+    vi.stubEnv('KIMI_CODE_CUSTOM_HEADERS', 'X-Tenant: env-a');
+    const outbound = resolveOutboundHeaders('custom', { 'x-tenant': 'credential' }, { headers: {}, thirdPartyHeaders: {} });
+    vi.unstubAllEnvs();
+    expect(outbound).toEqual({ 'x-tenant': 'credential' });
+
+    await serviceWith(blobs).persistRejectedMedia(messages, overridden.model);
+    expect(firstPart(await resolveMedia(serviceWith(blobs), messages, sameWire))).toEqual(strippedPart);
+    expect(firstPart(await resolveMedia(serviceWith(blobs), messages, otherCredential))).toEqual(inlinePart);
+    expect(firstPart(await resolveMedia(serviceWith(blobs), messages, unoverriddenB))).toEqual(inlinePart);
+
+    vi.stubEnv('KIMI_CODE_CUSTOM_HEADERS', 'X-Tenant: env-a');
+    const envA = resolveOutboundHeaders('custom', undefined, { headers: {}, thirdPartyHeaders: {} });
+    vi.stubEnv('KIMI_CODE_CUSTOM_HEADERS', 'X-Tenant: env-b');
+    const envB = resolveOutboundHeaders('custom', undefined, { headers: {}, thirdPartyHeaders: {} });
+    vi.unstubAllEnvs();
+    await serviceWith(blobs).persistRejectedMedia(messages, requester({
+      baseUrl: 'https://gateway.test/v1',
+      headers: envA,
+      credentialProvider: createStaticCredentialProvider('sk-shared'),
+    }).model);
+    expect(firstPart(await resolveMedia(serviceWith(blobs), messages, requester({
+      baseUrl: 'https://gateway.test/v1',
+      headers: envB,
+      credentialProvider: createStaticCredentialProvider('sk-shared'),
+    })))).toEqual(inlinePart);
+  });
+
   it('scopes inline-only upload markers and cached uploads by effective outbound routing headers', async () => {
     const blobs = blobStore();
     const files = new Map([
@@ -3212,6 +3261,43 @@ describe('AgentMediaResolverService restored and rejected media', () => {
     const stillInlineA = await serviceWith(blobs, files).resolve(messages, fileOnlyRequest(sameAsA), new AbortController().signal);
     expect(stillInlineA[0]!.content[0]!.type).toBe('text');
     expect(stillInlineA[1]!.content[0]!.type).toBe('text');
+  });
+
+  it('scopes cached uploads and inline-only markers by canonical mixed-case routing headers', async () => {
+    const blobs = blobStore();
+    const files = new Map([['img', { name: 'pic.png', bytes: PNG_BYTES }]]);
+    const messages = [imageMessage(buildKimiFileUrl('img'))];
+    const routed = (
+      endpointHeaders: Record<string, string>,
+      credentialHeaders: Record<string, string>,
+      uploadImage: () => Promise<ImageURLPart>,
+    ) => fileOnlyRequest(requester({
+      baseUrl: 'https://gateway.test/v1',
+      headers: endpointHeaders,
+      credentialProvider: {
+        resolve: async () => ({ apiKey: 'sk-shared', headers: credentialHeaders }),
+      },
+      uploadImage,
+      hasFailed: async () => false,
+    }));
+    const reqA = routed({ 'X-Tenant': 'cluster-a' }, { 'x-tenant': 'credential' }, async () => msImagePart('img-a'));
+    const serviceA = serviceWith(blobs, files);
+    const signalA = new AbortController().signal;
+    const resolvedA = await serviceA.resolve(messages, reqA, signalA);
+    expect(resolvedA[0]!.content[0]).toEqual(msImagePart('img-a'));
+    expect(await serviceA.recoverFailedUploads(resolvedA, reqA, signalA, true)).toBe(true);
+    await serviceA.commitInlineOnlyUploads(signalA);
+    await drainMediaMarkerWrites();
+
+    const uploadB = vi.fn(async (): Promise<ImageURLPart> => msImagePart('img-b'));
+    const reqB = routed({ 'X-Tenant': 'cluster-a' }, { 'X-Tenant': 'other' }, uploadB);
+    const resolvedB = await serviceWith(blobs, files).resolve(messages, reqB, new AbortController().signal);
+    expect(resolvedB[0]!.content[0]).toEqual(msImagePart('img-b'));
+    expect(uploadB).toHaveBeenCalledTimes(1);
+
+    const sameWireA = routed({ 'x-tenant': ' credential ' }, {}, async () => msImagePart('img-a'));
+    const stillInlineA = await serviceWith(blobs, files).resolve(messages, sameWireA, new AbortController().signal);
+    expect(stillInlineA[0]!.content[0]!.type).toBe('text');
   });
 
   it('scopes inline-only upload markers by content versus tool_result position', async () => {

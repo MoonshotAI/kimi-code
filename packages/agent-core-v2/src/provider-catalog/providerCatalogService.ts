@@ -43,6 +43,7 @@ import {
   type InitializedLlmRequester,
   type InitializedLlmRequestPart,
 } from '@moonshot-ai/core/llm/requester';
+import { mergeHeaders } from '@moonshot-ai/core/llm/endpoint';
 import { createLlmHeadersTimeoutFetch } from '@moonshot-ai/core/llm/transport/headers-timeout';
 import {
   createLlmRequesterExecution,
@@ -842,7 +843,7 @@ export function resolveOutboundHeaders(
     providerType !== undefined &&
     getProviderDefinition(providerType)?.hostHeaders === 'full';
   const hostLayer = forwardsAll ? host.headers : host.thirdPartyHeaders;
-  return { ...parseKimiCodeCustomHeaders(), ...hostLayer, ...customHeaders };
+  return mergeHeaders(parseKimiCodeCustomHeaders(), hostLayer, customHeaders) ?? {};
 }
 
 function resolveModelCapabilities(

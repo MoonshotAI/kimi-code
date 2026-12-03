@@ -69,4 +69,23 @@ describe('LLM endpoint resolution', () => {
     expect(mergeHeaders(undefined, {}, { 'x-test': '1' })).toEqual({ 'x-test': '1' });
     expect(mergeHeaders(undefined, {})).toBeUndefined();
   });
+
+  it('normalizes mixed-case header names so later layers override earlier ones on every transport', async () => {
+    const endpoint = await resolveEndpoint({
+      baseUrl: 'https://example.test/v1',
+      headers: { 'X-Tenant': 'cluster-a', 'x-env-only': ' kept ' },
+      credentials: {
+        resolve: () => ({
+          apiKey: 'key-1',
+          headers: { 'x-tenant': ' credential ' },
+        }),
+      },
+    });
+    expect(endpoint.headers).toEqual({
+      'x-tenant': ' credential ',
+      'x-env-only': ' kept ',
+    });
+    expect(mergeHeaders({ 'X-Tenant': 'cluster-a', 'x-tenant': 'custom' }, { 'X-TENANT': 'credential' }))
+      .toEqual({ 'X-TENANT': 'credential' });
+  });
 });

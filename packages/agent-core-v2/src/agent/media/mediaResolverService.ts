@@ -26,7 +26,7 @@ import {
   type Message,
   type VideoURLPart,
 } from '@moonshot-ai/core/llm/message';
-import { headerValue } from '@moonshot-ai/core/llm/endpoint';
+import { headerValue, mergeHeaders } from '@moonshot-ai/core/llm/endpoint';
 import { inlineMediaOf, mediaFileIdOf, mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
 import {
   capabilityAccepts,
@@ -1163,17 +1163,13 @@ function routingHeadersHash(
   endpointHeaders: Readonly<Record<string, string>> | undefined,
   credentialHeaders: Readonly<Record<string, string>> | undefined,
 ): string {
-  const normalized = new Map<string, string>();
-  for (const headers of [endpointHeaders, credentialHeaders]) {
-    if (headers === undefined) continue;
-    for (const [name, value] of Object.entries(headers)) {
-      const lower = name.trim().toLowerCase();
-      if (lower.length === 0 || lower === 'authorization') continue;
-      normalized.set(lower, value.trim());
-    }
-  }
-  if (normalized.size === 0) return '';
-  const canonical = [...normalized.entries()].toSorted(([a], [b]) => a.localeCompare(b));
+  const merged = mergeHeaders(endpointHeaders, credentialHeaders);
+  if (merged === undefined) return '';
+  const canonical = Object.entries(merged)
+    .map(([name, value]) => [name.toLowerCase(), value.trim()] as const)
+    .filter(([name]) => name !== 'authorization')
+    .toSorted(([a], [b]) => a.localeCompare(b));
+  if (canonical.length === 0) return '';
   return createHash('sha256').update(JSON.stringify(canonical)).digest('hex').slice(0, 16);
 }
 
