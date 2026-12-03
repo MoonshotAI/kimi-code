@@ -24,6 +24,18 @@ const visionTest = scenarioTest({
   },
 });
 
+function isMainTurnEnd(frame: Record<string, unknown>, sessionId: string): boolean {
+  return frame['type'] === 'turn.ended' && frame['session_id'] === sessionId;
+}
+
+function turnContinuation(frame: Record<string, unknown>): unknown {
+  return (frame['turn'] as { readonly continuation?: unknown } | undefined)?.continuation;
+}
+
+function turnEndHasContinuation(frame: Record<string, unknown>, sessionId: string, continuation: string): boolean {
+  return isMainTurnEnd(frame, sessionId) && turnContinuation(frame) === continuation;
+}
+
 describe('conversation over KAP', () => {
   test('streams a reply live and persists the same turns', async ({ kap, model }) => {
     model.script(think('pondering', say(['Hel', 'lo'])));
@@ -33,11 +45,13 @@ describe('conversation over KAP', () => {
 
     await kap.prompt(session.id, 'hi');
     await kap.waitIdle(session.id);
-    await socket.waitFor((frame) => frame.type === 'turn.ended' && frame['session_id'] === session.id);
+    const turnEnd = await socket.waitFor((frame) => frame.type === 'turn.ended' && frame['session_id'] === session.id);
 
     const persisted = await kap.turns(session.id);
     expect(socket.turns(session.id)).toEqual(persisted);
     expect(persisted).toHaveLength(1);
+    expect(persisted[0]).toMatchObject({ status: 'ended', outcome: 'completed', continuation: 'none' });
+    expect(turnContinuation(turnEnd)).toBe('none');
     expect(persisted[0]?.items.map((item) => [item.type, item['text']])).toEqual([
       ['user_message', 'hi'],
       ['reasoning', 'pondering'],
@@ -107,7 +121,9 @@ describe('conversation over KAP', () => {
 
   test('queues a prompt sent while the model is still replying', async ({ kap, model }) => {
     model.script(held('first-reply', say('first answer')), say('second answer'));
+    const socket = await kap.connect();
     const session = await kap.createSession();
+    await socket.subscribe(session.id);
 
     await kap.prompt(session.id, 'one');
     await model.hold('first-reply').reached();
@@ -115,9 +131,16 @@ describe('conversation over KAP', () => {
     expect(queued.status).toBe('queued');
     model.hold('first-reply').release();
     await kap.waitIdle(session.id);
+    await socket.waitFor((frame) => turnEndHasContinuation(frame, session.id, 'none'));
 
     expect(model.request(1)).toMatchObject({ firstUserText: 'one', userTextsSinceReply: ['two'] });
     const turns = await kap.turns(session.id);
+    expect(turns.map((turn) => turn['continuation'])).toEqual(['turn', 'none']);
+    expect(
+      socket.conversation(session.id)
+        .filter((frame) => isMainTurnEnd(frame, session.id))
+        .map((frame) => turnContinuation(frame)),
+    ).toEqual(['turn', 'none']);
     expect(turns.map((turn) => turn.items.filter((item) => item.type === 'assistant_message').map((item) => item['text']))).toEqual([
       ['first answer'],
       ['second answer'],
