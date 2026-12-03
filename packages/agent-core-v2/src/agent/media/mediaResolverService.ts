@@ -118,6 +118,7 @@ interface UploadCoords {
   readonly cacheKey: string;
   readonly modelKey: string;
   readonly persistent: boolean;
+  readonly position: MediaPosition;
   readonly modelScoped?: boolean;
 }
 
@@ -127,15 +128,14 @@ interface TentativeInlineOnlyUpload {
 }
 
 function inlineOnlyUploadKey(coords: UploadCoords, modelScoped = coords.modelScoped === true): string {
-  return modelScoped
-    ? `${coords.scope}\0${coords.cacheKey}\0model\0${coords.modelKey}`
-    : `${coords.scope}\0${coords.cacheKey}`;
+  const base = `${coords.scope}\0${coords.cacheKey}\0${coords.position}`;
+  return modelScoped ? `${base}\0model\0${coords.modelKey}` : base;
 }
 
 function inlineOnlyUploadBlobKey(coords: UploadCoords, modelScoped = coords.modelScoped === true): string {
   return blobKey(modelScoped
-    ? `inline-only-model\0${coords.cacheKey}\0${coords.modelKey}`
-    : `inline-only\0${coords.cacheKey}`);
+    ? `inline-only-model\0${coords.cacheKey}\0${coords.position}\0${coords.modelKey}`
+    : `inline-only\0${coords.cacheKey}\0${coords.position}`);
 }
 
 interface MediaSourceRef extends DaemonFileRef {
@@ -768,12 +768,13 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       if (memoed !== undefined) return memoed;
       return this.resolveImageUncached(ref, label, model, request, inlineKey, undefined, support, signal);
     }
-    const accountHash = await accountHashFor(model);
+    const accountScope = await uploadAccountScopeFor(model);
     const coords: UploadCoords = {
       scope: IMAGE_CACHE_SCOPE,
-      cacheKey: `${inlineKey}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${accountHash ?? randomUUID()}`,
+      cacheKey: `${inlineKey}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${accountScope ?? randomUUID()}`,
       modelKey: model.spec.name,
-      persistent: accountHash !== undefined,
+      persistent: accountScope !== undefined,
+      position,
     };
     if (await this.isUploadInlineOnly(coords, signal)) {
       const memoed = this.memoedImage(inlineKey, model.providerType, support);
@@ -952,14 +953,15 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     if ('unsupported' in check) return check.unsupported;
     const { support, model, providerKey, uploadSupported } = check;
     const uploadable = uploadSupported && supportsLlmUpload(request, 'video');
-    const accountHash = uploadable ? await accountHashFor(model) : undefined;
+    const accountScope = uploadable ? await uploadAccountScopeFor(model) : undefined;
     const coords: UploadCoords = {
       scope: VIDEO_CACHE_SCOPE,
       cacheKey: uploadable
-        ? `${ref.fileId}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${accountHash ?? randomUUID()}`
+        ? `${ref.fileId}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${accountScope ?? randomUUID()}`
         : `${ref.fileId}\0${providerKey}\0${model.protocol}\0${support.sources.join(',')}`,
       modelKey: model.spec.name,
-      persistent: uploadable && accountHash !== undefined,
+      persistent: uploadable && accountScope !== undefined,
+      position,
     };
     const uploadCache = uploadable && !(await this.isUploadInlineOnly(coords, signal));
 
@@ -1129,7 +1131,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   }
 }
 
-async function accountHashFor(model: RequestModel): Promise<string | undefined> {
+async function uploadAccountScopeFor(model: RequestModel): Promise<string | undefined> {
   let credential: LlmCredential | undefined;
   if (model.endpoint.credentials !== undefined) {
     try {
@@ -1138,7 +1140,9 @@ async function accountHashFor(model: RequestModel): Promise<string | undefined> 
       return undefined;
     }
   }
-  return accountHashOf(model, credential);
+  const accountHash = accountHashOf(model, credential);
+  const routingHash = routingHeadersHash(model.endpoint.headers, credential?.headers);
+  return routingHash.length > 0 ? `${accountHash}\0${routingHash}` : accountHash;
 }
 
 function accountHashOf(model: RequestModel, credential: LlmCredential | undefined): string {

@@ -93,6 +93,7 @@ export function registerAgentMediaTools(policy: PolicyRegistry): () => void {
 }
 
 export const MEDIA_UPLOAD_FAILED = 'media-upload-failed';
+const MAX_UPLOAD_RECOVERY_PASSES = 2;
 
 function isUploadedMediaRequestError(error: LlmErrorMessage, rawError: unknown): boolean {
   if (error.kind !== 'status' || error.statusCode !== 400) return false;
@@ -112,7 +113,8 @@ export function registerAgentMediaPolicy(
   service: IAgentMediaResolverService,
 ): () => void {
   const degradeRecovery = createMediaDegradeRecovery();
-  const checkedUploadRuns = new WeakSet<AbortSignal>();
+  const uploadRecoveryPasses = new WeakMap<AbortSignal, number>();
+  let unscopedUploadRecoveryPasses = 0;
   const removeResolver = policy.addResolver({
     id: 'agent-media',
     resolve: async (current, control) => {
@@ -128,21 +130,28 @@ export function registerAgentMediaPolicy(
   });
   const removeRecovery = policy.addRecovery({
     propose: async (ctx) => {
-      const alreadyChecked = ctx.signal !== undefined && checkedUploadRuns.has(ctx.signal);
       const genericBadRequest = isGenericMediaBadRequest(ctx.error, ctx.rawError);
+      const passes =
+        ctx.signal === undefined
+          ? unscopedUploadRecoveryPasses
+          : (uploadRecoveryPasses.get(ctx.signal) ?? 0);
+      const canRecoverUploads =
+        passes === 0 || (genericBadRequest && passes < MAX_UPLOAD_RECOVERY_PASSES);
       if (
-        !alreadyChecked &&
-        !ctx.appliedRecoveries.some(({ strategy }) => strategy === MEDIA_UPLOAD_FAILED) &&
+        canRecoverUploads &&
         ctx.resolvedRequest !== undefined &&
         (genericBadRequest || isUploadedMediaRequestError(ctx.error, ctx.rawError))
       ) {
-        if (ctx.signal !== undefined) checkedUploadRuns.add(ctx.signal);
-        if (await service.recoverFailedUploads(
-          ctx.resolvedRequest.content.messages,
-          ctx.resolvedRequest,
-          ctx.signal,
-          genericBadRequest,
-        )) {
+        if (ctx.signal === undefined) unscopedUploadRecoveryPasses += 1;
+        else uploadRecoveryPasses.set(ctx.signal, passes + 1);
+        if (
+          await service.recoverFailedUploads(
+            ctx.resolvedRequest.content.messages,
+            ctx.resolvedRequest,
+            ctx.signal,
+            genericBadRequest,
+          )
+        ) {
           return { strategy: MEDIA_UPLOAD_FAILED, action: 'retry' };
         }
       }
