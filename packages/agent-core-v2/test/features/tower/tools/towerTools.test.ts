@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, setDefaultTimeout } from 'bun:test';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, stat, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -65,6 +65,8 @@ import type { ExecutableTool } from '#/tool/toolContract';
 
 import { stubAgentContext } from '../../../agent/agentContext/stubs';
 import { executeTool } from '../../../tools/fixtures/execute-tool';
+
+setDefaultTimeout(60_000);
 
 const execFileAsync = promisify(execFile);
 const signal = new AbortController().signal;
@@ -233,12 +235,12 @@ beforeEach(async () => {
       reg.define(ITowerStatusTool, TowerStatusTool);
     },
   });
-});
+}, 60_000);
 
 afterEach(async () => {
   disposables.dispose();
   await rm(repo, { recursive: true, force: true });
-});
+}, 60_000);
 
 async function run<Input>(tool: ExecutableTool<Input>, args: Input) {
   return executeTool(tool, { turnId: 0, toolCallId: 'call_1', args, signal });

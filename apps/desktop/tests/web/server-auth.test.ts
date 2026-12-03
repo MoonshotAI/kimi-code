@@ -59,6 +59,12 @@ async function loadAuth() {
   return import('@moonshot-ai/app-core/lib');
 }
 
+// The first dynamic import of the app-core lib graph pays for its transform.
+// Warm it at module scope, where collection is not time-boxed, so the desktop
+// suite's 1s per-test budget does not cover that work; every test still
+// re-imports through vi.resetModules() and pays only module evaluation.
+await import('@moonshot-ai/app-core/lib');
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
