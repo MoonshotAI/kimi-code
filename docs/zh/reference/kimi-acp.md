@@ -10,7 +10,7 @@ kimi acp
 
 客户端关闭 stdin 时命令退出。收到 `SIGINT`、`SIGTERM` 或 `SIGHUP` 时，命令会关闭会话以及它拉起的 MCP 服务和命令，然后以 `128` 加信号编号的退出码退出（例如 `SIGTERM` 为 `143`），最多等 8 秒。再收到一次信号会立即退出，这些进程同样会被结束。
 
-Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截后续跑、执行定时任务），`kimi acp` 会通过 `session/update` 把回复和工具调用发送给 IDE，即使上一次 `session/prompt` 已经结束。这时提交新消息会收到 `turn.agent_busy`，可以等这个回合结束后重发。
+Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截后续跑、执行定时任务），`kimi acp` 会通过 `session/update` 把回复和工具调用发送给 IDE，即使上一次 `session/prompt` 已经结束。没有进行中的 `session/prompt` 时，发送 `session/cancel` 会停止该回合。这时提交新消息会先取消该回合，等它结束后再启动新回合；只有另一个 `session/prompt` 仍在进行时才会返回 `turn.agent_busy`。通过 `session/load` 或 `session/resume` 重新挂接会话不会中断引擎自起的回合。
 
 ::: tip 谁会调用它？
 你通常不需要手动跑 `kimi acp`——这个命令是给 IDE 的子进程入口准备的。IDE 端的配置见[在 IDE 中使用](../customization/ides.md)。

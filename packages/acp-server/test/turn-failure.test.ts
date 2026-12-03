@@ -17,6 +17,7 @@ import { describe, expect, test as base, vi } from 'vitest';
 import { retryingToSessionUpdate } from '../src/events-map';
 import { AcpSession } from '../src/session';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
+import { solidPngBase64 } from './_helpers/png';
 
 useNetworkGuard();
 type Fixtures = HomeFixtures & ModelFixtures;
@@ -313,6 +314,125 @@ describe('engine-started turns between editor prompts', () => {
       expect(model.requests('main')).toHaveLength(4);
     });
   });
+
+  test('preserves a goal continuation turn across session/resume and lets the resumed session cancel it', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(
+      call('CreateGoal', { objective: 'Monitor the build until it passes.' }, { id: 'create_goal' }),
+      say('Goal started.'),
+      held('goal_poll', say('Checking the build again.')),
+      say('Stopped polling.'),
+    );
+
+    await inAcpSession({ model, testHome }, { defaultPermissionMode: 'auto' }, async (client, sessionId) => {
+      expect(await promptAnswer(client, sessionId, 'Monitor the build.')).toEqual({
+        result: { stopReason: 'end_turn' },
+      });
+      await model.hold('goal_poll').reached();
+      expect(goalStatus(client, sessionId)).toBe('active');
+
+      await client.send('session/resume', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+      expect(model.requests('main')[2]?.state).toBe('held');
+      expect(goalStatus(client, sessionId)).toBe('active');
+
+      client.notify('session/cancel', { sessionId });
+      await expect.poll(() => model.requests('main')[2]?.state).toBe('aborted');
+      await expect.poll(() => goalStatus(client, sessionId)).toBe('paused');
+      expect(model.requests('main')).toHaveLength(3);
+
+      expect(await promptAnswer(client, sessionId, 'Report status.')).toEqual({
+        result: { stopReason: 'end_turn' },
+      });
+      expect(agentText(client, sessionId)).toBe('Goal started.Stopped polling.');
+      expect(model.requests('main')).toHaveLength(4);
+    });
+  });
+
+  test('keeps a goal continuation turn running when cancel aborts image prompt preparation', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(
+      call('CreateGoal', { objective: 'Monitor the build until it passes.' }, { id: 'create_goal' }),
+      say('Goal started.'),
+      held('goal_poll', say('Checking the build again.')),
+    );
+
+    await inAcpSession({ model, testHome }, { defaultPermissionMode: 'auto' }, async (client, sessionId) => {
+      expect(await promptAnswer(client, sessionId, 'Monitor the build.')).toEqual({
+        result: { stopReason: 'end_turn' },
+      });
+      await model.hold('goal_poll').reached();
+      expect(goalStatus(client, sessionId)).toBe('active');
+
+      const imagePrompt = client.send('session/prompt', {
+        sessionId,
+        prompt: [{ type: 'image', data: solidPngBase64(3600, 1800), mimeType: 'image/png' }],
+      });
+      client.notify('session/cancel', { sessionId });
+      expect(await imagePrompt).toEqual({ stopReason: 'cancelled' });
+      expect(model.requests('main')[2]?.state).toBe('held');
+      expect(goalStatus(client, sessionId)).toBe('active');
+      expect(model.requests('main')).toHaveLength(3);
+
+      client.notify('session/cancel', { sessionId });
+      await expect.poll(() => model.requests('main')[2]?.state).toBe('aborted');
+      await expect.poll(() => goalStatus(client, sessionId)).toBe('paused');
+    });
+  });
+
+  test('preserves a background task notification turn across session/load until it finishes', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(
+      agent({ prompt: 'Count the files.', description: 'Count files', run_in_background: true }),
+      say('Counting in the background.'),
+      held('report', say('The count is done.')),
+    );
+    model.lane('subagent').script(held('counting', say('42 files')));
+
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      expect(await promptAnswer(client, sessionId, 'Count the files.')).toEqual({
+        result: { stopReason: 'end_turn' },
+      });
+      await model.hold('counting').reached();
+      model.hold('counting').release();
+      await model.hold('report').reached();
+
+      await client.send('session/load', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+      expect(model.requests('main')[2]?.state).toBe('held');
+
+      model.hold('report').release();
+      await expect.poll(() => model.requests('main')[2]?.state).toBe('finished');
+      await expect.poll(() => updatesOf(client, sessionId, 'usage_update')).toHaveLength(2);
+      expect(model.requests('main')).toHaveLength(3);
+    });
+  });
+
+  test('preempts an engine-started turn after session/resume when the editor sends a prompt', { timeout: 30_000 }, async ({ model, testHome }) => {
+    const question = 'Answer this before the report finishes.';
+    model.script(
+      agent({ prompt: 'Count the files.', description: 'Count files', run_in_background: true }),
+      say('Counting in the background.'),
+      held('report', say('The count is done.')),
+      say('Direct answer.'),
+    );
+    model.lane('subagent').script(held('counting', say('42 files')));
+
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      expect(await promptAnswer(client, sessionId, 'Count the files.')).toEqual({
+        result: { stopReason: 'end_turn' },
+      });
+      await model.hold('counting').reached();
+      model.hold('counting').release();
+      await model.hold('report').reached();
+
+      await client.send('session/resume', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+      expect(model.requests('main')[2]?.state).toBe('held');
+
+      expect(await promptAnswer(client, sessionId, question)).toEqual({
+        result: { stopReason: 'end_turn' },
+      });
+      expect(model.requests('main')[2]?.state).toBe('aborted');
+      expect(model.requests('main')[3]?.texts('user').join('\n')).toContain(question);
+      expect(agentText(client, sessionId)).toBe('Counting in the background.Direct answer.');
+      expect(model.requests('main')).toHaveLength(4);
+    });
+  });
 });
 
 test('streams the turn a blocking Stop hook continues between editor prompts', { timeout: 30_000 }, async ({ model, testHome }) => {
@@ -488,6 +608,17 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     editor.startTaskNotification(7);
     editor.session.cancel();
     expect(editor.cancels).toEqual([{ turnId: 7 }]);
+  });
+
+  test('keeps an agent-started turn running when cancel only aborts prompt preparation', () => {
+    const editor = cancellableSession();
+    editor.startTaskNotification(7);
+    const pending = { aborted: false };
+    const internals = editor.session as unknown as { pendingPromptAborts: Set<{ aborted: boolean }> };
+    internals.pendingPromptAborts.add(pending);
+    editor.session.cancel();
+    expect(pending.aborted).toBe(true);
+    expect(editor.cancels).toEqual([]);
   });
 
   test('preempts an agent-started turn before launching an editor prompt', async () => {

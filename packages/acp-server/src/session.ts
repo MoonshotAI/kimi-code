@@ -315,6 +315,14 @@ export class AcpSession {
     }
   }
 
+  transferAgentStartedTurnTo(next: AcpSession): void {
+    next.agentStartedTurnId = this.agentStartedTurnId;
+    const driver = this.driver;
+    if (driver === undefined || driver.settled) {
+      this.agentStartedTurnId = undefined;
+    }
+  }
+
   dispose(): void {
     this.cancel();
     const driver = this.driver;
@@ -908,6 +916,7 @@ export class AcpSession {
     }
     const driver = this.driver;
     if (driver === undefined || driver.settled) {
+      if (this.pendingPromptAborts.size > 0) return;
       const turnId = this.agentStartedTurnId;
       if (turnId === undefined) return;
       void this.agent.cancel({ turnId }).catch((error: unknown) => {

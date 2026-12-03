@@ -411,8 +411,12 @@ export class AcpServer {
     if (!restored) {
       throw RequestError.invalidParams({ sessionId }, `Unknown sessionId: ${sessionId}`);
     }
+    const previous = this.sessions.get(sessionId);
     const acpSession = await this.wireSession(sessionId);
-    this.sessions.get(sessionId)?.dispose();
+    if (previous !== undefined) {
+      previous.transferAgentStartedTurnTo(acpSession);
+      previous.dispose();
+    }
     this.sessions.set(sessionId, acpSession);
     return acpSession;
   }
