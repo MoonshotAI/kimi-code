@@ -171,6 +171,7 @@ export const kimiOpenAIProtocol = openAIProtocol.with((base) => ({
     const options = { ...module.options, extras: { ...extras, ...extraBody } };
     return base.flatten(native, { ...module, options });
   },
+  finalize: (native) => native,
   decodeError: withKimiErrors(base),
 }));
 
@@ -198,6 +199,7 @@ export const kimiResponsesProtocol = openAIResponsesProtocol.with((base) => ({
     ...openAIResponsesModelLegality,
     fillMaxOutputTokens: fillKimiMaxOutputTokens,
   },
+  finalize: (native) => native,
   decodeError: withKimiErrors(base),
 }));
 
