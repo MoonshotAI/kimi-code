@@ -16,6 +16,7 @@ export type KimiEndpoint =
   | 'storage'
   | 'client-configs'
   | 'resource-configs'
+  | 'plugin-marketplace'
   | 'unknown';
 
 export type ConfigEndpoint = Extract<KimiEndpoint, 'client-configs' | 'resource-configs'>;
@@ -276,6 +277,8 @@ class KimiServicesImpl implements KimiServices {
       case 'client-configs':
       case 'resource-configs':
         return this.answerConfig(request, body);
+      case 'plugin-marketplace':
+        return (sink) => respond(sink, 404, { message: 'the fake Kimi services publish no plugin marketplace catalog' });
     }
   }
 
@@ -377,6 +380,7 @@ class KimiServicesImpl implements KimiServices {
 
   private endpointOf(method: string, path: string): KimiEndpoint {
     if (/\/storage\/\d+$/.test(path)) return 'storage';
+    if (method === 'GET' && path.endsWith('/plugins/marketplace')) return 'plugin-marketplace';
     if (method !== 'POST') return 'unknown';
     if (path.endsWith('/tools')) return 'title';
     if (path.endsWith('/feedback')) return 'feedback';

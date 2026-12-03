@@ -25,8 +25,9 @@ import {
   type Session,
 } from '@moonshot-ai/kimi-code-sdk';
 import { call, startFakeModel } from '@moonshot-ai/testkit/model';
+import { useKimiServices } from '@moonshot-ai/testkit/vitest';
 import chalk from 'chalk';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel';
 import {
@@ -663,6 +664,8 @@ afterEach(async () => {
     process.env['EDITOR'] = originalEditor;
   }
 });
+
+useKimiServices();
 
 describe('KimiTUI message flow', () => {
   it('tracks editor shortcut and paste hooks', async () => {
@@ -16500,6 +16503,14 @@ describe('activity bar', () => {
 });
 
 describe('KimiTUI session rating survey', () => {
+  beforeEach(() => {
+    vi.stubEnv('KIMI_DISABLE_TELEMETRY', undefined);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it.each(['startup', 'switch', 'reload'] as const)(
     'reports cumulative user turns after a %s mount',
     async (mount) => {

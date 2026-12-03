@@ -4,7 +4,8 @@ import { request as httpRequest } from 'node:http';
 import { existsSync, realpathSync } from 'node:fs';
 import { chmod, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
-import { join, resolve } from 'node:path';
+import { homedir, tmpdir, userInfo } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
@@ -41,6 +42,7 @@ import { repoPath } from '#/fixtures/repo';
 import { contentDigest, directoryChanges, snapshotDirectory } from '#/fixtures/snapshot';
 import { deferred, gate, until, waitForEvent } from '#/fixtures/wait';
 import { fakeModelConfig } from '#/model/provider-config';
+import { useKimiServices } from '#/vitest/index';
 
 const BLOCKED_CONNECTION = `await new Promise((resolve) => {
   connect({ host: 'blocked.example.test', port: 443, lookup: (_host, _options, callback) => callback(new Error('lookup disabled')) }).once('error', resolve);
@@ -453,6 +455,43 @@ describe('testEnv', () => {
     }
     expect({ ...process.env }).toEqual(before);
     delete process.env['KIMI_TESTKIT_PROBE'];
+  });
+});
+
+describe('useKimiServices', () => {
+  const services = useKimiServices();
+
+  it('points the product at the fake Kimi services so their requests stay on this machine', async () => {
+    expect(process.env['KIMI_CODE_BASE_URL']).toBe(services().baseUrl);
+
+    const response = await fetch(`${process.env['KIMI_CODE_BASE_URL']}/client_configs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'survey_popup' }),
+    });
+
+    expect(response.status).toBe(404);
+    expect(services().requests().map((request) => request.endpoint)).toEqual(['client-configs']);
+  });
+});
+
+describe('useIsolatedTestProcess', () => {
+  it('gives the test file an empty home of its own instead of the user\'s home', () => {
+    const home = process.env['HOME'];
+    expect(home).toBeDefined();
+    expect(homedir()).toBe(home);
+    expect(home).not.toBe(userInfo().homedir);
+    expect(dirname(home ?? '')).toBe(realpathSync(tmpdir()));
+    expect(basename(home ?? '')).toMatch(/^testkit-process-/);
+    expect(process.env['USERPROFILE']).toBe(home);
+    expect(process.env['XDG_CONFIG_HOME']).toBe(join(home ?? '', '.config'));
+  });
+
+  it('keeps product and git settings of the machine out of the test', () => {
+    expect(Object.keys(process.env).filter((key) => key.startsWith('KIMI_') && !(key in TEST_ENV_DEFAULTS))).toEqual([]);
+    expect(process.env['KIMI_CODE_HOME']).toBeUndefined();
+    expect(process.env['GIT_CONFIG_NOSYSTEM']).toBe('1');
+    for (const [key, value] of Object.entries(TEST_ENV_DEFAULTS)) expect(process.env[key]).toBe(value);
   });
 });
 
