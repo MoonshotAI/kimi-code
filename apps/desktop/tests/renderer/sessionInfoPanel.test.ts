@@ -603,6 +603,19 @@ describe('SessionInfoPanel', () => {
     expect(moreStyle).toContain('color: var(--color-text-faint)');
   });
 
+  it('keeps the changes label muted like the other rows while preserving diff colors', () => {
+    const lineStyle = sessionInfoFolderSource.match(/^\.sif-line\s*\{([^}]*)\}/m)?.[1];
+    const changesStyle = sessionInfoFolderSource.match(/^\.sif-changes\s*\{([^}]*)\}/m)?.[1];
+    const addStyle = sessionInfoFolderSource.match(/^\.sif-add\s*\{([^}]*)\}/m)?.[1];
+    const delStyle = sessionInfoFolderSource.match(/^\.sif-del\s*\{([^}]*)\}/m)?.[1];
+
+    expect(lineStyle).toContain('color: var(--color-text-muted)');
+    expect(changesStyle).toBeDefined();
+    expect(changesStyle).not.toMatch(/color:\s*var\(--color-text\)/);
+    expect(addStyle).toContain('color: var(--color-diff-add-fg)');
+    expect(delStyle).toContain('color: var(--color-diff-del-fg)');
+  });
+
   it('keeps the PR status beside its number with smaller text', () => {
     const stateStyle = pullRequestStateSource.match(/\.spr-state\s*\{([^}]*)\}/)?.[1];
 

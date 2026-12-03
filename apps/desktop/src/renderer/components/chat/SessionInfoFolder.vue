@@ -264,7 +264,7 @@ const branchTooltip = computed(() => {
 .sif-sync { flex: none; display: inline-flex; gap: var(--space-2); font-family: var(--font-mono); }
 .sif-ahead { color: var(--color-warning); }
 .sif-behind { color: var(--color-accent-hover); }
-.sif-changes { flex: 1; color: var(--color-text); }
+.sif-changes { flex: 1; }
 .sif-diff { flex: none; display: inline-flex; gap: var(--space-2); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .sif-changes-loading { flex: none; color: var(--color-text-faint); }
 .sif-add { color: var(--color-diff-add-fg); }
