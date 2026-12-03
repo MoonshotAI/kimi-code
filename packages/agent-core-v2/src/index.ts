@@ -74,6 +74,7 @@ export * from '#/app/telemetry/consoleAppender';
 export * from '#/app/telemetry/cloudAppender';
 export * from '#/app/bootstrap/bootstrap';
 export * from '#/app/bootstrap/bootstrapService';
+export * from '#/app/clientKind/clientKind';
 export * from '#/os/interface/hostClock';
 export * from '#/os/interface/hostEnvironment';
 export * from '#/os/interface/hostFileSystem';
@@ -558,6 +559,13 @@ export * from '#/app/projectSessions/projectSessions';
 import '#/app/projectSessions/projectSessionsService';
 import '#/app/git/gitService';
 export * from '#/app/worktree/worktree';
+export {
+  sessionWorktreeProperties,
+  unpushedCommitsBucket,
+  worktreeOriginOf,
+  type UnpushedCommitsBucket,
+  type WorktreeOrigin,
+} from '#/app/worktree/worktreeTelemetry';
 import '#/app/worktree/worktreeService';
 export * from '#/app/sessionAdmission/sessionAdmission';
 import '#/app/sessionAdmission/sessionAdmissionService';

@@ -32,6 +32,8 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
 }));
 
 import SessionHoverCard from '../src/worktree/SessionHoverCard.vue';
+import hoverCardSource from '../src/worktree/SessionHoverCard.vue?raw';
+import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
 import { cleanup, render, textOf, translator, within } from './helpers/dom';
 
 const WORKTREE = '/Users/me/.kimi-code/worktrees/cursor-worktree-entry-test';
@@ -132,6 +134,17 @@ describe('SessionHoverCard', () => {
     expect(main).toContain(zh('worktreeSession.createdFrom', { ref: 'main' }));
     expect(main).toContain(`kimi/1104-b8b6 ${zh('worktreeSession.notPushed')}`);
     expect(directory(card, WORKTREE).querySelector('[data-worktree-icon="git-fork"]')).not.toBeNull();
+    expect(directory(card, WORKTREE).querySelector('.shc-branch-line [data-icon="worktree-branch"]')).not.toBeNull();
+  });
+
+  it('uses the UI font for branch and PR identifiers while keeping the path monospace', () => {
+    const branchStyle = hoverCardSource.match(/^\.shc-branch\s*\{([^}]*)\}/m)?.[1];
+    const prNumberStyle = hoverCardSource.match(/^\.shc-pr-number\s*\{([^}]*)\}/m)?.[1];
+    const pathStyle = hoverCardSource.match(/^\.shc-path\s*\{([^}]*)\}/m)?.[1];
+
+    expect(branchStyle).toContain('font-family: var(--font-ui)');
+    expect(prNumberStyle).toContain('font-family: var(--font-ui)');
+    expect(pathStyle).toContain('font-family: var(--font-mono)');
   });
 
   it('titles the worktree directory with the project name', async () => {
@@ -203,9 +216,45 @@ describe('SessionHoverCard', () => {
     expect(textOf(card)).not.toContain(zh('worktreeSession.notPushed'));
     const pullRequest = within(card).getByRole('button', { name: zh('header.openPr') });
     expect(textOf(pullRequest)).toBe('PR #1312 Merged');
-    pullRequest.click();
-    expect(open).toHaveBeenCalledExactlyOnceWith('https://example.test/pr/1312', '_blank', 'noopener');
-    expect(openInApp).not.toHaveBeenCalled();
+    const trackMock = vi.fn();
+    setProductTracker({ track: trackMock });
+    try {
+      pullRequest.click();
+      expect(open).toHaveBeenCalledExactlyOnceWith('https://example.test/pr/1312', '_blank', 'noopener');
+      expect(openInApp).not.toHaveBeenCalled();
+      expect(trackMock).toHaveBeenCalledExactlyOnceWith('worktree_artifact_opened', {
+        target: 'pr',
+        source: 'session_row',
+        outcome: 'ok',
+      });
+      expect(JSON.stringify(trackMock.mock.calls)).not.toContain('example.test');
+    } finally {
+      setProductTracker(noopProductTracker);
+    }
+  });
+
+  it('reports a pull request opened from an additional directory of a worktree session as an ordinary action', async () => {
+    stores.sessions = [worktreeRecord()];
+    stores.roots = [WORKTREE, '/Users/other/extra'];
+    stores.rows = [
+      ready(WORKTREE),
+      ready('/Users/other/extra', {
+        branch: 'codex/extra',
+        pullRequest: { number: 9, state: 'open', url: 'https://example.test/pr/9' },
+      }),
+    ];
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const card = await mountCard(row());
+    const trackMock = vi.fn();
+    setProductTracker({ track: trackMock });
+    try {
+      within(directory(card, '/Users/other/extra')).getByRole('button', { name: zh('header.openPr') }).click();
+
+      expect(open).toHaveBeenCalledExactlyOnceWith('https://example.test/pr/9', '_blank', 'noopener');
+      expect(trackMock).toHaveBeenCalledExactlyOnceWith('session_menu_action', { action: 'openPr' });
+    } finally {
+      setProductTracker(noopProductTracker);
+    }
   });
 
   it('is read-only: no buttons, no change counts and no status request', async () => {

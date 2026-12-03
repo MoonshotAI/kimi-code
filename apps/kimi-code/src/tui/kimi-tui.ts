@@ -1214,6 +1214,12 @@ export class KimiTUI {
       this.modelMigration.request();
     });
     if (this.options.startup.worktree !== undefined) {
+      this.track('worktree_entry_selected', {
+        source: 'cli_flag',
+        available:
+          this.state.appState.isGitRepo === true &&
+          this.environmentIdOf(this.state.appState.environment) === 'local',
+      });
       void this.worktreeCreation.run(this.options.startup.worktree, {
         enter: (location) => this.startSessionAt(location),
       });
@@ -5462,9 +5468,14 @@ export class KimiTUI {
 
   async showWorktreePanel(): Promise<void> {
     if (this.environmentIdOf(this.state.appState.environment) !== 'local') {
+      this.track('worktree_entry_selected', { source: 'slash_command', available: false });
       this.showStatus("Worktrees aren't available for remote environments.", 'warning');
       return;
     }
+    this.track('worktree_entry_selected', {
+      source: 'slash_command',
+      available: this.state.appState.isGitRepo ?? false,
+    });
     await this.worktreePanel.open();
   }
 

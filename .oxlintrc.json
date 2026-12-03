@@ -96,7 +96,7 @@
     "eslint/use-isnan": "error",
     "eslint/valid-typeof": "error",
 
-    // typescript-eslint; the type-aware rules run through tsgolint.
+    // typescript-eslint; the type-aware rules run through tsrs.
     "typescript/await-thenable": "error",
     "typescript/ban-ts-comment": ["error", { "minimumDescriptionLength": 10 }],
     "typescript/consistent-type-assertions": "error",

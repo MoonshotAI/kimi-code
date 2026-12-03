@@ -69,6 +69,7 @@ function manager(
     touch: vi.fn(async (id: string) => byId.get(id)),
     update: async () => undefined,
     setPrimary: async () => undefined,
+    addVisibleClients: async () => undefined,
     readProjectConfigDirs: async () => [],
     delete: async () => {},
   };

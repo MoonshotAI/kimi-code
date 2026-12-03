@@ -4,7 +4,9 @@ import { join } from 'node:path';
 
 import {
   createDecorator,
+  IBootstrapService,
   IOAuthToolkit,
+  ISessionMetadata,
   IAgentEnvironmentBindingService,
   ISessionContext,
   ISessionWorkdir,
@@ -161,6 +163,28 @@ describe('acp-server session lifecycle', () => {
         sessions: { sessionId: string }[];
       };
       expect(listed.sessions.some((s) => s.sessionId === created.sessionId)).toBe(true);
+    },
+
+  );
+
+  it(
+    'session/new records acp clientKind on the project and session while keeping the CLI platform header',
+    async () => {
+      const c = await boot();
+      const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+        sessionId: string;
+      };
+      const core = c.server.core.accessor;
+      expect(core.get(IBootstrapService).clientIdentity.platform).toBe('kimi_code_cli');
+
+      const handle = core.get(ISessionManager).get(created.sessionId);
+      expect(handle).toBeDefined();
+      const meta = await handle!.accessor.get(ISessionMetadata).read();
+      expect(meta).toMatchObject({ clientKind: 'acp', visibility: ['acp'] });
+
+      const workspaceId = handle!.accessor.get(ISessionContext).workspaceId;
+      const project = await core.get(IProjectService).get(workspaceId);
+      expect(project).toMatchObject({ clientKind: 'acp', visibility: ['acp'] });
     },
     30_000,
   );

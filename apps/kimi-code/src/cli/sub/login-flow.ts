@@ -2,6 +2,7 @@ import { createKimiHarness, type ManagedAccountProfile } from '@moonshot-ai/kimi
 import { OAuthAccessDeniedError, type KimiRegion } from '@moonshot-ai/kimi-code-oauth';
 
 import { createKimiCodeHostIdentity } from '#/cli/host-identity';
+import { CLI_CLIENT_KIND } from '#/constant/app';
 import { formatManagedLoginSuccessLabel } from '#/utils/login-workspace-label';
 import { openUrl } from '#/utils/open-url';
 import { persistedKimiOAuthRef, regionForBareLogin } from '#/utils/region';
@@ -20,6 +21,7 @@ export async function runLoginFlow(options: { region?: KimiRegion } = {}): Promi
   const harness = createKimiHarness({
     identity,
     uiMode: 'cli',
+    clientKind: CLI_CLIENT_KIND,
   });
   const controller = new AbortController();
   process.once('SIGINT', () => {

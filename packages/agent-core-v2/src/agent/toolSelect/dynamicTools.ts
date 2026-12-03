@@ -79,7 +79,6 @@ export function shapeUnsupportedDynamicToolContext(
       ];
       if (message.role === 'system') {
         const { tools: _tools, ...rest } = message;
-        void _tools;
         out.push({ ...rest, content });
       } else {
         out.push({ ...message, content });
@@ -88,7 +87,6 @@ export function shapeUnsupportedDynamicToolContext(
     }
     if (isDynamicToolSchemaMessage(message)) {
       const { tools: _tools, ...rest } = message;
-      void _tools;
       if (rest.content.length > 0) out.push(rest);
       continue;
     }
