@@ -16,7 +16,7 @@ import {
   isError2,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
-import { toAbsoluteDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
+import { sameDir, toAbsoluteDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { findGitWorkTree, locateCheckout } from '@moonshot-ai/agent-core-v2/app/git/workTree';
 import type { Project } from '@moonshot-ai/agent-core-v2/app/project/project';
 import type { KimiWorktree, WorktreeListing } from '@moonshot-ai/agent-core-v2/app/worktree/worktree';
@@ -52,7 +52,7 @@ interface SessionsByDirectory {
 
 interface RepoRef {
   readonly key: string;
-  readonly mainDir: string;
+  readonly listDir: string;
   readonly controlDir: string;
 }
 
@@ -210,13 +210,35 @@ export class WorktreeInventory {
     const located = await locateCheckout(this.fs, absolute).catch(() => undefined);
     if (located?.kind !== 'grouped') return undefined;
     const git = await findGitWorkTree(this.fs, located.mainDir).catch(() => null);
-    if (git === null) return undefined;
-    return { key: located.canonicalMainDir, mainDir: located.mainDir, controlDir: git.controlDirPath };
+    const controlDir =
+      git !== null && sameDir(git.root, located.mainDir)
+        ? git.controlDirPath
+        : (await this.statStamp(join(located.mainDir, 'HEAD'))) !== '-'
+          ? located.mainDir
+          : undefined;
+    if (controlDir === undefined) return undefined;
+    return { key: located.canonicalMainDir, listDir: located.checkoutRoot, controlDir };
   }
 
   private async statStamp(path: string): Promise<string> {
     const info = await this.fs.lstat(path).catch(() => undefined);
     return info === undefined ? '-' : `${info.ino ?? 0}:${info.mtimeMs ?? 0}:${info.size}`;
+  }
+
+  private async pointerStamp(path: string): Promise<string> {
+    const bytes = await this.fs.readBytes(path, 4096).catch(() => undefined);
+    return bytes === undefined ? '-' : Buffer.from(bytes).toString('base64');
+  }
+
+  private async worktreeEntryStamp(worktreesDir: string, name: string): Promise<string> {
+    const dir = join(worktreesDir, name);
+    const [self, gitdir, head, locked] = await Promise.all([
+      this.statStamp(dir),
+      this.pointerStamp(join(dir, 'gitdir')),
+      this.statStamp(join(dir, 'HEAD')),
+      this.statStamp(join(dir, 'locked')),
+    ]);
+    return [self, gitdir, head, locked].join(':');
   }
 
   private async repoStamp(controlDir: string): Promise<string> {
@@ -229,7 +251,9 @@ export class WorktreeInventory {
       this.fs.readdir(worktreesDir).catch(() => []),
     ]);
     const names = entries.map((entry) => entry.name).toSorted();
-    const stamps = await mapConcurrent(names, REALPATH_CONCURRENCY, (name) => this.statStamp(join(worktreesDir, name)));
+    const stamps = await mapConcurrent(names, REALPATH_CONCURRENCY, (name) =>
+      this.worktreeEntryStamp(worktreesDir, name),
+    );
     const worktrees = names.map((name, index) => `${name}=${stamps[index]}`).join(',');
     return [self, refs, packed, `${worktreesDirStamp}:${worktrees}`].join('|');
   }
@@ -270,7 +294,7 @@ export class WorktreeInventory {
       const stamp = await this.repoStamp(ref.controlDir);
       const cached = this.repoListings.get(ref.key);
       if (cached !== undefined && cached.stamp === stamp) return cached.listing;
-      const listing = await service.list(ref.mainDir).catch(() => undefined);
+      const listing = await service.list(ref.listDir).catch(() => undefined);
       if (listing === undefined) return undefined;
       this.repoListings.set(ref.key, { stamp, listing });
       return listing;

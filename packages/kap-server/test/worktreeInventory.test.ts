@@ -158,6 +158,55 @@ describe('server-v2 worktree inventory', () => {
     expect(repoCalls()).toBe(2);
   });
 
+  it('refreshes a cached listing when an external worktree moves', async () => {
+    const { root } = await project('move-repo');
+    const before = join(fixture.scratch, 'move-before');
+    const after = join(fixture.scratch, 'move-after!');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'move-me', before);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 20_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+    const mine = async () => (await listWorktrees()).items.filter((item) => item.repo_root === root);
+
+    expect((await mine()).map((item) => item.path)).toEqual([before]);
+    expect(repoCalls()).toBe(1);
+
+    offset = 25_000;
+    gitOutput(root, 'worktree', 'move', before, after);
+
+    expect((await mine()).map((item) => item.path)).toEqual([after]);
+    expect(repoCalls()).toBe(2);
+  });
+
+  it('lists worktrees of an independent bare repository from its registered linked checkout', async () => {
+    const source = await createRepo('bare-source');
+    const bare = join(fixture.scratch, 'bare-source.git');
+    gitOutput(fixture.scratch, 'clone', '-q', '--bare', source, bare);
+    const linked = join(fixture.scratch, 'bare-linked');
+    const sibling = join(fixture.scratch, 'bare-sibling');
+    gitOutput(bare, 'worktree', 'add', '-q', '--detach', linked, 'HEAD');
+    gitOutput(bare, 'worktree', 'add', '-q', '-b', 'sibling', sibling, 'HEAD');
+    const workspace = await post<{ id: string }>('/workspaces', { root: linked });
+    expect(workspace.code).toBe(0);
+
+    const listed = await listWorktrees('?refresh=sizes');
+    const mine = listed.items.filter((item) => item.repo_root === bare);
+    expect(mine.map((item) => [item.path, item.origin, item.branch])).toEqual(
+      [
+        [linked, 'external', undefined],
+        [sibling, 'external', 'sibling'],
+      ].toSorted(([a], [b]) => String(a).localeCompare(String(b))),
+    );
+  });
+
   it('caps concurrent size measurements and refreshes without blocking on du', async () => {
     const { root } = await project('size-cap');
     const count = WORKTREE_SIZE_CONCURRENCY + 3;
