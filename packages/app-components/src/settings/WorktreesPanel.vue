@@ -123,15 +123,20 @@ watch(
   () => store.markDiskUsageReminded(),
 );
 
+const mountRefreshSettled = ref(false);
+
 onMounted(() => {
-  void (store.loaded ? store.load() : store.ensureLoaded()).then(() => store.markDiskUsageReminded());
+  void (store.loaded ? store.load() : store.ensureLoaded()).then(() => {
+    store.markDiskUsageReminded();
+    mountRefreshSettled.value = true;
+  });
 });
 
 let manageViewTracked = false;
 
 function trackManageViewed(): void {
   const total = store.totalSizeBytes;
-  if (manageViewTracked || !store.loaded || total === undefined) return;
+  if (manageViewTracked || !mountRefreshSettled.value || !store.loaded || total === undefined) return;
   manageViewTracked = true;
   const megabyte = 1024 * 1024;
   const gigabyte = 1024 * megabyte;
@@ -144,7 +149,7 @@ function trackManageViewed(): void {
   });
 }
 
-watch([() => store.loaded, () => store.totalSizeBytes], trackManageViewed, { immediate: true });
+watch([mountRefreshSettled, () => store.totalSizeBytes], trackManageViewed);
 
 onBeforeUnmount(() => {
   if (viewedFailures.size > 0) store.dismissRemovals([...viewedFailures], ['failed']);

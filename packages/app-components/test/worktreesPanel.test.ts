@@ -44,14 +44,21 @@ const fixture = (): AppWorktree[] => [
   worktree('task-3', { branch: 'tower/task-3-api-client', origin: 'external', sizeBytes: 260 * MB }),
 ];
 
-function mount(options: { items?: AppWorktree[]; total?: number; loaded?: boolean; removals?: WorktreeRemovalItem[]; deleted?: Record<string, string> } = {}) {
+function mount(options: {
+  items?: AppWorktree[];
+  total?: number;
+  loaded?: boolean;
+  removals?: WorktreeRemovalItem[];
+  deleted?: Record<string, string>;
+  load?: () => Promise<boolean>;
+} = {}) {
   const store = worktreesStore();
   store.items = options.items ?? fixture();
   store.totalSizeBytes = options.total;
   store.loaded = options.loaded ?? true;
   store.removals = options.removals ?? [];
   store.deletedSessionTitles = options.deleted ?? {};
-  const load = vi.spyOn(store, 'load').mockResolvedValue(true);
+  const load = vi.spyOn(store, 'load').mockImplementation(options.load ?? (async () => true));
   const ensureLoaded = vi.spyOn(store, 'ensureLoaded').mockResolvedValue(true);
   const refreshSizes = vi.spyOn(store, 'refreshSizes').mockResolvedValue(true);
   const markReminded = vi.spyOn(store, 'markDiskUsageReminded');
@@ -167,6 +174,25 @@ describe('Worktrees settings page', () => {
     ]);
     expect(JSON.stringify(calls)).not.toContain('kimi-code-app');
     expect(JSON.stringify(calls)).not.toContain('/code/demo');
+  });
+
+  it('reports the refreshed list rather than the cached one when the page opens again', async () => {
+    const refresh = Promise.withResolvers<boolean>();
+    const { store } = mount({ total: 50 * MB, load: () => refresh.promise });
+    await settle();
+    expect(trackMock).not.toHaveBeenCalledWith('worktree_manage_viewed', expect.anything());
+
+    store.items = fixture().slice(0, 1);
+    store.totalSizeBytes = 2 * GB;
+    refresh.resolve(true);
+    await settle();
+
+    expect(trackMock.mock.calls.filter(([event]) => event === 'worktree_manage_viewed')).toEqual([
+      [
+        'worktree_manage_viewed',
+        { project_count: 1, worktree_count: 1, total_size_bucket: '1-5gb', disk_reminder_shown: false },
+      ],
+    ]);
   });
 
   it('refreshes an already loaded list when the page opens again', async () => {
