@@ -504,12 +504,17 @@ const displayRetry = computed<ChatTurnRetry | null>(() => {
 const retryReason = computed(() => (displayRetry.value ? retryRawReason(displayRetry.value) : ''));
 const retryTooltip = computed(() => (displayRetry.value ? retryTooltipText(displayRetry.value, t) : ''));
 
-const workingLabel = computed(() => {
+// The accessible status stays stable while the visual countdown ticks once per second,
+// so the `role="status"` live region does not re-announce every second.
+const workingLabelDetail = computed(() => {
   const retry = displayRetry.value;
+  return retry === null ? null : retryDelayLabel(retry, t);
+});
+
+const workingLabel = computed(() => {
+  const retry = activeRetry.value;
   if (retry !== null) {
-    const base = t('conversation.workingRetry', { n: retry.nextAttempt, max: retry.maxAttempts });
-    const delay = retryDelayLabel(retry, t);
-    return delay === null ? base : `${base} · ${delay}`;
+    return t('conversation.workingRetry', { n: retry.nextAttempt, max: retry.maxAttempts });
   }
   const steer = latestSteer.value;
   if (steer !== undefined) {
@@ -1800,6 +1805,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       <Tooltip :text="retryTooltip" :max-lines="8">
         <WorkingIndicator
           :label="isCompacting ? t('conversation.compacting') : showWorking ? workingLabel : ''"
+          :label-detail="isCompacting || !showWorking ? null : workingLabelDetail"
           :idle="!showWorking && !isCompacting"
           :static-label="isCompacting"
         >

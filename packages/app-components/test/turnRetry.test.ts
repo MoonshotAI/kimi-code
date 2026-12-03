@@ -286,6 +286,34 @@ describe('ChatPane retry indicator', () => {
     expect(renderedRetry().label).toBe('正在重试（3/10） · 4s');
   });
 
+  it('keeps the live-region status stable while the visual countdown ticks', async () => {
+    mount({
+      nextAttempt: 2,
+      maxAttempts: 10,
+      delayMs: 8000,
+      statusCode: 429,
+      errorName: 'rate_limit',
+      errorMessage: 'slow down',
+    });
+    await nextTick();
+
+    const liveRegion = host.querySelector<HTMLElement>('.sending-placeholder .working-indicator')!;
+    expect(liveRegion.getAttribute('role')).toBe('status');
+    const label = liveRegion.querySelector<HTMLElement>('.wi-label')!;
+    expect(label.childNodes[0]?.textContent).toBe('正在重试（2/10）');
+    const initialAccessible = `${label.childNodes[0]?.textContent}${liveRegion.querySelector('.sending-retry-reason')?.textContent ?? ''}`;
+
+    for (let step = 0; step < 3; step += 1) {
+      await vi.advanceTimersByTimeAsync(1000);
+      await nextTick();
+      const ticking = label.querySelector<HTMLElement>('span[aria-hidden="true"]');
+      expect(ticking?.textContent).toBe(` · ${7 - step}s`);
+      const accessible = `${label.childNodes[0]?.textContent}${liveRegion.querySelector('.sending-retry-reason')?.textContent ?? ''}`;
+      expect(accessible).toBe(initialAccessible);
+      expect(renderedRetry().label).toBe(`正在重试（2/10） · ${7 - step}s`);
+    }
+  });
+
   it('does not show the retry reason or tooltip once the turn is no longer working', async () => {
     mount({ nextAttempt: 2, maxAttempts: 10, delayMs: 4000, statusCode: 429, errorName: 'rate_limit' }, 'zh', false);
     await nextTick();
