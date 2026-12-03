@@ -537,4 +537,76 @@ describe('worktree disk reminder', () => {
     await store.load();
     expect(store.shouldRemindDiskUsage).toBe(true);
   });
+
+  it('shares an in-flight backfill poll instead of starting a duplicate reminder load', async () => {
+    vi.useFakeTimers();
+    const poll = Promise.withResolvers<WorktreeList>();
+    api.listWorktrees
+      .mockResolvedValueOnce({ items: [item('a', { sizeBytes: undefined, sizeStatus: 'measuring' })] })
+      .mockReturnValueOnce(poll.promise)
+      .mockRejectedValueOnce(new Error('duplicate failed'));
+    const store = await loadedStore();
+    const release = store.acquireSizeBackfill();
+
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+
+    const reminder = store.checkDiskUsageReminder();
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+
+    poll.resolve({ items: [item('a', { sizeBytes: 6 * GB, sizeStatus: 'ready' })], totalSizeBytes: 6 * GB });
+    expect(await reminder).toBe(6 * GB);
+    expect(store.loadError).toBeNull();
+    release();
+  });
+
+  it('preserves the reminded level when failed measurements make the total a partial lower bound', async () => {
+    storage.set(STORAGE_KEYS.worktreeDiskRemindedLevel, '6');
+    api.listWorktrees.mockResolvedValueOnce(
+      list(
+        [
+          item('known', { sizeBytes: 2 * GB, sizeStatus: 'ready' }),
+          item('broken', { sizeBytes: undefined, sizeStatus: 'failed' }),
+        ],
+        2 * GB,
+      ),
+    );
+    const store = await loadedStore();
+
+    expect(store.totalSizeBytes).toBe(2 * GB);
+    expect(store.lastRemindedLevel).toBe(6);
+    store.markDiskUsageReminded();
+    expect(store.lastRemindedLevel).toBe(6);
+    expect(storage.get(STORAGE_KEYS.worktreeDiskRemindedLevel)).toBe('6');
+
+    api.listWorktrees.mockResolvedValueOnce(
+      list(
+        [
+          item('known', { sizeBytes: 2 * GB, sizeStatus: 'ready' }),
+          item('broken', { sizeBytes: 4 * GB, sizeStatus: 'ready' }),
+        ],
+        6 * GB,
+      ),
+    );
+    await store.refreshSizes();
+    expect(store.totalSizeBytes).toBe(6 * GB);
+    expect(store.shouldRemindDiskUsage).toBe(false);
+    expect(await store.checkDiskUsageReminder()).toBeNull();
+  });
+
+  it('preserves the reminded level when legacy polling exhausts below the threshold', async () => {
+    vi.useFakeTimers();
+    storage.set(STORAGE_KEYS.worktreeDiskRemindedLevel, '6');
+    api.listWorktrees.mockResolvedValue({
+      items: [item('known', { sizeBytes: 2 * GB }), item('slow', { sizeBytes: undefined })],
+    });
+    const store = await loadedStore();
+
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS * (WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS + 1));
+
+    expect(store.items[1]?.sizeStatus).toBe('failed');
+    expect(store.totalSizeBytes).toBe(2 * GB);
+    expect(store.lastRemindedLevel).toBe(6);
+    expect(storage.get(STORAGE_KEYS.worktreeDiskRemindedLevel)).toBe('6');
+  });
 });

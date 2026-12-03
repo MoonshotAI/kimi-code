@@ -87,6 +87,10 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
 
   const sizesPending = computed<boolean>(() => items.value.some(worktreeSizePending));
 
+  const sizesPartial = computed<boolean>(
+    () => sizesPending.value || items.value.some((item) => item.sizeStatus === 'failed'),
+  );
+
   function setRemindedLevel(level: number): void {
     if (level === lastRemindedLevel.value) return;
     lastRemindedLevel.value = level;
@@ -95,11 +99,13 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
 
   function setTotalSize(next: number | undefined): void {
     totalSizeBytes.value = next;
-    setRemindedLevel(nextWorktreeDiskRemindedLevel(next, lastRemindedLevel.value, false));
+    setRemindedLevel(nextWorktreeDiskRemindedLevel(next, lastRemindedLevel.value, false, sizesPartial.value));
   }
 
   function markDiskUsageReminded(): void {
-    setRemindedLevel(nextWorktreeDiskRemindedLevel(totalSizeBytes.value, lastRemindedLevel.value, true));
+    setRemindedLevel(
+      nextWorktreeDiskRemindedLevel(totalSizeBytes.value, lastRemindedLevel.value, true, sizesPartial.value),
+    );
   }
 
   function cancelSizeBackfill(): void {
@@ -191,10 +197,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
   }
 
   function ensureLoaded(): Promise<boolean> {
-    if (loaded.value) {
-      if (sizesPending.value) return load();
-      return Promise.resolve(true);
-    }
+    if (loaded.value && !sizesPending.value) return Promise.resolve(true);
     if (listInFlight !== undefined) {
       if (sizeBackfillConsumers > 0) sizeBackfillEnabled = true;
       return listInFlight;

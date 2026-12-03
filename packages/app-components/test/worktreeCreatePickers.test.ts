@@ -422,6 +422,42 @@ describe('CreateEnvironmentPicker', () => {
     });
   });
 
+  it('does not repeat an acknowledged disk reminder after failed measurements recover to unchanged usage', async () => {
+    vi.useFakeTimers();
+    worktreesStore().lastRemindedLevel = 5;
+    api.listWorktrees.mockResolvedValue({
+      items: [
+        appWorktree('ready', { sizeBytes: 2 * GB, sizeStatus: 'ready' }),
+        appWorktree('unreadable', { sizeBytes: undefined, sizeStatus: 'failed' }),
+      ],
+      totalSizeBytes: 2 * GB,
+    });
+    await mountOpen();
+    option('worktree').click();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(toasts).toHaveLength(0);
+    expect(worktreesStore().totalSizeBytes).toBe(2 * GB);
+    expect(worktreesStore().lastRemindedLevel).toBe(5);
+
+    api.listWorktrees.mockResolvedValue({
+      items: [
+        appWorktree('ready', { sizeBytes: 2 * GB, sizeStatus: 'ready' }),
+        appWorktree('unreadable', { sizeBytes: 3.3 * GB, sizeStatus: 'ready' }),
+      ],
+      totalSizeBytes: 5.3 * GB,
+    });
+    await worktreesStore().refreshSizes();
+    chip().click();
+    await vi.advanceTimersByTimeAsync(0);
+    option('worktree').click();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(worktreesStore().totalSizeBytes).toBe(5.3 * GB);
+    expect(worktreesStore().lastRemindedLevel).toBe(5);
+    expect(toasts).toHaveLength(0);
+  });
+
   it('does not rearm size polling when a background reload runs after settings unmounts', async () => {
     vi.useFakeTimers();
     api.listWorktrees.mockResolvedValue({ items: [appWorktree('a', { sizeStatus: 'pending' })] });
