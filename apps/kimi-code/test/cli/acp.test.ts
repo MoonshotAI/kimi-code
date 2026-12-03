@@ -13,6 +13,7 @@ import { runAcpServer } from '@moonshot-ai/acp-server';
 
 import { finalizeHeadlessRun } from '#/cli/headless-exit';
 import { registerAcpCommand } from '#/cli/sub/acp';
+import { PROMPT_CLEANUP_TIMEOUT_MS } from '#/constant/app';
 import { getDataDir } from '#/utils/paths';
 
 class ExitCalled extends Error {
@@ -185,5 +186,91 @@ describe('kimi acp', () => {
       vi.doUnmock('@moonshot-ai/kimi-code-sdk');
       vi.resetModules();
     }
+  });
+
+  describe('on a termination signal', () => {
+    const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+    let before: Map<NodeJS.Signals, readonly unknown[]>;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      before = new Map(signals.map((signal) => [signal, process.listeners(signal)]));
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      process.exitCode = undefined;
+    });
+
+    function ownHandler(signal: NodeJS.Signals): (signal: NodeJS.Signals) => void {
+      const handler = process.listeners(signal).find((listener) => !before.get(signal)?.includes(listener));
+      expect(handler).toBeDefined();
+      return handler as (signal: NodeJS.Signals) => void;
+    }
+
+    function serveUntil(stop: 'abort' | 'never'): Promise<AbortSignal> {
+      return new Promise((started) => {
+        vi.mocked(runAcpServer).mockImplementationOnce(async (opts) => {
+          const signal = opts?.signal;
+          if (signal === undefined) throw new Error('runAcpServer was started without an abort signal');
+          started(signal);
+          await new Promise<void>((resolve) => {
+            if (stop === 'abort') signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+        });
+      });
+    }
+
+    it.each([
+      ['SIGINT', 130],
+      ['SIGTERM', 143],
+      ['SIGHUP', 129],
+    ] as const)('closes the server on %s, exits %i, and drops its handlers', async (signal, code) => {
+      const started = serveUntil('abort');
+      const program = new Command('kimi').exitOverride();
+      registerAcpCommand(program);
+      const parsing = program.parseAsync(['node', 'kimi', 'acp']);
+      const abortSignal = await started;
+
+      ownHandler(signal)(signal);
+      await parsing;
+
+      expect(abortSignal.aborted).toBe(true);
+      expect(exitSpy).not.toHaveBeenCalled();
+      expect(vi.mocked(finalizeHeadlessRun).mock.calls[0]?.[2]?.()).toBe(code);
+      expect(process.exitCode).toBe(code);
+      for (const each of signals) expect(process.listeners(each)).toEqual(before.get(each));
+    });
+
+    it('exits at once on a second signal while the server is still closing', async () => {
+      const started = serveUntil('never');
+      const program = new Command('kimi').exitOverride();
+      registerAcpCommand(program);
+      void program.parseAsync(['node', 'kimi', 'acp']).catch(() => {});
+      await started;
+
+      ownHandler('SIGTERM')('SIGTERM');
+      expect(exitSpy).not.toHaveBeenCalled();
+
+      expect(() => ownHandler('SIGINT')('SIGINT')).toThrow(ExitCalled);
+      expect(exitSpy).toHaveBeenCalledWith(130);
+      for (const signal of signals) process.removeListener(signal, ownHandler(signal));
+    });
+
+    it('exits once the server has had the headless cleanup budget to close', async () => {
+      const started = serveUntil('never');
+      const program = new Command('kimi').exitOverride();
+      registerAcpCommand(program);
+      void program.parseAsync(['node', 'kimi', 'acp']).catch(() => {});
+      await started;
+
+      ownHandler('SIGTERM')('SIGTERM');
+      vi.advanceTimersByTime(PROMPT_CLEANUP_TIMEOUT_MS - 1);
+      expect(exitSpy).not.toHaveBeenCalled();
+
+      expect(() => vi.advanceTimersByTime(1)).toThrow(ExitCalled);
+      expect(exitSpy).toHaveBeenCalledWith(143);
+      for (const signal of signals) process.removeListener(signal, ownHandler(signal));
+    });
   });
 });
