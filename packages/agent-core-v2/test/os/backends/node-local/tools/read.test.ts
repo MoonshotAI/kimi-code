@@ -114,7 +114,7 @@ function createReadTool(
     config,
     {
       ...profile,
-      isReadMediaMerged: () => mediaMerged && toolPolicy.isToolActive('ReadMediaFile'),
+      isReadMediaMerged: () => mediaMerged,
     },
     toolPolicy,
     toolRegistry,
@@ -914,9 +914,6 @@ describe('ReadTool', () => {
       true,
     );
 
-    expect(tool.description).toContain('Read a UTF-8 or UTF-16 text file');
-    expect(JSON.stringify(tool.parameters)).toContain('Path to a text file');
-
     const result = await execute(tool, { path: '/tmp/sample.png' });
     expect(result.isError).not.toBe(true);
     expect(result.output).toEqual([
@@ -930,32 +927,6 @@ describe('ReadTool', () => {
     const text = await execute(tool, { path: '/tmp/note.txt' });
     expect(text.isError).not.toBe(true);
     expect(toolContentString(text)).toBe('1\thello');
-  });
-
-  it('still rejects images in merged mode when the model lacks image_in', async () => {
-    const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    const { fs } = createSpiedMapFs({
-      '/tmp/sample.png': { bytes: pngHeader },
-    });
-    const put = vi.fn(async () => 'kimi-file://f_merged');
-    const tool = createReadTool(
-      fs,
-      createTestEnv(),
-      PERMISSIVE_WORKSPACE,
-      undefined,
-      undefined,
-      stubProfileService({ image_in: false, video_in: false }),
-      undefined,
-      undefined,
-      undefined,
-      { put } as unknown as ISessionMediaStore,
-      true,
-    );
-
-    const result = await execute(tool, { path: '/tmp/sample.png' });
-    expect(result.isError).toBe(true);
-    expect(toolContentString(result)).toContain('does not support image input');
-    expect(put).not.toHaveBeenCalled();
   });
 
   it('aborts merged media reads when the execution signal is cancelled', async () => {
@@ -981,38 +952,6 @@ describe('ReadTool', () => {
     controller.abort();
 
     await expect(execute(tool, { path: '/tmp/sample.png' }, controller.signal)).rejects.toThrow();
-    expect(put).not.toHaveBeenCalled();
-  });
-
-  it('respects tool policy disabling ReadMediaFile even when read_media_merged is enabled', async () => {
-    const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    const { fs } = createSpiedMapFs({
-      '/tmp/sample.png': { bytes: pngHeader },
-    });
-    const put = vi.fn(async () => 'kimi-file://f_merged');
-    const disallowReadMedia = {
-      isToolActive: (name: string) => name !== 'ReadMediaFile',
-    } as unknown as IAgentToolPolicyService;
-    const tool = createReadTool(
-      fs,
-      createTestEnv(),
-      PERMISSIVE_WORKSPACE,
-      undefined,
-      undefined,
-      stubProfileService({ image_in: true, video_in: true }),
-      disallowReadMedia,
-      undefined,
-      undefined,
-      { put } as unknown as ISessionMediaStore,
-      true,
-    );
-
-    expect(tool.description).not.toContain('an image, or a video file');
-    expect(JSON.stringify(tool.parameters)).toContain('Path to a text file');
-
-    const result = await execute(tool, { path: '/tmp/sample.png' });
-    expect(result.isError).toBe(true);
-    expect(toolContentString(result)).toBe('"/tmp/sample.png" is an image file. Only text files can be read.');
     expect(put).not.toHaveBeenCalled();
   });
 

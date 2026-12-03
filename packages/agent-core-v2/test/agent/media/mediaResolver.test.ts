@@ -2237,29 +2237,7 @@ describe('registerAgentMediaTools', () => {
     expect(merged.profile?.tools).toBe(mergedBaseline);
   });
 
-  it('keeps historical media visible for vision models with a merged Read baseline', async () => {
-    const messages: Message[] = [
-      {
-        role: 'assistant',
-        content: [],
-        toolCalls: [{ type: 'function', id: 'call_img', name: 'Read', arguments: '{"path":"/tmp/a.png"}' }],
-      },
-      {
-        role: 'tool',
-        toolCallId: 'call_img',
-        content: [
-          { type: 'text', text: '<image path="/tmp/a.png">' },
-          { type: 'image_url', imageUrl: { url: PNG_DATA_URL } },
-          { type: 'text', text: '</image>' },
-        ],
-      },
-    ];
-    const out = await resolveTools({ image_in: true, video_in: false }, messages, mergedReadBaseline(tools));
-    expect(out.profile?.tools?.map((tool) => tool.name)).toEqual(['Read']);
-    expect(out.content.messages).toBe(messages);
-  });
-
-  it('downgrades merged Read and hides Read and ReadMediaFile media results for non-vision models while keeping text Read results', async () => {
+  it('hides Read and ReadMediaFile media results for non-vision models while keeping text Read results', async () => {
     const messages: Message[] = [
       {
         role: 'assistant',
@@ -2296,10 +2274,7 @@ describe('registerAgentMediaTools', () => {
     ];
     const mergedOut = await resolveTools({ image_in: false, video_in: false }, messages, mergedReadBaseline(tools));
     expect(mergedOut.profile?.tools?.map((tool) => tool.name)).toEqual(['Read']);
-    const downgraded = (mergedOut.profile?.tools ?? []).find((tool) => tool.name === 'Read')!;
-    expect(isMergedReadTool(downgraded)).toBe(false);
-    expect(downgraded.description).toContain('Read a UTF-8 or UTF-16 text file');
-    expect(JSON.stringify(downgraded.parameters)).toContain('Path to a text file');
+    expect(isMergedReadTool((mergedOut.profile?.tools ?? [])[0]!)).toBe(true);
 
     const out = await resolveTools({ image_in: false, video_in: false }, messages);
     expect(out.profile?.tools?.map((tool) => tool.name)).toEqual(['Read']);

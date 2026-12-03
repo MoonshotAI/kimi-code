@@ -12,12 +12,8 @@ import {
   DEFAULT_MAX_CHARS,
   DEFAULT_MAX_CHARS_LIMIT,
   MergedReadInputSchema,
-  ReadInputSchema,
 } from './read';
 import readMergedDescriptionTemplate from './read-merged.md?raw';
-import readDescriptionTemplate from './read.md?raw';
-
-export const READ_PARAMETERS: Record<string, unknown> = toInputJsonSchema(ReadInputSchema);
 
 const MERGED_READ_PARAMETERS = toInputJsonSchema(MergedReadInputSchema);
 
@@ -30,23 +26,7 @@ export function resolveReadLimits(config?: IConfigService): { defaultMaxChars: n
   };
 }
 
-export function renderReadDescription(config?: IConfigService): string {
-  const limits = resolveReadLimits(config);
-  return renderPrompt(readDescriptionTemplate, {
-    DEFAULT_MAX_CHARS: limits.defaultMaxChars,
-    MAX_CHARS: limits.maxChars,
-  });
-}
-
-export function textReadToolDefinition(tool: ToolDescription, config?: IConfigService): ToolDescription {
-  return {
-    ...tool,
-    description: renderReadDescription(config),
-    parameters: READ_PARAMETERS,
-  };
-}
-
-export function mergedReadToolDefinition(tool: ToolDescription, config?: IConfigService): ToolDescription {
+function mergedReadToolDefinition(tool: ToolDescription, config?: IConfigService): ToolDescription {
   const limits = resolveReadLimits(config);
   return {
     ...tool,

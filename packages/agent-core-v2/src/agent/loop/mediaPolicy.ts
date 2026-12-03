@@ -2,10 +2,8 @@ import { createMediaDegradeRecovery } from '@moonshot-ai/core/llm/builtin/policy
 import { isMediaPart, type Message, type ToolMessage, type UserMessage } from '@moonshot-ai/core/llm/message';
 import type { PolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import type { LlmErrorMessage } from '@moonshot-ai/core/llm/response';
-import type { IConfigService } from '#/app/config/config';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { buildMediaPathTag, matchMediaPathTags, type MediaPathTag } from '#/agent/media/mediaRef';
-import { isMergedReadTool, textReadToolDefinition } from '#/agent/tools/os/read/mergedDefinition';
 import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
 
 const READ_TOOL_NAME = 'Read';
@@ -68,10 +66,7 @@ function hideReadMediaResults(messages: readonly Message[]): readonly Message[] 
   });
 }
 
-export function registerAgentMediaTools(
-  policy: PolicyRegistry,
-  config?: IConfigService,
-): () => void {
+export function registerAgentMediaTools(policy: PolicyRegistry): () => void {
   return policy.addResolver({
     id: 'agent-media-tools',
     recoveryRequest: 'resolved',
@@ -80,9 +75,6 @@ export function registerAgentMediaTools(
       if (capability?.image_in === true || capability?.video_in === true) {
         return current;
       }
-      const tools = current.profile?.tools
-        ?.filter((tool) => tool.name !== READ_MEDIA_FILE_TOOL_NAME)
-        .map((tool) => (isMergedReadTool(tool) ? textReadToolDefinition(tool, config) : tool));
       return {
         ...current,
         profile:
@@ -90,7 +82,7 @@ export function registerAgentMediaTools(
             ? undefined
             : {
                 ...current.profile,
-                tools,
+                tools: current.profile.tools?.filter((tool) => tool.name !== READ_MEDIA_FILE_TOOL_NAME),
               },
         content: { ...current.content, messages: hideReadMediaResults(current.content.messages) },
       };

@@ -7,7 +7,7 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { isTaskOutputFilePath } from '#/agent/task/persist';
 import { type HostFileHead, IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotDirectory, isHostFsNotFound } from '#/os/interface/hostFsErrors';
-import { acquireOrWhenReady, IAgentEnvironmentService, pinnedGeneration } from '#/agent/environmentBinding/agentEnvironment';
+import { acquireOrWhenReady, IAgentEnvironmentService, pinnedGeneration, withPinnedGenerationFs } from '#/agent/environmentBinding/agentEnvironment';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPlanService, type PlanFileTarget } from '#/features/plan/plan';
@@ -33,19 +33,23 @@ import {
   type WorkspaceConfig,
 } from '#/tool/path-access';
 import { MEDIA_SNIFF_BYTES, detectFileType } from '#/agent/media/file-type';
+import { toInputJsonSchema } from '#/tool/input-schema';
 import { literalRulePattern, matchesGlobRuleSubject, matchesPathRuleSubject } from '#/tool/rule-match';
 import { makeCarriageReturnsVisible, splitLinesKeepingTerminator, type LineEndingStyle } from '#/_base/text/line-endings';
 import { detectTextEncoding, type UtfTextEncoding } from '#/_base/text/encoding';
+import { renderPrompt } from '#/_base/utils/render-prompt';
 import {
   IReadTool,
+  ReadInputSchema,
   TRANSCODE_MAX_BYTES,
   type ReadInput,
 } from './read';
-import { READ_PARAMETERS, renderReadDescription, resolveReadLimits } from './mergedDefinition';
+import { resolveReadLimits } from './mergedDefinition';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
 import { readMediaFileContent } from '#/agent/tools/read-media-file/readMediaFileTool';
+import readDescriptionTemplate from './read.md?raw';
 
 interface LineEndingFlags {
   hasCrLf: boolean;
@@ -209,9 +213,13 @@ export class ReadTool implements IReadTool {
   declare readonly _serviceBrand: undefined;
   readonly name = 'Read' as const;
   get description(): string {
-    return renderReadDescription(this.config);
+    const limits = resolveReadLimits(this.config);
+    return renderPrompt(readDescriptionTemplate, {
+      DEFAULT_MAX_CHARS: limits.defaultMaxChars,
+      MAX_CHARS: limits.maxChars,
+    });
   }
-  readonly parameters: Record<string, unknown> = READ_PARAMETERS;
+  readonly parameters: Record<string, unknown> = toInputJsonSchema(ReadInputSchema);
   constructor(
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext,
@@ -270,19 +278,12 @@ export class ReadTool implements IReadTool {
             pathClass: env.pathClass,
             homeDir: env.homeDir,
           }),
-        execute: async ({ signal }) => {
-          const lease = await acquireOrWhenReady(this.environment, ['fs']);
-          try {
-            if (expectedGeneration !== undefined && lease.environment.identity.generation !== expectedGeneration) {
-              return { isError: true, output: 'Environment changed before execution. Retry the tool call.' };
-            }
+        execute: ({ signal }) =>
+          withPinnedGenerationFs(this.environment, expectedGeneration, async (fs) => {
             const eventLog = this.resultTruncation.isWireJournalPath(path);
-            const result = await this.execution(environmentFileSource(lease.environment.fs!, path), args, eventLog, signal);
+            const result = await this.execution(environmentFileSource(fs, path), args, eventLog, signal);
             return { ...result, spillExempt: true };
-          } finally {
-            lease.dispose();
-          }
-        },
+          }),
       };
     } finally {
       resolutionLease.dispose();

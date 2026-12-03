@@ -5,8 +5,8 @@ import { basename, extname, isAbsolute, join } from 'node:path';
 import { Readable } from 'node:stream';
 
 import {
-  buildCompressedImageCaption,
   buildDaemonFileUrl,
+  buildImageCompressionCaption,
   buildUnsupportedImageNotice,
   compressBase64ForModel,
   compressImageForModel,
@@ -323,7 +323,19 @@ export async function resolvePromptMediaFiles(
           );
           content.push({
             type: 'text',
-            text: buildCompressedImageCaption(compressed, part.source.media_type, {
+            text: buildImageCompressionCaption({
+              original: {
+                width: compressed.originalWidth,
+                height: compressed.originalHeight,
+                byteLength: compressed.originalByteLength,
+                mimeType: part.source.media_type,
+              },
+              final: {
+                width: compressed.width,
+                height: compressed.height,
+                byteLength: compressed.finalByteLength,
+                mimeType: compressed.mimeType,
+              },
               originalPath,
             }),
           });
@@ -422,7 +434,19 @@ export async function resolvePromptMediaFiles(
         if (compressed.changed) {
           content.push({
             type: 'text',
-            text: buildCompressedImageCaption(compressed, mediaType, {
+            text: buildImageCompressionCaption({
+              original: {
+                width: compressed.originalWidth,
+                height: compressed.originalHeight,
+                byteLength: compressed.originalByteLength,
+                mimeType: mediaType,
+              },
+              final: {
+                width: compressed.width,
+                height: compressed.height,
+                byteLength: compressed.finalByteLength,
+                mimeType: compressed.mimeType,
+              },
               originalPath: sourcePath,
             }),
           });
@@ -510,7 +534,19 @@ export async function resolvePromptMediaFiles(
           const originalPath = await persistOriginalImage(data, mediaType, { dir: originals?.dir, fs: originals?.fs, path: originals?.path });
           content.push({
             type: 'text',
-            text: buildCompressedImageCaption(compressed, mediaType, {
+            text: buildImageCompressionCaption({
+              original: {
+                width: compressed.originalWidth,
+                height: compressed.originalHeight,
+                byteLength: compressed.originalByteLength,
+                mimeType: mediaType,
+              },
+              final: {
+                width: compressed.width,
+                height: compressed.height,
+                byteLength: compressed.finalByteLength,
+                mimeType: compressed.mimeType,
+              },
               originalPath,
             }),
           });

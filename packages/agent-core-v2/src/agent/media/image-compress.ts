@@ -356,7 +356,19 @@ export async function compressImageContentParts(
               }
             }
             captions.push(
-              buildCompressedImageCaption(result, parsed.mimeType, {
+              buildImageCompressionCaption({
+                original: {
+                  width: result.originalWidth,
+                  height: result.originalHeight,
+                  byteLength: result.originalByteLength,
+                  mimeType: parsed.mimeType,
+                },
+                final: {
+                  width: result.width,
+                  height: result.height,
+                  byteLength: result.finalByteLength,
+                  mimeType: result.mimeType,
+                },
                 originalPath,
               }),
             );
@@ -549,38 +561,6 @@ export interface ImageCompressionCaptionInput {
   readonly original: ImageVariantDescription;
   readonly final: ImageVariantDescription;
   readonly originalPath?: string | null;
-}
-
-export interface CompressedImageSummary {
-  readonly width: number;
-  readonly height: number;
-  readonly originalWidth: number;
-  readonly originalHeight: number;
-  readonly originalByteLength: number;
-  readonly finalByteLength: number;
-  readonly mimeType: string;
-}
-
-export function buildCompressedImageCaption(
-  compressed: CompressedImageSummary,
-  originalMimeType: string,
-  options: { readonly originalPath?: string | null } = {},
-): string {
-  return buildImageCompressionCaption({
-    original: {
-      width: compressed.originalWidth,
-      height: compressed.originalHeight,
-      byteLength: compressed.originalByteLength,
-      mimeType: originalMimeType,
-    },
-    final: {
-      width: compressed.width,
-      height: compressed.height,
-      byteLength: compressed.finalByteLength,
-      mimeType: compressed.mimeType,
-    },
-    originalPath: options.originalPath,
-  });
 }
 
 export function buildImageCompressionCaption(input: ImageCompressionCaptionInput): string {

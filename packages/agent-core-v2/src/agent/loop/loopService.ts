@@ -737,7 +737,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     loop.policy.addRecovery(credentialRecovery);
     loop.policy.addRecovery(createStructureRecovery(this.projector));
     loop.policy.addResolver(createToolSelectResolver(this.toolSelect));
-    registerAgentMediaTools(loop.policy, this.config);
+    registerAgentMediaTools(loop.policy);
     loop.policy.addResolver(createStructureResolver(this.projector));
     registerAgentMediaPolicy(loop.policy, this.mediaResolver);
     loop.policy.addResolver(createRequestMetadataResolver(

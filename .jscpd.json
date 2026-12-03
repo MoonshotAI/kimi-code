@@ -13,8 +13,7 @@
     "**/webp-dec-wasm.ts",
     "**/locales/**",
     "**/{tsdown,vite,vitest,playwright}*.config.*",
-    "packages/pi-tui/src/**",
-    "packages/agent-core-v2/src/agent/tools/read-media-file/readMediaFileTool.ts"
+    "packages/pi-tui/src/**"
   ],
   "minTokens": 60,
   "minLines": 6,

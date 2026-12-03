@@ -131,7 +131,7 @@ mergedTest('freezes merged Read on a text-only model and uses it after switching
   expect(first.tools).toContain('Read');
   expect(first.tools).not.toContain('ReadMediaFile');
   expect(first.view.tools.find((tool) => tool.name === 'Read')?.description)
-    .toContain('Read a UTF-8 or UTF-16 text file');
+    .toContain('an image, or a video file');
 
   agent.configureRuntimeModel({
     type: 'kimi',
