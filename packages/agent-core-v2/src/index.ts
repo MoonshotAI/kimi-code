@@ -559,6 +559,13 @@ export * from '#/app/projectSessions/projectSessions';
 import '#/app/projectSessions/projectSessionsService';
 import '#/app/git/gitService';
 export * from '#/app/worktree/worktree';
+export {
+  sessionWorktreeProperties,
+  unpushedCommitsBucket,
+  worktreeOriginOf,
+  type UnpushedCommitsBucket,
+  type WorktreeOrigin,
+} from '#/app/worktree/worktreeTelemetry';
 import '#/app/worktree/worktreeService';
 export * from '#/app/sessionAdmission/sessionAdmission';
 import '#/app/sessionAdmission/sessionAdmissionService';
@@ -720,6 +727,7 @@ export * from '#/mcpCore/config-schema';
 export * from '#/mcpCore/config-override';
 export * from '#/agent/media/mediaTools';
 export * from '#/agent/media/mediaToolsRegistrar';
+export * from '#/agent/media/readMediaMode';
 export * from '#/agent/media/registerMediaTools';
 export {
   buildDaemonFileUrl,

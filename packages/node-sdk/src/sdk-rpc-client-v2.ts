@@ -225,6 +225,7 @@ import {
   programForSession,
   environmentEntryInfo,
   snapshotAgentEnvironmentBinding,
+  sessionWorktreeProperties,
   reloadProgramForSession,
   resumeSessionById,
   sessionDirOf,
@@ -905,7 +906,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
 
   override async removeWorktree(input: RemoveWorktreeInput): Promise<void> {
     await this.configReady;
-    return withKimiErrors(this.engineAccessor.get(IWorktreeService).remove(input));
+    await withKimiErrors(this.engineAccessor.get(IWorktreeService).remove(input));
   }
 
   /**
@@ -1246,9 +1247,8 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * v2 stays live.
    */
   override async listPluginCommands(
-    input: SessionIdRpcInput,
+    _input: SessionIdRpcInput,
   ): Promise<readonly PluginCommandDef[]> {
-    void input;
     return this.listPluginCommandsGlobal();
   }
 
@@ -3342,10 +3342,17 @@ export function createKimiHarness(options: KimiHarnessOptions): KimiHarness {
     onClose: () => rpc.close(),
     imageLimits: undefined,
     sessionStartedProperties: options.sessionStartedProperties,
-    sessionStartedDynamicProperties: () => ({
-      experimental_flags: rpc.enabledExperimentalFlags(),
-      experimental_beta: rpc.experimentalBetaEnabled(),
-    }),
+    sessionStartedDynamicProperties: async ({ sessionId }) => {
+      const session = getLiveSessionById(rpc.engineAccessor, sessionId);
+      const worktrees = rpc.engineAccessor.get(IWorktreeService);
+      return {
+        experimental_flags: rpc.enabledExperimentalFlags(),
+        experimental_beta: rpc.experimentalBetaEnabled(),
+        ...(session === undefined
+          ? {}
+          : await sessionWorktreeProperties(session, (cwd) => worktrees.resolveCheckout(cwd))),
+      };
+    },
   });
 }
 

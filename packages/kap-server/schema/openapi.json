@@ -23386,6 +23386,11 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "batch_count": {
+                    "maximum": 256,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
                   "delete_branch": {
                     "type": "boolean"
                   },

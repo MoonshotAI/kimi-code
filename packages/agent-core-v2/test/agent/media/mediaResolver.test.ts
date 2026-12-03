@@ -25,7 +25,7 @@ import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { mcpResultToExecutableOutput } from '#/agent/mcp/output';
 import type { ImageUploader, VideoUploader } from '#/provider-catalog/model/media';
 import type { Model } from '#/provider-catalog/model/catalog';
-import type { LlmFiles, LlmCredentialProvider } from '@moonshot-ai/core/llm/request';
+import type { LlmFiles, LlmCredentialProvider, LlmRequest } from '@moonshot-ai/core/llm/request';
 import type { InitializedLlmRequester } from '@moonshot-ai/core/llm/requester';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
 import { AgentMediaResolverService } from '#/agent/media/mediaResolverService';
@@ -2189,5 +2189,103 @@ describe('AgentMediaResolverService media labels', () => {
       { type: 'text', text: '<image name="new.png">' },
     ]);
     expect(out[0]!.content[2]!.type).toBe('image_url');
+  });
+});
+
+describe('registerAgentMediaTools', () => {
+  const tools = [
+    { name: 'Read', description: 'read', parameters: {} },
+    { name: 'ReadMediaFile', description: 'read media', parameters: {} },
+  ];
+
+  async function resolveTools(
+    capability: { image_in: boolean; video_in: boolean },
+    messages: readonly Message[],
+  ): Promise<LlmRequest> {
+    const policy = createPolicyRegistry();
+    registerAgentMediaTools(policy);
+    const request = {
+      model: { spec: { capability } },
+      profile: { systemPrompt: '', tools },
+      content: { messages },
+    } as unknown as LlmRequest;
+    return policy.resolvers[0]!.resolve(request, {
+      signal: new AbortController().signal,
+      report: vi.fn(),
+      appliedRecoveries: [],
+    });
+  }
+
+  it('leaves the tool baseline untouched for vision models', async () => {
+    const out = await resolveTools({ image_in: true, video_in: true }, []);
+    expect(out.profile?.tools).toBe(tools);
+  });
+
+  it('hides Read and ReadMediaFile media results for non-vision models while keeping text Read results', async () => {
+    const messages: Message[] = [
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'reading files' }],
+        toolCalls: [
+          { type: 'function', id: 'call_img', name: 'Read', arguments: '{"path":"/tmp/a.png"}' },
+          { type: 'function', id: 'call_txt', name: 'Read', arguments: '{"path":"/tmp/b.md"}' },
+          { type: 'function', id: 'call_vid', name: 'ReadMediaFile', arguments: '{"path":"/tmp/c.mp4"}' },
+        ],
+      },
+      {
+        role: 'tool',
+        toolCallId: 'call_img',
+        content: [
+          { type: 'text', text: '<image path="/tmp/a.png">' },
+          { type: 'image_url', imageUrl: { url: PNG_DATA_URL } },
+          { type: 'text', text: '</image>' },
+        ],
+      },
+      {
+        role: 'tool',
+        toolCallId: 'call_txt',
+        content: [{ type: 'text', text: '1\t<image path="/tmp/not-media.png">' }],
+      },
+      {
+        role: 'tool',
+        toolCallId: 'call_vid',
+        content: [
+          { type: 'text', text: '<video path="/tmp/c.mp4">' },
+          { type: 'video_url', videoUrl: { url: 'data:video/mp4;base64,AAAA' } },
+          { type: 'text', text: '</video>' },
+        ],
+      },
+    ];
+    const out = await resolveTools({ image_in: false, video_in: false }, messages);
+    expect(out.profile?.tools).toEqual([tools[0]]);
+    expect(out.profile?.tools?.[0]).toBe(tools[0]);
+    expect(out.content.messages).toEqual([
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'reading files' }],
+        toolCalls: [
+          { type: 'function', id: 'call_txt', name: 'Read', arguments: '{"path":"/tmp/b.md"}' },
+        ],
+      },
+      {
+        role: 'user',
+        content: [{
+          type: 'text',
+          text:
+            '[image omitted: a Read tool result was hidden because the current model does not support image input; ' +
+            'use a model with image input capability to view it]\n<image path="/tmp/a.png"></image>',
+        }],
+      },
+      messages[2],
+      {
+        role: 'user',
+        content: [{
+          type: 'text',
+          text:
+            '[video omitted: a ReadMediaFile tool result was hidden because the current model does not support video input; ' +
+            'use a model with video input capability to view it]\n<video path="/tmp/c.mp4"></video>',
+        }],
+      },
+    ]);
   });
 });

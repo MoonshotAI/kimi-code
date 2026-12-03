@@ -53,6 +53,7 @@
 | `trusting-a-new-folder-keeps-the-prefix` | E4 | 信任新文件夹后，多个回合和重启都在一个前缀上 | #5526 |
 | `date-change-keeps-the-prefix` | E5 | 会话中途本地日期变了（含重启），前缀不变 | #5570（加入测试时钟时） |
 | `init-keeps-the-prefix` | E6 | `/init` 生成 `AGENTS.md` 之后，系统提示词、工具列表、前缀不变 | #5578 |
+| `page-refresh-keeps-the-prefix` | F3 | 刷新 Web 页面之后再发一条，前缀延续，刷新前选的思考强度和权限模式没有被页面改回默认 | 补 #5838 把刷新页面算作重建、但还没有场景用过的缺口 |
 
 其他场景对缓存的覆盖（清单里的 `implicit`）只在操作前后都发了主请求时才算数。
 

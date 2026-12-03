@@ -241,6 +241,10 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
     return [];
   }
 
+  settledTools(): readonly Tool[] | undefined {
+    return undefined;
+  }
+
   override getModelCapabilities(): LegacyModelCapability {
     return fromLlmModelSpec({ provider: 'stub', name: 'stub', capability: capabilities });
   }

@@ -355,10 +355,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   baselineTools(): readonly Tool[] {
-    const live = this.loop?.state.profile.tools;
-    if (live !== undefined) return live;
-    const restored = this.journal.snapshot().input.profile?.tools;
-    return restored === undefined ? this.toolSelect.initialTools() : restored;
+    return this.settledTools() ?? this.toolSelect.initialTools();
+  }
+
+  settledTools(): readonly Tool[] | undefined {
+    return this.loop?.state.profile.tools ?? this.journal.snapshot().input.profile?.tools;
   }
 
   private get toolSelect(): IAgentToolSelectService {

@@ -225,7 +225,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
   });
 
   const sessionsForView = computed<Session[]>(() => {
-    void sessionTimeClock.value;
+    const _trackedClock = sessionTimeClock.value;
     const { visibleWorkspaceIds, workspaceById, workspaceIdForSession } = workspacesStore();
     return forViewRows(
       listedSessions.value
@@ -239,7 +239,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
   });
 
   const flatSessionsAll = computed<Session[]>(() => {
-    void sessionTimeClock.value;
+    const _trackedClock = sessionTimeClock.value;
     const { visibleWorkspaceIds, workspaceById, workspaceIdForSession } = workspacesStore();
     const pinnedSet = new Set(sessionsStore().pinnedSessionIds);
     const byUpdatedDesc = (a: AppSession, b: AppSession) =>
@@ -320,7 +320,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
   }
 
   function buildWorkspaceGroups(excludePinned: boolean): WorkspaceGroup[] {
-    void sessionTimeClock.value;
+    const _trackedClock = sessionTimeClock.value;
     const pinnedSet = new Set(sessionsStore().pinnedSessionIds);
     const byId = new Map<string, Session[]>();
     const pinnedCountByWorkspace = new Map<string, number>();
@@ -370,7 +370,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
   const mobileWorkspaceGroups = computed<WorkspaceGroup[]>(() => mobileGroups(buildWorkspaceGroups(false)));
 
   const pinnedSessions = computed<Session[]>(() => {
-    void sessionTimeClock.value;
+    const _trackedClock = sessionTimeClock.value;
     const { visibleWorkspaceIds, workspaceById, workspaceIdForSession } = workspacesStore();
     const candidates = listedSessions.value.filter(
       (s) =>

@@ -80,6 +80,8 @@ const KITTY_LEGACY_RELEASES: Readonly<Record<string, string>> = {
   '\x1b[B': '\x1b[1;1:3B',
   '\x1b[C': '\x1b[1;1:3C',
   '\x1b[D': '\x1b[1;1:3D',
+  '\x1b[5~': '\x1b[5;1:3~',
+  '\x1b[1;5F': '\x1b[1;5:3F',
 };
 const KITTY_SEQUENCE_LONGEST = 16;
 const KITTY_KEYS: Readonly<Record<string, { readonly code: number; readonly modifiers: number }>> = {
@@ -95,6 +97,7 @@ const KITTY_KEYS: Readonly<Record<string, { readonly code: number; readonly modi
 const BEGIN_FRAME = '\x1b[?2026h';
 const END_FRAME = '\x1b[?2026l';
 const CLEAR_SCREEN = '\x1b[2J';
+const INPUT_BARRIER = 'x';
 const TERMINAL_ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)|(?![[\]PX^_])[@-Z\\-_])/g;
 const INCOMPLETE_ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*|[\]PX^_][^\x07\x1b]*\x1b?)?$/;
 const RESTORED_MODES = ['icanon', 'echo'] as const;
@@ -113,6 +116,7 @@ const KEYS = {
   reject: '3',
   rejectWithFeedback: '4',
   toggleDetails: '\x0f',
+  backspace: '\x7f',
   pageUp: '\x1b[5~',
   scrollToBottom: '\x1b[1;5F',
   queue: '\x11',
@@ -657,7 +661,8 @@ function pinnedMessage(screen: Screen): string | undefined {
 }
 
 function latestUserMessage(screen: Screen): string | undefined {
-  return blocksOf(screen).findLast((block) => block.mark === USER_MARK)?.text;
+  const scrolled = blocksOf({ ...screen, transcript: scrolledTranscript(screen) });
+  return scrolled.findLast((block) => block.mark === USER_MARK)?.text ?? pinnedMessage(screen);
 }
 
 function userMessages(screen: Screen, text: string): number {
@@ -2297,10 +2302,11 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   private async toggleDetails(label: string, shown: Screen): Promise<void> {
-    await this.pressAndSettle(KEYS.toggleDetails, label, shown, (screen) => rowsAfterLatestUserMessage(screen).join('\n'));
+    await this.pressAndSettle(KEYS.toggleDetails, label, shown, (screen) => rowsAfterLatestUserMessage(screen).join('\n'), this.turnOver(shown));
   }
 
-  private async pressAndSettle(key: string, label: string, shown: Screen, rowsOf: (screen: Screen) => string): Promise<Screen | undefined> {
+  private async pressAndSettle(key: string, label: string, shown: Screen, rowsOf: (screen: Screen) => string, idle: boolean): Promise<Screen | undefined> {
+    if (process.platform === 'win32' && idle && composerText(shown) === '') return this.pressBeforeBarrier(key, label, shown, rowsOf);
     const before = rowsOf(shown);
     const frames = this.frames;
     const received = this.received;
@@ -2318,6 +2324,18 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     return 'screen' in outcome ? outcome.screen : undefined;
   }
 
+  private async pressBeforeBarrier(key: string, label: string, shown: Screen, rowsOf: (screen: Screen) => string): Promise<Screen | undefined> {
+    const before = rowsOf(shown);
+    this.write(key);
+    this.write(INPUT_BARRIER);
+    await this.wait(`${label}: the input box to show the typed ${JSON.stringify(INPUT_BARRIER)} after the key`, (screen) =>
+      composerText(screen) === INPUT_BARRIER ? true : undefined,
+    );
+    this.write(KEYS.backspace);
+    const after = await this.wait(`${label}: the input box to empty again`, (screen) => (composerText(screen) === '' ? screen : undefined));
+    return rowsOf(after) === before ? undefined : after;
+  }
+
   private async readAcrossPages(bottom: Screen, reached: (page: Screen) => boolean): Promise<Screen> {
     if (reached(bottom)) return bottom;
     const pages = [bottom];
@@ -2328,7 +2346,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     try {
       for (let top = pages[0] ?? bottom; !reached(top); top = pages[0] ?? bottom) {
         if (pages.length > MAX_SCROLLED_PAGES) throw this.failure(`The transcript did not reach what the check needs within ${MAX_SCROLLED_PAGES} pages.`, bottom);
-        const page = await this.pressAndSettle(KEYS.pageUp, 'the transcript to scroll up a page', top, (screen) => screen.transcript.join('\n'));
+        const page = await this.pressAndSettle(KEYS.pageUp, 'the transcript to scroll up a page', top, (screen) => screen.transcript.join('\n'), true);
         if (page === undefined) break;
         pages.unshift(page);
       }
@@ -2653,7 +2671,11 @@ export async function startTui({ home, reopen, variant, workspaceTrust }: Surfac
   const size = reopen?.state.size ?? 'normal';
   const env = productEnv(home, {
     TERM: TERMINAL_NAME,
-    KIMI_CODE_TUI_FULL_SCREEN: variant === 'fullscreen' ? undefined : '0',
+    TERM_PROGRAM: undefined,
+    LC_TERMINAL: undefined,
+    TMUX: undefined,
+    TERMUX_VERSION: undefined,
+    KIMI_CODE_TUI_FULL_SCREEN: variant === 'regular' ? '0' : undefined,
     ...(workspaceTrust === undefined ? {} : { KIMI_CODE_TRUST_WORKSPACE: undefined }),
   });
   const options = {
@@ -2672,7 +2694,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust }: Surfac
     await writeFile(launcher, [[process.execPath, ...args].map(quote).join(' '), `printf '\\n${exitMarker}%s\\n' "$?"`, 'stty -a', ''].join('\n'));
     pty = spawn('/bin/sh', [launcher], options);
   }
-  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant === 'fullscreen' });
+  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular' });
   try {
     await driver.ready(reopen === undefined ? workspaceTrust : undefined);
   } catch (error) {

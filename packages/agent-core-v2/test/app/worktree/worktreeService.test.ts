@@ -31,6 +31,8 @@ import { IProjectService } from '#/app/project/project';
 import { ISessionIndex, type SessionSummary } from '#/app/sessionIndex/sessionIndex';
 import { ISessionPresence, SESSION_PRESENCE_DIR } from '#/app/sessionPresence/sessionPresence';
 import { SessionPresenceService } from '#/app/sessionPresence/sessionPresenceService';
+import type { TelemetryProperties } from '#/app/telemetry/context';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { projectPersistenceScope, sessionDirOf } from '#/project/sessionLifecycle/internal/addressing';
 import {
   IWorktreeService,
@@ -144,6 +146,7 @@ describe('WorktreeService', () => {
   let presence: ISessionPresence;
   let indexed: SessionSummary[];
   let peekImplicitError: Error | undefined;
+  let telemetryRecords: { event: string; properties: Record<string, unknown> }[];
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'worktree-service-'));
@@ -154,6 +157,13 @@ describe('WorktreeService', () => {
     realRepo = realpathSync(repo);
     indexed = [];
     peekImplicitError = undefined;
+    telemetryRecords = [];
+    const telemetry: ITelemetryService = {
+      ...noopTelemetryService,
+      track2: (event, properties) => {
+        telemetryRecords.push({ event, properties: { ...(properties as TelemetryProperties | undefined) } });
+      },
+    };
 
     disposables = new DisposableStore();
     const processService = new HostProcessService();
@@ -165,6 +175,7 @@ describe('WorktreeService', () => {
     const ix = createServices(disposables, {
       additionalServices: (reg) => {
         reg.defineInstance(IHostFileSystem, hostFs);
+        reg.defineInstance(ITelemetryService, telemetry);
         reg.definePartialInstance(IProjectService, {
           peekImplicit: async (dir: string) => {
             if (peekImplicitError !== undefined) throw peekImplicitError;
@@ -555,6 +566,110 @@ describe('WorktreeService', () => {
       expect(existsSync(join(kimiDir(), 'broken'))).toBe(false);
       expect(registeredPaths(repo)).toEqual([realRepo]);
       expect(branches(repo)).toEqual(['main']);
+    });
+
+    it('reports ready setup with copied file counts and no path, branch, or file names', async () => {
+      commitFile(repo, '.gitignore', '.env.secret\n');
+      commitFile(repo, '.worktreeinclude', '.env.secret\n');
+      writeFileSync(join(repo, '.env.secret'), 'TOKEN=secret-token-value\n');
+
+      await create({ name: 'secret-wt-name', branch: 'feat-secret-branch' });
+
+      expect(telemetryRecords).toHaveLength(1);
+      expect(telemetryRecords[0]).toMatchObject({
+        event: 'worktree_setup_finished',
+        properties: {
+          purpose: 'create',
+          outcome: 'ready',
+          head_mode: 'branch',
+          has_include_file: true,
+          included_files_count: 1,
+        },
+      });
+      expect(telemetryRecords[0]!.properties['duration_ms']).toBeGreaterThanOrEqual(0);
+      const serialized = JSON.stringify(telemetryRecords);
+      for (const forbidden of ['secret-wt-name', 'feat-secret-branch', '.env.secret', 'secret-token-value', realRepo, root]) {
+        expect(serialized).not.toContain(forbidden);
+      }
+    });
+
+    it('reports detached head mode when no branch is requested', async () => {
+      await create({ name: 'detached-wt' });
+
+      expect(telemetryRecords).toEqual([
+        expect.objectContaining({
+          event: 'worktree_setup_finished',
+          properties: expect.objectContaining({
+            purpose: 'create',
+            outcome: 'ready',
+            head_mode: 'detached',
+            has_include_file: false,
+            included_files_count: 0,
+          }),
+        }),
+      ]);
+    });
+
+    it('reports preflight failures with a bounded core error code and no ref names', async () => {
+      await failure(create({ name: 'bad-base', base: 'missing-secret-ref' }));
+
+      expect(telemetryRecords).toEqual([
+        expect.objectContaining({
+          event: 'worktree_setup_finished',
+          properties: expect.objectContaining({
+            purpose: 'create',
+            outcome: 'failed',
+            failed_step: 'create',
+            failure_kind: 'create_failed',
+            core_error_code: 'worktree.base_not_found',
+          }),
+        }),
+      ]);
+      expect(JSON.stringify(telemetryRecords)).not.toContain('missing-secret-ref');
+    });
+
+    it.skipIf(isWindows)('classifies ENOSPC stderr as disk_full without recording stderr text', async () => {
+      const hook = join(repo, '.git', 'hooks', 'post-checkout');
+      writeFileSync(hook, '#!/bin/sh\necho "fatal: No space left on device in /secret/disk-path" >&2\nexit 3\n');
+      chmodSync(hook, 0o755);
+
+      await failure(create({ name: 'full-disk', branch: 'full-disk-branch' }));
+
+      expect(telemetryRecords).toEqual([
+        expect.objectContaining({
+          event: 'worktree_setup_finished',
+          properties: expect.objectContaining({
+            purpose: 'create',
+            outcome: 'failed',
+            failed_step: 'create',
+            failure_kind: 'disk_full',
+            core_error_code: 'worktree.git_failed',
+          }),
+        }),
+      ]);
+      const serialized = JSON.stringify(telemetryRecords);
+      expect(serialized).not.toContain('/secret/disk-path');
+      expect(serialized).not.toContain('No space left on device');
+    });
+
+    it('reports cancelled setup as stopped without failure classification', async () => {
+      const controller = new AbortController();
+      controller.abort();
+
+      await failure(service.create({ cwd: repo, name: 'cancelled' }, { signal: controller.signal }));
+
+      expect(telemetryRecords).toEqual([
+        expect.objectContaining({
+          event: 'worktree_setup_finished',
+          properties: expect.objectContaining({
+            purpose: 'create',
+            outcome: 'stopped',
+            core_error_code: 'worktree.cancelled',
+          }),
+        }),
+      ]);
+      expect(telemetryRecords[0]!.properties).not.toHaveProperty('failure_kind');
+      expect(telemetryRecords[0]!.properties).not.toHaveProperty('failed_step');
     });
 
     it.skipIf(isWindows)('keeps an existing branch when git refuses to recreate it', async () => {
@@ -1437,6 +1552,7 @@ describe('WorktreeService', () => {
       const ix = createServices(localDisposables, {
         additionalServices: (reg) => {
           reg.defineInstance(IHostFileSystem, hostFs);
+          reg.defineInstance(ITelemetryService, noopTelemetryService);
           reg.definePartialInstance(IProjectService, {
             peekImplicit: async (dir: string) => ({ id: encodeWorkDirKey(dir), root: dir }),
           });

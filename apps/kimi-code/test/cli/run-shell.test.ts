@@ -495,6 +495,7 @@ describe('runShell', () => {
           path: '/home/user/.kimi-code/worktrees/wd_repo_abc/fix-login',
           branch: undefined,
           uniqueCommits: 2,
+          uncommittedFiles: 0,
         };
         for (const stream of ['stdout', 'stderr'] as const) {
           spies.push(

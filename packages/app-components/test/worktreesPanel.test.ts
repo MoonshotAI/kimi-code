@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppWorktree } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps } from '@moonshot-ai/app-client/client';
 import { resetWorktreeManageDialogs, useWorktreeManageDialogs } from '@moonshot-ai/app-client/composables';
+import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
 import { worktreesStore, type WorktreeRemovalItem } from '@moonshot-ai/app-client/stores';
 import { appWorktree, memoryStorage, sessionRef, worktreeManageApi, worktreeRisk } from '@moonshot-ai/app-client/testing';
 import WorktreesPanel from '../src/settings/WorktreesPanel.vue';
@@ -16,6 +17,7 @@ const api = worktreeManageApi();
 const dialogs = useWorktreeManageDialogs();
 let rendered: Rendered;
 let openSession: ReturnType<typeof vi.fn>;
+const trackMock = vi.fn();
 
 function worktree(name: string, overrides: Partial<AppWorktree> = {}): AppWorktree {
   return appWorktree(name, { workspaceName: 'kimi-code-app', sizeBytes: 60 * MB, ...overrides });
@@ -42,14 +44,21 @@ const fixture = (): AppWorktree[] => [
   worktree('task-3', { branch: 'tower/task-3-api-client', origin: 'external', sizeBytes: 260 * MB }),
 ];
 
-function mount(options: { items?: AppWorktree[]; total?: number; loaded?: boolean; removals?: WorktreeRemovalItem[]; deleted?: Record<string, string> } = {}) {
+function mount(options: {
+  items?: AppWorktree[];
+  total?: number;
+  loaded?: boolean;
+  removals?: WorktreeRemovalItem[];
+  deleted?: Record<string, string>;
+  load?: () => Promise<boolean>;
+} = {}) {
   const store = worktreesStore();
   store.items = options.items ?? fixture();
   store.totalSizeBytes = options.total;
   store.loaded = options.loaded ?? true;
   store.removals = options.removals ?? [];
   store.deletedSessionTitles = options.deleted ?? {};
-  const load = vi.spyOn(store, 'load').mockResolvedValue(true);
+  const load = vi.spyOn(store, 'load').mockImplementation(options.load ?? (async () => true));
   const ensureLoaded = vi.spyOn(store, 'ensureLoaded').mockResolvedValue(true);
   const refreshSizes = vi.spyOn(store, 'refreshSizes').mockResolvedValue(true);
   const markReminded = vi.spyOn(store, 'markDiskUsageReminded');
@@ -102,6 +111,8 @@ function deletingRemoval(name: string, state: 'waiting' | 'deleting' = 'deleting
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
   openSession = vi.fn();
+  trackMock.mockReset();
+  setProductTracker({ track: trackMock });
   for (const mock of Object.values(api)) mock.mockReset();
   api.inspectWorktrees.mockImplementation(async (paths) => ({
     items: paths.map((path) => worktreeRisk(path.split('/').at(-1)!)),
@@ -120,6 +131,7 @@ afterEach(() => {
   worktreesStore().reset();
   resetClientApi();
   resetKimiClientDeps();
+  setProductTracker(noopProductTracker);
   document.body.innerHTML = '';
   vi.unstubAllGlobals();
 });
@@ -133,6 +145,54 @@ describe('Worktrees settings page', () => {
     expect(load).not.toHaveBeenCalled();
     expect(markReminded).toHaveBeenCalled();
     expect(view().getByText(msg('worktreeManage.loading'))).toBeTruthy();
+  });
+
+  it.each([
+    [50 * MB, '<100mb', false],
+    [500 * MB, '100mb-1gb', false],
+    [2 * GB, '1-5gb', false],
+    [5 * GB, '5gb+', true],
+  ] as const)('emits worktree_manage_viewed once sizes settle for %i bytes', async (total, bucket, reminder) => {
+    mount({ total: undefined });
+    await settle();
+    expect(trackMock).not.toHaveBeenCalledWith('worktree_manage_viewed', expect.anything());
+
+    worktreesStore().totalSizeBytes = total;
+    await settle();
+
+    const calls = trackMock.mock.calls.filter(([event]) => event === 'worktree_manage_viewed');
+    expect(calls).toEqual([
+      [
+        'worktree_manage_viewed',
+        {
+          project_count: 2,
+          worktree_count: 5,
+          total_size_bucket: bucket,
+          disk_reminder_shown: reminder,
+        },
+      ],
+    ]);
+    expect(JSON.stringify(calls)).not.toContain('kimi-code-app');
+    expect(JSON.stringify(calls)).not.toContain('/code/demo');
+  });
+
+  it('reports the refreshed list rather than the cached one when the page opens again', async () => {
+    const refresh = Promise.withResolvers<boolean>();
+    const { store } = mount({ total: 50 * MB, load: () => refresh.promise });
+    await settle();
+    expect(trackMock).not.toHaveBeenCalledWith('worktree_manage_viewed', expect.anything());
+
+    store.items = fixture().slice(0, 1);
+    store.totalSizeBytes = 2 * GB;
+    refresh.resolve(true);
+    await settle();
+
+    expect(trackMock.mock.calls.filter(([event]) => event === 'worktree_manage_viewed')).toEqual([
+      [
+        'worktree_manage_viewed',
+        { project_count: 1, worktree_count: 1, total_size_bucket: '1-5gb', disk_reminder_shown: false },
+      ],
+    ]);
   });
 
   it('refreshes an already loaded list when the page opens again', async () => {

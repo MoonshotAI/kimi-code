@@ -291,6 +291,10 @@ export interface DesktopEventPayloads {
   session_reload_result: SessionReloadResultEvent;
   session_emoji_changed: SessionEmojiChangedEvent;
   session_created: SessionCreatedEvent;
+  worktree_remove_finished: RendererEventPayloads['worktree_remove_finished'];
+  worktree_entry_selected: RendererEventPayloads['worktree_entry_selected'];
+  worktree_manage_viewed: RendererEventPayloads['worktree_manage_viewed'];
+  worktree_artifact_opened: RendererEventPayloads['worktree_artifact_opened'];
   attachment_added: AttachmentAddedEvent;
   ui_element_toggled: UiElementToggledEvent;
   notification_shown: NotificationKindEvent;

@@ -20,7 +20,7 @@ ACP 上编辑器在一个回合里只能发一个 `session/prompt`，所以排�
 | `steer-tip-aligns-with-composer-under-work-pills` | 底部有后台任务的工作栏时，插话流程照常；插话提示和输入框对齐 | 修 bug #5707（插话提示和输入框对不齐） | 对齐由插话前后的 `expectComposerLayout()` 检查（插话前工作栏和输入框隔 4px；插话后宽度一致、上下 8px），像素值是现状，见 [`layout/README.md`](../layout/README.md) |
 | `background-subagent-notification-keeps-the-earlier-reply` | 后台子 agent 完成、产品自己开回合报告时，上一回合的回复不消失 | #5582；守 #3799、#3154（同一个问题修过两次） | 契约。ACP 排除：由下一条覆盖 |
 | `background-task-reply-reaches-acp-editor` | 两次提示之间，后台任务的回复和工具卡片也送到 ACP 编辑器 | 修 bug #5447 | 契约 |
-| `background-notifications-do-not-trim-the-earlier-turn` | 21 条后台通知之后，TUI 的转录里第一回合还在 | 修 bug #5808（后台通知占了转录窗口的回合预算） | 契约。造景：21 只要超过窗口预算即可。全屏跑法排除是驱动缺口：只读得到可见区域 |
+| `background-notifications-do-not-trim-the-earlier-turn` | 21 条后台通知之后，TUI 的转录里第一回合还在 | 修 bug #5808（后台通知占了转录窗口的回合预算） | 契约。造景：21 只要超过窗口预算即可。全屏下第一回合被推出可视区，`expectTranscript` 翻页翻到欢迎框去找 |
 
 ## 不在这里
 

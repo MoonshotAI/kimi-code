@@ -9,9 +9,6 @@ scenario(
   {
     onlyOn: ['tui'],
     reason: 'Only the terminal UI trims older turns out of its live transcript window; Desktop and Web virtualize long conversations so their drivers cannot read the first turn back.',
-    exceptVariants: {
-      fullscreen: 'The fullscreen driver reads only the visible terminal viewport, where twenty-one background notifications push the first turn above the fold even when nothing is trimmed.',
-    },
   },
   async ({ product, model }) => {
     const prompt = 'Scout every area in the background.';

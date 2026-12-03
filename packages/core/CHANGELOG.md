@@ -1,5 +1,27 @@
 # @moonshot-ai/core
 
+## 0.3.0
+
+### Minor Changes
+
+- [#5509](https://github.com/MoonshotAI/kimi-code/pull/5509) [`df01263`](https://github.com/MoonshotAI/kimi-code/commit/df012634965362680ac6169afa315b071d1f4d21) Thanks [@sailist](https://github.com/sailist)! - The tool executor's `validating` hook may now return its decision asynchronously; synchronous validating hooks keep the previous fully synchronous lifecycle timing.
+
+- [#5432](https://github.com/MoonshotAI/kimi-code/pull/5432) [`4d21e4d`](https://github.com/MoonshotAI/kimi-code/commit/4d21e4d4d148c673864c23176a5b5cf544336fc9) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Replace the `loop.drained`/`loop.idle` lifecycle events with an optional `loopEnd` field on `turn.ended`. When a turn ends and the loop settles with no queued follow-up work, `turn.ended` carries `loopEnd: { outcome: 'drained' | 'idle' }` depending on whether background tasks are still running; turns followed immediately by queued, steered, notified, or continued work omit `loopEnd`.
+
+### Patch Changes
+
+- [#5595](https://github.com/MoonshotAI/kimi-code/pull/5595) [`42dc696`](https://github.com/MoonshotAI/kimi-code/commit/42dc696f084a984c800d08bf1fe889f9d3a7d082) Thanks [@sailist](https://github.com/sailist)! - Fix append-log reads rolling back the known on-disk length when the same process appends records while a read is streaming, which made the next session-lock check falsely report the session as modified by another client. Reads now keep prior staleness visible until streaming finishes, then record the starting length plus bytes appended by the same store during the read without overwriting concurrent rewrites or newer reads, while bytes written externally during a read are still treated as external modifications.
+
+- [#5394](https://github.com/MoonshotAI/kimi-code/pull/5394) [`4d833db`](https://github.com/MoonshotAI/kimi-code/commit/4d833dbe5d75f6ab208d4fb904280051ba6f8696) Thanks [@RealKai42](https://github.com/RealKai42)! - Honor prompt cancellation while a turn is starting and preserve subsequent queued prompts.
+
+- [#5562](https://github.com/MoonshotAI/kimi-code/pull/5562) [`f3beb18`](https://github.com/MoonshotAI/kimi-code/commit/f3beb188c18664088d223e33b1d5c13e48954546) Thanks [@Grapedge](https://github.com/Grapedge)! - Forward upstream provider error codes on LLM status errors and skip 401 token refresh recovery for non-recoverable codes.
+
+- [#5761](https://github.com/MoonshotAI/kimi-code/pull/5761) [`13b273f`](https://github.com/MoonshotAI/kimi-code/commit/13b273f487c2bbab214c77e1274a6846d7c7c8d0) Thanks [@sailist](https://github.com/sailist)! - Normalize mixed-type enums, type arrays, parent types beside anyOf/oneOf, conjunctive $ref siblings, anchors, draft-07 tuple items, and circular or unresolvable local $refs when lowering tool schemas for Kimi, while pruning required entries missing from properties and bounding deep definition expansion without mutating shared tool parameters.
+
+- [#5769](https://github.com/MoonshotAI/kimi-code/pull/5769) [`6214c0a`](https://github.com/MoonshotAI/kimi-code/commit/6214c0afa366225f4b0bf27a60688c7b977b7963) Thanks [@pvzheroes125](https://github.com/pvzheroes125)! - Treat HTTP 404 from Kimi file status lookups as a definitive upload failure in `kimiFiles.hasFailed` so cached `ms://` media references recover from local media, while keeping auth, rate-limit, server, and network errors inconclusive.
+
+- [#5591](https://github.com/MoonshotAI/kimi-code/pull/5591) [`63ed5a8`](https://github.com/MoonshotAI/kimi-code/commit/63ed5a898fce429f14a74a36b372c0142c4039f7) Thanks [@pvzheroes125](https://github.com/pvzheroes125)! - Estimate automatic context usage after request resolution while preserving explicit usage counts and cached usage anchors.
+
 ## 0.2.1
 
 ### Patch Changes

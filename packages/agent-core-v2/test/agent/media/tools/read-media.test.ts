@@ -53,6 +53,7 @@ import type { ISessionWorkspaceContext } from '#/session/workspaceContext/worksp
 import type { WorkspaceConfig } from '#/tool/path-access';
 import { sniffImageDimensions } from '#/agent/media/file-type';
 import { stubAgentContext } from '../../agentContext/stubs';
+import { stubFlag } from '../../../app/flag/stubs';
 import { ProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 const WORKSPACE: WorkspaceConfig = { workspaceDir: '/workspace', additionalDirs: [] };
@@ -369,8 +370,9 @@ describe('ReadMediaFileTool', () => {
     expect(systemText).toContain('2200x2200');
     expect(systemText).toContain(`${String(big.length)} bytes`);
     expect(systemText).toMatch(/The attached image was downsampled to 2000x2000/);
-    expect(systemText).toMatch(/fine detail/i);
-    expect(systemText).toContain('region');
+    expect(systemText).toMatch(/fine detail may be lost/i);
+    expect(systemText).not.toContain('region');
+    expect(systemText).not.toContain('ReadMediaFile');
 
     const stored = await store.get(mediaUrl(outputParts(result)[1]));
     expect(stored?.mimeType).toMatch(/^image\//);
@@ -392,7 +394,7 @@ describe('ReadMediaFileTool', () => {
         'Image is too large to send safely after compression (262168 bytes; limit 262144 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-        'then call ReadMediaFile on the smaller copy.',
+        'then read the smaller copy.',
     });
   });
 
@@ -408,7 +410,7 @@ describe('ReadMediaFileTool', () => {
         'Image is too large to send safely after compression (24 bytes; limit 262144 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-        'then call ReadMediaFile on the smaller copy.',
+        'then read the smaller copy.',
     });
   });
 
@@ -426,7 +428,7 @@ describe('ReadMediaFileTool', () => {
         'Image is too large to send safely after compression (67108865 bytes; limit 262144 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-        'then call ReadMediaFile on the smaller copy.',
+        'then read the smaller copy.',
     });
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledOnce();
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledWith('/workspace/huge.png', 512);
@@ -463,7 +465,7 @@ describe('ReadMediaFileTool', () => {
         'Image is too large to process safely for region or full_resolution (67108865 bytes; safe decode limit 67108864 bytes). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy or crop the needed ' +
-        'region into a separate image, then call ReadMediaFile on the resulting file.',
+        'region into a separate image, then read the resulting file.',
     });
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledOnce();
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledWith('/workspace/huge.png', 512);
@@ -567,7 +569,7 @@ describe('ReadMediaFileTool', () => {
         'Image is too large to process safely for region or full_resolution (67108865 bytes; safe decode limit 67108864 bytes). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy or crop the needed ' +
-        'region into a separate image, then call ReadMediaFile on the resulting file.',
+        'region into a separate image, then read the resulting file.',
     });
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledOnce();
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledWith('/workspace/huge.png', 512);
@@ -954,6 +956,8 @@ describe('AgentMediaToolsRegistrar', () => {
       recordingTelemetry([]),
       new AgentStateService(),
       attachmentStore ?? testMediaStore(),
+      { _serviceBrand: undefined, merged: () => false },
+      stubFlag(),
       undefined,
     );
     const bindModel = (alias: string, caps: ModelCapability | undefined): void => {

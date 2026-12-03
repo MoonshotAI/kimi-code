@@ -118,8 +118,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
 
   async seal(): Promise<void> {
     const tolerate = { onTruncate: () => {} };
-    for await (const record of this.log.read(this.wireScope, AGENT_WIRE_RECORD_KEY, tolerate)) {
-      void record;
+    for await (const _record of this.log.read(this.wireScope, AGENT_WIRE_RECORD_KEY, tolerate)) {
       return;
     }
     this.appendRecordLow(createWireMetadataRecord());
