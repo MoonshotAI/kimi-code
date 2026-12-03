@@ -1,5 +1,6 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { Event } from '#/_base/event';
+import type { ClientKind, VisibilityClientKind } from '#/app/clientKind/clientKind';
 
 import type { Project } from './project';
 
@@ -10,6 +11,8 @@ export interface PersistedProjectEntry {
   readonly additional_dirs?: readonly string[];
   readonly created_at: string;
   readonly last_opened_at: string;
+  readonly client_kind?: ClientKind;
+  readonly visibility?: readonly VisibilityClientKind[];
 }
 
 export interface PersistedWorkspaceFile {

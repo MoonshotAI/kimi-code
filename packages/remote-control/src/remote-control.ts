@@ -76,7 +76,10 @@ const REGISTER_TIMEOUT_MS = 10_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 const RELAY_PING_INTERVAL_MS = 30_000;
 const RELAY_SILENCE_TIMEOUT_MS = 300_000;
+export const REMOTE_CONTROL_ACCESS_HEADER = 'x-kimi-access-channel';
+export const REMOTE_CONTROL_ACCESS_CHANNEL = 'rc';
 const BLOCKED_REQUEST_HEADERS = new Set([
+  REMOTE_CONTROL_ACCESS_HEADER,
   'authorization',
   'cookie',
   'host',
@@ -269,6 +272,7 @@ export function filterForwardRequestHeaders(
     result.push(name, value);
   }
   result.push('Authorization', `Bearer ${serverToken}`);
+  result.push(REMOTE_CONTROL_ACCESS_HEADER, REMOTE_CONTROL_ACCESS_CHANNEL);
   return result;
 }
 
@@ -722,7 +726,10 @@ class RemoteControlClient {
       local = await connectWebSocket(
         localWebSocketUrl(this.localOrigin, path),
         this.localServerToken(),
-        relayHeaders(payload['headers']),
+        {
+          ...relayHeaders(payload['headers']),
+          [REMOTE_CONTROL_ACCESS_HEADER]: REMOTE_CONTROL_ACCESS_CHANNEL,
+        },
         earlyLocalFrames,
         this.pendingSockets,
         () => this.stopped,

@@ -4,7 +4,10 @@ import type { Duplex } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { WebSocketServer, type RawData } from 'ws';
 
+import type { ClientKind } from '@moonshot-ai/agent-core-v2';
+
 import { errEnvelope } from '../../envelope';
+import { CALLER_CLIENT_KIND_HEADER } from '../../lib/requestClientKind';
 import { ErrorCode } from '../../protocol/error-codes';
 import { HOST_RPC_MAX_BODY_BYTES } from '../../transport/jsonlRpcStream';
 import { selectWsBearerProtocol } from '../../transport/ws/bearerProtocol';
@@ -24,7 +27,14 @@ const HOP_BY_HOP = new Set([
   'transfer-encoding',
   'upgrade',
 ]);
-const STRIPPED_REQUEST_HEADERS = new Set(['host', 'origin', 'referer', 'authorization', 'cookie']);
+const STRIPPED_REQUEST_HEADERS = new Set([
+  'host',
+  'origin',
+  'referer',
+  'authorization',
+  'cookie',
+  CALLER_CLIENT_KIND_HEADER,
+]);
 
 function bodyTooLarge(): HostRequestError {
   return new HostRequestError(
@@ -50,13 +60,17 @@ export function matchHostProxyPath(url: string): HostProxyTarget | undefined {
   return { hostId, path: `${match[2] ?? '/'}${match[3] ?? ''}` };
 }
 
-export function upstreamHeaders(headers: IncomingHttpHeaders): IncomingHttpHeaders {
+export function upstreamHeaders(
+  headers: IncomingHttpHeaders,
+  clientKind?: ClientKind,
+): IncomingHttpHeaders {
   const forwarded: IncomingHttpHeaders = {};
   for (const [name, value] of Object.entries(headers)) {
     const lower = name.toLowerCase();
     if (!HOP_BY_HOP.has(lower) && !STRIPPED_REQUEST_HEADERS.has(lower)) forwarded[name] = value;
   }
   forwarded['host'] = '127.0.0.1';
+  forwarded[CALLER_CLIENT_KIND_HEADER] = clientKind;
   return forwarded;
 }
 
@@ -76,6 +90,7 @@ async function proxyHttp(
   manager: HostConnections,
   req: FastifyRequest,
   reply: FastifyReply,
+  clientKind?: ClientKind,
 ): Promise<void> {
   const target = matchHostProxyPath(req.raw.url ?? '');
   if (target === undefined) {
@@ -119,7 +134,7 @@ async function proxyHttp(
     const response = await session.request({
       method: req.method,
       path: target.path,
-      headers: upstreamHeaders(req.headers),
+      headers: upstreamHeaders(req.headers, clientKind),
       body,
       signal: cancellation.signal,
       timeoutMs: proxyRequestTimeout(req.method, target.path),
@@ -151,6 +166,7 @@ async function proxyHttp(
 export function registerHostProxyRoutes(
   app: FastifyInstance,
   manager: HostConnections,
+  clientKind?: ClientKind,
 ): void {
   void app.register(async (scope) => {
     scope.removeAllContentTypeParsers();
@@ -162,7 +178,7 @@ export function registerHostProxyRoutes(
         method: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
         url,
         handler: async (req, reply) => {
-          await proxyHttp(manager, req, reply);
+          await proxyHttp(manager, req, reply, clientKind);
         },
       });
     }
