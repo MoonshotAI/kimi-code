@@ -114,19 +114,6 @@ vi.mock('@moonshot-ai/agent-core-v2/_base/execEnv/environmentProbe', async (impo
 
 const tempDirs: string[] = [];
 
-function withEmptyBusinessSystemPrompt(fetchImpl: typeof fetch): typeof fetch {
-  return async (input, init) => {
-    const raw = input instanceof Request ? input.url : input instanceof URL ? input.href : input;
-    if (new URL(raw).pathname.endsWith('/client_configs')) {
-      return Response.json({
-        name: 'business_system_prompt',
-        config: { enabled: false, system_prompt: '' },
-      });
-    }
-    return fetchImpl(input, init);
-  };
-}
-
 afterEach(async () => {
   resetModelsDevUpstreamForTest();
   await drainSessionIndexMirror();
@@ -1447,7 +1434,7 @@ key = "${titleOAuthRef.key}"
       'utf-8',
     );
     kimi.title('Generated title');
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(withEmptyBusinessSystemPrompt(kimi.fetch));
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(kimi.fetch);
     const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
 
     try {
@@ -1544,7 +1531,7 @@ key = "${titleOAuthRef.key}"
     );
     kimi.title('Generated title');
     const titleRequest = kimi.holdNext('title');
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(withEmptyBusinessSystemPrompt(kimi.fetch));
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(kimi.fetch);
     const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
 
     try {

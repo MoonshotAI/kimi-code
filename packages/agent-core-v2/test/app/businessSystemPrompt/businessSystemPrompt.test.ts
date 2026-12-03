@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { KIMI_CODE_PROVIDER_NAME, OAuthUnauthorizedError } from '@moonshot-ai/kimi-code-oauth';
+import { createKimiServices } from '@moonshot-ai/testkit/services';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
@@ -72,27 +73,31 @@ describe('business system prompt response', () => {
   });
 
   it('posts OAuth identity and the exact config name', async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(response('rule'));
+    const services = createKimiServices({ accessToken: 'access-token' });
+    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, {
+      enabled: true,
+      system_prompt: 'rule',
+    });
 
     await expect(fetchBusinessSystemPrompt({
-      baseUrl: `${BASE_URL}/`,
+      baseUrl: `${services.baseUrl}/`,
       accessToken: 'access-token',
       headers: { 'x-host': 'test' },
-      fetchImpl,
+      fetchImpl: services.fetch,
     })).resolves.toEqual({ kind: 'success', value: 'rule' });
 
-    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
-      `${BASE_URL}/client_configs`,
-      expect.objectContaining({
-        method: 'POST',
-        body: JSON.stringify({ name: BUSINESS_SYSTEM_PROMPT_CONFIG_NAME }),
-        headers: expect.objectContaining({
-          authorization: 'Bearer access-token',
-          'content-type': 'application/json',
-          'x-host': 'test',
-        }),
+    const requests = services.requests('client-configs');
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      method: 'POST',
+      authorization: 'Bearer access-token',
+      json: { name: BUSINESS_SYSTEM_PROMPT_CONFIG_NAME },
+      headers: expect.objectContaining({
+        'content-type': 'application/json',
+        'x-host': 'test',
       }),
-    );
+    });
+    services.verify();
   });
 
   it('fails after the five second timeout', async () => {
