@@ -703,6 +703,65 @@ describe('server-v2 worktree inventory', () => {
     },
   );
 
+  it('revalidates unresolved project roots before serving the short inventory TTL cache', async () => {
+    const plainRoot = join(fixture.scratch, 'unresolved-plain-root');
+    const offlineRoot = join(fixture.scratch, 'unresolved-offline-root');
+    const plainSeed = await createRepo('unresolved-plain-seed');
+    const offlineSeed = await createRepo('unresolved-offline-seed');
+    const plainWorktree = join(fixture.scratch, 'unresolved-plain-wt');
+    const offlineWorktree = join(fixture.scratch, 'unresolved-offline-wt');
+    await mkdir(plainRoot);
+    await mkdir(offlineRoot);
+    const plainWorkspace = await post<{ id: string }>('/workspaces', { root: plainRoot });
+    const offlineWorkspace = await post<{ id: string }>('/workspaces', { root: offlineRoot });
+    expect(plainWorkspace.code).toBe(0);
+    expect(offlineWorkspace.code).toBe(0);
+    await rm(offlineRoot, { recursive: true, force: true });
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 225_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const callsFor = (root: string) => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+    const mine = (page: { items: WorktreeWire[] }) =>
+      page.items.filter((item) => item.repo_root === plainRoot || item.repo_root === offlineRoot);
+
+    expect(mine(await listWorktrees())).toEqual([]);
+
+    offset = 225_500;
+    await writeFile(join(plainRoot, 'draft.txt'), 'still not a repo\n');
+    expect(mine(await listWorktrees())).toEqual([]);
+    expect(callsFor(plainRoot)).toBe(0);
+    expect(callsFor(offlineRoot)).toBe(0);
+    await rm(join(plainRoot, 'draft.txt'));
+
+    gitOutput(fixture.scratch, 'clone', '-q', plainSeed, plainRoot);
+    gitOutput(plainRoot, 'worktree', 'add', '-q', '-b', 'plain-wt', plainWorktree);
+    gitOutput(fixture.scratch, 'clone', '-q', offlineSeed, offlineRoot);
+    gitOutput(offlineRoot, 'worktree', 'add', '-q', '-b', 'offline-wt', offlineWorktree);
+
+    offset = 226_000;
+    const restored = mine(await listWorktrees());
+    expect(restored.map((item) => [item.path, item.repo_root, item.workspace_id])).toEqual(
+      [
+        [offlineWorktree, offlineRoot, offlineWorkspace.data.id],
+        [plainWorktree, plainRoot, plainWorkspace.data.id],
+      ].toSorted(([a], [b]) => String(a).localeCompare(String(b))),
+    );
+    expect(callsFor(plainRoot)).toBe(1);
+    expect(callsFor(offlineRoot)).toBe(1);
+
+    offset = 226_500;
+    expect(mine(await listWorktrees())).toHaveLength(2);
+    expect(callsFor(plainRoot)).toBe(1);
+    expect(callsFor(offlineRoot)).toBe(1);
+  });
+
   it('lists worktrees of an independent bare repository from its registered linked checkout', async () => {
     const source = await createRepo('bare-source');
     const bare = join(fixture.scratch, 'bare-source.git');
