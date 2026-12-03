@@ -1,4 +1,9 @@
-import type { BackgroundTaskInfo, KimiHarness } from '@moonshot-ai/kimi-code-sdk';
+import {
+  ErrorCodes,
+  isKimiError,
+  type BackgroundTaskInfo,
+  type KimiHarness,
+} from '@moonshot-ai/kimi-code-sdk';
 import type { Component, Focusable } from '@moonshot-ai/pi-tui';
 
 import {
@@ -14,7 +19,7 @@ import { sessionWorktree } from '#/tui/utils/session-work-dir';
 import { abbreviateHome } from '#/utils/paths';
 import { quoteShellArg } from '#/utils/shell-quote';
 
-import { inspectWorktreeRemoval, removeWorktree } from './worktree-removal';
+import { inspectWorktreeRemoval, removalRiskTelemetry, removeWorktree } from './worktree-removal';
 
 export type WorktreeExitOutcome =
   | {
@@ -23,6 +28,7 @@ export type WorktreeExitOutcome =
       readonly path: string;
       readonly branch: string | undefined;
       readonly uniqueCommits: number;
+      readonly uncommittedFiles: number;
     }
   | { readonly kind: 'in-use'; readonly name: string }
   | { readonly kind: 'deleted'; readonly name: string; readonly branch: string | undefined }
@@ -53,6 +59,7 @@ export interface WorktreeExitHost {
   mountEditorReplacement(panel: Component & Focusable, onDisplaced?: () => void): void;
   restoreEditor(): void;
   stop(exitCode?: number): Promise<void>;
+  track(event: string, props?: Record<string, unknown>): void;
 }
 
 type Worktree = NonNullable<AppState['worktree']>;
@@ -75,11 +82,38 @@ export class WorktreeExitController {
     this.leaving = true;
     try {
       const plan = await this.decide(worktree);
-      if (plan.kind === 'stay') return;
+      if (plan.kind === 'stay') {
+        this.host.track('worktree_remove_finished', {
+          trigger: 'cli_exit',
+          outcome: 'cancelled',
+          batch_count: 1,
+          delete_branch: false,
+          duration_ms: 0,
+          worktree_origin: 'product',
+        });
+        return;
+      }
       if (plan.kind === 'delete') {
         this.pendingDelete = plan;
       } else {
         this.outcome = plan.outcome;
+        const outcome = plan.outcome;
+        this.host.track('worktree_remove_finished', {
+          trigger: 'cli_exit',
+          outcome: outcome.kind === 'in-use' ? 'kept_in_use' : 'kept',
+          batch_count: 1,
+          delete_branch: false,
+          duration_ms: 0,
+          worktree_origin: 'product',
+          ...(outcome.kind === 'kept'
+            ? {
+                has_uncommitted: outcome.uncommittedFiles > 0,
+                unpushed_commits_bucket: bucketOf(outcome.uniqueCommits),
+              }
+            : {}),
+          ...(outcome.kind === 'in-use' ? { failure_reason: 'in_use' } : {}),
+          ...(outcome.kind === 'unchecked' ? { failure_reason: 'unknown' } : {}),
+        });
       }
       await this.host.stop();
     } finally {
@@ -89,10 +123,13 @@ export class WorktreeExitController {
   }
 
   async finishShutdown(): Promise<void> {
+    const startedAt = Date.now();
     const pending = this.pendingDelete;
     if (pending === undefined) return;
     this.pendingDelete = undefined;
-    const branch = pending.choice === 'delete-branch' ? pending.removal.branch : undefined;
+    const deleteBranch = pending.choice === 'delete-branch';
+    const branch = deleteBranch ? pending.removal.branch : undefined;
+    const risk = removalRiskTelemetry(pending.removal, deleteBranch);
     try {
       await removeWorktree(
         this.host.harness,
@@ -101,6 +138,17 @@ export class WorktreeExitController {
         pending.excludeSessionId,
       );
     } catch (error) {
+      this.host.track('worktree_remove_finished', {
+        trigger: 'cli_exit',
+        outcome: 'failed',
+        batch_count: 1,
+        delete_branch: deleteBranch,
+        duration_ms: Date.now() - startedAt,
+        worktree_origin: 'product',
+        ...risk,
+        failure_reason:
+          isKimiError(error) && error.code === ErrorCodes.WORKTREE_IN_USE ? 'session_busy' : 'unknown',
+      });
       this.outcome = {
         kind: 'delete-failed',
         name: pending.removal.name,
@@ -110,6 +158,15 @@ export class WorktreeExitController {
       };
       return;
     }
+    this.host.track('worktree_remove_finished', {
+      trigger: 'cli_exit',
+      outcome: 'removed',
+      batch_count: 1,
+      delete_branch: deleteBranch,
+      duration_ms: Date.now() - startedAt,
+      worktree_origin: 'product',
+      ...risk,
+    });
     this.outcome = {
       kind: 'deleted',
       name: pending.removal.name,
@@ -146,6 +203,7 @@ export class WorktreeExitController {
           path: worktree.root,
           branch: removal.branch,
           uniqueCommits: removal.commitsLostWithWorktree,
+          uncommittedFiles: removal.uncommittedFiles,
         },
       };
     }
@@ -201,6 +259,10 @@ export class WorktreeExitController {
       );
     });
   }
+}
+
+function bucketOf(count: number): '0' | '1-5' | '6-20' | '20+' {
+  return count <= 0 ? '0' : count <= 5 ? '1-5' : count <= 20 ? '6-20' : '20+';
 }
 
 export function formatWorktreeExit(outcome: WorktreeExitOutcome): string[] {

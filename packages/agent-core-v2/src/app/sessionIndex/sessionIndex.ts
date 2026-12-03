@@ -7,6 +7,8 @@ export const CHILD_SESSION_KIND_KEY = 'child_session_kind';
 
 export const CHILD_SESSION_KIND = 'child';
 
+import type { ClientKind, VisibilityClientKind } from '#/app/clientKind/clientKind';
+
 export interface SessionSummary {
   readonly id: string;
   readonly workspaceId: string;
@@ -21,6 +23,8 @@ export interface SessionSummary {
   readonly archivedAt?: number;
   readonly custom?: Record<string, unknown>;
   readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
+  readonly clientKind?: ClientKind;
+  readonly visibility?: readonly VisibilityClientKind[];
 }
 
 export interface SessionListQuery {

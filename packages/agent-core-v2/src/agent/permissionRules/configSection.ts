@@ -14,27 +14,10 @@ import {
   transformPlainObject,
 } from '#/app/config/toml';
 
-import { parsePermissionPattern } from './matchesRule';
 import type { PermissionRule } from './permissionRules';
+import { PermissionRuleSchema } from './permissionRuleSchema';
 
 export const PERMISSION_SECTION = 'permission';
-
-export const PermissionRuleDecisionSchema = z.enum(['allow', 'deny', 'ask']);
-export const PermissionRuleScopeSchema = z.enum([
-  'turn-override',
-  'session-runtime',
-  'project',
-  'user',
-]);
-
-export const PermissionRuleSchema = z.object({
-  decision: PermissionRuleDecisionSchema,
-  scope: PermissionRuleScopeSchema.default('user'),
-  pattern: z.string().min(1).refine(isValidPermissionPattern, {
-    message: 'Invalid permission rule pattern',
-  }),
-  reason: z.string().optional(),
-});
 
 export const PersistedPermissionRuleSchema = PermissionRuleSchema.extend({
   scope: z.enum(['project', 'user']).default('user'),
@@ -76,15 +59,6 @@ export function isDangerousCommandGuardEnabled(config: IConfigService): boolean 
   return (
     config.get<PermissionConfig | undefined>(PERMISSION_SECTION)?.dangerousCommandGuard ?? true
   );
-}
-
-function isValidPermissionPattern(pattern: string): boolean {
-  try {
-    parsePermissionPattern(pattern);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export const permissionFromToml = (rawSnake: unknown): unknown => {

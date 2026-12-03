@@ -66,6 +66,8 @@ export async function withColdSessionMeta<T>(
             archivedAt: next.archivedAt,
             custom: next.custom,
             lastTurnReason: next.lastTurnReason,
+            clientKind: next.clientKind,
+            visibility: next.visibility,
           }),
         );
       },

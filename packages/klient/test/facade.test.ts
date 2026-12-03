@@ -69,7 +69,7 @@ describe('facade routing', () => {
     expect(channel.calls[0]).toMatchObject({
       service: 'workspaceService',
       method: 'resolveImplicit',
-      args: ['/x'],
+      args: ['/x', undefined],
     });
 
     channel.result = undefined;

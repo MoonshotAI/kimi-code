@@ -199,8 +199,7 @@ export function isVacuousContentPart(part: ContentPart): boolean {
     case 'video_url':
       return false;
     default: {
-      const exhaustive: never = part;
-      void exhaustive;
+      const _exhaustive: never = part;
       return false;
     }
   }

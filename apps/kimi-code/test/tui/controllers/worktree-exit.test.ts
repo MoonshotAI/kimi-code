@@ -2,7 +2,7 @@ import { stripVTControlCharacters } from 'node:util';
 
 import { ErrorCodes, KimiError, type WorktreeRemovalCheck } from '@moonshot-ai/kimi-code-sdk';
 import type { Component, Focusable } from '@moonshot-ai/pi-tui';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   formatWorktreeExit,
@@ -68,6 +68,7 @@ function makeHost() {
       await controller.finishShutdown();
       events.push('harnessClose');
     }),
+    track: vi.fn(),
   };
   const controller = new WorktreeExitController(host as unknown as WorktreeExitHost);
   const dialog = async (): Promise<{ text: string; press: (...keys: string[]) => void }> => {
@@ -125,6 +126,15 @@ describe('WorktreeExitController', () => {
     expect(formatWorktreeExit(controller.outcome!)).toEqual([
       'Kept worktree fix-login: it is open in another Kimi Code window.',
     ]);
+    expect(host.track).toHaveBeenCalledWith('worktree_remove_finished', {
+      trigger: 'cli_exit',
+      outcome: 'kept_in_use',
+      batch_count: 1,
+      delete_branch: false,
+      duration_ms: 0,
+      worktree_origin: 'product',
+      failure_reason: 'in_use',
+    });
   });
 
   it('asks before leaving even when the worktree has no changes or conversation yet', async () => {
@@ -151,6 +161,16 @@ describe('WorktreeExitController', () => {
     expect(host.stop).toHaveBeenCalledOnce();
     expect(events).toEqual(['closeSession', 'removeWorktree', 'harnessClose']);
     expect(formatWorktreeExit(controller.outcome!)).toEqual(['Deleted worktree fix-login.']);
+    expect(host.track).toHaveBeenCalledWith('worktree_remove_finished', {
+      trigger: 'cli_exit',
+      outcome: 'removed',
+      batch_count: 1,
+      delete_branch: false,
+      duration_ms: expect.any(Number),
+      worktree_origin: 'product',
+      has_uncommitted: false,
+      unpushed_commits_bucket: '0',
+    });
   });
 
   it('keeps the worktree by default and says how to save its commits', async () => {
@@ -158,6 +178,10 @@ describe('WorktreeExitController', () => {
     host.harness.inspectWorktreeRemoval.mockResolvedValue(
       check({ uncommittedFiles: 3, uniqueCommits: 2 }),
     );
+    vi.useFakeTimers({ toFake: ['Date'], now: 0 });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
 
     const exiting = controller.exit();
     const { text, press } = await dialog();
@@ -166,6 +190,7 @@ describe('WorktreeExitController', () => {
     expect(text).toContain('2 commits exist only in this worktree.');
     expect(text).toMatch(/❯ Keep it\n\s+Delete worktree\n\s+Discards 3 files and 2 commits/);
     expect(text).not.toContain('Delete worktree and branch');
+    vi.setSystemTime(5_000);
     press(ENTER);
     await exiting;
 
@@ -176,6 +201,16 @@ describe('WorktreeExitController', () => {
       '2 commits exist only in this worktree. To keep them on a branch:',
       `  git -C ${quoteShellArg(WORKTREE)} switch -c <branch-name>`,
     ]);
+    expect(host.track).toHaveBeenCalledWith('worktree_remove_finished', {
+      trigger: 'cli_exit',
+      outcome: 'kept',
+      batch_count: 1,
+      delete_branch: false,
+      duration_ms: 0,
+      worktree_origin: 'product',
+      has_uncommitted: true,
+      unpushed_commits_bucket: '1-5',
+    });
   });
 
   it('shell-quotes the full path in the retained-worktree git command when home has spaces or quotes', () => {
@@ -188,6 +223,7 @@ describe('WorktreeExitController', () => {
         path: spacedPath,
         branch: undefined,
         uniqueCommits: 1,
+        uncommittedFiles: 0,
       }),
     ).toEqual([
       'Kept worktree fix-login at ~/.kimi-code/worktrees/wd_repo/fix-login (detached HEAD).',
@@ -214,14 +250,28 @@ describe('WorktreeExitController', () => {
 
   it('cancels the exit on Esc and asks again on the next exit', async () => {
     const { host, controller, dialog } = makeHost();
+    vi.useFakeTimers({ toFake: ['Date'], now: 0 });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
 
     const first = controller.exit();
-    (await dialog()).press('x', ESC);
+    const prompt = await dialog();
+    vi.setSystemTime(5_000);
+    prompt.press('x', ESC);
     await first;
 
     expect(host.restoreEditor).toHaveBeenCalledOnce();
     expect(host.stop).not.toHaveBeenCalled();
     expect(controller.outcome).toBeUndefined();
+    expect(host.track).toHaveBeenCalledWith('worktree_remove_finished', {
+      trigger: 'cli_exit',
+      outcome: 'cancelled',
+      batch_count: 1,
+      delete_branch: false,
+      duration_ms: 0,
+      worktree_origin: 'product',
+    });
 
     const second = controller.exit();
     (await dialog()).press(ENTER);
@@ -303,6 +353,19 @@ describe('WorktreeExitController', () => {
     expect(formatWorktreeExit(controller.outcome!)).toEqual([
       "Couldn't delete worktree fix-login and branch feat (~/.kimi-code/worktrees/wd_repo/fix-login): Could not delete branch feat.",
     ]);
+    expect(host.track).toHaveBeenCalledWith('worktree_remove_finished', {
+      trigger: 'cli_exit',
+      outcome: 'failed',
+      batch_count: 1,
+      delete_branch: true,
+      duration_ms: expect.any(Number),
+      worktree_origin: 'product',
+      has_uncommitted: false,
+      unpushed_commits_bucket: '0',
+      failure_reason: 'unknown',
+    });
+    expect(JSON.stringify(host.track.mock.calls)).not.toContain(WORKTREE);
+    expect(JSON.stringify(host.track.mock.calls)).not.toContain('feat');
   });
 
   it('only executes a pending shutdown delete once', async () => {

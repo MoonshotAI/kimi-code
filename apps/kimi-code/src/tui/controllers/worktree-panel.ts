@@ -37,7 +37,7 @@ import { abbreviateHome } from '#/utils/paths';
 import { isDirectory } from '#/utils/session-directory';
 
 import type { WorktreeCreationController } from './worktree-creation';
-import { inspectWorktreeRemoval, removeWorktree } from './worktree-removal';
+import { inspectWorktreeRemoval, removalRiskTelemetry, removeWorktree } from './worktree-removal';
 
 export interface WorktreePanelHost {
   readonly harness: Pick<KimiHarness, 'listWorktrees' | 'inspectWorktreeRemoval' | 'removeWorktree'>;
@@ -52,6 +52,7 @@ export interface WorktreePanelHost {
   canMoveSessionToWorktree?(): boolean;
   precheckMoveSession?(): Promise<void> | void;
   moveSessionTo?(location: WorkLocation): Promise<boolean>;
+  track(event: string, props?: Record<string, unknown>): void;
 }
 
 interface Destination {
@@ -187,6 +188,7 @@ export class WorktreePanelController {
     if (this.isPendingDelete(row.worktree.path)) return;
     const token = ++this.inspectToken;
     const name = row.worktree.name;
+    const origin = row.worktree.managed ? 'product' : 'external';
     const excludeSessionId = this.host.session?.id;
     this.notify({ text: `Checking ${name}…`, tone: 'textMuted' });
     let removal: WorktreeRemoval;
@@ -204,15 +206,45 @@ export class WorktreePanelController {
     }
     if (token !== this.inspectToken || this.mounted !== panel) return;
     if (removal.openSessionIds.length > 0) {
+      this.host.track('worktree_remove_finished', {
+        trigger: 'cli_panel',
+        outcome: 'kept_in_use',
+        batch_count: 1,
+        delete_branch: false,
+        duration_ms: 0,
+        worktree_origin: origin,
+        failure_reason: 'in_use',
+      });
       this.notify({ text: inUseNotice(name), tone: 'warning' });
       return;
     }
     const choice = await this.choose<WorktreeDeleteChoice | 'keep'>((onChoose) =>
       createWorktreeDeletePrompt({ removal, onChoose }),
     );
-    if (choice === undefined || token !== this.inspectToken) return;
+    if (choice === undefined || token !== this.inspectToken) {
+      if (choice === undefined) {
+        this.host.track('worktree_remove_finished', {
+          trigger: 'cli_panel',
+          outcome: 'cancelled',
+          batch_count: 1,
+          delete_branch: false,
+          duration_ms: 0,
+          worktree_origin: origin,
+        });
+      }
+      return;
+    }
     this.mount(panel);
     if (choice === 'keep') {
+      this.host.track('worktree_remove_finished', {
+        trigger: 'cli_panel',
+        outcome: 'kept',
+        batch_count: 1,
+        delete_branch: false,
+        duration_ms: 0,
+        worktree_origin: origin,
+        ...removalRiskTelemetry(removal, false),
+      });
       this.notify(this.pendingDeleteNotice());
       return;
     }
@@ -224,7 +256,7 @@ export class WorktreePanelController {
     });
     if (this.listing !== undefined) panel.setRows(this.visibleRows(this.listing));
     this.notify(this.pendingDeleteNotice());
-    const task = this.runBackgroundDelete(pendingKey, removal, choice, excludeSessionId).finally(() => {
+    const task = this.runBackgroundDelete(pendingKey, removal, choice, excludeSessionId, origin).finally(() => {
       this.deleteTasks.delete(task);
     });
     this.deleteTasks.add(task);
@@ -235,21 +267,44 @@ export class WorktreePanelController {
     removal: WorktreeRemoval,
     choice: WorktreeDeleteChoice,
     excludeSessionId: string | undefined,
+    origin: 'product' | 'external',
   ): Promise<void> {
+    const startedAt = Date.now();
+    const deleteBranch = choice === 'delete-branch';
+    const risk = removalRiskTelemetry(removal, deleteBranch);
     try {
       await removeWorktree(this.host.harness, removal, choice, excludeSessionId);
     } catch (error) {
+      const inUse = isKimiError(error) && error.code === ErrorCodes.WORKTREE_IN_USE;
+      this.host.track('worktree_remove_finished', {
+        trigger: 'cli_panel',
+        outcome: 'failed',
+        batch_count: 1,
+        delete_branch: deleteBranch,
+        duration_ms: Date.now() - startedAt,
+        worktree_origin: origin,
+        ...risk,
+        failure_reason: inUse ? 'in_use' : 'unknown',
+      });
       this.pendingDeletes.delete(pendingKey);
       if (this.panel !== undefined && this.listing !== undefined) {
         this.panel.setRows(this.visibleRows(this.listing));
       }
-      const notice: WorktreePanelNotice =
-        isKimiError(error) && error.code === ErrorCodes.WORKTREE_IN_USE
-          ? { text: inUseNotice(removal.name), tone: 'warning' }
-          : { text: engineMessage(error), tone: 'error' };
+      const notice: WorktreePanelNotice = inUse
+        ? { text: inUseNotice(removal.name), tone: 'warning' }
+        : { text: engineMessage(error), tone: 'error' };
       this.reportBackgroundResult(notice);
       return;
     }
+    this.host.track('worktree_remove_finished', {
+      trigger: 'cli_panel',
+      outcome: 'removed',
+      batch_count: 1,
+      delete_branch: deleteBranch,
+      duration_ms: Date.now() - startedAt,
+      worktree_origin: origin,
+      ...risk,
+    });
     this.pendingDeletes.delete(pendingKey);
     if (this.listing !== undefined) {
       this.listing = {

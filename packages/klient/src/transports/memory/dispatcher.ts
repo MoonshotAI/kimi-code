@@ -326,7 +326,7 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
         .get(IProjectInstanceManager)
         .acquire({ workspaceId: scope.workspaceId });
       try {
-        void lease.instance.program;
+        const _program = lease.instance.program;
         return { kind: 'workspace', like: root };
       } finally {
         lease.dispose();
