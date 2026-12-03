@@ -44,6 +44,9 @@ describe('browser overlay locale sync', () => {
     vi.unstubAllGlobals();
   });
 
+  // Importing the overlay graph takes seconds on a cold transform, and a
+  // saturated package runner exceeded the old 10s budget once, so the test
+  // carries an explicit budget above the desktop runner's 1s default.
   it('starts with the stored locale and follows kimi-locale storage changes from the main window', async () => {
     await import('../../src/renderer/browser-overlay');
     const i18n = appUse.mock.calls[0]?.[0] as KimiI18n;
@@ -58,5 +61,5 @@ describe('browser overlay locale sync', () => {
 
     windowTarget.dispatchEvent(Object.assign(new Event('storage'), { key: 'unrelated-key', newValue: 'zh' }));
     expect(i18n.global.locale.value).toBe('en');
-  }, 10_000);
+  }, 60_000);
 });
