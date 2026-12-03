@@ -99,6 +99,27 @@ function goalStatus(client: TestClient, sessionId: string): string | undefined {
   return handle?.accessor.get(IAgentGoalService).getGoal().goal?.status;
 }
 
+async function startCronTurn(client: TestClient, sessionId: string, jobId: string, text: string): Promise<void> {
+  const session = getLiveSessionById(client.server.core.accessor, sessionId);
+  const handle = session?.accessor.get(IAgentLifecycleService).handleOf('main');
+  const loop = handle?.accessor.get(IAgentLoopService);
+  await loop?.start();
+  loop?.notify({
+    message: {
+      role: 'user',
+      content: [{ type: 'text', text }],
+      origin: {
+        kind: 'cron_job',
+        jobId,
+        cron: '* * * * *',
+        recurring: false,
+        coalescedCount: 1,
+        stale: false,
+      },
+    },
+  });
+}
+
 describe('how session/prompt answers a turn that ended', () => {
   test('answers with the error when a model request fails, and takes the next prompt', { timeout: 30_000 }, async ({ model, testHome }) => {
     model.script(
@@ -916,6 +937,136 @@ describe('AcpServer reattachment', () => {
     }
   });
 
+  test('seeds an autonomous turn that started before a cold session/load subscribes', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(
+      held('restore_cron', say('Cron finished.')),
+      say('Direct answer.'),
+    );
+    await model.listen();
+    const config = fakeModelConfig(model);
+    await writeKimiConfig(testHome.dataDir, config);
+    const client = await createTestClient({ homeDir: testHome.dataDir });
+    try {
+      await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+      const meta = await client.server.klient.global.sessions.create({
+        workDir: testHome.workspace,
+        environmentId: 'local',
+      });
+      const sessionId = meta.id;
+      await client.server.klient.session(sessionId).restore();
+      await client.server.klient.session(sessionId).agent('main').setModel(config.defaultModel!);
+      await startCronTurn(client, sessionId, 'job-before-load', 'Run the restored check.');
+      await model.hold('restore_cron').reached();
+
+      await client.send('session/load', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+      await model.hold('restore_cron').reached();
+
+      expect(await promptAnswer(client, sessionId, 'Answer before the restored cron turn finishes.')).toEqual({
+        result: { stopReason: 'end_turn' },
+      });
+      expect(model.requests('main')[0]?.state).toBe('aborted');
+      expect(model.requests('main')[1]?.texts('user').join('\n')).toContain('Answer before the restored cron turn finishes.');
+      expect(agentText(client, sessionId)).toBe('Direct answer.');
+    } finally {
+      await client.close();
+    }
+  });
+
+  test('mutes the replacement wrapper until handoff when an autonomous turn streams during session/resume', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(held('reattach_cron', say('Cron streamed once.'), 1));
+    await model.listen();
+    await writeKimiConfig(testHome.dataDir, fakeModelConfig(model));
+    let sessionId = '';
+    let reattach = false;
+    const client = await createTestClient({
+      homeDir: testHome.dataDir,
+      slashCommands: async () => {
+        if (!reattach) return [];
+        await startCronTurn(client, sessionId, 'job-reattach', 'Run the reattach check.');
+        await model.hold('reattach_cron').reached();
+        await expect.poll(() => agentText(client, sessionId).includes('Cron streamed once.')).toBe(true);
+        return [];
+      },
+    });
+    try {
+      await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+      const created = (await client.send('session/new', {
+        cwd: testHome.workspace,
+        mcpServers: [],
+      })) as { sessionId: string };
+      sessionId = created.sessionId;
+      reattach = true;
+      await client.send('session/resume', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+
+      expect(agentText(client, sessionId)).toBe('Cron streamed once.');
+      client.notify('session/cancel', { sessionId });
+      await expect.poll(() => model.requests('main')[0]?.state).toBe('aborted');
+    } finally {
+      await client.close();
+    }
+  });
+
+  test('detaches a failed replacement wrapper without cancelling the autonomous turn owned by the previous wrapper', async () => {
+    const disposable = { dispose: () => {} };
+    const events = { on: () => disposable };
+    const cancelSpy = vi.fn(async () => {});
+    const agentHandle = {
+      events,
+      getModel: async () => 'test-model',
+      getThinking: async () => 'off',
+      cancel: cancelSpy,
+    };
+    const sessionHandle = {
+      events,
+      agent: () => agentHandle,
+      interactions: { list: async () => [], respond: async () => {} },
+      skills: { list: async () => [] },
+      restore: async () => ({ id: 'session-test' }),
+    };
+    const klient = {
+      session: () => sessionHandle,
+      global: {
+        auth: { ensureReady: async () => {} },
+        config: { inspect: async () => ({ value: undefined }) },
+        kosong: { listModels: async () => [] },
+      },
+    } as unknown as Klient;
+    const acpConnection = {
+      onTerminalCreated: () => () => {},
+    } as unknown as IAcpConnection;
+    let onTurnStarted: ((event: unknown) => void) | undefined;
+    const bus = {
+      subscribe: (type: unknown, handler: (event: unknown) => void) => {
+        if (type === 'turn.started') onTurnStarted = handler;
+        return disposable;
+      },
+    } as unknown as IEventBus;
+    const conn = { sessionUpdate: async () => {} } as unknown as AcpClient;
+    let failReattach = false;
+    const server = new AcpServer(conn, klient, acpConnection, {
+      resolveMainAgentBus: () => bus,
+      slashCommands: async () => {
+        if (!failReattach) return [];
+        onTurnStarted?.({ turnId: 7, origin: { kind: 'cron_job' } });
+        throw new Error('slash resolver failed');
+      },
+    });
+    const params = { sessionId: 'session-test', cwd: '/workspace', mcpServers: [] };
+    await server.resumeSession(params);
+    const initial = server.getSession('session-test')!;
+    (initial as unknown as HandoffInternals).agentStartedTurnId = 7;
+
+    failReattach = true;
+    await expect(server.resumeSession(params)).rejects.toThrow('slash resolver failed');
+
+    expect(server.getSession('session-test')).toBe(initial);
+    expect(cancelSpy).not.toHaveBeenCalled();
+
+    await server.cancel({ sessionId: 'session-test' });
+    expect(cancelSpy).toHaveBeenCalledWith({ turnId: 7 });
+    initial.dispose();
+  });
+
   test('serializes overlapping resume calls so the active wrapper keeps the autonomous turn', async () => {
     const disposable = { dispose: () => {} };
     const events = { on: () => disposable };
@@ -1144,13 +1295,82 @@ describe('agent-started turn handoff', () => {
     };
 
     await session.replayHistory();
-    const toolIds = emitted
-      .filter((update) =>
+    const toolUpdates = emitted.filter(
+      (update) =>
         update.update.sessionUpdate === 'tool_call' || update.update.sessionUpdate === 'tool_call_update',
-      )
-      .map((update) => (update.update as { toolCallId: string }).toolCallId);
+    );
+    const toolIds = toolUpdates.map((update) => (update.update as { toolCallId: string }).toolCallId);
 
-    expect(toolIds).toHaveLength(6);
-    expect(new Set(toolIds)).toEqual(new Set(['7:started_during_read', '7:finished_during_read']));
+    expect(toolIds).toEqual([
+      '7:started_during_read',
+      '7:finished_during_read',
+      '7:finished_during_read',
+    ]);
+  });
+
+  test('buffers live autonomous updates until history replay finishes', async () => {
+    const emitted: SessionNotification[] = [];
+    const session = handoffSession() as unknown as HandoffInternals & {
+      agent: { getContext(): Promise<{ history: unknown[]; tokenCount: number }> };
+      conn: { sessionUpdate(update: SessionNotification): Promise<void> };
+      onStreamPart(event: unknown): void;
+      replayHistory(cwd?: string): Promise<void>;
+    };
+    session.agentStartedTurnId = 7;
+    session.agentStartedToolCallIds.add('call_snapshot');
+    let replayStarted = false;
+    session.conn = {
+      sessionUpdate: async (update) => {
+        emitted.push(update);
+        if (!replayStarted && update.update.sessionUpdate === 'user_message_chunk') {
+          replayStarted = true;
+          session.onStreamPart({
+            turnId: 7,
+            block: 0,
+            part: { type: 'text', text: 'Live tail.' },
+          });
+          session.onToolResult({
+            turnId: 7,
+            toolCallId: 'call_snapshot',
+            output: [{ type: 'text', text: 'done' }],
+          });
+        }
+      },
+    };
+    session.agent = {
+      getContext: async () => ({
+        tokenCount: 0,
+        history: [
+          { role: 'assistant', content: [{ type: 'text', text: 'Earlier reply.' }], toolCalls: [] },
+          { role: 'user', content: [{ type: 'text', text: 'Run the scheduled check.' }], toolCalls: [] },
+          {
+            role: 'assistant',
+            content: [],
+            toolCalls: [
+              { type: 'function', id: 'call_snapshot', name: 'Bash', arguments: '{"command":"sleep 1"}' },
+            ],
+          },
+        ],
+      }),
+    };
+
+    await session.replayHistory();
+
+    const texts = emitted
+      .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
+      .map((update) => (update.update as { content: { text: string } }).content.text);
+    expect(texts).toEqual(['Earlier reply.', 'Live tail.']);
+
+    const snapshotCallUpdates = emitted
+      .filter(
+        (update) =>
+          (update.update.sessionUpdate === 'tool_call' || update.update.sessionUpdate === 'tool_call_update') &&
+          (update.update as { toolCallId: string }).toolCallId === '7:call_snapshot',
+      )
+      .map((update) => update.update);
+    expect(snapshotCallUpdates).toEqual([
+      expect.objectContaining({ sessionUpdate: 'tool_call', status: 'in_progress' }),
+      expect.objectContaining({ sessionUpdate: 'tool_call_update', status: 'completed' }),
+    ]);
   });
 });

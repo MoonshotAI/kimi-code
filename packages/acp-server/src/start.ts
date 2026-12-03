@@ -9,6 +9,7 @@ import {
   drainSessionMetadataWrites,
   getLiveSessionById,
   IAgentLifecycleService,
+  IAgentLoopService,
   IAgentPermissionModeService,
   IAgentStateService,
   ISessionContext,
@@ -38,7 +39,10 @@ import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
 const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
 
-export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolveMainAgentBus'> {
+export interface RunAcpServerOptions extends Omit<
+  AcpServerOptions,
+  'resolveSessionMode' | 'resolveMainAgentBus' | 'resolveMainAgentActiveTurn'
+> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
@@ -126,6 +130,20 @@ export async function runAcpServerWithStream(
     resolveMainAgentBus: (sessionId) => {
       const session = getLiveSessionById(core.accessor, sessionId);
       return session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IEventBus);
+    },
+    resolveMainAgentActiveTurn: (sessionId) => {
+      const session = getLiveSessionById(core.accessor, sessionId);
+      const snapshot = session?.accessor
+        .get(IAgentLifecycleService)
+        .handleOf(MAIN_AGENT_ID)
+        ?.accessor.get(IAgentLoopService)
+        .snapshot();
+      const turnId = snapshot?.activeTurnId;
+      if (turnId === undefined) return undefined;
+      return {
+        turnId,
+        toolCallIds: snapshot?.turn?.activeToolCalls.map((call) => call.toolCallId) ?? [],
+      };
     },
   });
   resolveServer(server);

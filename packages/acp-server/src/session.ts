@@ -136,6 +136,11 @@ interface ResolvedCommands {
   readonly skillCommandMap: ReadonlyMap<string, string>;
 }
 
+export interface AgentStartedTurnSeed {
+  readonly turnId: number;
+  readonly toolCallIds?: readonly string[];
+}
+
 type EarlyDispatch =
   | { readonly kind: 'turnEvent'; readonly turnId: number; readonly dispatch: () => void }
   | { readonly kind: 'interaction'; readonly dispatch: () => void };
@@ -173,6 +178,7 @@ export class AcpSession {
   private readonly bashCallsAwaitingTerminal = new Map<string, string>();
   private readonly terminalBackedCalls = new Map<string, string>();
   private readonly terminalsAwaitingCall: AcpTerminalCreatedEvent[] = [];
+  private replayBuffer: SessionNotification[] | undefined;
   private readonly liveOutput = new LiveToolOutput((toolCallId, text) => {
     this.emit(liveToolOutputToSessionUpdate(this.sessionId, toolCallId, text));
   });
@@ -191,6 +197,8 @@ export class AcpSession {
       | HostSlashCommandsSnapshot = [],
     private readonly notices = false,
     priorDispatchedInteractionIds?: ReadonlySet<string>,
+    private readonly resolveMainAgentActiveTurn?: (sessionId: string) => AgentStartedTurnSeed | undefined,
+    private muted = false,
   ) {
     this.klient = klient;
     this.session = klient.session(sessionId);
@@ -316,6 +324,15 @@ export class AcpSession {
       this.onTerminalCreated(event);
     });
     this.subscriptions.push({ dispose: unsubscribeTerminal });
+    if (this.agentStartedTurnId === undefined) {
+      const active = this.resolveMainAgentActiveTurn?.(this.sessionId);
+      if (active !== undefined) {
+        this.agentStartedTurnId = active.turnId;
+        for (const toolCallId of active.toolCallIds ?? []) {
+          this.agentStartedToolCallIds.add(toolCallId);
+        }
+      }
+    }
     if (prepare !== undefined) {
       this.hostCommands = await prepare();
     }
@@ -387,8 +404,11 @@ export class AcpSession {
     }
   }
 
-  dispose(): void {
-    this.cancel();
+  unmute(): void {
+    this.muted = false;
+  }
+
+  detach(): void {
     const driver = this.driver;
     if (driver !== undefined) {
       this.settleDriver(driver, () => {
@@ -400,12 +420,43 @@ export class AcpSession {
     this.interactionBridge.dispose();
     this.liveOutput.dispose();
     this.streamToolIds.clear();
+    this.replayBuffer = undefined;
     for (const subscription of this.subscriptions.splice(0)) {
       subscription.dispose();
     }
   }
 
+  dispose(): void {
+    this.cancel();
+    this.detach();
+  }
+
   async replayHistory(cwd?: string): Promise<void> {
+    this.replayBuffer ??= [];
+    const replayedToolCalls = new Set<string>();
+    const replayedToolResults = new Set<string>();
+    try {
+      const updates = await this.historyReplayUpdates(cwd, replayedToolCalls, replayedToolResults);
+      for (const update of updates) {
+        try {
+          await this.conn.sessionUpdate(update);
+        } catch (error) {
+          log.warn('acp: replayHistory failed to push a session/update; continuing', {
+            sessionId: this.sessionId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    } finally {
+      this.flushReplayBuffer(replayedToolCalls, replayedToolResults);
+    }
+  }
+
+  private async historyReplayUpdates(
+    cwd: string | undefined,
+    replayedToolCalls: Set<string>,
+    replayedToolResults: Set<string>,
+  ): Promise<SessionNotification[]> {
     let messages: readonly ContextMessage[];
     try {
       messages = (await this.agent.getContext()).history.map((message) => ({
@@ -427,7 +478,7 @@ export class AcpSession {
         sessionId: this.sessionId,
         error: error instanceof Error ? error.message : String(error),
       });
-      return;
+      return [];
     }
     const liveToolCallTurnIds = this.liveAgentStartedToolCallTurnIds();
     const updates = projectHistoryToSessionUpdates(this.sessionId, messages, {
@@ -435,15 +486,38 @@ export class AcpSession {
       skillCommandMap: this.resolveCommands().skillCommandMap,
       liveToolCallTurnIds,
     });
-    for (const update of updates) {
-      try {
-        await this.conn.sessionUpdate(update);
-      } catch (error) {
-        log.warn('acp: replayHistory failed to push a session/update; continuing', {
-          sessionId: this.sessionId,
-          error: error instanceof Error ? error.message : String(error),
-        });
+    for (const { update } of updates) {
+      if (update.sessionUpdate === 'tool_call') {
+        replayedToolCalls.add(update.toolCallId);
+      } else if (
+        update.sessionUpdate === 'tool_call_update' &&
+        (update.status === 'completed' || update.status === 'failed')
+      ) {
+        replayedToolResults.add(update.toolCallId);
       }
+    }
+    return updates;
+  }
+
+  private flushReplayBuffer(
+    replayedToolCalls: ReadonlySet<string>,
+    replayedToolResults: ReadonlySet<string>,
+  ): void {
+    const buffered = this.replayBuffer?.splice(0) ?? [];
+    this.replayBuffer = undefined;
+    for (const notification of buffered) {
+      const update = notification.update;
+      if (update.sessionUpdate === 'tool_call' && replayedToolCalls.has(update.toolCallId)) {
+        continue;
+      }
+      if (
+        update.sessionUpdate === 'tool_call_update' &&
+        (update.status === 'completed' || update.status === 'failed') &&
+        replayedToolResults.has(update.toolCallId)
+      ) {
+        continue;
+      }
+      this.emit(notification);
     }
   }
 
@@ -997,7 +1071,11 @@ export class AcpSession {
   }
 
   private emit(notification: SessionNotification | null): void {
-    if (notification === null) return;
+    if (notification === null || this.muted) return;
+    if (this.replayBuffer !== undefined) {
+      this.replayBuffer.push(notification);
+      return;
+    }
     void this.conn.sessionUpdate(notification).catch((error) => {
       log.warn('acp: failed to push session/update', {
         sessionId: this.sessionId,
