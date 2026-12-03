@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { IconResolverKey } from '@moonshot-ai/app-ui';
+import BrowserOverlayMenu from '../../src/renderer/components/browser-overlay/BrowserOverlayMenu.vue';
 
 vi.mock('../../src/renderer/components/browser-overlay/AnnotationDetails.vue', () => ({
   default: defineComponent({ setup: () => () => h('div') }),
@@ -33,8 +35,6 @@ async function mountAnnotationDialog(platform: string): Promise<HTMLElement> {
       onHide: () => () => {},
     },
   });
-  const { IconResolverKey } = await import('@moonshot-ai/app-ui');
-  const { default: BrowserOverlayMenu } = await import('../../src/renderer/components/browser-overlay/BrowserOverlayMenu.vue');
   host = document.createElement('div');
   document.body.appendChild(host);
   app = createApp(BrowserOverlayMenu);
@@ -66,7 +66,6 @@ function pressEnter(root: HTMLElement, init: KeyboardEventInit): void {
 }
 
 beforeEach(() => {
-  vi.resetModules();
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   submitForm.mockReset();
 });
