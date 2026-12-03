@@ -93,6 +93,7 @@ jobs:
       - name: Verify release plan
         if: steps.trigger.outputs.publish == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ steps.commit.outputs.sha }}
         run: node scripts/release.mjs check
       - name: Run unit tests
