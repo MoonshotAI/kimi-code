@@ -8,7 +8,7 @@ import { TurnStarted } from '#/agent/loop/turnEvents';
 import { createToolMessage } from '@moonshot-ai/core/llm/message';
 
 import type { IDisposable } from '#/_base/di/lifecycle';
-import { USER_PROMPT_ORIGIN } from '#/agent/contextMemory/types';
+import { USER_PROMPT_ORIGIN, type PromptOrigin } from '#/agent/contextMemory/types';
 import { AgentGoalService, IAgentGoalService } from '#/features/goal/goalService';
 import { IGoalDeadlineScheduler } from '#/features/goal/goalDeadlineScheduler';
 
@@ -87,6 +87,8 @@ type TurnEndedInput = {
   readonly reason: TurnEnded['reason'];
   readonly error?: unknown;
 };
+
+const GOAL_CONTINUATION_ORIGIN: PromptOrigin = { kind: 'system_trigger', name: 'goal_continuation' };
 
 interface ManualDeadline {
   readonly dueAt: number;
@@ -1581,6 +1583,249 @@ describe('AgentGoalService core workflow hooks', () => {
     expect(JSON.stringify(context.history().at(-1)?.content)).toContain('Continue working toward');
   });
 
+  async function flushIdleContinuation(): Promise<void> {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+
+  it('backs off idle goal continuations after consecutive turns make no tool progress', async () => {
+    await goals.createGoal({ objective: 'wait for external work' });
+
+    const starter = makeTurn(1);
+    eventBus.publish(new TurnStarted({ agentId: 'main', turnId: starter.id, origin: USER_PROMPT_ORIGIN }));
+    await runGoalStep(loopService, starter);
+    endTurn(eventBus, starter);
+
+    expect(loopService.launches).toHaveLength(1);
+
+    const second = makeTurn(loopService.launches[0]!);
+    eventBus.publish(
+      new TurnStarted({ agentId: 'main', turnId: second.id, origin: GOAL_CONTINUATION_ORIGIN }),
+    );
+    await runGoalStep(loopService, second);
+    endTurn(eventBus, second);
+    await flushIdleContinuation();
+
+    expect(loopService.launches).toHaveLength(1);
+
+    clock.advanceBy(59_999);
+    await flushIdleContinuation();
+    expect(loopService.launches).toHaveLength(1);
+
+    clock.advanceBy(1);
+    await flushIdleContinuation();
+    expect(loopService.launches).toHaveLength(2);
+
+    const third = makeTurn(loopService.launches[1]!);
+    eventBus.publish(
+      new TurnStarted({ agentId: 'main', turnId: third.id, origin: GOAL_CONTINUATION_ORIGIN }),
+    );
+    await runGoalStep(loopService, third);
+    endTurn(eventBus, third);
+    clock.advanceBy(5 * 60_000 - 1);
+    await flushIdleContinuation();
+
+    expect(loopService.launches).toHaveLength(2);
+
+    clock.advanceBy(1);
+    await flushIdleContinuation();
+    expect(loopService.launches).toHaveLength(3);
+
+    const fourth = makeTurn(loopService.launches[2]!);
+    eventBus.publish(
+      new TurnStarted({ agentId: 'main', turnId: fourth.id, origin: GOAL_CONTINUATION_ORIGIN }),
+    );
+    await runGoalStep(loopService, fourth);
+    endTurn(eventBus, fourth);
+    clock.advanceBy(15 * 60_000 - 1);
+    await flushIdleContinuation();
+
+    expect(loopService.launches).toHaveLength(3);
+
+    clock.advanceBy(1);
+    await flushIdleContinuation();
+    expect(loopService.launches).toHaveLength(4);
+  });
+
+  it('resets the idle continuation backoff when a goal turn makes tool progress', async () => {
+    await goals.createGoal({ objective: 'wait for external work' });
+
+    const starter = makeTurn(1);
+    eventBus.publish(new TurnStarted({ agentId: 'main', turnId: starter.id, origin: USER_PROMPT_ORIGIN }));
+    await runGoalStep(loopService, starter);
+    endTurn(eventBus, starter);
+    expect(loopService.launches).toHaveLength(1);
+
+    const second = makeTurn(loopService.launches[0]!);
+    eventBus.publish(
+      new TurnStarted({ agentId: 'main', turnId: second.id, origin: GOAL_CONTINUATION_ORIGIN }),
+    );
+    await runGoalStep(loopService, second);
+    endTurn(eventBus, second);
+    await flushIdleContinuation();
+    expect(loopService.launches).toHaveLength(1);
+
+    clock.advanceBy(60_000);
+    await flushIdleContinuation();
+    expect(loopService.launches).toHaveLength(2);
+
+    const progressing = makeTurn(loopService.launches[1]!);
+    eventBus.publish(
+      new TurnStarted({ agentId: 'main', turnId: progressing.id, origin: GOAL_CONTINUATION_ORIGIN }),
+    );
+    const toolCall: ToolCall = {
+      type: 'function',
+      id: 'call_get_goal',
+      name: 'GetGoal',
+      arguments: '{}',
+    };
+    await loopService.hooks.onWillBeginStep.run({
+      turnId: progressing.id,
+      step: 1,
+      firstStepOfTurn: true,
+      signal: progressing.signal,
+    });
+    await loopService.hooks.onDidFinishStep.run({
+      turnId: progressing.id,
+      step: 1,
+      firstStepOfTurn: true,
+      signal: progressing.signal,
+      usage: zeroUsage,
+      finishReason: 'tool_calls',
+      tools: [{
+        toolCall,
+        outcome: {
+          type: 'succeeded',
+          message: createToolMessage(toolCall.id, [{ type: 'text', text: '{}' }], {
+            source: 'tool',
+          }),
+        },
+        result: { output: '{}', stopTurn: false },
+      }],
+      stopTurn: false,
+    });
+    endTurn(eventBus, progressing);
+    await flushIdleContinuation();
+
+    expect(loopService.launches).toHaveLength(3);
+  });
+
+  it('wakes a backed-off idle continuation when steered input arrives', async () => {
+    await goals.createGoal({ objective: 'wait for external work' });
+
+    const starter = makeTurn(1);
+    eventBus.publish(new TurnStarted({ agentId: 'main', turnId: starter.id, origin: USER_PROMPT_ORIGIN }));
+    await runGoalStep(loopService, starter);
+    endTurn(eventBus, starter);
+    expect(loopService.launches).toHaveLength(1);
+
+    const second = makeTurn(loopService.launches[0]!);
+    eventBus.publish(
+      new TurnStarted({ agentId: 'main', turnId: second.id, origin: GOAL_CONTINUATION_ORIGIN }),
+    );
+    await runGoalStep(loopService, second);
+    endTurn(eventBus, second);
+    await flushIdleContinuation();
+    expect(loopService.launches).toHaveLength(1);
+
+    eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 77, origin: USER_PROMPT_ORIGIN }));
+    await flushIdleContinuation();
+
+    clock.advanceBy(60_000);
+    await flushIdleContinuation();
+    expect(loopService.launches).toHaveLength(1);
+  });
+
+  it('invalidates a delayed idle continuation across pause and default resume', async () => {
+    await goals.createGoal({ objective: 'wait for external work' });
+
+    const starter = makeTurn(1);
+    eventBus.publish(new TurnStarted({ agentId: 'main', turnId: starter.id, origin: USER_PROMPT_ORIGIN }));
+    await runGoalStep(loopService, starter);
+    endTurn(eventBus, starter);
+    expect(loopService.launches).toHaveLength(1);
+
+    const second = makeTurn(loopService.launches[0]!);
+    eventBus.publish(
+      new TurnStarted({ agentId: 'main', turnId: second.id, origin: GOAL_CONTINUATION_ORIGIN }),
+    );
+    await runGoalStep(loopService, second);
+    endTurn(eventBus, second);
+    await flushIdleContinuation();
+    expect(loopService.launches).toHaveLength(1);
+
+    await goals.pauseGoal();
+    const resumed = await goals.resumeGoal();
+    expect(resumed.status).toBe('active');
+    expect(loopService.launches).toHaveLength(1);
+
+    clock.advanceBy(15 * 60_000);
+    await flushIdleContinuation();
+    expect(loopService.launches).toHaveLength(1);
+  });
+
+  it('does not launch a duplicate continuation when pause and continueIfPaused resume occur during idle backoff', async () => {
+    await goals.createGoal({ objective: 'wait for external work' });
+
+    const starter = makeTurn(1);
+    eventBus.publish(new TurnStarted({ agentId: 'main', turnId: starter.id, origin: USER_PROMPT_ORIGIN }));
+    await runGoalStep(loopService, starter);
+    endTurn(eventBus, starter);
+    expect(loopService.launches).toHaveLength(1);
+
+    const second = makeTurn(loopService.launches[0]!);
+    eventBus.publish(
+      new TurnStarted({ agentId: 'main', turnId: second.id, origin: GOAL_CONTINUATION_ORIGIN }),
+    );
+    await runGoalStep(loopService, second);
+    endTurn(eventBus, second);
+    await flushIdleContinuation();
+    expect(loopService.launches).toHaveLength(1);
+
+    await goals.pauseGoal();
+    vi.spyOn(loopService, 'snapshot').mockReturnValue({
+      ...loopService.snapshot(),
+      state: 'idle',
+      hasPendingRequests: false,
+    });
+    const resumed = await goals.resumeGoal({ continueIfPaused: true });
+    expect(resumed.status).toBe('active');
+    expect(loopService.launches).toHaveLength(2);
+
+    clock.advanceBy(15 * 60_000);
+    await flushIdleContinuation();
+    expect(loopService.launches).toHaveLength(2);
+  });
+
+  it('invalidates a delayed idle continuation across blocked and default resume', async () => {
+    await goals.createGoal({ objective: 'wait for external work' });
+
+    const starter = makeTurn(1);
+    eventBus.publish(new TurnStarted({ agentId: 'main', turnId: starter.id, origin: USER_PROMPT_ORIGIN }));
+    await runGoalStep(loopService, starter);
+    endTurn(eventBus, starter);
+    expect(loopService.launches).toHaveLength(1);
+
+    const second = makeTurn(loopService.launches[0]!);
+    eventBus.publish(
+      new TurnStarted({ agentId: 'main', turnId: second.id, origin: GOAL_CONTINUATION_ORIGIN }),
+    );
+    await runGoalStep(loopService, second);
+    endTurn(eventBus, second);
+    await flushIdleContinuation();
+    expect(loopService.launches).toHaveLength(1);
+
+    await goals.markBlocked({ reason: 'waiting on external input' });
+    const resumed = await goals.resumeGoal();
+    expect(resumed.status).toBe('active');
+    expect(loopService.launches).toHaveLength(1);
+
+    clock.advanceBy(15 * 60_000);
+    await flushIdleContinuation();
+    expect(loopService.launches).toHaveLength(1);
+  });
+
   it('blocks the next continuation only after the final allowed turn ends', async () => {
     await goals.createGoal({ objective: 'finish the task' });
     await goals.setBudgetLimits({ budgetLimits: { turnBudget: 1 } }, 'model');
@@ -3020,7 +3265,9 @@ describe('AgentGoalService WaitFor background scenarios', () => {
 
   it('runs a ten-turn goal chain with WaitFor in a continuation turn', async () => {
     const sh = controllableSpawn();
+    const clock = new ManualGoalDeadlineScheduler();
     const ctx = createTestAgent(
+      appService(IGoalDeadlineScheduler, clock),
       appService(IFlagService, stubFlag((id) => id === 'wait_for')),
       execEnvServices({ processRunner: { spawn: sh.spawn } }),
       permissionModeServices('yolo'),
@@ -3062,7 +3309,13 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       sh.pushOutput('BG-OUTPUT\n');
       sh.finish(0);
 
-      await vi.waitFor(() => expect(ctx.llmCalls).toHaveLength(13), { timeout: 5000 });
+      await vi.waitFor(
+        () => {
+          clock.advanceBy(15 * 60_000);
+          expect(ctx.llmCalls).toHaveLength(13);
+        },
+        { timeout: 5000 },
+      );
 
       expect(continuationTurnIds).toHaveLength(9);
       expect(endedReasons).toEqual(Array<string>(12).fill('completed'));

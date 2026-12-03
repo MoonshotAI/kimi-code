@@ -115,6 +115,8 @@ const GOAL_MODEL_CONFIG_PAUSE_PREFIX = 'Paused after model configuration error';
 const GOAL_RUNTIME_PAUSE_PREFIX = 'Paused after runtime error';
 const GOAL_CONTINUATION_FAILURE_PAUSE_PREFIX = 'Paused after goal continuation failure';
 const GOAL_PROVIDER_FILTERED_PAUSE_REASON = 'Paused after provider safety policy block';
+const GOAL_IDLE_TURNS_BEFORE_BACKOFF = 2;
+const GOAL_IDLE_CONTINUATION_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000] as const;
 const GOAL_BUDGET_BLOCK_PREFIX = 'Blocked after goal budget reached';
 const LLM_NOT_SET_MESSAGE = 'LLM not set, send "/login" to login';
 
@@ -197,9 +199,12 @@ interface ResumeContinuation {
 interface GoalEffectState {
   pendingContinuation?: PendingContinuation;
   liveTurnId?: number;
+  consecutiveIdleTurns: number;
+  activeLifecycleGeneration: number;
   readonly goalDrivenTurns: Map<number, string>;
   readonly countedGoalTurns: Set<number>;
   readonly goalStarterTurns: Set<number>;
+  readonly goalTurnsWithToolCalls: Set<number>;
   readonly goalOutcomeToolResultTurns: Map<number, string>;
   readonly goalOutcomeContinuationTurns: Set<number>;
   readonly budgetGraceTurns: Set<number>;
@@ -210,6 +215,7 @@ interface GoalEffectState {
   readonly exhaustedTurnBudgetGoals: Map<number, string>;
   liveWallClockStartedAt?: number;
   resumeContinuation?: ResumeContinuation;
+  cancelIdleContinuationWait?: (reason: 'woke' | 'cancelled') => void;
 }
 
 interface GoalActorContext {
@@ -288,6 +294,8 @@ async function createGoal(context: GoalOperationContext, input: CreateGoalInput,
   assertSupportedAgent(context);
   const objective = validateObjective(context, input.objective);
   prepareForGoalCreation(context, input.replace === true);
+  context.effects.activeLifecycleGeneration += 1;
+  cancelIdleContinuation(context);
   const wallClockResumedAt = Date.now();
   void context.runtime.dispatch(
     new GoalCreate({
@@ -342,6 +350,7 @@ async function editGoalObjective(context: GoalOperationContext, input: EditGoalO
 }
 
 function prepareForGoalCreation(context: GoalOperationContext, replace: boolean): void {
+  context.effects.consecutiveIdleTurns = 0;
   if (context.runtime.getState().goal === null) return;
   if (!replace) {
     throw new Error2(
@@ -391,6 +400,7 @@ async function resumeGoal(context: GoalOperationContext, input: ResumeGoalInput 
     continuePaused ||
     (actor === 'user' && state.status === 'blocked' && input.continueIfBlocked === true);
   const snapshot = applyLifecycle(context, state, 'active', input.reason, actor);
+  context.effects.consecutiveIdleTurns = 0;
   if (!shouldContinue) return snapshot;
   const budgetBlocked = blockIfBudgetReached(context, requireState(context));
   if (budgetBlocked !== null) return budgetBlocked;
@@ -532,6 +542,7 @@ function incrementGoalTurn(context: GoalOperationContext, goalId?: string): Goal
 
 function handleTurnLaunched(context: GoalOperationContext, turnId: number, origin: TurnStarted['origin']): void {
   context.effects.liveTurnId = turnId;
+  context.effects.goalTurnsWithToolCalls.delete(turnId);
   context.effects.goalTurnTargets.delete(turnId);
   context.effects.exhaustedTurnBudgetGoals.delete(turnId);
   const pending = context.effects.pendingContinuation;
@@ -648,7 +659,7 @@ async function handleTurnEnded(context: GoalOperationContext,
   turnId: number,
   result: Pick<TurnEnded, 'reason' | 'error'>,
 ): Promise<void> {
-  const { goalId, lifecycleGoalId, starterTurn } = clearTurnTracking(context, turnId);
+  const { goalId, lifecycleGoalId, starterTurn, madeToolCall } = clearTurnTracking(context, turnId);
   const resumeContinuation = context.effects.resumeContinuation;
   if (resumeContinuation?.turnId === turnId) context.effects.resumeContinuation = undefined;
   if (resumeContinuation?.turnId === turnId && result.reason === 'cancelled') {
@@ -676,6 +687,18 @@ async function handleTurnEnded(context: GoalOperationContext,
   const state = context.runtime.getState().goal;
   if (state === null || state.status !== 'active' || state.goalId !== lifecycleGoalId) return;
   if (blockIfBudgetReached(context, state) !== null) return;
+  const generation = context.effects.activeLifecycleGeneration;
+  context.effects.consecutiveIdleTurns = madeToolCall ? 0 : context.effects.consecutiveIdleTurns + 1;
+  const idleDelayMs = goalIdleContinuationDelayMs(context.effects.consecutiveIdleTurns);
+  if (
+    idleDelayMs > 0 &&
+    !(await waitForGoalContinuation(context, lifecycleGoalId, generation, state, idleDelayMs))
+  ) {
+    return;
+  }
+  const current = context.runtime.getState().goal;
+  if (current === null || current.status !== 'active' || current.goalId !== lifecycleGoalId) return;
+  if (blockIfBudgetReached(context, current) !== null) return;
   launchContinuationTurn(context, lifecycleGoalId, stepCapped);
 }
 
@@ -686,6 +709,7 @@ function clearTurnTracking(
   readonly goalId?: string;
   readonly lifecycleGoalId?: string;
   readonly starterTurn: boolean;
+  readonly madeToolCall: boolean;
 } {
   if (context.effects.pendingContinuation?.turnId === turnId) {
     context.effects.pendingContinuation = undefined;
@@ -694,6 +718,7 @@ function clearTurnTracking(
   const goalId = context.effects.goalDrivenTurns.get(turnId);
   const lifecycleGoalId = goalTurnTarget(context, turnId);
   const starterTurn = context.effects.goalStarterTurns.delete(turnId);
+  const madeToolCall = context.effects.goalTurnsWithToolCalls.delete(turnId);
   context.effects.goalDrivenTurns.delete(turnId);
   context.effects.countedGoalTurns.delete(turnId);
   context.effects.budgetGraceTurns.delete(turnId);
@@ -703,7 +728,78 @@ function clearTurnTracking(
   context.effects.goalTurnTargets.delete(turnId);
   context.effects.turnObjectiveRevisions.delete(turnId);
   context.effects.exhaustedTurnBudgetGoals.delete(turnId);
-  return { goalId, lifecycleGoalId, starterTurn };
+  return { goalId, lifecycleGoalId, starterTurn, madeToolCall };
+}
+
+function goalIdleContinuationDelayMs(consecutiveIdleTurns: number): number {
+  const delayIndex = consecutiveIdleTurns - GOAL_IDLE_TURNS_BEFORE_BACKOFF;
+  if (delayIndex < 0) return 0;
+  return GOAL_IDLE_CONTINUATION_DELAYS_MS[
+    Math.min(delayIndex, GOAL_IDLE_CONTINUATION_DELAYS_MS.length - 1)
+  ]!;
+}
+
+function cancelIdleContinuation(
+  context: GoalOperationContext,
+  reason: 'woke' | 'cancelled' = 'cancelled',
+): void {
+  context.effects.cancelIdleContinuationWait?.(reason);
+}
+
+async function waitForGoalContinuation(
+  context: GoalOperationContext,
+  goalId: string,
+  generation: number,
+  state: GoalState,
+  idleDelayMs: number,
+): Promise<boolean> {
+  const remainingWallClockMs = computeBudgetReport(
+    state,
+    liveWallClockMs(context, state),
+  ).remainingWallClockMs;
+  const delayMs =
+    remainingWallClockMs === null ? idleDelayMs : Math.min(idleDelayMs, remainingWallClockMs);
+  if (delayMs <= 0) return true;
+  const outcome = await waitForGoalContinuationWake(context, delayMs);
+  if (outcome === 'woke') {
+    context.effects.consecutiveIdleTurns = 0;
+    return false;
+  }
+  if (outcome === 'cancelled') return false;
+  if (context.effects.activeLifecycleGeneration !== generation) return false;
+  return isActiveGoal(context, goalId);
+}
+
+function waitForGoalContinuationWake(
+  context: GoalOperationContext,
+  delayMs: number,
+): Promise<'elapsed' | 'woke' | 'cancelled'> {
+  cancelIdleContinuation(context);
+  return new Promise((resolve) => {
+    let settled = false;
+    let scheduled: IDisposable | undefined;
+    const settle = (outcome: 'elapsed' | 'woke' | 'cancelled'): void => {
+      if (settled) return;
+      settled = true;
+      scheduled?.dispose();
+      scheduled = undefined;
+      if (context.effects.cancelIdleContinuationWait === cancel) {
+        context.effects.cancelIdleContinuationWait = undefined;
+      }
+      resolve(outcome);
+    };
+    const cancel = (reason: 'woke' | 'cancelled'): void => {
+      settle(reason);
+    };
+    context.effects.cancelIdleContinuationWait = cancel;
+    scheduled = context.runtime.get(IGoalDeadlineScheduler).schedule(delayMs, () => {
+      settle('elapsed');
+    });
+    if (settled) {
+      scheduled.dispose();
+      scheduled = undefined;
+    }
+  });
 }
 
 async function settleAbnormalTurn(context: GoalOperationContext,
@@ -825,6 +921,9 @@ function cancelPendingContinuation(context: GoalOperationContext,
 
 function normalizeAfterReplay(context: GoalOperationContext): void {
   appendForkClearedReminder(context);
+  context.effects.activeLifecycleGeneration += 1;
+  context.effects.consecutiveIdleTurns = 0;
+  cancelIdleContinuation(context);
   context.runtime.send({ type: 'goal.deadline.clear' });
   context.effects.liveWallClockStartedAt = undefined;
   const state = context.runtime.getState().goal;
@@ -860,7 +959,10 @@ function clearInternal(context: GoalOperationContext,
   opts: { readonly emit?: boolean; readonly track?: boolean; readonly preserveLiveContinuation?: boolean; } = {},
 ): void {
   if (context.runtime.getState().goal === null) return;
+  context.effects.activeLifecycleGeneration += 1;
+  context.effects.consecutiveIdleTurns = 0;
   context.effects.resumeContinuation = undefined;
+  cancelIdleContinuation(context);
   cancelPendingContinuation(context, opts.preserveLiveContinuation === true);
   context.runtime.send({ type: 'goal.deadline.clear' });
   context.effects.liveWallClockStartedAt = undefined;
@@ -883,9 +985,15 @@ function applyLifecycle(context: GoalOperationContext,
   const wallClockMs = settleWallClock(context, state);
   const wallClockResumedAt = status === 'active' ? Date.now() : undefined;
   if (status === 'active') {
+    context.effects.activeLifecycleGeneration += 1;
+    context.effects.consecutiveIdleTurns = 0;
+    cancelIdleContinuation(context);
     context.effects.liveWallClockStartedAt = context.runtime.get(IGoalDeadlineScheduler).now();
   } else if (state.status === 'active') {
+    context.effects.activeLifecycleGeneration += 1;
+    context.effects.consecutiveIdleTurns = 0;
     context.effects.resumeContinuation = undefined;
+    cancelIdleContinuation(context);
     cancelPendingContinuation(context,
       opts.preserveLiveContinuation === true,
       opts.cancellationReason,
@@ -1160,7 +1268,13 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
       if (state === null || state.status !== 'active') return;
       applyLifecycle(context, state, 'paused', 'Paused after agent closed', 'runtime');
     },
-    turnStarted: (event: TurnStarted) => { handleTurnLaunched(context, event.turnId, event.origin); },
+    turnStarted: (event: TurnStarted) => {
+      cancelIdleContinuation(
+        context,
+        isGoalContinuationOrigin(event.origin) ? 'cancelled' : 'woke',
+      );
+      handleTurnLaunched(context, event.turnId, event.origin);
+    },
     usageRecorded: (usage: UsageRecordedContext) => {
       if (usage.agent === runtime.agent) handleUsageRecorded(context, usage);
     },
@@ -1197,6 +1311,7 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
       }
     },
     toolCompleted: (step: AfterStepContext) => {
+      if (step.tools.length > 0) context.effects.goalTurnsWithToolCalls.add(step.turnId);
       const goalId = goalTurnTarget(context, step.turnId);
       if (goalId === undefined) return;
       const maxSteps = context.runtime.get(IConfigService).get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn;
@@ -1219,6 +1334,9 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
       void handleTurnEnded(context, event.turnId, { reason: event.reason, error: event.error }).catch(
         (error) => settleGoalAfterContinuationFailure(context, error, goalId),
       );
+    },
+    dispose: () => {
+      cancelIdleContinuation(context);
     },
   };
 }
@@ -1272,6 +1390,7 @@ const goalEffects = fromCallback(({
   }
   input.restore.waitUntil(Promise.resolve());
   return () => {
+    handlers.dispose();
     for (let index = disposables.length - 1; index >= 0; index -= 1) {
       disposables[index]!.dispose();
     }
@@ -1292,9 +1411,12 @@ const goalActorLogic = setup({
       forkNotice: { goalPresent: false, reminderPending: false },
     },
     effects: {
+      consecutiveIdleTurns: 0,
+      activeLifecycleGeneration: 0,
       goalDrivenTurns: new Map(),
       countedGoalTurns: new Set(),
       goalStarterTurns: new Set(),
+      goalTurnsWithToolCalls: new Set(),
       goalOutcomeToolResultTurns: new Map(),
       goalOutcomeContinuationTurns: new Set(),
       budgetGraceTurns: new Set(),
