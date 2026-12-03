@@ -80,6 +80,8 @@ const KITTY_LEGACY_RELEASES: Readonly<Record<string, string>> = {
   '\x1b[B': '\x1b[1;1:3B',
   '\x1b[C': '\x1b[1;1:3C',
   '\x1b[D': '\x1b[1;1:3D',
+  '\x1b[5~': '\x1b[5;1:3~',
+  '\x1b[1;5F': '\x1b[1;5:3F',
 };
 const KITTY_SEQUENCE_LONGEST = 16;
 const KITTY_KEYS: Readonly<Record<string, { readonly code: number; readonly modifiers: number }>> = {
@@ -2653,7 +2655,11 @@ export async function startTui({ home, reopen, variant, workspaceTrust }: Surfac
   const size = reopen?.state.size ?? 'normal';
   const env = productEnv(home, {
     TERM: TERMINAL_NAME,
-    KIMI_CODE_TUI_FULL_SCREEN: variant === 'fullscreen' ? undefined : '0',
+    TERM_PROGRAM: undefined,
+    LC_TERMINAL: undefined,
+    TMUX: undefined,
+    TERMUX_VERSION: undefined,
+    KIMI_CODE_TUI_FULL_SCREEN: variant === 'regular' ? '0' : undefined,
     ...(workspaceTrust === undefined ? {} : { KIMI_CODE_TRUST_WORKSPACE: undefined }),
   });
   const options = {
@@ -2672,7 +2678,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust }: Surfac
     await writeFile(launcher, [[process.execPath, ...args].map(quote).join(' '), `printf '\\n${exitMarker}%s\\n' "$?"`, 'stty -a', ''].join('\n'));
     pty = spawn('/bin/sh', [launcher], options);
   }
-  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant === 'fullscreen' });
+  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular' });
   try {
     await driver.ready(reopen === undefined ? workspaceTrust : undefined);
   } catch (error) {
