@@ -6,4 +6,4 @@
 "@moonshot-ai/minidb": patch
 ---
 
-Stop using the `void` operator on values that are not calls: unused parameters and destructured values are named with a leading underscore instead. No behavior change.
+Stop using the `void` operator on values that are not calls: unused bindings take a leading underscore, and reads kept for their effect are assigned to an unused local. No behavior change.
