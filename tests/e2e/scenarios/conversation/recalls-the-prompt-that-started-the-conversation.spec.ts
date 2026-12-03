@@ -1,6 +1,6 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { scenario } from '../../support/scenario';
+import { expect, scenario } from '../../support/scenario';
 
 scenario(
   'recalls the prompt that started the conversation with the up key',
@@ -12,6 +12,8 @@ scenario(
     await product.send(opener);
     await product.waitIdle();
     await product.expectReply('Here is the answer.');
+    expect(model.requests('main')[0]?.userTextsSinceReply).toEqual([opener]);
+
     await product.recallPrevious();
     await product.expectComposer(opener);
   },
