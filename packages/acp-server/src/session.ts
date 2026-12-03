@@ -69,6 +69,7 @@ import {
   availableCommandsUpdateNotification,
   configOptionUpdateNotification,
   currentModeUpdateNotification,
+  liveToolOutputToSessionUpdate,
   planFromDisplayBlock,
   sessionInfoUpdateNotification,
   thinkingDeltaToSessionUpdate,
@@ -86,6 +87,7 @@ import {
   stringifyArgs,
 } from './events-map';
 import { AcpInteractionBridge } from './interaction-bridge';
+import { LiveToolOutput } from './live-output';
 import { log } from './log';
 import { projectModelCatalog } from './model-catalog';
 import { ACP_MODES, type AcpModeId, acpModeToToggles, DEFAULT_MODE_ID } from './modes';
@@ -173,6 +175,16 @@ interface ResolvedCommands {
   readonly skillCommandMap: ReadonlyMap<string, string>;
 }
 
+/**
+ * Something held back until the prompt reports its turn id: a turn-scoped
+ * event belonging to that turn, or an editor-facing approval / question that
+ * must not reach the editor before the tool call it concerns. Both kinds share
+ * {@link TurnDriver.early} so they replay in arrival order.
+ */
+type EarlyDispatch =
+  | { readonly kind: 'turnEvent'; readonly turnId: number; readonly dispatch: () => void }
+  | { readonly kind: 'interaction'; readonly dispatch: () => void };
+
 interface TurnDriver {
   resolve(response: PromptResponse): void;
   reject(error: unknown): void;
@@ -195,9 +207,11 @@ interface TurnDriver {
    * Turn-scoped events that arrived while `turnId` was still unknown. Once
    * the launch resolves, the entries matching the driver's turn are replayed
    * in arrival order; the rest (a still-draining prior turn) are dropped —
-   * the same verdict the live path would have given.
+   * the same verdict the live path would have given. Interactions buffered
+   * the same way are replayed regardless of turn, so the editor is asked
+   * only after every held update that precedes the request.
    */
-  early: Array<{ readonly turnId: number; readonly dispatch: () => void }>;
+  early: EarlyDispatch[];
 }
 
 export class AcpSession {
@@ -271,6 +285,22 @@ export class AcpSession {
    * captured output; only the client-facing card content is de-duplicated.
    */
   private readonly terminalBackedCalls = new Map<string, string>();
+  /**
+   * Client terminals whose Bash call had not been forwarded yet when the
+   * terminal was created — e.g. a command that needs no approval and starts
+   * before the prompt reports its turn id, so the whole turn's tool events are
+   * still held. Each one is attached when its call is forwarded; the rest are
+   * dropped at turn end.
+   */
+  private readonly terminalsAwaitingCall: AcpTerminalCreatedEvent[] = [];
+  /**
+   * Live stdout of local command execution, forwarded to the card as
+   * `tool_call_update` text content while the command runs. Terminal-backed
+   * calls are not forwarded here: the editor already renders those bytes.
+   */
+  private readonly liveOutput = new LiveToolOutput((toolCallId, text) => {
+    this.emit(liveToolOutputToSessionUpdate(this.sessionId, toolCallId, text));
+  });
   /** Bridges engine approval / ask-user requests to the ACP client. */
   private readonly interactionBridge: AcpInteractionBridge;
 
@@ -303,6 +333,9 @@ export class AcpSession {
       this.session,
       sessionId,
       elicitationForm,
+      (dispatch) => {
+        this.dispatchInteraction(dispatch);
+      },
     );
   }
 
@@ -448,7 +481,9 @@ export class AcpSession {
     this.toolLocations.clear();
     this.bashCallsAwaitingTerminal.clear();
     this.terminalBackedCalls.clear();
+    this.terminalsAwaitingCall.length = 0;
     this.interactionBridge.dispose();
+    this.liveOutput.dispose();
     for (const subscription of this.subscriptions.splice(0)) {
       subscription.dispose();
     }
@@ -762,9 +797,11 @@ export class AcpSession {
           }
           // Replay the events the turn emitted before its id arrived (a fast
           // turn can outrun the launch round-trip — `activateSkill` returns
-          // only after the prompt-metadata update).
+          // only after the prompt-metadata update), and the interactions held
+          // behind them. Arrival order is load-bearing: a tool call must be
+          // shown before the editor is asked about it.
           for (const early of driver.early.splice(0)) {
-            if (early.turnId === driver.turnId) early.dispatch();
+            if (early.kind === 'interaction' || early.turnId === driver.turnId) early.dispatch();
           }
         },
         (error) => {
@@ -791,20 +828,41 @@ export class AcpSession {
     const driver = this.driver;
     if (driver === undefined || driver.settled) return;
     if (driver.turnId === undefined) {
-      driver.early.push({ turnId, dispatch });
+      driver.early.push({ kind: 'turnEvent', turnId, dispatch });
       return;
     }
     if (driver.turnId === turnId) dispatch();
   }
 
   /**
+   * Route an editor-facing interaction (approval / question) the same way as
+   * turn events. Until the prompt reports its turn id the turn's tool events
+   * are held, so sending the request right away would ask the editor about a
+   * call it has not been shown yet. The bridge keeps the interaction pending
+   * and withdraws it if it resolves before it is sent.
+   */
+  private dispatchInteraction(dispatch: () => void): void {
+    const driver = this.driver;
+    if (driver === undefined || driver.settled || driver.turnId !== undefined) {
+      dispatch();
+      return;
+    }
+    driver.early.push({ kind: 'interaction', dispatch });
+  }
+
+  /**
    * Settle the driver exactly once and detach it from the session so later
-   * events of its turn are ignored.
+   * events of its turn are ignored. Held interactions go out first: if the
+   * prompt ends without ever reporting a turn, the agent is still waiting for
+   * the editor's answer.
    */
   private settleDriver(driver: TurnDriver, action: () => void): void {
     if (driver.settled) return;
     driver.settled = true;
     if (this.driver === driver) this.driver = undefined;
+    for (const early of driver.early.splice(0)) {
+      if (early.kind === 'interaction') early.dispatch();
+    }
     action();
   }
 
@@ -834,11 +892,10 @@ export class AcpSession {
     if (locations !== undefined) {
       this.toolLocations.set(key, locations);
     }
-    if (mapped.name === 'Bash') {
-      const command = (mapped.args as { command?: unknown } | undefined)?.command;
-      if (typeof command === 'string') {
-        this.bashCallsAwaitingTerminal.set(key, command);
-      }
+    const command =
+      mapped.name === 'Bash' ? (mapped.args as { command?: unknown } | undefined)?.command : undefined;
+    if (typeof command === 'string') {
+      this.bashCallsAwaitingTerminal.set(key, command);
     }
     // Branch on whether a streaming delta already lazy-created the wire
     // `tool_call` for this id:
@@ -863,6 +920,12 @@ export class AcpSession {
       this.emit(
         planFromDisplayBlock(this.sessionId, event.turnId, event.display as ToolInputDisplay),
       );
+    }
+    // A command that needs no approval starts before the editor has been shown
+    // its call, so its terminal may already be waiting (see
+    // {@link onTerminalCreated}). Attach it now that the call exists.
+    if (typeof command === 'string' && command.length > 0) {
+      this.attachAwaitingTerminal(key, command);
     }
   }
 
@@ -898,6 +961,18 @@ export class AcpSession {
   }
 
   private onToolProgress(event: AgentEventPayloads['tool.progress']): void {
+    // Live stdout of a locally-run command: ACP replaces the card's content on
+    // every update, so the card shows what the command has printed so far. A
+    // call rendered on an editor terminal is skipped — the bytes are already
+    // in the terminal pane — as is a call whose card does not exist yet.
+    const key = acpToolCallId(event.turnId, event.toolCallId);
+    if (
+      event.update.kind === 'stdout' &&
+      this.toolCallStreamArgs.has(key) &&
+      !this.terminalBackedCalls.has(key)
+    ) {
+      this.liveOutput.append(key, event.update.text ?? '');
+    }
     // The klient payload mirrors `ToolProgressEvent` field-for-field; the
     // helper forwards only `status` updates with text (as a title refresh)
     // and returns null for everything else, which `emit` drops.
@@ -910,6 +985,7 @@ export class AcpSession {
 
   private onToolResult(event: AgentEventPayloads['tool.result']): void {
     const key = acpToolCallId(event.turnId, event.toolCallId);
+    this.liveOutput.end(key);
     const locations = this.toolLocations.get(key);
     this.toolLocations.delete(key);
     this.bashCallsAwaitingTerminal.delete(key);
@@ -938,24 +1014,7 @@ export class AcpSession {
     );
   }
 
-  /**
-   * Correlate a freshly-created client terminal with the in-flight Bash tool
-   * call whose command it runs, then attach a `{type: 'terminal'}` content
-   * entry to that call's card. Match key: the runner reports the full shell
-   * invocation (`cd <cwd> && <command>`), which ends with the model's
-   * `args.command`.
-   *
-   * The most specific (longest) suffix wins: `tool.call.started` and
-   * `terminal/create` do NOT arrive in a reliable relative order (a batch's
-   * calls are prepared sequentially, and the runner's terminal announcement
-   * races the approval gate), so which candidate was inserted first says
-   * nothing about which one this terminal belongs to. When two candidates are
-   * equally specific the match is genuinely ambiguous and none is bound — the
-   * call keeps its textual result instead of the wrong terminal.
-   *
-   * Terminals with no matching call (e.g. a subagent's — this session only
-   * follows the main agent's events) stay unattached.
-   */
+  /** Drop every per-call state entry belonging to one finished turn. */
   private forgetTurnToolCalls(turnId: number): void {
     const prefix = `${turnId}:`;
     for (const key of [...this.toolCallStreamArgs.keys()]) {
@@ -972,6 +1031,26 @@ export class AcpSession {
     }
   }
 
+  /**
+   * Correlate a freshly-created client terminal with the in-flight Bash tool
+   * call whose command it runs, then attach a `{type: 'terminal'}` content
+   * entry to that call's card. Match key: the runner reports the full shell
+   * invocation (`cd <cwd> && <command>`), which ends with the model's
+   * `args.command`.
+   *
+   * The most specific (longest) suffix wins: `tool.call.started` and
+   * `terminal/create` do NOT arrive in a reliable relative order (a batch's
+   * calls are prepared sequentially, and the runner's terminal announcement
+   * races the approval gate), so which candidate was inserted first says
+   * nothing about which one this terminal belongs to. When two candidates are
+   * equally specific the match is genuinely ambiguous and none is bound — the
+   * call keeps its textual result instead of the wrong terminal.
+   *
+   * A terminal with no matching call yet (a command that needs no approval can
+   * start before its tool call is forwarded) waits for the call to arrive; the
+   * ones still unclaimed when the turn ends are dropped. A subagent's
+   * terminals never reach this session, so they stay unattached.
+   */
   private onTerminalCreated(event: AcpTerminalCreatedEvent): void {
     if (event.sessionId !== this.sessionId) return;
     let bestKey: string | undefined;
@@ -987,16 +1066,42 @@ export class AcpSession {
         ambiguous = true;
       }
     }
-    if (bestKey === undefined || ambiguous) return;
-    const key = bestKey;
+    if (bestKey === undefined) {
+      this.terminalsAwaitingCall.push(event);
+      return;
+    }
+    if (ambiguous) return;
+    this.attachTerminal(bestKey, event.terminalId);
+  }
+
+  /**
+   * Attach a terminal that was created before its Bash call reached the
+   * editor (see {@link onTerminalCreated}). With more than one candidate the
+   * terminal cannot be bound to a call without guessing, so it keeps waiting
+   * for a later call whose command it ends with uniquely.
+   */
+  private attachAwaitingTerminal(key: string, command: string): void {
+    const matches = this.terminalsAwaitingCall.filter((terminal) =>
+      terminal.shellCommand.endsWith(command),
+    );
+    const terminal = matches.length === 1 ? matches[0] : undefined;
+    if (terminal === undefined) return;
+    this.terminalsAwaitingCall.splice(this.terminalsAwaitingCall.indexOf(terminal), 1);
+    this.attachTerminal(key, terminal.terminalId);
+  }
+
+  private attachTerminal(key: string, terminalId: string): void {
+    // A terminal-backed call renders its bytes in the pane; any live-output
+    // text already queued for it would be a duplicate.
+    this.liveOutput.end(key);
     this.bashCallsAwaitingTerminal.delete(key);
-    this.terminalBackedCalls.set(key, event.terminalId);
+    this.terminalBackedCalls.set(key, terminalId);
     this.emit({
       sessionId: this.sessionId,
       update: {
         sessionUpdate: 'tool_call_update',
         toolCallId: key,
-        content: [{ type: 'terminal', terminalId: event.terminalId }],
+        content: [{ type: 'terminal', terminalId }],
       },
     });
   }
@@ -1033,6 +1138,7 @@ export class AcpSession {
   }
 
   private onTurnEnded(event: AgentEventPayloads['turn.ended']): void {
+    this.terminalsAwaitingCall.length = 0;
     this.forgetTurnToolCalls(event.turnId);
     if (event.turnId === this.taskNotificationTurnId) {
       this.taskNotificationTurnId = undefined;

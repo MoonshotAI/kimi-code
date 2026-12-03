@@ -8,12 +8,26 @@ import {
   type NewSessionResponse,
   type RequestPermissionRequest,
 } from '@agentclientprotocol/sdk';
-import { getLiveSessionById, IAgentLifecycleService, IEventBus } from '@moonshot-ai/agent-core-v2';
+import {
+  getLiveSessionById,
+  IAgentLifecycleService,
+  IEventBus,
+  type Interaction,
+} from '@moonshot-ai/agent-core-v2';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
-import { call, createFakeModel, exitPlanMode, say, write, type FakeModel } from '@moonshot-ai/testkit/model';
-import { afterEach, describe, expect, it } from 'bun:test';
+import {
+  askUserQuestion,
+  call,
+  createFakeModel,
+  exitPlanMode,
+  say,
+  write,
+  type FakeModel,
+} from '@moonshot-ai/testkit/model';
+import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 
-import { mapPromptLaunchError } from '../src/session';
+import { AcpInteractionBridge } from '../src/interaction-bridge';
+import { AcpSession, mapPromptLaunchError } from '../src/session';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
 import { writeFakeModelConfig, type FakeModelConfigOptions } from './_helpers/fakeModelConfig';
 import { solidPngBase64 } from './_helpers/png';
@@ -22,6 +36,11 @@ import { waitUntil } from './_helpers/waitUntil';
 const STDIO_MCP_FIXTURE = fileURLToPath(
   new URL('../../agent-core-v2/test/mcpCore/fixtures/mock-stdio-server.mjs', import.meta.url),
 );
+
+/** Concatenate the text parts of one tool call card's content. */
+function toolCallText(content: ReadonlyArray<{ content?: { text?: string } }> | undefined): string {
+  return (content ?? []).map((part) => part.content?.text ?? '').join('');
+}
 
 describe('acp-server real prompt turn (scripted LLM)', () => {
   let homeDir: string | undefined;
@@ -246,6 +265,36 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
       .find((u) => u?.sessionUpdate === 'tool_call_update' && u?.status === 'completed');
     expect(terminal).toBeDefined();
     expect(model!.requests()[1]?.rawBody).toContain('hello_from_bash');
+  }, 30_000);
+
+  it('keeps a command card on the editor terminal, without repeating its output as text, when the editor offers terminals', async () => {
+    const c = await boot({ terminal: true });
+    model!.script(call('Bash', { command: 'printf terminal_probe' }, { id: 'call_term' }), say('ran it'));
+    c.onRequest('session/request_permission', () => ({
+      outcome: { outcome: 'selected', optionId: 'approve_once' },
+    }));
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const result = (await c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'run it' }],
+    })) as { stopReason: string };
+    expect(result.stopReason).toBe('end_turn');
+    expect(model!.requests()[1]?.rawBody).toContain('delta_stream');
+
+    type ToolCallWire = {
+      sessionUpdate?: string;
+      toolCallId?: string;
+      content?: Array<{ type: string; terminalId?: string }>;
+    };
+    const cardUpdates = c
+      .sessionUpdates()
+      .map((m) => (m.params as { update?: ToolCallWire }).update)
+      .filter((u): u is ToolCallWire => u?.sessionUpdate === 'tool_call_update')
+      .filter((u) => u.toolCallId?.endsWith(':call_term'));
+    expect(cardUpdates.at(-1)?.content).toEqual([{ type: 'terminal', terminalId: 'term-1' }]);
+    expect(JSON.stringify(cardUpdates)).not.toContain('delta_stream');
   }, 30_000);
 
   it('bridges AskUserQuestion through elicitation/create for form-capable clients', async () => {
@@ -631,6 +680,285 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     ).toBe(true);
     expect(updates.some((u) => u?.title === 'raw-stdout-bytes')).toBe(false);
   }, 30_000);
+
+  it('shows what a running command has printed when the editor offers no terminal', async () => {
+    const c = await boot();
+    model!.script(call('Bash', { command: "printf 'rea%s\\n' dy; sleep 30" }, { id: 'call_slow' }));
+    c.onRequest('session/request_permission', () => ({
+      outcome: { outcome: 'selected', optionId: 'approve_once' },
+    }));
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+    const promptPromise = c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'run the slow command' }],
+    });
+
+    type ToolCallWire = {
+      sessionUpdate?: string;
+      toolCallId?: string;
+      status?: string;
+      content?: Array<{ type: string; content?: { type: string; text?: string } }>;
+    };
+    const cardUpdates = () =>
+      c
+        .sessionUpdates()
+        .map((m) => (m.params as { update?: ToolCallWire }).update)
+        .filter((u): u is ToolCallWire => u?.sessionUpdate === 'tool_call_update')
+        .filter((u) => u.toolCallId?.endsWith(':call_slow'))
+        .map((u) => ({ status: u?.status, text: toolCallText(u?.content) }));
+    await waitUntil(
+      () => {
+        expect(cardUpdates().map((u) => u.text)).toContain('ready\n');
+        return true;
+      },
+      { timeout: 10_000 },
+    );
+    expect(cardUpdates().map((u) => u.status)).not.toEqual(expect.arrayContaining(['completed']));
+    expect(cardUpdates().map((u) => u.status)).not.toEqual(expect.arrayContaining(['failed']));
+
+    c.notify('session/cancel', { sessionId: created.sessionId });
+    const result = (await promptPromise) as { stopReason: string };
+    expect(result.stopReason).toBe('cancelled');
+    expect(cardUpdates().at(-1)?.status).toBe('failed');
+    expect(cardUpdates().at(-1)?.text).toContain('ready');
+  }, 30_000);
+
+  describe('when the editor learns the turn id only after the model has called a tool', () => {
+    type ReactToPending = (pending: readonly Interaction[], release: () => void) => void;
+
+    const releaseOnceAnInteractionIsPending: ReactToPending = (pending, release) => {
+      if (pending.length > 0) release();
+    };
+
+    /**
+     * Stop the turn as soon as an interaction parks, then release the held
+     * launch on the next change — the window in which the interaction resolves
+     * before it was ever sent to the editor.
+     */
+    function stopOnFirstInteraction(): {
+      readonly react: ReactToPending;
+      readonly state: { stopped: boolean; stopTurn: () => void };
+    } {
+      const state = { stopped: false, stopTurn: (): void => undefined };
+      return {
+        react: (pending, release) => {
+          if (pending.length > 0) {
+            state.stopped = true;
+            state.stopTurn();
+            return;
+          }
+          if (state.stopped) release();
+        },
+        state,
+      };
+    }
+
+    function holdLaunch(
+      react: ReactToPending,
+      land: (launched: unknown) => unknown = (launched) => launched,
+    ): () => void {
+      let releaseLaunch!: () => void;
+      const launchHeld = new Promise<void>((resolve) => {
+        releaseLaunch = resolve;
+      });
+      const sessions = AcpSession.prototype as unknown as {
+        driveLaunch(this: AcpSession, launch: Promise<unknown>): Promise<unknown>;
+      };
+      const driveLaunch = sessions.driveLaunch;
+      const heldLaunch = spyOn(sessions, 'driveLaunch').mockImplementation(function (
+        this: AcpSession,
+        launch,
+      ) {
+        return driveLaunch.call(
+          this,
+          launch.then(async (launched) => {
+            await launchHeld;
+            return land(launched);
+          }),
+        );
+      });
+      const bridges = AcpInteractionBridge.prototype as unknown as {
+        onPendingChanged(this: AcpInteractionBridge, pending: readonly Interaction[]): void;
+      };
+      const onPendingChanged = bridges.onPendingChanged;
+      const watchedBridge = spyOn(bridges, 'onPendingChanged').mockImplementation(function (
+        this: AcpInteractionBridge,
+        pending,
+      ) {
+        onPendingChanged.call(this, pending);
+        react(pending, releaseLaunch);
+      });
+      return () => {
+        heldLaunch.mockRestore();
+        watchedBridge.mockRestore();
+      };
+    }
+
+    type WireToolCall = { sessionUpdate?: string; toolCallId?: string; rawInput?: { questions?: unknown[] } };
+    type WirePermission = { toolCall?: { toolCallId?: string } };
+
+    function permissionRequestIndex(c: TestClient): number {
+      return c.received.findIndex((m) => m.method === 'session/request_permission');
+    }
+
+    function announcedIndex(
+      c: TestClient,
+      toolCallId: string | undefined,
+      matches: (update: WireToolCall) => boolean,
+    ): number {
+      return c.received.findIndex((m) => {
+        if (m.method !== 'session/update') return false;
+        const update = (m.params as { update?: WireToolCall }).update;
+        return update !== undefined && update.toolCallId === toolCallId && matches(update);
+      });
+    }
+
+    async function prompt(c: TestClient, text: string): Promise<string> {
+      const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+        sessionId: string;
+      };
+      await c.waitForSessionUpdate('available_commands_update', 10_000);
+      const result = (await c.send('session/prompt', {
+        sessionId: created.sessionId,
+        prompt: [{ type: 'text', text }],
+      })) as { stopReason: string };
+      return result.stopReason;
+    }
+
+    it('announces every question of the tool call before asking the editor the first one', async () => {
+      const restore = holdLaunch(releaseOnceAnInteractionIsPending);
+      try {
+        const c = await boot();
+        model!.script(
+          askUserQuestion(
+            {
+              questions: [
+                {
+                  question: 'Which database should we use?',
+                  header: 'Database',
+                  options: [{ label: 'Postgres' }, { label: 'SQLite' }],
+                  multi_select: false,
+                },
+                {
+                  question: 'Which cache should we use?',
+                  header: 'Cache',
+                  options: [{ label: 'Redis' }, { label: 'None' }],
+                  multi_select: false,
+                },
+              ],
+            },
+            { id: 'call_q' },
+          ),
+        );
+        model!.script(say('noted'));
+        c.onRequest('session/request_permission', () => ({
+          outcome: { outcome: 'selected', optionId: 'q0_opt_1' },
+        }));
+
+        expect(await prompt(c, 'Help me set up storage.')).toBe('end_turn');
+
+        const asked = permissionRequestIndex(c);
+        expect(asked).toBeGreaterThanOrEqual(0);
+        const toolCallId = (c.received[asked]!.params as WirePermission).toolCall?.toolCallId;
+        expect(toolCallId).toMatch(/:call_q$/);
+        const announced = announcedIndex(c, toolCallId, (update) => update.rawInput?.questions?.length === 2);
+        expect(announced).toBeGreaterThanOrEqual(0);
+        expect(announced).toBeLessThan(asked);
+      } finally {
+        restore();
+      }
+    }, 30_000);
+
+    it('shows the tool call to the editor before asking it to approve the call', async () => {
+      const restore = holdLaunch(releaseOnceAnInteractionIsPending);
+      try {
+        const c = await boot();
+        model!.script(write({ path: 'late-turn.txt', content: 'written after approval\n' }, { id: 'call_w' }));
+        model!.script(say('done'));
+        c.onRequest('session/request_permission', () => ({
+          outcome: { outcome: 'selected', optionId: 'approve_once' },
+        }));
+
+        expect(await prompt(c, 'Write the file.')).toBe('end_turn');
+
+        const asked = permissionRequestIndex(c);
+        expect(asked).toBeGreaterThanOrEqual(0);
+        const toolCallId = (c.received[asked]!.params as WirePermission).toolCall?.toolCallId;
+        expect(toolCallId).toMatch(/:call_w$/);
+        const announced = announcedIndex(c, toolCallId, (update) => update.sessionUpdate === 'tool_call');
+        expect(announced).toBeGreaterThanOrEqual(0);
+        expect(announced).toBeLessThan(asked);
+        expect(await readFile(join(homeDir!, 'late-turn.txt'), 'utf8')).toBe('written after approval\n');
+      } finally {
+        restore();
+      }
+    }, 30_000);
+
+    it('still asks the editor to approve the call when the prompt fails before the editor learns the turn id', async () => {
+      const restore = holdLaunch(releaseOnceAnInteractionIsPending, () => {
+        throw new Error('the prompt launch was lost');
+      });
+      try {
+        const c = await boot();
+        model!.script(write({ path: 'lost-launch.txt', content: 'written after approval\n' }, { id: 'call_w' }));
+        model!.script(say('done'));
+        c.onRequest('session/request_permission', () => ({
+          outcome: { outcome: 'selected', optionId: 'approve_once' },
+        }));
+
+        const failure = await prompt(c, 'Write the file.').then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+        expect((failure as Error | undefined)?.message).toContain('session prompt failed');
+
+        await waitUntil(
+          () => {
+            expect(model!.requests()).toHaveLength(2);
+            return true;
+          },
+          { timeout: 10_000 },
+        );
+        const asked = permissionRequestIndex(c);
+        expect(asked).toBeGreaterThanOrEqual(0);
+        expect((c.received[asked]!.params as WirePermission).toolCall?.toolCallId).toMatch(/:call_w$/);
+        expect(await readFile(join(homeDir!, 'lost-launch.txt'), 'utf8')).toBe('written after approval\n');
+      } finally {
+        restore();
+      }
+    }, 30_000);
+
+    it('does not ask the editor about a call the user stopped before the editor learned the turn id', async () => {
+      const { react, state } = stopOnFirstInteraction();
+      const restore = holdLaunch(react);
+      try {
+        const c = await boot();
+        model!.script(write({ path: 'stopped.txt', content: 'never written\n' }, { id: 'call_w' }));
+        c.onRequest('session/request_permission', () => ({ outcome: { outcome: 'cancelled' } }));
+        const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+        await c.waitForSessionUpdate('available_commands_update', 10_000);
+        state.stopTurn = () => {
+          c.notify('session/cancel', { sessionId: created.sessionId });
+        };
+
+        const result = (await c.send('session/prompt', {
+          sessionId: created.sessionId,
+          prompt: [{ type: 'text', text: 'Write the file.' }],
+        })) as { stopReason: string };
+
+        expect(state.stopped).toBe(true);
+        expect(result.stopReason).toBe('cancelled');
+        expect(c.received.filter((m) => m.method === 'session/request_permission')).toEqual([]);
+        const stoppedContent = await readFile(join(homeDir!, 'stopped.txt'), 'utf8').catch(
+          () => undefined,
+        );
+        expect(stoppedContent).toBeUndefined();
+      } finally {
+        restore();
+      }
+    }, 30_000);
+  });
 });
 
 describe('mapPromptLaunchError', () => {
@@ -994,11 +1322,14 @@ describe('acp-server terminal reverse-RPC (clientCapabilities.terminal)', () => 
     return terminals;
   }
 
-  async function boot(clientCapabilities: Record<string, unknown>): Promise<TestClient> {
+  async function boot(
+    clientCapabilities: Record<string, unknown>,
+    defaults?: Pick<FakeModelConfigOptions, 'defaultPermissionMode'>,
+  ): Promise<TestClient> {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-terminal-'));
     model = createFakeModel();
     await model.listen();
-    await writeFakeModelConfig(homeDir, { baseUrl: model.origin, maxContextSize: 262_144 });
+    await writeFakeModelConfig(homeDir, { baseUrl: model.origin, maxContextSize: 262_144, ...defaults });
     client = await createTestClient({ homeDir });
     await client.send('initialize', { protocolVersion: 1, clientCapabilities });
     return client;
@@ -1063,6 +1394,60 @@ describe('acp-server terminal reverse-RPC (clientCapabilities.terminal)', () => 
     expect(completed?.content).toEqual([{ type: 'terminal', terminalId: t.id }]);
 
     expect(model!.requests()[1]?.rawBody).toContain('hello_from_terminal');
+  }, 30_000);
+
+  it('attaches the terminal to a command that runs before the editor learns which turn it belongs to', async () => {
+    let releaseLaunch!: () => void;
+    const launchHeld = new Promise<void>((resolve) => {
+      releaseLaunch = resolve;
+    });
+    const sessions = AcpSession.prototype as unknown as {
+      driveLaunch(this: AcpSession, launch: Promise<unknown>): Promise<unknown>;
+    };
+    const driveLaunch = sessions.driveLaunch;
+    const heldLaunch = spyOn(sessions, 'driveLaunch').mockImplementation(function (
+      this: AcpSession,
+      launch,
+    ) {
+      return driveLaunch.call(
+        this,
+        launch.then(async (launched) => {
+          await launchHeld;
+          return launched;
+        }),
+      );
+    });
+    try {
+      const c = await boot({ terminal: true }, { defaultPermissionMode: 'yolo' });
+      const terminals = fakeTerminalClient(c, 'hello_from_terminal\n');
+      c.onRequest('terminal/wait_for_exit', async () => {
+        releaseLaunch();
+        await c.waitForSessionUpdate('tool_call', 10_000);
+        return { exitCode: 0, signal: null };
+      });
+      scriptBashTurn('echo hello_from_terminal');
+
+      const { stopReason } = await runPrompt(c);
+      expect(stopReason).toBe('end_turn');
+
+      const created = c.received.findIndex((m) => m.method === 'terminal/create');
+      const announced = c.received.findIndex(
+        (m) =>
+          (m.params as { update?: { sessionUpdate?: string } } | undefined)?.update
+            ?.sessionUpdate === 'tool_call',
+      );
+      expect(created).toBeGreaterThanOrEqual(0);
+      expect(announced).toBeGreaterThan(created);
+
+      const t = terminals[0]!;
+      const updates = toolCallUpdates(c);
+      const attached = updates.find((u) => u.content?.[0]?.type === 'terminal');
+      expect(attached?.content?.[0]?.terminalId).toBe(t.id);
+      const completed = updates.find((u) => u.status === 'completed');
+      expect(completed?.content).toEqual([{ type: 'terminal', terminalId: t.id }]);
+    } finally {
+      heldLaunch.mockRestore();
+    }
   }, 30_000);
 
   it('falls back to local execution when the client does not advertise the capability', async () => {

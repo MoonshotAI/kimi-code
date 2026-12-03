@@ -62,6 +62,13 @@ export class AcpInteractionBridge {
    * that retry from livelocking against a client that keeps failing.
    */
   private readonly attempts = new Map<string, number>();
+  /**
+   * Interactions the bridge has scheduled but not yet sent. An interaction can
+   * be scheduled behind the turn's held session updates (see the `schedule`
+   * callback) and resolve before it is sent; this set is what lets the
+   * withdraw step cancel the pending dispatch.
+   */
+  private readonly queued = new Set<string>();
   private readonly subscription: IDisposable;
   private disposed = false;
 
@@ -76,8 +83,17 @@ export class AcpInteractionBridge {
      * `request_permission` single-select bridge.
      */
     private readonly elicitationForm = false,
+    /**
+     * Hands one dispatch to the owner. The session holds it back while the
+     * prompt has not reported its turn id, so the editor is not asked about a
+     * tool call it has not been shown yet. Defaults to dispatching at once.
+     */
+    private readonly schedule: (dispatch: () => void) => void = (dispatch) => {
+      dispatch();
+    },
   ) {
     this.subscription = session.events.on('interactions.changed', (pending) => {
+      this.withdrawResolved(pending);
       this.onPendingChanged(pending);
     }); // The event stream only fires on change — sweep anything parked before the
     // subscription attached (matches the old direct `listPending()` sweep).
@@ -100,6 +116,23 @@ export class AcpInteractionBridge {
     this.subscription.dispose();
     this.inFlight.clear();
     this.attempts.clear();
+    this.queued.clear();
+  }
+
+  /**
+   * Drop a scheduled interaction that left the pending list before it was
+   * sent — the turn was cancelled, or another surface answered it. Sending it
+   * afterwards would ask the editor about a call the user already stopped.
+   */
+  private withdrawResolved(pending: readonly Interaction[]): void {
+    if (this.queued.size === 0) return;
+    const stillPending = new Set(pending.map((interaction) => interaction.id));
+    for (const id of this.queued) {
+      if (stillPending.has(id)) continue;
+      this.queued.delete(id);
+      this.inFlight.delete(id);
+      this.attempts.delete(id);
+    }
   }
 
   private onPendingChanged(pending: readonly Interaction[]): void {
@@ -119,7 +152,10 @@ export class AcpInteractionBridge {
       }
       this.attempts.set(interaction.id, attempts + 1);
       this.inFlight.add(interaction.id);
-      void this.dispatch(interaction);
+      this.queued.add(interaction.id);
+      this.schedule(() => {
+        if (this.queued.delete(interaction.id)) void this.dispatch(interaction);
+      });
     }
   }
 
