@@ -21,7 +21,6 @@ import { IProviderCatalogService } from '#/provider-catalog/providerCatalogServi
 
 import {
   mergeSecondaryModelPatch,
-  SECONDARY_MODEL_SECTION,
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
@@ -32,7 +31,6 @@ import {
 } from './secondaryModelSchema';
 
 export {
-  SECONDARY_MODEL_SECTION,
   SecondaryModelConfigSchema,
   SecondaryModelEntryObjectSchema,
   SecondaryModelEntrySchema,
@@ -42,6 +40,7 @@ export {
 };
 
 export const SUBAGENT_SECTION = 'subagent';
+export const SECONDARY_MODEL_SECTION = 'secondaryModel';
 
 export const SubagentConfigSchema = z.object({
   timeoutMs: z.number().int().min(0).optional(),
@@ -219,20 +218,27 @@ function providerModelAliases(
   return out;
 }
 
-export function resolveSubagentModelPool(
-  config: IConfigService,
+function expandSectionModels(
+  section: SecondaryModelConfig,
   modelCatalog: IProviderCatalogService,
-): SubagentModelPool | undefined {
-  const section = config.get<SecondaryModelConfig | null | undefined>(SECONDARY_MODEL_SECTION);
-  if (!section) return undefined;
-  const defaultModel = sectionDefaultModel(section);
+): Record<string, NormalizedSubagentModelEntry> {
   const models = normalizeSecondaryModelEntries(section.models);
   for (const alias of providerModelAliases(modelCatalog, section.providers ?? [])) {
     if (!Object.hasOwn(models, alias)) models[alias] = UNANNOTATED_ENTRY;
   }
+  const defaultModel = sectionDefaultModel(section);
   if (defaultModel !== undefined && !Object.hasOwn(models, defaultModel)) {
     models[defaultModel] = UNANNOTATED_ENTRY;
   }
+  return models;
+}
+
+function poolFromSection(
+  section: SecondaryModelConfig | null | undefined,
+  modelCatalog: IProviderCatalogService,
+): SubagentModelPool | undefined {
+  if (!section) return undefined;
+  const models = expandSectionModels(section, modelCatalog);
   if (Object.keys(models).length === 0) return undefined;
   const rule = normalizedRule(section.rule);
   return {
@@ -240,6 +246,16 @@ export function resolveSubagentModelPool(
     ...(section.followMain === true ? { followMain: true } : {}),
     ...(rule !== undefined ? { rule } : {}),
   };
+}
+
+export function resolveSubagentModelPool(
+  config: IConfigService,
+  modelCatalog: IProviderCatalogService,
+): SubagentModelPool | undefined {
+  return poolFromSection(
+    config.get<SecondaryModelConfig | null | undefined>(SECONDARY_MODEL_SECTION),
+    modelCatalog,
+  );
 }
 
 export function subagentModelCandidates(
@@ -286,22 +302,15 @@ export function assertValidSubagentModelConfig(
       }
     }
   }
-  const annotations = normalizeSecondaryModelEntries(section.models);
   const defaultModel = sectionDefaultModel(section);
-  const named = Object.keys(annotations);
-  for (const alias of providerModelAliases(modelCatalog, section.providers ?? [])) {
-    if (!Object.hasOwn(annotations, alias)) named.push(alias);
-  }
-  if (defaultModel !== undefined && !Object.hasOwn(annotations, defaultModel) && !named.includes(defaultModel)) {
-    named.push(defaultModel);
-  }
+  const models = expandSectionModels(section, modelCatalog);
   const resolved = new Map<string, Model>();
-  for (const alias of named) {
+  for (const alias of Object.keys(models)) {
     try {
       resolved.set(alias, modelCatalog.get(alias));
     } catch (error) {
       const source =
-        !Object.hasOwn(annotations, alias) && alias !== defaultModel
+        !Object.hasOwn(section.models ?? {}, alias) && alias !== defaultModel
           ? '[secondary_model].providers'
           : '[secondary_model.models]';
       throw new Error2(
@@ -312,7 +321,7 @@ export function assertValidSubagentModelConfig(
     }
   }
   for (const [alias, model] of resolved) {
-    const entryEffort = annotations[alias]?.effort;
+    const entryEffort = models[alias]?.effort;
     if (entryEffort !== undefined) assertModelSupportsEntryEffort(entryEffort, alias, model);
   }
 }
@@ -356,7 +365,7 @@ export function resolveSubagentBinding(
 ): SubagentBinding {
   const section = config.get<SecondaryModelConfig | null | undefined>(SECONDARY_MODEL_SECTION);
   assertCoherentSection(section);
-  const pool = resolveSubagentModelPool(config, modelCatalog);
+  const pool = poolFromSection(section, modelCatalog);
   const inherited: SubagentBinding = {
     model: own.modelAlias,
     thinking: own.thinkingLevel,
@@ -431,6 +440,161 @@ export function wrapSubagentModelError(
       },
     },
   );
+}
+
+export interface SecondaryModelCatalogSnapshot {
+  readonly providers?: Readonly<Record<string, unknown>>;
+  readonly models?: Readonly<Record<string, unknown>>;
+}
+
+export interface SecondaryModelCatalogChange {
+  readonly previous: SecondaryModelCatalogSnapshot;
+  readonly next: SecondaryModelCatalogSnapshot;
+  readonly renamedProvider?: { readonly from: string; readonly to: string };
+  readonly removedProviders?: readonly string[];
+}
+
+export interface ReconciledSecondaryModel {
+  readonly changed: boolean;
+  readonly value?: SecondaryModelConfig;
+}
+
+function snapshotProviderIds(snapshot: SecondaryModelCatalogSnapshot): Set<string> {
+  const out = new Set(Object.keys(snapshot.providers ?? {}));
+  for (const record of Object.values(snapshot.models ?? {})) {
+    if (
+      isPlainObject(record) &&
+      typeof record['provider'] === 'string' &&
+      record['provider'].length > 0
+    ) {
+      out.add(record['provider']);
+    }
+  }
+  return out;
+}
+
+export function reconcileSecondaryModelCatalogChange(
+  current: SecondaryModelConfig | undefined,
+  change: SecondaryModelCatalogChange,
+): ReconciledSecondaryModel {
+  if (!current) return { changed: false, value: current };
+
+  const prevKnownProviders = snapshotProviderIds(change.previous);
+  const nextKnownProviders = snapshotProviderIds(change.next);
+  const renamed =
+    change.renamedProvider !== undefined && change.renamedProvider.from !== change.renamedProvider.to
+      ? change.renamedProvider
+      : undefined;
+
+  let providersChanged = false;
+  let nextProvidersList: string[] | undefined = current.providers;
+  if (current.providers !== undefined) {
+    const filtered: string[] = [];
+    for (const provider of current.providers) {
+      if (renamed !== undefined && provider === renamed.from) {
+        providersChanged = true;
+        if (nextKnownProviders.has(renamed.to) && !filtered.includes(renamed.to)) {
+          filtered.push(renamed.to);
+        }
+        continue;
+      }
+      if (
+        change.removedProviders?.includes(provider) === true ||
+        (prevKnownProviders.has(provider) && !nextKnownProviders.has(provider))
+      ) {
+        providersChanged = true;
+        continue;
+      }
+      if (!filtered.includes(provider)) {
+        filtered.push(provider);
+      } else {
+        providersChanged = true;
+      }
+    }
+    if (providersChanged) {
+      nextProvidersList = filtered.length > 0 ? filtered : undefined;
+    }
+  }
+
+  const prevModels = change.previous.models ?? {};
+  const afterModels = change.next.models ?? {};
+
+  function reconcileAlias(alias: string): string | null {
+    if (Object.hasOwn(afterModels, alias)) return alias;
+    if (!Object.hasOwn(prevModels, alias)) return alias;
+    const prevRecord = prevModels[alias];
+    if (
+      renamed !== undefined &&
+      isPlainObject(prevRecord) &&
+      prevRecord['provider'] === renamed.from &&
+      typeof prevRecord['model'] === 'string' &&
+      prevRecord['model'].length > 0
+    ) {
+      const candidate = `${renamed.to}/${prevRecord['model']}`;
+      if (Object.hasOwn(afterModels, candidate)) return candidate;
+    }
+    return null;
+  }
+
+  let modelsChanged = false;
+  let nextModelsMap: Record<string, SecondaryModelEntry> | undefined = current.models;
+  if (current.models !== undefined) {
+    const rebuilt: Record<string, SecondaryModelEntry> = {};
+    for (const [alias, entry] of Object.entries(current.models)) {
+      const mapped = reconcileAlias(alias);
+      if (mapped === null) {
+        modelsChanged = true;
+        continue;
+      }
+      if (mapped !== alias) {
+        modelsChanged = true;
+        if (Object.hasOwn(current.models, mapped) || Object.hasOwn(rebuilt, mapped)) {
+          continue;
+        }
+      }
+      rebuilt[mapped] = entry;
+    }
+    if (modelsChanged) {
+      nextModelsMap = Object.keys(rebuilt).length > 0 ? rebuilt : undefined;
+    }
+  }
+
+  const mappedDefault =
+    current.defaultModel === undefined ? undefined : reconcileAlias(current.defaultModel);
+  const defaultChanged =
+    current.defaultModel !== undefined && mappedDefault !== current.defaultModel;
+  const nextDefaultModel = mappedDefault ?? undefined;
+
+  const mappedLegacyModel =
+    current.model === undefined ? undefined : reconcileAlias(current.model);
+  const legacyModelChanged =
+    current.model !== undefined && mappedLegacyModel !== current.model;
+  const nextLegacyModel = mappedLegacyModel ?? undefined;
+
+  const changed = providersChanged || modelsChanged || defaultChanged || legacyModelChanged;
+  if (!changed) return { changed: false, value: current };
+
+  const effectiveLegacyModel =
+    defaultChanged && nextDefaultModel === undefined && nextModelsMap !== undefined
+      ? undefined
+      : nextLegacyModel;
+
+  const hasCandidates =
+    (nextProvidersList !== undefined && nextProvidersList.length > 0) ||
+    (nextModelsMap !== undefined && Object.keys(nextModelsMap).length > 0) ||
+    nextDefaultModel !== undefined ||
+    effectiveLegacyModel !== undefined;
+
+  if (!hasCandidates) return { changed: true };
+
+  const out: SecondaryModelConfig = {};
+  if (nextDefaultModel !== undefined) out.defaultModel = nextDefaultModel;
+  if (nextModelsMap !== undefined) out.models = nextModelsMap;
+  if (effectiveLegacyModel !== undefined) out.model = effectiveLegacyModel;
+  if (current.followMain !== undefined) out.followMain = current.followMain;
+  if (nextProvidersList !== undefined) out.providers = nextProvidersList;
+  if (current.rule !== undefined) out.rule = current.rule;
+  return { changed: true, value: out };
 }
 
 export function formatSubagentTimeoutDescription(ms: number): string {

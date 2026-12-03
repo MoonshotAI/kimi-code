@@ -450,38 +450,13 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
     });
   });
 
-  it('prunes deleted provider models and providers from secondary_model', async () => {
+  it('prunes deleted providers, pool entries, and dangling default_model from secondary_model, clearing it when empty', async () => {
     await boot(
-      [
-        DEFAULTED_TOML,
-        '[secondary_model]',
-        'providers = ["openai"]',
-        'default_model = "k2"',
-        '',
-        '[secondary_model.models]',
-        'k2 = "fast"',
-        'gpt4o = "smart"',
-        '',
-      ].join('\n'),
+      POOL_DANGLING_DEFAULT_TOML.replace('[secondary_model]', '[secondary_model]\nproviders = ["openai"]'),
     );
     const { status } = await deleteJson<unknown>('/api/v1/providers/openai');
     expect(status).toBe(204);
-
-    const onDisk = await readConfigToml();
-    expect(onDisk['secondary_model']).toEqual({
-      default_model: 'k2',
-      models: { k2: 'fast' },
-    });
-  });
-
-  it('clears default_model in secondary_model on delete and clears the section when no candidates remain', async () => {
-    await boot(POOL_DANGLING_DEFAULT_TOML);
-    const { status } = await deleteJson<unknown>('/api/v1/providers/openai');
-    expect(status).toBe(204);
-
-    expect((await readConfigToml())['secondary_model']).toEqual({
-      models: { k2: 'fast' },
-    });
+    expect((await readConfigToml())['secondary_model']).toEqual({ models: { k2: 'fast' } });
 
     const delKimi = await deleteJson<unknown>('/api/v1/providers/kimi');
     expect(delKimi.status).toBe(204);
@@ -1036,27 +1011,12 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
     });
   });
 
-  it('prunes dropped secondary_model pool entries on provider edit', async () => {
-    await boot(POOL_TOML);
-    const { status } = await putJson<unknown>('/api/v1/providers/openai', REPLACE_BODY);
-    expect(status).toBe(200);
-
-    const onDisk = await readConfigToml();
-    expect(onDisk['secondary_model']).toEqual({
-      default_model: 'k2',
-      models: { k2: 'fast' },
-    });
-  });
-
-  it('prunes a dropped default_model from secondary_model on provider edit while keeping remaining candidates', async () => {
+  it('prunes dropped secondary_model entries and dangling default_model on provider edit', async () => {
     await boot(POOL_DANGLING_DEFAULT_TOML);
     const { status } = await putJson<unknown>('/api/v1/providers/openai', REPLACE_BODY);
     expect(status).toBe(200);
 
-    const onDisk = await readConfigToml();
-    expect(onDisk['secondary_model']).toEqual({
-      models: { k2: 'fast' },
-    });
+    expect((await readConfigToml())['secondary_model']).toEqual({ models: { k2: 'fast' } });
   });
 
   it('rejects a rename to an existing provider id with 40921', async () => {

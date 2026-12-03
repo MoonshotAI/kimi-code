@@ -35,7 +35,7 @@ import {
   reconcileSecondaryModelCatalogChange,
   SECONDARY_MODEL_SECTION,
   type SecondaryModelConfig,
-} from '#/session/subagent/secondaryModelSchema';
+} from '#/session/subagent/configSection';
 import {
   IProviderDiscoveryService,
   ModelCatalogChanged,
@@ -250,13 +250,13 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
       sections[MODELS_SECTION] = nextModels;
     }
     if (patch.providers !== undefined || patch.models !== undefined) {
-      const reconciledSecondary = reconcileSecondaryModelCatalogChange({
-        current: this.config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
-        previousProviders: userProviders,
-        nextProviders,
-        previousModels: userModels,
-        nextModels,
-      });
+      const reconciledSecondary = reconcileSecondaryModelCatalogChange(
+        this.config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
+        {
+          previous: { providers: userProviders, models: userModels },
+          next: { providers: nextProviders, models: nextModels },
+        },
+      );
       if (reconciledSecondary.changed) {
         sections[SECONDARY_MODEL_SECTION] = reconciledSecondary.value;
       }
@@ -272,14 +272,8 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
     }
     await this.config.replaceSections(sections);
     return {
-      providers:
-        patch.providers !== undefined
-          ? ({ ...exclusion.providers, ...patch.providers } as ManagedKimiConfigShape['providers'])
-          : (userProviders as ManagedKimiConfigShape['providers']),
-      models:
-        patch.models !== undefined
-          ? ({ ...exclusion.models, ...patch.models } as ManagedKimiConfigShape['models'])
-          : (userModels as ManagedKimiConfigShape['models']),
+      providers: nextProviders as ManagedKimiConfigShape['providers'],
+      models: nextModels as ManagedKimiConfigShape['models'],
       defaultModel:
         'defaultModel' in patch
           ? restoreDefault

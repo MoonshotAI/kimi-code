@@ -25,7 +25,7 @@ import {
   reconcileSecondaryModelCatalogChange,
   SECONDARY_MODEL_SECTION,
   type SecondaryModelConfig,
-} from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelSchema';
+} from '@moonshot-ai/agent-core-v2/session/subagent/configSection';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
@@ -496,14 +496,14 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
             sections[DEFAULT_MODEL_SECTION] = renamedDefault;
           }
         }
-        const reconciledSecondary = reconcileSecondaryModelCatalogChange({
-          current: config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
-          previousProviders: providers,
-          nextProviders,
-          previousModels: models,
-          nextModels,
-          ...(renaming ? { renamedProvider: { from: provider_id, to: newId } } : {}),
-        });
+        const reconciledSecondary = reconcileSecondaryModelCatalogChange(
+          config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
+          {
+            previous: { providers, models },
+            next: { providers: nextProviders, models: nextModels },
+            ...(renaming ? { renamedProvider: { from: provider_id, to: newId } } : {}),
+          },
+        );
         if (reconciledSecondary.changed) {
           sections[SECONDARY_MODEL_SECTION] = reconciledSecondary.value;
         }
@@ -700,14 +700,13 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         const restModels = Object.fromEntries(
           Object.entries(models).filter(([, record]) => record.provider !== provider_id),
         );
-        const reconciledSecondary = reconcileSecondaryModelCatalogChange({
-          current: config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
-          previousProviders: providers,
-          nextProviders: restProviders,
-          previousModels: models,
-          nextModels: restModels,
-          removedProviders: [provider_id],
-        });
+        const reconciledSecondary = reconcileSecondaryModelCatalogChange(
+          config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
+          {
+            previous: { providers, models },
+            next: { providers: restProviders, models: restModels },
+          },
+        );
         const sections: Record<string, unknown> = {
           [PROVIDERS_SECTION]: restProviders,
         };

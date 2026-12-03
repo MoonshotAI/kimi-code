@@ -10,7 +10,7 @@ import {
   reconcileSecondaryModelCatalogChange,
   SECONDARY_MODEL_SECTION,
   type SecondaryModelConfig,
-} from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelSchema';
+} from '@moonshot-ai/agent-core-v2/session/subagent/configSection';
 import { z } from 'zod';
 
 import { okEnvelope } from '../../envelope';
@@ -91,13 +91,13 @@ function importSharedProviders(core: Scope, incoming: SharedProviders): Promise<
     if (copied.length > 0) await config.replace(PROVIDERS_SECTION, nextProviders);
     if (incomingAliases.length + staleAliases.length > 0) await config.replace(MODELS_SECTION, nextModels);
     if (staleAliases.length > 0) {
-      const reconciledSecondary = reconcileSecondaryModelCatalogChange({
-        current: config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
-        previousProviders: providers,
-        nextProviders,
-        previousModels: models,
-        nextModels,
-      });
+      const reconciledSecondary = reconcileSecondaryModelCatalogChange(
+        config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
+        {
+          previous: { providers, models },
+          next: { providers: nextProviders, models: nextModels },
+        },
+      );
       if (reconciledSecondary.changed) {
         await config.replace(SECONDARY_MODEL_SECTION, reconciledSecondary.value);
       }

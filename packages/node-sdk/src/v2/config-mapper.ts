@@ -16,7 +16,7 @@
 import {
   reconcileSecondaryModelCatalogChange,
   type SecondaryModelConfig,
-} from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelSchema';
+} from '@moonshot-ai/agent-core-v2/session/subagent/configSection';
 
 import type { ConfigDiagnostics, KimiConfig } from '#/types';
 
@@ -128,12 +128,9 @@ export function planProviderRemoval(input: {
     models[key] = model;
   }
 
-  const reconciledSecondary = reconcileSecondaryModelCatalogChange({
-    current: input.secondaryModel,
-    previousProviders: input.providers,
-    nextProviders: providers,
-    previousModels: input.models,
-    nextModels: models,
+  const reconciledSecondary = reconcileSecondaryModelCatalogChange(input.secondaryModel, {
+    previous: { providers: input.providers, models: input.models },
+    next: { providers, models },
     removedProviders: [input.providerId],
   });
 

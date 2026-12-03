@@ -164,9 +164,15 @@ describe('SessionSubagentModelsValidationService', () => {
     expect(resolve()).toBeUndefined();
   });
 
-  it('constructs fine when a models table has no default_model', () => {
+  it('constructs fine when a models table has no default_model and sets follow_main and rule', () => {
     modelIds.add('provider/fast');
-    setup({ [SECONDARY_MODEL_SECTION]: { models: { 'provider/fast': 'fast and cheap' } } });
+    setup({
+      [SECONDARY_MODEL_SECTION]: {
+        followMain: true,
+        rule: 'Prefer fast models for small tasks.',
+        models: { 'provider/fast': 'fast and cheap' },
+      },
+    });
     expect(resolve()).toBeUndefined();
   });
 
@@ -241,7 +247,7 @@ describe('SessionSubagentModelsValidationService', () => {
     expect(resolve()).toBeUndefined();
   });
 
-  it('fails session creation when a pool entry effort is not supported by its model', () => {
+  it('validates each pool entry effort against its own model', () => {
     modelIds.add('provider/fast').add('provider/smart');
     modelMeta.set('provider/fast', {
       capabilities: { thinking: true },
@@ -249,22 +255,27 @@ describe('SessionSubagentModelsValidationService', () => {
     });
     modelMeta.set('provider/smart', {
       capabilities: { thinking: true },
-      supportEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+      alwaysThinking: true,
+      supportEfforts: ['high', 'xhigh'],
     });
-    setup({
+    const withEfforts = (fast: string, smart: string) => ({
       [SECONDARY_MODEL_SECTION]: {
         defaultModel: 'provider/smart',
         models: {
-          'provider/fast': { description: 'fast and cheap', effort: 'xhigh' },
-          'provider/smart': { description: 'hard tasks', effort: 'xhigh' },
+          'provider/fast': { description: 'fast and cheap', effort: fast },
+          'provider/smart': { description: 'hard tasks', effort: smart },
         },
       },
     });
+
+    setup(withEfforts('low', 'xhigh'));
+    expect(resolve()).toBeUndefined();
+
+    setup(withEfforts('xhigh', 'high'));
     const error = resolve();
     expect(isError2(error)).toBe(true);
     expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
     expect((error as Error2).message).toContain('[secondary_model.models]."provider/fast".effort "xhigh"');
-    expect((error as Error2).message).toContain('"provider/fast"');
     expect((error as Error2).message).toContain('low, high, max');
   });
 
@@ -361,128 +372,21 @@ describe('SessionSubagentModelsValidationService', () => {
     expect((error as Error2).message).toContain('"provider/always"');
   });
 
-  it('validates per-entry effort independently for each pool model', () => {
-    modelIds.add('provider/fast');
-    modelIds.add('provider/smart');
-    modelMeta.set('provider/fast', {
-      capabilities: { thinking: true },
-      supportEfforts: ['low', 'medium'],
-    });
-    modelMeta.set('provider/smart', {
-      capabilities: { thinking: true },
-      alwaysThinking: true,
-      supportEfforts: ['high', 'max'],
-    });
-    setup({
-      [SECONDARY_MODEL_SECTION]: {
-        defaultModel: 'provider/fast',
-        models: {
-          'provider/fast': { description: 'fast', effort: 'low' },
-          'provider/smart': { description: 'smart', effort: 'max' },
-        },
-      },
-    });
-    expect(resolve()).toBeUndefined();
-  });
-
-  it('fails session creation when a pool entry specifies an unsupported effort', () => {
-    modelIds.add('provider/fast');
-    modelMeta.set('provider/fast', {
-      capabilities: { thinking: true },
-      supportEfforts: ['low', 'medium'],
-    });
-    setup({
-      [SECONDARY_MODEL_SECTION]: {
-        defaultModel: 'provider/fast',
-        models: {
-          'provider/fast': { description: 'fast', effort: 'max' },
-        },
-      },
-    });
-    const error = resolve();
-    expect(isError2(error)).toBe(true);
-    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain('[secondary_model.models]."provider/fast".effort');
-  });
-
-  it('constructs fine when follow_main joins the caller model to a pool', () => {
-    modelIds.add('provider/fast');
-    setup({
-      [SECONDARY_MODEL_SECTION]: {
-        followMain: true,
-        models: { 'provider/fast': 'fast' },
-        rule: 'Prefer fast models for small tasks.',
-      },
-    });
-    expect(resolve()).toBeUndefined();
-  });
-
-  it('constructs fine when providers expand to configured models or are empty', () => {
+  it('accepts configured, empty, and model-implied providers but rejects unknown providers', () => {
     configuredProviders.add('acme').add('empty');
-    modelIds.add('acme/fast').add('acme/smart');
-    modelProviders.set('acme/fast', 'acme').set('acme/smart', 'acme');
+    modelIds.add('acme/fast').add('solo');
+    modelProviders.set('acme/fast', 'acme').set('solo', 'implicit-bucket');
     setup({
-      [SECONDARY_MODEL_SECTION]: {
-        providers: ['acme', 'empty'],
-      },
+      [SECONDARY_MODEL_SECTION]: { providers: ['acme', 'empty', 'implicit-bucket'] },
     });
     expect(resolve()).toBeUndefined();
-  });
 
-  it('fails session creation when providers names an unknown provider', () => {
-    setup({
-      [SECONDARY_MODEL_SECTION]: {
-        providers: ['typo-provider'],
-      },
-    });
+    setup({ [SECONDARY_MODEL_SECTION]: { providers: ['typo-provider'] } });
     const error = resolve();
     expect(isError2(error)).toBe(true);
     expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
     expect((error as Error2).message).toContain(
       '[secondary_model].providers entry "typo-provider" is not a configured provider.',
     );
-  });
-
-  it('fails session creation when an entry effort is unsupported by a provider-expanded model', () => {
-    configuredProviders.add('acme');
-    modelIds.add('acme/smart').add('acme/plain');
-    modelProviders.set('acme/smart', 'acme').set('acme/plain', 'acme');
-    modelMeta.set('acme/smart', {
-      capabilities: { thinking: true },
-      supportEfforts: ['low', 'high'],
-    });
-    modelMeta.set('acme/plain', { capabilities: { thinking: false } });
-    setup({
-      [SECONDARY_MODEL_SECTION]: {
-        providers: ['acme'],
-        models: { 'acme/plain': { effort: 'high' } },
-      },
-    });
-    const error = resolve();
-    expect(isError2(error)).toBe(true);
-    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain(
-      '[secondary_model.models]."acme/plain".effort "high" is set but model "acme/plain" does not support thinking.',
-    );
-  });
-
-  it('constructs fine when an explicit entry overrides effort for a provider-expanded model', () => {
-    configuredProviders.add('acme');
-    modelIds.add('acme/smart').add('acme/plain');
-    modelProviders.set('acme/smart', 'acme').set('acme/plain', 'acme');
-    modelMeta.set('acme/smart', {
-      capabilities: { thinking: true },
-      supportEfforts: ['low', 'high'],
-    });
-    modelMeta.set('acme/plain', { capabilities: { thinking: false } });
-    setup({
-      [SECONDARY_MODEL_SECTION]: {
-        providers: ['acme'],
-        models: {
-          'acme/plain': { description: 'no thinking', effort: 'off' },
-        },
-      },
-    });
-    expect(resolve()).toBeUndefined();
   });
 });

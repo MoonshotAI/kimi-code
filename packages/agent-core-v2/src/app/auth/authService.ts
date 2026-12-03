@@ -59,7 +59,7 @@ import {
   reconcileSecondaryModelCatalogChange,
   SECONDARY_MODEL_SECTION,
   type SecondaryModelConfig,
-} from '#/session/subagent/secondaryModelSchema';
+} from '#/session/subagent/configSection';
 import { ModelCatalogChanged } from '#/app/kosongConfig/discovery';
 import {
   type OAuthRef,
@@ -414,13 +414,10 @@ export class OAuthService extends Disposable implements IOAuthService {
           collectModelIdsForAliases(fresh, refreshedAliasKeys),
           collectModelIdsForAliases(next, refreshedAliasKeys),
         );
-        const reconciledSecondary = reconcileSecondaryModelCatalogChange({
-          current: this.config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
-          previousProviders: fresh.providers,
-          nextProviders: next.providers,
-          previousModels: fresh.models,
-          nextModels: next.models ?? {},
-        });
+        const reconciledSecondary = reconcileSecondaryModelCatalogChange(
+          this.config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
+          { previous: fresh, next },
+        );
         await this.config.replace(PROVIDERS_SECTION, next.providers);
         await this.config.replace(MODELS_SECTION, next.models ?? {});
         await this.config.replace(DEFAULT_MODEL_SECTION, next.defaultModel);
@@ -606,14 +603,10 @@ export class OAuthService extends Disposable implements IOAuthService {
     const previous = this.readUserConfigShape();
     const next = structuredClone(previous);
     const cleanup = clearManagedKimiCodeConfig(next);
-    const reconciledSecondary = reconcileSecondaryModelCatalogChange({
-      current: this.config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
-      previousProviders: previous.providers,
-      nextProviders: next.providers,
-      previousModels: previous.models,
-      nextModels: next.models ?? {},
-      removedProviders: [provider],
-    });
+    const reconciledSecondary = reconcileSecondaryModelCatalogChange(
+      this.config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
+      { previous, next, removedProviders: [provider] },
+    );
     if (
       !cleanup.removedProvider &&
       cleanup.removedModels.length === 0 &&

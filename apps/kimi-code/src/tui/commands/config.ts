@@ -261,15 +261,24 @@ export async function handleSecondaryModelCommand(host: SlashCommandHost, args: 
     host.showError(`Unknown model alias: ${alias}`);
     return;
   }
-  const config = await host.harness.getConfig();
-  const secondary = config.secondaryModel;
-  const candidates = configuredSecondaryCandidates(secondary, models, config.defaultProvider);
-  const candidateCount = candidates.length + (secondary?.followMain === true ? 1 : 0);
-  const current = candidateCount === 1 ? (candidates[0] ?? '') : '';
-  const title =
-    candidateCount > 1
-      ? ` Use one model for subagents (replaces ${candidateCount} candidates and their descriptions)`
-      : ' Select a secondary model (subagents)';
+  const secondary = (await host.harness.getConfig()).secondaryModel;
+  const modelKeys = Object.keys(secondary?.models ?? {});
+  const hasListedModels = modelKeys.length > 0 || (secondary?.providers?.length ?? 0) > 0;
+  const replacesPool =
+    (secondary?.followMain === true && hasListedModels) ||
+    (secondary?.providers?.length ?? 0) > 0 ||
+    modelKeys.length > 1 ||
+    (secondary?.defaultModel !== undefined &&
+      secondary.models !== undefined &&
+      !Object.hasOwn(secondary.models, secondary.defaultModel));
+  const current = replacesPool
+    ? ''
+    : (secondary?.defaultModel ??
+      secondary?.model ??
+      (modelKeys.length === 1 ? modelKeys[0]! : ''));
+  const title = replacesPool
+    ? ' Use one model for subagents (replaces the current candidate pool and descriptions)'
+    : ' Select a secondary model (subagents)';
   showSecondaryModelPicker(host, models, current, alias.length > 0 ? alias : undefined, title);
 }
 
@@ -739,71 +748,40 @@ function showSecondaryModelPicker(
   );
 }
 
-type SecondaryModelSetting = Awaited<ReturnType<SlashCommandHost['harness']['getConfig']>>['secondaryModel'];
-type SecondaryModelPatch = NonNullable<
-  Parameters<SlashCommandHost['harness']['setConfig']>[0]['secondaryModel']
->;
-type SecondaryModelPatchModels = NonNullable<SecondaryModelPatch['models']>;
-
-function configuredSecondaryCandidates(
-  secondary: SecondaryModelSetting,
-  availableModels: Record<string, ModelAlias>,
-  defaultProvider?: string,
-): string[] {
-  const aliases = Object.keys(secondary?.models ?? {});
-  const lone = secondary?.defaultModel ?? (secondary?.models === undefined ? secondary?.model : undefined);
-  const listed = new Set(aliases);
-  const expanded =
-    secondary?.providers === undefined || secondary.providers.length === 0
-      ? []
-      : Object.entries(availableModels)
-          .filter(([alias, model]) => {
-            if (listed.has(alias)) return false;
-            return new Set(secondary.providers).has(model.provider ?? defaultProvider ?? '');
-          })
-          .map(([alias]) => alias);
-  const combined = [...aliases, ...expanded];
-  return lone === undefined || combined.includes(lone) ? combined : [...combined, lone];
-}
-
 async function performSecondaryModelSave(host: SlashCommandHost, alias: string): Promise<void> {
-  const target = host.state.appState.availableModels[alias];
-  const displayName = modelDisplayName(alias, target);
-  let replacedCount = 0;
+  const displayName = modelDisplayName(alias, host.state.appState.availableModels[alias]);
+  let replacedPool = false;
   try {
     const config = await host.harness.getConfig({ reload: true });
     const secondary = config.secondaryModel;
-    const existingEntry = secondary?.models?.[alias];
-    const models: SecondaryModelPatchModels = {
-      [alias]: existingEntry ?? '',
+    const existing = secondary?.models ?? {};
+    const existingKeys = Object.keys(existing);
+    const models: Record<string, (typeof existing)[string] | null> = {
+      [alias]: existing[alias] ?? '',
     };
-    for (const key of Object.keys(secondary?.models ?? {})) {
+    for (const key of existingKeys) {
       if (key !== alias) models[key] = null;
     }
-    const patch: SecondaryModelPatch = {
-      defaultModel: null,
-      model: null,
-      followMain: null,
-      providers: null,
-      models,
-    };
-    const candidates = configuredSecondaryCandidates(
-      secondary,
-      host.state.appState.availableModels,
-      config.defaultProvider,
-    );
-    replacedCount =
-      candidates.filter((candidate) => candidate !== alias).length +
-      (secondary?.followMain === true ? 1 : 0);
-    await host.harness.setConfig({ secondaryModel: patch });
+    const hasListedModels = existingKeys.length > 0 || (secondary?.providers?.length ?? 0) > 0;
+    replacedPool =
+      (secondary?.followMain === true && hasListedModels) ||
+      (secondary?.providers?.length ?? 0) > 0 ||
+      existingKeys.length > 1 ||
+      (secondary?.defaultModel !== undefined && secondary.defaultModel !== alias);
+    await host.harness.setConfig({
+      secondaryModel: {
+        ...(secondary?.defaultModel !== undefined ? { defaultModel: null } : {}),
+        ...(secondary?.model !== undefined ? { model: null } : {}),
+        ...(secondary?.followMain !== undefined ? { followMain: null } : {}),
+        ...(secondary?.providers !== undefined ? { providers: null } : {}),
+        models,
+      },
+    });
   } catch (error) {
     host.showError(`Failed to save secondary model: ${formatErrorMessage(error)}`);
     return;
   }
-  const replacedNote =
-    replacedCount === 0
-      ? ''
-      : ` Replaced ${replacedCount} other candidate${replacedCount === 1 ? '' : 's'}.`;
+  const replacedNote = replacedPool ? ' Replaced the previous candidate pool.' : '';
   host.showStatus(
     `Subagents now run only on ${displayName}.${replacedNote} Run /secondary-model follow to reset.`,
     'success',

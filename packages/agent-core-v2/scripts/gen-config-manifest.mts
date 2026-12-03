@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { getConfigOverlayContributions } from '#/app/config/configOverlayContributions';
@@ -35,22 +35,6 @@ function constStringValue(source: string, ident: string): string | undefined {
   return re.exec(source)?.[1];
 }
 
-function importedConstStringValue(source: string, file: string, ident: string): string | undefined {
-  for (const match of source.matchAll(/import\s*\{([^}]*)\}\s*from\s*'([^']+)'/g)) {
-    if (!match[1]!.split(',').some((name) => name.trim() === ident)) continue;
-    const spec = match[2]!;
-    const base = spec.startsWith('#/')
-      ? join(SRC, spec.slice(2))
-      : spec.startsWith('.')
-        ? join(dirname(file), spec)
-        : undefined;
-    const target = base === undefined ? undefined : `${base}.ts`;
-    if (target === undefined || !existsSync(target)) return undefined;
-    return constStringValue(readFileSync(target, 'utf-8'), ident);
-  }
-  return undefined;
-}
-
 function scanSectionOwners(): Map<string, string> {
   const owners = new Map<string, string>();
   for (const file of walk(SRC)) {
@@ -58,11 +42,7 @@ function scanSectionOwners(): Map<string, string> {
     if (!source.includes('registerConfigSection(')) continue;
     for (const match of source.matchAll(/registerConfigSection\(\s*(?:'([^']+)'|([A-Za-z0-9_$]+))/g)) {
       const ident = match[2];
-      const domain =
-        match[1] ??
-        (ident === undefined
-          ? undefined
-          : (constStringValue(source, ident) ?? importedConstStringValue(source, file, ident)));
+      const domain = match[1] ?? (ident === undefined ? undefined : constStringValue(source, ident));
       if (domain !== undefined) owners.set(domain, relative(PKG, file));
     }
   }

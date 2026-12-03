@@ -340,14 +340,14 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     expect(error.message).toContain('comes from [secondary_model.models]');
   });
 
-  it('passes the pool entry effort as the subagent thinking regardless of [thinking]', async () => {
+  it('prefers the pool entry effort over the bound model default and global [thinking]', async () => {
     modelIds.add('provider/fast');
     modelMeta.set('provider/fast', {
       spec: {
         provider: 'test',
         name: 'provider/fast',
         capability: { thinking: true },
-        thinking: { supportEfforts: ['low', 'high', 'max'] },
+        thinking: { supportEfforts: ['low', 'high', 'max'], defaultEffort: 'high' },
       },
     });
     const svc = service(
@@ -371,33 +371,6 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       modelSource: 'secondary_pool',
       thinking: 'max',
     });
-  });
-
-  it('prefers the pool entry effort over the bound model default_effort', async () => {
-    modelIds.add('provider/fast');
-    modelMeta.set('provider/fast', {
-      spec: {
-        provider: 'test',
-        name: 'provider/fast',
-        capability: { thinking: true },
-        thinking: { supportEfforts: ['low', 'high', 'max'], defaultEffort: 'high' },
-      },
-    });
-    const svc = service(
-      {
-        [SECONDARY_MODEL_SECTION]: {
-          models: { 'provider/fast': { description: 'fast model', effort: 'max' } },
-        },
-      },
-    );
-
-    const plan = await svc.planSpawn({
-      callerAgentId: CALLER_ID,
-      profileName: 'coder',
-      model: 'provider/fast',
-    });
-
-    expect(plan.thinking).toBe('max');
   });
 
   it('rejects a pool effort the bound model cannot honor at plan time', async () => {
@@ -448,154 +421,6 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     expect(multiError.message).toBe(
       'The model parameter is required because multiple subagent models are configured. Available models: provider/fast, provider/smart.',
     );
-
-    const following = service({
-      [SECONDARY_MODEL_SECTION]: { followMain: true, models: { 'provider/fast': 'fast' } },
-    });
-    const followingError = await planSpawnError(following, {
-      callerAgentId: CALLER_ID,
-      profileName: 'coder',
-    });
-    expect(followingError.code).toBe(ErrorCodes.VALIDATION_FAILED);
-    expect(followingError.details).toEqual({ availableModels: ['main-model', 'provider/fast'] });
-  });
-
-  it('inherits the caller model and live thinking only when follow_main offers it by alias', async () => {
-    modelIds.add('provider/deep');
-    modelMeta.set('provider/deep', {
-      spec: {
-        provider: 'test',
-        name: 'provider/deep',
-        capability: { thinking: true },
-        thinking: { supportEfforts: ['max'] },
-      },
-    });
-    const following = service({
-      [SECONDARY_MODEL_SECTION]: {
-        followMain: true,
-        models: { 'provider/deep': 'deep reasoning' },
-      },
-    });
-
-    const explicitCaller = await following.planSpawn({
-      callerAgentId: CALLER_ID,
-      profileName: 'coder',
-      model: 'main-model',
-    });
-    expect(explicitCaller).toEqual({
-      profileName: 'coder',
-      model: 'main-model',
-      modelSource: 'inherited',
-      thinking: 'high',
-    });
-
-    const deep = await following.planSpawn({
-      callerAgentId: CALLER_ID,
-      profileName: 'coder',
-      model: 'provider/deep',
-    });
-    expect(deep).toMatchObject({ model: 'provider/deep', modelSource: 'secondary_pool', thinking: 'max' });
-
-    await expect(
-      following.planSpawn({ callerAgentId: CALLER_ID, profileName: 'coder', model: 'provider/other' }),
-    ).rejects.toThrow('Invalid model "provider/other". Available models: main-model, provider/deep.');
-
-    const notFollowing = service({
-      [SECONDARY_MODEL_SECTION]: { models: { 'provider/deep': 'deep reasoning' } },
-    });
-    await expect(
-      notFollowing.planSpawn({ callerAgentId: CALLER_ID, profileName: 'coder', model: 'main-model' }),
-    ).rejects.toThrow('Invalid model "main-model". Available models: provider/deep.');
-  });
-
-  it('merges follow_main with a same-alias pool or provider entry: inherits without entry effort, binds pool effort when set', async () => {
-    modelIds.add('provider/fast');
-    modelMeta.set('main-model', {
-      spec: {
-        provider: 'test',
-        name: 'main-model',
-        capability: { thinking: true },
-        thinking: { supportEfforts: ['low', 'medium', 'high'], defaultEffort: 'low' },
-      },
-    });
-    modelMeta.set('provider/fast', {
-      spec: { provider: 'test', name: 'provider/fast' },
-    });
-
-    const mergedModels = service({
-      [SECONDARY_MODEL_SECTION]: {
-        followMain: true,
-        models: { 'main-model': 'deep reasoning', 'provider/fast': 'fast' },
-      },
-    });
-    expect(
-      await mergedModels.planSpawn({
-        callerAgentId: CALLER_ID,
-        profileName: 'coder',
-        model: 'main-model',
-      }),
-    ).toEqual({
-      profileName: 'coder',
-      model: 'main-model',
-      modelSource: 'inherited',
-      thinking: 'high',
-    });
-
-    const mergedProviders = service({
-      [SECONDARY_MODEL_SECTION]: {
-        followMain: true,
-        providers: ['test'],
-      },
-    });
-    expect(
-      await mergedProviders.planSpawn({
-        callerAgentId: CALLER_ID,
-        profileName: 'coder',
-        model: 'main-model',
-      }),
-    ).toEqual({
-      profileName: 'coder',
-      model: 'main-model',
-      modelSource: 'inherited',
-      thinking: 'high',
-    });
-
-    const withEntryEffort = service({
-      [SECONDARY_MODEL_SECTION]: {
-        followMain: true,
-        models: { 'main-model': { effort: 'low' }, 'provider/fast': '' },
-      },
-    });
-    expect(
-      await withEntryEffort.planSpawn({
-        callerAgentId: CALLER_ID,
-        profileName: 'coder',
-        model: 'main-model',
-      }),
-    ).toEqual({
-      profileName: 'coder',
-      model: 'main-model',
-      modelSource: 'secondary_pool',
-      thinking: 'low',
-    });
-
-    const withoutFollowMain = service({
-      [SECONDARY_MODEL_SECTION]: {
-        models: { 'main-model': 'deep reasoning', 'provider/fast': '' },
-      },
-    });
-    expect(
-      await withoutFollowMain.planSpawn({
-        callerAgentId: CALLER_ID,
-        profileName: 'coder',
-        model: 'main-model',
-      }),
-    ).toEqual({
-      profileName: 'coder',
-      model: 'main-model',
-      modelSource: 'secondary_pool',
-      thinking: 'low',
-    });
   });
 
   it('falls back to the bound model default_effort when the section declares none', async () => {

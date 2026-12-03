@@ -89,7 +89,7 @@ function positionMenu(): void {
 function scrollActiveIntoView(): void {
   void nextTick(() => {
     menuRef.value
-      ?.querySelector('.sm-picker__option.is-kb-active')
+      ?.querySelector('.sm-picker__option.is-active')
       ?.scrollIntoView({ block: 'nearest' });
   });
 }
@@ -236,7 +236,6 @@ onUnmounted(() => {
             :class="{
               'is-selected': followMain,
               'is-active': !followDisabled && activeIndex === 0,
-              'is-kb-active': !followDisabled && activeIndex === 0,
             }"
             type="button"
             role="option"
@@ -257,7 +256,6 @@ onUnmounted(() => {
               :class="{
                 'is-selected': allProviderSet.has(group.provider),
                 'is-active': activeIndex === optionIds.indexOf(`${PROVIDER_PREFIX}${group.provider}`),
-                'is-kb-active': activeIndex === optionIds.indexOf(`${PROVIDER_PREFIX}${group.provider}`),
               }"
               type="button"
               role="option"
@@ -275,7 +273,6 @@ onUnmounted(() => {
               :class="{
                 'is-selected': isSelected(option.id),
                 'is-active': !isDisabled(option.id) && activeIndex === optionIds.indexOf(option.id),
-                'is-kb-active': !isDisabled(option.id) && activeIndex === optionIds.indexOf(option.id),
               }"
               type="button"
               role="option"

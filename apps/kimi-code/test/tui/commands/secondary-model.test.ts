@@ -27,6 +27,7 @@ function model(name: string, extra?: Partial<ModelAlias>): ModelAlias {
 function makeHost(options?: {
   readonly secondaryModel?: {
     defaultModel?: string;
+    model?: string;
     models?: Record<string, string | { description?: string; effort?: string }>;
     followMain?: boolean;
     providers?: string[];
@@ -37,11 +38,7 @@ function makeHost(options?: {
     availableModels: {
       k2: model('k2', { capabilities: ['thinking'] }),
       cheap: model('cheap', { capabilities: ['thinking'], supportEfforts: ['low', 'high'] }),
-      k3: model('k3', {
-        capabilities: ['thinking', 'always_thinking'],
-        supportEfforts: ['low', 'high', 'max'],
-      }),
-      'primary': model('primary'),
+      primary: model('primary'),
     } as Record<string, ModelAlias>,
     availableProviders: {},
     transcriptEntries: [],
@@ -89,8 +86,6 @@ function mountedPicker(host: { mountEditorReplacement: ReturnType<typeof vi.fn> 
 }
 
 describe('handleSecondaryModelCommand', () => {
-  const SINGLE_TITLE = ' Select a secondary model (subagents)';
-
   async function pick(host: ReturnType<typeof makeHost>['host'], alias: string): Promise<void> {
     await handleSecondaryModelCommand(host, '');
     mountedPicker(host).onSelect({ alias });
@@ -99,45 +94,33 @@ describe('handleSecondaryModelCommand', () => {
     });
   }
 
-  it('opens the picker filtered to user models, with the single configured model as current', async () => {
-    const { host } = makeHost({ secondaryModel: { defaultModel: 'cheap' } });
-
-    await handleSecondaryModelCommand(host, '');
-
-    const opts = mountedPicker(host);
-    expect(Object.keys(opts.models)).toEqual(['k2', 'cheap', 'k3', 'primary']);
-    expect(opts.currentValue).toBe('cheap');
-    expect(opts.title).toBe(SINGLE_TITLE);
-    expect(opts.thinkingControl).toBe(false);
-  });
-
-  it('warns in the picker title that picking replaces several candidates, with no current model', async () => {
-    const { host } = makeHost({
-      secondaryModel: { followMain: true, models: { cheap: 'fast', k2: 'strong' } },
+  it('opens the picker with a lone configured model as current, or warns when replacing a pool', async () => {
+    const single = makeHost({ secondaryModel: { defaultModel: 'cheap' } });
+    await handleSecondaryModelCommand(single.host, '');
+    expect(Object.keys(mountedPicker(single.host).models)).toEqual(['k2', 'cheap', 'primary']);
+    expect(mountedPicker(single.host)).toMatchObject({
+      currentValue: 'cheap',
+      title: ' Select a secondary model (subagents)',
+      thinkingControl: false,
     });
 
-    await handleSecondaryModelCommand(host, '');
-
-    const opts = mountedPicker(host);
-    expect(opts.currentValue).toBe('');
-    expect(opts.title).toBe(
-      ' Use one model for subagents (replaces 3 candidates and their descriptions)',
-    );
+    const pooled = makeHost({
+      secondaryModel: { followMain: true, providers: ['test'], models: { cheap: 'fast' } },
+    });
+    await handleSecondaryModelCommand(pooled.host, '');
+    expect(mountedPicker(pooled.host)).toMatchObject({
+      currentValue: '',
+      title: ' Use one model for subagents (replaces the current candidate pool and descriptions)',
+    });
   });
 
-  it('persists a single entry in models and clears legacy keys when no pool exists', async () => {
+  it('persists a single entry in models when no pool exists', async () => {
     const { host } = makeHost();
 
     await pick(host, 'k2');
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: {
-        defaultModel: null,
-        model: null,
-        followMain: null,
-        providers: null,
-        models: { k2: '' },
-      },
+      secondaryModel: { models: { k2: '' } },
     });
     expect(host.showStatus.mock.calls[0]![0]).toBe(
       'Subagents now run only on k2. Run /secondary-model follow to reset.',
@@ -145,34 +128,16 @@ describe('handleSecondaryModelCommand', () => {
     expect(host.showError).not.toHaveBeenCalled();
   });
 
-  it('replaces an existing pool with the picked model and reports the dropped candidates', async () => {
+  it('replaces an existing pool with the picked model, keeping its entry and rule while clearing other keys', async () => {
     const { host } = makeHost({
       secondaryModel: {
         defaultModel: 'cheap',
-        models: { cheap: 'fast and cheap' },
-      },
-    });
-
-    await pick(host, 'k2');
-
-    expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: {
-        defaultModel: null,
-        model: null,
-        followMain: null,
-        providers: null,
-        models: { k2: '', cheap: null },
-      },
-    });
-    expect(host.showStatus.mock.calls[0]![0]).toContain('Replaced 1 other candidate.');
-  });
-
-  it('keeps the picked model entry with its description and effort while dropping the others', async () => {
-    const { host } = makeHost({
-      secondaryModel: {
-        defaultModel: 'cheap',
+        model: 'cheap',
+        followMain: true,
+        providers: ['test'],
+        rule: 'Cost first.',
         models: {
-          cheap: { description: 'fast', effort: 'low' },
+          cheap: 'fast',
           k2: { description: 'strong', effort: 'high' },
         },
       },
@@ -189,107 +154,34 @@ describe('handleSecondaryModelCommand', () => {
         models: { k2: { description: 'strong', effort: 'high' }, cheap: null },
       },
     });
+    expect(host.showStatus.mock.calls[0]![0]).toContain('Replaced the previous candidate pool.');
   });
 
-  it('drops follow_main along with the other candidates and leaves rule in place', async () => {
-    const { host } = makeHost({
-      secondaryModel: {
-        followMain: true,
-        rule: 'Cost first.',
-        models: { cheap: 'fast', k2: 'strong' },
-      },
-    });
-
-    await pick(host, 'k2');
-
-    expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: {
-        defaultModel: null,
-        model: null,
-        followMain: null,
-        providers: null,
-        models: { k2: 'strong', cheap: null },
-      },
-    });
-    expect(host.showStatus.mock.calls[0]![0]).toContain('Replaced 2 other candidates.');
-  });
-
-  it('counts provider-expanded candidates in the picker title and clears providers on replace', async () => {
-    const { host } = makeHost({
-      secondaryModel: {
-        followMain: true,
-        providers: ['test'],
-      },
-    });
-
-    await handleSecondaryModelCommand(host, '');
-    expect(mountedPicker(host).title).toBe(
-      ' Use one model for subagents (replaces 5 candidates and their descriptions)',
-    );
-
-    mountedPicker(host).onSelect({ alias: 'k2' });
-    await vi.waitFor(() => {
-      expect(host.showStatus).toHaveBeenCalled();
-    });
-    expect(host.harness.setConfig).toHaveBeenCalledWith({
-      secondaryModel: {
-        defaultModel: null,
-        model: null,
-        followMain: null,
-        providers: null,
-        models: { k2: '' },
-      },
-    });
-    expect(host.showStatus.mock.calls[0]![0]).toContain('Replaced 4 other candidates.');
-  });
-
-  it('pre-selects a valid alias argument instead of erroring', async () => {
+  it('pre-selects a valid alias argument and rejects unknown aliases including "all"', async () => {
     const { host } = makeHost();
-
-    await handleSecondaryModelCommand(host, 'cheap');
-
-    const opts = mountedPicker(host);
-    expect(opts.selectedValue).toBe('cheap');
-  });
-
-  it('rejects an unknown alias argument without opening the picker', async () => {
-    const { host } = makeHost();
-
-    await handleSecondaryModelCommand(host, 'nope');
-
-    expect(host.showError).toHaveBeenCalledWith('Unknown model alias: nope');
-    expect(host.mountEditorReplacement).not.toHaveBeenCalled();
-  });
-
-  it('accepts primary as an ordinary model alias', async () => {
-    const { host } = makeHost();
-
     await handleSecondaryModelCommand(host, 'primary');
+    expect(mountedPicker(host).selectedValue).toBe('primary');
 
-    const opts = mountedPicker(host);
-    expect(opts.selectedValue).toBe('primary');
-    expect(host.showError).not.toHaveBeenCalled();
+    for (const bad of ['nope', 'all']) {
+      const rejected = makeHost();
+      await handleSecondaryModelCommand(rejected.host, bad);
+      expect(rejected.host.showError).toHaveBeenCalledWith(`Unknown model alias: ${bad}`);
+      expect(rejected.host.mountEditorReplacement).not.toHaveBeenCalled();
+      expect(rejected.host.harness.setConfig).not.toHaveBeenCalled();
+    }
   });
 
-  it('opens the picker when primary is the only configured model', async () => {
-    const { host } = makeHost();
-    host.state.appState.availableModels = { primary: model('primary') };
+  it('opens the picker when primary is the only configured model, or shows a notice when none exist', async () => {
+    const onlyPrimary = makeHost();
+    onlyPrimary.host.state.appState.availableModels = { primary: model('primary') };
+    await handleSecondaryModelCommand(onlyPrimary.host, '');
+    expect(Object.keys(mountedPicker(onlyPrimary.host).models)).toEqual(['primary']);
 
-    await handleSecondaryModelCommand(host, '');
-
-    const opts = mountedPicker(host);
-    expect(Object.keys(opts.models)).toEqual(['primary']);
-    expect(host.showNotice).not.toHaveBeenCalled();
-  });
-
-  it('shows a notice when no models are configured', async () => {
-    const { host } = makeHost();
-    host.state.appState.availableModels = {};
-
-    await handleSecondaryModelCommand(host, '');
-
-    expect(host.showNotice).toHaveBeenCalled();
-    expect(host.mountEditorReplacement).not.toHaveBeenCalled();
+    const empty = makeHost();
+    empty.host.state.appState.availableModels = {};
+    await handleSecondaryModelCommand(empty.host, '');
+    expect(empty.host.showNotice).toHaveBeenCalled();
+    expect(empty.host.mountEditorReplacement).not.toHaveBeenCalled();
   });
 
   it('reports a persistence failure without a status message', async () => {
@@ -300,9 +192,8 @@ describe('handleSecondaryModelCommand', () => {
     mountedPicker(host).onSelect({ alias: 'k2' });
 
     await vi.waitFor(() => {
-      expect(host.showError).toHaveBeenCalled();
+      expect(host.showError.mock.calls[0]?.[0]).toContain('disk full');
     });
-    expect(host.showError.mock.calls[0]![0]).toContain('disk full');
     expect(host.showStatus).not.toHaveBeenCalled();
   });
 
@@ -317,21 +208,5 @@ describe('handleSecondaryModelCommand', () => {
       'Subagents now follow the primary model.',
       'success',
     );
-  });
-
-  it('rejects /secondary-model all when no model alias is named all', async () => {
-    const { host } = makeHost({
-      secondaryModel: {
-        defaultModel: 'cheap',
-        rule: 'Cost first.',
-        models: { cheap: 'fast' },
-      },
-    });
-
-    await handleSecondaryModelCommand(host, 'all');
-
-    expect(host.showError).toHaveBeenCalledWith('Unknown model alias: all');
-    expect(host.harness.setConfig).not.toHaveBeenCalled();
-    expect(host.mountEditorReplacement).not.toHaveBeenCalled();
   });
 });

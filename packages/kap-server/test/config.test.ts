@@ -200,34 +200,25 @@ describe('server-v2 /api/v1/config', () => {
     expect(after.default_model).toBe('provider/main');
   });
 
-  it('POST { secondary_model } merges into the section and deletes keys and entries sent as null', async () => {
+  it('POST { secondary_model } maps snake_case patches, preserves provider ids, drops default_effort, and deletes null keys', async () => {
     await boot();
     await patchConfig({
       secondary_model: {
         default_model: 'provider/fast_model',
-        rule: 'Prefer fast for search.',
+        default_effort: 'high',
+        follow_main: true,
+        providers: ['managed:kimi-code', 'my_provider'],
         models: {
           'provider/fast_model': { description: 'fast', effort: 'low' },
-          'provider/smart_model': { description: 'smart' },
+          'provider/smart_model': 'smart',
         },
       },
     });
     await (server as RunningServer).core.accessor.get(IConfigService).reload();
     expect((await getConfig()).secondary_model).toEqual({
       defaultModel: 'provider/fast_model',
-      rule: 'Prefer fast for search.',
-      models: {
-        'provider/fast_model': { description: 'fast', effort: 'low' },
-        'provider/smart_model': 'smart',
-      },
-    });
-
-    await patchConfig({ secondary_model: { follow_main: true } });
-    await (server as RunningServer).core.accessor.get(IConfigService).reload();
-    expect((await getConfig()).secondary_model).toEqual({
-      defaultModel: 'provider/fast_model',
       followMain: true,
-      rule: 'Prefer fast for search.',
+      providers: ['managed:kimi-code', 'my_provider'],
       models: {
         'provider/fast_model': { description: 'fast', effort: 'low' },
         'provider/smart_model': 'smart',
@@ -238,52 +229,16 @@ describe('server-v2 /api/v1/config', () => {
       secondary_model: {
         default_model: null,
         follow_main: null,
+        providers: null,
         models: { 'provider/smart_model': null },
       },
     });
     await (server as RunningServer).core.accessor.get(IConfigService).reload();
     expect((await getConfig()).secondary_model).toEqual({
-      rule: 'Prefer fast for search.',
       models: { 'provider/fast_model': { description: 'fast', effort: 'low' } },
-    });
-  });
-
-  it('POST { secondary_model } from a stale client drops the removed default_effort instead of writing it', async () => {
-    await boot();
-    await patchConfig({
-      secondary_model: {
-        defaultModel: 'provider/fast',
-        defaultEffort: 'high',
-        models: { 'provider/fast': '' },
-      },
-    });
-    await (server as RunningServer).core.accessor.get(IConfigService).reload();
-
-    expect((await getConfig()).secondary_model).toEqual({
-      defaultModel: 'provider/fast',
-      models: { 'provider/fast': '' },
     });
     const onDisk = await readFile(join(home as string, 'config.toml'), 'utf-8');
     expect(onDisk).not.toContain('default_effort');
-  });
-
-  it('POST { secondary_model } preserves underscores in providers entries and deletes providers with null', async () => {
-    await boot();
-    await patchConfig({
-      secondary_model: {
-        follow_main: true,
-        providers: ['managed:kimi-code', 'my_provider'],
-      },
-    });
-    await (server as RunningServer).core.accessor.get(IConfigService).reload();
-    expect((await getConfig()).secondary_model).toEqual({
-      followMain: true,
-      providers: ['managed:kimi-code', 'my_provider'],
-    });
-
-    await patchConfig({ secondary_model: { providers: null } });
-    await (server as RunningServer).core.accessor.get(IConfigService).reload();
-    expect((await getConfig()).secondary_model).toEqual({ followMain: true });
   });
 
   it('POST { providers } converts fields of a provider id colliding with a map-valued key', async () => {

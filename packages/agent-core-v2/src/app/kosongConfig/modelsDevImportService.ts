@@ -29,7 +29,7 @@ import {
   reconcileSecondaryModelCatalogChange,
   SECONDARY_MODEL_SECTION,
   type SecondaryModelConfig,
-} from '#/session/subagent/secondaryModelSchema';
+} from '#/session/subagent/configSection';
 import { ModelsDevImportErrors } from './errors';
 import { IKosongConfigService } from './kosongConfig';
 import {
@@ -204,13 +204,13 @@ export class ModelsDevImportService implements IModelsDevImportService {
       nextModels[`${targetId}/${model.id}`] = modelsDevModelToRecord(targetId, model);
     }
     await config.replace(MODELS_SECTION, nextModels);
-    const reconciledSecondary = reconcileSecondaryModelCatalogChange({
-      current: config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
-      previousProviders: providers,
-      nextProviders,
-      previousModels: records,
-      nextModels,
-    });
+    const reconciledSecondary = reconcileSecondaryModelCatalogChange(
+      config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
+      {
+        previous: { providers, models: records },
+        next: { providers: nextProviders, models: nextModels },
+      },
+    );
     if (reconciledSecondary.changed) {
       await config.replace(SECONDARY_MODEL_SECTION, reconciledSecondary.value);
     }
@@ -324,12 +324,9 @@ export class ModelsDevImportService implements IModelsDevImportService {
       sections[THINKING_SECTION] = next.thinking;
       expectedValues[THINKING_SECTION] = previousThinking;
     }
-    const reconciledSecondary = reconcileSecondaryModelCatalogChange({
-      current: previousSecondary,
-      previousProviders: providers,
-      nextProviders: next.providers,
-      previousModels,
-      nextModels: next.models ?? {},
+    const reconciledSecondary = reconcileSecondaryModelCatalogChange(previousSecondary, {
+      previous: { providers, models: previousModels },
+      next,
     });
     if (reconciledSecondary.changed) {
       sections[SECONDARY_MODEL_SECTION] = reconciledSecondary.value;

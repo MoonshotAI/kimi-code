@@ -75,9 +75,12 @@ const mainModelLabel = computed(() =>
   props.defaultModel ? optionLabel(props.defaultModel) : t('settings.noDefaultModel'),
 );
 
-const candidateCount = computed(() =>
-  followMain.value ? items.value.length + 1 : items.value.length,
-);
+const candidateCount = computed(() => {
+  if (!followMain.value) return items.value.length;
+  const followsListedMain =
+    props.defaultModel !== undefined && selectedAliases.value.includes(props.defaultModel);
+  return items.value.length + (followsListedMain ? 0 : 1);
+});
 
 const ruleApplicable = computed(() => candidateCount.value >= 2);
 
@@ -91,7 +94,9 @@ const summaryText = computed(() => {
 });
 
 const candidatesHint = computed(() => {
-  if (followOnly.value) return t('settings.secondaryModelHintFollowOnly');
+  if (followOnly.value || (followMain.value && candidateCount.value === 1)) {
+    return t('settings.secondaryModelHintFollowOnly');
+  }
   if (!followMain.value && items.value.length === 1 && allProviders.value.length === 0) {
     return t('settings.secondaryModelHintFixedSingle', { model: optionLabel(items.value[0]!.alias) });
   }
@@ -136,6 +141,10 @@ function emitConfig(next: AppConfig['secondaryModel']): void {
 }
 
 function emitSelection(): void {
+  if (!ruleApplicable.value) {
+    ruleEditing.value = false;
+    ruleExpanded.value = false;
+  }
   emitConfig(
     buildSecondaryModelConfig({
       followMain: followMain.value,
@@ -177,10 +186,6 @@ watch([() => props.config, () => props.groups], () => syncFromConfig(props.confi
 function onToggleFollow(): void {
   if (followOnly.value) return;
   followMain.value = !followMain.value;
-  if (!ruleApplicable.value) {
-    ruleEditing.value = false;
-    ruleExpanded.value = false;
-  }
   emitSelection();
 }
 
@@ -227,11 +232,6 @@ async function onToggleProvider(provider: string): Promise<void> {
         ...added,
       ];
     }
-  }
-  if (items.value.length === 0 && allProviders.value.length === 0) followMain.value = true;
-  if (!ruleApplicable.value) {
-    ruleEditing.value = false;
-    ruleExpanded.value = false;
   }
   emitSelection();
 }
@@ -297,11 +297,6 @@ async function removeModel(alias: string): Promise<void> {
   }
   if (editingDescAlias.value === alias) editingDescAlias.value = null;
   items.value = items.value.filter((item) => item.alias !== alias);
-  if (items.value.length === 0 && allProviders.value.length === 0) followMain.value = true;
-  if (!ruleApplicable.value) {
-    ruleEditing.value = false;
-    ruleExpanded.value = false;
-  }
   emitSelection();
 }
 
@@ -774,8 +769,6 @@ onBeforeUnmount(() => {
 .sm-desc-ta {
   flex: 1;
   min-width: 0;
-}
-.sm-desc-ta {
   min-height: 30px;
   max-height: 106px;
   padding: 5px 10px;
@@ -783,7 +776,8 @@ onBeforeUnmount(() => {
   line-height: 19px;
   border-radius: var(--radius-sm);
 }
-.sm-desc-ta.is-autosize {
+.sm-desc-ta.is-autosize,
+.sm-rule-ta.is-autosize {
   overflow-x: hidden;
   overflow-y: auto;
 }
@@ -810,10 +804,6 @@ onBeforeUnmount(() => {
   padding: var(--space-2) 10px;
   font-size: var(--text-sm);
   line-height: 20px;
-}
-.sm-rule-ta.is-autosize {
-  overflow-x: hidden;
-  overflow-y: auto;
 }
 .sm-rule-foot {
   display: flex;

@@ -870,24 +870,13 @@ describe('OAuthService', () => {
 
   it('logout prunes managed provider entries from secondaryModel and clears the section when empty', async () => {
     models = {
-      'kimi-code/kimi-k2': {
-        provider: OAUTH_PROVIDER,
-        model: 'kimi-k2',
-        maxContextSize: 131072,
-      },
-      'custom-default': {
-        provider: NON_OAUTH_PROVIDER,
-        model: 'gpt-4o',
-        maxContextSize: 8192,
-      },
+      'kimi-code/kimi-k2': { provider: OAUTH_PROVIDER, model: 'kimi-k2', maxContextSize: 131072 },
+      'custom-default': { provider: NON_OAUTH_PROVIDER, model: 'gpt-4o', maxContextSize: 8192 },
     };
     secondaryModel = {
       followMain: true,
       providers: [OAUTH_PROVIDER],
-      models: {
-        'kimi-code/kimi-k2': 'fast',
-        'custom-default': 'fallback',
-      },
+      models: { 'kimi-code/kimi-k2': 'fast', 'custom-default': 'fallback' },
     };
     const svc = createService();
 
@@ -905,11 +894,7 @@ describe('OAuthService', () => {
       },
     };
     models = {
-      'kimi-code/kimi-k2': {
-        provider: OAUTH_PROVIDER,
-        model: 'kimi-k2',
-        maxContextSize: 131072,
-      },
+      'kimi-code/kimi-k2': { provider: OAUTH_PROVIDER, model: 'kimi-k2', maxContextSize: 131072 },
     };
     secondaryModel = {
       followMain: true,
@@ -917,7 +902,6 @@ describe('OAuthService', () => {
       rule: 'Prefer fast',
       models: { 'kimi-code/kimi-k2': 'fast' },
     };
-
     await svc.logout(OAUTH_PROVIDER);
     expect(secondaryModel).toBeUndefined();
   });

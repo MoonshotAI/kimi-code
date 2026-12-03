@@ -11,10 +11,7 @@ import {
   type DomainUpdate,
   planConfigWriteback,
 } from '@moonshot-ai/agent-core-v2/app/config/tomlWriteback';
-import {
-  serializeSecondaryModelEntry,
-  type SecondaryModelEntry,
-} from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelSchema';
+import { secondaryModelToToml } from '@moonshot-ai/agent-core-v2/session/subagent/configSection';
 import { parse as parseToml, stringify as stringifyToml, TomlError } from 'smol-toml';
 
 import { ErrorCodes, KimiError } from '#/errors';
@@ -37,7 +34,6 @@ import {
   type OAuthRef,
   type PermissionConfig,
   type ProviderConfig,
-  type SecondaryModelConfig,
   type ServicesConfig,
   type SubagentConfig,
   type ThinkingConfig,
@@ -483,7 +479,9 @@ export function configToTomlData(config: KimiConfig): Record<string, unknown> {
   setSection(out, 'loop_control', config.loopControl, loopControlToToml);
   setSection(out, 'background', config.background, backgroundToToml);
   setSection(out, 'subagent', config.subagent, subagentToToml);
-  setSection(out, 'secondary_model', config.secondaryModel, secondaryModelToToml);
+  setSection(out, 'secondary_model', config.secondaryModel, (value, raw) =>
+    secondaryModelToToml(value, raw) as Record<string, unknown>,
+  );
   setSection(out, 'mcp', config.mcp, mcpToToml);
   setSection(out, 'image', config.image, imageToToml);
   setSection(out, 'experimental', config.experimental, experimentalToToml);
@@ -684,25 +682,6 @@ function backgroundToToml(
 function subagentToToml(subagent: SubagentConfig, rawSubagent: unknown): Record<string, unknown> {
   const out = cloneRecord(rawSubagent);
   for (const [key, value] of Object.entries(subagent)) {
-    setDefined(out, camelToSnake(key), value);
-  }
-  return out;
-}
-
-function secondaryModelToToml(
-  secondaryModel: SecondaryModelConfig,
-  rawSecondaryModel: unknown,
-): Record<string, unknown> {
-  const out = cloneRecord(rawSecondaryModel);
-  for (const [key, value] of Object.entries(secondaryModel)) {
-    if (key === 'models' && secondaryModel.models !== undefined) {
-      const serialized: Record<string, SecondaryModelEntry> = {};
-      for (const [alias, entry] of Object.entries(secondaryModel.models)) {
-        serialized[alias] = serializeSecondaryModelEntry(entry);
-      }
-      out['models'] = serialized;
-      continue;
-    }
     setDefined(out, camelToSnake(key), value);
   }
   return out;
