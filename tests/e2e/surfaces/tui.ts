@@ -52,6 +52,7 @@ import {
   type WindowSize,
 } from '../support/verbs';
 import { productEnv } from './environment';
+import { pinnedProvesSent, rowsSince, squash } from './tui-evidence';
 import { offlineStubs } from './offline';
 import { loadNodePty } from './terminal-process';
 
@@ -68,8 +69,6 @@ const RECENT_INPUTS = 12;
 const RAW_OUTPUT_TAIL = 8 * 1024;
 
 const FULL_REDRAW = '\x1b[2J\x1b[H\x1b[3J';
-const ANCHOR_ROWS = 6;
-const MIN_ANCHOR_ROWS = 2;
 const FRAME_END = '\x1b[?2026l';
 const KITTY_KEYBOARD = /\x1b\[([<=>?])(\d*)(?:;(\d*))?u/g;
 const MODIFY_OTHER_KEYS = /\x1b\[>4(?:;(\d*))?m/g;
@@ -422,10 +421,6 @@ function paste(text: string): string {
   return `\x1b[200~${text}\x1b[201~`;
 }
 
-function squash(text: string): string {
-  return text.replaceAll(/\s+/g, '');
-}
-
 function screenOf(rows: readonly string[], viewport: readonly string[]): Screen {
   const lines = rows.map((row) => row.trim());
   const startedSession = lines.findLast((line) => line.startsWith(NEW_SESSION_NOTICE));
@@ -655,65 +650,9 @@ function scrolledTranscript(screen: Screen): readonly string[] {
   return screen.transcript.slice(1).map((row) => row.trimEnd());
 }
 
-function rowsSince(before: readonly string[], now: readonly string[]): readonly string[] {
-  const end = before.findLastIndex((row) => row.trim() !== '') + 1;
-  for (let dropped = 0; dropped < end; dropped += 1) {
-    const anchorEnd = end - dropped;
-    const start = Math.max(0, anchorEnd - ANCHOR_ROWS);
-    const anchor = before.slice(start, anchorEnd);
-    if (anchor.filter((row) => row.trim() !== '').length < MIN_ANCHOR_ROWS) continue;
-    const at = bestOccurrence(before, start, anchor, now);
-    if (at !== undefined) return withoutKept(before.slice(anchorEnd, end), now.slice(at + anchor.length));
-  }
-  for (let overlap = Math.min(end, now.length); overlap > 0; overlap -= 1) {
-    if (before.slice(end - overlap, end).every((row, index) => row === now[index])) return now.slice(overlap);
-  }
-  return now;
-}
-
-function bestOccurrence(before: readonly string[], start: number, anchor: readonly string[], now: readonly string[]): number | undefined {
-  let best: { readonly at: number; readonly reach: number } | undefined;
-  for (let at = 0; at + anchor.length <= now.length; at += 1) {
-    if (!anchor.every((row, index) => now[at + index] === row)) continue;
-    let reach = 0;
-    while (reach < start && reach < at && before[start - 1 - reach] === now[at - 1 - reach]) reach += 1;
-    const closer = best !== undefined && reach === best.reach && Math.abs(at - start) < Math.abs(best.at - start);
-    if (best === undefined || reach > best.reach || closer) best = { at, reach };
-  }
-  return best?.at;
-}
-
-function withoutKept(kept: readonly string[], after: readonly string[]): readonly string[] {
-  const common = Array.from({ length: kept.length + 1 }, () => Array.from({ length: after.length + 1 }, () => 0));
-  for (let i = kept.length - 1; i >= 0; i -= 1) {
-    for (let j = after.length - 1; j >= 0; j -= 1) {
-      common[i]![j] = kept[i] === after[j] ? common[i + 1]![j + 1]! + 1 : Math.max(common[i + 1]![j]!, common[i]![j + 1]!);
-    }
-  }
-  const fresh: string[] = [];
-  let i = 0;
-  for (let j = 0; j < after.length; ) {
-    if (i < kept.length && kept[i] === after[j]) {
-      i += 1;
-      j += 1;
-    } else if (i < kept.length && common[i + 1]![j]! >= common[i]![j + 1]!) {
-      i += 1;
-    } else {
-      fresh.push(after[j] ?? '');
-      j += 1;
-    }
-  }
-  return fresh;
-}
-
 function pinnedMessage(screen: Screen): string | undefined {
   const row = screen.transcript[0] ?? '';
   return row.startsWith(`${ENTRY_INDENT}${USER_MARK} `) ? row.trim().slice(USER_MARK.length).trim() : undefined;
-}
-
-function pinnedAs(pinned: string, text: string): boolean {
-  const shown = squash(pinned.endsWith(CUT_SHORT) ? pinned.slice(0, -CUT_SHORT.length) : pinned);
-  return shown !== '' && squash(text).startsWith(shown);
 }
 
 function latestUserMessage(screen: Screen): string | undefined {
@@ -2522,9 +2461,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   private sentMessage(before: Screen, now: Screen, text: string): boolean {
     if (this.appeared(before, now, (shown) => userMessages(shown, text))) return true;
     if (!this.fullscreen) return false;
-    const pinned = pinnedMessage(now);
-    const latest = latestUserMessage(before);
-    return pinned !== undefined && pinnedAs(pinned, text) && (latest === undefined || !squash(latest).startsWith(squash(text)));
+    return pinnedProvesSent(pinnedMessage(now), latestUserMessage(before), text);
   }
 
   private settle<T>(label: string, evidence: (screen: Screen) => T | undefined): Promise<Settled<T>> {

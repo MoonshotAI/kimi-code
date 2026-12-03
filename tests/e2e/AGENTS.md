@@ -14,6 +14,7 @@ scenarios/cache/                   prompt 缓存专题的场景，和登记它�
 self-test/<动作>.spec.ts          驱动自测：每个动作的正例和反例
 surfaces/                          各个面的驱动
 surfaces/acp-*.spec.ts             ACP 驱动里纯函数的单测：不启动产品，只挂在 acp 这个 project 上
+surfaces/tui-*.spec.ts             TUI 驱动里纯函数的单测：不启动产品，只挂在 tui 这个 project 上
 support/                           scenario()、selfTest()、VERBS、收尾检查、步骤标题、CI 运行页摘要
 playwright.config.ts               一个面一个 project，另有三个跑法：tui-kitty、tui-fullscreen、acp-bare
 ```
