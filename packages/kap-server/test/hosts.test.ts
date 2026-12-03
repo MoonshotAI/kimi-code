@@ -522,6 +522,7 @@ while IFS= read -r line; do :; done
           await vi.waitFor(() => {
             expect(bridge.failure).toBe('authentication_failed');
           }, { interval: 10 });
+          expect(vi.getTimerCount()).toBe(0);
           await vi.advanceTimersByTimeAsync(10_000);
           expect(readFileSync(join(dir, 'count'), 'utf8').trim().split('\n')).toHaveLength(1);
         } finally {
