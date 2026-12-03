@@ -131,6 +131,13 @@ class StubRpc {
     };
   }
 
+  // KimiHarness.bindSessionInstance clears the stale-reload handler on every
+  // session it binds; no stale reload happens in the paths exercised here.
+  setStaleReloadHandler(
+    _sessionId: string,
+    _handler: ((summary: ResumedSessionSummary) => Promise<void>) | undefined,
+  ): void {}
+
   asRpc(): SDKRpcClientBase {
     return this as unknown as SDKRpcClientBase;
   }
