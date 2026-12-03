@@ -1,6 +1,16 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test';
+
+import { setLog } from '@moonshot-ai/core/utils/log';
 
 import { compileToolArgsValidator, type JsonType, validateToolArgs } from '#/tool/args-validator';
+
+let restoreLog: () => void = () => {};
+
+afterEach(() => {
+  restoreLog();
+  restoreLog = () => {};
+  mock.restore();
+});
 
 function validate(schema: Record<string, unknown>, value: JsonType): string | null {
   return validateToolArgs(compileToolArgsValidator(schema), value);
@@ -153,5 +163,40 @@ describe('args-validator (Ajv, format support)', () => {
     };
     expect(validate(schema, [])).toContain('fewer than');
     expect(validate(schema, ['x'])).toBeNull();
+  });
+
+  it('routes AJV warnings through the utils log for every schema draft', () => {
+    const warnings: string[] = [];
+    const previous = setLog({
+      debug: () => {},
+      info: () => {},
+      warn: (...args) => {
+        warnings.push(args.map(String).join(' '));
+      },
+      error: () => {},
+    });
+    restoreLog = () => {
+      setLog(previous);
+    };
+    const consoleWarn = spyOn(console, 'warn').mockImplementation(() => {});
+    const schemas = [
+      { type: 'string', format: 'unknown-draft07' },
+      {
+        $schema: 'https://json-schema.org/draft/2019-09/schema',
+        type: 'string',
+        format: 'unknown-draft2019',
+      },
+      {
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        type: 'string',
+        format: 'unknown-draft2020',
+      },
+    ];
+
+    for (const schema of schemas) {
+      expect(validate(schema, 'value')).toBeNull();
+      expect(warnings).toContainEqual(expect.stringContaining(`unknown format "${schema.format}"`));
+    }
+    expect(consoleWarn).not.toHaveBeenCalled();
   });
 });
