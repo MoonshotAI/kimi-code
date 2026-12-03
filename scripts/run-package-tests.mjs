@@ -55,7 +55,11 @@ import { killProcessTree } from './lib/kill-process-tree.mjs';
 import { pooledFallbackVerdict } from './lib/pooled-fallback.mjs';
 import { TEST_FILE_PATTERN } from './lib/suite-files.mjs';
 import { acquireTestSuiteLock } from './lib/test-suite-lock.mjs';
-import { TEST_TIMEOUT_EXIT_CODE, detectTestTimeout } from './lib/test-timeout-guard.mjs';
+import {
+  DEFAULT_TEST_TIMEOUT_MS,
+  TEST_TIMEOUT_EXIT_CODE,
+  detectTestTimeout,
+} from './lib/test-timeout-guard.mjs';
 
 const args = process.argv.slice(2);
 const ROOT = join(import.meta.dirname, '..');
@@ -112,7 +116,7 @@ const includeHeavy = process.env['KIMI_TEST_HEAVY'] === '1' || args.includes('--
 const roots = args
   .filter((arg) => arg.startsWith('--root='))
   .map((arg) => arg.slice('--root='.length));
-const TEST_TIMEOUT_MS = Number(flag('test-timeout') ?? flag('timeout') ?? 30_000);
+const TEST_TIMEOUT_MS = Number(flag('test-timeout') ?? flag('timeout') ?? DEFAULT_TEST_TIMEOUT_MS);
 const FILE_TIMEOUT_MS = Number(flag('file-timeout') ?? 300_000);
 const reportSlowest = Number(flag('report-slowest') ?? 0);
 const timingsPath = flag('timings');

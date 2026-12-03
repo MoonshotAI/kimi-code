@@ -3,6 +3,8 @@ import { join } from 'node:path';
 
 import { afterAll, expect, test } from 'bun:test';
 
+import { DEFAULT_TEST_TIMEOUT_MS } from '../lib/test-timeout-guard.mjs';
+
 const ROOT = join(import.meta.dirname, '..', '..');
 const RUNNER = join(ROOT, 'scripts', 'run-package-tests.mjs');
 
@@ -90,9 +92,13 @@ function runFixture(name: string, extra: readonly string[] = []) {
 // `this test timed out after <n>ms`, and the runner running this file aborts the whole
 // suite the moment that marker reaches its own stdout. Derived booleans only.
 
-test('the per-test budget defaults to the 30s DEVELOP.md documents', () => {
+test('the per-test budget defaults to the shared 30s constant DEVELOP.md documents', () => {
   const source = readFileSync(RUNNER, 'utf8');
-  expect(source.match(/flag\('timeout'\) \?\? ([\d_]+)\)/)?.[1]).toBe('30_000');
+  expect(source.match(/flag\('timeout'\) \?\? (\w+)\)/)?.[1]).toBe('DEFAULT_TEST_TIMEOUT_MS');
+  expect(source).toMatch(
+    /import \{[^}]*DEFAULT_TEST_TIMEOUT_MS[^}]*\} from '\.\/lib\/test-timeout-guard\.mjs';/,
+  );
+  expect(DEFAULT_TEST_TIMEOUT_MS).toBe(30_000);
   expect(readFileSync(join(ROOT, 'DEVELOP.md'), 'utf8')).toContain('defaulting to 30s');
 });
 
