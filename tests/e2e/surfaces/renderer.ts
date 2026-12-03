@@ -44,6 +44,13 @@ const INTERRUPT = /^(?:Interrupt|Press Esc again to interrupt)$/;
 const SHOWN = ':not([inert], [inert] *)';
 const LIST = '[role="list"]';
 const LOAD_EARLIER = 'Load earlier messages';
+const LOADING_EARLIER = 'Loading earlier messages…';
+const LATEST_MESSAGES = 'Jump to latest message';
+const SCROLLER = '.chat-scroll';
+const WHEEL_GUTTER_PX = 6;
+const WHEEL_HEIGHT = 0.25;
+const WHEEL_UP_STEP = 3;
+const WHEEL_DOWN_STEP = 0.8;
 const ROW = '[role="listitem"]';
 const STATE = '[role="status"]';
 const MENU_BUTTON = 'button[aria-haspopup="menu"]';
@@ -176,6 +183,27 @@ function cardShows(lines: readonly string[], { name, target }: ApprovalExpectati
 function cardChanges(lines: readonly string[]): ChangedLines {
   const changed = (sign: string): string[] => lines.flatMap((line, index) => (line === sign && index + 1 < lines.length ? [lines[index + 1] ?? ''] : []));
   return { added: changed('+'), removed: changed('-') };
+}
+
+function occurrences(texts: readonly string[], text: string): number {
+  return texts.reduce((sum, shown) => sum + squashed(shown).split(squashed(text)).length - 1, 0);
+}
+
+interface RowSighting {
+  readonly position: number;
+  readonly size: number;
+  readonly top: number;
+}
+
+interface ConversationView {
+  readonly count: number;
+  readonly first?: RowSighting;
+  readonly last?: RowSighting;
+  readonly earlier: 'none' | 'button' | 'loading';
+}
+
+function missingPositions(read: ReadonlyMap<number, readonly string[]>, size: number): number[] {
+  return Array.from({ length: size }, (_, index) => index + 1).filter((position) => !read.has(position));
 }
 
 interface SessionRowReading {
@@ -747,11 +775,12 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async expectTranscript(text: string): Promise<void> {
-    const settled = await this.settleConversation(`${JSON.stringify(text)} in the conversation`, async () => (await this.transcriptCount(text)) > 0);
-    if (settled === 'over') {
+    await this.settleConversation(`${JSON.stringify(text)} in the conversation`, async () => occurrences(await this.shownTranscript(), text) > 0);
+    const transcript = (await this.holdsWholeConversation()) ? await this.shownTranscript() : await this.wholeConversation('expectTranscript()');
+    const times = occurrences(transcript, text);
+    if (times === 0) {
       throw new Error(`expectTranscript() did not find ${JSON.stringify(text)} in the conversation.\n${await this.describe()}`);
     }
-    const times = await this.transcriptCount(text);
     if (times > 1) {
       throw new Error(`expectTranscript() found ${JSON.stringify(text)} ${times} times in the conversation; it must appear exactly once.\n${await this.describe()}`);
     }
@@ -1112,9 +1141,12 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       return before && cutOff ? ('cut off' as const) : undefined;
     });
     if (outcome === 'cut off') {
-      throw new Error(
-        `openSession() opened ${JSON.stringify(title)}, but the conversation shows only its later part, without the first prompt ${JSON.stringify(prompt)}; keep the scenario's session short enough to fit.\n${await this.describe()}`,
-      );
+      await this.scrollToStart('openSession()');
+      const opened = (await this.userMessages(1, prompt).count()) > 0;
+      await this.returnToLatest('openSession()');
+      if (!opened) {
+        throw new Error(`openSession() opened ${JSON.stringify(title)} and scrolled up to its first message, but the first prompt ${JSON.stringify(prompt)} is not there.\n${await this.describe()}`);
+      }
     }
     this.recalled = undefined;
   }
@@ -1460,8 +1492,136 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   private async startCutOff(): Promise<boolean> {
     const rows = this.conversation().locator(`:scope > ${ROW}`);
     if ((await rows.count()) === 0) return false;
-    const first = this.conversation().locator(`xpath=./*[@role="listitem" and @aria-posinset="1"]`);
-    return (await first.count()) === 0 || (await this.page.getByRole('button', { name: LOAD_EARLIER, exact: true }).isVisible());
+    return (await this.rowAt(1).count()) === 0 || (await this.earlierPages()) !== 'none';
+  }
+
+  private rowAt(position: number): Locator {
+    return this.conversation().locator(`xpath=./*[@role="listitem" and @aria-posinset="${position}"]`);
+  }
+
+  private scroller(): Locator {
+    return this.page.locator(SCROLLER).filter({ has: this.conversation() }).first();
+  }
+
+  private earlierButton(): Locator {
+    return this.scroller().getByRole('button', { name: LOAD_EARLIER, exact: true });
+  }
+
+  private async earlierPages(): Promise<ConversationView['earlier']> {
+    if ((await this.scroller().getByText(LOADING_EARLIER, { exact: true }).count()) > 0) return 'loading';
+    return (await this.earlierButton().count()) > 0 ? 'button' : 'none';
+  }
+
+  private async holdsWholeConversation(): Promise<boolean> {
+    const view = await this.wait('the conversation to show which messages it has rendered', () => this.readView());
+    return view.earlier === 'none' && view.count === (view.last?.size ?? 0);
+  }
+
+  private async scrollerBox(verb: string): Promise<NonNullable<Awaited<ReturnType<Locator['boundingBox']>>>> {
+    const box = await this.scroller().boundingBox({ timeout: TIMEOUTS.wait });
+    if (box === null) throw new Error(`${verb} could not find the scrolling conversation on the page.\n${await this.describe()}`);
+    return box;
+  }
+
+  private async sighting(row: Locator): Promise<RowSighting | undefined> {
+    const position = Number(await row.getAttribute('aria-posinset', { timeout: TIMEOUTS.wait }).catch(() => null));
+    const size = Number(await row.getAttribute('aria-setsize', { timeout: TIMEOUTS.wait }).catch(() => null));
+    const box = await row.boundingBox({ timeout: TIMEOUTS.wait }).catch(() => null);
+    if (!Number.isInteger(position) || position < 1 || !Number.isInteger(size) || box === null) return undefined;
+    return { position, size, top: Math.round(box.y) };
+  }
+
+  private async readView(): Promise<ConversationView | undefined> {
+    const rows = this.conversation().locator(`:scope > ${ROW}`);
+    const count = await rows.count();
+    const earlier = await this.earlierPages();
+    if (count === 0) return { count, earlier };
+    const first = await this.sighting(rows.first());
+    const last = await this.sighting(rows.last());
+    if (first === undefined || last === undefined || (await rows.count()) !== count) return undefined;
+    return { count, first, last, earlier };
+  }
+
+  private async steadyView(label: string, before?: ConversationView): Promise<ConversationView> {
+    const moved = before === undefined ? undefined : JSON.stringify(before);
+    let previous: string | undefined;
+    return this.wait(label, async () => {
+      const view = await this.readView();
+      if (view === undefined || view.earlier === 'loading') {
+        previous = undefined;
+        return undefined;
+      }
+      const reading = JSON.stringify(view);
+      const steady = reading === previous && reading !== moved;
+      previous = reading;
+      return steady ? view : undefined;
+    });
+  }
+
+  private async wheel(verb: string, direction: -1 | 1): Promise<void> {
+    const box = await this.scrollerBox(verb);
+    await this.page.mouse.move(box.x + WHEEL_GUTTER_PX, box.y + box.height * WHEEL_HEIGHT);
+    await this.page.mouse.wheel(0, box.height * (direction < 0 ? -WHEEL_UP_STEP : WHEEL_DOWN_STEP));
+  }
+
+  private async scrollToStart(verb: string): Promise<void> {
+    let view = await this.steadyView(`the conversation to stop changing before ${verb} scrolls it up`);
+    for (;;) {
+      const top = (await this.scrollerBox(verb)).y;
+      if (view.first === undefined) return;
+      if (view.earlier === 'none' && view.first.position === 1 && view.first.top >= top) return;
+      const button = view.earlier === 'button' ? await this.earlierButton().boundingBox({ timeout: TIMEOUTS.wait }).catch(() => null) : null;
+      if (button !== null && button.y >= top) await this.earlierButton().click({ timeout: TIMEOUTS.wait }).catch(() => undefined);
+      else await this.wheel(verb, -1);
+      view = await this.steadyView(`the conversation to scroll up toward its first message for ${verb}, or to load earlier messages`, view);
+    }
+  }
+
+  private async recordRows(read: Map<number, readonly string[]>, again: boolean): Promise<void> {
+    const rows = this.conversation().locator(`:scope > ${ROW}`);
+    const count = await rows.count();
+    for (let index = 0; index < count; index += 1) {
+      const position = Number(await rows.nth(index).getAttribute('aria-posinset', { timeout: TIMEOUTS.wait }).catch(() => null));
+      if (!Number.isInteger(position) || (read.has(position) && !again)) continue;
+      const row = this.rowAt(position);
+      if ((await row.count()) !== 1) continue;
+      const texts = (await row.locator(LIST).count()) > 0 ? await row.locator(`${BLOCK}${REPLY}`).allTextContents() : await row.allTextContents();
+      if ((await row.count()) === 1) read.set(position, texts);
+    }
+  }
+
+  private async returnToLatest(verb: string): Promise<void> {
+    const latest = this.page.getByRole('button', { name: LATEST_MESSAGES, exact: true });
+    if (await latest.isVisible()) await this.press(verb, `the ${JSON.stringify(LATEST_MESSAGES)} button`, latest);
+    else await this.wheel(verb, 1);
+    await this.wait(`the conversation to come back to its latest message after ${verb}`, async () => {
+      if (await latest.isVisible()) return undefined;
+      const last = (await this.readView())?.last;
+      if (last === undefined || last.position !== last.size) return undefined;
+      const box = await this.scrollerBox(verb);
+      return last.top < box.y + box.height ? true : undefined;
+    });
+  }
+
+  private async wholeConversation(verb: string): Promise<string[]> {
+    await this.scrollToStart(verb);
+    const read = new Map<number, readonly string[]>();
+    let view = await this.steadyView(`the conversation to stop changing at its first message for ${verb}`);
+    for (;;) {
+      await this.recordRows(read, false);
+      if (missingPositions(read, view.last?.size ?? 0).length === 0) break;
+      await this.wheel(verb, 1);
+      view = await this.steadyView(`the conversation to scroll down toward the messages ${verb} has not read yet`, view);
+    }
+    await this.returnToLatest(verb);
+    view = await this.steadyView(`the conversation to stop changing at its latest message after ${verb}`);
+    await this.recordRows(read, true);
+    const size = view.last?.size ?? 0;
+    const missing = missingPositions(read, size);
+    if (missing.length > 0) {
+      throw new Error(`${verb} scrolled through the conversation but could not read its messages at positions ${missing.join(', ')} of ${size}.\n${await this.describe()}`);
+    }
+    return Array.from({ length: size }, (_, index) => read.get(index + 1) ?? []).flat();
   }
 
   private userRows(): Locator {
@@ -1494,19 +1654,10 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     return Number.isInteger(position) ? position : undefined;
   }
 
-  private async transcriptCount(text: string): Promise<number> {
-    const rows = this.conversation().locator(`:scope > ${ROW}`);
-    const rendered = await rows.count();
-    if (rendered > 0) {
-      const size = Number(await rows.last().getAttribute('aria-setsize', { timeout: TIMEOUTS.wait }));
-      if (Number.isInteger(size) && size > rendered) {
-        throw new Error(`expectTranscript() can read only the ${rendered} of ${size} messages the conversation has rendered; keep the scenario's conversation short enough to fit.`);
-      }
-    }
-    const users = await rows.filter({ hasNot: this.page.locator(LIST) }).allTextContents();
+  private async shownTranscript(): Promise<string[]> {
+    const users = await this.userRows().allTextContents();
     const replies = await this.conversation().locator(`${ROW} ${BLOCK}${REPLY}`).allTextContents();
-    const flat = (value: string): string => value.replaceAll(/\s+/g, ' ').trim();
-    return [...users, ...replies].reduce((sum, shown) => sum + flat(shown).split(flat(text)).length - 1, 0);
+    return [...users, ...replies];
   }
 
   private turnItems(): Locator {
