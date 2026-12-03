@@ -1,0 +1,65 @@
+# prompt 缓存
+
+用户做了某个操作之后，产品发给模型服务的下一次请求，仍然以上一次请求为前缀，供应商那边的 prompt 缓存才用得上；缓存没命中，用户就要多付钱、多等。少数操作本来就该断开缓存（例如撤销、改思考强度），那就要求只在声明的位置断开，之后接着延续。
+
+## 怎么判断
+
+- **账本**：testkit 的假模型给每个会话记一本账，默认对所有场景都开着。每个主请求和压缩请求都必须延续上一个主请求；有意的断点用 `model.expectCacheBreak(原因, { at })` 声明，`at` 说明断在哪一段（例如 `history`、模型设置）。收尾时还查每个会话只用了一个缓存键。
+- **清单**：[`catalog.yaml`](catalog.yaml) 列出所有会改变请求的用户操作，每项写明承诺保持（`keeps`）还是有意断开（`breaks`，带断点位置和原因），以及哪些测试覆盖它、没覆盖的缺什么。清单是这个目录的权威说明，本 README 不重复它的内容。
+- **检查**：`scripts/checks/e2e-cache-catalog.mjs` 保证每项都有测试或写明的缺口，每个场景都登记了；承诺保持的场景不能声明断点，承诺断开的场景要用清单里的原因声明。
+- **先证明操作生效**：缓存场景先确认操作真的发生了（用户看得到的效果，或者模型收到的内容），再断言前后请求的延续关系。否则操作没生效时，账本比较的是两次一样的请求，永远是绿的。
+
+## 改动须知
+
+缓存场景的断言几乎全是契约，规则统一写在这里：
+
+- 承诺保持的场景红了，不能靠加一个 `expectCacheBreak` 变绿。加断点等于把清单里这项的 `promise` 从 `keeps` 改成 `breaks`，是产品行为的变化（用户要多付钱），PR 里要写明理由并由负责人确认。
+- 承诺断开的场景，断点的位置（`at`）也是契约：断点往前挪，意味着丢掉的缓存更多。
+- 场景里用来造操作的内容（文件内容、命令、MCP 工具的名字）是造景，可以改。
+- 新增或删除场景时同步改 `catalog.yaml`，否则 lint 不过。
+
+三类断言（契约、现状、造景）的含义见 [`tests/e2e/README.md`](../../README.md)。
+
+## 用例
+
+「条目」是 `catalog.yaml` 里的 id。来源只列加入它的 PR；这个目录大部分场景来自 prompt 缓存专题（#5526、#5545、#5553、#5578）。
+
+| 场景 | 条目 | 保障什么 | 来源 |
+|---|---|---|---|
+| `restart-keeps-the-prefix` | A1 | 工具调用、审批、重启一路下来，所有请求在一个前缀上 | #5526 |
+| `going-back-to-an-earlier-session-keeps-its-prefix` | A2 | 开新会话再回到旧会话，旧会话的前缀不变 | #5578 |
+| `manual-compaction-keeps-the-prefix-across-a-restart` | A3 | 手动压缩之后（含重启）前缀延续 | #5578 |
+| `automatic-compaction-keeps-the-prefix` | A4 | 回合中途触发自动压缩，前缀延续 | #5526 |
+| `undo-breaks-only-the-history` | A5 | 撤销只在历史这一段断开，之后接着延续 | #5578 |
+| `tool-results-keep-the-prefix-across-a-restart-and-a-reload` | A8、A9 | 各种工具返回结果之后重启、重新加载，重建的历史和运行时一字不差 | 修 bug #5640（恢复后工具结果的附注发法不同）；#5659 补了并行工具调用的顺序 |
+| `plan-mode-keeps-the-prefix` | B2 | 开关计划模式，前缀不变 | #5578 |
+| `switching-to-another-model-and-back-keeps-the-prefix` | B3 | 切到另一个模型再切回来，第一个模型的前缀还在 | #5578 |
+| `thinking-effort-change-breaks-only-the-model-settings` | B4 | 改思考强度只在模型设置这一段断开 | #5578 |
+| `adding-a-workspace-directory-keeps-the-prefix` | B7 | `/add-dir` 之后（含重启）系统提示词、工具列表、前缀都不变 | #5578 |
+| `reload-keeps-the-prefix` | B8 | 配置没变时 `/reload` 不改请求 | #5578 |
+| `mcp-tool-change-keeps-the-tool-list` | C1 | MCP 服务中途加工具，工具列表不变（新工具走提醒），重启后也是 | #5526。合入后抓到过 #5433 带来的回归 |
+| `mcp-tool-change-with-on-demand-loading-keeps-the-prefix` | C1 | 按需加载工具时，延迟加载的 MCP 服务中途加工具，前缀不变 | #5526 |
+| `mcp-reconnect-keeps-the-prefix` | C2 | MCP 服务断开重连，工具列表和前缀不变 | #5545 |
+| `skill-keeps-the-prefix` | C4 | 用技能开一个回合，系统提示词、工具列表、前缀不变 | #5578 |
+| `turning-the-browser-control-off-and-on-keeps-the-prefix` | C5 | 关掉再打开内置浏览器控制，工具列表和前缀不变 | #5578 |
+| `editor-mcp-server-on-session-load-keeps-the-prefix` | C6 | ACP 编辑器重开会话时再传一次同样的 MCP 服务，工具列表和前缀不变 | #5545 |
+| `retry-after-a-finished-turn-keeps-the-prefix` | D6 | 回合结束后模型服务失败一次、产品重试，前缀不变 | #5526 |
+| `subagent-requests-extend-each-other` | D7 | 子 agent 的每一步延续它自己的上一次请求，主 agent 前后也延续 | #5553 |
+| `side-question-keeps-the-prefix` | D9 | `/btw` 问个旁支问题再回来，主对话前缀不变，旁支请求复用这个前缀 | #5578 |
+| `files-changed-outside-the-product-keep-the-prefix` | E2 | 两个回合之间用户在产品外改、加文件，前缀不变 | #5526 |
+| `git-branch-switch-keeps-the-prefix` | E3 | 两个回合之间在终端里切 git 分支，前缀不变 | #5578 |
+| `trusting-a-new-folder-keeps-the-prefix` | E4 | 信任新文件夹后，多个回合和重启都在一个前缀上 | #5526 |
+| `date-change-keeps-the-prefix` | E5 | 会话中途本地日期变了（含重启），前缀不变 | #5570（加入测试时钟时） |
+| `init-keeps-the-prefix` | E6 | `/init` 生成 `AGENTS.md` 之后，系统提示词、工具列表、前缀不变 | #5578 |
+
+其他场景对缓存的覆盖（清单里的 `implicit`）只在操作前后都发了主请求时才算数。
+
+## 不在这里
+
+- 清单里写明「缺口」的操作：没有测试，看 `catalog.yaml` 的 `gap`。
+- 清单里标 `kap` 的操作：由 KAP 层的 `tests/scenarios/prompt-cache.test.ts` 覆盖，主要是实验功能和插件。
+- 账本保证不了没有 miss：它只比较场景里实际发出的请求。场景都没有设假模型服务的类型（`provider.type`），跑的都是同一种协议，各家供应商在缓存断点规则上的差异测不到。
+
+## 红了先看
+
+- 报错形如 `request #3 (main) does not extend request #2 ...: <哪一段> changed from … to …`，指出哪个请求没延续哪个、第一处不同在哪一段，并摘出前后的文字。先看那一段，常见原因：提醒或时间戳被写进了历史、工具换了顺序、恢复会话时重建的消息和运行时不一样。
