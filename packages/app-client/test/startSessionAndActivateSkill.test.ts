@@ -198,7 +198,7 @@ function createWorkspaceState() {
     ),
     activateSkill: vi.fn(async () => true),
     setSessionModel: vi.fn(async () => true),
-    normalizeDraftSessionModel: vi.fn((sessionId: string, model: string) => {
+    normalizeDraftSessionModel: vi.fn<(sessionId: string, model: string) => Promise<boolean>>((sessionId: string, model: string) => {
       rawState.sessions = rawState.sessions.map((session) =>
         session.id === sessionId ? { ...session, model } : session,
       );

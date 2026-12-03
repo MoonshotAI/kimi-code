@@ -360,13 +360,13 @@ describe('agent state frames', () => {
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
     Object.assign(clientApiMock, baseApi([], connection, handlersRef));
     const created = session('s_1');
-    clientApiMock.createSession = vi.fn(() => Promise.resolve(created));
-    clientApiMock.getSession = vi.fn(() => Promise.resolve(created));
-    clientApiMock.submitPrompt = vi.fn(() =>
-      Promise.resolve({ promptId: 'prompt-1', userMessageId: 'message-1' }),
+    clientApiMock.createSession = vi.fn<() => Promise<AppSession>>(() => Promise.resolve(created));
+    clientApiMock.getSession = vi.fn<() => Promise<AppSession>>(() => Promise.resolve(created));
+    clientApiMock.submitPrompt = vi.fn<() => Promise<{ promptId: string; userMessageId: string }>>(
+      () => Promise.resolve({ promptId: 'prompt-1', userMessageId: 'message-1' }),
     );
     let releaseWrite!: () => void;
-    clientApiMock.updateSession = vi.fn(
+    clientApiMock.updateSession = vi.fn<() => Promise<AppSession>>(
       () => new Promise((resolve) => { releaseWrite = () => { resolve(created); }; }),
     );
 
