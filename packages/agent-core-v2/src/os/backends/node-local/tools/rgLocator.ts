@@ -13,7 +13,12 @@ import { basename, dirname, join } from 'pathe';
 import { abortable } from '#/_base/utils/abort';
 import { ErrorCodes, Error2 } from '#/errors';
 import { LOCAL_ENVIRONMENT_ID, type Environment } from '#/environment/environment';
-import { getShareBinRgPath, isRemoteEnvironment, shareBinRgPath } from '#/environment/shareBinRg';
+import {
+  getShareBinRgPath,
+  isOpenHarmonyEnvironment,
+  isRemoteEnvironment,
+  shareBinRgPath,
+} from '#/environment/shareBinRg';
 import { hasOhosElfCodeSign, isElfBinary, selfSignOhosElf } from './ohosElfCodeSign';
 
 export { getShareBinRgPath } from '#/environment/shareBinRg';
@@ -261,24 +266,24 @@ export async function findExistingRg(
   return undefined;
 }
 
-let downloadPromise: Promise<RgResolution> | undefined;
+const rgDownloads = new Map<string, Promise<RgResolution>>();
 async function downloadRgWithLock(
   probe: RgProbe,
   shareDir: string,
   resolveRegion: (() => KimiRegion | undefined) | undefined,
 ): Promise<RgResolution> {
-  if (downloadPromise !== undefined) return downloadPromise;
-  downloadPromise = (async () => {
-    try {
-      const existing = await findExistingRg(probe, shareDir, true);
-      if (existing) return existing;
-      const binPath = await downloadAndInstallRg(shareDir, resolveRegion);
-      return { path: binPath, source: 'share-bin-downloaded' };
-    } finally {
-      downloadPromise = undefined;
-    }
-  })();
-  return downloadPromise;
+  const existingDownload = rgDownloads.get(shareDir);
+  if (existingDownload !== undefined) return existingDownload;
+  const pending = (async (): Promise<RgResolution> => {
+    const existing = await findExistingRg(probe, shareDir, true);
+    if (existing) return existing;
+    const binPath = await downloadAndInstallRg(shareDir, resolveRegion);
+    return { path: binPath, source: 'share-bin-downloaded' };
+  })().finally(() => {
+    rgDownloads.delete(shareDir);
+  });
+  rgDownloads.set(shareDir, pending);
+  return pending;
 }
 
 function getVendorRgPath(_binName: string): string | undefined {
@@ -589,7 +594,7 @@ export async function extractRgFromZip(archivePath: string, destination: string)
 export function rgUnavailableMessage(cause: unknown, environment?: Environment): string {
   const detail =
     cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : 'unknown error';
-  const isOhos = environment?.host?.osKind === 'openharmony';
+  const isOhos = isOpenHarmonyEnvironment(environment);
   const fixOptions = isOhos
     ? '  OpenHarmony: install the HNP package or download rg from https://atomgit.com/OpenHarmonyPCDeveloper/ohos-ripgrep'
     : `  macOS:   brew install ripgrep\n` +

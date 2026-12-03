@@ -326,11 +326,17 @@ describe('markRemoteRgExecutable', () => {
 
 describe('rgUnavailableMessage', () => {
   it('surfaces the underlying cause and install hints', () => {
-    const msg = rgUnavailableMessage(new Error('fetch failed'));
-    expect(msg).toContain('automatic bootstrap failed');
-    expect(msg).toContain('fetch failed');
-    expect(msg).toContain('brew install ripgrep');
-    expect(msg).toContain('https://github.com/BurntSushi/ripgrep');
+    const savedPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    try {
+      const msg = rgUnavailableMessage(new Error('fetch failed'));
+      expect(msg).toContain('automatic bootstrap failed');
+      expect(msg).toContain('fetch failed');
+      expect(msg).toContain('brew install ripgrep');
+      expect(msg).toContain('https://github.com/BurntSushi/ripgrep');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: savedPlatform });
+    }
   });
 
   it('handles non-Error causes (string, unknown)', () => {
@@ -338,6 +344,28 @@ describe('rgUnavailableMessage', () => {
     expect(a).toContain('boom');
     const b = rgUnavailableMessage(42);
     expect(b).toContain('unknown error');
+  });
+
+  it('shows OpenHarmony guidance on a local OpenHarmony host when environment or host info is omitted', () => {
+    const savedPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'openharmony' });
+    try {
+      const withoutEnv = rgUnavailableMessage(new Error('offline'));
+      expect(withoutEnv).toContain('OpenHarmony: install the HNP package');
+      expect(withoutEnv).toContain('unsigned binaries are self-signed automatically');
+
+      const localWithoutHost = new FakeEnvironment({ environmentId: 'local', generation: 'g1' });
+      Object.defineProperty(localWithoutHost, 'host', { value: undefined });
+      const withoutHost = rgUnavailableMessage(new Error('offline'), localWithoutHost);
+      expect(withoutHost).toContain('OpenHarmony: install the HNP package');
+      expect(withoutHost).toContain('unsigned binaries are self-signed automatically');
+
+      const remoteWithoutHost = new FakeEnvironment({ environmentId: 'ssh-remote', generation: 'g1' });
+      Object.defineProperty(remoteWithoutHost, 'host', { value: undefined });
+      expect(rgUnavailableMessage(new Error('offline'), remoteWithoutHost)).toContain('brew install ripgrep');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: savedPlatform });
+    }
   });
 });
 
@@ -478,6 +506,38 @@ describe('ensureRgPath download branch', () => {
     await expect(
       ensureRgPath(noRgProbe(), { shareDir: fakeShare, allowCachedFallback: true }),
     ).rejects.toThrow(/HTTP 499 Client Closed/);
+  });
+
+  it('does not share an in-flight download across different share directories', async () => {
+    const shareA = join(fakeShare, 'home-a');
+    const shareB = join(fakeShare, 'home-b');
+    mkdirSync(join(shareA, 'bin'), { recursive: true });
+    mkdirSync(join(shareB, 'bin'), { recursive: true });
+    const releaseA = deferred<{ ok: false; status: number; statusText: string; body: null }>();
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      if (fetchMock.mock.calls.length === 1) return releaseA.promise;
+      return { ok: false, status: 503, statusText: 'Unavailable B', body: null };
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const first = ensureRgPath(noRgProbe(), { shareDir: shareA, allowCachedFallback: true });
+    let second: Promise<unknown> | undefined;
+    try {
+      await vi.waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      });
+      second = expect(
+        ensureRgPath(noRgProbe(), { shareDir: shareB, allowCachedFallback: true }),
+      ).rejects.toThrow(/HTTP 503 Unavailable B/);
+
+      await vi.waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+      });
+      await second;
+    } finally {
+      releaseA.resolve({ ok: false, status: 502, statusText: 'Unavailable A', body: null });
+      await Promise.all([first.catch(() => {}), second?.catch(() => {})]);
+    }
   });
 
   it('surfaces HTTP failure (non-2xx response) with status + statusText', async () => {
