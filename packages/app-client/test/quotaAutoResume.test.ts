@@ -238,7 +238,7 @@ describe('createQuotaAutoResume', () => {
     expect(rig.submitResume).not.toHaveBeenCalled();
 
     await vi.advanceTimersByTimeAsync(1);
-    expect(rig.checkSessionReady).toHaveBeenCalledWith('s1', 't1');
+    expect(rig.checkSessionReady).toHaveBeenCalledWith('s1', 't1', expect.stringMatching(/^msg_[0-9a-f]{32}$/));
     expect(rig.submitResume).toHaveBeenCalledTimes(1);
     expect(rig.submitResume).toHaveBeenCalledWith('s1', {
       turnId: 't1',
@@ -596,6 +596,27 @@ describe('createQuotaAutoResume', () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const rig = controllerRig({
       usages: [quotaOk({}), quotaOk({ limit5h: { usedRatio: 1, resetAt } })],
+    });
+    rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await flushAsync();
+    expect(rig.getUsage).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_MIN_JITTER_MS + 10_000);
+    expect(rig.submitResume).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_FALLBACK_DELAYS_MS[0]);
+    expect(rig.getUsage).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    expect(rig.submitResume).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores monthCode-only usage payloads and keeps polling for real quota windows', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const rig = controllerRig({
+      usages: [
+        quotaOk({ monthCode: { usedRatio: 0.1, resetAt } }),
+        quotaOk({ monthCode: { usedRatio: 1, resetAt }, limit5h: { usedRatio: 1, resetAt } }),
+      ],
     });
     rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
     await flushAsync();
@@ -2583,6 +2604,76 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(
       h.warningsStore.warnings.some((notice) => notice.title === 'conversation.quotaAutoResumeFailedTitle'),
     ).toBe(true);
+  });
+
+  it('cancels auto-resume when an earlier attempt from this client already recorded a blocked turn', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+    const baseGetAgentTurns = h.getAgentTurns.getMockImplementation()!;
+    const earlierPromptId = stablePromptId('kimi-quota-auto-resume:s1:t1');
+    h.getAgentTurns.mockImplementation(async (sid: string) => {
+      const base = await baseGetAgentTurns(sid);
+      return {
+        turns: [
+          ...base.turns,
+          {
+            turn_id: 't-earlier-blocked',
+            ordinal: 1,
+            kind: 'agent' as const,
+            status: 'ended' as const,
+            outcome: 'failed' as const,
+            end_reason: 'blocked' as const,
+            started_at: new Date(BASE_MS + 30 * 60 * 1000).toISOString(),
+            ended_at: new Date(BASE_MS + 30 * 60 * 1000 + 50).toISOString(),
+            steps: [],
+            items: [openerItem(earlierPromptId)],
+          },
+        ],
+        has_more: false,
+      };
+    });
+    h.startLiveTurn('s1', 't1');
+    h.failLiveTurn('s1', 't1');
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it('ignores another client hook-blocked turn when checking the latest failed turn', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+    const baseGetAgentTurns = h.getAgentTurns.getMockImplementation()!;
+    h.getAgentTurns.mockImplementation(async (sid: string) => {
+      const base = await baseGetAgentTurns(sid);
+      return {
+        turns: [
+          ...base.turns,
+          {
+            turn_id: 't-other-blocked',
+            ordinal: 1,
+            kind: 'agent' as const,
+            status: 'ended' as const,
+            outcome: 'failed' as const,
+            end_reason: 'blocked' as const,
+            started_at: new Date(BASE_MS + 30 * 60 * 1000).toISOString(),
+            ended_at: new Date(BASE_MS + 30 * 60 * 1000 + 50).toISOString(),
+            steps: [],
+            items: [openerItem('msg_otherclientblocked00000000000000')],
+          },
+        ],
+        has_more: false,
+      };
+    });
+    h.startLiveTurn('s1', 't1');
+    h.failLiveTurn('s1', 't1');
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
   });
 
   it('recovers on retry with a fresh prompt id after a transient hook block', async () => {

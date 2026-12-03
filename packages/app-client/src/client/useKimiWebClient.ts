@@ -964,7 +964,7 @@ async function hasQuotaResumeIdentityChanged(sessionId: string, failedTurnId: st
   );
 }
 
-async function canAutoResumeSession(sessionId: string, failedTurnId: string): Promise<boolean> {
+async function canAutoResumeSession(sessionId: string, failedTurnId: string, promptId: string): Promise<boolean> {
   if (sessionBusyForAutoResume(sessionId)) return false;
   if (await hasQuotaResumeIdentityChanged(sessionId, failedTurnId)) return false;
   if (!(await isManagedKimiSessionOnOwningHost(sessionId))) return false;
@@ -979,7 +979,7 @@ async function canAutoResumeSession(sessionId: string, failedTurnId: string): Pr
   });
   if (sessionBusyForAutoResume(sessionId)) return false;
   if (!(await isManagedKimiSessionOnOwningHost(sessionId))) return false;
-  const latest = page.turns.findLast((turn) => !isBlockedAutoResumeTurn(turn));
+  const latest = page.turns.findLast((turn) => !isBlockedAutoResumeTurn(turn) || turnOpenerHasPrompt(turn, promptId));
   return latest?.turn_id === failedTurnId && latest.status === 'ended' && latest.outcome === 'failed';
 }
 

@@ -1,6 +1,6 @@
 import { isDaemonApiError, type ManagedQuotaResult, type QuotaEntry } from '@moonshot-ai/app-core/api';
 import type { ConversationError } from '@moonshot-ai/app-core/conversation';
-import { STORAGE_KEYS, safeGetJson, safeGetString, safeRemove, safeSetJson } from '@moonshot-ai/app-core/lib';
+import { STORAGE_KEYS, quotaUsageRows, safeGetJson, safeGetString, safeRemove, safeSetJson } from '@moonshot-ai/app-core/lib';
 import { newPromptId, stablePromptId } from './promptId';
 
 export const QUOTA_AUTO_RESUME_MAX_WAIT_MS = 24 * 60 * 60 * 1000;
@@ -22,7 +22,7 @@ export interface QuotaAutoResumeHost {
   enabled: () => boolean;
   isManagedKimiSession: (sessionId: string) => boolean | Promise<boolean>;
   getUsage: (sessionId: string) => Promise<ManagedQuotaResult>;
-  checkSessionReady: (sessionId: string, failedTurnId: string) => Promise<boolean>;
+  checkSessionReady: (sessionId: string, failedTurnId: string, promptId: string) => Promise<boolean>;
   confirmSessionResumed?: (sessionId: string, failedTurnId: string, promptId: string) => Promise<boolean>;
   submitResume: (
     sessionId: string,
@@ -80,8 +80,7 @@ export function isManagedQuotaError(error: ManagedQuotaErrorLike | null | undefi
 
 function knownWindows(usage: ManagedQuotaResult): readonly QuotaEntry[] | null {
   if (usage.kind !== 'ok') return null;
-  const { limit5h, limit7d, monthTotal, monthCode } = usage.quota.usages;
-  return [limit5h, limit7d, monthTotal, monthCode].filter((entry): entry is QuotaEntry => entry !== undefined);
+  return quotaUsageRows(usage.quota).map((row) => row.entry);
 }
 
 function parseResetMs(resetAt: string | undefined): number | null {
@@ -609,7 +608,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
           return;
         }
         if (task.cancelled || !host.enabled()) return;
-        const ready = await host.checkSessionReady(task.sessionId, task.failedTurnId);
+        const ready = await host.checkSessionReady(task.sessionId, task.failedTurnId, task.promptId);
         if (task.cancelled || !host.enabled()) return;
         if (!ready) {
           if (
@@ -646,7 +645,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
               isCancelled: () => !stillEligible(),
               recheckReady: async () => {
                 if (!stillEligible()) return false;
-                if (!(await host.checkSessionReady(task.sessionId, task.failedTurnId))) return false;
+                if (!(await host.checkSessionReady(task.sessionId, task.failedTurnId, task.promptId))) return false;
                 return stillEligible();
               },
             },
