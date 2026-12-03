@@ -10,7 +10,7 @@ export type Surface = (typeof SURFACES)[number];
 
 export type Platform = 'darwin' | 'linux' | 'win32';
 
-export const VARIANTS = { 'kitty-keyboard': 'tui', fullscreen: 'tui', 'bare-editor': 'acp' } as const satisfies Readonly<Record<string, Surface>>;
+export const VARIANTS = { 'kitty-keyboard': 'tui', regular: 'tui', 'bare-editor': 'acp' } as const satisfies Readonly<Record<string, Surface>>;
 
 export type Variant = keyof typeof VARIANTS;
 
