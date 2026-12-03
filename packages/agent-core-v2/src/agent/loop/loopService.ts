@@ -26,6 +26,7 @@ import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTok
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolSelectService } from '#/agent/toolSelect/toolSelect';
 import { isMergedReadTool, mergedReadBaseline } from '#/agent/tools/os/read/mergedDefinition';
+import { READ_TOOL_NAME } from '#/agent/tools/os/read/read';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { systemReminderContent } from '#/features/reminder/systemReminder';
 
@@ -320,7 +321,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this._register(
       this.reminder.register('read_media_merged_change', ({ lastInjection }) => {
         const frozen = this.frozenBaselineTools();
-        if (frozen === undefined || !frozen.some((tool) => tool.name === 'Read')) return undefined;
+        if (frozen === undefined || !frozen.some((tool) => tool.name === READ_TOOL_NAME)) return undefined;
         const merged = this.wantsMergedReadTools();
         if (merged === frozen.some(isMergedReadTool)) return undefined;
         const content =

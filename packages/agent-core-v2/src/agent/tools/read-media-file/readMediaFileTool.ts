@@ -236,7 +236,7 @@ export async function readMediaFileContent(
   args: ReadMediaFileInput,
   source: FileReadSource,
   attachmentStore: ISessionMediaStore,
-  options: ReadMediaFileContentOptions = {},
+  options: ReadMediaFileContentOptions,
 ): Promise<ExecutableToolResult> {
   if (!args.path) {
     return { isError: true, output: 'File path cannot be empty.' };

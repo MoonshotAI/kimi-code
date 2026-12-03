@@ -122,6 +122,22 @@ function createReadTool(
   );
 }
 
+function createMergedReadTool(fs: IHostFileSystem, put: ISessionMediaStore['put']): ReadTool {
+  return createReadTool(
+    fs,
+    createTestEnv(),
+    PERMISSIVE_WORKSPACE,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { put } as unknown as ISessionMediaStore,
+    true,
+  );
+}
+
 function createSpiedFs(content: string) {
   const bytes = Buffer.from(content, 'utf8');
   const readBytes = vi.fn(async (_path: string, n?: number) =>
@@ -900,19 +916,7 @@ describe('ReadTool', () => {
       '/tmp/note.txt': { bytes: Buffer.from('hello\n') },
     });
     const put = vi.fn(async () => 'kimi-file://f_merged');
-    const tool = createReadTool(
-      fs,
-      createTestEnv(),
-      PERMISSIVE_WORKSPACE,
-      undefined,
-      undefined,
-      stubProfileService({ image_in: true, video_in: true }),
-      undefined,
-      undefined,
-      undefined,
-      { put } as unknown as ISessionMediaStore,
-      true,
-    );
+    const tool = createMergedReadTool(fs, put);
 
     const result = await execute(tool, { path: '/tmp/sample.png' });
     expect(result.isError).not.toBe(true);
@@ -935,23 +939,13 @@ describe('ReadTool', () => {
       '/tmp/sample.png': { bytes: pngHeader },
     });
     const put = vi.fn(async () => 'kimi-file://f_merged');
-    const tool = createReadTool(
-      fs,
-      createTestEnv(),
-      PERMISSIVE_WORKSPACE,
-      undefined,
-      undefined,
-      stubProfileService({ image_in: true, video_in: true }),
-      undefined,
-      undefined,
-      undefined,
-      { put } as unknown as ISessionMediaStore,
-      true,
-    );
+    const tool = createMergedReadTool(fs, put);
     const controller = new AbortController();
     controller.abort();
 
-    await expect(execute(tool, { path: '/tmp/sample.png' }, controller.signal)).rejects.toThrow();
+    const error = await execute(tool, { path: '/tmp/sample.png' }, controller.signal).catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).name).toBe('AbortError');
     expect(put).not.toHaveBeenCalled();
   });
 
@@ -963,19 +957,7 @@ describe('ReadTool', () => {
       '/tmp/clip.mov': { bytes: quicktimeMoovBytes },
     });
     const put = vi.fn(async () => 'kimi-file://f_video');
-    const tool = createReadTool(
-      fs,
-      createTestEnv(),
-      PERMISSIVE_WORKSPACE,
-      undefined,
-      undefined,
-      stubProfileService({ image_in: true, video_in: true }),
-      undefined,
-      undefined,
-      undefined,
-      { put } as unknown as ISessionMediaStore,
-      true,
-    );
+    const tool = createMergedReadTool(fs, put);
 
     const mpegResult = await execute(tool, { path: '/tmp/clip.mpg' });
     expect(mpegResult.isError).not.toBe(true);

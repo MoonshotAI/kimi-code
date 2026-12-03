@@ -899,7 +899,7 @@ describe('Agent tool description', () => {
     expect(description).toContain('ReadMediaFile');
   });
 
-  it('omits ReadMediaFile from subagent types when read_media_merged is enabled', () => {
+  it('omits ReadMediaFile from subagent types in a new session with read_media_merged enabled', () => {
     ctx = createTestAgent(
       {
         initialConfig: {

@@ -955,6 +955,7 @@ describe('AgentMediaToolsRegistrar', () => {
       recordingTelemetry([]),
       new AgentStateService(),
       attachmentStore ?? testMediaStore(),
+      undefined,
     );
     const bindModel = (alias: string, caps: ModelCapability | undefined): void => {
       state.alias = alias;

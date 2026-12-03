@@ -40,11 +40,12 @@ import { detectTextEncoding, type UtfTextEncoding } from '#/_base/text/encoding'
 import { renderPrompt } from '#/_base/utils/render-prompt';
 import {
   IReadTool,
+  READ_TOOL_NAME,
   ReadInputSchema,
   TRANSCODE_MAX_BYTES,
   type ReadInput,
 } from './read';
-import { resolveReadLimits } from './mergedDefinition';
+import { resolveReadLimits } from './configSection';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
@@ -74,6 +75,7 @@ interface ReadRequest {
   readonly detectedEncoding?: UtfTextEncoding;
   readonly lossyDecoding: boolean;
   readonly eventLog: boolean;
+  readonly mediaMerged: boolean;
 }
 
 interface ReadPage {
@@ -195,7 +197,7 @@ async function* decodedLines(lines: readonly string[]): AsyncGenerator<string> {
   yield* lines;
 }
 
-function notReadableFileOutput(path: string, mediaMerged = false): string {
+function notReadableFileOutput(path: string, mediaMerged: boolean): string {
   return mediaMerged
     ? `"${path}" is not a supported text, image, or video file.`
     : `"${path}" is not readable as UTF-8 text. Only text files can be read.`;
@@ -211,7 +213,7 @@ function notUtf8DecodableFileOutput(path: string): string {
 
 export class ReadTool implements IReadTool {
   declare readonly _serviceBrand: undefined;
-  readonly name = 'Read' as const;
+  readonly name = READ_TOOL_NAME;
   get description(): string {
     const limits = resolveReadLimits(this.config);
     return renderPrompt(readDescriptionTemplate, {
@@ -417,7 +419,7 @@ export class ReadTool implements IReadTool {
       } else if (fileType.kind === 'unknown') {
         return {
           isError: true,
-          output: notReadableFileOutput(args.path, this.profile.isReadMediaMerged()),
+          output: notReadableFileOutput(args.path, merged),
         };
       } else {
         readLines = () => source.readLines();
@@ -432,6 +434,7 @@ export class ReadTool implements IReadTool {
         detectedEncoding,
         lossyDecoding,
         eventLog,
+        mediaMerged: merged,
       };
       const lineOffset = args.line_offset ?? 1;
       if (lineOffset >= 0) return await this.readForward(readLines(), request);
@@ -473,7 +476,7 @@ export class ReadTool implements IReadTool {
 
     for await (const rawLine of lines) {
       if (containsNulByte(rawLine)) {
-        return { isError: true, output: notReadableFileOutput(args.path, this.profile.isReadMediaMerged()) };
+        return { isError: true, output: notReadableFileOutput(args.path, request.mediaMerged) };
       }
       currentLineNo += 1;
       updateLineEndingFlags(flags, rawLine);
@@ -694,7 +697,7 @@ export class ReadTool implements IReadTool {
     let totalLines = 0;
     for await (const rawLine of readLines()) {
       if (containsNulByte(rawLine)) {
-        return { isError: true, output: notReadableFileOutput(args.path, this.profile.isReadMediaMerged()) };
+        return { isError: true, output: notReadableFileOutput(args.path, request.mediaMerged) };
       }
       totalLines += 1;
       updateLineEndingFlags(flags, rawLine);
@@ -711,7 +714,7 @@ export class ReadTool implements IReadTool {
         if (currentLine > rangeEnd) break;
         if (currentLine < rangeStart) continue;
         if (containsNulByte(rawLine)) {
-          return { isError: true, output: notReadableFileOutput(args.path, this.profile.isReadMediaMerged()) };
+          return { isError: true, output: notReadableFileOutput(args.path, request.mediaMerged) };
         }
         retainLine(rawLine, currentLine);
       }
