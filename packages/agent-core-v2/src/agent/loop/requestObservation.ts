@@ -296,16 +296,17 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
       return;
     }
     if (event.reason !== 'recovery') return;
+    const rawProviderError = event.providerError !== undefined ? { error: event.providerError } : undefined;
     const genericMediaBadRequest =
       event.strategy === 'media-degrade' &&
       event.action === 'stripped' &&
-      isGenericMediaBadRequest(event.error, event.rawError);
+      isGenericMediaBadRequest(event.error, rawProviderError);
     if (genericMediaBadRequest) {
       observation.media.genericMediaBadRequest = true;
       observation.media.rejectedMediaMessages = observation.recorded?.messages ?? request.messages;
     }
     if (event.strategy === MEDIA_UPLOAD_FAILED) {
-      observation.media.inlineOnlyFallback = isGenericMediaBadRequest(event.error, event.rawError);
+      observation.media.inlineOnlyFallback = isGenericMediaBadRequest(event.error, rawProviderError);
     } else if (event.strategy === 'media-degrade') {
       observation.media.inlineOnlyFallback = false;
     }

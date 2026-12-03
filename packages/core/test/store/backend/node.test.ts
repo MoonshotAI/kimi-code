@@ -159,3 +159,46 @@ describe('FileStorageService — mtime', () => {
     expect(await svc.mtime('scope', 'k.json')).toBeUndefined();
   });
 });
+
+describe('FileStorageService — scope containment', () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'fss-scope-'));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('allows nested keys inside a scope and the scope root for an empty key', async () => {
+    const svc = new FileStorageService(dir);
+    await svc.write('sessions/s1/blobs', 'meta/f_1.json', encoder.encode('{}'));
+    expect(new TextDecoder().decode(await svc.read('sessions/s1/blobs', 'meta/f_1.json'))).toBe('{}');
+    expect(svc.pathFor('sessions/s1/blobs', 'meta/f_1.json')).toBe(join(dir, 'sessions/s1/blobs/meta/f_1.json'));
+    expect(svc.pathFor('sessions', '')).toBe(join(dir, 'sessions'));
+  });
+
+  it('refuses keys and scopes that escape their root', async () => {
+    await mkdir(join(dir, 'blobs'), { recursive: true });
+    await writeFile(join(dir, 'secret.bin'), 'top-secret');
+    const svc = new FileStorageService(dir);
+
+    expect(svc.pathFor('blobs', '../secret.bin')).toBeUndefined();
+    expect(svc.pathFor('blobs', '../../../../etc/passwd')).toBeUndefined();
+    expect(svc.pathFor('blobs', join(dir, 'secret.bin'))).toBeUndefined();
+    expect(svc.pathFor('../outside', 'x')).toBeUndefined();
+    expect(await svc.read('blobs', '../secret.bin')).toBeUndefined();
+    expect(await svc.size('blobs', '../secret.bin')).toBeUndefined();
+    expect(svc.sizeSync('blobs', '../secret.bin')).toBeUndefined();
+    expect(await svc.mtime('blobs', '../secret.bin')).toBeUndefined();
+    expect(await svc.list('../outside')).toEqual([]);
+    const streamed: Uint8Array[] = [];
+    for await (const chunk of svc.readStream('blobs', '../secret.bin')) streamed.push(chunk);
+    expect(streamed).toEqual([]);
+    await expect(svc.write('blobs', '../pwned.bin', encoder.encode('x'))).rejects.toThrow('escapes scope');
+    await expect(svc.append('blobs', '../secret.bin', encoder.encode('x'))).rejects.toThrow('escapes scope');
+    await svc.delete('blobs', '../secret.bin');
+    expect(new TextDecoder().decode(await svc.read('.', 'secret.bin'))).toBe('top-secret');
+  });
+});

@@ -7,7 +7,13 @@ import {
 } from '#/llm/message';
 import { isAbortError, toLlmErrorMessage } from '#/llm/protocol/errors';
 import type { LlmRequest } from '#/llm/request';
-import type { LlmOutcome, LlmRunEvent, LlmRunRequested, LlmRunStarted } from '#/llm/response';
+import type {
+  LlmOutcome,
+  LlmProviderErrorDetails,
+  LlmRunEvent,
+  LlmRunRequested,
+  LlmRunStarted,
+} from '#/llm/response';
 import { sha256Hex } from '#/utils/hash';
 import { log } from '#/utils/log';
 
@@ -84,6 +90,18 @@ export function createLlmRequesterExecution(): LlmRequesterExecution {
 function listOf<T>(value: LlmPolicyList<T> | undefined): readonly T[] {
   if (value === undefined) return [];
   return typeof value === 'function' ? value() : value;
+}
+
+function providerErrorDetailsOf(rawError: unknown): LlmProviderErrorDetails | undefined {
+  if (typeof rawError !== 'object' || rawError === null) return undefined;
+  const body = (rawError as { error?: unknown }).error;
+  if (typeof body !== 'object' || body === null) return undefined;
+  const { param, code } = body as { param?: unknown; code?: unknown };
+  const details: { param?: string; code?: string } = {
+    ...(typeof param === 'string' ? { param } : {}),
+    ...(typeof code === 'string' ? { code } : {}),
+  };
+  return details.param !== undefined || details.code !== undefined ? details : undefined;
 }
 
 function delay(ms: number, signal: AbortSignal): Promise<boolean> {
@@ -353,13 +371,14 @@ async function runAttempts(
       ledger.record(proposal);
       recoveries.record(request, proposal);
       attempt = 1;
+      const providerError = providerErrorDetailsOf(result.rawError);
       const retry: LlmRunEvent = {
         ...attemptFields,
         type: 'llm.retry',
         reason: 'recovery',
         strategy: proposal.strategy,
         action: proposal.action,
-        rawError: result.rawError,
+        ...(providerError !== undefined ? { providerError } : {}),
       };
       log.info({ ...retry }, 'llm event');
       onEvent?.(retry);

@@ -55,6 +55,7 @@ import type { LlmOutcome, LlmRunEvent } from '@moonshot-ai/core/llm/response';
 import type { Protocol } from '#/provider-catalog/protocol/protocol';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
+import { BlobStoreService } from '#/persistence/backends/node-fs/blobStoreService';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { IBlobStore } from '#/persistence/interface/blobStore';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
@@ -2647,6 +2648,57 @@ describe('AgentMediaResolverService restored and rejected media', () => {
     await serviceWith(blobs).persistRejectedMedia(messages, resolution.model);
     const rejected = await resolveMedia(serviceWith(blobs), messages, resolution);
     expect(firstPart(rejected)).toEqual({ type: 'text', text: mediaPlaceholderText('audio', 'stripped') });
+  });
+
+  it('refuses to hydrate path-traversing blobref media outside the blob scope', async () => {
+    const blobs = new BlobStoreService(new FileStorageService(sessionDir));
+    await writeFile(join(sessionDir, 'secret.wav'), Buffer.from('RIFFsecret-audio-bytes'));
+    const service = serviceWith(blobs);
+    const resolution = requester({ audioIn: true, protocol: 'anthropic' });
+
+    const audio = await resolveMedia(service, [
+      { role: 'user', content: [{ type: 'audio_url', audioUrl: { url: 'blobref:audio/wav;../secret.wav' } }] },
+    ], resolution);
+    expect(firstPart(audio)).toEqual({ type: 'text', text: mediaPlaceholderText('audio', 'unavailable') });
+
+    const visual = await resolveMedia(service, [
+      imageMessage('blobref:image/png;../secret.wav'),
+      videoMessage('blobref:video/mp4;../secret.wav'),
+    ], resolution);
+    expect(visual[0]!.content[0]).toEqual({ type: 'text', text: IMAGE_UNAVAILABLE_TEXT });
+    expect(visual[1]!.content[0]).toEqual({ type: 'text', text: VIDEO_UNAVAILABLE_TEXT });
+  });
+
+  it('skips rejection marker reads and writes while credential resolution fails instead of using no-key', async () => {
+    const blobs = blobStore();
+    const failing = requester({
+      credentialProvider: {
+        resolve: async () => {
+          throw new Error('token refresh temporarily unavailable');
+        },
+      },
+    });
+    const messages = [imageMessage(PNG_DATA_URL)];
+
+    const putSpy = vi.spyOn(blobs, 'put');
+    const hasSpy = vi.spyOn(blobs, 'has');
+    await serviceWith(blobs).persistRejectedMedia(messages, failing.model);
+    const duringOutage = await resolveMedia(serviceWith(blobs), messages, failing);
+    expect(firstPart(duringOutage)).toEqual({ type: 'image_url', imageUrl: { url: PNG_DATA_URL } });
+    expect(putSpy).not.toHaveBeenCalled();
+    expect(hasSpy).not.toHaveBeenCalled();
+
+    const noKey = requester({});
+    await serviceWith(blobs).persistRejectedMedia(messages, noKey.model);
+    const stillUnscoped = await resolveMedia(serviceWith(blobs), messages, failing);
+    expect(firstPart(stillUnscoped)).toEqual({ type: 'image_url', imageUrl: { url: PNG_DATA_URL } });
+
+    const recovered = requester({
+      credentialProvider: createStaticCredentialProvider('sk-account-a'),
+    });
+    await serviceWith(blobs).persistRejectedMedia(messages, recovered.model);
+    const scoped = await resolveMedia(serviceWith(blobs), messages, recovered);
+    expect(firstPart(scoped)).toEqual({ type: 'text', text: mediaPlaceholderText('image', 'stripped') });
   });
 
   it('persists multi-media generic-400 rejections as a cohort without blacklisting individual siblings', async () => {

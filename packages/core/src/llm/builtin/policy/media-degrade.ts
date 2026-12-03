@@ -145,6 +145,8 @@ const NON_MEDIA_BAD_REQUEST_MESSAGE_PATTERNS = [
 
 const NON_MEDIA_MODEL_STATUS_MESSAGE_PATTERN =
   /\bmodel\b[\s\S]*\b(?:not found|does not exist|unsupported|invalid|no access|not supported|deprecated)|\b(?:invalid|unsupported)\s+model\b/i;
+const NON_MEDIA_AUTH_MESSAGE_PATTERN =
+  /\b(?:invalid|incorrect|missing|expired|revoked)[\s_-]*(?:api[\s_-]?key|access[\s_-]?token|bearer[\s_-]?token|token|credential)s?\b|\b(?:authentication|authorization)[\s_-]*(?:failed|error|required|missing)\b|\b(?:unauthenticated|unauthorized|forbidden|permission denied|access denied)\b|\b(?:insufficient[\s_-]*(?:quota|balance)|quota[\s_-]*exceeded|exceeded[\s\S]*\bquota)\b/i;
 const UNSUPPORTED_PARAMETER_MESSAGE_PATTERN = /\bunsupported\s+(?:sampling|parameter|option|field)\b/i;
 const MEDIA_FIELD_PATTERN =
   /\b(?:image|video|audio|media|file)(?:_url|_data|s)?\b|\b(?:inline_data|input_image|input_audio|input_video)\b/i;
@@ -170,7 +172,8 @@ export function isGenericMediaBadRequest(error: LlmErrorMessage, rawError?: unkn
   if (
     (NON_MEDIA_BAD_REQUEST_MESSAGE_PATTERNS.some((pattern) => pattern.test(error.message)) ||
       UNSUPPORTED_PARAMETER_MESSAGE_PATTERN.test(error.message) ||
-      NON_MEDIA_MODEL_STATUS_MESSAGE_PATTERN.test(error.message)) &&
+      NON_MEDIA_MODEL_STATUS_MESSAGE_PATTERN.test(error.message) ||
+      NON_MEDIA_AUTH_MESSAGE_PATTERN.test(error.message)) &&
     !namesMediaField(error.message, rawError)
   ) {
     return false;

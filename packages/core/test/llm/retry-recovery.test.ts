@@ -269,6 +269,57 @@ describe('LLM media recovery', () => {
     }));
   });
 
+  it('keeps circular or credential-bearing raw errors out of public recovery events', async () => {
+    let attempts = 0;
+    const circular: Record<string, unknown> = {
+      message: 'Unsupported parameter',
+      param: 'messages[0].content[0].image_url',
+      code: 'invalid_request_error',
+      headers: { authorization: 'Bearer super-secret-token' },
+    };
+    circular['self'] = circular;
+    const rawError = Object.assign(new Error('Unsupported parameter'), { error: circular });
+    const protocol = protocolWith({
+      sendStream: async () => {
+        attempts += 1;
+        if (attempts > 1) return { body: asyncChunks(successfulChunks()) };
+        throw rawError;
+      },
+      decodeError: (): LlmRemoteErrorMessage => ({
+        kind: 'status',
+        message: 'Unsupported parameter',
+        statusCode: 400,
+        ...NULL_STATUS,
+        retryable: false,
+      }),
+    });
+
+    const { outcome, events } = await runGenerate(protocol, {
+      module: testModule({
+        messages: [{
+          role: 'user',
+          content: [{ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA' } }],
+        }],
+      }),
+      maxAttemptsPerStep: 1,
+      recoveries: [createMediaDegradeRecovery()],
+    });
+
+    expect(doneOutcome(outcome).message.content).toEqual([{ type: 'text', text: 'recovered' }]);
+    const recovery = events.find((event) => event.type === 'llm.retry' && event.reason === 'recovery');
+    expect(recovery).toMatchObject({
+      strategy: 'media-degrade',
+      action: 'stripped',
+      providerError: {
+        param: 'messages[0].content[0].image_url',
+        code: 'invalid_request_error',
+      },
+    });
+    const serialized = JSON.stringify(events);
+    expect(serialized).not.toContain('super-secret-token');
+    expect(serialized).not.toContain('"rawError"');
+  });
+
   it('degrades then strips media across request_too_large failures before failing', async () => {
     let attempts = 0;
     const protocol = protocolWith({

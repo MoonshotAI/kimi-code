@@ -368,6 +368,12 @@ describe('LLM retry boundaries', () => {
     { status: 400, message: 'Invalid model: missing-model', type: 'invalid_request_error', code: 'invalid_model' },
     { status: 400, message: "Unsupported model 'missing-model'", type: 'invalid_request_error' },
     { status: 400, message: 'maximum context length exceeded for this model', type: 'invalid_request_error' },
+    { status: 400, message: 'Invalid API key provided', type: 'invalid_request_error' },
+    { status: 400, message: 'Incorrect API key provided: sk-****', type: 'invalid_request_error' },
+    { status: 400, message: 'authentication failed', type: 'invalid_request_error' },
+    { status: 400, message: 'permission denied', type: 'invalid_request_error' },
+    { status: 400, message: 'insufficient quota', type: 'invalid_request_error' },
+    { status: 400, message: 'You exceeded your current quota, please check your plan and billing details.', type: 'invalid_request_error' },
   ])('keeps media untouched on $status $message', async ({ status, message, type, ...rest }) => {
     server().llm.on(
       { predicate: () => true },
@@ -461,7 +467,7 @@ describe('LLM retry boundaries', () => {
     })).toBe(false);
   });
 
-  it('strips tool-result media and keeps the raw provider error on the recovery event', async () => {
+  it('strips tool-result media and keeps only sanitized provider error details on the recovery event', async () => {
     let sends = 0;
     server().llm.on(
       { predicate: () => true },
@@ -507,9 +513,15 @@ describe('LLM retry boundaries', () => {
     if (recovery?.type !== 'llm.retry' || recovery.reason !== 'recovery') {
       throw new Error('expected a recovery retry event');
     }
-    expect(recovery).toMatchObject({ strategy: 'media-degrade', action: 'stripped' });
+    expect(recovery).toMatchObject({
+      strategy: 'media-degrade',
+      action: 'stripped',
+      providerError: { param: 'messages[0].content[0].image_url' },
+    });
+    expect('rawError' in recovery).toBe(false);
     expect(isGenericMediaBadRequest(recovery.error)).toBe(false);
-    expect(isGenericMediaBadRequest(recovery.error, recovery.rawError)).toBe(true);
+    expect(isGenericMediaBadRequest(recovery.error, { error: recovery.providerError })).toBe(true);
+    expect(() => JSON.stringify(result.events)).not.toThrow();
   });
 
   it('as a user, I want oversized requests to drop only older media and send the degraded placeholder text', async () => {

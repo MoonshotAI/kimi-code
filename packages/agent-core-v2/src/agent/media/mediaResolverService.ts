@@ -28,7 +28,12 @@ import {
 } from '@moonshot-ai/core/llm/message';
 import { headerValue } from '@moonshot-ai/core/llm/endpoint';
 import { inlineMediaOf, mediaFileIdOf, mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
-import { capabilityAccepts, MediaUploadFailedError, type LlmRequest } from '@moonshot-ai/core/llm/request';
+import {
+  capabilityAccepts,
+  MediaUploadFailedError,
+  type LlmCredential,
+  type LlmRequest,
+} from '@moonshot-ai/core/llm/request';
 import { requestModelOf, type RequestModel } from '#/provider-catalog/requester';
 import { runWithCredentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import {
@@ -424,6 +429,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     }
     if (fingerprints.length === 0) return;
     const scope = await mediaRejectionScopeFor(model);
+    if (scope === undefined) return;
     const sorted = [...fingerprints].toSorted();
     const key = rejectedCohortKey(scope, sorted);
     if (this.rejectedMedia.has(key)) return;
@@ -450,6 +456,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     const rejected = new Map<string, number>();
     if (occurrences.length === 0) return rejected;
     const scope = await mediaRejectionScopeFor(model);
+    if (scope === undefined) return rejected;
     const fingerprints = new Map<string, string>();
     await Promise.all([...uniqueParts].map(async ([key, { part, position }]) => {
       const fingerprint = mediaFingerprintOf(part, position);
@@ -1076,9 +1083,16 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   }
 }
 
-async function accountHashFor(model: RequestModel): Promise<string> {
+async function accountHashFor(model: RequestModel): Promise<string | undefined> {
+  let credential: LlmCredential | undefined;
+  if (model.endpoint.credentials !== undefined) {
+    try {
+      credential = await model.endpoint.credentials.resolve();
+    } catch {
+      return undefined;
+    }
+  }
   let identity: string | undefined;
-  const credential = await Promise.resolve(model.endpoint.credentials?.resolve()).catch(() => undefined);
   const authorization =
     (credential?.headers !== undefined ? headerValue(credential.headers, 'authorization') : undefined) ??
     (model.endpoint.headers !== undefined ? headerValue(model.endpoint.headers, 'authorization') : undefined);
@@ -1091,13 +1105,15 @@ async function accountHashFor(model: RequestModel): Promise<string> {
   return createHash('sha256').update(identity).digest('hex').slice(0, 16);
 }
 
-async function mediaRejectionScopeFor(model: RequestModel): Promise<string> {
+async function mediaRejectionScopeFor(model: RequestModel): Promise<string | undefined> {
+  const accountHash = await accountHashFor(model);
+  if (accountHash === undefined) return undefined;
   return [
     model.providerType ?? model.protocol,
     model.protocol,
     model.spec.name,
     model.endpoint.baseUrl ?? '',
-    await accountHashFor(model),
+    accountHash,
   ].join('\0');
 }
 

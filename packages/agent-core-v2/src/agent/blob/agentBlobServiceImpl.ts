@@ -13,6 +13,7 @@ import { ByteLruCache } from './byteLruCache';
 const DEFAULT_THRESHOLD = 4096;
 const DEFAULT_MAX_CACHE_SIZE = 50 * 1024 * 1024;
 const DATA_URI_HEADER_RE = /^data:([^;]+);base64,/;
+const BLOBREF_HASH_RE = /^[0-9a-f]{64}$/;
 
 export class AgentBlobServiceImpl implements IAgentBlobService {
   declare readonly _serviceBrand: undefined;
@@ -171,9 +172,9 @@ function parseBlobRef(url: string): { mimeType: string; hash: string } | undefin
   if (!url.startsWith(BLOBREF_PROTOCOL)) return undefined;
   const rest = url.slice(BLOBREF_PROTOCOL.length);
   const semiIdx = rest.indexOf(';');
-  if (semiIdx === -1) return undefined;
+  if (semiIdx <= 0) return undefined;
   const hash = rest.slice(semiIdx + 1);
-  if (hash.length === 0) return undefined;
+  if (!BLOBREF_HASH_RE.test(hash)) return undefined;
   return { mimeType: rest.slice(0, semiIdx), hash };
 }
 
