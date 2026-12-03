@@ -19,10 +19,12 @@ import {
   setModelsDevUpstreamForTest,
 } from '@moonshot-ai/agent-core-v2/app/kosongConfig/modelsDevUpstream';
 import { getLiveSessionById } from '@moonshot-ai/agent-core-v2/app/sessionManager/sessionLookup';
+import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import { IAgentLifecycleService } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
 import { IEventBus } from '@moonshot-ai/agent-core-v2';
 import { ToolResultEvent } from '@moonshot-ai/agent-core-v2';
 import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 
 import type { Klient } from '../../src/index.js';
 import type { TestEngine } from './engine.js';
@@ -733,6 +735,49 @@ export function defineKlientConformance(
         expect(second === undefined || typeof second.turn_id === 'number').toBe(true);
       } finally {
         await target.klient.session(created.id).close();
+      }
+    });
+
+    it('returns the same busy error on every transport when a prompt opts out of queueing', async () => {
+      const created = await target.klient.global.sessions.create({ workDir: process.cwd() });
+      const session = target.klient.session(created.id);
+      const agent = session.agent('main');
+      const sessionHandle = getLiveSessionById(target.app.accessor, created.id)!;
+      const lifecycle = sessionHandle.accessor.get(IAgentLifecycleService);
+      const { agentId } = await lifecycle.create({ agentId: 'main' });
+      const loop = lifecycle.handleOf(agentId)!.accessor.get(IAgentLoopService);
+      const entered = deferred();
+      const release = deferred();
+      const hold = loop.hooks.onWillBeginStep.register(
+        'hold-test-prompt',
+        async (_context, next) => {
+          entered.resolve();
+          await release.promise;
+          await next();
+        },
+      );
+      const first = agent.prompt({ input: [{ type: 'text', text: 'Start a turn.' }] });
+      try {
+        await entered.promise;
+        const rejection = await agent
+          .prompt({
+            input: [{ type: 'text', text: 'Reject this while active.' }],
+            rejectIfBusy: true,
+          })
+          .then(
+            () => undefined,
+            (error: unknown) => error,
+          );
+        expect(rejection).toMatchObject({ code: 40001, details: { code: 'turn.agent_busy' } });
+        expect(loop.snapshot()).toMatchObject({ state: 'running', queue: [] });
+      } finally {
+        hold.dispose();
+        release.resolve();
+        try {
+          await first;
+        } finally {
+          await session.close();
+        }
       }
     });
   });

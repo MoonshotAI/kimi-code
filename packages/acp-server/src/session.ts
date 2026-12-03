@@ -39,16 +39,17 @@ import type {
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import type { ToolResultEvent } from '@moonshot-ai/agent-core-v2/contract';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/contract';
-import type {
-  AgentEventPayloads,
-  AgentHandle,
-  ContentPart,
-  IDisposable,
-  Klient,
-  PromptLaunchResult,
-  SessionEventPayloads,
-  SessionHandle,
-  SkillSummary,
+import {
+  RPCError,
+  type AgentEventPayloads,
+  type AgentHandle,
+  type ContentPart,
+  type IDisposable,
+  type Klient,
+  type PromptLaunchResult,
+  type SessionEventPayloads,
+  type SessionHandle,
+  type SkillSummary,
 } from '@moonshot-ai/klient';
 
 import type { AcpClient } from './acp-client';
@@ -102,7 +103,8 @@ function leadingText(blocks: readonly ContentBlock[]): string | undefined {
  * The engine's wire code for "another turn is active". A plain
  * `agent.prompt` while busy is QUEUED by the engine (the RPC returns
  * `undefined`, indistinguishable from a hook-blocked launch), so this code
- * only reaches us from `agent.activateSkill`, which rejects instead.
+ * only reaches us from a prompt submitted with `rejectIfBusy` and from
+ * `agent.activateSkill`, which both reject instead.
  */
 const TURN_AGENT_BUSY_CODE = 'turn.agent_busy';
 const SESSION_OCCUPIED_CODE = 'session.occupied';
@@ -134,9 +136,13 @@ export function mapPromptLaunchError(error: unknown, sessionId: string): Request
     });
     return RequestError.authRequired(undefined, message);
   }
-  if (code === TURN_AGENT_BUSY_CODE) {
+  if (
+    code === TURN_AGENT_BUSY_CODE ||
+    (error instanceof RPCError &&
+      (error.details as { readonly code?: unknown } | undefined)?.code === TURN_AGENT_BUSY_CODE)
+  ) {
     log.warn('acp: prompt rejected because another turn is active', { sessionId });
-    return RequestError.invalidRequest({ code }, message);
+    return RequestError.invalidRequest({ code: TURN_AGENT_BUSY_CODE }, message);
   }
   if (code === SESSION_OCCUPIED_CODE) {
     log.warn('acp: prompt rejected because another client holds the session', { sessionId });
@@ -216,6 +222,13 @@ export class AcpSession {
   private skills: readonly SkillSummary[] = [];
   /** The in-flight prompt's driver, if any. */
   private driver: TurnDriver | undefined;
+  /**
+   * The turn currently reporting a completed background task to the editor.
+   * Such a turn is started by the engine itself, outside any `session/prompt`
+   * driver: its events are streamed, a new editor prompt is rejected as busy
+   * while it runs, and its end clears this id instead of settling a driver.
+   */
+  private taskNotificationTurnId: number | undefined;
   /**
    * Abort markers of prompts still in their pre-turn image-compression phase
    * (no turn launched yet, so `agent.cancel` has nothing to cancel).
@@ -307,6 +320,10 @@ export class AcpSession {
         if (typeof event['planMode'] !== 'boolean' && typeof event['permission'] !== 'string') return;
         const mode = this.readMode?.();
         if (mode !== undefined && mode !== this.currentModeId) void this.publishMode(mode);
+      }),
+      events.on('turn.started', ({ turnId, origin }) => {
+        if (typeof origin !== 'object' || origin === null) return;
+        if ('kind' in origin && origin.kind === 'task') this.taskNotificationTurnId = turnId;
       }),
       events.on('assistant.delta', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
@@ -669,8 +686,18 @@ export class AcpSession {
    * unattributed. The legacy adapter rejected this case (`turn.agent_busy` →
    * -32600); reject locally instead, synchronously with driver assignment so
    * two concurrent prompts cannot race past the check.
+   *
+   * A background-task notification turn counts as active too: it streams to
+   * the editor without a driver, so a prompt submitted meanwhile must wait
+   * rather than queue behind it.
    */
   private assertNoActiveTurn(): void {
+    if (this.taskNotificationTurnId !== undefined) {
+      throw RequestError.invalidRequest(
+        { code: TURN_AGENT_BUSY_CODE },
+        'another turn is already in progress',
+      );
+    }
     if (this.driver !== undefined && !this.driver.settled) {
       throw RequestError.invalidRequest(
         { code: TURN_AGENT_BUSY_CODE },
@@ -684,10 +711,16 @@ export class AcpSession {
    * returns the launched turn id, which the session-level event handlers use
    * to attribute events to this driver. Settles on `turn.ended`; a no-launch
    * result (hook-blocked / not runnable) settles with `end_turn`.
+   *
+   * `rejectIfBusy` closes the race between the local check above and the
+   * engine's admission: a task turn whose `turn.started` event has not been
+   * delivered yet is invisible to `assertNoActiveTurn`, and without the flag
+   * the engine would queue this prompt (settling it `end_turn` with no turn
+   * to stream); with it the engine answers `turn.agent_busy` instead.
    */
   private driveTurn(input: readonly ContentPart[]): Promise<PromptResponse> {
     this.assertNoActiveTurn();
-    return this.driveLaunch(this.agent.prompt({ input }));
+    return this.driveLaunch(this.agent.prompt({ input, rejectIfBusy: true }));
   }
 
   /**
@@ -744,16 +777,24 @@ export class AcpSession {
   }
 
   /**
-   * Route a turn-scoped event: buffer it while the in-flight prompt's turn id
-   * is still unknown (see {@link TurnDriver.early}), otherwise dispatch live.
+   * Route a turn-scoped event: the background-task notification turn streams
+   * directly (it has no driver), otherwise only the in-flight prompt's own
+   * turn is dispatched — buffered while that turn's id is still unknown (see
+   * {@link TurnDriver.early}), dropped once it is known to be a different
+   * turn or the driver has settled.
    */
   private dispatchTurnEvent(turnId: number, dispatch: () => void): void {
+    if (this.taskNotificationTurnId === turnId) {
+      dispatch();
+      return;
+    }
     const driver = this.driver;
-    if (driver !== undefined && !driver.settled && driver.turnId === undefined) {
+    if (driver === undefined || driver.settled) return;
+    if (driver.turnId === undefined) {
       driver.early.push({ turnId, dispatch });
       return;
     }
-    dispatch();
+    if (driver.turnId === turnId) dispatch();
   }
 
   /**
@@ -777,17 +818,14 @@ export class AcpSession {
   }
 
   private onAssistantDelta(event: AgentEventPayloads['assistant.delta']): void {
-    if (this.driverFor(event.turnId) === undefined) return;
     this.emit(assistantDeltaToSessionUpdate(this.sessionId, event));
   }
 
   private onThinkingDelta(event: AgentEventPayloads['thinking.delta']): void {
-    if (this.driverFor(event.turnId) === undefined) return;
     this.emit(thinkingDeltaToSessionUpdate(this.sessionId, event));
   }
 
   private onToolCallStarted(event: AgentEventPayloads['tool.call.started']): void {
-    if (this.driverFor(event.turnId) === undefined) return;
     // The klient payload mirrors `ToolCallStartedEvent` (`args` / `display`
     // arrive as `unknown` — cast at this seam).
     const mapped = event as unknown as ToolCallStartedEvent;
@@ -829,7 +867,6 @@ export class AcpSession {
   }
 
   private onToolCallDelta(event: AgentEventPayloads['tool.call.delta']): void {
-    if (this.driverFor(event.turnId) === undefined) return;
     // The klient payload mirrors `ToolCallDeltaEvent` field-for-field.
     const mapped = event as unknown as ToolCallDeltaEvent;
     const key = acpToolCallId(event.turnId, event.toolCallId);
@@ -861,7 +898,6 @@ export class AcpSession {
   }
 
   private onToolProgress(event: AgentEventPayloads['tool.progress']): void {
-    if (this.driverFor(event.turnId) === undefined) return;
     // The klient payload mirrors `ToolProgressEvent` field-for-field; the
     // helper forwards only `status` updates with text (as a title refresh)
     // and returns null for everything else, which `emit` drops.
@@ -869,12 +905,10 @@ export class AcpSession {
   }
 
   private onToolUpdated(event: AgentEventPayloads['tool.updated']): void {
-    if (this.driverFor(event.turnId) === undefined) return;
     this.emit(toolUpdatedToSessionUpdate(this.sessionId, event as unknown as ToolUpdatedEvent));
   }
 
   private onToolResult(event: AgentEventPayloads['tool.result']): void {
-    if (this.driverFor(event.turnId) === undefined) return;
     const key = acpToolCallId(event.turnId, event.toolCallId);
     const locations = this.toolLocations.get(key);
     this.toolLocations.delete(key);
@@ -1000,6 +1034,11 @@ export class AcpSession {
 
   private onTurnEnded(event: AgentEventPayloads['turn.ended']): void {
     this.forgetTurnToolCalls(event.turnId);
+    if (event.turnId === this.taskNotificationTurnId) {
+      this.taskNotificationTurnId = undefined;
+      void this.emitUsageUpdate();
+      return;
+    }
     const driver = this.driverFor(event.turnId);
     if (driver === undefined) return;
     const error = event.error as TurnEndError | undefined;
@@ -1090,6 +1129,7 @@ export class AcpSession {
     driver.cancelRequested = true;
     const turnId = driver.turnId;
     if (turnId === undefined) {
+      if (this.taskNotificationTurnId !== undefined) return;
       void this.agent.cancel().catch((error) => {
         log.warn('acp: cancel (unaddressed) failed', {
           sessionId: this.sessionId,
