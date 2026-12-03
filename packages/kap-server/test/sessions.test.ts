@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { appendFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
+import { setTimeout as slowDisk } from 'node:timers/promises';
 import { inflateRawSync } from 'node:zlib';
 
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2';
@@ -27,6 +28,7 @@ import {
   IAgentProfileService,
   IConfigService,
   IEnvironmentService,
+  IFileSystemStorageService,
   IHostFileSystem,
   IAtomicDocumentStore,
   IAgentLoopService,
@@ -71,9 +73,12 @@ import { mcpResultToExecutableOutput } from '@moonshot-ai/agent-core-v2/agent/mc
 import { sessionWarningsResponseSchema } from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import { kapFixtures, kapTest } from '@moonshot-ai/testkit/bun';
+import { KapEnvelopeError } from '@moonshot-ai/testkit/kap';
+import { say } from '@moonshot-ai/testkit/model';
 import type { AgentTranscriptSnapshot } from '@moonshot-ai/transcript';
 
 import type { ConversationTurnsPage } from '../src/protocol/conversation';
+import { ErrorCode } from '../src/protocol/error-codes';
 import { ConversationFeed } from '../src/services/conversation/conversationFeed';
 import { type RunningServer, startServer } from '../src/start';
 import { ensureMainAgent } from '../src/transport/mainAgent';
@@ -4412,4 +4417,67 @@ kapTest(
   await kap.server.core.accessor.get(IConfigService).reload();
 
   expect(readAgentState(handle, false).model).toBeUndefined();
+});
+
+const SLOW_TURN_END_WRITE_MS = 1_000;
+
+function hookTurnEndWrite(
+  storage: IFileSystemStorageService,
+  onTurnEnd: () => Promise<void>,
+): void {
+  const append = storage.append.bind(storage);
+  storage.append = async (scope, key, data, options) => {
+    if (new TextDecoder().decode(data).includes('"type":"turn.ended"')) {
+      await onTurnEnd();
+    }
+    return append(scope, key, data, options);
+  };
+}
+
+kapTest(
+  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0' } }),
+  30_000,
+)(':wait replies settled only after the finished turn is on disk', async ({ kap, model }) => {
+  const storage = kap.server.core.accessor.get(IFileSystemStorageService);
+  hookTurnEndWrite(storage, () => slowDisk(SLOW_TURN_END_WRITE_MS));
+  model.script(say('Saved answer.'));
+  const session = await kap.createSession();
+  await kap.prompt(session.id, 'Save this turn.');
+  expect((await kap.waitIdle(session.id)).activity).toBe('idle');
+  const sessionDir = sessionDirOf(
+    kap.server.core.accessor.get(IBootstrapService).homeDir,
+    `sessions/${session.workspace_id}`,
+    session.id,
+  );
+  const wire = await readFile(
+    join(sessionDir, 'agents', MAIN_AGENT_ID, AGENT_WIRE_RECORD_KEY),
+    'utf8',
+  );
+  const types = wire
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => (JSON.parse(line) as { type?: string }).type);
+  expect(types).toContain('turn.ended');
+});
+
+kapTest(
+  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0' } }),
+  30_000,
+)(':wait fails instead of reporting a settled session when the session writes cannot be flushed', async ({ kap, model }) => {
+  model.script(say('Saved answer.'));
+  const session = await kap.createSession();
+  await kap.prompt(session.id, 'Save this turn.');
+  await kap.waitIdle(session.id);
+  const wire = getLiveSessionById(kap.server.core.accessor, session.id)
+    ?.accessor.get(IAgentLifecycleService)
+    .handleOf(MAIN_AGENT_ID)?.accessor.get(IWireService);
+  expect(wire).toBeDefined();
+  const flush = wire!.flush;
+  wire!.flush = () => Promise.reject(new Error('disk write failed'));
+  const failure: unknown = await kap
+    .wait(session.id, 10_000)
+    .catch((error: unknown) => error);
+  wire!.flush = flush;
+  expect(failure).toBeInstanceOf(KapEnvelopeError);
+  expect((failure as KapEnvelopeError).code).toBe(ErrorCode.INTERNAL_ERROR);
 });
