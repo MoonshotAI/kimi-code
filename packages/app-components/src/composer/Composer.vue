@@ -2748,14 +2748,15 @@ const currentModel = computed(() =>
   models.value?.find((m) => m.id === status.value?.modelId),
 );
 const thinkingLevel = computed(() => effectiveThinkingLevel(currentModel.value, thinking.value));
-const thinkingOn = computed(() => isThinkingOn(thinkingLevel.value));
-const thinkingSuffix = computed(() => {
-  if (!thinkingOn.value) return '';
-  const hasEfforts = (currentModel.value?.supportEfforts?.length ?? 0) > 0;
-  const level = thinkingLevel.value;
+
+function formatThinkingSuffix(model: AppModel | undefined, level: ThinkingLevel): string {
+  if (!isThinkingOn(level)) return '';
+  const hasEfforts = (model?.supportEfforts?.length ?? 0) > 0;
   if (hasEfforts && level !== 'on') return t('composer.thinkingSuffixEffort', { level: effortLabel(level) });
   return t('composer.thinkingSuffix');
-});
+}
+
+const thinkingSuffix = computed(() => formatThinkingSuffix(currentModel.value, thinkingLevel.value));
 
 const planOn = computed(() => planArmed.value === true || planMode.value === true);
 const swarmOn = computed(() => swarmMode.value === true);
@@ -3006,33 +3007,6 @@ function openHostSetup(): void {
   if (hostId !== undefined) openHostSettings(hostId);
 }
 
-watch(
-  [
-    permLabel,
-    swarmOn,
-    towerOn,
-    thinkingSuffix,
-    () => status.value?.model,
-    () => stopButtonVisible.value,
-    gateVerdict,
-    hostSetupId,
-    () => models.value?.length,
-    fontScale,
-    locale,
-  ],
-  () => {
-    if (toolbarLabelsCollapsed.value) toolbarLabelsCollapsed.value = false;
-    if (modelPillCollapsed.value) modelPillCollapsed.value = false;
-    if (modelPillGone.value) modelPillGone.value = false;
-    void nextTick(measureToolbarCollapse);
-  },
-);
-onMounted(() => {
-  void document.fonts?.ready.then(measureToolbarCollapse);
-});
-
-const modelIconLabel = computed(() => `${status.value?.model ?? ''}${thinkingSuffix.value}`);
-
 const currentProvider = computed(() => currentModel.value?.provider ?? '');
 const menuProvider = ref('');
 const recentModelsSnapshot = ref<AppModel[]>([]);
@@ -3066,6 +3040,47 @@ const menuThinkingLevel = computed(() =>
     ? menuDefaultThinkingLevel.value
     : commitLevel(menuModel.value, menuDraftEffortSegment.value),
 );
+
+const previewingCurrentSession = computed(
+  () => dropdownOpen.value && menuOpenedSessionId === sessionId.value && menuTargetSessionId === sessionId.value,
+);
+const pillModelLabel = computed(() => {
+  if (previewingCurrentSession.value && menuModel.value !== undefined) {
+    return menuModel.value.displayName || menuModel.value.model;
+  }
+  return status.value?.model ?? '';
+});
+const pillThinkingSuffix = computed(() =>
+  previewingCurrentSession.value
+    ? formatThinkingSuffix(menuModel.value, menuThinkingLevel.value)
+    : thinkingSuffix.value,
+);
+const modelIconLabel = computed(() => `${pillModelLabel.value}${pillThinkingSuffix.value}`);
+
+watch(
+  [
+    permLabel,
+    swarmOn,
+    towerOn,
+    pillThinkingSuffix,
+    pillModelLabel,
+    () => stopButtonVisible.value,
+    gateVerdict,
+    hostSetupId,
+    () => models.value?.length,
+    fontScale,
+    locale,
+  ],
+  () => {
+    if (toolbarLabelsCollapsed.value) toolbarLabelsCollapsed.value = false;
+    if (modelPillCollapsed.value) modelPillCollapsed.value = false;
+    if (modelPillGone.value) modelPillGone.value = false;
+    void nextTick(measureToolbarCollapse);
+  },
+);
+onMounted(() => {
+  void document.fonts?.ready.then(measureToolbarCollapse);
+});
 
 const menuProviders = computed(() =>
   orderedModelProviders(models.value ?? []).map((id) => ({ id, label: providerDisplayName(id, t, providerCatalog.activeProviders) })),
@@ -3364,9 +3379,9 @@ watch(permDropdownOpen, async (open) => {
 
 watch(
   [
-    thinkingSuffix,
+    pillThinkingSuffix,
     permissionDescriptionWidth,
-    () => status.value?.model,
+    pillModelLabel,
     () => models.value?.length,
     () => recentModelsSnapshot.value.length,
     locale,
@@ -3713,8 +3728,8 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
           >
             <Icon v-if="modelPillCollapsed" name="model" size="md" />
             <template v-else>
-              <span ref="mpNameRef" class="mp-name">{{ status.model }}</span>
-              <span v-if="thinkingSuffix" class="think-suffix">{{ thinkingSuffix }}</span>
+              <span ref="mpNameRef" class="mp-name">{{ pillModelLabel }}</span>
+              <span v-if="pillThinkingSuffix" class="think-suffix">{{ pillThinkingSuffix }}</span>
               <Icon class="cv" name="chevron-down" size="sm" />
             </template>
           </button>
