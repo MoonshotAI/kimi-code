@@ -132,6 +132,7 @@ describe('SessionHoverCard', () => {
     expect(main).toContain(zh('worktreeSession.createdFrom', { ref: 'main' }));
     expect(main).toContain(`kimi/1104-b8b6 ${zh('worktreeSession.notPushed')}`);
     expect(directory(card, WORKTREE).querySelector('[data-worktree-icon="git-fork"]')).not.toBeNull();
+    expect(directory(card, WORKTREE).querySelector('.shc-branch-line [data-icon="worktree-branch"]')).not.toBeNull();
   });
 
   it('titles the worktree directory with the project name', async () => {

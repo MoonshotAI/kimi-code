@@ -134,7 +134,7 @@ const branchTooltip = computed(() => {
           <span>{{ t(ownWorktree ? 'worktreeSession.worktreeMissing' : 'worktreeSession.directoryMissing') }}</span>
         </div>
         <div v-if="branchLabel" class="sif-line sif-branch-line">
-          <span class="sif-ico"><Icon name="git-fork" size="md" /></span>
+          <span class="sif-ico"><Icon name="worktree-branch" size="md" /></span>
           <span class="sif-branch">{{ branchLabel }}</span>
         </div>
       </template>
@@ -156,7 +156,7 @@ const branchTooltip = computed(() => {
         </div>
 
         <div ref="branchLine" class="sif-line sif-branch-line">
-          <span class="sif-ico"><Icon name="git-fork" size="md" /></span>
+          <span class="sif-ico"><Icon name="worktree-branch" size="md" /></span>
           <Tooltip v-if="branchTooltip" :text="branchTooltip">
             <span class="sif-branch" :class="{ detached: git.detached }">{{ branchLabel }}</span>
           </Tooltip>

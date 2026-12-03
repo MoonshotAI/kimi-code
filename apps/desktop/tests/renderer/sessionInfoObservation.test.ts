@@ -103,6 +103,6 @@ describe('SessionInfoPanel observation', () => {
 
     expect(getGitStatusBatch.mock.calls.at(-1)?.slice(0, 2)).toEqual(['s1', { roots: ['/worktrees/s1'], includePullRequest: false, includeUntracked: true }]);
     expect(host.querySelector('.sif')?.getAttribute('data-folder')).toBe('/worktrees/s1');
-    expect(host.querySelector('.sif-created')?.textContent).toBe('基于 main 创建');
+    expect(host.querySelector('.sif-created')?.textContent).toBe('工作树-基于 main 创建');
   });
 });
