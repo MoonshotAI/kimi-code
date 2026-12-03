@@ -243,6 +243,7 @@ export class SessionWorktreeService {
       })
       .finally(() => {
         if (this.runs.get(sessionId)?.controller === controller) this.runs.delete(sessionId);
+        this.inventory.invalidate();
       });
     this.runs.set(sessionId, { controller, done, target });
   }
@@ -589,6 +590,7 @@ export class SessionWorktreeService {
     const runs = [...this.runs.values()];
     for (const run of runs) run.controller.abort();
     await Promise.all(runs.map((run) => run.done));
+    await this.inventory.close();
     await this.held.settled();
   }
 }

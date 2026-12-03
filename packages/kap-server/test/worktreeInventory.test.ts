@@ -3,12 +3,14 @@ import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { ISessionManager, IWorktreeService } from '@moonshot-ai/agent-core-v2';
+import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { gitOutput, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import type { Session } from '../src/protocol/session';
-import { useWorktreeServer, withResolvers } from './helpers/worktreeServer';
+import { WORKTREE_SIZE_CONCURRENCY } from '../src/services/worktrees/worktreeInventory';
+import { eventually, useWorktreeServer, withResolvers } from './helpers/worktreeServer';
 
 interface WorktreeWire {
   path: string;
@@ -19,6 +21,7 @@ interface WorktreeWire {
   branch?: string;
   origin: 'product' | 'external';
   size_bytes?: number;
+  size_status?: 'pending' | 'measuring' | 'ready' | 'failed';
   sessions: { id: string; title: string; archived: boolean; busy: boolean }[];
 }
 
@@ -79,7 +82,7 @@ describe('server-v2 worktree inventory', () => {
       workspace_name: 'inventory',
       branch: session.worktree!.branch,
     });
-    expect(product.size_bytes).toBeGreaterThan(0);
+    expect(['pending', 'measuring', 'ready']).toContain(product.size_status);
     expect(product.sessions.toSorted((a, b) => a.title.localeCompare(b.title))).toEqual([
       { id: session.id, title: '', archived: false, busy: false },
       { id: fork.data.id, title: 'forked', archived: true, busy: false },
@@ -90,10 +93,17 @@ describe('server-v2 worktree inventory', () => {
       workspace_id: workspaceId,
       sessions: [],
     });
-    expect(listed.total_size_bytes).toBe(
-      listed.items.reduce((total, item) => total + (item.size_bytes ?? 0), 0),
-    );
-    expect((await listedAt(path))?.size_bytes).toBe(product.size_bytes);
+    await eventually(async () => {
+      const sized = await listWorktrees();
+      expect(sized.items.every((item) => item.size_status === 'ready')).toBe(true);
+      expect(sized.items.find((item) => item.path === path)?.size_bytes).toBeGreaterThan(0);
+      expect(sized.total_size_bytes).toBe(
+        sized.items.reduce((total, item) => total + (item.size_bytes ?? 0), 0),
+      );
+    });
+    const cachedBytes = (await listedAt(path))?.size_bytes;
+    expect(cachedBytes).toBeGreaterThan(0);
+    expect((await listedAt(path))?.size_bytes).toBe(cachedBytes);
 
     gitOutput(path, 'branch', '-m', 'renamed-by-agent');
     const realNow = Date.now.bind(Date);
@@ -104,6 +114,135 @@ describe('server-v2 worktree inventory', () => {
     expect((await get<Session>(`/sessions/${session.id}`)).data.worktree?.branch).toBe('renamed-by-agent');
     await expect.poll(async () => (await stored(session.id))?.branch).toBe('renamed-by-agent');
     expect((await listedAt(path))?.branch).toBe('renamed-by-agent');
+  });
+
+  it('dedupes git scans per repository and reuses unchanged listings across polls', async () => {
+    const { root } = await project('cache-repo');
+    const first = join(fixture.scratch, 'cache-one');
+    const second = join(fixture.scratch, 'cache-two');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'one', first);
+    const secondWorkspace = await post<{ id: string }>('/workspaces', { root: first });
+    expect(secondWorkspace.code).toBe(0);
+    const plain = join(fixture.scratch, 'plain-folder');
+    await mkdir(plain, { recursive: true });
+    await post('/workspaces', { root: plain });
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 5_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+
+    const listed = await listWorktrees();
+    expect(listed.items.filter((item) => item.repo_root === root).map((item) => item.path)).toEqual([first]);
+    expect(repoCalls()).toBe(1);
+
+    await listWorktrees();
+    expect(repoCalls()).toBe(1);
+
+    offset = 10_000;
+    await listWorktrees();
+    expect(repoCalls()).toBe(1);
+
+    offset = 15_000;
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'two', second);
+    const afterAdd = await listWorktrees();
+    expect(afterAdd.items.filter((item) => item.repo_root === root).map((item) => item.path)).toEqual(
+      [first, second].toSorted(),
+    );
+    expect(repoCalls()).toBe(2);
+  });
+
+  it('caps concurrent size measurements and refreshes without blocking on du', async () => {
+    const { root } = await project('size-cap');
+    const count = WORKTREE_SIZE_CONCURRENCY + 3;
+    const expectedPaths = new Set<string>();
+    for (let i = 0; i < count; i++) {
+      const path = join(fixture.scratch, `size-${i}`);
+      expectedPaths.add(path);
+      gitOutput(root, 'worktree', 'add', '-q', '-b', `size-${i}`, path);
+    }
+    const mine = (page: { items: WorktreeWire[] }) => page.items.filter((item) => item.repo_root === root);
+    const realNow = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 60_000);
+    const realSpawn = HostProcessService.prototype.spawn;
+    const firstWaveStarted = withResolvers();
+    const waiters: (() => void)[] = [];
+    const duCwds: string[] = [];
+    let holdOpen = true;
+    let active = 0;
+    let peak = 0;
+    let duCalls = 0;
+    const releaseAll = (): void => {
+      holdOpen = false;
+      for (const wake of waiters.splice(0)) wake();
+    };
+    const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+      this: HostProcessService,
+      command,
+      args,
+      options,
+    ) {
+      if (command !== 'du') return realSpawn.call(this, command, args, options);
+      duCalls += 1;
+      if (options?.cwd !== undefined) duCwds.push(options.cwd);
+      active += 1;
+      peak = Math.max(peak, active);
+      if (active === WORKTREE_SIZE_CONCURRENCY) firstWaveStarted.resolve();
+      const child = await realSpawn.call(this, command, args, options);
+      if (holdOpen) await new Promise<void>((resolve) => waiters.push(resolve));
+      active -= 1;
+      return child;
+    });
+    onTestFinished(() => {
+      releaseAll();
+      spawnSpy.mockRestore();
+      clock.mockRestore();
+    });
+
+    const listed = await listWorktrees();
+    expect(mine(listed)).toHaveLength(count);
+    expect(mine(listed).filter((item) => item.size_status === 'measuring')).toHaveLength(WORKTREE_SIZE_CONCURRENCY);
+    expect(mine(listed).filter((item) => item.size_status === 'pending')).toHaveLength(
+      count - WORKTREE_SIZE_CONCURRENCY,
+    );
+    expect(listed.total_size_bytes).toBeUndefined();
+
+    await firstWaveStarted.promise;
+    const refreshed = await listWorktrees('?refresh=sizes');
+    expect(duCalls).toBe(WORKTREE_SIZE_CONCURRENCY);
+    expect(
+      mine(refreshed).every((item) => item.size_status === 'pending' || item.size_status === 'measuring'),
+    ).toBe(true);
+
+    releaseAll();
+    await eventually(async () => {
+      const done = await listWorktrees();
+      expect(done.items.every((item) => item.size_status === 'ready' && (item.size_bytes ?? 0) > 0)).toBe(true);
+      expect(done.total_size_bytes).toBe(done.items.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0));
+    });
+    expect(peak).toBe(WORKTREE_SIZE_CONCURRENCY);
+    expect(duCwds.filter((cwd) => expectedPaths.has(cwd))).toHaveLength(count);
+  });
+
+  it('matches sessions by directory boundary rather than string prefix', async () => {
+    const { root, workspaceId } = await project('boundary');
+    const app = join(fixture.scratch, 'app');
+    const other = join(fixture.scratch, 'app-other');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'app', app);
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'app-other', other);
+    const created = await post<Session>('/sessions', { workspace_id: workspaceId, cwd: other, title: 'Other' });
+    expect(created.code).toBe(0);
+
+    const listed = await listWorktrees('?refresh=sizes');
+    const mine = listed.items.filter((item) => item.repo_root === root);
+    expect(mine.find((item) => item.path === app)?.sessions).toEqual([]);
+    expect(mine.find((item) => item.path === other)?.sessions.map((ref) => ref.title)).toEqual(['Other']);
   });
 
   it('reports what removing a worktree would lose', async () => {

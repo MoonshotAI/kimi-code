@@ -169,7 +169,7 @@ export function registerWorktreeRoutes(
       querystring: listWorktreesQuerySchema,
       success: { data: listWorktreesResponseSchema },
       description:
-        'List the linked git worktrees of every registered workspace: the ones created for sessions (origin "product") and any other (origin "external"), each with the sessions working in it. size_bytes is computed in the background and omitted until known; refresh=sizes recomputes every size before answering',
+        'List the linked git worktrees of every registered workspace: the ones created for sessions (origin "product") and any other (origin "external"), each with the sessions working in it. size_bytes is computed in the background and omitted until known, with size_status reporting pending, measuring, ready, or failed; refresh=sizes schedules background recomputation and answers immediately with the currently known sizes',
       tags: ['worktrees'],
     },
     async (req, reply) => {

@@ -114,6 +114,9 @@ export const worktreeSessionRefSchema = z.object({
 });
 export type WorktreeSessionRef = z.infer<typeof worktreeSessionRefSchema>;
 
+export const worktreeSizeStatusSchema = z.enum(['pending', 'measuring', 'ready', 'failed']);
+export type WorktreeSizeStatus = z.infer<typeof worktreeSizeStatusSchema>;
+
 export const worktreeSchema = z.object({
   path: z.string().min(1),
   name: z.string().min(1),
@@ -123,6 +126,7 @@ export const worktreeSchema = z.object({
   branch: z.string().min(1).optional(),
   origin: z.enum(['product', 'external']),
   size_bytes: z.number().int().nonnegative().optional(),
+  size_status: worktreeSizeStatusSchema.optional(),
   sessions: z.array(worktreeSessionRefSchema),
 });
 export type Worktree = z.infer<typeof worktreeSchema>;
