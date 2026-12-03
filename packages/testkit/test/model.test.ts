@@ -29,6 +29,7 @@ import {
 } from '#/model/steps';
 import { agent, bash, exitPlanMode, read, taskStop, todoList, updateGoal } from '#/model/tools';
 import type { ModelRequest, ReplyStep, StepContext } from '#/model/types';
+import { historyFeatures } from '#/model/view';
 
 const models: FakeModel[] = [];
 
@@ -474,6 +475,40 @@ describe('requests', () => {
     expect(request.userTextsSinceReply).toEqual(['next']);
     expect(request.remindersSinceReply).toEqual(['stay focused']);
     expect(request.texts('assistant')).toEqual(['', 'done']);
+    model.verify();
+  });
+
+  it('names the kinds of history items a request carries', async () => {
+    const model = fakeModel();
+    model.script(say('ok'));
+    const twoCalls = [
+      { id: 'c1', type: 'function' as const, function: { name: 'Bash', arguments: '{}' } },
+      { id: 'c2', type: 'function' as const, function: { name: 'Read', arguments: '{}' } },
+    ];
+    await collect(clientOf(model), [
+      { role: 'system', content: 'You are a test.' },
+      { role: 'user', content: 'run it <system-reminder>\nToday is 2030-01-01, stay focused.\n</system-reminder><system-reminder>Context compaction is complete — the summary follows.</system-reminder>' },
+      { role: 'assistant', content: 'Running both.', reasoning_content: 'Both are needed.', tool_calls: twoCalls } as ChatCompletionMessageParam,
+      { role: 'tool', tool_call_id: 'c1', content: [{ type: 'text', text: 'line one' }, { type: 'text', text: 'line two' }] },
+      { role: 'tool', tool_call_id: 'c2', content: '' },
+      { role: 'user', content: [{ type: 'text', text: '<system-reminder>The previous turn was interrupted by the user.</system-reminder>' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] },
+    ]);
+    expect(historyFeatures(model.request(0).view.messages)).toEqual([
+      'assistant: call Bash',
+      'assistant: call Read',
+      'assistant: parallel calls',
+      'assistant: text',
+      'assistant: thinking',
+      'reminder: Context compaction is complete',
+      'reminder: The previous turn was interrupted',
+      'reminder: Today is',
+      'tool result: Bash',
+      'tool result: Bash in several text parts',
+      'tool result: Read',
+      'tool result: Read without text',
+      'user: image',
+      'user: text',
+    ]);
     model.verify();
   });
 

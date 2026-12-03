@@ -53,6 +53,11 @@ const TIMEOUT_KILLS_WITH_BACKGROUND =
 
 const TIMEOUT_KILLS = 'Set `timeout` for possibly long-running commands. A command that hits its timeout is killed.';
 
+interface BashStopContext {
+  readonly reason: unknown;
+  readonly abandon: (result?: ExecutableToolResult) => void;
+}
+
 function timeoutCapS(isBackground: boolean): number {
   return isBackground ? MAX_BACKGROUND_TIMEOUT_S : MAX_TIMEOUT_S;
 }
@@ -119,10 +124,7 @@ export class BashTool implements IBashTool {
   resolveExecution(args: BashInput): ToolExecution {
     const expectedGeneration = this.reviewedGeneration();
     const preview = args.command.length > 50 ? `${args.command.slice(0, 50)}…` : args.command;
-    let stop = ({ abandon }: {
-      readonly reason: unknown;
-      readonly abandon: (result?: ExecutableToolResult) => void;
-    }): void => {
+    let stop = ({ abandon }: BashStopContext): void => {
       abandon({ isError: true, output: 'Aborted before command started' });
     };
     return {
@@ -188,10 +190,7 @@ export class BashTool implements IBashTool {
     args: BashInput,
     ctx: ExecutableToolContext,
     expectedGeneration: string | undefined,
-    setStop: (stop: (context: {
-      readonly reason: unknown;
-      readonly abandon: (result?: ExecutableToolResult) => void;
-    }) => void) => void,
+    setStop: (stop: (context: BashStopContext) => void) => void,
   ): Promise<ExecutableToolResult> {
     const { signal, toolCallId, onForegroundTaskStart, taskId = toolCallId, write, set, detach, onDetach } = ctx;
     const validationError = this.validateRunRequest(args, signal);
@@ -215,6 +214,10 @@ export class BashTool implements IBashTool {
           : normalizeTimeoutMs(args.timeout, true)
       : foregroundTimeoutMs;
     const builder = new ToolOutputAccumulator();
+    let stopWhileStarting: BashStopContext | undefined;
+    setStop((context) => {
+      stopWhileStarting = context;
+    });
     let proc: IHostProcess;
     try {
       proc = lease.track(await this.spawn(lease.environment.process!, view, args.cwd, command), this.ctx.sessionId);
@@ -320,7 +323,7 @@ export class BashTool implements IBashTool {
         brief: started.brief,
       };
     });
-    setStop(({ reason, abandon }) => {
+    const stop = ({ reason, abandon }: BashStopContext): void => {
       if (typeof reason === 'string') stopReason = reason;
       else if (isAbortError(reason)) stopReason = userCancellationReason().message;
       else if (reason instanceof Error) stopReason = reason.message;
@@ -333,7 +336,9 @@ export class BashTool implements IBashTool {
         });
       }, graceMs);
       forceHandle.unref?.();
-    });
+    };
+    setStop(stop);
+    if (stopWhileStarting !== undefined) stop(stopWhileStarting);
 
     if (!startsInBackground) onForegroundTaskStart?.(taskId);
     setFields('running', null);

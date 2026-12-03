@@ -1,0 +1,215 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'pathe';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import '#/index';
+import type { Scope, ScopeSeed } from '#/_base/di/scope';
+import { logSeed } from '#/_base/log/logConfig';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import { bootstrap } from '#/app/bootstrap/bootstrap';
+import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
+import { ISessionManager } from '#/app/sessionManager/sessionManager';
+import { ORGANIZATION_INSTRUCTIONS_HINT } from '#/app/agentProfileCatalog/organizationInstructions';
+import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { ensureMainAgent } from '#/session/agentLifecycle/mainAgent';
+import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { ISessionMetadata, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
+
+import { stubClientIdentity } from '../../app/bootstrap/stubs';
+
+const MODEL_BINDING = { profile: 'agent', model: 'stub' } as const;
+
+describe('business system prompt session snapshot lifecycle', () => {
+  let homeDir: string;
+  let workDir: string;
+  let app: Scope | undefined;
+
+  beforeEach(async () => {
+    homeDir = await mkdtemp(join(tmpdir(), 'kimi-biz-snapshot-home-'));
+    workDir = await mkdtemp(join(tmpdir(), 'kimi-biz-snapshot-work-'));
+    await writeFile(
+      join(homeDir, 'config.toml'),
+      [
+        'default_model = "stub"',
+        '',
+        '[providers.stub]',
+        'type = "openai"',
+        'base_url = "https://api.example.test/v1"',
+        'api_key = "stub"',
+        '',
+        '[models.stub]',
+        'provider = "stub"',
+        'model = "stub"',
+        'max_context_size = 10000',
+        '',
+      ].join('\n'),
+      'utf-8',
+    );
+  });
+
+  afterEach(async () => {
+    app?.dispose();
+    app = undefined;
+    await rm(homeDir, { recursive: true, force: true });
+    await rm(workDir, { recursive: true, force: true });
+  });
+
+  function startApp(captureForNewSession: () => Promise<string | undefined>) {
+    const businessSystemPrompt: IBusinessSystemPromptService = {
+      _serviceBrand: undefined,
+      startupReady: Promise.resolve(),
+      captureForNewSession: vi.fn(captureForNewSession),
+      refreshInBackground: vi.fn(),
+      clear: vi.fn(),
+    };
+    const seeds: ScopeSeed = [
+      [IBusinessSystemPromptService, businessSystemPrompt],
+      ...logSeed({
+        level: 'off',
+        globalLogPath: join(homeDir, 'logs/kimi-code.log'),
+        globalMaxBytes: 1024 * 1024,
+        globalFiles: 1,
+        sessionMaxBytes: 1024 * 1024,
+        sessionFiles: 1,
+      }),
+    ];
+    app = bootstrap({ homeDir, clientIdentity: stubClientIdentity }, seeds).app;
+    return { sessions: app.accessor.get(ISessionManager), businessSystemPrompt };
+  }
+
+  async function readDiskMeta(sessionDir: string): Promise<SessionMeta> {
+    return JSON.parse(await readFile(join(sessionDir, 'state.json'), 'utf-8')) as SessionMeta;
+  }
+
+  it('captures once per new session, including lazy sessions, and isolates existing sessions from refreshes', async () => {
+    let current: string | undefined = 'ORG_V1_RULE';
+    const { sessions, businessSystemPrompt } = startApp(async () => current);
+
+    const first = await sessions.create({ workDir, sessionId: 'session-first' });
+    expect(businessSystemPrompt.captureForNewSession).toHaveBeenCalledTimes(1);
+    expect((await readDiskMeta(first.accessor.get(ISessionContext).sessionDir)).snapshot).toEqual({
+      organizationInstructions: 'ORG_V1_RULE',
+    });
+
+    current = 'ORG_V2_RULE';
+    const second = await sessions.create({ workDir, sessionId: 'session-second' });
+    expect(businessSystemPrompt.captureForNewSession).toHaveBeenCalledTimes(2);
+    expect((await readDiskMeta(second.accessor.get(ISessionContext).sessionDir)).snapshot).toEqual({
+      organizationInstructions: 'ORG_V2_RULE',
+    });
+
+    const mainFirst = await ensureMainAgent(first, { binding: MODEL_BINDING });
+    const firstLifecycle = first.accessor.get(IAgentLifecycleService);
+    const firstPrompt = firstLifecycle.handleOf(mainFirst.agentId)!.accessor.get(IAgentLoopService).getSystemPrompt();
+    expect(firstPrompt).toContain('ORG_V1_RULE');
+    expect(firstPrompt).not.toContain('ORG_V2_RULE');
+
+    const child = await firstLifecycle.create({ binding: { profile: 'coder', model: 'stub' } });
+    const childPrompt = firstLifecycle.handleOf(child.agentId)!.accessor.get(IAgentLoopService).getSystemPrompt();
+    expect(childPrompt).toContain('ORG_V1_RULE');
+    expect(childPrompt).not.toContain('ORG_V2_RULE');
+
+    const mainSecond = await ensureMainAgent(second, { binding: MODEL_BINDING });
+    const secondPrompt = second
+      .accessor.get(IAgentLifecycleService)
+      .handleOf(mainSecond.agentId)!
+      .accessor.get(IAgentLoopService)
+      .getSystemPrompt();
+    expect(secondPrompt).toContain('ORG_V2_RULE');
+    expect(businessSystemPrompt.captureForNewSession).toHaveBeenCalledTimes(2);
+  });
+
+  it('copies the full session snapshot on fork without recapturing', async () => {
+    const { sessions, businessSystemPrompt } = startApp(async () => 'ORG_V1_RULE');
+    await sessions.create({
+      workDir,
+      sessionId: 'session-source',
+      ensureMainAgent: true,
+      mainAgentBinding: MODEL_BINDING,
+    });
+
+    const forkedMeta = await sessions.fork({
+      sourceSessionId: 'session-source',
+      newSessionId: 'session-fork',
+    });
+    expect(forkedMeta.snapshot).toEqual({ organizationInstructions: 'ORG_V1_RULE' });
+    expect(businessSystemPrompt.captureForNewSession).toHaveBeenCalledTimes(1);
+
+    const resumedFork = await sessions.resume('session-fork');
+    expect(resumedFork).toBeDefined();
+    const prompt = resumedFork!
+      .accessor.get(IAgentLifecycleService)
+      .handleOf('main')!
+      .accessor.get(IAgentLoopService)
+      .getSystemPrompt();
+    expect(prompt).toContain('ORG_V1_RULE');
+    expect(businessSystemPrompt.captureForNewSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('restores persisted snapshots across restart and freezes legacy sessions without one to null', async () => {
+    let currentRule: string | undefined = 'ORG_V1_RULE';
+    const firstRun = startApp(async () => currentRule);
+    await firstRun.sessions.create({
+      workDir,
+      sessionId: 'session-current',
+      ensureMainAgent: true,
+      mainAgentBinding: MODEL_BINDING,
+    });
+
+    currentRule = undefined;
+    const legacy = await firstRun.sessions.create({
+      workDir,
+      sessionId: 'session-legacy',
+      ensureMainAgent: true,
+      mainAgentBinding: MODEL_BINDING,
+    });
+
+    const legacyDir = legacy.accessor.get(ISessionContext).sessionDir;
+    const legacyMeta = await readDiskMeta(legacyDir);
+    delete (legacyMeta as { snapshot?: unknown }).snapshot;
+    await writeFile(join(legacyDir, 'state.json'), JSON.stringify(legacyMeta), 'utf-8');
+
+    await firstRun.sessions.close('session-current');
+    await firstRun.sessions.close('session-legacy');
+    app?.dispose();
+
+    const secondRun = startApp(async () => 'ORG_V2_RULE');
+    const resumedCurrent = await secondRun.sessions.resume('session-current');
+    expect(resumedCurrent).toBeDefined();
+    const currentMain = resumedCurrent!.accessor.get(IAgentLifecycleService).handleOf('main')!;
+    expect(currentMain.accessor.get(IAgentLoopService).getSystemPrompt()).toContain('ORG_V1_RULE');
+
+    const child = await resumedCurrent!.accessor.get(IAgentLifecycleService).create({
+      binding: { profile: 'coder', model: 'stub' },
+    });
+    const childPrompt = resumedCurrent!
+      .accessor.get(IAgentLifecycleService)
+      .handleOf(child.agentId)!
+      .accessor.get(IAgentLoopService)
+      .getSystemPrompt();
+    expect(childPrompt).toContain('ORG_V1_RULE');
+    expect(childPrompt).not.toContain('ORG_V2_RULE');
+
+    const resumedLegacy = await secondRun.sessions.resume('session-legacy');
+    expect(resumedLegacy).toBeDefined();
+    expect((await resumedLegacy!.accessor.get(ISessionMetadata).read()).snapshot).toEqual({
+      organizationInstructions: null,
+    });
+    const legacyMain = resumedLegacy!.accessor.get(IAgentLifecycleService).handleOf('main')!;
+    expect(legacyMain.accessor.get(IAgentLoopService).getSystemPrompt()).not.toContain(
+      ORGANIZATION_INSTRUCTIONS_HINT,
+    );
+
+    const legacyChild = await resumedLegacy!.accessor.get(IAgentLifecycleService).create({
+      binding: { profile: 'coder', model: 'stub' },
+    });
+    const legacyChildPrompt = resumedLegacy!
+      .accessor.get(IAgentLifecycleService)
+      .handleOf(legacyChild.agentId)!
+      .accessor.get(IAgentLoopService)
+      .getSystemPrompt();
+    expect(legacyChildPrompt).not.toContain(ORGANIZATION_INSTRUCTIONS_HINT);
+    expect(secondRun.businessSystemPrompt.captureForNewSession).not.toHaveBeenCalled();
+  });
+});

@@ -31,8 +31,10 @@ description: 在 kimi-code 仓库里创建或更新 PR 时使用：如何写出�
    - **Requirement or Bug**：两三句话讲清谁遇到了什么问题、这个 PR 之后能做到什么；有 issue 的写 `Resolve #<number>`，再补一句背景。解决办法留给 Code Changes。
    - **Bug Reproduction Steps**：只有 bug 类 PR 需要；feature 写 `N/A`。步骤已在 issue 里的写 `See linked issue`。
    - **Root Cause**：只有 bug 类 PR 需要；feature 写 `N/A`。说明根因，以及这是根本修复还是绕过。机制要靠时序或状态才说得清的，用图，见"代码变更的可视化大纲"。
+   - **Tests**：bug 和 feature PR 都要填，按 `tests/AGENTS.md`「测试放哪层」选层，一行一条：角色（主守卫、追加、验收、变体）、命中的行、文件和测试标题、证据。bug 的证据是修复前是红的，feature 的证据是跑过的命令和结果。只改文档或配置、没有测试的写 `N/A` 和原因。
    - **Code Changes**：先判断要不要先建立整体理解，再讲具体变化，见"讲清楚改动"。
-   - **Behavior Changes and Affected Users**：先填行为变化表，再列受影响模块与测试覆盖，见"行为变化与受影响人群"。验证只写结论：覆盖了哪些场景、哪些没验证；测试文件清单、全量运行结果和修复过程放进折叠块。
+   - **Behavior Changes and Affected Users**：先填行为变化表，再列受影响模块与测试覆盖，见"行为变化与受影响人群"。覆盖只写结论：哪些场景有测试、哪些没验证。
+   - **How This Was Verified**：只写实际跑过的命令和结果，没跑的写 `Not verified` 和原因。测试文件清单、全量运行结果和修复过程放进折叠块。
    - **Checklist**：勾上所有适用的项。
 
 5. 发布描述：
@@ -176,6 +178,7 @@ interface SessionEvents {
 - 按最容易理解的顺序讲：先文件还是先数据结构，哪个合适用哪个。
 - 图是为了省 reviewer 的时间：一两句话能说清的不画；一张图只讲一件事，节点多到要来回找时拆成几张。
 - 像一个人对另一个人讲话：简单、连贯、简洁。
+- 用 Mermaid 画图时注意语法格式（节点与边标签含特殊字符时加双引号，避开保留字 ID 和英文分号），并在发布或更新描述后打开 PR 页面确认图表渲染正常，有报错先修好再交付。
 
 ## UI/UX 变化的视觉证据
 

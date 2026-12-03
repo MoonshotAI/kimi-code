@@ -967,6 +967,79 @@ describe('feed switching (resolveFeedUrl)', () => {
     );
     controller.stop();
   });
+
+  it('treats a missing stable channel pointer as no update for scheduled and manual checks', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    const resolveFeedUrl = vi.fn().mockResolvedValue('https://code.kimi.com/kimi-code/desktop/');
+    const { updater, controller } = setupFeed(resolveFeedUrl, { updateChannel: 'stable' });
+    updater.checkForUpdates.mockImplementation(async () => {
+      const error = Object.assign(new Error('Cannot find channel "stable.yml" update info'), {
+        code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND',
+      });
+      updater.emit('error', error);
+      throw error;
+    });
+
+    vi.advanceTimersByTime(1_000);
+    await flush();
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+    expect(controller.getStatus()).toEqual({ state: 'idle' });
+    expect(warn).not.toHaveBeenCalled();
+
+    const manual = controller.check();
+    await flush();
+    await expect(manual).resolves.toEqual({ outcome: 'latest' });
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+    expect(controller.getStatus()).toEqual({ state: 'idle' });
+    expect(warn).not.toHaveBeenCalled();
+
+    warn.mockRestore();
+    controller.stop();
+  });
+
+  it('keeps missing channel pointers as errors on non-stable channels', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    const resolveFeedUrl = vi.fn().mockResolvedValue('https://code.kimi.com/kimi-code/desktop/');
+    const { updater, controller } = setupFeed(resolveFeedUrl, { updateChannel: 'canary' });
+    updater.checkForUpdates.mockImplementation(async () => {
+      const error = Object.assign(new Error('Cannot find channel "canary.yml" update info'), {
+        code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND',
+      });
+      updater.emit('error', error);
+      throw error;
+    });
+
+    vi.advanceTimersByTime(1_000);
+    await flush();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('background update check failed'));
+
+    const manual = controller.check();
+    await flush();
+    await expect(manual).resolves.toEqual({
+      outcome: 'error',
+      message: 'Cannot find channel "canary.yml" update info',
+    });
+
+    warn.mockRestore();
+    controller.stop();
+  });
+
+  it('does not swallow a missing channel pointer error during a stable download', async () => {
+    const resolveFeedUrl = vi.fn().mockResolvedValue('https://code.kimi.com/kimi-code/desktop/');
+    const { updater, controller } = setupFeed(resolveFeedUrl, { updateChannel: 'stable' });
+    updater.emit('update-available', { version: '1.2.0' });
+    controller.download();
+
+    updater.emit(
+      'error',
+      Object.assign(new Error('Cannot find channel "stable.yml" update info'), {
+        code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND',
+      }),
+    );
+
+    expect(controller.getStatus().state).toBe('error');
+    controller.stop();
+  });
 });
 
 describe('update rollout', () => {

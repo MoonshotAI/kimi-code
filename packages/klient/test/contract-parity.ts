@@ -8,6 +8,7 @@ import type {
   AssistantDeltaEvent,
   ThinkingDeltaEvent,
   TurnStartedEvent,
+  TurnStepRetryingPayload,
 } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
 import type { SessionActivityState } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionActivity';
 import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permissionPolicy/types';
@@ -73,6 +74,7 @@ import type {
   SessionMetadataChangedEvent,
   SessionMetaPatch,
 } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadata';
+import type { SessionSnapshot } from '@moonshot-ai/agent-core-v2/session/sessionSnapshot/sessionSnapshot';
 import type { ISessionPromptPredictionService } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
 import type { ISessionTitleService } from '@moonshot-ai/agent-core-v2/session/sessionTitle/sessionTitle';
 import type {
@@ -203,6 +205,7 @@ import {
   toolResultEventSchema,
   turnEndedEventSchema,
   turnStartedEventSchema,
+  turnStepRetryingEventSchema,
   warningEventSchema,
 } from '../src/contract/agent/events.js';
 import {
@@ -229,6 +232,7 @@ import {
   sessionMetaPatchSchema,
   sessionMetaSchema,
   sessionMetadataChangedEventSchema,
+  sessionSnapshotSchema,
 } from '../src/contract/session/metadata.js';
 import {
   questionAnswersSchema,
@@ -513,6 +517,7 @@ type AssertStringProps<T> = T extends Record<string, string> ? true : never;
 const _envProps: _bootstrapStringProps = true;
 
 const _sessionMeta: AssertWire<typeof sessionMetaSchema, SessionMeta> = true;
+const _sessionSnapshot: AssertWire<typeof sessionSnapshotSchema, SessionSnapshot> = true;
 const _agentMeta: AssertWire<typeof agentMetaSchema, AgentMeta> = true;
 const _sessionMetaPatch: AssertWire<typeof sessionMetaPatchSchema, SessionMetaPatch> = true;
 const _sessionMetadataChangedEvent: AssertWire<
@@ -655,6 +660,13 @@ const _fullCompactionInput: AssertWire<typeof fullCompactionInputSchema, FullCom
 
 const _turnStartedEvent: AssertEngineToWire<typeof turnStartedEventSchema, TurnStartedEvent> = true;
 const _turnEndedEvent: AssertEngineToWire<typeof turnEndedEventSchema, TurnEndedEvent> = true;
+const _turnStepRetryingEvent: AssertWire<
+  typeof turnStepRetryingEventSchema,
+  Omit<TurnStepRetryingPayload, 'agentId' | 'type' | 'time'> & {
+    type: 'turn.step.retrying';
+    time?: number;
+  }
+> = true;
 const _assistantDeltaEvent: AssertWire<typeof assistantDeltaEventSchema, AssistantDeltaEvent> =
   true;
 const _thinkingDeltaEvent: AssertWire<typeof thinkingDeltaEventSchema, ThinkingDeltaEvent> = true;

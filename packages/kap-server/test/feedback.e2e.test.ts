@@ -97,6 +97,8 @@ it('wires feedbackProxy and export lock counters through upload telemetry, keeps
   onTestFinished(() => rm(home, { recursive: true, force: true }));
   const oauth: IOAuthService = {
     _serviceBrand: undefined,
+    onDidChangeIdentity: () => ({ dispose: () => {} }),
+    notifyIdentityChanged: () => {},
     startLogin: async () => { throw new Error('Unexpected OAuth login.'); },
     getFlow: () => undefined,
     cancelLogin: async () => { throw new Error('Unexpected OAuth cancellation.'); },
@@ -105,6 +107,8 @@ it('wires feedbackProxy and export lock counters through upload telemetry, keeps
     refreshOAuthProviderModels: async () => ({ changed: [], unchanged: [], failed: [] }),
     getManagedUsage: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     getManagedUserInfo: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+    listManagedWorkspaces: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+    switchManagedWorkspace: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     resolveTokenProvider: () => ({ getAccessToken: async () => token }),
     getCachedAccessToken: async () => token,
     getRegion: () => 'mainland-cn',
@@ -214,6 +218,8 @@ it('fails closed without direct requests when system proxy resolution rejects', 
   onTestFinished(() => rm(home, { recursive: true, force: true }));
   const oauth: IOAuthService = {
     _serviceBrand: undefined,
+    onDidChangeIdentity: () => ({ dispose: () => {} }),
+    notifyIdentityChanged: () => {},
     startLogin: async () => { throw new Error('Unexpected OAuth login.'); },
     getFlow: () => undefined,
     cancelLogin: async () => { throw new Error('Unexpected OAuth cancellation.'); },
@@ -222,6 +228,8 @@ it('fails closed without direct requests when system proxy resolution rejects', 
     refreshOAuthProviderModels: async () => ({ changed: [], unchanged: [], failed: [] }),
     getManagedUsage: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     getManagedUserInfo: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+    listManagedWorkspaces: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+    switchManagedWorkspace: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     resolveTokenProvider: () => ({ getAccessToken: async () => token }),
     getCachedAccessToken: async () => token,
     getRegion: () => 'mainland-cn',
@@ -309,6 +317,8 @@ it.each([
   try {
     const oauth: IOAuthService = {
       _serviceBrand: undefined,
+      onDidChangeIdentity: () => ({ dispose: () => {} }),
+      notifyIdentityChanged: () => {},
       startLogin: async () => { throw new Error('Unexpected OAuth login.'); },
       getFlow: () => undefined,
       cancelLogin: async () => { throw new Error('Unexpected OAuth cancellation.'); },
@@ -317,6 +327,8 @@ it.each([
       refreshOAuthProviderModels: async () => ({ changed: [], unchanged: [], failed: [] }),
       getManagedUsage: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       getManagedUserInfo: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+      listManagedWorkspaces: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+      switchManagedWorkspace: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       resolveTokenProvider: () => ({ getAccessToken: async () => token }),
       getCachedAccessToken: async () => token,
       getRegion: () => 'mainland-cn',
@@ -451,6 +463,8 @@ default_model = "alternate"
 `);
     const oauth: IOAuthService = {
       _serviceBrand: undefined,
+      onDidChangeIdentity: () => ({ dispose: () => {} }),
+      notifyIdentityChanged: () => {},
       startLogin: async () => { throw new Error('Unexpected OAuth login.'); },
       getFlow: () => undefined,
       cancelLogin: async () => { throw new Error('Unexpected OAuth cancellation.'); },
@@ -459,6 +473,8 @@ default_model = "alternate"
       refreshOAuthProviderModels: async () => ({ changed: [], unchanged: [], failed: [] }),
       getManagedUsage: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       getManagedUserInfo: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+      listManagedWorkspaces: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+      switchManagedWorkspace: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       resolveTokenProvider: () => ({
         getAccessToken: async () => {
           if (!signedIn) throw new OAuthUnauthorizedError('Not signed in.');

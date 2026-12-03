@@ -7,9 +7,15 @@ import type {
   KimiOAuthLoginResult,
   KimiOAuthLogoutResult,
   KimiOAuthTokenRef,
+  KimiOAuthWorkspaceOptions,
+  KimiOAuthWorkspaceSwitchResult,
   KimiRegion,
+  ManagedAccountProfileResult,
+  ManagedWorkspacesResult,
+  WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-oauth';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
+import type { Event } from '#/_base/event';
 import { Error2 } from '#/_base/errors/errors';
 
 import { CONFIG_INVALID_ERROR_CODE } from '#/provider-catalog/errors';
@@ -21,6 +27,9 @@ import type {
   OAuthFlowStart,
   OAuthLoginCancelResponse,
   OAuthLogoutResponse,
+  OAuthManagedWorkspacesResult,
+  OAuthWorkspaceSwitchResponse,
+  OAuthWorkspaceTarget,
   RefreshOAuthProviderModelsResponse,
 } from './oauthProtocol';
 
@@ -33,9 +42,15 @@ export interface OAuthLoginOptions {
   readonly region?: KimiRegion;
 }
 
+export type OAuthIdentityChange =
+  | { readonly provider: string; readonly kind: 'authenticated' }
+  | { readonly provider: string; readonly kind: 'logged_out' };
+
 export interface IOAuthService {
   readonly _serviceBrand: undefined;
+  readonly onDidChangeIdentity: Event<OAuthIdentityChange>;
 
+  notifyIdentityChanged(change: OAuthIdentityChange): void;
   startLogin(provider?: string, options?: OAuthLoginOptions): Promise<OAuthFlowStart>;
   getFlow(provider?: string): OAuthFlowSnapshot | undefined;
   cancelLogin(provider?: string): Promise<OAuthLoginCancelResponse>;
@@ -44,6 +59,11 @@ export interface IOAuthService {
   refreshOAuthProviderModels(): Promise<RefreshOAuthProviderModelsResponse>;
   getManagedUsage(provider?: string): Promise<AuthManagedUsageResult>;
   getManagedUserInfo(provider?: string): Promise<AuthManagedUserInfoResult>;
+  listManagedWorkspaces(provider?: string): Promise<OAuthManagedWorkspacesResult>;
+  switchManagedWorkspace(
+    target: OAuthWorkspaceTarget,
+    provider?: string,
+  ): Promise<OAuthWorkspaceSwitchResponse>;
   resolveTokenProvider(provider: string, oauthRef?: OAuthRef): BearerTokenProvider | undefined;
   getCachedAccessToken(provider: string, oauthRef?: OAuthRef): Promise<string | undefined>;
   getRegion(): KimiRegion;
@@ -71,6 +91,19 @@ export interface IOAuthToolkit {
     providerName?: string,
     options?: { readonly oauthRef?: KimiOAuthTokenRef; readonly baseUrl?: string },
   ): Promise<AuthManagedUserInfoResult>;
+  listWorkspaces(
+    providerName?: string,
+    options?: KimiOAuthWorkspaceOptions,
+  ): Promise<ManagedWorkspacesResult>;
+  getAccountProfile(
+    providerName?: string,
+    options?: KimiOAuthWorkspaceOptions,
+  ): Promise<ManagedAccountProfileResult>;
+  switchWorkspace(
+    target: WorkspaceTarget,
+    providerName?: string,
+    options?: KimiOAuthWorkspaceOptions,
+  ): Promise<KimiOAuthWorkspaceSwitchResult>;
 }
 
 export const IOAuthToolkit: ServiceIdentifier<IOAuthToolkit> =
