@@ -411,20 +411,20 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     );
 
     this.activeToolNamesOverlay = undefined;
-    await this.dispatcher.dispatch(
-      new ProfileBind({
-        agentId: this.scopeContext.agentId,
-        modelAlias: alias,
-        profileName: profile.name,
-        thinkingEffort: thinkingLevel,
-        systemPrompt: rendered.text,
-        environmentDisclosure: rendered.environment,
-        agentsMdPaths: context.agentsMdPaths ?? [],
-        activeToolNames: profile.tools,
-        disallowedTools: profile.disallowedTools ?? [],
-        subagents: this.bindSubagents(profile.name, profile.subagents),
-      }),
-    );
+    const event = new ProfileBind({
+      agentId: this.scopeContext.agentId,
+      modelAlias: alias,
+      profileName: profile.name,
+      thinkingEffort: thinkingLevel,
+      systemPrompt: rendered.text,
+      environmentDisclosure: rendered.environment,
+      agentsMdPaths: context.agentsMdPaths ?? [],
+      activeToolNames: profile.tools,
+      disallowedTools: profile.disallowedTools ?? [],
+      subagents: this.bindSubagents(profile.name, profile.subagents),
+    });
+    await this.dispatcher.dispatch(event);
+    this._onDidDispatchChange.fire(event);
     this.afterConfigDispatchInternal({
       modelAlias: alias,
       profileName: profile.name,

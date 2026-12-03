@@ -10,6 +10,7 @@ import { Emitter, Event } from '#/_base/event';
 import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
 import { IAgentProfileService, type ResolvedAgentProfile } from '#/agent/profile/profile';
+import { ProfileBind } from '#/agent/profile/profileOps';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { TOOLS_SECTION } from '#/agent/toolPolicy/configSection';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
@@ -127,6 +128,24 @@ describe('AgentProfileService.bind', () => {
     expect(svc.isRunnable()).toBe(true);
     expect(svc.getActiveToolNames()?.length).toBeGreaterThan(0);
     expect(svc.getSystemPrompt()).toContain('Kimi Code CLI');
+  });
+
+  it('notifies dispatch listeners when a bind lands', async () => {
+    const { profile: svc } = buildContext();
+    const events: unknown[] = [];
+    const listener = svc.onDidDispatchChange!((event) => {
+      events.push(event);
+    });
+
+    await svc.bind({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+    listener.dispose();
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toBeInstanceOf(ProfileBind);
+    expect(events[0]).toMatchObject({
+      modelAlias: MOCK_MODEL,
+      profileName: DEFAULT_AGENT_PROFILE_NAME,
+    });
   });
 
   it('unions discovered agent profiles into the bound subagents for the main agent', async () => {
