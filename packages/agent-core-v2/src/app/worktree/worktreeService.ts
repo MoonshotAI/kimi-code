@@ -249,7 +249,7 @@ export class WorktreeService implements IWorktreeService {
     return this.measureRemoval(repo, target, input);
   }
 
-  async remove(input: RemoveWorktreeInput): Promise<void> {
+  async remove(input: RemoveWorktreeInput): Promise<WorktreeRemovalCheck> {
     const repo = await this.readRepository(input.repoRoot, input.repoRoot);
     const target = await this.findLinkedEntry(repo, input.path);
     const check = await this.measureRemoval(repo, target, input);
@@ -295,6 +295,7 @@ export class WorktreeService implements IWorktreeService {
       );
       if (deleted.exitCode !== 0) throw gitFailed(`Could not delete branch ${check.branch}.`, deleted);
     }
+    return check;
   }
 
   private async planCreation(input: CreateWorktreeInput, signal: AbortSignal | undefined): Promise<CreationPlan> {

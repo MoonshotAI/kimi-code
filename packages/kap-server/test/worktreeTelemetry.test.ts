@@ -5,9 +5,10 @@ import {
   closeSessionById,
   ISessionManager,
   ITelemetryService,
+  IWorktreeService,
   type TelemetryAppenderRecord,
 } from '@moonshot-ai/agent-core-v2';
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import type { Session } from '../src/protocol/session';
@@ -216,6 +217,8 @@ describe('server-v2 worktree telemetry', () => {
     commit(firstPath, 'unpushed secret work');
     await writeFile(join(firstPath, 'uncommitted-secret.txt'), 'uncommitted\n');
     await closeSessionById(fixture.server.core.accessor, first.id);
+    const inspectRemoval = vi.spyOn(fixture.server.core.accessor.get(IWorktreeService), 'inspectRemoval');
+    onTestFinished(() => inspectRemoval.mockRestore());
 
     const removed = await post('/worktrees:remove', { path: firstPath, delete_branch: true, batch_count: 3 });
     expect(removed, JSON.stringify(removed)).toMatchObject({ code: 0 });
@@ -270,6 +273,7 @@ describe('server-v2 worktree telemetry', () => {
         }),
       );
     });
+    expect(inspectRemoval).not.toHaveBeenCalled();
   });
 
   it('exposes session summaries through GET for telemetry correlation', async () => {
