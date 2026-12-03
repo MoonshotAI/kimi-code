@@ -94,6 +94,32 @@ describe('isAllowedHost (extra)', () => {
   it('matches an exact entry', () => {
     expect(isAllowedHost('foo', { extra: ['foo'] })).toBe(true);
   });
+
+  it('matches case-insensitively and ignores trailing dots on both sides', () => {
+    expect(isAllowedHost('dev.example.com:58627', { extra: ['Dev.Example.com.'] })).toBe(true);
+    expect(isAllowedHost('dev.example.com.:58627', { extra: ['dev.example.com'] })).toBe(true);
+  });
+
+  it('normalizes case and trailing dots on wildcard entries', () => {
+    expect(isAllowedHost('a.example.com:58627', { extra: ['.Example.COM.'] })).toBe(true);
+    expect(isAllowedHost('example.com.:58627', { extra: ['.Example.COM'] })).toBe(true);
+    expect(isAllowedHost('baddexample.com:58627', { extra: ['.Example.COM'] })).toBe(false);
+  });
+
+  it('accepts bracketed IPv6 Host headers for IPv6 allowlist entries', () => {
+    expect(isAllowedHost('[2001:db8::10]:58627', { extra: ['2001:db8::10'] })).toBe(true);
+    expect(isAllowedHost('[2001:db8::10]:58627', { extra: ['[2001:0db8:0:0:0:0:0:10]'] })).toBe(
+      true,
+    );
+  });
+
+  it('still rejects lookalike hosts after normalization', () => {
+    expect(
+      isAllowedHost('127.0.0.1.evil.example.test:58627', {
+        extra: ['Dev.Example.com.', '2001:db8::10'],
+      }),
+    ).toBe(false);
+  });
 });
 
 describe('isAllowedHost (disable)', () => {
@@ -211,5 +237,33 @@ describe('startServer allowedHosts — env + option merge', () => {
     expect(await probe('env-only.example.com')).toBe(200);
     expect(await probe('opt-only.example.com')).toBe(200);
     expect(await probe('evil.example.com')).toBe(403);
+  });
+
+  it('accepts normalized banner URLs for unbracketed IPv6 and mixed-case trailing-dot hosts', async () => {
+    process.env[ENV_KEY] = 'Env.Example.com.';
+    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-host-canonical-'));
+    server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+      allowedHosts: ['Dev.Example.com.', '2001:db8::10', '.Wild.Example.com'],
+    });
+    const token = server.authTokenService.getToken();
+    const probe = async (host: string): Promise<number> => {
+      const res = await (server as RunningServer).app.inject({
+        method: 'GET',
+        url: '/api/v1/meta',
+        headers: { host, authorization: `Bearer ${token}` },
+      });
+      return res.statusCode;
+    };
+
+    expect(await probe('env.example.com:58627')).toBe(200);
+    expect(await probe('dev.example.com:58627')).toBe(200);
+    expect(await probe('[2001:db8::10]:58627')).toBe(200);
+    expect(await probe('a.wild.example.com:58627')).toBe(200);
+    expect(await probe('evil.example.com:58627')).toBe(403);
   });
 });

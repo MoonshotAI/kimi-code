@@ -57,6 +57,19 @@ export function formatHostErrorMessage(host: string | undefined): string {
   return `Invalid Host header: ${hostLabel}; allow this host with KIMI_CODE_ALLOWED_HOSTS=${hostArg} or 'kimi web --allowed-host ${hostArg}'.`;
 }
 
+function canonicalHost(host: string): string {
+  const stripped = stripPort(host);
+  const unbracketed =
+    stripped.startsWith('[') && stripped.endsWith(']') ? stripped.slice(1, -1) : stripped;
+  const lower = (unbracketed.endsWith('.') ? unbracketed.slice(0, -1) : unbracketed).toLowerCase();
+  if (!lower.includes(':')) return lower;
+  try {
+    return new URL(`http://[${lower}]`).hostname.slice(1, -1);
+  } catch {
+    return lower;
+  }
+}
+
 export function isAllowedHost(host: string | undefined, opts: HostCheckOptions): boolean {
   if (opts.disable === true) {
     return true;
@@ -64,9 +77,9 @@ export function isAllowedHost(host: string | undefined, opts: HostCheckOptions):
   if (host === undefined || host.length === 0) {
     return false;
   }
-  const h = stripPort(host);
+  const h = canonicalHost(host);
 
-  if (h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]') {
+  if (h === 'localhost' || h === '127.0.0.1' || h === '::1') {
     return true;
   }
   if (h.endsWith('.localhost')) {
@@ -75,11 +88,12 @@ export function isAllowedHost(host: string | undefined, opts: HostCheckOptions):
   if (net.isIP(h) !== 0) {
     return true;
   }
-  if (opts.boundHost !== undefined && h === stripPort(opts.boundHost)) {
+  if (opts.boundHost !== undefined && h === canonicalHost(opts.boundHost)) {
     return true;
   }
   if (opts.extra !== undefined) {
-    for (const entry of opts.extra) {
+    for (const rawEntry of opts.extra) {
+      const entry = canonicalHost(rawEntry);
       if (entry.startsWith('.')) {
         const base = entry.slice(1);
         if (h === base || h.endsWith(entry)) {
