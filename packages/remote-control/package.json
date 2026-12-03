@@ -46,6 +46,7 @@
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "@moonshot-ai/testkit": "workspace:^",
     "@types/ws": "^8.18.0"
   }
 }

@@ -18,8 +18,8 @@ const EXCLUDED_PREFIXES = [
 ];
 const DESKTOP_APP_FIXTURE_IMPORT = /import\s*\{([^}]*)\}\s*from\s*['"][^'"]*fixtures\/app['"]/g;
 const DESKTOP_STUB_DSL_IMPORT = /from\s*['"][^'"]*fixtures\/model['"]/g;
-const KIMI_SERVICE_PROTOCOL = /chat_title|\/coding\/v1\/(?:tools|feedback)\b|upload_url|upload_complete/g;
-const KIMI_CLIENT_PROTOCOL_TESTS = 'packages/oauth/test/';
+const KIMI_SERVICE_PROTOCOL = /chat_title|\/coding\/v1\/(?:tools|feedback)\b|upload_url|upload_complete|(?<!\/api\/v1)\/(?:client|resource)_configs\b|KIMI_CODE_BASE_URL['"]?\s*[:,=]\s*`https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\$\{/g;
+const REMOTE_CONTROL_RELAY_PROTOCOL = /register_(?:ack|nak)|\/v1\/remote\/(?:create|http)\b|\bbody_base64\b|set-cookie['"]?\s*:\s*['"`]rc_session=/gi;
 const MCP_SERVER_CONSTRUCTION = /\bnew (?:McpServer|StdioServerTransport|StreamableHTTPServerTransport|SSEServerTransport)\(/g;
 
 export const ENGINE_HARNESS_IMPORTERS = new Map([
@@ -28,6 +28,20 @@ export const ENGINE_HARNESS_IMPORTERS = new Map([
     'the survey counts turns, compactions and restores through engine services that only the harness agent exposes; its model replies come from a testkit model',
   ],
 ]);
+
+export const KIMI_CLIENT_PROTOCOL_TESTS = new Map([
+  ['packages/oauth/test/', 'the managed title and feedback clients test their own wire format'],
+  ['packages/product/test/client-configs.test.ts', 'ClientConfigClient tests its own request, envelope, cache and region handling'],
+  ['packages/product/test/survey-popup-config.test.ts', 'the survey popup config tests how its client parses the client_configs envelope'],
+  ['apps/kimi-code/test/utils/model-switch-confirm-config.test.ts', 'the CLI tests how it parses the model_switch_confirm envelope'],
+  ['apps/kimi-code/test/utils/recommended-effort-config.test.ts', 'the CLI tests how it parses the effort_switch_confirm envelope'],
+]);
+
+export const REMOTE_CONTROL_CLIENT_PROTOCOL_TESTS = new Map([
+  ['packages/remote-control/test/', 'the tunnel and device clients test their own relay protocol, including the frames and failures the fake relay does not model'],
+]);
+
+const isListed = (listed, file) => [...listed.keys()].some((prefix) => file.startsWith(prefix));
 
 export const LEGACY_DOUBLES = [
   {
@@ -59,9 +73,15 @@ export const LEGACY_DOUBLES = [
   },
   {
     id: 'kimi-service-stub',
-    instead: `script session titles and feedback with the testkit fake Kimi services (@moonshot-ai/testkit/services): createKimiServices() answers through its fetch, startKimiServices() over HTTP, and verify() checks every request. Only the managed clients' own protocol tests in ${KIMI_CLIENT_PROTOCOL_TESTS} write the wire format by hand`,
-    applies: (file) => !file.startsWith(KIMI_CLIENT_PROTOCOL_TESTS),
+    instead: `script session titles, feedback and client or resource configs with the testkit fake Kimi services (@moonshot-ai/testkit/services): createKimiServices() answers through its fetch, startKimiServices() over HTTP, and verify() checks every request. Only the clients' own protocol tests listed in KIMI_CLIENT_PROTOCOL_TESTS write the wire format by hand`,
+    applies: (file) => !isListed(KIMI_CLIENT_PROTOCOL_TESTS, file),
     count: (text) => occurrences(text, KIMI_SERVICE_PROTOCOL),
+  },
+  {
+    id: 'remote-control-relay-stub',
+    instead: 'start the testkit fake Remote Control relay (@moonshot-ai/testkit/services): startRemoteControlRelay() answers registration, the HTTP tunnel and the device endpoints, and verify() checks every request. Only the clients\' own protocol tests listed in REMOTE_CONTROL_CLIENT_PROTOCOL_TESTS write relay frames by hand',
+    applies: (file) => !isListed(REMOTE_CONTROL_CLIENT_PROTOCOL_TESTS, file),
+    count: (text) => occurrences(text, REMOTE_CONTROL_RELAY_PROTOCOL),
   },
   {
     id: 'mcp-server-stub',
@@ -104,7 +124,7 @@ export function formatReport(changes) {
         `  ${change.rule} in ${change.file}: ${change.from} → ${change.to}`,
         `    instead: ${LEGACY_DOUBLES.find((candidate) => candidate.id === change.rule)?.instead ?? 'use @moonshot-ai/testkit'}`,
       ]),
-      '  Why: every layer shares one scripted model, one set of fake Kimi services and one fake MCP server, so new tests get the same scripts, holds and strict verify(). The legacy doubles stay only for existing tests until they migrate.',
+      '  Why: every layer shares one scripted model, one set of fake Kimi services, one fake Remote Control relay and one fake MCP server, so new tests get the same scripts, holds and strict verify(). The legacy doubles stay only for existing tests until they migrate.',
       `  What to do: write the new case with the testkit. If you only moved an existing case between files, run \`node ${CHECK_FILE} --update --allow-increase\` and say so in the PR.`,
     ],
     removed: (removed) => [
