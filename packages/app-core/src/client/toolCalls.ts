@@ -4,11 +4,12 @@ import type { AgentMember, ApprovalBlock, DiffViewLine, ToolMedia } from './type
 import { buildDiffLines, buildVerbatimDiffLines, buildWholeFileDiffLines } from './diffLines';
 import { normalizeToolName } from '../lib/normalizeToolName';
 import { BROWSER_TOOL_NAME } from '../lib/browserToolName';
-import { isReadMediaTool } from '../lib/readMediaTool';
 
+const READ_MEDIA_TOOL_RE = /^read[_-]?media(?:file)?$/i;
 const DATA_URL_RE = /^data:([^;]+);base64,(.*)$/s;
 const MEDIA_PATH_TAG_RE = /^<(image|video|audio)\s+path="([^"]+)">$/;
 const MEDIA_PATH_IN_TEXT_RE = /<(?:image|video|audio)\s+path="([^"]+)">/;
+const MEDIA_WRAPPER_ONLY_RE = /^<(image|video|audio)\s+path="[^"]*">\s*(?:<\/\1>)?$/;
 const SYSTEM_MIME_RE = /Mime type:\s*([^.\s]+)/i;
 const SYSTEM_SIZE_RE = /Size:\s*(\d+)\s*bytes/i;
 const SYSTEM_DIMENSIONS_RE = /Original dimensions:\s*(\d+)x(\d+)\s*pixels/i;
@@ -144,7 +145,7 @@ export function normalizeToolMedia(
   getSessionMediaUrl?: (sessionId: string, fileId: string) => string,
 ): ToolMedia | undefined {
   if (toolName === BROWSER_TOOL_NAME) return browserToolMedia(output, sessionId, getSessionMediaUrl);
-  if (!isReadMediaTool(toolName)) return undefined;
+  if (!READ_MEDIA_TOOL_RE.test(toolName)) return undefined;
   const parts = contentPartsFromOutput(output);
   if (parts === null) return undefined;
 
@@ -205,7 +206,7 @@ export function withReadMediaDetails(
   output: string,
   note: string | undefined,
 ): ToolMedia | undefined {
-  if (media === undefined || !isReadMediaTool(toolName)) return media;
+  if (media === undefined || !READ_MEDIA_TOOL_RE.test(toolName)) return media;
   const size = note === undefined ? null : SYSTEM_SIZE_RE.exec(note);
   const dims = note === undefined ? undefined : dimensionsFromMediaText(note);
   return {
@@ -246,7 +247,8 @@ function parseToolResultTrailer(text: string): { body: string; notices: RegExpEx
 }
 
 function stripToolResultNotices(text: string): string {
-  return parseToolResultTrailer(text).body;
+  const { body } = parseToolResultTrailer(text);
+  return MEDIA_WRAPPER_ONLY_RE.test(body.trim()) ? '' : body;
 }
 
 export function toolResultText(output: unknown): string | undefined {

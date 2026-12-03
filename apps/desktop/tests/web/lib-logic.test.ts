@@ -36,7 +36,6 @@ import { BashTool } from '@moonshot-ai/app-components';
 import { CronTool } from '@moonshot-ai/app-components';
 import { EditTool } from '@moonshot-ai/app-components';
 import { GenericTool } from '@moonshot-ai/app-components';
-import { MediaTool } from '@moonshot-ai/app-components';
 import { ReadTool } from '@moonshot-ai/app-components';
 import { SelectToolsTool } from '@moonshot-ai/app-components';
 import type { ToolCall } from '../../src/renderer/types';
@@ -736,12 +735,11 @@ describe('resolveToolRenderer', () => {
     expect(resolveToolRenderer(tool('some_future_tool'))).toBe(GenericTool);
   });
 
-  it('keeps the inline media card for ReadMediaFile and renders other media results as ordinary tools', () => {
+  it('renders every result that carries media as an ordinary tool row', () => {
     const media = { kind: 'image' as const, url: 'x' };
-    expect(resolveToolRenderer({ ...tool('ReadMediaFile', 'ok'), media })).toBe(MediaTool);
-    expect(resolveToolRenderer({ ...tool('mcp__plugin-kimi-cu_mac__get_app_state', 'ok'), media })).toBe(GenericTool);
-    expect(resolveToolRenderer({ ...tool('mcp__images__generate_image', 'ok'), media })).toBe(GenericTool);
-    expect(resolveToolRenderer({ ...tool('read', 'ok'), media })).toBe(ReadTool);
+    for (const name of ['ReadMediaFile', 'mcp__plugin-kimi-cu_mac__get_app_state', 'mcp__images__generate_image']) {
+      expect(resolveToolRenderer({ ...tool(name, 'ok'), media })).toBe(GenericTool);
+    }
   });
 });
 

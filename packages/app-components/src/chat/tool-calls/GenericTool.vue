@@ -65,7 +65,6 @@ const { open } = useToolCardExpansion(props, canExpand);
           class="gt-media"
           :tool="tool"
           :mobile="mobile"
-          :show-title="false"
           @open-media="emit('openMedia', $event)"
         />
         <OutputPanel

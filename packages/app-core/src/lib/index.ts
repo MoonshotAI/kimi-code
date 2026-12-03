@@ -31,7 +31,6 @@ export * from './modelThinking';
 export * from './modelSwitchConfirm';
 export * from './nativeWorkspaceDrop';
 export * from './normalizeToolName';
-export * from './readMediaTool';
 export * from './notifyUser';
 export * from './oauthLoginCards';
 export * from './openGroups';

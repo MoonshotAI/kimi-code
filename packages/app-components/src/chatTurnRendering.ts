@@ -1,9 +1,8 @@
 import type { ChatTurn, TaskNotification, TurnBlock } from '@moonshot-ai/app-core/client/types';
 import type { ConversationRequestDebug } from '@moonshot-ai/app-core/conversation';
-import { isNotifyUserTool, isReadMediaTool, normalizeToolName } from '@moonshot-ai/app-core/lib';
+import { isNotifyUserTool, normalizeToolName } from '@moonshot-ai/app-core/lib';
 import { stripAttachmentLinks } from '@moonshot-ai/app-composer/model';
 import { skillActivationsBubbleText } from '@moonshot-ai/app-composer/features/mention';
-import { imageSources } from '@moonshot-ai/app-markdown/lib/imageSources';
 
 export function userTurnDisplayText(turn: ChatTurn): string {
   if (turn.skillActivations && turn.skillActivations.length > 0) {
@@ -130,10 +129,6 @@ export type AssistantRenderBlock =
   | { kind: 'activity-run'; items: ActivityItem[] }
   | { kind: 'notification'; items: TaskNotification[]; sourceIndex: number };
 
-export function rendersToolCard(block: Extract<TurnBlock, { kind: 'tool' }>): boolean {
-  return !(block.tool.status === 'ok' && block.tool.media && isReadMediaTool(block.tool.name));
-}
-
 export function rendersProgressRow(block: Extract<TurnBlock, { kind: 'tool' }>, notifyUserEnabled = true): boolean {
   return notifyUserEnabled && block.tool.status !== 'error' && isNotifyUserTool(block.tool.name);
 }
@@ -149,16 +144,8 @@ export function latestNotifyToolCallId(turns: readonly ChatTurn[]): string | und
   return undefined;
 }
 
-function hideToolMediaWhenReplyHasImages(blocks: TurnBlock[]): TurnBlock[] {
-  const replyHasImages = blocks.some((block) => block.kind === 'text' && imageSources(block.text).length > 0);
-  if (!replyHasImages) return blocks;
-  return blocks.map((block) =>
-    block.kind === 'tool' && !rendersToolCard(block) ? { ...block, tool: { ...block.tool, media: undefined } } : block,
-  );
-}
-
 export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnabled?: boolean }): AssistantRenderBlock[] {
-  const blocks = hideToolMediaWhenReplyHasImages(turnBlocks(turn));
+  const blocks = turnBlocks(turn);
   const rendered: AssistantRenderBlock[] = [];
   let run: ActivityItem[] = [];
   let pending: { items: TaskNotification[]; sourceIndex: number } | null = null;
@@ -198,7 +185,6 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnab
     }
     if (
       block.kind === 'tool' &&
-      rendersToolCard(block) &&
       !block.tool.mcpAuth &&
       !rendersProgressRow(block, options?.notifyUserEnabled) &&
       normalizeToolName(block.tool.name) !== 'task'
@@ -261,10 +247,6 @@ function computeAssistantFold(turn: ChatTurn, notifyUserEnabled: boolean): Assis
   if (splitAt === -1) {
     for (let i = 0; i < rendered.length; i++) {
       const block = rendered[i];
-      if (block?.kind === 'tool' && !rendersToolCard(block)) {
-        splitAt = i;
-        break;
-      }
       if (block?.kind === 'notification') {
         splitAt = i;
         break;
