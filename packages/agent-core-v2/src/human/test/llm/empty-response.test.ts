@@ -62,10 +62,12 @@ describe('emptyResponseError', () => {
     );
   });
 
-  it('returns null when the stream produced text or tool calls', () => {
-    expect(
-      emptyResponseError(accumulatedMessage([{ type: 'text', text: 'hi' }]), model, NO_FINISH),
-    ).toBeNull();
+  it('accepts text or tool calls unless the provider stopped for repeated output', () => {
+    const text = accumulatedMessage([{ type: 'text', text: 'hi' }]);
+    const toolCall = accumulatedMessage([
+      { type: 'function', id: 'call_1', name: 'tool', arguments: '{}' },
+    ]);
+    expect(emptyResponseError(text, model, NO_FINISH)).toBeNull();
     expect(
       emptyResponseError(
         accumulatedMessage([
@@ -76,12 +78,21 @@ describe('emptyResponseError', () => {
         NO_FINISH,
       ),
     ).toBeNull();
-    expect(
-      emptyResponseError(
-        accumulatedMessage([{ type: 'function', id: 'call_1', name: 'tool', arguments: '{}' }]),
-        model,
-        NO_FINISH,
-      ),
-    ).toBeNull();
+    expect(emptyResponseError(toolCall, model, NO_FINISH)).toBeNull();
+
+    for (const message of [text, toolCall]) {
+      expect(
+        emptyResponseError(message, model, {
+          finishReason: 'other',
+          rawFinishReason: 'repeat',
+        }),
+      ).toMatchObject({
+        kind: 'empty_response',
+        finishReason: 'other',
+        rawFinishReason: 'repeat',
+        retryable: true,
+        message: expect.stringContaining('repeated output'),
+      });
+    }
   });
 });

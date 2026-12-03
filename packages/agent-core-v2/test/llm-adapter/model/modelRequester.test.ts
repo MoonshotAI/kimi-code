@@ -314,7 +314,7 @@ describe('ModelRequesterImpl request execution', () => {
     expect(requester.calls[0]?.config.model.apiKey).toBeUndefined();
   });
 
-  it('streams part, usage, finish and timing events exactly once', async () => {
+  it('streams successful events and rejects invalid terminal outcomes', async () => {
     const requester = new FakeLlmRequester();
     requester.handler = (_i, emit) =>
       emitAll(emit, [
@@ -377,6 +377,52 @@ describe('ModelRequesterImpl request execution', () => {
       streamDurationMs: expect.any(Number),
     });
     expect(traceIds).toEqual(['trace-1']);
+
+    const repeated = new FakeLlmRequester();
+    repeated.handler = (_i, emit) => {
+      emitAll(emit, [
+        { type: 'llm.sent' },
+        { type: 'llm.streaming.part', part: { type: 'text', text: 'repeated text' } },
+        {
+          type: 'llm.streaming.finish',
+          finish: { finishReason: 'other', rawFinishReason: 'repeat' },
+        },
+        { type: 'llm.done' },
+      ]);
+    };
+    const repeatedImpl = new ModelRequesterImpl(
+      modelWith(createStaticCredentialProvider()),
+      gatewayReturning(repeated),
+    );
+    const repeatedFailure = await collect(repeatedImpl.request(INPUT)).catch(
+      (error: unknown) => error,
+    );
+    expect(repeatedFailure).toMatchObject({
+      name: 'APIEmptyResponseError',
+      rawFinishReason: 'repeat',
+      retryable: true,
+      message: expect.stringContaining('repeated output'),
+    });
+
+    const incomplete = new FakeLlmRequester();
+    incomplete.handler = (_i, emit) => {
+      emitAll(emit, [
+        { type: 'llm.sent' },
+        { type: 'llm.streaming.part', part: { type: 'text', text: 'incomplete text' } },
+        { type: 'llm.done' },
+      ]);
+    };
+    const incompleteImpl = new ModelRequesterImpl(
+      modelWith(createStaticCredentialProvider()),
+      gatewayReturning(incomplete),
+    );
+    const incompleteFailure = await collect(incompleteImpl.request(INPUT)).catch(
+      (error: unknown) => error,
+    );
+    expect(incompleteFailure).toMatchObject({
+      retryable: true,
+      message: expect.stringContaining('without a finish event'),
+    });
   });
 
   it('surfaces a 401 as provider.auth_error without replaying', async () => {
