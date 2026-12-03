@@ -35,4 +35,24 @@ describe('streamSafeMarkdown (issue #4759)', () => {
     const closed = 'before\n```python\nprint(1)\n```\nafter';
     expect(streamSafeMarkdown(closed)).toBe(closed);
   });
+
+  it('does not treat an underscore inside a closed math span as unmatched emphasis', () => {
+    expect(streamSafeMarkdown('$x_i$')).toBe('$x_i$');
+    expect(streamSafeMarkdown('value is $a_b$ here')).toBe('value is $a_b$ here');
+  });
+
+  it('does not treat a dollar inside a closed code fence or inline code as open math', () => {
+    const fenced = '```sh\necho $HOME\n```\nprose after';
+    expect(streamSafeMarkdown(fenced)).toBe(fenced);
+    expect(streamSafeMarkdown('run `echo $HOME` now')).toBe('run `echo $HOME` now');
+  });
+
+  it('does not treat intraword underscores or a list bullet as open emphasis', () => {
+    expect(streamSafeMarkdown('foo_bar baz')).toBe('foo_bar baz');
+    expect(streamSafeMarkdown('* item one\n* item two')).toBe('* item one\n* item two');
+  });
+
+  it('does not close a fence on a line whose marker is followed by non-whitespace', () => {
+    expect(streamSafeMarkdown('```\n```not-a-close\nprose line\n')).toBe('');
+  });
 });
