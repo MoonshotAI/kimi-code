@@ -380,6 +380,48 @@ describe('agent state frames', () => {
     expect(modelOf()).toBe('model-2');
   });
 
+  it('takes the first agent frame after a remote host reconnects as the new baseline', async () => {
+    vi.stubGlobal('WebSocket', vi.fn());
+    vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(clientApiMock as never);
+
+    const connection = makeConnection();
+    const handlersRef: { handlers?: KimiEventHandlers } = {};
+    for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
+    Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
+
+    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { sessionsStore } = await import('../src/stores/sessions');
+    const client = useKimiWebClient();
+    await client.load();
+    await client.selectSession('s_1');
+    await flush();
+    const modelOf = () => sessionsStore().sessions.find((s) => s.id === 's_1')?.model;
+    const state = (model: string, profileRevision: number) => ({
+      status: 'idle' as const,
+      compacting: false,
+      model,
+      planMode: false,
+      swarmMode: false,
+      towerMode: false,
+      profileRevision,
+    });
+
+    handlersRef.handlers?.onAgentState?.('s_1', 'main', state('model-3', 50));
+    await flush();
+    expect(modelOf()).toBe('model-3');
+
+    handlersRef.handlers?.onConnectionChange(true);
+    handlersRef.handlers?.onAgentState?.('s_1', 'main', state('model-2', 7));
+    await flush();
+    expect(modelOf()).toBe('model-2');
+
+    handlersRef.handlers?.onAgentState?.('s_1', 'main', state('model-1', 6));
+    await flush();
+    expect(modelOf()).toBe('model-2');
+  });
+
   it('keeps the draft thinking pick when the initial frame arrives during its write', async () => {
     vi.stubGlobal('WebSocket', vi.fn());
     vi.resetModules();

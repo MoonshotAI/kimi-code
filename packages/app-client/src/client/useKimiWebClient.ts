@@ -1478,6 +1478,7 @@ function createOnConnectionChangeHandler(): KimiEventHandlers['onConnectionChang
       status: connected ? 'connected' : 'disconnected',
     });
     if (connected) {
+      agentStatesStore().forgetProfileRevisions();
       const disconnectedAt = connectionStore().markConnected();
       if (disconnectedAt !== null) {
         warningsStore().forgetConfigWarnings();
@@ -1494,7 +1495,6 @@ function createOnConnectionChangeHandler(): KimiEventHandlers['onConnectionChang
         void reconcileSessionWorkAfterReconnect();
       }
     } else {
-      agentStatesStore().forgetProfileRevisions();
       if (connectionStore().markDisconnected()) {
         track('connection_lost', {});
       }
