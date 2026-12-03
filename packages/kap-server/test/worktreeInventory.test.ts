@@ -286,6 +286,69 @@ describe('server-v2 worktree inventory', () => {
     expect(repoCalls()).toBe(2);
   });
 
+  it('does not reuse or cache an in-flight scan that was invalidated mid-flight', async () => {
+    const { root, workspaceId } = await project('invalidate-race');
+    const existing = join(fixture.scratch, 'invalidate-existing');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'existing', existing);
+
+    await listWorktrees('?refresh=sizes');
+    await eventually(async () => {
+      expect((await listedAt(existing))?.size_status).toBe('ready');
+    });
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const originalList = service.list.bind(service);
+    const listingCaptured = withResolvers();
+    const releaseScan = withResolvers();
+    let holdNext = true;
+    const listSpy = vi.spyOn(service, 'list').mockImplementation(async (cwd) => {
+      const listing = await originalList(cwd);
+      if (holdNext && cwd === root) {
+        holdNext = false;
+        listingCaptured.resolve();
+        await releaseScan.promise;
+      }
+      return listing;
+    });
+    const invalidated = withResolvers();
+    const originalInvalidate = WorktreeInventory.prototype.invalidate;
+    const invalidateSpy = vi.spyOn(WorktreeInventory.prototype, 'invalidate').mockImplementation(function (
+      this: WorktreeInventory,
+    ) {
+      originalInvalidate.call(this);
+      invalidated.resolve();
+    });
+    const realNow = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 150_000);
+    onTestFinished(() => {
+      releaseScan.resolve();
+      clock.mockRestore();
+      listSpy.mockRestore();
+      invalidateSpy.mockRestore();
+    });
+    const mine = (page: { items: WorktreeWire[] }) =>
+      page.items
+        .filter((item) => item.repo_root === root)
+        .map((item) => item.path)
+        .toSorted();
+
+    gitOutput(root, 'branch', 'stamp-bump');
+    const staleList = listWorktrees();
+    await listingCaptured.promise;
+    const created = await settledWorktree(workspaceId);
+    const added = created.worktree!.path!;
+    await invalidated.promise;
+
+    const duringList = await listWorktrees();
+    expect(mine(duringList)).toEqual([existing, added].toSorted());
+
+    releaseScan.resolve();
+    const stale = await staleList;
+    expect(mine(stale)).toEqual([existing]);
+    expect(stale.items.find((item) => item.path === existing)?.size_status).toBe('ready');
+    expect(mine(await listWorktrees())).toEqual([existing, added].toSorted());
+  });
+
   it('lists worktrees of an independent bare repository from its registered linked checkout', async () => {
     const source = await createRepo('bare-source');
     const bare = join(fixture.scratch, 'bare-source.git');

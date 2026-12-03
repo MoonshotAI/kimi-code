@@ -188,8 +188,10 @@ export class WorktreeInventory {
 
   invalidate(): void {
     this.knownCache = undefined;
+    this.knownFlight = undefined;
     this.repoListings.clear();
     this.sessionCache = undefined;
+    this.sessionFlight = undefined;
   }
 
   async close(): Promise<void> {
@@ -287,7 +289,9 @@ export class WorktreeInventory {
     if (this.knownFlight !== undefined) return this.knownFlight;
     const flight = this.scanKnown()
       .then((value) => {
-        this.knownCache = { expiresAt: Date.now() + INVENTORY_CACHE_TTL_MS, value };
+        if (this.knownFlight === flight) {
+          this.knownCache = { expiresAt: Date.now() + INVENTORY_CACHE_TTL_MS, value };
+        }
         return value;
       })
       .finally(() => {
@@ -373,7 +377,9 @@ export class WorktreeInventory {
     if (this.sessionFlight !== undefined) return this.sessionFlight;
     const flight = this.buildSessionSnapshot()
       .then((value) => {
-        this.sessionCache = { expiresAt: Date.now() + INVENTORY_CACHE_TTL_MS, value };
+        if (this.sessionFlight === flight) {
+          this.sessionCache = { expiresAt: Date.now() + INVENTORY_CACHE_TTL_MS, value };
+        }
         return value;
       })
       .finally(() => {
