@@ -951,9 +951,9 @@ describe('workspaces store session orchestration', () => {
   const apiMock: Record<string, unknown> = {};
   const hooks = {
     selectSession: vi.fn(async () => {}),
-    writeSessionUrl: vi.fn(),
-    setMainView: vi.fn(),
-    setSessionLoading: vi.fn(),
+    openDraft: vi.fn(() => sessionsStore().setActiveSessionId(undefined)),
+    leaveToDraft: vi.fn(() => sessionsStore().setActiveSessionId(undefined)),
+    refreshWorkspaceSkills: vi.fn(),
   };
 
   beforeEach(() => {
@@ -981,20 +981,29 @@ describe('workspaces store session orchestration', () => {
     store.openWorkspace('wd_1');
 
     expect(store.storedActiveWorkspaceId).toBe('wd_1');
-    expect(hooks.setMainView).toHaveBeenCalledWith('chat');
     expect(hooks.selectSession).toHaveBeenCalledWith('s1', { skipTrack: true });
   });
 
-  it('openWorkspace clears the active session when the workspace has none', () => {
+  it('openWorkspace opens a draft when the workspace has no sessions', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('wd_1', '/ws')];
     sessionsStore().setSessions([]);
 
     store.openWorkspace('wd_1');
 
-    expect(sessionsStore().activeSessionId).toBeUndefined();
-    expect(hooks.writeSessionUrl).toHaveBeenCalledWith(undefined, 'push');
+    expect(hooks.openDraft).toHaveBeenCalledWith();
     expect(hooks.selectSession).not.toHaveBeenCalled();
+  });
+
+  it('openWorkspace selects its most recent session again even when it is already open', () => {
+    const store = workspacesStore();
+    store.workspaces = [makeWorkspace('wd_1', '/ws')];
+    sessionsStore().setSessions([makeSession('s1', '2026-01-02T00:00:00.000Z')]);
+    sessionsStore().setActiveSessionId('s1');
+
+    store.openWorkspace('wd_1');
+
+    expect(hooks.selectSession).toHaveBeenCalledWith('s1', { skipTrack: true });
   });
 
   it('applyWorkspaceEvent upserts created and updated workspaces', () => {
@@ -1044,9 +1053,7 @@ describe('workspaces store session orchestration', () => {
     expect(store.workspaces.map((w) => w.id)).toEqual(['wd_2']);
     expect(store.hiddenWorkspaceIds).toContain('wd_1');
     expect(store.storedActiveWorkspaceId).toBe('wd_2');
-    expect(sessionsStore().activeSessionId).toBeUndefined();
-    expect(hooks.setSessionLoading).toHaveBeenCalledWith(false);
-    expect(hooks.writeSessionUrl).toHaveBeenCalledWith(undefined, 'replace');
+    expect(hooks.leaveToDraft).toHaveBeenCalled();
   });
 
   it('applyWorkspaceEvent deleted keeps the active workspace when another one is removed', () => {
@@ -1060,17 +1067,7 @@ describe('workspaces store session orchestration', () => {
 
     expect(store.storedActiveWorkspaceId).toBe('wd_1');
     expect(sessionsStore().activeSessionId).toBe('s1');
-    expect(hooks.writeSessionUrl).not.toHaveBeenCalled();
-  });
-
-  it('clearActiveSession clears and writes the URL', () => {
-    sessionsStore().setActiveSessionId('s1');
-
-    workspacesStore().clearActiveSession();
-
-    expect(sessionsStore().activeSessionId).toBeUndefined();
-    expect(hooks.setMainView).toHaveBeenCalledWith('chat');
-    expect(hooks.writeSessionUrl).toHaveBeenCalledWith(undefined, 'push');
+    expect(hooks.leaveToDraft).not.toHaveBeenCalled();
   });
 
   it('openWorkspaceDraft sets the entry, selects the workspace, and clears the session', () => {
@@ -1083,9 +1080,8 @@ describe('workspaces store session orchestration', () => {
     store.openWorkspaceDraft('wd_1', { entry: 'newChat' });
 
     expect(store.storedActiveWorkspaceId).toBe('wd_1');
-    expect(sessionsStore().activeSessionId).toBeUndefined();
     expect(hooks.selectSession).not.toHaveBeenCalled();
-    expect(hooks.writeSessionUrl).toHaveBeenCalledWith(undefined, 'push');
+    expect(hooks.openDraft).toHaveBeenCalledWith('newChat');
   });
 
   it('openWorkspaceDraft refuses projects on a host that is disabled or failed to connect', () => {
@@ -1110,6 +1106,24 @@ describe('workspaces store session orchestration', () => {
     hostsStore().loaded = false;
   });
 
+  it('records the remaining project in the draft entry when the host of the draft goes away', () => {
+    const store = workspacesStore();
+    store.workspaces = [
+      makeWorkspace('wd_remote', '/srv/a', { hostId: 'devbox' }),
+      makeWorkspace('wd_local', '/ws'),
+    ];
+    store.storedActiveWorkspaceId = 'wd_remote';
+    sessionsStore().setSessions([]);
+    sessionsStore().setActiveSessionId(undefined);
+    hostsStore().applySnapshot([{ id: 'devbox', host: 'dev.test', status: 'disconnected', enabled: false }]);
+
+    store.handleUnavailableHosts(['devbox']);
+
+    expect(store.storedActiveWorkspaceId).toBe('wd_local');
+    expect(hooks.leaveToDraft).toHaveBeenCalled();
+    hostsStore().applySnapshot([]);
+  });
+
   it('exits the active session and clears host state when a host is disabled or removed, but stays on connection failure', async () => {
     const store = workspacesStore();
     store.workspaces = [
@@ -1131,8 +1145,7 @@ describe('workspaces store session orchestration', () => {
     expect(store.storedActiveWorkspaceId).toBe('wd_local');
     expect(store.workspaces.map((w) => w.id)).toEqual(['wd_remote', 'wd_local']);
     await expect(store.ensureWorkspaceTrust('wd_remote')).resolves.toEqual({ status: 'aborted' });
-    expect(hooks.setSessionLoading).toHaveBeenCalledWith(false);
-    expect(hooks.writeSessionUrl).toHaveBeenCalledWith(undefined, 'replace');
+    expect(hooks.leaveToDraft).toHaveBeenCalled();
 
     sessionsStore().setSessions([]);
     store.workspaces = [makeWorkspace('wd_remote', '/srv/a', { hostId: 'devbox' })];
@@ -1225,9 +1238,9 @@ describe('createWorkspace', () => {
   const apiMock: Record<string, unknown> = {};
   const hooks = {
     selectSession: vi.fn(async () => {}),
-    writeSessionUrl: vi.fn(),
-    setMainView: vi.fn(),
-    setSessionLoading: vi.fn(),
+    openDraft: vi.fn(() => sessionsStore().setActiveSessionId(undefined)),
+    leaveToDraft: vi.fn(() => sessionsStore().setActiveSessionId(undefined)),
+    refreshWorkspaceSkills: vi.fn(),
   };
 
   beforeEach(() => {
@@ -1263,7 +1276,7 @@ describe('createWorkspace', () => {
     });
     expect(store.workspaces.map((w) => w.id)).toEqual(['wm_1']);
     expect(store.storedActiveWorkspaceId).toBe('wm_1');
-    expect(hooks.writeSessionUrl).toHaveBeenCalledWith(undefined, 'push');
+    expect(hooks.openDraft).toHaveBeenCalledWith('workspace');
   });
 
   it('reuses the idempotency key only for the same unfinished create attempt', async () => {

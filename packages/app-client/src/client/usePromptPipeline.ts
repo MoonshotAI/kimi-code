@@ -27,6 +27,7 @@ import { prepareMergedPromptSnapshots } from '../lib/composerMessageSnapshot';
 import { hasUnresolvedSessionReferences, resolveSessionReferences } from '../lib/sessionReferences';
 import { t } from './deps';
 import { markDraftPromotion } from './draftPromotion';
+import { watchDraftEntry } from './sessionRoute';
 import { newPromptId } from './promptId';
 import { createSendFailureNotifier, PromptFailedError } from './sendFailure';
 import { retryWhileOccupied } from './sessionOccupancy';
@@ -336,6 +337,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
   async function createDraftSession(workspaceId: string, opts?: { local?: boolean }): Promise<string | null> {
     const ws = workspacesStore().mergedWorkspaces.find((w) => w.id === workspaceId);
     if (!ws) return null;
+    const stillOnStartingDraft = watchDraftEntry();
     const sessionSource = consumeSessionIntent('sidebar');
     const draftThinking = modeStore().thinking;
     const draftThinkingExplicit = modeStore().draftThinkingExplicit;
@@ -364,6 +366,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     workspacesStore().selectWorkspace(session.workspaceId ?? workspaceIdForCreate ?? workspaceId);
     track('session_created', { kind: 'new', source: sessionSource });
     await selectSession(session.id, {
+      urlMode: stillOnStartingDraft() ? 'replace' : 'push',
       skipTrack: true,
       skipStatusRefresh: true,
     });

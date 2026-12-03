@@ -880,6 +880,9 @@ importers:
       uuid:
         specifier: 14.0.1
         version: 14.0.1
+      vue-router:
+        specifier: 4.6.5
+        version: 4.6.5(vue@3.5.35(typescript@6.0.2))
     devDependencies:
       '@moonshot-ai/vite-preset':
         specifier: workspace:*
@@ -11562,6 +11565,11 @@ packages:
     engines: {node: '>= 22'}
     peerDependencies:
       vue: ^3.0.0
+
+  vue-router@4.6.5:
+    resolution: {integrity: sha512-HBoGqixpB2ej1kI17NotdOatUdKIsi3yfOQ5vhwAhcoHk90+JtwtIy7MEeOqdPi1+npmQVMEu5F+Hvw+3TU48w==}
+    peerDependencies:
+      vue: ^3.5.0
 
   vue-tsc@3.2.9:
     resolution: {integrity: sha512-qm8/nbo+9eZc1SCndm9wT+gq23pM+wRIdHY0wjm83B3lIginHTwcdrLUyTrKjDWXbMVNjKegNrnymhpdqnCL3A==}
@@ -23047,6 +23055,11 @@ snapshots:
       '@intlify/core-base': 11.4.22
       '@intlify/devtools-types': 11.4.22
       '@intlify/shared': 11.4.22
+      '@vue/devtools-api': 6.6.4
+      vue: 3.5.35(typescript@6.0.2)
+
+  vue-router@4.6.5(vue@3.5.35(typescript@6.0.2)):
+    dependencies:
       '@vue/devtools-api': 6.6.4
       vue: 3.5.35(typescript@6.0.2)
 

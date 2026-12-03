@@ -10,10 +10,8 @@ const { pushOperationFailure } = useWarningActions();
 beforeEach(() => {
   setWorkspacesHooks({
     selectSession: vi.fn(async () => {}),
-    writeSessionUrl: vi.fn(),
-    setMainView: vi.fn(),
-    setSessionLoading: vi.fn(),
-    setActiveSessionId: vi.fn(),
+    openDraft: vi.fn(),
+    leaveToDraft: vi.fn(),
     refreshWorkspaceSkills: vi.fn(),
     pushOperationFailure,
   });
@@ -100,10 +98,8 @@ describe('workspacesStore workspace trust', () => {
 
     setWorkspacesHooks({
       selectSession: vi.fn(async () => {}),
-      writeSessionUrl: vi.fn(),
-      setMainView: vi.fn(),
-      setSessionLoading: vi.fn(),
-      setActiveSessionId: vi.fn(),
+      openDraft: vi.fn(),
+      leaveToDraft: vi.fn(),
       refreshWorkspaceSkills: vi.fn(),
       pushOperationFailure,
     });
