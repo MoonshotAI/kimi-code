@@ -285,10 +285,14 @@ export function registerSessionsRoutes(
 
       try {
         const touched = workspaceId === undefined ? undefined : await registry.touch(workspaceId);
+        const clientKind = requestClientKind(core, req);
         const planned =
           body.worktree === undefined
             ? undefined
-            : await worktrees.planCreate(touched ?? (await registry.resolveImplicit(workDir)), body.worktree);
+            : await worktrees.planCreate(
+                touched ?? (await registry.resolveImplicit(workDir, clientKind)),
+                body.worktree,
+              );
         const clientCustom = customSessionMetadata(body.metadata);
         const custom =
           planned === undefined
@@ -305,7 +309,7 @@ export function registerSessionsRoutes(
           environmentCwd: body.environment_cwd,
           mainAgentBinding,
           ensureMainAgent: body.environment_id !== undefined && body.environment_id !== 'local',
-          clientKind: requestClientKind(core, req),
+          clientKind,
           prepare: async (session) => {
             if (Object.keys(custom).length > 0) {
               await session.accessor.get(ISessionMetadata).update({ custom });
