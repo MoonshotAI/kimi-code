@@ -16,7 +16,6 @@ import {
   modelSupportsThinking,
   modelSupportsThinkingEffort,
   normalizeRequestedThinkingEffort,
-  resolveThinkingEffort,
 } from '@moonshot-ai/core/llm/thinking';
 import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
@@ -323,27 +322,14 @@ function assertModelSupportsEntryEffort(configured: string, alias: string, model
   if (effort === undefined) return;
   const key = `[secondary_model.models]."${alias}".effort`;
   const details = { section: SECONDARY_MODEL_SECTION, field: 'models', model: alias, effort };
-  const protocol = model.protocol ?? model.providerType;
-  if (effort === 'off') {
-    if (model.spec.thinking?.alwaysThinking === true) {
-      throw new Error2(
-        ErrorCodes.CONFIG_INVALID,
-        `${key} "off" cannot disable thinking for model "${alias}", which always reasons. Choose a concrete thinking effort instead of "off".`,
-        { details },
-      );
-    }
-    if (protocol === 'openai' || protocol === 'openai_responses') {
-      const resolution = resolveThinkingEffort({ effort: 'off' }, model.spec);
-      if (!resolution.ok) {
-        throw new Error2(
-          ErrorCodes.CONFIG_INVALID,
-          `${key} "off" cannot disable thinking for model "${alias}": ${resolution.error.message}`,
-          { details },
-        );
-      }
-    }
-    return;
+  if (effort === 'off' && model.spec.thinking?.alwaysThinking === true) {
+    throw new Error2(
+      ErrorCodes.CONFIG_INVALID,
+      `${key} "off" cannot disable thinking for model "${alias}", which always reasons. Choose a concrete thinking effort instead of "off".`,
+      { details },
+    );
   }
+  if (modelSupportsThinkingEffort(effort, model.spec, true)) return;
   if (!modelSupportsThinking(model.spec)) {
     throw new Error2(
       ErrorCodes.CONFIG_INVALID,
@@ -351,7 +337,6 @@ function assertModelSupportsEntryEffort(configured: string, alias: string, model
       { details },
     );
   }
-  if (modelSupportsThinkingEffort(effort, model.spec, protocol !== 'anthropic')) return;
   throw new Error2(
     ErrorCodes.CONFIG_INVALID,
     `${key} "${effort}" is not supported by model "${alias}". Supported efforts: ${model.spec.thinking?.supportEfforts?.join(', ')}.`,
