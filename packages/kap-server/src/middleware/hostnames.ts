@@ -61,13 +61,7 @@ function canonicalHost(host: string): string {
   const stripped = stripPort(host);
   const unbracketed =
     stripped.startsWith('[') && stripped.endsWith(']') ? stripped.slice(1, -1) : stripped;
-  const lower = (unbracketed.endsWith('.') ? unbracketed.slice(0, -1) : unbracketed).toLowerCase();
-  if (!lower.includes(':')) return lower;
-  try {
-    return new URL(`http://[${lower}]`).hostname.slice(1, -1);
-  } catch {
-    return lower;
-  }
+  return (unbracketed.endsWith('.') ? unbracketed.slice(0, -1) : unbracketed).toLowerCase();
 }
 
 export function isAllowedHost(host: string | undefined, opts: HostCheckOptions): boolean {
