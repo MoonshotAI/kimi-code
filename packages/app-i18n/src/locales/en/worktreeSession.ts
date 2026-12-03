@@ -1,6 +1,6 @@
 export default {
   mainDirectory: 'Main Directory',
-  createdFrom: 'Created from {ref}',
+  createdFrom: 'Worktree from {ref}',
   remoteBase: 'Created from the latest remote code',
   worktreeMissing: 'Worktree directory does not exist',
   directoryMissing: 'Directory does not exist',

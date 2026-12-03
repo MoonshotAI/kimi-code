@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, reactive, type App } from 'vue';
 import { useContextInspector } from '@moonshot-ai/app-core/composables';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { Icon, IconResolverKey } from '@moonshot-ai/app-ui';
 import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
 import { panelApiKey, type PanelApi } from '@moonshot-ai/app-client/panel';
 import type { SessionContextInfoState, SessionFolderInfoRow } from '@moonshot-ai/app-client/stores';
@@ -372,8 +372,23 @@ describe('SessionInfoFolder', () => {
     await mountFolder({ row: readyRow(), worktree: worktree({ base: { ref: 'main', remote: false } }) });
 
     const created = host!.querySelector('.sif-created')!;
-    expect(created.textContent).toBe('基于 main 创建');
+    expect(created.textContent).toBe('工作树-基于 main 创建');
     expect(created.querySelector('[data-worktree-icon]')?.getAttribute('data-worktree-icon')).toBe('git-fork');
+  });
+
+  it.each([
+    { name: 'ready worktree', row: readyRow(), display: worktree() },
+    { name: 'missing worktree', row: readyRow(), display: worktree({ missing: true }) },
+  ])('uses the cloud-free branch icon for the branch row of a $name', async ({ row, display }) => {
+    await mountFolder({ row, worktree: display });
+    const branchIcon = host!.querySelector('.sif-branch-line svg')?.innerHTML;
+
+    app!.unmount();
+    host!.remove();
+    const reference = mount(Icon, { name: 'worktree-branch', size: 'md' }).querySelector('svg')?.innerHTML;
+
+    expect(branchIcon).toBeDefined();
+    expect(branchIcon).toBe(reference);
   });
 
   it.each([
@@ -651,7 +666,7 @@ describe('SessionInfoPanel', () => {
     sessionState.sessions = [worktreeSession()];
     const el = await mountPanel([readyRow(), { ...readyRow(), path: '/project', primary: false }]);
 
-    expect(el.querySelector('[data-folder="/repo/a"] .sif-created')?.textContent).toBe('基于 origin/main 创建');
+    expect(el.querySelector('[data-folder="/repo/a"] .sif-created')?.textContent).toBe('工作树-基于 origin/main 创建');
     expect(el.querySelector('[data-folder="/repo/a"] [data-worktree-icon="git-fork-cloud"]')).not.toBeNull();
     el.querySelector<HTMLButtonElement>('[data-folder="/project"] .sif-heading')!.click();
     await nextTick();
