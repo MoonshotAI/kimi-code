@@ -142,6 +142,7 @@ const NON_MEDIA_BAD_REQUEST_MESSAGE_PATTERNS = [
   /\b(?:response_format|json[_ ]?schema|tool_choice)\b/i,
   /\b(?:tools?|functions?)\b[\s\S]*\b(?:schema|parameters|definition)\b/i,
   /\b(?:schema|parameters)\b[\s\S]*\b(?:tools?|functions?)\b/i,
+  /\b(?:tools|functions)\b[\s\S]*\b(?:invalid|missing|required)\b|\b(?:invalid|missing|required)\b[\s\S]*\b(?:tools|functions)\b/i,
   /(?:reasoning|thinking|output_config)[_ .-]?effort|(?:unsupported|invalid)[\s\S]*effort/i,
 ] as const;
 
