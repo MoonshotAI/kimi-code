@@ -256,7 +256,7 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
     catalogEmitter = disposables.add(new Emitter<{ type: string }>());
     advisorConfig = { enabled: true, model: 'reviewer-model', effort: 'high' };
     agentId = MAIN_AGENT_ID;
-    activeToolNames = undefined;
+    activeToolNames = ['Read', 'Edit'];
     toolPolicyActive = true;
     catalogModels = new Map([['reviewer-model', fakeModel('reviewer-model')]]);
     registeredProvider = undefined;
@@ -310,10 +310,19 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
         systemPrompt: 'Main sys',
         activeToolNames,
       }),
+      addActiveTool: (name: string) => {
+        if (activeToolNames === undefined || activeToolNames.includes(name)) return;
+        activeToolNames = [...activeToolNames, name];
+      },
+      removeActiveTool: (name: string) => {
+        if (activeToolNames === undefined || !activeToolNames.includes(name)) return;
+        activeToolNames = activeToolNames.filter((candidate) => candidate !== name);
+      },
     } as unknown as IAgentProfileService);
     ix.stub(IAgentToolPolicyService, {
       _serviceBrand: undefined,
-      isToolActive: () => toolPolicyActive,
+      isToolActive: (name: string) =>
+        toolPolicyActive && (activeToolNames === undefined || activeToolNames.includes(name)),
     } as unknown as IAgentToolPolicyService);
     ix.stub(IConfigService, {
       _serviceBrand: undefined,

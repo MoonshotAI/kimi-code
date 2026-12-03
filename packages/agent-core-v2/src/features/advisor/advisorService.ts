@@ -291,6 +291,7 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
   }
 
   private syncRegistration(): void {
+    this.syncAdvisorToolActivation();
     const active = this.isActive();
     if (active && this.toolRegistration === undefined) {
       this.toolRegistration = this.toolRegistry.register(this.advisorTool, {
@@ -302,6 +303,17 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
     if (!active && this.toolRegistration !== undefined) {
       this.toolRegistration.dispose();
       this.toolRegistration = undefined;
+    }
+  }
+
+  private syncAdvisorToolActivation(): void {
+    if (this.scopeContext.agentId !== MAIN_AGENT_ID) return;
+    const alias = this.currentModelAlias();
+    const available = alias !== undefined && this.providerCatalog.lookup(alias) !== undefined;
+    if (available) {
+      this.profile.addActiveTool(ADVISOR_TOOL_NAME);
+    } else {
+      this.profile.removeActiveTool(ADVISOR_TOOL_NAME);
     }
   }
 
