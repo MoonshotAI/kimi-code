@@ -15,6 +15,10 @@ export async function handleDesktopCommand(
   io: DesktopCommandIO = {},
 ): Promise<void> {
   const trimmed = args.trim().toLowerCase();
+  // A first prompt or `/new` may still be assembling the session: wait it out
+  // so the handoff opens that session instead of falling back to the install
+  // page on a transiently empty `host.session`.
+  if (trimmed !== 'install') await host.waitForSessionAssembly();
   const session = host.session;
   if (trimmed === 'install' || session === undefined) {
     const url = kimiCodeOfficialInstallUrl();
