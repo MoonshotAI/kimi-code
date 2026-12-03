@@ -9,6 +9,7 @@ import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
 import { createDeadlineAbortSignal } from '#/_base/utils/abort';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { TurnStarted } from '#/agent/loop/turnEvents';
 import { registerAgentMediaPolicy } from '#/agent/loop/mediaPolicy';
 import { runOperationRequest } from '#/agent/loop/operationRequest';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
@@ -116,6 +117,12 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
     );
     this._register(
       eventBus.subscribe(ToolsResetActiveTools, () => {
+        this.syncRegistration();
+      }),
+    );
+    this._register(
+      eventBus.subscribe(TurnStarted, (event) => {
+        if (event.agentId !== this.scopeContext.agentId) return;
         this.syncRegistration();
       }),
     );
@@ -312,8 +319,10 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
     const available = alias !== undefined && this.providerCatalog.lookup(alias) !== undefined;
     if (available) {
       this.profile.addActiveTool(ADVISOR_TOOL_NAME);
+      this.loopService.addActiveTool(ADVISOR_TOOL_NAME);
     } else {
       this.profile.removeActiveTool(ADVISOR_TOOL_NAME);
+      this.loopService.removeActiveTool(ADVISOR_TOOL_NAME);
     }
   }
 

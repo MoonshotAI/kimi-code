@@ -247,6 +247,7 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
   let requesterOutcome: (signal?: AbortSignal) => Promise<LlmOutcome>;
   let recordedUsage: Array<{ model: string; turnId?: number; requestKind?: string }>;
   let contextMessages: ContextMessage[];
+  let loopActiveToolNames: string[];
 
   beforeEach(() => {
     disposables = new DisposableStore();
@@ -271,6 +272,7 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
     lastRequest = undefined;
     recordedUsage = [];
     contextMessages = [];
+    loopActiveToolNames = [];
     requesterOutcome = () =>
       Promise.resolve({
         type: 'done',
@@ -352,6 +354,14 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
         tools: previewTools,
         messages: previewMessages,
       }),
+      addActiveTool: (name: string) => {
+        if (loopActiveToolNames.includes(name)) return;
+        loopActiveToolNames = [...loopActiveToolNames, name];
+      },
+      removeActiveTool: (name: string) => {
+        loopActiveToolNames = loopActiveToolNames.filter((candidate) => candidate !== name);
+      },
+      getActiveToolNames: () => loopActiveToolNames,
     } as unknown as IAgentLoopService);
     ix.stub(IAgentMediaResolverService, {
       _serviceBrand: undefined,
@@ -413,6 +423,7 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
     const service = createService();
 
     expect(service.isActive()).toBe(true);
+    expect(loopActiveToolNames).toEqual([ADVISOR_TOOL_NAME]);
     expect(registry.resolve(ADVISOR_TOOL_NAME)).toBeDefined();
     expect(registry.listLive?.().find((t) => t.name === ADVISOR_TOOL_NAME)?.disclosure).toBe(
       'inline',
@@ -428,6 +439,7 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
     });
 
     expect(service.isActive()).toBe(false);
+    expect(loopActiveToolNames).toEqual([]);
     expect(registry.resolve(ADVISOR_TOOL_NAME)).toBeUndefined();
 
     const offConfig = advisorConfig;
