@@ -60,7 +60,7 @@ const reminder = computed(
 );
 
 const totalText = computed(() => {
-  if (store.totalSizeBytes === undefined) {
+  if (store.totalSizeBytes === undefined || store.items.some((item) => item.sizeStatus === 'failed')) {
     return store.sizesPending ? t('worktreeManage.totalCalculating') : '';
   }
   const size = formatWorktreeSize(store.totalSizeBytes);

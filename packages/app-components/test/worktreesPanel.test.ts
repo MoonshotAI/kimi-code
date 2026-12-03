@@ -280,6 +280,20 @@ describe('Worktrees settings page', () => {
     expect(textOf(row('demo'))).toContain(msg('worktreeManage.sizeUnknown'));
   });
 
+  it('does not present a partial ready sum as the exact total when another worktree size fails', async () => {
+    mount({
+      items: [
+        worktree('ready', { sizeBytes: 60 * MB, sizeStatus: 'ready' }),
+        worktree('broken', { sizeBytes: undefined, sizeStatus: 'failed' }),
+      ],
+      total: 60 * MB,
+    });
+    await settle();
+
+    expect(view().queryByText(msg('worktreeManage.total', { size: '60 MB' }))).toBeNull();
+    expect(view().queryByText(msg('worktreeManage.totalCalculating'))).toBeNull();
+  });
+
   it('releases its size polling lease when the panel unmounts', () => {
     const release = vi.fn();
     const acquire = vi.spyOn(worktreesStore(), 'acquireSizeBackfill').mockReturnValue(release);

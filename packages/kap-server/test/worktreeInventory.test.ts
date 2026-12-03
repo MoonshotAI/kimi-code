@@ -229,6 +229,55 @@ describe('server-v2 worktree inventory', () => {
     expect(repoCalls()).toBe(2);
   });
 
+  it('retries caching when an external worktree is restored between listing and marker stamping', async () => {
+    const { root } = await project('restore-race-repo');
+    const external = join(fixture.scratch, 'restore-race-external');
+    const parked = join(fixture.scratch, 'restore-race-parked');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'restore-race-me', external);
+    await rename(external, parked);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const originalList = service.list.bind(service);
+    const listingCaptured = withResolvers();
+    const releaseScan = withResolvers();
+    let holdNext = true;
+    const listSpy = vi.spyOn(service, 'list').mockImplementation(async (cwd) => {
+      const listing = await originalList(cwd);
+      if (holdNext && cwd === root) {
+        holdNext = false;
+        listingCaptured.resolve();
+        await releaseScan.promise;
+      }
+      return listing;
+    });
+    const realNow = Date.now.bind(Date);
+    let offset = 97_500;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      releaseScan.resolve();
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+
+    const firstList = listWorktrees();
+    await listingCaptured.promise;
+    await rename(parked, external);
+    releaseScan.resolve();
+
+    expect((await firstList).items.filter((item) => item.repo_root === root).map((item) => item.path)).toEqual([
+      external,
+    ]);
+    expect(repoCalls()).toBe(2);
+
+    offset = 98_000;
+    const forced = await listWorktrees('?refresh=sizes');
+    expect(
+      forced.items.filter((item) => item.repo_root === root).map((item) => [item.path, item.branch]),
+    ).toEqual([[external, 'restore-race-me']]);
+    expect(repoCalls()).toBe(2);
+  });
+
   it('revalidates a cached listing when a present external worktree loses its .git marker', async () => {
     const { root } = await project('prunable-repo');
     const external = join(fixture.scratch, 'prunable-external');
@@ -568,6 +617,47 @@ describe('server-v2 worktree inventory', () => {
       expect(item?.size_bytes).toBeGreaterThan(0);
     });
     expect(targetDuCalls).toBe(settledCalls + 1);
+  });
+
+  it('keeps the ready size total as a lower bound when another worktree size fails', async () => {
+    const { root } = await project('size-partial');
+    const readyPath = join(fixture.scratch, 'size-partial-ready');
+    const failedPath = join(fixture.scratch, 'size-partial-failed');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'partial-ready', readyPath);
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'partial-failed', failedPath);
+    const realSpawn = HostProcessService.prototype.spawn;
+    const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+      this: HostProcessService,
+      command,
+      args,
+      options,
+    ) {
+      if (command !== 'du' || options?.cwd !== failedPath) return realSpawn.call(this, command, args, options);
+      return realSpawn.call(
+        this,
+        process.execPath,
+        ['-e', 'process.stderr.write("du: permission denied"); process.exit(1)'],
+        options,
+      );
+    });
+    onTestFinished(() => {
+      spawnSpy.mockRestore();
+    });
+
+    await listWorktrees('?refresh=sizes');
+    await eventually(async () => {
+      const listed = await listWorktrees();
+      const ready = listed.items.find((item) => item.path === readyPath);
+      const failed = listed.items.find((item) => item.path === failedPath);
+      expect(ready?.size_status).toBe('ready');
+      expect(ready?.size_bytes).toBeGreaterThan(0);
+      expect(failed?.size_status).toBe('failed');
+      expect(failed?.size_bytes).toBeUndefined();
+      expect(listed.items.every((item) => item.size_status === 'ready' || item.size_status === 'failed')).toBe(true);
+      const readyTotal = listed.items.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0);
+      expect(readyTotal).toBeGreaterThanOrEqual(ready!.size_bytes!);
+      expect(listed.total_size_bytes).toBe(readyTotal);
+    });
   });
 
   it('matches sessions by directory boundary rather than string prefix', async () => {

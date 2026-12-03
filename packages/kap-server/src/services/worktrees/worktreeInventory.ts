@@ -1,5 +1,5 @@
 import { lstat, readdir, realpath, stat } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 
 import {
@@ -87,6 +87,7 @@ const DU_TIMEOUT_MS = 10 * 60_000;
 const INVENTORY_CACHE_TTL_MS = 2_000;
 const REALPATH_CONCURRENCY = 16;
 const WALK_YIELD_INTERVAL = 256;
+const LISTING_MARKER_ATTEMPTS = 3;
 
 export const WORKTREE_SIZE_CONCURRENCY = 3;
 
@@ -273,11 +274,30 @@ export class WorktreeInventory {
     return `${root?.isSymbolicLink === true ? 'link' : '-'}:${git}`;
   }
 
+  private async markerStamps(paths: readonly string[]): Promise<ReadonlyMap<string, string>> {
+    const unique = [...new Set(paths)];
+    const stamps = await mapConcurrent(unique, REALPATH_CONCURRENCY, (path) => this.worktreeMarkerStamp(path));
+    return new Map(unique.map((path, index) => [path, stamps[index]!]));
+  }
+
   private async worktreeGitStamps(listing: WorktreeListing): Promise<ReadonlyMap<string, string>> {
-    const stamps = await mapConcurrent(listing.worktrees, REALPATH_CONCURRENCY, (worktree) =>
-      this.worktreeMarkerStamp(worktree.path),
+    return this.markerStamps(listing.worktrees.map((worktree) => worktree.path));
+  }
+
+  private async registeredWorktreeMarkers(controlDir: string): Promise<ReadonlyMap<string, string>> {
+    const worktreesDir = join(controlDir, 'worktrees');
+    const entries = await this.fs.readdir(worktreesDir).catch(() => []);
+    const names = entries.map((entry) => entry.name).toSorted();
+    const pointers = await mapConcurrent(names, REALPATH_CONCURRENCY, (name) =>
+      this.fs.readBytes(join(worktreesDir, name, 'gitdir'), 4096).catch(() => undefined),
     );
-    return new Map(listing.worktrees.map((worktree, index) => [worktree.path, stamps[index]!]));
+    const paths: string[] = [];
+    for (const [index, bytes] of pointers.entries()) {
+      if (bytes === undefined) continue;
+      const dotGit = resolve(join(worktreesDir, names[index]!), Buffer.from(bytes).toString('utf8').trim());
+      if (basename(dotGit) === '.git') paths.push(dirname(dotGit));
+    }
+    return this.markerStamps(paths);
   }
 
   private async worktreeMarkersChanged(cached: CachedRepo): Promise<boolean> {
@@ -332,10 +352,16 @@ export class WorktreeInventory {
       if (cached !== undefined && cached.stamp === stamp && !(await this.worktreeMarkersChanged(cached))) {
         return cached.listing;
       }
-      const listing = await service.list(ref.listDir).catch(() => undefined);
-      if (listing === undefined) return undefined;
-      this.repoListings.set(ref.key, { stamp, listing, gitStamps: await this.worktreeGitStamps(listing) });
-      return listing;
+      for (let attempt = 0; ; attempt += 1) {
+        const before = await this.registeredWorktreeMarkers(ref.controlDir);
+        const listing = await service.list(ref.listDir).catch(() => undefined);
+        if (listing === undefined) return undefined;
+        const gitStamps = await this.worktreeGitStamps(listing);
+        const omitted = await this.markerStamps([...before.keys()].filter((path) => !gitStamps.has(path)));
+        const stable = [...before].every(([path, marker]) => (gitStamps.get(path) ?? omitted.get(path)) === marker);
+        if (stable) this.repoListings.set(ref.key, { stamp, listing, gitStamps });
+        if (stable || attempt + 1 >= LISTING_MARKER_ATTEMPTS) return listing;
+      }
     });
 
     const flat: { listing: WorktreeListing; worktree: KimiWorktree }[] = [];
@@ -499,10 +525,10 @@ export class WorktreeInventory {
         sessions: sessions.under(worktree.key),
       }))
       .toSorted((a, b) => a.path.localeCompare(b.path));
-    const sized = items.every((item) => item.size_status === 'ready' && item.size_bytes !== undefined);
+    const settled = items.every((item) => item.size_status === 'ready' || item.size_status === 'failed');
     return {
       items,
-      total_size_bytes: sized
+      total_size_bytes: settled
         ? items.reduce((total, item) => total + (item.size_bytes ?? 0), 0)
         : undefined,
     };

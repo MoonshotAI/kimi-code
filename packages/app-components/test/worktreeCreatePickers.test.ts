@@ -269,6 +269,37 @@ describe('CreateEnvironmentPicker', () => {
     });
   });
 
+  it('reminds about disk usage from ready sizes after another worktree size scan fails', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees
+      .mockResolvedValueOnce({
+        items: [
+          appWorktree('ready', { sizeBytes: 5.3 * GB, sizeStatus: 'ready' }),
+          appWorktree('slow', { sizeStatus: 'measuring' }),
+        ],
+      })
+      .mockResolvedValue({
+        items: [
+          appWorktree('ready', { sizeBytes: 5.3 * GB, sizeStatus: 'ready' }),
+          appWorktree('slow', { sizeBytes: undefined, sizeStatus: 'failed' }),
+        ],
+        totalSizeBytes: 5.3 * GB,
+      });
+    await mountOpen();
+    option('worktree').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(toasts).toHaveLength(0);
+    expect(worktreesStore().sizesPending).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(worktreesStore().sizesPending).toBe(false);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatchObject({
+      title: msg('worktreeCreate.disk.reminder', { size: '5.3 GB' }),
+    });
+  });
+
   it('releases pending size polling when switching back to Local before sizes settle', async () => {
     vi.useFakeTimers();
     const pending = { items: [appWorktree('a', { sizeStatus: 'measuring' })] };
