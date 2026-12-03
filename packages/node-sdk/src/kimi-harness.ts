@@ -91,7 +91,6 @@ export interface KimiHarnessEnvironmentOptions {
    */
   readonly sessionStartedDynamicProperties?: (session: {
     sessionId: string;
-    workDir: string;
   }) => TelemetryProperties | Promise<TelemetryProperties>;
   readonly imageLimits?: ImageLimits | undefined;
 }
@@ -113,7 +112,7 @@ export class KimiHarness {
   private readonly closeImpl: () => void | Promise<void>;
   private readonly sessionStartedProperties: TelemetryProperties;
   private readonly sessionStartedDynamicProperties:
-    | ((session: { sessionId: string; workDir: string }) => TelemetryProperties | Promise<TelemetryProperties>)
+    | ((session: { sessionId: string }) => TelemetryProperties | Promise<TelemetryProperties>)
     | undefined;
 
   /**
@@ -178,7 +177,7 @@ export class KimiHarness {
     if (planMode === true) {
       await session.setPlanMode(true);
     }
-    await this.trackSessionStarted(summary.id, false, summary.workDir, sessionStartedProperties);
+    await this.trackSessionStarted(summary.id, false, sessionStartedProperties);
     this.trackSessionEvent(session.id, 'session_new');
     return session;
   }
@@ -231,7 +230,7 @@ export class KimiHarness {
     sessionStartedProperties?: ResumeSessionInput['sessionStartedProperties'],
   ): Promise<Session> {
     const session = this.bindSessionInstance(summary);
-    await this.trackSessionStarted(summary.id, true, summary.workDir, sessionStartedProperties);
+    await this.trackSessionStarted(summary.id, true, sessionStartedProperties);
     return session;
   }
 
@@ -726,10 +725,11 @@ export class KimiHarness {
   private async trackSessionStarted(
     eventSessionId: string,
     resumed: boolean,
-    workDir: string,
     sessionScoped?: TelemetryProperties,
   ): Promise<void> {
-    const dynamic = await this.sessionStartedDynamicProperties?.({ sessionId: eventSessionId, workDir });
+    const dynamic = await Promise.resolve()
+      .then(() => this.sessionStartedDynamicProperties?.({ sessionId: eventSessionId }))
+      .catch(() => undefined);
     withTelemetryContext(this.telemetry, { sessionId: eventSessionId }).track('session_started', {
       ...this.sessionStartedProperties,
       ...sessionScoped,

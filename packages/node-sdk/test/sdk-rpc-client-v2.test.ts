@@ -568,6 +568,32 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     }
   });
 
+  it('does not tag a remote session launched in a local worktree as a worktree session', async () => {
+    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', 'false');
+    const remoteDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-tel-remote-'));
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-tel-remote-home-'));
+    tempDirs.push(remoteDir, homeDir);
+    await writeFile(join(homeDir, 'config.toml'), runtimeConfigToml(remoteDir), 'utf-8');
+    const { worktree } = await gitWorktreeLayout();
+    const records: TelemetryRecord[] = [];
+    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY, telemetry: recordingTelemetry(records) });
+    const provider = await attachFakeBoxEnvironment(harness['rpc'] as SDKRpcClientV2);
+    try {
+      const remote = await harness.createSession({ workDir: worktree, environmentId: 'fake-box' });
+      const local = await harness.createSession({ workDir: worktree });
+
+      const started = records.filter((record) => record.event === 'session_started');
+      expect(started.find((row) => row.sessionId === remote.id)?.properties).toMatchObject({ is_worktree: false });
+      expect(started.find((row) => row.sessionId === remote.id)?.properties).not.toHaveProperty('worktree_origin');
+      expect(started.find((row) => row.sessionId === local.id)?.properties).toMatchObject({
+        is_worktree: true,
+        worktree_origin: 'external',
+      });
+    } finally {
+      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+    }
+  });
+
   it('keeps a remote session launched in a worktree open when the local.toml of its own directory is broken on reload', async () => {
     const remoteDir = await realpath(await mkdtemp(join(tmpdir(), 'kimi-sdk-reload-remote-')));
     tempDirs.push(remoteDir);
@@ -5495,6 +5521,41 @@ describe('SDKRpcClientV2 engine telemetry', () => {
       });
       const distinct = new Set(afterResume.map((record) => record.properties?.['experimental_flags']));
       expect(distinct.size).toBe(1);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it.each([
+    { name: 'throws', hook: () => { throw new Error('probe failed'); } },
+    { name: 'rejects', hook: () => Promise.reject(new Error('probe failed')) },
+  ])('opens the session and still reports session_started when the dynamic properties hook $name', async ({ hook }) => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-tel-hook-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-tel-hook-work-'));
+    tempDirs.push(homeDir, workDir);
+    const records: TelemetryRecord[] = [];
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY, telemetry: recordingTelemetry(records) });
+    client.suppressEngineSessionStarted();
+    const harness = new KimiHarness(client, {
+      identity: client.identity,
+      homeDir: client.homeDir,
+      configPath: client.configPath,
+      auth: client.auth,
+      telemetry: client.telemetry,
+      ensureConfigFile: () => client.ensureConfigFile(),
+      onClose: () => client.close(),
+      sessionStartedDynamicProperties: hook,
+    });
+    try {
+      const session = await harness.createSession({ workDir });
+      await session.close();
+      const resumed = await harness.resumeSession({ id: session.id });
+
+      expect(resumed.id).toBe(session.id);
+      expect(records.filter((record) => record.event === 'session_started')).toEqual([
+        expect.objectContaining({ sessionId: session.id, properties: expect.objectContaining({ resumed: false }) }),
+        expect.objectContaining({ sessionId: session.id, properties: expect.objectContaining({ resumed: true }) }),
+      ]);
     } finally {
       await harness.close();
     }

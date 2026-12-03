@@ -221,7 +221,7 @@ import {
   programForSession,
   environmentEntryInfo,
   snapshotAgentEnvironmentBinding,
-  worktreeSessionProperties,
+  sessionWorktreeProperties,
   reloadProgramForSession,
   resumeSessionById,
   sessionDirOf,
@@ -3315,15 +3315,15 @@ export function createKimiHarness(options: KimiHarnessOptions): KimiHarness {
     onClose: () => rpc.close(),
     imageLimits: undefined,
     sessionStartedProperties: options.sessionStartedProperties,
-    sessionStartedDynamicProperties: async ({ workDir }) => {
-      const checkout = await rpc.engineAccessor
-        .get(IWorktreeService)
-        .resolveCheckout(workDir)
-        .catch(() => undefined);
+    sessionStartedDynamicProperties: async ({ sessionId }) => {
+      const session = getLiveSessionById(rpc.engineAccessor, sessionId);
+      const worktrees = rpc.engineAccessor.get(IWorktreeService);
       return {
         experimental_flags: rpc.enabledExperimentalFlags(),
         experimental_beta: rpc.experimentalBetaEnabled(),
-        ...worktreeSessionProperties(checkout),
+        ...(session === undefined
+          ? {}
+          : await sessionWorktreeProperties(session, (cwd) => worktrees.resolveCheckout(cwd))),
       };
     },
   });

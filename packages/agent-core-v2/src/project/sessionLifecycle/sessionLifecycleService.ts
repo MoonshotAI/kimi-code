@@ -55,7 +55,7 @@ import { IFlagService } from '#/app/flag/flag';
 import { sessionIndexLine } from '#/app/project/projectAlias';
 import { ISessionPresence, SESSION_PRESENCE_DIR } from '#/app/sessionPresence/sessionPresence';
 import { canonicalPath, resolveWorktreeCheckout, worktreesDirFor } from '#/app/worktree/worktreeCheckout';
-import { worktreeOriginOf, worktreeSessionProperties } from '#/app/worktree/worktreeTelemetry';
+import { sessionWorktreeProperties, worktreeOriginOf } from '#/app/worktree/worktreeTelemetry';
 import { CHILD_SESSION_KIND,
   CHILD_SESSION_KIND_KEY,
   ISessionIndex,
@@ -967,16 +967,14 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
 
   private async announceCreated(event: SessionCreatedEvent): Promise<void> {
     await this._onDidCreateSession.fireAsync(event, NO_ABORT);
-    const ctx = event.handle.accessor.get(ISessionContext);
-    const isLocal = event.handle.accessor.get(ISessionWorkdir).environmentId === LOCAL_ENVIRONMENT_ID;
-    const checkout = isLocal
-      ? await resolveWorktreeCheckout(this.hostFs, this.bootstrap.homeDir, ctx.cwd).catch(() => undefined)
-      : undefined;
+    const worktree = await sessionWorktreeProperties(event.handle, (cwd) =>
+      resolveWorktreeCheckout(this.hostFs, this.bootstrap.homeDir, cwd),
+    );
     const started: SessionStartedEvent = {
       resumed: event.source !== 'startup',
       experimental_flags: this.flags.exposedIds().toSorted().join(','),
       experimental_beta: this.flags.betaState().enabled,
-      ...worktreeSessionProperties(checkout),
+      ...worktree,
     };
     event.handle.accessor.get(ITelemetryService).track2('session_started', started);
   }
