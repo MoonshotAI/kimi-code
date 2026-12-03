@@ -4499,9 +4499,15 @@ describe('KimiHarness worktrees', () => {
         details: { name: 'feat/login', reason: 'slash' },
       });
 
-      await writeFile(join(homeDir, 'projects.json'), '{not-valid-json');
-      const locateErr: unknown = await harness.resolveWorkLocation(repo).catch((error: unknown) => error);
-      expect(isKimiError(locateErr)).toBe(true);
+      const indexPath = join(homeDir, 'projects.json');
+      const originalIndex = await readFile(indexPath, 'utf8');
+      try {
+        await writeFile(indexPath, '{not-valid-json');
+        const locateErr: unknown = await harness.resolveWorkLocation(repo).catch((error: unknown) => error);
+        expect(isKimiError(locateErr)).toBe(true);
+      } finally {
+        await writeFile(indexPath, originalIndex);
+      }
     } finally {
       restoreEnvs();
     }
