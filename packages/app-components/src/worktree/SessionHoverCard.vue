@@ -174,10 +174,10 @@ const directories = computed<HoverDirectory[]>(() => {
 .shc-missing,
 .shc-missing > .kw-icon,
 .shc-missing > .swi { color: var(--color-warning); }
-.shc-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
+.shc-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-ui); }
 .shc-not-pushed { flex: none; }
 .shc-pr { width: max-content; max-width: 100%; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
 .shc-pr:hover .shc-pr-number { color: var(--color-accent); }
 .shc-pr:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
-.shc-pr-number { font-family: var(--font-mono); }
+.shc-pr-number { font-family: var(--font-ui); }
 </style>

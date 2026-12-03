@@ -616,6 +616,19 @@ describe('SessionInfoPanel', () => {
     expect(delStyle).toContain('color: var(--color-diff-del-fg)');
   });
 
+  it('uses the UI font for branch, PR number and counts while keeping diff numbers tabular', () => {
+    const branchStyle = sessionInfoFolderSource.match(/^\.sif-branch\s*\{([^}]*)\}/m)?.[1];
+    const prNumberStyle = sessionInfoFolderSource.match(/^\.sif-pr-number\s*\{([^}]*)\}/m)?.[1];
+    const syncStyle = sessionInfoFolderSource.match(/^\.sif-sync\s*\{([^}]*)\}/m)?.[1];
+    const diffStyle = sessionInfoFolderSource.match(/^\.sif-diff\s*\{([^}]*)\}/m)?.[1];
+
+    expect(branchStyle).toContain('font-family: var(--font-ui)');
+    expect(prNumberStyle).toContain('font-family: var(--font-ui)');
+    expect(syncStyle).toContain('font-family: var(--font-ui)');
+    expect(diffStyle).toContain('font-family: var(--font-ui)');
+    expect(diffStyle).toContain('font-variant-numeric: tabular-nums');
+  });
+
   it('keeps the PR status beside its number with smaller text', () => {
     const stateStyle = pullRequestStateSource.match(/\.spr-state\s*\{([^}]*)\}/)?.[1];
 
