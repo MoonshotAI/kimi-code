@@ -909,6 +909,7 @@ async function bootClient(opts: {
     ? [
         { ...clientSession('s1'), workspaceId: 'ws-remote', hostId: 'ssh-remote' },
         { ...clientSession('s2', 'local-custom'), workspaceId: 'ws-local' },
+        { ...clientSession('s3'), workspaceId: 'ws-remote', hostId: 'ssh-remote' },
       ]
     : Array.from({ length: Math.max(2, opts.sessionCount ?? 2) }, (_, index) => clientSession(`s${index + 1}`));
   let handlers: KimiEventHandlers | undefined;
@@ -968,6 +969,7 @@ async function bootClient(opts: {
     },
   );
   const abortPrompt = vi.fn(async (_sid: string, _promptId: string) => ({ aborted: true }));
+  const cancelSession = vi.fn(async (_sid: string) => ({ cancelled: true }));
   const remoteListModels = vi.fn(async () => [
     { id: 'k2', provider: MANAGED_KIMI_CODE_PROVIDER_ID, model: 'k2', maxContextSize: 200000 },
   ]);
@@ -1010,7 +1012,7 @@ async function bootClient(opts: {
 
   const workspaces = opts.sshBackground === true
     ? [
-        { id: 'ws-remote', root: '/remote/workspace', name: 'Remote', sessionCount: 1, hostId: 'ssh-remote' },
+        { id: 'ws-remote', root: '/remote/workspace', name: 'Remote', sessionCount: 2, hostId: 'ssh-remote' },
         { id: 'ws-local', root: '/workspace', name: 'Local', sessionCount: 1 },
       ]
     : [{ id: 'ws1', root: '/workspace', name: 'Workspace', sessionCount: 2 }];
@@ -1148,6 +1150,7 @@ async function bootClient(opts: {
     getAgentTurns,
     submitPrompt,
     abortPrompt,
+    cancelSession,
     compactSession: vi.fn(async () => {}),
     connectEvents: vi.fn((next: KimiEventHandlers) => {
       handlers = next;
@@ -1224,6 +1227,7 @@ async function bootClient(opts: {
     },
     submitPrompt,
     abortPrompt,
+    cancelSession,
     startLiveTurn,
     failLiveTurn,
     setAgentStatus,
@@ -1601,6 +1605,62 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
     expect(signedOut.submitPrompt).not.toHaveBeenCalled();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it('keeps the pinned SSH identity when a second SSH quota failure is ignored while the first is pending', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      sshBackground: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.startLiveTurn('s1', 't-ssh-1');
+    h.failLiveTurn('s1', 't-ssh-1');
+    await flushAsync();
+    expect(h.remoteGetUserInfo).toHaveBeenCalledTimes(1);
+
+    h.startLiveTurn('s3', 't-ssh-3');
+    await flushAsync();
+    h.failLiveTurn('s3', 't-ssh-3');
+    await flushAsync();
+    expect(h.remoteGetUserInfo).toHaveBeenCalledTimes(1);
+
+    h.setRemoteUserId('ssh-u2');
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.remoteGetUserInfo).toHaveBeenCalledTimes(2);
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it('declines reconnect-replayed SSH quota failures whose failure-time identity cannot be proven', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      sshBackground: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.startLiveTurn('s1', 't-ssh-replay');
+    h.setRemoteUserId('ssh-u2');
+    h.setAgentStatus('s1', 'idle');
+    h.pushTurnsPage('s1', [
+      {
+        turn_id: 't-ssh-replay',
+        ordinal: 0,
+        kind: 'agent',
+        status: 'ended',
+        outcome: 'failed',
+        started_at: new Date(BASE_MS - 30_000).toISOString(),
+        ended_at: new Date(BASE_MS).toISOString(),
+        steps: [],
+        error: QUOTA_403,
+      },
+    ]);
+    await flushAsync();
+    expect(h.remoteGetUsage).not.toHaveBeenCalled();
+    expect(h.remoteGetUserInfo).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).not.toHaveBeenCalled();
   });
 
   it('does not resume an SSH session when the initial remote identity snapshot failed on transport', async () => {
@@ -2061,6 +2121,32 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
       await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
       expect(h.submitPrompt).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it('preserves the consumed window when stopping an auto-resume turn before its submit response resolves', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+    h.cancelSession.mockRejectedValueOnce(new Error('cancel transport failed'));
+    h.submitPrompt.mockImplementationOnce(async (sid, input) => {
+      h.startLiveTurn(sid, 't-auto-resumed');
+      await expect(h.client.abortCurrentPrompt()).resolves.toBe(false);
+      return { promptId: input.promptId!, userMessageId: input.promptId!, status: 'running' };
+    });
+    h.startLiveTurn('s1', 't1');
+    h.failLiveTurn('s1', 't1');
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(h.cancelSession).toHaveBeenCalledTimes(1);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+
+    await h.client.selectSession('s2');
+    await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+    h.startLiveTurn('s2', 't2');
+    h.failLiveTurn('s2', 't2');
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
   });
 
   it('treats a prompt_id conflict as resumed when another client already started a turn', async () => {

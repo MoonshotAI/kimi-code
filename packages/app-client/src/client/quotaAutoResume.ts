@@ -532,9 +532,9 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     failedTurnId: string,
     error: ConversationError | undefined,
     endedAt?: string,
-  ): void {
-    if (!host.enabled() || pending !== undefined || running !== undefined) return;
-    if (!isManagedQuotaError(error)) return;
+  ): boolean {
+    if (!host.enabled() || pending !== undefined || running !== undefined) return false;
+    if (!isManagedQuotaError(error)) return false;
     const currentNow = now();
     const parsedEndedAt = endedAt === undefined ? NaN : Date.parse(endedAt);
     const failedAt = Number.isFinite(parsedEndedAt) ? Math.min(parsedEndedAt, currentNow) : currentNow;
@@ -581,6 +581,16 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       }
       await refreshSchedule(task, { managedVerified: true });
     })();
+    return true;
+  }
+
+  function markTurnStarted(sessionId: string): void {
+    const task = running;
+    if (task === undefined || task.sessionId !== sessionId) return;
+    running = undefined;
+    if (task.resetAtMs !== null) recordConsumedWindow(task.resetAtMs);
+    else recordNullResetCooldown(now());
+    releaseStoredReservation(task);
   }
 
   function cancelSession(sessionId: string): void {
@@ -607,6 +617,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
 
   return {
     handleTurnFailed,
+    markTurnStarted,
     cancelSession,
     clearAll,
     hasPending: () => pending !== undefined || running !== undefined,

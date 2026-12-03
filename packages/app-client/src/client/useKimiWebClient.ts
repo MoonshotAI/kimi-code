@@ -69,7 +69,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
 import { createPromptPrediction } from './promptPrediction';
-import { createQuotaAutoResume, isManagedQuotaError, QuotaAutoResumeTerminalError } from './quotaAutoResume';
+import { createQuotaAutoResume, QuotaAutoResumeTerminalError } from './quotaAutoResume';
 import { sessionTasksToAppTasks, subagentDisplayName } from '@moonshot-ai/app-core/client';
 import {
   conversationTurnError,
@@ -921,21 +921,19 @@ async function hasRemoteQuotaResumeIdentityChanged(sessionId: string, failedTurn
     sshQuotaResumeIdentity?.sessionId === sessionId && sshQuotaResumeIdentity.failedTurnId === failedTurnId
       ? await sshQuotaResumeIdentity.identity
       : null;
+  if (pinned === null) return true;
   const current = await getDeviceApi(hostId).getUserInfo();
-  if (pinned?.kind === 'unknown') {
+  if (pinned.kind === 'unknown') {
     throw new Error('Failed to snapshot remote account identity for quota auto-resume');
   }
-  if (pinned?.kind === 'ok') {
+  if (pinned.kind === 'ok') {
     return (
       current.kind !== 'ok' ||
       current.userInfo.userId !== pinned.userId ||
       (current.userInfo.workspaceName ?? '') !== pinned.workspaceName
     );
   }
-  if (pinned?.kind === 'error') {
-    return current.kind !== 'error' || current.status !== pinned.status;
-  }
-  return current.kind === 'error' && current.status === 401;
+  return current.kind !== 'error' || current.status !== pinned.status;
 }
 
 async function canAutoResumeSession(sessionId: string, failedTurnId: string): Promise<boolean> {
@@ -2246,7 +2244,7 @@ function onMainPage(entry: ConversationEntry, previous: readonly ConversationTur
     const ours = opener !== undefined && pending.has(opener);
     const fresh = phase === 'running' || (phase === undefined && (turn.ordinal > frontier || ours));
     if (turn.status === 'running') phases.set(turn.turn_id, 'running');
-    else if (fresh) settleMainTurnEnd(entry, turn);
+    else if (fresh) settleMainTurnEnd(entry, turn, { replayed: true });
     else phases.set(turn.turn_id, 'settled');
   }
   if (initial || mainTurnRunning(sessionId) || promptStore().inFlightBySession[sessionId] === true || promptStore().isSteerInFlight(sessionId)) {
@@ -2267,7 +2265,11 @@ function onMainTurnsRemoved(entry: ConversationEntry, turnIds: readonly string[]
 }
 
 function onMainTurnStarted(entry: ConversationEntry, turn: ConversationTurn): void {
-  cancelQuotaAutoResumeForTurnActivity(entry.sessionId);
+  if (autoResumeSubmittingSessions.has(entry.sessionId)) {
+    quotaAutoResumeController.markTurnStarted(entry.sessionId);
+  } else {
+    quotaAutoResumeController.cancelSession(entry.sessionId);
+  }
   promptPredictionController.handleTurnStarted(entry.sessionId);
   turnPhasesOf(entry).set(turn.turn_id, 'running');
   scheduleSessionRowRefresh(entry.sessionId);
@@ -2277,7 +2279,11 @@ function onMainTurnEnded(entry: ConversationEntry, turn: ConversationTurn): void
   if (turnPhasesOf(entry).get(turn.turn_id) === 'running') settleMainTurnEnd(entry, turn);
 }
 
-function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): void {
+function settleMainTurnEnd(
+  entry: ConversationEntry,
+  turn: ConversationTurn,
+  options?: { readonly replayed?: boolean },
+): void {
   const sessionId = entry.sessionId;
   promptStore().settleContinueTurnStart(sessionId);
   turnPhasesOf(entry).set(turn.turn_id, 'settled');
@@ -2293,8 +2299,13 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
     turn.end_reason !== 'user_cancelled' &&
     turn.end_reason !== 'aborted'
   ) {
-    if (isManagedQuotaError(turn.error)) pinRemoteQuotaResumeIdentity(sessionId, turn.turn_id);
-    quotaAutoResumeController.handleTurnFailed(sessionId, turn.turn_id, turn.error, turn.ended_at);
+    const provableRemoteIdentity = options?.replayed !== true || chatHostId(sessionId) === undefined;
+    if (
+      provableRemoteIdentity &&
+      quotaAutoResumeController.handleTurnFailed(sessionId, turn.turn_id, turn.error, turn.ended_at)
+    ) {
+      pinRemoteQuotaResumeIdentity(sessionId, turn.turn_id);
+    }
   } else {
     cancelQuotaAutoResumeForTurnActivity(sessionId);
   }
