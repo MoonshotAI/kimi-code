@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { AppWorktree, RemoveWorktreeResult, WorktreeInspection } from '@moonshot-ai/app-core/api';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
@@ -14,6 +14,7 @@ import {
   useWorktreeManageDialogs,
 } from '../src/composables/useWorktreeManageDialogs';
 import { worktreesStore } from '../src/stores/worktrees';
+import { noopProductTracker, setProductTracker } from '../src/contracts';
 import { appWorktree, memoryStorage, worktreeRemoveFailed, worktreeRisk } from '../src/testing/worktreeFixtures';
 import { sessionRef, whenRemovalsSettled, worktreeManageApi } from '../src/testing/worktreeManageFixtures';
 
@@ -39,6 +40,7 @@ function waitFor(check: () => void): Promise<void> {
 const dialogs = useWorktreeManageDialogs();
 let toasts: ToastOptions[];
 let offToast: () => void;
+const trackMock = vi.fn();
 
 async function loadStore(items: AppWorktree[]) {
   api.listWorktrees.mockResolvedValue({ items, totalSizeBytes: items.length * 60 * MB });
@@ -63,6 +65,8 @@ beforeEach(() => {
   });
   worktreesStore().reset();
   resetWorktreeManageDialogs();
+  trackMock.mockReset();
+  setProductTracker({ track: trackMock });
   toasts = [];
   offToast = onToast((event) => {
     if (event.type === 'show' && event.options !== undefined) toasts.push(event.options);
@@ -76,6 +80,7 @@ afterEach(() => {
   registerWorktreeSettingsOpener(() => undefined);
   resetClientApi();
   resetKimiClientDeps();
+  setProductTracker(noopProductTracker);
   vi.unstubAllGlobals();
 });
 
@@ -120,6 +125,35 @@ describe('worktree deletion from the management page', () => {
     expect(useConfirmDialog().isConfirmOpen.value).toBe(true);
   });
 
+  it('passes batch_count on confirmed batch deletion and records cancelled dialogs without server calls', async () => {
+    await loadStore([item('a'), item('b')]);
+    vi.useFakeTimers({ toFake: ['Date'], now: 0 });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+
+    await dialogs.requestWorktreeDeletion(['/wt/a', '/wt/b']);
+    vi.setSystemTime(5_000);
+    dialogs.closeDeleteDialog();
+
+    expect(api.removeWorktree).not.toHaveBeenCalled();
+    expect(trackMock).toHaveBeenCalledWith('worktree_remove_finished', {
+      trigger: 'manage_panel',
+      outcome: 'cancelled',
+      batch_count: 2,
+      delete_branch: false,
+      duration_ms: 0,
+    });
+
+    await dialogs.requestWorktreeDeletion(['/wt/a', '/wt/b']);
+    dialogs.confirmDeletion();
+    await settled();
+
+    expect(api.removeWorktree).toHaveBeenCalledWith({ path: '/wt/a', deleteBranch: false, batchCount: 2 });
+    expect(api.removeWorktree).toHaveBeenCalledWith({ path: '/wt/b', deleteBranch: false, batchCount: 2 });
+    expect(trackMock).toHaveBeenCalledTimes(1);
+  });
+
   it('marks the risk unknown when the status cannot be refreshed', async () => {
     await loadStore([item('a')]);
     api.inspectWorktrees.mockRejectedValueOnce(new Error('offline'));
@@ -155,7 +189,7 @@ describe('worktree deletion from the management page', () => {
       ['kimi/a', 'deleting'],
       ['kimi/b', 'waiting'],
     ]);
-    expect(api.removeWorktree).toHaveBeenCalledWith({ path: '/wt/a', deleteBranch: true });
+    expect(api.removeWorktree).toHaveBeenCalledWith({ path: '/wt/a', deleteBranch: true, batchCount: 2 });
 
     first.resolve({ removed: true, branchDeleted: true });
     api.removeWorktree.mockResolvedValueOnce({ removed: true, branchDeleted: true });
@@ -182,7 +216,7 @@ describe('worktree deletion from the management page', () => {
     dialogs.confirmDeletion();
     await settled();
 
-    expect(api.removeWorktree).toHaveBeenCalledWith({ path: '/wt/a', deleteBranch: false });
+    expect(api.removeWorktree).toHaveBeenCalledWith({ path: '/wt/a', deleteBranch: false, batchCount: 1 });
     expect(toasts[0]?.title).toBe('Worktree a deleted; branch retained');
   });
 
@@ -196,7 +230,7 @@ describe('worktree deletion from the management page', () => {
     dialogs.confirmDeletion();
     await settled();
 
-    expect(api.removeWorktree).toHaveBeenCalledWith({ path: '/wt/a', deleteBranch: false });
+    expect(api.removeWorktree).toHaveBeenCalledWith({ path: '/wt/a', deleteBranch: false, batchCount: 1 });
   });
 
   it('reports the result in a toast when the dialog was closed while deleting', async () => {
@@ -277,6 +311,27 @@ describe('worktree session deletion', () => {
 
     expect(dialogs.deleteDialog.value).toMatchObject({ kind: 'session', branch: 'kimi/renamed' });
     dialogs.closeDeleteDialog();
+  });
+
+  it('records a cancelled session deletion without counting the time the dialog stayed open', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 0 });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+
+    void dialogs.requestSessionDeletion({ sessionId: 's1', title: 'One', path: '/wt/a', branch: 'kimi/a' }, vi.fn());
+    await waitFor(() => expect(dialogs.deleteDialog.value).not.toBeNull());
+    vi.setSystemTime(5_000);
+    dialogs.closeDeleteDialog();
+
+    expect(trackMock).toHaveBeenCalledExactlyOnceWith('worktree_remove_finished', {
+      trigger: 'delete_session',
+      outcome: 'cancelled',
+      batch_count: 1,
+      delete_branch: false,
+      duration_ms: 0,
+      worktree_origin: 'product',
+    });
   });
 
   it('names no branch when the checkout is detached, even if the session recorded one', async () => {

@@ -184,7 +184,7 @@ describe('deletion progress and result', () => {
     expect(listItems()).toEqual([entry('kimi/a', 'worktreeManage.stateDeleting'), entry('kimi/b', 'worktreeManage.stateWaiting')]);
     expect(branchOption()).toBeNull();
     expect(within(dialog()).queryByRole('button', { name: msg('common.cancel') })).toBeNull();
-    expect(api.removeWorktree).toHaveBeenCalledWith({ path: '/wt/a', deleteBranch: false });
+    expect(api.removeWorktree).toHaveBeenCalledWith({ path: '/wt/a', deleteBranch: false, batchCount: 2 });
 
     button(msg('worktreeManage.continueInBackground')).click();
     await nextTick();
@@ -194,7 +194,7 @@ describe('deletion progress and result', () => {
     first.resolve({ removed: true, branchDeleted: false });
     await settled();
     expect(api.removeWorktree).toHaveBeenCalledTimes(2);
-    expect(api.removeWorktree).toHaveBeenLastCalledWith({ path: '/wt/b', deleteBranch: false });
+    expect(api.removeWorktree).toHaveBeenLastCalledWith({ path: '/wt/b', deleteBranch: false, batchCount: 2 });
   });
 
   it('stays on the result with the failure first, keeps its output out of the dialog and retries it', async () => {
@@ -223,7 +223,7 @@ describe('deletion progress and result', () => {
     api.removeWorktree.mockReturnValueOnce(retry.promise);
     button(msg('worktreeManage.retryFailed')).click();
     await nextTick();
-    expect(api.removeWorktree).toHaveBeenLastCalledWith({ path: '/wt/c', deleteBranch: false });
+    expect(api.removeWorktree).toHaveBeenLastCalledWith({ path: '/wt/c', deleteBranch: false, batchCount: 1 });
     expect(dialogText()).toContain(msg('worktreeManage.progressCount', { done: 0, total: 1 }));
     expect(listItems()).toEqual([entry('kimi/c', 'worktreeManage.stateDeleting')]);
 
