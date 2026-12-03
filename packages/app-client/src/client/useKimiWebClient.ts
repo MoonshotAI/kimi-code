@@ -21,8 +21,6 @@ import {
   type SessionWorktreeRetryInput,
 } from '@moonshot-ai/app-core/api';
 import {
-  type DropPosition,
-  type PinnedInsertTarget,
   type WorkspaceSortMode,
 } from '@moonshot-ai/app-core/lib';
 import type { ConnectIssue } from '@moonshot-ai/app-core/lib';
@@ -111,6 +109,7 @@ import { createChatMcpAutoOpen } from '../composables/chatMcpAuthorization';
 import { useApprovalActions } from '../composables/useApprovalActions';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { useGoalActions } from '../composables/useGoalActions';
+import { usePinnedOrdering } from '../composables/usePinnedOrdering';
 import { useSessionInfo } from '../composables/useSessionInfo';
 import { useTaskActions } from '../composables/useTaskActions';
 import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
@@ -151,7 +150,6 @@ import {
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionRatingStore } from '../stores/sessionRating';
 import { sessionInfoStore } from '../stores/sessionInfo';
-import { pinnedOrderStore } from '../stores/pinnedOrder';
 import { worktreesStore } from '../stores/worktrees';
 import { composerAttachmentStore } from '../lib/composerAttachmentStore';
 import { formatTime, sessionViewsStore } from '../stores/sessionViews';
@@ -523,6 +521,16 @@ function setActiveSessionId(id: string | undefined): void {
 const { respondApproval, respondQuestion, dismissQuestion } = useApprovalActions();
 const { cancelTask, detachTask } = useTaskActions();
 const { refresh: refreshSessionInfo } = useSessionInfo();
+const {
+  pinSession,
+  unpinSession,
+  unpinSessions,
+  togglePinSession,
+  pinWorkspace,
+  unpinWorkspace,
+  togglePinWorkspace,
+  reorderPinned,
+} = usePinnedOrdering();
 
 function forgetSession(sessionId: string): void {
   sessionReadScope.forget(sessionId);
@@ -563,7 +571,7 @@ function forgetSession(sessionId: string): void {
   modeStore().saveSwarmModeToStorage();
   modeStore().saveTowerModeToStorage();
   modeStore().saveGoalModeToStorage();
-  sessionsStore().unpinSession(sessionId);
+  unpinSession(sessionId);
   sessionViewsStore().clearUnread(sessionId);
 }
 
@@ -1369,6 +1377,7 @@ function createOnEventHandler(): KimiEventHandlers['onEvent'] {
           .filter((session) => workspacesStore().sessionBelongsToWorkspace(session, appEvent.workspaceId))
           .map((session) => session.id);
         notifyWorkspaceDestroyed(appEvent.workspaceId, appEvent.root, sessionIds);
+        unpinWorkspace(appEvent.workspaceId);
       }
       const previous = appEvent.type === 'workspaceUpdated'
         ? workspacesStore().workspaces.find((workspace) => workspace.id === appEvent.workspace.id)
@@ -2797,16 +2806,13 @@ function reorderWorkspaces(ids: string[]): void {
   workspacesStore().reorderWorkspaces(ids);
 }
 
-function togglePinWorkspace(id: string): void {
-  workspacesStore().togglePinWorkspace(id);
-}
-
-function pinWorkspace(id: string, target?: PinnedInsertTarget): void {
-  workspacesStore().pinWorkspace(id, target);
-}
-
-function reorderPinned(fromKey: string, toKey: string, position: DropPosition): void {
-  pinnedOrderStore().reorder(fromKey, toKey, position);
+async function deleteWorkspace(id: string): Promise<void> {
+  unpinWorkspace(id);
+  try {
+    await workspacesStore().deleteWorkspace(id);
+  } finally {
+    unpinWorkspace(id);
+  }
 }
 
 watch(
@@ -2831,22 +2837,6 @@ watch(
     workspacesStore().reconcileOrder(current);
   },
 );
-
-function pinSession(id: string, target?: PinnedInsertTarget): void {
-  sessionsStore().pinSession(id, target);
-}
-
-function unpinSession(id: string): void {
-  sessionsStore().unpinSession(id);
-}
-
-function unpinSessions(ids: string[]): void {
-  sessionsStore().unpinSessions(ids);
-}
-
-function togglePinSession(id: string): void {
-  sessionsStore().togglePinSession(id);
-}
 
 async function ensureWorkspaceTrust(id: string, options?: ReadRequestOptions) {
   const result = await workspacesStore().ensureWorkspaceTrust(id, options);
@@ -3913,7 +3903,7 @@ export function useKimiWebClient() {
     renameSession: sessionListStore().renameSession,
     regenerateSessionTitle: sessionListStore().regenerateSessionTitle,
     renameWorkspace: workspacesStore().renameWorkspace,
-    deleteWorkspace: workspacesStore().deleteWorkspace,
+    deleteWorkspace,
     reorderWorkspaces,
     setWorkspaceSortMode,
     pinWorkspace,

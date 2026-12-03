@@ -217,29 +217,22 @@ describe('ordering actions', () => {
   });
 });
 
-describe('workspace pinning', () => {
-  it('pins, toggles and persists workspace ids without duplicates', () => {
+describe('workspace pinnedWorkspaceIds', () => {
+  it('replaces pinned workspace ids and persists them', () => {
     const store = workspacesStore();
-    store.pinWorkspace('a');
-    store.pinWorkspace('a');
-    store.pinWorkspace('b');
+    store.setPinnedWorkspaceIds(['a', 'b']);
     expect(store.pinnedWorkspaceIds).toEqual(['a', 'b']);
     expect(loadPinnedWorkspaces()).toEqual(['a', 'b']);
 
-    store.togglePinWorkspace('a');
+    store.setPinnedWorkspaceIds(['b']);
     expect(store.pinnedWorkspaceIds).toEqual(['b']);
     expect(loadPinnedWorkspaces()).toEqual(['b']);
-
-    store.togglePinWorkspace('a');
-    expect(store.pinnedWorkspaceIds).toEqual(['b', 'a']);
-    expect(loadPinnedWorkspaces()).toEqual(['b', 'a']);
   });
 
   it('drops pinned state when a workspace is hidden or removed', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('a', '/a'), makeWorkspace('b', '/b')];
-    store.pinWorkspace('a');
-    store.pinWorkspace('b');
+    store.setPinnedWorkspaceIds(['a', 'b']);
 
     store.hideWorkspace('a');
     expect(store.pinnedWorkspaceIds).toEqual(['b']);
