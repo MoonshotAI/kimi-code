@@ -1,26 +1,28 @@
+export type HoldOutcome = 'released' | 'abandoned';
+
 export interface HoldHandle<T> {
   readonly isReached: boolean;
   reached(): Promise<T>;
   release(): void;
+  settled(): Promise<HoldOutcome>;
 }
 
 export class HoldGate<T> {
   private reachedBy: T | undefined;
-  private released = false;
-  private abandoned = false;
+  private outcome: HoldOutcome | undefined;
   private readonly reachedListeners: Array<(value: T) => void> = [];
-  private readonly releaseListeners: Array<() => void> = [];
+  private readonly settleListeners: Array<(outcome: HoldOutcome) => void> = [];
 
   get value(): T | undefined {
     return this.reachedBy;
   }
 
   get pending(): boolean {
-    return this.reachedBy !== undefined && !this.released && !this.abandoned;
+    return this.reachedBy !== undefined && this.outcome === undefined;
   }
 
   get wasAbandoned(): boolean {
-    return this.abandoned;
+    return this.outcome === 'abandoned';
   }
 
   handle(): HoldHandle<T> {
@@ -34,6 +36,7 @@ export class HoldGate<T> {
         return value === undefined ? new Promise<T>((resolve) => this.reachedListeners.push(resolve)) : Promise.resolve(value);
       },
       release: () => this.release(),
+      settled: () => (this.outcome === undefined ? new Promise<HoldOutcome>((resolve) => this.settleListeners.push(resolve)) : Promise.resolve(this.outcome)),
     };
   }
 
@@ -43,7 +46,7 @@ export class HoldGate<T> {
   }
 
   waitForRelease(gone?: AbortSignal): Promise<void> {
-    if (this.released || this.abandoned) return Promise.resolve();
+    if (this.outcome !== undefined) return Promise.resolve();
     if (gone?.aborted === true) {
       this.abandon();
       return Promise.resolve();
@@ -51,7 +54,7 @@ export class HoldGate<T> {
     return new Promise<void>((resolve) => {
       const abandon = (): void => this.abandon();
       gone?.addEventListener('abort', abandon, { once: true });
-      this.releaseListeners.push(() => {
+      this.settleListeners.push(() => {
         gone?.removeEventListener('abort', abandon);
         resolve();
       });
@@ -59,14 +62,16 @@ export class HoldGate<T> {
   }
 
   release(): void {
-    if (this.released) return;
-    this.released = true;
-    for (const notify of this.releaseListeners.splice(0)) notify();
+    this.settle('released');
   }
 
   abandon(): void {
-    if (this.released || this.abandoned) return;
-    this.abandoned = true;
-    for (const notify of this.releaseListeners.splice(0)) notify();
+    this.settle('abandoned');
+  }
+
+  private settle(outcome: HoldOutcome): void {
+    if (this.outcome !== undefined) return;
+    this.outcome = outcome;
+    for (const notify of this.settleListeners.splice(0)) notify(outcome);
   }
 }

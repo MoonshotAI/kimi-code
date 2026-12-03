@@ -178,6 +178,7 @@ class KimiServicesImpl implements KimiServices {
       },
       reached: () => handle.reached(),
       release: () => handle.release(),
+      settled: () => handle.settled(),
     };
   }
 

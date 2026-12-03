@@ -127,6 +127,7 @@ describe('the testkit Remote Control relay answers the real tunnel client', () =
     expect(relay.tunnels()).toEqual([]);
     hold.release();
     const handle = await starting;
+    await expect(hold.settled()).resolves.toBe('released');
 
     expect(registration.deviceId).toBe(handle.deviceId);
     expect(relay.tunnels()).toEqual([handle.deviceId]);
@@ -142,6 +143,9 @@ describe('the testkit Remote Control relay answers the real tunnel client', () =
     controller.abort();
 
     await expect(starting).rejects.toThrow();
+    await expect(hold.settled()).resolves.toBe('abandoned');
+    expect(relay.registrations()).toHaveLength(1);
+    expect(relay.registrations()[0]?.reply).toBeUndefined();
     relay.verify();
   });
 
