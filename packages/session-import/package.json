@@ -13,5 +13,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "clean": "rm -rf dist"
+  },
+  "devDependencies": {
+    "@moonshot-ai/testkit": "workspace:^"
   }
 }

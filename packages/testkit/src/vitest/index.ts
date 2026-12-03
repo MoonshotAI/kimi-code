@@ -152,7 +152,7 @@ export interface IsolatedTestProcessOptions {
 
 export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {}): void {
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'testkit-process-'));
-  const restoreEnv = isolateProcessEnv({ set: { ...osHomeEnv(root), GIT_CONFIG_NOSYSTEM: '1', ...options.set } });
+  const restoreEnv = isolateProcessEnv({ set: { ...osHomeEnv(root), ...options.set } });
   afterAll(() => {
     restoreEnv();
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });

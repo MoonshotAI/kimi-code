@@ -422,6 +422,9 @@ importers:
         specifier: ^3.3.0
         version: 3.3.0
     devDependencies:
+      '@moonshot-ai/testkit':
+        specifier: workspace:^
+        version: link:../../../packages/testkit
       '@types/yauzl':
         specifier: ^2.10.3
         version: 2.10.3
@@ -1322,6 +1325,10 @@ importers:
       zod:
         specifier: 4.3.6
         version: 4.3.6
+    devDependencies:
+      '@moonshot-ai/testkit':
+        specifier: workspace:^
+        version: link:../testkit
 
   packages/minidb: {}
 
@@ -1453,9 +1460,17 @@ importers:
         specifier: ^8.18.0
         version: 8.18.1
 
-  packages/session-import: {}
+  packages/session-import:
+    devDependencies:
+      '@moonshot-ai/testkit':
+        specifier: workspace:^
+        version: link:../testkit
 
-  packages/telemetry: {}
+  packages/telemetry:
+    devDependencies:
+      '@moonshot-ai/testkit':
+        specifier: workspace:^
+        version: link:../testkit
 
   packages/testkit:
     dependencies:
@@ -1490,6 +1505,9 @@ importers:
 
   packages/tree-sitter-bash:
     devDependencies:
+      '@moonshot-ai/testkit':
+        specifier: workspace:^
+        version: link:../testkit
       tree-sitter-bash:
         specifier: 0.25.0
         version: 0.25.0
