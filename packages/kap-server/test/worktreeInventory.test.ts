@@ -476,6 +476,52 @@ describe('server-v2 worktree inventory', () => {
     },
   );
 
+  it.skipIf(process.platform === 'win32')(
+    'revalidates a cached listing when an omitted symlinked managed worktree is restored',
+    async () => {
+      const { root, workspaceId } = await project('symlink-restore-root');
+      const session = await settledWorktree(workspaceId);
+      const managed = session.worktree!.path!;
+      const parked = join(fixture.scratch, 'symlink-restore-parked');
+      await rename(managed, parked);
+      await symlink(parked, managed, 'dir');
+
+      const service = fixture.server.core.accessor.get(IWorktreeService);
+      const listSpy = vi.spyOn(service, 'list');
+      const realNow = Date.now.bind(Date);
+      let offset = 200_000;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+      onTestFinished(() => {
+        clock.mockRestore();
+        listSpy.mockRestore();
+      });
+      const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+      const mine = async () => (await listWorktrees()).items.filter((item) => item.repo_root === root);
+
+      expect(await mine()).toEqual([]);
+      expect(repoCalls()).toBe(1);
+
+      offset = 205_000;
+      expect(await mine()).toEqual([]);
+      expect(repoCalls()).toBe(1);
+
+      await rm(managed);
+      await rename(parked, managed);
+      offset = 210_000;
+      expect((await mine()).map((item) => item.path)).toEqual([managed]);
+      expect(repoCalls()).toBe(2);
+
+      offset = 215_000;
+      expect((await mine()).map((item) => item.path)).toEqual([managed]);
+      expect(repoCalls()).toBe(2);
+
+      offset = 220_000;
+      const forced = await listWorktrees('?refresh=sizes');
+      expect(forced.items.filter((item) => item.repo_root === root).map((item) => item.path)).toEqual([managed]);
+      expect(repoCalls()).toBe(2);
+    },
+  );
+
   it('lists worktrees of an independent bare repository from its registered linked checkout', async () => {
     const source = await createRepo('bare-source');
     const bare = join(fixture.scratch, 'bare-source.git');

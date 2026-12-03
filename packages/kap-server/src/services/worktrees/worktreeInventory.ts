@@ -359,7 +359,9 @@ export class WorktreeInventory {
         const gitStamps = await this.worktreeGitStamps(listing);
         const omitted = await this.markerStamps([...before.keys()].filter((path) => !gitStamps.has(path)));
         const stable = [...before].every(([path, marker]) => (gitStamps.get(path) ?? omitted.get(path)) === marker);
-        if (stable) this.repoListings.set(ref.key, { stamp, listing, gitStamps });
+        if (stable) {
+          this.repoListings.set(ref.key, { stamp, listing, gitStamps: new Map([...gitStamps, ...omitted]) });
+        }
         if (stable || attempt + 1 >= LISTING_MARKER_ATTEMPTS) return listing;
       }
     });
