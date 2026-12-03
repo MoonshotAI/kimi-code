@@ -239,6 +239,27 @@ describe('CreateEnvironmentPicker', () => {
       title: msg('worktreeCreate.disk.reminder', { size: '6.0 GB' }),
     });
   });
+
+  it('releases pending size polling when switching back to Local before sizes settle', async () => {
+    vi.useFakeTimers();
+    const pending = { items: [appWorktree('a', { sizeStatus: 'measuring' })] };
+    api.listWorktrees.mockResolvedValue(pending);
+    await mountOpen();
+    option('worktree').click();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(1);
+    expect(toasts).toHaveLength(0);
+
+    chip().click();
+    await vi.advanceTimersByTimeAsync(50);
+    option('local').click();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(environment().preferred).toBe('local');
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(1);
+    expect(toasts).toHaveLength(0);
+  });
 });
 
 describe('CreateSourceBranchPicker', () => {

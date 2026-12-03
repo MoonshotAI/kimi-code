@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { ISessionIndex, ISessionManager, IWorktreeService } from '@moonshot-ai/agent-core-v2';
@@ -386,6 +386,46 @@ describe('server-v2 worktree inventory', () => {
     expect(stale.items.find((item) => item.path === existing)?.size_status).toBe('ready');
     expect(mine(await listWorktrees())).toEqual([existing, added].toSorted());
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'revalidates a cached listing when a managed worktree root becomes a symlink',
+    async () => {
+      const { root, workspaceId } = await project('symlink-root');
+      const session = await settledWorktree(workspaceId);
+      const managed = session.worktree!.path!;
+      const parked = join(fixture.scratch, 'symlink-parked');
+
+      const service = fixture.server.core.accessor.get(IWorktreeService);
+      const listSpy = vi.spyOn(service, 'list');
+      const realNow = Date.now.bind(Date);
+      let offset = 180_000;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+      onTestFinished(() => {
+        clock.mockRestore();
+        listSpy.mockRestore();
+      });
+      const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+      const mine = async () => (await listWorktrees()).items.filter((item) => item.repo_root === root);
+
+      expect((await mine()).map((item) => item.path)).toEqual([managed]);
+      expect(repoCalls()).toBe(1);
+
+      offset = 185_000;
+      expect((await mine()).map((item) => item.path)).toEqual([managed]);
+      expect(repoCalls()).toBe(1);
+
+      await rename(managed, parked);
+      await symlink(parked, managed, 'dir');
+      offset = 190_000;
+      expect(await mine()).toEqual([]);
+      expect(repoCalls()).toBe(2);
+
+      offset = 195_000;
+      const forced = await listWorktrees('?refresh=sizes');
+      expect(forced.items.filter((item) => item.repo_root === root)).toEqual([]);
+      expect(repoCalls()).toBe(2);
+    },
+  );
 
   it('lists worktrees of an independent bare repository from its registered linked checkout', async () => {
     const source = await createRepo('bare-source');

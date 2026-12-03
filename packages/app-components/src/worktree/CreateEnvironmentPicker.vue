@@ -75,7 +75,7 @@ let stopAwaitingDiskUsage: (() => void) | null = null;
 
 function awaitDiskUsage(): void {
   const worktrees = worktreesStore();
-  if (stopAwaitingDiskUsage !== null || worktrees.totalSizeBytes !== undefined) return;
+  if (store.preferred !== 'worktree' || stopAwaitingDiskUsage !== null || worktrees.totalSizeBytes !== undefined) return;
   const stopWatch = watch(
     () => worktrees.totalSizeBytes,
     (total) => {
@@ -101,6 +101,7 @@ async function remindDiskUsage(): Promise<void> {
   } catch {
     return;
   }
+  if (store.preferred !== 'worktree') return;
   if (bytes === null) {
     awaitDiskUsage();
     return;
@@ -115,6 +116,7 @@ function select(option: EnvironmentOption): void {
   store.selectEnvironment(option.id);
   picker.value?.close({ focusTrigger: true });
   if (option.id === 'worktree') void remindDiskUsage();
+  else stopAwaitingDiskUsage?.();
 }
 
 function hover(option: EnvironmentOption, index: number): void {

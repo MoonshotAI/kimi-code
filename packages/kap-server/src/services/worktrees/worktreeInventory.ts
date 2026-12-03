@@ -261,9 +261,17 @@ export class WorktreeInventory {
     return [self, refs, packed, `${worktreesDirStamp}:${worktrees}`].join('|');
   }
 
+  private async worktreeMarkerStamp(path: string): Promise<string> {
+    const [root, git] = await Promise.all([
+      this.fs.lstat(path).catch(() => undefined),
+      this.statStamp(join(path, '.git')),
+    ]);
+    return `${root?.isSymbolicLink === true ? 'link' : '-'}:${git}`;
+  }
+
   private async worktreeGitStamps(listing: WorktreeListing): Promise<ReadonlyMap<string, string>> {
     const stamps = await mapConcurrent(listing.worktrees, REALPATH_CONCURRENCY, (worktree) =>
-      this.statStamp(join(worktree.path, '.git')),
+      this.worktreeMarkerStamp(worktree.path),
     );
     return new Map(listing.worktrees.map((worktree, index) => [worktree.path, stamps[index]!]));
   }
@@ -272,7 +280,7 @@ export class WorktreeInventory {
     if (cached.gitStamps.size === 0) return false;
     const before = [...cached.gitStamps.values()];
     const current = await mapConcurrent([...cached.gitStamps.keys()], REALPATH_CONCURRENCY, (path) =>
-      this.statStamp(join(path, '.git')),
+      this.worktreeMarkerStamp(path),
     );
     return before.some((stamp, index) => current[index] !== stamp);
   }
