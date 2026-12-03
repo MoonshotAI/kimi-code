@@ -1,5 +1,5 @@
 // Core 参数解析与 Ajv 校验基线；历史条目只在与其直接相关的用例前标注。
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test';
 
 import {
   compileToolArgsValidator,
@@ -7,6 +7,11 @@ import {
   parseToolCallArguments,
   validateToolArgs,
 } from '#/tool/args';
+import { setLog } from '#/utils/log';
+
+afterEach(() => {
+  mock.restore();
+});
 
 function validate(schema: Record<string, unknown>, value: JsonType): string | null {
   return validateToolArgs(compileToolArgsValidator(schema), value);
@@ -105,5 +110,39 @@ describe('tool args validation', () => {
     };
     expect(validate(prefixed, ['first', 1])).toBeNull();
     expect(validate(prefixed, [1, 'second'])).not.toBeNull();
+  });
+
+  it('routes AJV warnings through utils log for every schema draft', () => {
+    const warnings: string[] = [];
+    setLog({
+      debug: () => {},
+      info: () => {},
+      warn: (...args) => {
+        warnings.push(args.map(String).join(' '));
+      },
+      error: () => {},
+    });
+    const consoleWarn = spyOn(console, 'warn').mockImplementation(() => {});
+    const schemas = [
+      { type: 'string', format: 'unknown-draft07' },
+      {
+        $schema: 'https://json-schema.org/draft/2019-09/schema',
+        type: 'string',
+        format: 'unknown-draft2019',
+      },
+      {
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        type: 'string',
+        format: 'unknown-draft2020',
+      },
+    ];
+
+    for (const schema of schemas) {
+      expect(validate(schema, 'value')).toBeNull();
+      expect(warnings).toContainEqual(
+        expect.stringContaining(`unknown format "${schema.format}"`),
+      );
+    }
+    expect(consoleWarn).not.toHaveBeenCalled();
   });
 });
