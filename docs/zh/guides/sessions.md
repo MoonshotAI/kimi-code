@@ -52,8 +52,6 @@ kimi --session
 
 恢复会话时，TUI 会在尝试连接会话记录的环境期间显示进度。
 
-各端默认展示与当前端相关的会话：升级前已有的会话在所有端都可见；在桌面端或 Web / Remote Control 网页中新建的会话，在桌面端、Web 和 CLI 中可见；在 CLI 终端中新建的会话默认只在 CLI 和 `kimi web` / CLI Remote Control 中显示，不会出现在桌面端列表中；VS Code 和 ACP 新建的会话默认只在各自客户端中显示。`--continue`、`/sessions` 与 `kimi session list` 只从当前端可见的会话中选择；如果知道会话 ID，始终可以用 `kimi --session <id>` 直接恢复。
-
 ::: warning 注意
 `--continue` 与 `--session` 互斥。
 :::

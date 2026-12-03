@@ -47,8 +47,6 @@ Review recent sessions across workspaces, replace vague titles, and batch-archiv
 
 > Organize my local Kimi Code session history across workspaces: rename vague titles with clear ones, archive completed sessions, and summarize the work still in progress.
 
-When an external agent lists sessions through `kimi web` or the desktop server, it sees the sessions visible to that host (see [Session management](../guides/sessions.md#starting-and-resuming-sessions)); any session can still be read directly when its session ID is known.
-
 ### Example 3: Assemble an Agent Team to discuss a plan
 
 A minimal example — combine and adapt freely for your workflow:
