@@ -5,7 +5,7 @@ import { resetKimiClientDeps, setKimiClientDeps } from '../../../../packages/app
 import { warningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { useWorkspaceTrustActions } from '../../../../packages/app-client/src/composables/useWorkspaceTrustActions';
 
-const { ensureWorkspaceTrust, trustWorkspace: grantWorkspaceTrust } = useWorkspaceTrustActions({ t: (key) => key });
+const { ensureWorkspaceTrust, trustWorkspace: grantWorkspaceTrust } = useWorkspaceTrustActions((key) => key);
 
 beforeEach(() => {
   setKimiClientDeps({ t: (key) => key });

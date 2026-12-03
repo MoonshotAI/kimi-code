@@ -27,11 +27,7 @@ function toWorkspaceTrustError(operation: 'read' | 'write', error: unknown): Wor
   return result;
 }
 
-export interface UseWorkspaceTrustActionsOptions {
-  t: Translator;
-}
-
-export function useWorkspaceTrustActions({ t }: UseWorkspaceTrustActionsOptions) {
+export function useWorkspaceTrustActions(t: Translator) {
   const store = workspacesStore();
   const hosts = hostsStore();
   const { pushOperationFailure } = useWarningActions();

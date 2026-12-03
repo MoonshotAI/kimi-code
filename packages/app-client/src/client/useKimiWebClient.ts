@@ -542,7 +542,7 @@ const { readFileContent, loadFileDiff } = useFileDiffs();
 const {
   ensureWorkspaceTrust: requestWorkspaceTrust,
   trustWorkspace: grantWorkspaceTrust,
-} = useWorkspaceTrustActions({ t });
+} = useWorkspaceTrustActions(t);
 observeSessionMoves();
 const {
   pinSession,

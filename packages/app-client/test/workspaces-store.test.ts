@@ -1113,7 +1113,7 @@ describe('workspaces store session orchestration', () => {
 
   it('exits the active session and clears host state when a host is disabled or removed, but stays on connection failure', async () => {
     const store = workspacesStore();
-    const { ensureWorkspaceTrust } = useWorkspaceTrustActions({ t: (key) => key });
+    const { ensureWorkspaceTrust } = useWorkspaceTrustActions((key) => key);
     store.workspaces = [
       makeWorkspace('wd_remote', '/srv/a', { hostId: 'devbox' }),
       makeWorkspace('wd_local', '/ws'),
