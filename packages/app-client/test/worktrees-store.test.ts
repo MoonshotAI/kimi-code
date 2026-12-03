@@ -351,6 +351,29 @@ describe('worktree removal queue', () => {
 });
 
 describe('worktree disk reminder', () => {
+  it('resumes size backfill when the reminder consumer sees pending sizes after settings stopped polling', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees
+      .mockResolvedValueOnce({ items: [item('a', { sizeBytes: undefined, sizeStatus: 'measuring' })] })
+      .mockResolvedValueOnce({ items: [item('a', { sizeBytes: undefined, sizeStatus: 'measuring' })] })
+      .mockResolvedValue({ items: [item('a', { sizeBytes: 6 * GB, sizeStatus: 'ready' })], totalSizeBytes: 6 * GB });
+    const store = await loadedStore();
+
+    store.stopSizeBackfill();
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS * 3);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(1);
+
+    expect(await store.checkDiskUsageReminder()).toBeNull();
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+    expect(store.totalSizeBytes).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(3);
+    expect(store.totalSizeBytes).toBe(6 * GB);
+    expect(await store.checkDiskUsageReminder()).toBe(6 * GB);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(3);
+  });
+
   it('reminds once at the threshold and persists the reminded level', async () => {
     api.listWorktrees.mockResolvedValueOnce(list([], 5.4 * GB));
     const store = freshStore();

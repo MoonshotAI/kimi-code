@@ -1,15 +1,15 @@
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { ISessionManager, IWorktreeService } from '@moonshot-ai/agent-core-v2';
+import { ISessionIndex, ISessionManager, IWorktreeService } from '@moonshot-ai/agent-core-v2';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { gitOutput, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import type { Session } from '../src/protocol/session';
-import { WORKTREE_SIZE_CONCURRENCY } from '../src/services/worktrees/worktreeInventory';
+import { WORKTREE_SIZE_CONCURRENCY, WorktreeInventory } from '../src/services/worktrees/worktreeInventory';
 import { eventually, useWorktreeServer, withResolvers } from './helpers/worktreeServer';
 
 interface WorktreeWire {
@@ -183,6 +183,49 @@ describe('server-v2 worktree inventory', () => {
     gitOutput(root, 'worktree', 'move', before, after);
 
     expect((await mine()).map((item) => item.path)).toEqual([after]);
+    expect(repoCalls()).toBe(2);
+  });
+
+  it('revalidates a cached listing when a previously missing external worktree is restored', async () => {
+    const { root } = await project('restore-repo');
+    const external = join(fixture.scratch, 'restore-external');
+    const parked = join(fixture.scratch, 'restore-parked');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'restore-me', external);
+    await rename(external, parked);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 80_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+    const mine = async () => (await listWorktrees()).items.filter((item) => item.repo_root === root);
+
+    const initial = await listWorktrees('?refresh=sizes');
+    expect(initial.items.filter((item) => item.repo_root === root)).toEqual([]);
+    expect(repoCalls()).toBe(1);
+
+    offset = 85_000;
+    expect(await mine()).toEqual([]);
+    expect(repoCalls()).toBe(1);
+
+    await mkdir(external);
+    offset = 87_000;
+    expect(await mine()).toEqual([]);
+    expect(repoCalls()).toBe(1);
+    await rm(external, { recursive: true, force: true });
+
+    await rename(parked, external);
+    offset = 90_000;
+    expect((await mine()).map((item) => [item.path, item.branch])).toEqual([[external, 'restore-me']]);
+    expect(repoCalls()).toBe(2);
+
+    offset = 95_000;
+    expect((await mine()).map((item) => item.path)).toEqual([external]);
     expect(repoCalls()).toBe(2);
   });
 
@@ -521,6 +564,62 @@ describe('server-v2 worktree inventory', () => {
     const localDelete = await deleteSession(local.data.id, { remove_worktree: true });
     expect(localDelete.data).toEqual({ deleted: true });
     expect(existsSync(root)).toBe(true);
+  });
+
+  it('rescans sessions for forced reads that meet an older in-flight snapshot', async () => {
+    const { root, workspaceId } = await project('delete-race');
+    const first = await settledWorktree(workspaceId);
+    const { path, branch } = first.worktree as { path: string; branch: string };
+    const second = await post<Session>(`/sessions/${first.id}:fork`, {});
+
+    const sessionIndex = fixture.server.core.accessor.get(ISessionIndex);
+    const originalListRecent = sessionIndex.listRecent.bind(sessionIndex);
+    const snapshotStarted = withResolvers();
+    const releaseSnapshot = withResolvers();
+    let holdNext = true;
+    const listSpy = vi.spyOn(sessionIndex, 'listRecent').mockImplementation(async (query) => {
+      const page = await originalListRecent(query);
+      if (holdNext && query.includeArchived === true) {
+        holdNext = false;
+        snapshotStarted.resolve();
+        await releaseSnapshot.promise;
+      }
+      return page;
+    });
+    const inventoryProto = WorktreeInventory.prototype as unknown as {
+      sessionSnapshot(force?: boolean): Promise<unknown>;
+    };
+    const originalSnapshot = inventoryProto.sessionSnapshot;
+    const secondForcedEntered = withResolvers();
+    let seenFirstForced = false;
+    const snapshotSpy = vi.spyOn(inventoryProto, 'sessionSnapshot').mockImplementation(function (
+      this: WorktreeInventory,
+      force = false,
+    ) {
+      if (force) {
+        if (seenFirstForced) secondForcedEntered.resolve();
+        seenFirstForced = true;
+      }
+      return originalSnapshot.call(this, force);
+    });
+    onTestFinished(() => {
+      releaseSnapshot.resolve();
+      listSpy.mockRestore();
+      snapshotSpy.mockRestore();
+    });
+
+    const firstDelete = deleteSession(first.id, { remove_worktree: true, delete_branch: true });
+    await snapshotStarted.promise;
+    const secondDelete = deleteSession(second.data.id, { remove_worktree: true, delete_branch: true });
+    await secondForcedEntered.promise;
+    releaseSnapshot.resolve();
+
+    const [firstResult, secondResult] = await Promise.all([firstDelete, secondDelete]);
+    expect(firstResult.data).toEqual({ deleted: true, worktree: { outcome: 'kept_in_use', other_sessions: 1 } });
+    expect(secondResult.data).toEqual({ deleted: true, worktree: { outcome: 'removed', branch_deleted: true } });
+    expect(existsSync(path)).toBe(false);
+    expect(gitOutput(root, 'branch', '--list', branch)).toBe('');
+    expect(worktreeCount(root)).toBe(1);
   });
 
   it.skipIf(process.platform === 'win32')('keeps the session deletion when the worktree directory cannot be removed', async () => {

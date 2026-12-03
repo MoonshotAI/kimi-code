@@ -163,7 +163,10 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
   }
 
   function ensureLoaded(): Promise<boolean> {
-    if (loaded.value) return Promise.resolve(true);
+    if (loaded.value) {
+      if (sizesPending.value) return load();
+      return Promise.resolve(true);
+    }
     return listInFlight ?? load();
   }
 
