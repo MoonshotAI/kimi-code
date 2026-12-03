@@ -1397,6 +1397,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         'state.json',
         encodeSessionMeta(meta),
       );
+      await this.addProjectVisibleClient(clientKind);
       this.indexMirror.record(
         buildSessionSummary({
           id: targetId,
@@ -1415,7 +1416,6 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           visibility: meta.visibility,
         }),
       );
-      await this.addProjectVisibleClient(clientKind);
       await this.appendSessionIndexEntry(
         targetId,
         this.sessionWorkDir(hostCwd, sessionEnvironment(meta.environmentId, meta.environmentCwd)),
