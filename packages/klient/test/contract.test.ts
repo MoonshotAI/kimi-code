@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { z } from 'zod';
 
+import { toolUpdatedEventSchema } from '../src/contract/agent/events.js';
 import { promptPayloadSchema } from '../src/contract/agent/schemas.js';
 import { mcpServerAuthFlowHandleSchema } from '../src/contract/global/mcpManagement.js';
 import { pluginManifestSchema, pluginUpdateStatusSchema } from '../src/contract/global/plugins.js';
@@ -173,5 +174,40 @@ describe('prompt contract validation', () => {
     expect(promptPayloadSchema.safeParse({ input: [], promptId: 'submission-1' }).success).toBe(
       true,
     );
+  });
+});
+
+describe('agent tool.updated event contract', () => {
+  const update = {
+    type: 'tool.updated' as const,
+    turnId: 1,
+    toolCallId: 'call-1',
+    status: 'running',
+    detached: false,
+    fields: {},
+  };
+
+  it('keeps the live output chunk and its byte offset', () => {
+    const parsed = toolUpdatedEventSchema.safeParse({
+      ...update,
+      output: { offset: 42, text: 'line one\n' },
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.output).toEqual({ offset: 42, text: 'line one\n' });
+  });
+
+  it('accepts an update without an output chunk', () => {
+    const parsed = toolUpdatedEventSchema.safeParse(update);
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.output).toBeUndefined();
+  });
+
+  it('rejects a malformed output chunk', () => {
+    expect(toolUpdatedEventSchema.safeParse({ ...update, output: { offset: 0 } }).success).toBe(
+      false,
+    );
+    expect(
+      toolUpdatedEventSchema.safeParse({ ...update, output: { offset: '0', text: '' } }).success,
+    ).toBe(false);
   });
 });
