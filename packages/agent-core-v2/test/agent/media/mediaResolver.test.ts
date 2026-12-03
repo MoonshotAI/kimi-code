@@ -1501,6 +1501,60 @@ describe('AgentMediaResolverService image upload', () => {
     expect(bodies[1]).toContain(VIDEO_UNAVAILABLE_TEXT);
   });
 
+  it('scopes generic-400 inline-only markers to the rejecting model while keeping dead-upload markers shared', async () => {
+    const files = new Map([['img', { name: 'pic.png', bytes: PNG_BYTES }]]);
+    const blobs = blobStore();
+    const newResolver = () => new AgentMediaResolverService(
+      fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment, new AgentBlobServiceImpl(blobs, stubScopeContext),
+    );
+    const messages = [imageMessage(buildKimiFileUrl('img'))];
+    const bodies: string[] = [];
+    let rejectMs = true;
+    let fileGone = false;
+    const mockFetch: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const { pathname } = new URL(request.url);
+      if (pathname === '/v1/files') return Response.json({ id: 'img-1', status: 'ready' });
+      if (pathname.startsWith('/v1/files/')) {
+        if (fileGone) {
+          return Response.json({ error: { message: "File 'img-1' was not found.", type: 'resource_not_found_error' } }, { status: 404 });
+        }
+        return Response.json({ id: 'img-1', status: 'ready' });
+      }
+      const body = await request.text();
+      if (rejectMs && body.includes('ms://img-1')) {
+        return Response.json({ error: { message: 'Invalid request Error', type: 'invalid_request_error' } }, { status: 400 });
+      }
+      bodies.push(body);
+      return mockCompletion();
+    };
+
+    const serviceA = newResolver();
+    const commitSpy = vi.spyOn(serviceA, 'commitInlineOnlyUploads');
+    const recovered = await generateKimiMediaRequest(serviceA, messages, mockFetch, 'YOUR_API_KEY', false, 10, 'model-a', createRequestObserver(serviceA));
+    expect(recovered.type).toBe('done');
+    await commitSpy.mock.results[0]!.value;
+    expect(bodies[0]).toContain(PNG_DATA_URL);
+
+    rejectMs = false;
+    const modelB = await generateKimiMediaRequest(newResolver(), messages, mockFetch, 'YOUR_API_KEY', false, 10, 'model-b');
+    expect(modelB.type).toBe('done');
+    expect(bodies[1]).toContain('ms://img-1');
+
+    rejectMs = true;
+    fileGone = true;
+    const deadService = newResolver();
+    const deadCommit = vi.spyOn(deadService, 'commitInlineOnlyUploads');
+    const dead = await generateKimiMediaRequest(deadService, messages, mockFetch, 'YOUR_API_KEY', false, 10, 'model-c', createRequestObserver(deadService));
+    expect(dead.type).toBe('done');
+    await deadCommit.mock.results[0]!.value;
+    rejectMs = false;
+    const afterDead = await generateKimiMediaRequest(newResolver(), messages, mockFetch, 'YOUR_API_KEY', false, 10, 'model-d');
+    expect(afterDead.type).toBe('done');
+    expect(bodies.at(-1)).toContain(PNG_DATA_URL);
+    expect(bodies.at(-1)).not.toContain('ms://img-1');
+  });
+
   it('keeps healthy upload siblings out of inline-only markers when another upload definitively failed', async () => {
     const files = new Map([
       ['img', { name: 'pic.png', bytes: PNG_BYTES }],

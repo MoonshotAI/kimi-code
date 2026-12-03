@@ -116,15 +116,21 @@ type BudgetMediaKind = ResolvedMediaKind | 'audio';
 interface UploadCoords {
   readonly scope: string;
   readonly cacheKey: string;
+  readonly modelKey: string;
   readonly persistent: boolean;
+  readonly modelScoped?: boolean;
 }
 
-function inlineOnlyUploadKey(coords: UploadCoords): string {
-  return `${coords.scope}\0${coords.cacheKey}`;
+function inlineOnlyUploadKey(coords: UploadCoords, modelScoped = coords.modelScoped === true): string {
+  return modelScoped
+    ? `${coords.scope}\0${coords.cacheKey}\0model\0${coords.modelKey}`
+    : `${coords.scope}\0${coords.cacheKey}`;
 }
 
-function inlineOnlyUploadBlobKey(cacheKey: string): string {
-  return blobKey(`inline-only\0${cacheKey}`);
+function inlineOnlyUploadBlobKey(coords: UploadCoords, modelScoped = coords.modelScoped === true): string {
+  return blobKey(modelScoped
+    ? `inline-only-model\0${coords.cacheKey}\0${coords.modelKey}`
+    : `inline-only\0${coords.cacheKey}`);
 }
 
 interface MediaSourceRef extends DaemonFileRef {
@@ -359,7 +365,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     if (checkUpload === undefined) {
       if (!fallbackOnGeneric400) return false;
       for (const coordsByKey of uploads.values()) {
-        for (const coords of coordsByKey.values()) this.deferUploadInlineOnly(coords, signal);
+        for (const coords of coordsByKey.values()) this.deferUploadInlineOnly(coords, signal, true);
       }
       return true;
     }
@@ -394,7 +400,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         for (const coords of outcome.coordsByKey.values()) await this.markUploadInlineOnly(coords);
         recovered = true;
       } else if (fallbackOnGeneric400 && allConclusive && !anyFailed) {
-        for (const coords of outcome.coordsByKey.values()) this.deferUploadInlineOnly(coords, signal);
+        for (const coords of outcome.coordsByKey.values()) this.deferUploadInlineOnly(coords, signal, true);
         recovered = true;
       }
     }
@@ -625,34 +631,47 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     return occurrence;
   }
 
-  private deferUploadInlineOnly(coords: UploadCoords, signal: AbortSignal | undefined): void {
+  private deferUploadInlineOnly(coords: UploadCoords, signal: AbortSignal | undefined, modelScoped = false): void {
     let pending = this.tentativeInlineOnlyUploads.get(signal);
     if (pending === undefined) {
       pending = new Map();
       this.tentativeInlineOnlyUploads.set(signal, pending);
       signal?.addEventListener('abort', () => this.discardInlineOnlyUploads(signal), { once: true });
     }
-    pending.set(inlineOnlyUploadKey(coords), coords);
+    const scoped: UploadCoords = { ...coords, modelScoped };
+    pending.set(inlineOnlyUploadKey(scoped), scoped);
     this.resolved.delete(coords.cacheKey);
   }
 
   private async isUploadInlineOnly(coords: UploadCoords, signal?: AbortSignal): Promise<boolean> {
-    const key = inlineOnlyUploadKey(coords);
-    if (this.inlineOnlyUploads.has(key) || this.tentativeInlineOnlyUploads.get(signal)?.has(key) === true) {
+    const sharedKey = inlineOnlyUploadKey(coords, false);
+    const modelKey = inlineOnlyUploadKey(coords, true);
+    const tentative = this.tentativeInlineOnlyUploads.get(signal);
+    if (
+      this.inlineOnlyUploads.has(sharedKey) ||
+      this.inlineOnlyUploads.has(modelKey) ||
+      tentative?.has(sharedKey) === true ||
+      tentative?.has(modelKey) === true
+    ) {
       return true;
     }
     if (!coords.persistent) return false;
-    const inlineOnly = await this.blobs.has(coords.scope, inlineOnlyUploadBlobKey(coords.cacheKey)).catch(() => false);
-    if (inlineOnly) this.inlineOnlyUploads.add(key);
+    if (await this.blobs.has(coords.scope, inlineOnlyUploadBlobKey(coords, false)).catch(() => false)) {
+      this.inlineOnlyUploads.add(sharedKey);
+      return true;
+    }
+    const inlineOnly = await this.blobs.has(coords.scope, inlineOnlyUploadBlobKey(coords, true)).catch(() => false);
+    if (inlineOnly) this.inlineOnlyUploads.add(modelKey);
     return inlineOnly;
   }
 
   private async markUploadInlineOnly(coords: UploadCoords): Promise<void> {
-    this.inlineOnlyUploads.add(inlineOnlyUploadKey(coords));
+    const modelScoped = coords.modelScoped === true;
+    this.inlineOnlyUploads.add(inlineOnlyUploadKey(coords, modelScoped));
     this.resolved.delete(coords.cacheKey);
     if (!coords.persistent) return;
     await this.trackWrite(
-      this.blobs.put(coords.scope, inlineOnlyUploadBlobKey(coords.cacheKey), new Uint8Array([1]))
+      this.blobs.put(coords.scope, inlineOnlyUploadBlobKey(coords), new Uint8Array([1]))
         .catch(() => undefined),
     );
   }
@@ -739,6 +758,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     const coords: UploadCoords = {
       scope: IMAGE_CACHE_SCOPE,
       cacheKey: `${inlineKey}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${accountHash ?? randomUUID()}`,
+      modelKey: model.spec.name,
       persistent: accountHash !== undefined,
     };
     if (await this.isUploadInlineOnly(coords, signal)) {
@@ -924,6 +944,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       cacheKey: uploadable
         ? `${ref.fileId}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${accountHash ?? randomUUID()}`
         : `${ref.fileId}\0${providerKey}\0${model.protocol}\0${support.sources.join(',')}`,
+      modelKey: model.spec.name,
       persistent: uploadable && accountHash !== undefined,
     };
     const uploadCache = uploadable && !(await this.isUploadInlineOnly(coords, signal));
