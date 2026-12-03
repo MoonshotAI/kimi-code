@@ -15,6 +15,7 @@ import { STORAGE_KEYS, safeSetJson } from '@moonshot-ai/app-core/lib';
 import {
   createQuotaAutoResume,
   isManagedQuotaError,
+  QuotaAutoResumeTerminalError,
   QUOTA_AUTO_RESUME_FALLBACK_DELAYS_MS,
   QUOTA_AUTO_RESUME_GRACE_MS,
   QUOTA_AUTO_RESUME_MAX_WAIT_MS,
@@ -728,6 +729,32 @@ describe('createQuotaAutoResume', () => {
     expect(rig.submitResume.mock.calls[1]![1].promptId).toBe(rig.submitResume.mock.calls[0]![1].promptId);
     expect(rig.controller.hasPending()).toBe(false);
     expect(rig.onGiveUp).not.toHaveBeenCalled();
+  });
+
+  it('uses a fresh prompt id when retrying after a terminal submission response', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    let blocked = true;
+    const rig = controllerRig({
+      usages: [quotaOk({ limit5h: { usedRatio: 1, resetAt } })],
+      submit: async () => {
+        if (blocked) {
+          blocked = false;
+          throw new QuotaAutoResumeTerminalError('Quota auto-resume prompt blocked');
+        }
+        return true;
+      },
+    });
+    rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    expect(rig.submitResume).toHaveBeenCalledTimes(1);
+    expect(rig.controller.hasPending()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]);
+    expect(rig.submitResume).toHaveBeenCalledTimes(2);
+    expect(rig.submitResume.mock.calls[1]![1].promptId).not.toBe(rig.submitResume.mock.calls[0]![1].promptId);
+    expect(rig.controller.hasPending()).toBe(false);
+    expect(rig.onGiveUp).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
   });
 
   it('surfaces a give-up after bounded retries are exhausted', async () => {
@@ -1723,11 +1750,72 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
       await vi.advanceTimersByTimeAsync(delay);
     }
     expect(h.submitPrompt).toHaveBeenCalledTimes(1 + QUOTA_AUTO_RESUME_RETRY_DELAYS_MS.length);
+    expect(new Set(h.submitPrompt.mock.calls.map((call) => call[1].promptId)).size).toBe(
+      1 + QUOTA_AUTO_RESUME_RETRY_DELAYS_MS.length,
+    );
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
     expect(
       h.warningsStore.warnings.some((notice) => notice.title === 'conversation.quotaAutoResumeFailedTitle'),
     ).toBe(true);
+  });
+
+  it('recovers on retry with a fresh prompt id after a transient hook block', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+    h.submitPrompt.mockImplementationOnce(async (_sid, input) => ({
+      promptId: input.promptId!,
+      userMessageId: input.promptId!,
+      status: 'blocked',
+    }));
+    h.startLiveTurn('s1', 't-hook');
+    h.failLiveTurn('s1', 't-hook');
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(2);
+    expect(h.submitPrompt.mock.calls[1]![1].promptId).not.toBe(h.submitPrompt.mock.calls[0]![1].promptId);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(
+      h.warningsStore.warnings.some((notice) => notice.title === 'conversation.quotaAutoResumeFailedTitle'),
+    ).toBe(false);
+  });
+
+  it('still records the consumed window when turn lifecycle events arrive before the submit response', async () => {
+    for (const endEarly of [false, true]) {
+      vi.resetModules();
+      vi.useFakeTimers();
+      vi.setSystemTime(BASE_MS);
+      const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+      const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+      h.submitPrompt.mockImplementationOnce(async (sid, input) => {
+        h.startLiveTurn(sid, 't-auto-resumed');
+        if (endEarly) {
+          h.failLiveTurn(sid, 't-auto-resumed', { code: 'provider.overloaded', message: 'overloaded' });
+        }
+        return { promptId: input.promptId!, userMessageId: input.promptId!, status: 'running' };
+      });
+      h.startLiveTurn('s1', 't1');
+      h.failLiveTurn('s1', 't1');
+      await flushAsync();
+
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+      expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+      expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+      expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+
+      await h.client.selectSession('s2');
+      await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+      h.startLiveTurn('s2', 't2');
+      h.failLiveTurn('s2', 't2');
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+      expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    }
   });
 
   it('treats a prompt_id conflict as resumed when another client already started a turn', async () => {

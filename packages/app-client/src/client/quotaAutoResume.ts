@@ -86,6 +86,13 @@ function isPromptIdConflict(error: unknown): boolean {
   return isDaemonApiError(error) && error.code === PROMPT_ID_CONFLICT_CODE;
 }
 
+export class QuotaAutoResumeTerminalError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'QuotaAutoResumeTerminalError';
+  }
+}
+
 async function withSchedulerLock<T>(fn: () => Promise<T>): Promise<T> {
   const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
   if (locks?.request === undefined) return fn();
@@ -433,6 +440,11 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
             promptId: task.promptId,
           });
         } catch (err) {
+          if (err instanceof QuotaAutoResumeTerminalError) {
+            task.promptId = newPromptId();
+            failure = { error: err };
+            return;
+          }
           if (!isPromptIdConflict(err) || host.confirmSessionResumed === undefined) {
             failure = { error: err };
             return;

@@ -69,7 +69,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
 import { createPromptPrediction } from './promptPrediction';
-import { createQuotaAutoResume } from './quotaAutoResume';
+import { createQuotaAutoResume, QuotaAutoResumeTerminalError } from './quotaAutoResume';
 import { sessionTasksToAppTasks, subagentDisplayName } from '@moonshot-ai/app-core/client';
 import {
   conversationTurnError,
@@ -915,23 +915,34 @@ async function confirmQuotaAutoResumeStarted(sessionId: string, failedTurnId: st
   return latest.status !== 'ended' || latest.outcome !== 'failed';
 }
 
+const autoResumeSubmittingSessions = new Set<string>();
+
+function cancelQuotaAutoResumeForTurnActivity(sessionId: string): void {
+  if (!autoResumeSubmittingSessions.has(sessionId)) quotaAutoResumeController.cancelSession(sessionId);
+}
+
 async function submitQuotaAutoResume(
   sessionId: string,
   input: { turnId: string; resetAt: string | null; promptId: string },
 ): Promise<boolean> {
-  const result = await getClientApi().submitPrompt(sessionId, {
-    promptId: input.promptId,
-    content: [{ type: 'text', text: t('conversation.quotaAutoResumePrompt') }],
-    metadata: { kimi_quota_auto_resume: { turnId: input.turnId, resetAt: input.resetAt } },
-  });
-  if (result.status === 'failed' || result.status === 'blocked') {
-    throw new Error('Quota auto-resume prompt failed');
+  autoResumeSubmittingSessions.add(sessionId);
+  try {
+    const result = await getClientApi().submitPrompt(sessionId, {
+      promptId: input.promptId,
+      content: [{ type: 'text', text: t('conversation.quotaAutoResumePrompt') }],
+      metadata: { kimi_quota_auto_resume: { turnId: input.turnId, resetAt: input.resetAt } },
+    });
+    if (result.status === 'failed' || result.status === 'blocked') {
+      throw new QuotaAutoResumeTerminalError(`Quota auto-resume prompt ${result.status}`);
+    }
+    if (result.status === 'queued') {
+      await getClientApi().abortPrompt(sessionId, input.promptId).catch(() => undefined);
+      return false;
+    }
+    return true;
+  } finally {
+    autoResumeSubmittingSessions.delete(sessionId);
   }
-  if (result.status === 'queued') {
-    await getClientApi().abortPrompt(sessionId, input.promptId).catch(() => undefined);
-    return false;
-  }
-  return true;
 }
 
 const { quotaAutoResumeEnabled } = useQuotaAutoResume();
@@ -2180,7 +2191,7 @@ function onMainTurnsRemoved(entry: ConversationEntry, turnIds: readonly string[]
 }
 
 function onMainTurnStarted(entry: ConversationEntry, turn: ConversationTurn): void {
-  quotaAutoResumeController.cancelSession(entry.sessionId);
+  cancelQuotaAutoResumeForTurnActivity(entry.sessionId);
   promptPredictionController.handleTurnStarted(entry.sessionId);
   turnPhasesOf(entry).set(turn.turn_id, 'running');
   scheduleSessionRowRefresh(entry.sessionId);
@@ -2208,7 +2219,7 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
   ) {
     quotaAutoResumeController.handleTurnFailed(sessionId, turn.turn_id, turn.error, turn.ended_at);
   } else {
-    quotaAutoResumeController.cancelSession(sessionId);
+    cancelQuotaAutoResumeForTurnActivity(sessionId);
   }
   scheduleSessionRowRefresh(sessionId);
   onMainTurnEnd(sessionId, turnResult(turn) === 'completed' ? 'idle' : 'aborted', {
