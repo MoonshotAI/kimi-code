@@ -1,5 +1,6 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { ILogService } from '#/_base/log/log';
 import { promptMetadataTextFromContentParts } from '#/agent/prompt/promptMetadataText';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventService } from '#/app/event/event';
@@ -38,16 +39,28 @@ export class AgentPromptChannel implements IAgentPromptChannel {
     @IEventService private readonly eventService: IEventService,
     @ISessionContext private readonly sessionContext: ISessionContext,
     @ITelemetryService private readonly telemetry: ITelemetryService,
+    @ILogService private readonly log: ILogService,
   ) {}
 
   async submit(payload: PromptPayload): Promise<PromptLaunchResult | undefined> {
-    await this.updateMetadata(promptMetadataTextFromContentParts(payload.input));
+    const text = promptMetadataTextFromContentParts(payload.input);
+    const rejectIfBusy = payload.rejectIfBusy === true;
+    if (!rejectIfBusy) await this.updateMetadata(text);
     const status = this.loop.snapshot();
+    const wouldQueue = status.state === 'running' || status.paused || status.queue.length > 0;
+    if (rejectIfBusy && wouldQueue) {
+      throw new Error2(ErrorCodes.TURN_AGENT_BUSY, 'another turn is already in progress');
+    }
     const { id } = this.loop.submit(loopUserEntry({
       message: { role: 'user', content: [...payload.input] },
       meta: { promptId: payload.promptId, origin: { kind: 'user' }, tracked: true },
     }));
-    if (status.state === 'running' || status.paused || status.queue.length > 0) return undefined;
+    if (rejectIfBusy) {
+      await this.updateMetadata(text).catch((error: unknown) => {
+        this.log.warn('failed to update metadata for an accepted prompt', { error });
+      });
+    }
+    if (wouldQueue) return undefined;
     return launchResult(this.loop, id);
   }
 

@@ -36,6 +36,7 @@ import { ThinkingDelta } from '../../../src/agent/loop/turnEvents';
 import { AssistantDelta } from '../../../src/agent/loop/turnEvents';
 import { type AgentScopeCreatedEvent } from '../../../src/session/agentLifecycle/agentLifecycle';
 import { IAgentLifecycleService } from '../../../src/session/agentLifecycle/agentLifecycle';
+import { ISessionMetadata } from '../../../src/session/sessionMetadata/sessionMetadata';
 import { stubPluginService } from '../../app/plugin/stubs';
 import { type TelemetryRecord, recordingTelemetry } from '../../app/telemetry/stubs';
 import {
@@ -1429,6 +1430,61 @@ describe('Agent loop', () => {
       state: 'completed',
     });
     await loop.settled();
+  });
+
+  it('rejects a prompt before admission when the caller opts out of queueing', async () => {
+    const metadata = ctx.get(ISessionMetadata);
+    const started = deferred();
+    const release = deferred();
+    const hook = loop.hooks.onWillBeginStep.register(
+      'test-reject-if-busy',
+      async (_hookCtx, next) => {
+        started.resolve();
+        await release.promise;
+        await next();
+      },
+    );
+    ctx.mockNextResponse({ type: 'text', text: 'The first turn finished.' });
+    ctx.mockNextResponse({ type: 'text', text: 'The queued turn finished.' });
+
+    try {
+      const first = await loop.submit({
+        input: [{ type: 'text', text: 'Start the first turn.' }],
+        rejectIfBusy: true,
+      });
+      expect(first).toMatchObject({ turn_id: 0 });
+      await started.promise;
+      expect(await metadata.read()).toMatchObject({ lastPrompt: 'Start the first turn.' });
+
+      const rejection = await loop
+        .submit({
+          input: [{ type: 'text', text: 'Reject this prompt.' }],
+          rejectIfBusy: true,
+        })
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      expect(rejection).toMatchObject({ code: 'turn.agent_busy' });
+      expect(await metadata.read()).toMatchObject({ lastPrompt: 'Start the first turn.' });
+      expect(loop.snapshot().queue).toEqual([]);
+
+      expect(
+        await loop.submit({
+          input: [{ type: 'text', text: 'Queue this prompt.' }],
+          promptId: 'queued-prompt',
+        }),
+      ).toBeUndefined();
+      const queued = loop.promptHandle('queued-prompt');
+      expect(queued).toBeDefined();
+      release.resolve();
+      expect(await queued?.completion).toMatchObject({ state: 'completed' });
+      expect(await metadata.read()).toMatchObject({ lastPrompt: 'Queue this prompt.' });
+      expect(ctx.llmCalls).toHaveLength(2);
+    } finally {
+      hook.dispose();
+      release.resolve();
+    }
   });
 });
 

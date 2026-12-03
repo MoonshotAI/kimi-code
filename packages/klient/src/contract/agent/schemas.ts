@@ -52,11 +52,17 @@ export const promptPartSchema = z.discriminatedUnion('type', [
 
 export const emptyPayloadSchema = z.object({});
 
-export const promptPayloadSchema = z.object({
+const promptInputSchema = z.object({
   input: z.array(promptPartSchema),
   // Mirrors `PromptPayload.promptId` in the engine (client-chosen prompt
   // record id, echoed on the consuming turn's `turn.started`).
   promptId: z.string().min(1).optional(),
+});
+
+export const promptPayloadSchema = promptInputSchema.extend({
+  // Mirrors `PromptPayload.rejectIfBusy`: the engine rejects with
+  // `turn.agent_busy` instead of queueing behind an active turn.
+  rejectIfBusy: z.boolean().optional(),
 });
 
 /** Same shape as `PromptSkillActivation` in the engine. */
@@ -67,7 +73,7 @@ export const promptSkillActivationSchema = z.object({
 });
 
 /** Same shape as `PromptWithSkillsInput` in the engine. */
-export const promptWithSkillsPayloadSchema = promptPayloadSchema.extend({
+export const promptWithSkillsPayloadSchema = promptInputSchema.extend({
   skills: z.array(promptSkillActivationSchema).min(1),
   steerIfActive: z.boolean().optional(),
 });
