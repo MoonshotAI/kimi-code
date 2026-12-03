@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { NewSessionEnvironment } from '@moonshot-ai/app-core/lib';
 import { toastWithManage, useIsMobile, useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
+import { track } from '@moonshot-ai/app-client/contracts';
 import { formatWorktreeSize } from '@moonshot-ai/app-client/lib';
 import { worktreesStore } from '@moonshot-ai/app-client/stores';
 import { Icon, MenuItem, Spinner, menuNavigationIndex } from '@moonshot-ai/app-ui';
@@ -117,10 +118,22 @@ async function remindDiskUsage(): Promise<void> {
 }
 
 function select(option: EnvironmentOption): void {
+  if (option.id === 'worktree') {
+    track('worktree_entry_selected', {
+      source: 'new_session_picker',
+      available: !option.disabled && !option.loading,
+    });
+  }
   if (option.disabled) return;
   store.selectEnvironment(option.id);
   picker.value?.close({ focusTrigger: true });
   if (option.id === 'worktree') void remindDiskUsage();
+}
+
+function onOptionPointerCapture(option: EnvironmentOption): void {
+  if (option.id === 'worktree' && option.disabled) {
+    track('worktree_entry_selected', { source: 'new_session_picker', available: false });
+  }
 }
 
 function hover(option: EnvironmentOption, index: number): void {
@@ -162,27 +175,32 @@ function onPanelKeydown(event: KeyboardEvent): void {
       <Icon class="wce-chip-icon" :name="current.icon" size="md" />
       <span class="wce-chip-name">{{ current.label }}</span>
     </template>
-    <MenuItem
+    <div
       v-for="(option, index) in options"
       :key="option.id"
-      :id="`${rowId}-${index}`"
-      class="wce-row"
-      role="menuitemradio"
-      tabindex="-1"
-      :selected="option.id === current.id"
-      :active="!isMobile && index === activeIndex"
-      :disabled="option.disabled"
-      :data-option="option.id"
-      @mousemove="hover(option, index)"
-      @click.stop="select(option)"
+      role="none"
+      @pointerdown.capture="onOptionPointerCapture(option)"
     >
-      <template #icon><Icon :name="option.icon" size="md" /></template>
-      <span class="wce-row-text">
-        <span class="wce-row-label">{{ option.label }}</span>
-        <span class="wce-row-desc">{{ option.description }}</span>
-      </span>
-      <Spinner v-if="option.loading" class="wce-row-spinner" size="sm" :label="t('worktreeCreate.environment.checking')" />
-    </MenuItem>
+      <MenuItem
+        :id="`${rowId}-${index}`"
+        class="wce-row"
+        role="menuitemradio"
+        tabindex="-1"
+        :selected="option.id === current.id"
+        :active="!isMobile && index === activeIndex"
+        :disabled="option.disabled"
+        :data-option="option.id"
+        @mousemove="hover(option, index)"
+        @click.stop="select(option)"
+      >
+        <template #icon><Icon :name="option.icon" size="md" /></template>
+        <span class="wce-row-text">
+          <span class="wce-row-label">{{ option.label }}</span>
+          <span class="wce-row-desc">{{ option.description }}</span>
+        </span>
+        <Spinner v-if="option.loading" class="wce-row-spinner" size="sm" :label="t('worktreeCreate.environment.checking')" />
+      </MenuItem>
+    </div>
   </CreatePicker>
 </template>
 

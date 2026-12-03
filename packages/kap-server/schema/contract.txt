@@ -4004,6 +4004,7 @@ POST /api/v1/worktrees:lookup response 200<code=0>.request_id: string
 POST /api/v1/worktrees:lookup response 200<code=0>: object closed
 POST /api/v1/worktrees:lookup response 200<code=40001>: shape a642160a
 POST /api/v1/worktrees:lookup: operation
+POST /api/v1/worktrees:remove request.batch_count: integer minimum=1 maximum=256 optional
 POST /api/v1/worktrees:remove request.delete_branch: boolean optional
 POST /api/v1/worktrees:remove request.path: string minLength=1
 POST /api/v1/worktrees:remove request: object
