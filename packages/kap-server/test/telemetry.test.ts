@@ -4,6 +4,8 @@ import { join } from 'node:path';
 
 import {
   bootstrap,
+  drainLogCloses,
+  drainSessionIndexMirror,
   type ITelemetryAppender,
   ITelemetryService,
   IOAuthToolkit,
@@ -29,10 +31,15 @@ describe('server telemetry', () => {
 
   afterEach(async () => {
     vi.unstubAllGlobals();
-    core?.dispose();
-    core = undefined;
+    if (core !== undefined) {
+      core.dispose();
+      await core.instantiation.disposeAsync();
+      core = undefined;
+    }
+    await drainSessionIndexMirror();
+    await drainLogCloses();
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       home = undefined;
     }
   });
