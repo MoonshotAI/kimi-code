@@ -1273,7 +1273,7 @@ describe('the first request after a resume', () => {
     await agent.untilTurnEnd();
 
     expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('Wrote 8 bytes to out.txt');
-    await agent.expectResumeSendsTheSameHistory();
+    await agent.expectResumeMatches();
   });
 
   testWithShapes('keeps a parallel batch in the order the model sent it when one of its calls is denied', async ({ agent, model }) => {
@@ -1294,7 +1294,7 @@ describe('the first request after a resume', () => {
     await agent.untilTurnEnd();
 
     expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('was denied by permission rule');
-    await agent.expectResumeSendsTheSameHistory();
+    await agent.expectResumeMatches();
   });
 
   testWithShapes('carries every combination of output, note, error and wall time exactly as the live session sent it', async ({ agent, model }) => {
@@ -1313,7 +1313,7 @@ describe('the first request after a resume', () => {
     await agent.untilTurnEnd();
 
     expect(model.requests('main').at(-1)?.view.messages.filter((message) => message.role === 'tool')).toHaveLength(shapes.length * 2);
-    await agent.expectResumeSendsTheSameHistory();
+    await agent.expectResumeMatches();
   });
 
   testWithShapes('keeps every combination of tool result on the prefix when the resumed session compacts', async ({ agent, model }) => {
