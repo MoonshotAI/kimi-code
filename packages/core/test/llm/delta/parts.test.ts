@@ -108,4 +108,27 @@ describe('LLM streamed message parts', () => {
       },
     }]);
   });
+
+  it('skips null structured content entries while preserving text extensions', async () => {
+    server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
+      sse: {
+        events: [
+          openAIChunk({
+            content: [null, { type: 'text', text: 'ok', x_part: { source: 'part' } }],
+          }),
+          openAIChunk({}, { finishReason: 'stop' }),
+        ],
+      },
+    }));
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule(),
+      endpoint: aimockEndpoint(server().url),
+    });
+
+    expect(doneOutcome(result.outcome).message.content).toEqual([{
+      type: 'text',
+      text: 'ok',
+      wireExtensions: { openai: { x_part: { source: 'part' } } },
+    }]);
+  });
 });

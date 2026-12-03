@@ -191,6 +191,38 @@ export const kimiOpenAIEncodeFixtures = [{
     },
   },
 }, {
+  name: 'kimi-openai-blank-text-wire-extension',
+  module: testModule({
+    messages: [{
+      role: 'assistant',
+      content: [{
+        type: 'text',
+        text: '',
+        wireExtensions: { openai: { x_part: { source: 'blank-part' } } },
+      }],
+      toolCalls: [{
+        type: 'function',
+        id: 'call_1',
+        name: 'weather',
+        arguments: '{}',
+      }],
+    }],
+  }),
+  expected: {
+    params: {
+      model: 'test-model',
+      messages: [{
+        role: 'assistant',
+        content: [{ type: 'text', text: '', x_part: { source: 'blank-part' } }],
+        tool_calls: [{
+          id: 'call_1',
+          type: 'function',
+          function: { name: 'weather', arguments: '{}' },
+        }],
+      }],
+    },
+  },
+}, {
   name: 'kimi-openai-cache-key',
   module: testModule({
     model: { ...TEST_MODEL, cacheKey: 'kimi-cache-1' },

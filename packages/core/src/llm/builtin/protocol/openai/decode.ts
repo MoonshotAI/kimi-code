@@ -57,7 +57,7 @@ export type RawChunk = {
   choices?: {
     delta?: {
       role?: string;
-      content?: string | RawContentPart[] | null;
+      content?: string | (RawContentPart | null)[] | null;
       reasoning_content?: string | null;
       tool_calls?: RawStreamToolCallDelta[];
       [extension: string]: unknown;
@@ -81,7 +81,7 @@ export type RawResponse = {
   choices?: {
     message?: {
       role?: string;
-      content?: string | RawContentPart[] | null;
+      content?: string | (RawContentPart | null)[] | null;
       reasoning_content?: string | null;
       tool_calls?: RawToolCall[];
       [extension: string]: unknown;
@@ -201,7 +201,7 @@ function openAIExtensions(fields: Record<string, unknown>): WireExtensions | und
 }
 
 function decodeContent(
-  content: string | RawContentPart[] | null | undefined,
+  content: string | (RawContentPart | null)[] | null | undefined,
 ): StreamedMessagePart[] {
   if (typeof content === 'string') {
     return content.length === 0 ? [] : [{ type: 'text', text: content }];
@@ -209,7 +209,7 @@ function decodeContent(
   if (!Array.isArray(content)) return [];
   const parts: StreamedMessagePart[] = [];
   for (const part of content) {
-    if (part.type !== 'text' || typeof part.text !== 'string') continue;
+    if (part === null || typeof part !== 'object' || part.type !== 'text' || typeof part.text !== 'string') continue;
     const wireExtensions = openAIExtensions(opaqueFields(part, CONTENT_PART_FIELDS));
     if (part.text.length === 0 && wireExtensions === undefined) continue;
     parts.push({
@@ -221,10 +221,15 @@ function decodeContent(
   return parts;
 }
 
+const UNINDEXED_TOOL_CALL = Symbol('unindexed');
+type ToolCallBufferKey = number | string | typeof UNINDEXED_TOOL_CALL;
+
 interface BufferedStreamToolCall {
+  index?: number | string;
   id?: string;
   arguments: string;
   emitted: boolean;
+  extensionsDirty: boolean;
   extras?: Record<string, unknown>;
   wireExtensions?: WireExtensions;
 }
@@ -294,53 +299,57 @@ export function createDecoder(
   reasoningKey?: string,
   onReasoningKey?: (reasoningKey: string) => void,
 ): Decoder<RawChunk> {
-  const bufferedToolCalls = new Map<number | string, BufferedStreamToolCall>();
+  const bufferedToolCalls = new Map<ToolCallBufferKey, BufferedStreamToolCall>();
   const seenIndexes = new Set<number | string>();
-  let lastActiveIndex: number | string | undefined;
+  let activeKey: ToolCallBufferKey | undefined;
   let seenReasoningContent = false;
 
   const closeActiveToolCall = (): void => {
-    if (lastActiveIndex === undefined) return;
-    const buffered = bufferedToolCalls.get(lastActiveIndex);
+    if (activeKey === undefined) return;
+    const buffered = bufferedToolCalls.get(activeKey);
     if (buffered?.emitted === true) {
-      sink.onToolCallEnd(lastActiveIndex, buffered.wireExtensions);
+      sink.onToolCallEnd(buffered.index, buffered.wireExtensions);
+      buffered.extensionsDirty = false;
     }
-    lastActiveIndex = undefined;
+    activeKey = undefined;
   };
+
+  const flushRemainingToolCalls = (): void => {
+    closeActiveToolCall();
+    for (const buffered of bufferedToolCalls.values()) {
+      if (!buffered.emitted || !buffered.extensionsDirty) continue;
+      sink.onToolCallEnd(buffered.index, buffered.wireExtensions);
+      buffered.extensionsDirty = false;
+    }
+  };
+
+  function resolveBufferKey(toolCall: RawStreamToolCallDelta): ToolCallBufferKey {
+    if (toolCall.index !== undefined) return toolCall.index;
+    const hasConcreteName = typeof toolCall.function?.name === 'string' && toolCall.function.name.length > 0;
+    if (activeKey !== UNINDEXED_TOOL_CALL || !hasConcreteName || bufferedToolCalls.get(UNINDEXED_TOOL_CALL)?.emitted !== true) {
+      return activeKey ?? UNINDEXED_TOOL_CALL;
+    }
+    closeActiveToolCall();
+    bufferedToolCalls.delete(UNINDEXED_TOOL_CALL);
+    activeKey = UNINDEXED_TOOL_CALL;
+    return UNINDEXED_TOOL_CALL;
+  }
 
   function convertStreamToolCall(
     toolCall: RawStreamToolCallDelta,
   ): StreamedMessagePart[] {
-    const streamIndex = toolCall.index;
+    const bufferKey = resolveBufferKey(toolCall);
+    if (activeKey === undefined) activeKey = bufferKey;
+    const buffered = bufferedToolCalls.get(bufferKey) ?? {
+      index: typeof bufferKey === 'symbol' ? undefined : bufferKey,
+      arguments: '',
+      emitted: false,
+      extensionsDirty: false,
+    };
     const fields = opaqueFields(toolCall, TOOL_CALL_FIELDS);
-    if (streamIndex === undefined) {
-      if (toolCall.function === undefined || toolCall.function === null) return [];
-      const functionName = toolCall.function.name;
-      const functionArguments = toolCall.function.arguments;
-      const hasConcreteName = typeof functionName === 'string' && functionName.length > 0;
-      const hasArguments = typeof functionArguments === 'string' && functionArguments.length > 0;
-      const wireExtensions = openAIExtensions(fields);
-      if (hasConcreteName) {
-        return [
-          {
-            type: 'function',
-            id: toolCall.id ?? randomUUID(),
-            name: functionName,
-            arguments: functionArguments ?? null,
-            extras: toolCall.extras,
-            ...(wireExtensions === undefined ? {} : { wireExtensions }),
-          },
-        ];
-      }
-      if (hasArguments) {
-        return [{ type: 'tool_call_part', argumentsPart: functionArguments }];
-      }
-      return [];
-    }
-
-    const buffered = bufferedToolCalls.get(streamIndex) ?? { arguments: '', emitted: false };
     if (Object.keys(fields).length > 0) {
       buffered.wireExtensions = mergeWireExtensions(buffered.wireExtensions, { openai: fields });
+      buffered.extensionsDirty = true;
     }
     if (toolCall.id !== undefined) {
       buffered.id = toolCall.id;
@@ -348,7 +357,7 @@ export function createDecoder(
     if (toolCall.extras !== undefined) {
       buffered.extras = toolCall.extras;
     }
-    bufferedToolCalls.set(streamIndex, buffered);
+    bufferedToolCalls.set(bufferKey, buffered);
     if (toolCall.function === undefined || toolCall.function === null) return [];
     const functionName = toolCall.function.name;
     const functionArguments = toolCall.function.arguments;
@@ -375,14 +384,20 @@ export function createDecoder(
           arguments: initialArguments,
           extras: buffered.extras,
           ...(buffered.wireExtensions === undefined ? {} : { wireExtensions: buffered.wireExtensions }),
-          _streamIndex: streamIndex,
+          ...(buffered.index === undefined ? {} : { _streamIndex: buffered.index }),
         },
       ];
     }
     if (!hasArguments) {
       return [];
     }
-    return [{ type: 'tool_call_part', argumentsPart: functionArguments, index: streamIndex }];
+    return [
+      {
+        type: 'tool_call_part',
+        argumentsPart: functionArguments,
+        ...(buffered.index === undefined ? {} : { index: buffered.index }),
+      },
+    ];
   }
 
   return {
@@ -427,12 +442,12 @@ export function createDecoder(
           const streamIndex = toolCall.index;
           if (
             streamIndex !== undefined &&
-            streamIndex !== lastActiveIndex &&
+            streamIndex !== activeKey &&
             !seenIndexes.has(streamIndex)
           ) {
             closeActiveToolCall();
             seenIndexes.add(streamIndex);
-            lastActiveIndex = streamIndex;
+            activeKey = streamIndex;
           }
           for (const part of convertStreamToolCall(toolCall)) {
             sink.onDelta(part);
@@ -441,11 +456,11 @@ export function createDecoder(
       }
       const finishReason = chunk.choices?.[0]?.finish_reason;
       if (finishReason !== undefined && finishReason !== null) {
-        closeActiveToolCall();
+        flushRemainingToolCalls();
         sink.onFinish(normalizeFinishReason(finishReason));
       }
     },
-    end: closeActiveToolCall,
+    end: flushRemainingToolCalls,
   };
 }
 

@@ -1,7 +1,7 @@
 import type OpenAI from 'openai';
 import { shake } from 'radashi';
 
-import { extractText, hasWireExtensions, type ContentPart, type Message, type ToolDescription } from '#/llm/message';
+import { extractText, type ContentPart, type Message, type ToolDescription } from '#/llm/message';
 import type { LlmModelSpec, LlmSampling, ResponseFormat, ThinkingRequestOptions } from '#/llm/request';
 import { resolveThinkingEffort } from '#/llm/thinking';
 import { mediaFileIdOf, mediaUrlOf } from '#/llm/protocol/kit/media';
@@ -140,7 +140,7 @@ export function lowerMessage(message: Message, lower: OpenAILowerContext): Nativ
     if (
       nonThinkParts.length === 1 &&
       firstPart?.type === 'text' &&
-      !hasWireExtensions(firstPart.wireExtensions)
+      Object.keys(firstPart.wireExtensions?.['openai'] ?? {}).length === 0
     ) {
       content = firstPart.text;
     } else if (nonThinkParts.length > 0) {
