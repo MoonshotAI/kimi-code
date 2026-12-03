@@ -79,6 +79,7 @@ function stubProfileService(capabilities: {
 }): IAgentLoopService {
   return {
     getModelCapabilities: () => capabilities,
+    isReadMediaMerged: () => false,
   } as unknown as IAgentLoopService;
 }
 
