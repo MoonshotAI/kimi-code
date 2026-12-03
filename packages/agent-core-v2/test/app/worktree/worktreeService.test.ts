@@ -160,7 +160,7 @@ describe('WorktreeService', () => {
     const telemetry: ITelemetryService = {
       ...noopTelemetryService,
       track2: (event, properties) => {
-        telemetryRecords.push({ event, properties: { ...(properties ?? {}) } });
+        telemetryRecords.push({ event, properties: { ...properties } });
       },
     };
 
