@@ -5,7 +5,7 @@ import os from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 
 import { join } from 'pathe';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LifecycleScope } from '#/app/scopes';
 import {
@@ -278,7 +278,35 @@ describe('SqliteQueryStore', () => {
           'INSERT INTO session_summary (id, created_at, updated_at, archived, workspace_id, extra) VALUES (?, ?, ?, ?, ?, ?)',
         )
         .run('peer', 1, 5, 0, 'ws-1', '{}');
+
+      const db = await connectionOf(store);
+      const realExec = db.exec.bind(db);
+      let beginAttempts = 0;
+      (db as unknown as { exec: unknown }).exec = (sql: string) => {
+        if (sql === 'BEGIN IMMEDIATE') beginAttempts += 1;
+        return realExec(sql);
+      };
+      const realPrepare = db.prepare.bind(db);
+      let failReadOnce = true;
+      (db as unknown as { prepare: unknown }).prepare = (sql: string) => {
+        if (failReadOnce && sql.includes('SELECT * FROM session_summary')) {
+          failReadOnce = false;
+          throw sqliteError('busy during read', 5);
+        }
+        return realPrepare(sql);
+      };
+      const contendedWrite = store.put(SESSION_COLLECTION, 'contended', session('contended'));
+      const contendedRead = store.get(SESSION_COLLECTION, 'seed');
+      await vi.waitFor(() => {
+        expect(beginAttempts).toBeGreaterThan(1);
+      });
+      expect(await contendedRead).toMatchObject({ id: 'seed' });
+      (db as unknown as { prepare: unknown }).prepare = realPrepare;
+      (db as unknown as { exec: unknown }).exec = realExec;
+
       peer.exec('COMMIT');
+      await contendedWrite;
+      expect(await store.get(SESSION_COLLECTION, 'contended')).toMatchObject({ id: 'contended' });
       expect(await store.get(SESSION_COLLECTION, 'peer')).toMatchObject({ id: 'peer', updatedAt: 5 });
       await store.put(SESSION_COLLECTION, 'mine', session('mine', { updatedAt: 6 }));
       expect(
@@ -335,13 +363,19 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
   it('never wipes the database on BUSY, IO, schema or unconfirmed corruption errors', async () => {
     const store = build();
     await store.put(SESSION_COLLECTION, 'a', session('a'));
-    const db = await connectionOf(store);
-    const realPrepare = db.prepare.bind(db);
     let injected: Error | undefined;
-    (db as unknown as { prepare: unknown }).prepare = (sql: string) => {
-      if (injected !== undefined && sql.includes('INSERT INTO session_summary')) throw injected;
-      return realPrepare(sql);
+    const injectedDbs = new WeakSet<DatabaseSync>();
+    const attachInjection = async (): Promise<void> => {
+      const db = await connectionOf(store);
+      if (injectedDbs.has(db)) return;
+      injectedDbs.add(db);
+      const realPrepare = db.prepare.bind(db);
+      (db as unknown as { prepare: unknown }).prepare = (sql: string) => {
+        if (injected !== undefined && sql.includes('INSERT INTO session_summary')) throw injected;
+        return realPrepare(sql);
+      };
     };
+    await attachInjection();
 
     for (const error of [
       sqliteError('busy', 5),
@@ -351,10 +385,21 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
       sqliteError('schema mismatch', 1),
       sqliteError('unconfirmed corrupt', 11),
     ]) {
-      for (let attempt = 0; attempt < 6; attempt++) {
-        injected = error;
-        await expect(store.put(SESSION_COLLECTION, `k${attempt}`, session(`k${attempt}`))).rejects.toThrow();
-        expect(await store.get(SESSION_COLLECTION, 'a')).toMatchObject({ id: 'a' });
+      const busy = (error as { errcode?: number }).errcode === 5 || (error as { errcode?: number }).errcode === 517;
+      if (busy) vi.useFakeTimers();
+      try {
+        for (let attempt = 0; attempt < 6; attempt++) {
+          injected = error;
+          await attachInjection();
+          const rejected = expect(
+            store.put(SESSION_COLLECTION, `k${attempt}`, session(`k${attempt}`)),
+          ).rejects.toThrow();
+          if (busy) await vi.runAllTimersAsync();
+          await rejected;
+          expect(await store.get(SESSION_COLLECTION, 'a')).toMatchObject({ id: 'a' });
+        }
+      } finally {
+        if (busy) vi.useRealTimers();
       }
     }
     injected = undefined;

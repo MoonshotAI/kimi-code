@@ -27,6 +27,7 @@ import {
 
 const PROJECTION_BATCH_SIZE = 250;
 const SCAN_CONCURRENCY = 16;
+const SHARED_SCAN_REUSE_MS = 10_000;
 
 export interface SessionIndexProjectorDeps {
   readonly storage: IFileSystemStorageService;
@@ -49,30 +50,78 @@ export interface ReconcileResult {
   readonly removed: number;
 }
 
+export interface AuthoritativeScan {
+  readonly summaries: readonly SessionSummary[];
+  readonly sourceSessionCount: number;
+  readonly workspaceSignals?: Record<string, number>;
+  readonly primaryByWorkspace: Readonly<Record<string, string>>;
+}
+
+interface ScanSlot {
+  readonly promise: Promise<AuthoritativeScan>;
+  reusableUntil: number;
+  settled: boolean;
+  value?: AuthoritativeScan;
+}
+
 export class SessionIndexProjector {
+  private scanSlot: ScanSlot | undefined;
+
   constructor(private readonly deps: SessionIndexProjectorDeps) {}
 
   invalidateScan(sessionId?: string): void {
+    this.scanSlot = undefined;
     this.deps.scanCache.invalidate(sessionId);
   }
 
-  async project(generation: number): Promise<ProjectionResult> {
-    const { queryStore, storage, log, sessionsScope, scanCache } = this.deps;
-    const epoch = queryStore.storeEpoch();
+  sharedScan(): Promise<AuthoritativeScan> {
+    const slot = this.scanSlot;
+    if (slot !== undefined && (!slot.settled || Date.now() < slot.reusableUntil)) {
+      return slot.promise;
+    }
+    return this.startScan();
+  }
+
+  async sharedScanForRead(
+    isFresh: (scan: AuthoritativeScan) => Promise<boolean>,
+  ): Promise<AuthoritativeScan> {
+    const slot = this.scanSlot;
+    if (slot !== undefined && !slot.settled) return slot.promise;
+    if (slot?.value !== undefined && Date.now() < slot.reusableUntil) {
+      if (await isFresh(slot.value)) return slot.value;
+      if (this.scanSlot !== slot && this.scanSlot !== undefined) return this.scanSlot.promise;
+    }
+    return this.startScan();
+  }
+
+  private startScan(): Promise<AuthoritativeScan> {
+    const slot: ScanSlot = {
+      promise: this.scanAuthoritative(),
+      reusableUntil: 0,
+      settled: false,
+    };
+    void slot.promise.then(
+      (value) => {
+        slot.value = value;
+        slot.reusableUntil = Date.now() + SHARED_SCAN_REUSE_MS;
+        slot.settled = true;
+      },
+      () => {
+        slot.settled = true;
+        if (this.scanSlot === slot) this.scanSlot = undefined;
+      },
+    );
+    this.scanSlot = slot;
+    return slot.promise;
+  }
+
+  private async scanAuthoritative(): Promise<AuthoritativeScan> {
+    const { storage, log, sessionsScope, scanCache } = this.deps;
     const primaryByWorkspace = await this.deps.primaryByWorkspace();
-    const authoritative = new Map<string, string>();
+    const summaries: SessionSummary[] = [];
     const workspaceSignals: Record<string, number> = {};
     let signalsComplete = true;
     let sourceSessionCount = 0;
-    let batch: WriteOp[] = [];
-
-    const flushBatch = async (): Promise<void> => {
-      if (batch.length === 0) return;
-      const current = batch;
-      batch = [];
-      await queryStore.batch(current);
-      await yieldToEventLoop();
-    };
 
     for (const workspaceId of await listProjectIds(storage, sessionsScope)) {
       const signal = await storage.mtime(sessionsScope, workspaceId);
@@ -82,51 +131,78 @@ export class SessionIndexProjector {
       sourceSessionCount += sessionIds.length;
       for (let start = 0; start < sessionIds.length; start += PROJECTION_BATCH_SIZE) {
         const chunk = sessionIds.slice(start, start + PROJECTION_BATCH_SIZE);
-        const summaries = await mapBounded(chunk, SCAN_CONCURRENCY, (sessionId) =>
+        const resolved = await mapBounded(chunk, SCAN_CONCURRENCY, (sessionId) =>
           scanCache.resolve(workspaceId, sessionId, primaryByWorkspace[workspaceId]),
         );
-        for (const summary of summaries) {
-          authoritative.set(summary.id, workspaceId);
-          batch.push({ kind: 'put', collection: SESSION_COLLECTION, key: summary.id, value: summary });
-        }
-        await flushBatch();
+        for (const summary of resolved) summaries.push(summary);
+        await yieldToEventLoop();
       }
     }
-    await flushBatch();
 
-    const staleKeys = (await queryStore.listKeys(SESSION_COLLECTION)).filter(
-      (key) => !authoritative.has(key),
-    );
-    for (let start = 0; start < staleKeys.length; start += PROJECTION_BATCH_SIZE) {
-      const removals: WriteOp[] = staleKeys
-        .slice(start, start + PROJECTION_BATCH_SIZE)
-        .map((key) => ({ kind: 'delete', collection: SESSION_COLLECTION, key }));
-      await queryStore.batch(removals);
-      await yieldToEventLoop();
-    }
-
-    scanCache.prune(new Set(authoritative.keys()));
+    scanCache.prune(new Set(summaries.map((summary) => summary.id)));
     try {
       await scanCache.persist();
     } catch (error) {
       log.warn('session index scan cache write failed', { error: String(error) });
     }
-    await queryStore.setCheckpoint(
-      SESSION_INDEX_MANIFEST,
-      {
-        seq: generation,
-        sourceSessionCount,
-        schemaVersion: SESSION_INDEX_SCHEMA_VERSION,
-        workspaceSignals: signalsComplete ? workspaceSignals : undefined,
-        workspacePrimaries: primaryByWorkspace,
-      },
-      epoch,
-    );
-    log.info('session index generation published', {
-      generation,
-      sessions: authoritative.size,
-    });
-    return { generation, sessions: authoritative.size };
+    return {
+      summaries,
+      sourceSessionCount,
+      workspaceSignals: signalsComplete ? workspaceSignals : undefined,
+      primaryByWorkspace,
+    };
+  }
+
+  async project(generation: number): Promise<ProjectionResult> {
+    const { queryStore, log } = this.deps;
+    const epoch = queryStore.storeEpoch();
+    const scan = this.sharedScan();
+    try {
+      const { summaries, sourceSessionCount, workspaceSignals, primaryByWorkspace } = await scan;
+      for (let start = 0; start < summaries.length; start += PROJECTION_BATCH_SIZE) {
+        const batch: WriteOp[] = summaries
+          .slice(start, start + PROJECTION_BATCH_SIZE)
+          .map((summary) => ({
+            kind: 'put',
+            collection: SESSION_COLLECTION,
+            key: summary.id,
+            value: summary,
+          }));
+        await queryStore.batch(batch);
+        await yieldToEventLoop();
+      }
+
+      const liveIds = new Set(summaries.map((summary) => summary.id));
+      const staleKeys = (await queryStore.listKeys(SESSION_COLLECTION)).filter(
+        (key) => !liveIds.has(key),
+      );
+      for (let start = 0; start < staleKeys.length; start += PROJECTION_BATCH_SIZE) {
+        const removals: WriteOp[] = staleKeys
+          .slice(start, start + PROJECTION_BATCH_SIZE)
+          .map((key) => ({ kind: 'delete', collection: SESSION_COLLECTION, key }));
+        await queryStore.batch(removals);
+        await yieldToEventLoop();
+      }
+
+      await queryStore.setCheckpoint(
+        SESSION_INDEX_MANIFEST,
+        {
+          seq: generation,
+          sourceSessionCount,
+          schemaVersion: SESSION_INDEX_SCHEMA_VERSION,
+          workspaceSignals,
+          workspacePrimaries: primaryByWorkspace,
+        },
+        epoch,
+      );
+      log.info('session index generation published', {
+        generation,
+        sessions: summaries.length,
+      });
+      return { generation, sessions: summaries.length };
+    } finally {
+      if (this.scanSlot?.promise === scan) this.scanSlot = undefined;
+    }
   }
 
   async reconcile(generation: number): Promise<ReconcileResult> {

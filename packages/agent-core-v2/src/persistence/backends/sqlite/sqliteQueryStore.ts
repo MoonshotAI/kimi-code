@@ -32,10 +32,10 @@ const CHECKPOINT_COLLECTION = '__checkpoint__';
 export const SESSION_INDEX_STORE_FILE = 'session-index-v1.sqlite';
 export const SESSION_INDEX_WAL_ENV = 'KIMI_CODE_SESSION_INDEX_WAL';
 const SUPPORTED_USER_VERSION = 1;
-const LOCK_ACQUIRE_TIMEOUT_MS = 2_000;
 const CORRUPTION_CHECK_WORKER_START_TIMEOUT_MS = 10_000;
 const QUICK_CHECK_TIMEOUT_MS = 5_000;
-const BUSY_RETRY_DELAYS_MS = [50, 100, 200] as const;
+const BUSY_RETRY_DELAYS_MS = [50, 100, 200, 400, 800, 1_000, 1_000, 1_000] as const;
+const SLOW_SYNC_CALL_THRESHOLD_MS = 20;
 const NETWORK_FS_MAGIC = new Set([0x6969, 0x517b, 0xff534d42, 0xfe534d42, 0x564c]);
 
 const SCHEMA_V1 = `
@@ -889,36 +889,59 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
     const walAllowed =
       !this.networkFs && parseBooleanEnv(this.bootstrap.getEnv(SESSION_INDEX_WAL_ENV)) !== false;
     const { DatabaseSync } = await loadNodeSqlite();
-    const db = new DatabaseSync(this.file, { timeout: LOCK_ACQUIRE_TIMEOUT_MS });
+    const db = await withBusyRetry(() =>
+      this.measureSync('open', () => new DatabaseSync(this.file, { timeout: 0 })),
+    );
     try {
-      await withBusyRetry(() => {
-        db.exec('PRAGMA foreign_keys = ON');
-        const pageCountRow = db.prepare('PRAGMA page_count').get() as { readonly page_count: number };
-        const modeRow = db.prepare('PRAGMA journal_mode').get() as { readonly journal_mode: string };
-        const mode = modeRow.journal_mode.toLowerCase();
-        if (pageCountRow.page_count === 0) {
-          db.exec('PRAGMA page_size = 4096');
-          db.exec(walAllowed ? 'PRAGMA journal_mode = WAL' : 'PRAGMA journal_mode = DELETE');
-          db.exec(walAllowed ? 'PRAGMA synchronous = NORMAL' : 'PRAGMA synchronous = FULL');
-        } else {
-          db.exec(mode === 'wal' && walAllowed ? 'PRAGMA synchronous = NORMAL' : 'PRAGMA synchronous = FULL');
-        }
-      });
       await withBusyRetry(() =>
-        inImmediateTransaction(db, () => {
-          const version = readUserVersion(db);
-          if (version > SUPPORTED_USER_VERSION) throw new QueryStoreVersionMismatchError(version);
-          if (version < SUPPORTED_USER_VERSION) {
-            db.exec(SCHEMA_V1);
-            db.exec(`PRAGMA user_version = ${SUPPORTED_USER_VERSION}`);
+        this.measureSync('open.pragmas', () => {
+          db.exec('PRAGMA foreign_keys = ON');
+          const pageCountRow = db.prepare('PRAGMA page_count').get() as { readonly page_count: number };
+          const modeRow = db.prepare('PRAGMA journal_mode').get() as { readonly journal_mode: string };
+          const mode = modeRow.journal_mode.toLowerCase();
+          if (pageCountRow.page_count === 0) {
+            db.exec('PRAGMA page_size = 4096');
+            db.exec(walAllowed ? 'PRAGMA journal_mode = WAL' : 'PRAGMA journal_mode = DELETE');
+            db.exec(walAllowed ? 'PRAGMA synchronous = NORMAL' : 'PRAGMA synchronous = FULL');
+          } else {
+            db.exec(mode === 'wal' && walAllowed ? 'PRAGMA synchronous = NORMAL' : 'PRAGMA synchronous = FULL');
           }
         }),
       );
-      this.storeEpochCounter = readStoreEpoch(db);
+      await withBusyRetry(() =>
+        this.measureSync('open.migrate', () =>
+          inImmediateTransaction(db, () => {
+            const version = readUserVersion(db);
+            if (version > SUPPORTED_USER_VERSION) throw new QueryStoreVersionMismatchError(version);
+            if (version < SUPPORTED_USER_VERSION) {
+              db.exec(SCHEMA_V1);
+              db.exec(`PRAGMA user_version = ${SUPPORTED_USER_VERSION}`);
+            }
+          }),
+        ),
+      );
+      this.storeEpochCounter = this.measureSync('open.epoch', () => readStoreEpoch(db));
       return db;
     } catch (error) {
       if (db.isOpen) db.close();
       throw error;
+    }
+  }
+
+  private measureSync<T>(operation: string, run: () => T): T {
+    const startedAt = performance.now();
+    try {
+      return run();
+    } finally {
+      const durationMs = performance.now() - startedAt;
+      if (durationMs > SLOW_SYNC_CALL_THRESHOLD_MS) {
+        this.log.warn('sqlite synchronous call exceeded threshold', {
+          file: this.file,
+          operation,
+          durationMs: Math.round(durationMs * 10) / 10,
+          thresholdMs: SLOW_SYNC_CALL_THRESHOLD_MS,
+        });
+      }
     }
   }
 
@@ -984,12 +1007,13 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
   }
 
   private async withDb<T>(
+    operation: string,
     op: (db: DatabaseSync) => T,
     expectedStoreEpoch?: number,
   ): Promise<T> {
     try {
       const db = await this.openDb();
-      return op(db);
+      return await withBusyRetry(() => this.measureSync(operation, () => op(db)));
     } catch (error) {
       if (
         error instanceof QueryStoreRebuiltError ||
@@ -1013,20 +1037,19 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
   private async writeOps(ops: readonly WriteOp[], expectedStoreEpoch?: number): Promise<void> {
     if (ops.length === 0) return;
     await this.withDb(
+      'write',
       (db) =>
-        withBusyRetry(() =>
-          withWriteTransaction(db, () => {
-            this.storeEpochCounter = readStoreEpoch(db);
-            if (expectedStoreEpoch !== undefined && this.storeEpochCounter !== expectedStoreEpoch) {
-              throw new QueryStoreRebuiltError();
-            }
-            const sessionOps = ops.filter((op) => isSessionCollection(op.collection));
-            const documentOps = ops.filter((op) => !isSessionCollection(op.collection));
-            if (sessionOps.length > 0) writeSessionBatch(db, sessionOps);
-            if (documentOps.length > 0) writeDocumentBatch(db, documentOps);
-            this.storeEpochCounter = readStoreEpoch(db);
-          }),
-        ),
+        withWriteTransaction(db, () => {
+          this.storeEpochCounter = readStoreEpoch(db);
+          if (expectedStoreEpoch !== undefined && this.storeEpochCounter !== expectedStoreEpoch) {
+            throw new QueryStoreRebuiltError();
+          }
+          const sessionOps = ops.filter((op) => isSessionCollection(op.collection));
+          const documentOps = ops.filter((op) => !isSessionCollection(op.collection));
+          if (sessionOps.length > 0) writeSessionBatch(db, sessionOps);
+          if (documentOps.length > 0) writeDocumentBatch(db, documentOps);
+          this.storeEpochCounter = readStoreEpoch(db);
+        }),
       expectedStoreEpoch,
     );
   }
@@ -1049,7 +1072,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
   }
 
   async get<T>(collection: string, key: string): Promise<T | undefined> {
-    return this.withDb((db) => {
+    return this.withDb('get', (db) => {
       if (isSessionCollection(collection)) {
         const row = db.prepare('SELECT * FROM session_summary WHERE id = ?').get(key) as
           | SessionSummaryRow
@@ -1066,7 +1089,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
   async getMany<T>(collection: string, keys: readonly string[]): Promise<Map<string, T>> {
     const out = new Map<string, T>();
     if (keys.length === 0) return out;
-    return this.withDb((db) => {
+    return this.withDb('getMany', (db) => {
       if (isSessionCollection(collection)) {
         const get = db.prepare('SELECT * FROM session_summary WHERE id = ?');
         for (const key of keys) {
@@ -1085,7 +1108,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
   }
 
   async count(collection: string, filter?: QueryFilter): Promise<number> {
-    return this.withDb((db) => {
+    return this.withDb('count', (db) => {
       if (isSessionCollection(collection)) {
         const compiled = compileSessionFilter(filter);
         const where = compiled.where.length > 0 ? ` WHERE ${compiled.where}` : '';
@@ -1116,7 +1139,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
   }
 
   async pageByColumn<T>(collection: string, query: ColumnPageQuery): Promise<Page<T>> {
-    return this.withDb((db) => {
+    return this.withDb('pageByColumn', (db) => {
       if (isSessionCollection(collection)) {
         const compiled = compileSessionFilter(query.filter);
         const columnSql = sessionFieldSql(query.column);
@@ -1161,7 +1184,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
   }
 
   async listKeys(collection: string): Promise<readonly string[]> {
-    return this.withDb((db) => {
+    return this.withDb('listKeys', (db) => {
       if (isSessionCollection(collection)) {
         const rows = db.prepare('SELECT id FROM session_summary ORDER BY id ASC').all() as {
           readonly id: string;
@@ -1176,28 +1199,26 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
   }
 
   async dropCollection(collection: string): Promise<void> {
-    await this.withDb((db) =>
-      withBusyRetry(() =>
-        withWriteTransaction(db, () => {
-          const indexes = db
-            .prepare('SELECT kind, name FROM query_indexes WHERE collection = ?')
-            .all(collection) as { readonly kind: string; readonly name: string }[];
-          for (const index of indexes) {
-            db.exec(`DROP INDEX IF EXISTS ${indexSqlName(collection, { kind: index.kind, name: index.name } as IndexDef)}`);
-          }
-          db.prepare('DELETE FROM query_indexes WHERE collection = ?').run(collection);
-          db.prepare('DELETE FROM query_numeric_values WHERE collection = ?').run(collection);
-          db.prepare('DELETE FROM query_documents WHERE collection = ?').run(collection);
-          if (isSessionCollection(collection)) {
-            db.prepare('DELETE FROM session_summary').run();
-          }
-        }),
-      ),
+    await this.withDb('dropCollection', (db) =>
+      withWriteTransaction(db, () => {
+        const indexes = db
+          .prepare('SELECT kind, name FROM query_indexes WHERE collection = ?')
+          .all(collection) as { readonly kind: string; readonly name: string }[];
+        for (const index of indexes) {
+          db.exec(`DROP INDEX IF EXISTS ${indexSqlName(collection, { kind: index.kind, name: index.name } as IndexDef)}`);
+        }
+        db.prepare('DELETE FROM query_indexes WHERE collection = ?').run(collection);
+        db.prepare('DELETE FROM query_numeric_values WHERE collection = ?').run(collection);
+        db.prepare('DELETE FROM query_documents WHERE collection = ?').run(collection);
+        if (isSessionCollection(collection)) {
+          db.prepare('DELETE FROM session_summary').run();
+        }
+      }),
     );
   }
 
   query<T>(collection: string): IQuery<T> {
-    return new SqliteQuery<T>((op) => this.withDb(op), collection);
+    return new SqliteQuery<T>((op) => this.withDb('query', op), collection);
   }
 
   async ensureIndex(collection: string, def: IndexDef): Promise<void> {
@@ -1207,20 +1228,18 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
       );
     }
     if (isSessionCollection(collection)) return;
-    await this.withDb((db) =>
-      withBusyRetry(() =>
-        withWriteTransaction(db, () => {
-          const existing = db
-            .prepare('SELECT definition FROM query_indexes WHERE collection = ? AND kind = ? AND name = ?')
-            .get(collection, def.kind, def.name);
-          if (existing !== undefined) return;
-          db.exec(createIndexSql(collection, def));
-          db.prepare(
-            'INSERT INTO query_indexes (collection, kind, name, definition) VALUES (?, ?, ?, ?)',
-          ).run(collection, def.kind, def.name, encode({ ...def, collection }));
-          if (def.kind === 'value') validateUniqueIndex(db, collection, def);
-        }),
-      ),
+    await this.withDb('ensureIndex', (db) =>
+      withWriteTransaction(db, () => {
+        const existing = db
+          .prepare('SELECT definition FROM query_indexes WHERE collection = ? AND kind = ? AND name = ?')
+          .get(collection, def.kind, def.name);
+        if (existing !== undefined) return;
+        db.exec(createIndexSql(collection, def));
+        db.prepare(
+          'INSERT INTO query_indexes (collection, kind, name, definition) VALUES (?, ?, ?, ?)',
+        ).run(collection, def.kind, def.name, encode({ ...def, collection }));
+        if (def.kind === 'value') validateUniqueIndex(db, collection, def);
+      }),
     );
   }
 

@@ -1599,6 +1599,7 @@ describe('FileSessionIndex (read model)', () => {
     await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 3 });
 
     class GatedDocs extends JsonAtomicDocumentStore {
+      gets = 0;
       private gate: Promise<void> | undefined;
       private openGate: (() => void) | undefined;
       private markFirstGet: (() => void) | undefined;
@@ -1614,6 +1615,7 @@ describe('FileSessionIndex (read model)', () => {
         this.openGate?.();
       }
       override async get<T>(scope: string, key: string): Promise<T | undefined> {
+        this.gets += 1;
         this.markFirstGet?.();
         await this.gate;
         return super.get<T>(scope, key);
@@ -1651,9 +1653,11 @@ describe('FileSessionIndex (read model)', () => {
     for (const page of [firstPage, secondPage]) {
       expect(page.items.map((s) => s.id)).toEqual(['c', 'b']);
     }
+    expect(docs.gets).toBeLessThanOrEqual(6);
 
     const status = await store.prepare();
     expect(status.state).toBe('ready');
+    expect(docs.gets).toBeLessThanOrEqual(6);
     await mirror.drain();
     const warm = await store.listRecent({ workspaceIds: [workspaceId] });
     expect(warm.items.map((s) => s.id)).toEqual(['c', 'b']);
@@ -1689,6 +1693,17 @@ describe('FileSessionIndex (read model)', () => {
         return super.get<T>(scope, key);
       }
     }
+    class CountingStorage extends FileStorageService {
+      stateFileStats = 0;
+      override async mtime(scope: string, key: string): Promise<number | undefined> {
+        if (key === 'state.json') this.stateFileStats += 1;
+        return super.mtime(scope, key);
+      }
+      override async size(scope: string, key: string): Promise<number | undefined> {
+        if (key === 'state.json') this.stateFileStats += 1;
+        return super.size(scope, key);
+      }
+    }
     overrideScopedService(
       LifecycleScope.App,
       IQueryStore,
@@ -1696,7 +1711,7 @@ describe('FileSessionIndex (read model)', () => {
       ScopeActivation.OnDemand,
       'storage',
     );
-    const fileStorage = new FileStorageService(homeDir);
+    const fileStorage = new CountingStorage(homeDir);
     const docs = new CountingDocs(fileStorage);
     const host = createScopedTestHost([
       stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
@@ -1719,11 +1734,23 @@ describe('FileSessionIndex (read model)', () => {
     const first = await store.listRecent({ workspaceIds: [workspaceId] });
     expect(first.items.map((s) => s.id)).toEqual(['b', 'a']);
     expect(docs.gets).toBe(4);
+    const statsAfterFirstScan = fileStorage.stateFileStats;
+    expect(statsAfterFirstScan).toBeGreaterThan(0);
+
+    const repeat = await store.listRecent({ workspaceIds: [workspaceId], limit: 1 });
+    expect(repeat.items.map((s) => s.id)).toEqual(['b']);
+    expect(repeat.nextCursor).toBe('b');
+    const nextPage = await store.listRecent({ workspaceIds: [workspaceId], limit: 1, before: repeat.nextCursor });
+    expect(nextPage.items.map((s) => s.id)).toEqual(['a']);
+    expect(await store.count({ workspaceIds: [workspaceId] })).toBe(2);
+    expect(docs.gets).toBe(4);
+    expect(fileStorage.stateFileStats).toBe(statsAfterFirstScan);
 
     await seedSession('c', { title: 'c', createdAt: 3, updatedAt: 4 });
     const second = await store.listRecent({ workspaceIds: [workspaceId] });
     expect(second.items.map((s) => s.id)).toEqual(['c', 'b', 'a']);
     expect(docs.gets).toBe(6);
+    expect(fileStorage.stateFileStats).toBeGreaterThan(statsAfterFirstScan);
 
     (queryStore as GatedQueryStore).release();
     const status = await preparing;
