@@ -1,0 +1,5 @@
+---
+"@moonshot-ai/kap-server": patch
+---
+
+Make `GET /api/v1/worktrees` return immediately with an optional `size_status` field (`pending`, `measuring`, `ready`, or `failed`) per worktree, and make `refresh=sizes` schedule background disk-usage recomputation with bounded concurrency instead of waiting for every directory measurement. Callers that need final sizes after `refresh=sizes` now poll until `size_status` is `ready`. Cache unchanged Git worktree listings by repository metadata and index session working directories by path to avoid repeated Git scans and quadratic session matching.
