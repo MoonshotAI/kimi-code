@@ -135,7 +135,7 @@ export function InputArea({ onAuthAction }: InputAreaProps) {
     currentModelConfig === undefined
       ? 'No models available'
       : showProviderGroups
-        ? `${currentModelConfig.name} · ${providerDisplayName(currentModelConfig.provider)}`
+        ? `${currentModelConfig.name} · ${providerDisplayName(currentModelConfig.provider, currentModelConfig.provider_name)}`
         : currentModelConfig.name;
 
   // Auto-switch model if current model doesn't support required media
@@ -480,7 +480,7 @@ export function InputArea({ onAuthAction }: InputAreaProps) {
                           {currentModelConfig !== undefined && showProviderGroups && (
                             <span className="shrink-[3] truncate text-muted-foreground max-[520px]:hidden">
                               {' · '}
-                              {providerDisplayName(currentModelConfig.provider)}
+                              {providerDisplayName(currentModelConfig.provider, currentModelConfig.provider_name)}
                             </span>
                           )}
                         </span>

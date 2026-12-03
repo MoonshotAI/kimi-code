@@ -61,6 +61,8 @@ import {
   type ListRowRegion,
 } from '#/tui/utils/mouse';
 import { pageView, type PageView } from '#/tui/utils/paging';
+
+import { providerDisplayName } from './model-selector';
 import { printableChar } from '#/tui/utils/printable-key';
 
 interface ConfirmState {
@@ -215,7 +217,7 @@ function buildRows(opts: ProviderManagerOptions): readonly Row[] {
     sources.push({
       kind: 'source',
       id: `provider:${id}`,
-      label: id,
+      label: providerDisplayName(id, opts.providers),
       providerIds: [id],
       hasActive: isActive,
       baseUrl,

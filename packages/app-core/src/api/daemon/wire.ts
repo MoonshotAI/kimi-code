@@ -397,6 +397,7 @@ export interface WireModel {
 
 export interface WireProvider {
   id: string;
+  display_name?: string;
   type: string;
   base_url?: string;
   default_model?: string;
@@ -425,6 +426,7 @@ export interface WireCreateProviderModel {
   max_context_size: number;
   display_name?: string;
   capabilities?: string[];
+  protocol?: 'anthropic' | 'openai' | 'openai_responses';
   max_output_size?: number;
   support_efforts?: string[];
   adaptive_thinking?: boolean;
@@ -432,6 +434,7 @@ export interface WireCreateProviderModel {
 
 export interface WireCreateProviderRequest {
   id: string;
+  display_name?: string;
   type: string;
   api_key?: string;
   base_url?: string;
@@ -440,7 +443,7 @@ export interface WireCreateProviderRequest {
 }
 
 export interface WireUpdateProviderRequest {
-  new_id?: string;
+  display_name?: string;
   type: string;
   api_key?: string;
   base_url?: string;
@@ -478,6 +481,7 @@ export interface WireImportCatalogProviderRequest {
   api_key?: string;
   base_url?: string;
   id?: string;
+  display_name?: string;
 }
 
 export interface WireImportCatalogProviderResult {

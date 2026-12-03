@@ -81,6 +81,7 @@ async function setup() {
   const hostApi = {
     listModels: vi.fn(async () => [{ id: 'remote-model', model: 'remote-model', provider: 'managed:kimi-code' }]),
     getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'remote-model' })),
+    listProviders: vi.fn<() => Promise<unknown[]>>(() => Promise.resolve([])),
   };
   const api = {
     deviceApi: (hostId: string | undefined) => (hostId === 'dev' ? hostApi : api),

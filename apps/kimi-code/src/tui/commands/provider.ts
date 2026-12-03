@@ -516,18 +516,20 @@ async function mountProviderModelSelector(
   host: SlashCommandHost,
   providerIds: readonly string[],
 ): Promise<void> {
+  const stateConfig = await host.harness.getConfig();
   const stateModels = Object.fromEntries(
-    Object.entries(await host.harness.getConfig().then((c) => c.models ?? {})).map(
+    Object.entries(stateConfig.models ?? {}).map(
       ([alias, model]) => [alias, effectiveModelForHost(host, model)],
     ),
   );
-  const firstNewAlias = Object.keys(stateModels).find((alias) =>
-    providerIds.some((providerId) => alias.startsWith(`${providerId}/`)),
-  );
+  const firstNewAlias = Object.entries(stateModels).find(([, model]) =>
+    providerIds.includes(model.provider),
+  )?.[0];
   const firstNewProvider =
     firstNewAlias === undefined ? undefined : stateModels[firstNewAlias]?.provider;
   const selector = new TabbedModelSelectorComponent({
     models: stateModels,
+    providers: stateConfig.providers,
     currentValue: host.state.appState.model,
     selectedValue: firstNewAlias,
     currentThinkingEffort: host.state.appState.thinkingEffort,
