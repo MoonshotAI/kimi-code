@@ -31,6 +31,7 @@ import { IProjectService } from '#/app/project/project';
 import { ISessionIndex, type SessionSummary } from '#/app/sessionIndex/sessionIndex';
 import { ISessionPresence, SESSION_PRESENCE_DIR } from '#/app/sessionPresence/sessionPresence';
 import { SessionPresenceService } from '#/app/sessionPresence/sessionPresenceService';
+import type { TelemetryProperties } from '#/app/telemetry/context';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { projectPersistenceScope, sessionDirOf } from '#/project/sessionLifecycle/internal/addressing';
 import {
@@ -160,7 +161,7 @@ describe('WorktreeService', () => {
     const telemetry: ITelemetryService = {
       ...noopTelemetryService,
       track2: (event, properties) => {
-        telemetryRecords.push({ event, properties: { ...properties } });
+        telemetryRecords.push({ event, properties: { ...(properties as TelemetryProperties | undefined) } });
       },
     };
 

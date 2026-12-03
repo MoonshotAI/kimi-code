@@ -9,7 +9,6 @@ import type {
   ForkSessionOptions,
   ResumeSessionOptions,
   SessionArchivedEvent,
-  SessionRelocationSource,
   SessionClosedEvent,
   SessionCreatedEvent,
   SessionForkedEvent,
@@ -24,7 +23,6 @@ export interface CreateManagedSessionOptions extends CreateSessionOptions {
 export interface MoveManagedSessionOptions {
   readonly sessionId: string;
   readonly workDir: string;
-  readonly source?: SessionRelocationSource;
 }
 
 export interface UnguardedSessionLifecycle {

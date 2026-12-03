@@ -62,7 +62,9 @@ describe('worktree telemetry helpers', () => {
 
   it('only exposes bounded engine worktree error codes', () => {
     expect(
-      coreWorktreeErrorCode(new Error2(ErrorCodes.WORKTREE_GIT_FAILED, 'fatal: /secret/repo', { stderr: 'leak' })),
+      coreWorktreeErrorCode(
+        new Error2(ErrorCodes.WORKTREE_GIT_FAILED, 'fatal: /secret/repo', { details: { stderr: 'leak' } }),
+      ),
     ).toBe('worktree.git_failed');
     expect(coreWorktreeErrorCode(new Error2(ErrorCodes.SESSION_NOT_FOUND, 'missing'))).toBeUndefined();
     expect(coreWorktreeErrorCode(new Error('/secret/repo'))).toBeUndefined();

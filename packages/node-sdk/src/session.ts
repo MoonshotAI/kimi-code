@@ -10,7 +10,7 @@ import {
   type QuestionHandler,
   type StaleReloadHandler,
 } from '#/events';
-import type { MoveSessionRpcInput, SDKRpcClientBase } from '#/rpc';
+import type { SDKRpcClientBase } from '#/rpc';
 import type {
   AddAdditionalDirOptions,
   AddAdditionalDirResult,
@@ -135,15 +135,11 @@ export class Session {
     return summary;
   }
 
-  async moveSession(
-    workDir: string,
-    source?: MoveSessionRpcInput['source'],
-  ): Promise<ResumedSessionSummary> {
+  async moveSession(workDir: string): Promise<ResumedSessionSummary> {
     this.ensureOpen();
     const summary = await this.rpc.moveSession({
       sessionId: this.id,
       workDir,
-      source,
     });
     this._workDir = summary.workDir;
     this.summary = summary;

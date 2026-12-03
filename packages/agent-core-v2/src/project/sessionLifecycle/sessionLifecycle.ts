@@ -9,8 +9,6 @@ export type SessionCreateSource = 'startup' | 'resume' | 'reclaimed' | 'fork';
 
 export type SessionCloseReason = 'exit' | 'reclaim' | 'archive';
 
-export type SessionRelocationSource = 'cli_flag' | 'session_picker' | 'sidebar' | 'resume';
-
 export interface CreateSessionOptions {
   readonly sessionId?: string;
   readonly workDir: string;
@@ -42,7 +40,6 @@ export interface MoveSessionOptions {
   readonly sessionId: string;
   readonly workDir: string;
   readonly environmentCwd?: string;
-  readonly source?: SessionRelocationSource;
 }
 
 export interface CreateChildSessionOptions {
