@@ -364,18 +364,12 @@ export class ProjectService implements IProjectService {
       await this.store.update((catalog) => {
         const existing = catalog.workspaces.find((ws) => ws.id === id);
         if (existing === undefined || existing.visibility === undefined) return catalog;
-        if (clientKinds === undefined) {
-          updated = { ...existing, visibility: undefined };
-        } else {
-          const merged = [...new Set([...existing.visibility, ...clientKinds])];
-          if (merged.length === existing.visibility.length) return catalog;
-          updated = { ...existing, visibility: merged };
-        }
-        return {
-          workspaces: catalog.workspaces.map((ws) => (ws.id === id ? updated! : ws)),
-          deletedIds: catalog.deletedIds,
-          idempotencyKeys: catalog.idempotencyKeys,
-        };
+        const visibility =
+          clientKinds === undefined ? undefined : [...new Set([...existing.visibility, ...clientKinds])];
+        if (visibility !== undefined && visibility.length === existing.visibility.length) return catalog;
+        const widened: Project = { ...existing, visibility };
+        updated = widened;
+        return { ...catalog, workspaces: catalog.workspaces.map((ws) => (ws.id === id ? widened : ws)) };
       });
       if (updated !== undefined) {
         this.event.publish(new ProjectUpdated({ payload: { workspace: updated } }));

@@ -18,7 +18,13 @@ import { z } from 'zod';
 import { errEnvelope, okEnvelope } from '../envelope';
 import { requestLog } from '../lib/requestLog';
 import { requestClientKind } from '../lib/requestClientKind';
-import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
+import {
+  defineRoute,
+  type DeleteRouteHost,
+  type GetRouteHost,
+  type PatchRouteHost,
+  type PostRouteHost,
+} from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   createWorkspaceRequestSchema,
@@ -38,24 +44,7 @@ import {
 import type { Workspace as WorkspaceWire } from '../protocol/workspace';
 import { collectFromHosts, hostProjects, type HostSources } from '../services/hosts/hostFanout';
 
-interface WorkspaceRouteHost extends GetRouteHost, PostRouteHost {
-  patch(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  delete(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> } | undefined,
-    handler: (
-      req: { id: string; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
+type WorkspaceRouteHost = GetRouteHost & PostRouteHost & PatchRouteHost & DeleteRouteHost;
 
 const detailsSchema = z.array(z.object({ path: z.string(), message: z.string() }));
 const duplicateDirDetailsSchema = z.array(z.object({ path: z.string(), directory: z.string() }));

@@ -23,13 +23,13 @@ export class BootstrapService implements IBootstrapService {
   readonly configPath: string;
   readonly clientIdentity: KimiHostIdentity;
   readonly args: HostArgs;
-  readonly clientKind: ClientKind | undefined;
   readonly sessionsDir: string;
   readonly blobsDir: string;
   readonly storeDir: string;
   readonly cacheDir: string;
   readonly logsDir: string;
   readonly configKey: string;
+  readonly clientKind: ClientKind | undefined;
 
   private readonly env: NodeJS.ProcessEnv;
   private readonly scopes: Readonly<Record<PersistenceScopeName, string>>;
