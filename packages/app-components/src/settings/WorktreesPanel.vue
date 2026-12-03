@@ -110,6 +110,9 @@ watch(
   [groups, expanded],
   ([current]) => {
     for (const group of current) {
+      if (!isExpanded(group.key) && group.rows.some((row) => row.status === 'failed' && !viewedFailures.has(row.path))) {
+        expanded.add(group.key);
+      }
       if (!isExpanded(group.key)) continue;
       for (const row of group.rows) if (row.status === 'failed') viewedFailures.add(row.path);
     }

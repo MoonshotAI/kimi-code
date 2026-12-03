@@ -296,18 +296,9 @@ describe('Worktrees settings page', () => {
     expect(within(row('demo')).queryByText('Directory not empty')).toBeNull();
   });
 
-  it('keeps failed deletions in collapsed groups when the page closes', () => {
+  it('auto-expands groups with failed deletions on open and clears them when the page closes', async () => {
     const { store } = mount({
-      removals: [failedRemoval('demo', 'in_use', 'busy'), failedRemoval('login', 'in_use', 'busy'), failedRemoval('gone', 'in_use', 'busy')],
-    });
-
-    rendered.unmount();
-
-    expect(store.removals.map((entry) => entry.path)).toEqual(['/wt/demo', '/wt/login', '/wt/gone']);
-  });
-
-  it('clears only the failures in groups the user expanded when the page closes', async () => {
-    const { store } = mount({
+      items: [...fixture(), worktree('other', { workspaceId: 'ws-other', workspaceName: 'other-project', repoRoot: '/code/other' })],
       removals: [
         failedRemoval('demo', 'in_use', 'busy'),
         failedRemoval('login', 'in_use', 'busy'),
@@ -315,11 +306,37 @@ describe('Worktrees settings page', () => {
         deletingRemoval('retry'),
       ],
     });
-    await expandProject('kimi-worktree-demo');
+    await nextTick();
+
+    expect(projectToggle('kimi-worktree-demo').getAttribute('aria-expanded')).toBe('true');
+    expect(projectToggle('kimi-code-app').getAttribute('aria-expanded')).toBe('true');
+    expect(projectToggle('other-project').getAttribute('aria-expanded')).toBe('false');
+    expect(rowPaths()).toEqual(['/wt/demo', '/wt/badge', '/wt/login', '/wt/retry', '/wt/task-3']);
 
     rendered.unmount();
 
-    expect(store.removals.map((entry) => entry.path)).toEqual(['/wt/login', '/wt/gone', '/wt/retry']);
+    expect(store.removals.map((entry) => entry.path)).toEqual(['/wt/gone', '/wt/retry']);
+  });
+
+  it('keeps a viewed failed group collapsed after the user closes it and expands groups on new failures', async () => {
+    const { store } = mount({ removals: [failedRemoval('demo', 'in_use', 'busy')] });
+    await nextTick();
+
+    const demoToggle = projectToggle('kimi-worktree-demo');
+    const appToggle = projectToggle('kimi-code-app');
+    expect(demoToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(appToggle.getAttribute('aria-expanded')).toBe('false');
+
+    demoToggle.click();
+    await nextTick();
+    await settle();
+    expect(demoToggle.getAttribute('aria-expanded')).toBe('false');
+    await vi.waitFor(() => expect(rowPaths()).toEqual([]), { interval: 1 });
+
+    store.removals = [...store.removals, failedRemoval('login', 'in_use', 'busy')];
+    await nextTick();
+    expect(appToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(demoToggle.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('states when there is nothing to manage and retries a failed load', async () => {
