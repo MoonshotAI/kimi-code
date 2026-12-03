@@ -1,8 +1,9 @@
-import { TestkitError } from '#/errors';
 import { createFetchTransport } from '#/model/fetch-transport';
 import { serveHttp, type HttpEndpoint } from '#/model/http-transport';
 import type { PlaybackSink } from '#/model/playback';
 import type { IncomingRequest } from '#/model/transport';
+import { HoldGate, type HoldHandle } from '#/services/hold';
+import { RequestLog, unusedReplies } from '#/services/request-log';
 
 const VIRTUAL_ORIGIN = 'http://kimi-services.testkit.invalid';
 
@@ -56,11 +57,8 @@ export interface FeedbackRecord {
   readonly uploads: readonly UploadRecord[];
 }
 
-export interface ServiceHold {
+export interface ServiceHold extends HoldHandle<ServiceRequest> {
   readonly endpoint: HoldableEndpoint;
-  readonly isReached: boolean;
-  reached(): Promise<ServiceRequest>;
-  release(): void;
 }
 
 export interface KimiServicesOptions {
@@ -100,11 +98,7 @@ export async function startKimiServices(options: KimiServicesOptions = {}): Prom
 
 interface HoldState {
   readonly endpoint: HoldableEndpoint;
-  request?: ServiceRequest;
-  released: boolean;
-  abandoned: boolean;
-  readonly reachedListeners: Array<(request: ServiceRequest) => void>;
-  readonly releaseListeners: Array<() => void>;
+  readonly gate: HoldGate<ServiceRequest>;
 }
 
 interface MutableUpload {
@@ -132,8 +126,7 @@ interface MutableFeedback {
 class KimiServicesImpl implements KimiServices {
   readonly fetch: typeof fetch;
   private endpoint: HttpEndpoint | undefined;
-  private readonly records: ServiceRequest[] = [];
-  private readonly recordedProblems: string[] = [];
+  private readonly log = new RequestLog<KimiEndpoint, ServiceRequest>();
   private readonly titles: TitleReply[] = [];
   private readonly holds: HoldState[] = [];
   private readonly feedbacks: MutableFeedback[] = [];
@@ -175,18 +168,16 @@ class KimiServicesImpl implements KimiServices {
   }
 
   holdNext(endpoint: HoldableEndpoint): ServiceHold {
-    const state: HoldState = { endpoint, released: false, abandoned: false, reachedListeners: [], releaseListeners: [] };
-    this.holds.push(state);
+    const gate = new HoldGate<ServiceRequest>();
+    this.holds.push({ endpoint, gate });
+    const handle = gate.handle();
     return {
       endpoint,
       get isReached() {
-        return state.request !== undefined;
+        return handle.isReached;
       },
-      reached: () =>
-        state.request === undefined
-          ? new Promise<ServiceRequest>((resolve) => state.reachedListeners.push(resolve))
-          : Promise.resolve(state.request),
-      release: () => release(state),
+      reached: () => handle.reached(),
+      release: () => handle.release(),
     };
   }
 
@@ -202,40 +193,39 @@ class KimiServicesImpl implements KimiServices {
   }
 
   requests(endpoint?: KimiEndpoint): readonly ServiceRequest[] {
-    return endpoint === undefined ? [...this.records] : this.records.filter((record) => record.endpoint === endpoint);
+    return this.log.requests(endpoint);
   }
 
   problems(): readonly string[] {
-    return [...this.recordedProblems];
+    return this.log.problems();
   }
 
   verify(): void {
-    const problems = [...this.recordedProblems];
-    if (this.titles.length > 0) problems.push(`${String(this.titles.length)} scripted title repl${this.titles.length === 1 ? 'y was' : 'ies were'} never requested`);
+    const problems = [...unusedReplies(this.titles.length, 'title')];
     for (const config of this.configs) {
       if (config.requested === 0) problems.push(`the scripted ${config.endpoint} reply for ${JSON.stringify(config.name)} was never requested`);
     }
     for (const state of this.holds) {
-      if (state.request === undefined) problems.push(`a hold on the next ${state.endpoint} request was never reached`);
-      else if (!state.released && !state.abandoned) problems.push(`a hold on ${state.endpoint} request #${String(state.request.index)} was reached but never released`);
+      const request = state.gate.value;
+      if (request === undefined) problems.push(`a hold on the next ${state.endpoint} request was never reached`);
+      else if (state.gate.pending) problems.push(`a hold on ${state.endpoint} request #${String(request.index)} was reached but never released`);
     }
-    if (problems.length > 0) throw new TestkitError(`The fake Kimi services found ${String(problems.length)} problem(s):\n- ${problems.join('\n- ')}`);
+    this.log.verify('The fake Kimi services', problems);
   }
 
   async close(): Promise<void> {
-    for (const state of this.holds) release(state);
+    for (const state of this.holds) state.gate.release();
     await this.endpoint?.close();
   }
 
   private async handle(incoming: IncomingRequest, sink: PlaybackSink): Promise<void> {
     const path = incoming.path.split('?')[0] ?? incoming.path;
     const request = this.record(incoming, path);
-    const hold = this.holds.find((state) => state.endpoint === request.endpoint && state.request === undefined);
+    const hold = this.holds.find((state) => state.endpoint === request.endpoint && state.gate.value === undefined);
     const answer = this.answer(request, path);
     if (hold !== undefined) {
-      hold.request = request;
-      for (const notify of hold.reachedListeners.splice(0)) notify(request);
-      if (!hold.released) await waitForRelease(hold, sink.goneSignal);
+      hold.gate.reach(request);
+      await hold.gate.waitForRelease(sink.goneSignal);
       if (sink.gone) return;
     }
     answer(sink);
@@ -243,12 +233,12 @@ class KimiServicesImpl implements KimiServices {
 
   private answer(request: ServiceRequest, path: string): (sink: PlaybackSink) => void {
     if (request.endpoint === 'unknown') {
-      this.problem(`unexpected request ${request.method} ${request.path}`);
+      this.log.problem(`unexpected request ${request.method} ${request.path}`);
       return (sink) => respond(sink, 404, { message: `the fake Kimi services have no endpoint ${request.method} ${path}` });
     }
     if (request.endpoint === 'storage') return (sink) => this.store(request, path, sink);
     if (this.options.accessToken !== undefined && request.authorization !== `Bearer ${this.options.accessToken}`) {
-      this.problem(`request #${String(request.index)} to ${path} used the wrong access token`);
+      this.log.problem(`request #${String(request.index)} to ${path} used the wrong access token`);
       return (sink) => respond(sink, 401, { message: 'invalid access token' });
     }
     const body = isRecord(request.json) ? request.json : {};
@@ -292,7 +282,7 @@ class KimiServicesImpl implements KimiServices {
   private answerConfig(request: ServiceRequest, body: Record<string, unknown>): (sink: PlaybackSink) => void {
     const name = body['name'];
     if (typeof name !== 'string') {
-      this.problem(`request #${String(request.index)} to ${request.endpoint} did not name a config`);
+      this.log.problem(`request #${String(request.index)} to ${request.endpoint} did not name a config`);
       return (sink) => respond(sink, 400, { message: 'expected a config name' });
     }
     const config = this.configs.findLast((candidate) => candidate.endpoint === request.endpoint && candidate.name === name);
@@ -307,12 +297,12 @@ class KimiServicesImpl implements KimiServices {
   private answerTitle(request: ServiceRequest, body: Record<string, unknown>): (sink: PlaybackSink) => void {
     const params = isRecord(body['params']) ? body['params'] : {};
     if (body['method'] !== 'chat_title' || typeof params['chat_content'] !== 'string') {
-      this.problem(`request #${String(request.index)} to the tools endpoint is not a chat_title call with chat_content`);
+      this.log.problem(`request #${String(request.index)} to the tools endpoint is not a chat_title call with chat_content`);
       return (sink) => respond(sink, 400, { message: 'expected method chat_title with params.chat_content' });
     }
     const reply = this.titles.shift();
     if (reply === undefined) {
-      this.problem(`request #${String(request.index)} asked for a session title, but no title was scripted`);
+      this.log.problem(`request #${String(request.index)} asked for a session title, but no title was scripted`);
       return (sink) => respond(sink, 500, { message: 'no scripted title' });
     }
     return typeof reply === 'string'
@@ -323,13 +313,13 @@ class KimiServicesImpl implements KimiServices {
   private completeUpload(body: Record<string, unknown>, sink: PlaybackSink): void {
     const upload = this.uploads.find((candidate) => candidate.id === body['upload_id']);
     if (upload === undefined) {
-      this.problem(`upload_complete names upload ${String(body['upload_id'])}, which no upload_url request created`);
+      this.log.problem(`upload_complete names upload ${String(body['upload_id'])}, which no upload_url request created`);
       respond(sink, 409, { message: 'unknown upload' });
       return;
     }
     const etags = Array.isArray(body['parts']) ? body['parts'].map((part: unknown) => (isRecord(part) ? part['etag'] : undefined)) : [];
-    if (upload.bytes === undefined) this.problem(`upload ${String(upload.id)} was completed before its bytes reached storage`);
-    else if (etags.length !== 1 || etags[0] !== etagOf(upload)) this.problem(`upload_complete for upload ${String(upload.id)} sent etags ${JSON.stringify(etags)}, expected [${JSON.stringify(etagOf(upload))}]`);
+    if (upload.bytes === undefined) this.log.problem(`upload ${String(upload.id)} was completed before its bytes reached storage`);
+    else if (etags.length !== 1 || etags[0] !== etagOf(upload)) this.log.problem(`upload_complete for upload ${String(upload.id)} sent etags ${JSON.stringify(etags)}, expected [${JSON.stringify(etagOf(upload))}]`);
     upload.completion = body;
     respond(sink, 200, {});
   }
@@ -337,17 +327,17 @@ class KimiServicesImpl implements KimiServices {
   private store(request: ServiceRequest, path: string, sink: PlaybackSink): void {
     const upload = this.uploads.find((candidate) => `/storage/${String(candidate.id)}` === path);
     if (upload === undefined) {
-      this.problem(`storage request ${request.method} ${path} does not match an upload URL`);
+      this.log.problem(`storage request ${request.method} ${path} does not match an upload URL`);
       respond(sink, 404, { message: 'unknown upload' });
       return;
     }
     if (request.authorization !== undefined) {
-      this.problem(`storage request for upload ${String(upload.id)} carried an Authorization header; signed URLs take none`);
+      this.log.problem(`storage request for upload ${String(upload.id)} carried an Authorization header; signed URLs take none`);
       respond(sink, 403, { message: 'signed URLs take no Authorization header' });
       return;
     }
     if (request.method !== upload.method) {
-      this.problem(`storage request for upload ${String(upload.id)} used ${request.method}, but the upload URL was signed for ${upload.method}`);
+      this.log.problem(`storage request for upload ${String(upload.id)} used ${request.method}, but the upload URL was signed for ${upload.method}`);
       respond(sink, 405, { message: `expected ${upload.method}` });
       return;
     }
@@ -371,7 +361,7 @@ class KimiServicesImpl implements KimiServices {
     }
     const authorization = incoming.headers['authorization'];
     const request: ServiceRequest = {
-      index: this.records.length,
+      index: this.log.size,
       endpoint: this.endpointOf(incoming.method, path),
       method: incoming.method,
       path: incoming.path,
@@ -381,7 +371,7 @@ class KimiServicesImpl implements KimiServices {
       bytes: incoming.bytes,
       json,
     };
-    this.records.push(request);
+    this.log.add(request);
     return request;
   }
 
@@ -397,39 +387,12 @@ class KimiServicesImpl implements KimiServices {
     if (path.endsWith('/resource_configs')) return 'resource-configs';
     return 'unknown';
   }
-
-  private problem(message: string): void {
-    this.recordedProblems.push(message);
-  }
 }
 
 function etagOf(upload: MutableUpload): string {
   return `"testkit-etag-${String(upload.id)}"`;
 }
 
-function release(state: HoldState): void {
-  if (state.released) return;
-  state.released = true;
-  for (const notify of state.releaseListeners.splice(0)) notify();
-}
-
-function waitForRelease(state: HoldState, gone: AbortSignal): Promise<void> {
-  return new Promise<void>((resolve) => {
-    const abandon = (): void => {
-      state.abandoned = true;
-      resolve();
-    };
-    if (gone.aborted) {
-      abandon();
-      return;
-    }
-    gone.addEventListener('abort', abandon, { once: true });
-    state.releaseListeners.push(() => {
-      gone.removeEventListener('abort', abandon);
-      resolve();
-    });
-  });
-}
 
 function respond(sink: PlaybackSink, status: number, body: unknown): void {
   sink.head(status, { 'content-type': 'application/json' });

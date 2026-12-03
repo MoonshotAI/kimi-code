@@ -5,6 +5,9 @@ import type { Duplex } from 'node:stream';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 
 import { TestkitError } from '#/errors';
+import { headersOf, readBody } from '#/model/http-transport';
+import { HoldGate, type HoldHandle } from '#/services/hold';
+import { RequestLog, unusedReplies } from '#/services/request-log';
 import type { ServiceFailure } from '#/services/kimi-services';
 
 const BEARER_PROTOCOL_PREFIX = 'kimi-code.bearer.';
@@ -56,11 +59,7 @@ export interface RelayRegistration {
   readonly reply?: RegistrationReply;
 }
 
-export interface RelayHold {
-  readonly isReached: boolean;
-  reached(): Promise<RelayRegistration>;
-  release(): void;
-}
+export type RelayHold = HoldHandle<RelayRegistration>;
 
 export interface RemoteControlRelayOptions {
   readonly refreshToken?: string;
@@ -98,12 +97,8 @@ export async function startRemoteControlRelay(options: RemoteControlRelayOptions
 }
 
 interface HoldState {
-  registration?: RelayRegistration;
+  readonly gate: HoldGate<RelayRegistration>;
   owner?: Management;
-  released: boolean;
-  abandoned: boolean;
-  readonly reachedListeners: Array<(registration: RelayRegistration) => void>;
-  readonly releaseListeners: Array<() => void>;
 }
 
 interface Management {
@@ -124,8 +119,7 @@ class RemoteControlRelayImpl implements RemoteControlRelay {
   private readonly sockets = new WebSocketServer({ noServer: true });
   private listening: Promise<string> | undefined;
   private port: number | undefined;
-  private readonly records: RelayRequest[] = [];
-  private readonly recordedProblems: string[] = [];
+  private readonly log = new RequestLog<RelayEndpoint, RelayRequest>();
   private readonly registered: RelayRegistration[] = [];
   private readonly exchangeReplies: ExchangeReply[] = [];
   private readonly registrationReplies: RegistrationReply[] = [];
@@ -170,18 +164,9 @@ class RemoteControlRelayImpl implements RemoteControlRelay {
   }
 
   holdNextRegistration(): RelayHold {
-    const state: HoldState = { released: false, abandoned: false, reachedListeners: [], releaseListeners: [] };
-    this.holds.push(state);
-    return {
-      get isReached() {
-        return state.registration !== undefined;
-      },
-      reached: () =>
-        state.registration === undefined
-          ? new Promise<RelayRegistration>((resolve) => state.reachedListeners.push(resolve))
-          : Promise.resolve(state.registration),
-      release: () => release(state),
-    };
+    const gate = new HoldGate<RelayRegistration>();
+    this.holds.push({ gate });
+    return gate.handle();
   }
 
   forward(rawHttpRequest: string): Promise<string> {
@@ -227,26 +212,25 @@ class RemoteControlRelayImpl implements RemoteControlRelay {
   }
 
   requests(endpoint?: RelayEndpoint): readonly RelayRequest[] {
-    return endpoint === undefined ? [...this.records] : this.records.filter((record) => record.endpoint === endpoint);
+    return this.log.requests(endpoint);
   }
 
   problems(): readonly string[] {
-    return [...this.recordedProblems];
+    return this.log.problems();
   }
 
   verify(): void {
-    const problems = [...this.recordedProblems];
-    if (this.exchangeReplies.length > 0) problems.push(`${String(this.exchangeReplies.length)} scripted session exchange repl${this.exchangeReplies.length === 1 ? 'y was' : 'ies were'} never requested`);
-    if (this.registrationReplies.length > 0) problems.push(`${String(this.registrationReplies.length)} scripted registration repl${this.registrationReplies.length === 1 ? 'y was' : 'ies were'} never used`);
+    const problems = [...unusedReplies(this.exchangeReplies.length, 'session exchange'), ...unusedReplies(this.registrationReplies.length, 'registration', 'used')];
     for (const state of this.holds) {
-      if (state.registration === undefined) problems.push('a hold on the next registration was never reached');
-      else if (!state.released && !state.abandoned) problems.push(`a hold on registration #${String(state.registration.index)} was reached but never released`);
+      const registration = state.gate.value;
+      if (registration === undefined) problems.push('a hold on the next registration was never reached');
+      else if (state.gate.pending) problems.push(`a hold on registration #${String(registration.index)} was reached but never released`);
     }
-    if (problems.length > 0) throw new TestkitError(`The fake Remote Control relay found ${String(problems.length)} problem(s):\n- ${problems.join('\n- ')}`);
+    this.log.verify('The fake Remote Control relay', problems);
   }
 
   async close(): Promise<void> {
-    for (const state of this.holds) release(state);
+    for (const state of this.holds) state.gate.release();
     for (const client of this.sockets.clients) client.terminate();
     if (this.listening === undefined) return;
     await new Promise<void>((resolve) => {
@@ -258,7 +242,7 @@ class RemoteControlRelayImpl implements RemoteControlRelay {
   private async handleHttp(request: IncomingMessage, response: ServerResponse): Promise<void> {
     let body: string;
     try {
-      body = await readBody(request);
+      body = (await readBody(request)).toString('utf8');
     } catch {
       response.destroy();
       return;
@@ -266,7 +250,7 @@ class RemoteControlRelayImpl implements RemoteControlRelay {
     const record = this.record(request, body);
     switch (record.endpoint) {
       case 'unknown':
-        this.problem(`unexpected request ${record.method} ${record.path}`);
+        this.log.problem(`unexpected request ${record.method} ${record.path}`);
         respond(response, 404, { error: { message: `the fake Remote Control relay has no endpoint ${record.method} ${record.pathname}` } });
         return;
       case 'exchange':
@@ -283,12 +267,12 @@ class RemoteControlRelayImpl implements RemoteControlRelay {
   private answerExchange(record: RelayRequest, response: ServerResponse): void {
     const body = isRecord(record.json) ? record.json : {};
     if (typeof body['access_token'] !== 'string' || typeof body['refresh_token'] !== 'string') {
-      this.problem(`session exchange #${String(record.index)} did not send access_token and refresh_token`);
+      this.log.problem(`session exchange #${String(record.index)} did not send access_token and refresh_token`);
       respond(response, 400, { error: { message: 'expected access_token and refresh_token' } });
       return;
     }
     if (this.options.refreshToken !== undefined && body['refresh_token'] !== this.options.refreshToken) {
-      this.problem(`session exchange #${String(record.index)} used the wrong refresh token`);
+      this.log.problem(`session exchange #${String(record.index)} used the wrong refresh token`);
       respond(response, 401, { error: { message: 'invalid refresh token' } });
       return;
     }
@@ -314,7 +298,7 @@ class RemoteControlRelayImpl implements RemoteControlRelay {
       return;
     }
     if (record.endpoint === 'rename-device' && !(isRecord(record.json) && typeof record.json['alias'] === 'string')) {
-      this.problem(`rename request #${String(record.index)} did not send an alias`);
+      this.log.problem(`rename request #${String(record.index)} did not send an alias`);
       respond(response, 400, { error: { message: 'expected alias' } });
       return;
     }
@@ -328,19 +312,19 @@ class RemoteControlRelayImpl implements RemoteControlRelay {
     const isManagement = url.pathname.endsWith('/v1/remote/create');
     const isHttpTunnel = url.pathname.endsWith('/v1/remote/http');
     if (!isManagement && !isHttpTunnel) {
-      this.problem(`unexpected WebSocket upgrade to ${url.pathname}`);
+      this.log.problem(`unexpected WebSocket upgrade to ${url.pathname}`);
       rejectUpgrade(socket, 404);
       return;
     }
     if (this.options.refreshToken !== undefined && token !== this.options.refreshToken) {
-      this.problem(`WebSocket upgrade to ${url.pathname} used the wrong bearer token`);
+      this.log.problem(`WebSocket upgrade to ${url.pathname} used the wrong bearer token`);
       rejectUpgrade(socket, 401);
       return;
     }
     if (isHttpTunnel) {
       const deviceId = url.searchParams.get('device_id') ?? '';
       if (!this.managements.some((management) => management.deviceId === deviceId && management.socket.readyState === management.socket.OPEN)) {
-        this.problem(`HTTP tunnel for device ${JSON.stringify(deviceId)} opened without a registered management connection`);
+        this.log.problem(`HTTP tunnel for device ${JSON.stringify(deviceId)} opened without a registered management connection`);
         rejectUpgrade(socket, 409);
         return;
       }
@@ -361,9 +345,7 @@ class RemoteControlRelayImpl implements RemoteControlRelay {
     });
     management.socket.once('close', () => {
       for (const state of this.holds) {
-        if (state.owner !== management || state.released) continue;
-        state.abandoned = true;
-        release(state);
+        if (state.owner === management) state.gate.abandon();
       }
     });
   }
@@ -373,7 +355,7 @@ class RemoteControlRelayImpl implements RemoteControlRelay {
     const deviceId = typeof payload['device_id'] === 'string' ? payload['device_id'] : '';
     const index = this.registered.length;
     if (deviceId === '' || typeof payload['client_version'] !== 'string') {
-      this.problem(`registration #${String(index)} did not carry payload.device_id and payload.client_version`);
+      this.log.problem(`registration #${String(index)} did not carry payload.device_id and payload.client_version`);
       const reply = registrationRejected('INVALID_REGISTRATION', 'expected payload.device_id and payload.client_version');
       this.registered.push({ index, deviceId, payload, ...(management.token === undefined ? {} : { token: management.token }), reply });
       sendReply(management.socket, reply);
@@ -381,13 +363,12 @@ class RemoteControlRelayImpl implements RemoteControlRelay {
     }
     const pending: RelayRegistration = { index, deviceId, payload, ...(management.token === undefined ? {} : { token: management.token }) };
     this.registered.push(pending);
-    const hold = this.holds.find((state) => state.registration === undefined);
+    const hold = this.holds.find((state) => state.gate.value === undefined);
     if (hold !== undefined) {
-      hold.registration = pending;
       hold.owner = management;
-      for (const notify of hold.reachedListeners.splice(0)) notify(pending);
-      if (!hold.released) await new Promise<void>((resolve) => hold.releaseListeners.push(resolve));
-      if (hold.abandoned) return;
+      hold.gate.reach(pending);
+      await hold.gate.waitForRelease();
+      if (hold.gate.wasAbandoned) return;
     }
     const reply = this.registrationReplies.shift() ?? 'ack';
     this.registered[index] = { ...pending, reply };
@@ -409,7 +390,7 @@ class RemoteControlRelayImpl implements RemoteControlRelay {
     const device = DEVICE_PATH.exec(pathname);
     const cookie = headers['cookie'];
     const record: RelayRequest = {
-      index: this.records.length,
+      index: this.log.size,
       endpoint: endpointOf(method, pathname, device),
       method,
       path,
@@ -420,12 +401,8 @@ class RemoteControlRelayImpl implements RemoteControlRelay {
       body,
       json,
     };
-    this.records.push(record);
+    this.log.add(record);
     return record;
-  }
-
-  private problem(message: string): void {
-    this.recordedProblems.push(message);
   }
 }
 
@@ -470,12 +447,6 @@ function rejectUpgrade(socket: Duplex, status: number): void {
   socket.end(`HTTP/1.1 ${String(status)} Testkit Relay Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
-function release(state: HoldState): void {
-  if (state.released) return;
-  state.released = true;
-  for (const notify of state.releaseListeners.splice(0)) notify();
-}
-
 function parseFrame(data: RawData): Record<string, unknown> | undefined {
   const text = Array.isArray(data) ? Buffer.concat(data).toString('utf8') : Buffer.from(data as ArrayBuffer).toString('utf8');
   try {
@@ -484,24 +455,6 @@ function parseFrame(data: RawData): Record<string, unknown> | undefined {
   } catch {
     return undefined;
   }
-}
-
-function readBody(request: IncomingMessage): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    request.on('data', (chunk: Buffer) => chunks.push(chunk));
-    request.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-    request.on('error', reject);
-  });
-}
-
-function headersOf(request: IncomingMessage): Record<string, string> {
-  const headers: Record<string, string> = {};
-  for (const [name, value] of Object.entries(request.headers)) {
-    if (value === undefined) continue;
-    headers[name] = Array.isArray(value) ? value.join(', ') : value;
-  }
-  return headers;
 }
 
 function respond(response: ServerResponse, status: number, body: unknown): void {
