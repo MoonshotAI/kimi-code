@@ -1948,6 +1948,95 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
   });
 
+  it('settles profile writes that start during the final readiness recheck before submitting', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+    h.startLiveTurn('s1', 't-final');
+    h.failLiveTurn('s1', 't-final');
+    await flushAsync();
+
+    let releaseFirstProfile!: (value: AppSession) => void;
+    vi.mocked(h.api.updateSession!).mockImplementationOnce(
+      () =>
+        new Promise<AppSession>((resolve) => {
+          releaseFirstProfile = resolve;
+        }),
+    );
+    h.permissionsStore.setPermission('manual');
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.getAgentTurns).toHaveBeenCalledTimes(1);
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+
+    let releaseFinalTurnLookup!: () => void;
+    const originalGetAgentTurns = h.getAgentTurns.getMockImplementation()!;
+    h.getAgentTurns.mockImplementationOnce(async (sid: string) => {
+      await new Promise<void>((resolve) => {
+        releaseFinalTurnLookup = resolve;
+      });
+      return originalGetAgentTurns(sid);
+    });
+    releaseFirstProfile(clientSession('s1'));
+    await flushAsync();
+    expect(h.getAgentTurns).toHaveBeenCalledTimes(2);
+
+    let releaseSecondProfile!: (value: AppSession) => void;
+    vi.mocked(h.api.updateSession!).mockImplementationOnce(
+      () =>
+        new Promise<AppSession>((resolve) => {
+          releaseSecondProfile = resolve;
+        }),
+    );
+    h.permissionsStore.setPermission('auto');
+    releaseFinalTurnLookup();
+    await flushAsync();
+    expect(h.api.updateSession).toHaveBeenCalledWith('s1', { permissionMode: 'auto' });
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+
+    releaseSecondProfile(clientSession('s1'));
+    await flushAsync();
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(h.submitPrompt.mock.calls[0]![0]).toBe('s1');
+  });
+
+  it('does not submit when the shared reservation is revoked during the final readiness recheck', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+    h.startLiveTurn('s1', 't-final');
+    h.failLiveTurn('s1', 't-final');
+    await flushAsync();
+
+    let releaseFirstProfile!: (value: AppSession) => void;
+    vi.mocked(h.api.updateSession!).mockImplementationOnce(
+      () =>
+        new Promise<AppSession>((resolve) => {
+          releaseFirstProfile = resolve;
+        }),
+    );
+    h.permissionsStore.setPermission('manual');
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.getAgentTurns).toHaveBeenCalledTimes(1);
+
+    let releaseFinalTurnLookup!: () => void;
+    const originalGetAgentTurns = h.getAgentTurns.getMockImplementation()!;
+    h.getAgentTurns.mockImplementationOnce(async (sid: string) => {
+      await new Promise<void>((resolve) => {
+        releaseFinalTurnLookup = resolve;
+      });
+      return originalGetAgentTurns(sid);
+    });
+    releaseFirstProfile(clientSession('s1'));
+    await flushAsync();
+    expect(h.getAgentTurns).toHaveBeenCalledTimes(2);
+
+    globalThis.localStorage.removeItem(STORAGE_KEYS.quotaAutoResumePending);
+    releaseFinalTurnLookup();
+    await flushAsync();
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+  });
+
   it('rechecks session activity after the turn lookup and cancels on manual prompt initiation', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const racing = await bootClient({
@@ -2720,5 +2809,89 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     await flushAsync();
     expect(submitResume).toHaveBeenCalledTimes(2);
     expect(submitResume.mock.calls[1]![0]).toBe('s2');
+  });
+
+  it('does not arm or fire when shared reservation persistence fails', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    vi.stubGlobal('localStorage', {
+      getItem: () => null,
+      setItem: () => {
+        throw new DOMException('denied', 'QuotaExceededError');
+      },
+      removeItem: () => {},
+    });
+    const { makeTab, submitResume } = windowRig(() => quotaOk({ limit5h: { usedRatio: 1, resetAt } }));
+    const tabA = makeTab('s1', 't1');
+    const tabB = makeTab('s2', 't2');
+
+    expect(tabA.arm()).toBe(true);
+    expect(tabB.arm()).toBe(true);
+    await flushAsync();
+    expect(tabA.controller.hasPending()).toBe(false);
+    expect(tabB.controller.hasPending()).toBe(false);
+    expect(tabA.getUsage).not.toHaveBeenCalled();
+    expect(tabB.getUsage).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitResume).not.toHaveBeenCalled();
+  });
+
+  it('retains the shared reservation when consumed-window persistence fails after firing', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const { makeTab, submitResume } = windowRig(() => quotaOk({ limit5h: { usedRatio: 1, resetAt } }));
+    const tabA = makeTab('s1', 't1');
+    tabA.arm();
+    await flushAsync();
+
+    const baseSetItem = globalThis.localStorage.setItem.bind(globalThis.localStorage);
+    vi.spyOn(globalThis.localStorage, 'setItem').mockImplementation((key: string, value: string) => {
+      if (key === STORAGE_KEYS.quotaAutoResumeConsumed) throw new DOMException('full', 'QuotaExceededError');
+      baseSetItem(key, value);
+    });
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitResume).toHaveBeenCalledTimes(1);
+    expect(storedPending()).toMatchObject({ sessionId: 's1', failedTurnId: 't1' });
+
+    const tabB = makeTab('s2', 't2');
+    tabB.arm();
+    await flushAsync();
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(tabB.controller.hasPending()).toBe(false);
+    expect(submitResume).toHaveBeenCalledTimes(1);
+  });
+
+  it('rechecks reservation revocation after the post-profile readiness await', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    let releaseRecheck!: (value: boolean) => void;
+    let readyCalls = 0;
+    const rig = controllerRig({
+      usages: [quotaOk({ limit5h: { usedRatio: 1, resetAt } })],
+      ready: () => {
+        readyCalls += 1;
+        if (readyCalls === 1) return Promise.resolve(true);
+        return new Promise<boolean>((resolve) => {
+          releaseRecheck = resolve;
+        });
+      },
+      submit: async (_sid, _input, options) => {
+        if (options?.isCancelled?.() === true) return false;
+        if (!(await options?.recheckReady?.())) return false;
+        return options?.isCancelled?.() !== true;
+      },
+    });
+    rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(readyCalls).toBe(2);
+
+    globalThis.localStorage.removeItem(STORAGE_KEYS.quotaAutoResumePending);
+    releaseRecheck(true);
+    await flushAsync();
+    expect(rig.controller.hasPending()).toBe(false);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
   });
 });

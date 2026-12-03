@@ -993,6 +993,7 @@ async function submitQuotaAutoResume(
     return false;
   }
   if (options?.recheckReady !== undefined && !(await options.recheckReady())) return false;
+  if (!(await whenSessionProfileSettled(sessionId))) return false;
   if (options?.isCancelled?.() === true || !quotaAutoResumeEnabled.value || sessionBusyForAutoResume(sessionId)) {
     return false;
   }

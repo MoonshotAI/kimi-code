@@ -182,7 +182,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
 
   readActiveReservation();
 
-  function writeStoredReservation(task: PendingResume): void {
+  function writeStoredReservation(task: PendingResume): boolean {
     const record: QuotaAutoResumePendingRecord = {
       sessionId: task.sessionId,
       failedTurnId: task.failedTurnId,
@@ -191,6 +191,8 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       ...(task.recoveredAtMs !== undefined ? { recoveredAt: new Date(task.recoveredAtMs).toISOString() } : {}),
     };
     safeSetJson(STORAGE_KEYS.quotaAutoResumePending, record);
+    const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
+    return stored !== null && isSameReservation(stored, task.sessionId, task.failedTurnId);
   }
 
   function refreshStoredReservation(task: PendingResume): void {
@@ -211,16 +213,16 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       if (!isCurrent(task)) return false;
       const active = readActiveReservation();
       if (active !== null && !isSameReservation(active, task.sessionId, task.failedTurnId)) return false;
-      writeStoredReservation(task);
-      task.hasStoredReservation = readActiveReservation() !== null;
+      if (!writeStoredReservation(task)) return false;
+      task.hasStoredReservation = true;
       return true;
     });
   }
 
   function reservationRevoked(task: PendingResume): boolean {
+    if (!task.hasStoredReservation) return true;
     const active = readActiveReservation();
-    if (active === null) return task.hasStoredReservation;
-    return !isSameReservation(active, task.sessionId, task.failedTurnId);
+    return active === null || !isSameReservation(active, task.sessionId, task.failedTurnId);
   }
 
   function jitterMs(): number {
@@ -244,10 +246,14 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     return consumedWindows(now()).some((ms) => Math.abs(ms - resetAtMs) <= SAME_WINDOW_TOLERANCE_MS);
   }
 
-  function recordConsumedWindow(resetAtMs: number): void {
+  function recordConsumedWindow(resetAtMs: number): boolean {
     const next = [...consumedWindows(now()), resetAtMs];
-    consumedResetAtMs = next;
     safeSetJson(STORAGE_KEYS.quotaAutoResumeConsumed, next);
+    if (!readSharedConsumedResetAtMs(now()).some((ms) => Math.abs(ms - resetAtMs) <= SAME_WINDOW_TOLERANCE_MS)) {
+      return false;
+    }
+    consumedResetAtMs = next;
+    return true;
   }
 
   function isNullResetCoolingDown(currentNow: number): boolean {
@@ -263,9 +269,15 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     );
   }
 
-  function recordNullResetCooldown(atMs: number): void {
-    lastNullResetAtMs = atMs;
+  function recordNullResetCooldown(atMs: number): boolean {
     safeSetJson(STORAGE_KEYS.quotaAutoResumeNullResetAt, atMs);
+    if (safeGetJson<unknown>(STORAGE_KEYS.quotaAutoResumeNullResetAt) !== atMs) return false;
+    lastNullResetAtMs = atMs;
+    return true;
+  }
+
+  function recordConsumption(task: PendingResume): boolean {
+    return task.resetAtMs !== null ? recordConsumedWindow(task.resetAtMs) : recordNullResetCooldown(now());
   }
 
   function isExpired(task: PendingResume, atMs: number): boolean {
@@ -427,6 +439,12 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     stopWatchdog();
     let failure: { error: unknown } | undefined;
     const releaseAndStop = (): void => releaseStoredReservation(task);
+    const stillEligible = (): boolean =>
+      !task.cancelled &&
+      host.enabled() &&
+      !reservationRevoked(task) &&
+      !(task.resetAtMs !== null && isConsumedWindow(task.resetAtMs)) &&
+      !(task.resetAtMs === null && isNullResetCoolingDown(now()));
     try {
       await withLock(async () => {
         if (task.cancelled || !host.enabled() || reservationRevoked(task)) return;
@@ -468,12 +486,11 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
               promptId: task.promptId,
             },
             {
-              isCancelled: () => task.cancelled || !host.enabled(),
+              isCancelled: () => !stillEligible(),
               recheckReady: async () => {
-                if (task.cancelled || !host.enabled() || reservationRevoked(task)) return false;
-                if (task.resetAtMs !== null && isConsumedWindow(task.resetAtMs)) return false;
-                if (task.resetAtMs === null && isNullResetCoolingDown(now())) return false;
-                return host.checkSessionReady(task.sessionId, task.failedTurnId);
+                if (!stillEligible()) return false;
+                if (!(await host.checkSessionReady(task.sessionId, task.failedTurnId))) return false;
+                return stillEligible();
               },
             },
           );
@@ -500,9 +517,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
           releaseAndStop();
           return;
         }
-        if (task.resetAtMs !== null) recordConsumedWindow(task.resetAtMs);
-        else recordNullResetCooldown(now());
-        releaseAndStop();
+        if (recordConsumption(task)) releaseAndStop();
       });
       if (failure !== undefined && !task.cancelled && host.enabled()) {
         retryOrGiveUp(task, failure.error);
@@ -596,9 +611,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     const task = running;
     if (task === undefined || task.sessionId !== sessionId) return;
     running = undefined;
-    if (task.resetAtMs !== null) recordConsumedWindow(task.resetAtMs);
-    else recordNullResetCooldown(now());
-    releaseStoredReservation(task);
+    if (recordConsumption(task)) releaseStoredReservation(task);
   }
 
   function cancelSession(sessionId: string): void {
