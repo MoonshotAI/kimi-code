@@ -2838,6 +2838,26 @@ key = "${titleOAuthRef.key}"
     }
   });
 
+  it('persists permission.dangerousCommandGuard from setConfig across a restart', async () => {
+    const { harness, homeDir } = await makeHarness();
+    try {
+      await harness.setConfig({ permission: { dangerousCommandGuard: false } });
+
+      const toml = await readFile(join(homeDir, 'config.toml'), 'utf-8');
+      expect(toml).toContain('dangerous_command_guard = false');
+    } finally {
+      await harness.close();
+    }
+
+    const restarted = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+    try {
+      const config = await restarted.getConfig();
+      expect(config.permission?.dangerousCommandGuard).toBe(false);
+    } finally {
+      await restarted.close();
+    }
+  });
+
   it('round-trips disableFeedbackSurvey to the disable_feedback_survey config.toml field', async () => {
     const { harness, homeDir } = await makeHarness();
     try {

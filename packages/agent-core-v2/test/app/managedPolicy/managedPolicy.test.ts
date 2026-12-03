@@ -13,7 +13,8 @@ import { ConfigTarget, IConfigRegistry, IConfigService } from '#/app/config/conf
 import { ConfigRegistry, ConfigService } from '#/app/config/configService';
 import '#/app/kosongConfig/envOverlay';
 import { LOOP_CONTROL_SECTION, type LoopControl } from '#/agent/loop/configSection';
-import { PERMISSION_SECTION, type PermissionConfig } from '#/agent/permissionRules/configSection';
+import { PERMISSION_SECTION } from '#/agent/permissionRules/configSection';
+import type { PermissionConfig } from '#/agent/permissionRules/permissionConfig';
 import { HOOKS_SECTION, type HookDefConfig } from '#/features/externalHooks/configSection';
 import {
   EMPTY_MANAGED_POLICY,
