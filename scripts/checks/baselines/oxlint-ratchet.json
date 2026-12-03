@@ -8341,7 +8341,6 @@
     "packages/agent-core-v2/src/features/tower/towerService.ts": 11,
     "packages/agent-core-v2/src/human/agent/wait-for.ts": 1,
     "packages/agent-core-v2/src/human/credentials/credentials.ts": 1,
-    "packages/agent-core-v2/src/human/llm-kimi/trait.ts": 1,
     "packages/agent-core-v2/src/human/llm/media/cache.ts": 4,
     "packages/agent-core-v2/src/human/llm/media/degrade.ts": 3,
     "packages/agent-core-v2/src/human/llm/provider-catalog.ts": 3,

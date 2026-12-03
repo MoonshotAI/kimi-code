@@ -284,7 +284,7 @@ export function createOpenAIFormat(log?: LlmLogger): OpenAIProtocolFormat {
         if (typeof chunk.id === 'string' && chunk.id.length > 0) {
           sink.onMessageId?.(chunk.id);
         }
-        const defaultUsage = parseOpenAIUsage(chunk.usage, log);
+        const defaultUsage = parseOpenAIUsage(chunk.usage ?? chunk.choices?.[0]?.usage, log);
         const usage =
           options?.resolveUsage === undefined
             ? defaultUsage

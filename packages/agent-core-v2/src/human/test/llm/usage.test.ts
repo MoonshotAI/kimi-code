@@ -27,6 +27,31 @@ describe('openAIFormat stream usage', () => {
     ]);
   });
 
+  it('falls back to choice usage when the top level is absent', () => {
+    const { sink, usages } = createSink();
+    const raw = { prompt_tokens: 5, completion_tokens: 1 };
+    openAIFormat.createStreamParser()(
+      { choices: [{ delta: { content: 'ok' }, usage: raw }] },
+      sink,
+    );
+    expect(usages).toEqual([
+      { inputOther: 5, output: 1, inputCacheRead: 0, inputCacheCreation: 0, raw },
+    ]);
+  });
+
+  it('prefers top-level usage over choice usage', () => {
+    const { sink, usages } = createSink();
+    const topLevel = { prompt_tokens: 120, completion_tokens: 30 };
+    const choice = { prompt_tokens: 5, completion_tokens: 1 };
+    openAIFormat.createStreamParser()(
+      { choices: [{ delta: { content: 'ok' }, usage: choice }], usage: topLevel },
+      sink,
+    );
+    expect(usages).toEqual([
+      { inputOther: 120, output: 30, inputCacheRead: 0, inputCacheCreation: 0, raw: topLevel },
+    ]);
+  });
+
   it('splits cached tokens out of the prompt total', () => {
     const { sink, usages } = createSink();
     const raw = {
@@ -45,7 +70,7 @@ describe('openAIFormat stream usage', () => {
     const { sink, usages } = createSink();
     const parse = openAIFormat.createStreamParser();
     parse({ choices: [] }, sink);
-    parse({ usage: null }, sink);
+    parse({ choices: [{ delta: { content: 'ok' } }], usage: null }, sink);
     expect(usages).toEqual([]);
   });
 });

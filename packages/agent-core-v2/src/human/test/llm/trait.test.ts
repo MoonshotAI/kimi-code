@@ -1109,7 +1109,7 @@ describe('buildParams', () => {
   });
 });
 
-describe('extractUsage', () => {
+describe('choice usage', () => {
   it('reads usage from choices when the top level is absent', async () => {
     const client = stubOpenAIClient([
       {
