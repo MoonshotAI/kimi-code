@@ -5,6 +5,9 @@ import { expect, selfTest, selfTestCase } from '../support/scenario';
 const PRINT_READY = "printf 'rea%s\\n' dy";
 const PRINT_TWO_LINES_THEN_WAIT = `printf 'st%s\\n' art; ${PRINT_READY}; sleep 30`;
 
+const PRINT_ROWS = 'for ((i = 1; i <= 60; i++)); do echo row$i; done';
+const LONG_ANSWER = Array.from({ length: 40 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
+
 const GATED_BUILD = "printf 'rea%s\\n' dy; while [ ! -f gate.txt ]; do sleep 0.1; done; printf 'don%s\\n' e";
 const LONG_BUILD = "printf 'rea%s\\n' dy; sleep 300";
 const TWO_WAITS = [
@@ -91,6 +94,28 @@ selfTest('expectTool', {
         await product.expectTool({ name: 'Read', target: 'a.txt', status: 'done' });
         await product.expectTool({ name: 'Read', target: 'b.txt', status: 'done' });
         await product.expectReply('I read both files.');
+      },
+    },
+    'finds a command and the last line it printed after a long answer pushed them off the screen': {
+      run: async ({ product, model }) => {
+        model.script(bash(PRINT_ROWS), say(LONG_ANSWER));
+        await product.send('Print sixty rows, then answer at length.');
+        await product.approve();
+        await product.waitIdle();
+        await product.expectTool({ name: 'Bash', target: PRINT_ROWS, status: 'done', output: 'row60' });
+        await product.expectReply('Paragraph number 40.');
+      },
+    },
+    'finds each of two edits made to one file in one step, one done and one failed': {
+      workspace: { 'a.txt': 'one\n' },
+      run: async ({ product, model, workspace }) => {
+        model.script(batch(edit({ path: 'a.txt', old_string: 'one', new_string: 'two' }), edit({ path: 'a.txt', old_string: 'missing', new_string: 'three' })), say('One edit applied.'));
+        await product.setPermissionMode('auto');
+        await product.send('Edit a.txt twice.');
+        await product.waitIdle();
+        await product.expectTool({ name: 'Edit', target: 'a.txt', status: 'done' });
+        await product.expectTool({ name: 'Edit', target: 'a.txt', status: 'failed' });
+        await workspace.expectFile('a.txt', 'two\n');
       },
     },
     'finds a shell command that ran after approval': {

@@ -1,3 +1,3 @@
-import { useNetworkGuard } from '@moonshot-ai/testkit/vitest';
+import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest';
 
-useNetworkGuard();
+useIsolatedTestProcess({ set: { KIMI_LOG_LEVEL: 'off' } });

@@ -6,7 +6,13 @@ export type { Hold } from '#/model/holds';
 export type { FileUpload, UploadState } from '#/model/uploads';
 export type { BuiltInLaneName, Lane, LaneMatcher } from '#/model/lanes';
 export type { CacheBreakOptions, CacheBreakPart, PromptCacheBreak, PromptCacheEntry, PromptRegion } from '#/model/prompt-cache';
-export { FAKE_PROVIDER_DEFAULTS, fakeModelConfig, type FakeProviderOptions, type FakeProviderType } from '#/model/provider-config';
+export {
+  FAKE_PROVIDER_DEFAULTS,
+  fakeModelConfig,
+  type FakeModelEndpoint,
+  type FakeProviderOptions,
+  type FakeProviderType,
+} from '#/model/provider-config';
 export type { RequestFacts } from '#/model/record';
 export {
   after,
@@ -69,4 +75,4 @@ export {
   type WriteArgs,
 } from '#/model/tools';
 export type * from '#/model/types';
-export { remindersIn, withoutReminders } from '#/model/view';
+export { historyFeatures, remindersIn, withoutReminders } from '#/model/view';

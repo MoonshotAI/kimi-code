@@ -24,7 +24,7 @@ function resetStores(): void {
   store.sessionsInitialCountByWorkspace = {};
   sessionsStore().setSessions([]);
   sessionsStore().setActiveSessionId(undefined);
-  sessionsStore().unpinSessions([...sessionsStore().pinnedSessionIds]);
+  sessionsStore().setPinnedSessionIds([]);
   sessionListStore().resetSessionList();
 }
 

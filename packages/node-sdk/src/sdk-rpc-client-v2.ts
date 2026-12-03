@@ -188,6 +188,7 @@ import {
   visibilityClientKind,
   type Page,
   IConfigService,
+  IOAuthService,
   IEventService,
   IFeedbackService,
   IFlagService,
@@ -272,7 +273,7 @@ import { assertKimiHostIdentity, createKimiDefaultHeaders } from '@moonshot-ai/k
 import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
 
 import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/app/auth/feedback';
-import { KimiAuthFacade } from '#/auth';
+import { KimiAuthFacade, type KimiAuthIdentityChange } from '#/auth';
 import { ensureConfigFile, HookDefSchema } from '#/config/index';
 import type { AgentContextData } from '#/context';
 import { ErrorCodes, isKimiErrorCode, KimiError, type KimiErrorCode } from '#/errors';
@@ -528,11 +529,13 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     });
     ensureKimiHome(this.homeDir);
     this.telemetry = options.telemetry ?? noopTelemetryClient;
+    let notifyIdentityChanged: (change: KimiAuthIdentityChange) => void = () => {};
     this.auth = new KimiAuthFacade({
       homeDir: this.homeDir,
       configPath: this.configPath,
       identity: this.identity,
       onRefresh: options.onOAuthRefresh,
+      onIdentityChanged: (change) => notifyIdentityChanged(change),
     });
 
     const identity = assertKimiHostIdentity(this.identity);
@@ -553,6 +556,18 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       [...logSeed(resolveLoggingConfig({ homeDir: this.homeDir, env: process.env }))],
     );
     this.app = app;
+    notifyIdentityChanged = (change) => {
+      const oauth = app.accessor.get(IOAuthService);
+      const notify = () => oauth.notifyIdentityChanged({
+        provider: change.providerName,
+        kind: change.kind,
+      });
+      if (change.kind === 'logged_out') {
+        notify();
+        return;
+      }
+      void app.accessor.get(IConfigService).reload().catch(() => undefined).then(notify);
+    };
     this.remoteEnvironmentProvider = app.accessor
       .get(IEnvironmentService)
       .addProvider(
@@ -1061,6 +1076,17 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     listener: (change: ConfigSectionChange) => void,
   ): Unsubscribe {
     const subscription = this.klient.events.on('config.sectionChanged', listener);
+    return () => {
+      subscription.dispose();
+    };
+  }
+
+  override onConfigDiagnosticsChanged(
+    listener: (diagnostics: ConfigDiagnostics) => void,
+  ): Unsubscribe {
+    const subscription = this.klient.events.on('config.diagnosticsChanged', (diagnostics) => {
+      listener(diagnosticsToConfigDiagnostics(diagnostics));
+    });
     return () => {
       subscription.dispose();
     };
@@ -2651,7 +2677,8 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    */
   override async getSessionWarnings(input: SessionIdRpcInput) {
     const agent = await this.agentScope(input.sessionId);
-    let warning = agent.accessor.get(IAgentLoopService).getAgentsMdWarning();
+    const loop = agent.accessor.get(IAgentLoopService);
+    let warning = loop.getAgentsMdWarning();
     if (warning === undefined) {
       const session = this.requireLiveSession(input.sessionId);
       const prepared = await prepareSystemPromptContext(
@@ -2665,9 +2692,16 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       );
       warning = prepared.agentsMdWarning;
     }
-    return warning === undefined
-      ? []
-      : [{ code: 'agents-md-oversized', message: warning, severity: 'warning' as const }];
+    return [
+      ...(warning === undefined
+        ? []
+        : [{ code: 'agents-md-oversized', message: warning, severity: 'warning' as const }]),
+      ...loop.getManagedFallbackWarnings().map((message) => ({
+        code: 'managed-policy-fallback',
+        message,
+        severity: 'warning' as const,
+      })),
+    ];
   }
 
   /**

@@ -90,6 +90,12 @@ class FakeSessionMetadata implements ISessionMetadata {
     return Promise.resolve();
   }
 
+  updateSnapshot(snapshot: NonNullable<SessionMeta['snapshot']>): Promise<void> {
+    this.meta = { ...this.meta, snapshot };
+    this.emitter.fire({ changed: ['snapshot'] });
+    return Promise.resolve();
+  }
+
   async applyPromptMetadata(lastPrompt: string, title: string): Promise<boolean> {
     const applyTitle = this.meta.titleKind !== 'custom' && isUntitled(this.meta.title);
     const patch: SessionMetaPatch = applyTitle

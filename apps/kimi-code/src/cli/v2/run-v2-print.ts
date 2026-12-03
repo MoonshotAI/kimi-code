@@ -176,7 +176,6 @@ export async function runV2Print(
   let telemetryService: ITelemetryService | undefined;
   const cleanup = async (): Promise<void> => {
     const pending = (cleanupPromise ??= (async () => {
-      removeTerminationCleanup?.();
       setCrashPhase('shutdown');
       try {
         await restorePermission();
@@ -196,7 +195,11 @@ export async function runV2Print(
         }
       }
     })());
-    await raceWithTimeout(pending, PROMPT_CLEANUP_TIMEOUT_MS);
+    try {
+      await raceWithTimeout(pending, PROMPT_CLEANUP_TIMEOUT_MS);
+    } finally {
+      removeTerminationCleanup?.();
+    }
   };
   removeTerminationCleanup = installPromptTerminationCleanup(promptProcess, cleanup);
 

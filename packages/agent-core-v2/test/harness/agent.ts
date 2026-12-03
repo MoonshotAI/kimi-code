@@ -1010,8 +1010,6 @@ function reassertServiceOverrides(
 class PersistenceAppendLogStore implements IAppendLogStore {
   declare readonly _serviceBrand: undefined;
   readonly onDidWrite: IAppendLogStore['onDidWrite'] = Event.None as IAppendLogStore['onDidWrite'];
-  private readonly history: WireRecord[] = [];
-  private historySeeded = false;
 
   constructor(
     private readonly persistence: WireRecordPersistence,
@@ -1019,22 +1017,13 @@ class PersistenceAppendLogStore implements IAppendLogStore {
     private readonly onRead: (event: WireRecord) => void,
   ) { }
 
-  private seedHistory(): void {
-    if (this.historySeeded) return;
-    this.history.push(...this.persistence.records.map(cloneRecord));
-    this.historySeeded = true;
-  }
-
   append<R>(_scope: string, _key: string, record: R): void {
-    this.seedHistory();
     const event = record as WireRecord;
     this.onAppend(event);
     this.persistence.append(event);
-    this.history.push(cloneRecord(event));
   }
 
   async *read<R>(_scope: string, _key: string): AsyncIterable<R> {
-    this.seedHistory();
     for await (const event of this.persistence.read()) {
       this.onRead(event);
       yield event as R;
@@ -1075,16 +1064,6 @@ class PersistenceAppendLogStore implements IAppendLogStore {
   }
   snapshot(): WireRecord[] {
     return this.persistence.records.map(cloneRecord);
-  }
-
-  historySnapshot(): WireRecord[] {
-    this.seedHistory();
-    return this.history.map(cloneRecord);
-  }
-
-  recordRestore(records: readonly WireRecord[]): void {
-    this.seedHistory();
-    this.history.push(...records.map(cloneRecord));
   }
 }
 
@@ -1679,7 +1658,6 @@ export class AgentTestContext {
     if (this.context.snapshot().state === 'idle') this.context.flushReminders();
     const scopeContext = this.get(IAgentScopeContext);
     const log = this.get(IAppendLogStore);
-    if (log instanceof PersistenceAppendLogStore) log.recordRestore(records);
     await log.rewrite(scopeContext.scope(), AGENT_WIRE_RECORD_KEY, records);
     const loop = this.context as IAgentLoopService & { resetLoop(): Promise<void> };
     const configured = loop.data();
@@ -2182,27 +2160,45 @@ export class AgentTestContext {
     }));
   }
 
-  expectResumeMatches(): Promise<void> {
-    return this.checkResume((resumed) => {
-      // oxlint-disable-next-line jest/no-standalone-expect
-      expect(resumeStateSnapshot(resumed)).toEqual(resumeStateSnapshot(this));
-    });
+  resumeCheckSkipReason: string | undefined;
+
+  skipResumeCheck(reason: string): void {
+    this.resumeCheckSkipReason = reason;
   }
 
-  expectResumeSendsTheSameHistory(): Promise<void> {
-    return this.checkResume((resumed) => {
-      // oxlint-disable-next-line jest/no-standalone-expect -- the harness checks the resume for the test that awaits it
-      expect(resumeStateSnapshot(resumed)).toEqual(resumeStateSnapshot(this));
-      // oxlint-disable-next-line jest/no-standalone-expect -- the harness checks the resume for the test that awaits it
-      expect(nextRequestMessages(resumed)).toEqual(nextRequestMessages(this));
-    });
-  }
-
-  private async checkResume(check: (resumed: AgentTestContext) => void): Promise<void> {
+  async resumeFromWire(): Promise<AgentTestContext> {
     await this.waitForSessionMetadata();
     await this.drainWirePersistence();
     const configSnapshot = structuredClone(this.get(IConfigService).getAll() as KimiConfig);
-    let wireHistory = (await this.wireHistory()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
+    const records = (await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
+    const resumed = createTestAgent(
+      { autoConfigure: false, cwd: this.cwd, model: this.options.model },
+      ...this.serviceOverrides,
+      configServices(() => configSnapshot),
+      wireRecordPersistenceServices(new InMemoryWireRecordPersistence(withMetadata(records))),
+    );
+    try {
+      await resumed.restorePersisted();
+      const liveTools = this.get(IAgentToolRegistryService);
+      const resumedTools = resumed.get(IAgentToolRegistryService);
+      for (const reference of liveTools.listReferences()) {
+        const tool = liveTools.resolve(reference.name);
+        if (tool !== undefined && resumedTools.resolve(reference.name) === undefined) {
+          resumedTools.register(tool, { source: reference.source });
+        }
+      }
+      return resumed;
+    } catch (error) {
+      await resumed.dispose();
+      throw error;
+    }
+  }
+
+  async expectResumeMatches(): Promise<void> {
+    await this.waitForSessionMetadata();
+    await this.drainWirePersistence();
+    const configSnapshot = structuredClone(this.get(IConfigService).getAll() as KimiConfig);
+    let wireHistory = (await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
     let resumedThroughRecord = wireHistory.length;
     const resumed = createTestAgent(
       { autoConfigure: false, cwd: this.cwd },
@@ -2219,14 +2215,17 @@ export class AgentTestContext {
       await resumed.waitForSessionMetadata();
       for (let i = 0; i < 5; i += 1) {
         await this.drainWirePersistence();
-        wireHistory = (await this.wireHistory()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
+        wireHistory = (await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
         if (wireHistory.length === resumedThroughRecord) break;
         const nextRecords = wireHistory.slice(resumedThroughRecord);
         resumedThroughRecord = wireHistory.length;
         await resumed.dispatchRecordsOnly(nextRecords);
       }
 
-      check(resumed);
+      // oxlint-disable-next-line jest/no-standalone-expect -- the harness checks the resume for the test that awaits it
+      expect(resumeStateSnapshot(resumed)).toEqual(resumeStateSnapshot(this));
+      // oxlint-disable-next-line jest/no-standalone-expect -- the harness checks the resume for the test that awaits it
+      expect(nextRequestMessages(resumed)).toEqual(nextRequestMessages(this));
     } finally {
       await resumed.waitForSessionMetadata();
       await resumed.dispose();
@@ -2266,13 +2265,6 @@ export class AgentTestContext {
       records.push(cloneRecord(record));
     }
     return records;
-  }
-
-  private async wireHistory(): Promise<WireRecord[]> {
-    const log = this.get(IAppendLogStore);
-    return log instanceof PersistenceAppendLogStore
-      ? log.historySnapshot()
-      : this.persistedRecords();
   }
 
   async close(_reason = 'Agent runtime test closed'): Promise<void> {

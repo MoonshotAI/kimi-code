@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   conversationTurnError,
+  conversationTurnRetry,
   createConversationProjector,
   conversationToTurns,
+  normalizeToolMedia,
   pendingPromptTurn,
   sessionPlansOf,
   type ChatTurn,
@@ -219,6 +221,28 @@ describe('conversation turn state', () => {
     });
     expect(conversationTurnError(turn(0, [], { outcome: 'interrupted', end_reason: 'user_cancelled' }))).toBeUndefined();
   });
+
+  it('maps retry error details only while the turn is running', () => {
+    const retry = {
+      attempt: 1,
+      next_attempt: 2,
+      max_attempts: 10,
+      delay_ms: 4200,
+      error: { name: 'rate_limit', message: 'request reached user+model max RPM: 50', status_code: 429 },
+    };
+    expect(conversationTurnRetry(turn(0, [], { ...running, retry }))).toEqual({
+      failedAttempt: 1,
+      nextAttempt: 2,
+      maxAttempts: 10,
+      delayMs: 4200,
+      errorName: 'rate_limit',
+      errorMessage: 'request reached user+model max RPM: 50',
+      statusCode: 429,
+    });
+    expect(conversationTurnRetry(turn(0, [], { retry }))).toBeUndefined();
+    expect(conversationTurnRetry(turn(0, [], running))).toBeUndefined();
+    expect(conversationTurnRetry(undefined)).toBeUndefined();
+  });
 });
 
 describe('conversationToTurns', () => {
@@ -253,6 +277,50 @@ describe('conversationToTurns', () => {
       fileId: 'f_1',
       sessionId: 'session-1',
     });
+  });
+
+  it.each([
+    {
+      label: 'native-resolution region crop',
+      note: '<system>Read image file. Mime type: image/jpeg. Size: 477502 bytes. Original dimensions: 2872x1736 pixels. Showing region (x=0, y=0, width=2872, height=180) of the original image at native resolution.</system>',
+      dimensions: '2872x180',
+    },
+    {
+      label: 'downsampled region crop',
+      note: '<system>Read image file. Mime type: image/jpeg. Size: 477502 bytes. Original dimensions: 2872x1736 pixels. Showing region (x=0, y=0, width=2872, height=180) of the original image, downsampled to 1436x90 pixels.</system>',
+      dimensions: '1436x90',
+    },
+    {
+      label: 'downsampled full image',
+      note: '<system>Read image file. Mime type: image/png. Size: 900000 bytes. Original dimensions: 4000x240 pixels. The attached image was downsampled to 2000x120 pixels (image/png, 240.0 KB) to fit model limits; fine detail may be lost.</system>',
+      dimensions: '2000x120',
+    },
+  ])('describes a ReadMediaFile image with the delivered dimensions for a $label', ({ note, dimensions }) => {
+    const [read] = toolsOf(project([
+      turn(0, [
+        opener('p0', 'Inspect the image'),
+        tool('read-1', {
+          name: 'ReadMediaFile',
+          input: { path: '/tmp/shot.png' },
+          output: '<image path="/tmp/shot.png"></image>',
+          note,
+          media: [{ kind: 'image', file_id: 'f_1', media_type: 'image/png' }],
+        }),
+      ]),
+    ]));
+    expect(read?.media?.dimensions).toBe(dimensions);
+  });
+
+  it('uses delivered dimensions from inline ReadMediaFile content parts', () => {
+    const media = normalizeToolMedia('ReadMediaFile', [
+      { type: 'text', text: '<image path="/tmp/strip.png">' },
+      { type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA' } },
+      {
+        type: 'text',
+        text: '</image><system>Original dimensions: 2872x1736 pixels. Showing region (x=0, y=120, width=200, height=1800) of the original image at native resolution.</system>',
+      },
+    ]);
+    expect(media?.dimensions).toBe('200x1800');
   });
 
   it('projects openers, reasoning, tools and answers with the engine turn number', () => {

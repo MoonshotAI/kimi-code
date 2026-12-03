@@ -30,7 +30,11 @@ export class WebFetchService implements IWebFetchService {
     @IAgentIdentity private readonly identity: IAgentIdentity,
     @ITelemetryService private readonly telemetry: ITelemetryService,
   ) {
-    this.localFetcher = new LocalFetchURLProvider();
+    this.localFetcher = this.createLocalFetcher();
+  }
+
+  protected createLocalFetcher(): UrlFetcher {
+    return new LocalFetchURLProvider();
   }
 
   getUrlFetcher(): UrlFetcher {

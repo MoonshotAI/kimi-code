@@ -13,6 +13,8 @@ import {
 import { afterAll, afterEach, beforeAll, expect, onTestFinished, vi } from 'vitest';
 import { WebSocket, type RawData } from 'ws';
 
+import { createGitRepositoryTemplate, gitOutput, type GitRepositoryTemplate } from '@moonshot-ai/testkit/fixtures';
+
 import type { Session } from '../../src/protocol/session';
 import {
   storedSessionWorktree,
@@ -20,7 +22,6 @@ import {
 } from '../../src/services/worktrees/sessionWorktreeState';
 import { type RunningServer, startServer } from '../../src/start';
 import { authedFetch, bearerToken } from './auth';
-import { commitAll, createRepoTemplate, git, type RepoTemplate } from './gitRepo';
 import { TEST_HOST_IDENTITY } from './hostIdentity';
 
 export interface Envelope<T> {
@@ -103,14 +104,14 @@ export function useWorktreeServer(name: string, options: { extraConfig?: string 
   let home: string;
   let scratch: string;
   let base: string;
-  let template: RepoTemplate;
+  let template: GitRepositoryTemplate;
   const sockets: WebSocket[] = [];
 
   beforeAll(async () => {
     home = await realpath(await mkdtemp(join(tmpdir(), `kimi-server-v2-${name}-home-`)));
     scratch = await realpath(await mkdtemp(join(tmpdir(), `kimi-server-v2-${name}-`)));
     await writeFile(join(home, 'config.toml'), STUB_CONFIG + (options.extraConfig ?? ''), 'utf-8');
-    template = await createRepoTemplate({ 'README.md': 'hello\n', 'notes.txt': 'one\ntwo\nthree\n' });
+    template = await createGitRepositoryTemplate({ files: { 'README.md': 'hello\n', 'notes.txt': 'one\ntwo\nthree\n' } });
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -158,19 +159,20 @@ export function useWorktreeServer(name: string, options: { extraConfig?: string 
 
   function addRemote(root: string): string {
     const bare = `${root}-remote.git`;
-    git(scratch, 'init', '-q', '--bare', '-b', 'main', bare);
-    git(root, 'remote', 'add', 'origin', bare);
-    git(root, 'push', '-q', '-u', 'origin', 'main');
+    gitOutput(scratch, 'init', '-q', '--bare', '-b', 'main', bare);
+    gitOutput(root, 'remote', 'add', 'origin', bare);
+    gitOutput(root, 'push', '-q', '-u', 'origin', 'main');
     return bare;
   }
 
   async function commitOnRemote(bare: string, file: string, content: string): Promise<string> {
     const clone = `${bare}-clone-${Math.random().toString(16).slice(2)}`;
-    git(scratch, 'clone', '-q', bare, clone);
+    gitOutput(scratch, 'clone', '-q', bare, clone);
     await writeFile(join(clone, file), content);
-    commitAll(clone, `remote ${file}`);
-    git(clone, 'push', '-q', 'origin', 'main');
-    return git(clone, 'rev-parse', 'HEAD');
+    gitOutput(clone, 'add', '.');
+    gitOutput(clone, 'commit', '-q', '-m', `remote ${file}`);
+    gitOutput(clone, 'push', '-q', 'origin', 'main');
+    return gitOutput(clone, 'rev-parse', 'HEAD');
   }
 
   async function createWorkspace(root: string): Promise<string> {
@@ -301,8 +303,8 @@ export function useWorktreeServer(name: string, options: { extraConfig?: string 
   }
 
   async function expectNothingLeft(root: string, before: readonly string[]): Promise<void> {
-    expect(git(root, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1);
-    expect(git(root, 'branch', '--list', 'kimi/*')).toBe('');
+    expect(gitOutput(root, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1);
+    expect(gitOutput(root, 'branch', '--list', 'kimi/*')).toBe('');
     expect(await worktreeDirectories()).toEqual(before);
   }
 

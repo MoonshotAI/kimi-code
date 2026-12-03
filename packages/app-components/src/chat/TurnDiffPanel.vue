@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, ref, shallowRef, watch } from 'vue';
+import { computed, inject, onActivated, onDeactivated, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton, PanelHeader, Spinner } from '@moonshot-ai/app-ui';
 import { MAX_TURN_DIFF_CHARS } from '@moonshot-ai/app-core/client';
@@ -29,7 +29,10 @@ const rawTitle = computed(() => absoluteFilePath({ path: props.change.path, cwd:
 const fetchTurnFileContent = inject(FetchTurnFileContentKey, undefined);
 const trueDiff = shallowRef<DiffViewLine[] | null>(null);
 const loading = ref(false);
+const reloadSeq = ref(0);
 const diffBody = ref<HTMLElement>();
+let cancelPending: (() => void) | undefined;
+let needsReload = false;
 watch(trueDiff, (lines) => {
   const body = diffBody.value;
   if (!body || !lines) return;
@@ -37,17 +40,34 @@ watch(trueDiff, (lines) => {
   const row = body.querySelectorAll<HTMLElement>('.hl-row')[Math.max(0, firstChange - 3)];
   body.scrollTop = row ? body.scrollTop + row.getBoundingClientRect().top - body.getBoundingClientRect().top : 0;
 }, { flush: 'post' });
+onDeactivated(() => {
+  if (cancelPending === undefined) return;
+  cancelPending();
+  needsReload = true;
+});
+
+onActivated(() => {
+  if (!needsReload) return;
+  needsReload = false;
+  reloadSeq.value += 1;
+});
+
 watch(
-  () => [props.daemonTurnId, props.change, props.sessionId] as const,
+  () => [props.daemonTurnId, props.change, props.sessionId, reloadSeq.value] as const,
   async ([turnId, change, sessionId], _previous, onCleanup) => {
+    needsReload = false;
     let active = true;
     let worker: Worker | undefined;
     let cancel: (() => void) | undefined;
-    onCleanup(() => {
+    const cleanup = () => {
       active = false;
+      loading.value = false;
       worker?.terminate();
       cancel?.();
-    });
+      if (cancelPending === cleanup) cancelPending = undefined;
+    };
+    onCleanup(cleanup);
+    cancelPending = cleanup;
     loading.value = false;
     trueDiff.value = null;
     const logUnavailable = (reason: string, detail: Record<string, unknown> = {}) => {
@@ -94,6 +114,7 @@ watch(
       logUnavailable('exception', { error });
     } finally {
       worker?.terminate();
+      if (cancelPending === cleanup) cancelPending = undefined;
       if (active) loading.value = false;
     }
   },

@@ -12,9 +12,9 @@
 | --- | --- |
 | macOS | `/Library/Application Support/Kimi/Code/` |
 | Linux | `/etc/kimi/code/` |
-| Windows | `%ProgramData%\Kimi\Code\`（未设置 `ProgramData` 时回退到 `C:\ProgramData\Kimi\Code\`） |
+| Windows | `C:\Program Files\Kimi\Code\` |
 
-受管根目录路径固定由操作系统决定，不能通过环境变量或用户配置修改，防止普通用户将查找路径重定向到空目录以绕过管控。受管目录和文件仍须通过[管理员信任校验](#信任校验与失败语义)。即使会话绑定了[远程环境](../guides/remote-environment.md)，受管目录也始终从运行 Kimi Code 引擎的**本机**文件系统读取。
+受管根目录路径固定由操作系统决定，不能通过环境变量或用户配置修改，防止普通用户将查找路径重定向到空目录以绕过管控。Windows 下 `C:\Program Files` 默认仅管理员可写，普通用户无法预先创建或篡改受管目录，因此无需读取环境变量或启动子进程做 ACL 校验。受管目录和文件仍须通过[信任校验](#信任校验与失败语义)。即使会话绑定了[远程环境](../guides/remote-environment.md)，受管目录也始终从运行 Kimi Code 引擎的**本机**文件系统读取。
 
 受管根目录不存在时，整个受管层不激活，Kimi Code 的行为与未部署策略完全一致。
 
@@ -53,12 +53,12 @@
 ```
 
 - **深合并**：嵌套表（如 `[thinking]`、`[providers]`）按 key 递归合并，后面的文件只覆盖它显式写出的字段。
-- **数组整体替换**：除 `[[hooks]]` 和 `[[permission.rules]]` 外，普通数组（如 `extra_skill_dirs`）会被受管层整体替换，不做拼接。
+- **数组合并**：`[[hooks]]` 和 `[[permission.rules]]` 在 `config.toml` 与 `config.d/*.toml` 之间按文件顺序**追加累加**，后加载的分片不会覆盖先加载的受管 hooks 或权限规则；其余普通数组（如 `extra_skill_dirs`）会被受管层整体替换，不做拼接。
 - **两节特殊追加**：`[[hooks]]` 和 `[[permission.rules]]` 会从配置覆盖层中单独提取，追加在用户配置之前执行，不会顶掉用户已有的 hooks 或权限规则。
 
 ### 可配置内容清单
 
-受管目录下的 `config.toml` 与 `config.d/*.toml` 可以覆盖用户 `config.toml` 中的全部配置节。其中 32 个已注册配置节会经过严格的 schema 校验，写错类型或字段会直接阻断启动：
+受管目录下的 `config.toml` 与 `config.d/*.toml` 可以覆盖用户 `config.toml` 中的全部配置节。其中 33 个已注册配置节会经过严格的 schema 校验，写错类型或字段会直接阻断启动：
 
 | 分类 | 配置节 / 顶层字段 | 说明 |
 | --- | --- | --- |
@@ -68,7 +68,7 @@
 | 循环与后台任务 | `[loop_control]`、`[task]`、`[background]`、`[subagent]`、`[swarm]`、`[cron]` | 单轮步数、重试与压缩阈值、后台任务保留与超时、subagent / swarm 超时、定时任务开关 |
 | MCP 与外部服务 | `[mcp]`、`[services]`、`[environments]` | MCP 全局超时与按需加载默认值、内置搜索 / 抓取服务端点、远程环境声明 |
 | 工具与媒体 | `[read]`、`[image]`、`[token_counting]` | `Read` 字符额度、图片压缩与读取预算、上下文 token 计数策略 |
-| 系统与身份 | `telemetry`、`auto_session_title`、`disable_feedback_survey`、`[identity]`、`[database]`、`[watch]` | 遥测开关、自动会话标题、评分弹窗、Agent 身份名称与 slug、会话索引、文件热更新总开关 |
+| 系统与身份 | `telemetry`、`auto_session_title`、`disable_feedback_survey`、`update_channel`、`[identity]`、`[database]`、`[watch]` | 遥测开关、自动会话标题、评分弹窗、更新渠道、Agent 身份名称与 slug、会话索引、文件热更新总开关 |
 
 各配置节的字段定义见[配置文件](./config-files.md)。
 
@@ -84,6 +84,26 @@
 | --- | --- |
 | `default_model = "<alias>"` | 拦截 CLI `-m` / `--model`、TUI `/model`、会话内模型切换、subagent 模型选择以及恢复旧会话时的越界模型 |
 | `default_permission_mode = "manual" \| "auto" \| "yolo"` | 拦截 CLI `--yolo` / `--auto`、TUI 权限模式切换、subagent / Tower / goal 模式的权限继承与修改 |
+
+### 受管更新渠道（`update_channel`）
+
+管理员可以在受管 `config.toml` 或 `config.d/*.toml` 中设置 `update_channel`，统一指定设备的更新渠道：
+
+```toml
+update_channel = "stable"
+```
+
+| 取值 | 行为 |
+| --- | --- |
+| `"latest"` | 使用最新版渠道 |
+| `"canary"` | 使用 Canary 渠道 |
+| `"stable"` | 使用受管稳定渠道：只接收经过观察期验证后推进的正式版，发布频率更低 |
+
+- **优先级最高**：受管层设置后覆盖用户 `config.toml` 和 CLI 的 `KIMI_CODE_UPDATE_CHANNEL` 环境变量（该环境变量只接受 `"latest"` 和 `"canary"`）。
+- **不自动降级**：进入 `"stable"` 渠道后，如果本机当前版本高于或等于稳定渠道指针版本，客户端会原地等待，等稳定渠道推出更高版本后再升级，不会自动降级。
+- **指针尚未发布**：如果 `"stable"` 渠道指针尚未发布（HTTP 404），客户端按暂无可用更新处理，不报错，也不回退到 `"latest"`。
+- **生效范围**：CLI（启动更新检查、后台安装、`kimi upgrade`）和 Desktop（打包最新版更新检查与强制升级弹窗）都通过标准配置接口读取合并后的最终值；Desktop 的 Canary 和 Preview 构建仍按各自构建版本行为处理。
+- **强制升级**：云端 `client_upgrade_policy` 可通过 `channels.stable.cli_min_version` / `channels.stable.desktop_min_version` 单独配置稳定渠道的最低版本；未配置时不回退到全局最低版本，即不触发强制升级。
 
 ### 受管 hooks（`[[hooks]]`）
 
@@ -148,7 +168,7 @@ hook 的完整输入输出协议、退出码 `2` 阻断语义见 [Hooks](../cust
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `allowed_modes` | `array<"manual" \| "auto" \| "yolo">` | — | 允许的权限模式列表；若与 `config.toml` 钉住的 `default_permission_mode` 冲突，恢复会话时回退到本列表第一项 |
+| `allowed_modes` | `array<"manual" \| "auto" \| "yolo">` | — | 允许的权限模式列表（至少包含一项，空数组视为非法并阻断启动）；若与 `config.toml` 钉住的 `default_permission_mode` 冲突，新建或恢复会话时回退到本列表第一项，并输出一条配置冲突诊断告警 |
 | `allow_managed_rules_only` | `boolean` | `false` | 设为 `true` 时，忽略所有非受管来源（用户、项目、会话运行时）的 `allow` 规则，并清空历史会话中已记住的审批放行记录；非受管的 `deny` / `ask` 规则仍然生效 |
 
 ### `[hooks]`
@@ -207,8 +227,8 @@ hook 的完整输入输出协议、退出码 `2` 阻断语义见 [Hooks](../cust
 ```
 
 - **大小上限**：每个文件首尾空白会被去除，空文件跳过；拼接后的总大小（含标题和分隔符）按 UTF-8 字节计算不得超过 **64 KB**（`65536` 字节），超限直接拒绝启动。
-- **请求期动态注入**：在每次发往模型前追加到系统提示词末尾，覆盖主 Agent、所有内置及自定义 subagent 的真实对话回合（`turn`）。上下文压缩、会话标题生成、提示词预测等内部调用（`operation`）不注入受管指令。
-- **不进快照、不监听提醒**：受管指令不写入会话持久化快照（`wire.jsonl`），恢复旧会话时会剥离旧残留并注入当前最新指令；受管 `AGENTS.md` 不会被识别为项目 `AGENTS.md`，也不会触发项目指令文件的更新提醒。
+- **请求期动态注入**：在每次发往模型前追加到系统提示词末尾，覆盖主 Agent、所有内置及自定义 subagent 的对话请求，以及复用 Agent 配置的上下文压缩、提示词预测等内部调用。压缩与正常对话保持相同的系统提示词前缀，从而共享模型前缀缓存（prompt cache）。
+- **不进快照、不截断用户正文**：受管指令不写入会话持久化快照（`wire.jsonl`），恢复旧会话时在出站请求上拼接当前最新指令；注入逻辑不会按标题截断或改写用户自定义 Agent / `SYSTEM.md` 的正文；受管 `AGENTS.md` 不会被识别为项目 `AGENTS.md`，也不会触发项目指令文件的更新提醒。
 
 ## 受管 MCP 来源：`mcp.json`
 
@@ -314,7 +334,7 @@ MCP 来源优先级从低到高如下（同名 server 由高优先级来源接�
 | 平台 | 信任条件 |
 | --- | --- |
 | macOS / Linux | 属主为 `root`（`uid = 0`）；不能是符号链接；类型必须为普通文件或目录；权限位不能带 group / other 写权限（即 `mode & 0o022 == 0`，推荐目录 `755`、文件 `644`） |
-| Windows | 属主为 `SYSTEM` 或 `Administrators`；不能是符号链接或重解析点（reparse point）；ACL 不能向非管理员账户授予 `Write`、`Modify`、`FullControl`、`Delete`、`ChangePermissions` 或 `TakeOwnership` 权限 |
+| Windows | 由 `C:\Program Files` 系统默认 ACL 保护（默认仅管理员可在其中创建或修改条目）；必须为普通文件或目录，不能是符号链接或重解析点（含 junction），直接通过文件系统元数据校验，不启动任何子进程 |
 
 ### 分层失败行为
 

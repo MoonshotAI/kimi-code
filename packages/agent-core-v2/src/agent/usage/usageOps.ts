@@ -8,6 +8,7 @@ export type UsageRecordScope = 'session' | 'turn' | 'prediction';
 
 export interface UsageModelState {
   readonly byModel: Record<string, TokenUsage>;
+  readonly lastRecordedAt?: number;
 }
 
 const usageRecordSchema = z.object({

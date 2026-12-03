@@ -10,6 +10,7 @@ scenario(
       read('a.txt'),
       edit({ path: 'b.txt', old_string: 'old', new_string: 'new' }),
       say('Read a.txt and updated b.txt.'),
+      say('Both files are as I left them.'),
     );
 
     await product.send('Read a.txt, then change old to new in b.txt.');
@@ -24,5 +25,10 @@ scenario(
     await product.expectReply('Read a.txt and updated b.txt.');
     await workspace.expectFile('b.txt', 'new\n');
     expect(model.requests('main')).toHaveLength(3);
+
+    await product.send('Are both files still as you left them?');
+    await product.waitIdle();
+    await product.expectReply('Both files are as I left them.');
+    expect(model.requests('main')).toHaveLength(4);
   },
 );

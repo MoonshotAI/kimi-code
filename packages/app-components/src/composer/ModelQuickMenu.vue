@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { AppModel } from '@moonshot-ai/app-core/api';
 import { commitLevel, effectiveThinkingLevel, effortLabel, modelThinkingAvailability, providerDisplayName, segmentsFor } from '@moonshot-ai/app-core/lib';
 import { searchModelsForMenu } from '@moonshot-ai/app-client/lib';
-import { Icon, useImeComposition } from '@moonshot-ai/app-ui';
+import { Icon, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
 import ModelCapabilityInfo from './ModelCapabilityInfo.vue';
 import ModelMenuScrollThumb from './ModelMenuScrollThumb.vue';
 import './model-menu-caption.css';
@@ -569,7 +569,11 @@ defineExpose({
       </template>
 
       <template v-if="props.providerModels.length > 0 || props.activeProvider">
-        <div class="mqm-label model-menu-caption">{{ props.activeProviderLabel }}</div>
+        <div class="mqm-label model-menu-caption">
+          <Tooltip :text="props.activeProviderLabel">
+            <span class="mqm-label-text">{{ props.activeProviderLabel }}</span>
+          </Tooltip>
+        </div>
         <div
           ref="providerScrollEl"
           class="mqm-scroll mqm-provider-scroll"
@@ -616,7 +620,9 @@ defineExpose({
           @click="onRowClick({ key: 'action:provider', kind: 'provider', hasSubmenu: true })"
         >
           <span class="mqm-action-label">{{ t('status.switchProvider') }}</span>
-          <span class="mqm-action-value">{{ props.activeProviderLabel }}</span>
+          <Tooltip :text="props.activeProviderLabel">
+            <span class="mqm-action-value">{{ props.activeProviderLabel }}</span>
+          </Tooltip>
           <Icon name="chevron-right" size="sm" class="mqm-trailing-icon" />
         </div>
         <div
@@ -689,7 +695,9 @@ defineExpose({
             @mouseenter="submenuIndex = index"
             @click="chooseProvider(provider.id)"
           >
-            <span class="mqm-solo-name" :title="provider.label">{{ provider.label }}</span>
+            <Tooltip :text="provider.label">
+              <span class="mqm-solo-name">{{ provider.label }}</span>
+            </Tooltip>
             <Icon v-if="provider.id === props.activeProvider" name="check" size="sm" class="mqm-trailing-icon" />
           </div>
         </div>
@@ -846,6 +854,12 @@ defineExpose({
   height: var(--mqm-label-height);
   padding: 0 8px;
   box-sizing: border-box;
+}
+.mqm-label-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .mqm-row {
   display: flex;

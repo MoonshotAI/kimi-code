@@ -54,7 +54,6 @@ function makeHost(
 describe('tui mode preference commands', () => {
   beforeEach(() => {
     vi.stubEnv('KIMI_CODE_TUI_FULL_SCREEN', '');
-    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '');
     vi.stubEnv('TERM', 'xterm-256color');
     vi.stubEnv('TERMUX_VERSION', '');
     vi.stubEnv('TMUX', '');
