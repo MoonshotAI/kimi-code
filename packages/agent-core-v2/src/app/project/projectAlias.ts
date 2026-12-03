@@ -200,18 +200,11 @@ export function dedupeByRoot(byId: ReadonlyMap<string, Project>): Project[] {
       continue;
     }
     const canonicalId = encodeWorkDirKey(ws.root);
-    const kept = existing.id !== canonicalId && ws.id === canonicalId ? ws : existing;
-    byRoot.set(rootKey, { ...kept, visibility: unionVisibility(existing.visibility, ws.visibility) });
+    if (existing.id !== canonicalId && ws.id === canonicalId) {
+      byRoot.set(rootKey, ws);
+    }
   }
   return [...byRoot.values(), ...rest];
-}
-
-function unionVisibility(
-  a: readonly VisibilityClientKind[] | undefined,
-  b: readonly VisibilityClientKind[] | undefined,
-): readonly VisibilityClientKind[] | undefined {
-  if (a === undefined || b === undefined) return undefined;
-  return [...new Set([...a, ...b])];
 }
 
 export function isImplicitBucketSessionLine(line: SessionIndexLine): boolean {

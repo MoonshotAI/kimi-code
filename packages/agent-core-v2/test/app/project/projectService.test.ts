@@ -1065,38 +1065,6 @@ describe('WorkspaceService (file-backed)', () => {
     expect(Object.keys(afterMerge.workspaces)).toEqual([unrelatedId]);
   });
 
-  it('lists a folded alias set with the union of its visibility, unrestricted taking precedence', async () => {
-    const typedRoot = 'C:\\Users\\Foo\\Proj';
-    const typedId = encodeWorkDirKey(typedRoot);
-    const aliasRoot = 'c:\\Users\\Foo\\Proj';
-    const aliasId = encodeWorkDirKey(aliasRoot);
-    const entry = (root: string, extra: Record<string, unknown>): PersistedProjectEntry => ({
-      root,
-      name: 'proj',
-      kind: 'implicit',
-      created_at: '2026-01-01T00:00:00.000Z',
-      last_opened_at: '2026-01-01T00:00:00.000Z',
-      ...extra,
-    });
-    await writeProjectsJson({
-      [typedId]: entry(typedRoot, {}),
-      [aliasId]: entry(aliasRoot, { client_kind: 'cli', visibility: ['cli'] }),
-    });
-    const folded = (await build().list()).filter((w) => workspaceRootKey(w.root) === workspaceRootKey(typedRoot));
-    expect(folded).toHaveLength(1);
-    expect(folded[0]?.visibility).toBeUndefined();
-
-    await writeProjectsJson({
-      [typedId]: entry(typedRoot, { client_kind: 'cli', visibility: ['cli'] }),
-      [aliasId]: entry(aliasRoot, { client_kind: 'vscode', visibility: ['vscode'] }),
-    });
-    const restricted = (await restart().list()).filter(
-      (w) => workspaceRootKey(w.root) === workspaceRootKey(typedRoot),
-    );
-    expect(restricted).toHaveLength(1);
-    expect(restricted[0]?.visibility?.toSorted()).toEqual(['cli', 'vscode']);
-  });
-
   function staleEntry(i: number): SessionIndexLine {
     return {
       sessionId: `s_stale_${i}`,
