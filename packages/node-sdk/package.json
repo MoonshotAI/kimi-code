@@ -86,7 +86,7 @@
     "build": "tsdown && bun run build:dts",
     "build:dts": "bun scripts/build-dts.mjs",
     "typecheck": "tsc -p tsconfig.typecheck.json --noEmit",
-    "test": "KIMI_LOG_LEVEL=off bun ../../scripts/run-package-tests.mjs --root=test --per-file",
+    "test": "KIMI_LOG_LEVEL=off bun ../../scripts/run-package-tests.mjs --root=test --test-timeout=1000 --per-file",
     "clean": "rm -rf dist .tmp-api-extractor"
   },
   "dependencies": {

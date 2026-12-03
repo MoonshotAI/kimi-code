@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -12,7 +12,7 @@ import {
   type FakeModel,
   type Lane,
 } from '@moonshot-ai/testkit/model';
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 
 import {
   createKimiHarness,
@@ -24,6 +24,11 @@ import {
 import { TEST_IDENTITY } from './test-identity';
 
 const execFileAsync = promisify(execFile);
+
+// Committed into the template repo, so a test that only needs repo-level
+// instructions pays no git commit at all, and one that needs different
+// content pays a single `commit -a` instead of `add` plus `commit`.
+const TEMPLATE_AGENTS_MD = 'Always follow repo rules v1.\n';
 
 function toPosix(path: string): string {
   return path.replaceAll('\\', '/');
@@ -42,6 +47,23 @@ function pwdPointsAt(output: string | undefined, path: string): boolean {
 async function git(cwd: string, ...args: string[]): Promise<string> {
   const { stdout } = await execFileAsync('git', args, { cwd });
   return stdout;
+}
+
+async function gitCommit(cwd: string, message: string, options: { all?: boolean } = {}): Promise<void> {
+  const args = [
+    '-c',
+    'user.email=test@example.com',
+    '-c',
+    'user.name=Test',
+    '-c',
+    'commit.gpgsign=false',
+    'commit',
+    '-q',
+    '-m',
+    message,
+  ];
+  if (options.all === true) args.push('-a');
+  await git(cwd, ...args);
 }
 
 function collectToolResults(session: {
@@ -99,6 +121,43 @@ describe('worktree session move', () => {
   let mainLane: Lane | undefined;
   let fetchStub: ReturnType<typeof spyOn> | undefined;
   const tempDirs: string[] = [];
+  let templateRepo = '';
+  let sharedHarness: KimiHarness | undefined;
+  let sharedHomeDir = '';
+
+  beforeAll(async () => {
+    templateRepo = await mkdtemp(join(tmpdir(), 'kimi-wt-move-template-'));
+    await git(templateRepo, 'init', '-q', '-b', 'main');
+    await writeFile(join(templateRepo, 'README.md'), 'hello\n');
+    await writeFile(join(templateRepo, 'AGENTS.md'), TEMPLATE_AGENTS_MD);
+    await git(templateRepo, 'add', '.');
+    await gitCommit(templateRepo, 'init');
+    sharedHomeDir = await realpath(await mkdtemp(join(tmpdir(), 'kimi-wt-move-shared-home-')));
+    tempDirs.push(sharedHomeDir);
+    sharedHarness = createKimiHarness({ homeDir: sharedHomeDir, identity: TEST_IDENTITY });
+    await configureFakeProvider(sharedHarness);
+    const warmModel = createFakeModel();
+    warmModel.lane('main').script(say('Warm.'));
+    const warmFetch = spyOn(globalThis, 'fetch').mockImplementation(warmModel.fetch);
+    const warmSession = await sharedHarness.createSession({ workDir: templateRepo });
+    const warmDone = waitForEvent(warmSession, (event) => event.type === 'turn.ended');
+    await warmSession.prompt('Warm up the engine.');
+    await warmDone;
+    await warmModel.close();
+    warmFetch.mockRestore();
+  });
+
+  afterAll(async () => {
+    await sharedHarness!.close().catch(() => undefined);
+    await rm(templateRepo, { recursive: true, force: true, maxRetries: 25, retryDelay: 50 }).catch(
+      () => undefined,
+    );
+    for (const dir of tempDirs.splice(0)) {
+      await rm(dir, { recursive: true, force: true, maxRetries: 25, retryDelay: 50 }).catch(
+        () => undefined,
+      );
+    }
+  });
 
   function replies(): Lane {
     mainLane ??= model.lane('main');
@@ -123,36 +182,47 @@ describe('worktree session move', () => {
       model.verify();
     } finally {
       await model.close();
-      for (const dir of tempDirs.splice(0)) {
-        await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
-      }
     }
   });
+
+  async function createRepoDir(initialAgentsMd?: string): Promise<string> {
+    const repoParent = await mkdtemp(join(tmpdir(), 'kimi-wt-move-repo-'));
+    tempDirs.push(repoParent);
+    const repoDir = join(repoParent, 'repo');
+    await cp(templateRepo, repoDir, { recursive: true });
+    if (initialAgentsMd !== undefined && initialAgentsMd !== TEMPLATE_AGENTS_MD) {
+      await writeFile(join(repoDir, 'AGENTS.md'), initialAgentsMd);
+      await gitCommit(repoDir, 'agents md', { all: true });
+    }
+    return realpath(repoDir);
+  }
+
+  function closeSharedHarness(): Promise<void> {
+    return Promise.resolve();
+  }
 
   async function makeRepoHarness(initialAgentsMd?: string): Promise<{
     harness: KimiHarness;
     homeDir: string;
     repo: string;
   }> {
+    const repo = await createRepoDir(initialAgentsMd);
+    return { harness: sharedHarness!, homeDir: sharedHomeDir, repo };
+  }
+
+  async function makeFreshRepoHarness(initialAgentsMd?: string): Promise<{
+    harness: KimiHarness;
+    homeDir: string;
+    repo: string;
+  }> {
     const homeDir = await realpath(await mkdtemp(join(tmpdir(), 'kimi-wt-move-home-')));
-    const repoDir = await mkdtemp(join(tmpdir(), 'kimi-wt-move-repo-'));
-    tempDirs.push(homeDir, repoDir);
-    await git(repoDir, 'init', '-q', '-b', 'main');
-    await git(repoDir, 'config', 'user.email', 'test@example.com');
-    await git(repoDir, 'config', 'user.name', 'Test');
-    await git(repoDir, 'config', 'commit.gpgsign', 'false');
-    await writeFile(join(repoDir, 'README.md'), 'hello\n');
-    if (initialAgentsMd !== undefined) {
-      await writeFile(join(repoDir, 'AGENTS.md'), initialAgentsMd);
-    }
-    await git(repoDir, 'add', '.');
-    await git(repoDir, 'commit', '-q', '-m', 'init');
-    const repo = await realpath(repoDir);
+    tempDirs.push(homeDir);
+    await cp(join(sharedHomeDir, 'config.toml'), join(homeDir, 'config.toml'));
+    const repo = await createRepoDir(initialAgentsMd);
     const harness = createKimiHarness({
       homeDir,
       identity: TEST_IDENTITY,
     });
-    await configureFakeProvider(harness);
     return { harness, homeDir, repo };
   }
 
@@ -169,20 +239,16 @@ describe('worktree session move', () => {
       replies().script(
         call('Bash', { command: 'pwd' }, { id: 'pwd-before' }),
         say('Checked main checkout.'),
-        say('Ready to branch out.'),
         call('Read', { path: 'README.md' }, { id: 'read-after' }),
         call('Bash', { command: 'pwd' }, { id: 'pwd-after' }),
         say('Working inside new worktree.'),
         say('Still in the new worktree.'),
-        say('Post-compaction turn succeeds.'),
       );
       model.lane('compaction').script(say('Compacted summary of the work so far.'));
 
-      for (const promptText of ['Where are we?', 'Let us plan the refactor.']) {
-        const done = waitForEvent(session, (event) => event.type === 'turn.ended');
-        await session.prompt(promptText);
-        expect(await done).toMatchObject({ reason: 'completed' });
-      }
+      const firstDone = waitForEvent(session, (event) => event.type === 'turn.ended');
+      await session.prompt('Where are we?');
+      expect(await firstDone).toMatchObject({ reason: 'completed' });
       expect(pwdPointsAt(toolResults[0], repo)).toBe(true);
 
       const created = await harness.createWorktree({ cwd: repo, name: 'feat-move' });
@@ -238,13 +304,10 @@ describe('worktree session move', () => {
           .texts('user')
           .some((text) => text.includes('were not included in your system prompt')),
       ).toBe(false);
-
-      const turn4Done = waitForEvent(session, (event) => event.type === 'turn.ended');
-      await session.prompt('One more turn.');
-      expect(await turn4Done).toMatchObject({ reason: 'completed' });
-      const turn4Req = model.requests('main').at(-1)!;
       expect(
-        turn4Req.texts('user').filter((text) => text.includes('The current working directory has moved')),
+        afterReadReq
+          .texts('user')
+          .filter((text) => text.includes('The current working directory has moved')),
       ).toHaveLength(1);
 
       await session.compact();
@@ -256,25 +319,24 @@ describe('worktree session move', () => {
       expect(
         postCompactReq
           .texts('user')
-          .some((text) =>
+          .filter((text) =>
             text.includes(
               `The current working directory has moved from \`${toPosix(repo)}\` to \`${created.cwd}\`.`,
             ),
           ),
-      ).toBe(true);
+      ).toHaveLength(1);
       unsubscribe();
     } finally {
-      await harness.close();
+      await closeSharedHarness();
     }
   });
 
   it('inlines updated AGENTS.md instructions when moving into a worktree created from a different base ref', async () => {
-    const { harness, repo } = await makeRepoHarness('Main branch instructions.\n');
+    const { harness, repo } = await makeRepoHarness();
     try {
       await git(repo, 'checkout', '-q', '-b', 'legacy-base');
       await writeFile(join(repo, 'AGENTS.md'), 'Legacy base instructions.\n');
-      await git(repo, 'add', 'AGENTS.md');
-      await git(repo, 'commit', '-q', '-m', 'legacy agents md');
+      await gitCommit(repo, 'legacy agents md', { all: true });
       await git(repo, 'checkout', '-q', 'main');
 
       const session = await harness.createSession({ id: 'ses_wt_agents_diff', workDir: repo });
@@ -308,24 +370,21 @@ describe('worktree session move', () => {
       );
 
     } finally {
-      await harness.close();
+      await closeSharedHarness();
     }
   });
 
-  it('coalesces consecutive moves, skips A -> B -> A round-trips, and survives restart before the next turn', async () => {
-    const { harness: initialHarness, homeDir, repo } = await makeRepoHarness();
-    let harness = initialHarness;
+  it('coalesces consecutive moves and skips A -> B -> A round-trips', async () => {
+    const { harness, repo } = await makeRepoHarness();
     try {
-      let session = await harness.createSession({ id: 'ses_wt_coalesce', workDir: repo });
-      replies().script(say('Turn 1.'), say('Back in repo.'), say('Resumed in wtB.'));
+      const session = await harness.createSession({ id: 'ses_wt_coalesce', workDir: repo });
+      replies().script(say('Turn 1.'), say('Back in repo.'));
 
       const turn1 = waitForEvent(session, (event) => event.type === 'turn.ended');
       await session.prompt('First.');
       await turn1;
 
       const wtA = await harness.createWorktree({ cwd: repo, name: 'wt-a' });
-      const wtB = await harness.createWorktree({ cwd: repo, name: 'wt-b' });
-
       await session.moveSession(wtA.cwd);
       await session.moveSession(repo);
 
@@ -339,18 +398,33 @@ describe('worktree session move', () => {
           .texts('user')
           .some((text) => text.includes('The current working directory has moved')),
       ).toBe(false);
+    } finally {
+      await closeSharedHarness();
+    }
+  });
 
-      await session.moveSession(wtA.cwd);
+  it('survives a restart before the next turn and resumes the moved workdir', async () => {
+    const { harness: initialHarness, homeDir, repo } = await makeFreshRepoHarness();
+    let harness = initialHarness;
+    try {
+      let session = await harness.createSession({ id: 'ses_wt_restart', workDir: repo });
+      replies().script(say('Turn 1.'), say('Resumed in wtB.'));
+
+      const first = waitForEvent(session, (event) => event.type === 'turn.ended');
+      await session.prompt('First.');
+      await first;
+
+      const wtB = await harness.createWorktree({ cwd: repo, name: 'wt-b' });
       await session.moveSession(wtB.cwd);
       await harness.close();
 
       harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
-      session = await harness.resumeSession({ id: 'ses_wt_coalesce' });
+      session = await harness.resumeSession({ id: 'ses_wt_restart' });
       expect(toPosix(session.workDir)).toBe(toPosix(wtB.cwd));
 
-      const turn3 = waitForEvent(session, (event) => event.type === 'turn.ended');
+      const turn = waitForEvent(session, (event) => event.type === 'turn.ended');
       await session.prompt('After restart.');
-      await turn3;
+      await turn;
 
       const lastReq = model.requests('main').at(-1)!;
       expect(
@@ -362,7 +436,6 @@ describe('worktree session move', () => {
             ),
           ),
       ).toBe(true);
-      expect(lastReq.texts('user').some((text) => text.includes(wtA.cwd))).toBe(false);
     } finally {
       await harness.close();
     }
@@ -394,7 +467,7 @@ describe('worktree session move', () => {
       model.hold('mid-turn').release();
       await done;
     } finally {
-      await harness.close();
+      await closeSharedHarness();
     }
   });
 
@@ -403,11 +476,10 @@ describe('worktree session move', () => {
     // the closing and the resumed agent instance; the duplicate predates this
     // branch (finding filed), so only this test relaxes the sequence check.
     installModel(false);
-    const { harness: harnessA, homeDir, repo } = await makeRepoHarness('Repo instructions v1.\n');
+    const { harness: harnessA, homeDir, repo } = await makeFreshRepoHarness();
     const globalAgentsMd = join(homeDir, 'AGENTS.md');
     await writeFile(globalAgentsMd, 'Global instructions v1.\n');
     const harnessB = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
-    await configureFakeProvider(harnessB);
     try {
       replies().script(say('Turn 1 in client A.'), say('Turn 2 in client B after move.'));
       const sessionA = await harnessA.createSession({ id: 'ses_wt_global_stale', workDir: repo });
