@@ -112,7 +112,12 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
     if (!continuing) sizeBackfillAttempts = 0;
     if (!items.value.some(worktreeSizePending)) return;
     const hasExplicitStatus = items.value.some((item) => item.sizeStatus !== undefined);
-    if (!hasExplicitStatus && sizeBackfillAttempts >= WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS) return;
+    if (!hasExplicitStatus && sizeBackfillAttempts >= WORKTREE_SIZE_BACKFILL_MAX_ATTEMPTS) {
+      items.value = items.value.map((item) =>
+        item.sizeStatus === undefined && item.sizeBytes === undefined ? { ...item, sizeStatus: 'failed' } : item,
+      );
+      return;
+    }
     sizeBackfillAttempts += 1;
     sizeBackfillTimer = setTimeout(() => {
       sizeBackfillTimer = undefined;
@@ -169,12 +174,12 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
   }
 
   function load(): Promise<boolean> {
-    sizeBackfillEnabled = true;
+    if (sizeBackfillConsumers > 0) sizeBackfillEnabled = true;
     return fetchList(false);
   }
 
   function refreshSizes(): Promise<boolean> {
-    sizeBackfillEnabled = true;
+    if (sizeBackfillConsumers > 0) sizeBackfillEnabled = true;
     return fetchList(true);
   }
 
@@ -184,7 +189,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
       return Promise.resolve(true);
     }
     if (listInFlight !== undefined) {
-      sizeBackfillEnabled = true;
+      if (sizeBackfillConsumers > 0) sizeBackfillEnabled = true;
       return listInFlight;
     }
     return load();

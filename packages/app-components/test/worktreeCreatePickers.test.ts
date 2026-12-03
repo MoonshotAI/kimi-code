@@ -282,6 +282,43 @@ describe('CreateEnvironmentPicker', () => {
     expect(api.listWorktrees).toHaveBeenCalledTimes(1);
     expect(toasts).toHaveLength(0);
   });
+
+  it('settles the disk reminder after legacy size polling exhausts without a total', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees.mockResolvedValue({ items: [appWorktree('a')] });
+    await mountOpen();
+    option('worktree').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(worktreesStore().sizesPending).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(12_000);
+
+    expect(api.listWorktrees).toHaveBeenCalledTimes(6);
+    expect(worktreesStore().sizesPending).toBe(false);
+    expect(worktreesStore().items[0]?.sizeStatus).toBe('failed');
+    expect(toasts).toHaveLength(0);
+
+    api.listWorktrees.mockResolvedValue({ items: [appWorktree('b', { sizeStatus: 'pending' })] });
+    await worktreesStore().load();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(7);
+  });
+
+  it('does not rearm size polling when a background reload runs after settings unmounts', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees.mockResolvedValue({ items: [appWorktree('a', { sizeStatus: 'pending' })] });
+    const panel = render(WorktreesPanel);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(1);
+
+    panel.unmount();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(1);
+
+    await worktreesStore().load();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('CreateSourceBranchPicker', () => {

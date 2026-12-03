@@ -82,11 +82,11 @@ function cancelDiskUsageReminder(): void {
 function watchDiskUsage(releaseBackfill: () => void): void {
   const worktrees = worktreesStore();
   const stopWatch = watch(
-    () => worktrees.totalSizeBytes,
-    (total) => {
-      if (total === undefined) return;
+    () => worktrees.totalSizeBytes !== undefined || !worktrees.sizesPending,
+    (settled) => {
+      if (!settled) return;
       stopAwaitingDiskUsage?.();
-      if (store.preferred === 'worktree') void remindDiskUsage();
+      if (store.preferred === 'worktree' && worktrees.totalSizeBytes !== undefined) void remindDiskUsage();
     },
   );
   stopAwaitingDiskUsage = () => {
@@ -115,7 +115,7 @@ async function remindDiskUsage(): Promise<void> {
   }
   if (seq !== reminderSeq || store.preferred !== 'worktree') return;
   if (bytes === null) {
-    if (worktrees.totalSizeBytes === undefined && stopAwaitingDiskUsage !== null) {
+    if (worktrees.sizesPending && worktrees.loadError === null && stopAwaitingDiskUsage !== null) {
       watchDiskUsage(stopAwaitingDiskUsage);
     } else {
       cancelDiskUsageReminder();
