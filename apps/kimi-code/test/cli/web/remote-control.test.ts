@@ -56,6 +56,24 @@ describe('Remote Control output', () => {
     expect(output).not.toContain('Manage devices');
   });
 
+  it('lists concrete allowed URLs without tokens after Local UI', () => {
+    vi.stubEnv('FORCE_HYPERLINK', '0');
+    const output = formatRemoteControlOutput({
+      ...outputOptions,
+      allowedUrls: ['http://dev.example.com:1234/', 'http://[2001:db8::10]:1234/'],
+    });
+    const plain = output.replaceAll(/\u001B\[[0-9;]*m/g, '');
+    expect(plain).toContain(
+      '  Local UI: http://127.0.0.1:1234/#token=example-token (LAN: --host)\n',
+    );
+    expect(plain).toContain('  Allowed:  http://dev.example.com:1234/\n');
+    expect(plain).toContain('  Allowed:  http://[2001:db8::10]:1234/\n');
+    expect(plain).not.toContain('dev.example.com:1234/#token=');
+    expect(plain.indexOf('Local UI:')).toBeLessThan(plain.indexOf('Allowed:'));
+    expect(plain.indexOf('Allowed:')).toBeLessThan(plain.indexOf('Logs: off'));
+    expect(formatRemoteControlOutput(outputOptions)).not.toContain('Allowed:');
+  });
+
   it('formats relay and device lifecycle states', () => {
     expect(formatRemoteControlStatus('relay_connected').toLowerCase()).toContain('connected');
     expect(formatRemoteControlStatus('relay_disconnected')).toContain('disconnected');

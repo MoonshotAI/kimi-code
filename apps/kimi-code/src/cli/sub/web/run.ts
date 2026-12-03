@@ -325,6 +325,12 @@ export async function handleWebCommand(
             deviceName: remoteControl.deviceName,
             qrCode: qrCode.terminal,
             pngPath: qrCode.pngPath,
+            allowedUrls: allowedHostUrls(
+              parsed.host,
+              Number(origin.slice(origin.lastIndexOf(':') + 1)),
+              parsed.allowedHosts,
+              [],
+            ),
           }),
         );
         outputReady = true;

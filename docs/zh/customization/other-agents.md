@@ -31,6 +31,12 @@ npx skills add https://code.kimi.com/kimi-code/skills/use-kimi-code.md -g
 
 > 请阅读 `https://code.kimi.com/kimi-code/skills/use-kimi-code.md` ，保存为本地 `use-kimi-code` skill。
 
+### 连接发现与放行域名
+
+Agent 会通过 `~/.kimi-code/server/instances/` 发现本机正在运行的服务，并使用 `~/.kimi-code/server.token` 完成鉴权。若没有可用的运行实例，则会用 `kimi web --port 0 --json` 按需启动服务，从启动时打印的单行 JSON 中读取 `origin`、`ws_url` 和 `token`。
+
+当你通过 `--allowed-host` 或 `KIMI_CODE_ALLOWED_HOSTS` 放行额外域名时，这行 JSON 还会包含可选的 `allowed_urls` 字段，列出这些具体域名在绑定端口上的基础 URL（`.example.com` 这类域名后缀通配符及与 `origin` 重复的地址会被省略）。Agent 默认用 `origin` 配合访问令牌连接；如果需要经过放行域名访问本机，可改用匹配的 `allowed_urls` 条目——打开 web UI 时在末尾追加 `#token=${TOKEN}`，或使用 `ws(s)://<host>/api/v1/ws` 建立 WebSocket 连接。
+
 ### 示例场景一：对话交接 / HandOff
 
 交接给 Kimi Code：

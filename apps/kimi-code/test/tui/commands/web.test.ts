@@ -257,6 +257,53 @@ describe('handleRemoteControlCommand', () => {
     }
   });
 
+  it('prints KIMI_CODE_ALLOWED_HOSTS URLs in the Remote Control output', async () => {
+    vi.clearAllMocks();
+    vi.stubEnv('KIMI_CODE_ALLOWED_HOSTS', 'rc.example.com, .example.org');
+    setCapabilities({ images: null, trueColor: true, hyperlinks: false });
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const tempRoot = mkdtempSync(join(tmpdir(), 'kimi-rc-allowed-'));
+    const dataDir = join(tempRoot, 'custom-home');
+    mocks.getDataDir.mockReturnValue(dataDir);
+    mocks.tryResolveServerToken.mockReturnValue('local-server-token');
+    mocks.startRemoteControl.mockResolvedValue({
+      deviceId: 'device-1',
+      deviceName: 'example-device',
+      url: 'https://code-rc.kimi.com/devices/device-1/?rc=1&from=kimi_code_cli',
+      relayOrigin: 'https://code-rc.kimi.com',
+      closed: new Promise(() => {}),
+      close: vi.fn(async () => {}),
+    });
+    mocks.startServerForeground.mockImplementation(
+      async (
+        _options: unknown,
+        hooks: { onReady?: (origin: string) => void | Promise<void> },
+      ) => {
+        await hooks.onReady?.('http://127.0.0.1:58627');
+      },
+    );
+    const writeSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const host = makeHost();
+
+    try {
+      await handleRemoteControlCommand(host);
+      const task = host.setExitForegroundTask.mock.calls[0]![0] as () => Promise<void>;
+      await task();
+
+      const written = writeSpy.mock.calls.map((call) => String(call[0])).join('');
+      expect(written).toContain('  Allowed:  http://rc.example.com:58627/\n');
+      expect(written).not.toContain('.example.org:58627');
+      expect(written).not.toContain('rc.example.com:58627/#token=');
+      expect(written.indexOf('Local UI:')).toBeLessThan(written.indexOf('Allowed:'));
+    } finally {
+      writeSpy.mockRestore();
+      vi.unstubAllEnvs();
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
   it('opens the device entry URL without a session instead of creating one', async () => {
     vi.clearAllMocks();
     setCapabilities({ images: null, trueColor: true, hyperlinks: false });

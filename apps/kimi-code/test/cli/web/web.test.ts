@@ -581,6 +581,55 @@ describe('`kimi web` opens the browser', () => {
     ).rejects.toThrow('--remote-control requires a loopback host.');
   });
 
+  it('prints concrete allowed-host URLs in the Remote Control startup output', async () => {
+    const { handleWebCommand } = await import('#/cli/sub/web/run');
+    const home = mkdtempSync(join(tmpdir(), 'kimi-web-rc-allowed-'));
+    vi.stubEnv('KIMI_CODE_HOME', home);
+    const { runner, calls } = makeRunner('http://127.0.0.1:58628');
+    const { stdout, stderr, readStdout } = makeIo();
+    const startRemoteControl: WebCommandDeps['startRemoteControl'] = async () => ({
+      deviceId: 'device-1',
+      deviceName: 'example-device',
+      url: 'https://example.test/devices/device-1/?rc=1&from=kimi_code_cli',
+      relayOrigin: 'https://example.test',
+      closed: new Promise<RemoteControlCloseReason>(() => {}),
+      close: async () => {},
+    });
+
+    try {
+      await handleWebCommand(
+        {
+          remoteControl: true,
+          allowedHost: ['dev.example.com,.example.org', '127.0.0.1'],
+          open: false,
+        },
+        {
+          startServerForeground: runner,
+          startRemoteControl,
+          resolveToken: () => 'tok',
+          openUrl: vi.fn(),
+          stdout,
+          stderr,
+        },
+      );
+
+      expect(calls.options?.allowedHosts).toEqual([
+        'dev.example.com',
+        '.example.org',
+        '127.0.0.1',
+      ]);
+      const plain = stripAnsi(readStdout());
+      expect(plain).toContain('  Local UI: http://127.0.0.1:58628/#token=tok (LAN: --host)\n');
+      expect(plain).toContain('  Allowed:  http://dev.example.com:58628/\n');
+      expect(plain).not.toContain('.example.org:58628');
+      expect(plain).not.toContain('dev.example.com:58628/#token=');
+      expect(plain.indexOf('Local UI:')).toBeLessThan(plain.indexOf('Allowed:'));
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it('requests foreground shutdown when the relay takes the device offline', async () => {
     const { handleWebCommand } = await import('#/cli/sub/web/run');
     const home = mkdtempSync(join(tmpdir(), 'kimi-web-rc-'));

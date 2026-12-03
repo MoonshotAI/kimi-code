@@ -31,6 +31,12 @@ Install via your agent:
 
 > Read `https://code.kimi.com/kimi-code/skills/use-kimi-code.md` and save it as a local `use-kimi-code` skill.
 
+### Connection discovery and allowed hostnames
+
+The agent discovers a running local server from `~/.kimi-code/server/instances/` and authenticates with `~/.kimi-code/server.token`. If no compatible instance is running, it starts one on demand with `kimi web --port 0 --json` and reads `origin`, `ws_url`, and `token` from the single JSON line printed on startup.
+
+When you allow extra hostnames with `--allowed-host` or `KIMI_CODE_ALLOWED_HOSTS`, that JSON line also includes an optional `allowed_urls` field listing the concrete base URLs on the bound port (domain suffix wildcards such as `.example.com` and duplicates of `origin` are omitted). The agent connects to `origin` with the access token by default; if it reaches this machine through one of those allowed hostnames, it can use the matching `allowed_urls` entry instead — append `#token=${TOKEN}` to open the web UI, or use `ws(s)://<host>/api/v1/ws` for a WebSocket connection.
+
 ### Example 1: Session Handoff
 
 Hand off to Kimi Code:

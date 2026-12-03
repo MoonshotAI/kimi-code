@@ -38,6 +38,7 @@ export interface RemoteControlOutputOptions {
   readonly deviceName: string;
   readonly qrCode: string;
   readonly pngPath: string;
+  readonly allowedUrls?: readonly string[];
 }
 
 export function formatRemoteControlOutput(options: RemoteControlOutputOptions): string {
@@ -53,6 +54,9 @@ export function formatRemoteControlOutput(options: RemoteControlOutputOptions): 
   const feedback = toTerminalHyperlink('feedback', 'https://kimi.com/code/feedback');
   const [localBase, localFrag] = splitTokenFragment(
     buildOpenableUrl(options.localOrigin, options.localServerToken),
+  );
+  const allowedLines = (options.allowedUrls ?? []).map(
+    (allowedUrl) => `  ${label('Allowed:  ')}${accent(allowedUrl)}`,
   );
   return [
     '',
@@ -70,6 +74,7 @@ export function formatRemoteControlOutput(options: RemoteControlOutputOptions): 
     options.qrCode.trimEnd().replaceAll(/^/gm, '    '),
     `  ${label('QR code PNG: ')}${options.pngPath} ${muted('(open this if the QR above does not scan)')}`,
     `  ${label('Local UI: ')}${accent(localBase)}${dim(localFrag)} ${muted('(LAN: --host)')}`,
+    ...allowedLines,
     '',
     `  ${docs} ${muted('·')} ${feedback}`,
     `  ${label('Logs: ')}${muted('off (--log-level info)')} ${muted('·')} ${label('Stop: ')}${muted('Ctrl+C')}`,

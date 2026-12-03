@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 
-import { splitTokenFragment } from '#/cli/sub/web/access-urls';
+import { allowedHostUrls, splitTokenFragment } from '#/cli/sub/web/access-urls';
 import { getVersion } from '#/cli/version';
 import { CLI_MSH_PLATFORM, CLI_USER_AGENT_PRODUCT } from '#/constant/app';
 import {
@@ -100,6 +100,12 @@ export async function handleRemoteControlCommand(host: SlashCommandHost): Promis
               deviceName: remoteControl.deviceName,
               qrCode: qrCode.terminal,
               pngPath: qrCode.pngPath,
+              allowedUrls: allowedHostUrls(
+                options.host,
+                Number(origin.slice(origin.lastIndexOf(':') + 1)),
+                options.allowedHosts,
+                [],
+              ),
             }),
           );
           outputReady = true;
