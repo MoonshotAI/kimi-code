@@ -8,6 +8,7 @@ import { IEventBus } from '#/app/event/eventBus';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { IFlagService } from '#/app/flag/flag';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
@@ -15,6 +16,7 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { extendWorkspaceWithSkillRoots } from '#/tool/path-access';
 
 import { IAgentMediaToolsRegistrar } from './mediaTools';
+import { IAgentReadMediaModeService } from './readMediaMode';
 import { registerMediaTools } from './registerMediaTools';
 import { ISessionMediaStore } from './sessionMediaStore';
 
@@ -37,6 +39,8 @@ export class AgentMediaToolsRegistrar extends Service implements IAgentMediaTool
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionMediaStore private readonly attachmentStore: ISessionMediaStore,
+    @IAgentReadMediaModeService private readonly readMediaMode: IAgentReadMediaModeService,
+    @IFlagService flags: IFlagService,
     @ISessionSkillCatalog private readonly skillCatalog?: ISessionSkillCatalog,
   ) {
     super();
@@ -50,6 +54,7 @@ export class AgentMediaToolsRegistrar extends Service implements IAgentMediaTool
       }),
     );
     this._register(this.environment.onDidChange(() => this.refresh()));
+    this._register(flags.onDidChangeFlags(() => this.refresh()));
     this._register(toDisposable(() => this.registration?.dispose()));
   }
 
@@ -68,15 +73,19 @@ export class AgentMediaToolsRegistrar extends Service implements IAgentMediaTool
       inspected.identity.environmentId,
       inspected.identity.generation,
     ].join('|');
+    const merged = this.readMediaMode.merged();
     const key = [
       identityKey,
       inspected?.status,
       inspected?.host?.pathClass,
       String(hasEnvironmentFs),
+      String(merged),
     ].join('|');
     if (key === this.registeredKey) return;
     this.registeredKey = key;
     this.registration?.dispose();
+    this.registration = undefined;
+    if (merged) return;
     const workspaceCtx = this.workspaceCtx;
     const skillCatalog = this.skillCatalog;
     const environment = this.environment;

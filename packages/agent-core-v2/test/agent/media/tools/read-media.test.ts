@@ -53,6 +53,7 @@ import type { ISessionWorkspaceContext } from '#/session/workspaceContext/worksp
 import type { WorkspaceConfig } from '#/tool/path-access';
 import { sniffImageDimensions } from '#/agent/media/file-type';
 import { stubAgentContext } from '../../agentContext/stubs';
+import { stubFlag } from '../../../app/flag/stubs';
 import { ProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 const WORKSPACE: WorkspaceConfig = { workspaceDir: '/workspace', additionalDirs: [] };
@@ -955,6 +956,8 @@ describe('AgentMediaToolsRegistrar', () => {
       recordingTelemetry([]),
       new AgentStateService(),
       attachmentStore ?? testMediaStore(),
+      { _serviceBrand: undefined, merged: () => false },
+      stubFlag(),
       undefined,
     );
     const bindModel = (alias: string, caps: ModelCapability | undefined): void => {

@@ -429,7 +429,6 @@ describe('AgentLifecycleService', () => {
       started: false,
       get hasPersistedState() { return loopHasPersistedState; },
       baselineTools: () => [],
-      isReadMediaMerged: () => false,
       data: () => ({
         ...(loopProfileSequence.length > 0 ? loopProfileSequence.shift()! : loopProfile),
         modelCapabilities: UNKNOWN_CAPABILITY,

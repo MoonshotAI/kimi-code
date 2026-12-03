@@ -47,7 +47,6 @@ const WORKSPACE: WorkspaceConfig = { workspaceDir: '/workspace', additionalDirs:
 const skillCatalog = { catalog: { getSkillRoots: () => [] } } as unknown as ISessionSkillCatalog;
 const profile = {
   getModelCapabilities: () => ({ image_in: true, video_in: true }),
-  isReadMediaMerged: () => false,
 } as unknown as IAgentLoopService;
 const toolPolicy = { isToolActive: () => true } as unknown as IAgentToolPolicyService;
 const toolRegistry = { resolve: () => ({}) } as unknown as IAgentToolRegistryService;

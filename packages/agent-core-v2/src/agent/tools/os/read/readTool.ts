@@ -50,6 +50,8 @@ import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
 import { readMediaFileContent } from '#/agent/tools/read-media-file/readMediaFileTool';
+import { IAgentReadMediaModeService } from '#/agent/media/readMediaMode';
+import { mergedReadDescription, MERGED_READ_PARAMETERS } from './mergedDefinition';
 import readDescriptionTemplate from './read.md?raw';
 
 interface LineEndingFlags {
@@ -197,6 +199,8 @@ async function* decodedLines(lines: readonly string[]): AsyncGenerator<string> {
   yield* lines;
 }
 
+const READ_PARAMETERS: Record<string, unknown> = toInputJsonSchema(ReadInputSchema);
+
 function notReadableFileOutput(path: string, mediaMerged: boolean): string {
   return mediaMerged
     ? `"${path}" is not a supported text, image, or video file.`
@@ -216,12 +220,15 @@ export class ReadTool implements IReadTool {
   readonly name = READ_TOOL_NAME;
   get description(): string {
     const limits = resolveReadLimits(this.config);
+    if (this.mediaMerged()) return mergedReadDescription(limits);
     return renderPrompt(readDescriptionTemplate, {
       DEFAULT_MAX_CHARS: limits.defaultMaxChars,
       MAX_CHARS: limits.maxChars,
     });
   }
-  readonly parameters: Record<string, unknown> = toInputJsonSchema(ReadInputSchema);
+  get parameters(): Record<string, unknown> {
+    return this.mediaMerged() ? MERGED_READ_PARAMETERS : READ_PARAMETERS;
+  }
   constructor(
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext,
@@ -238,7 +245,12 @@ export class ReadTool implements IReadTool {
     @ISessionContext private readonly session?: ISessionContext,
     @IAgentScopeContext private readonly agent?: IAgentScopeContext,
     @ITelemetryService private readonly telemetry?: ITelemetryService,
+    @IAgentReadMediaModeService private readonly readMediaMode?: IAgentReadMediaModeService,
   ) {}
+
+  private mediaMerged(): boolean {
+    return this.readMediaMode?.merged() === true;
+  }
 
   private workspaceConfig(view: EnvironmentWorkspaceView): WorkspaceConfig {
     return { workspaceDir: view.workDir, additionalDirs: view.additionalDirs };
@@ -360,7 +372,7 @@ export class ReadTool implements IReadTool {
         return { isError: true, output: `"${args.path}" is not a file.` };
       }
 
-      const merged = this.profile.isReadMediaMerged();
+      const merged = this.mediaMerged();
       const fileType = detectFileType(source.name, header, merged ? 'media' : 'text');
       if (fileType.kind === 'image' || fileType.kind === 'video') {
         const kind = fileType.kind;

@@ -79,7 +79,6 @@ function stubProfileService(capabilities: {
 }): IAgentLoopService {
   return {
     getModelCapabilities: () => capabilities,
-    isReadMediaMerged: () => false,
   } as unknown as IAgentLoopService;
 }
 
@@ -112,13 +111,17 @@ function createReadTool(
     skillCatalog,
     truncation,
     config,
-    {
-      ...profile,
-      isReadMediaMerged: () => mediaMerged,
-    },
+    profile,
     toolPolicy,
     toolRegistry,
     attachmentStore,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { _serviceBrand: undefined, merged: () => mediaMerged },
   );
 }
 

@@ -241,8 +241,8 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
     return [];
   }
 
-  isReadMediaMerged(): boolean {
-    return false;
+  settledTools(): readonly Tool[] | undefined {
+    return undefined;
   }
 
   override getModelCapabilities(): LegacyModelCapability {

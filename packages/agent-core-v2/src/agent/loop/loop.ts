@@ -268,7 +268,7 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   baselineTools(): readonly Tool[];
 
-  isReadMediaMerged(): boolean;
+  settledTools(): readonly Tool[] | undefined;
 
   bindingSnapshot(): ProfileBindingSnapshot;
 

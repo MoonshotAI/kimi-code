@@ -1210,7 +1210,6 @@ describe('truncation pipeline', () => {
       readConfig,
       {
         getModelCapabilities: () => ({ image_in: true, video_in: true }),
-        isReadMediaMerged: () => false,
       } as unknown as IAgentLoopService,
       { isToolActive: () => true } as unknown as IAgentToolPolicyService,
       { resolve: () => ({}) } as unknown as IAgentToolRegistryService,

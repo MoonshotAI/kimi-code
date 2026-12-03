@@ -9,6 +9,7 @@ import { Emitter } from '#/_base/event';
 import { IFlagService } from '#/app/flag/flag';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { READ_MEDIA_MERGED_FLAG_ID } from '#/agent/media/flag';
+import { IAgentReadMediaModeService } from '#/agent/media/readMediaMode';
 import { stubFlag } from '../../app/flag/stubs';
 import {
   InMemoryWireRecordPersistence,
@@ -59,7 +60,7 @@ mergedTest('starts a merged session without ReadMediaFile in wire tools', async 
   expect(baseline.find((tool) => tool.name === 'Read')).toEqual(
     request.view.tools.find((tool) => tool.name === 'Read'),
   );
-  expect(agent.get(IAgentLoopService).isReadMediaMerged()).toBe(true);
+  expect(agent.get(IAgentReadMediaModeService).merged()).toBe(true);
 
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'next' }] });
   expect(await agent.untilTurnEnd()).toContainEqual(completed);
@@ -167,7 +168,7 @@ flippingTest('keeps frozen split tools executable on an OFF to ON flip while rem
     const second = model.requests('main')[1]!;
     expect(second.view.tools).toEqual(first.view.tools);
     expect(second.remindersSinceReply).toEqual([flagChangeReminder('enabled')]);
-    expect(agent.get(IAgentLoopService).isReadMediaMerged()).toBe(false);
+    expect(agent.get(IAgentReadMediaModeService).merged()).toBe(false);
     expect(model.requests('main')[2]!.texts('tool').join('\n')).toContain('Read image file. Mime type: image/png.');
     expect(model.requests('main')[2]!.rawBody).toContain('"type":"image_url"');
 
@@ -214,7 +215,7 @@ flippingTest('keeps frozen merged Read executable on an ON to OFF flip while rem
     const second = model.requests('main')[1]!;
     expect(second.view.tools).toEqual(first.view.tools);
     expect(second.remindersSinceReply).toEqual([flagChangeReminder('disabled')]);
-    expect(agent.get(IAgentLoopService).isReadMediaMerged()).toBe(true);
+    expect(agent.get(IAgentReadMediaModeService).merged()).toBe(true);
     expect(model.requests('main')[2]!.texts('tool').join('\n')).toContain('Read image file. Mime type: image/png.');
     expect(model.requests('main')[2]!.rawBody).toContain('"type":"image_url"');
   } finally {
@@ -263,3 +264,67 @@ flippingTest.for([
     }
   },
 );
+
+mergedTest('reads images with merged Read after a cold resume', async ({ agent, model }) => {
+  agent.configure({ modelCapabilities: visionCapabilities });
+  const tempDir = mkdtempSync(join(tmpdir(), 'read-media-merged-'));
+  const pngPath = join(tempDir, 'sample.png');
+  writeFileSync(pngPath, PNG_BYTES);
+  model.script(say('before resume'));
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'start session' }] });
+  expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+  const resumedAgent = createTestAgent(
+    wireRecordPersistenceServices(new InMemoryWireRecordPersistence(await agent.persistedWireRecords())),
+    permissionModeServices('yolo'),
+    appService(IFlagService, stubFlag()),
+    { model },
+  );
+  try {
+    resumedAgent.configure({ modelCapabilities: visionCapabilities });
+    await resumedAgent.restorePersisted();
+    model.script(call('Read', { path: pngPath }), say('image read'));
+    await resumedAgent.rpc.prompt({ input: [{ type: 'text', text: 'read image' }] });
+    expect(await resumedAgent.untilTurnEnd()).toContainEqual(completed);
+
+    expect(model.requests('main')[1]!.tools).not.toContain('ReadMediaFile');
+    expect(model.requests('main')[2]!.texts('tool').join('\n')).toContain('Read image file. Mime type: image/png.');
+    expect(model.requests('main')[2]!.rawBody).toContain('"type":"image_url"');
+  } finally {
+    await resumedAgent.dispose();
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+const yoloMergedTest = base.extend<TestkitAgentFixtures>(
+  testkitAgentFixtures(
+    permissionModeServices('yolo'),
+    appService(IFlagService, stubFlag((id) => id === READ_MEDIA_MERGED_FLAG_ID)),
+  ),
+);
+
+yoloMergedTest('stops reading media with merged Read once ReadMediaFile is disabled mid-session', async ({ agent, model }) => {
+  agent.configure({ modelCapabilities: visionCapabilities });
+  const tempDir = mkdtempSync(join(tmpdir(), 'read-media-merged-'));
+  const pngPath = join(tempDir, 'sample.png');
+  writeFileSync(pngPath, PNG_BYTES);
+  try {
+    model.script(say('merged'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+    const first = model.requests('main')[0]!;
+    expect(first.tools).not.toContain('ReadMediaFile');
+
+    agent.get(IAgentLoopService).update({ disallowedTools: ['ReadMediaFile'] });
+    model.script(call('Read', { path: pngPath }), say('refused'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'read image' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+    expect(model.requests('main')[1]!.view.tools).toEqual(first.view.tools);
+    const toolText = model.requests('main')[2]!.texts('tool').join('\n');
+    expect(toolText).toContain('is an image file. Only text files can be read.');
+    expect(model.requests('main')[2]!.rawBody).not.toContain('"type":"image_url"');
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
