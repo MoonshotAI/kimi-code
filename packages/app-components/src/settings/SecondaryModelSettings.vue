@@ -42,6 +42,7 @@ const editingDescAlias = ref<string | null>(null);
 const descDraft = ref('');
 let descEditOriginal = '';
 const sectionRef = ref<HTMLElement | null>(null);
+const pickerRef = ref<InstanceType<typeof SecondaryModelPicker> | null>(null);
 
 const ruleEditing = ref(false);
 const ruleDraft = ref('');
@@ -194,6 +195,7 @@ async function onToggleProvider(provider: string): Promise<void> {
       return;
     }
     if (hasGroupDescription(groupIds)) {
+      pickerRef.value?.close();
       const confirmed = await confirm({
         title: t('settings.secondaryModelClearProviderTitle', {
           provider: providerDisplayName(provider, t, providerCatalog.providers),
@@ -263,6 +265,7 @@ function hasUnsavedOrSavedMetadata(): boolean {
 
 async function confirmAndResetPool(): Promise<void> {
   if (hasUnsavedOrSavedMetadata()) {
+    pickerRef.value?.close();
     const confirmed = await confirm({
       title: t('settings.secondaryModelClearPoolTitle'),
       message: t('settings.secondaryModelClearPoolMessage'),
@@ -416,6 +419,7 @@ onBeforeUnmount(() => {
         </span>
         <div v-if="groups.length > 0" class="select-wrap">
           <SecondaryModelPicker
+            ref="pickerRef"
             :summary="summaryText"
             :follow-main="followMain"
             :follow-disabled="followOnly"

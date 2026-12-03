@@ -113,6 +113,8 @@ function toggleMenu(): void {
   else openMenu();
 }
 
+defineExpose({ close: closeMenu });
+
 function activate(id: string): void {
   if (isDisabled(id)) return;
   if (id === FOLLOW_ID) emit('toggleFollow');

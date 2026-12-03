@@ -7,6 +7,7 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import type { AppConfig } from '@moonshot-ai/app-core/api';
 import SecondaryModelSettings from '../src/settings/SecondaryModelSettings.vue';
+import ConfirmDialogHost from '../src/dialogs/ConfirmDialogHost.vue';
 
 let app: App | null = null;
 let host: HTMLDivElement;
@@ -51,7 +52,7 @@ function mount(
     },
   ]);
   app = createApp({
-    render: () =>
+    render: () => [
       h(SecondaryModelSettings, {
         config: config.value,
         defaultModel,
@@ -75,6 +76,8 @@ function mount(
           config.value = value;
         },
       }),
+      h(ConfirmDialogHost),
+    ],
   });
   app.use(createKimiI18n({ locale: 'zh' }));
   app.mount(host);
@@ -372,17 +375,46 @@ describe('SecondaryModelSettings removal and confirmation', () => {
     expect(host.textContent).toContain('子智能体使用与主会话相同的模型');
   });
 
-  it('also prompts when unchecking the last concrete model from the dropdown', async () => {
+  it('closes the dropdown before prompting when unchecking the last concrete model', async () => {
     mount({ defaultModel: 'kimi/k2', models: { 'kimi/k2': '推理' } });
     await openDropdown();
     menuOption('Kimi K2').click();
     await vi.waitFor(() => {
       expect(useConfirmDialog().current.value).not.toBeNull();
     });
+    expect(document.body.querySelector('.sm-picker__menu')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain(
+      '将清除已选模型、模型描述与模型选择规则。',
+    );
+
+    useConfirmDialog().settle(false);
+    await nextTick();
+    expect(updates).toHaveLength(0);
+    expect(document.body.querySelector('.sm-picker__menu')).toBeNull();
+
+    await openDropdown();
+    menuOption('Kimi K2').click();
+    await vi.waitFor(() => {
+      expect(useConfirmDialog().current.value).not.toBeNull();
+    });
+    expect(document.body.querySelector('.sm-picker__menu')).toBeNull();
     useConfirmDialog().settle(true);
     await vi.waitFor(() => {
       expect(updates.at(-1)).toBeNull();
     });
+    expect(document.body.querySelector('.sm-picker__menu')).toBeNull();
+  });
+
+  it('keeps the dropdown open when unchecking the last concrete model without metadata', async () => {
+    mount({ defaultModel: 'kimi/k2' });
+    await openDropdown();
+    menuOption('Kimi K2').click();
+    await nextTick();
+
+    expect(useConfirmDialog().current.value).toBeNull();
+    expect(updates.at(-1)).toBeNull();
+    expect(document.body.querySelector('.sm-picker__menu')).not.toBeNull();
+    expect(menuOption('跟随主模型').disabled).toBe(true);
   });
 });
 
@@ -603,6 +635,7 @@ describe('SecondaryModelSettings provider all-models', () => {
     await vi.waitFor(() => {
       expect(useConfirmDialog().current.value?.title).toBe('移除「Kimi 订阅」的全部模型？');
     });
+    expect(document.body.querySelector('.sm-picker__menu')).toBeNull();
     useConfirmDialog().settle(false);
     await nextTick();
     expect(updates.at(-1)).toEqual({
@@ -611,10 +644,12 @@ describe('SecondaryModelSettings provider all-models', () => {
       models: { 'acme/plain': '备用模型', 'kimi/highspeed': '快速任务' },
     });
 
+    await openDropdown();
     menuOption('全部模型', 0).click();
     await vi.waitFor(() => {
       expect(useConfirmDialog().current.value).not.toBeNull();
     });
+    expect(document.body.querySelector('.sm-picker__menu')).toBeNull();
     useConfirmDialog().settle(true);
     await vi.waitFor(() => {
       expect(updates.at(-1)).toEqual({
@@ -622,6 +657,7 @@ describe('SecondaryModelSettings provider all-models', () => {
         models: { 'acme/plain': '备用模型' },
       });
     });
+    await openDropdown();
     expect(menuOption('Kimi Highspeed').disabled).toBe(false);
     expect(menuOption('Kimi Highspeed').getAttribute('aria-selected')).toBe('false');
     expect(host.querySelectorAll('.sm-model-row .sm-name')).toHaveLength(2);
@@ -720,11 +756,13 @@ describe('SecondaryModelSettings provider all-models confirmation', () => {
     await vi.waitFor(() => {
       expect(useConfirmDialog().current.value).not.toBeNull();
     });
+    expect(document.body.querySelector('.sm-picker__menu')).toBeNull();
     expect(updates).toHaveLength(0);
 
     useConfirmDialog().settle(false);
     await nextTick();
     expect(updates).toHaveLength(0);
+    await openDropdown();
     expect(menuOption('全部模型', 1).getAttribute('aria-selected')).toBe('true');
 
     menuOption('全部模型', 1).click();
