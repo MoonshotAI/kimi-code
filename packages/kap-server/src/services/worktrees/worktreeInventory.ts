@@ -403,7 +403,7 @@ export class WorktreeInventory {
         outcome: 'kept_in_use',
         batch_count: 1,
         delete_branch: deleteBranch,
-        duration_ms: Date.now() - startedAt,
+        duration_ms: 0,
         worktree,
         failureReason: 'in_use',
       });

@@ -76,7 +76,6 @@ export class WorktreeExitController {
   }
 
   async exit(): Promise<void> {
-    const startedAt = Date.now();
     const worktree = sessionWorktree(this.host.state.appState);
     if (worktree === undefined) return this.host.stop();
     if (this.leaving) return;
@@ -89,7 +88,7 @@ export class WorktreeExitController {
           outcome: 'cancelled',
           batch_count: 1,
           delete_branch: false,
-          duration_ms: Date.now() - startedAt,
+          duration_ms: 0,
           worktree_origin: 'product',
         });
         return;
@@ -104,7 +103,7 @@ export class WorktreeExitController {
           outcome: outcome.kind === 'in-use' ? 'kept_in_use' : 'kept',
           batch_count: 1,
           delete_branch: false,
-          duration_ms: Date.now() - startedAt,
+          duration_ms: 0,
           worktree_origin: 'product',
           ...(outcome.kind === 'kept'
             ? {

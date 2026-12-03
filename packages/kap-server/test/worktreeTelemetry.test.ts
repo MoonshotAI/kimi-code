@@ -258,6 +258,7 @@ describe('server-v2 worktree telemetry', () => {
           trigger: 'delete_session',
           outcome: 'kept_in_use',
           batch_count: 1,
+          duration_ms: 0,
           failure_reason: 'in_use',
         }),
       );

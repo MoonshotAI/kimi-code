@@ -183,7 +183,6 @@ export class WorktreePanelController {
   }
 
   private async delete(row: WorktreeRow): Promise<void> {
-    const startedAt = Date.now();
     const { listing, panel } = this;
     if (this.entering || listing === undefined || panel === undefined) return;
     if (this.isPendingDelete(row.worktree.path)) return;
@@ -212,7 +211,7 @@ export class WorktreePanelController {
         outcome: 'kept_in_use',
         batch_count: 1,
         delete_branch: false,
-        duration_ms: Date.now() - startedAt,
+        duration_ms: 0,
         worktree_origin: origin,
         failure_reason: 'in_use',
       });
@@ -229,7 +228,7 @@ export class WorktreePanelController {
           outcome: 'cancelled',
           batch_count: 1,
           delete_branch: false,
-          duration_ms: Date.now() - startedAt,
+          duration_ms: 0,
           worktree_origin: origin,
         });
       }
@@ -242,7 +241,7 @@ export class WorktreePanelController {
         outcome: 'kept',
         batch_count: 1,
         delete_branch: false,
-        duration_ms: Date.now() - startedAt,
+        duration_ms: 0,
         worktree_origin: origin,
         ...removalRiskTelemetry(removal, false),
       });

@@ -2,7 +2,7 @@ import { stripVTControlCharacters } from 'node:util';
 
 import { ErrorCodes, KimiError, type WorktreeRemovalCheck } from '@moonshot-ai/kimi-code-sdk';
 import type { Component, Focusable } from '@moonshot-ai/pi-tui';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   formatWorktreeExit,
@@ -131,7 +131,7 @@ describe('WorktreeExitController', () => {
       outcome: 'kept_in_use',
       batch_count: 1,
       delete_branch: false,
-      duration_ms: expect.any(Number),
+      duration_ms: 0,
       worktree_origin: 'product',
       failure_reason: 'in_use',
     });
@@ -178,6 +178,10 @@ describe('WorktreeExitController', () => {
     host.harness.inspectWorktreeRemoval.mockResolvedValue(
       check({ uncommittedFiles: 3, uniqueCommits: 2 }),
     );
+    vi.useFakeTimers({ toFake: ['Date'], now: 0 });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
 
     const exiting = controller.exit();
     const { text, press } = await dialog();
@@ -186,6 +190,7 @@ describe('WorktreeExitController', () => {
     expect(text).toContain('2 commits exist only in this worktree.');
     expect(text).toMatch(/❯ Keep it\n\s+Delete worktree\n\s+Discards 3 files and 2 commits/);
     expect(text).not.toContain('Delete worktree and branch');
+    vi.setSystemTime(5_000);
     press(ENTER);
     await exiting;
 
@@ -201,7 +206,7 @@ describe('WorktreeExitController', () => {
       outcome: 'kept',
       batch_count: 1,
       delete_branch: false,
-      duration_ms: expect.any(Number),
+      duration_ms: 0,
       worktree_origin: 'product',
       has_uncommitted: true,
       unpushed_commits_bucket: '1-5',
@@ -245,9 +250,15 @@ describe('WorktreeExitController', () => {
 
   it('cancels the exit on Esc and asks again on the next exit', async () => {
     const { host, controller, dialog } = makeHost();
+    vi.useFakeTimers({ toFake: ['Date'], now: 0 });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
 
     const first = controller.exit();
-    (await dialog()).press('x', ESC);
+    const prompt = await dialog();
+    vi.setSystemTime(5_000);
+    prompt.press('x', ESC);
     await first;
 
     expect(host.restoreEditor).toHaveBeenCalledOnce();
@@ -258,7 +269,7 @@ describe('WorktreeExitController', () => {
       outcome: 'cancelled',
       batch_count: 1,
       delete_branch: false,
-      duration_ms: expect.any(Number),
+      duration_ms: 0,
       worktree_origin: 'product',
     });
 

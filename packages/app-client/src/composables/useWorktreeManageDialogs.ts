@@ -82,7 +82,6 @@ const batches = ref<RemovalBatch[]>([]);
 
 let requestSeq = 0;
 let batchSeq = 0;
-let confirmOpenedAt = 0;
 let watching = false;
 let sessionRun: ((deleteBranch: boolean) => Promise<void>) | null = null;
 let sessionCancel: (() => void) | null = null;
@@ -247,7 +246,6 @@ async function requestWorktreeDeletion(paths: readonly string[]): Promise<boolea
   }
   if (gone) void store.load();
   if (targets.length === 0) return false;
-  confirmOpenedAt = Date.now();
   deleteDialog.value = { kind: 'worktrees', phase: 'confirm', targets, deleteBranch: false };
   return true;
 }
@@ -311,7 +309,7 @@ function closeDeleteDialog(): void {
       outcome: 'cancelled',
       batch_count: 1,
       delete_branch: state.deleteBranch && state.branch !== undefined && state.otherSessions === 0,
-      duration_ms: Date.now() - confirmOpenedAt,
+      duration_ms: 0,
       worktree_origin: 'product',
     });
     sessionCancel?.();
@@ -323,7 +321,7 @@ function closeDeleteDialog(): void {
       outcome: 'cancelled',
       batch_count: state.targets.length,
       delete_branch: state.deleteBranch,
-      duration_ms: Date.now() - confirmOpenedAt,
+      duration_ms: 0,
     });
   }
   if (state.phase === 'result') dropBatch(state.batchId);
@@ -374,7 +372,6 @@ async function requestSessionDeletion<T>(
       busy: false,
     };
     if (branch !== undefined) state.branch = branch;
-    confirmOpenedAt = Date.now();
     deleteDialog.value = state;
   });
 }
@@ -388,7 +385,6 @@ const deleteProgress = computed<WorktreeRemovalProgress | null>(() => {
 
 export function resetWorktreeManageDialogs(): void {
   requestSeq += 1;
-  confirmOpenedAt = 0;
   sessionCancel?.();
   answerExistingWorktreeProject('dismiss');
   deleteDialog.value = null;

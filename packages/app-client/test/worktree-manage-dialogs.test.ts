@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { AppWorktree, RemoveWorktreeResult, WorktreeInspection } from '@moonshot-ai/app-core/api';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
@@ -127,8 +127,13 @@ describe('worktree deletion from the management page', () => {
 
   it('passes batch_count on confirmed batch deletion and records cancelled dialogs without server calls', async () => {
     await loadStore([item('a'), item('b')]);
+    vi.useFakeTimers({ toFake: ['Date'], now: 0 });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
 
     await dialogs.requestWorktreeDeletion(['/wt/a', '/wt/b']);
+    vi.setSystemTime(5_000);
     dialogs.closeDeleteDialog();
 
     expect(api.removeWorktree).not.toHaveBeenCalled();
@@ -137,7 +142,7 @@ describe('worktree deletion from the management page', () => {
       outcome: 'cancelled',
       batch_count: 2,
       delete_branch: false,
-      duration_ms: expect.any(Number),
+      duration_ms: 0,
     });
 
     await dialogs.requestWorktreeDeletion(['/wt/a', '/wt/b']);
@@ -306,6 +311,27 @@ describe('worktree session deletion', () => {
 
     expect(dialogs.deleteDialog.value).toMatchObject({ kind: 'session', branch: 'kimi/renamed' });
     dialogs.closeDeleteDialog();
+  });
+
+  it('records a cancelled session deletion without counting the time the dialog stayed open', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 0 });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+
+    void dialogs.requestSessionDeletion({ sessionId: 's1', title: 'One', path: '/wt/a', branch: 'kimi/a' }, vi.fn());
+    await waitFor(() => expect(dialogs.deleteDialog.value).not.toBeNull());
+    vi.setSystemTime(5_000);
+    dialogs.closeDeleteDialog();
+
+    expect(trackMock).toHaveBeenCalledExactlyOnceWith('worktree_remove_finished', {
+      trigger: 'delete_session',
+      outcome: 'cancelled',
+      batch_count: 1,
+      delete_branch: false,
+      duration_ms: 0,
+      worktree_origin: 'product',
+    });
   });
 
   it('names no branch when the checkout is detached, even if the session recorded one', async () => {

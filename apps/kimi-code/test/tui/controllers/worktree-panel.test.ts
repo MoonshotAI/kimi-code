@@ -1,7 +1,7 @@
 import type { KimiWorktree, WorktreeListing, WorktreeRemovalCheck } from '@moonshot-ai/kimi-code-sdk';
 import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk';
 import type { Component, Focusable } from '@moonshot-ai/pi-tui';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { WorktreePanelController, type WorktreePanelHost } from '#/tui/controllers/worktree-panel';
 
@@ -109,6 +109,7 @@ describe('WorktreePanelController telemetry', () => {
       outcome: 'kept_in_use',
       batch_count: 1,
       delete_branch: false,
+      duration_ms: 0,
       worktree_origin: 'product',
       failure_reason: 'in_use',
     });
@@ -116,6 +117,10 @@ describe('WorktreePanelController telemetry', () => {
 
   it('reports cancelled when the delete confirmation is displaced', async () => {
     const { host, controller, panel, displace } = makeHost();
+    vi.useFakeTimers({ toFake: ['Date'], now: 0 });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     await controller.open();
 
     const list = await panel();
@@ -124,6 +129,7 @@ describe('WorktreePanelController telemetry', () => {
     await vi.waitFor(async () => {
       expect(await panel()).not.toBe(list);
     });
+    vi.setSystemTime(5_000);
     displace();
     await vi.waitFor(() => expect(removalCalls(host)).toHaveLength(1));
 
@@ -132,12 +138,17 @@ describe('WorktreePanelController telemetry', () => {
       outcome: 'cancelled',
       batch_count: 1,
       delete_branch: false,
+      duration_ms: 0,
       worktree_origin: 'product',
     });
   });
 
   it('reports kept with bucketed unpushed commits and no branch or path names', async () => {
     const { host, controller, panel } = makeHost();
+    vi.useFakeTimers({ toFake: ['Date'], now: 0 });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     await controller.open();
 
     const list = await panel();
@@ -148,6 +159,7 @@ describe('WorktreePanelController telemetry', () => {
       expect(current).not.toBe(list);
       return current;
     });
+    vi.setSystemTime(5_000);
     confirm.handleInput?.(ENTER);
     await vi.waitFor(() => expect(removalCalls(host)).toHaveLength(1));
 
@@ -156,6 +168,7 @@ describe('WorktreePanelController telemetry', () => {
       outcome: 'kept',
       batch_count: 1,
       delete_branch: false,
+      duration_ms: 0,
       worktree_origin: 'product',
       has_uncommitted: true,
       unpushed_commits_bucket: '6-20',
