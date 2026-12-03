@@ -201,7 +201,7 @@ await test('isUnreadConfig picks out every oxlint config other than the root one
 await test('main passes a repository that matches its baseline and fails on enforced findings, new frozen findings and configs that weaken the gate', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'ratchet-main-'));
   const backend = process.env.OXLINT_TSGOLINT_PATH;
-  process.env.OXLINT_TSGOLINT_PATH = join(BIN, 'tsgolint');
+  process.env.OXLINT_TSGOLINT_PATH = join(BIN, 'tsrs-lint');
   t.after(() => {
     rmSync(root, { recursive: true, force: true });
     if (backend === undefined) delete process.env.OXLINT_TSGOLINT_PATH;
