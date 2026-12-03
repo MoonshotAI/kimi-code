@@ -41,6 +41,11 @@
       "why": "AGENTS.md rules out sleep- and timeout-based synchronization in tests; this check freezes the existing fixed waits per test file so new code waits for a signal instead."
     },
     {
+      "run": "node scripts/checks/cache-check-optouts.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "Every engine test compares its requests with those of an agent resumed from its wire records, so a resume that breaks the prompt cache fails a test. Each skipResumeCheck() or expectResumeBreak() is a test where such a break goes unnoticed; this check freezes them per test file so a new one is deliberate and visible in review."
+    },
+    {
       "run": "node scripts/checks/legacy-e2e.mjs",
       "in": "package.json#scripts.lint",
       "why": "The old Desktop and TUI E2E directories no longer run on pull requests or main; this check freezes their test cases per file so a new case lands in tests/e2e, where it runs, instead of looking like coverage that nothing executes."
