@@ -124,6 +124,28 @@ describe('ChatPane with the transcript list', () => {
     expect(blocks.some(key => key?.startsWith('text-'))).toBe(true);
   });
 
+  it('renders the assistant reply action and status slots beside the timestamp', async () => {
+    app = createApp({
+      setup() {
+        return () => h('div', [
+          h(ChatPane, { turns, sessionId: 's1', windowHistory: true, historyState: new Map() }, {
+            'assistant-reply-actions': () => h('span', { class: 'test-reply-action' }, 'action'),
+            'assistant-reply-status': () => h('span', { class: 'test-reply-status' }, 'status'),
+          }),
+        ]);
+      },
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await nextTick();
+    await nextTick();
+
+    const action = host.querySelector<HTMLElement>('.a-reply-actions .test-reply-action')!;
+    const status = host.querySelector<HTMLElement>('.test-reply-status')!;
+    expect(action.textContent).toBe('action');
+    expect(status.textContent).toBe('status');
+  });
+
   it('holds the clicked fold header through the scroll controller', async () => {
     mount(true);
     await nextTick();

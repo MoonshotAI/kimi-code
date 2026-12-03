@@ -3125,6 +3125,7 @@ function openPr(url: string): void {
       :right-panel-open="panel.panelVisible.value"
       :main-view="mainView"
       :session-id="activeSessionId"
+      :supports-reply-feedback="signedIn"
       :status="status"
       :plan-mode="planMode"
       :pending-question-actions="pendingQuestionActions"

@@ -107,6 +107,11 @@ onUnmounted(() => {
   }
 });
 
+defineSlots<{
+  'assistant-reply-actions'?: (props: { turn: ChatTurn | undefined }) => unknown;
+  'assistant-reply-status'?: (props: { turn: ChatTurn | undefined }) => unknown;
+}>();
+
 const props = withDefaults(
   defineProps<{
     turns: ChatTurn[];
@@ -962,6 +967,10 @@ function assistantRunHasOutput(index: number): boolean {
   return assistantRunEndingAt(index).some(turnHasOutput);
 }
 
+function assistantRunFinalTurn(index: number): ChatTurn | undefined {
+  return assistantRunEndingAt(index).at(-1);
+}
+
 function finalSummaryText(): string {
   for (let i = props.turns.length - 1; i >= 0; i -= 1) {
     if (props.turns[i]?.role === 'assistant') return assistantRunFinalText(i);
@@ -1575,7 +1584,11 @@ function streamingTailIndex(turn: ChatTurn): number | null {
               <Icon name="git-fork" size="sm" />
             </button>
             </Tooltip>
+            <div v-if="$slots['assistant-reply-actions']" class="a-reply-actions">
+              <slot name="assistant-reply-actions" :turn="assistantRunFinalTurn(ti)" />
+            </div>
             <span v-if="turnTimeLabel(turn)" class="a-time">{{ turnTimeLabel(turn) }}</span>
+            <slot v-if="$slots['assistant-reply-status']" name="assistant-reply-status" :turn="assistantRunFinalTurn(ti)" />
           </div>
           <Transition name="sr-fade">
             <SessionRatingRow
@@ -2230,6 +2243,14 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.a-msg-meta:has(> .a-reply-actions > *) {
+  gap: 2px;
+}
+.a-reply-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 .chat > .sr-tailrow {
   margin-top: 6px;

@@ -11,6 +11,9 @@ import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '@moonshot-ai/app
 import { hostsStore } from '@moonshot-ai/app-client/stores';
 import { isWideTableLayoutActive, useWideTableToc } from '@moonshot-ai/app-components';
 import { ErrorBoundary } from '@moonshot-ai/app-components';
+import TurnFeedbackActions from '../feedback/TurnFeedbackActions.vue';
+import TurnFeedbackStatus from '../feedback/TurnFeedbackStatus.vue';
+import { feedbackTurnTarget } from '../../composables/useDesktopFeedback';
 import ChatHeader from './ChatHeader.vue';
 import ViewToggles from './ViewToggles.vue';
 import { Composer } from '@moonshot-ai/app-components';
@@ -53,6 +56,7 @@ const { t } = useI18n();
 
 const props = defineProps<{
   sessionId?: string;
+  supportsReplyFeedback?: boolean;
   status: ConversationStatus;
   planMode?: boolean;
   pendingQuestionActions?: Record<string, 'answer' | 'dismiss'>;
@@ -1045,7 +1049,14 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
               @edit-queued="handleEditQueued"
               @reorder-queue="handleReorderQueue"
               @steer-queued="emit('steerQueued', $event)"
-            />
+            >
+              <template v-if="supportsReplyFeedback" #assistant-reply-actions="{ turn }">
+                <TurnFeedbackActions :target="feedbackTurnTarget(sessionId, turn)" />
+              </template>
+              <template v-if="supportsReplyFeedback" #assistant-reply-status="{ turn }">
+                <TurnFeedbackStatus :target="feedbackTurnTarget(sessionId, turn)" />
+              </template>
+            </ChatPane>
             </ErrorBoundary>
           </template>
         </div>
