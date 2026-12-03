@@ -167,7 +167,11 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
       if (sizesPending.value) return load();
       return Promise.resolve(true);
     }
-    return listInFlight ?? load();
+    if (listInFlight !== undefined) {
+      sizeBackfillEnabled = true;
+      return listInFlight;
+    }
+    return load();
   }
 
   async function checkDiskUsageReminder(): Promise<number | null> {

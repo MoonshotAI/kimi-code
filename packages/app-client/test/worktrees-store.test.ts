@@ -214,6 +214,28 @@ describe('worktree list', () => {
     expect(api.listWorktrees).toHaveBeenCalledTimes(3);
     expect(api.listWorktrees).toHaveBeenLastCalledWith(undefined);
   });
+
+  it('re-enables size backfill when a reminder check shares an in-flight initial load', async () => {
+    vi.useFakeTimers();
+    const pending = Promise.withResolvers<WorktreeList>();
+    api.listWorktrees.mockReturnValueOnce(pending.promise);
+    const store = freshStore();
+
+    const loading = store.load();
+    store.stopSizeBackfill();
+    const reminder = store.checkDiskUsageReminder();
+    pending.resolve({ items: [item('a', { sizeBytes: undefined, sizeStatus: 'pending' })] });
+    await loading;
+    expect(await reminder).toBeNull();
+
+    api.listWorktrees.mockResolvedValue({
+      items: [item('a', { sizeBytes: 6 * GB, sizeStatus: 'ready' })],
+      totalSizeBytes: 6 * GB,
+    });
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+    expect(await store.checkDiskUsageReminder()).toBe(6 * GB);
+  });
 });
 
 describe('worktree removal queue', () => {

@@ -276,10 +276,13 @@ export class WorktreeInventory {
     return before.some((stamp, index) => current[index] !== stamp);
   }
 
-  private known(force = false): Promise<readonly KnownWorktree[]> {
+  private async known(force = false): Promise<readonly KnownWorktree[]> {
     const now = Date.now();
     if (!force && this.knownCache !== undefined && this.knownCache.expiresAt > now) {
-      return Promise.resolve(this.knownCache.value);
+      return this.knownCache.value;
+    }
+    if (force && this.knownFlight !== undefined) {
+      await this.knownFlight.catch(() => undefined);
     }
     if (this.knownFlight !== undefined) return this.knownFlight;
     const flight = this.scanKnown()

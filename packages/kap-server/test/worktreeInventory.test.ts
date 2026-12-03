@@ -229,6 +229,63 @@ describe('server-v2 worktree inventory', () => {
     expect(repoCalls()).toBe(2);
   });
 
+  it('rescans known worktrees for forced reads that meet an older in-flight scan', async () => {
+    const { root } = await project('scan-race');
+    const existing = join(fixture.scratch, 'scan-existing');
+    const added = join(fixture.scratch, 'scan-added');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'existing', existing);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const originalList = service.list.bind(service);
+    const listingCaptured = withResolvers();
+    const releaseScan = withResolvers();
+    let holdNext = true;
+    const listSpy = vi.spyOn(service, 'list').mockImplementation(async (cwd) => {
+      const listing = await originalList(cwd);
+      if (holdNext && cwd === root) {
+        holdNext = false;
+        listingCaptured.resolve();
+        await releaseScan.promise;
+      }
+      return listing;
+    });
+    const inventoryProto = WorktreeInventory.prototype as unknown as {
+      known(force?: boolean): Promise<readonly unknown[]>;
+    };
+    const originalKnown = inventoryProto.known;
+    const forcedEntered = withResolvers();
+    const knownSpy = vi.spyOn(inventoryProto, 'known').mockImplementation(function (
+      this: WorktreeInventory,
+      force = false,
+    ) {
+      if (force) forcedEntered.resolve();
+      return originalKnown.call(this, force);
+    });
+    const realNow = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 120_000);
+    onTestFinished(() => {
+      releaseScan.resolve();
+      clock.mockRestore();
+      listSpy.mockRestore();
+      knownSpy.mockRestore();
+    });
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+
+    const normalList = listWorktrees();
+    await listingCaptured.promise;
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'added', added);
+    const forcedList = listWorktrees('?refresh=sizes');
+    await forcedEntered.promise;
+    releaseScan.resolve();
+
+    expect((await normalList).items.filter((item) => item.repo_root === root).map((item) => item.path)).toEqual([
+      existing,
+    ]);
+    const forcedPaths = (await forcedList).items.filter((item) => item.repo_root === root).map((item) => item.path);
+    expect(forcedPaths).toEqual([existing, added].toSorted());
+    expect(repoCalls()).toBe(2);
+  });
+
   it('lists worktrees of an independent bare repository from its registered linked checkout', async () => {
     const source = await createRepo('bare-source');
     const bare = join(fixture.scratch, 'bare-source.git');
