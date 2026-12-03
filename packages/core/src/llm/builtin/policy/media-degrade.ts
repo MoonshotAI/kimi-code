@@ -13,6 +13,7 @@ import type {
   LlmRecoveryEntry,
   LlmRequestRewrite,
 } from '#/llm/policy/recovery';
+import { isRequestTooLargeStatusError } from '#/llm/protocol/rules/status';
 import type { LlmErrorMessage } from '#/llm/response';
 import { sha256Hex } from '#/utils/hash';
 
@@ -147,6 +148,8 @@ const NON_MEDIA_MODEL_STATUS_MESSAGE_PATTERN =
   /\bmodel\b[\s\S]*\b(?:not found|does not exist|unsupported|invalid|no access|not supported|deprecated)|\b(?:invalid|unsupported)\s+model\b/i;
 const NON_MEDIA_AUTH_MESSAGE_PATTERN =
   /\b(?:invalid|incorrect|missing|expired|revoked)[\s_-]*(?:api[\s_-]?key|access[\s_-]?token|bearer[\s_-]?token|token|credential)s?\b|\b(?:authentication|authorization)[\s_-]*(?:failed|error|required|missing)\b|\b(?:unauthenticated|unauthorized|forbidden|permission denied|access denied)\b|\b(?:insufficient[\s_-]*(?:quota|balance)|quota[\s_-]*exceeded|exceeded[\s\S]*\bquota)\b/i;
+const NON_MEDIA_RATE_LIMIT_MESSAGE_PATTERN =
+  /\brate[\s_-]?limit(?:ing|ed)?\b|\btoo many requests\b|\brequests per (?:second|minute|hour|day)\b/i;
 const UNSUPPORTED_PARAMETER_MESSAGE_PATTERN = /\bunsupported\s+(?:sampling|parameter|option|field)\b/i;
 const MEDIA_FIELD_PATTERN =
   /\b(?:image|video|audio|media|file)(?:_url|_data|s)?\b|\b(?:inline_data|input_image|input_audio|input_video)\b/i;
@@ -156,6 +159,10 @@ const NON_MEDIA_BAD_REQUEST_CODES = new Set([
   'invalid_model',
   'invalid_api_key',
   'insufficient_quota',
+  'rate_limit',
+  'rate_limit_error',
+  'rate_limit_exceeded',
+  'too_many_requests',
 ]);
 
 function namesMediaField(message: string, rawError?: unknown): boolean {
@@ -167,13 +174,24 @@ function namesMediaField(message: string, rawError?: unknown): boolean {
   return typeof param === 'string' && MEDIA_FIELD_PATTERN.test(param);
 }
 
+function isMediaSizeBadRequest(error: LlmErrorMessage): boolean {
+  return (
+    error.kind === 'request_too_large' ||
+    (error.kind === 'status' &&
+      error.statusCode === 400 &&
+      isRequestTooLargeStatusError(413, error.message))
+  );
+}
+
 export function isGenericMediaBadRequest(error: LlmErrorMessage, rawError?: unknown): boolean {
   if (error.kind !== 'status' || error.statusCode !== 400 || error.retryable) return false;
+  if (isMediaSizeBadRequest(error)) return false;
   if (
     (NON_MEDIA_BAD_REQUEST_MESSAGE_PATTERNS.some((pattern) => pattern.test(error.message)) ||
       UNSUPPORTED_PARAMETER_MESSAGE_PATTERN.test(error.message) ||
       NON_MEDIA_MODEL_STATUS_MESSAGE_PATTERN.test(error.message) ||
-      NON_MEDIA_AUTH_MESSAGE_PATTERN.test(error.message)) &&
+      NON_MEDIA_AUTH_MESSAGE_PATTERN.test(error.message) ||
+      NON_MEDIA_RATE_LIMIT_MESSAGE_PATTERN.test(error.message)) &&
     !namesMediaField(error.message, rawError)
   ) {
     return false;
@@ -268,8 +286,9 @@ export function createMediaDegradeRecovery(): LlmRecovery {
         error.kind === 'image_format' ||
         ((error.kind === 'provider' || error.kind === 'syntax') &&
           IMAGE_FORMAT_PROVIDER_MESSAGE_PATTERNS.some((pattern) => pattern.test(error.message)));
-      const genericBadRequest = isGenericMediaBadRequest(error, rawError);
-      if (error.kind !== 'request_too_large' && !imageFormat && !genericBadRequest) return undefined;
+      const requestTooLarge = isMediaSizeBadRequest(error);
+      const genericBadRequest = !requestTooLarge && isGenericMediaBadRequest(error, rawError);
+      if (!requestTooLarge && !imageFormat && !genericBadRequest) return undefined;
       const messages = request.content.messages;
       const stripped = appliedRecoveries.some(
         (recovery) => recovery.strategy === MEDIA_RECOVERY_ID && recovery.action === 'stripped',
@@ -278,7 +297,7 @@ export function createMediaDegradeRecovery(): LlmRecovery {
         if (stripped) return undefined;
         return stripEntry(messages, false);
       }
-      if (error.kind === 'request_too_large' && !stripped) {
+      if (requestTooLarge && !stripped) {
         const degraded = degradeEntry(messages);
         if (degraded !== undefined) return degraded;
       }

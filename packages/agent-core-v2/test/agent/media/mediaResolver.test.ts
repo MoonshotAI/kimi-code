@@ -2701,6 +2701,97 @@ describe('AgentMediaResolverService restored and rejected media', () => {
     expect(firstPart(scoped)).toEqual({ type: 'text', text: mediaPlaceholderText('image', 'stripped') });
   });
 
+  it('disables persistent upload caches and cross-account reuse while credential resolution fails', async () => {
+    const blobs = blobStore();
+    const imageRef = await plantBlob(blobs, PNG_BYTES, 'image/png');
+    const videoRef = await plantBlob(blobs, MP4_MAGIC_BYTES, 'video/mp4');
+    const flakyCredentials = (apiKey: string): LlmCredentialProvider => {
+      let calls = 0;
+      return {
+        resolve: async () => {
+          calls += 1;
+          if (calls === 2) throw new Error('temporary credential outage');
+          return { apiKey };
+        },
+      };
+    };
+    const uploadA = vi.fn(async (): Promise<ImageURLPart> => msImagePart('img-account-a'));
+    const resA = requester({
+      credentialProvider: flakyCredentials('sk-account-a'),
+      uploadImage: uploadA,
+    });
+    const outA = await resolveMedia(serviceWith(blobs), [imageMessage(imageRef)], resA);
+    expect(firstPart(outA)).toEqual(msImagePart('img-account-a'));
+    expect(uploadA).toHaveBeenCalledTimes(1);
+    expect(await blobs.list('image-upload-cache')).toEqual([]);
+
+    const uploadB = vi.fn(async (): Promise<ImageURLPart> => msImagePart('img-account-b'));
+    const resB = requester({
+      credentialProvider: flakyCredentials('sk-account-b'),
+      uploadImage: uploadB,
+    });
+    const outB = await resolveMedia(serviceWith(blobs), [imageMessage(imageRef)], resB);
+    expect(firstPart(outB)).toEqual(msImagePart('img-account-b'));
+    expect(uploadB).toHaveBeenCalledTimes(1);
+    expect(await blobs.list('image-upload-cache')).toEqual([]);
+
+    const videoUploadA = vi.fn(async (): Promise<VideoURLPart> => msPart('vid-account-a'));
+    const videoA = requester({ credentialProvider: flakyCredentials('sk-account-a'), uploadVideo: videoUploadA });
+    expect(firstPart(await resolveMedia(serviceWith(blobs), [videoMessage(videoRef)], videoA))).toEqual(msPart('vid-account-a'));
+    const videoUploadB = vi.fn(async (): Promise<VideoURLPart> => msPart('vid-account-b'));
+    const videoB = requester({ credentialProvider: flakyCredentials('sk-account-b'), uploadVideo: videoUploadB });
+    expect(firstPart(await resolveMedia(serviceWith(blobs), [videoMessage(videoRef)], videoB))).toEqual(msPart('vid-account-b'));
+    expect(videoUploadB).toHaveBeenCalledTimes(1);
+    expect(await blobs.list('video-upload-cache')).toEqual([]);
+  });
+
+  it('does not reuse a non-inline video placeholder across models with inline video support', async () => {
+    const blobs = blobStore();
+    const ref = await plantBlob(blobs, MP4_MAGIC_BYTES, 'video/mp4');
+    const service = serviceWith(blobs);
+
+    const noInline = await resolveMedia(service, [videoMessage(ref)], requester({ protocol: 'openai' }));
+    expect(firstPart(noInline)).toEqual({ type: 'text', text: VIDEO_UNAVAILABLE_TEXT });
+
+    const withInline = await resolveMedia(service, [videoMessage(ref)], requester({ protocol: 'anthropic' }));
+    expect(firstPart(withInline)).toEqual({
+      type: 'video_url',
+      videoUrl: { url: `data:video/mp4;base64,${MP4_MAGIC_BYTES.toString('base64')}` },
+    });
+  });
+
+  it('does not persist rejection markers when a gateway reports request-too-large as HTTP 400', async () => {
+    const blobs = blobStore();
+    const service = serviceWith(blobs);
+    const observer = createRequestObserver(service);
+    const resolution = requester({});
+    const messages = [imageMessage(PNG_DATA_URL)];
+    const request = resolution.requester.request({
+      attributes: { modelAlias: 'stub' },
+      content: { messages },
+    });
+    const persistSpy = vi.spyOn(service, 'persistRejectedMedia');
+    const observation = observer.start(request);
+    observation.event({
+      type: 'llm.retry',
+      reason: 'recovery',
+      strategy: 'media-degrade',
+      action: 'stripped',
+      error: { kind: 'status', statusCode: 400, message: 'request body too large', retryable: false, requestId: null, retryAfterMs: null, headers: null },
+    });
+    observation.settle(
+      {
+        type: 'done',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }], toolCalls: [] },
+        usage: emptyUsage(),
+      },
+      new AbortController().signal,
+    );
+    expect(persistSpy).not.toHaveBeenCalled();
+    const next = await resolveMedia(serviceWith(blobs), messages, resolution);
+    expect(firstPart(next)).toEqual({ type: 'image_url', imageUrl: { url: PNG_DATA_URL } });
+  });
+
   it('persists multi-media generic-400 rejections as a cohort without blacklisting individual siblings', async () => {
     const blobs = blobStore();
     const resolution = requester({});

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { abortable } from '#/_base/utils/abort';
@@ -116,6 +116,7 @@ type BudgetMediaKind = ResolvedMediaKind | 'audio';
 interface UploadCoords {
   readonly scope: string;
   readonly cacheKey: string;
+  readonly persistent: boolean;
 }
 
 function inlineOnlyUploadKey(coords: UploadCoords): string {
@@ -640,6 +641,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     if (this.inlineOnlyUploads.has(key) || this.tentativeInlineOnlyUploads.get(signal)?.has(key) === true) {
       return true;
     }
+    if (!coords.persistent) return false;
     const inlineOnly = await this.blobs.has(coords.scope, inlineOnlyUploadBlobKey(coords.cacheKey)).catch(() => false);
     if (inlineOnly) this.inlineOnlyUploads.add(key);
     return inlineOnly;
@@ -648,6 +650,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   private async markUploadInlineOnly(coords: UploadCoords): Promise<void> {
     this.inlineOnlyUploads.add(inlineOnlyUploadKey(coords));
     this.resolved.delete(coords.cacheKey);
+    if (!coords.persistent) return;
     await this.trackWrite(
       this.blobs.put(coords.scope, inlineOnlyUploadBlobKey(coords.cacheKey), new Uint8Array([1]))
         .catch(() => undefined),
@@ -732,9 +735,11 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       if (memoed !== undefined) return memoed;
       return this.resolveImageUncached(ref, label, model, request, inlineKey, undefined, support, signal);
     }
+    const accountHash = await accountHashFor(model);
     const coords: UploadCoords = {
       scope: IMAGE_CACHE_SCOPE,
-      cacheKey: `${inlineKey}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${await accountHashFor(model)}`,
+      cacheKey: `${inlineKey}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${accountHash ?? randomUUID()}`,
+      persistent: accountHash !== undefined,
     };
     if (await this.isUploadInlineOnly(coords, signal)) {
       const memoed = this.memoedImage(inlineKey, model.providerType, support);
@@ -745,7 +750,9 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     if (memoed?.type === 'image_url' && mediaAcceptsSource(support, memoed)) {
       return this.trackUploadedMedia(coords, memoed);
     }
-    const cachedLlmFileId = await this.readCachedUpload(coords.scope, coords.cacheKey);
+    const cachedLlmFileId = coords.persistent
+      ? await this.readCachedUpload(coords.scope, coords.cacheKey)
+      : undefined;
     if (cachedLlmFileId !== undefined) {
       const part: ContentPart = {
         type: 'image_url',
@@ -845,7 +852,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       }
       if (await this.isUploadInlineOnly(upload.coords, signal)) return undefined;
       const llmFileId = mediaFileIdOf(uploaded) ?? msFileIdFromUrl(mediaUrlOf(uploaded));
-      if (llmFileId !== undefined) {
+      if (llmFileId !== undefined && upload.coords.persistent) {
         await this.writeCachedUpload(upload.coords.scope, upload.coords.cacheKey, llmFileId);
       }
       return this.trackUploadedMedia(upload.coords, uploaded);
@@ -911,11 +918,13 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     if ('unsupported' in check) return check.unsupported;
     const { support, model, providerKey, uploadSupported } = check;
     const uploadable = uploadSupported && supportsLlmUpload(request, 'video');
+    const accountHash = uploadable ? await accountHashFor(model) : undefined;
     const coords: UploadCoords = {
       scope: VIDEO_CACHE_SCOPE,
       cacheKey: uploadable
-        ? `${ref.fileId}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${await accountHashFor(model)}`
-        : `${ref.fileId}\0${providerKey}`,
+        ? `${ref.fileId}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${accountHash ?? randomUUID()}`
+        : `${ref.fileId}\0${providerKey}\0${model.protocol}\0${support.sources.join(',')}`,
+      persistent: uploadable && accountHash !== undefined,
     };
     const uploadCache = uploadable && !(await this.isUploadInlineOnly(coords, signal));
 
@@ -951,7 +960,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     signal: AbortSignal | undefined,
     uploadCache: boolean,
   ): Promise<{ part: ContentPart; memoize: boolean }> {
-    if (uploadCache) {
+    if (uploadCache && coords.persistent) {
       const cachedLlmFileId = await this.readCachedUpload(coords.scope, coords.cacheKey);
       if (cachedLlmFileId !== undefined) {
         const part: ContentPart = {
@@ -993,7 +1002,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     if (uploader === undefined) {
       return {
         part: inlineSupported ? inlineVideoPart(bytes, mimeType) : videoTag(label),
-        memoize: true,
+        memoize: inlineSupported,
       };
     }
 
@@ -1015,7 +1024,9 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         };
       }
       const llmFileId = mediaFileIdOf(uploaded) ?? msFileIdFromUrl(mediaUrlOf(uploaded));
-      if (llmFileId !== undefined) await this.writeCachedUpload(coords.scope, coords.cacheKey, llmFileId);
+      if (llmFileId !== undefined && coords.persistent) {
+        await this.writeCachedUpload(coords.scope, coords.cacheKey, llmFileId);
+      }
       return { part: this.trackUploadedMedia(coords, uploaded), memoize: true };
     } catch (error) {
       if (signal?.aborted) throw error;

@@ -374,6 +374,9 @@ describe('LLM retry boundaries', () => {
     { status: 400, message: 'permission denied', type: 'invalid_request_error' },
     { status: 400, message: 'insufficient quota', type: 'invalid_request_error' },
     { status: 400, message: 'You exceeded your current quota, please check your plan and billing details.', type: 'invalid_request_error' },
+    { status: 400, message: 'rate limit exceeded', type: 'invalid_request_error' },
+    { status: 400, message: 'Too many requests, please slow down', type: 'invalid_request_error' },
+    { status: 400, message: 'Invalid request Error', type: 'invalid_request_error', code: 'rate_limit_exceeded' },
   ])('keeps media untouched on $status $message', async ({ status, message, type, ...rest }) => {
     server().llm.on(
       { predicate: () => true },
@@ -522,6 +525,58 @@ describe('LLM retry boundaries', () => {
     expect(isGenericMediaBadRequest(recovery.error)).toBe(false);
     expect(isGenericMediaBadRequest(recovery.error, { error: recovery.providerError })).toBe(true);
     expect(() => JSON.stringify(result.events)).not.toThrow();
+  });
+
+  it.each([
+    'request body too large',
+    'payload too large',
+    'content too large',
+  ])('routes HTTP 400 "%s" through size degradation instead of generic media rejection', async (message) => {
+    let sends = 0;
+    server().llm.on(
+      { predicate: () => true },
+      () => sends++ === 0
+        ? rawMockResponse('openai-chat', {
+            status: 400,
+            json: { error: { message, type: 'invalid_request_error' } },
+          })
+        : rawMockResponse('openai-chat', {
+            sse: { events: [openAIChunk({ content: 'recovered' }, { finishReason: 'stop' })] },
+          }),
+    );
+
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule({
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'image_url', imageUrl: { url: 'data:image/png;base64,OLDER' } },
+            { type: 'image_url', imageUrl: { url: 'data:image/png;base64,RECENT1' } },
+            { type: 'image_url', imageUrl: { url: 'data:image/png;base64,RECENT2' } },
+          ],
+        }],
+      }),
+      endpoint: aimockEndpoint(server().url),
+      policy: {
+        retry: { maxAttemptsPerStep: 1 },
+        recoveries: [createMediaDegradeRecovery()],
+      },
+    });
+
+    expect(result.outcome.type).toBe('done');
+    const requests = server().llm.getRequests();
+    expect(requests).toHaveLength(2);
+    const resent = JSON.stringify(requests[1]?.body);
+    expect(resent).not.toContain('data:image/png;base64,OLDER');
+    expect(resent).toContain('data:image/png;base64,RECENT1');
+    expect(resent).toContain('data:image/png;base64,RECENT2');
+    expect(resent).not.toContain('[image omitted for provider compatibility');
+    const recovery = result.events.find((event) => event.type === 'llm.retry' && event.reason === 'recovery');
+    if (recovery?.type !== 'llm.retry' || recovery.reason !== 'recovery') {
+      throw new Error('expected a recovery retry event');
+    }
+    expect(recovery.action).toBe('degraded');
+    expect(isGenericMediaBadRequest(recovery.error, { error: recovery.providerError })).toBe(false);
   });
 
   it('as a user, I want oversized requests to drop only older media and send the degraded placeholder text', async () => {
