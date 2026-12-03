@@ -1,8 +1,9 @@
 import type { ChatTurn, TaskNotification, TurnBlock } from '@moonshot-ai/app-core/client/types';
 import type { ConversationRequestDebug } from '@moonshot-ai/app-core/conversation';
-import { BROWSER_TOOL_NAME, isNotifyUserTool, normalizeToolName } from '@moonshot-ai/app-core/lib';
+import { isNotifyUserTool, isReadMediaTool, normalizeToolName } from '@moonshot-ai/app-core/lib';
 import { stripAttachmentLinks } from '@moonshot-ai/app-composer/model';
 import { skillActivationsBubbleText } from '@moonshot-ai/app-composer/features/mention';
+import { imageSources } from '@moonshot-ai/app-markdown/lib/imageSources';
 
 export function userTurnDisplayText(turn: ChatTurn): string {
   if (turn.skillActivations && turn.skillActivations.length > 0) {
@@ -130,8 +131,7 @@ export type AssistantRenderBlock =
   | { kind: 'notification'; items: TaskNotification[]; sourceIndex: number };
 
 export function rendersToolCard(block: Extract<TurnBlock, { kind: 'tool' }>): boolean {
-  if (block.tool.name === BROWSER_TOOL_NAME) return true;
-  return !(block.tool.status === 'ok' && block.tool.media);
+  return !(block.tool.status === 'ok' && block.tool.media && isReadMediaTool(block.tool.name));
 }
 
 export function rendersProgressRow(block: Extract<TurnBlock, { kind: 'tool' }>, notifyUserEnabled = true): boolean {
@@ -149,8 +149,16 @@ export function latestNotifyToolCallId(turns: readonly ChatTurn[]): string | und
   return undefined;
 }
 
+function hideToolMediaWhenReplyHasImages(blocks: TurnBlock[]): TurnBlock[] {
+  const replyHasImages = blocks.some((block) => block.kind === 'text' && imageSources(block.text).length > 0);
+  if (!replyHasImages) return blocks;
+  return blocks.map((block) =>
+    block.kind === 'tool' && !rendersToolCard(block) ? { ...block, tool: { ...block.tool, media: undefined } } : block,
+  );
+}
+
 export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnabled?: boolean }): AssistantRenderBlock[] {
-  const blocks = turnBlocks(turn);
+  const blocks = hideToolMediaWhenReplyHasImages(turnBlocks(turn));
   const rendered: AssistantRenderBlock[] = [];
   let run: ActivityItem[] = [];
   let pending: { items: TaskNotification[]; sourceIndex: number } | null = null;

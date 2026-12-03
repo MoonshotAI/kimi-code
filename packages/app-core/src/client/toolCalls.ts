@@ -4,8 +4,8 @@ import type { AgentMember, ApprovalBlock, DiffViewLine, ToolMedia } from './type
 import { buildDiffLines, buildVerbatimDiffLines, buildWholeFileDiffLines } from './diffLines';
 import { normalizeToolName } from '../lib/normalizeToolName';
 import { BROWSER_TOOL_NAME } from '../lib/browserToolName';
+import { isReadMediaTool } from '../lib/readMediaTool';
 
-const READ_MEDIA_TOOL_RE = /^read[_-]?media(?:file)?$/i;
 const DATA_URL_RE = /^data:([^;]+);base64,(.*)$/s;
 const MEDIA_PATH_TAG_RE = /^<(image|video|audio)\s+path="([^"]+)">$/;
 const MEDIA_PATH_IN_TEXT_RE = /<(?:image|video|audio)\s+path="([^"]+)">/;
@@ -144,7 +144,7 @@ export function normalizeToolMedia(
   getSessionMediaUrl?: (sessionId: string, fileId: string) => string,
 ): ToolMedia | undefined {
   if (toolName === BROWSER_TOOL_NAME) return browserToolMedia(output, sessionId, getSessionMediaUrl);
-  if (!READ_MEDIA_TOOL_RE.test(toolName)) return undefined;
+  if (!isReadMediaTool(toolName)) return undefined;
   const parts = contentPartsFromOutput(output);
   if (parts === null) return undefined;
 
@@ -205,7 +205,7 @@ export function withReadMediaDetails(
   output: string,
   note: string | undefined,
 ): ToolMedia | undefined {
-  if (media === undefined || !READ_MEDIA_TOOL_RE.test(toolName)) return media;
+  if (media === undefined || !isReadMediaTool(toolName)) return media;
   const size = note === undefined ? null : SYSTEM_SIZE_RE.exec(note);
   const dims = note === undefined ? undefined : dimensionsFromMediaText(note);
   return {

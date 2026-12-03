@@ -8,6 +8,7 @@
     "./codeScrollbars.css": "./src/codeScrollbars.css",
     "./lib/codeScrollbars": "./src/lib/codeScrollbars.ts",
     "./lib/filePathLinks": "./src/lib/filePathLinks.ts",
+    "./lib/imageSources": "./src/lib/imageSources.ts",
     "./lib/tableWide": "./src/lib/tableWide.ts"
   },
   "dependencies": {

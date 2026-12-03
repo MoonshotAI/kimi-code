@@ -106,15 +106,21 @@ describe('turnBlocks', () => {
 });
 
 describe('rendersToolCard', () => {
-  it('hides the card only for a successful tool that carries inline media', () => {
+  it('hides the card only for a successful ReadMediaFile that carries inline media', () => {
     expect(rendersToolCard(toolBlock('a'))).toBe(true);
     expect(rendersToolCard(toolBlock('r', { status: 'running' }))).toBe(true);
     expect(
-      rendersToolCard(toolBlock('m', { status: 'ok', media: { kind: 'image', url: 'x' } })),
+      rendersToolCard(toolBlock('m', { status: 'ok', name: 'ReadMediaFile', media: { kind: 'image', url: 'x' } })),
     ).toBe(false);
     expect(
-      rendersToolCard(toolBlock('e', { status: 'error', media: { kind: 'image', url: 'x' } })),
+      rendersToolCard(toolBlock('e', { status: 'error', name: 'ReadMediaFile', media: { kind: 'image', url: 'x' } })),
     ).toBe(true);
+  });
+
+  it('keeps the card for other tools that return media', () => {
+    for (const name of ['mcp__plugin-kimi-cu_mac__get_app_state', 'mcp__images__generate_image', 'read']) {
+      expect(rendersToolCard(toolBlock('m', { status: 'ok', name, media: { kind: 'image', url: 'x' } }))).toBe(true);
+    }
   });
 });
 
@@ -240,18 +246,64 @@ describe('assistantRenderBlocks', () => {
     expect(rendered.map((b) => b.kind)).toEqual(['tool', 'text', 'tool']);
   });
 
-  it('breaks the run when a media tool (no card) interrupts it', () => {
+  it('breaks the run when a ReadMediaFile image (no card) interrupts it', () => {
     const rendered = assistantRenderBlocks(
       assistantTurn([
         toolBlock('a'),
         toolBlock('b'),
-        toolBlock('c', { status: 'ok', media: { kind: 'image', url: 'x' } }),
+        toolBlock('c', { status: 'ok', name: 'ReadMediaFile', media: { kind: 'image', url: 'x' } }),
       ]),
     );
     expect(rendered.map((b) => b.kind)).toEqual(['activity-run', 'tool']);
     if (rendered[0]?.kind === 'activity-run') {
       expect(rendered[0].items.map((it) => it.sourceIndex)).toEqual([0, 1]);
     }
+  });
+
+  it('keeps a ReadMediaFile image on screen when the reply shows no images', () => {
+    const image = toolBlock('m', { status: 'ok', name: 'ReadMediaFile', media: { kind: 'image', url: 'x' } });
+    const rendered = assistantRenderBlocks(
+      assistantTurn([toolBlock('a'), image, { kind: 'text', text: 'The screenshot looks fine.' }]),
+    );
+    expect(rendered.map((b) => b.kind)).toEqual(['tool', 'tool', 'text']);
+    expect(rendered[1]).toMatchObject({ kind: 'tool', tool: { media: { kind: 'image', url: 'x' } } });
+  });
+
+  it('keeps images from other tools inside the run as ordinary cards', () => {
+    const image = toolBlock('m', { status: 'ok', name: 'mcp__images__generate_image', media: { kind: 'image', url: 'x' } });
+    const rendered = assistantRenderBlocks(assistantTurn([toolBlock('a'), image, { kind: 'text', text: 'Done.' }]));
+    expect(rendered).toMatchObject([
+      { kind: 'activity-run', items: [{ tool: { id: 'a' } }, { tool: image.tool }] },
+      { kind: 'text' },
+    ]);
+  });
+
+  it('turns a ReadMediaFile image into a plain card inside the run when the reply shows images', () => {
+    const image = toolBlock('m', { status: 'ok', name: 'ReadMediaFile', media: { kind: 'image', url: 'x' } });
+    const rendered = assistantRenderBlocks(
+      assistantTurn([toolBlock('a'), image, { kind: 'text', text: 'Done.\n\n![Cat](/work/cat.png)' }]),
+    );
+    expect(rendered).toMatchObject([
+      { kind: 'activity-run', items: [{ tool: { id: 'a' } }, { tool: { id: 'm', media: undefined } }] },
+      { kind: 'text' },
+    ]);
+  });
+
+  it('shows a lone ReadMediaFile image as a plain card when the reply embeds an HTML image', () => {
+    const image = toolBlock('m', { status: 'ok', name: 'ReadMediaFile', media: { kind: 'image', url: 'x' } });
+    const rendered = assistantRenderBlocks(assistantTurn([image, { kind: 'text', text: '<img src="/work/cat.png">' }]));
+    expect(rendered).toEqual([
+      { kind: 'tool', tool: { ...image.tool, media: undefined }, sourceIndex: 0 },
+      { kind: 'text', text: '<img src="/work/cat.png">', sourceIndex: 1 },
+    ]);
+  });
+
+  it('leaves browser screenshots untouched when the reply shows images', () => {
+    const screenshot = toolBlock('c', { status: 'ok', name: 'mcp__desktop_browser__run', media: { kind: 'image', url: 'x' } });
+    const rendered = assistantRenderBlocks(
+      assistantTurn([toolBlock('a'), screenshot, { kind: 'text', text: '![Page](/work/page.png)' }]),
+    );
+    expect(rendered[0]).toMatchObject({ kind: 'activity-run', items: [{ tool: { id: 'a' } }, { tool: screenshot.tool }] });
   });
 
   it('keeps a browser screenshot inside the run as a working step', () => {
@@ -444,7 +496,7 @@ describe('splitAssistantFold', () => {
         toolBlock('a'),
         toolBlock('b'),
         { kind: 'text', text: 'final' },
-        toolBlock('m', { status: 'ok', media: { kind: 'image', url: 'x' } }),
+        toolBlock('m', { status: 'ok', name: 'ReadMediaFile', media: { kind: 'image', url: 'x' } }),
       ]),
     );
     expect(folded.map((b) => b.kind)).toEqual(['activity-run']);
@@ -463,7 +515,7 @@ describe('splitAssistantFold', () => {
     const { folded, visible } = splitAssistantFold(
       assistantTurn([
         toolBlock('a'),
-        toolBlock('m', { status: 'ok', media: { kind: 'image', url: 'x' } }),
+        toolBlock('m', { status: 'ok', name: 'ReadMediaFile', media: { kind: 'image', url: 'x' } }),
       ]),
     );
     expect(folded.map((b) => b.kind)).toEqual(['tool']);
@@ -471,12 +523,23 @@ describe('splitAssistantFold', () => {
     expect(visible[0]).toMatchObject({ tool: { id: 'm' } });
   });
 
+  it('folds a no-text turn wholesale when its image comes from a tool other than ReadMediaFile', () => {
+    const { folded, visible } = splitAssistantFold(
+      assistantTurn([
+        toolBlock('a'),
+        toolBlock('m', { status: 'ok', name: 'mcp__plugin-kimi-cu_mac__get_app_state', media: { kind: 'image', url: 'x' } }),
+      ]),
+    );
+    expect(folded.map((b) => b.kind)).toEqual(['activity-run']);
+    expect(visible).toEqual([]);
+  });
+
   it('keeps every media output visible when a no-text turn produces several', () => {
     const { folded, visible } = splitAssistantFold(
       assistantTurn([
         { kind: 'thinking', thinking: 'plan' },
-        toolBlock('m1', { status: 'ok', media: { kind: 'image', url: 'x' } }),
-        toolBlock('m2', { status: 'ok', media: { kind: 'image', url: 'y' } }),
+        toolBlock('m1', { status: 'ok', name: 'ReadMediaFile', media: { kind: 'image', url: 'x' } }),
+        toolBlock('m2', { status: 'ok', name: 'ReadMediaFile', media: { kind: 'image', url: 'y' } }),
       ]),
     );
     expect(folded.map((b) => b.kind)).toEqual(['thinking']);

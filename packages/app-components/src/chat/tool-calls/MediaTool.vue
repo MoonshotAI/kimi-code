@@ -4,7 +4,10 @@ import type { OpenMediaRequest, ToolCall } from '@moonshot-ai/app-core/client/ty
 import { Icon, Tooltip } from '@moonshot-ai/app-ui';
 import AuthMedia from '../AuthMedia.vue';
 
-const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
+const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean; showTitle?: boolean }>(), {
+  mobile: false,
+  showTitle: true,
+});
 const emit = defineEmits<{ openMedia: [payload: OpenMediaRequest] }>();
 
 const media = computed(() => (props.tool.status === 'ok' ? props.tool.media : undefined));
@@ -43,7 +46,7 @@ function openMediaPreview(e: MouseEvent): void {
 
 <template>
   <div v-if="media" class="media-tool" :class="{ mob: mobile }">
-    <Tooltip :text="media.path || mediaTitle">
+    <Tooltip v-if="showTitle" :text="media.path || mediaTitle">
       <div class="media-title">{{ mediaTitle }}</div>
     </Tooltip>
     <Tooltip v-if="media.kind === 'image'" :text="media.path || mediaTitle">
