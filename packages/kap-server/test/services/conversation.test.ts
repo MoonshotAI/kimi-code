@@ -3,6 +3,7 @@ import { describe, expect, it, spyOn } from 'bun:test';
 import { isRealUserInput, type ContextMessage } from '@moonshot-ai/agent-core-v2';
 
 import {
+  applyConversationRecord,
   applyMessage,
   createConversationState,
   openTurn,
@@ -28,6 +29,37 @@ function user(
 
 function assistant(text: string): ContextMessage {
   return { role: 'assistant', content: [{ type: 'text', text }], toolCalls: [] };
+}
+
+function foldTurnEnds(
+  ends: ReadonlyArray<{ readonly continuation?: 'turn' | 'background' | 'none' }>,
+): ReturnType<typeof createConversationState> {
+  const state = createConversationState('main');
+  let time = 0;
+  ends.forEach((end, turnNumber) => {
+    applyConversationRecord(state, {
+      type: 'turn.prompt',
+      time: (time += 1_000),
+      agentId: 'main',
+      turnId: turnNumber,
+      promptId: `p${turnNumber}`,
+      origin: { kind: 'user' },
+      input: [{ type: 'text', text: `prompt ${turnNumber}` }],
+    });
+    applyConversationRecord(state, {
+      type: 'context.append_message',
+      time: (time += 1_000),
+      message: user(`p${turnNumber}`, `prompt ${turnNumber}`),
+    });
+    applyConversationRecord(state, {
+      type: 'turn.ended',
+      time: (time += 1_000),
+      turnId: turnNumber,
+      reason: 'completed',
+      ...end,
+    });
+  });
+  return state;
 }
 
 function itemsOf(state: ReturnType<typeof createConversationState>) {
@@ -382,6 +414,19 @@ describe('conversation fold identity and undo', () => {
       state.turns.map((turn) => turn.turn_id),
     );
     expect(state.anchors.every((anchor) => anchor.itemCount === 0)).toBe(true);
+  });
+});
+
+describe('conversation fold turn continuation', () => {
+  it('folds turn.ended continuation onto the turn header and omits it for legacy records', () => {
+    const state = foldTurnEnds([
+      { continuation: 'turn' },
+      { continuation: 'background' },
+      { continuation: 'none' },
+      {},
+    ]);
+
+    expect(state.turns.map((turn) => turn.continuation)).toEqual(['turn', 'background', 'none', undefined]);
   });
 });
 

@@ -890,6 +890,7 @@ GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200: oneOf
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.code: enum 0
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.has_more: boolean
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns: array
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].continuation: enum "background"|"none"|"turn" optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].duration_ms: number minimum=0 optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].end_reason: enum "aborted"|"blocked"|"error"|"filtered"|"max_steps"|"user_cancelled" optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].ended_at: any optional
