@@ -836,13 +836,23 @@ async function getUsageForSession(sessionId: string) {
   }
 }
 
+function sessionWorktreeGatedForAutoResume(session: AppSession): boolean {
+  const held = session.worktree?.heldPrompt;
+  return (
+    sessionWorktreeHoldsPrompts(session) ||
+    sessionWorktreeBlocksSend(session) ||
+    (held !== undefined && held.failure === undefined)
+  );
+}
+
 function sessionBusyForAutoResume(sessionId: string): boolean {
   const session = rawState.sessions.find((s) => s.id === sessionId);
   return (
     session === undefined ||
     session.archived ||
+    sessionWorktreeGatedForAutoResume(session) ||
     mainTurnRunning(sessionId) ||
-    mainCompacting(sessionId) ||
+    isMainCompactingOrStarting(sessionId) ||
     promptStore().inFlightBySession[sessionId] === true ||
     promptStore().isContinueTurnStarting(sessionId) ||
     promptStore().isSteerInFlight(sessionId) ||
@@ -872,13 +882,18 @@ async function canAutoResumeSession(sessionId: string, failedTurnId: string): Pr
 async function submitQuotaAutoResume(
   sessionId: string,
   input: { turnId: string; resetAt: string | null; promptId: string },
-): Promise<void> {
+): Promise<boolean> {
   const result = await getClientApi().submitPrompt(sessionId, {
     promptId: input.promptId,
     content: [{ type: 'text', text: t('conversation.quotaAutoResumePrompt') }],
     metadata: { kimi_quota_auto_resume: { turnId: input.turnId, resetAt: input.resetAt } },
   });
   if (result.status === 'failed') throw new Error('Quota auto-resume prompt failed');
+  if (result.status === 'queued') {
+    await getClientApi().abortPrompt(sessionId, input.promptId).catch(() => undefined);
+    return false;
+  }
+  return true;
 }
 
 const { quotaAutoResumeEnabled } = useQuotaAutoResume();

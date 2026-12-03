@@ -26,6 +26,7 @@ import { isLocalPromptId, stablePromptId } from '../src/client/promptId';
 import { resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps } from '../src/client/deps';
 import { agentState } from './agentFrames';
+import { heldPromptFixture, sessionWorktree } from '../src/testing/worktreeFixtures';
 
 const BASE_MS = Date.parse('2026-11-27T10:00:00.000Z');
 const QUOTA_403: ConversationError = {
@@ -49,7 +50,7 @@ function controllerRig(overrides: {
   managed?: boolean | ((sessionId: string) => boolean | Promise<boolean>);
   usages?: ManagedQuotaResult[];
   ready?: () => Promise<boolean>;
-  submit?: (sessionId: string, input: { turnId: string; resetAt: string | null; promptId: string }) => Promise<void>;
+  submit?: (sessionId: string, input: { turnId: string; resetAt: string | null; promptId: string }) => Promise<boolean>;
   onGiveUp?: (sessionId: string, error: unknown) => void;
 } = {}) {
   let enabled = overrides.enabled ?? true;
@@ -58,7 +59,7 @@ function controllerRig(overrides: {
     return usageQueue.length > 0 ? usageQueue.shift()! : quotaOk({ limit5h: { usedRatio: 0.2 } });
   });
   const checkSessionReady = vi.fn(overrides.ready ?? (async () => true));
-  const submitResume = vi.fn(overrides.submit ?? (async () => {}));
+  const submitResume = vi.fn(overrides.submit ?? (async () => true));
   const isManagedKimiSession = vi.fn((sessionId: string) =>
     typeof overrides.managed === 'function' ? overrides.managed(sessionId) : (overrides.managed ?? true),
   );
@@ -593,6 +594,7 @@ describe('createQuotaAutoResume', () => {
       await new Promise<void>((resolve) => {
         releaseSubmit = resolve;
       });
+      return true;
     });
     const tabA = createQuotaAutoResume({
       enabled: () => true,
@@ -658,6 +660,7 @@ describe('createQuotaAutoResume', () => {
           failSubmit = false;
           throw new Error('network offline');
         }
+        return true;
       },
     });
     rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
@@ -706,6 +709,23 @@ describe('createQuotaAutoResume', () => {
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
     expect(rig.checkSessionReady).not.toHaveBeenCalled();
     expect(rig.submitResume).not.toHaveBeenCalled();
+  });
+
+  it('releases without consuming the reset window when submission only queued or held the prompt', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const rig = controllerRig({
+      usages: [quotaOk({ limit5h: { usedRatio: 1, resetAt } })],
+      submit: async () => false,
+    });
+    rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    expect(rig.submitResume).toHaveBeenCalledTimes(1);
+    expect(rig.controller.hasPending()).toBe(false);
+    expect(rig.onGiveUp).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    expect(rig.submitResume).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -825,6 +845,7 @@ async function bootClient(opts: {
       return { promptId: input.promptId!, userMessageId: input.promptId!, status: 'running' };
     },
   );
+  const abortPrompt = vi.fn(async (_sid: string, _promptId: string) => ({ aborted: true }));
   const remoteListModels = vi.fn(async () => [
     { id: 'k2', provider: MANAGED_KIMI_CODE_PROVIDER_ID, model: 'k2', maxContextSize: 200000 },
   ]);
@@ -942,6 +963,8 @@ async function bootClient(opts: {
     getUsage,
     getAgentTurns,
     submitPrompt,
+    abortPrompt,
+    compactSession: vi.fn(async () => {}),
     connectEvents: vi.fn((next: KimiEventHandlers) => {
       handlers = next;
       return connection;
@@ -1008,6 +1031,7 @@ async function bootClient(opts: {
       for (const release of pendingTurnLookups.splice(0)) release();
     },
     submitPrompt,
+    abortPrompt,
     startLiveTurn,
     failLiveTurn,
     setAgentStatus,
@@ -1512,6 +1536,68 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
       h.warningsStore.warnings.some((notice) => notice.title === 'conversation.quotaAutoResumeFailedTitle'),
     ).toBe(false);
   });
+
+  it('does not bypass the worktree send gate when the worktree is recreating, invalid, or holding a prompt', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const gatedWorktrees = [
+      sessionWorktree('running', { path: '/wt', branch: 'wt' }),
+      sessionWorktree('failed', { path: '/wt', branch: 'wt' }),
+      sessionWorktree('stopped', { path: '/wt', branch: 'wt' }),
+      sessionWorktree('ready', { path: '/wt', branch: 'wt', missing: true }),
+      sessionWorktree('ready', { path: '/wt', branch: 'wt', heldPrompt: heldPromptFixture() }),
+    ];
+    for (const [index, worktree] of gatedWorktrees.entries()) {
+      if (index > 0) vi.resetModules();
+      const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+      h.startLiveTurn('s1', 't-wt');
+      h.failLiveTurn('s1', 't-wt');
+      await flushAsync();
+      h.sessionsStore.updateSession('s1', (s) => ({ ...s, worktree }));
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+      expect(h.submitPrompt).not.toHaveBeenCalled();
+    }
+  });
+
+  it('withdraws a held or queued auto-resume submission without consuming the reset window', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+    h.submitPrompt.mockImplementationOnce(async (_sid, input) => ({
+      promptId: input.promptId!,
+      userMessageId: input.promptId!,
+      status: 'queued',
+    }));
+    h.startLiveTurn('s1', 't-held');
+    h.failLiveTurn('s1', 't-held');
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    const [sid, submission] = h.submitPrompt.mock.calls[0]!;
+    expect(h.abortPrompt).toHaveBeenCalledWith(sid, submission.promptId);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(
+      h.warningsStore.warnings.some((notice) => notice.title === 'conversation.quotaAutoResumeFailedTitle'),
+    ).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips auto-resume when /compact has started locally before the server compaction event arrives', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+    vi.mocked(h.api.compactSession!).mockImplementation(() => new Promise<void>(() => {}));
+    h.startLiveTurn('s1', 't-compact');
+    h.failLiveTurn('s1', 't-compact');
+    await flushAsync();
+
+    expect(h.client.compact()).toBe('sent');
+    expect(h.promptStore.isCompactStarting('s1')).toBe(true);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
 });
 
 describe('createQuotaAutoResume cross-window shared pending record', () => {
@@ -1524,7 +1610,7 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
 
   function windowRig(usage: () => ManagedQuotaResult) {
     const submitResume = vi.fn(
-      async (_sessionId: string, _input: { turnId: string; resetAt: string | null; promptId: string }) => {},
+      async (_sessionId: string, _input: { turnId: string; resetAt: string | null; promptId: string }) => true,
     );
     const makeTab = (sessionId: string, turnId: string) => {
       let enabled = true;

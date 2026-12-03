@@ -23,7 +23,7 @@ export interface QuotaAutoResumeHost {
   isManagedKimiSession: (sessionId: string) => boolean | Promise<boolean>;
   getUsage: (sessionId: string) => Promise<ManagedQuotaResult>;
   checkSessionReady: (sessionId: string, failedTurnId: string) => Promise<boolean>;
-  submitResume: (sessionId: string, input: { turnId: string; resetAt: string | null; promptId: string }) => Promise<void>;
+  submitResume: (sessionId: string, input: { turnId: string; resetAt: string | null; promptId: string }) => Promise<boolean>;
   onGiveUp?: (sessionId: string, error: unknown) => void;
   withLock?: <T>(fn: () => Promise<T>) => Promise<T>;
   now?: () => number;
@@ -424,8 +424,9 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
           releaseAndStop();
           return;
         }
+        let resumed = false;
         try {
-          await host.submitResume(task.sessionId, {
+          resumed = await host.submitResume(task.sessionId, {
             turnId: task.failedTurnId,
             resetAt: task.resetAt,
             promptId: task.promptId,
@@ -435,6 +436,11 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
             failure = { error: err };
             return;
           }
+          resumed = true;
+        }
+        if (!resumed) {
+          releaseAndStop();
+          return;
         }
         if (task.resetAtMs !== null) recordConsumedWindow(task.resetAtMs);
         else recordNullResetCooldown(now());
