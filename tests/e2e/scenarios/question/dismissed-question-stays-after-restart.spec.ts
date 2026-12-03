@@ -14,6 +14,7 @@ scenario(
     model.script(
       askUserQuestion({ questions: [{ question, header: 'Database', options: [{ label: 'Postgres' }, { label: 'SQLite' }], multi_select: false }] }),
       say('No answer, so I will keep the current setup.'),
+      say('The current setup stays.'),
     );
 
     await product.send('Help me choose a database.');
@@ -25,5 +26,10 @@ scenario(
     await product.expectTool({ name: 'AskUserQuestion', target: question, status: 'done' });
     await product.expectReply('No answer, so I will keep the current setup.');
     expect(model.requests('main')).toHaveLength(2);
+
+    await product.send('So what happens now?');
+    await product.waitIdle();
+    await product.expectReply('The current setup stays.');
+    expect(model.requests('main')).toHaveLength(3);
   },
 );

@@ -27,6 +27,7 @@ export interface FakeModelOptions {
   readonly checkMessages?: boolean;
   readonly checkCalls?: boolean;
   readonly checkPromptCache?: boolean;
+  readonly requirePromptCacheKey?: boolean;
   readonly reportCachedTokens?: boolean;
   readonly sideReply?: string;
 }
@@ -80,7 +81,7 @@ class FakeModelImpl implements FakeModel {
   private readonly routes: LaneState[] = [];
   private readonly records: RecordedRequest[] = [];
   private readonly recordedProblems: string[] = [];
-  private readonly cache = new PromptCacheLedger();
+  private readonly cache: PromptCacheLedger;
   private readonly arrivalListeners = new Set<() => void>();
   private readonly stateListeners = new Set<() => void>();
   private readonly activeSinks = new Set<PlaybackSink>();
@@ -91,6 +92,7 @@ class FakeModelImpl implements FakeModel {
 
   constructor(private readonly options: FakeModelOptions) {
     if (options.chunking !== undefined) validateChunking(options.chunking);
+    this.cache = new PromptCacheLedger({ requireCacheKey: options.requirePromptCacheKey });
     const onScripted = (step: Step): void => this.claimHold(step);
     const closing = this.closing.signal;
     this.builtIn.set('main', new LaneState('main', 'fail', onScripted, closing));

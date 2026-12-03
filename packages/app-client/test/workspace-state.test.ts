@@ -27,14 +27,16 @@ import { modeStore, setModeHooks } from '../src/stores/mode';
 import { goalStore } from '../src/stores/goal';
 import { tasksStore } from '../src/stores/tasks';
 import { configStore } from '../src/stores/config';
-import { filesStore } from '../src/stores/files';
 import { warningsStore } from '../src/stores/warnings';
-import { workspacesStore } from '../src/stores/workspaces';
+import { setWorkspacesHooks, workspacesStore } from '../src/stores/workspaces';
 import type { ExtendedState } from '../src/client/types';
 import type { PersistSessionProfilePatch } from '../src/client/useModelProviderState';
 import { createWorkspaceRig, type WorkspaceRig, type WorkspaceRigDeps } from '../src/testing/workspaceRig';
 import { useApprovalActions } from '../src/composables/useApprovalActions';
 import { useConfirmDialog } from '../src/composables/useConfirmDialog';
+import { useWorkspaceFiles } from '../src/composables/useWorkspaceFiles';
+
+const { resetFilesSearch, searchFiles } = useWorkspaceFiles();
 const apiMock = {
   abortPrompt: vi.fn(),
   cancelSession: vi.fn(),
@@ -147,12 +149,12 @@ function resetWorkspacesStore(): void {
   store.sessionsInitialCountByWorkspace = {};
   sessionsStore().setSessions([]);
   sessionsStore().setActiveSessionId(undefined);
-  sessionsStore().unpinSessions([...sessionsStore().pinnedSessionIds]);
+  sessionsStore().setPinnedSessionIds([]);
   sessionListStore().resetSessionList();
   modeStore().resetMode();
   goalStore().resetGoals();
   configStore().resetConfig();
-  filesStore().resetFilesSearch();
+  resetFilesSearch();
   tasksStore().resetTasks();
 }
 
@@ -633,6 +635,7 @@ describe('useWorkspaceState — exportSession', () => {
       'exportSession',
       expect.any(Error),
       { sessionId: 'sess_1' },
+      expect.anything(),
     );
   });
 
@@ -649,6 +652,7 @@ describe('useWorkspaceState — exportSession', () => {
       'exportSession',
       expect.any(Error),
       expect.objectContaining({ message: expect.any(String) }),
+      expect.anything(),
     );
   });
 
@@ -681,6 +685,7 @@ describe('useWorkspaceState — exportSession', () => {
         sessionId: 'sess_1',
         message: i18n.global.t('commands.export.tooLarge', { sessionId: 'sess_1' }),
       },
+      expect.anything(),
     );
   });
 
@@ -697,6 +702,7 @@ describe('useWorkspaceState — exportSession', () => {
       'exportSession',
       expect.any(Error),
       { sessionId: 'sess_1' },
+      expect.anything(),
     );
   });
 });
@@ -755,9 +761,11 @@ describe('kimi.workspaces — renameWorkspace', () => {
   beforeEach(() => {
     apiMock.updateWorkspace.mockReset();
     installStorage(createMemoryStorage());
+    setWorkspacesHooks({ pushOperationFailure: (...args) => pushFailureSpy(...args) } as never);
   });
 
   afterEach(() => {
+    setWorkspacesHooks(null);
     installStorage(createMemoryStorage());
   });
 
@@ -1515,6 +1523,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
       'createGoal',
       expect.anything(),
       expect.objectContaining({ sessionId: 'sess_1' }),
+      expect.anything(),
     );
     expect(promptStore().queuedBySession.sess_1 ?? []).toEqual([]);
     expect(apiMock.submitPrompt).not.toHaveBeenCalled();
@@ -1536,6 +1545,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
       'createGoal',
       expect.anything(),
       expect.objectContaining({ sessionId: 'sess_1' }),
+      expect.anything(),
     );
     expect(promptStore().queuedBySession.sess_1 ?? []).toEqual([]);
     expect(apiMock.submitPrompt).not.toHaveBeenCalled();
@@ -1605,7 +1615,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
       promptRejected: false,
     });
 
-    expect(pushFailureSpy).toHaveBeenCalledWith('createGoal', err);
+    expect(pushFailureSpy).toHaveBeenCalledWith('createGoal', err, undefined, expect.anything());
     expect(apiMock.updateSession).not.toHaveBeenCalled();
     expect(apiMock.submitPrompt).not.toHaveBeenCalled();
   });
@@ -1841,7 +1851,7 @@ describe('useWorkspaceState — session list loading', () => {
     await workspaceState.load();
 
     expect(pushFailureSpy).toHaveBeenCalledOnce();
-    expect(pushFailureSpy).toHaveBeenCalledWith('load', error);
+    expect(pushFailureSpy).toHaveBeenCalledWith('load', error, undefined, expect.anything());
   });
 
   it('keeps the cached sessions of a host that could not answer the global session list', async () => {
@@ -4460,7 +4470,7 @@ describe('kimi.files — searchFiles (fs:suggest with fs:search fallback)', () =
     });
     setupSearch();
 
-    const items = await filesStore().searchFiles('app');
+    const items = await searchFiles('app');
 
     expect(apiMock.suggestFiles).toHaveBeenCalledWith('ws_1', { query: 'app', limit: 20 }, { signal: undefined });
     expect(apiMock.searchFiles).not.toHaveBeenCalled();
@@ -4472,7 +4482,7 @@ describe('kimi.files — searchFiles (fs:suggest with fs:search fallback)', () =
     setupSearch();
     const controller = new AbortController();
 
-    await filesStore().searchFiles('app', { signal: controller.signal });
+    await searchFiles('app', { signal: controller.signal });
 
     expect(apiMock.suggestFiles).toHaveBeenCalledWith('ws_1', { query: 'app', limit: 20 }, { signal: controller.signal });
   });
@@ -4487,8 +4497,8 @@ describe('kimi.files — searchFiles (fs:suggest with fs:search fallback)', () =
     });
     setupSearch();
 
-    const first = await filesStore().searchFiles('read');
-    const second = await filesStore().searchFiles('read');
+    const first = await searchFiles('read');
+    const second = await searchFiles('read');
 
     expect(first[0]?.path).toBe('README.md');
     expect(apiMock.searchFiles).toHaveBeenCalledTimes(2);
@@ -4502,14 +4512,14 @@ describe('kimi.files — searchFiles (fs:suggest with fs:search fallback)', () =
     );
     setupSearch();
 
-    expect(await filesStore().searchFiles('x')).toEqual([]);
+    expect(await searchFiles('x')).toEqual([]);
     expect(apiMock.searchFiles).not.toHaveBeenCalled();
-    expect(await filesStore().searchFiles('x')).toEqual([]);
+    expect(await searchFiles('x')).toEqual([]);
     expect(apiMock.suggestFiles).toHaveBeenCalledTimes(2);
   });
 
   it('returns [] when no workspace ref is active', async () => {
-    expect(await filesStore().searchFiles('x')).toEqual([]);
+    expect(await searchFiles('x')).toEqual([]);
     expect(apiMock.suggestFiles).not.toHaveBeenCalled();
   });
 });

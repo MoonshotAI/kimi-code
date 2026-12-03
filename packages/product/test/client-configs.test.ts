@@ -8,7 +8,7 @@ import type { KimiRegion } from '@moonshot-ai/kimi-code-oauth';
 import { z } from 'zod';
 
 import { ClientConfigClient } from '#/client-configs/node/client-configs';
-import { clientUpgradePolicySchema, isUpgradeRequired } from '#/client-configs/node/upgrade-policy';
+import { clientUpgradePolicySchema, isUpgradeRequired, resolveUpgradeMinimumVersion } from '#/client-configs/node/upgrade-policy';
 
 let region: KimiRegion = 'mainland-cn';
 let baseUrlOverride: string | undefined;
@@ -483,8 +483,28 @@ describe('client upgrade policy', () => {
     expect(clientUpgradePolicySchema.parse({
       cli_min_version: '0.6.0',
       desktop_min_version: 'invalid',
-    })).toEqual({ cliMinVersion: '0.6.0', desktopMinVersion: null });
-    expect(clientUpgradePolicySchema.parse(null)).toEqual({ cliMinVersion: null, desktopMinVersion: null });
+    })).toEqual({ cliMinVersion: '0.6.0', desktopMinVersion: null, channels: {} });
+    expect(clientUpgradePolicySchema.parse(null)).toEqual({ cliMinVersion: null, desktopMinVersion: null, channels: {} });
+  });
+
+  it('parses per-channel minimums and resolves stable without falling back to global', () => {
+    const policy = clientUpgradePolicySchema.parse({
+      cli_min_version: '0.9.0',
+      desktop_min_version: '1.9.0',
+      channels: {
+        stable: { cli_min_version: '0.6.0', desktop_min_version: 'invalid' },
+        broken: 'not-a-table',
+      },
+    });
+    expect(policy.channels['stable']).toEqual({ cliMinVersion: '0.6.0', desktopMinVersion: null });
+    expect(policy.channels['broken']).toBeUndefined();
+    expect(resolveUpgradeMinimumVersion(policy, 'cli', 'latest')).toBe('0.9.0');
+    expect(resolveUpgradeMinimumVersion(policy, 'cli', 'canary')).toBe('0.9.0');
+    expect(resolveUpgradeMinimumVersion(policy, 'desktop', 'latest')).toBe('1.9.0');
+    expect(resolveUpgradeMinimumVersion(policy, 'cli', 'stable')).toBe('0.6.0');
+    expect(resolveUpgradeMinimumVersion(policy, 'desktop', 'stable')).toBeNull();
+    const withoutStable = clientUpgradePolicySchema.parse({ cli_min_version: '0.9.0' });
+    expect(resolveUpgradeMinimumVersion(withoutStable, 'cli', 'stable')).toBeNull();
   });
 
   it('requires upgrade only below a valid minimum using semver ordering', () => {

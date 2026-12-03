@@ -4,7 +4,7 @@ import { computed, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { v4 as uuidv4 } from 'uuid';
 import type { AppSession, AppWorkspace, FsBrowseResult, ReadRequestOptions, WorktreeLookup } from '@moonshot-ai/app-core/api';
-import { isDaemonApiError, isDaemonNetworkError } from '@moonshot-ai/app-core/api';
+import { isDaemonApiError, isDaemonNetworkError, shallowEqualArray } from '@moonshot-ai/app-core/api';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import { createRowMemo, errorInfo } from '@moonshot-ai/app-core/client';
 import {
@@ -25,7 +25,6 @@ import {
   nativePath,
   panelRoots,
   pruneRecencyFloor,
-  pinnedWorkspaceKey,
   reconcileRecencyFloor,
   reconcileWorkspaceOrder,
   resolveLocalPath,
@@ -45,20 +44,17 @@ import {
   UI_PREFERENCE_KEYS,
   workspaceRootKey,
   type PanelRoots,
-  type PinnedInsertTarget,
   type SessionUrlMode,
   type WorkspaceSortMode,
 } from '@moonshot-ai/app-core/lib';
 import { t } from '../client/deps';
 import { toast } from '../client/toast';
 import { WORKTREE_RESULT_TOAST_MS, askExistingWorktreeProject } from '../composables/worktreeProjectPrompt';
-import { track } from '../contracts';
+import { track, type OperationFailureReporter } from '../contracts';
 import { sessionsStore } from './sessions';
-import { pinnedOrderStore } from './pinnedOrder';
 import { filesStore } from './files';
 import { hostsStore } from './hosts';
 import { promptStore } from './prompt';
-import { warningsStore } from './warnings';
 import { clientPinia } from './pinia';
 
 export const SESSIONS_INITIAL_PAGE_SIZE = 5;
@@ -121,6 +117,7 @@ export interface WorkspacesHooks {
   setSessionLoading: (loading: boolean) => void;
   setActiveSessionId: (id: string | undefined) => void;
   refreshWorkspaceSkills: (workspace: AppWorkspace, previousWorkspace?: AppWorkspace) => void;
+  pushOperationFailure?: OperationFailureReporter;
 }
 
 function workspaceRootsChanged(previous: AppWorkspace | undefined, next: AppWorkspace): boolean {
@@ -226,8 +223,9 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
       trustErrorByWorkspaceId.value = { ...trustErrorByWorkspaceId.value, [workspaceId]: error };
       const signature = trustErrorSignature(error);
       const notified = trustErrorNotificationSignatures.get(workspaceId);
-      if (activeWorkspaceId.value !== workspaceId || notified?.has(signature) === true) return;
-      warningsStore().pushOperationFailure(
+      const report = workspacesHooks?.pushOperationFailure;
+      if (activeWorkspaceId.value !== workspaceId || notified?.has(signature) === true || report === undefined) return;
+      report(
         error.operation === 'read' ? 'ensureWorkspaceTrust' : 'trustWorkspace',
         error.originalError,
         {
@@ -502,25 +500,10 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     saveWorkspaceOrder(ids);
   }
 
-  function pinWorkspace(id: string, target?: PinnedInsertTarget): void {
-    if (!target && pinnedWorkspaceIds.value.includes(id)) return;
-    if (!pinnedWorkspaceIds.value.includes(id)) {
-      pinnedWorkspaceIds.value = [...pinnedWorkspaceIds.value, id];
-      savePinnedWorkspaces(pinnedWorkspaceIds.value);
-    }
-    pinnedOrderStore().placeKey(pinnedWorkspaceKey(id), target);
-  }
-
-  function unpinWorkspace(id: string): void {
-    pinnedOrderStore().removeKeys([pinnedWorkspaceKey(id)]);
-    if (!pinnedWorkspaceIds.value.includes(id)) return;
-    pinnedWorkspaceIds.value = pinnedWorkspaceIds.value.filter((existing) => existing !== id);
-    savePinnedWorkspaces(pinnedWorkspaceIds.value);
-  }
-
-  function togglePinWorkspace(id: string): void {
-    if (pinnedWorkspaceIds.value.includes(id)) unpinWorkspace(id);
-    else pinWorkspace(id);
+  function setPinnedWorkspaceIds(ids: string[]): void {
+    if (shallowEqualArray(pinnedWorkspaceIds.value, ids)) return;
+    pinnedWorkspaceIds.value = ids;
+    savePinnedWorkspaces(ids);
   }
 
   function reconcileOrder(currentIds: string[]): void {
@@ -605,7 +588,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   }
 
   function hideWorkspace(id: string): void {
-    unpinWorkspace(id);
+    setPinnedWorkspaceIds(pinnedWorkspaceIds.value.filter((existing) => existing !== id));
     requestedWorkspaceIds.delete(id);
     if (id && !hiddenWorkspaceIds.value.includes(id)) {
       hiddenWorkspaceIds.value = [...hiddenWorkspaceIds.value, id];
@@ -634,7 +617,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   }
 
   function removeWorkspaceEntries(id: string, _root?: string): void {
-    unpinWorkspace(id);
+    setPinnedWorkspaceIds(pinnedWorkspaceIds.value.filter((existing) => existing !== id));
     workspaces.value = workspaces.value.filter((w) => w.id !== id);
     trustInflight.delete(id);
     if (Object.prototype.hasOwnProperty.call(trustByWorkspaceId.value, id)) {
@@ -942,7 +925,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
       createAttempt = undefined;
       return ws;
     } catch (err) {
-      warningsStore().pushOperationFailure('createWorkspace', err, { message: workspaceErrorMessage(err) });
+      workspacesHooks?.pushOperationFailure?.('createWorkspace', err, { message: workspaceErrorMessage(err) });
       return undefined;
     }
   }
@@ -1012,7 +995,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
         applyWorkspaceRename(input.id, input.name);
         return true;
       }
-      warningsStore().pushOperationFailure('saveWorkspace', err, { message: workspaceErrorMessage(err) });
+      workspacesHooks?.pushOperationFailure?.('saveWorkspace', err, { message: workspaceErrorMessage(err) });
       return false;
     }
   }
@@ -1027,7 +1010,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
       }
       return true;
     } catch (err) {
-      warningsStore().pushOperationFailure('setWorkspacePrimary', err);
+      workspacesHooks?.pushOperationFailure?.('setWorkspacePrimary', err);
       return false;
     }
   }
@@ -1181,9 +1164,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     selectWorkspace,
     setWorkspaceSortMode,
     reorderWorkspaces,
-    pinWorkspace,
-    unpinWorkspace,
-    togglePinWorkspace,
+    setPinnedWorkspaceIds,
     reconcileOrder,
     loadWorkspaces,
     listUnseenWorkspaces,

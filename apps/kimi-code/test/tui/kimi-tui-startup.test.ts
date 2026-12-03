@@ -18,6 +18,7 @@ import {
 import { fetchOpenPlatformModels } from '@moonshot-ai/kimi-code-oauth';
 import type { MigrationPlan } from '@moonshot-ai/migration-legacy';
 import type { Component, Focusable, ProgramStatus } from '@moonshot-ai/pi-tui';
+import { useKimiServices } from '@moonshot-ai/testkit/vitest';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { BannerProvider } from '#/tui/banner/banner-provider';
@@ -272,6 +273,7 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
     resolveSessionEnvironment: vi.fn(async (options: { workDir?: string; environmentId?: string; environmentCwd?: string }) => ({ environmentId: options.environmentId ?? 'local', cwd: options.environmentCwd })),
     resolveWorkLocation: vi.fn(async (cwd: string) => ({ cwd, projectRoot: cwd, isGitRepo: false })),
     onConfigSectionChanged: vi.fn(() => vi.fn()),
+    onConfigDiagnosticsChanged: vi.fn(() => vi.fn()),
     createSession: vi.fn(
       async (_options?: {
         environmentId?: string;
@@ -349,6 +351,8 @@ function captureInputListeners(driver: StartupDriver) {
 
   return { listeners, removeInputListener, write, addInputListener };
 }
+
+useKimiServices();
 
 describe('KimiTUI startup', () => {
   it('loads persisted and startup additional directories before the lazy session', async () => {

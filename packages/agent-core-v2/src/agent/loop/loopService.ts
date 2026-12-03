@@ -235,21 +235,24 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.requestMetadata = new RequestMetadataTracker(
       scopeContext,
       dispatcher,
+      eventBus,
       this.bootstrap.args.nonInteractive === true ? 'non_interactive' : 'interactive',
       attribution,
     );
+    this._register(this.requestMetadata);
     this._register(this.config.onDidSectionChange(({ domain }) => {
       if (REQUEST_CONFIG_SECTIONS.has(domain)) this.syncRequester();
     }));
     this._register(this.providerCatalog.onChanged(() => this.syncRequester()));
-    this.journal = new LoopJournal(wire, scopeContext.agentId, dispatcher);
+    this.journal = new LoopJournal(wire, scopeContext.agentId, dispatcher, { events: eventBus, attribution });
+    this._register(this.journal);
     this.prompts = new AgentPromptProjection(
       dispatcher,
       scopeContext.agentId,
       (includeCurrent) => this.snapshot().queue.length + (includeCurrent ? 1 : 0),
     );
     this.turns = new AgentTurnProjection({
-      attribution,
+      commitTurnEnded: (commit) => this.journal.commitTurnEnded(commit),
       dispatcher,
       events: eventBus,
       scopeContext,
@@ -260,7 +263,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       prompts: this.prompts,
       hooks: this.hooks,
       errorHandlers: this.errorHandlers,
-      maxSteps: () => this.config.get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn,
       cancel: (turnId, reason) => this.cancelActiveTurn(turnId, reason),
       recordStreamPart: (turnId, step, block) => this.journal.recordStreamPart(turnId, step, block),
     });
@@ -352,10 +354,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   baselineTools(): readonly Tool[] {
-    const live = this.loop?.state.profile.tools;
-    if (live !== undefined) return live;
-    const restored = this.journal.snapshot().input.profile?.tools;
-    return restored === undefined ? this.toolSelect.initialTools() : restored;
+    return this.settledTools() ?? this.toolSelect.initialTools();
+  }
+
+  settledTools(): readonly Tool[] | undefined {
+    return this.loop?.state.profile.tools ?? this.journal.snapshot().input.profile?.tools;
   }
 
   private get toolSelect(): IAgentToolSelectService {
@@ -705,7 +708,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.syncRequester();
     loop.subscribe((event) => {
       const enriched = this.turns.enrich(event, this.toolExecutor);
-      this.publishCoreEvent(enriched);
+      if (enriched.type !== 'turn.ended' || !this.turns.isActive(enriched.turnId)) {
+        this.publishCoreEvent(enriched);
+      }
       this.notifications.project(event);
       if (event.type === 'llm.retry') this.journal.append(enriched);
       this.turns.project(enriched, loop);

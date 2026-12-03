@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useConfirmDialog, useIsMobile, usePanelSlide } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, useIsMobile, usePanelSlide, useWarningActions } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/composables';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
@@ -30,7 +30,6 @@ import type { OpenMediaRequest } from '../../types';
 import { getNativeBrowserBridge } from '../../lib/nativeBrowser';
 import { registerBrowserOverlayDialog } from '../../lib/browserOverlayDialog';
 import type { BrowserTabAction } from '../../lib/browserTabMenu';
-import { warningsStore } from '@moonshot-ai/app-client/stores';
 import { createBrowserId, type BrowserState } from '../../../shared/browser';
 import { clonedBrowserTabPayload } from '../../lib/browserTabClone';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
@@ -53,6 +52,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const { pushOperationFailure } = useWarningActions();
 const isMobile = useIsMobile();
 const client = useKimiWebClient();
 const rootEl = ref<HTMLElement | null>(null);
@@ -248,7 +248,7 @@ function focusPanelTab(tabId: string): void {
 }
 
 function onBrowserTabAction(tabId: string, action: BrowserTabAction): void {
-  void runBrowserTabAction(tabId, action).catch(error => warningsStore().pushOperationFailure('browser-tab-action', error, { title: t('browser.tabMenu.actionFailed') }));
+  void runBrowserTabAction(tabId, action).catch(error => pushOperationFailure('browser-tab-action', error, { title: t('browser.tabMenu.actionFailed') }));
 }
 
 async function runBrowserTabAction(tabId: string, action: BrowserTabAction): Promise<void> {

@@ -21,7 +21,7 @@ const forcedUpgradeProperties = {
   current_version: shortStringSchema,
   minimum_version: shortStringSchema,
   target_version: optionalCappedStringSchema,
-  channel: z.enum(['stable', 'canary']),
+  channel: z.enum(['latest', 'canary', 'stable']),
 };
 
 const feedbackClientErrorProperties = {
@@ -63,6 +63,7 @@ const settingsChangedPropertiesSchema = z.discriminatedUnion('key', [
   z.object({ key: z.literal('prompt-prediction'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('tower'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('wait-for'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
+  z.object({ key: z.literal('read-media-merged'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('native-title-bar'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('update-auto-download'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('browser-autoplay'), value: z.enum(['allow', 'block']), ...settingsSourcePanel }),
@@ -101,7 +102,7 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     event: z.literal('update_prompt_shown'),
     properties: z.object({
       version: optionalCappedStringSchema,
-      channel: z.enum(['stable', 'canary']).optional().catch(undefined),
+      channel: z.enum(['latest', 'canary', 'stable']).optional().catch(undefined),
     }),
   }),
   z.object({
@@ -109,7 +110,7 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     properties: z.object({
       action: z.enum(['skip', 'download', 'restart', 'retry', 'open-installer']),
       version: optionalCappedStringSchema,
-      channel: z.enum(['stable', 'canary']).optional().catch(undefined),
+      channel: z.enum(['latest', 'canary', 'stable']).optional().catch(undefined),
     }),
   }),
   z.object({

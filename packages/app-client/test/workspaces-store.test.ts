@@ -27,7 +27,6 @@ import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { noopProductTracker, setProductTracker } from '../src/contracts';
 import { hostsStore } from '../src/stores/hosts';
 import { sessionsStore } from '../src/stores/sessions';
-import { warningsStore } from '../src/stores/warnings';
 import { SESSIONS_INITIAL_PAGE_SIZE, setWorkspacesHooks, workspacesStore } from '../src/stores/workspaces';
 import type { SessionGroupsMapping } from '../src/stores/workspaces';
 
@@ -217,29 +216,22 @@ describe('ordering actions', () => {
   });
 });
 
-describe('workspace pinning', () => {
-  it('pins, toggles and persists workspace ids without duplicates', () => {
+describe('workspace pinnedWorkspaceIds', () => {
+  it('replaces pinned workspace ids and persists them', () => {
     const store = workspacesStore();
-    store.pinWorkspace('a');
-    store.pinWorkspace('a');
-    store.pinWorkspace('b');
+    store.setPinnedWorkspaceIds(['a', 'b']);
     expect(store.pinnedWorkspaceIds).toEqual(['a', 'b']);
     expect(loadPinnedWorkspaces()).toEqual(['a', 'b']);
 
-    store.togglePinWorkspace('a');
+    store.setPinnedWorkspaceIds(['b']);
     expect(store.pinnedWorkspaceIds).toEqual(['b']);
     expect(loadPinnedWorkspaces()).toEqual(['b']);
-
-    store.togglePinWorkspace('a');
-    expect(store.pinnedWorkspaceIds).toEqual(['b', 'a']);
-    expect(loadPinnedWorkspaces()).toEqual(['b', 'a']);
   });
 
   it('drops pinned state when a workspace is hidden or removed', () => {
     const store = workspacesStore();
     store.workspaces = [makeWorkspace('a', '/a'), makeWorkspace('b', '/b')];
-    store.pinWorkspace('a');
-    store.pinWorkspace('b');
+    store.setPinnedWorkspaceIds(['a', 'b']);
 
     store.hideWorkspace('a');
     expect(store.pinnedWorkspaceIds).toEqual(['b']);
@@ -1316,7 +1308,8 @@ describe('createWorkspace', () => {
   });
 
   it('reports daemon failures and returns undefined', async () => {
-    const failure = vi.spyOn(warningsStore(), 'pushOperationFailure');
+    const failure = vi.fn();
+    setWorkspacesHooks({ ...hooks, pushOperationFailure: failure });
     apiMock.addWorkspace = vi.fn().mockRejectedValue(new Error('boom'));
     const store = workspacesStore();
 
@@ -1324,11 +1317,11 @@ describe('createWorkspace', () => {
 
     expect(ws).toBeUndefined();
     expect(failure).toHaveBeenCalledWith('createWorkspace', expect.any(Error), { message: undefined });
-    failure.mockRestore();
   });
 
   it('reports duplicate directories with the localized path-aware message', async () => {
-    const failure = vi.spyOn(warningsStore(), 'pushOperationFailure');
+    const failure = vi.fn();
+    setWorkspacesHooks({ ...hooks, pushOperationFailure: failure });
     const translate = vi.fn((key: string) => key);
     initClientApi(apiMock as never);
     setKimiClientDeps({ t: translate });
@@ -1345,19 +1338,32 @@ describe('createWorkspace', () => {
     expect(ws).toBeUndefined();
     expect(failure).toHaveBeenCalledWith('createWorkspace', error, { message: 'workspace.dialog.duplicateDir' });
     expect(translate).toHaveBeenCalledWith('workspace.dialog.duplicateDir', { directory: '/b' });
-    failure.mockRestore();
   });
 });
 
 describe('saveWorkspace', () => {
   const apiMock: Record<string, unknown> = {};
+  const pushOperationFailure = vi.fn();
+  const refreshWorkspaceSkills = vi.fn();
 
   beforeEach(() => {
+    pushOperationFailure.mockReset();
+    refreshWorkspaceSkills.mockReset();
+    setWorkspacesHooks({
+      selectSession: vi.fn(async () => {}),
+      writeSessionUrl: vi.fn(),
+      setMainView: vi.fn(),
+      setSessionLoading: vi.fn(),
+      setActiveSessionId: vi.fn(),
+      refreshWorkspaceSkills,
+      pushOperationFailure,
+    });
     initClientApi(apiMock as never);
     setKimiClientDeps({ t: (key) => key });
   });
 
   afterEach(() => {
+    setWorkspacesHooks(null);
     resetClientApi();
     resetKimiClientDeps();
     setProductTracker(noopProductTracker);
@@ -1497,7 +1503,6 @@ describe('saveWorkspace', () => {
   });
 
   it('reports 40410 instead of falling back when additionalDirs are included', async () => {
-    const failure = vi.spyOn(warningsStore(), 'pushOperationFailure');
     apiMock.updateWorkspace = vi.fn().mockRejectedValue(
       new DaemonApiError({ code: 40410, msg: 'workspace not found', requestId: 'r' }),
     );
@@ -1507,14 +1512,12 @@ describe('saveWorkspace', () => {
     const ok = await store.saveWorkspace({ id: 'wm_1', name: 'New', additionalDirs: ['/b'] });
 
     expect(ok).toBe(false);
-    expect(failure).toHaveBeenCalledWith('saveWorkspace', expect.any(DaemonApiError), { message: undefined });
+    expect(pushOperationFailure).toHaveBeenCalledWith('saveWorkspace', expect.any(DaemonApiError), { message: undefined });
     expect(loadWorkspaceNameOverridesById()).toEqual({});
     expect(store.workspaces[0]!.name).toBe('Old');
-    failure.mockRestore();
   });
 
   it('reports duplicate directories with the localized path-aware message', async () => {
-    const failure = vi.spyOn(warningsStore(), 'pushOperationFailure');
     const translate = vi.fn((key: string) => key);
     initClientApi(apiMock as never);
     setKimiClientDeps({ t: translate });
@@ -1531,9 +1534,8 @@ describe('saveWorkspace', () => {
     const ok = await store.saveWorkspace({ id: 'wm_1', additionalDirs: ['/b', '/b/'] });
 
     expect(ok).toBe(false);
-    expect(failure).toHaveBeenCalledWith('saveWorkspace', error, { message: 'workspace.dialog.duplicateDir' });
+    expect(pushOperationFailure).toHaveBeenCalledWith('saveWorkspace', error, { message: 'workspace.dialog.duplicateDir' });
     expect(translate).toHaveBeenCalledWith('workspace.dialog.duplicateDir', { directory: '/b' });
-    failure.mockRestore();
   });
 
   it('tracks project-config and manually added directories with distinct sources', async () => {

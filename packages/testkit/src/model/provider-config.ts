@@ -10,8 +10,12 @@ export interface FakeProviderOptions {
   readonly modelName?: string;
   readonly maxContextSize?: number;
   readonly capabilities?: readonly string[];
+  readonly supportEfforts?: readonly string[];
+  readonly defaultEffort?: string;
   readonly apiKey?: string;
 }
+
+export type FakeModelEndpoint = Pick<FakeModel, 'origin' | 'baseUrl'>;
 
 export const FAKE_PROVIDER_DEFAULTS = {
   type: 'kimi',
@@ -21,7 +25,7 @@ export const FAKE_PROVIDER_DEFAULTS = {
   apiKey: 'sk-testkit',
 } as const;
 
-export function fakeModelConfig(model: FakeModel, options: FakeProviderOptions = {}): KimiConfig {
+export function fakeModelConfig(model: FakeModelEndpoint, options: FakeProviderOptions = {}): KimiConfig {
   const type = options.type ?? FAKE_PROVIDER_DEFAULTS.type;
   const alias = options.alias ?? FAKE_PROVIDER_DEFAULTS.alias;
   const providerAlias = options.providerAlias ?? alias;
@@ -40,6 +44,8 @@ export function fakeModelConfig(model: FakeModel, options: FakeProviderOptions =
         model: options.modelName ?? FAKE_PROVIDER_DEFAULTS.modelName,
         maxContextSize: options.maxContextSize ?? FAKE_PROVIDER_DEFAULTS.maxContextSize,
         capabilities: options.capabilities,
+        supportEfforts: options.supportEfforts,
+        defaultEffort: options.defaultEffort,
       },
     },
   };

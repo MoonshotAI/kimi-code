@@ -209,6 +209,8 @@ export interface SystemMetricsEvent {
   renderer_cpu_seconds?: number;
   gpu_cpu_seconds?: number;
   other_cpu_seconds?: number;
+  descendant_process_count?: number;
+  descendant_rss_bytes?: number;
   renderer_js_heap_used_bytes?: number;
   renderer_js_heap_total_bytes?: number;
   renderer_js_heap_limit_bytes?: number;

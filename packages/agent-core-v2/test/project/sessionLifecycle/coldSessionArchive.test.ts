@@ -28,6 +28,7 @@ import {
   setSessionArchived,
   setSessionArchivedBatch,
 } from '#/project/sessionLifecycle/coldSessionArchive';
+import { patchSessionMetadata } from '#/project/sessionLifecycle/sessionMetadataPatch';
 import type { SessionCreatedEvent } from '#/project/sessionLifecycle/sessionLifecycle';
 import type { SessionLifecycleService } from '#/project/sessionLifecycle/sessionLifecycleService';
 import type { ProjectInstance } from '#/project/projectInstance/projectInstance';
@@ -323,5 +324,25 @@ describe('setSessionArchived', () => {
     });
     await expect(resumed).resolves.toMatchObject({ id: 's1' });
     manager.dispose();
+  });
+});
+
+describe('patchSessionMetadata', () => {
+  it('stores the local directories a patch moves a cold session to in forward-slash form', async () => {
+    const written: unknown[] = [];
+    const recorded: SessionSummary[] = [];
+    const patched = await patchSessionMetadata(
+      coldPathAccessor({
+        storeGet: async () => ({ id: 's1', cwd: 'C:/repo', createdAt: 1, updatedAt: 1, archived: false }),
+        onStoreSet: (_scope, _key, value) => written.push(value),
+        onMirrorRecord: (r) => recorded.push(r),
+      }),
+      's1',
+      () => ({ environmentCwd: 'C:\\repo\\.worktrees\\fix\\' }),
+    );
+
+    expect(patched).toMatchObject({ cwd: 'C:/repo', environmentCwd: 'C:/repo/.worktrees/fix' });
+    expect(written).toEqual([expect.objectContaining({ environmentCwd: 'C:/repo/.worktrees/fix' })]);
+    expect(recorded.at(-1)).toMatchObject({ cwd: 'C:/repo/.worktrees/fix', environmentCwd: 'C:/repo/.worktrees/fix' });
   });
 });

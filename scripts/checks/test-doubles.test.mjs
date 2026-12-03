@@ -2,7 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { compareCounts } from './ratchet.mjs';
-import { countLegacyDoubles, ENGINE_HARNESS_IMPORTERS, formatReport, isCheckedFile, stubTestNames } from './test-doubles.mjs';
+import {
+  countLegacyDoubles,
+  ENGINE_HARNESS_IMPORTERS,
+  formatReport,
+  isCheckedFile,
+  KIMI_CLIENT_PROTOCOL_TESTS,
+  REMOTE_CONTROL_CLIENT_PROTOCOL_TESTS,
+  stubTestNames,
+} from './test-doubles.mjs';
 
 await test('isCheckedFile looks at test sources only and skips the shared kit and the legacy doubles themselves', () => {
   assert.equal(isCheckedFile('packages/kap-server/test/sessions.test.ts'), true);
@@ -109,7 +117,50 @@ await test('a hand-written Kimi service stub counts everywhere except the manage
   ]);
   assert.deepEqual(counts['kimi-service-stub'], { 'packages/kap-server/test/feedback.test.ts': 6 });
   const added = formatReport(compareCounts({}, counts)).join('\n');
-  assert.match(added, /instead: script session titles and feedback with the testkit fake Kimi services/);
+  assert.match(added, /instead: script session titles, feedback and client or resource configs with the testkit fake Kimi services/);
+});
+
+await test('a hand-written config service counts unless the file is a listed client protocol test', () => {
+  const stub = [
+    "if (req.url === '/coding/v1/client_configs') res.end(JSON.stringify({ name: 'survey_popup', config }));",
+    "const resources = `${base}/resource_configs`;",
+    'env: { KIMI_CODE_BASE_URL: `http://127.0.0.1:${port}` },',
+    "vi.stubEnv('KIMI_CODE_BASE_URL', `http://localhost:${cloud.port}/coding/v1`);",
+  ].join('\n');
+  const counts = countLegacyDoubles([
+    { file: 'packages/kap-server/test/clientConfigs.test.ts', text: stub },
+    { file: 'packages/product/test/client-configs.test.ts', text: stub },
+    { file: 'apps/kimi-code/test/utils/recommended-effort-config.test.ts', text: stub },
+    {
+      file: 'packages/kap-server/test/openapi.test.ts',
+      text: "expect(docPaths['/api/v1/client_configs']).toBeUndefined();\nenv: { KIMI_CODE_BASE_URL: services.baseUrl },\nvi.stubEnv('KIMI_CODE_BASE_URL', `${services.origin}/coding/v1`);",
+    },
+  ]);
+  assert.deepEqual(counts['kimi-service-stub'], { 'packages/kap-server/test/clientConfigs.test.ts': 4 });
+  for (const reason of KIMI_CLIENT_PROTOCOL_TESTS.values()) assert.ok(reason.length > 0);
+  const added = formatReport(compareCounts({}, counts)).join('\n');
+  assert.match(added, /client or resource configs with the testkit fake Kimi services/);
+});
+
+await test('a hand-written Remote Control relay counts everywhere except the tunnel client\'s own protocol tests', () => {
+  const relay = [
+    "const target = pathname.endsWith('/v1/remote/create') ? management : http;",
+    "ws.send(JSON.stringify({ type: 'register_ack', payload: { success: true } }));",
+    "socket.send(JSON.stringify({ request_id: 'r1', type: 'request', is_last: true, body_base64: raw }));",
+    "response.writeHead(204, { 'Set-Cookie': 'rc_session=one; Path=/' });",
+  ].join('\n');
+  const counts = countLegacyDoubles([
+    { file: 'packages/kap-server/test/remoteControl.test.ts', text: relay },
+    { file: 'packages/remote-control/test/remote-control.test.ts', text: relay },
+    {
+      file: 'apps/desktop/tests/main/remote-control.test.ts',
+      text: "const relay = await startRemoteControlRelay();\nexpect(relay.requests().map((r) => r.pathname)).toEqual(['/auth/exchange']);\nexpect(r.cookie).toBe('rc_session=session-1');",
+    },
+  ]);
+  assert.deepEqual(counts['remote-control-relay-stub'], { 'packages/kap-server/test/remoteControl.test.ts': 4 });
+  for (const reason of REMOTE_CONTROL_CLIENT_PROTOCOL_TESTS.values()) assert.ok(reason.length > 0);
+  const added = formatReport(compareCounts({}, counts)).join('\n');
+  assert.match(added, /instead: start the testkit fake Remote Control relay/);
 });
 
 await test('a new legacy double fails with the testkit alternative, and a migrated one asks to lower the baseline', () => {

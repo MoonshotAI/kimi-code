@@ -16,15 +16,14 @@ import {
   IProjectInstanceManager,
   SyncDescriptor,
 } from '@moonshot-ai/agent-core-v2';
-import { createFakeModel, say, type FakeModel } from '@moonshot-ai/testkit/model';
+import { createFakeModel, fakeModelConfig, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { SessionSummary } from '@moonshot-ai/klient';
-import { createGitWorktree, fakeMcpServer } from '@moonshot-ai/testkit/fixtures';
+import { createGitWorktree, fakeMcpServer, slashPathOf, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
 
 import { filterSessionSummariesByCwd } from '../src/server';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
-import { writeFakeModelConfig } from './_helpers/fakeModelConfig';
 
 const STDIO_MCP_SERVER = fakeMcpServer('mock', { tools: [{ name: 'echo', description: 'Echoes input text', inputSchema: { properties: { text: { type: 'string' } }, required: ['text'] }, reply: { text: { argument: 'text' } } }] });
 
@@ -232,7 +231,7 @@ describe('acp-server session lifecycle', () => {
       homeDir = await mkdtemp(join(tmpdir(), 'acp-fork-'));
       model = createFakeModel();
       await model.listen();
-      await writeFakeModelConfig(homeDir, { baseUrl: model.origin });
+      await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai' }));
       client = await createTestClient({ homeDir });
       const c = client;
       await c.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
@@ -454,7 +453,7 @@ describe('acp-server session lifecycle', () => {
       try {
         const dirs = lease.instance.program.dirs;
         await dirs.ready;
-        expect(dirs.additionalDirs).toContain(extraDir);
+        expect(dirs.additionalDirs).toContain(slashPathOf(extraDir));
       } finally {
         lease.dispose();
       }
@@ -526,7 +525,10 @@ describe('acp-server session lifecycle', () => {
     'apiKey-only config passes the auth gate without any OAuth provider',
     async () => {
       homeDir = await mkdtemp(join(tmpdir(), 'acp-apikey-gate-'));
-      await writeFakeModelConfig(homeDir);
+      await writeKimiConfig(
+        homeDir,
+        fakeModelConfig({ origin: 'http://localhost', baseUrl: 'http://localhost/v1' }, { type: 'openai' }),
+      );
       client = await createTestClient({ homeDir, disableAuth: false });
       const c = client;
       await c.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
@@ -583,7 +585,7 @@ describe('acp-server session lifecycle', () => {
       const context = handle.accessor.get(ISessionContext);
       const project = await c.server.core.accessor.get(IProjectService).get(context.workspaceId);
       expect(await realpath(project!.root)).toBe(await realpath(main));
-      expect(context.cwd).toBe(worktree);
+      expect(context.cwd).toBe(slashPathOf(worktree));
       const inWorktree = (await c.send('session/list', { cwd: worktree })) as {
         sessions: { sessionId: string; cwd: string }[];
       };
@@ -591,7 +593,7 @@ describe('acp-server session lifecycle', () => {
         sessions: { sessionId: string }[];
       };
       expect(inWorktree.sessions).toContainEqual(
-        expect.objectContaining({ sessionId: created.sessionId, cwd: worktree }),
+        expect.objectContaining({ sessionId: created.sessionId, cwd: slashPathOf(worktree) }),
       );
       expect(inMain.sessions.map((s) => s.sessionId)).not.toContain(created.sessionId);
     },
@@ -617,7 +619,7 @@ describe('acp-server session lifecycle', () => {
           (s) => [s.sessionId, s.cwd],
         );
 
-      expect(workdirs).toEqual([undefined, worktree]);
+      expect(workdirs).toEqual([undefined, slashPathOf(worktree)]);
       expect(await listed(main)).toEqual([[atMain, main]]);
       expect(await listed(worktree)).toEqual([[inWorktree, worktree]]);
     },
@@ -644,5 +646,12 @@ describe('filterSessionSummariesByCwd', () => {
     const items = [summary('a', '/x'), summary('b'), summary('c', '/y')];
     expect(filterSessionSummariesByCwd(items, '/x').map((s) => s.id)).toEqual(['a', 'b']);
     expect(filterSessionSummariesByCwd(items, '/y').map((s) => s.id)).toEqual(['b', 'c']);
+  });
+
+  it('matches a session directory however the editor spells it', () => {
+    const items = [summary('a', 'C:/Users/me/app'), summary('b', 'C:/Users/me/app-fix'), summary('c', '/x')];
+    expect(filterSessionSummariesByCwd(items, 'C:\\Users\\me\\app').map((s) => s.id)).toEqual(['a']);
+    expect(filterSessionSummariesByCwd(items, 'c:\\users\\me\\app\\').map((s) => s.id)).toEqual(['a']);
+    expect(filterSessionSummariesByCwd(items, '/x/').map((s) => s.id)).toEqual(['c']);
   });
 });

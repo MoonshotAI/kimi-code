@@ -29,6 +29,7 @@ const ACCEPTED: Record<string, readonly string[]> = {
   'prompt-prediction': ['on', 'off'],
   tower: ['on', 'off'],
   'wait-for': ['on', 'off'],
+  'read-media-merged': ['on', 'off'],
   'browser-tab-title': [
     'workspace-session',
     'session-workspace',
@@ -55,6 +56,7 @@ const REJECTED: Record<string, readonly unknown[]> = {
   'prompt-prediction': ['true', 0],
   tower: ['yes', 1],
   'wait-for': ['yes', true],
+  'read-media-merged': ['yes', true],
   'browser-tab-title': ['custom', ''],
 };
 

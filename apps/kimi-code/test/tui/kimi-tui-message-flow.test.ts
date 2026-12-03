@@ -25,8 +25,9 @@ import {
   type Session,
 } from '@moonshot-ai/kimi-code-sdk';
 import { call, startFakeModel } from '@moonshot-ai/testkit/model';
+import { useKimiServices } from '@moonshot-ai/testkit/vitest';
 import chalk from 'chalk';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel';
 import {
@@ -379,6 +380,7 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
     getGitStatus: vi.fn(async () => null),
     getGitPullRequest: vi.fn(async () => null),
     onConfigSectionChanged: vi.fn(() => vi.fn()),
+    onConfigDiagnosticsChanged: vi.fn(() => vi.fn()),
     createSession: vi.fn(async () => session),
     resumeSession: vi.fn(async () => session),
     forkSession: vi.fn(async () => session),
@@ -662,6 +664,8 @@ afterEach(async () => {
     process.env['EDITOR'] = originalEditor;
   }
 });
+
+useKimiServices();
 
 describe('KimiTUI message flow', () => {
   it('tracks editor shortcut and paste hooks', async () => {
@@ -4058,6 +4062,7 @@ command = "vim"
       driver.sessionEventHandler.handleEvent({ agentId: 'main', sessionId: 'ses-1', ...event } as Event, () => {});
     };
     let turnId = 0;
+    let countableTurns = 0;
     let entryId = 0;
     let boundaryWorkerCard: TranscriptEntry | undefined;
     const append = (
@@ -4081,6 +4086,7 @@ command = "vim"
     };
     const normalTurn = (withSkill = false) => {
       turnId++;
+      countableTurns++;
       append('user', `question ${turnId}`);
       if (withSkill) append('skill_activation', 'review');
       emit({ type: 'turn.started', turnId, origin: { kind: 'user' } });
@@ -4131,6 +4137,7 @@ command = "vim"
     };
     const cronTurn = () => {
       turnId++;
+      countableTurns++;
       const origin = {
         kind: 'cron_job',
         jobId: `job-${turnId}`,
@@ -4148,21 +4155,124 @@ command = "vim"
     for (let index = 0; index < 5; index++) normalTurn();
     workerTurn(true);
     cronTurn();
-    while (turnId < TRANSCRIPT_MAX_TURNS + TRANSCRIPT_HYSTERESIS + 1) {
+    while (countableTurns < TRANSCRIPT_MAX_TURNS + TRANSCRIPT_HYSTERESIS) {
       normalTurn();
       workerTurn();
-      cronTurn();
+      if (countableTurns < TRANSCRIPT_MAX_TURNS + TRANSCRIPT_HYSTERESIS) cronTurn();
+    }
+    normalTurn();
+
+    const transcript = stripSgr(renderTranscript(driver));
+    const retainedWorkerTurnId = turnId - 1;
+    expect(boundaryWorkerCard?.turnId).toBe('7');
+    expect(transcript).not.toContain('WORKER-CARD-7');
+    expect(transcript).not.toContain('WORKER-ANSWER-7');
+    expect(transcript).not.toContain('NORMAL-ANSWER-6');
+    expect(transcript).not.toContain('question 1\n');
+    expect(transcript).toContain('CRON-ANSWER-8');
+    expect(transcript).toContain(`WORKER-CARD-${retainedWorkerTurnId}`);
+    expect(transcript).toContain(`WORKER-ANSWER-${retainedWorkerTurnId}`);
+    const workerCallFacts = (id: string) => (isToolCallId(id) ? driver.streamingUI.timeline.call(id) : undefined);
+    expect(workerCallFacts('worker_call_7')).toBeUndefined();
+    expect(workerCallFacts(`worker_call_${retainedWorkerTurnId}`)?.settle?.kind).toBe('result');
+    expect(driver.streamingUI.backgroundNotificationTurnIds.has('7')).toBe(false);
+    expect(driver.streamingUI.backgroundNotificationTurnIds.has(String(retainedWorkerTurnId))).toBe(true);
+    for (const entry of driver.state.transcriptEntries) {
+      if (entry.kind === 'assistant') expect(transcript).toContain(entry.content);
+    }
+  });
+
+  it('keeps the original user prompt and all replies across many background task notifications', async () => {
+    const { driver } = await makeDriver();
+    const emit = (event: Record<string, unknown>): void => {
+      driver.sessionEventHandler.handleEvent({ agentId: 'main', sessionId: 'ses-1', ...event } as Event, () => {});
+    };
+    driver.appendTranscriptEntry({
+      id: 'bg-user-origin',
+      kind: 'user',
+      renderMode: 'plain',
+      content: 'original user question',
+    });
+    emit({ type: 'turn.started', turnId: 1, origin: { kind: 'user' } });
+    for (let index = 1; index <= 25; index++) {
+      const label = String(index).padStart(2, '0');
+      emit({
+        type: 'subagent.spawned',
+        subagentId: `agent-${label}`,
+        subagentName: 'explore',
+        parentToolCallId: `tc-${label}`,
+        description: `scout ${label}`,
+        runInBackground: true,
+      });
+      emit({
+        type: 'background.task.started',
+        info: {
+          taskId: `task-${label}`,
+          kind: 'agent',
+          agentId: `agent-${label}`,
+          description: `scout ${label}`,
+          status: 'running',
+          startedAt: 0,
+        },
+      });
+      emit({
+        type: 'subagent.completed',
+        subagentId: `agent-${label}`,
+        parentToolCallId: `tc-${label}`,
+        resultSummary: `done ${label}`,
+      });
+      emit({
+        type: 'background.task.terminated',
+        info: {
+          taskId: `task-${label}`,
+          kind: 'agent',
+          agentId: `agent-${label}`,
+          description: `scout ${label}`,
+          status: 'completed',
+          startedAt: 0,
+          endedAt: 1,
+        },
+      });
+    }
+    emit({ type: 'assistant.delta', turnId: 1, delta: 'MAIN-ANSWER' });
+    emit({ type: 'turn.ended', turnId: 1, reason: 'completed' });
+
+    for (let index = 1; index <= 25; index++) {
+      const label = String(index).padStart(2, '0');
+      const notificationTurnId = index + 1;
+      emit({
+        type: 'turn.started',
+        turnId: notificationTurnId,
+        origin: {
+          kind: 'task',
+          taskId: `task-${label}`,
+          status: 'completed',
+          notificationId: `ntf-${label}`,
+        },
+      });
+      emit({ type: 'thinking.delta', turnId: notificationTurnId, delta: `reasoning ${label}` });
+      emit({ type: 'assistant.delta', turnId: notificationTurnId, delta: `NOTIFICATION-ANSWER-${label}` });
+      emit({ type: 'turn.ended', turnId: notificationTurnId, reason: 'completed' });
     }
 
     const transcript = stripSgr(renderTranscript(driver));
-    expect(boundaryWorkerCard?.turnId).toBe('7');
-    expect(transcript).toContain('WORKER-CARD-7');
-    expect(transcript).toContain('WORKER-ANSWER-7');
-    expect(transcript).toContain('CRON-ANSWER-8');
-    expect(transcript).not.toContain('NORMAL-ANSWER-6');
-    expect(transcript).not.toContain('question 1\n');
-    for (const entry of driver.state.transcriptEntries) {
-      if (entry.kind === 'assistant') expect(transcript).toContain(entry.content);
+    expect(transcript).toContain('original user question');
+    expect(transcript).toContain('MAIN-ANSWER');
+    const terminalCards = driver.state.transcriptEntries.filter(
+      (entry) => entry.backgroundAgentStatus?.phase === 'completed',
+    );
+    expect(terminalCards).toHaveLength(25);
+    let previousCardPos = -1;
+    for (let index = 1; index <= 25; index++) {
+      const label = String(index).padStart(2, '0');
+      const card = terminalCards[index - 1]!;
+      expect(card.turnId).toBe(String(index + 1));
+      expect(card.backgroundAgentStatus?.detail).toBe(`scout ${label}`);
+      const cardPos = transcript.indexOf(`explore agent completed in background (scout ${label})`);
+      const answerPos = transcript.indexOf(`NOTIFICATION-ANSWER-${label}`);
+      expect(cardPos).toBeGreaterThan(previousCardPos);
+      expect(answerPos).toBeGreaterThan(cardPos);
+      previousCardPos = cardPos;
     }
   });
 
@@ -4832,7 +4942,7 @@ command = "vim"
       type: 'video_url', videoUrl: { url: 'kimi-file://file-expiring-video' },
     });
     const args = (skills as Array<{ args: string }>)[0]!.args;
-    const path = args.match(/Attached video file: (.+?) \(open it with ReadMediaFile\)/)?.[1];
+    const path = args.match(/Attached video file: (.+)$/)?.[1];
     expect(path).toBeDefined();
     expect(await readFile(path!)).toEqual(Buffer.from('example video'));
     expect(driver.state.transcriptEntries).toContainEqual(expect.objectContaining({
@@ -4906,7 +5016,7 @@ command = "vim"
       expect(skills).toEqual([{ name: 'review', args: expect.stringContaining(`Attached ${kind} file:`) }]);
       const args = (skills as Array<{ args: string }>)[0]!.args;
       expect(args).not.toContain(attachment.placeholder);
-      const path = args.match(/Attached (?:image|video) file: (.+?) \(open it with ReadMediaFile\)/)?.[1];
+      const path = args.match(/Attached (?:image|video) file: (.+)$/)?.[1];
       expect(path).toBeDefined();
       expect(await readFile(path!)).toEqual(kind === 'image' ? Buffer.from([0xaa, 0xbb]) : Buffer.from('example video'));
       expect(driver.state.transcriptEntries).toContainEqual(expect.objectContaining({
@@ -6234,7 +6344,7 @@ command = "vim"
       { type: 'image_url', imageUrl: { url: 'kimi-file://file-skill-media' } },
     ]);
     expect(skills[0]?.name).toBe('review');
-    expect(skills[0]?.args).toMatch(/^look Attached image file: .+\.png \(open it with ReadMediaFile\)$/);
+    expect(skills[0]?.args).toMatch(/^look Attached image file: .+\.png$/);
     expect(skills[0]?.args).not.toContain(attachment.placeholder);
     expect(driver.state.transcriptEntries).toContainEqual(
       expect.objectContaining({ kind: 'user', content: text, skillNames: ['review'] }),
@@ -16393,6 +16503,14 @@ describe('activity bar', () => {
 });
 
 describe('KimiTUI session rating survey', () => {
+  beforeEach(() => {
+    vi.stubEnv('KIMI_DISABLE_TELEMETRY', undefined);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it.each(['startup', 'switch', 'reload'] as const)(
     'reports cumulative user turns after a %s mount',
     async (mount) => {
@@ -16835,6 +16953,81 @@ describe('KimiTUI session rating survey', () => {
     expect(driver.state.appState.disableFeedbackSurvey).toBeUndefined();
     listener?.({ domain: 'telemetry', value: false });
     expect(driver.state.appState.disableFeedbackSurvey).toBeUndefined();
+  });
+
+  it('keeps showing config warnings that change after startup when reading them at startup failed', async () => {
+    let listener: ((diagnostics: { warnings: readonly string[] }) => void) | undefined;
+    const { driver } = await makeDriver(makeSession(), {
+      getConfigDiagnostics: vi.fn(async () => {
+        throw new Error('config service unavailable');
+      }),
+      onConfigDiagnosticsChanged: vi.fn((fn: (diagnostics: { warnings: readonly string[] }) => void) => {
+        listener = fn;
+        return vi.fn();
+      }),
+    });
+    const tui = driver as unknown as {
+      showStatus: (message: string, level?: string) => void;
+      showConfigWarningsIfAny: () => Promise<void>;
+    };
+    const showStatus = vi.spyOn(tui, 'showStatus');
+
+    await tui.showConfigWarningsIfAny();
+    listener?.({ warnings: ['Ignored invalid config section [permission]: rules[0]: bad'] });
+
+    expect(showStatus.mock.calls).toEqual([
+      ['Ignored invalid config section [permission]: rules[0]: bad', 'warning'],
+    ]);
+  });
+
+  it('shows each config warning that appears after startup once, and again after it was fixed and broken again', async () => {
+    let listener: ((diagnostics: { warnings: readonly string[] }) => void) | undefined;
+    const unsubscribe = vi.fn();
+    const { driver } = await makeDriver(makeSession(), {
+      getConfigDiagnostics: vi.fn(async () => ({ warnings: ['Ignored invalid config section [permission]: rules[0]: bad'] })),
+      onConfigDiagnosticsChanged: vi.fn((fn: (diagnostics: { warnings: readonly string[] }) => void) => {
+        listener = fn;
+        return unsubscribe;
+      }),
+    });
+    const tui = driver as unknown as {
+      showStatus: (message: string, level?: string) => void;
+      showConfigWarningsIfAny: () => Promise<void>;
+    };
+    const showStatus = vi.spyOn(tui, 'showStatus');
+
+    listener?.({ warnings: ['Ignored invalid config section [permission]: rules[0]: bad'] });
+    expect(showStatus).not.toHaveBeenCalled();
+
+    await tui.showConfigWarningsIfAny();
+    expect(showStatus.mock.calls).toEqual([
+      ['Ignored invalid config section [permission]: rules[0]: bad', 'warning'],
+    ]);
+
+    showStatus.mockClear();
+    listener?.({
+      warnings: [
+        'Ignored invalid config section [permission]: rules[0]: bad',
+        'Ignored invalid config section [loop_control]: max_steps_per_turn: bad',
+      ],
+    });
+    listener?.({
+      warnings: [
+        'Ignored invalid config section [permission]: rules[0]: bad',
+        'Ignored invalid config section [loop_control]: max_steps_per_turn: bad',
+      ],
+    });
+    expect(showStatus.mock.calls).toEqual([
+      ['Ignored invalid config section [loop_control]: max_steps_per_turn: bad', 'warning'],
+    ]);
+
+    showStatus.mockClear();
+    listener?.({ warnings: [] });
+    listener?.({ warnings: ['Ignored invalid config section [loop_control]: max_steps_per_turn: bad'] });
+    expect(showStatus.mock.calls).toEqual([
+      ['Ignored invalid config section [loop_control]: max_steps_per_turn: bad', 'warning'],
+    ]);
+    expect(unsubscribe).not.toHaveBeenCalled();
   });
 
   it('refreshes experimental feature snapshot when the experimental config section changes', async () => {

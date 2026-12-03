@@ -133,6 +133,13 @@ const waitForToggleEnabled = computed(
 const waitForLockedByEnv = computed(() => waitForFeature.value?.source === 'env');
 const waitForLocked = computed(() => waitForLockedByEnv.value || labProfilePending.value);
 
+const readMediaMergedFeature = computed(() => findExperimentalFeature('read_media_merged'));
+const readMediaMergedToggleEnabled = computed(
+  () => readMediaMergedFeature.value?.enabled ?? configStore().experimentalFlags['read_media_merged'] === true,
+);
+const readMediaMergedLockedByEnv = computed(() => readMediaMergedFeature.value?.source === 'env');
+const readMediaMergedLocked = computed(() => readMediaMergedLockedByEnv.value || labProfilePending.value);
+
 const sessionMentionsFeature = computed(() => findExperimentalFeature('session_mentions'));
 const sessionMentionsToggleEnabled = computed(
   () => sessionMentionsFeature.value?.enabled ?? sessionMentions.value,
@@ -199,6 +206,12 @@ async function onNotifyUserChange(on: boolean): Promise<void> {
 async function onWaitForChange(on: boolean): Promise<void> {
   if (await configStore().setExperimentalFlag('wait_for', on)) {
     track('settings_changed', { key: 'wait-for', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
+}
+
+async function onReadMediaMergedChange(on: boolean): Promise<void> {
+  if (await configStore().setExperimentalFlag('read_media_merged', on)) {
+    track('settings_changed', { key: 'read-media-merged', value: on ? 'on' : 'off', source_panel: 'settings' });
   }
 }
 
@@ -1587,6 +1600,21 @@ defineExpose({ confirmDiscard });
                 :disabled="waitForLocked"
                 :label="t('settings.lab.waitFor')"
                 @update:model-value="onWaitForChange"
+              />
+            </div>
+            <div class="row">
+              <span class="rlabel">
+                {{ t('settings.lab.readMediaMerged') }}
+                <span class="hint">{{ t('settings.lab.readMediaMergedHint') }}</span>
+                <span v-if="readMediaMergedLockedByEnv && readMediaMergedFeature" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: readMediaMergedFeature.env }) }}
+                </span>
+              </span>
+              <Switch
+                :model-value="readMediaMergedToggleEnabled"
+                :disabled="readMediaMergedLocked"
+                :label="t('settings.lab.readMediaMerged')"
+                @update:model-value="onReadMediaMergedChange"
               />
             </div>
             <div class="row">
