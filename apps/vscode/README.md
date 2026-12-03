@@ -18,7 +18,7 @@ Kimi Code requires VS Code 1.100.0 or later.
 1. Install from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=moonshot-ai.kimi-code)
 2. Open a folder in VS Code
 3. Click the Kimi icon in the Activity Bar
-4. Sign in with a [kimi.com/code](https://www.kimi.com/code) subscription, or use a provider already configured in the shared `config.toml`
+4. Sign in with a [kimi.ai/code](https://www.kimi.ai/code) subscription, or use a provider already configured in the shared `config.toml`
 
 The extension runs the Kimi Code Node SDK in the VS Code Extension Host. When
 the extension and the Kimi Code terminal app resolve to the same
