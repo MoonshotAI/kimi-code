@@ -47,6 +47,7 @@ it('restarts same-session and same-workspace observations after boot', async () 
     })),
     getHealth: vi.fn().mockResolvedValue({ ok: true }),
     getWorkspaceTrust: vi.fn().mockResolvedValue({ trusted: true }),
+    getSessionWarnings: vi.fn().mockResolvedValue([]),
     listModels: vi.fn().mockResolvedValue([]),
     getSession: vi.fn().mockResolvedValue(session),
     listSessionGroups: vi.fn().mockReturnValue(groups.promise),
@@ -71,7 +72,7 @@ it('restarts same-session and same-workspace observations after boot', async () 
   vi.spyOn(workspacesStore(), 'loadWorkspaces').mockResolvedValue(undefined);
   vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(() => {});
   const git = vi.spyOn(filesStore(), 'loadGitStatus').mockResolvedValue(undefined);
-  const warnings = vi.spyOn(warningsStore(), 'refreshSessionWarnings').mockImplementation(() => {});
+  const warnings = api.getSessionWarnings;
   const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
   const client = useKimiWebClient();
   await client.selectSession('same');

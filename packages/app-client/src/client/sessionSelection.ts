@@ -11,6 +11,7 @@ import { sessionListStore } from '../stores/sessionList';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
 import { useSessionInfo } from '../composables/useSessionInfo';
+import { useWarningActions } from '../composables/useWarningActions';
 import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
 import type { UseModelProviderState } from './useModelProviderState';
@@ -33,6 +34,7 @@ export interface SessionSelectionDeps {
 
 export function createSessionSelection(deps: SessionSelectionDeps) {
   const { refresh: refreshSessionInfo } = useSessionInfo();
+  const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
   let navigationAttempt = 0;
   let selectionGeneration = 0;
 
@@ -41,7 +43,7 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
     void filesStore().loadGitStatus(sessionId, options);
     void refreshSessionInfo(sessionId, options);
     if (opts?.skipStatus === true) deps.markSessionStatusSettled(sessionId);
-    warningsStore().refreshSessionWarnings(sessionId, options);
+    refreshSessionWarnings(sessionId, options);
     if (!Object.prototype.hasOwnProperty.call(deps.modelProvider.skillsBySession.value, sessionId)) {
       void deps.modelProvider.loadSkillsForSession(sessionId, options);
     }
@@ -146,7 +148,7 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
         isCurrent: () => generation === selectionGeneration && sessionsStore().activeSessionId === sessionId,
       });
     } catch (err) {
-      warningsStore().pushOperationFailure('selectSession', err, { sessionId });
+      pushOperationFailure('selectSession', err, { sessionId });
     } finally {
       if (!loadingForBaseline && sessionsStore().activeSessionId === sessionId) {
         deps.setSessionLoading(false);

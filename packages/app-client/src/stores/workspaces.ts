@@ -50,12 +50,11 @@ import {
 import { t } from '../client/deps';
 import { toast } from '../client/toast';
 import { WORKTREE_RESULT_TOAST_MS, askExistingWorktreeProject } from '../composables/worktreeProjectPrompt';
-import { track } from '../contracts';
+import { track, type OperationFailureReporter } from '../contracts';
 import { sessionsStore } from './sessions';
 import { filesStore } from './files';
 import { hostsStore } from './hosts';
 import { promptStore } from './prompt';
-import { warningsStore } from './warnings';
 import { clientPinia } from './pinia';
 
 export const SESSIONS_INITIAL_PAGE_SIZE = 5;
@@ -118,6 +117,7 @@ export interface WorkspacesHooks {
   setSessionLoading: (loading: boolean) => void;
   setActiveSessionId: (id: string | undefined) => void;
   refreshWorkspaceSkills: (workspace: AppWorkspace, previousWorkspace?: AppWorkspace) => void;
+  pushOperationFailure?: OperationFailureReporter;
 }
 
 function workspaceRootsChanged(previous: AppWorkspace | undefined, next: AppWorkspace): boolean {
@@ -223,8 +223,9 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
       trustErrorByWorkspaceId.value = { ...trustErrorByWorkspaceId.value, [workspaceId]: error };
       const signature = trustErrorSignature(error);
       const notified = trustErrorNotificationSignatures.get(workspaceId);
-      if (activeWorkspaceId.value !== workspaceId || notified?.has(signature) === true) return;
-      warningsStore().pushOperationFailure(
+      const report = workspacesHooks?.pushOperationFailure;
+      if (activeWorkspaceId.value !== workspaceId || notified?.has(signature) === true || report === undefined) return;
+      report(
         error.operation === 'read' ? 'ensureWorkspaceTrust' : 'trustWorkspace',
         error.originalError,
         {
@@ -924,7 +925,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
       createAttempt = undefined;
       return ws;
     } catch (err) {
-      warningsStore().pushOperationFailure('createWorkspace', err, { message: workspaceErrorMessage(err) });
+      workspacesHooks?.pushOperationFailure?.('createWorkspace', err, { message: workspaceErrorMessage(err) });
       return undefined;
     }
   }
@@ -994,7 +995,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
         applyWorkspaceRename(input.id, input.name);
         return true;
       }
-      warningsStore().pushOperationFailure('saveWorkspace', err, { message: workspaceErrorMessage(err) });
+      workspacesHooks?.pushOperationFailure?.('saveWorkspace', err, { message: workspaceErrorMessage(err) });
       return false;
     }
   }
@@ -1009,7 +1010,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
       }
       return true;
     } catch (err) {
-      warningsStore().pushOperationFailure('setWorkspacePrimary', err);
+      workspacesHooks?.pushOperationFailure?.('setWorkspacePrimary', err);
       return false;
     }
   }
