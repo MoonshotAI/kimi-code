@@ -3,6 +3,8 @@ export default {
   title: '已创建的工作树',
   total: '共占用 {size}。',
   totalReminder: '共占用 {size}，建议删除不再需要的工作树以释放空间。',
+  totalPartial: '已测得占用至少 {size}（部分工作树大小未知）。',
+  totalPartialReminder: '已测得占用至少 {size}（部分工作树大小未知），建议删除不再需要的工作树以释放空间。',
   totalCalculating: '正在计算磁盘占用…',
   sizeCalculating: '计算中…',
   sizeUnknown: '大小未知',

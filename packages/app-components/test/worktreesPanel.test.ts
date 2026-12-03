@@ -292,6 +292,31 @@ describe('Worktrees settings page', () => {
 
     expect(view().queryByText(msg('worktreeManage.total', { size: '60 MB' }))).toBeNull();
     expect(view().queryByText(msg('worktreeManage.totalCalculating'))).toBeNull();
+    const partial = view().getByText(msg('worktreeManage.totalPartial', { size: '60 MB' }));
+    expect(partial.parentElement!.querySelector('[data-icon="alert-triangle"]')).toBeNull();
+  });
+
+  it('shows a lower-bound reminder when ready sizes exceed the threshold and another size fails', async () => {
+    const { store, markReminded } = mount({
+      items: [
+        worktree('ready', { sizeBytes: 5.3 * GB, sizeStatus: 'ready' }),
+        worktree('broken', { sizeBytes: undefined, sizeStatus: 'measuring' }),
+      ],
+    });
+    await settle();
+    expect(view().getByText(msg('worktreeManage.totalCalculating'))).toBeTruthy();
+
+    store.items = [
+      worktree('ready', { sizeBytes: 5.3 * GB, sizeStatus: 'ready' }),
+      worktree('broken', { sizeBytes: undefined, sizeStatus: 'failed' }),
+    ];
+    store.totalSizeBytes = 5.3 * GB;
+    await settle();
+
+    const total = view().getByText(msg('worktreeManage.totalPartialReminder', { size: '5.3 GB' }));
+    expect(total.parentElement!.querySelector('[data-icon="alert-triangle"]')).not.toBeNull();
+    expect(markReminded).toHaveBeenCalled();
+    expect(store.shouldRemindDiskUsage).toBe(false);
   });
 
   it('releases its size polling lease when the panel unmounts', () => {

@@ -3,6 +3,9 @@ export default {
   title: 'Created Worktrees',
   total: 'Total: {size}.',
   totalReminder: 'Total: {size}. Consider deleting Worktrees you no longer need to free up space.',
+  totalPartial: 'At least {size} used (some Worktree sizes are unknown).',
+  totalPartialReminder:
+    'At least {size} used (some Worktree sizes are unknown). Consider deleting Worktrees you no longer need to free up space.',
   totalCalculating: 'Calculating disk usage…',
   sizeCalculating: 'Calculating…',
   sizeUnknown: 'Size unknown',

@@ -59,12 +59,17 @@ const reminder = computed(
   () => store.totalSizeBytes !== undefined && store.totalSizeBytes >= WORKTREE_DISK_REMINDER_THRESHOLD_BYTES,
 );
 
+const hasFailedSizes = computed(() => store.items.some((item) => item.sizeStatus === 'failed'));
+
 const totalText = computed(() => {
-  if (store.totalSizeBytes === undefined || store.items.some((item) => item.sizeStatus === 'failed')) {
+  if (store.totalSizeBytes === undefined || (hasFailedSizes.value && store.sizesPending)) {
     return store.sizesPending ? t('worktreeManage.totalCalculating') : '';
   }
   const size = formatWorktreeSize(store.totalSizeBytes);
   if (size === '') return '';
+  if (hasFailedSizes.value) {
+    return t(reminder.value ? 'worktreeManage.totalPartialReminder' : 'worktreeManage.totalPartial', { size });
+  }
   return t(reminder.value ? 'worktreeManage.totalReminder' : 'worktreeManage.total', { size });
 });
 

@@ -84,7 +84,7 @@ function cancelDiskUsageReminder(): void {
 function watchDiskUsage(releaseBackfill: () => void): void {
   const worktrees = worktreesStore();
   const stopWatch = watch(
-    () => worktrees.totalSizeBytes !== undefined || !worktrees.sizesPending,
+    () => worktrees.totalSizeBytes !== undefined || !worktrees.sizesPending || worktrees.loadError !== null,
     (settled) => {
       if (!settled) return;
       stopAwaitingDiskUsage?.();

@@ -300,6 +300,42 @@ describe('CreateEnvironmentPicker', () => {
     });
   });
 
+  it('releases the reminder size polling lease when a backfill request fails', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees
+      .mockResolvedValueOnce({ items: [appWorktree('a', { sizeStatus: 'measuring' })] })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({ items: [appWorktree('a', { sizeStatus: 'measuring' })] });
+    await mountOpen();
+    option('worktree').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(1);
+    expect(worktreesStore().sizesPending).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+    expect(worktreesStore().loadError).toBe('offline');
+    expect(worktreesStore().sizesPending).toBe(true);
+
+    await worktreesStore().load();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(3);
+
+    api.listWorktrees.mockResolvedValue({
+      items: [appWorktree('a', { sizeBytes: 6 * GB, sizeStatus: 'ready' })],
+      totalSizeBytes: 6 * GB,
+    });
+    chip().click();
+    await vi.advanceTimersByTimeAsync(0);
+    option('worktree').click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatchObject({
+      title: msg('worktreeCreate.disk.reminder', { size: '6.0 GB' }),
+    });
+  });
+
   it('releases pending size polling when switching back to Local before sizes settle', async () => {
     vi.useFakeTimers();
     const pending = { items: [appWorktree('a', { sizeStatus: 'measuring' })] };
