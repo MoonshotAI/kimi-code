@@ -86,6 +86,7 @@ const RELOAD_COMMAND = '/reload';
 const RELOAD_LABEL = 'reload';
 const SESSION_RELOADED = 'Session reloaded.';
 const REQUEST_FAILED = /^(?:Request failed|Operation failed|Cannot connect|Response timed out)/;
+const CLOSE_NOTICE = 'Close';
 const SKILL_COMMAND = '/skill:';
 const APPROVAL_TITLES: Readonly<Record<string, ApprovalToolName>> = { 'Run command?': 'Bash', 'Apply changes?': 'Edit', 'Write file?': 'Write' };
 const COMMAND_PROMPT = '$ ';
@@ -812,12 +813,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if (size === 0) throw new Error(`reload() reloads the open conversation, but it shows no message yet; send one first.\n${await this.describe()}`);
     const reloaded = this.notices(SESSION_RELOADED);
     const failed = this.notices(REQUEST_FAILED);
-    const before = await reloaded.count();
-    const failedBefore = await failed.count();
+    await this.closeNotices(`the ${SESSION_RELOADED} and failure notices left from earlier`, reloaded.or(failed));
     await this.pickCommand('reload()', RELOAD_COMMAND, RELOAD_LABEL);
+    let noticed = false;
     const outcome = await this.wait(`a ${SESSION_RELOADED} notice, with the conversation still there`, async () => {
-      if ((await failed.count()) > failedBefore) return 'failed' as const;
-      return (await reloaded.count()) > before && (await this.idle()) && (await this.conversationSize()) >= size ? ('reloaded' as const) : undefined;
+      if ((await failed.count()) > 0) return 'failed' as const;
+      noticed ||= (await reloaded.count()) > 0;
+      return noticed && (await this.idle()) && (await this.conversationSize()) >= size ? ('reloaded' as const) : undefined;
     });
     if (outcome === 'failed') throw new Error(`reload() saw the session fail to reload.\n${await this.describe()}`);
   }
@@ -1157,6 +1159,17 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   private notices(text: string | RegExp): Locator {
     return this.page.getByRole('status').and(this.page.locator(SHOWN)).filter({ hasText: text });
+  }
+
+  private async closeNotices(label: string, notices: Locator): Promise<void> {
+    await this.wait(`${label} to close`, async () => {
+      if ((await notices.count()) === 0) return true;
+      const [close] = await notices.first().getByRole('button', { name: CLOSE_NOTICE, exact: true }).elementHandles();
+      if (close === undefined) return undefined;
+      await close.click({ timeout: TIMEOUTS.wait });
+      await close.waitForElementState('hidden', { timeout: TIMEOUTS.server });
+      return undefined;
+    });
   }
 
   private async planShown(): Promise<boolean> {
