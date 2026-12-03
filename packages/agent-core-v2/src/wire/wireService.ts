@@ -16,7 +16,7 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { ContentPart } from '#human/llm/message';
 
 import { WireError, WireErrors } from './errors';
-import { isHumanRecordType } from './human';
+import { isHumanRecordType, normalizeLegacyTurnSteerRecords } from './human';
 import {
   type AgentJournalRef,
   type IAgentJournal,
@@ -173,7 +173,8 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     const tree = parseTree(entries, entries.at(-1)?.line ?? 0);
     this.treeSnapshot = tree;
     this.reportTreeDiagnostics(tree);
-    for (const { record } of activeChain(entries, tree)) {
+    const records = activeChain(entries, tree).map(({ record }) => record);
+    for (const record of normalizeLegacyTurnSteerRecords(records)) {
       yield record;
     }
   }
@@ -204,7 +205,8 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     const tree = parseTree(entries, entries.at(-1)?.line ?? 0);
     this.treeSnapshot = tree;
     this.reportTreeDiagnostics(tree);
-    for (const { record } of restorableChain(entries, tree)) {
+    const records = restorableChain(entries, tree).map(({ record }) => record);
+    for (const record of normalizeLegacyTurnSteerRecords(records)) {
       yield record;
     }
   }
@@ -215,7 +217,9 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     this.treeSnapshot = tree;
     this.reportTreeDiagnostics(tree);
     return {
-      restorable: restorableChain(entries, tree).map(({ record }) => record),
+      restorable: normalizeLegacyTurnSteerRecords(
+        restorableChain(entries, tree).map(({ record }) => record),
+      ),
       journal: entries.map(({ record }) => record),
     };
   }
