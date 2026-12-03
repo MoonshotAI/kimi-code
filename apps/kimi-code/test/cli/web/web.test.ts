@@ -989,6 +989,17 @@ describe('`kimi web` option threading', () => {
     expect(() => parseAllowedHostArgs(['dev..example.com'])).toThrow(
       /hostname labels must not be empty/,
     );
+    expect(() => parseAllowedHostArgs(['foo|bar.example'])).toThrow(
+      /without URL-forbidden characters/,
+    );
+    await expect(
+      handleWebCommand(
+        { allowedHost: ['foo|bar.example'], open: false },
+        { startServerForeground, openUrl: vi.fn(), stdout, stderr },
+      ),
+    ).rejects.toThrow(
+      /Invalid allowed host "foo\|bar\.example": hostname must be a valid canonical URL hostname without URL-forbidden characters/,
+    );
     await expect(
       handleWebCommand(
         { allowedHost: ['dev..example.com'], open: false },
@@ -1466,6 +1477,8 @@ describe('accessUrlLines', () => {
       'fe80::1%eth0',
       'dev.example.com..',
       'dev.example.com..:443',
+      'dev..example.com',
+      'foo|bar.example',
       '..',
     ];
     expect(allowedHostUrls('127.0.0.1', 58627, [...invalid, 'dev.example.com'])).toEqual([

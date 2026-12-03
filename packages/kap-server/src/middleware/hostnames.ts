@@ -99,8 +99,21 @@ export function assertValidAllowedHost(rawEntry: string): void {
   if (name === '') {
     throw new Error(`Invalid allowed host "${rawEntry}": hostname is empty.`);
   }
-  if (net.isIP(name) === 0 && name.split('.').some((label) => label.length === 0)) {
-    throw new Error(`Invalid allowed host "${rawEntry}": hostname labels must not be empty.`);
+  if (net.isIP(name) === 0) {
+    if (name.split('.').some((label) => label.length === 0)) {
+      throw new Error(`Invalid allowed host "${rawEntry}": hostname labels must not be empty.`);
+    }
+    let parsedHost: string | undefined;
+    try {
+      parsedHost = new URL(`http://${name}`).hostname;
+    } catch {
+      parsedHost = undefined;
+    }
+    if (parsedHost !== name) {
+      throw new Error(
+        `Invalid allowed host "${rawEntry}": hostname must be a valid canonical URL hostname without URL-forbidden characters.`,
+      );
+    }
   }
 }
 

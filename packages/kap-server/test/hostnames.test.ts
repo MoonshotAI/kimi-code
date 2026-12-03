@@ -57,8 +57,33 @@ describe('assertValidAllowedHost', () => {
       '0.0.0.0',
       '[::]:443',
       'fe80::1%eth0',
+      'dev_box.example.internal',
+      'xn--bcher-kva.example',
     ]) {
       expect(() => assertValidAllowedHost(entry)).not.toThrow();
+    }
+  });
+
+  it('rejects URL-forbidden or non-canonical hostnames instead of silently dropping them', () => {
+    for (const entry of [
+      'foo|bar.example',
+      'foo|bar.example:8080',
+      '.foo|bar.example',
+      'foo^bar.example',
+      'foo<bar.example',
+      'foo>bar.example',
+      'foo%bar.example',
+      '%65xample.com',
+      'foo\x00bar.example',
+      'foo\x7fbar.example',
+      'bücher.example',
+      '999.999.999.999',
+      '127.1',
+    ]) {
+      expect(() => assertValidAllowedHost(entry)).toThrow(/without URL-forbidden characters/);
+      expect(() => createHostCheck({ extra: [entry] })).toThrow(
+        /without URL-forbidden characters/,
+      );
     }
   });
 
