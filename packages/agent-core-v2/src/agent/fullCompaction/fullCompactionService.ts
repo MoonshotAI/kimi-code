@@ -65,6 +65,7 @@ import {
   assistantUsageTotal,
   buildHistoryTokenProfile,
   findAPIStatusError,
+  historySafeToCompact,
 } from './compactionUtils';
 import {
   IAgentFullCompactionService,
@@ -89,6 +90,7 @@ interface ActiveCompaction extends FullCompactionTask {
   readonly quiescence?: IDisposable;
   trace?: LLMRequestTrace;
   blockedByTurn: boolean;
+  historyChanged: boolean;
 }
 
 export const fullCompactionCompactionCountInTurnKey = defineState<number>(
@@ -419,6 +421,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           return this.trace?.requestId;
         },
         blockedByTurn: false,
+        historyChanged: false,
       },
       resolve,
       reject,
@@ -441,6 +444,12 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     }
     this.dispatch(new CompactionCancelled({ agentId: this.agent.agentId }));
     return true;
+  }
+
+  private discardForChangedHistory(active: ActiveCompaction): Error {
+    active.historyChanged = true;
+    this.cancelActive(active);
+    return compactionCancelledReason(active);
   }
 
   private async markCompleted(active: ActiveCompaction): Promise<boolean> {
@@ -502,9 +511,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     this.activeTurnId = turnId;
     if (!this.profile.hasModel()) return;
     this.checkAutoCompaction();
-    if (this.strategy.shouldBlock(this.tokenCountWithPending())) {
-      await this.block(signal, turnId);
-    }
+    await this.block(signal, turnId);
   }
 
   private async afterStep(): Promise<void> {
@@ -547,15 +554,27 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   }
 
   private async block(signal?: AbortSignal, turnId?: number): Promise<void> {
+    const discarded = await this.waitForActiveCompaction(signal, turnId);
+    if (discarded && this.beginAutoCompaction()) {
+      await this.waitForActiveCompaction(signal, turnId);
+    }
+  }
+
+  private async waitForActiveCompaction(
+    signal: AbortSignal | undefined,
+    turnId: number | undefined,
+  ): Promise<boolean> {
     const active = this._compacting;
-    if (active === null) return;
+    if (active === null) return false;
     active.blockedByTurn = true;
     this.propagateBlockingAbort(active, signal);
     this.dispatch(new CompactionBlocked({ agentId: this.agent.agentId, turnId }));
     try {
       await active.promise;
+      return false;
     } catch (error) {
-      if (this.wasBlockingWaitAborted(active, signal, error)) return;
+      if (this.wasBlockingWaitAborted(active, signal, error)) return false;
+      if (active.historyChanged) return true;
       throw error;
     }
   }
@@ -706,10 +725,10 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         },
         signal,
         () => {
-          const active = this._compacting;
-          if (active !== null) {
-            this.cancelActive(active);
+          if (!historySafeToCompact(this.context.get(), originalHistory)) {
+            throw this.discardForChangedHistory(active);
           }
+          this.cancelActive(active);
           throw compactionCancelledReason(active);
         },
       );

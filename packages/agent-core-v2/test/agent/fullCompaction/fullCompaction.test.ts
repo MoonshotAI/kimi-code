@@ -8,6 +8,7 @@ import {
   buildCompactionContinuationText,
   COMPACTION_SUMMARY_PREFIX,
 } from '#/agent/contextMemory/compactionHandoff';
+import type { SystemTriggerOrigin } from '#/agent/contextMemory/types';
 import { ILogService } from '#/_base/log/log';
 import { IAssociativeMemoryService } from '#/features/associativeMemory/service';
 import { renderCompactionInstruction } from '#/agent/fullCompaction/compactionInstruction';
@@ -2309,6 +2310,133 @@ describe('FullCompaction', () => {
     await ctx.expectResumeMatches();
   });
 
+  it('waits for an auto compaction started below the block ratio before requesting the step', async () => {
+    const compactionRequested = deferred<void>();
+    const releaseCompaction = deferred<void>();
+    const mainRequested = deferred<void>();
+    const mainHistory: Message[][] = [];
+    const generate = sequentialGenerate([
+      async () => {
+        compactionRequested.resolve();
+        await releaseCompaction.promise;
+        return textResult('Early compacted summary.');
+      },
+      (history) => {
+        mainHistory.push(history);
+        mainRequested.resolve();
+        return textResult('Answer after compacting.');
+      },
+    ]);
+    const ctx = testAgent({
+      generate,
+      initialConfig: { providers: {}, loopControl: { compactionTriggerRatio: 0.5 } },
+    });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
+      tools: SNAPSHOT_VISIBLE_TOOLS,
+    });
+    ctx.appendExchange(1, 'old user one', 'old assistant one', 150_000);
+    const blocked = ctx.once('compaction.blocked');
+    const turnEnded = ctx.untilTurnEnd();
+
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Answer after compacting' }] });
+    await compactionRequested.promise;
+    await Promise.race([blocked, mainRequested.promise]);
+    const mainRequestsDuringCompaction = mainHistory.length;
+    releaseCompaction.resolve();
+    const events = await turnEnded;
+
+    expect(mainRequestsDuringCompaction).toBe(0);
+    expect(countEvents(events, 'full_compaction.cancel')).toBe(0);
+    expect(eventIndex(events, 'context.apply_compaction')).toBeGreaterThanOrEqual(0);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: 'turn.ended',
+        args: expect.objectContaining({ turnId: 0, reason: 'completed' }),
+      }),
+    );
+    const answeredTexts = mainHistory.flatMap((history) => history.map(messageText));
+    expect(answeredTexts).toEqual(
+      expect.arrayContaining([expect.stringContaining('Early compacted summary.')]),
+    );
+    await ctx.expectResumeMatches();
+  });
+
+  it('compacts again instead of cancelling the turn when the compaction it waits for is discarded', async () => {
+    const staleCompactionRequested = deferred<void>();
+    const releaseStaleCompaction = deferred<void>();
+    const mainRequested = deferred<void>();
+    const mainHistory: Message[][] = [];
+    const compactionRequests: Message[][] = [];
+    const generate = sequentialGenerate([
+      () => ({
+        ...textResult('First turn answer.'),
+        usage: { inputOther: 150_000, output: 1, inputCacheRead: 0, inputCacheCreation: 0 },
+      }),
+      async (history) => {
+        compactionRequests.push(history);
+        staleCompactionRequested.resolve();
+        await releaseStaleCompaction.promise;
+        return textResult('Stale summary.');
+      },
+      (history) => {
+        compactionRequests.push(history);
+        mainRequested.resolve();
+        return textResult('Fresh summary.');
+      },
+      (history) => {
+        mainHistory.push(history);
+        return textResult('Continued the goal.');
+      },
+    ]);
+    const ctx = testAgent({
+      generate,
+      initialConfig: { providers: {}, loopControl: { compactionTriggerRatio: 0.5 } },
+    });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
+      tools: SNAPSHOT_VISIBLE_TOOLS,
+    });
+    ctx.appendExchange(1, 'old user one', 'old assistant one', 100);
+    const firstTurnEnded = ctx.untilTurnEnd();
+
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Start the goal' }] });
+    await firstTurnEnded;
+    await staleCompactionRequested.promise;
+
+    const blocked = ctx.once('compaction.blocked');
+    const continuationEnded = ctx.untilTurnEnd();
+    const goalContinuation: SystemTriggerOrigin = {
+      kind: 'system_trigger',
+      name: 'goal_continuation',
+    };
+    ctx.get(IAgentLoopService).submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'Continue toward the active goal.' }],
+      attributes: { origin: goalContinuation },
+    });
+    await Promise.race([blocked, mainRequested.promise]);
+    releaseStaleCompaction.resolve();
+    const events = await continuationEnded;
+
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: 'turn.ended',
+        args: expect.objectContaining({ turnId: 1, reason: 'completed' }),
+      }),
+    );
+    expect(countEvents(events, 'context.apply_compaction')).toBe(1);
+    expect(compactionRequests).toHaveLength(2);
+    const continuationTexts = mainHistory.flatMap((history) => history.map(messageText));
+    expect(continuationTexts).toEqual(
+      expect.arrayContaining([expect.stringContaining('Fresh summary.')]),
+    );
+    expect(continuationTexts.some((text) => text.includes('Stale summary.'))).toBe(false);
+    await ctx.expectResumeMatches();
+  });
+
   it('attributes background auto compaction to the turn that started it', async () => {
     const compactionRequested = deferred<void>();
     const releaseCompaction = deferred<void>();
@@ -4349,6 +4477,18 @@ function textResult(text: string, requestId: string | null = null): LegacyGenera
     rawFinishReason: 'stop',
     traceId: requestId ?? undefined,
   };
+}
+
+type GenerateStep = (history: Message[]) => LegacyGenerateResult | Promise<LegacyGenerateResult>;
+
+function sequentialGenerate(steps: readonly GenerateStep[]): GenerateFn {
+  let next = 0;
+  return requesterFromGenerateFn((_provider, _system, _tools, history) => {
+    const step = steps[next];
+    next += 1;
+    if (step === undefined) throw new Error(`Unexpected generate call ${String(next)}`);
+    return Promise.resolve(step(history));
+  });
 }
 
 interface ScriptedStream {
