@@ -75,7 +75,7 @@ const usageLabel = computed(() => {
 .si-context {
   position: relative;
   min-width: 0;
-  padding: var(--space-3) var(--space-4) var(--space-4);
+  padding: var(--space-3) var(--space-4) var(--space-5);
 }
 .si-context.is-collapsed {
   padding-bottom: var(--space-3);
@@ -103,4 +103,7 @@ const usageLabel = computed(() => {
 }
 .sic-chevron.collapsed { transform: rotate(-90deg); }
 .sic-body { margin-top: var(--space-1-5); }
+.si-context .sic-body :deep(.ctx-usage-headline) {
+  font-size: var(--text-xs);
+}
 </style>
