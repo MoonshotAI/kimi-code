@@ -35,7 +35,6 @@ import type {
 import { SkillActivated } from './skillOps';
 
 export interface ModelToolSkillContext {
-  readonly nested: boolean;
   readonly workspaceDir?: string;
 }
 
@@ -211,10 +210,9 @@ export class AgentSkillService implements IAgentSkillService {
   modelToolContext(): ModelToolSkillContext {
     const status = this.loop.snapshot();
     if (status.state !== 'running' || status.activeTurnId === undefined || this.modelToolParent?.turnId !== status.activeTurnId) {
-      return { nested: false };
+      return {};
     }
     return {
-      nested: true,
       workspaceDir: this.modelToolParent.workspaceDir,
     };
   }

@@ -78,16 +78,13 @@ describe('extractFromWireLine', () => {
     },
   );
 
-  it.each(['model-tool', 'nested-skill'])(
-    'filters out skill activations triggered by %s',
-    (trigger) => {
-      expect(
-        extractFromWireLine(
-          userRecord('skill body', 1_700_000_000_000, { kind: 'skill_activation', trigger }),
-        ),
-      ).toEqual([]);
-    },
-  );
+  it('filters out skill activations triggered by model-tool', () => {
+    expect(
+      extractFromWireLine(
+        userRecord('skill body', 1_700_000_000_000, { kind: 'skill_activation', trigger: 'model-tool' }),
+      ),
+    ).toEqual([]);
+  });
 
   it('ignores non-user append_message roles', () => {
     const out = extractFromWireLine(

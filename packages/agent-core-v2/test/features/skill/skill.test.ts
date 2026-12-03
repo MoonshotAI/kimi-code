@@ -364,7 +364,7 @@ describe('AgentSkillService busy delivery (harness)', () => {
     gate.resolve();
     await Promise.all([one, two, three]);
     await promptPromise;
-    expect(service.modelToolContext()).toEqual({ nested: true, workspaceDir: undefined });
+    expect(service.modelToolContext()).toEqual({ workspaceDir: undefined });
     await ctx.untilTurnEnd();
   });
 });

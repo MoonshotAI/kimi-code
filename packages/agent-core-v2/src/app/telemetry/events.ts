@@ -166,7 +166,7 @@ export interface ApiErrorEvent {
 
 export interface SkillInvokedEvent {
   skill_name: string;
-  trigger: 'user-slash' | 'model-tool' | 'nested-skill';
+  trigger: 'user-slash' | 'model-tool';
 }
 
 export interface FlowInvokedEvent {

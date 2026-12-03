@@ -47,7 +47,6 @@ export class SkillTool implements ISkillTool {
         this.loop,
         this.truncation,
         args,
-        context.nested,
         this.sessionContext.sessionId,
         executionContext.toolCallId,
         context.workspaceDir,
@@ -62,7 +61,6 @@ export async function executeModelSkill(
   loop: IAgentLoopService,
   truncation: IAgentToolResultTruncationService,
   args: SkillToolInput,
-  nested: boolean,
   sessionId: string,
   toolCallId: string,
   parentWorkspaceDir?: string,
@@ -89,13 +87,12 @@ export async function executeModelSkill(
   }
 
   const skillArgs = args.args ?? '';
-  const trigger = nested ? 'nested-skill' : 'model-tool';
   const origin: SkillActivationOrigin = {
     kind: 'skill_activation',
     activationId: randomUUID(),
     skillName: skill.name,
     skillArgs: skillArgs.length > 0 ? skillArgs : undefined,
-    trigger,
+    trigger: 'model-tool',
     skillType: skill.metadata.type,
     skillPath: skill.path,
     skillSource: skill.source,
@@ -117,7 +114,6 @@ export async function executeModelSkill(
           skillContent: truncated.output,
           skillSource: skill.source,
           skillDir: skill.dir,
-          trigger,
         }),
       },
     ],
