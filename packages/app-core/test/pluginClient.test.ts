@@ -232,6 +232,38 @@ describe('DaemonKimiWebApi MCP OAuth', () => {
     expect(result).toEqual([{ name: 'plugin-vercel:vercel', authStatus: 'oauth-required' }]);
   });
 
+  it('inspects only targeted servers with active verification', async () => {
+    const inspections = [{
+      serverId: 'plugin:vercel:vercel',
+      locator: { source: 'plugin', pluginId: 'vercel', serverName: 'vercel' },
+      runtimeName: 'plugin-vercel:vercel',
+      origin: 'plugin',
+      config: {},
+      enabled: true,
+      editable: false,
+      authStatus: 'oauth-required',
+    }];
+    const fetchMock = vi
+      .fn<(input: string, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValue(envelope(inspections));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await makeApi().inspectMcpAuthStatuses([
+      { source: 'plugin', pluginId: 'vercel', serverName: 'vercel' },
+    ], { cwd: '/workspace/demo' });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://test.local/api/v1/mcp/servers:inspect');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual({
+      targets: [{ source: 'plugin', pluginId: 'vercel', serverName: 'vercel' }],
+      cwd: '/workspace/demo',
+    });
+    expect(result).toEqual([
+      { name: 'plugin-vercel:vercel', authStatus: 'oauth-required' },
+    ]);
+  });
+
   it('begins a plugin authorization with the workspace in the query', async () => {
     const wireBeginResult = {
       status: 'authorization-required',
