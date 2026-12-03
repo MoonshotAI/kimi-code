@@ -51,6 +51,7 @@ export const ErrorCodes = {
   CONTEXT_OVERFLOW: 'context.overflow',
   LOOP_MAX_STEPS_EXCEEDED: 'loop.max_steps_exceeded',
   PROVIDER_API_ERROR: 'provider.api_error',
+  PROVIDER_FILES_ERROR: 'provider.files_error',
   PROVIDER_FILTERED: 'provider.filtered',
   PROVIDER_RATE_LIMIT: 'provider.rate_limit',
   PROVIDER_AUTH_ERROR: 'provider.auth_error',
@@ -337,6 +338,12 @@ export const KIMI_ERROR_INFO = {
     retryable: false,
     public: true,
     action: 'Inspect details.statusCode / details.requestId; check provider status.',
+  },
+  'provider.files_error': {
+    title: 'File upload failed',
+    retryable: false,
+    public: true,
+    action: 'Inspect details.statusCode / details.requestId; check the file service response and upload permissions.',
   },
   'provider.filtered': {
     title: 'Provider filtered response',
@@ -647,7 +654,9 @@ export function toKimiErrorPayload(error: unknown): KimiErrorPayload {
 
   if (error instanceof APIStatusError) {
     const code: KimiErrorCode =
-      error instanceof APIProviderQuotaExhaustedError
+      error.code === ErrorCodes.PROVIDER_FILES_ERROR
+        ? ErrorCodes.PROVIDER_FILES_ERROR
+        : error instanceof APIProviderQuotaExhaustedError
         ? ErrorCodes.PROVIDER_API_ERROR
         : error instanceof APIProviderRateLimitError || error.statusCode === 429
           ? ErrorCodes.PROVIDER_RATE_LIMIT
@@ -668,7 +677,9 @@ export function toKimiErrorPayload(error: unknown): KimiErrorPayload {
 
   if (error instanceof APIConnectionError || error instanceof APITimeoutError) {
     return {
-      code: ErrorCodes.PROVIDER_CONNECTION_ERROR,
+      code: error.code === ErrorCodes.PROVIDER_FILES_ERROR
+        ? ErrorCodes.PROVIDER_FILES_ERROR
+        : ErrorCodes.PROVIDER_CONNECTION_ERROR,
       message: error.message,
       name: error.name,
       retryable: error.retryable,
@@ -694,7 +705,9 @@ export function toKimiErrorPayload(error: unknown): KimiErrorPayload {
 
   if (error instanceof ChatProviderError) {
     return {
-      code: ErrorCodes.PROVIDER_API_ERROR,
+      code: error.code === ErrorCodes.PROVIDER_FILES_ERROR
+        ? ErrorCodes.PROVIDER_FILES_ERROR
+        : ErrorCodes.PROVIDER_API_ERROR,
       message: error.message,
       name: error.name,
       retryable: error.retryable,

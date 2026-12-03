@@ -20,6 +20,19 @@ export function errorCode(error: unknown): string | undefined {
   return typeof code === 'string' && code.length > 0 ? code : undefined;
 }
 
+export function errorRequestType(error: unknown): 'files' | 'llm' {
+  if (typeof error === 'object' && error !== null && (error as { requestType?: unknown }).requestType === 'files') {
+    return 'files';
+  }
+  return 'llm';
+}
+
+export function withFilesRequestType<T>(error: T): T {
+  if (typeof error !== 'object' || error === null || !Object.isExtensible(error)) return error;
+  (error as { requestType?: 'files' }).requestType = 'files';
+  return error;
+}
+
 export class SyntaxRequestFormatError extends Error {
   toLlmErrorMessage(): LlmErrorMessage<'syntax'> {
     return { kind: 'syntax', code: 'request_format', message: this.message };
@@ -98,25 +111,6 @@ export function toLlmErrorMessage(error: unknown): LlmRemoteErrorMessage {
       return { kind: 'abort', message: abortErrorMessage(error), retryable: false };
     }
   } catch {
-    const code =
-    typeof error === 'object' && error !== null && typeof (error as { code?: unknown }).code === 'string'
-      ? (error as { code: string }).code
-      : undefined;
-  const cause =
-    typeof error === 'object' && error !== null
-      ? (error as { cause?: unknown }).cause
-      : undefined;
-  const causeCode =
-    typeof cause === 'object' && cause !== null && typeof (cause as { code?: unknown }).code === 'string'
-      ? (cause as { code: string }).code
-      : undefined;
-  return {
-    kind: 'unknown',
-    message: cause instanceof Error ? cause.message : errorText(error),
-    retryable: false,
-    code: code ?? causeCode,
-    name: error instanceof Error ? error.name : undefined,
-  };
   }
   const code =
     typeof error === 'object' && error !== null && typeof (error as { code?: unknown }).code === 'string'
@@ -136,5 +130,6 @@ export function toLlmErrorMessage(error: unknown): LlmRemoteErrorMessage {
     retryable: false,
     code: code ?? causeCode,
     name: error instanceof Error ? error.name : undefined,
+    requestType: errorRequestType(error),
   };
 }

@@ -3,6 +3,7 @@ import { Error2, isError2 } from '#/_base/errors/errors';
 import {
   CONTEXT_OVERFLOW_ERROR_CODE,
   PROVIDER_API_ERROR_CODE,
+  PROVIDER_FILES_ERROR_CODE,
   PROVIDER_AUTH_ERROR_CODE,
   PROVIDER_CONNECTION_ERROR_CODE,
   PROVIDER_FILTERED_ERROR_CODE,
@@ -16,6 +17,7 @@ export { sanitizeStatusErrorMessage } from '../errors';
 export const ProtocolErrors = {
   codes: {
     PROVIDER_API_ERROR: PROVIDER_API_ERROR_CODE,
+    PROVIDER_FILES_ERROR: PROVIDER_FILES_ERROR_CODE,
     PROVIDER_FILTERED: PROVIDER_FILTERED_ERROR_CODE,
     PROVIDER_RATE_LIMIT: PROVIDER_RATE_LIMIT_ERROR_CODE,
     PROVIDER_AUTH_ERROR: PROVIDER_AUTH_ERROR_CODE,
@@ -30,6 +32,12 @@ export const ProtocolErrors = {
     'context.overflow',
   ],
   info: {
+    'provider.files_error': {
+      title: 'File upload failed',
+      retryable: false,
+      public: true,
+      action: 'Check the file service response and upload permissions.',
+    },
     'provider.rate_limit': {
       title: 'Provider rate limit',
       retryable: true,

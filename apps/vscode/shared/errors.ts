@@ -78,6 +78,7 @@ export const ERROR_MESSAGES: Record<string, string> = {
   "session.stale": "Session was updated by another client. Reopen the session to load the latest updates.",
   "turn.agent_busy": "A message is being sent. Please wait.",
   "provider.api_error": "Service temporarily unavailable.",
+  "provider.files_error": "File upload failed.",
   "provider.rate_limit": "Too many requests. Please try again later.",
   "provider.auth_error": "Authentication failed. Please sign in again.",
   "provider.connection_error": "Could not connect to the model provider.",

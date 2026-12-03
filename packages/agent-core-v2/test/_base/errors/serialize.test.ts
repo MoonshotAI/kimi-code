@@ -65,6 +65,29 @@ describe('toErrorPayload', () => {
     expect(toErrorPayload(error).details).toBeUndefined();
   });
 
+  it('distinguishes files failures from llm failures in UI payloads', () => {
+    const failure = {
+      kind: 'status',
+      message: 'upload denied',
+      statusCode: 403,
+      requestId: null,
+      retryAfterMs: null,
+      headers: null,
+      retryable: false,
+    } as const;
+
+    expect(toErrorPayload({ ...failure, requestType: 'files' })).toMatchObject({
+      code: 'provider.files_error',
+      message: 'upload denied',
+      retryable: false,
+    });
+    expect(toErrorPayload({ ...failure, requestType: 'llm' })).toMatchObject({
+      code: 'provider.api_error',
+      message: 'upload denied',
+      retryable: false,
+    });
+  });
+
   it('collapses an uncoded Error to internal', () => {
     const payload = toErrorPayload(new Error('boom'));
     expect(payload.code).toBe('internal');

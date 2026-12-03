@@ -1,5 +1,5 @@
 import type { ResolvedEndpoint } from '#/llm/endpoint';
-import { errorStatusCode } from '#/llm/protocol/errors';
+import { errorStatusCode, withFilesRequestType } from '#/llm/protocol/errors';
 import { uploadFilename } from '#/llm/protocol/kit/media';
 import { MediaUploadFailedError, type LlmFiles, type UploadedMedia } from '#/llm/request';
 
@@ -103,15 +103,19 @@ function createKimiFiles(filesBaseUrl: (baseUrl: string | undefined) => string |
   return {
     kinds: new Set(['image', 'video']),
     upload: async (file, { endpoint, signal }) => {
-      if (!file.mimeType.startsWith(`${file.kind}/`)) {
-        throw new Error(`Expected a ${file.kind} mime type, got ${file.mimeType}`);
+      try {
+        if (!file.mimeType.startsWith(`${file.kind}/`)) {
+          throw new Error(`Expected a ${file.kind} mime type, got ${file.mimeType}`);
+        }
+        const client = clientFor(endpoint);
+        const body = new File([new Uint8Array(file.data)], uploadFilename(file), {
+          type: file.mimeType,
+        });
+        const uploaded = await client.files.create({ file: body, purpose: file.kind as never }, { signal });
+        return parseUploadedKimiFile(uploaded);
+      } catch (error) {
+        throw withFilesRequestType(error);
       }
-      const client = clientFor(endpoint);
-      const body = new File([new Uint8Array(file.data)], uploadFilename(file), {
-        type: file.mimeType,
-      });
-      const uploaded = await client.files.create({ file: body, purpose: file.kind as never }, { signal });
-      return parseUploadedKimiFile(uploaded);
     },
     hasFailed: async (id, { endpoint, signal }) => {
       try {

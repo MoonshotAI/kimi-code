@@ -90,6 +90,22 @@ describe('Kimi file uploads', () => {
     expect(responses).toHaveLength(0);
   });
 
+  it('tags upload HTTP failures as files requests', async () => {
+    const mockFetch: typeof fetch = async (input) => {
+      if (new Request(input).url === 'data:,') return new Response();
+      return Response.json({ error: { message: 'IP not allowed', type: 'forbidden' } }, { status: 403 });
+    };
+    const error = await kimiFiles.upload(
+      { data: new Uint8Array([1]), kind: 'image', mimeType: 'image/png' },
+      {
+        endpoint: { baseUrl: 'https://example.test/v1', fetch: mockFetch },
+        signal: new AbortController().signal,
+      },
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({ requestType: 'files' });
+  });
+
   it('queries file status through the upload endpoint and credentials', async () => {
     const seen: string[] = [];
     const mockFetch: typeof fetch = async (input, init) => {

@@ -174,6 +174,7 @@ export type KimiErrorCode =
   | 'managed_policy.invalid'
   | 'managed_policy.blocked'
   | 'provider.api_error'
+  | 'provider.files_error'
   | 'provider.filtered'
   | 'provider.rate_limit'
   | 'provider.auth_error'

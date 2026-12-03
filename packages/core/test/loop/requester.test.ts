@@ -38,7 +38,7 @@ import {
 } from '#/llm/requester';
 import type { LlmOutcome, LlmRemoteErrorMessage } from '#/llm/response';
 import { ToolExecutor } from '#/tool/tool-executor';
-import type { FullLoopLlmRequester } from '#/loop/request';
+import { outcomeForError, type FullLoopLlmRequester } from '#/loop/request';
 
 type Fields = Readonly<Record<string, unknown>>;
 type Generate = (request: LlmRequest, control: LlmRunControl) => LlmOutcome | Promise<LlmOutcome>;
@@ -64,6 +64,19 @@ const executor: LoopToolExecutor = {
     throw new Error('unexpected tool call');
   },
 };
+
+describe('loop request errors', () => {
+  it('preserves the files request type when normalizing a thrown upload failure', () => {
+    const thrown = Object.assign(new Error('upload denied'), { requestType: 'files' });
+    const outcome = outcomeForError(new AbortController().signal, thrown);
+
+    expect(outcome).toMatchObject({
+      type: 'failed',
+      error: { message: 'upload denied', requestType: 'files' },
+      rawError: { requestType: 'files' },
+    });
+  });
+});
 
 describe('loop requester compatibility', () => {
   it('runs a real turn with a full requester and exposes the raw base', async () => {

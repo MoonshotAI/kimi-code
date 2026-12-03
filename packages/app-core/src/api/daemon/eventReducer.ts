@@ -65,6 +65,7 @@ const AGENT_ERROR_TITLE_KEYS: Readonly<Record<string, string>> = {
   'provider.overloaded': 'overloaded',
   'provider.filtered': 'filtered',
   'provider.api_error': 'api',
+  'provider.files_error': 'files',
   'context.overflow': 'contextOverflow',
 };
 
