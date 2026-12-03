@@ -887,7 +887,8 @@ function hasLocalManagedAuthIdentityChanged(
 
 type RemoteQuotaResumeIdentity =
   | { readonly kind: 'ok'; readonly userId: string; readonly workspaceName: string }
-  | { readonly kind: 'error'; readonly status: number | undefined };
+  | { readonly kind: 'error'; readonly status: number | undefined }
+  | { readonly kind: 'unknown' };
 
 let sshQuotaResumeIdentity:
   | {
@@ -900,8 +901,8 @@ let sshQuotaResumeIdentity:
 async function readRemoteQuotaResumeIdentity(sessionId: string): Promise<RemoteQuotaResumeIdentity | null> {
   const hostId = chatHostId(sessionId);
   if (hostId === undefined) return null;
-  const info = await getDeviceApi(hostId).getUserInfo().catch(() => null);
-  if (info === null) return null;
+  const info = await getDeviceApi(hostId).getUserInfo().catch((): null => null);
+  if (info === null) return { kind: 'unknown' };
   if (info.kind === 'ok') {
     return { kind: 'ok', userId: info.userInfo.userId, workspaceName: info.userInfo.workspaceName ?? '' };
   }
@@ -921,6 +922,9 @@ async function hasRemoteQuotaResumeIdentityChanged(sessionId: string, failedTurn
       ? await sshQuotaResumeIdentity.identity
       : null;
   const current = await getDeviceApi(hostId).getUserInfo();
+  if (pinned?.kind === 'unknown') {
+    throw new Error('Failed to snapshot remote account identity for quota auto-resume');
+  }
   if (pinned?.kind === 'ok') {
     return (
       current.kind !== 'ok' ||
@@ -974,8 +978,12 @@ function cancelQuotaAutoResumeForTurnActivity(sessionId: string): void {
 async function submitQuotaAutoResume(
   sessionId: string,
   input: { turnId: string; resetAt: string | null; promptId: string },
+  options?: { isCancelled?: () => boolean },
 ): Promise<boolean> {
-  if (!(await whenSessionProfileSettled(sessionId)) || sessionBusyForAutoResume(sessionId)) return false;
+  if (!(await whenSessionProfileSettled(sessionId))) return false;
+  if (options?.isCancelled?.() === true || !quotaAutoResumeEnabled.value || sessionBusyForAutoResume(sessionId)) {
+    return false;
+  }
   autoResumeSubmittingSessions.add(sessionId);
   try {
     const result = await getClientApi().submitPrompt(sessionId, {

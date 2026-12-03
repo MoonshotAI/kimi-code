@@ -52,7 +52,11 @@ function controllerRig(overrides: {
   usages?: ManagedQuotaResult[];
   ready?: () => Promise<boolean>;
   confirmResumed?: () => Promise<boolean>;
-  submit?: (sessionId: string, input: { turnId: string; resetAt: string | null; promptId: string }) => Promise<boolean>;
+  submit?: (
+    sessionId: string,
+    input: { turnId: string; resetAt: string | null; promptId: string },
+    options?: { isCancelled?: () => boolean },
+  ) => Promise<boolean>;
   onGiveUp?: (sessionId: string, error: unknown) => void;
 } = {}) {
   let enabled = overrides.enabled ?? true;
@@ -187,7 +191,7 @@ describe('createQuotaAutoResume', () => {
       turnId: 't-kimi',
       resetAt,
       promptId: expect.stringMatching(/^msg_[0-9a-f]{32}$/),
-    });
+    }, { isCancelled: expect.any(Function) });
   });
 
   it('does not arm if the session is cancelled while provider eligibility is still resolving', async () => {
@@ -224,7 +228,7 @@ describe('createQuotaAutoResume', () => {
       turnId: 't1',
       resetAt,
       promptId: expect.stringMatching(/^msg_[0-9a-f]{32}$/),
-    });
+    }, { isCancelled: expect.any(Function) });
     expect(rig.controller.hasPending()).toBe(false);
   });
 
@@ -243,7 +247,7 @@ describe('createQuotaAutoResume', () => {
       turnId: 't1',
       resetAt: reset7d,
       promptId: expect.stringMatching(/^msg_[0-9a-f]{32}$/),
-    });
+    }, { isCancelled: expect.any(Function) });
   });
 
   it('falls back to 1m / 5m / 15m usage polling when resetAt is missing or usage fails', async () => {
@@ -270,7 +274,37 @@ describe('createQuotaAutoResume', () => {
       turnId: 't1',
       resetAt: null,
       promptId: expect.stringMatching(/^msg_[0-9a-f]{32}$/),
+    }, { isCancelled: expect.any(Function) });
+  });
+
+  it('fires an elapsed reset observed near the grace deadline even when the jittered timer lands past it', async () => {
+    const rig = controllerRig({
+      usages: [
+        { kind: 'error', message: 'network down' },
+        { kind: 'error', message: 'network down' },
+        { kind: 'error', message: 'network down' },
+        { kind: 'error', message: 'network down' },
+      ],
     });
+    rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await flushAsync();
+
+    const [first, second, third] = QUOTA_AUTO_RESUME_FALLBACK_DELAYS_MS;
+    await vi.advanceTimersByTimeAsync(first + second + third);
+    expect(rig.getUsage).toHaveBeenCalledTimes(4);
+
+    const observedAt = BASE_MS + first + second + third * 2;
+    const resetAtMs = observedAt - QUOTA_AUTO_RESUME_GRACE_MS + 2_000;
+    const resetAt = new Date(resetAtMs).toISOString();
+    rig.getUsage.mockImplementationOnce(async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }));
+    await vi.advanceTimersByTimeAsync(third);
+    expect(rig.getUsage).toHaveBeenCalledTimes(5);
+    expect(Date.now()).toBe(resetAtMs + QUOTA_AUTO_RESUME_GRACE_MS - 2_000);
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_MIN_JITTER_MS + 3_000);
+    await flushAsync();
+    expect(rig.submitResume).toHaveBeenCalledTimes(1);
+    expect(rig.submitResume.mock.calls[0]![0]).toBe('s1');
   });
 
   it('keeps only the first pending session and never resumes twice in the same reset window', async () => {
@@ -292,7 +326,7 @@ describe('createQuotaAutoResume', () => {
       turnId: 't1',
       resetAt,
       promptId: expect.stringMatching(/^msg_[0-9a-f]{32}$/),
-    });
+    }, { isCancelled: expect.any(Function) });
 
     rig.controller.handleTurnFailed('s2', 't9', QUOTA_403);
     await flushAsync();
@@ -410,7 +444,7 @@ describe('createQuotaAutoResume', () => {
       turnId: 't1',
       resetAt: null,
       promptId: expect.stringMatching(/^msg_[0-9a-f]{32}$/),
-    });
+    }, { isCancelled: expect.any(Function) });
     expect(rig.controller.hasPending()).toBe(false);
   });
 
@@ -495,7 +529,7 @@ describe('createQuotaAutoResume', () => {
     expect(awake.submitResume).toHaveBeenCalledTimes(1);
   });
 
-  it('caps catch-up jitter within the remaining 30-minute reset grace window', async () => {
+  it('fires an elapsed reset observed inside the grace window after jitter even past the old grace deadline', async () => {
     const resetAtMs = BASE_MS + 60 * 60 * 1000;
     const resetAt = new Date(resetAtMs).toISOString();
     let resolveUsage!: (value: ManagedQuotaResult) => void;
@@ -518,7 +552,7 @@ describe('createQuotaAutoResume', () => {
     await flushAsync();
     expect(rig.controller.hasPending()).toBe(true);
 
-    await vi.advanceTimersByTimeAsync(1_999);
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_MIN_JITTER_MS - 1);
     expect(rig.submitResume).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(rig.submitResume).toHaveBeenCalledTimes(1);
@@ -526,7 +560,7 @@ describe('createQuotaAutoResume', () => {
       turnId: 't1',
       resetAt,
       promptId: expect.stringMatching(/^msg_[0-9a-f]{32}$/),
-    });
+    }, { isCancelled: expect.any(Function) });
   });
 
   it('skips submission when the session is busy before firing', async () => {
@@ -632,7 +666,11 @@ describe('createQuotaAutoResume', () => {
       expect.any(Function),
     );
     expect(submitResume).toHaveBeenCalledTimes(1);
-    expect(submitResume).toHaveBeenCalledWith('s1', expect.objectContaining({ turnId: 't1', resetAt }));
+    expect(submitResume).toHaveBeenCalledWith(
+      's1',
+      expect.objectContaining({ turnId: 't1', resetAt }),
+      { isCancelled: expect.any(Function) },
+    );
     expect(tabA.hasPending()).toBe(false);
     expect(tabB.hasPending()).toBe(false);
   });
@@ -1565,6 +1603,30 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
   });
 
+  it('does not resume an SSH session when the initial remote identity snapshot failed on transport', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      sshBackground: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.remoteGetUserInfo.mockRejectedValueOnce(new Error('ssh reconnecting'));
+    h.startLiveTurn('s1', 't-ssh');
+    h.failLiveTurn('s1', 't-ssh');
+    await flushAsync();
+
+    h.setRemoteUserId('ssh-u2');
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    for (const delay of QUOTA_AUTO_RESUME_RETRY_DELAYS_MS) {
+      await vi.advanceTimersByTimeAsync(delay);
+    }
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(
+      h.warningsStore.warnings.some((notice) => notice.title === 'conversation.quotaAutoResumeFailedTitle'),
+    ).toBe(true);
+  });
+
   it('does not resume if the session switched to a custom model while waiting or during turn lookup', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const h = await bootClient({
@@ -1632,6 +1694,34 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     await flushAsync();
     expect(h.submitPrompt).toHaveBeenCalledTimes(1);
     expect(h.submitPrompt.mock.calls[0]![0]).toBe('s1');
+  });
+
+  it('does not submit when auto-resume is disabled while waiting for an in-flight profile write', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+    h.startLiveTurn('s1', 't-profile');
+    h.failLiveTurn('s1', 't-profile');
+    await flushAsync();
+
+    let releaseProfile!: (value: AppSession) => void;
+    vi.mocked(h.api.updateSession!).mockImplementationOnce(
+      () =>
+        new Promise<AppSession>((resolve) => {
+          releaseProfile = resolve;
+        }),
+    );
+    h.permissionsStore.setPermission('manual');
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.api.updateSession).toHaveBeenCalledWith('s1', { permissionMode: 'manual' });
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+
+    expect(await h.configStore.setExperimentalFlag('quota_auto_resume', false)).toBe(true);
+    await flushAsync();
+    releaseProfile(clientSession('s1'));
+    await flushAsync();
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
   });
 
   it('rechecks session activity after the turn lookup and cancels on manual prompt initiation', async () => {
