@@ -1,5 +1,3 @@
-import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
-
 import { Disposable, MutableDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { IProjectService } from '#/app/project/project';
@@ -51,11 +49,13 @@ import {
   SESSION_INDEX_PROJECTION_LOCK_ID,
   SESSION_INDEX_SCHEMA_VERSION,
 } from './sessionIndexModel';
-import { SessionIndexProjector, type ReconcileResult } from './sessionIndexProjector';
 import {
-  listSessionIds,
+  SessionIndexProjector,
+  type AuthoritativeScan,
+  type ReconcileResult,
+} from './sessionIndexProjector';
+import {
   listProjectIds,
-  mapBounded,
   readSessionSummary,
   SessionScanCache,
   summaryMatchesChildOf,
@@ -66,8 +66,6 @@ const DEGRADED_RETRY_MS = 30_000;
 const SCHEMA_MISMATCH_REASON = 'schema mismatch';
 const PROJECTION_LOCK_MAX_WAIT_MS = 300_000;
 const PROJECTION_LOCK_BACKOFF_MS = [50, 100, 200, 400, 500] as const;
-const FALLBACK_BATCH_SIZE = 200;
-const FALLBACK_SCAN_CONCURRENCY = 16;
 const UNBOUNDED = Number.MAX_SAFE_INTEGER;
 
 interface CursorPosition {
@@ -322,8 +320,14 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
     return samePrimaryByProject(manifest.workspacePrimaries, await this.primaryByWorkspace());
   }
 
-  private async manifestFresh(manifest: Checkpoint): Promise<boolean> {
-    const signals = manifest.workspaceSignals;
+  private manifestFresh(manifest: Checkpoint): Promise<boolean> {
+    return this.workspaceSignalsFresh(manifest.workspaceSignals, manifest.workspacePrimaries);
+  }
+
+  private async workspaceSignalsFresh(
+    signals: Record<string, number> | undefined,
+    workspacePrimaries: Readonly<Record<string, string>> | undefined,
+  ): Promise<boolean> {
     if (signals === undefined) return false;
     try {
       const [marks, workspaceIds, primaries] = await Promise.all([
@@ -331,16 +335,18 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
         listProjectIds(this.storage, this.sessionsScope),
         this.primaryByWorkspace(),
       ]);
-      if (!samePrimaryByProject(manifest.workspacePrimaries, primaries)) return false;
+      if (!samePrimaryByProject(workspacePrimaries, primaries)) return false;
       if (marks.length > 0) return false;
       if (workspaceIds.length !== Object.keys(signals).length) return false;
-      for (const workspaceId of workspaceIds) {
-        const recorded = signals[workspaceId];
-        if (recorded === undefined) return false;
-        const current = await this.storage.mtime(this.sessionsScope, workspaceId);
-        if (current !== recorded) return false;
-      }
-      return true;
+      const currentSignals = await Promise.all(
+        workspaceIds.map(
+          async (workspaceId) =>
+            [workspaceId, await this.storage.mtime(this.sessionsScope, workspaceId)] as const,
+        ),
+      );
+      return currentSignals.every(
+        ([workspaceId, mtime]) => signals[workspaceId] !== undefined && mtime === signals[workspaceId],
+      );
     } catch (error) {
       this.log.warn('session index freshness check failed; treating the index as stale', {
         error: String(error),
@@ -787,10 +793,14 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
     );
   }
 
-  private async resolveLegacyCursor(query: SessionListQuery): Promise<CursorPosition | null | undefined> {
+  private resolveLegacyCursor(
+    query: SessionListQuery,
+    scan: AuthoritativeScan,
+    pendingById: ReadonlyMap<string, SessionSummary>,
+  ): CursorPosition | null | undefined {
     const id = query.before ?? query.after;
     if (id === undefined) return undefined;
-    const cursor = this.mirror.pending().find((summary) => summary.id === id) ?? (await this.getLegacy(id));
+    const cursor = pendingById.get(id) ?? scan.summaries.find((summary) => summary.id === id);
     if (cursor === undefined || !this.matchesLegacyQuery(cursor, query)) return null;
     return { u: cursor.updatedAt, id, before: query.before !== undefined };
   }
@@ -800,41 +810,31 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
       return singleSummaryPage(await this.getLegacy(query.sessionId), query);
     }
 
-    const position = await this.resolveLegacyCursor(query);
+    const allowedWorkspaces = query.workspaceIds === undefined ? undefined : new Set(query.workspaceIds);
+    const scan = await this.projector.sharedScanForRead((value) => this.authoritativeScanFresh(value));
+    const pendingById = new Map(this.mirror.pending().map((summary) => [summary.id, summary]));
+    const position = this.resolveLegacyCursor(query, scan, pendingById);
     if (position === null) return { items: [] };
-    const primaryByWorkspace = await this.primaryByWorkspace();
-    const workspaceIds = query.workspaceIds ?? (await listProjectIds(this.storage, this.sessionsScope));
-    const capacity = query.limit === undefined ? UNBOUNDED : query.limit + 1;
+    const limit = query.limit ?? UNBOUNDED;
+    const top = new SessionTopK(limit === UNBOUNDED ? UNBOUNDED : limit + 1);
 
-    const scanStored = async (pendingById: ReadonlyMap<string, SessionSummary>): Promise<SessionSummary[]> => {
-      const top = new SessionTopK(capacity);
-      await this.forEachStoredSummary(workspaceIds, primaryByWorkspace, (summary) => {
-        if (pendingById.has(summary.id)) return;
-        if (query.includeArchived !== true && summary.archived) return;
-        if (!summaryMatchesChildOf(summary, query.childOf)) return;
-        if (position !== undefined && !matchesCursor(summary, position)) return;
-        top.offer(summary);
-      });
-      return top.sorted();
-    };
-
-    let pendingById = new Map(this.mirror.pending().map((summary) => [summary.id, summary]));
-    let stored = await scanStored(pendingById);
-    const settledPending = new Map(this.mirror.pending().map((summary) => [summary.id, summary]));
-    if (settledPending.size !== pendingById.size) {
-      pendingById = settledPending;
-      stored = await scanStored(pendingById);
+    for (const summary of scan.summaries) {
+      if (pendingById.has(summary.id)) continue;
+      if (allowedWorkspaces !== undefined && !allowedWorkspaces.has(summary.workspaceId)) continue;
+      if (query.includeArchived !== true && summary.archived) continue;
+      if (!summaryMatchesChildOf(summary, query.childOf)) continue;
+      if (position !== undefined && !matchesCursor(summary, position)) continue;
+      top.offer(summary);
     }
 
     const merged = new Map<string, SessionSummary>();
+    for (const summary of top.sorted()) merged.set(summary.id, summary);
     for (const summary of pendingById.values()) {
       if (!this.matchesLegacyQuery(summary, query)) continue;
       if (position !== undefined && !matchesCursor(summary, position)) continue;
       merged.set(summary.id, summary);
     }
-    for (const summary of stored) {
-      if (!pendingById.has(summary.id)) merged.set(summary.id, summary);
-    }
+
     const sorted = [...merged.values()].toSorted(canonicalOrder);
     if (query.limit === undefined) return { items: sorted };
     const kept = sorted.slice(0, query.limit);
@@ -842,6 +842,10 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
       items: kept,
       nextCursor: sorted.length > query.limit ? kept.at(-1)!.id : undefined,
     };
+  }
+
+  private authoritativeScanFresh(scan: AuthoritativeScan): Promise<boolean> {
+    return this.workspaceSignalsFresh(scan.workspaceSignals, scan.primaryByWorkspace);
   }
 
   private async refreshPrimaries(): Promise<void> {
@@ -927,42 +931,19 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
     return rest.slice(0, slash);
   }
 
-  private async forEachStoredSummary(
-    workspaceIds: readonly string[],
-    primaryByWorkspace: Readonly<Record<string, string>>,
-    visit: (summary: SessionSummary) => void,
-  ): Promise<void> {
-    for (const workspaceId of workspaceIds) {
-      const sessionIds = await listSessionIds(this.storage, this.sessionsScope, workspaceId);
-      for (let start = 0; start < sessionIds.length; start += FALLBACK_BATCH_SIZE) {
-        const chunk = sessionIds.slice(start, start + FALLBACK_BATCH_SIZE);
-        const summaries = await mapBounded(chunk, FALLBACK_SCAN_CONCURRENCY, (sessionId) =>
-          this.scanCache.resolve(workspaceId, sessionId, primaryByWorkspace[workspaceId]),
-        );
-        for (const summary of summaries) visit(summary);
-        await yieldToEventLoop();
-      }
-    }
-  }
-
   private async countLegacy(query: SessionCountQuery): Promise<number> {
-    const primaryByWorkspace = await this.primaryByWorkspace();
-    const workspaceIds = query.workspaceIds ?? (await listProjectIds(this.storage, this.sessionsScope));
-    const allowed = new Set(workspaceIds);
-    const pending = this.mirror.pending();
-    const pendingById = new Map(pending.map((summary) => [summary.id, summary]));
-    const seenPending = new Set<string>();
+    const allowed = query.workspaceIds === undefined ? undefined : new Set(query.workspaceIds);
+    const scan = await this.projector.sharedScanForRead((value) => this.authoritativeScanFresh(value));
+    const pendingById = new Map(this.mirror.pending().map((summary) => [summary.id, summary]));
     let count = 0;
 
-    await this.forEachStoredSummary(workspaceIds, primaryByWorkspace, (summary) => {
-      const queued = pendingById.get(summary.id);
-      const effective = queued ?? summary;
-      if (queued !== undefined) seenPending.add(summary.id);
-      if (!allowed.has(effective.workspaceId)) return;
-      if (query.includeArchived === true || !effective.archived) count += 1;
-    });
-    for (const summary of pending) {
-      if (seenPending.has(summary.id) || !allowed.has(summary.workspaceId)) continue;
+    for (const summary of scan.summaries) {
+      if (pendingById.has(summary.id)) continue;
+      if (allowed !== undefined && !allowed.has(summary.workspaceId)) continue;
+      if (query.includeArchived === true || !summary.archived) count += 1;
+    }
+    for (const summary of pendingById.values()) {
+      if (allowed !== undefined && !allowed.has(summary.workspaceId)) continue;
       if (query.includeArchived === true || !summary.archived) count += 1;
     }
     return count;

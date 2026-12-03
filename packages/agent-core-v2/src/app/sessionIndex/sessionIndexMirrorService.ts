@@ -19,7 +19,7 @@ import {
 } from './sessionIndexModel';
 
 const FLUSH_INTERVAL_MS = 100;
-const FLUSH_BATCH_SIZE = 500;
+const FLUSH_BATCH_SIZE = 200;
 const MAX_PENDING = 10_000;
 const MAX_CONSECUTIVE_FAILURES = 5;
 
