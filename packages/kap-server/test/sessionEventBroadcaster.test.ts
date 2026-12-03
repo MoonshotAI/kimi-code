@@ -23,6 +23,7 @@ import {
   IAgentProfileService,
   IAgentScopeContext,
   IAgentTodoService,
+  IAgentToolPolicyService,
   IEventBus,
   IEventService,
   ITelemetryService,
@@ -759,6 +760,103 @@ describe('SessionEventBroadcaster', () => {
       }),
     ]);
     expect(stateFramesOf(offView)).toEqual([]);
+  });
+
+  it('pushes updated agent state when the model catalog changes', async () => {
+    const lc = new FakeLifecycle();
+    const main = lc.addAgent('main');
+    withAgentState(main);
+    let goalActive = true;
+    main.set(IAgentToolPolicyService, { isToolActive: () => goalActive });
+    sessions.set('s1', lc);
+    bc = new SessionEventBroadcaster({
+      core: makeCore(sessions, eventBus),
+      conversations: new ConversationService(makeCore(sessions, eventBus)),
+    });
+
+    const view = collectingTarget();
+    await bc.subscribe('s1', view.target, undefined, { main: 'turn' });
+    expect(stateFramesOf(view).find((frame) => frame.type === 'agent')).toMatchObject({
+      goal_mode_available: true,
+    });
+
+    goalActive = false;
+    eventBus.emit({
+      type: 'event.model_catalog.changed',
+      payload: {
+        changed: [
+          { provider_id: 'testkit', provider_name: 'Testkit', added: 0, removed: 1 },
+        ],
+        unchanged: [],
+        failed: [],
+      },
+    });
+    await settle();
+
+    const agentFrames = stateFramesOf(view).filter((frame) => frame.type === 'agent');
+    expect(agentFrames).toHaveLength(2);
+    expect(agentFrames[1]).toMatchObject({ goal_mode_available: false });
+  });
+
+  it('pushes updated agent state when a config domain behind it changes', async () => {
+    const lc = new FakeLifecycle();
+    const main = lc.addAgent('main');
+    withAgentState(main);
+    let goalActive = true;
+    main.set(IAgentToolPolicyService, { isToolActive: () => goalActive });
+    sessions.set('s1', lc);
+    bc = new SessionEventBroadcaster({
+      core: makeCore(sessions, eventBus),
+      conversations: new ConversationService(makeCore(sessions, eventBus)),
+    });
+
+    const view = collectingTarget();
+    await bc.subscribe('s1', view.target, undefined, { main: 'turn' });
+    expect(stateFramesOf(view).find((frame) => frame.type === 'agent')).toMatchObject({
+      goal_mode_available: true,
+    });
+
+    for (const [index, domain] of ['tools', 'experimental', 'models', 'providers'].entries()) {
+      goalActive = index % 2 !== 0;
+      eventBus.emit({
+        type: 'event.config.changed',
+        payload: { changedFields: [domain], config: {} },
+      });
+      await settle();
+    }
+
+    const agentFrames = stateFramesOf(view).filter((frame) => frame.type === 'agent');
+    expect(agentFrames.map((frame) => frame['goal_mode_available'])).toEqual([
+      true,
+      false,
+      true,
+      false,
+      true,
+    ]);
+  });
+
+  it('keeps agent state quiet for config domains that do not feed it', async () => {
+    const lc = new FakeLifecycle();
+    const main = lc.addAgent('main');
+    withAgentState(main);
+    let goalActive = true;
+    main.set(IAgentToolPolicyService, { isToolActive: () => goalActive });
+    sessions.set('s1', lc);
+    bc = new SessionEventBroadcaster({
+      core: makeCore(sessions, eventBus),
+      conversations: new ConversationService(makeCore(sessions, eventBus)),
+    });
+
+    const view = collectingTarget();
+    await bc.subscribe('s1', view.target, undefined, { main: 'turn' });
+    goalActive = false;
+    eventBus.emit({
+      type: 'event.config.changed',
+      payload: { changedFields: ['mcp'], config: { mcp: {} } },
+    });
+    await settle();
+
+    expect(stateFramesOf(view).filter((frame) => frame.type === 'agent')).toHaveLength(1);
   });
 
   it('propagates resume failures instead of reporting a missing subscription', async () => {

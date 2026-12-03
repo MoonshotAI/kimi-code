@@ -239,6 +239,38 @@ describe('conversation over KAP', () => {
     expect(await kap.turns(session.id)).toHaveLength(2);
   });
 
+  test('orders agent settings with profile_revision', async ({ kap, model }) => {
+    model.script(say('noted'));
+    const session = await kap.createSession();
+    const socket = await kap.connect();
+    await socket.subscribe(session.id);
+    const initial = await socket.waitFor((frame) => isMainAgentFrame(frame, session.id));
+    const initialRevision = initial['profile_revision'];
+    expect(initial['permission_mode']).toBe('yolo');
+    expect(initialRevision).toEqual(expect.any(Number));
+
+    await kap.rest.post(`/api/v1/sessions/${session.id}/profile`, {
+      agent_config: { permission_mode: 'manual' },
+    });
+    const pushed = await socket.waitFor((frame) =>
+      isMainAgentStateFrame(frame, session.id, { permission_mode: 'manual' }),
+    );
+    expect(pushed['profile_revision']).toBeGreaterThan(initialRevision as number);
+
+    await kap.prompt(session.id, 'one');
+    const running = await socket.waitFor((frame) =>
+      isMainAgentStateFrame(frame, session.id, { status: 'running' }),
+    );
+    expect(running['profile_revision']).toBe(pushed['profile_revision']);
+    await kap.waitIdle(session.id);
+
+    const secondSocket = await kap.connect();
+    await secondSocket.subscribe(session.id);
+    const snapshot = await secondSocket.waitFor((frame) => isMainAgentFrame(frame, session.id));
+    expect(snapshot['profile_revision']).toBe(pushed['profile_revision']);
+    await secondSocket.close();
+  });
+
   test('routes subagent requests to their own lane', async ({ kap, model }) => {
     model.script(agent({ prompt: 'inspect the workspace', description: 'scout' }), say('summary done'));
     model.lane('subagent').script(say('subagent findings'));
@@ -335,6 +367,25 @@ describe('conversation over KAP', () => {
     expect(JSON.stringify(wsUserItems)).not.toContain(secondPath);
   });
 });
+
+function isMainAgentFrame(frame: Record<string, unknown>, sessionId: string): boolean {
+  return (
+    frame['type'] === 'agent' &&
+    frame['session_id'] === sessionId &&
+    frame['agent_id'] === 'main'
+  );
+}
+
+function isMainAgentStateFrame(
+  frame: Record<string, unknown>,
+  sessionId: string,
+  fields: Readonly<Record<string, unknown>>,
+): boolean {
+  return (
+    isMainAgentFrame(frame, sessionId) &&
+    Object.entries(fields).every(([key, value]) => frame[key] === value)
+  );
+}
 
 function labelPathOf(text: string, name: string): string | undefined {
   return new RegExp(`<image name="${name}" path="([^"]+)">`).exec(text)?.[1];
