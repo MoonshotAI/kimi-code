@@ -1,3 +1,4 @@
+import { v4 as randomUUID } from 'uuid';
 import { isPreflightError, isUserInterrupt } from 'shared/errors';
 import type {
   ContentPart,
@@ -392,7 +393,7 @@ const eventHandlers: Record<string, EventHandler> = {
     draft.activeTokenUsage = createEmptyTokenUsage();
 
     draft.messages.push({
-      id: crypto.randomUUID(),
+      id: randomUUID(),
       role: 'user',
       content: payload.user_input,
       timestamp: Date.now(),
@@ -401,7 +402,7 @@ const eventHandlers: Record<string, EventHandler> = {
     });
 
     draft.messages.push({
-      id: crypto.randomUUID(),
+      id: randomUUID(),
       role: 'assistant',
       content: '',
       timestamp: Date.now(),

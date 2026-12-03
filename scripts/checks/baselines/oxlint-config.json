@@ -23,6 +23,9 @@
     "apps/desktop/tests/main/fixtures/local-file-probe/site/",
     "参考目录/"
   ],
+  "jsPlugins": [
+    "./scripts/no-crypto-random-uuid-lint-plugin.mjs"
+  ],
   "overrides": [
     {
       "env": null,
@@ -78,6 +81,19 @@
       "plugins": null,
       "rules": {
         "unicorn/no-useless-undefined": "allow"
+      }
+    },
+    {
+      "env": null,
+      "files": [
+        "packages/kosong/**/*.ts",
+        "packages/agent-core-v2/src/human/llm/requester/bases/**/*.ts",
+        "packages/session-import/**/*.ts"
+      ],
+      "globals": null,
+      "plugins": null,
+      "rules": {
+        "kimi/no-crypto-random-uuid": "allow"
       }
     },
     {

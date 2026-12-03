@@ -50,7 +50,8 @@
     "openai": "^6.34.0",
     "pathe": "catalog:",
     "radashi": "^12.9.1",
-    "undici": "^8.5.0"
+    "undici": "^8.5.0",
+    "uuid": "14.0.1"
   },
   "devDependencies": {
     "pino": "^9.5.0"

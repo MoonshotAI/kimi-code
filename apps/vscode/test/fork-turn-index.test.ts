@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { v4 as randomUUID } from 'uuid';
 
 import { getForkTurnIndex } from '../shared/fork-turn-index';
 
@@ -17,7 +18,7 @@ interface TestMessage {
 
 function message(role: TestMessage['role'], options: Partial<TestMessage> = {}): TestMessage {
   return {
-    id: crypto.randomUUID(),
+    id: randomUUID(),
     role,
     content: '',
     timestamp: 1,
