@@ -388,7 +388,7 @@ class ScenarioSession {
     ]);
     if (options.git !== undefined) await createGitRepository(home.workspace, { branches: options.git.branches });
     this.gitWorkspace = options.git !== undefined;
-    const model = await startFakeModel();
+    const model = await startFakeModel({ requirePromptCacheKey: true });
     this.model = model;
     let config = mergeKimiConfig(fakeModelConfig(model, options.provider), options.config ?? {});
     await writeKimiConfig(home.dataDir, config);
