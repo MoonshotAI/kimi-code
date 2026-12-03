@@ -234,6 +234,22 @@ describe('SessionInfoFolder', () => {
     }
   });
 
+  it('tracks diff and PR clicks on an additional folder of a worktree session as ordinary actions', async () => {
+    await mountFolder({ row: { ...readyRow(), path: '/repo/b', primary: false }, worktree: worktree() });
+    host!.querySelector<HTMLButtonElement>('.sif-heading')!.click();
+    await nextTick();
+    const trackMock = vi.fn();
+    setProductTracker({ track: trackMock });
+    try {
+      host!.querySelector<HTMLButtonElement>('.sif-diff-button')!.click();
+      host!.querySelector<HTMLButtonElement>('.sif-pr')!.click();
+
+      expect(trackMock.mock.calls).toEqual([['session_menu_action', { action: 'openPr' }]]);
+    } finally {
+      setProductTracker(noopProductTracker);
+    }
+  });
+
   it('shows the rows in the specified order for a worktree main directory', async () => {
     await mountFolder({ row: readyRow(), worktree: worktree() });
 

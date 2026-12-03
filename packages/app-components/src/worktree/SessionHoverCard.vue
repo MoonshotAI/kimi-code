@@ -32,8 +32,8 @@ const { t } = useI18n();
 const record = computed(() => sessionsStore().sessions.find((item) => item.id === props.session.id));
 const worktree = computed(() => sessionWorktreeDisplay(record.value));
 
-function openPullRequest(url: string): void {
-  if (worktree.value !== null) {
+function openPullRequest(url: string, inWorktree: boolean): void {
+  if (inWorktree) {
     track('worktree_artifact_opened', {
       target: 'pr',
       source: 'session_row',
@@ -128,7 +128,7 @@ const directories = computed<HoverDirectory[]>(() => {
         type="button"
         class="shc-line shc-pr"
         :aria-label="t('header.openPr')"
-        @click.stop="openPullRequest(directory.pullRequest.url)"
+        @click.stop="openPullRequest(directory.pullRequest.url, directory.worktree)"
       >
         <Icon :name="pullRequestIcon(directory.pullRequest.state)" size="sm" />
         <span class="shc-pr-number">PR #{{ directory.pullRequest.number }}</span>

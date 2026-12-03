@@ -106,7 +106,7 @@ const branchTooltip = computed(() => {
 });
 
 function openDiff(): void {
-  if (props.worktree !== null && props.worktree !== undefined) {
+  if (ownWorktree.value !== null && ownWorktree.value !== undefined) {
     track('worktree_artifact_opened', { target: 'changes', source: 'info_panel', outcome: 'ok' });
   }
   emit('openDiff', props.row.path);
@@ -114,7 +114,7 @@ function openDiff(): void {
 
 function openPr(url: string): void {
   const outcome = url.length > 0 ? 'ok' : 'error';
-  if (props.worktree !== null && props.worktree !== undefined) {
+  if (ownWorktree.value !== null && ownWorktree.value !== undefined) {
     track('worktree_artifact_opened', { target: 'pr', source: 'info_panel', outcome });
   } else {
     track('session_menu_action', { action: 'openPr' });

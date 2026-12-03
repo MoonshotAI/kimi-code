@@ -233,6 +233,30 @@ describe('SessionHoverCard', () => {
     }
   });
 
+  it('reports a pull request opened from an additional directory of a worktree session as an ordinary action', async () => {
+    stores.sessions = [worktreeRecord()];
+    stores.roots = [WORKTREE, '/Users/other/extra'];
+    stores.rows = [
+      ready(WORKTREE),
+      ready('/Users/other/extra', {
+        branch: 'codex/extra',
+        pullRequest: { number: 9, state: 'open', url: 'https://example.test/pr/9' },
+      }),
+    ];
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const card = await mountCard(row());
+    const trackMock = vi.fn();
+    setProductTracker({ track: trackMock });
+    try {
+      within(directory(card, '/Users/other/extra')).getByRole('button', { name: zh('header.openPr') }).click();
+
+      expect(open).toHaveBeenCalledExactlyOnceWith('https://example.test/pr/9', '_blank', 'noopener');
+      expect(trackMock).toHaveBeenCalledExactlyOnceWith('session_menu_action', { action: 'openPr' });
+    } finally {
+      setProductTracker(noopProductTracker);
+    }
+  });
+
   it('is read-only: no buttons, no change counts and no status request', async () => {
     stores.sessions = [worktreeRecord()];
     stores.roots = [WORKTREE];
