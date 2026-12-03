@@ -8,7 +8,8 @@ import { IPluginService } from '#/app/plugin/plugin';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { IHostProcessService } from '#/os/interface/hostProcess';
 
-import { HOOKS_SECTION, type HookDefConfig } from '../configSection';
+import { HOOKS_SECTION } from '../configSection';
+import type { HookDefConfig } from '../hookConfig';
 import {
   type HookExecutionError,
   IExternalHooksRunnerService,

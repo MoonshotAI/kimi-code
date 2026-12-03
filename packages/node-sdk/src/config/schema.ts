@@ -1,3 +1,4 @@
+import { LoopControlSchema } from '@moonshot-ai/agent-core-v2/agent/loop/loopControlConfig';
 import { PermissionConfigSchema } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionConfig';
 import {
   PermissionRuleDecisionSchema,
@@ -8,29 +9,12 @@ import {
   ExperimentalBucketSchema as CoreExperimentalBucketSchema,
   ExperimentalConfigSchema as CoreExperimentalConfigSchema,
 } from '@moonshot-ai/agent-core-v2/app/flag/flag';
+import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
+import { ProtocolSchema } from '@moonshot-ai/agent-core-v2/provider-catalog/protocol/protocol';
 import { EnvironmentsSectionSchema } from '@moonshot-ai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
 import { z } from 'zod';
 
 import { ErrorCodes, KimiError } from '#/errors';
-
-const HOOK_EVENT_TYPES = [
-  'PreToolUse',
-  'PostToolUse',
-  'PostToolUseFailure',
-  'PermissionRequest',
-  'PermissionResult',
-  'UserPromptSubmit',
-  'Stop',
-  'StopFailure',
-  'Interrupt',
-  'SessionStart',
-  'SessionEnd',
-  'SubagentStart',
-  'SubagentStop',
-  'PreCompact',
-  'PostCompact',
-  'Notification',
-] as const;
 
 export const ProviderTypeSchema = z.enum([
   'anthropic',
@@ -86,7 +70,7 @@ const ModelAliasBaseSchema = z.object({
   capabilities: z.array(z.string()).optional(),
   displayName: z.string().optional(),
   reasoningKey: z.string().optional(),
-  protocol: z.enum(['anthropic', 'openai', 'openai_responses']).optional(),
+  protocol: ProtocolSchema.optional(),
   adaptiveThinking: z.boolean().optional(),
   supportEfforts: z.array(z.string()).optional(),
   defaultEffort: z.string().optional(),
@@ -141,14 +125,7 @@ export {
 
 export type PermissionConfig = z.infer<typeof PermissionConfigSchema>;
 
-export const LoopControlSchema = z.object({
-  maxStepsPerTurn: z.number().int().min(0).optional(),
-  maxRetriesPerStep: z.number().int().min(0).optional(),
-  maxRalphIterations: z.number().int().min(-1).optional(),
-  reservedContextSize: z.number().int().min(0).optional(),
-  compactionTriggerRatio: z.number().min(0.5).max(0.99).optional(),
-  compactionMaxAttempts: z.number().int().min(1).optional(),
-});
+export { LoopControlSchema };
 
 export type LoopControl = z.infer<typeof LoopControlSchema>;
 
@@ -209,14 +186,7 @@ export const EnvironmentsConfigSchema = EnvironmentsSectionSchema;
 
 export type EnvironmentsConfig = z.infer<typeof EnvironmentsConfigSchema>;
 
-export const HookDefSchema = z
-  .object({
-    event: z.enum(HOOK_EVENT_TYPES),
-    matcher: z.string().optional(),
-    command: z.string().min(1),
-    timeout: z.number().int().min(1).max(600).optional(),
-  })
-  .strict();
+export { HookDefSchema };
 
 export type HookDefConfig = z.infer<typeof HookDefSchema>;
 

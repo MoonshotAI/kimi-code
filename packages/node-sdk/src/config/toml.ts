@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, open } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
+import { loopControlToToml } from '@moonshot-ai/agent-core-v2/agent/loop/loopControlConfig';
 import {
   permissionFromToml,
   permissionToToml,
@@ -15,6 +16,7 @@ import {
   type DomainUpdate,
   planConfigWriteback,
 } from '@moonshot-ai/agent-core-v2/app/config/tomlWriteback';
+import { hooksFromToml, hooksToToml } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
 import { parse as parseToml, stringify as stringifyToml, TomlError } from 'smol-toml';
 
 import { ErrorCodes, KimiError } from '#/errors';
@@ -30,7 +32,6 @@ import {
   type HookDefConfig,
   type ImageConfig,
   type KimiConfig,
-  type LoopControl,
   type McpConfig,
   type ModelAlias,
   type MoonshotServiceConfig,
@@ -282,7 +283,7 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
     } else if (targetKey === 'services' && isPlainObject(value)) {
       result[targetKey] = transformRecord(value, transformCredentialEntryData, snakeToCamel);
     } else if (targetKey === 'loopControl' && isPlainObject(value)) {
-      result[targetKey] = transformLoopControlData(value);
+      result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'background' && isPlainObject(value)) {
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'image' && isPlainObject(value)) {
@@ -297,6 +298,8 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'mcp' && isPlainObject(value)) {
       result[targetKey] = transformPlainObject(value);
+    } else if (targetKey === 'hooks' && Array.isArray(value)) {
+      result[targetKey] = hooksFromToml(value);
     } else if (!isPlainObject(value)) {
       result[targetKey] = value;
     }
@@ -349,15 +352,6 @@ function transformModelData(data: Record<string, unknown>): Record<string, unkno
   if (isPlainObject(out['upgrade'])) {
     out['upgrade'] = transformPlainObject(out['upgrade']);
   }
-  return out;
-}
-
-function transformLoopControlData(data: Record<string, unknown>): Record<string, unknown> {
-  const out = transformPlainObject(data);
-  if (out['maxStepsPerTurn'] === undefined && out['maxStepsPerRun'] !== undefined) {
-    out['maxStepsPerTurn'] = out['maxStepsPerRun'];
-  }
-  delete out['maxStepsPerRun'];
   return out;
 }
 
@@ -425,7 +419,13 @@ export function configToTomlData(config: KimiConfig): Record<string, unknown> {
   setRecordSection(out, 'models', config.models, modelToToml);
   setSection(out, 'thinking', config.thinking, thinkingToToml);
   setSection(out, 'services', config.services, servicesToToml);
-  setSection(out, 'loop_control', config.loopControl, loopControlToToml);
+  setSection(
+    out,
+    'loop_control',
+    config.loopControl,
+    (loopControl, rawLoopControl) =>
+      loopControlToToml(loopControl, rawLoopControl) as Record<string, unknown>,
+  );
   setSection(out, 'background', config.background, backgroundToToml);
   setSection(out, 'subagent', config.subagent, subagentToToml);
   setSection(out, 'secondary_model', config.secondaryModel, secondaryModelToToml);
@@ -583,17 +583,6 @@ function serviceToToml(service: MoonshotServiceConfig): Record<string, unknown> 
   return out;
 }
 
-function loopControlToToml(
-  loopControl: LoopControl,
-  rawLoopControl: unknown,
-): Record<string, unknown> {
-  const out = cloneRecord(rawLoopControl);
-  for (const [key, value] of Object.entries(loopControl)) {
-    setDefined(out, camelToSnake(key), value);
-  }
-  return out;
-}
-
 function backgroundToToml(
   background: BackgroundConfig,
   rawBackground: unknown,
@@ -652,15 +641,7 @@ function setHooks(out: Record<string, unknown>, hooks: readonly HookDefConfig[] 
     delete out['hooks'];
     return;
   }
-  out['hooks'] = hooks.map(hookToToml);
-}
-
-function hookToToml(hook: HookDefConfig): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(hook)) {
-    setDefined(out, camelToSnake(key), value);
-  }
-  return out;
+  out['hooks'] = hooksToToml(hooks, out['hooks']);
 }
 
 function oauthToToml(oauth: OAuthRef): Record<string, unknown> {
