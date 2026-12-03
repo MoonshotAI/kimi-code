@@ -9,6 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import { IconVideo } from "@tabler/icons-react";
 import type { Components } from "react-markdown";
 import { parseSegments, parseColorSegments, extractPaths, checkFilesExist, hasColors, isLocalPath } from "@/lib/text-enrichment";
+import { streamSafeMarkdown } from "@/lib/streamMarkdown";
 import { CopyButton } from "@/components/CopyButton";
 import { MediaPreviewModal, StreamImagePreview, ImageLoadFail } from "@/components/MediaPreviewModal";
 import { getMediaTypeFromSrc } from "@/lib/media-utils";
@@ -19,6 +20,7 @@ interface MarkdownProps {
   className?: string;
   enableEnrichment?: boolean;
   enableLocalImageRender?: boolean;
+  streaming?: boolean;
 }
 
 function useIsDark(): boolean {
@@ -171,8 +173,9 @@ function unwrapParagraphs(children: React.ReactNode): React.ReactNode {
   });
 }
 
-export const Markdown = memo(function Markdown({ content, className, enableEnrichment = true, enableLocalImageRender = true }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ content, className, enableEnrichment = true, enableLocalImageRender = true, streaming = false }: MarkdownProps) {
   const isDark = useIsDark();
+  const safeContent = streaming ? streamSafeMarkdown(content) : content;
   const [fileMap, setFileMap] = useState<Record<string, boolean>>({});
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
 
@@ -181,7 +184,7 @@ export const Markdown = memo(function Markdown({ content, className, enableEnric
       setFileMap({});
       return;
     }
-    const paths = extractPaths(content);
+    const paths = extractPaths(safeContent);
     if (!paths.length) {
       setFileMap({});
       return;
@@ -195,7 +198,7 @@ export const Markdown = memo(function Markdown({ content, className, enableEnric
     return () => {
       cancelled = true;
     };
-  }, [content, enableEnrichment]);
+  }, [content, safeContent, enableEnrichment]);
 
   const codeStyle = isDark ? (oneDark as any) : (oneLight as any);
 
@@ -260,7 +263,7 @@ export const Markdown = memo(function Markdown({ content, className, enableEnric
   return (
     <div className={className}>
       <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={components}>
-        {content}
+        {safeContent}
       </ReactMarkdown>
       <MediaPreviewModal src={previewSrc} onClose={() => setPreviewSrc(null)} />
     </div>
