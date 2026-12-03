@@ -322,21 +322,19 @@ describe('sessionInfoStore', () => {
     expect(sessionInfoStore().rows('s1')[0]?.state).toEqual({ status: 'ready', value: gitStatus('feature') });
   });
 
-  it('reports a failed refresh with its raw output and clears it after a successful retry', async () => {
+  it('keeps existing data when a refresh fails and recovers on the next refresh', async () => {
     const getGitStatusBatch = vi.fn()
       .mockResolvedValueOnce(statusBatch({ '/a': gitStatus('main') }))
       .mockRejectedValueOnce(new Error('request timed out'))
-      .mockResolvedValueOnce(statusBatch({ '/a': gitStatus('main') }));
+      .mockResolvedValueOnce(statusBatch({ '/a': gitStatus('feature') }));
     mockBatches(getGitStatusBatch, vi.fn().mockResolvedValue(prBatch({ '/a': null })));
     await useSessionInfo().observe('s1', folders('/a'));
-    expect(useSessionInfo().refreshError('s1')).toBeNull();
 
     await useSessionInfo().refresh('s1');
-    expect(useSessionInfo().refreshError('s1')).toEqual({ output: 'request timed out' });
     expect(sessionInfoStore().rows('s1')[0]?.state).toEqual({ status: 'ready', value: gitStatus('main') });
 
     await useSessionInfo().refresh('s1');
-    expect(useSessionInfo().refreshError('s1')).toBeNull();
+    expect(sessionInfoStore().rows('s1')[0]?.state).toEqual({ status: 'ready', value: gitStatus('feature') });
   });
 
   it('shows a load failure with its output when there is no earlier data', async () => {
@@ -344,7 +342,6 @@ describe('sessionInfoStore', () => {
     await useSessionInfo().observe('s1', folders('/a'));
 
     expect(sessionInfoStore().rows('s1')[0]?.state).toEqual({ status: 'error', output: 'offline' });
-    expect(useSessionInfo().refreshError('s1')).toBeNull();
   });
 
   it('marks a missing directory apart from a non-git one and flags the worktree session invalid', async () => {

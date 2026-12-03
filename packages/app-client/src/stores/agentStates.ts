@@ -50,7 +50,6 @@ export const useAgentStatesStore = defineStore('kimi.agentStates', () => {
   function $resetSession(sessionId: string): void {
     if (bySession.value[sessionId] === undefined) return;
     const { [sessionId]: _removed, ...rest } = bySession.value;
-    void _removed;
     bySession.value = rest;
   }
 
@@ -58,7 +57,6 @@ export const useAgentStatesStore = defineStore('kimi.agentStates', () => {
     const agents = bySession.value[sessionId];
     if (agents?.[agentId] === undefined) return;
     const { [agentId]: _removed, ...rest } = agents;
-    void _removed;
     bySession.value = { ...bySession.value, [sessionId]: rest };
   }
 

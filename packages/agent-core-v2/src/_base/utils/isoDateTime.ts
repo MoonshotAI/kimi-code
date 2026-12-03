@@ -6,7 +6,7 @@ const ISO_8601_REGEX =
 export const isoDateTimeSchema = z
   .string()
   .refine((value) => ISO_8601_REGEX.test(value), {
-    message: 'must be an ISO 8601 datetime string',
+    error: 'must be an ISO 8601 datetime string',
   })
   .transform((value, ctx) => {
     const ms = Date.parse(value);

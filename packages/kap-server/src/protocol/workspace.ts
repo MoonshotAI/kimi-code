@@ -5,7 +5,7 @@ import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDat
 export const workspaceIdSchema = z
   .string()
   .regex(/^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, {
-    message: 'workspace_id must be a wd_<slug>_<hash12> or wm_<uuid> string',
+    error: 'workspace_id must be a wd_<slug>_<hash12> or wm_<uuid> string',
   });
 
 export type WorkspaceId = z.infer<typeof workspaceIdSchema>;
@@ -38,7 +38,7 @@ export const workspaceUpdateSchema = z
     additional_dirs: z.array(z.string().min(1)).max(64).optional(),
   })
   .refine((value) => value.name !== undefined || value.additional_dirs !== undefined, {
-    message: 'at least one of name or additional_dirs is required',
+    error: 'at least one of name or additional_dirs is required',
   });
 
 export type WorkspaceUpdate = z.infer<typeof workspaceUpdateSchema>;

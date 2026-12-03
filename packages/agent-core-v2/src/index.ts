@@ -559,6 +559,13 @@ export * from '#/app/projectSessions/projectSessions';
 import '#/app/projectSessions/projectSessionsService';
 import '#/app/git/gitService';
 export * from '#/app/worktree/worktree';
+export {
+  sessionWorktreeProperties,
+  unpushedCommitsBucket,
+  worktreeOriginOf,
+  type UnpushedCommitsBucket,
+  type WorktreeOrigin,
+} from '#/app/worktree/worktreeTelemetry';
 import '#/app/worktree/worktreeService';
 export * from '#/app/sessionAdmission/sessionAdmission';
 import '#/app/sessionAdmission/sessionAdmissionService';

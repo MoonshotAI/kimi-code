@@ -187,6 +187,20 @@ describe('worktree removal queue', () => {
     expect(states(store)).toEqual(['deleted', 'deleted']);
   });
 
+  it('sends the size of the retried subset as the batch count', async () => {
+    api.removeWorktree.mockRejectedValueOnce(worktreeRemoveFailed('unknown', 'boom'));
+    const store = await loadedStore();
+    store.enqueueRemovals(['/wt/a', '/wt/b', '/wt/c'].map((path) => ({ path, batchCount: 3 })));
+    await settled(store);
+    expect(api.removeWorktree).toHaveBeenCalledWith({ path: '/wt/a', deleteBranch: false, batchCount: 3 });
+    expect(store.removalFor('/wt/a')?.state).toBe('failed');
+
+    store.retryFailedRemovals(['/wt/a']);
+    await settled(store);
+    expect(store.removalFor('/wt/a')?.state).toBe('deleted');
+    expect(api.removeWorktree).toHaveBeenLastCalledWith({ path: '/wt/a', deleteBranch: false, batchCount: 1 });
+  });
+
   it('keeps running without any consumer and accepts more work while busy', async () => {
     const first = Promise.withResolvers<RemoveWorktreeResult>();
     api.removeWorktree.mockReturnValueOnce(first.promise);
