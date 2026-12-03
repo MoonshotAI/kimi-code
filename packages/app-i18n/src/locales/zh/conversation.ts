@@ -162,5 +162,6 @@ export default {
     pause: '暂停同步',
     resume: '开启同步',
     takeover: '接管到此端',
+    takeoverFailed: '接管会话失败，请重试。',
   },
 } as const;

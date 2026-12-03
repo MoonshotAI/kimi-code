@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
-import type { AppHost } from '@moonshot-ai/app-core/api';
+import type { AppHost, ExternalSessionOwner } from '@moonshot-ai/app-core/api';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import { ModelDisplayKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
@@ -12,6 +12,19 @@ const mockWorkspacesView = ref<WorkspaceView[]>([]);
 const mockActiveWorkspaceId = ref<string | null>(null);
 const mockVisibleWorkspace = ref<WorkspaceView | null>(null);
 const mockTrustReadPending = ref(false);
+const mockTurns = ref<unknown[]>([]);
+const mockExternalOwner = ref<ExternalSessionOwner | undefined>(undefined);
+const mockExternalSyncEnabled = ref(true);
+const mockSetExternalSyncEnabled = vi.fn<(enabled: boolean) => void>((enabled) => {
+  mockExternalSyncEnabled.value = enabled;
+});
+const mockTakeoverExternalSession = vi.fn<() => Promise<boolean>>(() => Promise.resolve(true));
+
+const externalOwner: ExternalSessionOwner = {
+  clientIdentity: 'kimi_code_cli',
+  clientDisplayName: 'Kimi Code CLI',
+  pid: 42,
+};
 
 vi.mock('@moonshot-ai/app-client/client', () => ({
   sessionObservationOptions: () => ({}),
@@ -19,7 +32,7 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
   useKimiWebClient: () => ({
     onboarded: ref(true),
     dangerousBypassAuth: ref(false),
-    turns: ref([]),
+    turns: mockTurns,
     pendingApprovals: ref([]),
     tasks: ref([]),
     todos: ref([]),
@@ -42,8 +55,15 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
     activeTurnError: ref(null),
     activeTurnRetry: ref(null),
     activeTurnEnd: ref(null),
+    planMode: ref(false),
+    planArmed: ref(false),
+    goalModeAvailable: ref(false),
+    activeExternalOwner: mockExternalOwner,
+    externalSessionSyncEnabled: mockExternalSyncEnabled,
+    setExternalSessionSyncEnabled: mockSetExternalSyncEnabled,
+    takeoverExternalSession: mockTakeoverExternalSession,
     recentSessionsForWorkspace: () => [],
-    activeSessionId: ref(undefined),
+    activeSessionId: ref('s1'),
     sessionById: () => undefined,
     loadOlderMessages: vi.fn(),
     reorderQueuedPrompts: vi.fn(),
@@ -106,6 +126,11 @@ beforeEach(() => {
   mockActiveWorkspaceId.value = null;
   mockVisibleWorkspace.value = null;
   mockTrustReadPending.value = false;
+  mockTurns.value = [];
+  mockExternalOwner.value = undefined;
+  mockExternalSyncEnabled.value = true;
+  mockSetExternalSyncEnabled.mockClear();
+  mockTakeoverExternalSession.mockClear();
   workspacesStore().workspaces = [];
   hostsStore().byId = {};
   hostsStore().loaded = true;
@@ -132,6 +157,7 @@ function mountPane(component: unknown) {
   app = createApp({
     render: () =>
       h(component as never, {
+        sessionId: 's1',
         status: { cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } },
         onSelectWorkspace,
         onAddWorkspace,
@@ -231,5 +257,76 @@ describe.each([['desktop', DesktopConversationPane]])('%s ConversationPane proje
     await nextTick();
     expect(onAddWorkspace).toHaveBeenCalledOnce();
     expect(el.querySelector('.ws-panel')).toBeNull();
+  });
+});
+
+describe.each([['desktop', DesktopConversationPane]])('%s ConversationPane external session notice', (_platform, Pane) => {
+  function noticeButtons(el: HTMLElement): HTMLButtonElement[] {
+    return [...el.querySelectorAll<HTMLButtonElement>('.external-sync-notice__action')];
+  }
+
+  it('renders the live sync notice in the docked chat and forwards both actions', async () => {
+    mockTurns.value = [{}];
+    mockExternalOwner.value = externalOwner;
+
+    const { el } = mountPane(Pane);
+    await nextTick();
+
+    const notice = el.querySelector('.external-sync-notice');
+    expect(notice).not.toBeNull();
+    expect(notice?.querySelector('.external-sync-notice__copy')?.textContent).toBe(
+      '正在从 Kimi Code CLI (PID 42) 同步实时会话（只读）',
+    );
+
+    const [pause] = noticeButtons(el);
+    expect(pause?.textContent?.trim()).toBe('暂停同步');
+    pause?.click();
+    await nextTick();
+    expect(mockSetExternalSyncEnabled).toHaveBeenCalledExactlyOnceWith(false);
+    expect(noticeButtons(el)[0]?.textContent?.trim()).toBe('开启同步');
+
+    noticeButtons(el)[1]?.click();
+    await nextTick();
+    expect(mockTakeoverExternalSession).toHaveBeenCalledExactlyOnceWith('s1');
+  });
+
+  it('describes a paused external session and resumes sync from the notice', async () => {
+    mockTurns.value = [{}];
+    mockExternalOwner.value = externalOwner;
+    mockExternalSyncEnabled.value = false;
+
+    const { el } = mountPane(Pane);
+    await nextTick();
+
+    expect(el.querySelector('.external-sync-notice__copy')?.textContent).toBe(
+      '该会话正由 Kimi Code CLI (PID 42) 运行，实时同步已关闭',
+    );
+    const [resume] = noticeButtons(el);
+    expect(resume?.textContent?.trim()).toBe('开启同步');
+    resume?.click();
+    await nextTick();
+    expect(mockSetExternalSyncEnabled).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it('keeps the pending project trust reason next to the external notice', async () => {
+    mockTurns.value = [{}];
+    mockExternalOwner.value = externalOwner;
+    mockTrustReadPending.value = true;
+
+    const { el } = mountPane(Pane);
+    await nextTick();
+
+    expect(el.querySelector('.external-sync-notice')).not.toBeNull();
+    expect(el.querySelector('[data-test-composer]')?.textContent).toBe('正在检查信任状态…');
+  });
+
+  it('leaves the dock unchanged when nobody else owns the session', async () => {
+    mockTurns.value = [{}];
+    mockExternalOwner.value = undefined;
+
+    const { el } = mountPane(Pane);
+    await nextTick();
+
+    expect(el.querySelector('.external-sync-notice')).toBeNull();
   });
 });

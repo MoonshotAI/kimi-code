@@ -513,6 +513,8 @@ function setActiveSessionId(id: string | undefined): void {
 }
 
 function forgetSession(sessionId: string): void {
+  pausedExternalSyncSessions.delete(sessionId);
+  externalOwnerEpochBySession.delete(sessionId);
   sessionReadScope.forget(sessionId);
   composerAttachmentStore.clear(sessionId);
   connectionStore().forgetSession(sessionId);
@@ -1109,7 +1111,8 @@ function applySessionWorkBaseline(
       session.lastTurnReason === lastTurnReason &&
       session.title === title &&
       session.externalOwner?.pid === externalOwner?.pid &&
-      session.externalOwner?.clientIdentity === externalOwner?.clientIdentity
+      session.externalOwner?.clientIdentity === externalOwner?.clientIdentity &&
+      session.externalOwner?.clientDisplayName === externalOwner?.clientDisplayName
     ) {
       return session;
     }
@@ -1511,38 +1514,52 @@ function whenMainConversationLoaded(sessionId: string): Promise<void> {
   return entry === undefined ? Promise.resolve() : mainConversations.whenLoaded(entry);
 }
 
-function mergeSessionRowDurable(sessionId: string, row: Partial<AppSession>): void {
-  updateSession(sessionId, (s) => ({
-    ...s,
-    title: row.title ?? s.title,
-    archived: row.archived ?? s.archived,
-    archivedAt: row.archivedAt ?? s.archivedAt,
-    updatedAt:
-      row.updatedAt !== undefined && row.updatedAt > s.updatedAt ? row.updatedAt : s.updatedAt,
-    lastPrompt: row.lastPrompt ?? s.lastPrompt,
-    messageCount: row.messageCount ?? s.messageCount,
-    externalOwner: row.externalOwner,
-    ...(row.externalOwner !== undefined && !(promptStore().inFlightBySession[sessionId] ?? false)
-      ? {
-          busy: row.busy ?? s.busy,
-          mainTurnActive: row.mainTurnActive ?? s.mainTurnActive,
-          pendingInteraction: row.pendingInteraction ?? s.pendingInteraction,
-          lastTurnReason: row.lastTurnReason,
-        }
-      : {}),
-  }));
+const externalOwnerEpochBySession = new Map<string, number>();
+
+function mergeSessionRowDurable(sessionId: string, row: Partial<AppSession>, ownerEpoch: number): void {
+  updateSession(sessionId, (s) => {
+    const ownerCurrent = (externalOwnerEpochBySession.get(sessionId) ?? 0) === ownerEpoch;
+    const externalOwner = ownerCurrent ? row.externalOwner : s.externalOwner;
+    const followsExternal = externalOwner !== undefined || s.externalOwner !== undefined;
+    const adoptWork = ownerCurrent && followsExternal && !(promptStore().inFlightBySession[sessionId] ?? false);
+    return {
+      ...s,
+      title: row.title ?? s.title,
+      archived: row.archived ?? s.archived,
+      archivedAt: row.archivedAt ?? s.archivedAt,
+      updatedAt:
+        row.updatedAt !== undefined && row.updatedAt > s.updatedAt ? row.updatedAt : s.updatedAt,
+      lastPrompt: row.lastPrompt ?? s.lastPrompt,
+      messageCount: row.messageCount ?? s.messageCount,
+      externalOwner,
+      ...(adoptWork
+        ? {
+            busy: row.busy ?? s.busy,
+            mainTurnActive: row.mainTurnActive ?? s.mainTurnActive,
+            pendingInteraction: row.pendingInteraction ?? s.pendingInteraction,
+            lastTurnReason: row.lastTurnReason,
+          }
+        : {}),
+    };
+  });
 }
 
 const sessionRowRefreshBySession = new Map<string, Promise<void>>();
+const forcedSessionRowRefresh = new Set<string>();
 
-function scheduleSessionRowRefresh(sessionId: string): void {
-  if (sessionRowRefreshBySession.has(sessionId)) return;
+function scheduleSessionRowRefresh(sessionId: string, options: { force?: boolean } = {}): void {
+  if (sessionRowRefreshBySession.has(sessionId)) {
+    if (options.force === true) forcedSessionRowRefresh.add(sessionId);
+    return;
+  }
+  const ownerEpoch = externalOwnerEpochBySession.get(sessionId) ?? 0;
   const task = (async () => {
     try {
       const row: Partial<AppSession> | undefined = await getKimiWebApi().getSession(sessionId);
-      if (row != null) mergeSessionRowDurable(sessionId, row);
+      if (row != null) mergeSessionRowDurable(sessionId, row, ownerEpoch);
     } catch {} finally {
       sessionRowRefreshBySession.delete(sessionId);
+      if (forcedSessionRowRefresh.delete(sessionId)) scheduleSessionRowRefresh(sessionId);
     }
   })();
   sessionRowRefreshBySession.set(sessionId, task);
@@ -1725,23 +1742,34 @@ const activeExternalOwner = computed<ExternalSessionOwner | undefined>(
 const { externalSessionSyncEnabled, setExternalSessionSyncEnabled } = useExternalSessionSync();
 const pausedExternalSyncSessions = new Set<string>();
 
+function subscribeMainConversation(sessionId: string): void {
+  if (pausedExternalSyncSessions.has(sessionId)) return;
+  if (mainConversationOf(sessionId) === undefined) return;
+  getEventConn()?.subscribeConversation(sessionId, MAIN_AGENT_ID);
+}
+
+function pauseExternalSync(sessionId: string): void {
+  pausedExternalSyncSessions.add(sessionId);
+  if (mainConversationOf(sessionId) === undefined) return;
+  getEventConn()?.unsubscribeConversation(sessionId, [MAIN_AGENT_ID]);
+}
+
+function resumeExternalSync(sessionId: string): void {
+  if (!pausedExternalSyncSessions.delete(sessionId)) return;
+  subscribeMainConversation(sessionId);
+}
+
+function enforceExternalSyncPause(sessionId: string): void {
+  if (pausedExternalSyncSessions.has(sessionId)) pauseExternalSync(sessionId);
+}
+
 watch(
   [() => rawState.activeSessionId, () => activeExternalOwner.value !== undefined, externalSessionSyncEnabled],
   ([sid, isExternal, syncOn], [prevSid]) => {
-    if (prevSid && prevSid !== sid && pausedExternalSyncSessions.delete(prevSid)) {
-      if (mainConversationOf(prevSid) !== undefined) {
-        getEventConn()?.subscribeConversation(prevSid, MAIN_AGENT_ID);
-      }
-    }
-    if (!sid) return;
-    if (isExternal && !syncOn) {
-      pausedExternalSyncSessions.add(sid);
-      getEventConn()?.unsubscribeConversation(sid, [MAIN_AGENT_ID]);
-    } else if (pausedExternalSyncSessions.delete(sid)) {
-      if (mainConversationOf(sid) !== undefined) {
-        getEventConn()?.subscribeConversation(sid, MAIN_AGENT_ID);
-      }
-    }
+    if (prevSid !== undefined && prevSid !== sid) resumeExternalSync(prevSid);
+    if (sid === undefined) return;
+    if (isExternal && !syncOn) pauseExternalSync(sid);
+    else resumeExternalSync(sid);
   },
   { immediate: true },
 );
@@ -1751,18 +1779,18 @@ async function takeoverExternalSession(sessionId?: string): Promise<boolean> {
   if (!sid) return false;
   try {
     await getKimiWebApi().takeoverSessionLock(sid);
-    pausedExternalSyncSessions.delete(sid);
-    const conn = getEventConn();
-    if (conn !== null && mainConversationOf(sid) !== undefined) {
-      conn.unsubscribeConversation(sid, [MAIN_AGENT_ID]);
-      conn.subscribeConversation(sid, MAIN_AGENT_ID);
-    }
-    scheduleSessionRowRefresh(sid);
-    return true;
   } catch (error) {
-    warningsStore().pushOperationFailure('takeoverSession', error, { sessionId: sid });
+    warningsStore().pushOperationFailure('takeoverSession', error, {
+      sessionId: sid,
+      message: t('conversation.externalSync.takeoverFailed'),
+    });
     return false;
   }
+  externalOwnerEpochBySession.set(sid, (externalOwnerEpochBySession.get(sid) ?? 0) + 1);
+  updateSession(sid, (s) => (s.externalOwner === undefined ? s : { ...s, externalOwner: undefined }));
+  resumeExternalSync(sid);
+  scheduleSessionRowRefresh(sid, { force: true });
+  return true;
 }
 
 const skills = computed<AppSkill[]>(() => {
@@ -1925,6 +1953,7 @@ watch(
     sessionReadScope.activate(sid);
     if (sid) {
       mainConversations.activate(sid, MAIN_AGENT_ID);
+      enforceExternalSyncPause(sid);
       scheduleSessionRowRefresh(sid);
     }
     if (prevSid !== undefined && prevSid !== sid) mainConversations.deactivate(prevSid, MAIN_AGENT_ID);
@@ -2927,6 +2956,7 @@ const sessionSelection = createSessionSelection({
   whenMainConversationLoaded,
   prefetchMainConversation: (sessionId) => {
     mainConversations.prefetch(sessionId, MAIN_AGENT_ID);
+    enforceExternalSyncPause(sessionId);
   },
   markSessionStatusSettled,
   appendSession,

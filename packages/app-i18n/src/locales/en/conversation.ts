@@ -162,5 +162,6 @@ export default {
     pause: 'Pause sync',
     resume: 'Sync live',
     takeover: 'Take over',
+    takeoverFailed: 'Could not take over the session. Try again.',
   },
 } as const;
