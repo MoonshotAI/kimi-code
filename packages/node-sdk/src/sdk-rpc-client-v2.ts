@@ -2169,13 +2169,17 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * Facade (`agentProfileService.setModel`). Both engines resolve the alias
-   * up front, report the resolved provider name, and reject an unknown alias
-   * with `config.invalid` (only the trailing message wording differs).
+   * Through the agent loop (`IAgentLoopService.setModel`) rather than the
+   * profile service: the loop owns the bound requester, and a legacy session
+   * restored without a profile name binds here through the loop adapter, so
+   * the next prompt uses the selected model instead of the one it restored.
+   * Both engines resolve the alias up front, report the resolved provider
+   * name, and reject an unknown alias with `config.invalid` (only the
+   * trailing message wording differs).
    */
   override async setModel(input: SetSessionModelRpcInput): Promise<SetSessionModelRpcResult> {
-    const agent = await this.agentFacade(input.sessionId);
-    return agent.setModel(input.model);
+    const agent = await this.agentScope(input.sessionId);
+    return agent.accessor.get(IAgentLoopService).setModel(input.model);
   }
 
   /**

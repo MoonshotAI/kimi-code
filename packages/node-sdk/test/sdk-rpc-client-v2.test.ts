@@ -1793,6 +1793,64 @@ key = "${titleOAuthRef.key}"
       expect(resumed.agents[MAIN_AGENT_ID]?.config.modelAlias).toBe('acme/old');
       expect(resumed.warning).toContain('acme/old');
       expect(resumed.warning).toContain('/model');
+
+      // The recovered session can switch to an available model, and its next
+      // prompt reaches the provider with that model's wire name.
+      await client.setModel({ sessionId: 'ses_missing_default', model: 'acme/new' });
+      const status = await client.getStatus({ sessionId: 'ses_missing_default' });
+      expect(status.model).toBe('acme/new');
+      const requestBodies: string[] = [];
+      const fetchSpy = jest.spyOn(globalThis, 'fetch');
+      void fetchSpy.mockImplementation(((
+        _input: string | URL | Request,
+        init?: RequestInit,
+      ) => {
+        requestBodies.push(init?.body as string);
+        const chunks = [
+          { delta: { role: 'assistant', content: 'ok' }, finish_reason: null },
+          { delta: {}, finish_reason: 'stop' },
+        ].map(
+          (choice) =>
+            `data: ${JSON.stringify({
+              id: 'chatcmpl-stub',
+              object: 'chat.completion.chunk',
+              created: 0,
+              model: 'new-wire',
+              choices: [{ index: 0, ...choice }],
+            })}`,
+        );
+        return new Response([...chunks, 'data: [DONE]'].map((line) => `${line}\n\n`).join(''), {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }) as unknown as typeof fetch);
+      try {
+        await client.prompt({
+          sessionId: 'ses_missing_default',
+          input: [{ type: 'text', text: 'hello' }],
+        });
+        await waitForAssertion(() => {
+          expect(requestBodies).toHaveLength(1);
+          expect(requestBodies[0]).toMatch(/"model"\s*:\s*"new-wire"/);
+        });
+      } finally {
+        fetchSpy.mockRestore();
+      }
+
+      // An explicit missing model on a fresh session still fails instead of
+      // silently falling back to another model.
+      await client.createSession({
+        id: 'ses_resume_invalid_explicit',
+        workDir,
+        model: 'acme/missing',
+      }).then(
+        () => {
+          throw new Error('expected createSession to reject for a missing explicit model');
+        },
+        (error: unknown) => {
+          expect(error).toMatchObject({ code: ErrorCodes.CONFIG_INVALID });
+        },
+      );
     } finally {
       await client.close();
     }

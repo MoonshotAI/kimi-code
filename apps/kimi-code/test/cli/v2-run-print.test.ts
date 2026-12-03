@@ -175,7 +175,9 @@ function makeFakeHarness() {
   // Native event listeners registered on the main agent's IEventBus; the turn
   // emits a streaming assistant delta before completing.
   const eventListeners = new Set<(event: Event2<any>) => void>();
-  const profileState: { profileName: string | undefined } = { profileName: undefined };
+  const profileState: { profileName: string | undefined; modelAlias?: string } = {
+    profileName: undefined,
+  };
   const trustState = { trusted: true };
   const planState = { active: false };
 
@@ -186,8 +188,11 @@ function makeFakeHarness() {
       {
         bind: jest.fn(async () => {}),
         setModel: jest.fn(async () => ({ model: 'k2' })),
-        getModel: () => 'k2',
-        data: () => ({ profileName: profileState.profileName }),
+        getModel: () => profileState.modelAlias ?? 'k2',
+        data: () => ({
+          profileName: profileState.profileName,
+          modelAlias: profileState.modelAlias,
+        }),
       },
     ],
     [IAgentPermissionModeService, { mode: 'auto', setMode: jest.fn() }],
@@ -951,11 +956,10 @@ describe('runV2Print', () => {
   it('reconciles the v1 sink model with the resumed session model', async () => {
     const stdout = writer();
     const stderr = writer();
-    const { app, appServices, agentServices } = makeFakeHarness();
+    const { app, appServices, agentServices, profileState } = makeFakeHarness();
 
     // The resumed session's stored model differs from the configured default.
-    const profile = agentServices.get(IAgentProfileService) as { getModel: () => string };
-    profile.getModel = () => 'resumed-model';
+    profileState.modelAlias = 'resumed-model';
     const index = appServices.get(ISessionIndex) as { get: ReturnType<typeof jest.fn> };
     index.get.mockResolvedValue({ id: 'ses_1', cwd: process.cwd() });
 
@@ -977,6 +981,12 @@ describe('runV2Print', () => {
     const reconcileOrder = mocks.setTelemetryModel.mock.invocationCallOrder[0];
     expect(initOrder).toBeDefined();
     expect(reconcileOrder).toBeGreaterThan(initOrder!);
+    // Print authentication resolves credentials for the resumed session's
+    // model rather than the configured default.
+    const auth = agentServices.get(IAuthSummaryService) as {
+      ensureReady: ReturnType<typeof jest.fn>;
+    };
+    expect(auth.ensureReady).toHaveBeenCalledWith('resumed-model');
   });
 
   it('flushes the wire journal before disposing the app', async () => {
