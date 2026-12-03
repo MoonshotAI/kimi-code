@@ -216,11 +216,15 @@ function runOxlint(args) {
     maxBuffer: 256 * 1024 * 1024,
   });
   try {
-    return JSON.parse(result.stdout);
+    return { status: result.status, output: JSON.parse(result.stdout) };
   } catch {
     const output = result.stderr === '' ? result.stdout : result.stderr;
     throw new Error(`oxlint ${args.join(' ')} exited with ${result.status}: ${output.slice(0, 2000)}`);
   }
+}
+
+export function exitMatchesFindings(status, diagnostics) {
+  return (status !== 0) === diagnostics.some((diagnostic) => diagnostic.severity !== 'warning');
 }
 
 function describeLocation(diagnostic) {
@@ -314,8 +318,8 @@ export function main(args) {
   let mainConfig;
   let ratchetConfig;
   try {
-    mainConfig = runOxlint(['--type-aware', '--print-config']);
-    ratchetConfig = runOxlint(['-c', RATCHET_CONFIG, '--type-aware', '--print-config']);
+    mainConfig = runOxlint(['--type-aware', '--print-config']).output;
+    ratchetConfig = runOxlint(['-c', RATCHET_CONFIG, '--type-aware', '--print-config']).output;
   } catch (error) {
     process.stderr.write(`✗ ratchet: could not read the oxlint configs. ${error.message}\n`);
     return 1;
@@ -332,7 +336,17 @@ export function main(args) {
     process.stderr.write(`✗ ratchet: could not run oxlint. ${error.message}\n`);
     return 1;
   }
-  const { diagnostics } = run;
+  const { diagnostics } = run.output;
+  if (!exitMatchesFindings(run.status, diagnostics)) {
+    process.stderr.write(
+      [
+        `✗ oxlint: exited with status ${run.status}, which does not match the findings it reported`,
+        '  Why: oxlint exits with 0 exactly when it reports no error. A different status means the run broke off or left findings out, so its result cannot be trusted.',
+        `  What to do: run \`pnpm exec oxlint -c ${RATCHET_CONFIG} --type-aware\` and fix what it prints. If the installed dependencies are older than the lockfile, run \`pnpm install\` first.`,
+      ].join('\n') + '\n',
+    );
+    return 1;
+  }
   const rules = ratchetRules(JSON.parse(readFileSync(join(ROOT, RATCHET_CONFIG), 'utf8')));
   const { counts, unused, enforced, unmatched } = countFindings(diagnostics, rules);
   if (enforced.length > 0 || unmatched.length > 0) {
@@ -352,7 +366,7 @@ export function main(args) {
   }
   const { findings, files } = totals(counts);
   process.stdout.write(
-    `✓ oxlint: ${run.number_of_files} files have no findings from the rules ${MAIN_CONFIG} enforces\n✓ ratchet: ${rules.size} rules frozen at ${findings} findings in ${files} files; nothing new, no unused suppressions\n`,
+    `✓ oxlint: ${run.output.number_of_files} files have no findings from the rules ${MAIN_CONFIG} enforces\n✓ ratchet: ${rules.size} rules frozen at ${findings} findings in ${files} files; nothing new, no unused suppressions\n`,
   );
   return 0;
 }

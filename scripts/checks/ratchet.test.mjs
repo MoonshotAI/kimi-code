@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { compareCounts, countFindings, ratchetBaseline, ratchetConfigProblems, ratchetRules, reportChanges, ruleOf, runCountCheck, trackedFiles } from './ratchet.mjs';
+import { compareCounts, countFindings, exitMatchesFindings, ratchetBaseline, ratchetConfigProblems, ratchetRules, reportChanges, ruleOf, runCountCheck, trackedFiles } from './ratchet.mjs';
 
 const OXLINT = join(import.meta.dirname, '../../node_modules/oxlint/bin/oxlint');
 
@@ -33,6 +33,7 @@ await test('ratchetRules collects the rules that a config turns on at the root a
 
 const UNUSED = {
   message: 'Unused oxlint-disable directive (no problems were reported).',
+  severity: 'error',
   filename: 'packages/core/src/a.ts',
 };
 
@@ -65,6 +66,19 @@ await test('countFindings counts the warnings of frozen rules per file and keeps
   assert.deepEqual(unused, [UNUSED]);
   assert.deepEqual(enforced, [ENFORCED, ENFORCED_WHERE_NOT_FROZEN, PARSE_ERROR]);
   assert.deepEqual(unmatched, [NOT_FROZEN, NO_CODE]);
+});
+
+await test('exitMatchesFindings accepts a failing exit only when an error was reported, and a clean exit only when none was', () => {
+  const warning = { severity: 'warning', message: 'Frozen finding.' };
+  const error = { severity: 'error', message: 'Expected ===.' };
+  assert.equal(exitMatchesFindings(0, []), true);
+  assert.equal(exitMatchesFindings(0, [warning]), true);
+  assert.equal(exitMatchesFindings(1, [warning, error]), true);
+  assert.equal(exitMatchesFindings(1, [UNUSED]), true);
+  assert.equal(exitMatchesFindings(1, []), false);
+  assert.equal(exitMatchesFindings(1, [warning]), false);
+  assert.equal(exitMatchesFindings(null, [warning]), false);
+  assert.equal(exitMatchesFindings(0, [error]), false);
 });
 
 const MAIN_CONFIG = {
