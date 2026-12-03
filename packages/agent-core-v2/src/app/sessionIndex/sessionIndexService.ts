@@ -62,9 +62,9 @@ import {
 } from './sessionIndexSource';
 
 const RECONCILE_INTERVAL_MS = 60_000;
-const DEGRADED_RETRY_MS = 5_000;
+const DEGRADED_RETRY_MS = 30_000;
 const SCHEMA_MISMATCH_REASON = 'schema mismatch';
-const PROJECTION_LOCK_MAX_WAIT_MS = 10_000;
+const PROJECTION_LOCK_MAX_WAIT_MS = 300_000;
 const PROJECTION_LOCK_BACKOFF_MS = [50, 100, 200, 400, 500] as const;
 const FALLBACK_BATCH_SIZE = 200;
 const FALLBACK_SCAN_CONCURRENCY = 16;
@@ -117,26 +117,8 @@ function isSessionSummaryShape(value: unknown): value is SessionSummary {
   );
 }
 
-function abortError(signal?: AbortSignal): Error {
-  const reason: unknown = signal?.reason;
-  if (reason instanceof Error) return reason;
-  if (typeof reason === 'string' && reason.length > 0) return new Error(reason);
-  return new Error('operation aborted');
-}
-
-function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted === true) return Promise.reject(abortError(signal));
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    const onAbort = (): void => {
-      clearTimeout(timer);
-      reject(abortError(signal));
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 class SessionTopK {
@@ -259,7 +241,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
   async prepare(options?: { deadlineMs?: number }): Promise<SessionIndexStatus> {
     if (!this.readModelEnabled()) return this.status();
     if (this.statusReason === SCHEMA_MISMATCH_REASON) return this.status();
-    this.prepareFlight ??= this.doPrepare(options?.deadlineMs).finally(() => {
+    this.prepareFlight ??= this.doPrepare().finally(() => {
       this.prepareFlight = undefined;
     });
     if (options?.deadlineMs === undefined) return this.prepareFlight;
@@ -290,14 +272,9 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
     }
   }
 
-  private async doPrepare(deadlineMs?: number): Promise<SessionIndexStatus> {
+  private async doPrepare(): Promise<SessionIndexStatus> {
     if (this.state === 'ready') return this.status();
     this.state = 'preparing';
-    const abort = new AbortController();
-    const abortTimer =
-      deadlineMs === undefined
-        ? undefined
-        : setTimeout(() => abort.abort(new Error('session index prepare deadline exceeded')), deadlineMs);
     try {
       this.primarySnapshot ??= await this.primaryByWorkspace();
       const manifest = await this.queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
@@ -306,11 +283,11 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
         return this.status();
       }
       if (manifest === undefined || manifest.schemaVersion !== SESSION_INDEX_SCHEMA_VERSION) {
-        await this.ensureProjection(false, abort.signal);
+        await this.ensureProjection(false);
       } else {
         this.generation = manifest.seq;
         if (!(await this.manifestPrimariesFresh(manifest))) {
-          await this.ensureProjection(false, abort.signal);
+          await this.ensureProjection(false);
         } else if (!(await this.manifestFresh(manifest))) {
           try {
             await this.reconcile(manifest.seq);
@@ -337,8 +314,6 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
       } else {
         this.markDegraded('prepare failed', error);
       }
-    } finally {
-      if (abortTimer !== undefined) clearTimeout(abortTimer);
     }
     return this.status();
   }
@@ -374,21 +349,17 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
     }
   }
 
-  private ensureProjection(force = false, signal?: AbortSignal): Promise<void> {
-    this.projectFlight ??= this.runProjection(force, signal).finally(() => {
+  private ensureProjection(force = false): Promise<void> {
+    this.projectFlight ??= this.runProjection(force).finally(() => {
       this.projectFlight = undefined;
     });
     return this.projectFlight;
   }
 
-  private async withProjectionLock<T>(
-    operation: () => Promise<T>,
-    signal?: AbortSignal,
-  ): Promise<T> {
+  private async withProjectionLock<T>(operation: () => Promise<T>): Promise<T> {
     const deadline = Date.now() + PROJECTION_LOCK_MAX_WAIT_MS;
     let attempt = 0;
     while (Date.now() <= deadline) {
-      signal?.throwIfAborted();
       try {
         this.sessionLocks.hold(SESSION_INDEX_PROJECTION_LOCK_ID);
         try {
@@ -398,16 +369,16 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
         }
       } catch (error) {
         if (!isError2(error) || error.code !== SessionErrors.codes.SESSION_OCCUPIED) throw error;
-        const delay = PROJECTION_LOCK_BACKOFF_MS[
+        const delayMs = PROJECTION_LOCK_BACKOFF_MS[
           Math.min(attempt++, PROJECTION_LOCK_BACKOFF_MS.length - 1)
         ]!;
-        await abortableDelay(delay, signal);
+        await delay(delayMs);
       }
     }
     throw new Error('timed out waiting for the session index projection lock');
   }
 
-  private async runProjection(force = false, signal?: AbortSignal): Promise<void> {
+  private async runProjection(force = false): Promise<void> {
     const startedAt = Date.now();
     try {
       const result = await this.withProjectionLock(async () => {
@@ -425,7 +396,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
         }
         const next = (manifest?.seq ?? 0) + 1;
         return this.projector.project(next);
-      }, signal);
+      });
       if (result === undefined) {
         const published = await this.queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
         if (published !== undefined) {

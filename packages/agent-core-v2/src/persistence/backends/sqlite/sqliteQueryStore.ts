@@ -32,8 +32,9 @@ const CHECKPOINT_COLLECTION = '__checkpoint__';
 export const SESSION_INDEX_STORE_FILE = 'session-index-v1.sqlite';
 export const SESSION_INDEX_WAL_ENV = 'KIMI_CODE_SESSION_INDEX_WAL';
 const SUPPORTED_USER_VERSION = 1;
-const LOCK_ACQUIRE_TIMEOUT_MS = 1000;
-const QUICK_CHECK_TIMEOUT_MS = 100;
+const LOCK_ACQUIRE_TIMEOUT_MS = 2_000;
+const CORRUPTION_CHECK_WORKER_START_TIMEOUT_MS = 10_000;
+const QUICK_CHECK_TIMEOUT_MS = 5_000;
 const BUSY_RETRY_DELAYS_MS = [50, 100, 200] as const;
 const NETWORK_FS_MAGIC = new Set([0x6969, 0x517b, 0xff534d42, 0xfe534d42, 0x564c]);
 
@@ -201,22 +202,23 @@ function withWriteTransaction<T>(db: DatabaseSync, operation: () => T): T {
   });
 }
 
-async function confirmCorruption(file: string): Promise<boolean> {
+async function confirmCorruption(file: string, log: ILogService): Promise<boolean> {
   const source = `
     const { parentPort, workerData } = require('node:worker_threads');
     const { DatabaseSync } = require('node:sqlite');
     try {
       const db = new DatabaseSync(workerData, { readOnly: true, timeout: 0 });
       try {
+        parentPort.postMessage({ phase: 'checking' });
         const row = db.prepare('PRAGMA quick_check(1)').get();
         const value = row === undefined ? 'ok' : String(Object.values(row)[0]);
-        parentPort.postMessage({ corrupt: value !== 'ok' });
+        parentPort.postMessage({ phase: 'done', corrupt: value !== 'ok' });
       } finally {
         db.close();
       }
     } catch (error) {
       const primary = typeof error?.errcode === 'number' ? error.errcode & 0xff : undefined;
-      parentPort.postMessage({ corrupt: primary === 11 || primary === 26 });
+      parentPort.postMessage({ phase: 'done', corrupt: primary === 11 || primary === 26 });
     }
   `;
   let worker: Worker | undefined;
@@ -224,6 +226,14 @@ async function confirmCorruption(file: string): Promise<boolean> {
   try {
     return await new Promise<boolean>((resolve) => {
       let settled = false;
+      let phase: 'starting' | 'checking' = 'starting';
+      const armTimer = (ms: number): void => {
+        if (timer !== undefined) clearTimeout(timer);
+        timer = setTimeout(() => {
+          log.warn('sqlite corruption check timed out; leaving store untouched', { file, phase, timeoutMs: ms });
+          finish(false);
+        }, ms);
+      };
       const finish = (corrupt: boolean): void => {
         if (settled) return;
         settled = true;
@@ -231,14 +241,25 @@ async function confirmCorruption(file: string): Promise<boolean> {
       };
       worker = new Worker(source, { eval: true, workerData: file });
       worker.unref();
-      worker.once('message', (message: { readonly corrupt?: boolean }) => {
-        finish(message?.corrupt === true);
+      worker.on('message', (message: { readonly phase?: string; readonly corrupt?: boolean }) => {
+        if (message?.phase === 'checking') {
+          phase = 'checking';
+          armTimer(QUICK_CHECK_TIMEOUT_MS);
+          return;
+        }
+        if (message?.phase === 'done') finish(message.corrupt === true);
       });
-      worker.once('error', () => finish(false));
+      worker.once('error', (error: unknown) => {
+        log.warn('sqlite corruption check worker failed; leaving store untouched', {
+          file,
+          error: String(error),
+        });
+        finish(false);
+      });
       worker.once('exit', (code) => {
         if (code !== 0) finish(false);
       });
-      timer = setTimeout(() => finish(false), QUICK_CHECK_TIMEOUT_MS);
+      armTimer(CORRUPTION_CHECK_WORKER_START_TIMEOUT_MS);
     });
   } catch {
     return false;
@@ -935,7 +956,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
       const db = await previous?.catch(() => undefined);
       if (db?.isOpen) db.close();
       if (this.networkFs) throw cause;
-      const confirmed = await confirmCorruption(this.file);
+      const confirmed = await confirmCorruption(this.file, this.log);
       if (!confirmed) throw cause;
       this.log.warn('sqlite query-store quarantining confirmed corrupt database', {
         file: this.file,
