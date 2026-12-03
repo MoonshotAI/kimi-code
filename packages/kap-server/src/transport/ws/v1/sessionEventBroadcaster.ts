@@ -101,6 +101,7 @@ export type BroadcastFrame =
   | ConversationMessage;
 
 export interface BroadcastTarget {
+  readonly viaHostBridge?: boolean;
   send(frame: BroadcastFrame, delivery?: BroadcastDelivery): void;
 }
 
@@ -854,13 +855,7 @@ export class SessionEventBroadcaster {
       this.deletedSessionTargets.delete(event.session.id);
     }
     const hiddenSession = event.type === 'session' && !isVisibleToClient(event.session.visibility, clientKind);
-    if (hiddenSession && deletedTargets === undefined) return;
-    if (
-      event.type === 'workspace' &&
-      !isVisibleToClient(event.workspace.visibility, clientKind)
-    ) {
-      return;
-    }
+    const hiddenWorkspace = event.type === 'workspace' && !isVisibleToClient(event.workspace.visibility, clientKind);
     const { agentId: _agentId, sessionId: _sessionId, time, ...fields } = this.withCurrentPendingInteraction(event);
     const envelope = {
       ...fields,
@@ -868,7 +863,10 @@ export class SessionEventBroadcaster {
     } as EventEnvelope;
     for (const target of this.globalTargets) {
       if (onlyTarget !== undefined && target !== onlyTarget) continue;
-      if (hiddenSession && deletedTargets !== undefined && !deletedTargets.has(target)) continue;
+      if (target.viaHostBridge !== true) {
+        if (hiddenWorkspace) continue;
+        if (hiddenSession && deletedTargets?.has(target) !== true) continue;
+      }
       try {
         target.send(envelope, 'immediate');
       } catch {

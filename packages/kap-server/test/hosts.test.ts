@@ -21,7 +21,7 @@ import { HostBridgeManager } from '../src/services/hosts/hostBridgeManager';
 import { hostWireSchema } from '../src/services/hosts/hostsConfig';
 import { HostRequestError, type HostHttpRequest, type HostHttpResponse, type HostSession } from '../src/services/hosts/hostSession';
 import { StdioHostSession } from '../src/services/hosts/stdioHostSession';
-import { JsonlRpcStream, RPC_BACKPRESSURE_TIMEOUT_MS } from '../src/transport/jsonlRpcStream';
+import { HOST_BRIDGE_REMOTE_ADDRESS, JsonlRpcStream, RPC_BACKPRESSURE_TIMEOUT_MS } from '../src/transport/jsonlRpcStream';
 import { startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import {
@@ -1502,7 +1502,9 @@ describe('stdio rpc transport', () => {
     await app.ready();
 
     const wssV1 = new WebSocketServer({ noServer: true });
-    wssV1.on('connection', (ws) => {
+    const remoteAddresses: (string | undefined)[] = [];
+    wssV1.on('connection', (ws, req) => {
+      remoteAddresses.push(req.socket.remoteAddress);
       ws.on('message', (data) => {
         ws.send(`ack:${Buffer.isBuffer(data) ? data.toString('utf8') : ''}`);
       });
@@ -1530,6 +1532,7 @@ describe('stdio rpc transport', () => {
       client.send({ type: 'ws.open', id: 'ws-1', path: '/api/v1/ws' });
       client.send({ type: 'ws.msg', id: 'ws-1', data: 'hi' });
       expect(await client.next()).toEqual({ type: 'ws.msg', id: 'ws-1', data: 'ack:hi' });
+      expect(remoteAddresses).toEqual([HOST_BRIDGE_REMOTE_ADDRESS]);
     } finally {
       client.socket.destroy();
       await rpcServer.close();

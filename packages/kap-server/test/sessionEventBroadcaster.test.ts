@@ -37,6 +37,7 @@ import {
   ISessionTokenCountingService,
   ISessionUsageService,
   IProjectInstanceManager,
+  IProjectAliases,
   IProjectService,
   IProjectSessions,
   MAIN_AGENT_ID,
@@ -559,7 +560,11 @@ function makeCore(
             archived: false,
             visibility: sessions.get(sessionId)?.visibility,
           }),
+          listRecent: async () => ({ items: [] }),
         };
+      }
+      if (token === IProjectAliases) {
+        return { resolveAliasIds: async (id: string) => [id] };
       }
       if (token === IProjectService) {
         return { get: async () => ({ root: '/repo/a' }) };
@@ -1111,6 +1116,48 @@ describe('SessionEventBroadcaster', () => {
         });
         await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
         expect(globalView.envelopes[0]).toMatchObject({ type: 'session', change: 'created' });
+      } finally {
+        await cliBc.close();
+      }
+    });
+
+    it('leaves visibility filtering of host-bridged connections to the proxying host', async () => {
+      const widened = new FakeLifecycle('s-widened');
+      widened.visibility = ['vscode', 'desktop'];
+      sessions.set('s-widened', widened);
+      const cliBc = new SessionEventBroadcaster({
+        core: makeCore(sessions, eventBus, {}, managerEvents, 'cli'),
+        conversations: conversationService(conversations),
+      });
+      const local = collectingTarget();
+      const bridged = collectingTarget();
+      cliBc.addGlobalTarget(local.target);
+      cliBc.addGlobalTarget({ ...bridged.target, viaHostBridge: true });
+      const hiddenWorkspace = {
+        id: 'wd_aaa_000000000000',
+        root: '/repo/a',
+        name: 'a',
+        kind: 'implicit' as const,
+        additionalDirs: [],
+        createdAt: 1,
+        lastOpenedAt: 1,
+        clientKind: 'vscode' as const,
+        visibility: ['vscode', 'desktop'] as const,
+      };
+      try {
+        eventBus.emit({
+          type: 'event.session.created',
+          payload: {
+            agentId: 'main',
+            sessionId: 's-widened',
+            session: { ...sessionInfo('s-widened'), client_kind: 'vscode', visibility: ['vscode', 'desktop'] },
+          },
+        });
+        eventBus.emit({ type: 'event.workspace.updated', payload: { workspace: hiddenWorkspace } });
+        await vi.waitFor(() =>
+          expect(bridged.envelopes.map((e) => e['type']).toSorted()).toEqual(['session', 'workspace']),
+        );
+        expect(local.envelopes).toEqual([]);
       } finally {
         await cliBc.close();
       }
