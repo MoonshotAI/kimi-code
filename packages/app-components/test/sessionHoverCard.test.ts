@@ -32,6 +32,7 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
 }));
 
 import SessionHoverCard from '../src/worktree/SessionHoverCard.vue';
+import hoverCardSource from '../src/worktree/SessionHoverCard.vue?raw';
 import { cleanup, render, textOf, translator, within } from './helpers/dom';
 
 const WORKTREE = '/Users/me/.kimi-code/worktrees/cursor-worktree-entry-test';
@@ -132,6 +133,17 @@ describe('SessionHoverCard', () => {
     expect(main).toContain(zh('worktreeSession.createdFrom', { ref: 'main' }));
     expect(main).toContain(`kimi/1104-b8b6 ${zh('worktreeSession.notPushed')}`);
     expect(directory(card, WORKTREE).querySelector('[data-worktree-icon="git-fork"]')).not.toBeNull();
+    expect(directory(card, WORKTREE).querySelector('.shc-branch-line [data-icon="worktree-branch"]')).not.toBeNull();
+  });
+
+  it('uses the UI font for branch and PR identifiers while keeping the path monospace', () => {
+    const branchStyle = hoverCardSource.match(/^\.shc-branch\s*\{([^}]*)\}/m)?.[1];
+    const prNumberStyle = hoverCardSource.match(/^\.shc-pr-number\s*\{([^}]*)\}/m)?.[1];
+    const pathStyle = hoverCardSource.match(/^\.shc-path\s*\{([^}]*)\}/m)?.[1];
+
+    expect(branchStyle).toContain('font-family: var(--font-ui)');
+    expect(prNumberStyle).toContain('font-family: var(--font-ui)');
+    expect(pathStyle).toContain('font-family: var(--font-mono)');
   });
 
   it('titles the worktree directory with the project name', async () => {
