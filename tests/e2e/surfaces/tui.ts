@@ -94,6 +94,7 @@ const KITTY_KEYS: Readonly<Record<string, { readonly code: number; readonly modi
 };
 const BEGIN_FRAME = '\x1b[?2026h';
 const END_FRAME = '\x1b[?2026l';
+const CLEAR_SCREEN = '\x1b[2J';
 const TERMINAL_ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)|(?![[\]PX^_])[@-Z\\-_])/g;
 const INCOMPLETE_ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*|[\]PX^_][^\x07\x1b]*\x1b?)?$/;
 const RESTORED_MODES = ['icanon', 'echo'] as const;
@@ -1146,6 +1147,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   private size: WindowSize;
   private fullRedraws = 0;
   private screenClears = 0;
+  private clearTail = '';
   private redrawTail = '';
   private frames = 0;
   private frameTail = '';
@@ -1523,9 +1525,10 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const screen = await this.read();
     const drawn = drawnWidth(screen);
     if (drawn === undefined) throw this.failure('resize() needs the input box or a panel on screen to tell when the CLI has redrawn.', screen);
-    const redraws = this.fullRedraws;
+    const clears = (): number => (this.fullscreen ? this.screenClears : this.fullRedraws);
+    const before = clears();
     const received = this.received;
-    const redrawn = (): boolean => (process.platform === 'win32' ? this.received > received : this.fullRedraws > redraws);
+    const redrawn = (): boolean => (process.platform === 'win32' ? this.received > received : clears() > before);
     this.terminal.resize(to.columns, to.rows);
     this.pty.resize(to.columns, to.rows);
     this.size = size;
@@ -2591,7 +2594,6 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   private countFullRedraws(text: string): void {
     const scanned = this.redrawTail + text;
     this.fullRedraws += scanned.split(FULL_REDRAW).length - 1;
-    this.screenClears += scanned.split('\x1b[2J').length - 1;
     this.redrawTail = scanned.slice(-(FULL_REDRAW.length - 1));
   }
 
@@ -2601,7 +2603,11 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const framed =
       begin > arrived.lastIndexOf(END_FRAME) ? begin : Math.min(arrived.length - unfinishedBeginning(arrived), unrepaintedClear(arrived));
     const whole = this.exitCode() === undefined ? framed : arrived.length;
-    this.terminal.write(arrived.slice(0, whole));
+    const shown = arrived.slice(0, whole);
+    const scanned = this.clearTail + shown;
+    this.screenClears += scanned.split(CLEAR_SCREEN).length - 1;
+    this.clearTail = scanned.slice(-(CLEAR_SCREEN.length - 1));
+    this.terminal.write(shown);
     this.unshown = arrived.slice(whole);
   }
 
