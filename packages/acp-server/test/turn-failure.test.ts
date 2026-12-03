@@ -347,6 +347,71 @@ describe('engine-started turns between editor prompts', () => {
     });
   });
 
+  test('carries tool-call argument deltas and live output across session/resume and session/load', { timeout: 30_000 }, async ({ model, testHome }) => {
+    const command = "printf 'first\\n'; while [ ! -f .release ]; do sleep 0.05; done; printf 'second\\n'";
+    const fullArgs = JSON.stringify({ command });
+    model.script(
+      agent({ prompt: 'Run the command.', description: 'Run command', run_in_background: true }),
+      say('Running in the background.'),
+      held('report_stream', call('Bash', { command }, { id: 'report_bash', argumentChunks: 3 }), 2),
+      say('All output seen.'),
+    );
+    model.lane('subagent').script(held('subtask', say('subtask done')));
+
+    await inAcpSession({ model, testHome }, { defaultPermissionMode: 'auto' }, async (client, sessionId) => {
+      type ToolUpdate = {
+        sessionUpdate: string;
+        toolCallId?: string;
+        status?: string;
+        rawInput?: unknown;
+        content?: Array<{ content?: { text?: string } }>;
+      };
+      let beforeLoad = 0;
+      let afterLoad = 0;
+      const liveToolUpdates = () => {
+        const all = client.sessionUpdates().map(({ params }) => (params as SessionNotification).update as ToolUpdate);
+        return [...all.slice(0, beforeLoad), ...all.slice(afterLoad)].filter((update) =>
+          update.toolCallId?.endsWith(':report_bash'),
+        );
+      };
+      const textsOf = () =>
+        liveToolUpdates().map((update) => (update.content ?? []).map((part) => part.content?.text ?? '').join(''));
+      const liveTextsOf = () =>
+        liveToolUpdates()
+          .filter((update) => update.status === undefined)
+          .map((update) => (update.content ?? []).map((part) => part.content?.text ?? '').join(''));
+
+      expect(await promptAnswer(client, sessionId, 'Run the command.')).toEqual({
+        result: { stopReason: 'end_turn' },
+      });
+      await model.hold('subtask').reached();
+      model.hold('subtask').release();
+      await model.hold('report_stream').reached();
+      await expect.poll(() => liveToolUpdates()).toHaveLength(2);
+      expect(liveToolUpdates()[0]?.sessionUpdate).toBe('tool_call');
+      expect(textsOf()[1]?.length).toBeGreaterThan(0);
+
+      await client.send('session/resume', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+      model.hold('report_stream').release();
+
+      await vi.waitFor(() => {
+        expect(liveTextsOf()).toContain('first\n');
+      });
+      beforeLoad = client.sessionUpdates().length;
+      await client.send('session/load', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+      afterLoad = client.sessionUpdates().length;
+      await writeFile(join(testHome.workspace, '.release'), 'go');
+
+      await expect.poll(() => liveTextsOf()).toContain('first\nsecond\n');
+      await expect.poll(() => agentText(client, sessionId)).toContain('All output seen.');
+      expect(liveToolUpdates().filter((update) => update.sessionUpdate === 'tool_call')).toHaveLength(1);
+      expect(textsOf()).toContain(fullArgs);
+      expect(liveToolUpdates().some((update) => update.status === 'in_progress' && update.rawInput !== undefined)).toBe(true);
+      expect(liveToolUpdates().at(-1)?.status).toBe('completed');
+      await expect.poll(() => updatesOf(client, sessionId, 'usage_update')).toHaveLength(2);
+    });
+  });
+
   test('keeps a goal continuation turn running when cancel aborts image prompt preparation', { timeout: 30_000 }, async ({ model, testHome }) => {
     model.script(
       call('CreateGoal', { objective: 'Monitor the build until it passes.' }, { id: 'create_goal' }),

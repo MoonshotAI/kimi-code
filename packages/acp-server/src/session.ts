@@ -319,6 +319,20 @@ export class AcpSession {
     next.agentStartedTurnId = this.agentStartedTurnId;
     const driver = this.driver;
     if (driver === undefined || driver.settled) {
+      if (this.agentStartedTurnId !== undefined) {
+        for (const [turnId, steps] of this.streamToolIds) next.streamToolIds.set(turnId, steps);
+        for (const [key, args] of this.toolCallStreamArgs) next.toolCallStreamArgs.set(key, args);
+        for (const [key, status] of this.toolStatuses) next.toolStatuses.set(key, status);
+        for (const [key, locations] of this.toolLocations) next.toolLocations.set(key, locations);
+        for (const [key, command] of this.bashCallsAwaitingTerminal) {
+          next.bashCallsAwaitingTerminal.set(key, command);
+        }
+        for (const [key, terminalId] of this.terminalBackedCalls) {
+          next.terminalBackedCalls.set(key, terminalId);
+        }
+        next.terminalsAwaitingCall.push(...this.terminalsAwaitingCall.splice(0));
+        this.liveOutput.transferTo(next.liveOutput);
+      }
       this.agentStartedTurnId = undefined;
     }
   }

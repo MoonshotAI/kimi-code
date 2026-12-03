@@ -27,6 +27,16 @@ export class LiveToolOutput {
     if (call.timer === undefined) this.send(toolCallId, call);
   }
 
+  transferTo(next: LiveToolOutput): void {
+    for (const [toolCallId, call] of this.calls) {
+      clearTimeout(call.timer);
+      call.timer = undefined;
+      next.calls.set(toolCallId, call);
+      if (call.unsent) next.send(toolCallId, call);
+    }
+    this.calls.clear();
+  }
+
   end(toolCallId: string): void {
     clearTimeout(this.calls.get(toolCallId)?.timer);
     this.calls.delete(toolCallId);
