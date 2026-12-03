@@ -9,6 +9,7 @@ import { agent, bash, held, httpError, say, think } from '@moonshot-ai/testkit/m
 import { scenarioTest } from './support/scenario';
 
 const test = scenarioTest();
+const manualDefaultTest = scenarioTest({ config: { defaultPermissionMode: 'manual' } });
 const visionTest = scenarioTest({
   provider: 'openai',
   config: {
@@ -251,6 +252,19 @@ describe('conversation over KAP', () => {
     expect(subagentRequest?.userTextsSinceReply.join('\n')).toContain('inspect the workspace');
     const toolResult = model.requests('main')[1]?.view.messages.find((message) => message.role === 'tool');
     expect(toolResult?.text).toContain('subagent findings');
+  });
+
+  manualDefaultTest('starts a side agent in the permission mode the main agent is using rather than the configured default', async ({ kap }) => {
+    const session = await kap.createSession();
+    await kap.rest.post(`/api/v1/sessions/${session.id}/profile`, { agent_config: { permission_mode: 'yolo' } });
+    const side = await kap.rest.post<{ readonly agent_id: string }>(`/api/v1/sessions/${session.id}:btw`, {});
+    const socket = await kap.connect();
+    await socket.subscribe(session.id, { agentIds: [side.agent_id] });
+
+    const frame = await socket.waitFor(
+      (candidate) => candidate.type === 'agent' && candidate['session_id'] === session.id && candidate['agent_id'] === side.agent_id,
+    );
+    expect(frame['permission_mode']).toBe('yolo');
   });
 
   visionTest('labels pasted and steered images with their session paths without persisting the labels in KAP user messages', async ({ kap, model }) => {

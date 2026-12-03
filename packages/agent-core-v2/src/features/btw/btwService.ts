@@ -1,4 +1,5 @@
 import { Disposable } from '#/_base/di/lifecycle';
+import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { denyToolExecution } from '#/agent/toolExecutor/beforeToolExecuteEvent';
@@ -51,6 +52,9 @@ export class SessionBtwService extends Disposable implements ISessionBtwService 
       { labels: { [BTW_AGENT_LABEL]: 'true' } },
     );
     const child = this.agentLifecycle.handleOf(childContext.agentId)!;
+    child.accessor
+      .get(IAgentPermissionModeService)
+      .setMode(main.accessor.get(IAgentPermissionModeService).mode);
     child.accessor
       .get(IAgentReminderService)
       .notify(SIDE_QUESTION_SYSTEM_REMINDER, { variant: 'btw' });
