@@ -74,7 +74,7 @@ export function allowedHostUrls(
   for (const entry of allowedHosts) {
     if (entry.startsWith('.')) continue;
     const canonical = canonicalizeHost(entry);
-    if (canonical === '') continue;
+    if (canonical === '' || isWildcard(canonical)) continue;
     if (isLoopbackHost(canonical) ? hasLoopback : seen.has(canonical)) continue;
     mark(canonical);
     urls.push(buildOpenableUrl(hostOrigin(canonical, port), undefined));

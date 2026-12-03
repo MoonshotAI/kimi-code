@@ -17,8 +17,9 @@ All `/api/v1/*`, `/openapi.json`, and `/asyncapi.json` endpoints require `Author
    - Spawn `kimi web --port 0 --json` in the background (`--json` implies `--no-open`, writes logs to `stderr`, and mints an in-memory bearer token for that process).
    - Parse line 1 of `stdout`:
      ```json
-     {"origin":"http://127.0.0.1:54123","ws_url":"ws://127.0.0.1:54123/api/v1/ws","token":"...","kimi_agent_protocol_version":"1.0.0"}
+     {"origin":"http://127.0.0.1:54123","ws_url":"ws://127.0.0.1:54123/api/v1/ws","token":"...","kimi_agent_protocol_version":"1.0.0","allowed_urls":["http://dev.example.com:54123/"]}
      ```
+   - `allowed_urls` is optional and present only when concrete `--allowed-host` / `KIMI_CODE_ALLOWED_HOSTS` entries add extra navigable base URLs on the bound port (suffix wildcards, duplicates of `origin`, and unspecified listener addresses `0.0.0.0` / `::` are omitted). Connect via `origin` + `token` by default; clients routing through an allowed hostname can pick the matching `allowed_urls` entry, append `#token=${TOKEN}` when opening the web UI, or derive its WebSocket URL (`ws(s)://<host>/api/v1/ws`).
    - Stop the background process (`SIGTERM`) once active turns have settled.
 3. **Inspect detailed route parameters on demand**:
    - REST OpenAPI 3.0: `curl -sf -H "Authorization: Bearer ${TOKEN}" "${ORIGIN}/openapi.json" | jq '.paths["/api/v1/sessions/{session_id}:wait"]'`

@@ -1278,6 +1278,23 @@ describe('accessUrlLines', () => {
     ]);
   });
 
+  it('skips unspecified listener addresses in allowed hosts', async () => {
+    const { allowedHostUrls, accessUrlLines } = await import('#/cli/sub/web/access-urls');
+    expect(
+      allowedHostUrls('127.0.0.1', 58627, [
+        '0.0.0.0',
+        '0.0.0.0:443',
+        '::',
+        '[::]:443',
+        '0:0:0:0:0:0:0:0',
+        'dev.example.com',
+      ]),
+    ).toEqual(['http://dev.example.com:58627/']);
+    expect(accessUrlLines('127.0.0.1', 58627, 'tok', [], ['0.0.0.0', '[::]'])).toEqual([
+      { label: 'Local:    ', url: 'http://127.0.0.1:58627/#token=tok' },
+    ]);
+  });
+
   it('bracket-wraps a loopback IPv6 allowed host when the bind address is not loopback', async () => {
     const { accessUrlLines } = await import('#/cli/sub/web/access-urls');
     expect(accessUrlLines('192.0.2.66', 58627, 'tok', [], ['192.0.2.66', '::1'])).toEqual([
@@ -1656,7 +1673,11 @@ describe('kimi web --json', () => {
     const io = makeIo();
 
     await handleWebCommand(
-      { port: '0', json: true, allowedHost: ['.example.com', '127.0.0.1', 'LOCALHOST.'] },
+      {
+        port: '0',
+        json: true,
+        allowedHost: ['.example.com', '127.0.0.1', 'LOCALHOST.', '0.0.0.0', '[::]:443', '0:0:0:0:0:0:0:0'],
+      },
       {
         startServerForeground: runner,
         openUrl: vi.fn(),
