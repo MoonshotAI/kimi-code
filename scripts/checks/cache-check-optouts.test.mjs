@@ -15,6 +15,7 @@ await test('isCheckedFile looks at test sources and skips the harness and the te
   assert.equal(isCheckedFile(FILE), true);
   assert.equal(isCheckedFile('packages/agent-core-v2/test/agent/task/stubs.ts'), true);
   assert.equal(isCheckedFile('tests/e2e/scenarios/cache/resume.e2e.ts'), true);
+  assert.equal(isCheckedFile('tests/e2e/scenarios/cache/restart-keeps-the-prefix.spec.ts'), true);
   assert.equal(isCheckedFile(KAP_FILE), true);
   assert.equal(isCheckedFile('tests/scenarios/fixtures.ts'), true);
   assert.equal(isCheckedFile('packages/agent-core-v2/test/harness/agent.ts'), false);
@@ -78,10 +79,12 @@ await test('a declaration added to the table counts without changing the check',
 });
 
 await test('a new opt-out fails with what to do instead, and a removed one asks to lower the baseline', () => {
-  const baseline = { skipResumeCheck: { [FILE]: 1 } };
-  const added = formatReport(compareCounts(baseline, { skipResumeCheck: { [FILE]: 2 } })).join('\n');
+  const baseline = { skipResumeCheck: { [FILE]: 1 }, expectRestartBreak: { [KAP_FILE]: 1 } };
+  const added = formatReport(compareCounts(baseline, { skipResumeCheck: { [FILE]: 2 }, expectRestartBreak: { [KAP_FILE]: 2 } })).join('\n');
   assert.match(added, /skipResumeCheck\(\) in packages\/agent-core-v2\/test\/agent\/loop\/loop\.test\.ts: 1 → 2/);
   assert.match(added, /instead: leave the agent able to send a request/);
+  assert.match(added, /expectRestartBreak\(\) in tests\/scenarios\/conversation\.test\.ts: 1 → 2 \(a KAP test that expects the request after the server restart to break the prompt cache\)/);
+  assert.match(added, /instead: declare only a rewrite the product makes on purpose/);
   assert.match(added, /--update --allow-increase/);
   const removed = formatReport(compareCounts(baseline, {})).join('\n');
   assert.match(removed, /allows more opt-outs than the tests use/);
