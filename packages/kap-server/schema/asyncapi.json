@@ -3413,6 +3413,14 @@
                       "type": "boolean"
                     },
                     "thinking": {},
+                    "update_channel": {
+                      "enum": [
+                        "latest",
+                        "canary",
+                        "stable"
+                      ],
+                      "type": "string"
+                    },
                     "warnings": {
                       "items": {
                         "properties": {

@@ -6,6 +6,7 @@ import {
   type SessionMeta,
   type SessionMetaPatch,
 } from '#/session/sessionMetadata/sessionMetadata';
+import { normalizeSessionDirs } from '#/session/workspaceContext/workspaceRoots';
 
 import { withColdSessionMeta } from './internal/coldSessionMeta';
 
@@ -36,7 +37,7 @@ async function patchColdSessionMetadata(
   return withColdSessionMeta(accessor, sessionId, async ({ persisted, write }) => {
     const patch = patcher(persisted);
     if (patch === undefined) return persisted;
-    const nextMeta: SessionMeta = { ...persisted, ...patch };
+    const nextMeta: SessionMeta = normalizeSessionDirs({ ...persisted, ...patch });
     await write(nextMeta);
     return nextMeta;
   });

@@ -1,3 +1,7 @@
+import { mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
 import {
   BUILTIN_SLASH_COMMANDS,
   findBuiltInSlashCommand,
@@ -110,6 +114,8 @@ describe('built-in slash command registry', () => {
     expect(directoryCompletions.every((value) => value.startsWith('/') && value.endsWith('/'))).toBe(true);
     expect(directoryCompletions.some((value) => value.startsWith('/.'))).toBe(false);
     expect(values('/.')).toBeNull();
+    mkdirSync(join(homedir(), 'projects'), { recursive: true });
+    mkdirSync(join(homedir(), '.hidden-settings'), { recursive: true });
     const homeCompletions = values('~/') ?? [];
     expect(homeCompletions.length).toBeGreaterThan(0);
     expect(homeCompletions.every((value) => value.startsWith('~/') && value.endsWith('/'))).toBe(true);

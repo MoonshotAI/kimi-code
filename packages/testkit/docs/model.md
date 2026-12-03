@@ -116,7 +116,9 @@ test('reuses the first request as the cached prefix of the second', async ({ mod
 });
 ```
 
-第二个请求改了 tools、system 或者更早的消息时，夹具收尾的 `verify()` 会报出第一处不同，例如 `tools[1] Bash is missing`，并给出复用了多少 token。产品有意改写前缀时（撤销、清空上下文、媒体恢复），在测试里用 `model.expectCacheBreak('撤销改写了上一轮回答', { at: 'history' })` 写明原因；声明了却没发生的断点同样会失败。换模型不用声明，每个模型各有一份缓存；被服务端拒绝的请求也不参与比较；子 agent 的压缩请求只压缩它自己的历史，不和主 agent 比较。压缩请求生效后的第一个主请求可以换一段新历史，但模型参数、system 和 tools 仍不能变，这条只在 `kimi` provider 类型下自动识别。完整规则见 [README](../README.md#prompt-cache)。[规则用例](../test/prompt-cache.test.ts) · [经过真实引擎](../../../tests/scenarios/providers.test.ts)
+第二个请求改了 tools、system 或者更早的消息时，夹具收尾的 `verify()` 会报出第一处不同，例如 `tools[1] Bash is missing`，并给出复用了多少 token。产品有意改写前缀时（撤销、清空上下文、媒体恢复），在触发它的请求之前用 `model.expectCacheBreak('撤销改写了上一轮回答', { at: 'history' })` 写明原因：声明只解释它之后到达的请求，声明了却没有后续请求断开同样会失败。撤销这类只该丢掉最后一段历史的操作，再加上 `keepsBefore: '被撤回的提示词'`，断点早于这条消息就会失败。创建模型时传 `requirePromptCacheKey: true`，不带缓存键的主请求也会失败（Google 协议没有键，除外）。换模型不用声明，每个模型各有一份缓存；被服务端拒绝的请求也不参与比较；子 agent 的压缩请求只压缩它自己的历史，不和主 agent 比较。压缩请求生效后的第一个主请求可以换一段新历史，但模型参数、system 和 tools 仍不能变，这条只在 `kimi` provider 类型下自动识别。完整规则见 [README](../README.md#prompt-cache)。[规则用例](../test/prompt-cache.test.ts) · [经过真实引擎](../../../tests/scenarios/providers.test.ts)
+
+`historyFeatures(messages)` 把一个请求历史里的每一项归成种类，例如 `user: text`、`reminder: Today's date is`、`assistant: thinking`、`assistant: call Bash`、`assistant: parallel calls`、`tool result: Bash in several text parts`。新 E2E 用它统计哪些种类在重启、重载或切换会话之后被账本比较过。[用例](../test/model.test.ts)
 
 ## 检查客户端是否依赖整齐的分块
 

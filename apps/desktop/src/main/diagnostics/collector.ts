@@ -6,7 +6,7 @@ import type { Display, MemoryInfo, ProcessMetric, WebContents } from 'electron';
 import { log, redactUrlForLog, systemVersion, uptimeMs } from './log';
 import { scheduleDiagnosticPruning } from './log-retention';
 import { releaseChannelName } from '../release/release-channel';
-import { aggregateProcessMetrics, readRendererJsHeap } from './system-metrics';
+import { aggregateProcessMetrics, readDescendantProcesses, readRendererJsHeap } from './system-metrics';
 import { isLinuxNativeTitleBar, isVibrancyEnabled } from '../app/ui-state';
 import { getMainWindow } from '../window/window-registry';
 
@@ -340,6 +340,17 @@ export function describeProcesses(): Record<string, unknown>[] {
   }));
 }
 
+export async function describeDescendantProcesses(): Promise<Record<string, unknown>[] | { error: string }> {
+  try {
+    const entries = await readDescendantProcesses();
+    return entries
+      .toSorted((left, right) => right.rssBytes - left.rssBytes)
+      .map(({ pid, ppid, rssBytes, binary }) => ({ pid, ppid, rssBytes, binary }));
+  } catch (error) {
+    return { error: errorText(error) };
+  }
+}
+
 async function completeGpuInfo(): Promise<unknown> {
   try {
     const info = await withTimeout(app.getGPUInfo('complete'), GPU_INFO_TIMEOUT_MS);
@@ -371,10 +382,11 @@ function describeMainWindow(): Record<string, unknown> | null {
 export async function collectDiagnosticsSnapshot(): Promise<Record<string, unknown>> {
   const win = getMainWindow();
   const contents = win === null || win.isDestroyed() || win.webContents.isDestroyed() ? null : win.webContents;
-  const [gpuInfo, page, screenshot] = await Promise.all([
+  const [gpuInfo, page, screenshot, descendantProcesses] = await Promise.all([
     completeGpuInfo(),
     contents === null ? Promise.resolve({ error: 'no-window' }) : probePage(contents),
     contents === null ? Promise.resolve({ error: 'no-window' }) : capturePageStats(contents),
+    describeDescendantProcesses(),
   ]);
   const version = app.getVersion();
   const cpuList = cpus();
@@ -422,6 +434,7 @@ export async function collectDiagnosticsSnapshot(): Promise<Record<string, unkno
       linuxNativeTitleBar: process.platform === 'linux' ? isLinuxNativeTitleBar() : null,
     },
     processes: describeProcesses(),
+    descendantProcesses,
     mainWindow: describeMainWindow(),
     page,
     screenshot,

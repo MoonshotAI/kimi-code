@@ -55,6 +55,7 @@
   },
   "devDependencies": {
     "@copilotkit/aimock": "1.47.0",
+    "@moonshot-ai/testkit": "workspace:^",
     "pino": "^9.5.0"
   }
 }

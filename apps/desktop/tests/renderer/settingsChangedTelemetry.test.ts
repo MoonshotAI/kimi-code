@@ -30,6 +30,7 @@ const ACCEPTED: Record<string, readonly string[]> = {
   tower: ['on', 'off'],
   'wait-for': ['on', 'off'],
   'quota-auto-resume': ['on', 'off'],
+  'read-media-merged': ['on', 'off'],
   'browser-tab-title': [
     'workspace-session',
     'session-workspace',
@@ -57,6 +58,7 @@ const REJECTED: Record<string, readonly unknown[]> = {
   tower: ['yes', 1],
   'wait-for': ['yes', true],
   'quota-auto-resume': ['yes', true],
+  'read-media-merged': ['yes', true],
   'browser-tab-title': ['custom', ''],
 };
 

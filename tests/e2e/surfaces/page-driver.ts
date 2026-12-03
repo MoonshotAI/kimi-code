@@ -153,6 +153,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectTranscript(text);
   }
 
+  expectNotice(text: string): Promise<void> {
+    return this.window().expectNotice(text);
+  }
+
   undo(): Promise<void> {
     return this.window().undo();
   }
@@ -229,6 +233,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectPinned();
   }
 
+  expectComposerLayout(): Promise<void> {
+    return this.window().expectComposerLayout();
+  }
+
   compact(): Promise<void> {
     return this.window().compact();
   }
@@ -276,10 +284,12 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     const page = this.page;
     if (page === undefined) throw new Error(`The ${this.name} page is not ready.`);
     const before = page.url();
+    const size = await this.window().conversationSize();
     await page.reload({ timeout: TIMEOUTS.server });
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
     await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     if (page.url() !== before) throw new Error(`reloadPage() came back at ${page.url()} instead of ${before}.\n${await this.window().describe()}`);
+    await this.window().awaitConversation(size);
   }
 
   protected async startTrace(): Promise<void> {

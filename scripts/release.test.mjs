@@ -355,7 +355,7 @@ void test('release workflow runs candidate tests directly and supports manual SH
   const workflow = readFileSync(fileURLToPath(new URL('../.github/workflows/release.yml', import.meta.url)), 'utf8');
   assert.match(workflow, /workflow_dispatch:[\s\S]*sha:/);
   assert.match(workflow, /candidate:[\s\S]*workflow_dispatch/);
-  assert.match(workflow, /candidate:[\s\S]*pnpm run test --exclude='[^']+\/test\/e2e\/tui\/[^']+'/);
+  assert.match(workflow, /candidate:[\s\S]*pnpm run test --exclude='[^']+\/test\/reconnect\/[^']+'/);
   assert.doesNotMatch(workflow, /gh workflow run ci\.yml/);
   assert.doesNotMatch(workflow, /gh run watch/);
   assert.doesNotMatch(workflow, /ci-run-id/);
@@ -363,6 +363,13 @@ void test('release workflow runs candidate tests directly and supports manual SH
   const ci = readFileSync(fileURLToPath(new URL('../.github/workflows/ci.yml', import.meta.url)), 'utf8');
   assert.doesNotMatch(ci, /branches:\n\s+- 'release\/\*'/);
   assert.match(ci, /pull_request:\n\s+branches-ignore:\n\s+- 'release\/\*'/);
+});
+
+void test('release plan verification passes a GitHub token for tag lookups', () => {
+  const workflow = parse(readFileSync(fileURLToPath(new URL('../.github/workflows/release.yml', import.meta.url)), 'utf8'));
+  const verify = workflow.jobs.candidate.steps.find((step) => step.run === 'node scripts/release.mjs check');
+  assert.ok(verify);
+  assert.equal(verify.env.GH_TOKEN, '${{ github.token }}');
 });
 
 void test('desktop canary fetches the main base ref when resolving versions on main', () => {

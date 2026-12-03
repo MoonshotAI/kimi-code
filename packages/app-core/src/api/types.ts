@@ -35,6 +35,7 @@ export interface AppNotice {
   details?: AppNoticeDetail[];
   copyLink?: AppNoticeCopyLink;
   position?: AppNoticePosition;
+  persistent?: boolean;
 }
 
 export type AppWarning = string | AppNotice;
@@ -56,6 +57,7 @@ export interface AppTurnRetry {
   maxAttempts: number;
   delayMs: number;
   errorName?: string;
+  errorMessage?: string;
   statusCode?: number;
 }
 
@@ -1057,6 +1059,7 @@ export interface AppConfig {
   experimental?: AppExperimentalConfig;
   telemetry?: boolean;
   disableFeedbackSurvey?: boolean;
+  updateChannel?: 'latest' | 'canary' | 'stable';
   raw?: Record<string, unknown>;
   warnings?: readonly { domain?: string; message: string }[];
 }

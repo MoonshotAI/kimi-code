@@ -1,6 +1,10 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   collectGitContext,
@@ -9,6 +13,7 @@ import {
 } from '#/session/agentLifecycle/profile/gitContext';
 import type { ILogger } from '#/_base/log/log';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 
 function processWith(stdout: string, exitCode: number, stderr = ''): IHostProcess {
   const stdoutStream = Readable.from([Buffer.from(stdout)]);
@@ -271,6 +276,29 @@ describe('collectGitContext', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('reads a real repository without rewriting its index, so a git command the user runs at the same time cannot hit index.lock', async () => {
+    vi.stubEnv('GIT_OPTIONAL_LOCKS', undefined);
+    const repo = mkdtempSync(join(tmpdir(), 'git-context-'));
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+      rmSync(repo, { recursive: true, force: true });
+    });
+    const git = (...args: string[]): void => {
+      execFileSync('git', ['-c', 'user.email=test@example.com', '-c', 'user.name=Test', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, stdio: 'ignore' });
+    };
+    git('init', '-q');
+    writeFileSync(join(repo, 'a.txt'), 'hello\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'init');
+    utimesSync(join(repo, 'a.txt'), new Date('2020-01-01T00:00:00Z'), new Date('2020-01-01T00:00:00Z'));
+    const index = readFileSync(join(repo, '.git', 'index'));
+
+    const context = await collectGitContext(new HostProcessService(), repo);
+
+    expect(context).toContain('init');
+    expect(readFileSync(join(repo, '.git', 'index')).equals(index)).toBe(true);
   });
 });
 

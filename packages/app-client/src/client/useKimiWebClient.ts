@@ -21,8 +21,6 @@ import {
   type SessionWorktreeRetryInput,
 } from '@moonshot-ai/app-core/api';
 import {
-  type DropPosition,
-  type PinnedInsertTarget,
   type WorkspaceSortMode,
 } from '@moonshot-ai/app-core/lib';
 import type { ConnectIssue } from '@moonshot-ai/app-core/lib';
@@ -112,8 +110,12 @@ import { createChatMcpAutoOpen } from '../composables/chatMcpAuthorization';
 import { useApprovalActions } from '../composables/useApprovalActions';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { useGoalActions } from '../composables/useGoalActions';
+import { usePinnedOrdering } from '../composables/usePinnedOrdering';
 import { useSessionInfo } from '../composables/useSessionInfo';
 import { useTaskActions } from '../composables/useTaskActions';
+import { useWarningActions } from '../composables/useWarningActions';
+import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
+import { useFileDiffs } from '../composables/useFileDiffs';
 import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
@@ -138,7 +140,6 @@ import { setUiPreferencesHooks, uiPreferencesStore } from '../stores/uiPreferenc
 import { hostsStore, setHostsHooks } from '../stores/hosts';
 import { tasksStore } from '../stores/tasks';
 import { agentStatesStore } from '../stores/agentStates';
-import { setFilesHooks } from '../stores/files';
 import { authStore, setAuthHooks } from '../stores/auth';
 import { computeGateVerdict, mapDaemonAuthError, AUTH_MODEL_NOT_RESOLVED_CODE, type ChatGateInput, type ChatGateVerdict } from '../lib/chatGate';
 import { permissionsStore } from '../stores/permissions';
@@ -152,7 +153,6 @@ import {
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionRatingStore } from '../stores/sessionRating';
 import { sessionInfoStore } from '../stores/sessionInfo';
-import { pinnedOrderStore } from '../stores/pinnedOrder';
 import { worktreesStore } from '../stores/worktrees';
 import { composerAttachmentStore } from '../lib/composerAttachmentStore';
 import { formatTime, sessionViewsStore } from '../stores/sessionViews';
@@ -524,6 +524,32 @@ function setActiveSessionId(id: string | undefined): void {
 const { respondApproval, respondQuestion, dismissQuestion } = useApprovalActions();
 const { cancelTask, detachTask } = useTaskActions();
 const { refresh: refreshSessionInfo } = useSessionInfo();
+const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
+const {
+  loadGitStatus,
+  refreshFileTree,
+  observeSessionMoves,
+  searchFiles,
+  readHostFileContent,
+  readWorkspaceFileBlob,
+  probeWorkspacePath,
+  getFileDownloadUrl,
+  openWorkspaceFile,
+  revealWorkspaceFile,
+  resolveImageUrl,
+} = useWorkspaceFiles();
+const { readFileContent, loadFileDiff } = useFileDiffs();
+observeSessionMoves();
+const {
+  pinSession,
+  unpinSession,
+  unpinSessions,
+  togglePinSession,
+  pinWorkspace,
+  unpinWorkspace,
+  togglePinWorkspace,
+  reorderPinned,
+} = usePinnedOrdering();
 
 function forgetSession(sessionId: string): void {
   quotaAutoResumeController.cancelSession(sessionId);
@@ -532,6 +558,7 @@ function forgetSession(sessionId: string): void {
   connectionStore().forgetSession(sessionId);
   auxiliaryConversations.forget(sessionId);
   mainConversations.forget(sessionId);
+  mainConversationProjector.forget(sessionId);
   sideChat.clearSideChatForSession(sessionId);
   removeSession(sessionId);
   sessionRuntimeStore().$resetSession(sessionId);
@@ -548,6 +575,7 @@ function forgetSession(sessionId: string): void {
   failedCompactionSettled.delete(sessionId);
   failedCompactionErrorDue.delete(sessionId);
   promptStore().forgetLocalTurnState(sessionId);
+  warningsStore().forgetSessionWarnings(sessionId);
   promptStore().clearQueued(sessionId);
   promptStore().clearInFlight(sessionId);
   delete rawState.planModeBySession[sessionId];
@@ -565,7 +593,7 @@ function forgetSession(sessionId: string): void {
   modeStore().saveSwarmModeToStorage();
   modeStore().saveTowerModeToStorage();
   modeStore().saveGoalModeToStorage();
-  sessionsStore().unpinSession(sessionId);
+  unpinSession(sessionId);
   sessionViewsStore().clearUnread(sessionId);
 }
 
@@ -685,7 +713,7 @@ async function writeSessionProfile(
     await getClientApi().updateSession(sid, patch);
   } catch (err) {
     ok = false;
-    warningsStore().pushOperationFailure('persistSessionProfile', err, { sessionId: sid });
+    pushOperationFailure('persistSessionProfile', err, { sessionId: sid });
   }
   sessionRuntimeStore().ackModelPending(sid, tokens.model);
   ackThinkingPending(rawState, sid, tokens.thinking);
@@ -882,7 +910,7 @@ function conversationConnection(): ReturnType<typeof getEventConn> {
 }
 
 function reportConversationLoadFailure(entry: ConversationEntry, error: ConversationLoadError): void {
-  warningsStore().pushOperationFailure(
+  pushOperationFailure(
     'loadConversation',
     new DaemonApiError({ code: error.code, msg: error.msg, requestId: '' }),
     { sessionId: entry.sessionId },
@@ -921,6 +949,8 @@ const auxiliaryConversations = createConversationPool({
   },
 });
 
+const mainConversationProjector = createConversationProjector();
+
 const mainConversations = createConversationPool({
   api: getClientApi,
   connection: conversationConnection,
@@ -941,6 +971,7 @@ const mainConversations = createConversationPool({
     onLoadFailed: reportConversationLoadFailure,
   },
   onEvicted: (entry) => {
+    mainConversationProjector.forget(entry.sessionId);
     agentStatesStore().forgetAgent(entry.sessionId, entry.agentId);
   },
 });
@@ -954,9 +985,20 @@ function mainTurnsOf(sessionId: string): readonly ConversationTurn[] {
 }
 
 function mainTurnRunning(sessionId: string): boolean {
+  return mainAgentRunning(sessionId) || latestMainAgentTurnRunning(sessionId);
+}
+
+function mainAgentRunning(sessionId: string): boolean {
   const state = agentStatesStore().stateOf(sessionId, MAIN_AGENT_ID);
   if (state === undefined) return rawState.sessions.find((session) => session.id === sessionId)?.mainTurnActive === true;
   return state.status === 'running';
+}
+
+function latestMainAgentTurnRunning(sessionId: string): boolean {
+  const entry = mainConversationOf(sessionId);
+  void entry?.version.value;
+  if (entry?.loaded !== true || entry.loadError !== undefined) return false;
+  return entry.view.turns.findLast((turn) => turn.kind === 'agent')?.status === 'running';
 }
 
 function mainCompacting(sessionId: string): boolean {
@@ -1390,13 +1432,13 @@ function refreshActiveHostWorkspace(hostId: string): void {
   if (hasFailedSkillsRefresh(workspace)) refreshSkillsForRoots(workspace);
   const sid = rawState.activeSessionId;
   if (sid !== undefined) {
-    void filesStore().loadGitStatus(sid, sessionReadScope.options(sid));
-    if (filesStore().fileTreeBySession[sid] !== undefined) void filesStore().refreshFileTree(sid);
+    void loadGitStatus(sid, sessionReadScope.options(sid));
+    if (filesStore().fileTreeBySession[sid] !== undefined) void refreshFileTree(sid);
     return;
   }
   const treeKey = `workspace:${workspace.root}`;
   if (filesStore().fileTreeBySession[treeKey] !== undefined) {
-    void filesStore().refreshFileTree(treeKey, { workspaceId: workspace.id, root: workspace.root });
+    void refreshFileTree(treeKey, { workspaceId: workspace.id, root: workspace.root });
   }
 }
 
@@ -1462,6 +1504,7 @@ function createOnEventHandler(): KimiEventHandlers['onEvent'] {
           .filter((session) => workspacesStore().sessionBelongsToWorkspace(session, appEvent.workspaceId))
           .map((session) => session.id);
         notifyWorkspaceDestroyed(appEvent.workspaceId, appEvent.root, sessionIds);
+        unpinWorkspace(appEvent.workspaceId);
       }
       const previous = appEvent.type === 'workspaceUpdated'
         ? workspacesStore().workspaces.find((workspace) => workspace.id === appEvent.workspace.id)
@@ -1540,6 +1583,7 @@ function createOnConnectionChangeHandler(): KimiEventHandlers['onConnectionChang
     if (connected) {
       const disconnectedAt = connectionStore().markConnected();
       if (disconnectedAt !== null) {
+        warningsStore().forgetConfigWarnings();
         track('connection_restored', {
           duration_ms: Math.min(Date.now() - disconnectedAt, 86_400_000),
         });
@@ -1864,7 +1908,7 @@ const isStartingFirstPrompt = computed<boolean>(() => promptStore().isStartingFi
 const sideChat = useSideChat(rawState, {
   api: getClientApi,
   conversations: auxiliaryConversations,
-  pushOperationFailure: warningsStore().pushOperationFailure,
+  pushOperationFailure,
   nextOptimisticMsgId,
   resolveThinkingForPrompt: (sessionId, modelId) =>
     modelProvider.resolveThinkingForPrompt(sessionId, modelId),
@@ -1952,7 +1996,6 @@ function pruneEchoedPrompts(sid: string): void {
   }
 }
 
-const mainConversationProjector = createConversationProjector();
 const turns = computed<ChatTurn[]>(() => {
   const sid = rawState.activeSessionId;
   if (!sid) return [];
@@ -1983,9 +2026,11 @@ const continuePending = computed<boolean>(() => {
   return sid !== undefined && promptStore().isContinueTurnStarting(sid);
 });
 
-const working = computed<boolean>(
-  () => inFlight.value || turnActive.value || promptPending.value || continuePending.value,
-);
+const working = computed<boolean>(() => {
+  if (inFlight.value || turnActive.value || promptPending.value || continuePending.value) return true;
+  const sid = rawState.activeSessionId;
+  return sid !== undefined && latestMainAgentTurnRunning(sid);
+});
 
 watch(
   [() => rawState.activeSessionId, working],
@@ -2342,7 +2387,7 @@ const activity = computed<ActivityState>(() => {
 
 const modelProvider = useModelProviderState(rawState, {
   api: getClientApi,
-  pushOperationFailure: warningsStore().pushOperationFailure,
+  pushOperationFailure,
   persistSessionProfile,
   whenSessionProfileSettled,
   savePlanModeToStorage: () => modeStore().savePlanModeToStorage(),
@@ -2573,7 +2618,7 @@ async function runModelSwitchAction(
             },
       );
       if (request === undefined) {
-        warningsStore().pushOperationFailure('compact', new Error('compact request was not sent'), {
+        pushOperationFailure('compact', new Error('compact request was not sent'), {
           sessionId: sid,
         });
         return;
@@ -2592,7 +2637,7 @@ async function runModelSwitchAction(
           }
           return;
         }
-        warningsStore().pushOperationFailure(
+        pushOperationFailure(
           'modelSwitch',
           new Error(`compaction ${outcome}`),
           { sessionId: sid, message: t('model.switchCompactAborted') },
@@ -2899,16 +2944,13 @@ function reorderWorkspaces(ids: string[]): void {
   workspacesStore().reorderWorkspaces(ids);
 }
 
-function togglePinWorkspace(id: string): void {
-  workspacesStore().togglePinWorkspace(id);
-}
-
-function pinWorkspace(id: string, target?: PinnedInsertTarget): void {
-  workspacesStore().pinWorkspace(id, target);
-}
-
-function reorderPinned(fromKey: string, toKey: string, position: DropPosition): void {
-  pinnedOrderStore().reorder(fromKey, toKey, position);
+async function deleteWorkspace(id: string): Promise<void> {
+  unpinWorkspace(id);
+  try {
+    await workspacesStore().deleteWorkspace(id);
+  } finally {
+    unpinWorkspace(id);
+  }
 }
 
 watch(
@@ -2933,22 +2975,6 @@ watch(
     workspacesStore().reconcileOrder(current);
   },
 );
-
-function pinSession(id: string, target?: PinnedInsertTarget): void {
-  sessionsStore().pinSession(id, target);
-}
-
-function unpinSession(id: string): void {
-  sessionsStore().unpinSession(id);
-}
-
-function unpinSessions(ids: string[]): void {
-  sessionsStore().unpinSessions(ids);
-}
-
-function togglePinSession(id: string): void {
-  sessionsStore().togglePinSession(id);
-}
 
 async function ensureWorkspaceTrust(id: string, options?: ReadRequestOptions) {
   const result = await workspacesStore().ensureWorkspaceTrust(id, options);
@@ -3241,7 +3267,7 @@ function reloadSessionDirectoryViews(id: string): void {
     ? sessionReadScope.options(id)
     : sessionReadScope.offscreenOptions(id);
   filesStore().clearSessionFileTree(id);
-  void filesStore().loadGitStatus(id, readOptions);
+  void loadGitStatus(id, readOptions);
   void refreshSessionInfo(id, readOptions);
 }
 
@@ -3296,13 +3322,12 @@ const workspaceBoot = createWorkspaceBoot(rawState, {
 const { confirm } = useConfirmDialog();
 configureWorkspaceHooks(persistSessionProfile);
 const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
-setFilesHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
 setConfigHooks({
-  pushOperationFailure: warningsStore().pushOperationFailure,
+  pushOperationFailure,
   pushConfigWarnings: warningsStore().pushConfigWarnings,
 });
-setUiPreferencesHooks({ pushOperationFailure: warningsStore().pushOperationFailure });
-setAuthHooks({ reload: () => workspaceBoot.load() });
+setUiPreferencesHooks({ pushOperationFailure });
+setAuthHooks({ reload: () => workspaceBoot.load(), pushOperationFailure });
 setHostsHooks({
   onHostsChanged: ({ removed, becameDisabled }) => {
     if (removed.length > 0) {
@@ -3333,10 +3358,11 @@ setWorkspacesHooks({
   },
   setActiveSessionId,
   refreshWorkspaceSkills: refreshSkillsForRoots,
+  pushOperationFailure,
 });
 
 setSessionListHooks({
-  pushOperationFailure: warningsStore().pushOperationFailure,
+  pushOperationFailure,
   onSessionsArchivedLocally: async (ids) => {
     const idSet = new Set(ids);
     for (const id of ids) forgetSession(id);
@@ -3371,7 +3397,7 @@ setSessionListHooks({
 });
 
 const sessionAdmin = useSessionAdmin({
-  pushOperationFailure: warningsStore().pushOperationFailure,
+  pushOperationFailure,
   applySessionsArchivedLocally: sessionListStore().applySessionsArchivedLocally,
 });
 watch(
@@ -3641,13 +3667,13 @@ function onMainTurnEnd(
   const readOptions = sid === rawState.activeSessionId
     ? sessionReadScope.options(sid)
     : sessionReadScope.offscreenOptions(sid);
-  void filesStore().loadGitStatus(sid, readOptions);
+  void loadGitStatus(sid, readOptions);
   void refreshSessionInfo(sid, readOptions);
-  warningsStore().refreshSessionWarnings(sid, readOptions);
+  refreshSessionWarnings(sid, readOptions);
   void modelsStore().loadSkillsForSession(sid, readOptions);
   if (sid === rawState.activeSessionId) {
     const diffRoot = filesStore().selectedDiffRoot;
-    if (diffRoot !== undefined) void filesStore().loadGitStatus(sid, { ...readOptions, root: diffRoot });
+    if (diffRoot !== undefined) void loadGitStatus(sid, { ...readOptions, root: diffRoot });
     if (status === 'idle' && !goalActive && isWindowHidden()) {
       sessionViewsStore().markUnread(sid);
     }
@@ -4019,7 +4045,7 @@ export function useKimiWebClient() {
     renameSession: sessionListStore().renameSession,
     regenerateSessionTitle: sessionListStore().regenerateSessionTitle,
     renameWorkspace: workspacesStore().renameWorkspace,
-    deleteWorkspace: workspacesStore().deleteWorkspace,
+    deleteWorkspace,
     reorderWorkspaces,
     setWorkspaceSortMode,
     pinWorkspace,
@@ -4045,19 +4071,19 @@ export function useKimiWebClient() {
 
     unqueue: promptPipeline.unqueue,
     reorderQueue: promptPipeline.reorderQueue,
-    searchFiles: filesStore().searchFiles,
-    loadGitStatus: filesStore().loadGitStatus,
-    loadFileDiff: filesStore().loadFileDiff,
+    searchFiles,
+    loadGitStatus,
+    loadFileDiff,
     clearFileDiff: filesStore().clearFileDiff,
 
-    readFileContent: filesStore().readFileContent,
-    readHostFileContent: filesStore().readHostFileContent,
-    readWorkspaceFileBlob: filesStore().readWorkspaceFileBlob,
-    probeWorkspacePath: filesStore().probeWorkspacePath,
-    getFileDownloadUrl: filesStore().getFileDownloadUrl,
-    openWorkspaceFile: filesStore().openWorkspaceFile,
-    revealWorkspaceFile: filesStore().revealWorkspaceFile,
-    resolveImageUrl: filesStore().resolveImageUrl,
+    readFileContent,
+    readHostFileContent,
+    readWorkspaceFileBlob,
+    probeWorkspacePath,
+    getFileDownloadUrl,
+    openWorkspaceFile,
+    revealWorkspaceFile,
+    resolveImageUrl,
 
     loadModels: modelProvider.loadModels,
     loadProviders: modelProvider.loadProviders,

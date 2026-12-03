@@ -249,7 +249,7 @@ function mountFullscreenKimiTui(): { driver: ActivityDockDriver; vt: VirtualTerm
     workDir: '/tmp/kimi-test',
   };
   const driver = new KimiTUI(
-    { onConfigSectionChanged: () => () => {} } as never,
+    { onConfigSectionChanged: () => () => {}, onConfigDiagnosticsChanged: () => () => {} } as never,
     input,
   ) as unknown as ActivityDockDriver;
   const { state } = driver;
@@ -1861,7 +1861,7 @@ describe('runtime TUI mode switching', () => {
       workDir: '/tmp/kimi-test',
     };
     const tui = new KimiTUI(
-      { onConfigSectionChanged: () => () => {}, track: () => {} } as never,
+      { onConfigSectionChanged: () => () => {}, onConfigDiagnosticsChanged: () => () => {}, track: () => {} } as never,
       input,
     );
     const setProgress = vi.spyOn(tui.state.terminal, 'setProgress').mockImplementation(() => {});

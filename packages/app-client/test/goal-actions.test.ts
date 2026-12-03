@@ -97,6 +97,7 @@ describe('useGoalActions createGoalObjective', () => {
       'createGoal',
       expect.anything(),
       expect.objectContaining({ sessionId: 's1', message: 'warnings.goal.alreadyExists' }),
+      expect.anything(),
     );
   });
 
@@ -110,6 +111,7 @@ describe('useGoalActions createGoalObjective', () => {
       'createGoal',
       expect.anything(),
       expect.objectContaining({ sessionId: 's1', message: undefined }),
+      expect.anything(),
     );
   });
 });
@@ -156,6 +158,7 @@ describe('useGoalActions controlGoal', () => {
         'controlGoal',
         expect.anything(),
         expect.objectContaining({ sessionId: 's1', message: 'warnings.goal.statusInvalid' }),
+        expect.anything(),
       ),
     );
   });
@@ -197,6 +200,7 @@ describe('useGoalActions editGoalObjective', () => {
       'editGoal',
       expect.anything(),
       expect.objectContaining({ sessionId: 's1', message }),
+      expect.anything(),
     );
     expect(goalStore().goalBySession.s1?.objective).toBe('obj');
   });

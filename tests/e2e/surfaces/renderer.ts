@@ -86,6 +86,7 @@ const RELOAD_COMMAND = '/reload';
 const RELOAD_LABEL = 'reload';
 const SESSION_RELOADED = 'Session reloaded.';
 const REQUEST_FAILED = /^(?:Request failed|Operation failed|Cannot connect|Response timed out)/;
+const CLOSE_NOTICE = 'Close';
 const SKILL_COMMAND = '/skill:';
 const APPROVAL_TITLES: Readonly<Record<string, ApprovalToolName>> = { 'Run command?': 'Bash', 'Apply changes?': 'Edit', 'Write file?': 'Write' };
 const COMMAND_PROMPT = '$ ';
@@ -323,7 +324,6 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       );
     }
     const latest = await this.latestUserPosition();
-    await this.expectDockComposerGeometry('before steer');
     await this.press('steer()', 'the message input', this.composer());
     await this.page.keyboard.type(text);
     await this.page.keyboard.press('Enter');
@@ -338,12 +338,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if ((await this.settle(`the message ${JSON.stringify(text)} to reach the running turn`, reached)) === 'over') {
       throw new Error(`steer() did not see ${JSON.stringify(text)} reach the turn before it ended.\n${await this.describe()}`);
     }
-    await this.expectDockComposerGeometry('after steer');
   }
 
-  private async expectDockComposerGeometry(when: string): Promise<void> {
+  async expectComposerLayout(): Promise<void> {
     const workbar = this.page.locator(`.dock-workbar${SHOWN}`).first();
-    if (!(await workbar.isVisible())) return;
+    if (!(await workbar.isVisible())) {
+      throw new Error(`expectComposerLayout() found no work pills above the message input; start a background task first.\n${await this.describe()}`);
+    }
     const card = this.page.locator(`.composer-card${SHOWN}`).first();
     const tip = this.page
       .getByRole('status')
@@ -351,11 +352,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       .filter({ hasText: RUNNING_STEER_TIP })
       .first();
     let previous = '';
-    const { problem } = await this.wait(`the composer geometry below the work pills to settle ${when}`, async (): Promise<{ readonly problem: string | null } | undefined> => {
+    const { problem } = await this.wait('the message input below the work pills to settle', async (): Promise<{ readonly problem: string | null } | undefined> => {
       const workbarBox = await workbar.boundingBox();
       const cardBox = await card.boundingBox();
       if (workbarBox === null || cardBox === null) return undefined;
-      const tipBox = (await tip.isVisible()) ? await tip.boundingBox() : null;
+      const tipShown = await tip.isVisible();
+      if (tipShown) await tip.hover({ trial: true });
+      const tipBox = tipShown ? await tip.boundingBox() : null;
       const reading = JSON.stringify({ workbarBox, cardBox, tipBox });
       if (reading !== previous) {
         previous = reading;
@@ -366,7 +369,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
         const problem =
           Math.abs(gap - 4) < 1
             ? null
-            : `steer() expected a 4px gap from the work pills to the message input without the steer tip ${when}, got ${gap}px (${reading}).`;
+            : `expectComposerLayout() expected a 4px gap from the work pills to the message input without the steer tip, got ${gap}px (${reading}).`;
         return { problem };
       }
       const leftDiff = tipBox.x - cardBox.x;
@@ -376,13 +379,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       const bottomGap = cardBox.y - (tipBox.y + tipBox.height);
       if (Math.abs(leftDiff) >= 1 || Math.abs(widthDiff) >= 1 || Math.abs(rightDiff) >= 1) {
         return {
-          problem: `steer() expected the steer tip to match the message input width ${when}, got leftDiff=${leftDiff}px, widthDiff=${widthDiff}px, rightDiff=${rightDiff}px (${reading}).`,
+          problem: `expectComposerLayout() expected the steer tip to match the message input width, got leftDiff=${leftDiff}px, widthDiff=${widthDiff}px, rightDiff=${rightDiff}px (${reading}).`,
         };
       }
       const problem =
         Math.abs(topGap - 8) < 1 && Math.abs(bottomGap - 8) < 1
           ? null
-          : `steer() expected 8px gaps above and below the steer tip ${when}, got topGap=${topGap}px, bottomGap=${bottomGap}px (${reading}).`;
+          : `expectComposerLayout() expected 8px gaps above and below the steer tip, got topGap=${topGap}px, bottomGap=${bottomGap}px (${reading}).`;
       return { problem };
     });
     if (problem !== null) throw new Error(problem);
@@ -748,8 +751,24 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
   }
 
+  async expectNotice(text: string): Promise<void> {
+    const shown = this.page.getByRole('status').and(this.page.locator(SHOWN));
+    const settled = await this.settle(`a notice showing ${JSON.stringify(text)}`, async () => (await this.notices(text).count()) > 0, [shown]);
+    if (settled === 'over') {
+      throw new Error(`expectNotice() found no notice showing ${JSON.stringify(text)}; the notices on screen are ${JSON.stringify(await shown.allTextContents())}.\n${await this.describe()}`);
+    }
+    const times = await this.notices(text).count();
+    if (times > 1) {
+      throw new Error(`expectNotice() found ${times} notices showing ${JSON.stringify(text)}; it must appear exactly once.\n${await this.describe()}`);
+    }
+  }
+
   async awaitMessage(text: string): Promise<void> {
     await this.wait(`the conversation to show the user message ${JSON.stringify(text)}`, async () => ((await this.userMessages(1, text).count()) > 0 ? true : undefined));
+  }
+
+  async awaitConversation(size: number): Promise<void> {
+    await this.wait(`the conversation to show its ${String(size)} message(s) again`, async () => ((await this.conversationSize()) >= size ? true : undefined));
   }
 
   async idle(): Promise<boolean> {
@@ -798,12 +817,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if (size === 0) throw new Error(`reload() reloads the open conversation, but it shows no message yet; send one first.\n${await this.describe()}`);
     const reloaded = this.notices(SESSION_RELOADED);
     const failed = this.notices(REQUEST_FAILED);
-    const before = await reloaded.count();
-    const failedBefore = await failed.count();
+    await this.closeNotices(`the ${SESSION_RELOADED} and failure notices left from earlier`, reloaded.or(failed));
     await this.pickCommand('reload()', RELOAD_COMMAND, RELOAD_LABEL);
+    let noticed = false;
     const outcome = await this.wait(`a ${SESSION_RELOADED} notice, with the conversation still there`, async () => {
-      if ((await failed.count()) > failedBefore) return 'failed' as const;
-      return (await reloaded.count()) > before && (await this.idle()) && (await this.conversationSize()) >= size ? ('reloaded' as const) : undefined;
+      if ((await failed.count()) > 0) return 'failed' as const;
+      noticed ||= (await reloaded.count()) > 0;
+      return noticed && (await this.idle()) && (await this.conversationSize()) >= size ? ('reloaded' as const) : undefined;
     });
     if (outcome === 'failed') throw new Error(`reload() saw the session fail to reload.\n${await this.describe()}`);
   }
@@ -1145,6 +1165,17 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     return this.page.getByRole('status').and(this.page.locator(SHOWN)).filter({ hasText: text });
   }
 
+  private async closeNotices(label: string, notices: Locator): Promise<void> {
+    await this.wait(`${label} to close`, async () => {
+      if ((await notices.count()) === 0) return true;
+      const [close] = await notices.first().getByRole('button', { name: CLOSE_NOTICE, exact: true }).elementHandles();
+      if (close === undefined) return undefined;
+      await close.click({ timeout: TIMEOUTS.wait });
+      await close.waitForElementState('hidden', { timeout: TIMEOUTS.server });
+      return undefined;
+    });
+  }
+
   private async planShown(): Promise<boolean> {
     return (await this.composer().getAttribute('aria-placeholder', { timeout: TIMEOUTS.wait })) === PLAN_PLACEHOLDER;
   }
@@ -1400,7 +1431,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       .first();
   }
 
-  private async conversationSize(): Promise<number> {
+  async conversationSize(): Promise<number> {
     const rows = this.conversation().locator(`:scope > ${ROW}`);
     if ((await rows.count()) === 0) return 0;
     const size = Number(await rows.last().getAttribute('aria-setsize', { timeout: TIMEOUTS.wait }));
