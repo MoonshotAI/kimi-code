@@ -11,9 +11,9 @@ Surfaces related atoms, concepts, and distilled procedures once per session with
 
 - **`write`**: Record a note (`text`, optional `scope`).
   `MemoryGraph({ action: "write", text: "The auth service retries twice before failing." })`
-- **`recall`**: Query related atoms and concepts (`query`, optional `limit`, `includeHistory`, `scope`).
+- **`recall`**: Query related atoms and concepts (`query`, optional `limit`, `scope`).
   `MemoryGraph({ action: "recall", query: "how does auth retry?" })`
-- **`pin` / `forget`**: Keep an atom/concept from decaying (`pin`), or soft-delete it (`forget`, removing active associations while keeping tombstone for `includeHistory`).
+- **`pin` / `forget`**: Keep an atom/concept from decaying (`pin`), or soft-delete it (`forget`, removing active associations while keeping a history tombstone).
   `MemoryGraph({ action: "pin", id: "<atom id>" })`
 - **`list`**: List memories by recency (`kind`: atom/concept/procedure, `limit`).
   `MemoryGraph({ action: "list", kind: "concept", limit: 10 })`

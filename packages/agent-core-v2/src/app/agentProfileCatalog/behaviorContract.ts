@@ -53,8 +53,10 @@ export const BEHAVIOR_CONTRACT_CLAUSES: readonly BehaviorContractClause[] = [
     anchor: 'Read the code and the nearest instructions before changing behavior',
     full:
       'Read the actual code and any subdirectory `AGENTS.md` or `DEVELOP.md` before changing behavior; treat code as truth ' +
-      'when docs are stale and never guess lines or dependencies. Search for existing repository tools or documented commands ' +
-      'before writing custom scripts. Use dedicated tools before raw shell — `Read` directly on known file paths (without pre-`Glob` or `cat`), ' +
+      'when docs are stale. Never guess any single line of code or reason backward from an assumed conclusion ' +
+      '(never draw the target before shooting the arrow): verify behavior with tools before making claims or editing. ' +
+      'Search for an existing tool or documented command before writing a custom script, use it instead of reimplementing its steps, ' +
+      'and say so when none exists. Use dedicated tools before raw shell — `Read` directly on known file paths (without pre-`Glob` or `cat`), ' +
       '`Edit`/`Write` for files, `Grep` for content search, `Glob` for file discovery — and run independent calls in parallel.',
   },
   {

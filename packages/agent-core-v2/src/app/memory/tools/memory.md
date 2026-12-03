@@ -17,7 +17,7 @@ Search and manage persistent markdown memory under `~/.kimi-code/memory/`.
 - **`list`**: List entries (optional `scope`).
 - **`delete`**: Delete by relative `path`.
 - **`log`**: List recent memory repo commits (short sha, date, message).
-- **`revert`**: Roll back one commit by **full** `sha` from `log` (short sha rejected); search index refreshes immediately.
+- **`revert`**: Roll back one commit by the `sha` reported by `log`; the search index refreshes immediately.
 
 ## Git memory & index behavior
 
