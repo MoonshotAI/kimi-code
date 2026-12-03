@@ -92,6 +92,25 @@ describe('assertValidAllowedHost', () => {
       );
     }
   });
+
+  it('rejects bracketed non-IPv6 hosts, junk after brackets, and non-numeric ports', () => {
+    for (const entry of [
+      '[dev.example.com]junk',
+      '[dev.example.com]',
+      '[2001:db8::10]junk',
+      '[2001:db8::10]:abc',
+      '[::1]:',
+    ]) {
+      expect(() => assertValidAllowedHost(entry)).toThrow(/brackets must contain an IPv6 address/);
+      expect(() => createHostCheck({ extra: [entry] })).toThrow(
+        /brackets must contain an IPv6 address/,
+      );
+    }
+    for (const entry of ['dev.example.com:abc', 'dev.example.com:', 'foo:bar:baz']) {
+      expect(() => assertValidAllowedHost(entry)).toThrow(/Invalid allowed host/);
+      expect(() => createHostCheck({ extra: [entry] })).toThrow(/Invalid allowed host/);
+    }
+  });
 });
 
 describe('isAllowedHost (default allow set)', () => {

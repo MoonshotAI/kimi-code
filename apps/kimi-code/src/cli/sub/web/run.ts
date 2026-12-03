@@ -340,7 +340,17 @@ export async function handleWebCommand(
               dangerousBypassAuth: parsed.dangerousBypassAuth,
               allowedHosts: parsed.allowedHosts,
             })
-          : formatReadyLine(origin, token, parsed.dangerousBypassAuth),
+          : formatReadyLine(
+              origin,
+              token,
+              parsed.dangerousBypassAuth,
+              allowedHostUrls(
+                parsed.host,
+                Number(origin.slice(origin.lastIndexOf(':') + 1)),
+                parsed.allowedHosts,
+                deps.networkAddresses,
+              ),
+            ),
       );
       if (opts.open === true) {
         const openOrigin = browserOpenOrigin(origin);
@@ -357,11 +367,13 @@ function formatReadyLine(
   origin: string,
   token: string | undefined,
   dangerousBypassAuth = false,
+  allowedUrls: readonly string[] = [],
 ): string {
   const notice = dangerousBypassAuth
     ? `${formatDangerNoticeLines().join('\n')}\n`
     : '';
-  return `${notice}Kimi server: ${buildOpenableUrl(origin, token)}\n`;
+  const allowedLines = allowedUrls.map((url) => `Allowed:     ${url}\n`).join('');
+  return `${notice}Kimi server: ${buildOpenableUrl(origin, token)}\n${allowedLines}`;
 }
 
 function formatDangerNoticeLines(): string[] {

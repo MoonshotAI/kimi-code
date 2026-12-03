@@ -70,6 +70,25 @@ export function assertValidAllowedHost(rawEntry: string): void {
       `Invalid allowed host "${rawEntry}": expected a hostname, IP, or .domain suffix without credentials, path, query, or fragment.`,
     );
   }
+  if (rawEntry.includes('[') || rawEntry.includes(']')) {
+    const inner = /^\[([^\]]*)\](?::\d+)?$/.exec(rawEntry)?.[1];
+    if (inner === undefined || (inner !== '' && net.isIP(inner) !== 6)) {
+      throw new Error(
+        `Invalid allowed host "${rawEntry}": brackets must contain an IPv6 address followed only by an optional numeric port.`,
+      );
+    }
+  } else {
+    const firstColon = rawEntry.indexOf(':');
+    if (firstColon !== -1) {
+      if (firstColon === rawEntry.lastIndexOf(':')) {
+        if (!/^\d+$/.test(rawEntry.slice(firstColon + 1))) {
+          throw new Error(`Invalid allowed host "${rawEntry}": port must be numeric.`);
+        }
+      } else if (net.isIP(rawEntry) !== 6) {
+        throw new Error(`Invalid allowed host "${rawEntry}": invalid IPv6 address.`);
+      }
+    }
+  }
   const canonical = canonicalHostname(rawEntry);
   if (canonical.endsWith('.')) {
     throw new Error(

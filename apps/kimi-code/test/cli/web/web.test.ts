@@ -863,6 +863,35 @@ describe('`kimi web` option threading', () => {
     expect(plain).not.toContain('Local:');
   });
 
+  it('includes allowed-host URLs in the one-line ready output with a non-default --log-level', async () => {
+    const { handleWebCommand } = await import('#/cli/sub/web/run');
+    const { runner } = makeRunner();
+    const { stdout, stderr, readStdout } = makeIo();
+
+    await handleWebCommand(
+      {
+        port: '58627',
+        logLevel: 'info',
+        allowedHost: ['dev.example.com', '.example.com', 'LOCALHOST.', '2001:db8::10'],
+        open: false,
+      },
+      {
+        startServerForeground: runner,
+        resolveToken: () => 'tok',
+        openUrl: vi.fn(),
+        stdout,
+        stderr,
+      },
+    );
+
+    const plain = stripAnsi(readStdout());
+    expect(plain).toBe(
+      'Kimi server: http://127.0.0.1:58627/#token=tok\n' +
+        'Allowed:     http://dev.example.com:58627/\n' +
+        'Allowed:     http://[2001:db8::10]:58627/\n',
+    );
+  });
+
   it('parses comma-separated --allowed-host values', async () => {
     const { parseAllowedHostArgs } = await import('#/cli/sub/web/shared');
     expect(parseAllowedHostArgs(['.example.com, app.example.com'])).toEqual([
@@ -890,6 +919,12 @@ describe('`kimi web` option threading', () => {
         { startServerForeground, openUrl: vi.fn(), stdout, stderr },
       ),
     ).rejects.toThrow(/without credentials, path, query, or fragment/);
+    await expect(
+      handleWebCommand(
+        { allowedHost: ['[dev.example.com]junk'], open: false },
+        { startServerForeground, openUrl: vi.fn(), stdout, stderr },
+      ),
+    ).rejects.toThrow(/brackets must contain an IPv6 address/);
 
     vi.stubEnv('KIMI_CODE_ALLOWED_HOSTS', 'ok.example.com, .bad.example.com..');
     try {
