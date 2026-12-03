@@ -544,6 +544,14 @@ describe('useIsolatedTestProcess', () => {
     expect(process.env['XDG_CONFIG_HOME']).toBe(join(home ?? '', '.config'));
   });
 
+  it('creates the AppData folders Windows resolves from USERPROFILE, so Electron can start under the isolated home', () => {
+    const home = process.env['USERPROFILE'] ?? '';
+    expect(process.env['APPDATA']).toBe(join(home, 'AppData', 'Roaming'));
+    expect(process.env['LOCALAPPDATA']).toBe(join(home, 'AppData', 'Local'));
+    expect(existsSync(join(home, 'AppData', 'Roaming'))).toBe(true);
+    expect(existsSync(join(home, 'AppData', 'Local'))).toBe(true);
+  });
+
   it('keeps product and git settings of the machine out of the test', () => {
     expect(Object.keys(process.env).filter((key) => key.startsWith('KIMI_') && !(key in TEST_ENV_DEFAULTS))).toEqual([]);
     expect(process.env['KIMI_CODE_HOME']).toBeUndefined();

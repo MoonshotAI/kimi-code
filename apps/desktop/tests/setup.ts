@@ -1,3 +1,3 @@
 import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest';
 
-useIsolatedTestProcess();
+useIsolatedTestProcess({ keep: ['KIMI_NSIS_PATH'] });
