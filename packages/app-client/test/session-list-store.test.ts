@@ -529,7 +529,7 @@ describe('session directories after a project moves', () => {
   const listDirectory = vi.fn();
   const getGitStatus = vi.fn();
   const setWorkspacePrimary = vi.fn();
-  const { setWorkspacePrimary: promoteWorkspacePrimary } = useWorkspaceActions({ refreshWorkspaceSkills: vi.fn() });
+  const { setWorkspacePrimary: promoteWorkspacePrimary } = useWorkspaceActions({ t: (key) => key, refreshWorkspaceSkills: vi.fn() });
   let stopObserving: (() => void) | undefined;
 
   function project(root: string, extra: Partial<AppWorkspace> = {}): AppWorkspace {

@@ -86,6 +86,7 @@ function sentPromptId(index = 0): string {
 
 const i18n = createKimiI18n({ locale: 'en' });
 const t: Translator = (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params));
+const { addWorkspaceByPath, createWorkspace, renameWorkspace } = useWorkspaceActions({ t, refreshWorkspaceSkills: vi.fn() });
 
 const EXPORT_TRACE_INFO_KEYS = [
   'sessionId',
@@ -759,8 +760,6 @@ describe('mergeWorkspaces', () => {
 });
 
 describe('kimi.workspaces — renameWorkspace', () => {
-  const { renameWorkspace } = useWorkspaceActions({ refreshWorkspaceSkills: vi.fn() });
-
   beforeEach(() => {
     apiMock.updateWorkspace.mockReset();
     installStorage(createMemoryStorage());
@@ -831,7 +830,7 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
     apiMock.addWorkspace.mockResolvedValue(registered);
     createState();
 
-    const ok = await workspacesStore().addWorkspaceByPath('  /abs/path  ');
+    const ok = await addWorkspaceByPath('  /abs/path  ');
 
     expect(ok).toBe(true);
     expect(apiMock.addWorkspace).toHaveBeenCalledWith({
@@ -848,7 +847,7 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
     apiMock.addWorkspace.mockResolvedValue(registered);
     createState();
 
-    const ok = await workspacesStore().addWorkspaceByPath('"D:\\Extensions"');
+    const ok = await addWorkspaceByPath('"D:\\Extensions"');
 
     expect(ok).toBe(true);
     expect(apiMock.addWorkspace).toHaveBeenCalledWith({
@@ -862,7 +861,7 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
     apiMock.addWorkspace.mockResolvedValue(registered);
     createState();
 
-    const ok = await workspacesStore().addWorkspaceByPath("  '/abs/path with spaces'  ");
+    const ok = await addWorkspaceByPath("  '/abs/path with spaces'  ");
 
     expect(ok).toBe(true);
     expect(apiMock.addWorkspace).toHaveBeenCalledWith({
@@ -876,7 +875,7 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
     apiMock.addWorkspace.mockResolvedValue(registered);
     createState();
 
-    const ok = await workspacesStore().addWorkspaceByPath('"/abs/quoted');
+    const ok = await addWorkspaceByPath('"/abs/quoted');
 
     expect(ok).toBe(true);
     expect(apiMock.addWorkspace).toHaveBeenCalledWith({
@@ -888,7 +887,7 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
   it('returns false for a pair of quotes with nothing inside', async () => {
     createState();
 
-    const ok = await workspacesStore().addWorkspaceByPath('""');
+    const ok = await addWorkspaceByPath('""');
 
     expect(ok).toBe(false);
     expect(apiMock.addWorkspace).not.toHaveBeenCalled();
@@ -899,7 +898,7 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
     apiMock.addWorkspace.mockRejectedValue(err);
     createState();
 
-    const ok = await workspacesStore().addWorkspaceByPath('/abs/missing');
+    const ok = await addWorkspaceByPath('/abs/missing');
 
     expect(ok).toBe(false);
     expect(pushFailureSpy).not.toHaveBeenCalled();
@@ -913,10 +912,10 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
       .mockImplementation(async (input: { root: string }) => workspace('wd_retry', input.root, 'retry'));
     createState();
 
-    expect(await workspacesStore().addWorkspaceByPath('/abs/path')).toBe(false);
-    expect(await workspacesStore().addWorkspaceByPath('/abs/path')).toBe(true);
-    expect(await workspacesStore().addWorkspaceByPath('/other')).toBe(true);
-    expect(await workspacesStore().addWorkspaceByPath('/abs/path')).toBe(true);
+    expect(await addWorkspaceByPath('/abs/path')).toBe(false);
+    expect(await addWorkspaceByPath('/abs/path')).toBe(true);
+    expect(await addWorkspaceByPath('/other')).toBe(true);
+    expect(await addWorkspaceByPath('/abs/path')).toBe(true);
 
     const keys = apiMock.addWorkspace.mock.calls.map((call) => call[0].idempotencyKey);
     expect(keys).toHaveLength(4);
@@ -946,7 +945,7 @@ describe('workspace creation without randomUUID', () => {
     apiMock.addWorkspace.mockResolvedValue(created);
     createState();
 
-    await expect(workspacesStore().createWorkspace({ paths: ['/abs/path'] })).resolves.toEqual(created);
+    await expect(createWorkspace({ paths: ['/abs/path'] })).resolves.toEqual(created);
 
     expect(apiMock.addWorkspace).toHaveBeenCalledWith({
       root: '/abs/path',
@@ -959,7 +958,7 @@ describe('workspace creation without randomUUID', () => {
     apiMock.addWorkspace.mockResolvedValue(registered);
     createState();
 
-    await expect(workspacesStore().addWorkspaceByPath('/abs/path')).resolves.toBe(true);
+    await expect(addWorkspaceByPath('/abs/path')).resolves.toBe(true);
 
     expect(apiMock.addWorkspace).toHaveBeenCalledWith({
       root: '/abs/path',
