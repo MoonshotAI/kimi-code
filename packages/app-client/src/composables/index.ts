@@ -50,4 +50,5 @@ export * from './useTaskActions';
 export * from './usePinnedOrdering';
 export * from './useWarningActions';
 export * from './useWorkspaceFiles';
+export * from './useFileDiffs';
 export * from './useWorktreeManageDialogs';

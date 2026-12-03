@@ -1,20 +1,10 @@
-import { getClientApi } from '../client/api';
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
-import { isDaemonApiError } from '@moonshot-ai/app-core/api';
 import type { FsEntry } from '@moonshot-ai/app-core/api';
-import { logWarn, resolveLocalPath } from '@moonshot-ai/app-core/lib';
-import { parseDiff, type DiffViewLine } from '@moonshot-ai/app-core/client';
-import { buildFullDiffTexts, type DiffFullTexts } from '@moonshot-ai/app-core/client';
-import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
+import type { DiffViewLine, DiffFullTexts, FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import type { GitStatusEntry } from '../client/types';
 import { track } from '../contracts';
-import { sessionsStore } from './sessions';
 import { clientPinia } from './pinia';
-
-const FS_PATH_NOT_FOUND_CODE = 40409;
-const FS_TOO_LARGE_CODE = 41302;
-const WORKSPACE_READ_MAX_BYTES = 10_485_760;
 
 export interface FileTreeWorkspaceScope {
   workspaceId?: string;
@@ -54,55 +44,14 @@ export const useFilesStore = defineStore('kimi.files', () => {
   const gitStatusBySessionRoot = ref<Record<string, Record<string, GitStatusEntry>>>({});
   const gitStatusRequestSeqBySessionRoot = new Map<string, number>();
 
-  async function readFileContent(path: string): Promise<{
-    path: string;
-    content: string;
-    encoding: 'utf-8' | 'base64';
-    mime: string;
-    languageId?: string;
-    isBinary: boolean;
-    size: number;
-    lineCount?: number;
-    truncated: boolean;
-  } | null> {
-    const sid = sessionsStore().activeSessionId;
-    if (!sid) return null;
-    try {
-      const api = getClientApi();
-      const result = await api.readFile(sid, {
-        path,
-        length: WORKSPACE_READ_MAX_BYTES,
-        allowExternalSymlinks: true,
-      });
-      return {
-        path: result.path,
-        content: result.content,
-        encoding: result.encoding,
-        mime: result.mime,
-        languageId: result.languageId,
-        isBinary: result.isBinary,
-        size: result.size,
-        lineCount: result.lineCount,
-        truncated: result.truncated,
-      };
-    } catch (err) {
-      logWarn('[kimi-code] readFileContent failed for', path, err);
-      if (
-        isDaemonApiError(err) &&
-        (err.code === FS_PATH_NOT_FOUND_CODE || err.code === FS_TOO_LARGE_CODE)
-      ) {
-        throw err;
-      }
-      return null;
-    }
-  }
-
   let fileDiffAbortController: AbortController | undefined;
 
-  async function loadFileDiff(path: string, opts?: { preserveCurrent?: boolean; root?: string }): Promise<void> {
-    const sid = sessionsStore().activeSessionId;
-    if (!sid) return;
-    const root = opts?.root;
+  function beginFileDiffLoad(
+    sid: string,
+    path: string,
+    root: string | undefined,
+    preserveCurrent: boolean,
+  ): { requestSeq: number; cacheKey: string; preserve: boolean; signal: AbortSignal } {
     const cacheKey = `${sid}:${root ?? ''}:${path}`;
     const requestSeq = ++fileDiffRequestSeq;
     fileDiffAbortController?.abort();
@@ -110,7 +59,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
     fileDiffAbortController = controller;
     fileDiffLoadStartedSeq.value += 1;
     const preserve =
-      opts?.preserveCurrent === true && selectedDiffPath.value === path && selectedDiffRoot.value === root && fileDiffLoadedKey.value === cacheKey;
+      preserveCurrent && selectedDiffPath.value === path && selectedDiffRoot.value === root && fileDiffLoadedKey.value === cacheKey;
     selectedDiffPath.value = path;
     selectedDiffRoot.value = root;
     if (preserve) {
@@ -121,51 +70,41 @@ export const useFilesStore = defineStore('kimi.files', () => {
       fileDiffEmptyFile.value = false;
       fileDiffLoading.value = true;
     }
-    const isCurrent = (): boolean =>
-      requestSeq === fileDiffRequestSeq && selectedDiffPath.value === path && selectedDiffRoot.value === root && sessionsStore().activeSessionId === sid;
-    const readPath = root === undefined ? path : resolveLocalPath(root, path);
-    try {
-      const api = getClientApi();
-      const result = await api.getFileDiff(
-        sid,
-        path,
-        root === undefined ? undefined : { root },
-        { background: false, signal: controller.signal },
-      );
-      if (!isCurrent()) return;
-      const rows = parseDiff(result.diff);
-      if (rows.length === 0) {
-        const file = await readFileContent(readPath).catch(() => null);
-        if (!isCurrent()) return;
-        fileDiffLines.value = rows;
-        fileDiffEmptyFile.value = file !== null && file.size === 0;
-        fileDiffLoadedSeq.value += 1;
-        fileDiffLoadedKey.value = cacheKey;
-        return;
-      }
-      if (!preserve) fileDiffLines.value = rows;
-      const texts = await buildFullDiffTexts(rows, {
-        truncated: result.truncated,
-        readNewText: async () => {
-          const file = await readFileContent(readPath).catch(() => null);
-          if (!file || file.isBinary || file.encoding !== 'utf-8') return null;
-          return file.content;
-        },
-      });
-      if (!isCurrent()) return;
-      fileDiffLines.value = rows;
-      fileDiffTexts.value = texts;
-      fileDiffLoadedSeq.value += 1;
-      fileDiffLoadedKey.value = cacheKey;
-    } catch (err) {
-      if (requestSeq === fileDiffRequestSeq && selectedDiffPath.value === path && !preserve) fileDiffLines.value = [];
-      logWarn('[loadFileDiff] diff unavailable for', path, err);
-    } finally {
-      if (requestSeq === fileDiffRequestSeq) {
-        fileDiffLoading.value = false;
-        fileDiffRefreshing.value = false;
-      }
-    }
+    return { requestSeq, cacheKey, preserve, signal: controller.signal };
+  }
+
+  function isFileDiffRequestCurrent(requestSeq: number, path: string, root: string | undefined): boolean {
+    return requestSeq === fileDiffRequestSeq && selectedDiffPath.value === path && selectedDiffRoot.value === root;
+  }
+
+  function setFileDiffLines(rows: DiffViewLine[]): void {
+    fileDiffLines.value = rows;
+  }
+
+  function commitEmptyFileDiff(requestSeq: number, cacheKey: string, rows: DiffViewLine[], emptyFile: boolean): void {
+    if (requestSeq !== fileDiffRequestSeq) return;
+    fileDiffLines.value = rows;
+    fileDiffEmptyFile.value = emptyFile;
+    fileDiffLoadedSeq.value += 1;
+    fileDiffLoadedKey.value = cacheKey;
+  }
+
+  function commitFileDiff(requestSeq: number, cacheKey: string, rows: DiffViewLine[], texts: DiffFullTexts | null): void {
+    if (requestSeq !== fileDiffRequestSeq) return;
+    fileDiffLines.value = rows;
+    fileDiffTexts.value = texts;
+    fileDiffLoadedSeq.value += 1;
+    fileDiffLoadedKey.value = cacheKey;
+  }
+
+  function failFileDiffLoad(requestSeq: number, path: string, preserve: boolean): void {
+    if (requestSeq === fileDiffRequestSeq && selectedDiffPath.value === path && !preserve) fileDiffLines.value = [];
+  }
+
+  function finishFileDiffLoad(requestSeq: number): void {
+    if (requestSeq !== fileDiffRequestSeq) return;
+    fileDiffLoading.value = false;
+    fileDiffRefreshing.value = false;
   }
 
   function clearFileDiff(): void {
@@ -335,8 +274,13 @@ export const useFilesStore = defineStore('kimi.files', () => {
     fileDiffRefreshing,
     gitStatusBySession,
     gitStatusBySessionRoot,
-    readFileContent,
-    loadFileDiff,
+    beginFileDiffLoad,
+    isFileDiffRequestCurrent,
+    setFileDiffLines,
+    commitEmptyFileDiff,
+    commitFileDiff,
+    failFileDiffLoad,
+    finishFileDiffLoad,
     clearFileDiff,
     nextGitStatusRequestSeq,
     isGitStatusRequestCurrent,
