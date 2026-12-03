@@ -1,27 +1,27 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Icon, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Badge, Icon, Skeleton, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import { basename, summarizeGitStatus } from '@moonshot-ai/app-core/lib';
 import type { SessionFolderInfoRow } from '@moonshot-ai/app-client/stores';
 import {
   SessionInfoPopover,
-  SessionPullRequestState,
   SessionWorktreeIcon,
   pullRequestIcon,
-  shortenHomePath,
+  pullRequestStateKey,
+  pullRequestStateLabel,
   type SessionWorktreeDisplay,
 } from '@moonshot-ai/app-components/support';
 
 const props = withDefaults(defineProps<{
   row: SessionFolderInfoRow;
+  showPrimaryBadge?: boolean;
   worktree?: SessionWorktreeDisplay | null;
-  home?: string | null;
   label?: string | null;
   refreshing?: boolean;
 }>(), {
+  showPrimaryBadge: false,
   worktree: null,
-  home: null,
   label: null,
   refreshing: false,
 });
@@ -34,7 +34,6 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const name = computed(() => props.label ?? basename(props.row.path));
-const displayPath = computed(() => shortenHomePath(props.row.path, props.home));
 const expanded = ref(props.row.primary);
 watch(() => props.row.path, () => {
   expanded.value = props.row.primary;
@@ -64,7 +63,7 @@ const lineCounts = computed(() =>
 const SLOW_STATUS_MS = 400;
 const statusSlow = ref(false);
 watch(
-  () => loading.value || props.row.statusLoading === true,
+  () => props.row.statusLoading === true,
   (pending, _previous, onCleanup) => {
     statusSlow.value = false;
     if (!pending) return;
@@ -83,7 +82,7 @@ const changesLabel = computed(() => {
 const pr = computed(() => git.value?.pullRequest ?? null);
 const prFailed = computed(() => git.value?.pullRequestDisplay === 'failed');
 const prPending = computed(
-  () => loading.value || (git.value !== null && props.row.pullRequestLoading === true && pr.value === null && !prFailed.value),
+  () => git.value !== null && props.row.pullRequestLoading === true && pr.value === null && !prFailed.value,
 );
 
 const branchLine = ref<HTMLElement>();
@@ -111,7 +110,7 @@ const branchTooltip = computed(() => {
     <div class="sif-head">
       <button class="sif-heading si-heading" type="button" :aria-expanded="expanded" @click="toggleExpanded">
         <span class="sif-name" :title="name">{{ name }}</span>
-        <Badge v-if="row.primary" class="sif-primary" size="sm" variant="soft">{{ t('worktreeSession.mainDirectory') }}</Badge>
+        <Badge v-if="row.primary && showPrimaryBadge" class="sif-primary" size="sm" variant="soft">{{ t('header.sessionInfoPrimary') }}</Badge>
         <Icon class="sif-chevron" :class="{ collapsed: !expanded }" name="chevron-down" size="sm" />
       </button>
       <span v-if="$slots['heading-action']" class="sif-head-action">
@@ -119,12 +118,16 @@ const branchTooltip = computed(() => {
       </span>
     </div>
 
-    <div v-if="expanded" class="sif-body">
-      <div class="sif-line sif-path-line">
-        <span class="sif-ico"><Icon name="folder" size="md" /></span>
-        <span class="sif-path" :class="{ struck: missing }" :title="row.path">{{ displayPath }}</span>
+    <div v-if="expanded && loading && !missing" class="sif-loading" role="status">
+      <div class="sif-skeleton">
+        <Skeleton height="6px" />
+        <Skeleton width="80%" height="6px" />
+        <Skeleton width="60%" height="6px" />
       </div>
+      <span class="sif-loading-label">{{ t('header.sessionInfoLoading') }}</span>
+    </div>
 
+    <div v-else-if="expanded" class="sif-body">
       <template v-if="missing">
         <div class="sif-line sif-missing" role="status">
           <span class="sif-ico">
@@ -134,7 +137,7 @@ const branchTooltip = computed(() => {
           <span>{{ t(ownWorktree ? 'worktreeSession.worktreeMissing' : 'worktreeSession.directoryMissing') }}</span>
         </div>
         <div v-if="branchLabel" class="sif-line sif-branch-line">
-          <span class="sif-ico"><Icon name="worktree-branch" size="md" /></span>
+          <span class="sif-ico"><Icon name="git-fork" size="md" /></span>
           <span class="sif-branch">{{ branchLabel }}</span>
         </div>
       </template>
@@ -149,42 +152,38 @@ const branchTooltip = computed(() => {
         <span>{{ t('header.sessionInfoNonGit') }}</span>
       </div>
 
-      <template v-else>
+      <template v-else-if="git">
         <div v-if="ownWorktree?.base" class="sif-line sif-created">
           <span class="sif-ico"><SessionWorktreeIcon size="md" :remote="ownWorktree.base.remote" /></span>
           <span class="sif-created-text">{{ t('worktreeSession.createdFrom', { ref: ownWorktree.base.ref }) }}</span>
         </div>
 
         <div ref="branchLine" class="sif-line sif-branch-line">
-          <span class="sif-ico"><Icon name="worktree-branch" size="md" /></span>
-          <span v-if="git === null" class="sif-placeholder">-</span>
-          <template v-else>
-            <Tooltip v-if="branchTooltip" :text="branchTooltip">
-              <span class="sif-branch" :class="{ detached: git.detached }">{{ branchLabel }}</span>
-            </Tooltip>
-            <span v-else class="sif-branch">{{ branchLabel }}</span>
-            <span v-if="git.notPushed" class="sif-not-pushed">{{ t('worktreeSession.notPushed') }}</span>
-            <span v-else-if="git.ahead > 0 || git.behind > 0" class="sif-sync">
-              <span v-if="git.ahead > 0" class="sif-ahead">↑{{ git.ahead }}</span>
-              <span v-if="git.behind > 0" class="sif-behind">↓{{ git.behind }}</span>
-            </span>
-          </template>
+          <span class="sif-ico"><Icon name="git-fork" size="md" /></span>
+          <Tooltip v-if="branchTooltip" :text="branchTooltip">
+            <span class="sif-branch" :class="{ detached: git.detached }">{{ branchLabel }}</span>
+          </Tooltip>
+          <span v-else class="sif-branch">{{ branchLabel }}</span>
+          <span v-if="git.notPushed" class="sif-not-pushed">{{ t('worktreeSession.notPushed') }}</span>
+          <span v-else-if="git.ahead > 0 || git.behind > 0" class="sif-sync">
+            <span v-if="git.ahead > 0" class="sif-ahead">↑{{ git.ahead }}</span>
+            <span v-if="git.behind > 0" class="sif-behind">↓{{ git.behind }}</span>
+          </span>
         </div>
 
         <div class="sif-row">
           <button type="button" class="sif-line sif-action sif-diff-button" @click="emit('openDiff', row.path)">
             <span class="sif-ico"><Icon name="file-diff" size="md" /></span>
-            <span v-if="git === null" class="sif-placeholder">-</span>
-            <span v-else class="sif-changes">{{ changesLabel }}</span>
-            <span v-if="git?.statsError != null" class="sif-placeholder sif-stats-failed">—</span>
-            <span v-else-if="git !== null && lineCounts" class="sif-diff">
+            <span class="sif-changes">{{ changesLabel }}</span>
+            <span v-if="git.statsError != null" class="sif-placeholder sif-stats-failed">—</span>
+            <span v-else-if="lineCounts" class="sif-diff">
               <span class="sif-add">+{{ git.additions }}</span>
-              <span class="sif-del">−{{ git.deletions }}</span>
+              <span class="sif-del">-{{ git.deletions }}</span>
             </span>
             <Spinner v-if="statusSlow" class="sif-changes-loading" size="xs" :label="t('header.sessionInfoLoading')" />
           </button>
           <SessionInfoPopover
-            v-if="git?.statsError != null"
+            v-if="git.statsError != null"
             class="sif-stats-error"
             :title="t('worktreeSession.statsErrorTitle')"
             :body="t('worktreeSession.statsErrorBody')"
@@ -204,7 +203,7 @@ const branchTooltip = computed(() => {
             class="sif-pr-error"
             :title="t('worktreeSession.prErrorTitle')"
             :body="t('worktreeSession.prErrorBody')"
-            :output="git?.pullRequestError ?? ''"
+            :output="git.pullRequestError ?? ''"
             :busy="refreshing"
             @retry="emit('retry')"
           />
@@ -217,7 +216,7 @@ const branchTooltip = computed(() => {
           >
             <span class="sif-ico"><Icon :name="pullRequestIcon(pr.state)" size="md" /></span>
             <span class="sif-pr-number">PR #{{ pr.number }}</span>
-            <SessionPullRequestState class="sif-pr-state" :state="pr.state" />
+            <span class="sif-pr-state" :class="`pr-${pullRequestStateKey(pr.state)}`">{{ pullRequestStateLabel(pr.state) }}</span>
           </button>
         </Tooltip>
         <div v-else-if="prPending" class="sif-line sif-pr-pending">
@@ -234,20 +233,24 @@ const branchTooltip = computed(() => {
 .sif { padding: 0 var(--space-4); }
 .sif + .sif { margin-top: var(--space-3); }
 .sif-head { min-width: 0; min-height: 32px; display: flex; align-items: center; gap: var(--space-2); }
-.sif-heading { flex: 0 1 auto; }
-.sif-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); font-weight: var(--weight-medium); }
+.sif-heading { flex: 1; }
+.sif-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); font-weight: var(--weight-medium); }
 .sif-chevron { flex: none; color: var(--color-text-faint); transition: transform var(--duration-fast) var(--ease-out); }
 .sif-chevron.collapsed { transform: rotate(-90deg); }
 .sif-primary { flex: none; }
 .sif-head-action { flex: none; display: inline-flex; align-items: center; margin-left: auto; }
+.sif-loading { padding: var(--space-1) 0 var(--space-3); }
+.sif-skeleton { display: grid; gap: var(--space-2); }
+.sif-skeleton :deep(.ui-skeleton) { background: var(--color-surface); }
+.sif-loading-label { display: block; margin-top: var(--space-2); color: var(--color-text-faint); font-size: var(--text-xs); }
 .sif-body { display: grid; gap: 0; }
 .sif-row { min-width: 0; display: flex; align-items: center; gap: var(--space-2); }
 .sif-row > .sif-line { flex: 1; }
 .sif-line { min-width: 0; min-height: 32px; display: flex; align-items: center; gap: var(--space-2); color: var(--color-text-muted); font-size: var(--text-xs); }
-.sif-ico { flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); background: var(--color-well); color: var(--color-text-muted); }
-.sif-line > .ui-tip { flex: 0 1 auto; min-width: 0; }
-.sif-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); user-select: text; }
-.sif-path.struck { text-decoration: line-through; color: var(--color-text-faint); }
+.sif-ico { flex: none; display: inline-flex; color: var(--color-text-faint); }
+.sif-line > .ui-tip { flex: 1; min-width: 0; }
+.sif-branch-line { width: calc(100% + var(--space-4)); min-height: 28px; margin: var(--space-05) calc(-1 * var(--space-2)); padding: 0 var(--space-2); border-radius: var(--radius-md); }
+.sif-branch-line:hover { background: var(--color-hover); }
 .sif-missing,
 .sif-missing .sif-ico { color: var(--color-warning); }
 .sif-state { color: var(--color-text-faint); }
@@ -260,15 +263,21 @@ const branchTooltip = computed(() => {
 .sif-row > .sif-action:last-child { margin-right: calc(-1 * var(--space-2)); }
 .sif-action:hover { background: var(--color-hover); }
 .sif-action:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
-.sif-branch { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
+.sif-branch { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
 .sif-not-pushed { flex: none; color: var(--color-text-faint); }
 .sif-sync { flex: none; display: inline-flex; gap: var(--space-2); font-family: var(--font-mono); }
 .sif-ahead { color: var(--color-warning); }
 .sif-behind { color: var(--color-accent-hover); }
-.sif-changes { flex: none; }
+.sif-changes { flex: 1; color: var(--color-text); }
 .sif-diff { flex: none; display: inline-flex; gap: var(--space-2); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .sif-changes-loading { flex: none; color: var(--color-text-faint); }
 .sif-add { color: var(--color-diff-add-fg); }
 .sif-del { color: var(--color-diff-del-fg); }
-.sif-pr-number { flex: none; font-family: var(--font-mono); }
+.sif-pr-number { flex: 1; font-family: var(--font-mono); }
+.sif-pr-state { flex: none; padding: 0 var(--space-1-5); border: var(--p-hairline) solid transparent; border-radius: var(--radius-full); font-size: 11px; line-height: 16px; }
+.sif-pr-state.pr-open { color: var(--color-success); background: var(--color-success-soft); border-color: var(--color-success-bd); }
+.sif-pr-state.pr-merged { color: var(--color-done); background: var(--color-done-soft); border-color: var(--color-done-bd); }
+.sif-pr-state.pr-closed { color: var(--color-danger); background: var(--color-danger-soft); border-color: var(--color-danger-bd); }
+.sif-pr-state.pr-draft,
+.sif-pr-state.pr-unknown { color: var(--color-text-muted); background: var(--color-well); border-color: var(--color-line); }
 </style>

@@ -5,13 +5,23 @@ import { join } from 'node:path';
 import { RequestError, type NewSessionResponse, type RequestPermissionRequest } from '@agentclientprotocol/sdk';
 import { getLiveSessionById, IAgentLifecycleService, IEventBus, type Interaction } from '@moonshot-ai/agent-core-v2';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
-import { askUserQuestion, call, createFakeModel, exitPlanMode, say, write, type FakeModel } from '@moonshot-ai/testkit/model';
+import {
+  askUserQuestion,
+  call,
+  createFakeModel,
+  exitPlanMode,
+  FAKE_PROVIDER_DEFAULTS,
+  fakeModelConfig,
+  say,
+  write,
+  type FakeModel,
+} from '@moonshot-ai/testkit/model';
+import { slashPathOf, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AcpInteractionBridge } from '../src/interaction-bridge';
 import { AcpSession, mapPromptLaunchError } from '../src/session';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
-import { writeFakeModelConfig, type FakeModelConfigOptions } from './_helpers/fakeModelConfig';
 import { solidPngBase64 } from './_helpers/png';
 
 describe('acp-server real prompt turn (scripted LLM)', () => {
@@ -54,12 +64,15 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
   async function boot(
     clientCapabilities: Record<string, unknown> = {},
     imageInput = false,
-    defaults?: Pick<FakeModelConfigOptions, 'defaultPlanMode' | 'defaultPermissionMode'>,
+    defaults?: Pick<KimiConfig, 'defaultPlanMode' | 'defaultPermissionMode'>,
   ): Promise<TestClient> {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-e2e-turn-'));
     model = createFakeModel();
     await model.listen();
-    await writeFakeModelConfig(homeDir, { image: imageInput, baseUrl: model.origin, ...defaults });
+    await writeKimiConfig(homeDir, {
+      ...fakeModelConfig(model, { type: 'openai', capabilities: imageInput ? ['image_in'] : undefined }),
+      ...defaults,
+    });
     client = await createTestClient({ homeDir });
     await client.send('initialize', { protocolVersion: 1, clientCapabilities });
     if (clientCapabilities['terminal'] === true) installTerminalClient(client);
@@ -948,7 +961,7 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     homeDir = await mkdtemp(join(tmpdir(), 'acp-builtin-'));
     model = createFakeModel();
     await model.listen();
-    await writeFakeModelConfig(homeDir, { baseUrl: model.origin });
+    await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai' }));
     client = await createTestClient({ homeDir });
     await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
     return client;
@@ -1000,9 +1013,9 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     const { chunk, stopReason } = await runSlash(c, sessionId, '/status');
     expect(stopReason).toBe('end_turn');
     expect(chunk).toContain(`Session: ${sessionId}`);
-    expect(chunk).toContain('Model: fake');
+    expect(chunk).toContain(`Model: ${FAKE_PROVIDER_DEFAULTS.alias}`);
     expect(chunk).toContain('Mode: default');
-    expect(chunk).toContain(`Working directory: ${homeDir}`);
+    expect(chunk).toContain(`Working directory: ${slashPathOf(homeDir!)}`);
     expect(model!.requests().length).toBe(0);
   }, 30_000);
 
@@ -1213,12 +1226,12 @@ describe('acp-server terminal reverse-RPC (clientCapabilities.terminal)', () => 
 
   async function boot(
     clientCapabilities: Record<string, unknown>,
-    defaults?: Pick<FakeModelConfigOptions, 'defaultPermissionMode'>,
+    defaults?: Pick<KimiConfig, 'defaultPermissionMode'>,
   ): Promise<TestClient> {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-terminal-'));
     model = createFakeModel();
     await model.listen();
-    await writeFakeModelConfig(homeDir, { baseUrl: model.origin, ...defaults });
+    await writeKimiConfig(homeDir, { ...fakeModelConfig(model, { type: 'openai' }), ...defaults });
     client = await createTestClient({ homeDir });
     await client.send('initialize', { protocolVersion: 1, clientCapabilities });
     return client;

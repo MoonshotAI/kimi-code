@@ -323,7 +323,6 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       );
     }
     const latest = await this.latestUserPosition();
-    await this.expectDockComposerGeometry('before steer');
     await this.press('steer()', 'the message input', this.composer());
     await this.page.keyboard.type(text);
     await this.page.keyboard.press('Enter');
@@ -338,12 +337,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if ((await this.settle(`the message ${JSON.stringify(text)} to reach the running turn`, reached)) === 'over') {
       throw new Error(`steer() did not see ${JSON.stringify(text)} reach the turn before it ended.\n${await this.describe()}`);
     }
-    await this.expectDockComposerGeometry('after steer');
   }
 
-  private async expectDockComposerGeometry(when: string): Promise<void> {
+  async expectComposerLayout(): Promise<void> {
     const workbar = this.page.locator(`.dock-workbar${SHOWN}`).first();
-    if (!(await workbar.isVisible())) return;
+    if (!(await workbar.isVisible())) {
+      throw new Error(`expectComposerLayout() found no work pills above the message input; start a background task first.\n${await this.describe()}`);
+    }
     const card = this.page.locator(`.composer-card${SHOWN}`).first();
     const tip = this.page
       .getByRole('status')
@@ -351,11 +351,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       .filter({ hasText: RUNNING_STEER_TIP })
       .first();
     let previous = '';
-    const { problem } = await this.wait(`the composer geometry below the work pills to settle ${when}`, async (): Promise<{ readonly problem: string | null } | undefined> => {
+    const { problem } = await this.wait('the message input below the work pills to settle', async (): Promise<{ readonly problem: string | null } | undefined> => {
       const workbarBox = await workbar.boundingBox();
       const cardBox = await card.boundingBox();
       if (workbarBox === null || cardBox === null) return undefined;
-      const tipBox = (await tip.isVisible()) ? await tip.boundingBox() : null;
+      const tipShown = await tip.isVisible();
+      if (tipShown) await tip.hover({ trial: true });
+      const tipBox = tipShown ? await tip.boundingBox() : null;
       const reading = JSON.stringify({ workbarBox, cardBox, tipBox });
       if (reading !== previous) {
         previous = reading;
@@ -366,7 +368,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
         const problem =
           Math.abs(gap - 4) < 1
             ? null
-            : `steer() expected a 4px gap from the work pills to the message input without the steer tip ${when}, got ${gap}px (${reading}).`;
+            : `expectComposerLayout() expected a 4px gap from the work pills to the message input without the steer tip, got ${gap}px (${reading}).`;
         return { problem };
       }
       const leftDiff = tipBox.x - cardBox.x;
@@ -376,13 +378,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       const bottomGap = cardBox.y - (tipBox.y + tipBox.height);
       if (Math.abs(leftDiff) >= 1 || Math.abs(widthDiff) >= 1 || Math.abs(rightDiff) >= 1) {
         return {
-          problem: `steer() expected the steer tip to match the message input width ${when}, got leftDiff=${leftDiff}px, widthDiff=${widthDiff}px, rightDiff=${rightDiff}px (${reading}).`,
+          problem: `expectComposerLayout() expected the steer tip to match the message input width, got leftDiff=${leftDiff}px, widthDiff=${widthDiff}px, rightDiff=${rightDiff}px (${reading}).`,
         };
       }
       const problem =
         Math.abs(topGap - 8) < 1 && Math.abs(bottomGap - 8) < 1
           ? null
-          : `steer() expected 8px gaps above and below the steer tip ${when}, got topGap=${topGap}px, bottomGap=${bottomGap}px (${reading}).`;
+          : `expectComposerLayout() expected 8px gaps above and below the steer tip, got topGap=${topGap}px, bottomGap=${bottomGap}px (${reading}).`;
       return { problem };
     });
     if (problem !== null) throw new Error(problem);
@@ -745,6 +747,18 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const times = await this.transcriptCount(text);
     if (times > 1) {
       throw new Error(`expectTranscript() found ${JSON.stringify(text)} ${times} times in the conversation; it must appear exactly once.\n${await this.describe()}`);
+    }
+  }
+
+  async expectNotice(text: string): Promise<void> {
+    const shown = this.page.getByRole('status').and(this.page.locator(SHOWN));
+    const settled = await this.settle(`a notice showing ${JSON.stringify(text)}`, async () => (await this.notices(text).count()) > 0, [shown]);
+    if (settled === 'over') {
+      throw new Error(`expectNotice() found no notice showing ${JSON.stringify(text)}; the notices on screen are ${JSON.stringify(await shown.allTextContents())}.\n${await this.describe()}`);
+    }
+    const times = await this.notices(text).count();
+    if (times > 1) {
+      throw new Error(`expectNotice() found ${times} notices showing ${JSON.stringify(text)}; it must appear exactly once.\n${await this.describe()}`);
     }
   }
 

@@ -1,6 +1,8 @@
+import { BUSINESS_MEMBERSHIP_REVOKED_MESSAGE } from '@moonshot-ai/kimi-code-sdk';
 import { visibleWidth } from '@moonshot-ai/pi-tui';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { showUsage } from '#/tui/commands/info';
 import { buildUsageReportLines, UsagePanelComponent } from '#/tui/components/messages/usage-panel';
 import { currentTheme, darkColors, lightColors } from '#/tui/theme';
 
@@ -230,7 +232,6 @@ describe('UsagePanelComponent', () => {
   });
 
   it('shows an empty-hint instead of an error when there is no session yet', async () => {
-    const { showUsage } = await import('#/tui/commands/info');
     const added: string[] = [];
     const host = {
       session: undefined,
@@ -300,5 +301,99 @@ describe('UsagePanelComponent', () => {
     currentTheme.setPalette(lightColors);
     component.invalidate();
     expect(bodyOf()).toContain(lightColors.text);
+  });
+
+  it('formats /usage membership revocation with the active workspace name before clearing managedWorkspace', async () => {
+    const added: string[] = [];
+    const appState: Record<string, unknown> = {
+      model: 'k2',
+      availableModels: {
+        k2: { provider: 'managed:kimi-code', model: 'kimi-k2', maxContextSize: 100_000 },
+      },
+      contextUsage: 0,
+      contextTokens: 0,
+      maxContextTokens: 100_000,
+      managedWorkspace: {
+        hasBusinessWorkspace: true,
+        workspaceName: 'Acme Corp',
+        statusWorkspaceLine: 'Alice · Acme Corp',
+      },
+    };
+    const handleBusinessMembershipRevoked = vi.fn(() => {
+      appState['managedWorkspace'] = null;
+    });
+    const host = {
+      session: undefined,
+      harness: {
+        auth: {
+          getManagedUsage: vi.fn(async () => ({
+            kind: 'error',
+            status: 401,
+            message: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+          })),
+        },
+      },
+      authFlow: { handleBusinessMembershipRevoked },
+      state: {
+        appState,
+        transcriptContainer: {
+          addChild: (component: { render(width: number): string[] }) => {
+            added.push(...component.render(200).map(strip));
+          },
+        },
+        ui: { requestRender: vi.fn() },
+      },
+    };
+
+    await showUsage(host as never);
+
+    expect(handleBusinessMembershipRevoked).toHaveBeenCalledTimes(1);
+    expect(appState['managedWorkspace']).toBeNull();
+    expect(added.join('\n')).toContain(
+      'You have been removed from Acme Corp. Run /login to sign in to another workspace, or contact your workspace administrator.',
+    );
+  });
+
+  it('falls back to "your business workspace" when /usage hits revocation without a known workspace name', async () => {
+    const added: string[] = [];
+    const handleBusinessMembershipRevoked = vi.fn();
+    const host = {
+      session: undefined,
+      harness: {
+        auth: {
+          getManagedUsage: vi.fn(async () => ({
+            kind: 'error',
+            status: 401,
+            message: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+          })),
+        },
+      },
+      authFlow: { handleBusinessMembershipRevoked },
+      state: {
+        appState: {
+          model: 'k2',
+          availableModels: {
+            k2: { provider: 'managed:kimi-code', model: 'kimi-k2', maxContextSize: 100_000 },
+          },
+          contextUsage: 0,
+          contextTokens: 0,
+          maxContextTokens: 100_000,
+          managedWorkspace: null,
+        },
+        transcriptContainer: {
+          addChild: (component: { render(width: number): string[] }) => {
+            added.push(...component.render(200).map(strip));
+          },
+        },
+        ui: { requestRender: vi.fn() },
+      },
+    };
+
+    await showUsage(host as never);
+
+    expect(handleBusinessMembershipRevoked).toHaveBeenCalledTimes(1);
+    expect(added.join('\n')).toContain(
+      'You have been removed from your business workspace. Run /login to sign in to another workspace, or contact your workspace administrator.',
+    );
   });
 });

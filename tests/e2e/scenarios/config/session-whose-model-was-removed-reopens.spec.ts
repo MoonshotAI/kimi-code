@@ -6,7 +6,10 @@ const BACKUP = { provider: 'testkit', model: 'testkit-backup', maxContextSize: 2
 
 scenario(
   'reopens a session with its history after the user removed its model from the config file',
-  { config: { models: { backup: BACKUP } } },
+  {
+    config: { models: { backup: BACKUP } },
+    noRequestAfterRebuild: 'The user removed the model the session used, so the next request goes to another model, which keeps a prompt cache of its own.',
+  },
   async ({ product, model, configure }) => {
     const reply = 'The parser reads tokens.';
     model.script(say(reply));

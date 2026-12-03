@@ -13,10 +13,15 @@ export { isolateProcessEnv, TEST_ENV_DEFAULTS, testEnv, UNIT_TEST_SWITCHES, type
 export {
   bashPathOf,
   createGitRepository,
+  createGitRepositoryTemplate,
   createGitWorktree,
+  gitOutput,
   runGit,
+  startHangingGitRemote,
   type GitRepositoryOptions,
+  type GitRepositoryTemplate,
   type GitWorktreeLayout,
+  type HangingGitRemote,
 } from '#/fixtures/git';
 export {
   describeDifferences,
@@ -34,6 +39,7 @@ export {
   fakeMcpServer,
   fakeMcpServerName,
   readMcpCalls,
+  readMcpLeftChildren,
   readMcpStarts,
   writeMcpConfig,
   type FakeMcpCatalog,

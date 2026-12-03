@@ -10,7 +10,7 @@ scenario(
     workspace: { 'notes.txt': 'keep me\n' },
   },
   async ({ product, model, workspace }) => {
-    model.script(say('First reply.'), say('Fresh reply.'));
+    model.script(say('First reply.'), say('Fresh reply.'), say('Fresh again.'));
 
     await product.send('First question');
     await product.expectReply('First reply.');
@@ -29,5 +29,8 @@ scenario(
     await product.expectReply('Fresh reply.');
     await product.expectSessions(['Fresh question']);
     await workspace.expectFile('notes.txt', 'keep me\n');
+    await product.send('Fresh follow-up');
+    await product.expectReply('Fresh again.');
+    await product.waitIdle();
   },
 );

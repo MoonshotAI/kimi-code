@@ -45,6 +45,7 @@ import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { DEFAULT_SUBAGENT_TIMEOUT_MS, SECONDARY_MODEL_SECTION, SUBAGENT_SECTION } from '#/session/subagent/configSection';
 import { Error2, ErrorCodes } from '#/errors';
 import { SUBAGENT_SCOPE_EVICT_TIMEOUT_ENV } from '#/session/subagent/subagentScopeCache';
+import { WATCH_ENV } from '#/human/utils/watch';
 import {
   NO_PARTIAL_OUTPUT,
   PARTIAL_OUTPUT_NOTICE,
@@ -1507,9 +1508,14 @@ describe('tool parameter schemas', () => {
 describe('Agent tool execution contract', () => {
   let ctx: TestAgentContext | undefined;
 
+  beforeEach(() => {
+    vi.stubEnv(WATCH_ENV, 'false');
+  });
+
   afterEach(async () => {
     vi.useRealTimers();
     await ctx?.dispose();
+    vi.unstubAllEnvs();
     ctx = undefined;
   });
 

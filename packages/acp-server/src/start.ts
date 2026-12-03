@@ -40,6 +40,7 @@ export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSess
   readonly input?: NodeJS.ReadableStream;
   readonly output?: NodeJS.WritableStream;
   readonly extraSeeds?: ScopeSeed;
+  readonly signal?: AbortSignal;
 }
 
 export interface RunningAcpServer {
@@ -153,6 +154,19 @@ export async function runAcpServer(opts: RunAcpServerOptions = {}): Promise<void
   const output = (opts.output ?? process.stdout) as Writable;
   const stream = ndJsonStream(Writable.toWeb(output), Readable.toWeb(input));
   const server = await runAcpServerWithStream(stream, opts);
-  await server.conn.closed;
+  await Promise.race([server.conn.closed, abortedPromise(opts.signal)]);
   await server.close();
+}
+
+function abortedPromise(signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal === undefined) return;
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    signal.addEventListener('abort', () => {
+      resolve();
+    }, { once: true });
+  });
 }

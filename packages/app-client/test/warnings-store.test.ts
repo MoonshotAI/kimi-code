@@ -36,7 +36,8 @@ describe('warningsStore config warnings', () => {
         severity: 'warning',
         title: 'warnings.configWarningTitle (managed)',
         message: item.message,
-        position: 'bottom-right',
+        persistent: true,
+        position: 'top-right',
       },
     ]);
 
@@ -47,6 +48,25 @@ describe('warningsStore config warnings', () => {
     store.pushConfigWarnings([]);
     store.pushConfigWarnings([item]);
     expect(store.warnings).toHaveLength(1);
+  });
+
+  it('removes the warning of a section that was fixed, and keeps a closed one closed while it still applies', () => {
+    const store = warningsStore();
+    const permission = { domain: 'permission', message: 'Ignored invalid config section [permission]: rules[0]: bad' };
+    const loop = { domain: 'loopControl', message: 'Ignored invalid config section [loop_control]: max_steps_per_turn: bad' };
+    store.pushWarning({ severity: 'info', title: 'unrelated' });
+
+    store.pushConfigWarnings([permission]);
+    store.pushConfigWarnings([permission]);
+    expect(store.warnings.map((notice) => notice.message)).toEqual([undefined, permission.message]);
+    expect(store.warnings[1]).toMatchObject({ persistent: true, position: 'top-right' });
+
+    store.dismissWarning(store.warnings[1]);
+    store.pushConfigWarnings([permission, loop]);
+    expect(store.warnings.map((notice) => notice.message)).toEqual([undefined, loop.message]);
+
+    store.pushConfigWarnings([permission]);
+    expect(store.warnings.map((notice) => notice.title)).toEqual(['unrelated']);
   });
 
   it('pushes diagnostics returned by GET /config when loadConfig commits', async () => {
@@ -68,7 +88,8 @@ describe('warningsStore config warnings', () => {
         severity: 'warning',
         title: 'warnings.configWarningTitle',
         message: 'Ignoring unknown keys in managed policy file /etc/kimi/code/policy.toml: models.allowd_models',
-        position: 'bottom-right',
+        persistent: true,
+        position: 'top-right',
       },
     ]);
   });

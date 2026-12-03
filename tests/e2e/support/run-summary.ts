@@ -1,5 +1,6 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
 
+import { REBUILD_COVERAGE, rebuildCoverageLines, type RebuildCoverage } from './rebuilds';
 import { SURFACES, VARIANTS, type Surface, type Variant } from './verbs';
 
 interface Annotation {
@@ -21,11 +22,17 @@ interface ReportedError {
   readonly message?: string;
 }
 
+interface ReportedAttachment {
+  readonly name: string;
+  readonly body?: Buffer;
+}
+
 interface ReportedResult {
   readonly status: TestStatus;
   readonly duration: number;
   readonly errors: readonly ReportedError[];
   readonly annotations?: readonly Annotation[];
+  readonly attachments?: readonly ReportedAttachment[];
 }
 
 interface Shard {
@@ -60,6 +67,11 @@ interface Outcome {
   readonly status: TestStatus;
   readonly duration: number;
   readonly note: string;
+}
+
+interface ScenarioCoverage {
+  readonly surface: string;
+  readonly coverage: RebuildCoverage;
 }
 
 interface FailedCase {
@@ -179,7 +191,12 @@ function viewingHints(name: string, surface: Surface | undefined, shard: Shard |
   return hints;
 }
 
-function section(name: string, view: ProjectView, outcomes: readonly Outcome[], shard: Shard | null): string[] {
+function coverageOf(result: ReportedResult): RebuildCoverage | undefined {
+  const body = result.attachments?.find((attachment) => attachment.name === REBUILD_COVERAGE)?.body;
+  return body === undefined ? undefined : (JSON.parse(body.toString('utf8')) as RebuildCoverage);
+}
+
+function section(name: string, view: ProjectView, outcomes: readonly Outcome[], coverages: readonly RebuildCoverage[], shard: Shard | null): string[] {
   const scenarios = outcomes.filter((outcome) => outcome.file.startsWith('scenarios/')).toSorted((left, right) => left.file.localeCompare(right.file));
   const selfTests = outcomes.filter((outcome) => outcome.file.startsWith('self-test/'));
   const failures = outcomes.filter(failed);
@@ -205,12 +222,14 @@ function section(name: string, view: ProjectView, outcomes: readonly Outcome[], 
   if (brokenUnitTests.length > 0) {
     lines.push('', '没通过的驱动单测：', ...brokenUnitTests.map((outcome) => `- \`${outcome.file}\` \`${outcome.title}\`：${cell(outcome.note)}`));
   }
+  if (shard === null && coverages.length > 0) lines.push('', ...rebuildCoverageLines(coverages));
   lines.push('', ...viewingHints(name, view.surface, shard), '');
   return lines;
 }
 
 export default class RunSummary {
   private readonly outcomes = new Map<string, Outcome>();
+  private readonly coverages = new Map<string, ScenarioCoverage>();
   private readonly errors: string[] = [];
   private shard: Shard | null = null;
   private projects: readonly ReportedProject[] = [];
@@ -233,6 +252,8 @@ export default class RunSummary {
     const file = path.replaceAll('\\', '/');
     const outcome = { surface, file, title: test.title, status: result.status, duration: result.duration, note: noteOf(test, result) };
     this.outcomes.set(test.titlePath().join('\u0000'), outcome);
+    const coverage = result.status === 'passed' && file.startsWith('scenarios/') ? coverageOf(result) : undefined;
+    if (coverage !== undefined) this.coverages.set(test.titlePath().join('\u0000'), { surface, coverage });
   }
 
   onEnd(run: ReportedRun): void {
@@ -267,7 +288,18 @@ export default class RunSummary {
     if (this.errors.length > 0) {
       lines.push('不属于任何用例的错误（例如加载场景文件时出错），这时下面的表可能不全：', '', ...this.errors.map((error) => `- ${cell(error)}`), '');
     }
-    lines.push(...surfaces.flatMap((name) => section(name, view(name), outcomes.filter((outcome) => outcome.surface === name), this.shard)));
+    const coverages = [...this.coverages.values()];
+    lines.push(
+      ...surfaces.flatMap((name) =>
+        section(
+          name,
+          view(name),
+          outcomes.filter((outcome) => outcome.surface === name),
+          coverages.filter((coverage) => coverage.surface === name).map(({ coverage }) => coverage),
+          this.shard,
+        ),
+      ),
+    );
     return `${lines.join('\n')}\n`;
   }
 }
