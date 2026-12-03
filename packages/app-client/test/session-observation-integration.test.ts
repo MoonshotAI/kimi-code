@@ -883,6 +883,7 @@ it('requeues a failed queued /compact at the head and drops it after the retry b
     'compact',
     expect.any(Error),
     { sessionId: 'a' },
+    expect.anything(),
   );
 });
 
@@ -1015,6 +1016,7 @@ it('does not requeue a /compact whose POST rejects after the compaction ended an
   expect((promptStore().queuedBySession['a'] ?? []).some((entry) => entry.kind === 'compact')).toBe(false);
   expect(h.warningsStore().pushOperationFailure).not.toHaveBeenCalledWith(
     'compact',
+    expect.anything(),
     expect.anything(),
     expect.anything(),
   );

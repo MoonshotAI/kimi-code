@@ -322,16 +322,11 @@ describe('sessionActions reloadSession', () => {
   });
 
   it('refreshes session warnings after a successful reload', async () => {
-    const refresh = vi
-      .spyOn(warningsStore(), 'refreshSessionWarnings')
-      .mockImplementation(() => {});
-
     const actions = createSessionActions(deps);
     const ok = await actions.reloadSession();
 
     expect(ok).toBe(true);
-    expect(refresh).toHaveBeenCalledWith('s1');
-    refresh.mockRestore();
+    expect(apiMock.getSessionWarnings).toHaveBeenCalledWith('s1');
   });
 });
 

@@ -5,9 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, reactive, type App } from 'vue';
 import { useContextInspector } from '@moonshot-ai/app-core/composables';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { Icon, IconResolverKey } from '@moonshot-ai/app-ui';
 import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
 import { panelApiKey, type PanelApi } from '@moonshot-ai/app-client/panel';
+import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
 import type { SessionContextInfoState, SessionFolderInfoRow } from '@moonshot-ai/app-client/stores';
 import { appSession, sessionWorktree } from '@moonshot-ai/app-client/testing';
 import type { AppSession, AppSessionWorktree, AppWorktreeSetup, GitStatusEntry } from '@moonshot-ai/app-core/api';
@@ -44,7 +45,6 @@ const store = vi.hoisted(() => ({
   unobserveContext: vi.fn(),
   refresh: vi.fn(),
   refreshing: vi.fn(),
-  refreshError: vi.fn(),
 }));
 
 const sessionState = vi.hoisted(() => ({
@@ -77,7 +77,6 @@ beforeEach(() => {
   store.unobserve.mockReset();
   store.refresh.mockReset();
   store.refreshing.mockReset().mockReturnValue(false);
-  store.refreshError.mockReset().mockReturnValue(null);
   sessionState.sessions = [];
   sessionState.fsHome = null;
   store.unobserveContext.mockReset();
@@ -204,8 +203,51 @@ describe('SessionInfoFolder', () => {
 
     host.querySelector<HTMLButtonElement>('.sif-diff-button')!.click();
     expect(openDiff).toHaveBeenCalledExactlyOnceWith('/repo/a');
-    host.querySelector<HTMLButtonElement>('.sif-pr')!.click();
-    expect(openPr).toHaveBeenCalledExactlyOnceWith('https://github.com/acme/repo/pull/1287');
+    const trackMock = vi.fn();
+    setProductTracker({ track: trackMock });
+    try {
+      host.querySelector<HTMLButtonElement>('.sif-pr')!.click();
+      expect(openPr).toHaveBeenCalledExactlyOnceWith('https://github.com/acme/repo/pull/1287');
+      expect(trackMock).toHaveBeenCalledExactlyOnceWith('session_menu_action', { action: 'openPr' });
+    } finally {
+      setProductTracker(noopProductTracker);
+    }
+  });
+
+  it('tracks worktree diff and PR clicks from the info panel without emitting overlapping menu events', async () => {
+    const trackMock = vi.fn();
+    setProductTracker({ track: trackMock });
+    try {
+      await mountFolder({ row: readyRow(), worktree: worktree() });
+
+      host!.querySelector<HTMLButtonElement>('.sif-diff-button')!.click();
+      host!.querySelector<HTMLButtonElement>('.sif-pr')!.click();
+
+      expect(trackMock.mock.calls).toEqual([
+        ['worktree_artifact_opened', { target: 'changes', source: 'info_panel', outcome: 'ok' }],
+        ['worktree_artifact_opened', { target: 'pr', source: 'info_panel', outcome: 'ok' }],
+      ]);
+      expect(JSON.stringify(trackMock.mock.calls)).not.toContain('github.com');
+      expect(JSON.stringify(trackMock.mock.calls)).not.toContain('feat/session-info');
+    } finally {
+      setProductTracker(noopProductTracker);
+    }
+  });
+
+  it('tracks diff and PR clicks on an additional folder of a worktree session as ordinary actions', async () => {
+    await mountFolder({ row: { ...readyRow(), path: '/repo/b', primary: false }, worktree: worktree() });
+    host!.querySelector<HTMLButtonElement>('.sif-heading')!.click();
+    await nextTick();
+    const trackMock = vi.fn();
+    setProductTracker({ track: trackMock });
+    try {
+      host!.querySelector<HTMLButtonElement>('.sif-diff-button')!.click();
+      host!.querySelector<HTMLButtonElement>('.sif-pr')!.click();
+
+      expect(trackMock.mock.calls).toEqual([['session_menu_action', { action: 'openPr' }]]);
+    } finally {
+      setProductTracker(noopProductTracker);
+    }
   });
 
   it('shows the rows in the specified order for a worktree main directory', async () => {
@@ -372,8 +414,23 @@ describe('SessionInfoFolder', () => {
     await mountFolder({ row: readyRow(), worktree: worktree({ base: { ref: 'main', remote: false } }) });
 
     const created = host!.querySelector('.sif-created')!;
-    expect(created.textContent).toBe('基于 main 创建');
+    expect(created.textContent).toBe('工作树-基于 main 创建');
     expect(created.querySelector('[data-worktree-icon]')?.getAttribute('data-worktree-icon')).toBe('git-fork');
+  });
+
+  it.each([
+    { name: 'ready worktree', row: readyRow(), display: worktree() },
+    { name: 'missing worktree', row: readyRow(), display: worktree({ missing: true }) },
+  ])('uses the cloud-free branch icon for the branch row of a $name', async ({ row, display }) => {
+    await mountFolder({ row, worktree: display });
+    const branchIcon = host!.querySelector('.sif-branch-line svg')?.innerHTML;
+
+    app!.unmount();
+    host!.remove();
+    const reference = mount(Icon, { name: 'worktree-branch', size: 'md' }).querySelector('svg')?.innerHTML;
+
+    expect(branchIcon).toBeDefined();
+    expect(branchIcon).toBe(reference);
   });
 
   it.each([
@@ -590,6 +647,32 @@ describe('SessionInfoPanel', () => {
     expect(moreStyle).toContain('color: var(--color-text-faint)');
   });
 
+  it('keeps the changes label muted like the other rows while preserving diff colors', () => {
+    const lineStyle = sessionInfoFolderSource.match(/^\.sif-line\s*\{([^}]*)\}/m)?.[1];
+    const changesStyle = sessionInfoFolderSource.match(/^\.sif-changes\s*\{([^}]*)\}/m)?.[1];
+    const addStyle = sessionInfoFolderSource.match(/^\.sif-add\s*\{([^}]*)\}/m)?.[1];
+    const delStyle = sessionInfoFolderSource.match(/^\.sif-del\s*\{([^}]*)\}/m)?.[1];
+
+    expect(lineStyle).toContain('color: var(--color-text-muted)');
+    expect(changesStyle).toBeDefined();
+    expect(changesStyle).not.toMatch(/color:\s*var\(--color-text\)/);
+    expect(addStyle).toContain('color: var(--color-diff-add-fg)');
+    expect(delStyle).toContain('color: var(--color-diff-del-fg)');
+  });
+
+  it('uses the UI font for branch, PR number and counts while keeping diff numbers tabular', () => {
+    const branchStyle = sessionInfoFolderSource.match(/^\.sif-branch\s*\{([^}]*)\}/m)?.[1];
+    const prNumberStyle = sessionInfoFolderSource.match(/^\.sif-pr-number\s*\{([^}]*)\}/m)?.[1];
+    const syncStyle = sessionInfoFolderSource.match(/^\.sif-sync\s*\{([^}]*)\}/m)?.[1];
+    const diffStyle = sessionInfoFolderSource.match(/^\.sif-diff\s*\{([^}]*)\}/m)?.[1];
+
+    expect(branchStyle).toContain('font-family: var(--font-ui)');
+    expect(prNumberStyle).toContain('font-family: var(--font-ui)');
+    expect(syncStyle).toContain('font-family: var(--font-ui)');
+    expect(diffStyle).toContain('font-family: var(--font-ui)');
+    expect(diffStyle).toContain('font-variant-numeric: tabular-nums');
+  });
+
   it('keeps the PR status beside its number with smaller text', () => {
     const stateStyle = pullRequestStateSource.match(/\.spr-state\s*\{([^}]*)\}/)?.[1];
 
@@ -651,44 +734,12 @@ describe('SessionInfoPanel', () => {
     sessionState.sessions = [worktreeSession()];
     const el = await mountPanel([readyRow(), { ...readyRow(), path: '/project', primary: false }]);
 
-    expect(el.querySelector('[data-folder="/repo/a"] .sif-created')?.textContent).toBe('基于 origin/main 创建');
+    expect(el.querySelector('[data-folder="/repo/a"] .sif-created')?.textContent).toBe('工作树-基于 origin/main 创建');
     expect(el.querySelector('[data-folder="/repo/a"] [data-worktree-icon="git-fork-cloud"]')).not.toBeNull();
     el.querySelector<HTMLButtonElement>('[data-folder="/project"] .sif-heading')!.click();
     await nextTick();
     expect(el.querySelector('[data-folder="/project"] .sif-created')).toBeNull();
     expect(el.querySelector('[data-folder="/project"] .sif-primary')).toBeNull();
-  });
-
-  it('refreshes every directory from the main directory title row', async () => {
-    const el = await mountPanel([readyRow(), { ...readyRow(), path: '/repo/b', primary: false }]);
-
-    expect(el.querySelectorAll('.si-refresh')).toHaveLength(1);
-    const button = el.querySelector<HTMLButtonElement>('[data-folder="/repo/a"] .sif-head .si-refresh')!;
-    expect(button.classList.contains('spinning')).toBe(false);
-    button.click();
-    expect(store.refresh).toHaveBeenCalledExactlyOnceWith('s1');
-  });
-
-  it('rotates the icon and reports busy while refreshing', async () => {
-    store.refreshing.mockReturnValue(true);
-    const el = await mountPanel();
-
-    expect(el.querySelector('.si-refresh')?.classList.contains('spinning')).toBe(true);
-    expect(el.querySelector('.si-refresh')?.getAttribute('aria-busy')).toBe('true');
-  });
-
-  it('replaces the refresh button with a warning that explains a failed refresh', async () => {
-    store.refreshError.mockReturnValue({ output: 'git status timed out' });
-    const el = await mountPanel();
-
-    expect(el.querySelector('.si-refresh')).toBeNull();
-    expect(el.querySelector('.sif-branch')?.textContent).toBe('feat/session-info');
-    const element = await openPopover('.si-refresh-error');
-    expect(element.querySelector('.sip-title')?.textContent).toBe('状态未更新');
-    expect(element.querySelector('.sip-body')?.textContent).toBe('刷新超时，以下为上次更新的数据。');
-    expect(element.querySelector('.sip-output')?.textContent).toBe('git status timed out');
-    element.querySelector<HTMLButtonElement>('.sip-retry')!.click();
-    expect(store.refresh).toHaveBeenCalledExactlyOnceWith('s1');
   });
 
   it('leaves only Browser under Open In when the worktree is missing', async () => {

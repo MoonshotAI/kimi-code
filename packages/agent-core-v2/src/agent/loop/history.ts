@@ -68,11 +68,8 @@ function historyEntryFromContextWithOptions(
         isError: entry.isError === true ? true : undefined,
       });
       let content = entry.content;
-      if (preserveToolNotes && entry.note !== undefined && entry.note.length > 0) {
-        const last = content.at(-1);
-        const rendered = last?.type === 'text' &&
-          (last.text === entry.note || last.text.endsWith(`\n${entry.note}`));
-        if (!rendered) content = [...content, { type: 'text', text: entry.note }];
+      if (preserveToolNotes && entry.note !== undefined) {
+        content = [...content, { type: 'text', text: entry.note }];
       }
       return {
         role: 'tool',
@@ -119,11 +116,11 @@ export function contextFromHistoryEntry(
     : undefined;
   const note = attributes?.note ?? legacy.note;
   let content = entry.content;
-  if (entry.role === 'tool' && note !== undefined && note.length > 0) {
+  if (entry.role === 'tool' && note !== undefined) {
     const last = content.at(-1);
     if (last?.type === 'text' && last.text === note) {
       content = content.slice(0, -1);
-    } else if (last?.type === 'text' && last.text.endsWith(`\n${note}`)) {
+    } else if (note.length > 0 && last?.type === 'text' && last.text.endsWith(`\n${note}`)) {
       const text = last.text.slice(0, -(note.length + 1));
       content = text.length === 0 ? content.slice(0, -1) : [...content.slice(0, -1), { ...last, text }];
     }

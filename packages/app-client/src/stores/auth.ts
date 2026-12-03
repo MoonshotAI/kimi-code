@@ -13,11 +13,10 @@ import {
   SERVER_AUTH_UNAUTHORIZED_CODE,
 } from '@moonshot-ai/app-core/api';
 import { classifyConnectIssue, isFreePlan, type ConnectIssue } from '@moonshot-ai/app-core/lib';
-import { track } from '../contracts';
+import { track, type OperationFailureReporter } from '../contracts';
 import type { ManagedMembership } from '../client/types';
 import { clientPinia } from './pinia';
 import { modelsStore } from './models';
-import { warningsStore } from './warnings';
 
 export type AuthCheckResult = 'proceed' | 'retry' | 'server-auth-required';
 
@@ -32,6 +31,7 @@ export type SwitchManagedWorkspaceOutcome =
 
 export interface AuthHooks {
   reload: () => Promise<void>;
+  pushOperationFailure?: OperationFailureReporter;
 }
 
 const MAX_RECENT_WORKSPACE_KEYS = 10;
@@ -403,7 +403,7 @@ export const useAuthStore = defineStore('kimi.auth', () => {
           await api.logout();
           revocationLogoutPending = false;
         } catch (err) {
-          warningsStore().pushOperationFailure('logout', err);
+          authHooks?.pushOperationFailure?.('logout', err);
           return;
         }
       } else {
@@ -539,7 +539,7 @@ export const useAuthStore = defineStore('kimi.auth', () => {
       await checkAuth();
       await authHooks?.reload?.();
     } catch (err) {
-      warningsStore().pushOperationFailure('logout', err);
+      authHooks?.pushOperationFailure?.('logout', err);
     }
   }
 

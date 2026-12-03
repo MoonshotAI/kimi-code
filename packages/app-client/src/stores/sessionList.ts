@@ -17,6 +17,7 @@ import type {
 } from '@moonshot-ai/app-core/api';
 import { logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import { t } from '../client/deps';
+import type { OperationFailureReporter } from '../contracts';
 import { clientPinia } from './pinia';
 import { configStore } from './config';
 import { hostsStore } from './hosts';
@@ -36,11 +37,7 @@ export const FLAT_SESSIONS_PAGE_SIZE = 50;
 const FLAT_LOAD_MORE_MAX_PAGES = 5;
 
 export interface SessionListHooks {
-  pushOperationFailure: (
-    operation: string,
-    err: unknown,
-    opts?: { title?: string; message?: string; sessionId?: string },
-  ) => void;
+  pushOperationFailure: OperationFailureReporter;
   onSessionsArchivedLocally?: (ids: string[]) => Promise<void>;
   onSessionDeletedLocally?: (id: string) => Promise<void>;
   notify?: (warning: AppWarning) => void;

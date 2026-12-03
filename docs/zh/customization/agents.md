@@ -204,6 +204,8 @@ ${plugin_sections}
 
 ## 指令文件
 
+企业工作区的管理员可以下发组织级系统提示词。登录企业工作区后，Kimi Code 会在创建新会话时固化当前已获取的组织指令版本，并将同一版本应用到 main agent 及其派发的 subagent；恢复旧会话时继续使用该会话创建时的版本。组织指令优先于个人和项目指令，不需要本地配置。
+
 全局 Kimi 专属指令可放在 `$KIMI_CODE_HOME/AGENTS.md`（默认：`~/.kimi-code/AGENTS.md`）。当你用 `KIMI_CODE_HOME` 移动数据根时，这份全局指令文件也会一起移动。跨工具通用指令仍可放在真实 OS home 下的 `~/.agents/AGENTS.md`，项目级指令仍放在项目目录中，例如 `.kimi-code/AGENTS.md` 或 `AGENTS.md`。
 
 ## 会话目录中的存储位置

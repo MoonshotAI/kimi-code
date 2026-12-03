@@ -53,6 +53,8 @@ describe('server-v2 GET /api/v1/oauth/usage', () => {
   function oauthStub(getManagedUsage: IOAuthServiceType['getManagedUsage']): IOAuthServiceType {
     return {
       _serviceBrand: undefined,
+      onDidChangeIdentity: () => ({ dispose: () => {} }),
+      notifyIdentityChanged: () => {},
       startLogin: async () => {
         throw new Error('unused');
       },
@@ -179,6 +181,8 @@ describe('server-v2 GET /api/v1/oauth/userinfo', () => {
   function oauthStub(getManagedUserInfo: IOAuthServiceType['getManagedUserInfo']): IOAuthServiceType {
     return {
       _serviceBrand: undefined,
+      onDidChangeIdentity: () => ({ dispose: () => {} }),
+      notifyIdentityChanged: () => {},
       startLogin: async () => {
         throw new Error('unused');
       },
@@ -334,6 +338,8 @@ describe('server-v2 /api/v1/oauth/workspaces and /switch', () => {
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
       ...overrides,
+      onDidChangeIdentity: overrides.onDidChangeIdentity ?? (() => ({ dispose: () => {} })),
+      notifyIdentityChanged: overrides.notifyIdentityChanged ?? (() => {}),
     };
   }
 

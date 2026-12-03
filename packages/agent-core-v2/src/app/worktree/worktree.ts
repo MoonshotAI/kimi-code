@@ -113,7 +113,7 @@ export interface IWorktreeService {
   create(input: CreateWorktreeInput, options?: CreateWorktreeOptions): Promise<CreatedWorktree>;
   copyIncludedFiles(input: CopyIncludedFilesInput, options?: { readonly signal?: AbortSignal }): Promise<readonly string[]>;
   inspectRemoval(input: InspectWorktreeRemovalInput): Promise<WorktreeRemovalCheck>;
-  remove(input: RemoveWorktreeInput): Promise<void>;
+  remove(input: RemoveWorktreeInput): Promise<WorktreeRemovalCheck>;
 }
 
 export const IWorktreeService: ServiceIdentifier<IWorktreeService> =

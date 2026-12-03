@@ -7,6 +7,7 @@ import { ServiceCollection } from '#/_base/di/serviceCollection';
 import { TestInstantiationService } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventService } from '#/app/event/event';
 import type { Event2 } from '#/app/event/event2';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
@@ -26,6 +27,7 @@ import { InMemorySessionLockService } from '#/persistence/backends/memory/sessio
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
 
 import { stubSessionIndexMirror } from '../../app/sessionIndex/stubs';
+import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { stubLog } from '../../_base/log/stubs';
 
 const META_SCOPE = 'sessions/wd_test/s1/session-meta';
@@ -76,6 +78,7 @@ describe('SessionMetadata', () => {
     ix = disposables.add(new TestInstantiationService());
     mirror = stubSessionIndexMirror();
     ix.stub(ILogService, stubLog());
+    ix.stub(IBootstrapService, stubBootstrap());
     ix.stub(ISessionContext, makeContext());
     ix.stub(ISessionProjectInfo, {
       _serviceBrand: undefined,
@@ -137,6 +140,40 @@ describe('SessionMetadata', () => {
     expect(order).toEqual(['written', 'drained']);
   });
 
+  it('writes clientKind and visibility on initial creation and mirrors them', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'vscode' }));
+    const meta = ix.get(ISessionMetadata);
+    expect(await meta.read()).toMatchObject({
+      clientKind: 'vscode',
+      visibility: ['vscode'],
+    });
+    expect(mirror.recorded.at(-1)).toMatchObject({
+      clientKind: 'vscode',
+      visibility: ['vscode'],
+    });
+  });
+
+  it('does not backfill clientKind or visibility when reading or updating a legacy document', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'cli' }));
+    const store = ix.get(IAtomicDocumentStore);
+    await store.set(META_SCOPE, 'state.json', {
+      id: 's1',
+      version: 2,
+      createdAt: 1700000000000,
+      updatedAt: 1700000000000,
+      archived: false,
+      agents: {},
+      custom: {},
+    });
+    const meta = ix.get(ISessionMetadata);
+    await meta.update({ title: 'legacy' });
+    const read = await meta.read();
+    expect(read.clientKind).toBeUndefined();
+    expect(read.visibility).toBeUndefined();
+    expect(mirror.recorded.at(-1)?.clientKind).toBeUndefined();
+    expect(mirror.recorded.at(-1)?.visibility).toBeUndefined();
+  });
+
   it('loads the local directories of a document written with Windows backslashes in forward-slash form', async () => {
     const store = ix.get(IAtomicDocumentStore);
     await store.set(META_SCOPE, 'state.json', {
@@ -165,6 +202,24 @@ describe('SessionMetadata', () => {
       environmentCwd: 'C:/repo/app-fix',
     });
     expect(mirror.recorded.at(-1)).toMatchObject({ cwd: 'C:/repo/app-fix', environmentCwd: 'C:/repo/app-fix' });
+  });
+
+  it('ignores snapshot fields passed through the public metadata update patch', async () => {
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+    await meta.updateSnapshot({ organizationInstructions: 'ORGANIZATION' });
+
+    await (meta.update as (patch: Record<string, unknown>) => Promise<void>)({
+      title: 'renamed',
+      snapshot: { organizationInstructions: 'TAMPERED' },
+    });
+
+    expect((await meta.read()).title).toBe('renamed');
+    expect((await meta.read()).snapshot).toEqual({ organizationInstructions: 'ORGANIZATION' });
+    expect(await ix.get(IAtomicDocumentStore).get<SessionMeta>(META_SCOPE, 'state.json')).toMatchObject({
+      title: 'renamed',
+      snapshot: { organizationInstructions: 'ORGANIZATION' },
+    });
   });
 
   it('keeps the directories of a remote session document as written', async () => {

@@ -76,6 +76,7 @@ import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { relative } from 'pathe';
 
 import {
+  CLI_CLIENT_KIND,
   CLI_SHUTDOWN_TIMEOUT_MS,
   CLI_USER_AGENT_PRODUCT,
   PROMPT_CLEANUP_TIMEOUT_MS,
@@ -142,6 +143,7 @@ export async function runV2Print(
   const client = new SDKRpcClientV2({
     homeDir,
     identity: createKimiCodeHostIdentity(version),
+    clientKind: CLI_CLIENT_KIND,
     nonInteractive: true,
     ...launchPaths,
   });
@@ -231,7 +233,7 @@ export async function runV2Print(
     }
 
     if (opts.worktree !== undefined) {
-      worktree = await preparePrintWorktree(client, opts, workDir, stderr);
+      worktree = await preparePrintWorktree(client, opts, workDir, stderr, telemetryService);
       if (worktree === undefined) {
         process.exitCode = 1;
         return;
@@ -334,7 +336,13 @@ async function preparePrintWorktree(
   opts: CLIOptions,
   cwd: string,
   stderr: PromptOutput,
+  telemetry?: ITelemetryService,
 ): Promise<CreatedWorktree | undefined> {
+  const available = await client.resolveWorkLocation(cwd).then(
+    (location) => location.isGitRepo,
+    () => false,
+  );
+  telemetry?.track2('worktree_entry_selected', { source: 'cli_flag', available });
   let created: CreatedWorktree;
   try {
     created = await client.createWorktree({ cwd, name: opts.worktree, base: opts.worktreeBase });

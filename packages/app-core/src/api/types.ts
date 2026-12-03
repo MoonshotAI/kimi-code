@@ -57,6 +57,7 @@ export interface AppTurnRetry {
   maxAttempts: number;
   delayMs: number;
   errorName?: string;
+  errorMessage?: string;
   statusCode?: number;
 }
 
@@ -238,6 +239,7 @@ export interface WorktreeInspection {
 export interface RemoveWorktreeInput {
   path: string;
   deleteBranch?: boolean;
+  batchCount?: number;
 }
 
 export interface RemoveWorktreeResult {
@@ -680,6 +682,26 @@ export interface AppAgentState {
   planMode: boolean;
   swarmMode: boolean;
   towerMode: boolean;
+  profileRevision?: number;
+}
+
+export interface AppSessionProfileUpdate {
+  session: AppSession;
+  agent?: AppAgentState;
+}
+
+export interface UpdateSessionInput {
+  title?: string;
+  cwd?: string;
+  model?: string;
+  permissionMode?: string;
+  planMode?: boolean;
+  swarmMode?: boolean;
+  towerMode?: boolean;
+  towerBase?: string;
+  goalObjective?: string;
+  goalControl?: 'pause' | 'resume' | 'cancel' | 'edit';
+  thinking?: string;
 }
 
 export interface AppAgentUsage {
@@ -1339,7 +1361,7 @@ export interface KimiWebApi {
   listSessionGroups(input?: ListSessionGroupsInput, options?: ReadRequestOptions): Promise<SessionGroupsPage>;
   createSession(input: { title?: string; cwd?: string; model?: string; workspaceId?: string; planMode?: boolean; worktree?: AppWorktreeSetupRequest }): Promise<AppSession>;
   getSession(sessionId: string, options?: ReadRequestOptions): Promise<AppSession>;
-  updateSession(sessionId: string, input: { title?: string; cwd?: string; model?: string; permissionMode?: string; planMode?: boolean; swarmMode?: boolean; towerMode?: boolean; towerBase?: string; goalObjective?: string; goalControl?: 'pause' | 'resume' | 'cancel' | 'edit'; thinking?: string }): Promise<AppSession>;
+  updateSession(sessionId: string, input: UpdateSessionInput): Promise<AppSessionProfileUpdate>;
   evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null>;
   reportSessionRating(sessionId: string, report: AppSessionRatingReport): Promise<void>;
   createFeedback(input: CreateFeedbackInput): Promise<{ feedback_id: number }>;

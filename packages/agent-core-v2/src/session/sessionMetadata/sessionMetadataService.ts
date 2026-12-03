@@ -7,6 +7,8 @@ import { Error2, ErrorCodes } from '#/errors';
 import { defineState } from '#/state/state';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { buildSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { initialVisibility, parseClientKind, parseVisibility } from '#/app/clientKind/clientKind';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -24,6 +26,7 @@ import {
   type SessionMetaPatch,
   type SessionTitleKind,
 } from './sessionMetadata';
+import type { SessionSnapshot } from '#/session/sessionSnapshot/sessionSnapshot';
 import { isUntitled } from './promptMetadata';
 
 const META_KEY = 'state.json';
@@ -71,6 +74,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     @ISessionIndexMirror private readonly mirror: ISessionIndexMirror,
     @ISessionLockService private readonly sessionLocks: ISessionLockService,
     @ISessionProjectInfo private readonly projectInfo: ISessionProjectInfo,
+    @IBootstrapService private readonly bootstrap: IBootstrapService,
   ) {
     super();
     this._register({
@@ -114,7 +118,10 @@ export class SessionMetadata extends Service implements ISessionMetadata {
   ): Promise<void> {
     return this.enqueueUpdate(async () => {
       if (!(await this.prepareWrite())) return;
-      await this.applyUpdate(patch, opts);
+      const { snapshot: _ignored, ...safePatch } = patch as SessionMetaPatch & {
+        readonly snapshot?: unknown;
+      };
+      await this.applyUpdate(safePatch, opts);
     });
   }
 
@@ -132,8 +139,15 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     return !this.disposed;
   }
 
+  async updateSnapshot(snapshot: SessionSnapshot): Promise<void> {
+    return this.enqueueUpdate(async () => {
+      if (!(await this.prepareWrite())) return;
+      await this.applyUpdate({ snapshot }, { touchUpdatedAt: false });
+    });
+  }
+
   private async applyUpdate(
-    patch: SessionMetaPatch,
+    patch: SessionMetaPatch & { readonly snapshot?: SessionSnapshot },
     opts?: { readonly touchUpdatedAt?: boolean },
   ): Promise<boolean> {
     const lease = this.sessionLocks.lease(this.ctx.sessionId);
@@ -259,6 +273,8 @@ export class SessionMetadata extends Service implements ISessionMetadata {
           archivedAt: this.data.archivedAt,
           custom: this.data.custom,
           lastTurnReason: this.data.lastTurnReason,
+          clientKind: this.data.clientKind,
+          visibility: this.data.visibility,
         }),
       );
     } catch (error) {
@@ -290,6 +306,8 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       return;
     }
     const now = Date.now();
+    const clientKind = this.ctx.clientKind ?? this.bootstrap.clientKind;
+    const visibility = initialVisibility(clientKind);
     this.data = {
       id: this.ctx.sessionId,
       version: SESSION_META_VERSION,
@@ -299,6 +317,8 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       archived: false,
       agents: {},
       custom: {},
+      clientKind,
+      visibility,
     };
     if (this.sessionLocks.tryHold(this.ctx.sessionId)) {
       await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));
@@ -354,6 +374,8 @@ export function normalizeSessionMeta(raw: SessionMeta, sessionId: string): Sessi
     createdAt: toEpochMs(legacyCreatedAt),
     updatedAt: toEpochMs(legacyUpdatedAt),
     archived: clean.archived === true,
+    clientKind: parseClientKind(clean.clientKind),
+    visibility: parseVisibility(clean.visibility),
   });
 }
 

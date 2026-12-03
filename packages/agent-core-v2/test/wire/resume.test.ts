@@ -22,7 +22,7 @@ import {
 import { IAgentPlanService } from '#/features/plan/plan';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import type { ExecutableTool, ExecutableToolResult } from '#/tool/toolContract';
+import type { ExecutableToolResult } from '#/tool/toolContract';
 import { turnKey } from '#/agent/loop/turnOps';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
@@ -31,6 +31,7 @@ import {
   taskHistoryRecords,
 } from '../agent/task/stubs';
 import { createFakeHostFs, createFakeProcessRunner } from '../tools/fixtures/fake-exec';
+import { shapeTool, toolResultCombinations } from '../harness/toolResultShapes';
 import { recordingTelemetry, type TelemetryRecord } from '../app/telemetry/stubs';
 import {
   DEFAULT_TEST_SYSTEM_PROMPT,
@@ -1234,22 +1235,6 @@ const SHAPES: Readonly<Record<string, ExecutableToolResult>> = {
   },
 };
 
-function shapeTool(name: string, results: Readonly<Record<string, ExecutableToolResult>>): ExecutableTool<{ shape: string }> {
-  return {
-    name,
-    description: 'Return a tool result of the requested shape.',
-    parameters: { type: 'object', properties: { shape: { type: 'string' } }, required: ['shape'], additionalProperties: false },
-    resolveExecution: ({ shape }) => ({
-      approvalRule: name,
-      execute: async () => {
-        const result = results[shape];
-        if (result === undefined) throw new Error(`the ${shape} tool crashed`);
-        return result;
-      },
-    }),
-  };
-}
-
 const testWithShapes = it.extend<TestkitAgentFixtures>(
   testkitAgentFixtures(
     permissionModeServices('yolo'),
@@ -1288,7 +1273,7 @@ describe('the first request after a resume', () => {
     await agent.untilTurnEnd();
 
     expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('Wrote 8 bytes to out.txt');
-    await agent.expectResumeSendsTheSameHistory();
+    await agent.expectResumeMatches();
   });
 
   testWithShapes('keeps a parallel batch in the order the model sent it when one of its calls is denied', async ({ agent, model }) => {
@@ -1309,13 +1294,58 @@ describe('the first request after a resume', () => {
     await agent.untilTurnEnd();
 
     expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('was denied by permission rule');
-    await agent.expectResumeSendsTheSameHistory();
+    await agent.expectResumeMatches();
+  });
+
+  testWithShapes('carries every combination of output, note, error and wall time exactly as the live session sent it', async ({ agent, model }) => {
+    const combinations = toolResultCombinations();
+    const registry = agent.get(IAgentToolRegistryService);
+    registry.register(shapeTool(SHAPE_TOOL, combinations));
+    registry.register(shapeTool(TIMED_TOOL, combinations));
+    await agent.restorePersisted();
+    const shapes = Object.keys(combinations);
+    model.script(
+      ...shapes.map((shape, index) => shapeCall(`call_${String(index)}`, SHAPE_TOOL, shape)),
+      ...shapes.map((shape, index) => shapeCall(`call_timed_${String(index)}`, TIMED_TOOL, shape)),
+      say('Every combination came back.'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Return every combination.' }] });
+    await agent.untilTurnEnd();
+
+    expect(model.requests('main').at(-1)?.view.messages.filter((message) => message.role === 'tool')).toHaveLength(shapes.length * 2);
+    await agent.expectResumeMatches();
+  });
+
+  testWithShapes('keeps every combination of tool result on the prefix when the resumed session compacts', async ({ agent, model }) => {
+    const combinations = toolResultCombinations();
+    agent.get(IAgentToolRegistryService).register(shapeTool(SHAPE_TOOL, combinations));
+    await agent.restorePersisted();
+    const shapes = Object.keys(combinations);
+    model.script(
+      ...shapes.map((shape, index) => shapeCall(`call_${String(index)}`, SHAPE_TOOL, shape)),
+      say('Every combination came back.'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Return every combination.' }] });
+    await agent.untilTurnEnd();
+
+    const resumed = await agent.resumeFromWire();
+    try {
+      model.lane('compaction').script(say('Summary of every combination.'));
+      const compacted = resumed.once('compaction.completed');
+      await resumed.rpc.beginCompaction({});
+      await compacted;
+    } finally {
+      await resumed.dispose();
+    }
+
+    expect(model.requests('compaction')).toHaveLength(1);
   });
 
   testWithModel('reports how much of the prompt cache it reads, once per resume', async ({ model }) => {
     const persistence = new RecordingAgentPersistence([]);
     const liveTelemetry: TelemetryRecord[] = [];
     const live = createTestAgent({ model, persistence, telemetry: recordingTelemetry(liveTelemetry) });
+    const beforeFirstRequest = Date.now();
     try {
       model.script(say('The plan is ready.'));
       await live.rpc.prompt({ input: [{ type: 'text', text: 'Plan the trip.' }] });
@@ -1330,7 +1360,6 @@ describe('the first request after a resume', () => {
       persistence: new RecordingAgentPersistence(persistence.records),
       telemetry: recordingTelemetry(resumedTelemetry),
     });
-    const resumedAt = Date.now();
     try {
       await resumed.restorePersisted();
       model.script(say('The hotel is booked.'), say('The train is booked.'));
@@ -1348,7 +1377,7 @@ describe('the first request after a resume', () => {
     expect(probes[0]).toMatchObject({ source: 'resume', turn_id: 1 });
     expect(probes[0]?.['input_cache_read']).toBeGreaterThan(0);
     expect(probes[0]?.['gap_ms']).toBeGreaterThanOrEqual(0);
-    expect(probes[0]?.['gap_ms']).toBeLessThanOrEqual(Date.now() - resumedAt + 1);
+    expect(probes[0]?.['gap_ms']).toBeLessThanOrEqual(Date.now() - beforeFirstRequest);
   });
 });
 

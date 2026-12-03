@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -146,13 +146,16 @@ function summarizeLog(line: string): string {
 }
 
 export interface IsolatedTestProcessOptions {
+  readonly keep?: readonly string[];
   readonly set?: Readonly<Record<string, string | undefined>>;
   readonly network?: NetworkGuardOptions;
 }
 
 export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {}): void {
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'testkit-process-'));
-  const restoreEnv = isolateProcessEnv({ set: { ...osHomeEnv(root), GIT_CONFIG_NOSYSTEM: '1', ...options.set } });
+  const homeEnv = osHomeEnv(root);
+  for (const appData of [homeEnv.APPDATA, homeEnv.LOCALAPPDATA]) mkdirSync(appData, { recursive: true });
+  const restoreEnv = isolateProcessEnv({ keep: options.keep, set: { ...homeEnv, ...options.set } });
   afterAll(() => {
     restoreEnv();
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });

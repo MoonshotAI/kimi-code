@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   conversationTurnError,
+  conversationTurnRetry,
   createConversationProjector,
   conversationToTurns,
   normalizeToolMedia,
@@ -20,6 +21,7 @@ import {
   type ConversationView,
   type NotificationItem,
   type PlanReviewDisplay,
+  type ReasoningItem,
   type ToolCallItem,
   type UserMessageItem,
 } from '../src/conversation';
@@ -68,6 +70,23 @@ const answer = (id: string, text: string, status: 'running' | 'ended' = 'ended')
   step_index: 1,
   created_at: AT,
   text,
+});
+
+const reasoning = (
+  id: string,
+  text: string,
+  status: 'running' | 'ended' = 'ended',
+  extra: Partial<ReasoningItem> = {},
+): ReasoningItem => ({
+  type: 'reasoning',
+  item_id: id,
+  status,
+  outcome: status === 'ended' ? 'completed' : undefined,
+  step_index: 1,
+  created_at: AT,
+  started_at: AT,
+  text,
+  ...extra,
 });
 
 const tool = (id: string, extra: Partial<ToolCallItem> = {}): ToolCallItem => ({
@@ -220,16 +239,38 @@ describe('conversation turn state', () => {
     });
     expect(conversationTurnError(turn(0, [], { outcome: 'interrupted', end_reason: 'user_cancelled' }))).toBeUndefined();
   });
+
+  it('maps retry error details only while the turn is running', () => {
+    const retry = {
+      attempt: 1,
+      next_attempt: 2,
+      max_attempts: 10,
+      delay_ms: 4200,
+      error: { name: 'rate_limit', message: 'request reached user+model max RPM: 50', status_code: 429 },
+    };
+    expect(conversationTurnRetry(turn(0, [], { ...running, retry }))).toEqual({
+      failedAttempt: 1,
+      nextAttempt: 2,
+      maxAttempts: 10,
+      delayMs: 4200,
+      errorName: 'rate_limit',
+      errorMessage: 'request reached user+model max RPM: 50',
+      statusCode: 429,
+    });
+    expect(conversationTurnRetry(turn(0, [], { retry }))).toBeUndefined();
+    expect(conversationTurnRetry(turn(0, [], running))).toBeUndefined();
+    expect(conversationTurnRetry(undefined)).toBeUndefined();
+  });
 });
 
 describe('conversationToTurns', () => {
-  it('describes a ReadMediaFile image with its path, size and dimensions', () => {
+  it.each(['ReadMediaFile', 'Read'])('describes a %s image with its path, size and dimensions', (toolName) => {
     const media = { kind: 'image' as const, file_id: 'f_1', media_type: 'image/png' };
     const [read, other] = toolsOf(project([
       turn(0, [
         opener('p0', 'Look at the screenshot'),
         tool('read-1', {
-          name: 'ReadMediaFile',
+          name: toolName,
           input: { path: '/tmp/shot.png' },
           output: '<image path="/tmp/shot.png"></image>',
           note: 'Read image file. Mime type: image/png. Size: 123456 bytes. Original dimensions: 1920x1080 pixels.',
@@ -793,5 +834,160 @@ describe('conversationToTurns', () => {
     ]);
     expect(turns.map((entry) => entry.role)).toEqual(['user', 'assistant']);
     expect(turns[1]?.text).toBe('partial output\nresumed output');
+  });
+
+  describe('streaming thinking clock', () => {
+    const DAEMON_AT = '2026-01-01T00:00:00.000Z';
+    const LOCAL_AT = '2026-01-01T00:00:30.000Z';
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(LOCAL_AT);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('starts running reasoning from the local first-seen time instead of a skewed daemon clock', () => {
+      const projector = createConversationProjector();
+      const options = { sessionId: 's' };
+      const behind = projector([
+        turn(0, [opener('p0', 'hi'), reasoning('r0', 'thinking', 'running', { started_at: DAEMON_AT })], running),
+      ], options);
+      expect(behind[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'thinking', streaming: true, startedAt: LOCAL_AT, durationMs: undefined },
+      ]);
+
+      vi.setSystemTime('2026-01-01T00:00:31.000Z');
+      const ahead = projector([
+        turn(0, [opener('p1', 'hi again'), reasoning('r1', 'thinking ahead', 'running', { started_at: '2026-01-01T00:02:00.000Z' })], running),
+      ], options);
+      expect(ahead[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'thinking ahead', streaming: true, startedAt: '2026-01-01T00:00:31.000Z', durationMs: undefined },
+      ]);
+    });
+
+    it('keeps the first local start across deltas, adjacent streaming merges, and session switches', () => {
+      const projector = createConversationProjector();
+      const options = { sessionId: 's' };
+      const first = projector([
+        turn(0, [opener('p0', 'hi'), reasoning('r0', 'one', 'running', { started_at: DAEMON_AT })], running),
+      ], options);
+      expect(first[1]?.blocks?.[0]).toMatchObject({ startedAt: LOCAL_AT, thinking: 'one', streaming: true });
+
+      vi.setSystemTime('2026-01-01T00:00:32.000Z');
+      const merged = projector([
+        turn(0, [
+          opener('p0', 'hi'),
+          reasoning('r0', 'one and a half', 'running', { started_at: DAEMON_AT }),
+          reasoning('r1', 'two', 'running', { started_at: '2026-01-01T00:00:02.000Z' }),
+        ], running),
+      ], options);
+      expect(merged[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'one and a half\ntwo', streaming: true, startedAt: LOCAL_AT, durationMs: undefined },
+      ]);
+
+      vi.setSystemTime('2026-01-01T00:00:35.000Z');
+      projector([
+        turn(0, [opener('other', 'other'), reasoning('r9', 'elsewhere', 'running', { started_at: DAEMON_AT })], running),
+      ], { sessionId: 'other' });
+      const back = projector([
+        turn(0, [
+          opener('p0', 'hi'),
+          reasoning('r0', 'one and a half plus', 'running', { started_at: DAEMON_AT }),
+          reasoning('r1', 'two', 'running', { started_at: '2026-01-01T00:00:02.000Z' }),
+        ], running),
+      ], options);
+      expect(back[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'one and a half plus\ntwo', streaming: true, startedAt: LOCAL_AT, durationMs: undefined },
+      ]);
+    });
+
+    it('switches ended reasoning back to daemon durationMs and forgets ended or removed items', () => {
+      const projector = createConversationProjector();
+      const options = { sessionId: 's' };
+      projector([
+        turn(0, [opener('p0', 'hi'), reasoning('r0', 'one', 'running', { started_at: DAEMON_AT })], running),
+      ], options);
+
+      vi.setSystemTime('2026-01-01T00:00:40.000Z');
+      const ended = projector([
+        turn(0, [
+          opener('p0', 'hi'),
+          reasoning('r0', 'one', 'ended', { started_at: DAEMON_AT, duration_ms: 2500 }),
+          reasoning('r1', 'two', 'ended', { started_at: '2026-01-01T00:00:03.000Z', duration_ms: 4000 }),
+        ]),
+      ], options);
+      expect(ended[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'one\ntwo', startedAt: DAEMON_AT, durationMs: 7000 },
+      ]);
+
+      vi.setSystemTime('2026-01-01T00:00:45.000Z');
+      const replayed = projector([
+        turn(0, [
+          opener('p0', 'hi'),
+          reasoning('r0', 'one', 'ended', { started_at: DAEMON_AT, duration_ms: 2500 }),
+          reasoning('r2', 'fresh', 'running', { started_at: '2026-01-01T00:00:10.000Z' }),
+        ], running),
+      ], options);
+      expect(replayed[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'one', startedAt: DAEMON_AT, durationMs: 2500 },
+        { kind: 'thinking', thinking: 'fresh', streaming: true, startedAt: '2026-01-01T00:00:45.000Z', durationMs: undefined },
+      ]);
+
+      projector([], options);
+      vi.setSystemTime('2026-01-01T00:01:00.000Z');
+      const restarted = projector([
+        turn(0, [opener('p0', 'hi'), reasoning('r2', 'restarted', 'running', { started_at: '2026-01-01T00:00:10.000Z' })], running),
+      ], options);
+      expect(restarted[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'restarted', streaming: true, startedAt: '2026-01-01T00:01:00.000Z', durationMs: undefined },
+      ]);
+    });
+
+    it('resets the local anchor when a retry replaces a running reasoning item with the same id', () => {
+      const projector = createConversationProjector();
+      const options = { sessionId: 's' };
+      const first = projector([
+        turn(0, [opener('p0', 'hi'), reasoning('s1:0', 'first attempt', 'running', { started_at: DAEMON_AT })], running),
+      ], options);
+      expect(first[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'first attempt', streaming: true, startedAt: LOCAL_AT, durationMs: undefined },
+      ]);
+
+      vi.setSystemTime('2026-01-01T00:00:50.000Z');
+      const retried = projector([
+        turn(0, [opener('p0', 'hi'), reasoning('s1:0', 'second attempt', 'running', { started_at: '2026-01-01T00:00:15.000Z' })], running),
+      ], options);
+      expect(retried[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'second attempt', streaming: true, startedAt: '2026-01-01T00:00:50.000Z', durationMs: undefined },
+      ]);
+
+      vi.setSystemTime('2026-01-01T00:00:52.000Z');
+      const continued = projector([
+        turn(0, [opener('p0', 'hi'), reasoning('s1:0', 'second attempt continues', 'running', { started_at: '2026-01-01T00:00:15.000Z' })], running),
+      ], options);
+      expect(continued[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'second attempt continues', streaming: true, startedAt: '2026-01-01T00:00:50.000Z', durationMs: undefined },
+      ]);
+    });
+
+    it('releases live thinking anchors when a session is forgotten', () => {
+      const projector = createConversationProjector();
+      const options = { sessionId: 's' };
+      projector([
+        turn(0, [opener('p0', 'hi'), reasoning('s1:0', 'thinking', 'running', { started_at: DAEMON_AT })], running),
+      ], options);
+
+      projector.forget('s');
+      vi.setSystemTime('2026-01-01T00:00:45.000Z');
+      const reopened = projector([
+        turn(0, [opener('p0', 'hi'), reasoning('s1:0', 'thinking again', 'running', { started_at: DAEMON_AT })], running),
+      ], options);
+      expect(reopened[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'thinking again', streaming: true, startedAt: '2026-01-01T00:00:45.000Z', durationMs: undefined },
+      ]);
+    });
   });
 });

@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { existsSync, realpathSync } from 'node:fs';
@@ -31,7 +31,7 @@ import {
   runGit,
   startHangingGitRemote,
 } from '#/fixtures/git';
-import { createTestHome, osHomeEnv, type TestHome } from '#/fixtures/home';
+import { createTestHome, osHomeEnv, PRODUCT_RECORD_MAX_BYTES, productRecords, type TestHome } from '#/fixtures/home';
 import { fakeMcpServer, readMcpCalls, readMcpStarts, writeMcpConfig, type McpServerEntry } from '#/fixtures/mcp';
 import { startFakeMcpHttpServer } from '#/fixtures/mcp-http';
 import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
@@ -442,6 +442,63 @@ describe('testEnv', () => {
     expect(productDefaults['KIMI_DISABLE_TELEMETRY']).toBe('1');
   });
 
+  it('drops inherited git variables and points git at the testkit configuration only', async () => {
+    const env = testEnv({
+      base: {
+        PATH: '/usr/bin',
+        GIT_DIR: '/work/repo/.git',
+        GIT_WORK_TREE: '/work/repo',
+        GIT_INDEX_FILE: '/work/repo/.git/index',
+        GIT_CONFIG_GLOBAL: '/home/dev/.gitconfig',
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'commit.gpgsign',
+        GIT_CONFIG_VALUE_0: 'true',
+        GIT_CONFIG_PARAMETERS: "'commit.gpgsign'='true'",
+      },
+    });
+    expect(Object.keys(env).filter((name) => name.startsWith('GIT_')).toSorted()).toEqual(['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM']);
+    expect(env['GIT_CONFIG_NOSYSTEM']).toBe('1');
+    expect(await readFile(env['GIT_CONFIG_GLOBAL']!, 'utf8')).toBe('[core]\n\texcludesFile = /dev/null\n\tattributesFile = /dev/null\n');
+  });
+
+  it('keeps the developer git configuration and the enclosing repository away from test repositories', async () => {
+    const home = await createTestHome('testkit-git-isolation');
+    try {
+      const outer = join(home.root, 'outer');
+      await createGitRepository(outer, { files: { 'outer.txt': 'outer\n' } });
+      const outerRefs = gitOutput(outer, 'for-each-ref', '--format=%(refname) %(objectname)');
+      const hooks = join(home.home, 'hooks');
+      await mkdir(hooks);
+      await writeFile(join(hooks, 'pre-commit'), '#!/bin/sh\nexit 1\n');
+      await chmod(join(hooks, 'pre-commit'), 0o755);
+      await writeFile(
+        join(home.home, '.gitconfig'),
+        `[commit]\n\tgpgsign = true\n[tag]\n\tgpgsign = true\n[gpg]\n\tprogram = ${join(home.root, 'missing-signer').replaceAll('\\', '/')}\n[core]\n\thooksPath = ${hooks.replaceAll('\\', '/')}\n`,
+      );
+      await mkdir(join(home.home, '.config', 'git'), { recursive: true });
+      await writeFile(join(home.home, '.config', 'git', 'ignore'), 'ignored.txt\n');
+      const env = testEnv({
+        base: { ...process.env, ...osHomeEnv(home.home), GIT_DIR: join(outer, '.git'), GIT_INDEX_FILE: join(outer, '.git', 'index') },
+      });
+      const repo = home.workspace;
+      const git = (...args: string[]): string =>
+        execFileSync('git', ['-c', 'user.name=Probe', '-c', 'user.email=probe@example.com', ...args], { cwd: repo, env, encoding: 'utf8' }).trimEnd();
+
+      git('init', '-q', '-b', 'main');
+      await writeFile(join(repo, 'ignored.txt'), 'probe\n');
+      expect(git('status', '--porcelain', '--untracked-files=all')).toBe('?? ignored.txt');
+      git('add', 'ignored.txt');
+      git('commit', '-q', '-m', 'first');
+      git('tag', 'v1');
+
+      expect(git('log', '--format=%s')).toBe('first');
+      expect(git('tag', '--list')).toBe('v1');
+      expect(gitOutput(outer, 'for-each-ref', '--format=%(refname) %(objectname)')).toBe(outerRefs);
+    } finally {
+      await home.remove();
+    }
+  });
+
   it('isolates process.env and restores it exactly', () => {
     process.env['KIMI_TESTKIT_PROBE'] = 'outer';
     const before = { ...process.env };
@@ -485,6 +542,14 @@ describe('useIsolatedTestProcess', () => {
     expect(basename(home ?? '')).toMatch(/^testkit-process-/);
     expect(process.env['USERPROFILE']).toBe(home);
     expect(process.env['XDG_CONFIG_HOME']).toBe(join(home ?? '', '.config'));
+  });
+
+  it('creates the AppData folders Windows resolves from USERPROFILE, so Electron can start under the isolated home', () => {
+    const home = process.env['USERPROFILE'] ?? '';
+    expect(process.env['APPDATA']).toBe(join(home, 'AppData', 'Roaming'));
+    expect(process.env['LOCALAPPDATA']).toBe(join(home, 'AppData', 'Local'));
+    expect(existsSync(join(home, 'AppData', 'Roaming'))).toBe(true);
+    expect(existsSync(join(home, 'AppData', 'Local'))).toBe(true);
   });
 
   it('keeps product and git settings of the machine out of the test', () => {
@@ -594,6 +659,60 @@ describe('createTestHome', () => {
     }
     await home.remove();
     expect(existsSync(home.root)).toBe(false);
+  });
+
+  it('lists the logs and the files inside each session the product left in the data directory, named by a short session id', async () => {
+    const home = await createTestHome('testkit-records');
+    try {
+      expect(await productRecords(home)).toEqual([]);
+      const session = join(home.dataDir, 'sessions', 'wm_1', 'session_062f87fe-8ae5-4768-864b-3dbdca8414a1');
+      const written = [
+        join(home.dataDir, 'logs', 'kimi-code.log'),
+        join(home.dataDir, 'logs', 'incidents', 'incident.json'),
+        join(session, 'agents', 'main', 'wire.jsonl'),
+        join(session, 'agents', 'agent-1', 'wire.jsonl'),
+        join(session, 'logs', 'kimi-code.log'),
+        join(session, 'state.json'),
+        join(session, 'agents', 'main', 'file-history', 'blob@v1'),
+        join(session, 'presence', '1234.json'),
+        join(home.dataDir, 'sessions', '.index-cache', 'scan.json'),
+        join(home.dataDir, 'sessions', '.index-dirty', 'session_062f87fe-8ae5-4768-864b-3dbdca8414a1.1796292527341'),
+        join(home.dataDir, 'config.toml'),
+        join(home.dataDir, 'session_index.jsonl'),
+        join(home.dataDir, 'cache', 'query-store', 'cluster.meta.json'),
+      ];
+      for (const path of written) {
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, '{}\n');
+      }
+      expect(await productRecords(home)).toEqual([
+        { name: 'product-log-incidents/incident.json', path: join(home.dataDir, 'logs', 'incidents', 'incident.json') },
+        { name: 'product-log-kimi-code.log', path: join(home.dataDir, 'logs', 'kimi-code.log') },
+        { name: 'product-session-062f87fe/agents/agent-1/wire.jsonl', path: join(session, 'agents', 'agent-1', 'wire.jsonl') },
+        { name: 'product-session-062f87fe/agents/main/wire.jsonl', path: join(session, 'agents', 'main', 'wire.jsonl') },
+        { name: 'product-session-062f87fe/logs/kimi-code.log', path: join(session, 'logs', 'kimi-code.log') },
+        { name: 'product-session-062f87fe/state.json', path: join(session, 'state.json') },
+      ]);
+    } finally {
+      await home.remove();
+    }
+  });
+
+  it('names a product record over the size limit instead of attaching it', async () => {
+    const home = await createTestHome('testkit-records');
+    try {
+      const wire = join(home.dataDir, 'sessions', 'wm_1', 'session_062f87fe-8ae5-4768-864b-3dbdca8414a1', 'agents', 'main', 'wire.jsonl');
+      await mkdir(dirname(wire), { recursive: true });
+      await writeFile(wire, Buffer.alloc(PRODUCT_RECORD_MAX_BYTES + 1));
+      expect(await productRecords(home)).toEqual([
+        {
+          name: 'product-session-062f87fe/agents/main/wire.jsonl.too-large.txt',
+          body: `${wire} was not attached: it has ${PRODUCT_RECORD_MAX_BYTES + 1} bytes, over the limit of ${PRODUCT_RECORD_MAX_BYTES} bytes.`,
+        },
+      ]);
+    } finally {
+      await home.remove();
+    }
   });
 });
 
@@ -829,12 +948,8 @@ describe('network guard', () => {
   });
 
   it('fails a test that handled a blocked connection and clears the violation for the next test', async () => {
-    const vitest = fileURLToPath(new URL('vitest.mjs', import.meta.resolve('vitest/package.json')));
-    const args = [vitest, 'run', 'network-guard.test.ts', '--dir', 'test-fixtures', '--reporter=json', '--disableConsoleIntercept'];
-    const probe = spawn(process.execPath, args, { cwd: resolve(import.meta.dirname, '..') });
-    const [stdout, stderr, [code]] = await Promise.all([text(probe.stdout), text(probe.stderr), once(probe, 'close')]);
+    const { code, report, stderr } = await runFixtureFile('network-guard.test.ts', '--disableConsoleIntercept');
     expect(code).toBe(1);
-    const report = JSON.parse(stdout) as { testResults: { assertionResults: { status: string; failureMessages: string[] }[] }[] };
     const violation = expect.stringContaining('The test tried to reach 1 non-loopback address(es); tests must stay offline:\n- blocked.example.test:443');
     expect(report.testResults[0]?.assertionResults).toMatchObject([
       { status: 'failed', failureMessages: [violation] },
@@ -848,6 +963,18 @@ describe('network guard', () => {
     expect(stderr).toContain('reports KAP diagnostics for a network failure\ntestkit fake model state:');
     expect(stderr.match(/KAP WebSocket frames:\n\(none received\)\nKAP server logs:/g)).toHaveLength(1);
     expect(stderr).toContain('network diagnostic server started');
+  });
+
+  it('loads under jsdom and fails the tests whose fetch, XMLHttpRequest or WebSocket leaves the machine', async () => {
+    const { code, report, stderr } = await runFixtureFile('jsdom-preset.test.ts');
+    expect(code, stderr).toBe(1);
+    const violation = expect.stringContaining('The test tried to reach 1 non-loopback address(es); tests must stay offline:\n- blocked.example.test:443');
+    expect(report.testResults[0]?.assertionResults).toMatchObject([
+      { status: 'passed' },
+      { status: 'failed', failureMessages: [violation] },
+      { status: 'failed', failureMessages: [violation] },
+      { status: 'failed', failureMessages: [violation] },
+    ]);
   });
 
   it('lets loopback connections through', async () => {
@@ -1085,6 +1212,20 @@ function closed(client: Client): Promise<void> {
   return new Promise((resolve) => {
     client.onclose = resolve;
   });
+}
+
+interface FixtureRun {
+  readonly code: number | null;
+  readonly report: { testResults: { assertionResults: { status: string; failureMessages: string[] }[] }[] };
+  readonly stderr: string;
+}
+
+async function runFixtureFile(file: string, ...extraArgs: string[]): Promise<FixtureRun> {
+  const vitest = fileURLToPath(new URL('vitest.mjs', import.meta.resolve('vitest/package.json')));
+  const args = [vitest, 'run', file, '--dir', 'test-fixtures', '--reporter=json', ...extraArgs];
+  const probe = spawn(process.execPath, args, { cwd: resolve(import.meta.dirname, '..') });
+  const [stdout, stderr, [code]] = await Promise.all([text(probe.stdout), text(probe.stderr), once(probe, 'close')]);
+  return { code: code as number | null, report: JSON.parse(stdout) as FixtureRun['report'], stderr };
 }
 
 function get(url: string): Promise<string> {

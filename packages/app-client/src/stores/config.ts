@@ -20,15 +20,12 @@ import {
   safeRemove,
   safeSetString,
 } from '@moonshot-ai/app-core/lib';
+import type { OperationFailureReporter } from '../contracts';
 import { clientPinia } from './pinia';
 import { modelsStore } from './models';
 
 export interface ConfigHooks {
-  pushOperationFailure: (
-    operation: string,
-    err: unknown,
-    opts?: { title?: string; message?: string; sessionId?: string },
-  ) => void;
+  pushOperationFailure: OperationFailureReporter;
   pushConfigWarnings: (warnings: readonly { domain?: string; message: string }[]) => void;
 }
 

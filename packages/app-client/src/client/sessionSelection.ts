@@ -3,6 +3,7 @@ import type { AppSession, ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import { sessionReadScope } from './observationScope';
 import { isDaemonApiError } from '@moonshot-ai/app-core/api';
 import type { SessionUrlMode } from '@moonshot-ai/app-core/lib';
+import { isWorktreeSession } from '@moonshot-ai/app-core/lib';
 import { t } from './deps';
 import { track } from '../contracts';
 import { startSessionOpenTiming } from '../lib/perfTracking';
@@ -11,6 +12,8 @@ import { sessionListStore } from '../stores/sessionList';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
 import { useSessionInfo } from '../composables/useSessionInfo';
+import { useWarningActions } from '../composables/useWarningActions';
+import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
 import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
 import type { UseModelProviderState } from './useModelProviderState';
@@ -33,15 +36,17 @@ export interface SessionSelectionDeps {
 
 export function createSessionSelection(deps: SessionSelectionDeps) {
   const { refresh: refreshSessionInfo } = useSessionInfo();
+  const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
+  const { loadGitStatus } = useWorkspaceFiles();
   let navigationAttempt = 0;
   let selectionGeneration = 0;
 
   function refreshSessionSidecars(sessionId: string, opts?: { skipStatus?: boolean }): void {
     const options = sessionReadScope.options(sessionId);
-    void filesStore().loadGitStatus(sessionId, options);
+    void loadGitStatus(sessionId, options);
     void refreshSessionInfo(sessionId, options);
     if (opts?.skipStatus === true) deps.markSessionStatusSettled(sessionId);
-    warningsStore().refreshSessionWarnings(sessionId, options);
+    refreshSessionWarnings(sessionId, options);
     if (!Object.prototype.hasOwnProperty.call(deps.modelProvider.skillsBySession.value, sessionId)) {
       void deps.modelProvider.loadSkillsForSession(sessionId, options);
     }
@@ -118,7 +123,13 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
       sessionReadScope.activate(sessionId);
       deps.setActiveSessionId(sessionId);
       if (!opts?.skipTrack && isResumedNavigation) {
-        track('session_created', { kind: 'resumed', source: sessionSource });
+        const isWorktree = isWorktreeSession(sessionsStore().sessions.find((s) => s.id === sessionId));
+        track('session_created', {
+          kind: 'resumed',
+          source: sessionSource,
+          is_worktree: isWorktree,
+          ...(isWorktree ? { worktree_origin: 'product' } : {}),
+        });
       }
       if (sessionViewsStore().unreadBySession[sessionId]) {
         sessionViewsStore().clearUnread(sessionId);
@@ -146,7 +157,7 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
         isCurrent: () => generation === selectionGeneration && sessionsStore().activeSessionId === sessionId,
       });
     } catch (err) {
-      warningsStore().pushOperationFailure('selectSession', err, { sessionId });
+      pushOperationFailure('selectSession', err, { sessionId });
     } finally {
       if (!loadingForBaseline && sessionsStore().activeSessionId === sessionId) {
         deps.setSessionLoading(false);
