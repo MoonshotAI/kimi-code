@@ -138,8 +138,83 @@ describe('prompt cache ledger', () => {
 
     expect(problemsOf(model)).toEqual([
       expect.stringContaining('request #1 (every request) does not extend request #0'),
-      'expected a prompt cache break in the header (switching models), but no request made one',
+      'expected a prompt cache break in the header (switching models), but no later request made one',
     ]);
+  });
+
+  it('lets a declared break explain only a request made after the declaration', async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const rewritten: ChatCompletionMessageParam[] = [SYSTEM, { role: 'user', content: 'Something else.' }];
+
+    await ask({ messages: SECOND_TURN });
+    await ask({ messages: rewritten });
+    model.expectCacheBreak('undo rewrites the history', { at: 'history' });
+
+    expect(model.promptCache()[1]?.explanation).toBeUndefined();
+    expect(problemsOf(model)).toEqual([
+      expect.stringContaining('request #1 (every request) does not extend request #0'),
+      'expected a prompt cache break in the history (undo rewrites the history), but no later request made one',
+    ]);
+  });
+
+  it('lets a declared break wait for a later request than the next one', async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    model.expectCacheBreak('the retry drops the argument correction', { at: 'history' });
+
+    await ask({ messages: FIRST_TURN });
+    await ask({ messages: SECOND_TURN });
+    await ask({ messages: [...FIRST_TURN, { role: 'user', content: 'Retry.' }] });
+
+    expect(model.promptCache().map((entry) => entry.explanation)).toEqual([undefined, undefined, 'the retry drops the argument correction']);
+    expect(problemsOf(model)).toEqual([]);
+  });
+
+  it('checks that a declared break keeps every history message before the one it names', async () => {
+    const undone = 'And then?';
+    const resent: ChatCompletionMessageParam[] = [...FIRST_TURN, { role: 'assistant', content: 'It says launch on friday.' }, { role: 'user', content: 'Check again.' }];
+    const rewrittenEarlier: ChatCompletionMessageParam[] = [...FIRST_TURN, { role: 'assistant', content: 'It says launch on monday.' }, { role: 'user', content: 'Check again.' }];
+    const run = async (next: ChatCompletionMessageParam[], keepsBefore?: string) => {
+      const model = fakeModel();
+      const ask = openai(model);
+      await ask({ messages: SECOND_TURN });
+      model.expectCacheBreak('undo withdraws the last prompt', keepsBefore === undefined ? { at: 'history' } : { at: 'history', keepsBefore });
+      await ask({ messages: next });
+      return problemsOf(model);
+    };
+
+    expect(await run(resent, undone)).toEqual([]);
+    expect(await run(rewrittenEarlier)).toEqual([]);
+    expect(await run(rewrittenEarlier, undone)).toEqual([
+      expect.stringMatching(
+        /^request #1 \(every request\) breaks the prompt cache of request #0 at messages\[2\] assistant, before messages\[3\] user with "And then\?": messages\[2\] assistant changed from .*Everything before that message must stay as it was\. The break was declared for: undo withdraws the last prompt\.$/,
+      ),
+    ]);
+    expect(await run(resent, 'Never sent.')).toEqual([
+      'request #1 (every request) breaks the prompt cache of request #0, but request #0 has no history message with "Never sent.", so the break cannot be checked against it. The break was declared for: undo withdraws the last prompt.',
+    ]);
+  });
+
+  it('requires a prompt cache key on main requests only when asked, and not on a protocol without one', async () => {
+    const unkeyed = async (options: FakeModelOptions) => {
+      const model = fakeModel(options);
+      const client = new OpenAI({ apiKey: 'sk-test', baseURL: 'http://testkit.invalid/v1', fetch: model.fetch, maxRetries: 0 });
+      await client.chat.completions.create({ model: 'testkit-model', messages: FIRST_TURN, tools: [READ, BASH] });
+      await openai(model)({ messages: SECOND_TURN });
+      return problemsOf(model);
+    };
+
+    expect(await unkeyed(CHECKED)).toEqual([]);
+    expect(await unkeyed({ ...CHECKED, requirePromptCacheKey: true })).toEqual([
+      'request #0 (every request) is a main request without a prompt cache key. A provider reuses a cached prefix only under the key it was cached with, so every main request of a conversation must send one.',
+    ]);
+
+    const google = fakeModel({ ...CHECKED, requirePromptCacheKey: true });
+    await google.listen();
+    const client = new GoogleGenAI({ apiKey: 'test-key', httpOptions: { baseUrl: google.origin } });
+    await client.models.generateContent({ model: 'testkit-model', contents: [{ role: 'user', parts: [{ text: 'Read notes.txt.' }] }] });
+    expect(problemsOf(google)).toEqual([]);
   });
 
   it('lets the history restart after a compaction request but still checks the header', async () => {
@@ -260,8 +335,8 @@ describe('prompt cache ledger', () => {
     const explore: ChatCompletionMessageParam[] = [SYSTEM, { role: 'user', content: 'Explore the repository.' }];
 
     await ask({ messages: [...explore, { role: 'assistant', content: 'Found two packages.' }, { role: 'user', content: 'Keep going.' }], role: 'subagent' });
-    await ask({ messages: [...explore, { role: 'assistant', content: 'Found three packages.' }, { role: 'user', content: 'Keep going.' }], role: 'subagent', step: 'tool_results' });
     model.expectCacheBreak('the subagent rewrote its own answer', { at: 'history' });
+    await ask({ messages: [...explore, { role: 'assistant', content: 'Found three packages.' }, { role: 'user', content: 'Keep going.' }], role: 'subagent', step: 'tool_results' });
 
     expect(model.promptCache()[1]).toMatchObject({ baseline: 0, explanation: 'the subagent rewrote its own answer' });
     expect(problemsOf(model)).toEqual([]);
