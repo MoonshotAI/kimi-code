@@ -3506,7 +3506,6 @@ describe('interruption reminder', () => {
     await ctx.undoHistory(1);
 
     expect(ctx.contextData().history).toEqual([]);
-    await ctx.expectResumeSendsTheSameHistory();
   });
 
   it('retry continues after an assistant response without appending a user message', async () => {

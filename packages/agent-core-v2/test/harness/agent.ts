@@ -2160,13 +2160,6 @@ export class AgentTestContext {
     }));
   }
 
-  expectResumeMatches(): Promise<void> {
-    return this.checkResume((resumed) => {
-      // oxlint-disable-next-line jest/no-standalone-expect
-      expect(resumeStateSnapshot(resumed)).toEqual(resumeStateSnapshot(this));
-    });
-  }
-
   resumeCheckSkipReason: string | undefined;
 
   skipResumeCheck(reason: string): void {
@@ -2201,16 +2194,7 @@ export class AgentTestContext {
     }
   }
 
-  expectResumeSendsTheSameHistory(): Promise<void> {
-    return this.checkResume((resumed) => {
-      // oxlint-disable-next-line jest/no-standalone-expect -- the harness checks the resume for the test that awaits it
-      expect(resumeStateSnapshot(resumed)).toEqual(resumeStateSnapshot(this));
-      // oxlint-disable-next-line jest/no-standalone-expect -- the harness checks the resume for the test that awaits it
-      expect(nextRequestMessages(resumed)).toEqual(nextRequestMessages(this));
-    });
-  }
-
-  private async checkResume(check: (resumed: AgentTestContext) => void): Promise<void> {
+  async expectResumeMatches(): Promise<void> {
     await this.waitForSessionMetadata();
     await this.drainWirePersistence();
     const configSnapshot = structuredClone(this.get(IConfigService).getAll() as KimiConfig);
@@ -2238,7 +2222,10 @@ export class AgentTestContext {
         await resumed.dispatchRecordsOnly(nextRecords);
       }
 
-      check(resumed);
+      // oxlint-disable-next-line jest/no-standalone-expect -- the harness checks the resume for the test that awaits it
+      expect(resumeStateSnapshot(resumed)).toEqual(resumeStateSnapshot(this));
+      // oxlint-disable-next-line jest/no-standalone-expect -- the harness checks the resume for the test that awaits it
+      expect(nextRequestMessages(resumed)).toEqual(nextRequestMessages(this));
     } finally {
       await resumed.waitForSessionMetadata();
       await resumed.dispose();
