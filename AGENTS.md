@@ -162,8 +162,8 @@
 
 - 读代码优先用 `rg` / `rg --files`。
 - 设计改动时，先遵循现有的边界和局部写法。
-- lint 报错要在代码里修。不要为了跑通而加禁用指令、修改 `.oxlintrc.json` 或 `.oxlintrc.ratchet.json`、重写 lint 快照，或者调高 `scripts/checks/baselines/` 里的棘轮基线；如果某条规则不适合你的情况，停下来报告。确实需要的禁用指令，要写明规则名，并在 ` -- ` 后面写原因。改 `.oxlintrc.json` 会被 `scripts/checks/guards.mjs` 发现，新增违规会被 `scripts/checks/ratchet.mjs` 拦住；改 `.oxlintrc.ratchet.json` 或基线文件，只能靠评审发现。
-- `.oxlintrc.ratchet.json` 里的规则在现有代码中已有违规，按文件冻结在 `scripts/checks/baselines/oxlint-ratchet.json`。新代码不能增加违规；修掉现有违规后，运行 `node scripts/checks/ratchet.mjs --update` 降低基线。
+- lint 报错要在代码里修。不要为了跑通而加禁用指令、修改 `.oxlintrc.json` 或 `.oxlintrc.ratchet.json`、重写 lint 快照，或者调高 `scripts/checks/baselines/` 里的棘轮基线；如果某条规则不适合你的情况，停下来报告。确实需要的禁用指令，要写明规则名，并在 ` -- ` 后面写原因。改 `.oxlintrc.json` 会被 `scripts/checks/guards.mjs` 发现，新增违规会被 `scripts/checks/ratchet.mjs` 拦住，`.oxlintrc.ratchet.json` 关掉或改动 `.oxlintrc.json` 的规则时它也会报错；`.oxlintrc.ratchet.json` 的其他改动和基线文件的改动，只能靠评审发现。
+- `.oxlintrc.ratchet.json` 里的规则在现有代码中已有违规，按文件冻结在 `scripts/checks/baselines/oxlint-ratchet.json`。新代码不能增加违规；修掉现有违规后，运行 `node scripts/checks/ratchet.mjs --update` 降低基线。`pnpm lint` 只用这份配置跑一遍 oxlint：`.oxlintrc.json` 的规则报 error，必须没有发现；这份配置加的规则一律写 `warn`，发现数与基线对比。
 - 不要运行 `pnpm lint:fix`：oxlint 的有些自动修复会改变行为（例如 `unicorn/no-unnecessary-await` 会删掉一个 `await`，后面代码的执行时机就变了）。
 - 在公开文本和测试数据里，用中性的占位符（例如 `example.com`、`example.test` 和 `YOUR_API_KEY`）替换真实的内部标识。开 PR 之前，请一个只读 agent 审查 diff，看有没有和具体环境相关的内部标识。
 - 创建 PR 时，用 `write-pr` 技能（`.agents/skills/write-pr/SKILL.md`）写 PR 描述。PR 标题必须用 Conventional Commit 格式，例如 `chore: remove legacy format commands`（由 `.github/workflows/pr-title-checker.yml` 检查）。

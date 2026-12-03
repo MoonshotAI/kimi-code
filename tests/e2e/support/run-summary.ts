@@ -114,7 +114,7 @@ const SURFACE_NAMES: Readonly<Record<Surface, string>> = { tui: 'TUI', acp: 'ACP
 
 const VARIANT_TITLES: Readonly<Record<Variant, string>> = {
   'kitty-keyboard': '终端支持 Kitty 键盘协议',
-  fullscreen: 'TUI 按默认的全屏模式运行',
+  regular: 'TUI 按普通模式运行',
   'bare-editor': '编辑器不声明 fs 和终端',
 };
 
@@ -180,7 +180,7 @@ function failed(outcome: Outcome): boolean {
 
 function viewingHints(name: string, surface: Surface | undefined, shard: Shard | null): string[] {
   const platform = ARTIFACT_PLATFORMS[process.platform] ?? '';
-  const report = `e2e-${platform}${surface ?? name}-report${shard === null ? '' : `-${shard.current}`}`;
+  const report = `e2e-${platform}${process.env['E2E_ARTIFACT'] ?? surface ?? name}-report${shard === null ? '' : `-${shard.current}`}`;
   const hints = [
     `看画面：下载本次运行的 artifact \`${report}\`，解压后双击 \`index.html\`，点进场景。${surface === undefined ? '每一步之后的画面在用例的附件里' : FRAME_PLACES[surface]}，按步骤编号排列。`,
   ];

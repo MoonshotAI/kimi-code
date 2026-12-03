@@ -164,8 +164,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { artifact: tui, projects: '--project=tui --project=tui-kitty' }
-          - { artifact: tui-fullscreen, projects: '--project=tui-fullscreen', variant: fullscreen }
+          - { artifact: tui, projects: '--project=tui' }
+          - { artifact: tui-kitty, projects: '--project=tui-kitty', variant: kitty }
+          - { artifact: tui-regular, projects: '--project=tui-regular', variant: regular }
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -184,6 +185,7 @@ jobs:
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_ARTIFACT: ${{ matrix.artifact }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
