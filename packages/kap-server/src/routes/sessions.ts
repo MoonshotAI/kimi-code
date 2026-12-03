@@ -533,7 +533,11 @@ export function registerSessionsRoutes(
         if (agent_config !== undefined) {
           await applySessionAgentConfig(core, session_id, agent_config);
         }
-        const session = toWireSession(fields, fields.root, resolveSessionFacts(core, fields.id));
+        const session = toWireSession(
+          fields,
+          fields.root,
+          await resolveSessionFactsAsync(core, fields.id),
+        );
         if (typeof req.body.title === 'string' && req.body.title.trim().length > 0) {
           core.accessor.get(IEventService).publish(
             new SessionMetaUpdated({
@@ -722,7 +726,7 @@ export function registerSessionsRoutes(
           });
           if (page.items.length === 0) break;
           for (const summary of page.items) {
-            const { busy } = resolveSessionFacts(core, summary.id);
+            const { busy } = await resolveSessionFactsAsync(core, summary.id);
             if (req.query.busy !== undefined && busy !== req.query.busy) continue;
             matched.push(summary);
           }
@@ -733,15 +737,17 @@ export function registerSessionsRoutes(
         const roots = new Map(
           (await core.accessor.get(IProjectService).list()).map((w) => [w.id, w.root]),
         );
-        const items = matched
-          .slice(0, pageSize)
-          .map((summary) =>
-            toWireSession(
-              summary,
-              summary.cwd ?? roots.get(summary.workspaceId) ?? '',
-              resolveSessionFacts(core, summary.id),
+        const items = await Promise.all(
+          matched
+            .slice(0, pageSize)
+            .map(async (summary) =>
+              toWireSession(
+                summary,
+                summary.cwd ?? roots.get(summary.workspaceId) ?? '',
+                await resolveSessionFactsAsync(core, summary.id),
+              ),
             ),
-          );
+        );
         reply.send(okEnvelope({ items, has_more: matched.length > pageSize }, req.id));
       } catch (error) {
         sendMappedError(reply, req, error);
@@ -1376,7 +1382,7 @@ async function readWaitSnapshot(
     baseSession = toWireSession(
       { ...summary, workspaceRoot: await workspaceRootOf(core, summary.workspaceId) },
       cwd,
-      resolveSessionFacts(core, id),
+      await resolveSessionFactsAsync(core, id),
     );
   }
   const session =
@@ -1409,13 +1415,17 @@ async function waitSessionAction(
     );
     return;
   }
-  if (timeoutMs === 0 || initial.live === undefined) {
+  const external =
+    initial.live === undefined
+      ? externalWatcherForCore(core)?.inspectExternalHolder(id)
+      : undefined;
+  if (timeoutMs === 0 || (initial.live === undefined && external === undefined)) {
     reply.send(
       okEnvelope(
         {
           session: initial.session,
           pending_interactions: initial.pendingInteractions,
-          timed_out: initial.live !== undefined,
+          timed_out: initial.live !== undefined || external !== undefined,
         },
         req.id,
       ),
@@ -1423,9 +1433,37 @@ async function waitSessionAction(
     return;
   }
 
-  const liveHandle = initial.live;
   const raw = (reply as unknown as DisconnectObservableReply).raw;
-  const outcome = await new Promise<'settled' | 'timeout' | 'aborted'>((resolve) => {
+  const outcome =
+    initial.live !== undefined
+      ? await waitForLiveSession(core, id, initial.live, timeoutMs, raw)
+      : await waitForExternalSession(core, id, timeoutMs, raw);
+
+  if (outcome === 'aborted') {
+    return;
+  }
+
+  const after = await readWaitSnapshot(core, id);
+  reply.send(
+    okEnvelope(
+      {
+        session: after.session,
+        pending_interactions: after.pendingInteractions,
+        timed_out: outcome === 'timeout' && !after.settled,
+      },
+      req.id,
+    ),
+  );
+}
+
+function waitForLiveSession(
+  core: Scope,
+  id: string,
+  liveHandle: ISessionScopeHandle,
+  timeoutMs: number,
+  raw: DisconnectObservableReply['raw'],
+): Promise<'settled' | 'timeout' | 'aborted'> {
+  return new Promise<'settled' | 'timeout' | 'aborted'>((resolve) => {
     let done = false;
     const disposables: IDisposable[] = [];
     const onClose = (): void => {
@@ -1499,22 +1537,41 @@ async function waitSessionAction(
       finish('settled');
     }
   });
+}
 
-  if (outcome === 'aborted') {
-    return;
+const EXTERNAL_WAIT_POLL_MS = 200;
+
+async function waitForExternalSession(
+  core: Scope,
+  id: string,
+  timeoutMs: number,
+  raw: DisconnectObservableReply['raw'],
+): Promise<'settled' | 'timeout' | 'aborted'> {
+  const watcher = externalWatcherForCore(core);
+  if (watcher === undefined) return 'settled';
+  let aborted = false;
+  const onClose = (): void => {
+    if (raw?.writableFinished === true) return;
+    aborted = true;
+  };
+  raw?.once('close', onClose);
+  try {
+    if (raw?.destroyed === true && !raw.writableFinished) return 'aborted';
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if (aborted) return 'aborted';
+      const facts = await watcher.resolveFacts(id);
+      if (facts === undefined) return 'settled';
+      if (!facts.busy || facts.pendingInteraction !== 'none') return 'settled';
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return 'timeout';
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, Math.min(EXTERNAL_WAIT_POLL_MS, remaining));
+      });
+    }
+  } finally {
+    raw?.off('close', onClose);
   }
-
-  const after = await readWaitSnapshot(core, id);
-  reply.send(
-    okEnvelope(
-      {
-        session: after.session,
-        pending_interactions: after.pendingInteractions,
-        timed_out: outcome === 'timeout' && !after.settled,
-      },
-      req.id,
-    ),
-  );
 }
 
 const CONTINUE_INTERRUPTED_REMINDER =

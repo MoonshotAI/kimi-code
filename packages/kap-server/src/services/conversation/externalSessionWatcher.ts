@@ -11,6 +11,7 @@ import {
   MAIN_AGENT_ID,
   flattenChain,
   getLiveSessionById,
+  ILogService,
   sessionOccupiedError,
   type IDisposable,
   type Scope,
@@ -41,6 +42,23 @@ import {
 } from './conversationFeedHelpers';
 
 const POLL_INTERVAL_MS = 450;
+
+function isMissingFileError(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
+}
+
+function holderIdentity(holder: SessionLockHolder): string {
+  return `${holder.pid}:${holder.token}`;
+}
+
+function holderOnlyFacts(holder: SessionLockHolder): ExternalSessionFacts {
+  return {
+    busy: false,
+    mainTurnActive: false,
+    pendingInteraction: 'none',
+    externalHolder: toExternalLockFacts(holder),
+  };
+}
 
 export interface ExternalLockFacts {
   readonly clientIdentity: string;
@@ -88,7 +106,8 @@ export class ExternalConversationFeed implements ConversationFeedLike {
   private lastGeneration = -1;
   private lastRevision = -1;
   private lastRecordCount = -1;
-  private lastHolderAlive = false;
+  private lastHolderAlive = true;
+  private lastHolderKey = '';
   private lastFactsKey = '';
   private queue: Promise<void> = Promise.resolve();
 
@@ -153,6 +172,7 @@ export class ExternalConversationFeed implements ConversationFeedLike {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.pendingSync = false;
     this.stopWatch();
     this.listeners.clear();
   }
@@ -185,9 +205,12 @@ export class ExternalConversationFeed implements ConversationFeedLike {
     await prev;
     try {
       await this.performSync(true);
-    } catch {
-      this.syncing = false;
-      return;
+    } catch (error) {
+      this.watcher.logWarn('external conversation sync failed', {
+        sessionId: this.sessionId,
+        agentId: this.agentId,
+        error,
+      });
     }
     this.syncing = false;
     if (this.pendingSync && !this.disposed) {
@@ -200,7 +223,31 @@ export class ExternalConversationFeed implements ConversationFeedLike {
     if (this.disposed) return;
     const holder = this.watcher.inspectExternalHolder(this.sessionId);
     const holderAlive = holder !== undefined;
-    const snapshot = await this.readWireSnapshot();
+    const holderKey = holder === undefined ? '' : holderIdentity(holder);
+    let snapshot: WireRecordSnapshot | undefined;
+    let readFailed = false;
+    try {
+      snapshot = await this.watcher.readSnapshot(this.wirePath);
+    } catch (error) {
+      if (!isMissingFileError(error)) {
+        readFailed = true;
+        this.watcher.logWarn('external session wire read failed; keeping the last snapshot', {
+          sessionId: this.sessionId,
+          agentId: this.agentId,
+          error,
+        });
+      }
+    }
+    if (this.disposed) return;
+
+    const prevAlive = this.lastHolderAlive;
+    if (readFailed) {
+      this.lastHolderAlive = holderAlive;
+      this.lastHolderKey = holderKey;
+      if (prevAlive && !holderAlive) this.watcher.notifyLockReleased(this.sessionId);
+      return;
+    }
+
     const generation = snapshot?.generation ?? -1;
     const revision = snapshot?.revision ?? -1;
     const count = snapshot?.records.length ?? 0;
@@ -208,14 +255,15 @@ export class ExternalConversationFeed implements ConversationFeedLike {
       generation !== this.lastGeneration ||
       revision !== this.lastRevision ||
       count !== this.lastRecordCount ||
-      holderAlive !== this.lastHolderAlive;
+      holderAlive !== this.lastHolderAlive ||
+      holderKey !== this.lastHolderKey;
     if (!changed) return;
 
     this.lastGeneration = generation;
     this.lastRevision = revision;
     this.lastRecordCount = count;
-    const prevAlive = this.lastHolderAlive;
     this.lastHolderAlive = holderAlive;
+    this.lastHolderKey = holderKey;
 
     this.state = foldConversationFromRecords(
       snapshot?.records ?? [],
@@ -236,21 +284,10 @@ export class ExternalConversationFeed implements ConversationFeedLike {
         this.lastFactsKey = factsKey;
         this.watcher.notifyStateChanged(this.sessionId, facts);
       }
-      if (prevAlive && !holderAlive) {
-        this.watcher.notifyLockReleased(this.sessionId);
-      }
     } else {
       this.lastFactsKey = factsKeyOf(facts);
     }
-  }
-
-  private async readWireSnapshot(): Promise<WireRecordSnapshot | undefined> {
-    try {
-      return await this.watcher.readSnapshot(this.wirePath);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-      return undefined;
-    }
+    if (prevAlive && !holderAlive) this.watcher.notifyLockReleased(this.sessionId);
   }
 
   private ensureWatchStarted(): void {
@@ -271,10 +308,20 @@ export class ExternalConversationFeed implements ConversationFeedLike {
         }
         this.scheduleSync();
       });
-      watcher.on('error', () => {});
+      watcher.on('error', (error) => {
+        this.watcher.logWarn('external session file watch failed', {
+          sessionId: this.sessionId,
+          error,
+        });
+      });
       this.watchers.push(watcher);
-    } catch {
-      return;
+    } catch (error) {
+      if (!isMissingFileError(error)) {
+        this.watcher.logWarn('external session file watch could not start', {
+          sessionId: this.sessionId,
+          error,
+        });
+      }
     }
   }
 
@@ -294,7 +341,13 @@ export class ExternalConversationFeed implements ConversationFeedLike {
     for (const listener of this.listeners) {
       try {
         listener(event);
-      } catch {}
+      } catch (error) {
+        this.watcher.logWarn('external conversation listener failed', {
+          sessionId: this.sessionId,
+          agentId: this.agentId,
+          error,
+        });
+      }
     }
   }
 }
@@ -308,6 +361,7 @@ export class ExternalSessionWatcher implements IDisposable {
   >();
   private readonly stateListeners = new Set<(event: ExternalFeedStateEvent) => void>();
   private readonly releaseListeners = new Set<(sessionId: string) => void>();
+  private disposed = false;
 
   constructor(
     private readonly core: Scope,
@@ -323,24 +377,35 @@ export class ExternalSessionWatcher implements IDisposable {
     }
   }
 
+  logWarn(message: string, details: Record<string, unknown>): void {
+    try {
+      this.core.accessor.get(ILogService).warn(message, details);
+    } catch {
+      return;
+    }
+  }
+
   inspectExternalHolder(sessionId: string): SessionLockHolder | undefined {
     if (getLiveSessionById(this.core.accessor, sessionId) !== undefined) return undefined;
     try {
       const locks = this.core.accessor.get(ISessionLockService);
       if (locks.held(sessionId)) return undefined;
       return locks.inspect?.(sessionId);
-    } catch {
+    } catch (error) {
+      this.logWarn('external session lock inspection failed', { sessionId, error });
       return undefined;
     }
   }
 
   async hasExternalSession(sessionId: string): Promise<boolean> {
+    if (this.disposed) return false;
     if (this.inspectExternalHolder(sessionId) === undefined) return false;
     const resolved = await this.resolvePaths(sessionId, MAIN_AGENT_ID);
     return resolved !== undefined;
   }
 
   async openFeed(sessionId: string, agentId: string): Promise<ExternalConversationFeed | undefined> {
+    if (this.disposed) return undefined;
     const holder = this.inspectExternalHolder(sessionId);
     if (holder === undefined) return undefined;
     const paths = await this.resolvePaths(sessionId, agentId);
@@ -349,6 +414,11 @@ export class ExternalSessionWatcher implements IDisposable {
     const existing = this.feeds.get(key);
     if (existing !== undefined) {
       await existing.ready;
+      if (this.feeds.get(key) !== existing) return undefined;
+      if (this.inspectExternalHolder(sessionId) === undefined) {
+        this.discardFeed(key, existing);
+        return;
+      }
       existing.refresh();
       return existing;
     }
@@ -362,11 +432,21 @@ export class ExternalSessionWatcher implements IDisposable {
     this.feeds.set(key, feed);
     try {
       await feed.ready;
-      return feed;
     } catch (error) {
       if (this.feeds.get(key) === feed) this.feeds.delete(key);
       throw error;
     }
+    if (this.inspectExternalHolder(sessionId) === undefined) {
+      this.discardFeed(key, feed);
+      return;
+    }
+    return feed;
+  }
+
+  private discardFeed(key: string, feed: ExternalConversationFeed): void {
+    if (this.feeds.get(key) === feed) this.feeds.delete(key);
+    feed.dispose();
+    this.notifyLockReleased(feed.sessionId);
   }
 
   dropSession(sessionId: string): void {
@@ -379,20 +459,14 @@ export class ExternalSessionWatcher implements IDisposable {
   }
 
   getCachedFacts(sessionId: string): ExternalSessionFacts | undefined {
+    if (this.disposed) return undefined;
     const holder = this.inspectExternalHolder(sessionId);
     if (holder === undefined) {
       this.cachedFacts.delete(sessionId);
       return undefined;
     }
     const cached = this.cachedFacts.get(sessionId);
-    if (cached === undefined) {
-      return {
-        busy: false,
-        mainTurnActive: false,
-        pendingInteraction: 'none',
-        externalHolder: toExternalLockFacts(holder),
-      };
-    }
+    if (cached === undefined) return holderOnlyFacts(holder);
     return {
       ...cached.facts,
       externalHolder: toExternalLockFacts(holder),
@@ -400,26 +474,28 @@ export class ExternalSessionWatcher implements IDisposable {
   }
 
   async resolveFacts(sessionId: string): Promise<ExternalSessionFacts | undefined> {
+    if (this.disposed) return undefined;
     const holder = this.inspectExternalHolder(sessionId);
     if (holder === undefined) {
       this.cachedFacts.delete(sessionId);
       return undefined;
     }
     const paths = await this.resolvePaths(sessionId, MAIN_AGENT_ID);
-    if (paths === undefined) {
-      return {
-        busy: false,
-        mainTurnActive: false,
-        pendingInteraction: 'none',
-        externalHolder: toExternalLockFacts(holder),
-      };
-    }
+    if (paths === undefined) return holderOnlyFacts(holder);
     let st: Awaited<ReturnType<typeof stat>> | undefined;
     try {
       st = await stat(paths.wirePath);
-    } catch {
+    } catch (error) {
+      if (!isMissingFileError(error)) {
+        this.logWarn('external session wire stat failed; keeping the last work state', {
+          sessionId,
+          error,
+        });
+        return this.cachedFactsOr(sessionId, holder);
+      }
       st = undefined;
     }
+    if (st === undefined) this.cachedFacts.delete(sessionId);
     const cached = this.cachedFacts.get(sessionId);
     if (
       cached !== undefined &&
@@ -436,8 +512,16 @@ export class ExternalSessionWatcher implements IDisposable {
     if (st !== undefined) {
       try {
         snapshot = await this.cache.readSnapshot(paths.wirePath);
-      } catch {
-        snapshot = undefined;
+      } catch (error) {
+        if (isMissingFileError(error)) {
+          this.cachedFacts.delete(sessionId);
+          return holderOnlyFacts(holder);
+        }
+        this.logWarn('external session wire read failed; keeping the last work state', {
+          sessionId,
+          error,
+        });
+        return this.cachedFactsOr(sessionId, holder);
       }
     }
     const state = foldConversationFromRecords(snapshot?.records ?? [], MAIN_AGENT_ID, true);
@@ -450,6 +534,12 @@ export class ExternalSessionWatcher implements IDisposable {
       });
     }
     return facts;
+  }
+
+  private cachedFactsOr(sessionId: string, holder: SessionLockHolder): ExternalSessionFacts {
+    const cached = this.cachedFacts.get(sessionId);
+    if (cached === undefined) return holderOnlyFacts(holder);
+    return { ...cached.facts, externalHolder: toExternalLockFacts(holder) };
   }
 
   onDidChangeState(listener: (event: ExternalFeedStateEvent) => void): IDisposable {
@@ -491,7 +581,9 @@ export class ExternalSessionWatcher implements IDisposable {
     for (const listener of this.stateListeners) {
       try {
         listener({ sessionId, facts });
-      } catch {}
+      } catch (error) {
+        this.logWarn('external session state listener failed', { sessionId, error });
+      }
     }
   }
 
@@ -500,11 +592,15 @@ export class ExternalSessionWatcher implements IDisposable {
     for (const listener of this.releaseListeners) {
       try {
         listener(sessionId);
-      } catch {}
+      } catch (error) {
+        this.logWarn('external session release listener failed', { sessionId, error });
+      }
     }
   }
 
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     for (const feed of this.feeds.values()) feed.dispose();
     this.feeds.clear();
     this.cachedFacts.clear();
@@ -521,7 +617,8 @@ export class ExternalSessionWatcher implements IDisposable {
     let summary: Awaited<ReturnType<ISessionIndex['get']>>;
     try {
       summary = await this.core.accessor.get(ISessionIndex).get(sessionId);
-    } catch {
+    } catch (error) {
+      this.logWarn('external session index lookup failed', { sessionId, error });
       return undefined;
     }
     if (summary === undefined) return undefined;

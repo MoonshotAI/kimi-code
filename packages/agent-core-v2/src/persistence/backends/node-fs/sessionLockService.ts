@@ -69,7 +69,8 @@ export class SessionLockService extends SessionLockHolds {
     let holder: SessionLockHolder | undefined;
     try {
       holder = this.readHolder(this.lockPath(sessionId));
-    } catch {
+    } catch (error) {
+      this.log.warn('session lock inspection failed', { sessionId, error });
       return undefined;
     }
     if (holder === undefined || !this.alive(holder)) return undefined;

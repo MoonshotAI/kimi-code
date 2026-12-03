@@ -65,6 +65,7 @@ export async function sliceConversationPage(
   let bytes = 0;
   for (const rawTurn of selected.toReversed()) {
     const remaining = CONVERSATION_PAGE_BYTES - CONVERSATION_PAGE_ENVELOPE_BYTES - bytes;
+    if (page.length > 0 && turnBytes(rawTurn) > remaining) break;
     const loaded = await prepareTurn(rawTurn);
     const size = turnBytes(loaded);
     if (page.length > 0 && size > remaining) break;
