@@ -910,7 +910,7 @@ export class AcpSession {
     if (driver === undefined || driver.settled) {
       const turnId = this.agentStartedTurnId;
       if (turnId === undefined) return;
-      void this.agent.cancel({ turnId }).catch((error) => {
+      void this.agent.cancel({ turnId }).catch((error: unknown) => {
         log.warn('acp: cancel (agent-started turn) failed', {
           sessionId: this.sessionId,
           error: error instanceof Error ? error.message : String(error),
