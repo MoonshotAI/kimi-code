@@ -158,7 +158,7 @@ describe('built-in slash command registry', () => {
     expect(resolveSlashCommandAvailability(goal!, 'pause the rollout')).toBe('idle-only');
     expect(resolveSlashCommandAvailability(goal!, 'cancel the migration')).toBe('idle-only');
     expect(resolveSlashCommandAvailability(goal!, 'clear')).toBe('idle-only');
-    expect(resolveSlashCommandAvailability(goal!, 'resume')).toBe('idle-only');
+    expect(resolveSlashCommandAvailability(goal!, 'resume')).toBe('always');
     expect(resolveSlashCommandAvailability(goal!, 'Ship feature X')).toBe('idle-only');
     expect(resolveSlashCommandAvailability(goal!, 'replace Ship feature Y')).toBe('idle-only');
   });

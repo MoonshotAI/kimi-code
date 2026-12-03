@@ -332,7 +332,11 @@ export const BUILTIN_SLASH_COMMANDS = [
     availability: (args) => {
       const trimmed = args.trim();
       if (trimmed === 'next' || trimmed.startsWith('next ')) return 'always';
-      return trimmed === '' || trimmed === 'status' || trimmed === 'pause' || trimmed === 'cancel'
+      return trimmed === '' ||
+        trimmed === 'status' ||
+        trimmed === 'pause' ||
+        trimmed === 'resume' ||
+        trimmed === 'cancel'
         ? 'always'
         : 'idle-only';
     },
