@@ -661,7 +661,8 @@ function pinnedMessage(screen: Screen): string | undefined {
 }
 
 function latestUserMessage(screen: Screen): string | undefined {
-  return blocksOf(screen).findLast((block) => block.mark === USER_MARK)?.text;
+  const scrolled = blocksOf({ ...screen, transcript: scrolledTranscript(screen) });
+  return scrolled.findLast((block) => block.mark === USER_MARK)?.text ?? pinnedMessage(screen);
 }
 
 function userMessages(screen: Screen, text: string): number {
