@@ -288,27 +288,28 @@ describe('LLMRequester service migration coverage', () => {
       const records: TelemetryRecord[] = [];
       const cacheReads = [10000, 5000, 10000, 5000, 1000, 5000] as const;
       let calls = 0;
+      const provider = createMockProvider(async () => {
+        const index = calls++;
+        return {
+          id: `response-${index + 1}`,
+          message: {
+            role: 'assistant',
+            content: [{ type: 'text', text: `response-${index + 1}` }],
+            toolCalls: [],
+          },
+          usage: {
+            inputOther: 100,
+            output: 50,
+            inputCacheRead: cacheReads[index]!,
+            inputCacheCreation: 0,
+          },
+          finishReason: 'completed',
+          rawFinishReason: 'stop',
+          requestId: `trace-${index + 1}`,
+        };
+      });
       ctx = createTestAgent(
-        llmGenerateServices(createMockProvider(async () => {
-          const index = calls++;
-          return {
-            id: `response-${index + 1}`,
-            message: {
-              role: 'assistant',
-              content: [{ type: 'text', text: `response-${index + 1}` }],
-              toolCalls: [],
-            },
-            usage: {
-              inputOther: 100,
-              output: 50,
-              inputCacheRead: cacheReads[index]!,
-              inputCacheCreation: 0,
-            },
-            finishReason: 'completed',
-            rawFinishReason: 'stop',
-            requestId: `trace-${index + 1}`,
-          };
-        })),
+        llmGenerateServices(provider),
         telemetryServices(recordingTelemetry(records)),
       );
 
@@ -335,6 +336,10 @@ describe('LLMRequester service migration coverage', () => {
         });
         expect((await childLoop.promptHandle(id)!.completion).state).toBe('completed');
       };
+      provider.expectCacheBreak(
+        'the test harness keeps the wire records of every agent in one log, so the subagent restores the main conversation and sends it under its own system prompt',
+        { at: 'header' },
+      );
       await runChildTurn('child first turn');
       await runChildTurn('child second turn');
 

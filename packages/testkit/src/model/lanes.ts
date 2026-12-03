@@ -98,10 +98,14 @@ export class LaneState implements Lane {
   }
 }
 
-export function subagentStepOf(request: RequestFacts): { readonly agent: string; readonly continues: boolean } | undefined {
+export function subagentStepOf(request: RequestFacts): { readonly agent: string; readonly continues: boolean; readonly compacts: boolean } | undefined {
   const metadata = request.metadata;
   if (metadata?.agentRole === undefined || metadata.agentRole === 'main') return undefined;
-  return { agent: `${metadata.agentRole} ${metadata.parentRequestId ?? ''}`, continues: metadata.stepReason === 'tool_results' };
+  return {
+    agent: `${metadata.agentRole} ${metadata.parentRequestId ?? ''}`,
+    continues: metadata.stepReason === 'tool_results',
+    compacts: metadata.stepReason === 'compact',
+  };
 }
 
 export function promptCacheRoleOf(request: RequestFacts): BuiltInLaneName {

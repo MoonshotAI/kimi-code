@@ -3854,6 +3854,10 @@ describe('request metadata session_mode', () => {
       const plan = await subagents.planSpawn({ callerAgentId: 'main' });
       const spawned = await subagents.spawn({ callerAgentId: 'main', plan, prompt: 'do child work' });
       model.lane('subagent').script(say('child reply'));
+      model.expectCacheBreak(
+        'the test harness keeps the wire records of every agent in one log, so the subagent restores the main conversation and sends it under its own system prompt',
+        { at: 'header' },
+      );
       const childHandle = agent.get(IAgentLifecycleService).handleOf(spawned.agentId)!;
       const run = await subagents.run(
         agentContextOf(childHandle),
