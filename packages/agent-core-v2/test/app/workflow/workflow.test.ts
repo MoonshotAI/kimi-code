@@ -183,6 +183,24 @@ async function runScriptInWorkspace(script: string, workspaceRoot: string): Prom
   });
 }
 
+function builtinScript(name: string): string {
+  const entry = getBuiltin(name);
+  if (entry === undefined) throw new Error(`Missing built-in workflow: ${name}`);
+  return entry.script;
+}
+
+function makePhaseProbe(
+  entry: WorkflowRunEntry,
+  observed: string[],
+): (message: string, payload?: unknown) => void {
+  return (message, payload) => {
+    if (message !== 'workflow.phase') return;
+    const phase = (payload as { phase?: string } | undefined)?.phase;
+    observed.push(String(phase));
+    entry.abortController.abort(new Error(WORKFLOW_CANCELLED_ERROR_MESSAGE));
+  };
+}
+
 function makeService(): WorkflowService {
   const { log } = makeLog();
   return new WorkflowService(
@@ -466,6 +484,59 @@ describe('built-in workflow scripts', () => {
       expect(meta.whenToUse!.length).toBeGreaterThan(10);
     }
   });
+});
+
+const BUILTIN_RUN_ARGS: Record<string, string | undefined> = {
+  'architecture-review': undefined,
+  'bug-triage': 'TypeError: undefined is not a function',
+  'code-review': 'sample.ts',
+  'deep-research': 'What changed in the reviewed release?',
+  'migration-planner': 'react@19',
+  'pr-description': 'sample.ts',
+  'refactor-planner': 'sample.ts',
+  'security-audit': 'sample.ts',
+  'test-generator': 'sample.ts',
+};
+
+describe('built-in workflow scripts in the sandbox', () => {
+  it(
+    'reaches the first phase hook of every built-in through executeWorkflow',
+    { timeout: 120_000 },
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), 'wf-builtins-'));
+      try {
+        await writeFile(
+          join(root, 'sample.ts'),
+          'export function greet(name: string) {\n  return `hi ${name}`;\n}\n',
+        );
+
+        for (const meta of listBuiltins()) {
+          const observed: string[] = [];
+          const entry = makeEntry();
+          const deps = makeRuntimeDeps(root);
+          (deps.log as unknown as FakeLog).debug = makePhaseProbe(entry, observed);
+
+          const outcome = await captureRun(
+            executeWorkflow({
+              script: builtinScript(meta.name),
+              args: BUILTIN_RUN_ARGS[meta.name],
+              deps,
+              entry,
+              deadlineMs: 60_000,
+            }),
+            [],
+            meta.name,
+          );
+
+          expect(outcome.error).toBeInstanceOf(Error);
+          expect(String(outcome.error)).toContain(WORKFLOW_CANCELLED_ERROR_MESSAGE);
+          expect(observed).not.toEqual([]);
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe('workflow runtime primitives', () => {

@@ -79,9 +79,13 @@ function buildSandbox(run) {
   };
 }
 
+function stripMetaExport(script) {
+  return script.replace(/(^|\\n)([ \\t]*)export(\\s+const\\s+meta\\s*=)/, '$1$2$3');
+}
+
 function runScript(run) {
   const context = vm.createContext(buildSandbox(run));
-  const wrapped = '(async () => {\\n' + run.script + '\\n})()';
+  const wrapped = '(async () => {\\n' + stripMetaExport(run.script) + '\\n})()';
   let promise;
   try {
     promise = vm.runInContext(wrapped, context, {
