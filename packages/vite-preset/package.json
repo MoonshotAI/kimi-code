@@ -17,6 +17,7 @@
     "vite": "^6.3.3"
   },
   "devDependencies": {
+    "@moonshot-ai/testkit": "workspace:^",
     "@vitejs/plugin-vue": "^5.2.4",
     "typescript": "6.0.2",
     "unplugin-icons": "^23.0.0",

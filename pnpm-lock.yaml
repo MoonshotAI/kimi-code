@@ -459,6 +459,9 @@ importers:
         specifier: ^7.5.2
         version: 7.14.1(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
     devDependencies:
+      '@moonshot-ai/testkit':
+        specifier: workspace:^
+        version: link:../../../packages/testkit
       '@tailwindcss/vite':
         specifier: ^4.1.4
         version: 4.2.2(vite@6.4.2(@types/node@24.19.2)(jiti@2.6.1)(lightningcss@1.32.0)(tsx@4.21.0)(yaml@2.9.1))
@@ -881,6 +884,9 @@ importers:
         specifier: 14.0.1
         version: 14.0.1
     devDependencies:
+      '@moonshot-ai/testkit':
+        specifier: workspace:^
+        version: link:../testkit
       '@moonshot-ai/vite-preset':
         specifier: workspace:*
         version: link:../vite-preset
@@ -945,6 +951,9 @@ importers:
         specifier: ^11.4.5
         version: 11.4.22(vue@3.5.35(typescript@6.0.2))
     devDependencies:
+      '@moonshot-ai/testkit':
+        specifier: workspace:^
+        version: link:../testkit
       '@moonshot-ai/vite-preset':
         specifier: workspace:*
         version: link:../vite-preset
@@ -1000,6 +1009,9 @@ importers:
       '@moonshot-ai/app-ui':
         specifier: workspace:*
         version: link:../app-ui
+      '@moonshot-ai/testkit':
+        specifier: workspace:^
+        version: link:../testkit
       '@moonshot-ai/vite-preset':
         specifier: workspace:*
         version: link:../vite-preset
@@ -1074,6 +1086,9 @@ importers:
         specifier: ^11.4.5
         version: 11.4.22(vue@3.5.35(typescript@6.0.2))
     devDependencies:
+      '@moonshot-ai/testkit':
+        specifier: workspace:^
+        version: link:../testkit
       typescript:
         specifier: 6.0.2
         version: 6.0.2
@@ -1114,6 +1129,9 @@ importers:
         specifier: ^2.9.0
         version: 2.9.1
     devDependencies:
+      '@moonshot-ai/testkit':
+        specifier: workspace:^
+        version: link:../testkit
       '@moonshot-ai/vite-preset':
         specifier: workspace:*
         version: link:../vite-preset
@@ -1145,6 +1163,9 @@ importers:
         specifier: workspace:*
         version: link:../app-i18n
     devDependencies:
+      '@moonshot-ai/testkit':
+        specifier: workspace:^
+        version: link:../testkit
       '@moonshot-ai/vite-preset':
         specifier: workspace:*
         version: link:../vite-preset
@@ -1330,7 +1351,11 @@ importers:
         specifier: workspace:^
         version: link:../testkit
 
-  packages/minidb: {}
+  packages/minidb:
+    devDependencies:
+      '@moonshot-ai/testkit':
+        specifier: workspace:^
+        version: link:../testkit
 
   packages/node-sdk:
     dependencies:
@@ -1517,6 +1542,9 @@ importers:
 
   packages/vite-preset:
     devDependencies:
+      '@moonshot-ai/testkit':
+        specifier: workspace:^
+        version: link:../testkit
       '@vitejs/plugin-vue':
         specifier: ^5.2.4
         version: 5.2.4(vite@6.4.2(@types/node@24.19.2)(jiti@2.6.1)(lightningcss@1.32.0)(tsx@4.21.0)(yaml@2.9.1))(vue@3.5.35(typescript@6.0.2))

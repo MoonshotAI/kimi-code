@@ -66,6 +66,11 @@
       "why": "Each scenario directory in tests/e2e has a README saying what every scenario guards, which pull request it came from and which assertions may change; this check fails when a directory has no README, a scenario is missing from its case table or listed without a file, a row names no source pull request, or the tests/e2e/README.md index misses a directory."
     },
     {
+      "run": "node scripts/checks/test-preset.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "Every Vitest project must load useIsolatedTestProcess() from testkit, which gives each test file an empty home, strips the developer's KIMI_*, GIT_*, credential and proxy variables, blocks connections that leave the machine and fails tests that only pass on retry; this check asks Vitest for every project, including packages without a config of their own, and fails on one whose setup files skip the preset unless test-preset.json lists it with a reason."
+    },
+    {
       "run": "pnpm run lint",
       "in": ".github/workflows/ci.yml#jobs.lint",
       "why": "CI is the only place where lint blocks a merge; local runs and git hooks can be skipped."

@@ -66,7 +66,7 @@ async function productRecord(name: string, path: string): Promise<ProductRecord 
     : { name, path };
 }
 
-export function osHomeEnv(home: string): Record<string, string> {
+export function osHomeEnv(home: string) {
   return {
     HOME: home,
     USERPROFILE: home,

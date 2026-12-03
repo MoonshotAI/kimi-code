@@ -1,12 +1,11 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
 
 import type { FakeMcpCatalog, FakeMcpTool, McpCall } from '#/fixtures/mcp-catalog';
 
 export type { FakeMcpCatalog, FakeMcpReply, FakeMcpText, FakeMcpTool, McpCall } from '#/fixtures/mcp-catalog';
 
-export const FAKE_MCP_SERVER = fileURLToPath(new URL('./mcp-server-process.ts', import.meta.url));
+export const FAKE_MCP_SERVER = join(import.meta.dirname, 'mcp-server-process.ts');
 
 export interface FakeMcpExit {
   readonly code?: number;
