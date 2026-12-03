@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
@@ -1339,6 +1339,35 @@ describe('the first request after a resume', () => {
     }
 
     expect(model.requests('compaction')).toHaveLength(1);
+  });
+
+  testWithShapes('carries an image the live session read into its media store', async ({ agent, model }) => {
+    agent.configure({ modelCapabilities: { image_in: true, video_in: false, tool_use: true, thinking: false, maxContextSize: 1_000_000 } });
+    const dir = await mkdtemp(join(tmpdir(), 'resume-media-'));
+    try {
+      const image = join(dir, 'pixel.png');
+      await writeFile(image, Buffer.from(ONE_PIXEL_PNG_BASE64, 'base64'));
+      model.script(call('ReadMediaFile', { path: image }), say('I see the pixel.'));
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'Look at the pixel.' }] });
+      await agent.untilTurnEnd();
+      expect(model.requests('main').at(-1)?.rawBody).toContain('"type":"image_url"');
+
+      agent.skipResumeCheck('the test resumes from the wire itself, so the last request already comes from the resumed session');
+      const resumed = await agent.resumeFromWire();
+      try {
+        model.script(say('Still the pixel.'));
+        await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Look again.' }] });
+        await resumed.untilTurnEnd();
+      } finally {
+        await resumed.dispose();
+      }
+
+      const afterResume = model.requests('main').at(-1)!;
+      expect(afterResume.rawBody).toContain('"type":"image_url"');
+      expect(afterResume.rawBody).not.toContain('no longer available');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   testWithModel('reports how much of the prompt cache it reads, once per resume', async ({ model }) => {

@@ -2174,6 +2174,7 @@ export class AgentTestContext {
     const resumed = createTestAgent(
       { autoConfigure: false, cwd: this.cwd, model: this.options.model },
       ...this.serviceOverrides,
+      appService(IFileSystemStorageService, this.get(IFileSystemStorageService)),
       configServices(() => configSnapshot),
       wireRecordPersistenceServices(new InMemoryWireRecordPersistence(withMetadata(records))),
     );
