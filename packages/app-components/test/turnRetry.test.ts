@@ -60,6 +60,8 @@ const ratingBinding: SessionRatingBinding = {
 
 let app: App | null = null;
 let host: HTMLDivElement;
+let mountedProps: { turns: ChatTurn[]; sessionId: string; working: boolean; turnRetry: ChatTurnRetry | null } | null =
+  null;
 
 function mount(turnRetry: ChatTurnRetry | null, locale: 'zh' | 'en' = 'zh', working = true): void {
   const props = reactive({
@@ -68,6 +70,7 @@ function mount(turnRetry: ChatTurnRetry | null, locale: 'zh' | 'en' = 'zh', work
     working,
     turnRetry,
   });
+  mountedProps = props;
   app = createApp({
     setup() {
       provide(SessionRatingKey, ratingBinding);
@@ -94,7 +97,7 @@ async function hoverRetry(): Promise<string> {
   await vi.advanceTimersByTimeAsync(160);
   await nextTick();
   const bubble = document.querySelector<HTMLElement>('.ui-tip__bubble');
-  expect(bubble?.style.getPropertyValue('--tip-lines')).toBe('4');
+  expect(bubble?.style.getPropertyValue('--tip-lines')).toBe('8');
   return bubble?.textContent ?? '';
 }
 
@@ -119,6 +122,7 @@ beforeEach(() => {
 afterEach(() => {
   app?.unmount();
   app = null;
+  mountedProps = null;
   host.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -248,6 +252,40 @@ describe('ChatPane retry indicator', () => {
     expect(renderedRetry()).toEqual({ label: 'Retrying (2/10) · Sending…', reason: '429 · slow down' });
   });
 
+  it('counts down the retry delay each second without resetting on identical prop updates', async () => {
+    const retry: ChatTurnRetry = {
+      nextAttempt: 2,
+      maxAttempts: 10,
+      delayMs: 8000,
+      statusCode: 529,
+      errorName: 'overloaded',
+      errorMessage: 'Overloaded',
+    };
+    mount(retry);
+    await nextTick();
+    expect(renderedRetry().label).toBe('正在重试（2/10） · 8s');
+
+    await vi.advanceTimersByTimeAsync(2000);
+    await nextTick();
+    expect(renderedRetry().label).toBe('正在重试（2/10） · 6s');
+
+    if (mountedProps) mountedProps.turnRetry = { ...retry };
+    await nextTick();
+    expect(renderedRetry().label).toBe('正在重试（2/10） · 6s');
+
+    await vi.advanceTimersByTimeAsync(6000);
+    await nextTick();
+    expect(renderedRetry().label).toBe('正在重试（2/10） · 正在重新请求…');
+
+    await vi.advanceTimersByTimeAsync(5000);
+    await nextTick();
+    expect(renderedRetry().label).toBe('正在重试（2/10） · 正在重新请求…');
+
+    if (mountedProps) mountedProps.turnRetry = { ...retry, nextAttempt: 3, delayMs: 4000 };
+    await nextTick();
+    expect(renderedRetry().label).toBe('正在重试（3/10） · 4s');
+  });
+
   it('does not show the retry reason or tooltip once the turn is no longer working', async () => {
     mount({ nextAttempt: 2, maxAttempts: 10, delayMs: 4000, statusCode: 429, errorName: 'rate_limit' }, 'zh', false);
     await nextTick();
@@ -299,6 +337,17 @@ describe('cleanRetryErrorMessage', () => {
     expect(cleanRetryErrorMessage('4290 tokens in prompt', 429)).toBe('4290 tokens in prompt');
     expect(cleanRetryErrorMessage('', 500)).toBe('');
     expect(cleanRetryErrorMessage(undefined, 500)).toBe('');
+  });
+
+  it('preserves bracketed provider diagnostics while stripping internal wrapper tags', () => {
+    const base = { nextAttempt: 2, maxAttempts: 10, delayMs: 1000 };
+    expect(retryRawReason({ ...base, statusCode: 429, errorMessage: '[rate limited]' })).toBe('429 · [rate limited]');
+    expect(retryRawReason({ ...base, errorMessage: '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed' })).toBe(
+      '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed',
+    );
+    expect(cleanRetryErrorMessage('[provider.rate_limit] [retry] [SSL: CERTIFICATE_VERIFY_FAILED] bad cert')).toBe(
+      '[SSL: CERTIFICATE_VERIFY_FAILED] bad cert',
+    );
   });
 
   it('falls back to generic error metadata and localized no-detail text in tooltips', () => {

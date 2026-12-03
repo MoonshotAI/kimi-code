@@ -20,7 +20,7 @@ function stripRetryPrefixes(text: string, statusCode?: number): string {
   const statusPrefix =
     statusCode === undefined ? null : new RegExp(`^(?:HTTP\\s+)?${statusCode}(?:\\s*[:\\-–—]\\s*|\\s+|$)`, 'i');
   for (;;) {
-    let next = out.replace(/^\[[^\]]+\]\s*/, '').replace(/^APIStatusError\s*:?\s*/i, '');
+    let next = out.replace(/^\[(?:provider\.[a-z0-9_.-]+|retry)\]\s*/i, '').replace(/^APIStatusError\s*:?\s*/i, '');
     if (statusPrefix !== null) next = next.replace(statusPrefix, '');
     if (next === out) break;
     out = next;

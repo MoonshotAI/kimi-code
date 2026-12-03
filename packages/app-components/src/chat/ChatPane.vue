@@ -453,15 +453,60 @@ function steerReceiptTooltip(turn: ChatTurn): string {
   return t(phase === 'injected' ? 'conversation.steerInjectedTooltip' : 'conversation.steerWaitingTooltip');
 }
 
-const isRetrying = computed(() => props.turnRetry !== null && props.turnRetry !== undefined);
-const retryReason = computed(() => (props.turnRetry ? retryRawReason(props.turnRetry) : ''));
-const retryTooltip = computed(() =>
-  showWorking.value && !isCompacting.value && props.turnRetry ? retryTooltipText(props.turnRetry, t) : '',
+const activeRetry = computed(() => (showWorking.value && !isCompacting.value ? (props.turnRetry ?? null) : null));
+const isRetrying = computed(() => activeRetry.value !== null);
+const retryNow = ref(0);
+let retryDeadline = 0;
+let retryCountdownTimer: ReturnType<typeof setInterval> | null = null;
+
+function clearRetryCountdown(): void {
+  if (retryCountdownTimer !== null) {
+    clearInterval(retryCountdownTimer);
+    retryCountdownTimer = null;
+  }
+}
+
+watch(
+  () => {
+    const retry = activeRetry.value;
+    if (!retry) return null;
+    return [
+      retry.nextAttempt,
+      retry.maxAttempts,
+      retry.delayMs ?? '',
+      retry.statusCode ?? '',
+      retry.errorName ?? '',
+      retry.errorMessage ?? '',
+    ].join(':');
+  },
+  (key) => {
+    clearRetryCountdown();
+    retryDeadline = 0;
+    const retry = activeRetry.value;
+    if (key === null || !retry || retry.delayMs === undefined || retry.delayMs <= 0) return;
+    const start = Date.now();
+    retryNow.value = start;
+    retryDeadline = start + retry.delayMs;
+    retryCountdownTimer = setInterval(() => {
+      retryNow.value = Date.now();
+      if (retryNow.value >= retryDeadline) clearRetryCountdown();
+    }, 1000);
+  },
+  { immediate: true },
 );
+onUnmounted(clearRetryCountdown);
+
+const displayRetry = computed<ChatTurnRetry | null>(() => {
+  const retry = activeRetry.value;
+  if (!retry || retry.delayMs === undefined || retry.delayMs <= 0 || retryDeadline === 0) return retry;
+  return { ...retry, delayMs: Math.max(0, retryDeadline - retryNow.value) };
+});
+const retryReason = computed(() => (displayRetry.value ? retryRawReason(displayRetry.value) : ''));
+const retryTooltip = computed(() => (displayRetry.value ? retryTooltipText(displayRetry.value, t) : ''));
 
 const workingLabel = computed(() => {
-  const retry = props.turnRetry;
-  if (retry !== null && retry !== undefined) {
+  const retry = displayRetry.value;
+  if (retry !== null) {
     const base = t('conversation.workingRetry', { n: retry.nextAttempt, max: retry.maxAttempts });
     const delay = retryDelayLabel(retry, t);
     return delay === null ? base : `${base} · ${delay}`;
@@ -1752,7 +1797,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       class="sending-placeholder"
       :class="{ 'sending-placeholder--retry': showWorking && isRetrying }"
     >
-      <Tooltip :text="retryTooltip" :max-lines="4">
+      <Tooltip :text="retryTooltip" :max-lines="8">
         <WorkingIndicator
           :label="isCompacting ? t('conversation.compacting') : showWorking ? workingLabel : ''"
           :idle="!showWorking && !isCompacting"
