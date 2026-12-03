@@ -271,20 +271,27 @@ export function createAnthropicFormat(): ProtocolFormat<AnthropicRawStreamEvent>
               id: block.id ?? randomUUID(),
               name: block.name ?? '',
               arguments: '',
+              blockIndex: index,
               _streamIndex: index,
             });
             return;
           }
           if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking) {
-            sink.onDelta({ type: 'think', think: block.thinking });
+            sink.onDelta({ type: 'think', think: block.thinking, blockIndex: index });
             return;
           }
           if (block.type === 'redacted_thinking' && typeof block.data === 'string' && block.data) {
-            sink.onDelta({ type: 'think', think: '', encrypted: block.data });
+            sink.onDelta({
+              type: 'think',
+              think: '',
+              encrypted: block.data,
+              redacted: true,
+              blockIndex: index,
+            });
             return;
           }
           if (block.type === 'text' && typeof block.text === 'string' && block.text) {
-            sink.onDelta({ type: 'text', text: block.text });
+            sink.onDelta({ type: 'text', text: block.text, blockIndex: index });
           }
           return;
         }
@@ -292,19 +299,24 @@ export function createAnthropicFormat(): ProtocolFormat<AnthropicRawStreamEvent>
           const delta = chunk.delta;
           const index = chunk.index ?? 0;
           if (delta.type === 'text_delta' && delta.text) {
-            sink.onDelta({ type: 'text', text: delta.text });
+            sink.onDelta({ type: 'text', text: delta.text, blockIndex: index });
             return;
           }
           if (delta.type === 'thinking_delta' && delta.thinking) {
-            sink.onDelta({ type: 'think', think: delta.thinking });
+            sink.onDelta({ type: 'think', think: delta.thinking, blockIndex: index });
             return;
           }
           if (delta.type === 'input_json_delta' && delta.partial_json) {
-            sink.onDelta({ type: 'tool_call_part', argumentsPart: delta.partial_json, index });
+            sink.onDelta({
+              type: 'tool_call_part',
+              argumentsPart: delta.partial_json,
+              index,
+              blockIndex: index,
+            });
             return;
           }
           if (delta.type === 'signature_delta' && delta.signature) {
-            sink.onDelta({ type: 'think', think: '', encrypted: delta.signature });
+            sink.onDelta({ type: 'think', think: '', encrypted: delta.signature, blockIndex: index });
           }
           return;
         }

@@ -18,15 +18,18 @@ export interface TextPart {
   type: 'text';
   text: string;
   meta?: TextPartMeta;
+  blockIndex?: number;
 }
 
 export interface ThinkPart {
   type: 'think';
   think: string;
   encrypted?: string;
+  redacted?: true;
   detailsIndex?: number;
   hidden?: boolean;
   reasoningKey?: string;
+  blockIndex?: number;
 }
 
 export interface ImageDimensions {
@@ -52,23 +55,27 @@ export interface ImageURLPart {
     detail?: string;
   };
   omitted?: MediaPlaceholderReason;
+  blockIndex?: number;
 }
 
 export interface AudioURLPart {
   type: 'audio_url';
   audioUrl: { url: string; id?: string };
   omitted?: MediaPlaceholderReason;
+  blockIndex?: number;
 }
 
 export interface VideoURLPart {
   type: 'video_url';
   videoUrl: { url: string; id?: string; name?: string };
   omitted?: MediaPlaceholderReason;
+  blockIndex?: number;
 }
 
 export interface DocumentURLPart {
   type: 'document_url';
   documentUrl: { url: string; mimeType: string; id?: string; name?: string };
+  blockIndex?: number;
 }
 
 export type ContentPart =
@@ -86,6 +93,7 @@ export interface ToolCall {
   arguments: string | null;
   extras?: Record<string, unknown>;
   rawId?: string;
+  blockIndex?: number;
   _streamIndex?: number | string;
 }
 
@@ -93,6 +101,7 @@ export interface ToolCallPart {
   type: 'tool_call_part';
   argumentsPart: string | null;
   index?: number | string;
+  blockIndex?: number;
 }
 
 export type StreamedMessagePart = ContentPart | ToolCall | ToolCallPart;
@@ -157,6 +166,16 @@ export function isToolCallPart(part: StreamedMessagePart): part is ToolCallPart 
 }
 
 export function mergeInPlace(target: StreamedMessagePart, source: StreamedMessagePart): boolean {
+  if (
+    target.type !== 'tool_call_part' &&
+    source.type !== 'tool_call_part' &&
+    target.blockIndex !== undefined &&
+    source.blockIndex !== undefined &&
+    target.blockIndex !== source.blockIndex
+  ) {
+    return false;
+  }
+
   if (target.type === 'text' && source.type === 'text') {
     if (
       target.meta?.['thought_signature_b64'] !== undefined ||
@@ -292,6 +311,7 @@ export function createMessageAccumulator(): MessageAccumulator {
           arguments: pending.arguments,
           extras: pending.extras,
           rawId: pending.rawId,
+          blockIndex: pending.blockIndex,
         });
         if (pending._streamIndex !== undefined) {
           toolCallIndexMap.set(pending._streamIndex, ordinal);

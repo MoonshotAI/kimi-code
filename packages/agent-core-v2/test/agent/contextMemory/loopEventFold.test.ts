@@ -144,6 +144,43 @@ describe('loop-event fold parity', () => {
     expect(folded).toEqual(baseline);
   });
 
+  it('keeps block indexes on content parts and tool calls', () => {
+    const folded = foldAll(
+      [],
+      [
+        { type: 'step.begin', uuid: 's1' },
+        {
+          type: 'content.part',
+          stepUuid: 's1',
+          part: { type: 'think', think: 'first', encrypted: 'signature-1', blockIndex: 0 },
+        },
+        {
+          type: 'tool.call',
+          stepUuid: 's1',
+          toolCallId: 'c1',
+          name: 'Bash',
+          args: {},
+          blockIndex: 1,
+        },
+        {
+          type: 'content.part',
+          stepUuid: 's1',
+          part: { type: 'think', think: 'second', encrypted: 'signature-2', blockIndex: 2 },
+        },
+        { type: 'tool.result', toolCallId: 'c1', result: { output: 'ok' } },
+        { type: 'step.end', uuid: 's1' },
+      ],
+    );
+
+    expect(folded[0]?.content).toEqual([
+      { type: 'think', think: 'first', encrypted: 'signature-1', blockIndex: 0 },
+      { type: 'think', think: 'second', encrypted: 'signature-2', blockIndex: 2 },
+    ]);
+    expect(folded[0]?.toolCalls).toEqual([
+      { type: 'function', id: 'c1', name: 'Bash', arguments: '{}', blockIndex: 1 },
+    ]);
+  });
+
   it('rebuilds tool call arguments byte-for-byte from argsRaw', () => {
     const raw = '{ "q":  "moon", "limit": 1e3, "big": 9007199254740993, "esc": "\\u0041", "q": "dup" }';
     const folded = foldAll([], [

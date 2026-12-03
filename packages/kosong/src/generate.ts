@@ -327,6 +327,7 @@ function flushPart(
       name: part.name,
       arguments: part.arguments,
       extras: part.extras,
+      blockIndex: part.blockIndex,
     };
     const ordinal = message.toolCalls.length;
     message.toolCalls.push(stored as ToolCall);

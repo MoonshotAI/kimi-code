@@ -64,6 +64,7 @@ interface V2LoopEvent {
   name?: string;
   args?: unknown;
   extras?: Record<string, unknown>;
+  blockIndex?: number;
   result?: { output?: unknown; isError?: boolean; note?: string };
   finishReason?: string;
   usage?: TokenUsage;
@@ -397,6 +398,7 @@ export function foldV2WireRecords(records: readonly V2WireRecord[]): FoldedV2Age
           name: typeof event.name === 'string' ? event.name : '',
           arguments: event.args === undefined ? null : JSON.stringify(event.args),
           ...(event.extras !== undefined ? { extras: event.extras } : {}),
+          ...(event.blockIndex !== undefined ? { blockIndex: event.blockIndex } : {}),
         };
         (messages[openIndex] as V2ContextMessage).toolCalls?.push(call);
         pending.add(event.toolCallId);

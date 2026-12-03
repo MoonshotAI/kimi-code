@@ -383,4 +383,34 @@ describe('LLM request settlement', () => {
       outcome: { type: 'aborted' },
     });
   });
+
+  it('preserves block order across interleaved thinking and tool calls', () => {
+    const message = accumulatedMessage([
+      { type: 'think', think: 'first', encrypted: 'signature-1', blockIndex: 0 },
+      { type: 'function', id: 'call_1', name: 'one', arguments: '{}', blockIndex: 1 },
+      { type: 'think', think: 'second', encrypted: 'signature-2', blockIndex: 2 },
+      { type: 'function', id: 'call_2', name: 'two', arguments: '{}', blockIndex: 3 },
+    ]);
+
+    expect(message.content).toEqual([
+      { type: 'think', think: 'first', encrypted: 'signature-1', blockIndex: 0 },
+      { type: 'think', think: 'second', encrypted: 'signature-2', blockIndex: 2 },
+    ]);
+    expect(message.toolCalls).toEqual([
+      { type: 'function', id: 'call_1', name: 'one', arguments: '{}', blockIndex: 1 },
+      { type: 'function', id: 'call_2', name: 'two', arguments: '{}', blockIndex: 3 },
+    ]);
+  });
+
+  it('keeps adjacent content blocks separate when their block indexes differ', () => {
+    const message = accumulatedMessage([
+      { type: 'text', text: 'first', blockIndex: 0 },
+      { type: 'text', text: 'second', blockIndex: 1 },
+    ]);
+
+    expect(message.content).toEqual([
+      { type: 'text', text: 'first', blockIndex: 0 },
+      { type: 'text', text: 'second', blockIndex: 1 },
+    ]);
+  });
 });

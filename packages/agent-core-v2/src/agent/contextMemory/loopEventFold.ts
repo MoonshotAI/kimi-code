@@ -66,6 +66,7 @@ export type LoopRecordedEvent =
       readonly args?: unknown;
       readonly argsRaw?: string;
       readonly extras?: Record<string, unknown>;
+      readonly blockIndex?: number;
       readonly display?: ToolInputDisplay;
       readonly uuid?: string;
       readonly turnId?: string;
@@ -198,6 +199,7 @@ function createLoopEventFoldWithState(
             arguments:
               event.argsRaw ?? (event.args === undefined ? null : JSON.stringify(event.args)),
             ...(event.extras !== undefined ? { extras: event.extras } : {}),
+            ...(event.blockIndex !== undefined ? { blockIndex: event.blockIndex } : {}),
           };
           sink.appendOpenToolCall(call, event.display);
           pending.set(event.toolCallId, event.name);

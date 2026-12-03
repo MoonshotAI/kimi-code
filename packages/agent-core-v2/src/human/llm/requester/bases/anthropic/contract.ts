@@ -24,6 +24,11 @@ export type AnthropicWireContentBlock =
       cache_control?: { type: 'ephemeral' };
     }
   | {
+      type: 'redacted_thinking';
+      data: string;
+      cache_control?: { type: 'ephemeral' };
+    }
+  | {
       type: 'tool_use';
       id: string;
       name: string;

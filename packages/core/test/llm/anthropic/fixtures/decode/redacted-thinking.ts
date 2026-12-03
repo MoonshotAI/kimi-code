@@ -9,7 +9,7 @@ export default {
   }],
   expected: [{
     type: 'part',
-    part: { type: 'think', think: '', encrypted: 'encrypted-1' },
+    part: { type: 'think', think: '', encrypted: 'encrypted-1', redacted: true, blockIndex: 0 },
   }],
   replay: {
     response: {

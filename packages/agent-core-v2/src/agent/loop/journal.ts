@@ -448,6 +448,7 @@ export class LoopJournal {
           name: event.toolCall.name,
           ...toolArguments(assistant, event.toolCall.id),
           extras: event.toolCall.extras,
+          blockIndex: event.toolCall.blockIndex,
           display: event.display as ToolInputDisplay | undefined,
         });
         return;
@@ -591,6 +592,7 @@ export class LoopJournal {
           name: toolCall?.name ?? toolCallId,
           ...toolArguments(assistant, toolCallId),
           extras: toolCall?.extras,
+          blockIndex: toolCall?.blockIndex,
         });
       }
       this.appendContextMessage(entry);

@@ -430,6 +430,7 @@ class WireReplayFoldState {
           arguments:
             event.argsRaw ?? (event.args === undefined ? null : JSON.stringify(event.args)),
           extras: event.extras,
+          blockIndex: event.blockIndex,
         });
         if (event.display !== undefined) {
           openStep.toolCallDisplays ??= {};

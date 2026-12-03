@@ -48,9 +48,12 @@ export default {
         raw: startUsage,
       },
     },
-    { type: 'part', part: { type: 'think', think: 'reason' } },
-    { type: 'part', part: { type: 'think', think: '', encrypted: 'signature-1' } },
-    { type: 'part', part: { type: 'text', text: 'Hello' } },
+    { type: 'part', part: { type: 'think', think: 'reason', blockIndex: 0 } },
+    {
+      type: 'part',
+      part: { type: 'think', think: '', encrypted: 'signature-1', blockIndex: 0 },
+    },
+    { type: 'part', part: { type: 'text', text: 'Hello', blockIndex: 1 } },
     { type: 'usage', usage: { output: 3, raw: { output_tokens: 3 } } },
     { type: 'finish', finish: { finishReason: 'completed', rawFinishReason: 'end_turn' } },
   ],
@@ -66,9 +69,12 @@ export default {
     },
     expected: [
       { type: 'messageId', messageId: 'msg-1' },
-      { type: 'part', part: { type: 'think', think: 'reason' } },
-      { type: 'part', part: { type: 'think', think: '', encrypted: 'signature-1' } },
-      { type: 'part', part: { type: 'text', text: 'Hello' } },
+      { type: 'part', part: { type: 'think', think: 'reason', blockIndex: 0 } },
+      {
+        type: 'part',
+        part: { type: 'think', think: '', encrypted: 'signature-1', blockIndex: 0 },
+      },
+      { type: 'part', part: { type: 'text', text: 'Hello', blockIndex: 1 } },
       {
         type: 'usage',
         usage: {

@@ -520,6 +520,104 @@ function toolResultToBlock(toolCallId: string, content: ContentPart[]): ToolResu
     content: blocks,
   } as ToolResultBlockParam;
 }
+function appendContentPart(part: ContentPart, model: string, blocks: ContentBlockParam[]): void {
+  if (part.type === 'text') {
+    blocks.push({ type: 'text', text: part.text } satisfies TextBlockParam);
+  } else if (part.type === 'image_url') {
+    blocks.push(imageUrlPartToAnthropic(part.imageUrl.url) as unknown as ContentBlockParam);
+  } else if (part.type === 'think') {
+    // ThinkPart -> ThinkingBlockParam.
+    //
+    // Signed: emit the block with its signature. api.anthropic.com requires a
+    // valid signature and always supplies one, so Anthropic-sourced history
+    // always takes this branch.
+    //
+    // Unsigned: still PRESERVE the thinking, emitted *without* a `signature`
+    // field. Anthropic-compatible backends (e.g. Kimi) stream thinking with
+    // no signature_delta, yet reject a tool-call turn whose thinking is gone
+    // ("thinking is enabled but reasoning_content is missing"). Dropping it
+    // here is what broke multi-step tool use on those backends. Claude
+    // models reject unsigned thinking blocks, so those are only preserved
+    // for non-Claude Anthropic-compatible models.
+    if (part.redacted === true && part.encrypted !== undefined) {
+      blocks.push({
+        type: 'redacted_thinking',
+        data: part.encrypted,
+      } as unknown as ContentBlockParam);
+    } else if (part.encrypted !== undefined) {
+      blocks.push({
+        type: 'thinking',
+        thinking: part.think,
+        signature: part.encrypted,
+      } satisfies ThinkingBlockParam);
+    } else if (shouldPreserveUnsignedThinking(model)) {
+      blocks.push({ type: 'thinking', thinking: part.think } as unknown as ThinkingBlockParam);
+    }
+  } else if (part.type === 'video_url') {
+    blocks.push(videoUrlPartToAnthropic(part.videoUrl.url) as unknown as ContentBlockParam);
+  } else if (part.type === 'document_url') {
+    blocks.push(
+      documentUrlPartToAnthropic(
+        part.documentUrl.url,
+        part.documentUrl.mimeType,
+      ) as unknown as ContentBlockParam,
+    );
+  } else if (part.type === 'audio_url') {
+    const placeholder = OMITTED_MEDIA_PLACEHOLDER[part.type];
+    const last = blocks.at(-1);
+    if (!(last?.type === 'text' && last.text === placeholder)) {
+      blocks.push({ type: 'text', text: placeholder } satisfies TextBlockParam);
+    }
+  }
+}
+
+function toolCallToBlock(tc: ToolCall): ToolUseBlockParam {
+  let toolInput: Record<string, unknown> = {};
+  if (tc.arguments) {
+    try {
+      const parsed: unknown = JSON.parse(tc.arguments);
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+        toolInput = parsed as Record<string, unknown>;
+      } else {
+        throw new ChatProviderError('Tool call arguments must be a JSON object.', undefined, false);
+      }
+    } catch (error) {
+      if (error instanceof ChatProviderError) throw error;
+      throw new ChatProviderError('Tool call arguments must be valid JSON.', undefined, false);
+    }
+  }
+  return {
+    type: 'tool_use',
+    id: tc.id,
+    name: tc.name,
+    input: toolInput,
+  } satisfies ToolUseBlockParam;
+}
+
+function orderedAssistantBlocks(
+  message: Message,
+  model: string,
+): ContentBlockParam[] | undefined {
+  if (message.toolCalls.length === 0) return undefined;
+  if (
+    !message.content.every((part) => typeof part.blockIndex === 'number') ||
+    !message.toolCalls.every((call) => typeof call.blockIndex === 'number')
+  ) {
+    return undefined;
+  }
+  const ordered: { blockIndex: number; blocks: ContentBlockParam[] }[] = [];
+  for (const part of message.content) {
+    const blocks: ContentBlockParam[] = [];
+    appendContentPart(part, model, blocks);
+    if (blocks.length > 0) ordered.push({ blockIndex: part.blockIndex!, blocks });
+  }
+  for (const toolCall of message.toolCalls) {
+    ordered.push({ blockIndex: toolCall.blockIndex!, blocks: [toolCallToBlock(toolCall)] });
+  }
+  ordered.sort((left, right) => left.blockIndex - right.blockIndex);
+  return ordered.flatMap((entry) => entry.blocks);
+}
+
 function convertMessage(message: Message, model: string): MessageParam {
   const role = message.role;
 
@@ -546,79 +644,20 @@ function convertMessage(message: Message, model: string): MessageParam {
 
   // user or assistant
   const blocks: ContentBlockParam[] = [];
+  const ordered = role === 'assistant' ? orderedAssistantBlocks(message, model) : undefined;
+  if (ordered !== undefined) {
+    blocks.push(...ordered);
+    return { role, content: blocks };
+  }
+
   for (const part of message.content) {
-    if (part.type === 'text') {
-      blocks.push({ type: 'text', text: part.text } satisfies TextBlockParam);
-    } else if (part.type === 'image_url') {
-      blocks.push(imageUrlPartToAnthropic(part.imageUrl.url) as unknown as ContentBlockParam);
-    } else if (part.type === 'think') {
-      // ThinkPart -> ThinkingBlockParam.
-      //
-      // Signed: emit the block with its signature. api.anthropic.com requires a
-      // valid signature and always supplies one, so Anthropic-sourced history
-      // always takes this branch.
-      //
-      // Unsigned: still PRESERVE the thinking, emitted *without* a `signature`
-      // field. Anthropic-compatible backends (e.g. Kimi) stream thinking with
-      // no signature_delta, yet reject a tool-call turn whose thinking is gone
-      // ("thinking is enabled but reasoning_content is missing"). Dropping it
-      // here is what broke multi-step tool use on those backends. Claude
-      // models reject unsigned thinking blocks, so those are only preserved
-      // for non-Claude Anthropic-compatible models.
-      if (part.encrypted !== undefined) {
-        blocks.push({
-          type: 'thinking',
-          thinking: part.think,
-          signature: part.encrypted,
-        } satisfies ThinkingBlockParam);
-      } else if (shouldPreserveUnsignedThinking(model)) {
-        blocks.push({ type: 'thinking', thinking: part.think } as unknown as ThinkingBlockParam);
-      }
-    } else if (part.type === 'video_url') {
-      blocks.push(videoUrlPartToAnthropic(part.videoUrl.url) as unknown as ContentBlockParam);
-    } else if (part.type === 'document_url') {
-      blocks.push(
-        documentUrlPartToAnthropic(
-          part.documentUrl.url,
-          part.documentUrl.mimeType,
-        ) as unknown as ContentBlockParam,
-      );
-    } else if (part.type === 'audio_url') {
-      const placeholder = OMITTED_MEDIA_PLACEHOLDER[part.type];
-      const last = blocks.at(-1);
-      if (!(last?.type === 'text' && last.text === placeholder)) {
-        blocks.push({ type: 'text', text: placeholder } satisfies TextBlockParam);
-      }
-    }
+    appendContentPart(part, model, blocks);
   }
 
   // Tool calls -> ToolUseBlockParam
   if (message.toolCalls.length > 0) {
     for (const tc of message.toolCalls) {
-      let toolInput: Record<string, unknown> = {};
-      if (tc.arguments) {
-        try {
-          const parsed: unknown = JSON.parse(tc.arguments);
-          if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-            toolInput = parsed as Record<string, unknown>;
-          } else {
-            throw new ChatProviderError(
-              'Tool call arguments must be a JSON object.',
-              undefined,
-              false,
-            );
-          }
-        } catch (error) {
-          if (error instanceof ChatProviderError) throw error;
-          throw new ChatProviderError('Tool call arguments must be valid JSON.', undefined, false);
-        }
-      }
-      blocks.push({
-        type: 'tool_use',
-        id: tc.id,
-        name: tc.name,
-        input: toolInput,
-      } satisfies ToolUseBlockParam);
+      blocks.push(toolCallToBlock(tc));
     }
   }
 
@@ -781,25 +820,36 @@ class AnthropicStreamedMessage implements StreamedMessage {
     this._captureStopReason(response.stop_reason);
 
     const parts: StreamedMessagePart[] = [];
-    for (const block of response.content) {
+    for (const [blockIndex, block] of response.content.entries()) {
       switch (block.type) {
         case 'text':
           if (block.text !== undefined) {
-            parts.push({ type: 'text', text: block.text });
+            parts.push({ type: 'text', text: block.text, blockIndex });
           }
           break;
         case 'thinking':
           parts.push(
             block.signature !== undefined
-              ? { type: 'think' as const, think: block.thinking ?? '', encrypted: block.signature }
-              : { type: 'think' as const, think: block.thinking ?? '' },
+              ? {
+                  type: 'think' as const,
+                  think: block.thinking ?? '',
+                  encrypted: block.signature,
+                  blockIndex,
+                }
+              : { type: 'think' as const, think: block.thinking ?? '', blockIndex },
           );
           break;
         case 'redacted_thinking':
           parts.push(
             block.data !== undefined
-              ? { type: 'think' as const, think: '', encrypted: block.data }
-              : { type: 'think' as const, think: '' },
+              ? {
+                  type: 'think' as const,
+                  think: '',
+                  encrypted: block.data,
+                  redacted: true,
+                  blockIndex,
+                }
+              : { type: 'think' as const, think: '', blockIndex },
           );
           break;
         case 'tool_use':
@@ -808,6 +858,7 @@ class AnthropicStreamedMessage implements StreamedMessage {
             id: block.id ?? randomUUID(),
             name: block.name ?? '',
             arguments: block.input !== undefined ? JSON.stringify(block.input) : null,
+            blockIndex,
           } satisfies ToolCall);
           break;
       }
@@ -843,16 +894,18 @@ class AnthropicStreamedMessage implements StreamedMessage {
           // eslint-disable-next-line typescript-eslint/switch-exhaustiveness-check
           switch (block.type) {
             case 'text':
-              yield { type: 'text', text: block.text };
+              yield { type: 'text', text: block.text, blockIndex };
               break;
             case 'thinking':
-              yield { type: 'think', think: block.thinking ?? '' };
+              yield { type: 'think', think: block.thinking ?? '', blockIndex };
               break;
             case 'redacted_thinking':
               yield {
                 type: 'think',
                 think: '',
                 encrypted: (block as unknown as { data: string }).data,
+                redacted: true,
+                blockIndex,
               };
               break;
             case 'tool_use':
@@ -862,6 +915,7 @@ class AnthropicStreamedMessage implements StreamedMessage {
                 id: block.id,
                 name: block.name,
                 arguments: '',
+                blockIndex,
                 // Carry the Anthropic block index so parallel tool_use
                 // blocks' interleaved input_json_delta chunks can be routed
                 // to the correct ToolCall by the generate loop.
@@ -876,15 +930,16 @@ class AnthropicStreamedMessage implements StreamedMessage {
           // eslint-disable-next-line typescript-eslint/switch-exhaustiveness-check
           switch (delta.type) {
             case 'text_delta':
-              yield { type: 'text', text: delta.text };
+              yield { type: 'text', text: delta.text, blockIndex };
               break;
             case 'thinking_delta':
-              yield { type: 'think', think: delta.thinking ?? '' };
+              yield { type: 'think', think: delta.thinking ?? '', blockIndex };
               break;
             case 'input_json_delta':
               yield {
                 type: 'tool_call_part',
                 argumentsPart: delta.partial_json,
+                blockIndex,
                 // Carry the Anthropic block index so this delta is routed
                 // to the matching ToolCall (parallel tool_use support).
                 index: blockIndex,
@@ -895,6 +950,7 @@ class AnthropicStreamedMessage implements StreamedMessage {
                 type: 'think',
                 think: '',
                 encrypted: delta.signature,
+                blockIndex,
               };
               break;
           }

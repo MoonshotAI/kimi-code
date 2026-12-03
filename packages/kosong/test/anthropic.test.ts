@@ -2925,7 +2925,7 @@ describe('AnthropicChatProvider', () => {
         parts.push(part);
       }
 
-      expect(parts).toEqual([{ type: 'text', text: 'Hello world' }]);
+      expect(parts).toEqual([{ type: 'text', text: 'Hello world', blockIndex: 0 }]);
       expect(stream.id).toBe('msg_123');
       expect(stream.usage).toEqual({
         inputOther: 10,
@@ -2959,13 +2959,14 @@ describe('AnthropicChatProvider', () => {
       }
 
       expect(parts).toEqual([
-        { type: 'think', think: 'Let me think...', encrypted: 'sig_abc' },
-        { type: 'text', text: 'The answer is 4.' },
+        { type: 'think', think: 'Let me think...', encrypted: 'sig_abc', blockIndex: 0 },
+        { type: 'text', text: 'The answer is 4.', blockIndex: 1 },
         {
           type: 'function',
           id: 'tool_1',
           name: 'add',
           arguments: '{"a":2,"b":3}',
+          blockIndex: 2,
         },
       ]);
       expect(stream.usage).toEqual({
@@ -3006,9 +3007,9 @@ describe('AnthropicChatProvider', () => {
       const parts = await collectParts(result);
 
       expect(parts).toEqual([
-        { type: 'text', text: '' },
-        { type: 'text', text: 'Hello' },
-        { type: 'text', text: ' world' },
+        { type: 'text', text: '', blockIndex: 0 },
+        { type: 'text', text: 'Hello', blockIndex: 0 },
+        { type: 'text', text: ' world', blockIndex: 0 },
       ]);
       expect(result.id).toBe('msg_stream_001');
       expect(result.usage).toEqual({
@@ -3067,12 +3068,12 @@ describe('AnthropicChatProvider', () => {
       const parts = await collectParts(result);
 
       expect(parts).toEqual([
-        { type: 'think', think: '' },
-        { type: 'think', think: 'Let me think' },
-        { type: 'think', think: ' about this' },
-        { type: 'think', think: '', encrypted: 'sig_xyz' },
-        { type: 'text', text: '' },
-        { type: 'text', text: 'The answer is 4.' },
+        { type: 'think', think: '', blockIndex: 0 },
+        { type: 'think', think: 'Let me think', blockIndex: 0 },
+        { type: 'think', think: ' about this', blockIndex: 0 },
+        { type: 'think', think: '', encrypted: 'sig_xyz', blockIndex: 0 },
+        { type: 'text', text: '', blockIndex: 1 },
+        { type: 'text', text: 'The answer is 4.', blockIndex: 1 },
       ]);
       expect(result.id).toBe('msg_stream_002');
       expect(result.usage).toEqual({
@@ -3092,7 +3093,7 @@ describe('AnthropicChatProvider', () => {
         },
       ]);
 
-      expect(parts).toEqual([{ type: 'think', think: '' }]);
+      expect(parts).toEqual([{ type: 'think', think: '', blockIndex: 0 }]);
     });
 
     it('normalizes a thinking block start with no thinking field to an empty ThinkPart', async () => {
@@ -3104,7 +3105,7 @@ describe('AnthropicChatProvider', () => {
         },
       ]);
 
-      expect(parts).toEqual([{ type: 'think', think: '' }]);
+      expect(parts).toEqual([{ type: 'think', think: '', blockIndex: 0 }]);
     });
 
     it('yields tool_use start and argument deltas from stream events', async () => {
@@ -3150,17 +3151,18 @@ describe('AnthropicChatProvider', () => {
       const parts = await collectParts(result);
 
       expect(parts).toEqual([
-        { type: 'text', text: '' },
-        { type: 'text', text: "I'll add those." },
+        { type: 'text', text: '', blockIndex: 0 },
+        { type: 'text', text: "I'll add those.", blockIndex: 0 },
         {
           type: 'function',
           id: 'toolu_abc',
           name: 'add',
           arguments: '',
+          blockIndex: 1,
           _streamIndex: 1,
         },
-        { type: 'tool_call_part', argumentsPart: '{"a":', index: 1 },
-        { type: 'tool_call_part', argumentsPart: '2,"b":3}', index: 1 },
+        { type: 'tool_call_part', argumentsPart: '{"a":', index: 1, blockIndex: 1 },
+        { type: 'tool_call_part', argumentsPart: '2,"b":3}', index: 1, blockIndex: 1 },
       ]);
       expect(result.id).toBe('msg_stream_003');
     });
@@ -3232,6 +3234,7 @@ describe('AnthropicChatProvider', () => {
           id: 'toolu_a',
           name: 'tool_a',
           arguments: '',
+          blockIndex: 0,
           _streamIndex: 0,
         },
         {
@@ -3239,12 +3242,13 @@ describe('AnthropicChatProvider', () => {
           id: 'toolu_b',
           name: 'tool_b',
           arguments: '',
+          blockIndex: 1,
           _streamIndex: 1,
         },
-        { type: 'tool_call_part', argumentsPart: '{"x":', index: 0 },
-        { type: 'tool_call_part', argumentsPart: '{"y":', index: 1 },
-        { type: 'tool_call_part', argumentsPart: '1}', index: 0 },
-        { type: 'tool_call_part', argumentsPart: '2}', index: 1 },
+        { type: 'tool_call_part', argumentsPart: '{"x":', index: 0, blockIndex: 0 },
+        { type: 'tool_call_part', argumentsPart: '{"y":', index: 1, blockIndex: 1 },
+        { type: 'tool_call_part', argumentsPart: '1}', index: 0, blockIndex: 0 },
+        { type: 'tool_call_part', argumentsPart: '2}', index: 1, blockIndex: 1 },
       ]);
     });
 
@@ -3313,8 +3317,10 @@ describe('AnthropicChatProvider', () => {
       expect(message.toolCalls[0]!.id).toBe('toolu_a');
       expect(message.toolCalls[0]!.name).toBe('tool_a');
       expect(message.toolCalls[0]!.arguments).toBe('{"x":1}');
+      expect(message.toolCalls[0]!.blockIndex).toBe(0);
       expect(message.toolCalls[1]!.id).toBe('toolu_b');
       expect(message.toolCalls[1]!.name).toBe('tool_b');
+      expect(message.toolCalls[1]!.blockIndex).toBe(1);
       expect(message.toolCalls[1]!.arguments).toBe('{"y":2}');
       // _streamIndex should be stripped from stored tool calls.
       expect(
@@ -3323,6 +3329,98 @@ describe('AnthropicChatProvider', () => {
       expect(
         (message.toolCalls[1] as ToolCall & { _streamIndex?: number })._streamIndex,
       ).toBeUndefined();
+    });
+
+    it('streaming: generate() keeps interleaved thinking and tool calls in wire order', async () => {
+      const { generate } = await import('#/generate');
+
+      const provider = createStreamProvider();
+      const stream = mockStream([
+        {
+          type: 'message_start',
+          message: { id: 'msg_interleaved', usage: { input_tokens: 10 } },
+        },
+        {
+          type: 'content_block_start',
+          index: 0,
+          content_block: { type: 'thinking', thinking: 'first' },
+        },
+        {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'signature_delta', signature: 'signature-1' },
+        },
+        { type: 'content_block_stop', index: 0 },
+        {
+          type: 'content_block_start',
+          index: 1,
+          content_block: { type: 'tool_use', id: 'toolu_1', name: 'add' },
+        },
+        {
+          type: 'content_block_delta',
+          index: 1,
+          delta: { type: 'input_json_delta', partial_json: '{"a":2,"b":3}' },
+        },
+        { type: 'content_block_stop', index: 1 },
+        {
+          type: 'content_block_start',
+          index: 2,
+          content_block: { type: 'thinking', thinking: 'second' },
+        },
+        {
+          type: 'content_block_delta',
+          index: 2,
+          delta: { type: 'signature_delta', signature: 'signature-2' },
+        },
+        { type: 'content_block_stop', index: 2 },
+        {
+          type: 'content_block_start',
+          index: 3,
+          content_block: { type: 'tool_use', id: 'toolu_2', name: 'multiply' },
+        },
+        {
+          type: 'content_block_delta',
+          index: 3,
+          delta: { type: 'input_json_delta', partial_json: '{"a":2,"b":3}' },
+        },
+        { type: 'content_block_stop', index: 3 },
+        {
+          type: 'message_delta',
+          delta: { stop_reason: 'tool_use' },
+          usage: { output_tokens: 5 },
+        },
+        { type: 'message_stop' },
+      ]);
+
+      (provider as any)._client.messages.create = mock().mockResolvedValue(stream) as never;
+
+      const { message } = await generate(
+        provider,
+        '',
+        [ADD_TOOL, MUL_TOOL],
+        [{ role: 'user', content: [{ type: 'text', text: 'Run both' }], toolCalls: [] }],
+      );
+
+      expect(message.content).toEqual([
+        { type: 'think', think: 'first', encrypted: 'signature-1', blockIndex: 0 },
+        { type: 'think', think: 'second', encrypted: 'signature-2', blockIndex: 2 },
+      ]);
+      expect(message.toolCalls).toEqual([
+        {
+          type: 'function',
+          id: 'toolu_1',
+          name: 'add',
+          arguments: '{"a":2,"b":3}',
+          blockIndex: 1,
+        },
+        {
+          type: 'function',
+          id: 'toolu_2',
+          name: 'multiply',
+          arguments: '{"a":2,"b":3}',
+          blockIndex: 3,
+        },
+      ]);
     });
 
     it('converts stream errors to ChatProviderError', async () => {
@@ -3424,9 +3522,68 @@ describe('AnthropicChatProvider', () => {
       const parts = await collectParts(result);
 
       expect(parts).toEqual([
-        { type: 'think', think: '', encrypted: 'enc_data_123' },
-        { type: 'text', text: '' },
-        { type: 'text', text: 'Done.' },
+        { type: 'think', think: '', encrypted: 'enc_data_123', redacted: true, blockIndex: 0 },
+        { type: 'text', text: '', blockIndex: 1 },
+        { type: 'text', text: 'Done.', blockIndex: 1 },
+      ]);
+    });
+  });
+
+  describe('interleaved thinking history', () => {
+    it('keeps thinking blocks next to the tool calls they accompany', async () => {
+      const provider = createProvider();
+      const history: Message[] = [
+        { role: 'user', content: [{ type: 'text', text: 'go' }], toolCalls: [] },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'think', think: 'first', encrypted: 'signature-1', blockIndex: 0 },
+            { type: 'think', think: 'second', encrypted: 'signature-2', blockIndex: 2 },
+          ],
+          toolCalls: [
+            { type: 'function', id: 'call_1', name: 'one', arguments: '{}', blockIndex: 1 },
+            { type: 'function', id: 'call_2', name: 'two', arguments: '{}', blockIndex: 3 },
+          ],
+        },
+        { role: 'tool', content: [{ type: 'text', text: 'one' }], toolCallId: 'call_1', toolCalls: [] },
+        { role: 'tool', content: [{ type: 'text', text: 'two' }], toolCallId: 'call_2', toolCalls: [] },
+      ];
+
+      const body = await captureRequestBody(provider, '', [], history);
+      const messages = body['messages'] as Array<{ role: string; content: unknown[] }>;
+
+      expect(messages[1]!.content).toEqual([
+        { type: 'thinking', thinking: 'first', signature: 'signature-1' },
+        { type: 'tool_use', id: 'call_1', name: 'one', input: {} },
+        { type: 'thinking', thinking: 'second', signature: 'signature-2' },
+        { type: 'tool_use', id: 'call_2', name: 'two', input: {} },
+      ]);
+    });
+
+    it('passes redacted thinking blocks back unchanged', async () => {
+      const provider = createProvider();
+      const history: Message[] = [
+        { role: 'user', content: [{ type: 'text', text: 'go' }], toolCalls: [] },
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'think',
+              think: '',
+              encrypted: 'opaque-redacted',
+              redacted: true,
+              blockIndex: 0,
+            },
+          ],
+          toolCalls: [],
+        },
+      ];
+
+      const body = await captureRequestBody(provider, '', [], history);
+      const messages = body['messages'] as Array<{ role: string; content: unknown[] }>;
+
+      expect(messages[1]!.content).toEqual([
+        { type: 'redacted_thinking', data: 'opaque-redacted' },
       ]);
     });
   });

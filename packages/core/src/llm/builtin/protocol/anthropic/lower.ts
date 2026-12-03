@@ -2,7 +2,14 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { shake } from 'radashi';
 
 import { mediaUrlOf, providerImagePolicy } from '#/llm/protocol/kit/media';
-import type { Message, TextPart, ToolDescription } from '@moonshot-ai/core/llm/message';
+import type {
+  AssistantMessage,
+  ContentPart,
+  Message,
+  TextPart,
+  ToolCall,
+  ToolDescription,
+} from '@moonshot-ai/core/llm/message';
 import type { LlmModelSpec, LlmSampling, ResponseFormat, ThinkingEffort, ThinkingRequestOptions } from '@moonshot-ai/core/llm/request';
 import { SyntaxRequestFormatError, ThinkingConfigError } from '@moonshot-ai/core/llm/protocol/errors';
 import { withExtras } from '#/llm/protocol/kit/params';
@@ -143,6 +150,63 @@ function isEmpty(message: NativeMessage): boolean {
   return messageContent(message).length === 0;
 }
 
+function contentPartToAnthropic(
+  part: ContentPart,
+  acceptedMimes: ReadonlySet<string>,
+): NativePart | undefined {
+  if (part.type === 'think') {
+    if (part.redacted === true && part.encrypted !== undefined) {
+      return { type: 'redacted_thinking', data: part.encrypted };
+    }
+    if (part.encrypted !== undefined) {
+      return { type: 'thinking', thinking: part.think, signature: part.encrypted };
+    }
+    return { type: 'thinking', thinking: part.think };
+  }
+  if (part.type === 'text') {
+    return part.text.trim().length > 0 ? { type: 'text', text: part.text } : undefined;
+  }
+  if (part.type === 'image_url') {
+    return imageUrlPartToAnthropic(mediaUrlOf(part), acceptedMimes);
+  }
+  if (part.type === 'video_url') {
+    return videoUrlPartToAnthropic(mediaUrlOf(part));
+  }
+  return undefined;
+}
+
+function toolCallToAnthropic(toolCall: ToolCall): NativePart {
+  return {
+    type: 'tool_use',
+    id: toolCall.id,
+    name: toolCall.name,
+    input: parseToolArguments(toolCall.arguments),
+  };
+}
+
+function orderedAssistantContent(
+  message: AssistantMessage,
+  acceptedMimes: ReadonlySet<string>,
+): NativePart[] | undefined {
+  if (message.toolCalls.length === 0) return undefined;
+  if (
+    !message.content.every((part) => typeof part.blockIndex === 'number') ||
+    !message.toolCalls.every((call) => typeof call.blockIndex === 'number')
+  ) {
+    return undefined;
+  }
+  const blocks: { blockIndex: number; block: NativePart }[] = [];
+  for (const part of message.content) {
+    const block = contentPartToAnthropic(part, acceptedMimes);
+    if (block !== undefined) blocks.push({ blockIndex: part.blockIndex!, block });
+  }
+  for (const toolCall of message.toolCalls) {
+    blocks.push({ blockIndex: toolCall.blockIndex!, block: toolCallToAnthropic(toolCall) });
+  }
+  blocks.sort((left, right) => left.blockIndex - right.blockIndex);
+  return blocks.map((entry) => entry.block);
+}
+
 export function lowerMessage(
   message: Message,
   acceptedMimes: ReadonlySet<string> = DEFAULT_ACCEPTED_IMAGE_MIMES,
@@ -173,31 +237,19 @@ export function lowerMessage(
       content: blocks,
     });
   } else {
-    for (const part of message.content) {
-      if (part.type === 'think') {
-        if (part.encrypted !== undefined) {
-          content.push({ type: 'thinking', thinking: part.think, signature: part.encrypted });
-        } else {
-          content.push({ type: 'thinking', thinking: part.think });
-        }
-      } else if (part.type === 'text') {
-        if (part.text.trim().length > 0) {
-          content.push({ type: 'text', text: part.text });
-        }
-      } else if (part.type === 'image_url') {
-        content.push(imageUrlPartToAnthropic(mediaUrlOf(part), acceptedMimes));
-      } else if (part.type === 'video_url') {
-        content.push(videoUrlPartToAnthropic(mediaUrlOf(part)));
+    const ordered =
+      message.role === 'assistant' ? orderedAssistantContent(message, acceptedMimes) : undefined;
+    if (ordered !== undefined) {
+      content.push(...ordered);
+    } else {
+      for (const part of message.content) {
+        const block = contentPartToAnthropic(part, acceptedMimes);
+        if (block !== undefined) content.push(block);
       }
-    }
-    if (message.role === 'assistant') {
-      for (const toolCall of message.toolCalls) {
-        content.push({
-          type: 'tool_use',
-          id: toolCall.id,
-          name: toolCall.name,
-          input: parseToolArguments(toolCall.arguments),
-        });
+      if (message.role === 'assistant') {
+        for (const toolCall of message.toolCalls) {
+          content.push(toolCallToAnthropic(toolCall));
+        }
       }
     }
   }

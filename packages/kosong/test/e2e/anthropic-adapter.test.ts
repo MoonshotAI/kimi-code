@@ -135,7 +135,7 @@ describe('e2e: Anthropic adapter bridge', () => {
 
       const response = await provider.generate('', [], history);
       expect(await collectParts(response)).toEqual([
-        { type: 'text', text: 'Compatible endpoint accepted the history.' },
+        { type: 'text', text: 'Compatible endpoint accepted the history.', blockIndex: 0 },
       ]);
       expect(harness.requests).toHaveLength(1);
       expect(harness.requests[0]!.search).toBe('?beta=true');
@@ -306,16 +306,17 @@ describe('e2e: Anthropic adapter bridge', () => {
       const parts = await collectParts(stream);
 
       expect(parts).toEqual([
-        { type: 'text', text: 'Hello from Anthropic' },
+        { type: 'text', text: 'Hello from Anthropic', blockIndex: 0 },
         {
           type: 'function',
           id: 'toolu_1',
           name: 'add',
           arguments: '',
+          blockIndex: 1,
           _streamIndex: 1,
         } satisfies ToolCall,
-        { type: 'tool_call_part', argumentsPart: '{"a":2', index: 1 },
-        { type: 'tool_call_part', argumentsPart: ',"b":3}', index: 1 },
+        { type: 'tool_call_part', argumentsPart: '{"a":2', index: 1, blockIndex: 1 },
+        { type: 'tool_call_part', argumentsPart: ',"b":3}', index: 1, blockIndex: 1 },
       ]);
 
       expect(stream.id).toBe('msg_1');

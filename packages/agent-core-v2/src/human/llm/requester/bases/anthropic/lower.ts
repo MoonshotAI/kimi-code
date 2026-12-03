@@ -1,4 +1,4 @@
-import type { Message, TextPart } from '#/llm/message';
+import type { AssistantMessage, ContentPart, Message, TextPart, ToolCall } from '#/llm/message';
 import { SyntaxRequestFormatError } from '#/llm/syntax-errors';
 
 import type { AnthropicWireContentBlock, AnthropicWireMessage } from './contract';
@@ -109,6 +109,66 @@ function parseToolArguments(args: string | null): unknown {
   }
 }
 
+function contentPartToAnthropic(
+  part: ContentPart,
+  acceptedMimes: ReadonlySet<string>,
+): AnthropicWireContentBlock | undefined {
+  if (part.type === 'think') {
+    if (part.redacted === true && part.encrypted !== undefined) {
+      return { type: 'redacted_thinking', data: part.encrypted };
+    }
+    if (part.encrypted !== undefined) {
+      return { type: 'thinking', thinking: part.think, signature: part.encrypted };
+    }
+    return { type: 'thinking', thinking: part.think };
+  }
+  if (part.type === 'text') {
+    return part.text.trim().length > 0 ? { type: 'text', text: part.text } : undefined;
+  }
+  if (part.type === 'image_url') {
+    return imageUrlPartToAnthropic(part.imageUrl.url, acceptedMimes);
+  }
+  if (part.type === 'video_url') {
+    return videoUrlPartToAnthropic(part.videoUrl.url);
+  }
+  if (part.type === 'document_url') {
+    return documentUrlPartToAnthropic(part.documentUrl.url, part.documentUrl.mimeType);
+  }
+  return undefined;
+}
+
+function toolCallToAnthropic(toolCall: ToolCall): AnthropicWireContentBlock {
+  return {
+    type: 'tool_use',
+    id: toolCall.id,
+    name: toolCall.name,
+    input: parseToolArguments(toolCall.arguments),
+  };
+}
+
+function orderedAssistantContent(
+  message: AssistantMessage,
+  acceptedMimes: ReadonlySet<string>,
+): AnthropicWireContentBlock[] | undefined {
+  if (message.toolCalls.length === 0) return undefined;
+  if (
+    !message.content.every((part) => typeof part.blockIndex === 'number') ||
+    !message.toolCalls.every((call) => typeof call.blockIndex === 'number')
+  ) {
+    return undefined;
+  }
+  const blocks: { blockIndex: number; block: AnthropicWireContentBlock }[] = [];
+  for (const part of message.content) {
+    const block = contentPartToAnthropic(part, acceptedMimes);
+    if (block !== undefined) blocks.push({ blockIndex: part.blockIndex!, block });
+  }
+  for (const toolCall of message.toolCalls) {
+    blocks.push({ blockIndex: toolCall.blockIndex!, block: toolCallToAnthropic(toolCall) });
+  }
+  blocks.sort((left, right) => left.blockIndex - right.blockIndex);
+  return blocks.map((entry) => entry.block);
+}
+
 export function messageContent(message: AnthropicWireMessage): AnthropicWireContentBlock[] {
   return Array.isArray(message.content) ? message.content : [];
 }
@@ -149,33 +209,19 @@ export function lowerMessage(
       content: blocks,
     });
   } else {
-    for (const part of message.content) {
-      if (part.type === 'think') {
-        if (part.encrypted !== undefined) {
-          content.push({ type: 'thinking', thinking: part.think, signature: part.encrypted });
-        } else {
-          content.push({ type: 'thinking', thinking: part.think });
-        }
-      } else if (part.type === 'text') {
-        if (part.text.trim().length > 0) {
-          content.push({ type: 'text', text: part.text });
-        }
-      } else if (part.type === 'image_url') {
-        content.push(imageUrlPartToAnthropic(part.imageUrl.url, acceptedMimes));
-      } else if (part.type === 'video_url') {
-        content.push(videoUrlPartToAnthropic(part.videoUrl.url));
-      } else if (part.type === 'document_url') {
-        content.push(documentUrlPartToAnthropic(part.documentUrl.url, part.documentUrl.mimeType));
+    const ordered =
+      message.role === 'assistant' ? orderedAssistantContent(message, acceptedMimes) : undefined;
+    if (ordered !== undefined) {
+      content.push(...ordered);
+    } else {
+      for (const part of message.content) {
+        const block = contentPartToAnthropic(part, acceptedMimes);
+        if (block !== undefined) content.push(block);
       }
-    }
-    if (message.role === 'assistant') {
-      for (const toolCall of message.toolCalls) {
-        content.push({
-          type: 'tool_use',
-          id: toolCall.id,
-          name: toolCall.name,
-          input: parseToolArguments(toolCall.arguments),
-        });
+      if (message.role === 'assistant') {
+        for (const toolCall of message.toolCalls) {
+          content.push(toolCallToAnthropic(toolCall));
+        }
       }
     }
   }

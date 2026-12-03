@@ -2,34 +2,39 @@ import type { Tool } from './tool';
 
 export type Role = 'system' | 'user' | 'assistant' | 'tool';
 
-export interface TextPart {
+export interface ContentPartBase {
+  blockIndex?: number;
+}
+
+export interface TextPart extends ContentPartBase {
   type: 'text';
   text: string;
 }
 
-export interface ThinkPart {
+export interface ThinkPart extends ContentPartBase {
   type: 'think';
   think: string;
   encrypted?: string; // Provider-specific reasoning signature
+  redacted?: true;
   hidden?: boolean;
 }
 
-export interface ImageURLPart {
+export interface ImageURLPart extends ContentPartBase {
   type: 'image_url';
   imageUrl: { url: string; id?: string; name?: string };
 }
 
-export interface AudioURLPart {
+export interface AudioURLPart extends ContentPartBase {
   type: 'audio_url';
   audioUrl: { url: string; id?: string };
 }
 
-export interface VideoURLPart {
+export interface VideoURLPart extends ContentPartBase {
   type: 'video_url';
   videoUrl: { url: string; id?: string | undefined; name?: string };
 }
 
-export interface DocumentURLPart {
+export interface DocumentURLPart extends ContentPartBase {
   type: 'document_url';
   documentUrl: { url: string; mimeType: string; id?: string | undefined; name?: string };
 }
@@ -56,6 +61,7 @@ export interface ToolCall {
   name: string;
   arguments: string | null;
   extras?: Record<string, unknown>;
+  blockIndex?: number;
   /**
    * Provider-specific streaming index used to route argument deltas to the
    * correct parallel tool call. Set by streaming providers (OpenAI Chat
@@ -78,6 +84,7 @@ export interface ToolCallPart {
    * appended to the most-recently-seen ToolCall (single-tool-call fallback).
    */
   index?: number | string;
+  blockIndex?: number;
 }
 
 /**
@@ -193,6 +200,16 @@ export function isToolCallPart(part: StreamedMessagePart): part is ToolCallPart 
  * Returns `true` if the merge was performed, `false` otherwise.
  */
 export function mergeInPlace(target: StreamedMessagePart, source: StreamedMessagePart): boolean {
+  if (
+    target.type !== 'tool_call_part' &&
+    source.type !== 'tool_call_part' &&
+    target.blockIndex !== undefined &&
+    source.blockIndex !== undefined &&
+    target.blockIndex !== source.blockIndex
+  ) {
+    return false;
+  }
+
   // TextPart + TextPart
   if (target.type === 'text' && source.type === 'text') {
     target.text += source.text;

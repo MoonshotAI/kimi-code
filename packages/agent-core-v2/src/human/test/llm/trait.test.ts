@@ -1749,7 +1749,13 @@ describe('anthropic thinking kwargs', () => {
         },
       },
     );
-    expect(parts).toContainEqual({ type: 'think', think: '', encrypted: 'enc_data_1' });
+    expect(parts).toContainEqual({
+      type: 'think',
+      think: '',
+      encrypted: 'enc_data_1',
+      redacted: true,
+      blockIndex: 0,
+    });
     let body = client.body();
     expect(body['thinking']).toEqual({ type: 'enabled' });
     expect(body['output_config']).toEqual({ effort: 'high' });
