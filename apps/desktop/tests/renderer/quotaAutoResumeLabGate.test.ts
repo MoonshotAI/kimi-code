@@ -160,6 +160,33 @@ describe('quota auto-resume Lab gate', () => {
     const workspaces = [{ id: 'ws1', root: '/workspace', name: 'Workspace', kind: 'managed' as const, additionalDirs: [], sessionCount: 2 }];
     const api: Partial<KimiWebApi> = {
       getAuth: vi.fn(async () => ({ modelsReady: true, providersCount: 1, managedProvider: null })),
+      getUserInfo: vi.fn(async () => ({
+        kind: 'ok' as const,
+        userInfo: {
+          userId: 'u1',
+          nickname: 'Tester',
+          status: 'active',
+          region: 'mainland-cn',
+          userLevel: 1,
+          userLevelName: 'Pro',
+          domain: 0,
+          domainName: '',
+        },
+      })),
+      listManagedWorkspaces: vi.fn(async () => ({
+        kind: 'ok' as const,
+        workspaces: [
+          {
+            kind: 'personal' as const,
+            key: 'personal',
+            name: 'Personal',
+            current: true,
+            disabled: false,
+            switchable: true,
+            roles: [],
+          },
+        ],
+      })),
       getHealth: vi.fn(async () => ({ status: 'ok' as const, uptimeSec: 1 })),
       getMeta: vi.fn(async () => ({
         protocolVersion: '1',

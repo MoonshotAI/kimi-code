@@ -10,7 +10,7 @@ import type {
   PromptSubmitResult,
 } from '@moonshot-ai/app-core/api';
 import { DaemonApiError, MANAGED_KIMI_CODE_PROVIDER_ID } from '@moonshot-ai/app-core/api';
-import type { ConversationError, ConversationTurnHeader } from '@moonshot-ai/app-core/conversation';
+import type { ConversationError, ConversationTurnHeader, UserMessageItem } from '@moonshot-ai/app-core/conversation';
 import { STORAGE_KEYS, safeSetJson } from '@moonshot-ai/app-core/lib';
 import {
   createQuotaAutoResume,
@@ -44,6 +44,22 @@ function quotaOk(
     : never,
 ): ManagedQuotaResult {
   return { kind: 'ok', quota: { usages, extraUsage: null } };
+}
+
+function openerItem(promptId: string): UserMessageItem {
+  return {
+    type: 'user_message',
+    item_id: promptId,
+    status: 'ended',
+    outcome: 'completed',
+    created_at: new Date(BASE_MS).toISOString(),
+    prompt_ids: [promptId],
+    placement: 'opener',
+    origin: { kind: 'user' },
+    text: 'prompt',
+    attachments: [],
+    skills: [],
+  };
 }
 
 function controllerRig(overrides: {
@@ -687,7 +703,7 @@ describe('createQuotaAutoResume', () => {
     rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
     expect(rig.submitResume).toHaveBeenCalledTimes(1);
-    expect(rig.confirmSessionResumed).toHaveBeenCalledWith('s1', 't1');
+    expect(rig.confirmSessionResumed).toHaveBeenCalledWith('s1', 't1', stablePromptId('kimi-quota-auto-resume:s1:t1'));
     expect(rig.onGiveUp).not.toHaveBeenCalled();
 
     rig.controller.handleTurnFailed('s2', 't2', QUOTA_403);
@@ -712,7 +728,7 @@ describe('createQuotaAutoResume', () => {
     rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
     expect(rig.submitResume).toHaveBeenCalledTimes(1);
-    expect(rig.confirmSessionResumed).toHaveBeenCalledWith('s1', 't1');
+    expect(rig.confirmSessionResumed).toHaveBeenCalledWith('s1', 't1', stablePromptId('kimi-quota-auto-resume:s1:t1'));
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
     expect(rig.controller.hasPending()).toBe(true);
 
@@ -944,6 +960,7 @@ async function bootClient(opts: {
     close: vi.fn(),
   };
   const latestTurnBySession = new Map<string, string>([['s1', 't0'], ['s2', 't0']]);
+  const openerPromptBySession = new Map<string, string>();
   const pendingTurnLookups: Array<() => void> = [];
   const getUsage = vi.fn(async () =>
     opts.sshBackground === true ? { kind: 'error' as const, message: 'not signed in locally' } : opts.usage,
@@ -954,8 +971,15 @@ async function bootClient(opts: {
         pendingTurnLookups.push(resolve);
       });
     }
+    const opener = openerPromptBySession.get(sid);
     return {
-      turns: [{ ...failedHeader, turn_id: latestTurnBySession.get(sid) ?? 't0', items: [] }],
+      turns: [
+        {
+          ...failedHeader,
+          turn_id: latestTurnBySession.get(sid) ?? 't0',
+          items: opener === undefined ? [] : [openerItem(opener)],
+        },
+      ],
       has_more: false,
     };
   });
@@ -1209,18 +1233,28 @@ async function bootClient(opts: {
   const { sessionsStore } = await import('../src/stores/sessions');
   const { warningsStore } = await import('../src/stores/warnings');
   const { workspacesStore } = await import('../src/stores/workspaces');
+  const { sessionRuntimeStore } = await import('../src/stores/sessionRuntime');
   const client = useKimiWebClient();
   await client.load();
   await client.selectSession('s1');
   await vi.waitFor(() => expect(client.sessionLoading.value).toBe(false));
 
-  const startLiveTurn = (sid: string, turnId: string) => {
+  const startLiveTurn = (sid: string, turnId: string, promptId?: string) => {
     latestTurnBySession.set(sid, turnId);
+    if (promptId === undefined) openerPromptBySession.delete(sid);
+    else openerPromptBySession.set(sid, promptId);
     handlers!.onAgentState?.(sid, 'main', agentState('running'));
     handlers!.onConversation?.(sid, 'main', {
       type: 'turn.started',
       turn: { ...failedHeader, turn_id: turnId, status: 'running', outcome: undefined, error: undefined },
     });
+    if (promptId !== undefined) {
+      handlers!.onConversation?.(sid, 'main', {
+        type: 'item.started',
+        turn_id: turnId,
+        item: openerItem(promptId),
+      });
+    }
   };
   const failLiveTurn = (sid: string, turnId: string, error: ConversationError = QUOTA_403) => {
     handlers!.onConversation?.(sid, 'main', {
@@ -1294,6 +1328,7 @@ async function bootClient(opts: {
     sessionsStore: sessionsStore(),
     warningsStore: warningsStore(),
     workspacesStore: workspacesStore(),
+    sessionRuntimeStore: sessionRuntimeStore(),
   };
 }
 
@@ -1656,6 +1691,39 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     signedOut.remoteGetUserInfo.mockResolvedValueOnce({ kind: 'error', status: 401, message: 'signed out' });
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
     expect(signedOut.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it('rechecks SSH identity after the final profile wait before submitting', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      sshBackground: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.startLiveTurn('s1', 't-ssh');
+    h.failLiveTurn('s1', 't-ssh');
+    await flushAsync();
+    expect(h.remoteGetUserInfo).toHaveBeenCalledTimes(1);
+
+    const profileChain = h.sessionRuntimeStore.profileWriteChainBySid;
+    const baseGetAgentTurns = h.getAgentTurns.getMockImplementation()!;
+    let turnLookups = 0;
+    h.getAgentTurns.mockImplementation(async (sid: string) => {
+      turnLookups += 1;
+      if (turnLookups === 2) {
+        profileChain.set('s1', Promise.resolve(true));
+        h.setRemoteUserId('ssh-u2');
+      }
+      return baseGetAgentTurns(sid);
+    });
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+
+    expect(turnLookups).toBe(2);
+    expect(h.remoteGetUserInfo).toHaveBeenCalledTimes(4);
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
   });
 
@@ -2267,7 +2335,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
     h.submitPrompt.mockImplementationOnce(async (sid, input) => {
-      h.startLiveTurn(sid, 't-launched-from-hold');
+      h.startLiveTurn(sid, 't-launched-from-hold', input.promptId);
       return { promptId: input.promptId!, userMessageId: input.promptId!, status: 'queued' };
     });
     h.startLiveTurn('s1', 't-held');
@@ -2284,6 +2352,28 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     ).toBe(false);
   });
 
+  it('withdraws a queued auto-resume prompt when an unrelated turn launches during submission', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
+    h.submitPrompt.mockImplementationOnce(async (sid, input) => {
+      h.startLiveTurn(sid, 't-manual-race', 'manual-prompt-id');
+      return { promptId: input.promptId!, userMessageId: input.promptId!, status: 'queued' };
+    });
+    h.startLiveTurn('s1', 't-held');
+    h.failLiveTurn('s1', 't-held');
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    const [sid, submission] = h.submitPrompt.mock.calls[0]!;
+    expect(h.abortPrompt).toHaveBeenCalledWith(sid, submission.promptId);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(
+      h.warningsStore.warnings.some((notice) => notice.title === 'conversation.quotaAutoResumeFailedTitle'),
+    ).toBe(false);
+  });
+
   it('does not consume the reset window when withdrawing a queued auto-resume cancels its just-launched turn', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
@@ -2293,7 +2383,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
       status: 'queued',
     }));
     h.abortPrompt.mockImplementationOnce(async (sid) => {
-      h.startLiveTurn(sid, 't-cancelled-launch');
+      h.startLiveTurn(sid, 't-cancelled-launch', h.submitPrompt.mock.calls[0]![1].promptId);
       h.endLiveTurn(sid, {
         turn_id: 't-cancelled-launch',
         ordinal: 1,
@@ -2427,9 +2517,9 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
   it('preserves the consumed window when stopping an auto-resume turn before its submit response resolves', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
-    h.cancelSession.mockRejectedValueOnce(new Error('cancel transport failed'));
+    h.abortPrompt.mockRejectedValueOnce(new Error('abort transport failed'));
     h.submitPrompt.mockImplementationOnce(async (sid, input) => {
-      h.startLiveTurn(sid, 't-auto-resumed');
+      h.startLiveTurn(sid, 't-auto-resumed', input.promptId);
       await expect(h.client.abortCurrentPrompt()).resolves.toBe(false);
       return { promptId: input.promptId!, userMessageId: input.promptId!, status: 'running' };
     });
@@ -2439,7 +2529,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
 
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
     expect(h.submitPrompt).toHaveBeenCalledTimes(1);
-    expect(h.cancelSession).toHaveBeenCalledTimes(1);
+    expect(h.abortPrompt).toHaveBeenCalledTimes(1);
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
 
     await h.client.selectSession('s2');
@@ -2453,7 +2543,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
   it('treats a prompt_id conflict as resumed when another client already started a turn', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const h = await bootClient({ enabled: true, usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }) });
-    h.submitPrompt.mockImplementationOnce(async () => {
+    h.submitPrompt.mockImplementationOnce(async (_sid, input) => {
       h.getAgentTurns.mockResolvedValueOnce({
         turns: [
           {
@@ -2463,6 +2553,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
             status: 'running',
             started_at: new Date(BASE_MS + 60 * 60 * 1000).toISOString(),
             steps: [],
+            items: [openerItem(input.promptId!)],
           },
         ],
         has_more: false,

@@ -23,7 +23,7 @@ export interface QuotaAutoResumeHost {
   isManagedKimiSession: (sessionId: string) => boolean | Promise<boolean>;
   getUsage: (sessionId: string) => Promise<ManagedQuotaResult>;
   checkSessionReady: (sessionId: string, failedTurnId: string) => Promise<boolean>;
-  confirmSessionResumed?: (sessionId: string, failedTurnId: string) => Promise<boolean>;
+  confirmSessionResumed?: (sessionId: string, failedTurnId: string, promptId: string) => Promise<boolean>;
   submitResume: (
     sessionId: string,
     input: { turnId: string; resetAt: string | null; promptId: string },
@@ -540,7 +540,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
             failure = { error: err };
             return;
           }
-          if (await host.confirmSessionResumed(task.sessionId, task.failedTurnId)) {
+          if (await host.confirmSessionResumed(task.sessionId, task.failedTurnId, task.promptId)) {
             resumed = true;
           } else {
             task.promptId = newPromptId();
