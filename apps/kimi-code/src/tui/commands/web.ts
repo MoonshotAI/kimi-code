@@ -43,6 +43,9 @@ export async function handleWebCommand(
   host: SlashCommandHost,
   io: WebCommandIO = {},
 ): Promise<void> {
+  // A first prompt or `/new` may still be assembling the session: wait it out
+  // so the handoff opens that session instead of reporting no active session.
+  await host.waitForSessionAssembly();
   const session = host.session;
   if (session === undefined) {
     host.showError(getNoActiveSessionMessage());

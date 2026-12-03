@@ -299,7 +299,7 @@ Print the Kimi Code desktop app page and open it in the default browser, so you 
 kimi install-desktop
 ```
 
-This subcommand has no flags. The former name, `kimi install-app`, still works as a hidden alias. The same page is also reachable from the TUI with the `/desktop` (alias `/install-desktop`) slash command.
+This subcommand has no flags. The former name, `kimi install-app`, still works as a hidden alias. In the TUI, plain `/desktop` (alias `/install-desktop`) hands the current session to the desktop app through its `kimi-code://sessions/<id>` link and exits the TUI; with no active session it opens this page instead, and when the app cannot be opened it prints this page's address. Add the `install` argument — `/desktop install` — to open this page directly; the alias accepts the same argument.
 
 ### `kimi doctor`
 

@@ -50,9 +50,13 @@ jest.mock('#/utils/paths', () => ({
 const indentedQr = (url: string): string =>
   renderTerminalQr(url).trimEnd().replaceAll(/^/gm, '    ');
 
-function makeHost() {
+function makeHost(options: { waitForSessionAssembly?: () => Promise<void> } = {}) {
+  const sessionState: { session: { id: string } | undefined } = { session: { id: 'ses-1' } };
   const host = {
-    session: { id: 'ses-1' },
+    get session() {
+      return sessionState.session;
+    },
+    sessionState,
     showStatus: jest.fn(),
     showError: jest.fn(),
     mountEditorReplacement: jest.fn(),
@@ -60,7 +64,7 @@ function makeHost() {
     setExitOpenUrl: jest.fn(),
     setExitForegroundTask: jest.fn(),
     stop: jest.fn(async () => {}),
-    waitForSessionAssembly: jest.fn(async () => {}),
+    waitForSessionAssembly: jest.fn(options.waitForSessionAssembly ?? (async () => {})),
   } as unknown as SlashCommandHost & {
     showStatus: ReturnType<typeof jest.fn>;
     showError: ReturnType<typeof jest.fn>;
@@ -70,6 +74,7 @@ function makeHost() {
     setExitForegroundTask: ReturnType<typeof jest.fn>;
     stop: ReturnType<typeof jest.fn>;
     waitForSessionAssembly: ReturnType<typeof jest.fn>;
+    sessionState: { session: { id: string } | undefined };
   };
   return host;
 }
@@ -97,10 +102,11 @@ describe('handleWebCommand', () => {
 
   it('shows an error and does nothing when there is no active session', async () => {
     const host = makeHost();
-    host.session = undefined;
+    host.sessionState.session = undefined;
 
     await handleWebCommand(host);
 
+    expect(host.waitForSessionAssembly).toHaveBeenCalledTimes(1);
     expect(host.showError).toHaveBeenCalledTimes(1);
     expect(host.setExitForegroundTask).not.toHaveBeenCalled();
     expect(host.stop).not.toHaveBeenCalled();
@@ -111,10 +117,36 @@ describe('handleWebCommand', () => {
 
     await handleWebCommand(host);
 
+    expect(host.waitForSessionAssembly).toHaveBeenCalledTimes(1);
     expect(host.setExitForegroundTask).toHaveBeenCalledTimes(1);
     expect(host.stop).toHaveBeenCalledTimes(1);
     expect(host.mountEditorReplacement).not.toHaveBeenCalled();
     expect(mocks.openUrl).not.toHaveBeenCalled();
+  });
+
+  it('waits for a session that is still being assembled before handing it off', async () => {
+    let releaseAssembly: () => void = () => {};
+    const assembly = new Promise<void>((resolve) => {
+      releaseAssembly = resolve;
+    });
+    const host = makeHost({ waitForSessionAssembly: () => assembly });
+    host.sessionState.session = undefined;
+
+    const pending = handleWebCommand(host);
+    await Promise.resolve();
+
+    expect(host.waitForSessionAssembly).toHaveBeenCalledTimes(1);
+    expect(host.showError).not.toHaveBeenCalled();
+    expect(host.setExitForegroundTask).not.toHaveBeenCalled();
+    expect(host.stop).not.toHaveBeenCalled();
+
+    host.sessionState.session = { id: 'ses-1' };
+    releaseAssembly();
+    await pending;
+
+    expect(host.showError).not.toHaveBeenCalled();
+    expect(host.setExitForegroundTask).toHaveBeenCalledTimes(1);
+    expect(host.stop).toHaveBeenCalledTimes(1);
   });
 
   it('starts the new server on takeover, printing the banner and opening the deep link', async () => {
@@ -285,7 +317,7 @@ describe('handleRemoteControlCommand', () => {
     );
     const writeSpy = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const host = makeHost();
-    host.session = undefined;
+    host.sessionState.session = undefined;
 
     try {
       await handleRemoteControlCommand(host);
