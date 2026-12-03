@@ -1244,6 +1244,20 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return data.map(toAppMcpAuthStatus);
   }
 
+  async inspectMcpAuthStatuses(
+    locators: AppMcpServerLocator[],
+    options?: { cwd?: string },
+  ): Promise<AppMcpAuthStatus[]> {
+    const inspections = await this.inspectMcpServers({
+      targets: locators,
+      cwd: options?.cwd,
+    });
+    return inspections.map((item) => ({
+      name: item.runtimeName,
+      authStatus: item.authStatus,
+    }));
+  }
+
   async beginMcpAuth(
     locator: AppMcpServerLocator,
     options?: { cwd?: string },
