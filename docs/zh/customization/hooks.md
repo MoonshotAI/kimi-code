@@ -110,7 +110,7 @@ Hook 命令始终在运行 Kimi Code 的机器上执行，工作目录是当前�
 | 字段 | 适用事件 | 作用 |
 | --- | --- | --- |
 | `permissionDecision` / `permissionDecisionReason` | 可阻断事件 | `"deny"` 等价于退出码 `2` 的阻断 |
-| `additionalContext` | `SessionStart` | 把一段文本注入模型上下文；模型可见，但不会作为消息显示在界面里 |
+| `additionalContext` | `SessionStart`、`UserPromptSubmit` | 把一段文本注入模型上下文；模型可见，但不会作为消息显示在界面里 |
 | `updatedInput` | `PreToolUse` | 完整替换本次工具调用的入参对象（不是合并）；schema 校验、路径/计划守卫与权限审批都基于替换后的入参 |
 | `updatedToolOutput` | `PostToolUse` | 替换工具结果，取字符串或内容块数组；模型和界面看到的都是替换后的内容 |
 

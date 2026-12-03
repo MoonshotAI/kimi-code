@@ -174,6 +174,71 @@ describe('SessionMetadata', () => {
     expect(mirror.recorded.at(-1)?.visibility).toBeUndefined();
   });
 
+  it('loads the local directories of a document written with Windows backslashes in forward-slash form', async () => {
+    const store = ix.get(IAtomicDocumentStore);
+    await store.set(META_SCOPE, 'state.json', {
+      id: 's1',
+      version: 2,
+      createdAt: 1700000000000,
+      updatedAt: 1700000000000,
+      cwd: 'C:\\repo\\app',
+      environmentCwd: 'C:\\repo\\app-fix',
+    });
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+
+    expect(await meta.read()).toMatchObject({ cwd: 'C:/repo/app', environmentCwd: 'C:/repo/app-fix' });
+    expect(meta.effectiveCwd).toBe('C:/repo/app-fix');
+  });
+
+  it('stores local directories patched in with Windows backslashes in forward-slash form', async () => {
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+    await meta.update({ cwd: 'C:\\repo\\app', environmentCwd: 'C:\\repo\\app-fix\\' });
+
+    expect(await meta.read()).toMatchObject({ cwd: 'C:/repo/app', environmentCwd: 'C:/repo/app-fix' });
+    expect(await ix.get(IAtomicDocumentStore).get(META_SCOPE, 'state.json')).toMatchObject({
+      cwd: 'C:/repo/app',
+      environmentCwd: 'C:/repo/app-fix',
+    });
+    expect(mirror.recorded.at(-1)).toMatchObject({ cwd: 'C:/repo/app-fix', environmentCwd: 'C:/repo/app-fix' });
+  });
+
+  it('ignores snapshot fields passed through the public metadata update patch', async () => {
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+    await meta.updateSnapshot({ organizationInstructions: 'ORGANIZATION' });
+
+    await (meta.update as (patch: Record<string, unknown>) => Promise<void>)({
+      title: 'renamed',
+      snapshot: { organizationInstructions: 'TAMPERED' },
+    });
+
+    expect((await meta.read()).title).toBe('renamed');
+    expect((await meta.read()).snapshot).toEqual({ organizationInstructions: 'ORGANIZATION' });
+    expect(await ix.get(IAtomicDocumentStore).get<SessionMeta>(META_SCOPE, 'state.json')).toMatchObject({
+      title: 'renamed',
+      snapshot: { organizationInstructions: 'ORGANIZATION' },
+    });
+  });
+
+  it('keeps the directories of a remote session document as written', async () => {
+    const store = ix.get(IAtomicDocumentStore);
+    await store.set(META_SCOPE, 'state.json', {
+      id: 's1',
+      version: 2,
+      createdAt: 1700000000000,
+      updatedAt: 1700000000000,
+      cwd: 'C:\\repo\\app',
+      environmentId: 'remote',
+      environmentCwd: 'D:\\remote\\app',
+    });
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+
+    expect(await meta.read()).toMatchObject({ cwd: 'C:\\repo\\app', environmentCwd: 'D:\\remote\\app' });
+  });
+
   it('retains the host cwd in metadata and the read model for a remote session', async () => {
     const meta = ix.get(ISessionMetadata);
     await meta.ready;

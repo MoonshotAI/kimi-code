@@ -8,7 +8,6 @@ import { Badge, Icon, Menu } from '@moonshot-ai/app-ui';
 import SessionPullRequestState from './SessionPullRequestState.vue';
 import SessionWorktreeIcon from './SessionWorktreeIcon.vue';
 import { pullRequestIcon, sessionWorktreeDisplay, shortenHomePath } from './sessionDirectoryDisplay';
-import { useOpenPullRequest } from './sessionPullRequest';
 
 interface HoverDirectory {
   path: string;
@@ -28,7 +27,10 @@ const props = defineProps<{
 }>();
 
 const { t } = useI18n();
-const openPullRequest = useOpenPullRequest();
+
+function openPullRequest(url: string): void {
+  window.open(url, '_blank', 'noopener');
+}
 
 const record = computed(() => sessionsStore().sessions.find((item) => item.id === props.session.id));
 const worktree = computed(() => sessionWorktreeDisplay(record.value));

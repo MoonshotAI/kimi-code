@@ -6,15 +6,14 @@ import { defineState } from '#/state/state';
 import { estimateTokensForMessage } from "#/session/tokenCounting/tokens";
 import { buildCompactionSummaryText, buildContextCompactionShape, isRealUserInput } from '#/agent/contextMemory/compactionHandoff';
 import { ContextApplyCompaction } from '#/agent/contextMemory/contextEvents';
-import { contextFromHistoryEntry, historyFromContext } from '#/agent/loop/history';
+import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
 import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import { llmErrorName, llmErrorRequestId, type LlmOutcome } from '@moonshot-ai/core/llm/response';
 import { retryBackoffDelay, sleepForRetry } from '#/_base/utils/retry';
 import { IAgentLoopService, type LoopErrorContext } from '#/agent/loop/loop';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { isAbortError } from '#/_base/utils/abort';
 import type { ProfileModelContext } from '#/agent/profile/profile';
 import {
@@ -174,11 +173,11 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       }),
     );
     this._register(
-      this.eventBus.subscribe(TurnStarted, () => this.resetForTurn()),
-    );
-    this._register(
-      this.eventBus.subscribe(TurnEnded, () => {
-        this.activeTurnId = undefined;
+      onCoreTurnLifecycle(this.eventBus, {
+        onStarted: () => this.resetForTurn(),
+        onEnded: () => {
+          this.activeTurnId = undefined;
+        },
       }),
     );
     this._register(
@@ -652,7 +651,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     const startedAt = Date.now();
     this.loopService.flushReminders();
     const originalRaw = [...this.loopService.rawHistory()];
-    const originalHistory = originalRaw.map((entry) => contextFromHistoryEntry(entry));
+    const originalHistory = this.loopService.previewRequestContent().messages.map((entry) => contextFromHistoryEntry(entry));
     const tokensBefore = this.historyRequestTokens(originalHistory);
     let retryCount = 0;
     let thinkingEffort = this.loopService.data().thinkingLevel;
@@ -712,7 +711,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           thinkingEffort = this.loopService.resolveModelContext().thinkingLevel;
           const outcome = await this.loopService.requester.with({
             model: { maxOutputTokens: this.loopService.resolveMaxOutputTokens(compactionMaxOutputSize) },
-            content: { messages: historyFromContext(messages), usedTokens: usedContextTokens },
+            content: { messages: historyFromContextPreservingToolNotes(messages), usedTokens: usedContextTokens },
             attributes: {
               kind: 'compaction',
               turnId: active.originTurnId,
@@ -816,7 +815,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         message: (message) => this.tokenCounting.estimateMessage(message),
         messages: (messages) => this.tokenCounting.estimateMessages(messages),
       });
-      if (!this.loopService.replaceHistory(historyFromContext(compacted.messages), 'compaction', () => {
+      if (!this.loopService.replaceHistory(historyFromContextPreservingToolNotes(compacted.messages), 'compaction', () => {
         void this.dispatcher.dispatch(new ContextApplyCompaction({
           agentId: this.agent.agentId,
           summary: compacted.summary,

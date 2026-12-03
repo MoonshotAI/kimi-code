@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { lstatSync } from 'node:fs';
 
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
@@ -37,7 +36,19 @@ export function posixTrustViolation(
   return undefined;
 }
 
-export function createPosixTrustChecker(expectedUid = 0): IManagedPolicyTrustChecker {
+export function windowsTrustViolation(
+  stats: ManagedFileStat,
+  kind: 'file' | 'directory',
+): string | undefined {
+  if (stats.isSymbolicLink()) return 'symbolic links or reparse points are not trusted';
+  if (kind === 'file' && !stats.isFile()) return 'not a regular file';
+  if (kind === 'directory' && !stats.isDirectory()) return 'not a directory';
+  return undefined;
+}
+
+function createStatTrustChecker(
+  check: (stats: ManagedFileStat, kind: 'file' | 'directory') => string | undefined,
+): IManagedPolicyTrustChecker {
   return {
     _serviceBrand: undefined,
     checkPaths(paths) {
@@ -45,8 +56,7 @@ export function createPosixTrustChecker(expectedUid = 0): IManagedPolicyTrustChe
       for (const path of paths) {
         try {
           const stats = lstatSync(path);
-          const kind = stats.isDirectory() ? 'directory' : 'file';
-          const reason = posixTrustViolation(stats, kind, expectedUid);
+          const reason = check(stats, stats.isDirectory() ? 'directory' : 'file');
           if (reason !== undefined) out.set(path, reason);
         } catch (error) {
           out.set(path, error instanceof Error ? error.message : String(error));
@@ -57,81 +67,12 @@ export function createPosixTrustChecker(expectedUid = 0): IManagedPolicyTrustChe
   };
 }
 
-const WINDOWS_ADMIN_SIDS = ['S-1-5-18', 'S-1-5-32-544'];
-
-const WINDOWS_ACL_SCRIPT = `
-$ErrorActionPreference = 'Stop'
-$inputJson = [Console]::In.ReadToEnd()
-$paths = ConvertFrom-Json $inputJson
-$admins = @('${WINDOWS_ADMIN_SIDS.join("', '")}')
-$writePattern = 'Write|Modify|FullControl|Delete|ChangePermissions|TakeOwnership'
-$results = foreach ($p in $paths) {
-  try {
-    $item = Get-Item -LiteralPath $p -Force
-    if ($item.LinkType -ne $null -and $item.LinkType -ne '') {
-      [pscustomobject]@{ path = $p; reason = 'symbolic links or reparse points are not trusted' }
-      continue
-    }
-    $acl = Get-Acl -LiteralPath $p
-    $owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
-    if ($admins -notcontains $owner) {
-      [pscustomobject]@{ path = $p; reason = "owned by $owner, expected SYSTEM or Administrators" }
-      continue
-    }
-    $bad = $null
-    foreach ($ace in $acl.Access) {
-      if ($ace.AccessControlType -ne 'Allow') { continue }
-      $sid = $ace.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
-      if ($admins -contains $sid) { continue }
-      if ($ace.FileSystemRights.ToString() -match $writePattern) { $bad = $sid; break }
-    }
-    if ($bad -ne $null) {
-      [pscustomobject]@{ path = $p; reason = "grants write access to non-admin principal $bad" }
-    } else {
-      [pscustomobject]@{ path = $p; reason = $null }
-    }
-  } catch {
-    [pscustomobject]@{ path = $p; reason = $_.Exception.Message }
-  }
-}
-ConvertTo-Json -Compress @($results)
-`;
-
-export function evaluateWindowsAclResults(
-  paths: readonly string[],
-  rawStdout: string,
-): ReadonlyMap<string, string> {
-  const parsed: unknown = JSON.parse(rawStdout);
-  const rows = Array.isArray(parsed) ? parsed : [parsed];
-  const out = new Map<string, string>();
-  for (const row of rows) {
-    if (typeof row !== 'object' || row === null) continue;
-    const path = (row as Record<string, unknown>)['path'];
-    const reason = (row as Record<string, unknown>)['reason'];
-    if (typeof path === 'string' && typeof reason === 'string' && reason.length > 0) {
-      out.set(path, reason);
-    }
-  }
-  const known = new Set(rows.map((row) => (row as Record<string, unknown>)['path']));
-  for (const path of paths) {
-    if (!known.has(path)) out.set(path, 'Windows ACL check returned no result');
-  }
-  return out;
+export function createPosixTrustChecker(expectedUid = 0): IManagedPolicyTrustChecker {
+  return createStatTrustChecker((stats, kind) => posixTrustViolation(stats, kind, expectedUid));
 }
 
-function checkWindowsPaths(paths: readonly string[]): ReadonlyMap<string, string> {
-  if (paths.length === 0) return new Map();
-  try {
-    const stdout = execFileSync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WINDOWS_ACL_SCRIPT],
-      { input: JSON.stringify(paths), encoding: 'utf8', timeout: 10_000, windowsHide: true },
-    );
-    return evaluateWindowsAclResults(paths, stdout);
-  } catch (error) {
-    const reason = `Windows ACL check failed: ${error instanceof Error ? error.message : String(error)}`;
-    return new Map(paths.map((path) => [path, reason]));
-  }
+export function createWindowsTrustChecker(): IManagedPolicyTrustChecker {
+  return createStatTrustChecker(windowsTrustViolation);
 }
 
 export class ManagedPolicyTrustCheckerService implements IManagedPolicyTrustChecker {
@@ -140,9 +81,7 @@ export class ManagedPolicyTrustCheckerService implements IManagedPolicyTrustChec
 
   constructor(@IBootstrapService bootstrap: IBootstrapService) {
     this.checker =
-      bootstrap.platform === 'win32'
-        ? { _serviceBrand: undefined, checkPaths: checkWindowsPaths }
-        : createPosixTrustChecker();
+      bootstrap.platform === 'win32' ? createWindowsTrustChecker() : createPosixTrustChecker();
   }
 
   checkPaths(paths: readonly string[]): ReadonlyMap<string, string> {

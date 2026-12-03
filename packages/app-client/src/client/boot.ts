@@ -12,8 +12,8 @@ import { effortSwitchStore } from '../stores/effortSwitch';
 import { sessionListStore, type FiredSessionGroupPage } from '../stores/sessionList';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
-import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
+import { useWarningActions } from '../composables/useWarningActions';
 import type { UseModelProviderState } from './useModelProviderState';
 import type { ExtendedState } from './types';
 import type { UseSessionSelection } from './sessionSelection';
@@ -100,6 +100,7 @@ export interface WorkspaceBootDeps {
 }
 
 export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBootDeps) {
+  const { pushOperationFailure } = useWarningActions();
   const initialized = ref(false);
   const bootStage = ref<BootStage>('auth');
   const bootRetries = ref(0);
@@ -305,12 +306,12 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         rawState.flatSessionsHasMore = true;
         sessionViewsStore().setFlatSessionsFrontier(null);
         void sessionListStore().fetchFlatSessionsFirstPage(backgroundOptions).catch((err) => {
-          if (!backgroundOptions.signal.aborted) warningsStore().pushOperationFailure('ensureFlatSessions', err);
+          if (!backgroundOptions.signal.aborted) pushOperationFailure('ensureFlatSessions', err);
         });
       }
     } catch (err) {
       traceStatus = options.signal.aborted ? 'cancelled' : 'failed';
-      if (!options.signal.aborted) warningsStore().pushOperationFailure('load', err);
+      if (!options.signal.aborted) pushOperationFailure('load', err);
     } finally {
       if (controller === run && !options.signal.aborted) {
         rawState.loading = false;

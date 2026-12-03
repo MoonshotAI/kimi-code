@@ -6,6 +6,8 @@ import type { GitWorkTree } from './workTree';
 
 export type { GitWorkTree } from './workTree';
 
+export const READ_ONLY_GIT_ENV: Readonly<Record<string, string>> = { GIT_OPTIONAL_LOCKS: '0' };
+
 export const fsGitStatusSchema = z.enum([
   'clean',
   'modified',

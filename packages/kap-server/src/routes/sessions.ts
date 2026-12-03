@@ -46,6 +46,7 @@ import {
   type SessionSummary,
 } from '@moonshot-ai/agent-core-v2';
 import type { ServerResponse } from 'node:http';
+import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
 import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
@@ -208,7 +209,9 @@ export function registerSessionsRoutes(
       const body = req.body;
       const requestedRoots = requestedWorkspaceRoots(body);
       const requestedRoot = requestedRoots.at(-1);
-      const conflictingRoot = requestedRoots.find((root) => root.value !== requestedRoot?.value);
+      const conflictingRoot = requestedRoots.find(
+        (root) => requestedRoot !== undefined && !sameDir(root.value, requestedRoot.value),
+      );
       if (requestedRoot !== undefined && conflictingRoot !== undefined) {
         reply.send(
           buildValidationEnvelope(
@@ -242,7 +245,7 @@ export function registerSessionsRoutes(
         }
         if (
           requestedRoot !== undefined &&
-          requestedRoot.value !== workspace.root &&
+          !sameDir(requestedRoot.value, workspace.root) &&
           !(await isDirectory(core, requestedRoot.value))
         ) {
           reply.send(
@@ -594,17 +597,18 @@ export function registerSessionsRoutes(
       }
       try {
         const agent = await ensureMainAgent(session);
-        const agentsMdWarning = agent.accessor.get(IAgentLoopService).getAgentsMdWarning();
-        const warnings =
-          agentsMdWarning === undefined
+        const loop = agent.accessor.get(IAgentLoopService);
+        const agentsMdWarning = loop.getAgentsMdWarning();
+        const warnings = [
+          ...(agentsMdWarning === undefined
             ? []
-            : [
-                {
-                  code: 'agents-md-oversized',
-                  message: agentsMdWarning,
-                  severity: 'warning' as const,
-                },
-              ];
+            : [{ code: 'agents-md-oversized', message: agentsMdWarning, severity: 'warning' as const }]),
+          ...loop.getManagedFallbackWarnings().map((message) => ({
+            code: 'managed-policy-fallback',
+            message,
+            severity: 'warning' as const,
+          })),
+        ];
         reply.send(okEnvelope({ warnings }, req.id));
       } catch (error) {
         sendMappedError(reply, req, error);

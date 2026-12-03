@@ -19,6 +19,7 @@ import { IPluginService } from '#/app/plugin/plugin';
 import { ISessionIndex, ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
+import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
 import { IUserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
 import { IAppStateService } from '#/app/state/appState';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -88,6 +89,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
     @IProjectPersistence private readonly projectStore: IProjectPersistence,
     @IProjectTrustStore private readonly trustStore: IProjectTrustStore,
     @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
+    @IBusinessSystemPromptService private readonly businessSystemPrompt?: IBusinessSystemPromptService,
   ) {
     this.workspaceStoreSubscription = this.projectStore.onDidChange(() => {
       for (const instance of this.instances.values()) {
@@ -299,6 +301,8 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
           input.acquireWorkdir,
           this.projects,
           input.onDispose,
+          input.managedPluginAgentProfiles,
+          this.businessSystemPrompt,
         ),
       },
     );

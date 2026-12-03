@@ -3,7 +3,7 @@ import { say } from '@moonshot-ai/testkit/model';
 import { expect, scenario } from '../../support/scenario';
 
 scenario('deletes one session without touching the others, and the deleted one stays gone after a restart', {}, async ({ product, model }) => {
-  model.script(say('Alpha reply.'), say('Beta reply.'), say('Gamma reply.'), say('Alpha again.'));
+  model.script(say('Alpha reply.'), say('Beta reply.'), say('Gamma reply.'), say('Alpha again.'), say('Alpha once more.'), say('Gamma again.'));
 
   await product.send('Alpha question');
   await product.expectReply('Alpha reply.');
@@ -29,6 +29,12 @@ scenario('deletes one session without touching the others, and the deleted one s
   await product.restart();
   await product.expectReply('Alpha again.');
   await product.expectSessions(['Alpha question', 'Gamma question']);
+  await product.send('Alpha last question');
+  await product.expectReply('Alpha once more.');
+  await product.waitIdle();
   await product.openSession('Gamma question');
   await product.expectTranscript('Gamma reply.');
+  await product.send('Gamma follow-up');
+  await product.expectReply('Gamma again.');
+  await product.waitIdle();
 });

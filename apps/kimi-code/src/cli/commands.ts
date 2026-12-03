@@ -190,7 +190,7 @@ export function createProgram(
         targetVersion,
         options.manual === true,
         options.switchChannel === true ? 'switch-channel' : 'upgrade',
-        options.channel ?? 'stable',
+        options.channel ?? 'latest',
       );
     });
 

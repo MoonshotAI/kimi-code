@@ -14,6 +14,7 @@ scenario(
       held('first-thought', think(['Looking at ', 'the schema']), 1),
       held('second-thought', think(['Weighing ', 'the old columns']), 1),
       say(answer),
+      say('The backup comes first.'),
     );
 
     await product.send(ask);
@@ -33,5 +34,10 @@ scenario(
     await product.restart();
     for (const text of [ask, first, second, answer]) await product.expectTranscript(text);
     expect(model.requests('main')).toHaveLength(3);
+
+    await product.send('What comes first?');
+    await product.waitIdle();
+    await product.expectReply('The backup comes first.');
+    expect(model.requests('main')).toHaveLength(4);
   },
 );

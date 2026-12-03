@@ -1,4 +1,4 @@
-import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import { spawn as nodeSpawn, spawnSync, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import type { Readable, Writable } from 'node:stream';
 
@@ -161,6 +161,7 @@ class HostProcess implements IHostProcess {
     }
 
     if (isWindows) {
+      if (this._exitCode !== null) return;
       const taskkillArgs = ['/T', '/F', '/PID', String(this.pid)];
       const killer = nodeSpawn('taskkill', taskkillArgs, {
         stdio: 'ignore',
@@ -210,6 +211,37 @@ class HostProcess implements IHostProcess {
           cause: error,
         },
       );
+    }
+  }
+
+  forceKillSync(): void {
+    if (this.pid <= 0 || this._exitCode !== null) return;
+    if (isWindows) {
+      spawnSync('taskkill', ['/T', '/F', '/PID', String(this.pid)], {
+        stdio: 'ignore',
+        windowsHide: true,
+        timeout: TASKKILL_TIMEOUT_MS,
+      });
+      return;
+    }
+    try {
+      process.kill(-this.pid, 'SIGKILL');
+    } catch {
+      try {
+        this._child.kill('SIGKILL');
+      } catch {
+      }
+    }
+  }
+
+  isProcessGroupAlive(): boolean {
+    if (this.pid <= 0) return false;
+    if (isWindows) return this._exitCode === null;
+    try {
+      process.kill(-this.pid, 0);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== 'ESRCH';
     }
   }
 

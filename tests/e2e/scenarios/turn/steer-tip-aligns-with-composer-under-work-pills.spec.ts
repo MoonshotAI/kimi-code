@@ -27,7 +27,9 @@ scenario(
     await product.approve();
     await product.approve();
     await product.expectTool({ name: 'Bash', target: build, status: 'running', output: 'ready' });
+    await product.expectComposerLayout();
     await product.steer(steered);
+    await product.expectComposerLayout();
 
     await workspace.write('fg-gate.txt', '');
     const answered = await model.hold('answered').reached();

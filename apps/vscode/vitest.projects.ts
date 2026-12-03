@@ -16,6 +16,7 @@ export const vscodeProjects = [
       name: 'extension',
       include: ['test/**/*.test.ts'],
       exclude: ['test/webview/**'],
+      setupFiles: ['test/setup.ts'],
       environment: 'node',
       testTimeout: 15_000,
     },

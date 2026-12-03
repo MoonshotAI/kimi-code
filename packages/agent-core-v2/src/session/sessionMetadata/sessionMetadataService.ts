@@ -14,7 +14,7 @@ import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionStateService } from '#/session/state/sessionState';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
-import { resolveEffectiveWorkspaceRoots } from '#/session/workspaceContext/workspaceRoots';
+import { normalizeSessionDirs, resolveEffectiveWorkspaceRoots } from '#/session/workspaceContext/workspaceRoots';
 import { LOCAL_ENVIRONMENT_ID, type EnvironmentBinding } from '#/environment/environment';
 
 import {
@@ -26,6 +26,7 @@ import {
   type SessionMetaPatch,
   type SessionTitleKind,
 } from './sessionMetadata';
+import type { SessionSnapshot } from '#/session/sessionSnapshot/sessionSnapshot';
 import { isUntitled } from './promptMetadata';
 
 const META_KEY = 'state.json';
@@ -117,7 +118,10 @@ export class SessionMetadata extends Service implements ISessionMetadata {
   ): Promise<void> {
     return this.enqueueUpdate(async () => {
       if (!(await this.prepareWrite())) return;
-      await this.applyUpdate(patch, opts);
+      const { snapshot: _ignored, ...safePatch } = patch as SessionMetaPatch & {
+        readonly snapshot?: unknown;
+      };
+      await this.applyUpdate(safePatch, opts);
     });
   }
 
@@ -135,15 +139,22 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     return !this.disposed;
   }
 
+  async updateSnapshot(snapshot: SessionSnapshot): Promise<void> {
+    return this.enqueueUpdate(async () => {
+      if (!(await this.prepareWrite())) return;
+      await this.applyUpdate({ snapshot }, { touchUpdatedAt: false });
+    });
+  }
+
   private async applyUpdate(
-    patch: SessionMetaPatch,
+    patch: SessionMetaPatch & { readonly snapshot?: SessionSnapshot },
     opts?: { readonly touchUpdatedAt?: boolean },
   ): Promise<boolean> {
     const lease = this.sessionLocks.lease(this.ctx.sessionId);
     try {
       const updatedAt =
         patch.updatedAt ?? (opts?.touchUpdatedAt === false ? this.data.updatedAt : Date.now());
-      this.data = { ...this.data, ...patch, updatedAt };
+      this.data = normalizeSessionDirs({ ...this.data, ...patch, updatedAt });
       await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));
       if (this.disposed) return false;
       this.mirrorToReadModel();
@@ -353,7 +364,7 @@ export function normalizeSessionMeta(raw: SessionMeta, sessionId: string): Sessi
       ? legacyWorkDir
       : undefined);
   const { title, titleKind } = normalizedTitle;
-  return {
+  return normalizeSessionDirs({
     ...clean,
     id: clean.version === SESSION_META_VERSION ? clean.id : sessionId,
     version: SESSION_META_VERSION,
@@ -365,7 +376,7 @@ export function normalizeSessionMeta(raw: SessionMeta, sessionId: string): Sessi
     archived: clean.archived === true,
     clientKind: parseClientKind(clean.clientKind),
     visibility: parseVisibility(clean.visibility),
-  };
+  });
 }
 
 type LegacySessionMeta = Omit<SessionMeta, 'createdAt' | 'updatedAt'> & {

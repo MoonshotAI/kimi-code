@@ -553,6 +553,95 @@ describe('agent profile loaders + session catalog', () => {
     });
   });
 
+  it.each([false, true])('waits for normal and managed profile scans, including initial load: %s', async (initial) => {
+    await withFixture(async (fixture) => {
+      const files = await Promise.all(['plugin', 'managed'].map((name) =>
+        writeAgent(join(fixture.extraDir, name), `${name}.md`, agentMd(name, 'before')),
+      ));
+      const hostFs = new HostFileSystem();
+      const readText = hostFs.readText.bind(hostFs);
+      let blocked = initial;
+      const deferred = () => {
+        let resolve!: () => void;
+        const promise = new Promise<void>((done) => { resolve = done; });
+        return { promise, resolve };
+      };
+      const gates = files.map(deferred);
+      const started = files.map(deferred);
+      hostFs.readText = async (path) => {
+        const index = files.indexOf(path);
+        if (blocked && index !== -1) {
+          started[index]!.resolve();
+          await gates[index]!.promise;
+        }
+        return readText(path);
+      };
+      const reloadEmitter = new AsyncEmitter<PluginReloadEvent>();
+      await withStack(fixture, {
+        hostFs,
+        pluginAgentRoots: [{ path: join(fixture.extraDir, 'plugin'), source: 'plugin' }],
+        managedPluginAgentRoots: [{ path: join(fixture.extraDir, 'managed'), source: 'plugin' }],
+        pluginReloadEmitter: reloadEmitter,
+      }, async (stack) => {
+        try {
+          if (!initial) await stack.ready();
+          blocked = true;
+          let delivered = false;
+          const delivery = Promise.all([0, 1].map(() => reloadEmitter.fireAsyncConcurrent(
+            { added: [], removed: [], errors: [] }, new AbortController().signal,
+          ))).then(() => { delivered = true; });
+          await Promise.all(started.map((gate) => gate.promise));
+          await Promise.all(files.map((path, index) =>
+            writeFile(path, agentMd(index === 0 ? 'plugin' : 'managed', 'after')),
+          ));
+          expect(delivered).toBe(false);
+          expect(stack.catalog.get('plugin')?.description).toBe(initial ? undefined : 'before');
+          expect(stack.catalog.get('managed')?.description).toBe(initial ? undefined : 'before');
+
+          gates[0]!.resolve();
+          await stack.pluginLoader.ready;
+          expect(stack.catalog.get('plugin')?.description).toBe('after');
+          expect(delivered).toBe(false);
+          gates[1]!.resolve();
+          await delivery;
+          expect(stack.catalog.get('managed')?.description).toBe('after');
+        } finally {
+          for (const gate of gates) gate.resolve();
+        }
+      });
+    });
+  });
+
+  it('settles plugin reload delivery after a failed profile scan and retains its previous contribution', async () => {
+    await withFixture(async (fixture) => {
+      const pluginDir = join(fixture.extraDir, 'plugin');
+      const managedDir = join(fixture.extraDir, 'managed');
+      await writeAgent(pluginDir, 'plugin.md', agentMd('plugin', 'before'));
+      const managedFile = await writeAgent(managedDir, 'managed.md', agentMd('managed', 'before'));
+      let fail = false;
+      const hostFs = failingReaddirFs(new HostFileSystem(), (path) => fail && path === pluginDir);
+      const reloadEmitter = new AsyncEmitter<PluginReloadEvent>();
+      await withStack(fixture, {
+        hostFs,
+        pluginAgentRoots: [{ path: pluginDir, source: 'plugin' }],
+        managedPluginAgentRoots: [{ path: managedDir, source: 'plugin' }],
+        pluginReloadEmitter: reloadEmitter,
+      }, async (stack) => {
+        await stack.ready();
+        fail = true;
+        await writeFile(managedFile, agentMd('managed', 'after'));
+
+        await expect(reloadEmitter.fireAsyncConcurrent(
+          { added: [], removed: [], errors: [] }, new AbortController().signal,
+        )).resolves.toBeUndefined();
+
+        expect(stack.catalog.get('plugin')?.description).toBe('before');
+        expect(stack.catalog.get('managed')?.description).toBe('after');
+        expect(stack.warnings.some((warning) => warning.includes('"plugin" load failed'))).toBe(true);
+      });
+    });
+  });
+
   it('fails ready when an explicit agent file is invalid', async () => {
     await withFixture(async (fixture) => {
       const bad = await writeAgent(
