@@ -494,8 +494,12 @@ export class AcpSession {
    * `session/update` notifications. Used by `session/load` so the client
    * re-renders prior turns before the response settles. Awaits every push for
    * ordering — replay is a one-shot batch, not a live stream.
+   *
+   * `cwd` is the session's own working directory: a replayed file tool card
+   * records its path the way the tool received it, so a relative one is
+   * resolved against the directory the tool ran in, not the editor's.
    */
-  async replayHistory(): Promise<void> {
+  async replayHistory(cwd?: string): Promise<void> {
     let messages: readonly ContextMessage[];
     try {
       // `history` items cross the wire as JSON-cloned `ContextMessage`s (the
@@ -508,7 +512,10 @@ export class AcpSession {
       });
       return;
     }
-    const updates = projectHistoryToSessionUpdates(this.sessionId, messages);
+    const updates = projectHistoryToSessionUpdates(this.sessionId, messages, {
+      cwd,
+      skillCommandMap: this.resolveCommands().skillCommandMap,
+    });
     for (const update of updates) {
       try {
         await this.conn.sessionUpdate(update);

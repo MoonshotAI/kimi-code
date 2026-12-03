@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,6 +40,33 @@ const STDIO_MCP_FIXTURE = fileURLToPath(
 /** Concatenate the text parts of one tool call card's content. */
 function toolCallText(content: ReadonlyArray<{ content?: { text?: string } }> | undefined): string {
   return (content ?? []).map((part) => part.content?.text ?? '').join('');
+}
+
+/**
+ * The location path of the replayed `tool_call` whose wire id ends with
+ * `suffix`, searched from `from` onward. Module scope so the test body holds
+ * no conditional expressions.
+ */
+function replayedToolCallPath(
+  updates: ReturnType<TestClient['sessionUpdates']>,
+  from: number,
+  suffix: string,
+): string | undefined {
+  for (const message of updates.slice(from)) {
+    const update = (
+      message.params as {
+        update?: {
+          sessionUpdate?: string;
+          toolCallId?: string;
+          locations?: Array<{ path: string }>;
+        };
+      }
+    ).update;
+    if (update === undefined || update.sessionUpdate !== 'tool_call') continue;
+    if (update.toolCallId === undefined || !update.toolCallId.endsWith(suffix)) continue;
+    return update.locations?.[0]?.path;
+  }
+  return undefined;
 }
 
 describe('acp-server real prompt turn (scripted LLM)', () => {
@@ -129,6 +156,36 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     expect(usageUpdate?.size).toBe(262144);
     expect(usageUpdate?.used).toBeGreaterThan(0);
     expect(usageUpdate?.cost).toBeUndefined();
+  }, 30_000);
+
+  it('replays a file tool card at the session directory, even when the editor loads the session from another one', async () => {
+    const c = await boot();
+    const project = join(homeDir!, 'project');
+    const elsewhere = join(homeDir!, 'elsewhere');
+    await mkdir(project);
+    await mkdir(elsewhere);
+    await writeFile(join(project, 'notes.txt'), 'hello\n');
+    model!.script(call('Read', { path: 'notes.txt' }, { id: 'call_read' }), say('read it'));
+
+    const created = (await c.send('session/new', { cwd: project, mcpServers: [] })) as {
+      sessionId: string;
+    };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+    await c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'text', text: 'read the notes' }],
+    });
+
+    const beforeLoad = c.sessionUpdates().length;
+    await c.send('session/load', {
+      sessionId: created.sessionId,
+      cwd: elsewhere,
+      mcpServers: [],
+    });
+    const located = replayedToolCallPath(c.sessionUpdates(), beforeLoad, ':call_read');
+
+    expect(located).toBeDefined();
+    expect(await realpath(located!)).toBe(await realpath(join(project, 'notes.txt')));
   }, 30_000);
 
   const planReviewScenarios: readonly {
