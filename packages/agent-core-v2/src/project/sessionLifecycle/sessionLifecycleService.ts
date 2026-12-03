@@ -115,6 +115,7 @@ import {
   createWireMetadataRecord,
   type WireRecord,
 } from '#/wire/record';
+import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
 import { repairWireJournal } from '#/wire/repair';
 import { flattenChain } from '#/wire/tree/index';
 import { IModelService } from '#/llm-adapter/model/model';
@@ -1259,7 +1260,9 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       const mainRecords =
         opts.turnIndex === undefined && !runningFork
           ? undefined
-          : flattenChain(await this.readSourceWireRecords(sourceHandle, sourceId, MAIN_AGENT_ID));
+          : normalizeLegacyTurnSteerRecords(
+              flattenChain(await this.readSourceWireRecords(sourceHandle, sourceId, MAIN_AGENT_ID)),
+            );
       const completedMainRecords =
         mainRecords === undefined || !runningFork
           ? mainRecords

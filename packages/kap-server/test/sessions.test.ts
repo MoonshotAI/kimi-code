@@ -60,6 +60,7 @@ import {
   TurnPrompt,
   TaskStarted,
   type ContextMessage,
+  type PromptOrigin,
   type ScopeSeed,
 } from '@moonshot-ai/agent-core-v2';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2';
@@ -2537,6 +2538,100 @@ describe('server-v2 /api/v1/sessions', () => {
     const forkedState = JSON.parse(await readFile(join(forkedDir, 'state.json'), 'utf8'));
     expect(forkedState.title).toBe('Named fork');
     expect(forkedState.titleKind).toBe('custom');
+  });
+
+  it('forks at a restored turn id after in-turn steers', { timeout: 30_000 }, async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd: home } });
+    const sourceId = created.body.data.id;
+    const session = getLiveSessionById((server as RunningServer).core.accessor, sourceId)!;
+    await session.accessor.get(IAgentLifecycleService).create({ agentId: MAIN_AGENT_ID });
+    const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+    const dispatcher = main.accessor.get(IEventDispatcher);
+    const userSteerOrigin = { kind: 'user', inTurn: true } as PromptOrigin;
+    const skillSteerOrigin = {
+      kind: 'skill_activation',
+      activationId: 'activation-fork-steer',
+      skillName: 'review',
+      trigger: 'model-tool',
+      inTurn: true,
+    } as PromptOrigin;
+    const append = (text: string, origin: PromptOrigin) =>
+      dispatcher.dispatch(
+        new ContextAppendMessage({
+          agentId: MAIN_AGENT_ID,
+          message: {
+            role: 'user',
+            content: [{ type: 'text', text }],
+            toolCalls: [],
+            origin,
+          },
+        }),
+      );
+
+    await dispatcher.dispatch(
+      new TurnPrompt({
+        agentId: MAIN_AGENT_ID,
+        input: [{ type: 'text', text: 'first prompt' }],
+        origin: { kind: 'user' },
+        turnId: 0,
+      }),
+    );
+    await append('first prompt', { kind: 'user' });
+    await dispatcher.dispatch(
+      new TurnSteer({
+        agentId: MAIN_AGENT_ID,
+        input: [{ type: 'text', text: 'user steer' }],
+        origin: userSteerOrigin,
+        turnId: 0,
+      }),
+    );
+    await append('user steer', userSteerOrigin);
+    await dispatcher.dispatch(
+      new TurnSteer({
+        agentId: MAIN_AGENT_ID,
+        input: [{ type: 'text', text: 'skill steer' }],
+        origin: skillSteerOrigin,
+        turnId: 0,
+      }),
+    );
+    await append('skill steer', skillSteerOrigin);
+    await dispatcher.dispatch(
+      new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 0, reason: 'completed' }),
+    );
+    await dispatcher.dispatch(
+      new TurnPrompt({
+        agentId: MAIN_AGENT_ID,
+        input: [{ type: 'text', text: 'second prompt' }],
+        origin: { kind: 'user' },
+        turnId: 1,
+      }),
+    );
+    await append('second prompt', { kind: 'user' });
+    await dispatcher.dispatch(
+      new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 1, reason: 'completed' }),
+    );
+    await main.accessor.get(IWireService).flush();
+    await closeSessionById((server as RunningServer).core.accessor, sourceId);
+    expect(await resumeSessionById((server as RunningServer).core.accessor, sourceId)).toBeDefined();
+
+    const sourceTurns = await getJson<ConversationTurnsPage>(
+      `/api/v1/sessions/${sourceId}/agents/main/turns`,
+    );
+    expect(sourceTurns.body.code).toBe(0);
+    const restoredTurnNumber = sourceTurns.body.data.turns.at(-1)?.turn_number;
+    expect(restoredTurnNumber).toBe(3);
+
+    const forked = await postJson<SessionWire>(`/api/v1/sessions/${sourceId}:fork`, {
+      turn_index: restoredTurnNumber,
+    });
+    expect(forked.body.code).toBe(0);
+    expect(
+      await resumeSessionById((server as RunningServer).core.accessor, forked.body.data.id),
+    ).toBeDefined();
+    const forkedTurns = await getJson<ConversationTurnsPage>(
+      `/api/v1/sessions/${forked.body.data.id}/agents/main/turns`,
+    );
+    expect(forkedTurns.body.data.turns.at(-1)?.turn_number).toBe(3);
   });
 
   it('undoes a steered turn by its id together with its in-turn steers', async () => {
