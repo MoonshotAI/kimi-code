@@ -365,6 +365,13 @@ void test('release workflow runs candidate tests directly and supports manual SH
   assert.match(ci, /pull_request:\n\s+branches-ignore:\n\s+- 'release\/\*'/);
 });
 
+void test('release plan verification passes a GitHub token for tag lookups', () => {
+  const workflow = parse(readFileSync(fileURLToPath(new URL('../.github/workflows/release.yml', import.meta.url)), 'utf8'));
+  const verify = workflow.jobs.candidate.steps.find((step) => step.run === 'node scripts/release.mjs check');
+  assert.ok(verify);
+  assert.equal(verify.env.GH_TOKEN, '${{ github.token }}');
+});
+
 void test('desktop canary fetches the main base ref when resolving versions on main', () => {
   const workflow = parse(readFileSync(fileURLToPath(new URL('../.github/workflows/desktop-build.yml', import.meta.url)), 'utf8'));
   const steps = workflow.jobs['matrix-source'].steps;
