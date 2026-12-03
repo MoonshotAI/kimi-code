@@ -8,7 +8,6 @@ import { CONTEXT_MANAGEMENT_BETA } from '#/llm/requester/bases/anthropic/contrac
 import type { AnthropicTrait } from '#/llm/requester/bases/anthropic/trait';
 import type { OpenAIResponsesTrait } from '#/llm/requester/bases/openai-responses/trait';
 import type {
-  OpenAIRawUsage,
   OpenAIWireMessage,
   OpenAIWireToolCall,
 } from '#/llm/requester/bases/openai/contract';
@@ -153,19 +152,6 @@ export const kimiOpenAITrait: OpenAITrait = {
     }
 
     return converted;
-  },
-
-  extractUsage: (chunk) => {
-    const topLevel = chunk.usage;
-    if (topLevel !== null && topLevel !== undefined && typeof topLevel === 'object') {
-      return topLevel;
-    }
-    const firstChoice = chunk.choices?.[0] as { usage?: OpenAIRawUsage | null } | undefined;
-    const choiceUsage = firstChoice?.usage;
-    if (choiceUsage !== null && choiceUsage !== undefined && typeof choiceUsage === 'object') {
-      return choiceUsage;
-    }
-    return undefined;
   },
 };
 
