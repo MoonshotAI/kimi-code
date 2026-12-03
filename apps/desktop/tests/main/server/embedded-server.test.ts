@@ -407,7 +407,7 @@ describe('startDesktopServer', () => {
     );
   });
 
-  it('kills the tracked child processes on process exit while the server is open', async () => {
+  it('kills the tracked child processes on demand and leaves the process exit sweep to the engine', async () => {
     const killTrackedProcessesSync = vi.fn();
     startServerMock.mockResolvedValue({
       host: '127.0.0.1',
@@ -417,17 +417,14 @@ describe('startDesktopServer', () => {
     });
 
     const handle = await startDesktopServer({});
-    const [onExit] = addedExitListeners();
-    expect(addedExitListeners()).toHaveLength(1);
+    expect(addedExitListeners()).toHaveLength(0);
     expect(killTrackedProcessesSync).not.toHaveBeenCalled();
 
-    onExit?.(0);
-    expect(killTrackedProcessesSync).toHaveBeenCalledOnce();
     handle.killChildProcessesSync();
-    expect(killTrackedProcessesSync).toHaveBeenCalledTimes(2);
+    expect(killTrackedProcessesSync).toHaveBeenCalledOnce();
   });
 
-  it('sweeps the tracked child processes and drops the exit hook once close settles, even when the server close fails', async () => {
+  it('sweeps the tracked child processes once close settles, even when the server close fails', async () => {
     const killTrackedProcessesSync = vi.fn();
     const close = vi.fn().mockRejectedValue(new Error('close failure'));
     startServerMock.mockResolvedValue({
@@ -442,10 +439,9 @@ describe('startDesktopServer', () => {
 
     expect(killTrackedProcessesSync).toHaveBeenCalledOnce();
     expect(killTrackedProcessesSync.mock.invocationCallOrder[0]).toBeGreaterThan(close.mock.invocationCallOrder[0]!);
-    expect(addedExitListeners()).toHaveLength(0);
   });
 
-  it('keeps the exit hook while the server close is still running', async () => {
+  it('does not sweep the tracked child processes while the server close is still running', async () => {
     const killTrackedProcessesSync = vi.fn();
     const close = vi.fn(() => new Promise<void>(() => {}));
     startServerMock.mockResolvedValue({
@@ -460,7 +456,6 @@ describe('startDesktopServer', () => {
     await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
 
     expect(killTrackedProcessesSync).not.toHaveBeenCalled();
-    expect(addedExitListeners()).toHaveLength(1);
   });
 
   it('forwards recoverHosts to the embedded server hostBridges', async () => {

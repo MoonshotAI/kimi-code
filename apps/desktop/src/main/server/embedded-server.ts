@@ -92,7 +92,6 @@ export async function startDesktopServer(
   const killChildProcessesSync = (): void => {
     environments.killTrackedProcessesSync();
   };
-  process.on('exit', killChildProcessesSync);
   let dialogCleanup: ReturnType<typeof registerBrowserDialogCleanup> | undefined;
   let telemetry: Awaited<ReturnType<typeof wireDesktopTelemetry>>;
   const close = async (): Promise<void> => {
@@ -104,7 +103,6 @@ export async function startDesktopServer(
       Promise.resolve().then(() => browserHost.dispose()),
     ]);
     killChildProcessesSync();
-    process.off('exit', killChildProcessesSync);
     const failures = results.filter(result => result.status === 'rejected');
     if (failures.length > 0) throw new AggregateError(failures.map(result => result.reason), 'Server cleanup failed');
   };

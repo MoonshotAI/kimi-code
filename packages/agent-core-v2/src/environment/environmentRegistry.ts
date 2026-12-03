@@ -59,6 +59,9 @@ export interface EnvironmentRegistrationHandle {
 export class EnvironmentRegistry {
   private readonly entries = new Map<string, Entry>();
   private readonly killable = new Map<TrackedResource, () => void>();
+  private readonly killOnExit = (): void => {
+    this.killTrackedProcessesSync();
+  };
   private readonly changeEmitter = new Emitter<EnvironmentRegistryChange>();
   readonly onDidChange: Event<EnvironmentRegistryChange> = this.changeEmitter.event;
   private disposing = false;
@@ -153,15 +156,15 @@ export class EnvironmentRegistry {
             if (disposed) return;
             disposed = true;
             entry.resources.delete(record);
-            if (exited === undefined) this.killable.delete(record);
+            if (exited === undefined) this.forgetKillable(record);
             return originalDispose();
           },
         };
         entry.resources.add(record);
         if (forceKillSync !== undefined) {
-          this.killable.set(record, forceKillSync);
+          this.rememberKillable(record, forceKillSync);
           const release = (): void => {
-            this.killable.delete(record);
+            this.forgetKillable(record);
           };
           void exited?.then(release, release);
         }
@@ -196,6 +199,16 @@ export class EnvironmentRegistry {
         forceKillSync();
       } catch {}
     }
+  }
+
+  private rememberKillable(record: TrackedResource, forceKillSync: () => void): void {
+    if (this.killable.size === 0) process.on('exit', this.killOnExit);
+    this.killable.set(record, forceKillSync);
+  }
+
+  private forgetKillable(record: TrackedResource): void {
+    if (!this.killable.delete(record)) return;
+    if (this.killable.size === 0) process.off('exit', this.killOnExit);
   }
 
   async dispose(): Promise<void> {

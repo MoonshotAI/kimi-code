@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EnvironmentError, EnvironmentRegistry } from '#/environment/environmentRegistry';
 import { fakeEnvironment } from './stubs';
@@ -7,6 +7,10 @@ describe('EnvironmentRegistry', () => {
   let registry: EnvironmentRegistry;
   beforeEach(() => {
     registry = new EnvironmentRegistry();
+  });
+
+  afterEach(async () => {
+    await registry.dispose();
   });
 
   it('rejects conflicts', () => {
@@ -297,6 +301,55 @@ describe('EnvironmentRegistry', () => {
     await Promise.resolve();
     registry.killTrackedProcessesSync();
     expect(forceKillSync).not.toHaveBeenCalled();
+    lease.dispose();
+  });
+
+  it('force-kills tracked processes when the host process exits, and stops listening once they have exited', async () => {
+    const exitListeners = process.listenerCount('exit');
+    registry.register(fakeEnvironment('local', 'one'));
+    const lease = registry.acquire({ environmentId: 'local' });
+    let exitFirst = (_code: number): void => {};
+    const firstExited = new Promise<number>((resolve) => {
+      exitFirst = resolve;
+    });
+    let exitSecond = (_code: number): void => {};
+    const secondExited = new Promise<number>((resolve) => {
+      exitSecond = resolve;
+    });
+    const first = vi.fn();
+    const second = vi.fn();
+    lease.track({ dispose: () => {}, forceKillSync: first, wait: () => firstExited });
+    lease.track({ dispose: () => {}, forceKillSync: second, wait: () => secondExited });
+    lease.track({ dispose: () => {} });
+
+    expect(process.listenerCount('exit')).toBe(exitListeners + 1);
+    const onExit = process.listeners('exit').at(-1)!;
+    onExit(0);
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).toHaveBeenCalledOnce();
+
+    exitFirst(0);
+    await firstExited;
+    await Promise.resolve();
+    expect(process.listenerCount('exit')).toBe(exitListeners + 1);
+
+    exitSecond(0);
+    await secondExited;
+    await Promise.resolve();
+    expect(process.listenerCount('exit')).toBe(exitListeners);
+    lease.dispose();
+  });
+
+  it('stops listening for the host process exit once its tracked processes are disposed without a wait', () => {
+    const exitListeners = process.listenerCount('exit');
+    registry.register(fakeEnvironment('local', 'one'));
+    const lease = registry.acquire({ environmentId: 'local' });
+    const tracked = lease.track({ dispose: () => {}, forceKillSync: () => {} });
+    expect(process.listenerCount('exit')).toBe(exitListeners + 1);
+
+    tracked.dispose();
+
+    expect(process.listenerCount('exit')).toBe(exitListeners);
     lease.dispose();
   });
 

@@ -1343,7 +1343,7 @@ describe('runV2Print', () => {
 
     const handlers = new Map<string, () => Promise<void>>();
     const fakeProcess = {
-      once: (signal: string, handler: () => Promise<void>) => {
+      on: (signal: string, handler: () => Promise<void>) => {
         handlers.set(signal, handler);
       },
       off: () => {},
@@ -1386,6 +1386,41 @@ describe('runV2Print', () => {
     const appDisposeOrder = app.dispose.mock.invocationCallOrder[0];
     expect(lastGuardRelease).toBeGreaterThan(appDisposeOrder!);
     expect(await outcome).toBeInstanceOf(Error);
+  });
+
+  it('keeps its signal handlers until cleanup has closed the engine', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app } = makeFakeHarness();
+    const order: string[] = [];
+    app.dispose.mockImplementation(() => {
+      order.push('dispose');
+    });
+    const fakeProcess = {
+      on: (signal: string) => {
+        order.push(`on:${signal}`);
+      },
+      off: (signal: string) => {
+        order.push(`off:${signal}`);
+      },
+      exit: vi.fn(),
+    };
+
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+    await runV2Print(opts() as never, '1.2.3-test', { stdout, stderr, process: fakeProcess as never });
+
+    expect(order).toEqual([
+      'on:SIGINT',
+      'on:SIGTERM',
+      'on:SIGHUP',
+      'dispose',
+      'off:SIGINT',
+      'off:SIGTERM',
+      'off:SIGHUP',
+    ]);
+    expect(fakeProcess.exit).not.toHaveBeenCalled();
   });
 
   it('warns on stderr when workspace trust skips project-level MCP servers', async () => {
