@@ -630,7 +630,7 @@ onBeforeUnmount(() => {
 .sm-model-list {
   max-height: min(320px, 40vh);
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
   border-top: var(--p-hairline) solid var(--color-line);
 }
 .sm-model-row + .sm-model-row {

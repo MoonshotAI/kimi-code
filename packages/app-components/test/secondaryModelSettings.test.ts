@@ -537,6 +537,16 @@ describe('SecondaryModelSettings config preservation', () => {
     expect(source).not.toMatch(/import\s+['"]\.\/settings-common\.css['"]/);
     expect(source).toContain('<style scoped src="./settings-common.css"></style>');
   });
+
+  it('lets wheel scrolling chain from the model list to the settings dialog', () => {
+    const source = readFileSync(
+      resolve(__dirname, '../src/settings/SecondaryModelSettings.vue'),
+      'utf8',
+    );
+    const listRule = /\.sm-model-list \{([^}]*)\}/.exec(source)?.[1] ?? '';
+    expect(listRule).toContain('overscroll-behavior: auto;');
+    expect(listRule).not.toContain('overscroll-behavior: contain;');
+  });
 });
 
 describe('SecondaryModelSettings provider all-models', () => {
