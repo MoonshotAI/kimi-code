@@ -289,6 +289,47 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
         'mention',
         'deep_link',
       ]),
+      is_worktree: optionalBooleanSchema,
+      worktree_origin: z.enum(['product', 'external']).optional().catch(undefined),
+    }),
+  }),
+  z.object({
+    event: z.literal('worktree_remove_finished'),
+    properties: z.object({
+      trigger: z.enum(['manage_panel', 'delete_session', 'cli_exit', 'cli_panel']),
+      outcome: z.enum(['removed', 'kept', 'kept_in_use', 'failed', 'cancelled']),
+      batch_count: clampedCountSchema,
+      delete_branch: z.boolean(),
+      duration_ms: clampedPerfMsSchema,
+      worktree_origin: z.enum(['product', 'external']).optional().catch(undefined),
+      has_uncommitted: optionalBooleanSchema,
+      unpushed_commits_bucket: z.enum(['0', '1-5', '6-20', '20+']).optional().catch(undefined),
+      failure_reason: z.enum(['in_use', 'session_busy', 'unknown']).optional().catch(undefined),
+      error_code: z.number().int().optional().catch(undefined),
+    }),
+  }),
+  z.object({
+    event: z.literal('worktree_entry_selected'),
+    properties: z.object({
+      source: z.enum(['new_session_picker', 'cli_flag', 'slash_command']),
+      available: z.boolean(),
+    }),
+  }),
+  z.object({
+    event: z.literal('worktree_manage_viewed'),
+    properties: z.object({
+      project_count: clampedCountSchema,
+      worktree_count: clampedCountSchema,
+      total_size_bucket: z.enum(['<100mb', '100mb-1gb', '1-5gb', '5gb+']),
+      disk_reminder_shown: z.boolean(),
+    }),
+  }),
+  z.object({
+    event: z.literal('worktree_artifact_opened'),
+    properties: z.object({
+      target: z.enum(['changes', 'pr']),
+      source: z.enum(['info_panel', 'session_row']),
+      outcome: z.enum(['ok', 'error']),
     }),
   }),
   z.object({

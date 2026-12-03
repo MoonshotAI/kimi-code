@@ -85,6 +85,7 @@ function makeHost() {
     applyWorkLocation: vi.fn(async () => {}),
     showError: vi.fn(),
     exitWithError: vi.fn(),
+    track: vi.fn(),
   };
   const controller = new WorktreeCreationController(host as unknown as WorktreeCreationHost);
   const text = (): string =>
@@ -301,6 +302,10 @@ describe('WorktreeCreationController', () => {
 
     expect(host.harness.createWorktree).toHaveBeenCalledTimes(2);
     expect(text()).toContain('✓ Entered worktree fix-login');
+    expect(host.track).toHaveBeenCalledWith('worktree_action_invoked', {
+      action: 'retry',
+      source: 'cli_prompt',
+    });
   });
 
   it('stays in the source directory when the failure prompt is dismissed', async () => {
@@ -320,6 +325,10 @@ describe('WorktreeCreationController', () => {
     expect(host.applyWorkLocation).not.toHaveBeenCalled();
     expect(text()).toContain("✗ Couldn't copy files from .worktreeinclude");
     expect(controller.busy).toBe(false);
+    expect(host.track).toHaveBeenCalledWith('worktree_action_invoked', {
+      action: 'use_local',
+      source: 'cli_prompt',
+    });
   });
 
   it('cancels a running creation and stays in the source directory', async () => {
@@ -344,6 +353,10 @@ describe('WorktreeCreationController', () => {
     expect(text()).toBe(['', '● Cancelled. Staying in /repo.'].join('\n'));
     expect(controller.cancel()).toBe(false);
     expect(host.applyWorkLocation).not.toHaveBeenCalled();
+    expect(host.track).toHaveBeenCalledWith('worktree_action_invoked', {
+      action: 'cancel',
+      source: 'cli_prompt',
+    });
   });
 
   it('falls back to projectRoot when creating a worktree from a missing workDir', async () => {
