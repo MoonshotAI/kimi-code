@@ -974,6 +974,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     await this._onDidCreateSession.fireAsync(event, NO_ABORT);
     event.handle.accessor.get(ITelemetryService).track2('session_started', {
       resumed: event.source !== 'startup',
+      source: event.source,
       experimental_flags: this.flags.exposedIds().toSorted().join(','),
       experimental_beta: this.flags.betaState().enabled,
     });
@@ -1144,6 +1145,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           payload: { sessionId, workspaceId: this.projectContext.workspaceId, session: summary },
         }),
       );
+      this.telemetry.withContext({ session_id: sessionId }).track2('session_deleted');
     } finally {
       lease.release();
     }
@@ -1383,6 +1385,12 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         this.sessionWorkDir(hostCwd, sessionEnvironment(meta.environmentId, meta.environmentCwd)),
       );
       this._onDidForkSession.fire({ sourceSessionId: sourceId, sessionId: targetId });
+      this.telemetry.withContext({ session_id: targetId }).track2('session_started', {
+        resumed: false,
+        source: 'fork',
+        experimental_flags: this.flags.exposedIds().toSorted().join(','),
+        experimental_beta: this.flags.betaState().enabled,
+      });
       return meta;
     } catch (error) {
       if (targetSessionDir !== undefined) {

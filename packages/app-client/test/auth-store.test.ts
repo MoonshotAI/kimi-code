@@ -666,6 +666,7 @@ describe('kimi.auth — enterprise workspaces and membership revocation', () => 
     await flushUserInfo();
 
     expect(logout).toHaveBeenCalledTimes(1);
+    expect(logout).toHaveBeenCalledWith({ reason: 'revoked' });
     expect(authStore().businessMembershipRevokedOpen).toBe(true);
     expect(authStore().signedIn).toBe(false);
 

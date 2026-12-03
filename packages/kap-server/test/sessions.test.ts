@@ -62,6 +62,7 @@ import {
   ISessionPromptPredictionService,
   ISessionTitleService,
   ISessionWorkdir,
+  ITelemetryService,
   IWireService,
   IProjectInstanceManager,
   IProjectService,
@@ -1380,6 +1381,55 @@ describe('server-v2 /api/v1/sessions', () => {
 
     const got = await getJson<SessionWire>(`/api/v1/sessions/${id}`);
     expect(got.body.data.title).toBe('renamed');
+  });
+
+  it('emits session lifecycle telemetry without title content across create, rename, fork, and delete', async () => {
+    const records: { event: string; properties: Record<string, unknown> }[] = [];
+    const registration = (server as RunningServer).core.accessor
+      .get(ITelemetryService)
+      .addAppender({
+        track: (record) =>
+          records.push({ event: record.event, properties: { ...record.properties } }),
+      });
+    try {
+      const created = await postJson<SessionWire>('/api/v1/sessions', {
+        metadata: { cwd: home as string },
+        title: 'Initial secret title',
+      });
+      const id = created.body.data.id;
+      expect(created.body.data.title).toBe('Initial secret title');
+      expect(records.filter((r) => r.event === 'session_renamed')).toEqual([]);
+      expect(records.filter((r) => r.event === 'session_started')).toMatchObject([
+        { properties: { sessionId: id, resumed: false, source: 'startup' } },
+      ]);
+
+      const renamed = await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {
+        title: 'Renamed secret title',
+      });
+      expect(renamed.body.code).toBe(0);
+      expect(records.filter((r) => r.event === 'session_renamed')).toEqual([
+        { event: 'session_renamed', properties: { sessionId: id } },
+      ]);
+
+      const forked = await postJson<SessionWire>(`/api/v1/sessions/${id}:fork`, {
+        title: 'Fork secret title',
+      });
+      const forkId = forked.body.data.id;
+      expect(records.filter((r) => r.event === 'session_started')).toMatchObject([
+        { properties: { sessionId: id, resumed: false, source: 'startup' } },
+        { properties: { sessionId: forkId, resumed: false, source: 'fork' } },
+      ]);
+      expect(records.filter((r) => r.event === 'session_renamed')).toHaveLength(1);
+
+      const deleted = await postJson<{ deleted: boolean }>(`/api/v1/sessions/${id}:delete`);
+      expect(deleted.body.code).toBe(0);
+      expect(records.filter((r) => r.event === 'session_deleted')).toEqual([
+        { event: 'session_deleted', properties: { sessionId: id } },
+      ]);
+      expect(JSON.stringify(records)).not.toContain('secret title');
+    } finally {
+      registration.dispose();
+    }
   });
 
   it('still accepts profile updates that carry the never-applied profile fields', async () => {

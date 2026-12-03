@@ -305,15 +305,18 @@ export function registerSessionsRoutes(
           mainAgentBinding,
           ensureMainAgent: body.environment_id !== undefined && body.environment_id !== 'local',
           prepare: async (session) => {
+            if (typeof body.title === 'string') {
+              await session.accessor.get(ISessionMetadata).update(
+                { title: body.title, titleKind: 'custom' },
+                { touchUpdatedAt: false },
+              );
+            }
             if (Object.keys(custom).length > 0) {
               await session.accessor.get(ISessionMetadata).update({ custom });
             }
             if (appliesSettings) await applyAgentConfigToSession(session, settings);
           },
         });
-        if (typeof body.title === 'string') {
-          await handle.accessor.get(ISessionMetadata).setTitle(body.title);
-        }
         const session = await toLiveWireSession(core, handle);
         core.accessor.get(IEventService).publish(
           new SessionCreated({ payload: { agentId: 'main', sessionId: session.id, session } }),

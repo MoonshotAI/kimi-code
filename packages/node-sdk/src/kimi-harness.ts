@@ -173,7 +173,7 @@ export class KimiHarness {
     if (planMode === true) {
       await session.setPlanMode(true);
     }
-    this.trackSessionStarted(summary.id, false, sessionStartedProperties);
+    this.trackSessionStarted(summary.id, false, { ...sessionStartedProperties, source: 'startup' });
     this.trackSessionEvent(session.id, 'session_new');
     return session;
   }
@@ -223,17 +223,18 @@ export class KimiHarness {
 
   private registerActiveSession(
     summary: SessionSummary,
+    source: 'resume' | 'reload' | 'move',
     sessionStartedProperties?: ResumeSessionInput['sessionStartedProperties'],
   ): Session {
     const session = this.bindSessionInstance(summary);
-    this.trackSessionStarted(summary.id, true, sessionStartedProperties);
+    this.trackSessionStarted(summary.id, true, { ...sessionStartedProperties, source });
     return session;
   }
 
   private async doResumeSession(input: ResumeSessionInput, id: string): Promise<Session> {
     const { sessionStartedProperties, ...resumeInput } = stripLegacyKaosOptions(input);
     const summary = await this.rpc.resumeSession({ ...resumeInput, id });
-    const session = this.registerActiveSession(summary, sessionStartedProperties);
+    const session = this.registerActiveSession(summary, 'resume', sessionStartedProperties);
     this.trackSessionEvent(session.id, 'session_resume');
     return session;
   }
@@ -253,7 +254,7 @@ export class KimiHarness {
       sessionId: id,
       forcePluginSessionStartReminder: input.forcePluginSessionStartReminder,
     });
-    const session = this.registerActiveSession(summary);
+    const session = this.registerActiveSession(summary, 'reload');
     this.trackSessionEvent(session.id, 'session_reload');
     return session;
   }
@@ -269,7 +270,7 @@ export class KimiHarness {
       sessionId: id,
       workDir: input.workDir,
     });
-    return this.registerActiveSession(summary);
+    return this.registerActiveSession(summary, 'move');
   }
 
   async forkSession(input: ForkSessionInput): Promise<Session> {
@@ -280,7 +281,8 @@ export class KimiHarness {
       metadata: input.metadata,
       turnIndex: input.turnIndex,
     });
-    const session = this.registerActiveSession(summary);
+    const session = this.bindSessionInstance(summary);
+    this.trackSessionStarted(summary.id, false, { source: 'fork' });
     this.trackSessionEvent(session.id, 'session_fork');
     return session;
   }

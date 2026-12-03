@@ -11305,6 +11305,12 @@
                   "provider": {
                     "minLength": 1,
                     "type": "string"
+                  },
+                  "reason": {
+                    "enum": [
+                      "revoked"
+                    ],
+                    "type": "string"
                   }
                 },
                 "type": "object"

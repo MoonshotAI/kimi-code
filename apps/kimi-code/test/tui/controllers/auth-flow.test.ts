@@ -56,6 +56,7 @@ function makeHost(
         models: { k2: { provider: 'managed:kimi-code', model: 'kimi-k2', maxContextSize: 200_000 } },
         providers: {},
       })),
+      track: vi.fn(),
       auth: { getCachedAccessToken: vi.fn(async () => 'test-token') },
     },
     options: { startup: {} },
@@ -80,6 +81,7 @@ function makeHost(
     harness: {
       createSession: ReturnType<typeof vi.fn>;
       getConfig: ReturnType<typeof vi.fn>;
+      track: ReturnType<typeof vi.fn>;
       auth: Record<string, ReturnType<typeof vi.fn>>;
     };
     setAppState: ReturnType<typeof vi.fn>;
@@ -425,6 +427,13 @@ describe('managed workspace state sync', () => {
       planLabel: 'Premium',
     });
     expect(getAccountProfile).not.toHaveBeenCalled();
+    expect(host.harness.track).toHaveBeenCalledWith('oauth_workspace_switch_finished', {
+      provider: 'managed:kimi-code',
+      target_type: 'business',
+      business_id: 'biz-1',
+      outcome: 'ok',
+      duration_ms: expect.any(Number),
+    });
   });
 
   it('clears stale workspace badge when switchWorkspace commits without profile and background fetch fails', async () => {
@@ -927,6 +936,13 @@ describe('managed workspace state sync', () => {
     expect(authFlow.lastBusinessWorkspaceName()).toBe('Beta Studio');
     expect(logout).toHaveBeenCalledTimes(1);
     expect(logout).toHaveBeenCalledWith('managed:kimi-code');
+    expect(host.harness.track).toHaveBeenCalledWith('logout', {
+      provider: 'managed:kimi-code',
+      trigger: 'revoked',
+    });
+    expect(host.harness.track.mock.invocationCallOrder[0]).toBeLessThan(
+      logout.mock.invocationCallOrder[0]!,
+    );
     expect(host.harness.getConfig).toHaveBeenCalledWith({ reload: true });
     expect(host.setAuthRequired).toHaveBeenCalledWith(true);
     expect(appState.managedWorkspace).toBeNull();
@@ -979,7 +995,7 @@ describe('managed workspace state sync', () => {
     const first = authFlow.handleBusinessMembershipRevoked('Acme Corp');
     const second = authFlow.handleBusinessMembershipRevoked('Acme Corp');
     expect(second).toBe(first);
-    expect(logout).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
 
     resolveLogout();
     await authFlow.waitForRevocationLogout();
@@ -1010,6 +1026,7 @@ describe('managed workspace state sync', () => {
       statusWorkspaceLine: 'Bob · Gamma Labs',
       planLabel: 'Premium',
     });
+    await vi.waitFor(() => expect(logout).toHaveBeenCalledTimes(2));
     resolveSupersededLogout();
     await superseded;
 

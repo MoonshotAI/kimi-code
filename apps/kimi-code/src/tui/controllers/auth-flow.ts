@@ -1,3 +1,4 @@
+import { describeManagedOAuthFailure } from '@moonshot-ai/kimi-code-oauth';
 import type {
   KimiHarness,
   ManagedAccountProfile,
@@ -9,6 +10,7 @@ import type {
   ThinkingEffort,
   WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-sdk';
+import { flushTelemetry } from '@moonshot-ai/kimi-telemetry';
 
 import {
   confirmThenPerformModelSwitch,
@@ -17,6 +19,7 @@ import {
 import type { SlashCommandHost } from '../commands/dispatch';
 import {
   DEFAULT_OAUTH_PROVIDER_NAME,
+  LOGOUT_TELEMETRY_FLUSH_TIMEOUT_MS,
   OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE,
 } from '../constant/kimi-tui';
 import { refreshEffortSwitchConfig } from '#/utils/effort-switch-config';
@@ -190,6 +193,11 @@ export class AuthFlowController {
   private async performRevocationLogout(flight: { readonly generation: number }): Promise<void> {
     if (flight.generation !== this.workspaceRefreshGeneration) return;
     if (typeof this.host.harness.auth?.logout === 'function') {
+      this.host.harness.track('logout', {
+        provider: DEFAULT_OAUTH_PROVIDER_NAME,
+        trigger: 'revoked',
+      });
+      await flushTelemetry({ timeoutMs: LOGOUT_TELEMETRY_FLUSH_TIMEOUT_MS });
       try {
         await this.host.harness.auth.logout(DEFAULT_OAUTH_PROVIDER_NAME);
       } catch {}
@@ -260,10 +268,32 @@ export class AuthFlowController {
     target: WorkspaceTarget,
     chosen: ManagedWorkspace,
   ): Promise<WorkspaceSwitchSummary> {
-    const result = await this.host.harness.auth.switchWorkspace(
-      target,
-      DEFAULT_OAUTH_PROVIDER_NAME,
-    );
+    const startedAt = Date.now();
+    let result: Awaited<ReturnType<typeof this.host.harness.auth.switchWorkspace>>;
+    try {
+      result = await this.host.harness.auth.switchWorkspace(
+        target,
+        DEFAULT_OAUTH_PROVIDER_NAME,
+      );
+    } catch (error) {
+      const failure = describeManagedOAuthFailure(error);
+      this.host.harness.track('oauth_workspace_switch_finished', {
+        provider: DEFAULT_OAUTH_PROVIDER_NAME,
+        target_type: target.kind,
+        business_id: target.kind === 'business' ? target.businessId : '',
+        outcome: 'error',
+        duration_ms: Date.now() - startedAt,
+        error_type: failure.errorCode ?? (error instanceof Error ? error.name : 'unknown'),
+      });
+      throw error;
+    }
+    this.host.harness.track('oauth_workspace_switch_finished', {
+      provider: DEFAULT_OAUTH_PROVIDER_NAME,
+      target_type: target.kind,
+      business_id: target.kind === 'business' ? target.businessId : '',
+      outcome: 'ok',
+      duration_ms: Date.now() - startedAt,
+    });
     if (result.profile !== undefined) {
       this.applyAccountProfile(result.profile);
     } else {
