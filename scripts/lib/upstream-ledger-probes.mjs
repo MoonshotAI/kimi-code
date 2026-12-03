@@ -479,6 +479,107 @@ export function applyProbeOutcome(row, completeness, detail, today) {
   return true;
 }
 
+/** Every verdict a row of either ledger may carry. */
+export const LEDGER_VERDICTS = new Set([
+  'pending',
+  'in_progress',
+  'ported',
+  'equivalent',
+  'partial',
+  'blocked',
+  'not-applicable',
+]);
+
+/** Every probe kind a row may carry; `manual:` is a note, not a check. */
+export const LEDGER_PROBE_KINDS = ['test:', 'grep:', 'absent:', 'historical:', 'manual:'];
+
+/**
+ * The row a --set/--probe key names: an exact sha, a sha prefix, or nothing.
+ * Both ledgers write their verdicts through the helpers below, so the two
+ * commands cannot drift apart on validation or on which columns they touch.
+ */
+export function findLedgerRow(rows, key) {
+  return rows.find((row) => row.sha === key || row.sha.startsWith(key)) ?? null;
+}
+
+/**
+ * Reject a probe the runner could not execute, at write time rather than at
+ * verify time. A `test:` probe with no `#<name>` and a `grep:`/`absent:` probe
+ * with no `@<path>` both reached the runner and killed the whole verification;
+ * the second kind still exists in the ledger and is caught by `runProbe` now.
+ */
+export function assertLedgerProbeShape(probe) {
+  if (!LEDGER_PROBE_KINDS.some((kind) => probe.startsWith(kind))) {
+    throw new Error(`probe must start with one of ${LEDGER_PROBE_KINDS.join(' ')} or be -`);
+  }
+  if (probe.startsWith('test:') && !probe.includes('#')) {
+    throw new Error(`test: probe needs <path>#<name>: ${probe}`);
+  }
+  if ((probe.startsWith('grep:') || probe.startsWith('absent:')) && !probe.includes('@')) {
+    throw new Error(`probe needs <pattern>@<path>: ${probe}`);
+  }
+  // Two test probes joined by `; test:` ran as one name and matched nothing.
+  // Keep one probe per row; a second test belongs in the evidence.
+  if (/;\s*test:/.test(probe)) {
+    throw new Error(`one probe per row: split the joined probes at "; test:": ${probe}`);
+  }
+  if (probe.startsWith('historical:')) {
+    const inner = probe.slice('historical:'.length);
+    if (!isExecutableProbe(inner) || inner.startsWith('historical:')) {
+      throw new Error(`historical: probe needs an executable probe inside it: ${probe}`);
+    }
+    assertLedgerProbeShape(inner);
+  }
+}
+
+/**
+ * Attach a probe to a row, or clear it with `-`. The row is mutated in place;
+ * the caller owns saving the ledger it came from.
+ */
+export function setLedgerProbe(rows, sha, probe, today) {
+  if (probe !== '-') assertLedgerProbeShape(probe);
+  const row = findLedgerRow(rows, sha);
+  if (row === null) throw new Error(`no ledger row matches ${sha}`);
+  row.probe = probe;
+  row.updated = today;
+  return row;
+}
+
+/**
+ * Write a verdict and its evidence onto a row.
+ *
+ * A closed verdict needs a probe to stand on, and `partial`, `blocked` and
+ * `not-applicable` need a named approver: those three say the port is not a
+ * plain success, so the person who accepted that reading is recorded.
+ */
+export function setLedgerVerdict(rows, sha, verdict, options, today) {
+  if (!LEDGER_VERDICTS.has(verdict)) throw new Error(`unknown verdict ${verdict}`);
+  const row = findLedgerRow(rows, sha);
+  if (row === null) throw new Error(`no ledger row matches ${sha}`);
+  const evidence = options.evidence;
+  const approvedBy = options.approvedBy;
+  if (verdict === 'pending' || verdict === 'in_progress') {
+    if (row.probe !== '-' && isExecutableProbe(row.probe)) {
+      throw new Error('an executable probe already exists; use --verify instead of --set');
+    }
+  } else if (row.probe === '-') {
+    throw new Error('refusing to close a row that has no probe; set probe first with --probe');
+  }
+  if (!evidence) throw new Error('--evidence is required');
+  if ((verdict === 'partial' || verdict === 'blocked') && !approvedBy) {
+    throw new Error(`${verdict} requires --approved-by`);
+  }
+  if (verdict === 'not-applicable' && !approvedBy) {
+    throw new Error('not-applicable requires --approved-by');
+  }
+  row.verdict = verdict;
+  row.evidence = evidence;
+  row.approved_by = approvedBy ?? row.approved_by;
+  row.updated = today;
+  if (verdict === 'not-applicable' || verdict === 'blocked') row.batch_done = 'yes';
+  return row;
+}
+
 /**
  * The release line the main ledger cannot see.
  *
