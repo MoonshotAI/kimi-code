@@ -148,6 +148,9 @@ const mainRow = (sha: string, pr = '-'): Record<string, string> => ({
   files: '1',
 });
 
+const ledgerRowKeys = (row: Record<string, string> | undefined): string[] =>
+  Object.keys(row ?? {});
+
 afterAll(() => {
   rmSync(fixture, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
@@ -413,7 +416,7 @@ describe('the release-ledger commands', () => {
     expect(result.exitCode).toBe(0);
     const [row] = load();
     expect(row).toMatchObject({ verdict: 'ported', evidence: 'ported in the fixture' });
-    expect(Object.keys(row ?? {})).toEqual(RELEASE_LEDGER_COLUMNS);
+    expect(ledgerRowKeys(row)).toEqual(RELEASE_LEDGER_COLUMNS);
   });
 
   test('--release-set refuses a release row that has no probe yet', () => {
