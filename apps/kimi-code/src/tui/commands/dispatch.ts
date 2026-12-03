@@ -25,6 +25,7 @@ import type {
 } from '../types';
 import { formatErrorMessage } from '../utils/event-payload';
 import type { ExtractionResult } from '../utils/image-placeholder';
+import { hasUnavailableSessionModel } from '../utils/model-switch';
 import { handleLoginCommand, handleLogoutCommand } from './auth';
 import { handleBtwCommand } from './btw';
 import { handleClipboardCommand } from './clipboard';
@@ -334,6 +335,7 @@ async function executeSlashCommand(
         host.showError(getLlmNotSetMessage());
         return;
       }
+      if (hasUnavailableSessionModel(host)) return;
       let session = host.session;
       if (session === undefined) {
         session = await ensureSessionForCommand(host);

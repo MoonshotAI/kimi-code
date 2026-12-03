@@ -238,7 +238,7 @@ import type { ExtractionResult } from './utils/image-placeholder';
 import { findInlineSkillTokens, rebaseInlineSkillActivations } from './utils/inline-skill-tokens';
 import { installInputLatencyProbe } from './utils/input-latency';
 import { REPLAY_TURN_LIMIT } from './utils/message-replay';
-import { lazyModelSelection } from './utils/model-switch';
+import { hasUnavailableSessionModel, lazyModelSelection } from './utils/model-switch';
 import { hasPatchChanges } from './utils/object-patch';
 import { sessionRowsForPicker } from './utils/session-picker-rows';
 import {
@@ -2051,6 +2051,7 @@ export class KimiTUI {
     preExtracted?: ExtractionResult,
     delivery: FollowUpDelivery = 'default',
   ): Promise<void> {
+    if (hasUnavailableSessionModel(this)) return;
     if (this.btwPanelController.sendUserInput(text)) return;
     if (this.state.appState.model.trim().length === 0) {
       this.showError(getLlmNotSetMessage());
@@ -2180,6 +2181,7 @@ export class KimiTUI {
     preExtracted?: ExtractionResult,
     delivery: FollowUpDelivery = 'default',
   ): Promise<void> {
+    if (hasUnavailableSessionModel(this)) return;
     return this.messageDispatch.sendInlineSkillUserInput(text, activations, preExtracted, delivery);
   }
 
@@ -4105,7 +4107,7 @@ export class KimiTUI {
     const previous = this.unloadCurrentSession(
       t('tui.statusMessages.sessionChangeReasonSwitching'),
     );
-    await previous?.close();
+    if (previous !== undefined && previous !== session) await previous.close();
     // A session switch abandons the previous session's in-flight staging
     // leases and retires its history-owned cache copies. Do this at the
     // boundary so retired paths cannot accumulate until process shutdown.

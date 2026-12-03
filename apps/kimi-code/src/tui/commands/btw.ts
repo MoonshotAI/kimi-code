@@ -2,6 +2,7 @@ import { t } from '#/i18n';
 
 import { getLlmNotSetMessage } from '../constant/kimi-tui';
 import { formatErrorMessage } from '../utils/event-payload';
+import { hasUnavailableSessionModel } from '../utils/model-switch';
 import type { InlineSkillActivation } from '../types';
 import type { SlashCommandHost } from './dispatch';
 
@@ -16,6 +17,7 @@ export async function handleBtwCommand(
     host.showError(getLlmNotSetMessage());
     return;
   }
+  if (hasUnavailableSessionModel(host)) return;
   host.btwPanelController.closeOrCancel();
 
   try {
