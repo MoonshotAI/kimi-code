@@ -394,6 +394,7 @@ describe('client_upgrade_policy', () => {
     await expect(fetchClientConfig('client_upgrade_policy', 'https://example.com/coding/v1', fetchImpl)).resolves.toEqual({
       cliMinVersion: '0.6.0',
       desktopMinVersion: '1.2.0',
+      channels: {},
     });
   });
 });

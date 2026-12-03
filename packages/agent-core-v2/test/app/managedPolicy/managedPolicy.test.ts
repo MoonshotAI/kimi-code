@@ -154,6 +154,19 @@ describe('managed policy service', () => {
     expect(config.inspect<LoopControl>(LOOP_CONTROL_SECTION).managedValue).toBeUndefined();
   });
 
+  it('exposes the managed update_channel as the resolved value in IConfigService', async () => {
+    writeManaged(join(workDir, 'home'), 'config.toml', 'update_channel = "canary"\n');
+    writeManaged(managedDir, 'config.toml', 'update_channel = "latest"\n');
+    writeManaged(managedDir, 'config.d/10-stable.toml', 'update_channel = "stable"\n');
+
+    const { config } = createServices();
+    await config.ready;
+
+    expect(config.get<string>('updateChannel')).toBe('stable');
+    expect(config.getAll()['updateChannel']).toBe('stable');
+    expect(config.inspect<string>('updateChannel').managedValue).toBe('stable');
+  });
+
   it('merges config.toml and config.d fragments above user, env, and memory config', async () => {
     writeManaged(managedDir, 'config.toml', '[loop_control]\nmax_steps_per_turn = 40\n');
     writeManaged(

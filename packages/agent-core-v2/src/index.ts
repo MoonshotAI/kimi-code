@@ -594,6 +594,8 @@ export * from '#/persistence/configSection';
 import '#/persistence/configSection';
 export * from '#/app/watch/configSection';
 import '#/app/watch/configSection';
+export * from '#/app/update/configSection';
+import '#/app/update/configSection';
 export * from '#/persistence/backends/minidb/miniDbQueryStore';
 export * from '#/persistence/backends/memory/inMemoryStorageService';
 export * from '#/persistence/backends/memory/sessionLockService';

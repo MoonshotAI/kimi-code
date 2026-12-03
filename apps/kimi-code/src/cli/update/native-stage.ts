@@ -315,7 +315,7 @@ export async function stageNativeUpdate(
   if (options.intent === 'switch-channel' && options.manual !== true) {
     throw new Error('channel switch staging requires manual confirmation');
   }
-  const channel = options.channel ?? 'stable';
+  const channel = options.channel ?? 'latest';
   if (valid(options.version) === null) {
     throw new Error(`invalid semver for native staging: ${JSON.stringify(options.version)}`);
   }
