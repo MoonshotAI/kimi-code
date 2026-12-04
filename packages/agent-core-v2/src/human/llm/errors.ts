@@ -26,6 +26,12 @@ export function errorStatusCode(error: unknown): number | undefined {
   return typeof status === 'number' ? status : undefined;
 }
 
+export function errorCode(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null) return undefined;
+  const code = (error as { readonly code?: unknown }).code;
+  return typeof code === 'string' && code.length > 0 ? code : undefined;
+}
+
 export type LlmErrorKind =
   | 'syntax'
   | 'abort'
@@ -66,6 +72,7 @@ export interface LlmStatusErrorInfo {
   readonly retryAfterMs: number | null;
   readonly headers: Record<string, string> | null;
   readonly retryable: boolean;
+  readonly code?: string;
 }
 
 export type LlmErrorMessage<T extends LlmErrorKind = LlmErrorKind> = T extends LlmStatusErrorKind
@@ -225,6 +232,7 @@ export interface LlmStatusErrorInput {
   readonly retryAfterMs?: number | null;
   readonly headers?: Record<string, string> | null;
   readonly retryable: boolean;
+  readonly code?: string;
 }
 
 export function isTransientHttpStatus(statusCode: number | undefined): boolean {
@@ -252,6 +260,7 @@ export function toLlmStatusErrorMessage(input: LlmStatusErrorInput): LlmRemoteEr
     retryAfterMs: input.retryAfterMs ?? null,
     headers: input.headers ?? null,
     retryable: input.retryable,
+    ...(input.code !== undefined ? { code: input.code } : {}),
   };
   if (input.statusCode === 429) {
     return { kind: 'rate_limit', message: input.message, ...info };
@@ -284,6 +293,7 @@ export function toLlmStreamErrorMessage(
     retryAfterMs: input.retryAfterMs ?? null,
     headers: input.headers ?? null,
     retryable: input.retryable,
+    ...(input.code !== undefined ? { code: input.code } : {}),
   };
   if (input.businessCode === 429) {
     return { kind: 'rate_limit', message: input.message, ...info };

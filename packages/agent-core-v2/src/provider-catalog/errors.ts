@@ -44,6 +44,21 @@ export type ProviderErrorCode =
   | typeof PROVIDER_OVERLOADED_ERROR_CODE
   | typeof CONTEXT_OVERFLOW_ERROR_CODE;
 
+function isProviderErrorCode(value: string): value is ProviderErrorCode {
+  switch (value) {
+    case PROVIDER_API_ERROR_CODE:
+    case PROVIDER_FILTERED_ERROR_CODE:
+    case PROVIDER_RATE_LIMIT_ERROR_CODE:
+    case PROVIDER_AUTH_ERROR_CODE:
+    case PROVIDER_CONNECTION_ERROR_CODE:
+    case PROVIDER_OVERLOADED_ERROR_CODE:
+    case CONTEXT_OVERFLOW_ERROR_CODE:
+      return true;
+    default:
+      return false;
+  }
+}
+
 function codeForStatusError(statusCode: number | undefined): ProviderErrorCode {
   if (statusCode === 429) return PROVIDER_RATE_LIMIT_ERROR_CODE;
   if (statusCode === 401 || statusCode === 403) return PROVIDER_AUTH_ERROR_CODE;
@@ -98,6 +113,7 @@ export class APIStatusError extends ChatProviderError {
   readonly requestId: string | null;
   readonly retryAfterMs: number | null;
   readonly traceId: string | null;
+  readonly providerErrorCode?: string;
   override readonly retryable: boolean;
 
   constructor(
@@ -108,12 +124,18 @@ export class APIStatusError extends ChatProviderError {
     retryAfterMs?: number | null,
     traceId?: string | null,
     code: ProviderErrorCode = codeForStatusError(statusCode),
+    providerErrorCode?: string,
   ) {
     super(
       sanitizeStatusErrorMessage(message),
       code,
       {
-        details: { statusCode, requestId: requestId ?? null, traceId: traceId ?? null },
+        details: {
+          statusCode,
+          requestId: requestId ?? null,
+          traceId: traceId ?? null,
+          ...(providerErrorCode !== undefined ? { providerErrorCode } : {}),
+        },
       },
       retryable,
     );
@@ -122,6 +144,9 @@ export class APIStatusError extends ChatProviderError {
     this.requestId = requestId ?? null;
     this.retryAfterMs = retryAfterMs ?? null;
     this.traceId = traceId ?? null;
+    if (providerErrorCode !== undefined) {
+      this.providerErrorCode = providerErrorCode;
+    }
     this.retryable = retryable;
   }
 }
@@ -537,7 +562,11 @@ export function errorFromLlmMessage(error: LlmErrorMessage): Error {
     case 'auth':
     case 'request_structure':
     case 'image_format':
-    case 'status':
+    case 'status': {
+      const upstreamCode =
+        typeof error.code === 'string' && error.code.length > 0 && !isProviderErrorCode(error.code)
+          ? error.code
+          : undefined;
       return new APIStatusError(
         error.statusCode,
         error.message,
@@ -546,7 +575,9 @@ export function errorFromLlmMessage(error: LlmErrorMessage): Error {
         error.retryAfterMs,
         traceIdFromHeadersRecord(error.headers),
         undefined,
+        upstreamCode,
       );
+    }
     case 'empty_response':
       return new APIEmptyResponseError(error.message, {
         finishReason: error.finishReason as never,

@@ -1,6 +1,8 @@
-import { resolveKimiHome } from '@moonshot-ai/agent-core-v2';
+import { APIStatusError, resolveKimiHome } from '@moonshot-ai/agent-core-v2';
 import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   createKimiDefaultHeaders,
+  isBusinessMembershipRevokedCode,
   KIMI_CODE_FLOW_CONFIG,
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
@@ -12,7 +14,7 @@ import {
 } from '@moonshot-ai/kimi-code-oauth';
 import type { ProviderConfig as KosongProviderConfig } from './model-provider';
 import type { ProviderRequestAuth } from '@moonshot-ai/core';
-import { APIStatusError, UNKNOWN_CAPABILITY } from '@moonshot-ai/core';
+import { UNKNOWN_CAPABILITY } from '@moonshot-ai/core';
 
 import { ErrorCodes, KimiError } from '#/errors';
 import type { Logger } from '#/logging/index';
@@ -104,6 +106,18 @@ export class KimiForCodingProvider implements ModelProvider {
         } catch (error) {
           const is401 = error instanceof APIStatusError && error.statusCode === 401;
           if (!is401) throw error;
+          const providerCode = error.providerErrorCode;
+          if (isBusinessMembershipRevokedCode(providerCode)) {
+            throw new KimiError(
+              ErrorCodes.PROVIDER_AUTH_ERROR,
+              BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+              {
+                details: { statusCode: 401, providerErrorCode: providerCode },
+                retryable: false,
+                cause: error,
+              },
+            );
+          }
           if (refreshed) {
             throw new KimiError(
               ErrorCodes.AUTH_LOGIN_REQUIRED,

@@ -43,6 +43,7 @@ export {
 } from '#/_base/di/fiber';
 export { Service } from '#/_base/di/service';
 export * from './errors';
+export { APIStatusError, errorFromLlmMessage } from '#/provider-catalog/errors';
 export * from './events';
 export * from '#/environment/environment';
 export * from '#/app/environment/environment';

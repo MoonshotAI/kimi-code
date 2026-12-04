@@ -1,4 +1,4 @@
-import { errorStatusCode } from '#/llm/errors';
+import { errorCode, errorStatusCode } from '#/llm/errors';
 import type { LlmModel } from '#/llm/model';
 import type { LlmRecovery } from '#/llm/requester/recovery';
 import {
@@ -11,6 +11,10 @@ export interface AccessTokenResolver {
   (options?: { readonly force?: boolean }): Promise<string | undefined>;
 }
 
+export interface OAuthCredentialProviderOptions {
+  readonly isNonRecoverableCode?: (code: string) => boolean;
+}
+
 export function createStaticCredentialProvider(apiKey?: string): LlmCredentialProvider {
   return {
     resolve: () => (apiKey === undefined || apiKey.trim().length === 0 ? undefined : { apiKey }),
@@ -19,6 +23,7 @@ export function createStaticCredentialProvider(apiKey?: string): LlmCredentialPr
 
 export function createOAuthCredentialProvider(
   getToken: AccessTokenResolver,
+  options?: OAuthCredentialProviderOptions,
 ): LlmCredentialProvider {
   let refreshed: Promise<string | undefined> | undefined;
   return {
@@ -28,7 +33,12 @@ export function createOAuthCredentialProvider(
       const apiKey = pending === undefined ? await getToken() : await pending;
       return apiKey === undefined ? undefined : { apiKey };
     },
-    canRecover: (error) => errorStatusCode(error) === 401,
+    canRecover: (error) => {
+      if (errorStatusCode(error) !== 401) return false;
+      const code = errorCode(error);
+      if (code !== undefined && options?.isNonRecoverableCode?.(code) === true) return false;
+      return true;
+    },
     invalidate: () => {
       refreshed ??= getToken({ force: true });
       refreshed.catch(() => {});

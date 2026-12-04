@@ -59,6 +59,7 @@ export class APIStatusError extends ChatProviderError {
    * attribute the failure to its server-side request.
    */
   readonly traceId: string | null;
+  readonly providerErrorCode?: string;
 
   constructor(
     statusCode: number,
@@ -67,6 +68,7 @@ export class APIStatusError extends ChatProviderError {
     requestId?: string | null,
     retryAfterMs?: number | null,
     traceId?: string | null,
+    providerErrorCode?: string,
   ) {
     super(message, undefined, retryable);
     this.name = 'APIStatusError';
@@ -74,6 +76,7 @@ export class APIStatusError extends ChatProviderError {
     this.requestId = requestId ?? null;
     this.retryAfterMs = retryAfterMs ?? null;
     this.traceId = traceId ?? null;
+    if (providerErrorCode !== undefined) this.providerErrorCode = providerErrorCode;
   }
 }
 
@@ -419,6 +422,7 @@ export function normalizeAPIStatusError(
   requestId?: string | null,
   retryAfterMs?: number | null,
   traceId?: string | null,
+  providerErrorCode?: string,
 ): APIStatusError {
   if (statusCode === 429) {
     return new APIProviderRateLimitError(message, requestId, retryAfterMs, traceId);
@@ -438,6 +442,7 @@ export function normalizeAPIStatusError(
     requestId,
     retryAfterMs,
     traceId,
+    providerErrorCode,
   );
 }
 

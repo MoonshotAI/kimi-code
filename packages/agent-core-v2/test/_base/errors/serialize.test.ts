@@ -212,4 +212,48 @@ describe('fromErrorPayload', () => {
     const revived = fromErrorPayload(payload);
     expect(revived.code).toBe('internal');
   });
+
+  it('preserves upstream providerErrorCode on LLM auth errors', () => {
+    const payload = toErrorPayload({
+      kind: 'auth',
+      message: 'removed from workspace',
+      statusCode: 401,
+      code: 'REASON_BUSINESS_MEMBER_REMOVED',
+      requestId: 'req-401',
+      retryAfterMs: null,
+      headers: null,
+      retryable: false,
+    });
+    expect(payload).toMatchObject({
+      code: 'provider.auth_error',
+      retryable: false,
+      details: {
+        statusCode: 401,
+        requestId: 'req-401',
+        providerErrorCode: 'REASON_BUSINESS_MEMBER_REMOVED',
+      },
+    });
+  });
+
+  it('normalizes LLM status errors even when upstream error.code collides with an internal ErrorCode', () => {
+    const payload = toErrorPayload({
+      kind: 'auth',
+      message: 'upstream auth failed',
+      statusCode: 401,
+      code: 'internal',
+      requestId: 'req-collision',
+      retryAfterMs: null,
+      headers: null,
+      retryable: false,
+    });
+    expect(payload).toMatchObject({
+      code: 'provider.auth_error',
+      retryable: false,
+      details: {
+        statusCode: 401,
+        requestId: 'req-collision',
+        providerErrorCode: 'internal',
+      },
+    });
+  });
 });
