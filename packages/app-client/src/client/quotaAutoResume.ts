@@ -150,11 +150,15 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     const failedAt = record.failedAt ?? record.updatedAt;
     if (record.consumedAt === undefined && record.dispatchedAt !== undefined) {
       const dispatchedAtMs = parseResetMs(record.dispatchedAt);
-      return (
-        dispatchedAtMs === null ||
-        dispatchedAtMs - failedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS ||
-        currentNow - dispatchedAtMs > QUOTA_AUTO_RESUME_GRACE_MS
-      );
+      if (dispatchedAtMs === null || currentNow - dispatchedAtMs > QUOTA_AUTO_RESUME_GRACE_MS) {
+        return true;
+      }
+      const anchorRaw = record.resetAt ?? record.recoveredAt;
+      if (anchorRaw === null || anchorRaw === undefined) {
+        return dispatchedAtMs - failedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS;
+      }
+      const anchorMs = parseResetMs(anchorRaw);
+      return anchorMs === null || anchorMs - failedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS;
     }
     if (record.resetAt !== null) {
       const resetAtMs = parseResetMs(record.resetAt);
@@ -628,7 +632,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     }
     if (task.dispatchedAtMs !== undefined) {
       return (
-        task.dispatchedAtMs - task.failedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS ||
+        (resetAnchorMs === undefined && task.dispatchedAtMs - task.failedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS) ||
         atMs - task.dispatchedAtMs > QUOTA_AUTO_RESUME_GRACE_MS
       );
     }
@@ -783,7 +787,11 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
         settleConsumption(task);
       } else {
         const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
-        if (stored !== null && isSameReservation(stored, task.sessionId, task.failedTurnId)) {
+        if (
+          stored !== null &&
+          isSameReservation(stored, task.sessionId, task.failedTurnId) &&
+          (stored.promptId === undefined || stored.promptId === task.promptId)
+        ) {
           safeRemove(STORAGE_KEYS.quotaAutoResumePending);
         }
       }

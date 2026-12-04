@@ -6718,4 +6718,154 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('keeps unsettled dispatch cleanup alive when jitter pushes dispatch just past the 24h cutoff', async () => {
+    const resetAt = new Date(BASE_MS + QUOTA_AUTO_RESUME_MAX_WAIT_MS - 2_000).toISOString();
+    let enabled = true;
+    const cleanupResume = vi.fn(async () => {
+      throw new Error('offline');
+    });
+    const controller = createQuotaAutoResume({
+      enabled: () => enabled,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit7d: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      confirmSessionResumed: async () => false,
+      submitResume: async (_sid, _input, options?: { onBeforeSubmit?: () => void }) => {
+        options?.onBeforeSubmit?.();
+        enabled = false;
+        controller.clearAll();
+        throw new Error('submit response lost after queueing');
+      },
+      cleanupResume,
+      random: () => 0,
+    });
+    controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_MAX_WAIT_MS - 2_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(Date.now() - BASE_MS).toBeGreaterThan(QUOTA_AUTO_RESUME_MAX_WAIT_MS);
+    expect(storedPending()).toMatchObject({
+      sessionId: 's1',
+      failedTurnId: 't1',
+      resetAt,
+      dispatchedAt: expect.any(String),
+    });
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]!);
+    await flushAsync();
+    expect(cleanupResume).toHaveBeenCalledTimes(1);
+    expect(storedPending()?.dispatchedAt).toBeDefined();
+
+    const restoredCleanup = vi.fn(async () => false);
+    const restored = createQuotaAutoResume({
+      enabled: () => false,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit7d: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: async () => true,
+      cleanupResume: restoredCleanup,
+      random: () => 0,
+    });
+    restored.restore();
+    await flushAsync();
+    expect(restoredCleanup).toHaveBeenCalledWith('s1', {
+      turnId: 't1',
+      resetAt,
+      promptId: stablePromptId('kimi-quota-auto-resume:s1:t1'),
+    });
+    expect(storedPending()).toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+    vi.clearAllTimers();
+  });
+
+  it('keeps a rotated dispatch marker when an older unsettled cleanup finishes without launching', async () => {
+    const resetAt = new Date(BASE_MS + 60_000).toISOString();
+    const promptA = stablePromptId('kimi-quota-auto-resume:s1:t1');
+    let lockChain: Promise<unknown> = Promise.resolve();
+    const withLock = <T>(fn: () => Promise<T>): Promise<T> => {
+      const next = lockChain.then(fn, fn);
+      lockChain = next.catch(() => {});
+      return next;
+    };
+    let releaseCleanupA!: () => void;
+    const submitResume = vi.fn(
+      async (_sid: string, _input: { promptId: string }, options?: { onBeforeSubmit?: () => void }) => {
+        options?.onBeforeSubmit?.();
+        throw new Error('submit response lost');
+      },
+    );
+    const cleanupB = vi.fn(async () => false);
+    const tabB = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      confirmSessionResumed: async () => false,
+      submitResume,
+      cleanupResume: cleanupB,
+      withLock,
+      random: () => 0,
+    });
+    tabB.handleTurnFailed('s1', 't1', QUOTA_403);
+    await vi.advanceTimersByTimeAsync(60_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(storedPending()).toMatchObject({ promptId: promptA, dispatchedAt: expect.any(String) });
+
+    let startedA!: () => void;
+    const cleanupAPending = new Promise<void>((resolve) => {
+      startedA = resolve;
+    });
+    const cleanupA = vi.fn(async () => {
+      startedA();
+      await new Promise<void>((resolve) => {
+        releaseCleanupA = resolve;
+      });
+      return false;
+    });
+    const tabA = createQuotaAutoResume({
+      enabled: () => false,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: async () => true,
+      cleanupResume: cleanupA,
+      withLock,
+      random: () => 0,
+    });
+    tabA.restore();
+    await cleanupAPending;
+    expect(cleanupA).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId: promptA });
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]!);
+    await flushAsync();
+    expect(cleanupB).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId: promptA });
+    expect(submitResume).toHaveBeenCalledTimes(2);
+    const promptB = submitResume.mock.calls[1]![1].promptId;
+    expect(promptB).not.toBe(promptA);
+    expect(storedPending()).toMatchObject({ promptId: promptB, dispatchedAt: expect.any(String) });
+
+    releaseCleanupA();
+    await flushAsync();
+    expect(storedPending()).toMatchObject({ promptId: promptB, dispatchedAt: expect.any(String) });
+
+    const cleanupC = vi.fn(async () => false);
+    const tabC = createQuotaAutoResume({
+      enabled: () => false,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: async () => true,
+      cleanupResume: cleanupC,
+      withLock,
+      random: () => 0,
+    });
+    tabC.restore();
+    await flushAsync();
+    expect(cleanupC).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId: promptB });
+    expect(storedPending()).toBeNull();
+    tabB.clearAll();
+    vi.clearAllTimers();
+  });
 });

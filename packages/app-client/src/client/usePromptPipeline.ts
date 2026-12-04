@@ -252,6 +252,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
   ): Promise<boolean> {
     const sid = sessionId ?? sessionsStore().activeSessionId;
     if (sid !== undefined && worktreeBlocksSend(sid)) return false;
+    if (sid !== undefined) deps.onPromptInitiated?.(sid);
     if (sid !== undefined && worktreeGated(sid) && !(await whenWorktreeSettles(sid))) return false;
     return modelProvider.activateSkill(skillName, args, attachments, sid, opts);
   }

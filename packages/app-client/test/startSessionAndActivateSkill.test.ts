@@ -7,6 +7,7 @@ import { initClientApi, resetClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { createWorkspaceRig } from '../src/testing/workspaceRig';
+import { usePromptPipeline } from '../src/client/usePromptPipeline';
 import { modelsStore } from '../src/stores/models';
 import { modeStore } from '../src/stores/mode';
 import { permissionsStore } from '../src/stores/permissions';
@@ -543,5 +544,32 @@ describe('startSessionAndActivateSkill', () => {
     const started = await ws.createGoal('ship it');
 
     expect(started).toEqual({ sessionId: 'session-1', promptRejected: true });
+  });
+
+  it('notifies prompt initiation before existing-session slash-skill activation awaits', async () => {
+    const events: string[] = [];
+    const pipeline = usePromptPipeline({} as never, {
+      sideChat: {} as never,
+      modelProvider: {
+        activateSkill: vi.fn(async () => {
+          events.push('activate');
+          return true;
+        }),
+      } as never,
+      activity: computed(() => 'idle' as const),
+      nextOptimisticMsgId: () => 'optimistic',
+      persistSessionProfile: async () => true,
+      whenSessionProfileSettled: async () => true,
+      selectSession: async () => {},
+      upsertSessionSorted: () => {},
+      onPromptInitiated: (sid: string) => {
+        events.push(`initiated:${sid}`);
+      },
+    });
+    sessionsStore().setSessions([createdSession('session-1')]);
+    sessionsStore().setActiveSessionId('session-1');
+
+    await expect(pipeline.activateSkill('review', undefined, [], 'session-1')).resolves.toBe(true);
+    expect(events).toEqual(['initiated:session-1', 'activate']);
   });
 });
