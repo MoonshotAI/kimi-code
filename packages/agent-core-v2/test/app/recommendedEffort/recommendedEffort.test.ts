@@ -4,10 +4,13 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { KimiConfig, KimiConfigPatch, ModelAlias } from '@moonshot-ai/kimi-code-sdk';
+import {
+  applyRecommendedEffort,
+  type RecommendedEffortConfig,
+  type RecommendedEffortConfigSnapshot,
+} from '#/app/recommendedEffort/recommendedEffort';
 
-import { applyRecommendedEffort } from '#/utils/recommended-effort';
-import type { RecommendedEffortConfig } from '#/utils/recommended-effort-config';
+type ModelEntry = NonNullable<RecommendedEffortConfigSnapshot['models']>[string];
 
 const OFFICIAL_COM = 'https://api.kimi.com/coding/v1';
 const OFFICIAL_AI = 'https://api.kimi.ai/coding/v1';
@@ -16,20 +19,19 @@ const GATEWAY = 'https://gateway.example.com/coding/v1';
 const NOW = new Date('2026-09-05T02:00:00.000Z');
 const CAMPAIGN = { version: 5, recommended_default_effort: 'max' };
 
-function makeModelEntry(overrides: Partial<ModelAlias> = {}): ModelAlias {
+function makeModelEntry(overrides: Partial<ModelEntry> = {}): ModelEntry {
   return {
     provider: 'managed:kimi-code',
     model: 'k3',
-    maxContextSize: 256000,
     supportEfforts: ['low', 'medium', 'high', 'max'],
     ...overrides,
   };
 }
 
-function makeConfig(overrides: Partial<KimiConfig> = {}): KimiConfig {
+function makeConfig(overrides: Partial<RecommendedEffortConfigSnapshot> = {}): RecommendedEffortConfigSnapshot {
   return {
     providers: {
-      'managed:kimi-code': { type: 'kimi', baseUrl: OFFICIAL_COM },
+      'managed:kimi-code': { baseUrl: OFFICIAL_COM },
     },
     defaultModel: 'main',
     models: { main: makeModelEntry() },
@@ -39,11 +41,11 @@ function makeConfig(overrides: Partial<KimiConfig> = {}): KimiConfig {
 }
 
 function makeHarness(
-  config: KimiConfig,
+  config: RecommendedEffortConfigSnapshot,
   cloud: RecommendedEffortConfig | undefined,
   stateFile: string,
 ) {
-  const setConfig = vi.fn(async (_patch: KimiConfigPatch) => ({}) as KimiConfig);
+  const setThinkingEffort = vi.fn(async (_effort: string) => undefined);
   const track = vi.fn();
   const fetchConfig = vi.fn(async () => cloud);
   const getConfig = vi.fn(async () => config);
@@ -51,12 +53,12 @@ function makeHarness(
     applyRecommendedEffort({
       fetchConfig,
       getConfig,
-      setConfig,
+      setThinkingEffort,
       track,
       stateFile,
       now: () => NOW,
     });
-  return { setConfig, track, fetchConfig, getConfig, run };
+  return { setThinkingEffort, track, fetchConfig, getConfig, run };
 }
 
 async function readStateRaw(file: string): Promise<unknown> {
@@ -86,13 +88,13 @@ describe('applyRecommendedEffort', () => {
 
     await h.run();
 
-    expect(h.setConfig).toHaveBeenCalledTimes(1);
-    expect(h.setConfig).toHaveBeenCalledWith({ thinking: { effort: 'max' } });
+    expect(h.setThinkingEffort).toHaveBeenCalledTimes(1);
+    expect(h.setThinkingEffort).toHaveBeenCalledWith('max');
     expect(await readStateRaw(stateFile)).toEqual({
       k3: { version: 5, applied_at: NOW.toISOString() },
     });
     expect(h.track).toHaveBeenCalledTimes(1);
-    expect(h.track).toHaveBeenCalledWith('recommended_effort_applied', {
+    expect(h.track).toHaveBeenCalledWith({
       model: 'k3',
       version: 5,
       effort: 'max',
@@ -105,8 +107,8 @@ describe('applyRecommendedEffort', () => {
 
     await h.run();
 
-    expect(h.setConfig).toHaveBeenCalledWith({ thinking: { effort: 'max' } });
-    expect(h.track).toHaveBeenCalledWith('recommended_effort_applied', {
+    expect(h.setThinkingEffort).toHaveBeenCalledWith('max');
+    expect(h.track).toHaveBeenCalledWith({
       model: 'k3',
       version: 5,
       effort: 'max',
@@ -120,7 +122,7 @@ describe('applyRecommendedEffort', () => {
 
       await h.run();
 
-      expect(h.setConfig).toHaveBeenCalledWith({ thinking: { effort: 'max' } });
+      expect(h.setThinkingEffort).toHaveBeenCalledWith('max');
       await rm(stateFile, { force: true });
     }
   });
@@ -130,11 +132,11 @@ describe('applyRecommendedEffort', () => {
 
     await h.run();
 
-    expect(h.setConfig).not.toHaveBeenCalled();
+    expect(h.setThinkingEffort).not.toHaveBeenCalled();
     expect(await readStateRaw(stateFile)).toEqual({
       k3: { version: 5, applied_at: NOW.toISOString() },
     });
-    expect(h.track).toHaveBeenCalledWith('recommended_effort_applied', {
+    expect(h.track).toHaveBeenCalledWith({
       model: 'k3',
       version: 5,
       effort: 'max',
@@ -152,7 +154,7 @@ describe('applyRecommendedEffort', () => {
     await h.run();
 
     expect(h.fetchConfig).not.toHaveBeenCalled();
-    expect(h.setConfig).not.toHaveBeenCalled();
+    expect(h.setThinkingEffort).not.toHaveBeenCalled();
     expect(h.track).not.toHaveBeenCalled();
     await expectNoStateFile(stateFile);
   });
@@ -167,7 +169,7 @@ describe('applyRecommendedEffort', () => {
 
       await h.run();
 
-      expect(h.setConfig).not.toHaveBeenCalled();
+      expect(h.setThinkingEffort).not.toHaveBeenCalled();
       expect(h.track).not.toHaveBeenCalled();
     }
     await expectNoStateFile(stateFile);
@@ -187,7 +189,7 @@ describe('applyRecommendedEffort', () => {
 
     await h.run();
 
-    expect(h.setConfig).not.toHaveBeenCalled();
+    expect(h.setThinkingEffort).not.toHaveBeenCalled();
     expect(h.track).not.toHaveBeenCalled();
     await expectNoStateFile(stateFile);
   });
@@ -198,7 +200,7 @@ describe('applyRecommendedEffort', () => {
 
       await h.run();
 
-      expect(h.setConfig).not.toHaveBeenCalled();
+      expect(h.setThinkingEffort).not.toHaveBeenCalled();
       expect(h.track).not.toHaveBeenCalled();
     }
     await expectNoStateFile(stateFile);
@@ -207,7 +209,7 @@ describe('applyRecommendedEffort', () => {
   it('matches the global official endpoint as well', async () => {
     const h = makeHarness(
       makeConfig({
-        providers: { 'managed:kimi-code': { type: 'kimi', baseUrl: OFFICIAL_AI } },
+        providers: { 'managed:kimi-code': { baseUrl: OFFICIAL_AI } },
       }),
       { k3: CAMPAIGN },
       stateFile,
@@ -215,20 +217,20 @@ describe('applyRecommendedEffort', () => {
 
     await h.run();
 
-    expect(h.setConfig).toHaveBeenCalledWith({ thinking: { effort: 'max' } });
+    expect(h.setThinkingEffort).toHaveBeenCalledWith('max');
   });
 
   it('prefers the entry-level base_url over the provider one, both ways', async () => {
     const entryOfficial = makeHarness(
       makeConfig({
-        providers: { 'managed:kimi-code': { type: 'kimi', baseUrl: GATEWAY } },
+        providers: { 'managed:kimi-code': { baseUrl: GATEWAY } },
         models: { main: makeModelEntry({ baseUrl: OFFICIAL_COM }) },
       }),
       { k3: CAMPAIGN },
       stateFile,
     );
     await entryOfficial.run();
-    expect(entryOfficial.setConfig).toHaveBeenCalledTimes(1);
+    expect(entryOfficial.setThinkingEffort).toHaveBeenCalledTimes(1);
 
     await rm(stateFile, { force: true });
 
@@ -238,21 +240,21 @@ describe('applyRecommendedEffort', () => {
       stateFile,
     );
     await entryGateway.run();
-    expect(entryGateway.setConfig).not.toHaveBeenCalled();
+    expect(entryGateway.setThinkingEffort).not.toHaveBeenCalled();
     expect(entryGateway.track).not.toHaveBeenCalled();
     await expectNoStateFile(stateFile);
   });
 
   it('does nothing for self-hosted endpoints', async () => {
     for (const config of [
-      makeConfig({ providers: { 'managed:kimi-code': { type: 'kimi', baseUrl: GATEWAY } } }),
-      makeConfig({ providers: { 'managed:kimi-code': { type: 'kimi' } } }),
+      makeConfig({ providers: { 'managed:kimi-code': { baseUrl: GATEWAY } } }),
+      makeConfig({ providers: { 'managed:kimi-code': {} } }),
     ]) {
       const h = makeHarness(config, { k3: CAMPAIGN }, stateFile);
 
       await h.run();
 
-      expect(h.setConfig).not.toHaveBeenCalled();
+      expect(h.setThinkingEffort).not.toHaveBeenCalled();
       expect(h.track).not.toHaveBeenCalled();
     }
     await expectNoStateFile(stateFile);
@@ -264,7 +266,7 @@ describe('applyRecommendedEffort', () => {
 
     await h.run();
 
-    expect(h.setConfig).not.toHaveBeenCalled();
+    expect(h.setThinkingEffort).not.toHaveBeenCalled();
     expect(h.track).not.toHaveBeenCalled();
     await expectNoStateFile(stateFile);
   });
@@ -279,7 +281,7 @@ describe('applyRecommendedEffort', () => {
 
       await h.run();
 
-      expect(h.setConfig).not.toHaveBeenCalled();
+      expect(h.setThinkingEffort).not.toHaveBeenCalled();
       expect(h.track).not.toHaveBeenCalled();
     }
     await expectNoStateFile(stateFile);
@@ -301,7 +303,7 @@ describe('applyRecommendedEffort', () => {
 
     await h.run();
 
-    expect(h.setConfig).toHaveBeenCalledWith({ thinking: { effort: 'max' } });
+    expect(h.setThinkingEffort).toHaveBeenCalledWith('max');
   });
 
   it('applies only a strictly newer campaign version', async () => {
@@ -311,14 +313,14 @@ describe('applyRecommendedEffort', () => {
     for (const version of [5, 4]) {
       const h = makeHarness(makeConfig(), { k3: { ...CAMPAIGN, version } }, stateFile);
       await h.run();
-      expect(h.setConfig).not.toHaveBeenCalled();
+      expect(h.setThinkingEffort).not.toHaveBeenCalled();
       expect(h.track).not.toHaveBeenCalled();
     }
     expect(await readStateRaw(stateFile)).toEqual(applied);
 
     const newer = makeHarness(makeConfig(), { k3: { ...CAMPAIGN, version: 6 } }, stateFile);
     await newer.run();
-    expect(newer.setConfig).toHaveBeenCalledWith({ thinking: { effort: 'max' } });
+    expect(newer.setThinkingEffort).toHaveBeenCalledWith('max');
     expect(await readStateRaw(stateFile)).toEqual({
       k3: { version: 6, applied_at: NOW.toISOString() },
     });
@@ -333,7 +335,7 @@ describe('applyRecommendedEffort', () => {
 
     await h.run();
 
-    expect(h.setConfig).toHaveBeenCalledWith({ thinking: { effort: 'max' } });
+    expect(h.setThinkingEffort).toHaveBeenCalledWith('max');
     expect(await readStateRaw(stateFile)).toEqual({
       k3: { version: 0, applied_at: NOW.toISOString() },
     });
@@ -345,7 +347,7 @@ describe('applyRecommendedEffort', () => {
 
     await h.run();
 
-    expect(h.setConfig).toHaveBeenCalledWith({ thinking: { effort: 'max' } });
+    expect(h.setThinkingEffort).toHaveBeenCalledWith('max');
     expect(await readStateRaw(stateFile)).toEqual({
       k3: { version: 5, applied_at: NOW.toISOString() },
     });
@@ -375,7 +377,7 @@ describe('applyRecommendedEffort', () => {
 
     await h.run();
 
-    expect(h.setConfig).not.toHaveBeenCalled();
+    expect(h.setThinkingEffort).not.toHaveBeenCalled();
     expect(h.track).not.toHaveBeenCalled();
     await expectNoStateFile(stateFile);
   });
@@ -388,7 +390,7 @@ describe('applyRecommendedEffort', () => {
 
     await h.run();
 
-    expect(h.track).toHaveBeenCalledWith('recommended_effort_applied', {
+    expect(h.track).toHaveBeenCalledWith({
       model: 'k3',
       version: 5,
       effort: 'max',
@@ -406,11 +408,11 @@ describe('applyRecommendedEffort', () => {
 
     await h.run();
 
-    expect(h.setConfig).not.toHaveBeenCalled();
+    expect(h.setThinkingEffort).not.toHaveBeenCalled();
     expect(await readStateRaw(stateFile)).toEqual({
       k3: { version: 5, applied_at: NOW.toISOString() },
     });
-    expect(h.track).toHaveBeenCalledWith('recommended_effort_applied', {
+    expect(h.track).toHaveBeenCalledWith({
       model: 'k3',
       version: 5,
       effort: 'max',
@@ -420,7 +422,7 @@ describe('applyRecommendedEffort', () => {
 
   it('records no marker and reports nothing when the config write fails', async () => {
     const h = makeHarness(makeConfig(), { k3: CAMPAIGN }, stateFile);
-    h.setConfig.mockRejectedValue(new Error('disk full'));
+    h.setThinkingEffort.mockRejectedValue(new Error('disk full'));
 
     await h.run();
 
@@ -435,13 +437,13 @@ describe('applyRecommendedEffort', () => {
 
     await expect(h.run()).resolves.toBeUndefined();
 
-    expect(h.setConfig).toHaveBeenCalledTimes(1);
+    expect(h.setThinkingEffort).toHaveBeenCalledTimes(1);
     expect(h.track).not.toHaveBeenCalled();
   });
 
   it('never throws, whatever the dependencies do', async () => {
     const h = makeHarness(makeConfig(), { k3: CAMPAIGN }, stateFile);
-    h.setConfig.mockRejectedValue(new Error('boom'));
+    h.setThinkingEffort.mockRejectedValue(new Error('boom'));
 
     await expect(h.run()).resolves.toBeUndefined();
   });

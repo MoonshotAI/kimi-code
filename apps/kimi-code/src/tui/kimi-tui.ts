@@ -55,8 +55,6 @@ import { appendInputHistory, inputHistoryEntryEquals, loadInputHistory, type Inp
 import { openUrl } from '#/utils/open-url';
 import { getInputHistoryFile } from '#/utils/paths';
 import { refreshModelSwitchConfirmConfig } from '#/utils/model-switch-confirm-config';
-import { applyRecommendedEffort } from '#/utils/recommended-effort';
-import { getRecommendedEffortConfig } from '#/utils/recommended-effort-config';
 import { migrateLegacySurveySetting } from '#/utils/survey-setting';
 import { detectFdPath, ensureFdPath } from '#/utils/process/fd-detect';
 import { isDirectoryAsync, resumeElsewhereHint } from '#/utils/session-directory';
@@ -1033,7 +1031,6 @@ export class KimiTUI {
     void this.loadPersistedInputHistory();
     setEditorSlot(this.state, this.state.editor);
     this.state.ui.setFocus(this.state.editor);
-    this.applyRecommendedEffortInBackground();
     this.refreshModelSwitchConfirmConfigInBackground();
     return shouldReplayHistory;
   }
@@ -1088,22 +1085,6 @@ export class KimiTUI {
         this.setupAutocomplete();
       })
       .catch(() => {});
-  }
-
-  private applyRecommendedEffortInBackground(): void {
-    void this.backgroundRefreshPromise?.then(async () => {
-      await applyRecommendedEffort({
-        fetchConfig: async () =>
-          getRecommendedEffortConfig({
-            accessToken: await this.harness.auth.getCachedAccessToken(),
-          }),
-        getConfig: () => this.harness.getConfig(),
-        setConfig: (patch) => this.harness.setConfig(patch),
-        track: (event, properties) => {
-          this.track(event, properties);
-        },
-      });
-    });
   }
 
   private refreshModelSwitchConfirmConfigInBackground(): void {

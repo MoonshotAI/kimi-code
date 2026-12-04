@@ -818,6 +818,21 @@ export interface WorktreeResumeRelocatedEvent {
 }
 
 export const telemetryEventDefinitions = {
+  recommended_effort_applied: defineTelemetryEvent<{
+    model: string;
+    version: number;
+    effort: string;
+    previous_effort?: string;
+  }>({
+    owner: 'kimi-code',
+    comment: 'A cloud-recommended default thinking effort is applied to the default model.',
+    properties: {
+      model: 'Upstream model id of the default model',
+      version: 'Campaign version of the recommendation',
+      effort: 'Recommended thinking effort written to the config',
+      previous_effort: 'Thinking effort configured before the recommendation',
+    },
+  }),
   environment_connected: defineTelemetryEvent<{
     environment_type: 'ssh' | 'docker' | 'command';
     duration_ms: number;
