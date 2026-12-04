@@ -41,6 +41,11 @@
       "why": "AGENTS.md rules out sleep- and timeout-based synchronization in tests; this check freezes the existing fixed waits per test file so new code waits for a signal instead."
     },
     {
+      "run": "node scripts/checks/process-env-writes.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "The testkit preset restores only what vi.stubEnv set, before and after every test, so a direct write to process.env in a Vitest test leaks into the later tests of its file; this check freezes the existing direct writes per test file so new code uses vi.stubEnv."
+    },
+    {
       "run": "node scripts/checks/cache-check-optouts.mjs",
       "in": "package.json#scripts.lint",
       "why": "Every engine test compares its requests with those of an agent resumed from its wire records, and after a KAP scenario passes the testkit restarts the server and sends each session one more message, so a resume or restart that breaks the prompt cache fails a test. Each skipResumeCheck(), expectResumeBreak(), skipRestartCheck() or expectRestartBreak() is a test where such a break goes unnoticed; this check freezes them per test file so a new one is deliberate and visible in review."
