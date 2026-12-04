@@ -125,6 +125,11 @@ export class FsHandler {
       if (metadata !== undefined && !stat.isFile) {
         return { dataBase64: '', eof: true, metadata };
       }
+      if (stat.isDirectory) {
+        throw new HostFsError(OsFsErrors.codes.OS_FS_IS_DIRECTORY, 'read failed: path is a directory', {
+          details: { path, op: 'read', errno: 'EISDIR', syscall: 'read' },
+        });
+      }
       const { size } = stat;
       const length = maxBytes ?? size - offset;
       if (length > FS_READ_FILE_WHOLE_MAX_BYTES) {
