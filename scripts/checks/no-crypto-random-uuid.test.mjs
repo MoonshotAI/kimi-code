@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import { test } from 'bun:test';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const OXLINT = path.join(ROOT, 'node_modules/oxlint/bin/oxlint');
@@ -65,7 +65,7 @@ function lintFixtures() {
 
 const diagnostics = lintFixtures();
 
-void test('reports direct, optional, computed, and destructured crypto randomUUID usage', () => {
+test('reports direct, optional, computed, and destructured crypto randomUUID usage', () => {
   const reported = diagnostics.get('reported');
   assert.equal(reported.length, 5);
   for (const diagnostic of reported) {
@@ -73,14 +73,14 @@ void test('reports direct, optional, computed, and destructured crypto randomUUI
   }
 });
 
-void test('allows Node crypto, uuid, custom objects, and test spies', () => {
+test('allows Node crypto, uuid, custom objects, and test spies', () => {
   assert.deepEqual(diagnostics.get('allowed'), []);
 });
 
-void test('allows Node namespace imports and locally shadowed crypto bindings', () => {
+test('allows Node namespace imports and locally shadowed crypto bindings', () => {
   assert.deepEqual(diagnostics.get('shadowed'), []);
 });
 
-void test('checks Vue script blocks', () => {
+test('checks Vue script blocks', () => {
   assert.equal(diagnostics.get('component').length, 1);
 });
