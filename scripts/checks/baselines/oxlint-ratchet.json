@@ -380,7 +380,7 @@
     "packages/agent-core-v2/test/agent/tools/os/environmentGenerationGuard.test.ts": 1,
     "packages/agent-core-v2/test/agent/tools/os/powershell/powershellTool.test.ts": 1,
     "packages/agent-core-v2/test/agent/tools/os/rgUnavailableGuidance.test.ts": 1,
-    "packages/agent-core-v2/test/agent/usage/usage.test.ts": 6,
+    "packages/agent-core-v2/test/agent/usage/usage.test.ts": 2,
     "packages/agent-core-v2/test/agent/userTool/userTool.test.ts": 1,
     "packages/agent-core-v2/test/app/agentProfileCatalog/profile-shared.test.ts": 1,
     "packages/agent-core-v2/test/app/auth/auth.test.ts": 1,

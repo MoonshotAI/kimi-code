@@ -12,6 +12,7 @@ export interface ISessionUsageService {
     model: string,
     usage: TokenUsage | undefined,
     source?: AgentLLMRequestSource,
+    requestStartedAt?: number,
   ): Promise<void>;
   status(agent: AgentContext): UsageStatus;
 

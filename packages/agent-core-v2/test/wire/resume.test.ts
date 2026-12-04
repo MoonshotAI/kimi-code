@@ -24,11 +24,13 @@ import { createAgentTaskPersistence, type TaskServiceTestManager } from '../agen
 import {
   DEFAULT_TEST_SYSTEM_PROMPT,
   InMemoryWireRecordPersistence,
+  createTestAgent,
   execEnvServices,
   homeDirServices,
   renderSnapshot,
   testAgent,
 } from '../harness';
+import { recordingTelemetry, type TelemetryRecord } from '../app/telemetry/stubs';
 import { createFakeHostFs, createFakeProcessRunner } from '../tools/fixtures/fake-exec';
 
 const MOCK_PROVIDER = {
@@ -36,6 +38,25 @@ const MOCK_PROVIDER = {
   apiKey: 'test-key',
   model: 'mock-model',
 } as const;
+
+interface FakeModelHandle {
+  readonly baseUrl: string;
+  script(...steps: readonly unknown[]): unknown;
+  close(): Promise<void>;
+}
+
+interface TestkitModelModule {
+  startFakeModel(): Promise<FakeModelHandle>;
+  say(text: string): unknown;
+}
+
+const testkitModel = (await import('@moonshot-ai/testkit/model' as string)) as TestkitModelModule;
+
+function promptCacheProbes(records: readonly TelemetryRecord[]): readonly Record<string, unknown>[] {
+  return records
+    .filter((record) => record.event === 'prompt_cache_probe')
+    .map((record) => (record.properties ?? {}) as Record<string, unknown>);
+}
 
 function turnCurrentId(ctx: ReturnType<typeof testAgent>): number {
   return ctx.agentState.get(turnKey).nextTurnId - 1;
@@ -1176,6 +1197,56 @@ describe('Agent resume', () => {
       } finally {
         resetUnexpectedErrorHandler();
       }
+    }
+  });
+});
+
+describe('prompt cache probe after resume', () => {
+  it('reports the cache of the first request after a resume once', async () => {
+    const model = await testkitModel.startFakeModel();
+    try {
+      const persistence = new RecordingAgentPersistence([]);
+      const liveTelemetry: TelemetryRecord[] = [];
+      const live = createTestAgent({
+        model: { baseUrl: model.baseUrl, apiKey: 'test-key', model: 'testkit-model' },
+        persistence,
+        telemetry: recordingTelemetry(liveTelemetry),
+      });
+      try {
+        model.script(testkitModel.say('The plan is ready.'));
+        await live.rpc.prompt({ input: [{ type: 'text', text: 'Plan the trip.' }] });
+        await live.untilTurnEnd();
+      } finally {
+        await live.dispose();
+      }
+
+      const resumedTelemetry: TelemetryRecord[] = [];
+      const resumed = createTestAgent({
+        model: { baseUrl: model.baseUrl, apiKey: 'test-key', model: 'testkit-model' },
+        persistence: new RecordingAgentPersistence(persistence.records),
+        telemetry: recordingTelemetry(resumedTelemetry),
+      });
+      const resumedAt = Date.now();
+      try {
+        await resumed.restorePersisted();
+        model.script(testkitModel.say('The hotel is booked.'), testkitModel.say('The train is booked.'));
+        await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Book the hotel.' }] });
+        await resumed.untilTurnEnd();
+        await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Book the train.' }] });
+        await resumed.untilTurnEnd();
+      } finally {
+        await resumed.dispose();
+      }
+
+      expect(promptCacheProbes(liveTelemetry)).toEqual([]);
+      const probes = promptCacheProbes(resumedTelemetry);
+      expect(probes).toHaveLength(1);
+      expect(probes[0]).toMatchObject({ source: 'resume', turn_id: 1 });
+      expect(probes[0]?.['input_cache_read']).toBeGreaterThanOrEqual(0);
+      expect(probes[0]?.['gap_ms']).toBeGreaterThanOrEqual(0);
+      expect(probes[0]?.['gap_ms']).toBeLessThanOrEqual(Date.now() - resumedAt + 1);
+    } finally {
+      await model.close();
     }
   });
 });

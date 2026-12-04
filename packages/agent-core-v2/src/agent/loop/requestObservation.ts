@@ -446,7 +446,13 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
         this.lastTurnMeasuredRequest = measured;
       }
     }
-    void this.usage.record(this.scopeContext.agentContext, request.modelAlias, normalizedUsage, request.source);
+    void this.usage.record(
+      this.scopeContext.agentContext,
+      request.modelAlias,
+      normalizedUsage,
+      request.source,
+      observation.startedAt,
+    );
     if (normalizedUsage !== undefined) {
       const { attributes: _attributes, ...responseMessage } = message;
       this.tokenCounting.measured(
