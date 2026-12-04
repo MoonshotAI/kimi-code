@@ -5,8 +5,8 @@ import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService, type PromptSnapshot } from '#/agent/loop/loop';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
-import { IAgentTitlePromptSource } from '#/session/sessionTitle/agentTitlePromptSource';
-import { AgentTitlePromptSourceService } from '#/session/sessionTitle/agentTitlePromptSourceService';
+import { IAgentTitlePromptSource } from '#/features/sessionTitle/agentTitlePromptSource';
+import { AgentTitlePromptSourceService } from '#/features/sessionTitle/agentTitlePromptSourceService';
 
 const USER_ORIGIN: ContextMessage['origin'] = { kind: 'user' };
 

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { appendContext } from '../../agent/contextMemory/stubs';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentTitlePromptSource } from '#/session/sessionTitle/agentTitlePromptSource';
+import { IAgentTitlePromptSource } from '#/features/sessionTitle/agentTitlePromptSource';
 
 import { createTestAgent, type TestAgentContext } from '../../harness';
 

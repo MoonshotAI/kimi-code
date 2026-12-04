@@ -26,9 +26,9 @@ import {
   IAgentTitlePromptSource,
   type TitleDigestExcerpt,
   type TitleTurnExcerpt,
-} from '#/session/sessionTitle/agentTitlePromptSource';
-import { ISessionTitleService } from '#/session/sessionTitle/sessionTitle';
-import { SessionTitleService } from '#/session/sessionTitle/sessionTitleService';
+} from '#/features/sessionTitle/agentTitlePromptSource';
+import { ISessionTitleService } from '#/features/sessionTitle/sessionTitle';
+import { SessionTitleService } from '#/features/sessionTitle/sessionTitleService';
 import {
   ISessionMetadata,
   type SessionMeta,
@@ -229,6 +229,8 @@ describe('SessionTitleService', () => {
   afterEach(async () => {
     disposables.dispose();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     await services.close();
     services.verify();
   });

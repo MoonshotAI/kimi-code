@@ -76,7 +76,7 @@ import type {
 } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadata';
 import type { SessionSnapshot } from '@moonshot-ai/agent-core-v2/session/sessionSnapshot/sessionSnapshot';
 import type { ISessionPromptPredictionService } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
-import type { ISessionTitleService } from '@moonshot-ai/agent-core-v2/session/sessionTitle/sessionTitle';
+import type { ISessionTitleService } from '@moonshot-ai/agent-core-v2/features/sessionTitle/sessionTitle';
 import type {
   AuthStatus,
   IOAuthService,

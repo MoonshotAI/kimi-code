@@ -7,8 +7,6 @@ import {
   resolveKimiCodeRuntimeAuth,
 } from '@moonshot-ai/kimi-code-oauth';
 
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { LifecycleScope } from '#/app/scopes';
 import type { SessionTitleGenerationFinishedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ILogService } from '#/_base/log/log';
@@ -263,11 +261,3 @@ function elideTitleDigestTurns(turns: readonly (readonly string[])[]): string | 
   }
   return [...head, TITLE_DIGEST_ELISION_MARKER, ...tail].join('\n');
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionTitleService,
-  SessionTitleService,
-  ScopeActivation.OnScopeCreated,
-  'sessionTitle',
-);
