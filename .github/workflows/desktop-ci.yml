@@ -82,7 +82,7 @@ jobs:
           SHARDS: ${{ inputs.shards }}
           RESULT: .tmp/vitest-windows-${{ matrix.shard }}.json
         run: |
-          $targets = if ($env:TESTS) { -split $env:TESTS } else { @("--shard=$env:SHARD/$env:SHARDS") }
+          $targets = @(if ($env:TESTS) { -split $env:TESTS } else { "--shard=$env:SHARD/$env:SHARDS" })
           pnpm test @targets --testTimeout=30000 --reporter=default --reporter=json "--outputFile.json=$env:RESULT"
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v7
