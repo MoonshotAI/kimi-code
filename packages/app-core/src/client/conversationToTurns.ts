@@ -158,6 +158,7 @@ export function conversationTurnRetry(turn: ConversationTurn | undefined): AppTu
     maxAttempts: retry.max_attempts,
     delayMs: retry.delay_ms,
     errorName: retry.error.name,
+    errorMessage: retry.error.message,
     statusCode: retry.error.status_code,
   };
 }

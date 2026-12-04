@@ -300,6 +300,7 @@ onBeforeUnmount(() => {
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   line-height: 1.35;
+  white-space: pre-line;
   overflow: visible;
   pointer-events: none;
   opacity: 0;

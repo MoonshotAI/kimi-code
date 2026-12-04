@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   conversationTurnError,
+  conversationTurnRetry,
   createConversationProjector,
   conversationToTurns,
   pendingPromptTurn,
@@ -282,6 +283,28 @@ describe('conversation turn state', () => {
       endReason: 'max_steps',
     });
     expect(conversationTurnError(turn(0, [], { outcome: 'interrupted', end_reason: 'user_cancelled' }))).toBeUndefined();
+  });
+
+  it('maps retry error details only while the turn is running', () => {
+    const retry = {
+      attempt: 1,
+      next_attempt: 2,
+      max_attempts: 10,
+      delay_ms: 4200,
+      error: { name: 'rate_limit', message: 'request reached user+model max RPM: 50', status_code: 429 },
+    };
+    expect(conversationTurnRetry(turn(0, [], { ...running, retry }))).toEqual({
+      failedAttempt: 1,
+      nextAttempt: 2,
+      maxAttempts: 10,
+      delayMs: 4200,
+      errorName: 'rate_limit',
+      errorMessage: 'request reached user+model max RPM: 50',
+      statusCode: 429,
+    });
+    expect(conversationTurnRetry(turn(0, [], { retry }))).toBeUndefined();
+    expect(conversationTurnRetry(turn(0, [], running))).toBeUndefined();
+    expect(conversationTurnRetry(undefined)).toBeUndefined();
   });
 });
 

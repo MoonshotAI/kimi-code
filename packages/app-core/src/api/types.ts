@@ -61,6 +61,7 @@ export interface AppTurnRetry {
   maxAttempts: number;
   delayMs: number;
   errorName?: string;
+  errorMessage?: string;
   statusCode?: number;
 }
 
