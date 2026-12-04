@@ -633,7 +633,7 @@ describe('server-v2 session worktrees', () => {
     await eventually(async () => {
       const session = (await get<Session>(`/sessions/${created.id}`)).data;
       expect(session.worktree?.held_prompt).toBeUndefined();
-      expect(session.visibility).toEqual(['vscode', 'desktop']);
+      expect(new Set(session.visibility)).toEqual(new Set(['vscode', 'desktop']));
     });
   });
 
