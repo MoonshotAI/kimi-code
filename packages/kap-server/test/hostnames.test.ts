@@ -76,6 +76,14 @@ describe('assertValidAllowedHost', () => {
       '::ff02:1',
       '224.example.com',
       'ff02.example.com',
+      '::ffff:127.0.0.1',
+      '[::ffff:192.168.1.1]:8080',
+      '::ffff:223.255.255.255',
+      '::ffff:240.0.0.1',
+      '::ffff:dfff:ffff',
+      '::ffff:f000:1',
+      '::fffe:e000:1',
+      '2001:db8::ffff:e000:1',
     ]) {
       expect(() => assertValidAllowedHost(entry)).not.toThrow();
     }
@@ -112,10 +120,14 @@ describe('assertValidAllowedHost', () => {
     }
   });
 
-  it('identifies IPv4 and IPv6 multicast literals without matching hostnames or unicast IPs', () => {
+  it('identifies IPv4, IPv4-mapped IPv6, and IPv6 multicast literals without matching unicast IPs', () => {
     for (const address of [
       '224.0.0.1',
       '239.255.255.255',
+      '::ffff:224.0.0.1',
+      '::ffff:239.255.255.255',
+      '::ffff:e000:1',
+      '0:0:0:0:0:FFFF:E000:0001',
       'ff02::1',
       'FF00::abcd',
       'ffff:ffff::1',
@@ -131,6 +143,14 @@ describe('assertValidAllowedHost', () => {
       'fe80::1',
       '::ff02:1',
       '::1',
+      '::ffff:127.0.0.1',
+      '::ffff:192.168.1.1',
+      '::ffff:223.255.255.255',
+      '::ffff:240.0.0.1',
+      '::ffff:dfff:ffff',
+      '::ffff:f000:1',
+      '::fffe:e000:1',
+      '2001:db8::ffff:e000:1',
       '224.example.com',
       'ff02.example.com',
       '',
@@ -144,6 +164,11 @@ describe('assertValidAllowedHost', () => {
       '224.0.0.1',
       '224.0.0.1:8080',
       '239.255.255.255',
+      '::ffff:224.0.0.1',
+      '[::ffff:224.0.0.1]',
+      '[::ffff:224.0.0.1]:8080',
+      '::ffff:e000:1',
+      '[0:0:0:0:0:ffff:239.255.255.255]:8080',
       'ff02::1',
       '[ff02::1]',
       '[ff02::1]:8080',
