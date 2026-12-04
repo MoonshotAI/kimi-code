@@ -7,7 +7,7 @@ import {
   sameDir,
   type KimiHarness,
   type WorktreeListing,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import type { Component, Focusable } from '@moonshot-ai/pi-tui';
 
 import {

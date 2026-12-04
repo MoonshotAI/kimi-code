@@ -144,7 +144,7 @@ export async function runAcpServerWithStream(
       if (loop === undefined || snapshot === undefined || turnId === undefined) return undefined;
       const promptId = snapshot.activePromptId ?? snapshot.pendingPromptId;
       const origin = promptId !== undefined
-        ? loop.promptHandle(promptId)?.message.origin
+        ? loop.promptSnapshot(promptId)?.message.origin
         : undefined;
       if (!isAgentStartedOrigin(origin)) return undefined;
       return {

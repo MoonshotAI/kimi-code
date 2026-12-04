@@ -3,7 +3,7 @@ import type { IDisposable } from '#/_base/di/lifecycle';
 import { Error2, isError2, type Error2Options } from '#/_base/errors/errors';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { AgentTaskInfo } from '#/agent/task/types';
-import type { FinishReason } from '@moonshot-ai/core/llm/response';
+import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
 import type { ContentPart, Message, TextPart, ToolCall, ToolDescription as Tool, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { Hooks } from '#/hooks';
@@ -41,10 +41,15 @@ export interface AgentActivityTurnSnapshot {
   readonly turnId: number;
   readonly phase: 'running' | 'tool_call' | 'retrying';
   readonly step: number;
+  readonly stepId?: string;
   readonly ending: boolean;
   readonly endingReason?: 'aborted';
   readonly retry?: AgentActivityRetrySnapshot;
   readonly activeToolCalls: readonly AgentActivityToolCallSnapshot[];
+  readonly usage?: TokenUsage;
+  readonly timing?: LlmTiming;
+  readonly providerFinishReason?: FinishReason;
+  readonly rawFinishReason?: string;
   readonly since?: number;
 }
 
@@ -173,6 +178,10 @@ export interface LoopCancelTarget {
   readonly promptId?: string;
 }
 
+export interface LoopCancelOptions {
+  readonly continue?: boolean;
+}
+
 export type PromptState =
   | 'pending'
   | 'running'
@@ -182,10 +191,12 @@ export type PromptState =
   | 'cancelled'
   | 'blocked';
 
+export type TerminalPromptState = Extract<PromptState, 'completed' | 'failed' | 'cancelled' | 'blocked'>;
+
 export interface PromptCompletion {
   readonly promptId: string;
   readonly result: TurnResult | undefined;
-  readonly state: Extract<PromptState, 'completed' | 'failed' | 'cancelled' | 'blocked'>;
+  readonly state: TerminalPromptState;
 }
 
 export interface PromptSnapshot {
@@ -194,11 +205,19 @@ export interface PromptSnapshot {
   readonly createdAt: string;
   readonly state: PromptState;
   readonly message: ContextMessage;
+  readonly turnId?: number;
+  readonly result?: TurnResult;
 }
 
-export interface PromptHandle extends PromptSnapshot {
-  readonly launched: Promise<Turn | undefined>;
-  readonly completion: Promise<PromptCompletion>;
+export interface PromptLaunchOutcome {
+  readonly snapshot: PromptSnapshot;
+  readonly turn?: Turn;
+}
+
+export type PromptWaitMode = 'launched' | 'completed' | 'settled' | 'launched-or-completed';
+
+export interface PromptWaitOptions {
+  readonly signal?: AbortSignal;
 }
 
 export interface PromptPayload {
@@ -310,7 +329,7 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   steer(promptIds: readonly string[]): Promise<void>;
 
-  cancel(target?: LoopCancelTarget, reason?: unknown): boolean;
+  cancel(target?: LoopCancelTarget, reason?: unknown, options?: LoopCancelOptions): boolean;
 
   detachTool(task: LoopDetachedTask, text?: string): void;
 
@@ -344,7 +363,16 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   flushReminders(): void;
 
-  promptHandle(id: string): PromptHandle | undefined;
+  promptSnapshot(id: string): PromptSnapshot | undefined;
+
+  waitPrompt(id: string, mode: 'launched', options?: PromptWaitOptions): Promise<Turn | undefined>;
+  waitPrompt(id: string, mode: 'completed' | 'settled', options?: PromptWaitOptions): Promise<PromptCompletion>;
+  waitPrompt(id: string, mode: 'launched-or-completed', options?: PromptWaitOptions): Promise<PromptLaunchOutcome>;
+  waitPrompt(
+    id: string,
+    mode: PromptWaitMode,
+    options?: PromptWaitOptions,
+  ): Promise<Turn | PromptCompletion | PromptLaunchOutcome | undefined>;
 
   registerLoopErrorHandler(
     handler: LoopErrorHandler,

@@ -90,11 +90,11 @@ export class AgentTitlePromptSourceService implements IAgentTitlePromptSource {
   private combinedMessages(): ContextMessage[] {
     const snapshot = this.loop.snapshot();
     const all = [...this.context.history()];
-    const activeHandle =
+    const activePrompt =
       snapshot.activePromptId === undefined
         ? undefined
-        : this.loop.promptHandle(snapshot.activePromptId);
-    if (activeHandle !== undefined) all.push(activeHandle.message);
+        : this.loop.promptSnapshot(snapshot.activePromptId);
+    if (activePrompt !== undefined) all.push(activePrompt.message);
     for (const item of snapshot.queue) {
       if (item.attributes?.origin?.kind !== 'user') continue;
       all.push({

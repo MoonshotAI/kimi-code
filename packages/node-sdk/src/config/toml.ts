@@ -10,7 +10,7 @@ import {
 import {
   experimentalFromToml,
   experimentalToToml as coreExperimentalToToml,
-} from '@moonshot-ai/agent-core-v2/app/flag/flag';
+} from '@moonshot-ai/agent-core-v2/app/flag/experimentalConfig';
 import { cloneRecord, cloneTomlData } from '@moonshot-ai/agent-core-v2/app/config/toml';
 import {
   type DomainUpdate,
