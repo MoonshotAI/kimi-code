@@ -69,7 +69,7 @@ export const openAIProtocol = defineProtocol<
     const { data, response } = await client.chat.completions
       .create({ ...request.params, stream: false }, { signal })
       .withResponse();
-    return { body: data as RawResponse, headers: headersToRecord(response.headers) ?? {} };
+    return { body: data as unknown as RawResponse, headers: headersToRecord(response.headers) ?? {} };
   },
   sendStream: async (client: OpenAI, request, signal) => {
     const { data, response } = await client.chat.completions
@@ -78,7 +78,7 @@ export const openAIProtocol = defineProtocol<
         { signal },
       )
       .withResponse();
-    return { body: data, headers: headersToRecord(response.headers) ?? {} };
+    return { body: data as unknown as AsyncIterable<RawChunk>, headers: headersToRecord(response.headers) ?? {} };
   },
   decoder: (module, sink) =>
     createDecoder(sink, module.options?.reasoningKey, module.options?.onReasoningKey),

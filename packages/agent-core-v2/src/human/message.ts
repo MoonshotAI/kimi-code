@@ -1,7 +1,10 @@
-import type {
-  ContentPart as CoreContentPart,
-  Message as CoreMessage,
-  StreamedMessagePart as CoreStreamedMessagePart,
+import {
+  hasWireExtensions,
+  type ContentPart as CoreContentPart,
+  type Message as CoreMessage,
+  type StreamedMessagePart as CoreStreamedMessagePart,
+  type ToolCall as CoreToolCall,
+  type WireExtensions,
 } from '@moonshot-ai/core/llm/message';
 
 export interface ToolDescription {
@@ -24,6 +27,7 @@ export interface TextPart {
   type: 'text';
   text: string;
   meta?: TextPartMeta;
+  wireExtensions?: WireExtensions;
 }
 
 export interface ThinkPart {
@@ -33,34 +37,30 @@ export interface ThinkPart {
   detailsIndex?: number;
   hidden?: boolean;
   reasoningKey?: string;
+  wireExtensions?: WireExtensions;
 }
 
 export interface ImageURLPart {
   type: 'image_url';
   imageUrl: { url: string; id?: string; name?: string };
+  wireExtensions?: WireExtensions;
 }
 
 export interface AudioURLPart {
   type: 'audio_url';
   audioUrl: { url: string; id?: string };
+  wireExtensions?: WireExtensions;
 }
 
 export interface VideoURLPart {
   type: 'video_url';
   videoUrl: { url: string; id?: string; name?: string };
+  wireExtensions?: WireExtensions;
 }
 
 export type ContentPart = TextPart | ThinkPart | ImageURLPart | AudioURLPart | VideoURLPart;
 
-export interface ToolCall {
-  type: 'function';
-  id: string;
-  name: string;
-  arguments: string | null;
-  extras?: Record<string, unknown>;
-  rawId?: string;
-  _streamIndex?: number | string;
-}
+export type ToolCall = CoreToolCall;
 
 export interface ToolCallPart {
   type: 'tool_call_part';
@@ -85,6 +85,7 @@ export interface AssistantMessage {
   readonly role: 'assistant';
   content: ContentPart[];
   toolCalls: ToolCall[];
+  wireExtensions?: WireExtensions;
 }
 
 export interface ToolMessage {
@@ -112,11 +113,13 @@ export function isToolCallPart(part: StreamedMessagePart): part is ToolCallPart 
 
 export function mergeInPlace(target: StreamedMessagePart, source: StreamedMessagePart): boolean {
   if (target.type === 'text' && source.type === 'text') {
+    if (hasWireExtensions(target.wireExtensions) || hasWireExtensions(source.wireExtensions)) return false;
     target.text += source.text;
     return true;
   }
 
   if (target.type === 'think' && source.type === 'think') {
+    if (hasWireExtensions(target.wireExtensions) || hasWireExtensions(source.wireExtensions)) return false;
     if (target.encrypted !== undefined) {
       return false;
     }
@@ -189,6 +192,7 @@ export function createToolMessage(toolCallId: string, output: string | ContentPa
 }
 
 export function isVacuousContentPart(part: ContentPart): boolean {
+  if (hasWireExtensions(part.wireExtensions)) return false;
   switch (part.type) {
     case 'text':
       return part.text.trim().length === 0;
@@ -210,7 +214,12 @@ export function salvageInterruptedMessage(message: AssistantMessage): AssistantM
   if (content.length === 0) {
     return null;
   }
-  return { role: 'assistant', content, toolCalls: [] };
+  return {
+    role: 'assistant',
+    content,
+    toolCalls: [],
+    ...(message.wireExtensions === undefined ? {} : { wireExtensions: message.wireExtensions }),
+  };
 }
 
 export interface MessageAccumulator {
@@ -219,7 +228,7 @@ export interface MessageAccumulator {
 }
 
 export function createMessageAccumulator(): MessageAccumulator {
-  const message: AssistantMessage = { role: 'assistant', content: [], toolCalls: [] };
+  const message = createAssistantMessage([]);
   const toolCallIndexMap = new Map<number | string, number>();
   let pending: StreamedMessagePart | null = null;
   let deferredThink: ThinkPart | null = null;
@@ -235,6 +244,7 @@ export function createMessageAccumulator(): MessageAccumulator {
           name: pending.name,
           arguments: pending.arguments,
           extras: pending.extras,
+          wireExtensions: pending.wireExtensions,
           rawId: pending.rawId,
         });
         if (pending._streamIndex !== undefined) {
@@ -290,26 +300,40 @@ export function createMessageAccumulator(): MessageAccumulator {
   };
 }
 
+function preserveWireExtensions<T extends object>(
+  source: { wireExtensions?: WireExtensions },
+  value: T,
+): T {
+  return source.wireExtensions === undefined ? value : { ...value, wireExtensions: source.wireExtensions };
+}
+
 export function toCorePart(part: ContentPart): CoreContentPart {
-  switch (part.type) {
-    case 'text':
-      return { type: 'text', text: part.text, ...(part.meta === undefined ? {} : { meta: part.meta }) };
-    case 'think':
-      return {
-        type: 'think',
-        think: part.think,
-        encrypted: part.encrypted,
-        detailsIndex: part.detailsIndex,
-        hidden: part.hidden,
-        reasoningKey: part.reasoningKey,
-      };
-    case 'image_url':
-      return { type: 'image_url', imageUrl: { ...part.imageUrl } };
-    case 'audio_url':
-      return { type: 'audio_url', audioUrl: { ...part.audioUrl } };
-    case 'video_url':
-      return { type: 'video_url', videoUrl: { ...part.videoUrl } };
-  }
+  const converted = ((): CoreContentPart => {
+    switch (part.type) {
+      case 'text':
+        return {
+          type: 'text',
+          text: part.text,
+          ...(part.meta === undefined ? {} : { meta: part.meta }),
+        };
+      case 'think':
+        return {
+          type: 'think',
+          think: part.think,
+          encrypted: part.encrypted,
+          detailsIndex: part.detailsIndex,
+          hidden: part.hidden,
+          reasoningKey: part.reasoningKey,
+        };
+      case 'image_url':
+        return { type: 'image_url', imageUrl: { ...part.imageUrl } };
+      case 'audio_url':
+        return { type: 'audio_url', audioUrl: { ...part.audioUrl } };
+      case 'video_url':
+        return { type: 'video_url', videoUrl: { ...part.videoUrl } };
+    }
+  })();
+  return preserveWireExtensions(part, converted);
 }
 
 export function toCoreMessage(message: Message): CoreMessage {
@@ -320,11 +344,11 @@ export function toCoreMessage(message: Message): CoreMessage {
     case 'user':
       return { role: 'user', content };
     case 'assistant':
-      return {
+      return preserveWireExtensions(message, {
         role: 'assistant',
         content,
         toolCalls: message.toolCalls.map((toolCall) => ({ ...toolCall })),
-      };
+      });
     case 'tool':
       return { role: 'tool', content, toolCallId: message.toolCallId };
   }
@@ -333,32 +357,12 @@ export function toCoreMessage(message: Message): CoreMessage {
 export function fromCorePart(part: CoreContentPart): ContentPart;
 export function fromCorePart(part: CoreStreamedMessagePart): StreamedMessagePart;
 export function fromCorePart(part: CoreStreamedMessagePart): StreamedMessagePart {
-  switch (part.type) {
-    case 'text':
-      return {
-        type: 'text',
-        text: part.text,
-        ...(part.meta === undefined ? {} : { meta: part.meta }),
-      };
-    case 'think':
-      return {
-        type: 'think',
-        think: part.think,
-        ...(part.encrypted === undefined ? {} : { encrypted: part.encrypted }),
-        ...(part.detailsIndex === undefined ? {} : { detailsIndex: part.detailsIndex }),
-        ...(part.hidden === undefined ? {} : { hidden: part.hidden }),
-        ...(part.reasoningKey === undefined ? {} : { reasoningKey: part.reasoningKey }),
-      };
-    case 'image_url':
-      return { type: 'image_url', imageUrl: { ...part.imageUrl } };
-    case 'audio_url':
-      return { type: 'audio_url', audioUrl: { ...part.audioUrl } };
-    case 'video_url':
-      return { type: 'video_url', videoUrl: { ...part.videoUrl } };
-    case 'function':
-    case 'tool_call_part':
-      return { ...part };
-  }
+  if (part.type === 'function' || part.type === 'tool_call_part') return { ...part };
+  const converted = toCorePart(part);
+  if (converted.type !== 'think') return converted;
+  return Object.fromEntries(
+    Object.entries(converted).filter(([, value]) => value !== undefined),
+  ) as ThinkPart;
 }
 
 export function fromCoreMessage(message: CoreMessage): Message {
@@ -373,7 +377,11 @@ export function fromCoreMessage(message: CoreMessage): Message {
     case 'user':
       return { role: 'user', content };
     case 'assistant':
-      return { role: 'assistant', content, toolCalls: message.toolCalls };
+      return preserveWireExtensions(message, {
+        role: 'assistant',
+        content,
+        toolCalls: message.toolCalls,
+      });
     case 'tool':
       return { role: 'tool', content, toolCallId: message.toolCallId };
   }

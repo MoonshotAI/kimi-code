@@ -29,9 +29,12 @@ export interface ContentPartMeta {
   readonly [key: string]: unknown;
 }
 
+export type WireExtensions = Record<string, Record<string, unknown>>;
+
 export interface ContentPartBase {
   contentType?: string;
   meta?: ContentPartMeta;
+  wireExtensions?: WireExtensions;
 }
 
 export interface TextPart extends ContentPartBase {
@@ -48,19 +51,19 @@ export interface ThinkPart extends ContentPartBase {
   reasoningKey?: string;
 }
 
-export interface ImageURLPart {
+export interface ImageURLPart extends ContentPartBase {
   type: 'image_url';
   imageUrl: { url: string; id?: string; name?: string };
   omitted?: MediaPlaceholderReason;
 }
 
-export interface AudioURLPart {
+export interface AudioURLPart extends ContentPartBase {
   type: 'audio_url';
   audioUrl: { url: string; id?: string };
   omitted?: MediaPlaceholderReason;
 }
 
-export interface VideoURLPart {
+export interface VideoURLPart extends ContentPartBase {
   type: 'video_url';
   videoUrl: { url: string; id?: string; name?: string };
   omitted?: MediaPlaceholderReason;
@@ -150,12 +153,51 @@ export function mediaPlaceholderText(kind: MediaKind, reason: MediaPlaceholderRe
 
 export type ContentPart = TextPart | ThinkPart | ImageURLPart | AudioURLPart | VideoURLPart;
 
+function isExtensionRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function mergeExtensionRecords(
+  target: Record<string, unknown>,
+  source: Record<string, unknown>,
+): Record<string, unknown> {
+  const merged = { ...target };
+  for (const [key, value] of Object.entries(source)) {
+    const previous = merged[key];
+    merged[key] = isExtensionRecord(previous) && isExtensionRecord(value)
+      ? mergeExtensionRecords(previous, value)
+      : structuredClone(value);
+  }
+  return merged;
+}
+
+export function mergeWireExtensions(
+  target: WireExtensions | undefined,
+  source: WireExtensions | undefined,
+): WireExtensions | undefined {
+  if (target === undefined) return source === undefined ? undefined : structuredClone(source);
+  if (source === undefined) return target;
+  const merged = { ...target };
+  for (const [protocol, extensions] of Object.entries(source)) {
+    const previous = merged[protocol];
+    merged[protocol] = previous === undefined
+      ? structuredClone(extensions)
+      : mergeExtensionRecords(previous, extensions);
+  }
+  return merged;
+}
+
+export function hasWireExtensions(extensions: WireExtensions | undefined): boolean {
+  return extensions !== undefined && Object.values(extensions).some((value) => Object.keys(value).length > 0);
+}
+
 export interface ToolCall {
   type: 'function';
   id: string;
   name: string;
   arguments: string | null;
   extras?: Record<string, unknown>;
+  wireExtensions?: WireExtensions;
   rawId?: string;
   _streamIndex?: number | string;
 }
@@ -226,6 +268,7 @@ export interface AssistantMessage {
   content: ContentPart[];
   toolCalls: ToolCall[];
   attributes?: AssistantMessageAttributes;
+  wireExtensions?: WireExtensions;
 }
 
 export interface ToolMessage {
@@ -328,6 +371,7 @@ export function scanToolDeclarations(
 }
 
 export function isVacuousContentPart(part: ContentPart): boolean {
+  if (hasWireExtensions(part.wireExtensions)) return false;
   switch (part.type) {
     case 'text':
       return part.meta?.['thought_signature_b64'] === undefined && part.text.trim().length === 0;
@@ -375,12 +419,14 @@ export function createAssistantMessage(
   content: ContentPart[],
   toolCalls?: ToolCall[],
   attributes?: AssistantMessageAttributes,
+  wireExtensions?: WireExtensions,
 ): AssistantMessage {
   return {
     role: 'assistant',
     content,
     toolCalls: toolCalls ?? [],
     ...(attributes === undefined ? {} : { attributes }),
+    ...(wireExtensions === undefined ? {} : { wireExtensions }),
   };
 }
 
@@ -453,6 +499,7 @@ export function isToolCallPart(part: StreamedMessagePart): part is ToolCallPart 
 }
 
 function samePartIdentity(target: ContentPartBase, source: ContentPartBase): boolean {
+  if (hasWireExtensions(target.wireExtensions) || hasWireExtensions(source.wireExtensions)) return false;
   if (
     source.contentType !== undefined &&
     target.contentType !== undefined &&
@@ -521,12 +568,13 @@ export function salvageInterruptedMessage(message: AssistantMessage): AssistantM
     content,
     toolCalls: [],
     ...(message.attributes === undefined ? {} : { attributes: message.attributes }),
+    ...(message.wireExtensions === undefined ? {} : { wireExtensions: message.wireExtensions }),
   };
 }
 
 export interface MessageAccumulator {
   push(part: StreamedMessagePart): { part: StreamedMessagePart; block: number | undefined };
-  toolCallEnd(index?: number | string): ToolCall | undefined;
+  toolCallEnd(index?: number | string, wireExtensions?: WireExtensions): ToolCall | undefined;
   finish(): AssistantMessage;
 }
 
@@ -555,6 +603,7 @@ export function createMessageAccumulator(): MessageAccumulator {
           arguments: pending.arguments,
         };
         if (pending.extras !== null && pending.extras !== undefined) toolCall.extras = pending.extras;
+        if (pending.wireExtensions !== undefined) toolCall.wireExtensions = pending.wireExtensions;
         if (pending.rawId !== undefined) toolCall.rawId = pending.rawId;
         message.toolCalls.push(toolCall);
         if (pending._streamIndex !== undefined) {
@@ -599,16 +648,24 @@ export function createMessageAccumulator(): MessageAccumulator {
       }
       return { part: pending, block: pendingBlock };
     },
-    toolCallEnd(index) {
+    toolCallEnd(index, wireExtensions) {
+      let completed: ToolCall | undefined;
       if (
-        pending === null ||
-        !isToolCall(pending) ||
-        (index !== undefined && pending._streamIndex !== index)
+        pending !== null &&
+        isToolCall(pending) &&
+        (index === undefined || pending._streamIndex === index)
       ) {
-        return undefined;
+        flush();
+        completed = message.toolCalls.at(-1);
+      } else if (index !== undefined) {
+        const arrayIndex = toolCallIndexMap.get(index);
+        completed = arrayIndex === undefined ? undefined : message.toolCalls[arrayIndex];
       }
-      flush();
-      return message.toolCalls.at(-1);
+      if (completed === undefined) return undefined;
+      if (wireExtensions !== undefined) {
+        completed.wireExtensions = mergeWireExtensions(completed.wireExtensions, wireExtensions);
+      }
+      return completed;
     },
     finish(): AssistantMessage {
       flush();

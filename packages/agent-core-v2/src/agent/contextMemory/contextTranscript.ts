@@ -72,6 +72,7 @@ export function createContextTranscriptReducer(): ContextTranscriptReducer {
           ...openEntry.message,
           ...(meta?.usage === undefined ? {} : { usage: meta.usage }),
           ...(meta?.llmTiming === undefined ? {} : { llmTiming: meta.llmTiming }),
+          ...(meta?.wireExtensions === undefined ? {} : { wireExtensions: meta.wireExtensions }),
         };
       }
       openEntry = undefined;
@@ -183,7 +184,12 @@ function toMutableEntry(message: ContextMessage, time: number | undefined): Muta
       return { message: { ...base, role: 'user' }, time };
     case 'assistant':
       return {
-        message: { ...base, role: 'assistant', toolCalls: [...message.toolCalls] },
+        message: {
+          ...base,
+          role: 'assistant',
+          toolCalls: [...message.toolCalls],
+          ...(message.wireExtensions === undefined ? {} : { wireExtensions: message.wireExtensions }),
+        },
         time,
       };
     case 'tool':

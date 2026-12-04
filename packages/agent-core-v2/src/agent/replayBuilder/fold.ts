@@ -342,6 +342,10 @@ class WireReplayFoldState {
         return;
       }
       case 'step.end': {
+        const openStep = this.openSteps.get(event.uuid);
+        if (openStep?.role === 'assistant' && event.wireExtensions !== undefined) {
+          openStep.wireExtensions = event.wireExtensions;
+        }
         this.openSteps.delete(event.uuid);
         this.openCallIndexes.delete(event.uuid);
         this.flushDeferred(time);
@@ -372,6 +376,7 @@ class WireReplayFoldState {
           arguments:
             event.argsRaw ?? (event.args === undefined ? null : JSON.stringify(event.args)),
           extras: event.extras,
+          wireExtensions: event.wireExtensions,
         };
         const placed = this.openCallIndexes.get(event.stepUuid);
         if (placed === undefined || event.callIndex === undefined) {

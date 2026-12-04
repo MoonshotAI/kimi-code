@@ -1,3 +1,4 @@
+import type { WireExtensions } from '@moonshot-ai/core/llm/message';
 import type {
   AssistantMessage,
   ContentPart,
@@ -43,6 +44,7 @@ export interface Message {
   readonly toolCallId?: string;
   readonly partial?: boolean;
   readonly tools?: readonly Tool[];
+  readonly wireExtensions?: WireExtensions;
 }
 
 export function isToolDeclarationOnlyMessage(message: Message): boolean {
@@ -92,7 +94,12 @@ export function toLlmMessage(message: Message): LlmMessage {
     case 'user':
       return { role: 'user', content: message.content };
     case 'assistant':
-      return { role: 'assistant', content: message.content, toolCalls: message.toolCalls };
+      return {
+        role: 'assistant',
+        content: message.content,
+        toolCalls: message.toolCalls,
+        ...(message.wireExtensions === undefined ? {} : { wireExtensions: message.wireExtensions }),
+      };
     case 'tool':
       return { role: 'tool', content: message.content, toolCallId: message.toolCallId ?? '' };
   }
@@ -110,7 +117,7 @@ export function fromLlmMessage(message: LlmMessage): Message {
     case 'user':
       return { role: 'user', content: message.content, toolCalls: [] };
     case 'assistant':
-      return { role: 'assistant', content: message.content, toolCalls: message.toolCalls };
+      return fromLlmAssistantMessage(message);
     case 'tool':
       return { role: 'tool', content: message.content, toolCalls: [], toolCallId: message.toolCallId };
   }
@@ -121,5 +128,6 @@ export function fromLlmAssistantMessage(message: AssistantMessage): Message {
     role: 'assistant',
     content: message.content,
     toolCalls: message.toolCalls,
+    ...(message.wireExtensions === undefined ? {} : { wireExtensions: message.wireExtensions }),
   };
 }

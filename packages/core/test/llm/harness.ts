@@ -9,6 +9,7 @@ import {
   type AssistantMessage,
   type Message,
   type StreamedMessagePart,
+  type WireExtensions,
 } from '#/llm/message';
 import type { LlmPolicy } from '#/llm/policy/policy';
 import type { DecodeSink, LlmModule, Protocol } from '#/llm/protocol/protocol';
@@ -177,7 +178,12 @@ export type DecodedEvent =
   | { readonly type: 'messageId'; readonly messageId: string }
   | { readonly type: 'usage'; readonly usage: Partial<TokenUsage> }
   | { readonly type: 'error'; readonly error: LlmRemoteErrorMessage }
-  | { readonly type: 'toolCallEnd'; readonly index?: number | string };
+  | { readonly type: 'wireExtensions'; readonly extensions: WireExtensions }
+  | {
+      readonly type: 'toolCallEnd';
+      readonly index?: number | string;
+      readonly wireExtensions?: WireExtensions;
+    };
 
 export interface DecodeFixture<TOptions, TResponse, TChunk> {
   readonly name: string;
@@ -232,7 +238,12 @@ function decodeChunks<TOptions, TRequest, TResponse, TChunk, TClient>(
     onMessageId: (messageId) => events.push({ type: 'messageId', messageId }),
     onUsage: (usage) => events.push({ type: 'usage', usage }),
     onError: (error) => events.push({ type: 'error', error }),
-    onToolCallEnd: (index) => events.push({ type: 'toolCallEnd', index }),
+    onWireExtensions: (extensions) => events.push({ type: 'wireExtensions', extensions }),
+    onToolCallEnd: (index, wireExtensions) => events.push(
+      wireExtensions === undefined
+        ? { type: 'toolCallEnd', index }
+        : { type: 'toolCallEnd', index, wireExtensions },
+    ),
   };
   const decoder = protocol.decoder(module, sink);
   for (const chunk of chunks) decoder.push(chunk);

@@ -3,10 +3,12 @@ import {
   createAssistantMessage,
   createMessageAccumulator,
   isVacuousContentPart,
+  mergeWireExtensions,
   scanToolDeclarations,
   type AssistantMessage,
   type ToolCall,
   type ToolDescription,
+  type WireExtensions,
 } from '#/llm/message';
 import { isAbortError, toLlmErrorMessage } from '#/llm/protocol/errors';
 import { parseRetryAfterMs } from '#/llm/protocol/kit/http';
@@ -35,7 +37,12 @@ export function usableOutputOf(message: AssistantMessage): AssistantMessage | nu
   if (content.every((part) => part.type === 'think')) {
     return null;
   }
-  return { role: 'assistant', content, toolCalls: [] };
+  return {
+    role: 'assistant',
+    content,
+    toolCalls: [],
+    ...(message.wireExtensions === undefined ? {} : { wireExtensions: message.wireExtensions }),
+  };
 }
 
 function formatFinishReasonHint(finish: FinishInfo): string {
@@ -114,6 +121,7 @@ export async function runAttempt(
   let headers: Record<string, string> | undefined;
   let finish: FinishInfo | undefined;
   let messageId: string | undefined;
+  let wireExtensions: WireExtensions | undefined;
   let requestId: string | undefined;
   let timing: LlmTiming | undefined;
   let failure: { error: LlmErrorMessage; rawError?: unknown } | undefined;
@@ -215,7 +223,7 @@ export async function runAttempt(
       headers,
       finish,
       messageId,
-    });
+    }, mergeWireExtensions(message.wireExtensions, wireExtensions));
 
   const failed = (
     failure: { error: LlmErrorMessage; rawError?: unknown },
@@ -254,8 +262,11 @@ export async function runAttempt(
     const result = await generate(request, {
       signal,
       onEvent: handle,
-      onToolCallEnd: (index) => {
-        const toolCall = inner.toolCallEnd(index);
+      onWireExtensions: (extensions) => {
+        wireExtensions = mergeWireExtensions(wireExtensions, extensions);
+      },
+      onToolCallEnd: (index, extensions) => {
+        const toolCall = inner.toolCallEnd(index, extensions);
         if (toolCall !== undefined) {
           if (index !== undefined) toolCallIndexes.set(toolCall.id, index);
           const error = invalidToolArgumentsError(toolCall, visibleToolMap());

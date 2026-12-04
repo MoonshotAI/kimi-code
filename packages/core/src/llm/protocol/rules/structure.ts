@@ -1,4 +1,5 @@
 import {
+  hasWireExtensions,
   isVacuousContentPart,
   type ContentPart,
   type Message,
@@ -14,6 +15,7 @@ function sameMessages(left: readonly Message[], right: readonly Message[]): bool
 
 function isBlankText(part: ContentPart, preserveSignedBlankText = true): boolean {
   return part.type === 'text' &&
+    !hasWireExtensions(part.wireExtensions) &&
     (!preserveSignedBlankText || part.meta?.['thought_signature_b64'] === undefined) &&
     part.text.trim().length === 0;
 }

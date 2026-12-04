@@ -1,4 +1,4 @@
-import { readToolLifecycleMeta, type Message, type ToolDescription, type ContentPart } from '#/llm/message';
+import { hasWireExtensions, readToolLifecycleMeta, type Message, type ToolDescription, type ContentPart } from '#/llm/message';
 import { providerImagePolicy } from '#/llm/protocol/kit/media';
 import { requestIdFromHeader } from '#/llm/protocol/kit/http';
 import type { LlmErrorDiagnosticsInput } from '#/llm/protocol/protocol';
@@ -38,7 +38,7 @@ export interface KimiThinkingConfig {
 
 function isEffectivelyEmptyContent(parts: readonly ContentPart[]): boolean {
   for (const part of parts) {
-    if (part.type !== 'text') {
+    if (part.type !== 'text' || hasWireExtensions(part.wireExtensions)) {
       return false;
     }
     if (part.text.trim() !== '') {
