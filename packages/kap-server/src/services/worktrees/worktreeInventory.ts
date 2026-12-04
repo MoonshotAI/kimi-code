@@ -95,6 +95,7 @@ interface KnownSnapshot {
   readonly registryStamp: string;
   readonly incomplete: boolean;
   readonly scanSeq: number;
+  readonly scannedWorkspaceIds: ReadonlySet<string>;
 }
 
 interface KnownFlight {
@@ -575,19 +576,12 @@ export class WorktreeInventory {
     const rootsFlight = projectsFlight.then((projects) => this.projectRoots(filter, projects));
     const snapshotFlight = rootsFlight.then((roots) => this.scanKnown(roots, scanSeq));
     const flight = Promise.all([snapshotFlight, rootsFlight, projectsFlight])
-      .then(async ([snapshot, roots, projects]) => {
+      .then(async ([snapshot, , projects]) => {
         if (scanSeq >= (this.reconciledScan?.scanSeq ?? 0)) {
-          const scannedWorkspaceIds = snapshot.incomplete
-            ? new Set(
-                snapshot.value
-                  .map((worktree) => worktree.workspace?.id)
-                  .filter((id): id is string => id !== undefined),
-              )
-            : new Set([...roots.values()].map((project) => project.id));
           this.reconciledScan = {
             scanSeq,
             live: new Set(snapshot.value.filter((worktree) => worktree.exists).map((worktree) => worktree.key)),
-            scannedWorkspaceIds,
+            scannedWorkspaceIds: snapshot.scannedWorkspaceIds,
             registeredWorkspaceIds: new Set(projects.map((project) => project.id)),
           };
           this.reconcileSizes(this.reconciledScan);
@@ -802,6 +796,19 @@ export class WorktreeInventory {
       incomplete = true;
     }
 
+    const scannedRepoKeys = new Set<string>();
+    for (const [index, ref] of selectedRefs.entries()) {
+      if (!selectedRepointed[index]) scannedRepoKeys.add(ref.key);
+    }
+    const scannedWorkspaceIds = new Set<string>();
+    for (const [index, { ref, incomplete: probeIncomplete }] of resolved.entries()) {
+      if (probeIncomplete) continue;
+      if (ref === undefined || scannedRepoKeys.has(ref.key)) {
+        const project = projectByRoot.get(roots[index]!);
+        if (project !== undefined) scannedWorkspaceIds.add(project.id);
+      }
+    }
+
     const flat: { listing: WorktreeListing; worktree: KimiWorktree; sourceRoots: readonly string[] }[] = [];
     const scanned = new Set<string>();
     const snapshotRepos: SnapshotRepo[] = [];
@@ -845,6 +852,7 @@ export class WorktreeInventory {
       registryStamp: projectRegistryStamp(projectByRoot),
       incomplete,
       scanSeq,
+      scannedWorkspaceIds,
     };
   }
 

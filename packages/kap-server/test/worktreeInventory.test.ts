@@ -4364,5 +4364,98 @@ describe('server-v2 worktree inventory', () => {
     });
     expect(staleDuCwds).toEqual([]);
   });
+
+  it('drops stale size jobs when an incomplete scan lists an empty replacement repository', async () => {
+    const repoOld = await createRepo('size-empty-scan-old');
+    const repoNew = await createRepo('size-empty-scan-new');
+    const bad = await createRepo('size-empty-scan-bad');
+    const live = await createRepo('size-empty-scan-live');
+    const primary = join(fixture.scratch, 'size-empty-scan-primary');
+    const badPath = join(fixture.scratch, 'size-empty-scan-bad-wt');
+    const livePath = join(fixture.scratch, 'size-empty-scan-live-wt');
+    gitOutput(repoOld, 'worktree', 'add', '-q', '-b', 'size-empty-scan-primary', primary);
+    gitOutput(bad, 'worktree', 'add', '-q', '-b', 'size-empty-scan-bad', badPath);
+    gitOutput(live, 'worktree', 'add', '-q', '-b', 'size-empty-scan-live', livePath);
+    const stalePaths: string[] = [];
+    for (let i = 0; i < WORKTREE_SIZE_CONCURRENCY; i++) {
+      const path = join(fixture.scratch, `size-empty-scan-stale-${i}`);
+      stalePaths.push(path);
+      gitOutput(repoOld, 'worktree', 'add', '-q', '-b', `size-empty-scan-stale-${i}`, path);
+    }
+    const badWorkspace = await post<{ id: string }>('/workspaces', { root: bad });
+    const primaryWorkspace = await post<{ id: string }>('/workspaces', { root: primary });
+    const liveWorkspace = await post<{ id: string }>('/workspaces', { root: live });
+    expect(badWorkspace.code).toBe(0);
+    expect(primaryWorkspace.code).toBe(0);
+    expect(liveWorkspace.code).toBe(0);
+
+    const realNow = Date.now.bind(Date);
+    let offset = 480_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    const realSpawn = HostProcessService.prototype.spawn;
+    const staleSet = new Set(stalePaths);
+    const held = new Set([badPath, ...stalePaths]);
+    const firstWaveStarted = withResolvers();
+    const waiters = new Map<string, () => void>();
+    const started: string[] = [];
+    const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+      this: HostProcessService,
+      command,
+      args,
+      options,
+    ) {
+      if (command !== 'du' || options?.cwd === undefined || !held.has(options.cwd)) {
+        return realSpawn.call(this, command, args, options);
+      }
+      const cwd = options.cwd;
+      started.push(cwd);
+      if (started.length === WORKTREE_SIZE_CONCURRENCY) firstWaveStarted.resolve();
+      await new Promise<void>((resolve) => waiters.set(cwd, resolve));
+      return realSpawn.call(this, command, args, options);
+    });
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    let badOffline = false;
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      if (badOffline && resolve(path) === join(bad, '.git')) {
+        throw Object.assign(new Error('offline workspace root'), { code: 'EIO' });
+      }
+      return originalLstat(path);
+    });
+    onTestFinished(() => {
+      for (const wake of waiters.values()) wake();
+      waiters.clear();
+      lstatSpy.mockRestore();
+      spawnSpy.mockRestore();
+      clock.mockRestore();
+    });
+
+    await listWorktrees();
+    await firstWaveStarted.promise;
+    expect(started.toSorted()).toEqual([badPath, stalePaths[0]!, stalePaths[1]!].toSorted());
+
+    await writeFile(join(primary, '.git'), `gitdir: ${join(repoNew, '.git')}\n`);
+    badOffline = true;
+    offset = 481_000;
+    const incomplete = await listWorktrees();
+    expect(incomplete.items.some((item) => item.workspace_id === primaryWorkspace.data.id)).toBe(false);
+    expect(incomplete.items.some((item) => item.path === badPath)).toBe(false);
+
+    for (const cwd of stalePaths.slice(0, 2)) waiters.get(cwd)?.();
+    offset = 482_000;
+    await eventually(async () => {
+      expect((await listedAt(livePath))?.size_status).toBe('ready');
+    });
+    expect(started.filter((cwd) => staleSet.has(cwd))).toHaveLength(2);
+    expect(started.filter((cwd) => cwd === badPath)).toHaveLength(1);
+
+    badOffline = false;
+    offset = 483_000;
+    waiters.get(badPath)?.();
+    await eventually(async () => {
+      expect((await listedAt(badPath))?.size_status).toBe('ready');
+    });
+    expect(started.filter((cwd) => cwd === badPath)).toHaveLength(1);
+  });
 });
 
