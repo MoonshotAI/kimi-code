@@ -43,7 +43,7 @@ import type {
   SessionRestoreOptions,
   SessionSummary,
 } from '@moonshot-ai/klient';
-import { ErrorCodes, isError2, isVisibleToClient, type IEventBus, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
+import { ErrorCodes, isError2, type IEventBus, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
 import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { RPCError } from '@moonshot-ai/klient';
 
@@ -241,9 +241,8 @@ export class AcpServer {
 
   async listSessions(params: ListSessionsRequest): Promise<ListSessionsResponse> {
     const cwd = params.cwd ?? undefined;
-    const page = await this.klient.global.sessions.list({});
-    const visible = page.items.filter((item) => isVisibleToClient(item.visibility, ACP_VISIBILITY_KIND));
-    const sessions: SessionInfo[] = filterSessionSummariesByCwd(visible, cwd).map(
+    const page = await this.klient.global.sessions.list({ visibility: ACP_VISIBILITY_KIND });
+    const sessions: SessionInfo[] = filterSessionSummariesByCwd(page.items, cwd).map(
       sessionSummaryToSessionInfo,
     );
     return { sessions, nextCursor: page.nextCursor ?? null };

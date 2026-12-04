@@ -2,21 +2,21 @@ import type { ServiceRegistration } from '#/_base/di/test';
 import { buildContextCompactionShape, type ContextCompactionShape, type ContextCompactionShapeInput } from '#/agent/contextMemory/compactionHandoff';
 import { ContextApplyCompaction, ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { contextFromHistoryEntry, historyFromContext } from '#/agent/loop/history';
+import { contextFromHistoryEntry, historyEntryFromContext } from '#/agent/loop/history';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus, type ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { IWireService } from '#/wire/wire';
 import type { Message } from '@moonshot-ai/core/llm/message';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
-import { TokenCountingRebased } from '#/agent/tokenCounting/tokenCountingOps';
+import { TokenCountingRebased } from '#/features/tokenCounting/agent/tokenCountingOps';
 
 import { stubAgentWire } from '../../wire/stubs';
 import { stubAgentContext } from '../agentContext/stubs';
 import { stubLoopWithHooks, type StubLoop } from '../loop/stubs';
 
 export function appendContext(loop: IAgentLoopService, ...messages: readonly ContextMessage[]): void {
-  loop.remind(...historyFromContext(messages));
+  loop.remind(...messages.map(historyEntryFromContext));
   loop.flushReminders();
 }
 
@@ -28,7 +28,7 @@ export function compactContext(
   const shape = buildContextCompactionShape(loop.history(), input);
   const { messages: _messages, ...result } = shape;
   void _messages;
-  loop.replaceHistory(historyFromContext(shape.messages), 'compaction', () => {
+  loop.replaceHistory(shape.messages.map(historyEntryFromContext), 'compaction', () => {
     if (effects === undefined) return;
     void effects.dispatcher.dispatch(new ContextApplyCompaction({ agentId: 'main', ...result }));
     void effects.dispatcher.dispatch(new TokenCountingRebased({

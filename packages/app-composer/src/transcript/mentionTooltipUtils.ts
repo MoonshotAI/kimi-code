@@ -98,11 +98,6 @@ export function tooltipPillIdentity(pill: HTMLElement): string | null {
   ]);
 }
 
-export function isSameTooltipPill(first: HTMLElement, second: HTMLElement): boolean {
-  const firstIdentity = tooltipPillIdentity(first);
-  return firstIdentity !== null && firstIdentity === tooltipPillIdentity(second);
-}
-
 export function consumeSelectedMediaEscape(
   event: Pick<KeyboardEvent, 'preventDefault' | 'stopImmediatePropagation'>,
   selected: HTMLElement | null,

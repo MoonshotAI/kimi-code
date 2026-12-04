@@ -380,8 +380,8 @@ describe('StdioMcpClient', () => {
   it('inherits parent process env so PATH/HOME survive; config.env overrides on conflict', async () => {
     const parentOnly = `KIMI_TEST_PARENT_${Date.now()}_${Math.random().toString(36).slice(2)}`;
     const shared = `KIMI_TEST_SHARED_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-    process.env[parentOnly] = 'from-parent';
-    process.env[shared] = 'from-parent';
+    vi.stubEnv(parentOnly, 'from-parent');
+    vi.stubEnv(shared, 'from-parent');
     const client = createClient({
       transport: 'stdio',
       ...mockStdioServer(),
@@ -394,8 +394,6 @@ describe('StdioMcpClient', () => {
       const overridden = await client.callTool('read_env', { name: shared });
       expect(overridden.content).toEqual([{ type: 'text', text: 'from-config' }]);
     } finally {
-      delete process.env[parentOnly];
-      delete process.env[shared];
       await client.close();
     }
   }, 15000);

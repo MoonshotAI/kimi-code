@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { EditorState } from 'prosemirror-state';
 import type { Decoration, DecorationSet } from 'prosemirror-view';
 import { attachmentKeyFor, attachmentRegistryKey, createAttachmentRegistryPlugin, type AttachmentEntry } from '../../src/features/attachment/registry';
-import { attachmentErrorDecorations, composerClipboardSerializer, composerPlugins, createLeadingSlashCommandDecorations, leadingSlashCommandDecorations } from '../../src/runtime/plugins';
+import { attachmentErrorDecorations, composerClipboardSerializer, composerPlugins, createLeadingSlashCommandDecorations } from '../../src/runtime/plugins';
 import { liveComposerEditorFor, registerLiveComposerEditor } from '../../src/runtime/editorRegistry';
 import type { ComposerEditorApi } from '../../src/runtime/contracts';
 import { composerSchema, docToText, posToTextOffset, quoteNode, removeAttachmentLinks, textToDoc } from '../../src/model';
@@ -58,7 +58,7 @@ function commandState(text: string, reviveMentions = false, towerEnabled?: boole
     doc: textToDoc(text, { reviveMentions }),
     plugins: [
       towerEnabled === undefined
-        ? leadingSlashCommandDecorations
+        ? createLeadingSlashCommandDecorations()
         : createLeadingSlashCommandDecorations(() => buildSlashItems([], { towerEnabled })),
     ],
   });

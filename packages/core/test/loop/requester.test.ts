@@ -19,13 +19,14 @@ import {
   createToolMessage,
   createUserMessage,
   extractText,
+  type ContentPart,
   type Message,
   type ToolCall,
 } from '#/llm/message';
 import { createLlmRequesterExecution, type LlmRunControl } from '#/llm/policy/policy';
 import type { LlmRecoveryRecord } from '#/llm/policy/recovery';
+import { SyntaxRequestFormatError } from '#/llm/protocol/errors';
 import type { Protocol } from '#/llm/protocol/protocol';
-import { verifyToolExchanges } from '#/llm/protocol/rules/structure';
 import type { LlmRequest } from '#/llm/request';
 import {
   contentsOf,
@@ -518,6 +519,44 @@ describe('loop event envelope', () => {
     await loop.close();
   });
 });
+
+function isBlankText(part: ContentPart): boolean {
+  return part.type === 'text' &&
+    part.meta?.['thought_signature_b64'] === undefined &&
+    part.text.trim().length === 0;
+}
+
+function verifyToolExchanges(messages: readonly Message[]): readonly Message[] {
+  const calls = new Set<string>();
+  const answered = new Set<string>();
+  for (const message of messages) {
+    if (message.role === 'assistant') {
+      for (const call of message.toolCalls) {
+        if (calls.has(call.id)) {
+          throw new SyntaxRequestFormatError(`Tool call id '${call.id}' is used by more than one tool call.`);
+        }
+        calls.add(call.id);
+      }
+    }
+    if (message.role !== 'tool') continue;
+    const id = message.toolCallId;
+    if (!calls.has(id)) {
+      throw new SyntaxRequestFormatError(`Tool result '${id}' has no preceding tool call.`);
+    }
+    if (answered.has(id)) {
+      throw new SyntaxRequestFormatError(`Tool call '${id}' has more than one result.`);
+    }
+    if (message.content.every((part) => isBlankText(part))) {
+      throw new SyntaxRequestFormatError(`Tool result for '${id}' is empty.`);
+    }
+    answered.add(id);
+  }
+  const unanswered = [...calls].filter((id) => !answered.has(id));
+  if (unanswered.length > 0) {
+    throw new SyntaxRequestFormatError(`Tool calls without a result: ${unanswered.join(', ')}.`);
+  }
+  return messages;
+}
 
 describe('loop request history pairing', () => {
   const workCall = (id: string, name = 'work'): ToolCall => ({ type: 'function', id, name, arguments: '{}' });

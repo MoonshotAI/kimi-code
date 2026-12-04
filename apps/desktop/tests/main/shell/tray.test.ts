@@ -8,7 +8,6 @@ import {
   trayAttentionSummary,
   trayAttentionTitle,
   trayIconPath,
-  trayOpenLabel,
   type TrayAttention,
 } from '../../../src/main/shell/tray';
 
@@ -72,13 +71,6 @@ describe('trayIconPath', () => {
     expect(
       trayIconPath({ platform: 'darwin', isPackaged: true, resourcesPath: '/res', appPath: '/repo' }),
     ).toBe(join('/res', 'build', 'trayTemplate.png'));
-  });
-});
-
-describe('trayOpenLabel', () => {
-  it('names the app explicitly in both locales', () => {
-    expect(trayOpenLabel('zh')).toBe('打开 Kimi Code');
-    expect(trayOpenLabel('en')).toBe('Open Kimi Code');
   });
 });
 
@@ -284,13 +276,24 @@ describe('tray telemetry', () => {
     });
   });
 
+  it('names the app explicitly in both locales', async () => {
+    const { createTray, setTrayLocale } = await importTray();
+    const actions = fakeActions();
+    createTray(actions);
+    setTrayLocale('zh');
+    clickItem(lastTemplate().find((item) => item.label === '打开 Kimi Code'));
+    setTrayLocale('en');
+    clickItem(lastTemplate().find((item) => item.label === 'Open Kimi Code'));
+    expect(actions.showMainWindow).toHaveBeenCalledTimes(2);
+  });
+
   it('tracks show-window and quit with the pending total', async () => {
     const { createTray, setTrayAttention } = await importTray();
     const actions = fakeActions();
     createTray(actions);
     setTrayAttention(attention({ unread: 2, approvals: 1 }));
     const template = lastTemplate();
-    clickItem(template.find((item) => item.label === trayOpenLabel('en')));
+    clickItem(template.find((item) => item.label === 'Open Kimi Code'));
     expect(actions.showMainWindow).toHaveBeenCalledOnce();
     expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('tray_action', {
       action: 'show-window',
@@ -330,7 +333,7 @@ describe('tray telemetry', () => {
     const { createTray } = await importTray();
     const actions = fakeActions();
     createTray(actions);
-    clickItem(lastTemplate().find((item) => item.label === trayOpenLabel('en')));
+    clickItem(lastTemplate().find((item) => item.label === 'Open Kimi Code'));
     expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('tray_action', {
       action: 'show-window',
       pending_count: 0,

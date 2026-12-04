@@ -3,9 +3,9 @@ import {
   consumeSelectedMediaEscape,
   formatAttachmentSize,
   isPointInTooltipHoverRegion,
-  isSameTooltipPill,
   mediaProgressRingDash,
   pillAttachment,
+  tooltipPillIdentity,
 } from '../../src/transcript/mentionTooltipUtils';
 
 function pill(dataset: Record<string, string>): HTMLElement {
@@ -96,7 +96,7 @@ describe('isPointInTooltipHoverRegion', () => {
   });
 });
 
-describe('isSameTooltipPill', () => {
+describe('tooltipPillIdentity', () => {
   function attachmentPill(
     dataset: Record<string, string>,
     owner: { turnId?: string; editor?: HTMLElement } = { turnId: 'turn-1' },
@@ -125,7 +125,8 @@ describe('isSameTooltipPill', () => {
       attachmentName: 'shot.png',
       attachmentFileId: 'f_img',
     });
-    expect(isSameTooltipPill(first, replacement)).toBe(true);
+    expect(tooltipPillIdentity(first)).not.toBeNull();
+    expect(tooltipPillIdentity(replacement)).toBe(tooltipPillIdentity(first));
   });
 
   it('does not conflate two messages whose media both use the local m1 index', () => {
@@ -141,24 +142,21 @@ describe('isSameTooltipPill', () => {
       attachmentName: 'shot.png',
       attachmentFileId: 'f_second',
     }, { turnId: 'turn-2' });
-    expect(isSameTooltipPill(first, other)).toBe(false);
+    expect(tooltipPillIdentity(other)).not.toBe(tooltipPillIdentity(first));
   });
 
   it('scopes composer attachment ids to the concrete editor instance', () => {
     const editor = {} as HTMLElement;
     const attrs = { attachmentId: 'same0001', attachmentKind: 'video', attachmentName: 'demo.mp4' };
-    expect(isSameTooltipPill(attachmentPill(attrs, { editor }), attachmentPill(attrs, { editor }))).toBe(true);
-    expect(
-      isSameTooltipPill(
-        attachmentPill(attrs, { editor }),
-        attachmentPill(attrs, { editor: {} as HTMLElement }),
-      ),
-    ).toBe(false);
+    const anchored = tooltipPillIdentity(attachmentPill(attrs, { editor }));
+    expect(anchored).not.toBeNull();
+    expect(tooltipPillIdentity(attachmentPill(attrs, { editor }))).toBe(anchored);
+    expect(tooltipPillIdentity(attachmentPill(attrs, { editor: {} as HTMLElement }))).not.toBe(anchored);
   });
 
   it('refuses to reanchor media whose owner cannot be proven', () => {
     const attrs = { attachmentId: 'm1', attachmentKind: 'image', attachmentName: 'shot.png' };
-    expect(isSameTooltipPill(attachmentPill(attrs, {}), attachmentPill(attrs, {}))).toBe(false);
+    expect(tooltipPillIdentity(attachmentPill(attrs, {}))).toBeNull();
   });
 });
 

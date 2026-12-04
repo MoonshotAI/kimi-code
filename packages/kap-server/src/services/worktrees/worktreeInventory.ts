@@ -20,7 +20,6 @@ import {
   SessionRestored,
   getLiveSessionById,
   isError2,
-  isVisibleToClient,
   unpushedCommitsBucket,
   type IDisposable,
   type Scope,
@@ -31,7 +30,7 @@ import {
 import { sameDir, toAbsoluteDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { findGitWorkTree, findNearestGitMarker, locateCheckout } from '@moonshot-ai/agent-core-v2/app/git/workTree';
 import type { Project } from '@moonshot-ai/agent-core-v2/app/project/project';
-import type { KimiWorktree, WorktreeListing } from '@moonshot-ai/agent-core-v2/app/worktree/worktree';
+import type { KimiWorktree, WorktreeListing } from '@moonshot-ai/agent-core-v2/features/worktree/app/worktree';
 import { SessionMetaUpdated } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetaEvents';
 
 import { ErrorCode } from '../../protocol/error-codes';
@@ -182,17 +181,6 @@ function workspaceFilterKey(filter?: WorktreeVisibilityFilter): string {
 function sessionFilterKey(filter?: WorktreeVisibilityFilter): string {
   if (filter === undefined) return '*';
   return `${filter.clientKind ?? '*'}:${workspaceFilterKey(filter)}`;
-}
-
-function sessionVisibleToFilter(
-  summary: { readonly workspaceId: string; readonly visibility?: readonly VisibilityClientKind[] },
-  filter?: WorktreeVisibilityFilter,
-): boolean {
-  return (
-    filter === undefined ||
-    (isVisibleToClient(summary.visibility, filter.clientKind) &&
-      (filter.visibleWorkspaceIds === undefined || filter.visibleWorkspaceIds.has(summary.workspaceId)))
-  );
 }
 
 function pruneVisibilityCaches<T extends { readonly expiresAt: number }>(
@@ -641,10 +629,12 @@ export class WorktreeInventory {
   }
 
   private async buildSessionSnapshot(filter?: WorktreeVisibilityFilter): Promise<SessionIndexSnapshot> {
-    const page = await this.core.accessor.get(ISessionIndex).listRecent({ includeArchived: true });
-    const summaries = page.items.filter(
-      (summary) => summary.cwd !== undefined && sessionVisibleToFilter(summary, filter),
-    );
+    const page = await this.core.accessor.get(ISessionIndex).listRecent({
+      includeArchived: true,
+      workspaceIds: filter?.visibleWorkspaceIds === undefined ? undefined : [...filter.visibleWorkspaceIds],
+      visibility: filter?.clientKind,
+    });
+    const summaries = page.items.filter((summary) => summary.cwd !== undefined);
     const uniqueCwds = [...new Set(summaries.map((summary) => summary.cwd!))];
     const resolved = await mapConcurrent(uniqueCwds, REALPATH_CONCURRENCY, (cwd) => canonical(cwd));
     const canonicalByCwd = new Map(uniqueCwds.map((cwd, index) => [cwd, resolved[index]!]));

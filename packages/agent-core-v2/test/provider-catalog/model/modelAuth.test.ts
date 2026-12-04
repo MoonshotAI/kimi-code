@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ConfigErrors } from '#/app/config/errors';
 import type { ProviderConfig } from '#/provider-catalog/provider/provider';
@@ -215,22 +215,15 @@ describe('deriveProviderId', () => {
     expect(
       resolveEndpointBaseUrl({ model: 'global.anthropic.claude-sonnet-4-6' }, provider, 'aws-prod'),
     ).toBe('https://bedrock-runtime.us-west-2.amazonaws.com/anthropic');
-    const region = process.env['AWS_REGION'];
-    const defaultRegion = process.env['AWS_DEFAULT_REGION'];
-    delete process.env['AWS_REGION'];
-    delete process.env['AWS_DEFAULT_REGION'];
-    try {
-      expect(() =>
-        resolveEndpointBaseUrl(
-          { model: 'global.moonshotai.kimi-k3' },
-          { type: 'bedrock', env: {} },
-          'aws-prod',
-        ),
-      ).toThrowError(/providers\.aws-prod\.env/);
-    } finally {
-      if (region !== undefined) process.env['AWS_REGION'] = region;
-      if (defaultRegion !== undefined) process.env['AWS_DEFAULT_REGION'] = defaultRegion;
-    }
+    vi.stubEnv('AWS_REGION', undefined);
+    vi.stubEnv('AWS_DEFAULT_REGION', undefined);
+    expect(() =>
+      resolveEndpointBaseUrl(
+        { model: 'global.moonshotai.kimi-k3' },
+        { type: 'bedrock', env: {} },
+        'aws-prod',
+      ),
+    ).toThrowError(/providers\.aws-prod\.env/);
     expect(
       resolveEndpointBaseUrl(
         { model: 'm', protocol: 'openai_responses' },

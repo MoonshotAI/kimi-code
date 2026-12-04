@@ -145,7 +145,7 @@ import { ITowerRateLimitService } from '@moonshot-ai/agent-core-v2/features/towe
 import { readTowerStatusSummary } from '@moonshot-ai/agent-core-v2/features/tower/tools/status/statusReader';
 import { loadMcpServers } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configLoader';
 import { IGitService } from '@moonshot-ai/agent-core-v2/app/git/git';
-import { IWorktreeService } from '@moonshot-ai/agent-core-v2/app/worktree/worktree';
+import { IWorktreeService } from '@moonshot-ai/agent-core-v2/features/worktree/app/worktree';
 import { fsSuggestRequestSchema } from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
 import { ILogService } from '@moonshot-ai/agent-core-v2/_base/log/log';
 import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
@@ -184,7 +184,6 @@ import {
   type HostUiCapability,
   IAgentTowerService,
   IBootstrapService,
-  isVisibleToClient,
   visibilityClientKind,
   type Page,
   IConfigService,
@@ -1630,18 +1629,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       }),
     );
     const viewKind = visibilityClientKind(this.engineAccessor.get(IBootstrapService).clientKind);
-    const filterHidden = viewKind !== undefined && input.sessionId === undefined;
+    const visibility = input.sessionId === undefined ? viewKind : undefined;
     const toSummaries = (items: readonly V2SessionSummary[]): SessionSummary[] =>
-      items.flatMap((item) =>
-        filterHidden && !isVisibleToClient(item.visibility, viewKind)
-          ? []
-          : (this.mapIndexSummary(item, workspacesById) ?? []),
-      );
+      items.flatMap((item) => this.mapIndexSummary(item, workspacesById) ?? []);
     const fetchPage = (
       limit: number | undefined,
       before: string | undefined,
     ): Promise<Page<V2SessionSummary>> => {
-      const query = { includeArchived: input.includeArchived, limit, before };
+      const query = { includeArchived: input.includeArchived, limit, before, visibility };
       if (workDir !== undefined && input.sessionId === undefined) {
         const projectSessions = this.engineAccessor.get(IProjectSessions);
         return input.scope === 'project'
@@ -1664,7 +1659,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       before = page.nextCursor;
       if (before === undefined) return { items: collected, nextCursor: undefined };
       if (input.limit === undefined) return { items: collected, nextCursor: before };
-      if (filterHidden && collected.length >= input.limit) {
+      if (collected.length >= input.limit) {
         return { items: collected, nextCursor: collected.at(-1)!.id };
       }
     }

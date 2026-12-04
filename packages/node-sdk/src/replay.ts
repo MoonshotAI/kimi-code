@@ -5,7 +5,7 @@ import type {
 } from '@moonshot-ai/agent-core-v2';
 import type { LlmModelSpec } from '@moonshot-ai/core/llm/request';
 import type { PlanData } from '@moonshot-ai/agent-core-v2/features/plan/plan';
-import type { UsageStatus } from '@moonshot-ai/agent-core-v2/agent/usage/usage';
+import type { UsageStatus } from '@moonshot-ai/agent-core-v2/features/usage/agent/usage';
 
 import type { AgentContextData, ContextMessage } from '#/context';
 import type { ProviderConfig } from '#/model-provider';
