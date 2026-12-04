@@ -913,7 +913,7 @@ function hasLocalManagedAuthIdentityChanged(
 }
 
 type QuotaResumeIdentity =
-  | { readonly kind: 'ok'; readonly userId: string; readonly workspaceKey: string }
+  | { readonly kind: 'ok'; readonly userId: string; readonly workspaceKey: string; readonly model?: string }
   | { readonly kind: 'unauthorized' }
   | { readonly kind: 'unknown' };
 
@@ -1046,10 +1046,20 @@ async function captureQuotaResumeIdentityKey(
   sessionId: string,
   failedTurnId: string,
 ): Promise<string | undefined> {
-  const pin = quotaResumeIdentityPins.get(quotaResumePinKey(sessionId, failedTurnId));
+  const key = quotaResumePinKey(sessionId, failedTurnId);
+  const pin = quotaResumeIdentityPins.get(key);
   const pinned = pin === undefined ? null : await pin;
   if (pinned === null || pinned === undefined || pinned.kind !== 'ok') return undefined;
-  return JSON.stringify([pinned.userId, pinned.workspaceKey]);
+  let model: string | undefined;
+  try {
+    const { agent } = await getDeviceApi(chatHostId(sessionId)).getSessionProfile(sessionId, { background: true });
+    model = agent.missingModel ?? agent.model ?? '';
+  } catch {
+    model = undefined;
+  }
+  if (model === undefined) return JSON.stringify([pinned.userId, pinned.workspaceKey]);
+  quotaResumeIdentityPins.set(key, Promise.resolve({ ...pinned, model }));
+  return JSON.stringify([pinned.userId, pinned.workspaceKey, model]);
 }
 
 function restoreQuotaResumeIdentityPin(
@@ -1066,14 +1076,24 @@ function restoreQuotaResumeIdentityPin(
   }
   if (
     !Array.isArray(parsed) ||
-    parsed.length !== 2 ||
+    (parsed.length !== 2 && parsed.length !== 3) ||
     typeof parsed[0] !== 'string' ||
-    typeof parsed[1] !== 'string'
+    typeof parsed[1] !== 'string' ||
+    (parsed.length === 3 && typeof parsed[2] !== 'string')
   ) {
     return false;
   }
   const key = quotaResumePinKey(sessionId, failedTurnId);
-  quotaResumeIdentityPins.set(key, Promise.resolve({ kind: 'ok', userId: parsed[0], workspaceKey: parsed[1] }));
+  const model = parsed.length === 3 ? (parsed[2] as string) : undefined;
+  quotaResumeIdentityPins.set(
+    key,
+    Promise.resolve({
+      kind: 'ok',
+      userId: parsed[0],
+      workspaceKey: parsed[1],
+      ...(model !== undefined ? { model } : {}),
+    }),
+  );
   activeQuotaResumePinKey = key;
   return true;
 }
@@ -1132,11 +1152,20 @@ async function readQuotaResumeRemoteSnapshot(
   if (pinnedResult.status === 'rejected') throw pinnedResult.reason;
   if (currentResult.status === 'rejected') throw currentResult.reason;
   if (chatHostId(sessionId) !== hostId) return null;
+  const pinnedIdentity = pinnedResult.value;
   const current = currentResult.value;
-  if (!quotaResumeIdentityMatches(pinnedResult.value, current) || current.kind !== 'ok') return null;
+  if (
+    !quotaResumeIdentityMatches(pinnedIdentity, current) ||
+    current.kind !== 'ok' ||
+    pinnedIdentity?.kind !== 'ok'
+  ) {
+    return null;
+  }
   if (profileResult.status === 'rejected') throw profileResult.reason;
   const { session: fresh, agent } = profileResult.value;
   if (!(await isManagedKimiProfileOnOwningHost(fresh, agent, hostId))) return null;
+  const serverModel = agent.missingModel ?? agent.model ?? '';
+  if (pinnedIdentity.model !== undefined && pinnedIdentity.model !== serverModel) return null;
   if (turnsResult.status === 'rejected') throw turnsResult.reason;
   const latest = turnsResult.value.turns.findLast(
     (turn) =>
@@ -1148,7 +1177,7 @@ async function readQuotaResumeRemoteSnapshot(
   return {
     userId: current.userId,
     workspaceKey: current.workspaceKey,
-    model: agent.missingModel ?? agent.model ?? '',
+    model: serverModel,
     profileRevision: agent.profileRevision,
     latestOrdinal: latest.ordinal,
   };
