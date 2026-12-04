@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 
 import { bootstrap, logSeed, resolveLoggingConfig } from '@moonshot-ai/agent-core-v2';
 import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
-import { renderLoadableToolsAnnouncement } from '@moonshot-ai/agent-core-v2/agent/toolSelect/dynamicTools';
+import { renderLoadableToolsAnnouncement } from '@moonshot-ai/agent-core-v2/features/toolSelect/dynamicTools';
 import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
 import { createStaticCredentialProvider } from '@moonshot-ai/agent-core-v2/human/credentials/credentials';
 import type { Model } from '@moonshot-ai/agent-core-v2/provider-catalog/model/catalog';

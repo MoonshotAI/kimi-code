@@ -22,7 +22,7 @@ import '@moonshot-ai/agent-core-v2/features/skill/catalog/configSection';
 import '@moonshot-ai/agent-core-v2/persistence/configSection';
 import '@moonshot-ai/agent-core-v2/agent/media/configSection';
 import '@moonshot-ai/agent-core-v2/agent/permissionRules/configSection';
-import '@moonshot-ai/agent-core-v2/agent/tokenCounting/configSection';
+import '@moonshot-ai/agent-core-v2/features/tokenCounting/agent/configSection';
 import '@moonshot-ai/agent-core-v2/agent/toolPolicy/configSection';
 import '@moonshot-ai/agent-core-v2/agent/tools/os/read/configSection';
 import '@moonshot-ai/agent-core-v2/app/agentIdentity/configSection';

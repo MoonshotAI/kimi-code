@@ -37,7 +37,7 @@
 #   swarm                    src/features/swarm/configSection.ts
 #   task                     src/agent/task/configSection.ts
 #   thinking                 src/app/kosongConfig/configSection.ts
-#   tokenCounting            src/agent/tokenCounting/configSection.ts
+#   tokenCounting            src/features/tokenCounting/agent/configSection.ts
 #   tools                    src/agent/toolPolicy/configSection.ts
 #   updateChannel            src/app/update/configSection.ts
 #   watch                    src/app/watch/configSection.ts
@@ -508,7 +508,7 @@ timeout_ms = 7200000
 
 # ##########################################################################
 # tokenCounting (config.toml: token_counting)
-#   owner: src/agent/tokenCounting/configSection.ts
+#   owner: src/features/tokenCounting/agent/configSection.ts
 #   scope: core
 #   hooks: stripEnv
 #   env:
