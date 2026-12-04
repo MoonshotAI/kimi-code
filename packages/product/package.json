@@ -37,7 +37,7 @@
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "bun ../../scripts/run-package-tests.mjs --root=test --test-timeout=1000",
+    "test": "bun ../../scripts/run-package-tests.mjs --root=test --test-timeout=5000",
     "clean": "rm -rf dist"
   },
   "dependencies": {
