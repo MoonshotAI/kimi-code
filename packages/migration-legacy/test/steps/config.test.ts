@@ -128,6 +128,14 @@ base_url = "https://target.example/v1"
     expect(cfg).not.toContain('https://source.example/v1');
   });
 
+  it('keeps default_plan_mode, which kimi-cli writes on every save', async () => {
+    await writeFile(join(src, 'config.toml'), 'default_plan_mode = true\n');
+    const r = await migrateConfigStep({ sourceHome: src, targetHome: tgt });
+    expect(r.droppedKeys).toEqual([]);
+    const cfg = await readFile(join(tgt, 'config.toml'), 'utf-8');
+    expect(cfg).toContain('default_plan_mode = true');
+  });
+
   it('drops top-level keys kimi-code does not support', async () => {
     await writeFile(
       join(src, 'config.toml'),
