@@ -106,6 +106,7 @@ export function allowedHostUrls(
     if (
       canonical === '' ||
       canonical.endsWith('.') ||
+      canonical.includes('*') ||
       canonical.split('.').some((label) => label.length === 0) ||
       isWildcard(canonical) ||
       isLinkLocalIPv6(canonical) ||

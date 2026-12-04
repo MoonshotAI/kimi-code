@@ -249,6 +249,25 @@ describe('assertValidAllowedHost', () => {
     }
   });
 
+  it('rejects asterisk wildcards and points to leading-dot suffix entries', () => {
+    for (const entry of [
+      '*',
+      '*:8080',
+      '*.example.com',
+      '*.example.com:8080',
+      '*.Example.COM.',
+      '.*.example.com',
+      'dev.*.example.com',
+      'foo*bar.example.com',
+    ]) {
+      expect(() => assertValidAllowedHost(entry)).toThrow(/asterisk wildcards are not supported/);
+      expect(() => createHostCheck({ extra: [entry] })).toThrow(
+        /asterisk wildcards are not supported/,
+      );
+    }
+    expect(() => assertValidAllowedHost('.example.com')).not.toThrow();
+  });
+
   it('rejects scoped IPv6 zone IDs that browser URLs cannot emit', () => {
     for (const entry of [
       'fe80::1%eth0',

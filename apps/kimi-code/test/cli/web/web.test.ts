@@ -1055,6 +1055,17 @@ describe('`kimi web` option threading', () => {
     expect(() => parseAllowedHostArgs(['[::ffff:255.255.255.255]:8080'])).toThrow(
       /limited-broadcast addresses/,
     );
+    expect(() => parseAllowedHostArgs(['*.example.com'])).toThrow(
+      /asterisk wildcards are not supported/,
+    );
+    await expect(
+      handleWebCommand(
+        { allowedHost: ['*.example.com'], open: false },
+        { startServerForeground, openUrl: vi.fn(), stdout, stderr },
+      ),
+    ).rejects.toThrow(
+      /Invalid allowed host "\*\.example\.com": asterisk wildcards are not supported/,
+    );
     await expect(
       handleWebCommand(
         { allowedHost: ['dev.example.com:65536'], open: false },
@@ -1143,6 +1154,15 @@ describe('`kimi web` option threading', () => {
         { startServerForeground, openUrl: vi.fn(), stdout, stderr },
       ),
     ).rejects.toThrow(/Invalid allowed host "\.bad\.example\.com\.\.": repeated trailing dots/);
+    vi.stubEnv('KIMI_CODE_ALLOWED_HOSTS', '*.example.com');
+    await expect(
+      handleWebCommand(
+        { json: true },
+        { startServerForeground, openUrl: vi.fn(), stdout, stderr },
+      ),
+    ).rejects.toThrow(
+      /Invalid allowed host "\*\.example\.com": asterisk wildcards are not supported/,
+    );
     expect(startServerForeground).not.toHaveBeenCalled();
   });
 });
@@ -1645,6 +1665,8 @@ describe('accessUrlLines', () => {
       'dev.example.com..:443',
       'dev..example.com',
       'foo|bar.example',
+      '*.example.com',
+      '*',
       '..',
     ];
     expect(

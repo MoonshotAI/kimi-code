@@ -173,6 +173,11 @@ export function assertValidAllowedHost(rawEntry: string): void {
     );
   }
   if (net.isIP(name) === 0) {
+    if (name.includes('*')) {
+      throw new Error(
+        `Invalid allowed host "${rawEntry}": asterisk wildcards are not supported; use a leading dot (e.g. .example.com) to allow a domain and its subdomains.`,
+      );
+    }
     if (name.split('.').some((label) => label.length === 0)) {
       throw new Error(`Invalid allowed host "${rawEntry}": hostname labels must not be empty.`);
     }
