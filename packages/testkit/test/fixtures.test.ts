@@ -531,6 +531,27 @@ describe('useKimiServices', () => {
     expect(response.status).toBe(404);
     expect(services().requests().map((request) => request.endpoint)).toEqual(['client-configs']);
   });
+
+  it('answers a scripted reply inside the test that scripted it', async () => {
+    services().pluginMarketplace({ plugins: [] });
+
+    const response = await fetch(`${process.env['KIMI_CODE_BASE_URL']}/plugins/marketplace`);
+
+    expect(response.status).toBe(200);
+  });
+
+  it.fails('fails the test that leaves a scripted reply unused', () => {
+    services().pluginMarketplace({ plugins: [] });
+
+    expect(services().problems()).toEqual([]);
+  });
+
+  it('starts every test with no scripted replies and no recorded requests', async () => {
+    const response = await fetch(`${process.env['KIMI_CODE_BASE_URL']}/plugins/marketplace`);
+
+    expect(response.status).toBe(404);
+    expect(services().requests().map((request) => request.endpoint)).toEqual(['plugin-marketplace']);
+  });
 });
 
 describe('useIsolatedTestProcess', () => {

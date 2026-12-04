@@ -511,6 +511,41 @@ describe('fake Kimi services: plugin marketplace', () => {
   });
 });
 
+describe('fake Kimi services: reset', () => {
+  it('releases held requests and forgets every script and record without reusing feedback or upload ids', async () => {
+    const services = track(createKimiServices());
+    await postJson(services, '/feedback', { content: 'earlier test' });
+    await postJson(services, '/feedback/upload_url', { feedback_id: 1, file_size: 1 });
+    services.title('Held title', 'Unused title');
+    services.uploadMethod('POST');
+    services.clientConfig('survey_popup', { enabled: true });
+    services.resourceConfig('banner', { text: 'hello' });
+    services.pluginMarketplace({ plugins: [] });
+    services.pluginArchive('demo.zip', new Uint8Array([1]));
+    services.holdNext('storage');
+    const hold = services.holdNext('title');
+    const pending = askTitle(services, 'user: hello');
+    await hold.reached();
+
+    services.reset();
+
+    expect(await (await pending).json()).toEqual({ title: 'Held title' });
+    await expect(hold.settled()).resolves.toBe('released');
+    expect(services.requests()).toEqual([]);
+    expect(services.feedback()).toEqual([]);
+    expect(() => services.verify()).not.toThrow();
+
+    expect((await services.fetch(`${services.baseUrl}/plugins/marketplace`)).status).toBe(404);
+    expect((await postJson(services, '/client_configs', { name: 'survey_popup' })).status).toBe(404);
+    expect(await (await postJson(services, '/feedback', { content: 'next test' })).json()).toEqual({ feedback_id: 2 });
+    const uploadUrl = await postJson(services, '/feedback/upload_url', { feedback_id: 2, file_size: 1 });
+    const { upload } = (await uploadUrl.json()) as { upload: { id: number; parts: Array<{ url: string; method: string }> } };
+    expect(upload).toMatchObject({ id: 2, parts: [{ url: `${services.origin}/storage/2`, method: 'PUT' }] });
+    expect(services.requests().map((request) => request.endpoint)).toEqual(['plugin-marketplace', 'client-configs', 'feedback', 'upload-url']);
+    expect(() => services.verify()).not.toThrow();
+  });
+});
+
 function connectThrough(proxy: HttpProxy, authority: string, path: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const request = httpRequest({ host: '127.0.0.1', port: proxy.port, method: 'CONNECT', path: authority });

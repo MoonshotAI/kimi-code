@@ -97,6 +97,7 @@ export interface KimiServices {
   requests(endpoint?: KimiEndpoint): readonly ServiceRequest[];
   problems(): readonly string[];
   verify(): void;
+  reset(): void;
   close(): Promise<void>;
 }
 
@@ -165,6 +166,8 @@ class KimiServicesImpl implements KimiServices {
   private readonly marketplaces: ScriptedMarketplace[] = [];
   private readonly archives = new Map<string, HostedArchive>();
   private nextUploadMethod = 'PUT';
+  private issuedFeedbacks = 0;
+  private issuedUploads = 0;
 
   constructor(private readonly options: KimiServicesOptions) {
     this.fetch = createFetchTransport((incoming, sink) => this.handle(incoming, sink));
@@ -265,6 +268,19 @@ class KimiServicesImpl implements KimiServices {
     this.log.verify('The fake Kimi services', problems);
   }
 
+  reset(): void {
+    for (const state of this.holds) state.gate.release();
+    this.log.clear();
+    this.titles.length = 0;
+    this.holds.length = 0;
+    this.feedbacks.length = 0;
+    this.uploads.length = 0;
+    this.configs.length = 0;
+    this.marketplaces.length = 0;
+    this.archives.clear();
+    this.nextUploadMethod = 'PUT';
+  }
+
   async close(): Promise<void> {
     for (const state of this.holds) state.gate.release();
     await this.endpoint?.close();
@@ -300,7 +316,8 @@ class KimiServicesImpl implements KimiServices {
         return this.answerTitle(request, body);
       case 'feedback':
         return (sink) => {
-          const feedback = { id: this.feedbacks.length + 1, body, updates: [] };
+          this.issuedFeedbacks += 1;
+          const feedback = { id: this.issuedFeedbacks, body, updates: [] };
           this.feedbacks.push(feedback);
           respond(sink, 200, { feedback_id: feedback.id });
         };
@@ -315,7 +332,8 @@ class KimiServicesImpl implements KimiServices {
         return (sink) => {
           const feedback = this.ownedFeedback(body, sink);
           if (feedback === undefined) return;
-          const upload: MutableUpload = { id: this.uploads.length + 1, feedbackId: feedback.id, method: this.nextUploadMethod, request: body };
+          this.issuedUploads += 1;
+          const upload: MutableUpload = { id: this.issuedUploads, feedbackId: feedback.id, method: this.nextUploadMethod, request: body };
           this.uploads.push(upload);
           respond(sink, 200, {
             upload: {
