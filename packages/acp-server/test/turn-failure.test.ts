@@ -684,6 +684,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
   function cancellableSession(): {
     readonly session: AcpSession;
     readonly cancels: unknown[];
+    readonly emitted: SessionNotification[];
     promptSent(): boolean;
     startTaskNotification(turnId: number): void;
     launch(launched: Launched): void;
@@ -692,6 +693,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     endTurnWithFailure(turnId: number): void;
   } {
     const cancels: unknown[] = [];
+    const emitted: SessionNotification[] = [];
     let launch: ((launched: Launched) => void) | undefined;
     const session = Object.create(AcpSession.prototype) as AcpSession;
     const internals = session as unknown as {
@@ -703,12 +705,17 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       sessionId: 'session-test',
       skills: [],
       hostCommands: [],
+      session: { get: async () => ({ cwd: '/workspace' }) },
       pendingPromptAborts: new Set(),
       agentStartedToolCallIds: new Set(),
       seededToolCalls: new Map(),
       agentStartedTurnWaiters: new Set(),
       terminalsAwaitingCall: [],
-      conn: { sessionUpdate: async () => {} },
+      conn: {
+        sessionUpdate: async (update: SessionNotification) => {
+          emitted.push(update);
+        },
+      },
       klient: { global: { kosong: { listModels: async () => [] } } },
       agent: {
         prompt: () =>
@@ -723,6 +730,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     return {
       session,
       cancels,
+      emitted,
       promptSent: () => launch !== undefined,
       startTaskNotification: (turnId) => {
         internals.agentStartedTurnId = turnId;
@@ -880,6 +888,94 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     expect(editor.cancels).toEqual([{ turnId: 8 }]);
     editor.endTurnWithFailure(8);
     await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
+  });
+
+  test('keeps an agent-started turn running when cancel aborts an in-flight builtin slash command', async () => {
+    const editor = cancellableSession();
+    editor.startTaskNotification(7);
+    let releaseSummary!: (value: { cwd: string }) => void;
+    const summary = new Promise<{ cwd: string }>((resolve) => {
+      releaseSummary = resolve;
+    });
+    const getSpy = vi.fn(() => summary);
+    (editor.session as unknown as { session: unknown }).session = { get: getSpy };
+
+    const answer = editor.session.prompt([{ type: 'text', text: '/status' }]);
+    await vi.waitFor(() => {
+      expect(getSpy).toHaveBeenCalledTimes(1);
+    });
+    editor.session.cancel();
+    expect(editor.cancels).toEqual([]);
+
+    releaseSummary({ cwd: '/workspace' });
+    await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
+    expect(editor.emitted).toEqual([]);
+
+    editor.session.cancel();
+    expect(editor.cancels).toEqual([{ turnId: 7 }]);
+  });
+
+  test('keeps an agent-started turn running when the request AbortSignal fires during a builtin slash command', async () => {
+    const editor = cancellableSession();
+    editor.startTaskNotification(7);
+    let releaseSummary!: (value: { cwd: string }) => void;
+    const summary = new Promise<{ cwd: string }>((resolve) => {
+      releaseSummary = resolve;
+    });
+    const getSpy = vi.fn(() => summary);
+    (editor.session as unknown as { session: unknown }).session = { get: getSpy };
+    const server = new AcpServer(
+      { sessionUpdate: async () => {} } as unknown as AcpClient,
+      {} as Klient,
+      { onTerminalCreated: () => () => {} } as unknown as IAcpConnection,
+      { resolveMainAgentBus: () => undefined },
+    );
+    (server as unknown as { sessions: Map<string, AcpSession> }).sessions.set(
+      'session-test',
+      editor.session,
+    );
+    const controller = new AbortController();
+
+    const answer = server.prompt(
+      { sessionId: 'session-test', prompt: [{ type: 'text', text: '/status' }] },
+      controller.signal,
+    );
+    await vi.waitFor(() => {
+      expect(getSpy).toHaveBeenCalledTimes(1);
+    });
+    controller.abort();
+    expect(editor.cancels).toEqual([]);
+
+    releaseSummary({ cwd: '/workspace' });
+    await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
+    expect(editor.emitted).toEqual([]);
+  });
+
+  test('keeps an agent-started turn running when cancel aborts an unknown slash command push', async () => {
+    const editor = cancellableSession();
+    editor.startTaskNotification(7);
+    let releasePush!: () => void;
+    const pushGate = new Promise<void>((resolve) => {
+      releasePush = resolve;
+    });
+    const pushSpy = vi.fn(() => pushGate);
+    (editor.session as unknown as { conn: unknown }).conn = {
+      sessionUpdate: async (update: SessionNotification) => {
+        editor.emitted.push(update);
+        await pushSpy();
+      },
+    };
+
+    const answer = editor.session.prompt([{ type: 'text', text: '/missing-command' }]);
+    await vi.waitFor(() => {
+      expect(pushSpy).toHaveBeenCalledTimes(1);
+    });
+    editor.session.cancel();
+    expect(editor.cancels).toEqual([]);
+
+    releasePush();
+    await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
+    expect(editor.cancels).toEqual([]);
   });
 });
 
@@ -1286,6 +1382,102 @@ describe('AcpServer reattachment', () => {
       server.getSession('session-test')?.dispose();
     }
   });
+
+  test('buffers live autonomous output while session/load awaits the session summary', async () => {
+    const disposable = { dispose: () => {} };
+    const events = { on: () => disposable };
+    const emitted: SessionNotification[] = [];
+    const history = [
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Committed during summary lookup.' }],
+        toolCalls: [],
+      },
+    ];
+    const agentHandle = {
+      events,
+      getModel: async () => 'test-model',
+      getThinking: async () => 'off',
+      getContext: async () => ({ tokenCount: 0, history }),
+      cancel: async () => {},
+    };
+    const sessionHandle = {
+      events,
+      agent: () => agentHandle,
+      interactions: { list: async () => [], respond: async () => {} },
+      skills: { list: async () => [] },
+      restore: async () => ({ id: 'session-test' }),
+    };
+    let resolveSummary!: (value: { cwd: string }) => void;
+    let summaryRequested = false;
+    const summaryGate = new Promise<{ cwd: string }>((resolve) => {
+      resolveSummary = resolve;
+    });
+    const klient = {
+      session: () => sessionHandle,
+      global: {
+        auth: { ensureReady: async () => {} },
+        config: { inspect: async () => ({ value: undefined }) },
+        kosong: { listModels: async () => [] },
+        sessions: {
+          get: async () => {
+            summaryRequested = true;
+            return summaryGate;
+          },
+        },
+      },
+    } as unknown as Klient;
+    const acpConnection = { onTerminalCreated: () => () => {} } as unknown as IAcpConnection;
+    const bus = { subscribe: () => disposable } as unknown as IEventBus;
+    const conn = {
+      sessionUpdate: async (update: SessionNotification) => {
+        emitted.push(update);
+      },
+    } as unknown as AcpClient;
+    const server = new AcpServer(conn, klient, acpConnection, {
+      resolveMainAgentBus: () => bus,
+    });
+    const params = { sessionId: 'session-test', cwd: '/workspace', mcpServers: [] };
+    await server.resumeSession(params);
+
+    const loading = server.loadSession(params);
+    await vi.waitFor(() => {
+      expect(summaryRequested).toBe(true);
+    });
+    const active = server.getSession('session-test')! as unknown as HandoffInternals & {
+      onStreamPart(event: unknown): void;
+      onMessageAppended(event: unknown): void;
+    };
+    active.agentStartedTurnId = 7;
+    active.onStreamPart({
+      turnId: 7,
+      step: 1,
+      block: 0,
+      part: { type: 'text', text: 'Committed during summary lookup.' },
+    });
+    active.onMessageAppended({
+      turnId: 7,
+      step: 1,
+      source: 'llm',
+      message: {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Committed during summary lookup.' }],
+        toolCalls: [],
+      },
+    });
+    expect(emitted.filter((update) => update.update.sessionUpdate === 'agent_message_chunk')).toEqual(
+      [],
+    );
+
+    resolveSummary({ cwd: '/workspace' });
+    await loading;
+
+    const texts = emitted
+      .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
+      .map((update) => (update.update as { content: { text: string } }).content.text);
+    expect(texts).toEqual(['Committed during summary lookup.']);
+    server.getSession('session-test')?.dispose();
+  });
 });
 
 interface HandoffInternals {
@@ -1319,7 +1511,7 @@ describe('agent-started turn handoff', () => {
       pendingPromptAborts: new Set(),
       agentStartedTurnWaiters: new Set(),
       subscriptions: [],
-      replayCommittedAssistantSteps: new Set(),
+      replayAppendedAssistantMessages: new Map(),
       replayToolCallTurnIds: new Map(),
       agentStartedToolCallIds: new Set(),
       seededToolCalls: new Map(),
@@ -1402,6 +1594,48 @@ describe('agent-started turn handoff', () => {
 
     expect(next.agentStartedTurnId).toBe(9);
     expect([...next.agentStartedToolCallIds]).toEqual(['live_call']);
+  });
+
+  test('clears replacement restore seeds for tool calls already emitted by the previous wrapper', () => {
+    const previous = handoffSession() as unknown as HandoffInternals;
+    const emitted: SessionNotification[] = [];
+    const next = handoffSession() as unknown as HandoffInternals & {
+      conn: { sessionUpdate(update: SessionNotification): Promise<void> };
+    };
+    next.conn = {
+      sessionUpdate: async (update) => {
+        emitted.push(update);
+      },
+    };
+    previous.agentStartedTurnId = 7;
+    previous.onToolCallStarted({
+      turnId: 7,
+      toolCallId: 'already_shown',
+      name: 'Bash',
+      args: { command: 'sleep 1' },
+    });
+    next.agentStartedTurnId = 7;
+    next.seededToolCalls.set('7:already_shown', 'Bash');
+    next.seededToolCalls.set('7:not_shown_yet', 'Read');
+
+    (previous as unknown as AcpSession).transferAgentStartedTurnTo(next as unknown as AcpSession);
+
+    expect(next.seededToolCalls.has('7:already_shown')).toBe(false);
+    expect(next.seededToolCalls.get('7:not_shown_yet')).toBe('Read');
+
+    next.onToolResult({
+      turnId: 7,
+      toolCallId: 'already_shown',
+      output: [{ type: 'text', text: 'done' }],
+    });
+
+    expect(emitted.map((notification) => notification.update)).toEqual([
+      expect.objectContaining({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: '7:already_shown',
+        status: 'completed',
+      }),
+    ]);
   });
 
   test('correlates tool calls that start or finish while session/load reads context history', async () => {
@@ -1750,6 +1984,102 @@ describe('agent-started turn handoff', () => {
       .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
       .map((update) => (update.update as { content: { text: string } }).content.text);
     expect(texts).toEqual(['Committed reply.', 'Live tail.']);
+  });
+
+  test('retains assistant chunks committed after the history snapshot was captured', async () => {
+    const emitted: SessionNotification[] = [];
+    const session = handoffSession() as unknown as HandoffInternals & {
+      agent: { getContext(): Promise<{ history: unknown[]; tokenCount: number }> };
+      conn: { sessionUpdate(update: SessionNotification): Promise<void> };
+      onStreamPart(event: unknown): void;
+      onMessageAppended(event: unknown): void;
+      replayHistory(cwd?: string): Promise<void>;
+    };
+    session.agentStartedTurnId = 7;
+    session.conn = {
+      sessionUpdate: async (update) => {
+        emitted.push(update);
+        if (update.update.sessionUpdate === 'user_message_chunk') {
+          session.onStreamPart({
+            turnId: 7,
+            step: 1,
+            block: 0,
+            part: { type: 'text', text: 'Answer after snapshot.' },
+          });
+          session.onMessageAppended({
+            turnId: 7,
+            step: 1,
+            source: 'llm',
+            message: {
+              role: 'assistant',
+              content: [{ type: 'text', text: 'Answer after snapshot.' }],
+              toolCalls: [],
+              attributes: { messageId: 'msg-late' },
+            },
+          });
+        }
+      },
+    };
+    session.agent = {
+      getContext: async () => ({
+        tokenCount: 0,
+        history: [
+          { role: 'user', content: [{ type: 'text', text: 'Run the scheduled check.' }], toolCalls: [] },
+          {
+            role: 'assistant',
+            content: [{ type: 'text', text: 'Before snapshot.' }],
+            toolCalls: [],
+            providerMessageId: 'msg-early',
+          },
+        ],
+      }),
+    };
+
+    await session.replayHistory();
+
+    const texts = emitted
+      .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
+      .map((update) => (update.update as { content: { text: string } }).content.text);
+    expect(texts).toEqual(['Before snapshot.', 'Answer after snapshot.']);
+  });
+
+  test('flushes buffered live updates when the pre-replay lookup rejects', async () => {
+    const emitted: SessionNotification[] = [];
+    const session = handoffSession() as unknown as HandoffInternals & {
+      conn: { sessionUpdate(update: SessionNotification): Promise<void> };
+      onStreamPart(event: unknown): void;
+      replayHistory(cwd?: string | (() => Promise<string | undefined>)): Promise<void>;
+    };
+    session.agentStartedTurnId = 7;
+    session.conn = {
+      sessionUpdate: async (update) => {
+        emitted.push(update);
+      },
+    };
+
+    const replay = session.replayHistory(async () => {
+      session.onStreamPart({
+        turnId: 7,
+        step: 1,
+        block: 0,
+        part: { type: 'text', text: 'Still live.' },
+      });
+      throw new Error('summary lookup failed');
+    });
+
+    await expect(replay).rejects.toThrow('summary lookup failed');
+    session.onStreamPart({
+      turnId: 7,
+      step: 1,
+      block: 0,
+      part: { type: 'text', text: ' After failure.' },
+    });
+    await vi.waitFor(() => {
+      const texts = emitted
+        .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
+        .map((update) => (update.update as { content: { text: string } }).content.text);
+      expect(texts).toEqual(['Still live.', ' After failure.']);
+    });
   });
 
   test('forwards live output once a cold-seeded tool card is materialized', () => {

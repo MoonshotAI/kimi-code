@@ -151,6 +151,23 @@ interface ReplayBufferEntry {
   readonly assistantStep?: string;
 }
 
+type AppendedAssistantMessage = Extract<
+  Extract<LoopEmitted, { type: 'message.appended' }>['message'],
+  { role: 'assistant' }
+>;
+
+interface ReplaySnapshotMessage {
+  readonly role: string;
+  readonly content: ReadonlyArray<{
+    readonly type: string;
+    readonly text?: string;
+    readonly think?: string;
+    readonly hidden?: boolean;
+  }>;
+  readonly toolCalls?: ReadonlyArray<{ readonly id: string }>;
+  readonly providerMessageId?: string;
+}
+
 interface TurnDriver {
   resolve(response: PromptResponse): void;
   reject(error: unknown): void;
@@ -186,7 +203,7 @@ export class AcpSession {
   private readonly terminalBackedCalls = new Map<string, string>();
   private readonly terminalsAwaitingCall: AcpTerminalCreatedEvent[] = [];
   private replayBuffer: ReplayBufferEntry[] | undefined;
-  private readonly replayCommittedAssistantSteps = new Set<string>();
+  private readonly replayAppendedAssistantMessages = new Map<string, AppendedAssistantMessage>();
   private readonly replayToolCallTurnIds = new Map<string, number>();
   private readonly liveOutput = new LiveToolOutput((toolCallId, text) => {
     this.emit(liveToolOutputToSessionUpdate(this.sessionId, toolCallId, text));
@@ -395,7 +412,10 @@ export class AcpSession {
         for (const id of this.agentStartedToolCallIds) next.agentStartedToolCallIds.add(id);
         for (const [key, name] of this.seededToolCalls) next.seededToolCalls.set(key, name);
         for (const [turnId, steps] of this.streamToolIds) next.streamToolIds.set(turnId, steps);
-        for (const [key, args] of this.toolCallStreamArgs) next.toolCallStreamArgs.set(key, args);
+        for (const [key, args] of this.toolCallStreamArgs) {
+          next.toolCallStreamArgs.set(key, args);
+          next.seededToolCalls.delete(key);
+        }
         for (const [key, status] of this.toolStatuses) next.toolStatuses.set(key, status);
         for (const [key, locations] of this.toolLocations) next.toolLocations.set(key, locations);
         for (const [key, command] of this.bashCallsAwaitingTerminal) {
@@ -444,7 +464,7 @@ export class AcpSession {
     this.streamToolIds.clear();
     this.seededToolCalls.clear();
     this.replayBuffer = undefined;
-    this.replayCommittedAssistantSteps.clear();
+    this.replayAppendedAssistantMessages.clear();
     this.replayToolCallTurnIds.clear();
     for (const subscription of this.subscriptions.splice(0)) {
       subscription.dispose();
@@ -456,12 +476,19 @@ export class AcpSession {
     this.detach();
   }
 
-  async replayHistory(cwd?: string): Promise<void> {
+  async replayHistory(cwd?: string | (() => Promise<string | undefined>)): Promise<void> {
     this.replayBuffer ??= [];
     const replayedToolCalls = new Set<string>();
     const replayedToolResults = new Set<string>();
+    const replayedAssistantSteps = new Set<string>();
     try {
-      const updates = await this.historyReplayUpdates(cwd, replayedToolCalls, replayedToolResults);
+      const resolvedCwd = typeof cwd === 'function' ? await cwd() : cwd;
+      const updates = await this.historyReplayUpdates(
+        resolvedCwd,
+        replayedToolCalls,
+        replayedToolResults,
+        replayedAssistantSteps,
+      );
       for (const update of updates) {
         try {
           await this.conn.sessionUpdate(update);
@@ -473,7 +500,7 @@ export class AcpSession {
         }
       }
     } finally {
-      this.flushReplayBuffer(replayedToolCalls, replayedToolResults);
+      this.flushReplayBuffer(replayedToolCalls, replayedToolResults, replayedAssistantSteps);
     }
   }
 
@@ -481,6 +508,7 @@ export class AcpSession {
     cwd: string | undefined,
     replayedToolCalls: Set<string>,
     replayedToolResults: Set<string>,
+    replayedAssistantSteps: Set<string>,
   ): Promise<SessionNotification[]> {
     let messages: readonly ContextMessage[];
     try {
@@ -505,6 +533,12 @@ export class AcpSession {
       });
       return [];
     }
+    for (const [step, message] of this.replayAppendedAssistantMessages) {
+      if (snapshotContainsAssistantMessage(messages, message)) {
+        replayedAssistantSteps.add(step);
+      }
+    }
+    this.replayAppendedAssistantMessages.clear();
     const liveToolCallTurnIds = this.liveAgentStartedToolCallTurnIds();
     const updates = projectHistoryToSessionUpdates(this.sessionId, messages, {
       cwd,
@@ -527,6 +561,7 @@ export class AcpSession {
   private flushReplayBuffer(
     replayedToolCalls: ReadonlySet<string>,
     replayedToolResults: ReadonlySet<string>,
+    replayedAssistantSteps: ReadonlySet<string>,
   ): void {
     const buffered = this.replayBuffer?.splice(0) ?? [];
     this.replayBuffer = undefined;
@@ -537,7 +572,7 @@ export class AcpSession {
       for (const entry of buffered) {
         if (
           entry.assistantStep !== undefined &&
-          this.replayCommittedAssistantSteps.has(entry.assistantStep)
+          replayedAssistantSteps.has(entry.assistantStep)
         ) {
           continue;
         }
@@ -554,7 +589,7 @@ export class AcpSession {
         this.emit(entry.notification);
       }
     } finally {
-      this.replayCommittedAssistantSteps.clear();
+      this.replayAppendedAssistantMessages.clear();
       this.replayToolCallTurnIds.clear();
     }
   }
@@ -683,18 +718,20 @@ export class AcpSession {
     return pending.aborted ? undefined : content;
   }
 
-  private async driveUnknownCommand(name: string): Promise<PromptResponse> {
-    await this.conn.sessionUpdate({
-      sessionId: this.sessionId,
-      update: {
-        sessionUpdate: 'agent_message_chunk',
-        content: {
-          type: 'text',
-          text: `Unknown ACP command: /${name}. Use /help to see available commands.`,
+  private driveUnknownCommand(name: string): Promise<PromptResponse> {
+    return this.driveLocalCommand(async (isAborted) => {
+      if (isAborted()) return;
+      await this.conn.sessionUpdate({
+        sessionId: this.sessionId,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: {
+            type: 'text',
+            text: `Unknown ACP command: /${name}. Use /help to see available commands.`,
+          },
         },
-      },
+      });
     });
-    return { stopReason: 'end_turn' };
   }
 
   private driveSkillActivation(skillName: string, args: string): Promise<PromptResponse> {
@@ -706,43 +743,58 @@ export class AcpSession {
     );
   }
 
-  private async driveBuiltinCommand(
+  private driveBuiltinCommand(
     name: AcpBuiltinSlashCommandName,
     args: string,
     availableCommands: readonly AvailableCommand[],
   ): Promise<PromptResponse> {
-    let text: string;
-    try {
-      text = await runBuiltinSlashCommand(
-        name,
-        {
-          klient: this.klient,
-          session: this.session,
-          agent: this.agent,
+    return this.driveLocalCommand(async (isAborted) => {
+      let text: string;
+      try {
+        text = await runBuiltinSlashCommand(
+          name,
+          {
+            klient: this.klient,
+            session: this.session,
+            agent: this.agent,
+            sessionId: this.sessionId,
+            modelId: this.currentModelId,
+            thinkingEnabled: this.currentThinkingLevel !== 'off',
+            modeId: this.currentModeId,
+            availableCommands,
+          },
+          args,
+        );
+      } catch (error) {
+        log.warn('acp: builtin slash command failed', {
           sessionId: this.sessionId,
-          modelId: this.currentModelId,
-          thinkingEnabled: this.currentThinkingLevel !== 'off',
-          modeId: this.currentModeId,
-          availableCommands,
-        },
-        args,
-      );
-    } catch (error) {
-      log.warn('acp: builtin slash command failed', {
+          command: name,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        text = `/${name} failed: ${error instanceof Error ? error.message : String(error)}`;
+      }
+      if (isAborted()) return;
+      await this.conn.sessionUpdate({
         sessionId: this.sessionId,
-        command: name,
-        error: error instanceof Error ? error.message : String(error),
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text },
+        },
       });
-      text = `/${name} failed: ${error instanceof Error ? error.message : String(error)}`;
-    }
-    await this.conn.sessionUpdate({
-      sessionId: this.sessionId,
-      update: {
-        sessionUpdate: 'agent_message_chunk',
-        content: { type: 'text', text },
-      },
     });
-    return { stopReason: 'end_turn' };
+  }
+
+  private async driveLocalCommand(
+    run: (isAborted: () => boolean) => Promise<void>,
+  ): Promise<PromptResponse> {
+    const pending = { aborted: false };
+    this.pendingPromptAborts.add(pending);
+    try {
+      await run(() => pending.aborted);
+    } finally {
+      this.pendingPromptAborts.delete(pending);
+    }
+    return { stopReason: pending.aborted ? 'cancelled' : 'end_turn' };
   }
 
   private skillCommandMap(): ReadonlyMap<string, string> {
@@ -896,7 +948,7 @@ export class AcpSession {
     if (this.replayBuffer === undefined) return;
     const { message } = event;
     if (message.role === 'assistant') {
-      this.replayCommittedAssistantSteps.add(`${event.turnId}:${event.step}`);
+      this.replayAppendedAssistantMessages.set(`${event.turnId}:${event.step}`, message);
       for (const call of message.toolCalls) {
         this.replayToolCallTurnIds.set(call.id, event.turnId);
       }
@@ -1313,6 +1365,52 @@ export class AcpSession {
       });
     }
   }
+}
+
+function visibleAssistantContentKey(parts: ReplaySnapshotMessage['content']): string {
+  return JSON.stringify(
+    parts.flatMap((part) => {
+      if (part.type === 'text' && part.text !== undefined && part.text !== '') {
+        return [['text', part.text]];
+      }
+      if (
+        part.type === 'think' &&
+        part.think !== undefined &&
+        part.think !== '' &&
+        part.hidden !== true
+      ) {
+        return [['think', part.think]];
+      }
+      return [];
+    }),
+  );
+}
+
+function snapshotContainsAssistantMessage(
+  messages: readonly ReplaySnapshotMessage[],
+  message: AppendedAssistantMessage,
+): boolean {
+  const providerMessageId = (message.attributes as { readonly messageId?: unknown } | undefined)
+    ?.messageId;
+  const contentKey = visibleAssistantContentKey(message.content);
+  return messages.some((candidate) => {
+    if (candidate.role !== 'assistant') return false;
+    if (
+      typeof providerMessageId === 'string' &&
+      providerMessageId !== '' &&
+      candidate.providerMessageId === providerMessageId
+    ) {
+      return true;
+    }
+    if (
+      message.toolCalls.length > 0 &&
+      message.toolCalls.every((call) => candidate.toolCalls?.some((item) => item.id === call.id))
+    ) {
+      return true;
+    }
+    const candidateKey = visibleAssistantContentKey(candidate.content);
+    return candidateKey !== '[]' && candidateKey === contentKey;
+  });
 }
 
 function formatCompactionCompleted(result: {
