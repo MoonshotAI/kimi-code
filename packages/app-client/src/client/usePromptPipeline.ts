@@ -337,10 +337,9 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const ws = workspacesStore().mergedWorkspaces.find((w) => w.id === workspaceId);
     if (!ws) return null;
     const sessionSource = consumeSessionIntent('sidebar');
-    const draftThinking = modeStore().thinking;
-    const draftThinkingExplicit = modeStore().draftThinkingExplicit;
     const draftPermission = permissionsStore().forDraftPrompt();
     const draftPick = modelsStore().resolveSendModel(null, { includeDraft: true }) ?? undefined;
+    const draftThinkingWrite = draftPick === undefined ? undefined : modelProvider.draftThinkingForModel(draftPick);
     const { session: createdSession, workspaceId: workspaceIdForCreate } =
       await createSessionInWorkspace(ws, draftPick, opts);
     const known = sessionOf(createdSession.id);
@@ -354,7 +353,6 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const sid = session.id;
     sessionListStore().notePoolInsert(sid);
     upsertSessionSorted(session.model === '' && draftPick !== undefined ? { ...session, model: draftPick } : session);
-    const draftThinkingWrite = draftThinkingExplicit ? draftThinking : undefined;
     if (draftThinkingWrite !== undefined) {
       modeStore().thinkingBySession = { ...modeStore().thinkingBySession, [sid]: draftThinkingWrite };
       markThinkingPending(rawState, sid);
@@ -537,7 +535,8 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const current = sessionsStore().sessions.find((s) => s.id === sid)?.model;
     const sendable = modelsStore().resolveSendModel(current);
     if (sendable !== null && sendable !== current) {
-      void modelProvider.setSessionModel(sid, sendable);
+      const thinking = modelProvider.thinkingLevelForModelId(sendable);
+      if (thinking !== undefined) void modelProvider.setSessionModel(sid, sendable, thinking);
     }
     return deps.whenSessionProfileSettled(sid);
   }

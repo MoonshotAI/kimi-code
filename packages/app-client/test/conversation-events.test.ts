@@ -943,6 +943,11 @@ describe('compaction failures', () => {
 });
 
 describe('model availability notices', () => {
+  async function useStubModel(): Promise<void> {
+    const { modelsStore } = await import('../src/stores/models');
+    modelsStore().setModels([{ id: 'stub', provider: 'provider', model: 'stub', maxContextSize: 128_000 }]);
+  }
+
   it('opens the model picker from the unavailable-model confirmation dialog', async () => {
     const h = await boot();
     const { useConfirmDialog } = await import('../src/composables/useConfirmDialog');
@@ -970,10 +975,11 @@ describe('model availability notices', () => {
     h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
     expect(h.client.status.value.model).toBe('—');
 
+    await useStubModel();
     clientApiMock['updateSession'] = vi.fn(async () => {
       throw new Error('offline');
     });
-    await h.client.selectModel('stub');
+    await h.client.selectModel('stub', 'off');
     expect(h.client.unavailableModelBySession.value['s1']).toBe('old-model');
   });
 
@@ -982,7 +988,8 @@ describe('model availability notices', () => {
     h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
     clientApiMock['updateSession'] = vi.fn(async () => ({ id: 's1' }));
     clientApiMock['setConfig'] = vi.fn(async (patch) => patch);
-    await h.client.selectModel('stub');
+    await useStubModel();
+    await h.client.selectModel('stub', 'off');
     expect(h.client.unavailableModelBySession.value['s1']).toBeUndefined();
 
     h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });

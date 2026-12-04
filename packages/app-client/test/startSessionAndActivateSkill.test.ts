@@ -197,6 +197,7 @@ function createWorkspaceState() {
         sessionId == null ? undefined : rawState.thinkingBySession[sessionId],
     ),
     activateSkill: vi.fn(async () => true),
+    draftThinkingForModel: vi.fn(() => modeStore().thinking),
     setSessionModel: vi.fn(async () => true),
     normalizeDraftSessionModel: vi.fn(async (sessionId: string, model: string) => {
       rawState.sessions = rawState.sessions.map((session) =>
@@ -324,6 +325,7 @@ describe('startSessionAndActivateSkill', () => {
 
   it('writes the seeded draft settings before activating the skill', async () => {
     const { rawState, modelProvider, persistSessionProfile, ws } = createWorkspaceState();
+    modelsStore().setDefaultModel('kimi-k3');
 
     const result = await ws.startSessionAndActivateSkill('workspace', 'agent-browser', undefined);
 
@@ -370,6 +372,7 @@ describe('startSessionAndActivateSkill', () => {
 
   it('seeds the draft pick before the session is selected', async () => {
     const { seedAtSelection, setActiveSessionId, ws } = createWorkspaceState();
+    modelsStore().setDefaultModel('kimi-k3');
 
     await ws.startSessionAndActivateSkill('workspace', 'agent-browser', undefined);
 
@@ -379,6 +382,7 @@ describe('startSessionAndActivateSkill', () => {
 
   it('shields the pending pick from daemon reports that predate the persist', async () => {
     const { rawState, persistControl, ws } = createWorkspaceState();
+    modelsStore().setDefaultModel('kimi-k3');
     let release!: () => void;
     persistControl.gate = new Promise<void>((r) => {
       release = r;
@@ -399,6 +403,7 @@ describe('startSessionAndActivateSkill', () => {
 
   it('sends the first prompt after the draft settings write, without settings of its own', async () => {
     const { rawState, api, persistSessionProfile, ws } = createWorkspaceState();
+    modelsStore().setDefaultModel('kimi-k3');
 
     const started = await ws.startSessionAndSendPrompt(
       'workspace',
@@ -444,7 +449,7 @@ describe('startSessionAndActivateSkill', () => {
     expect(rawState.thinkingBySession['session-1']).toBe(DRAFT_PICK_LEVEL);
   });
 
-  it('keeps the config-derived draft thinking level when the created session reports no model yet', async () => {
+  it('writes the resolved draft thinking level even without an explicit pick when the created session reports no model yet', async () => {
     const { rawState, api, modelProvider, persistSessionProfile, ws } = createWorkspaceState();
     modeStore().draftThinkingExplicit = false;
     modelsStore().setDefaultModel('kimi-k3');
@@ -459,9 +464,12 @@ describe('startSessionAndActivateSkill', () => {
     expect(api.createSession.mock.calls[0]?.[0]).toMatchObject({ model: 'kimi-k3' });
     expect(rawState.sessions.find((s) => s.id === 'session-1')?.model).toBe('kimi-k3');
     expect(modelProvider.setSessionModel).not.toHaveBeenCalled();
-    expect(persistSessionProfile.mock.calls.map(([patch]) => patch.thinking)).toEqual(
-      persistSessionProfile.mock.calls.map(() => undefined),
+    expect(persistSessionProfile).toHaveBeenCalledWith(
+      expect.objectContaining({ thinking: DRAFT_PICK_LEVEL }),
+      'session-1',
+      true,
     );
+    expect(rawState.thinkingBySession['session-1']).toBe(DRAFT_PICK_LEVEL);
   });
 
   it('rejects the first prompt when the draft settings write fails', async () => {

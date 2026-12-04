@@ -2435,9 +2435,9 @@ function beginModelSelect(sessionId: string | null | undefined): number {
   return modelSelectSequence;
 }
 
-async function applySelectModel(modelId: string): Promise<void> {
+async function applySelectModel(modelId: string, thinking: ThinkingLevel): Promise<void> {
   const hostId = chatHostId();
-  const switched = await modelProvider.setModel(modelId);
+  const switched = await modelProvider.setModel(modelId, thinking);
   if (switched && hostId === undefined && modelId !== defaultModel.value) {
     void configStore().updateConfig({ defaultModel: modelId });
   }
@@ -2476,6 +2476,7 @@ function matchedModelSwitchRuleForActiveSession(
 async function runModelSwitchAction(
   action: ModelSwitchAction,
   modelId: string,
+  thinking: ThinkingLevel,
   triggerSid: string | null | undefined,
   generation: number,
 ): Promise<void> {
@@ -2486,12 +2487,12 @@ async function runModelSwitchAction(
       return;
     case 'continue':
       if (isSuperseded()) return;
-      await applySelectModel(modelId);
+      await applySelectModel(modelId, thinking);
       return;
     case 'compact': {
       if (triggerSid === null || triggerSid === undefined) {
         if (isSuperseded()) return;
-        await applySelectModel(modelId);
+        await applySelectModel(modelId, thinking);
         return;
       }
       const sid = triggerSid;
@@ -2520,9 +2521,9 @@ async function runModelSwitchAction(
           const session = rawState.sessions.find((s) => s.id === sid);
           if (session === undefined || session.model !== fromModel) return;
           if (rawState.activeSessionId === sid) {
-            await applySelectModel(modelId);
+            await applySelectModel(modelId, thinking);
           } else {
-            await modelProvider.setSessionModel(sid, modelId);
+            await modelProvider.setSessionModel(sid, modelId, thinking);
           }
           return;
         }
@@ -2538,7 +2539,7 @@ async function runModelSwitchAction(
   }
 }
 
-async function selectModel(modelId: string): Promise<void> {
+async function selectModel(modelId: string, thinking: ThinkingLevel): Promise<void> {
   const triggerSid = rawState.activeSessionId;
   const generation = beginModelSelect(triggerSid);
   const readiness: Promise<unknown>[] = [];
@@ -2550,7 +2551,7 @@ async function selectModel(modelId: string): Promise<void> {
   }
   const matched = matchedModelSwitchRuleForActiveSession(modelId);
   if (matched === undefined) {
-    await applySelectModel(modelId);
+    await applySelectModel(modelId, thinking);
     return;
   }
   const action = await modelSwitchConfirmStore().requestConfirm({
@@ -2560,7 +2561,7 @@ async function selectModel(modelId: string): Promise<void> {
     hint: resolveModelSwitchHint(matched.rule, detectKimiLocale()),
     warning: resolveModelSwitchWarning(matched.rule, detectKimiLocale()),
   });
-  await runModelSwitchAction(action, modelId, triggerSid, generation);
+  await runModelSwitchAction(action, modelId, thinking, triggerSid, generation);
 }
 
 function effortModelIdForSession(sessionId: string | null | undefined): string | undefined {
@@ -3976,7 +3977,7 @@ export function useKimiWebClient() {
     skillsLoaded,
     activateSkill: promptPipeline.activateSkill,
     selectModel,
-    setSessionModel: (sessionId: string, modelId: string, thinking?: ThinkingLevel) => {
+    setSessionModel: (sessionId: string, modelId: string, thinking: ThinkingLevel) => {
       beginModelSelect(sessionId);
       return modelProvider.setSessionModel(sessionId, modelId, thinking);
     },

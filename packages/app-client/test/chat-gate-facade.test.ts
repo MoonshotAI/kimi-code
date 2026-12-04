@@ -599,14 +599,14 @@ describe('remote chat isolation', () => {
     models.setDefaultModel('openai/gpt-4o');
     clientApiMock.getConfig = vi.fn(async () => ({ providers: {}, defaultModel: 'openai/gpt-4o' }));
     clientApiMock.setConfig = vi.fn(async (patch) => patch);
-    await client.selectModel('managed:kimi-code/kimi-k2');
+    await client.selectModel('managed:kimi-code/kimi-k2', 'off');
     expect(clientApiMock.setConfig).not.toHaveBeenCalled();
     expect(models.defaultModel).toBe('openai/gpt-4o');
     workspaces.workspaces = [];
     workspaces.storedActiveWorkspaceId = null;
     models.setDefaultModel(null);
     await nextTick();
-    await client.selectModel('openai/gpt-4o');
+    await client.selectModel('openai/gpt-4o', 'off');
     expect(clientApiMock.setConfig).toHaveBeenCalledWith({ defaultModel: 'openai/gpt-4o' });
   });
 });
@@ -1287,7 +1287,7 @@ describe('the just-opened cold session model window', () => {
     f.sessions.setActiveSessionId('s1');
     clientApiMock.updateSession = vi.fn(async () => ({}));
 
-    await expect(f.client.setSessionModel('s2', MODEL.id)).resolves.toBe(true);
+    await expect(f.client.setSessionModel('s2', MODEL.id, 'off')).resolves.toBe(true);
 
     expect(clientApiMock.updateSession).toHaveBeenCalledWith(
       's2',

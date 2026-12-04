@@ -1113,6 +1113,20 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
     workspacesStore().workspaces = [workspace('wd_1', '/abs/path', 'A')];
   });
 
+  function useEffortModel(): void {
+    modelsStore().setModels([
+      {
+        id: 'provider/effort-model',
+        provider: 'provider',
+        model: 'effort-model',
+        maxContextSize: 128_000,
+        capabilities: ['thinking'],
+        supportEfforts: ['low', 'high', 'max'],
+      },
+    ]);
+    modelsStore().setDefaultModel('provider/effort-model');
+  }
+
   function skillDeps(activateSkill: ReturnType<typeof vi.fn>): WorkspaceRigDeps {
     return {
       ...createDeps(),
@@ -1122,6 +1136,8 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
         loadSkillsForSession: vi.fn(),
         activateSkill,
         resolveThinkingForPrompt: () => undefined,
+        draftThinkingForModel: () => modeStore().thinking,
+        normalizeDraftSessionModel: vi.fn(async () => true),
       } as unknown as WorkspaceRigDeps['modelProvider'],
     };
   }
@@ -1235,6 +1251,7 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
   it('carries the draft thinking pick into the new session own entry', async () => {
     const activateSkill = vi.fn().mockResolvedValue(undefined);
     const deps = skillDeps(activateSkill);
+    useEffortModel();
     const state = createState();
     state.thinking = 'max';
     state.draftThinkingExplicit = true;
@@ -1245,9 +1262,10 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
     expect(state.thinkingBySession['sess_new']).toBe('max');
   });
 
-  it('does NOT seed an inherited (non-explicit) draft level into the new session', async () => {
+  it('seeds the resolved draft level into the new session even without an explicit pick', async () => {
     const activateSkill = vi.fn().mockResolvedValue(undefined);
     const deps = skillDeps(activateSkill);
+    useEffortModel();
     const state = createState();
     state.thinking = 'max';
     state.draftThinkingExplicit = false;
@@ -1255,7 +1273,7 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
 
     await ws.startSessionAndActivateSkill('wd_1', 'pre-changelog');
 
-    expect(state.thinkingBySession['sess_new']).toBeUndefined();
+    expect(state.thinkingBySession['sess_new']).toBe('max');
   });
 
   it('captures the draft thinking pick before the creation awaits', async () => {
@@ -1267,6 +1285,7 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
     );
     const activateSkill = vi.fn().mockResolvedValue(undefined);
     const deps = skillDeps(activateSkill);
+    useEffortModel();
     const state = createState();
     state.thinking = 'max';
     state.draftThinkingExplicit = true;
@@ -1300,6 +1319,7 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
       ...skillDeps(activateSkill),
       persistSessionProfile,
     };
+    useEffortModel();
     const state = createState();
     permissionsStore().pickInDraft('auto');
     state.thinking = 'max';
@@ -1326,6 +1346,7 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
   it('seeds the draft thinking pick before selectSession flips the active session', async () => {
     const activateSkill = vi.fn().mockResolvedValue(undefined);
     const deps = skillDeps(activateSkill);
+    useEffortModel();
     const state = createState();
     state.thinking = 'max';
     state.draftThinkingExplicit = true;
@@ -1352,6 +1373,7 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
       () => new Promise<boolean>((r) => { releasePersist = r; }),
     );
     const deps = { ...skillDeps(activateSkill), persistSessionProfile };
+    useEffortModel();
     const state = createState();
     state.thinking = 'max';
     state.draftThinkingExplicit = true;

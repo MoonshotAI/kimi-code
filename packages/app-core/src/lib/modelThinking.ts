@@ -32,8 +32,9 @@ export function defaultThinkingLevelFor(
 ): ThinkingLevel {
   if (modelThinkingAvailability(model) === 'unsupported') return 'off';
   const efforts = effortsOf(model);
-  if (efforts.length > 0) return model?.defaultEffort ?? middleOf(efforts);
-  return 'on';
+  if (efforts.length === 0) return 'on';
+  const declared = model?.defaultEffort;
+  return declared !== undefined && efforts.includes(declared) ? declared : middleOf(efforts);
 }
 
 export function segmentsFor(model: ModelThinkingInfo | undefined): readonly string[] {
@@ -98,13 +99,12 @@ export function thinkingLevelFromConfig(
   return undefined;
 }
 
-export function thinkingLevelForModelSwitch(
-  model: ModelThinkingInfo | undefined,
-  currentLevel: ThinkingLevel | undefined,
-  isSwitch: boolean,
-  configThinking?: unknown,
-): ThinkingLevel | undefined {
-  if (!isSwitch || model === undefined) return currentLevel;
+export function resolveThinkingLevel(
+  model: ModelThinkingInfo,
+  configThinking: unknown,
+  preferred?: string,
+): ThinkingLevel {
+  if (preferred !== undefined && levelDeclaredBy(model, preferred)) return preferred;
   return thinkingLevelFromConfig(configThinking, model) ?? defaultThinkingLevelFor(model);
 }
 

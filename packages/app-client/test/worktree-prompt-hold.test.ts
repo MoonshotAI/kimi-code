@@ -162,6 +162,7 @@ async function createRig(options: { worktree?: boolean } = {}) {
     draftModel: ref<string | null>('kimi-k3'),
     resolveThinkingForPrompt: vi.fn(() => undefined),
     activateSkill: vi.fn(async () => true),
+    draftThinkingForModel: vi.fn(() => modeStore().thinking),
     setSessionModel: vi.fn(async () => true),
   };
   let optimisticSeq = 0;

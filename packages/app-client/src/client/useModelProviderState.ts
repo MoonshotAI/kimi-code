@@ -9,11 +9,10 @@ import { logError, logWarn, providerDisplayName } from '@moonshot-ai/app-core/li
 import { attachmentsToContent } from './attachmentsToContent';
 import { newPromptId } from './promptId';
 import {
-  defaultThinkingLevelFor,
+  effortLabel,
   levelDeclaredBy,
   markThinkingPending,
-  thinkingLevelForModelSwitch,
-  thinkingLevelFromConfig,
+  resolveThinkingLevel,
 } from '@moonshot-ai/app-core/lib';
 import type { ActivityState } from '@moonshot-ai/app-core/client/types';
 import type { ExtendedState, PromptAttachment } from './types';
@@ -113,9 +112,13 @@ export function useModelProviderState(
   }
 
   function thinkingLevelForModelId(modelId: string | undefined): ThinkingLevel | undefined {
-    if (modelId === undefined) return undefined;
     const model = modelById(modelId);
-    return model === undefined ? undefined : defaultThinkingLevelFor(model);
+    return model === undefined ? undefined : resolveThinkingLevel(model, rawState.config?.thinking);
+  }
+
+  function draftThinkingForModel(modelId: string): ThinkingLevel | undefined {
+    const model = modelById(modelId);
+    return model === undefined ? undefined : resolveThinkingLevel(model, rawState.config?.thinking, rawState.thinking);
   }
 
   function thinkingLevelForSession(
@@ -126,10 +129,7 @@ export function useModelProviderState(
       sessionId === null || sessionId === undefined
         ? undefined
         : rawState.thinkingBySession[sessionId];
-    if (sessionLevel !== undefined) {
-      return levelDeclaredBy(model, sessionLevel) ? sessionLevel : defaultThinkingLevelFor(model);
-    }
-    return thinkingLevelFromConfig(rawState.config?.thinking, model) ?? defaultThinkingLevelFor(model);
+    return resolveThinkingLevel(model, rawState.config?.thinking, sessionLevel);
   }
 
   function thinkingLevelForSessionId(
@@ -240,47 +240,58 @@ export function useModelProviderState(
     return persisted;
   }
 
-  async function setModel(modelId: string): Promise<boolean> {
+  function switchTargetModel(
+    modelId: string,
+    thinking: ThinkingLevel,
+    sessionId: string | null | undefined,
+  ): AppModel | undefined {
+    const scope = sessionId ? { sessionId } : {};
+    const target = modelById(modelId);
+    if (target === undefined) {
+      pushOperationFailure('modelSwitch', new Error(`model "${modelId}" is not in the model list`), {
+        ...scope,
+        message: t('model.switchModelUnavailable', { model: modelId }),
+      });
+      return undefined;
+    }
+    if (!levelDeclaredBy(target, thinking)) {
+      pushOperationFailure('modelSwitch', new Error(`model "${modelId}" does not declare thinking level "${thinking}"`), {
+        ...scope,
+        message: t('model.switchThinkingUnsupported', {
+          model: target.displayName || target.model,
+          effort: effortLabel(thinking),
+        }),
+      });
+      return undefined;
+    }
+    return target;
+  }
+
+  async function setModel(modelId: string, thinking: ThinkingLevel): Promise<boolean> {
     const sid = rawState.activeSessionId;
-    const targetModel = modelById(modelId);
-    const targetModelId = canonicalModelId(modelId) ?? modelId;
+    const targetModel = switchTargetModel(modelId, thinking, sid);
+    if (targetModel === undefined) return false;
     const previousModelId = currentModelId();
-    const prevThinking = rawState.thinking;
-    const isSwitch = previousModelId !== targetModelId;
-    const nextThinking = thinkingLevelForModelSwitch(
-      targetModel,
-      prevThinking,
-      isSwitch,
-      sid ? undefined : rawState.config?.thinking,
-    );
+    rawState.thinking = thinking;
     if (!sid) {
       store.setDraftModel(modelId);
-      rawState.thinking = nextThinking;
-      if (isSwitch) rawState.draftThinkingExplicit = false;
-      store.noteRecentModel(targetModelId, previousModelId);
+      rawState.draftThinkingExplicit = thinking !== resolveThinkingLevel(targetModel, rawState.config?.thinking);
+      store.noteRecentModel(targetModel.id, previousModelId);
       return true;
     }
-    if (nextThinking !== prevThinking) rawState.thinking = nextThinking;
-    const switched = await writeSessionModel(sid, modelId, nextThinking === prevThinking ? undefined : nextThinking);
-    if (switched) store.noteRecentModel(targetModelId, previousModelId);
+    const switched = await writeSessionModel(sid, modelId, thinking);
+    if (switched) store.noteRecentModel(targetModel.id, previousModelId);
     return switched;
   }
 
-  async function setSessionModel(sessionId: string, modelId: string, thinking?: ThinkingLevel): Promise<boolean> {
+  async function setSessionModel(sessionId: string, modelId: string, thinking: ThinkingLevel): Promise<boolean> {
     const sessionEntry = rawState.sessions.find((s) => s.id === sessionId);
     if (sessionEntry === undefined) return false;
-    const targetModel = modelById(modelId);
-    const targetModelId = canonicalModelId(modelId) ?? modelId;
+    const targetModel = switchTargetModel(modelId, thinking, sessionId);
+    if (targetModel === undefined) return false;
     const previousModelId = canonicalModelId(sessionEntry.model || store.activeDefaultModel);
-    const prevThinking = rawState.thinkingBySession[sessionId];
-    const isSwitch = previousModelId !== targetModelId;
-    const nextThinking = thinking ?? thinkingLevelForModelSwitch(targetModel, prevThinking, isSwitch, undefined);
-    const switched = await writeSessionModel(
-      sessionId,
-      modelId,
-      nextThinking === prevThinking ? undefined : nextThinking,
-    );
-    if (switched) store.noteRecentModel(targetModelId, previousModelId);
+    const switched = await writeSessionModel(sessionId, modelId, thinking);
+    if (switched) store.noteRecentModel(targetModel.id, previousModelId);
     return switched;
   }
 
@@ -619,6 +630,7 @@ export function useModelProviderState(
     setSessionModel,
     normalizeDraftSessionModel,
     thinkingLevelForModelId,
+    draftThinkingForModel,
     thinkingLevelForSessionId,
     resolveThinkingForPrompt,
     activateSkill,

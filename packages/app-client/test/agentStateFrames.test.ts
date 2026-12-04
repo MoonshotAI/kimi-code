@@ -82,7 +82,16 @@ function baseApi(
       backend: 'v2',
     })),
     getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'model-1' })),
-    listModels: vi.fn(async () => []),
+    listModels: vi.fn(async () =>
+      ['model-1', 'model-2', 'model-3'].map((id) => ({
+        id,
+        provider: 'provider',
+        model: id,
+        maxContextSize: 128_000,
+        capabilities: ['thinking'],
+        supportEfforts: ['low', 'high', 'max'],
+      })),
+    ),
     listProviders: vi.fn(async () => []),
     listWorkspaces: vi.fn(async () => [
       { id: 'workspace-1', root: '/workspace', name: 'Workspace', sessionCount: initial.length },
@@ -237,7 +246,7 @@ describe('agent state frames', () => {
       towerMode: false,
     });
 
-    const switching = client.setSessionModel('s_1', 'model-2');
+    const switching = client.setSessionModel('s_1', 'model-2', 'high');
     await flush();
     handlersRef.handlers?.onAgentState?.('s_1', 'main', frame('model-1'));
     await flush();
@@ -285,7 +294,7 @@ describe('agent state frames', () => {
     await flush();
     expect(modelOf()).toBe('model-1');
 
-    await expect(client.setSessionModel('s_1', 'model-2')).resolves.toBe(true);
+    await expect(client.setSessionModel('s_1', 'model-2', 'high')).resolves.toBe(true);
     expect(modelOf()).toBe('model-2');
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('model-2', 2));
@@ -460,7 +469,7 @@ describe('agent state frames', () => {
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('model-1', 1));
     await flush();
 
-    const write = client.setSessionModel('s_1', 'model-2');
+    const write = client.setSessionModel('s_1', 'model-2', 'high');
     await flush();
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('model-3', 3));
     handlersRef.handlers?.onConnectionChange(true, 'host-1');
@@ -545,7 +554,7 @@ describe('agent state frames', () => {
     await flush();
     const modelOf = () => sessionsStore().sessions.find((s) => s.id === 's_1')?.model;
 
-    const switching = client.setSessionModel('s_1', 'model-2');
+    const switching = client.setSessionModel('s_1', 'model-2', 'high');
     await flush();
     handlersRef.handlers?.onAgentState?.('s_1', 'main', {
       status: 'idle',
@@ -591,7 +600,7 @@ describe('agent state frames', () => {
     expect(modelOf()).toBe('');
     expect(modeStore().thinkingBySession['s_1']).toBeUndefined();
 
-    await expect(client.setSessionModel('s_1', 'model-2')).resolves.toBe(false);
+    await expect(client.setSessionModel('s_1', 'model-2', 'high')).resolves.toBe(false);
     expect(modelOf()).toBe('');
   });
 
@@ -615,8 +624,8 @@ describe('agent state frames', () => {
     await client.selectSession('s_1');
     await flush();
 
-    const first = client.setSessionModel('s_1', 'model-2');
-    const second = client.setSessionModel('s_1', 'model-3');
+    const first = client.setSessionModel('s_1', 'model-2', 'high');
+    const second = client.setSessionModel('s_1', 'model-3', 'high');
     await expect(first).resolves.toBe(false);
     await expect(second).resolves.toBe(false);
   });

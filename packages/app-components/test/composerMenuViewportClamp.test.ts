@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppModel } from '@moonshot-ai/app-core/api';
+import type { AppConfig, AppModel } from '@moonshot-ai/app-core/api';
 import type { ConversationStatus } from '@moonshot-ai/app-core/client/types';
 import type { QuickModelMenuAction } from '@moonshot-ai/app-core/quick-model-menu';
 
@@ -10,9 +10,10 @@ const clientState = vi.hoisted(() => ({
   working: null as null | { value: boolean },
   status: null as null | { value: ConversationStatus | null },
   thinking: null as null | { value: string },
+  config: null as null | { value: AppConfig | null },
   models: null as null | { value: AppModel[] },
   recentModelIds: null as null | { value: string[] },
-  selectModel: vi.fn(async (id: string) => {
+  selectModel: vi.fn(async (id: string, _thinking: string) => {
     if (clientState.status!.value) clientState.status!.value = { ...clientState.status!.value, modelId: id, model: id };
   }),
   setSessionModel: vi.fn(),
@@ -59,6 +60,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
     ctxMax: 262144,
   });
   clientState.thinking = vue.ref('max');
+  clientState.config = vue.ref<AppConfig | null>(null);
   clientState.recentModelIds = vue.ref<string[]>([]);
   clientState.models = vue.ref<AppModel[]>(defaultModels());
   return {
@@ -74,6 +76,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       uploadImage: vi.fn(),
       status: clientState.status!,
       thinking: clientState.thinking!,
+      config: clientState.config!,
       planMode: vue.ref(false),
       planArmed: vue.ref(false),
       swarmMode: vue.ref(false),
@@ -346,6 +349,7 @@ describe('Composer recent model menu', () => {
     isMobileViewport = false;
     clientState.activeSessionId!.value = 'sess-1';
     clientState.thinking!.value = 'max';
+    clientState.config!.value = null;
     clientState.status!.value = {
       connected: true,
       model: 'GPT-6.1 Sol',
@@ -599,8 +603,8 @@ describe('Composer recent model menu', () => {
 
     document.body.click();
     await nextTick();
-    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'));
-    expect(clientState.setThinking).toHaveBeenCalledWith('low');
+    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra', 'low'));
+    expect(clientState.setThinking).not.toHaveBeenCalled();
     expect(host.querySelector('.model-dropdown')?.classList.contains('ui-menu-pop-leave-active')).toBe(true);
   });
 
@@ -704,8 +708,54 @@ describe('Composer recent model menu', () => {
     nativeMenu.closeMenu('dismiss');
     await nextTick();
 
-    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'));
-    expect(clientState.setThinking).toHaveBeenCalledWith('low');
+    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra', 'low'));
+    expect(clientState.setThinking).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a new chat without a session', ''],
+    ['an existing session', 'sess-1'],
+  ])('previews and commits the configured default effort when switching models on %s', async (_label, activeSessionId) => {
+    clientState.activeSessionId!.value = activeSessionId;
+    clientState.thinking!.value = 'low';
+    clientState.config!.value = { providers: {}, thinking: { enabled: true, effort: 'max' } };
+    const nativeMenu = await mountComposerWithNativeMenu();
+    mockUncrushedToolbar();
+
+    const modelPill = host.querySelector<HTMLButtonElement>('.model-pill')!;
+    expect(modelPill.querySelector('.think-suffix')?.textContent).toBe(' · Low');
+
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+
+    nativeMenu.dispatchModelAction({ type: 'select-model', modelId: 'gpt-6-astra' });
+    await nextTick();
+    await nextTick();
+
+    expect(modelPill.querySelector('.mp-name')?.textContent).toBe('GPT-6 Astra');
+    expect(modelPill.querySelector('.think-suffix')?.textContent).toBe(' · Max');
+
+    nativeMenu.closeMenu('dismiss');
+    await nextTick();
+
+    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra', 'max'));
+    expect(clientState.setThinking).not.toHaveBeenCalled();
+  });
+
+  it('commits an effort-only change through setThinking without switching the model', async () => {
+    const nativeMenu = await mountComposerWithNativeMenu();
+
+    host.querySelector<HTMLButtonElement>('.model-pill')!.click();
+    await nextTick();
+    await nextTick();
+
+    nativeMenu.dispatchModelAction({ type: 'select-effort', effort: 'low' });
+    nativeMenu.closeMenu('dismiss');
+    await nextTick();
+
+    await vi.waitFor(() => expect(clientState.setThinking).toHaveBeenCalledWith('low'));
+    expect(clientState.selectModel).not.toHaveBeenCalled();
   });
 
   it('reverts the outer pill preview without applying when the native menu is dismissed with Escape', async () => {
@@ -903,7 +953,7 @@ describe('Composer toolbar popup viewport clamping', () => {
 
     document.querySelector<HTMLElement>('.sheet-scrim')!.click();
     await nextTick();
-    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'));
+    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra', 'high'));
   });
 
   it('discards staged mobile sheet selections on Escape while focus remains on the model pill', async () => {
@@ -950,7 +1000,7 @@ describe('Composer toolbar popup viewport clamping', () => {
     await nextTick();
     window.dispatchEvent(new Event('resize'));
     await nextTick();
-    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'));
+    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra', 'high'));
   });
 
   it('centers the context ring card above the ring and clamps it within toolbar bounds', async () => {
