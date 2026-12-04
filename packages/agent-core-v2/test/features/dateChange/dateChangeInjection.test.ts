@@ -3,6 +3,7 @@ import { appendContext } from '../../agent/contextMemory/stubs';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
+import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -21,6 +22,7 @@ import {
   createTestAgent,
   hostEnvironmentServices,
   InMemoryWireRecordPersistence,
+  useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
 import { runWillBeginStepHooks } from '../../agent/loop/stubs';
@@ -77,10 +79,11 @@ describe('AgentDateChangeService', () => {
   let clock: TestHostClock;
   let loop: IAgentLoopService;
   let profile: IAgentLoopService;
+  const model = useTestkitModel();
 
   beforeEach(async () => {
     clock = testHostClock(INITIAL_INSTANT);
-    ctx = createTestAgent({ autoConfigure: false }, appService(IHostClock, clock));
+    ctx = createTestAgent({ autoConfigure: false, model: model() }, appService(IHostClock, clock));
     context = ctx.get(IAgentLoopService);
     loop = ctx.get(IAgentLoopService);
     profile = ctx.get(IAgentLoopService);
@@ -289,16 +292,16 @@ describe('AgentDateChangeService', () => {
       'You are a deterministic test agent.',
       ctx.get(ISessionContext).cwd,
     );
-    ctx.mockNextResponse({ type: 'text', text: 'first answer' });
+    model().script(say('first answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first turn' }] });
     await ctx.untilTurnEnd();
     await runWillBeginStepHooks(loop);
     expect(dateReminders(context)).toHaveLength(1);
 
-    ctx.expectCacheBreak('undo rewrites the history', { at: 'history' });
+    model().expectCacheBreak('undo rewrites the history', { at: 'history' });
     await ctx.get(IAgentConversationUndoService).undo(1);
     expect(dateReminders(context)).toHaveLength(1);
-    ctx.mockNextResponse({ type: 'text', text: 'replacement answer' });
+    model().script(say('replacement answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'replacement turn' }] });
     await ctx.untilTurnEnd();
 
@@ -313,16 +316,16 @@ describe('AgentDateChangeService', () => {
       'You are a deterministic test agent.',
       ctx.get(ISessionContext).cwd,
     );
-    ctx.mockNextResponse({ type: 'text', text: 'first answer' });
+    model().script(say('first answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first turn' }] });
     await ctx.untilTurnEnd();
     await runWillBeginStepHooks(loop);
     expect(dateReminders(context)).toHaveLength(1);
 
-    ctx.expectCacheBreak('undo rewrites the history', { at: 'history' });
+    model().expectCacheBreak('undo rewrites the history', { at: 'history' });
     await ctx.get(IAgentConversationUndoService).undo(1);
     expect(dateReminders(context)).toHaveLength(1);
-    ctx.mockNextResponse({ type: 'text', text: 'replacement answer' });
+    model().script(say('replacement answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'replacement turn' }] });
     await ctx.untilTurnEnd();
 

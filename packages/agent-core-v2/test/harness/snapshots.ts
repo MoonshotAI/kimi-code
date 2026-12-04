@@ -1,4 +1,5 @@
 import type { Message, ToolDescription as LLMTool } from '@moonshot-ai/core/llm/message';
+import type { FakeModel, RequestView, ViewMessage } from '@moonshot-ai/testkit/model';
 import { expect } from 'vitest';
 
 import { WIRE_PROTOCOL_VERSION } from '#/wire/migration/migration';
@@ -6,6 +7,8 @@ import { WIRE_PROTOCOL_VERSION } from '#/wire/migration/migration';
 const IS_EVENT_ARRAY = Symbol('isEventArray');
 const IS_GENERATE_INPUT_SNAPSHOT = Symbol('isGenerateInputSnapshot');
 const IS_GENERATE_INPUTS_SNAPSHOT = Symbol('isGenerateInputsSnapshot');
+const IS_MODEL_INPUT_SNAPSHOT = Symbol('isModelInputSnapshot');
+const IS_MODEL_INPUTS_SNAPSHOT = Symbol('isModelInputsSnapshot');
 
 export const DEFAULT_TEST_SYSTEM_PROMPT = 'You are a deterministic test agent.';
 
@@ -141,6 +144,47 @@ export function generateInputsSnapshot(
   };
 }
 
+export interface ModelInputSnapshot {
+  readonly [IS_MODEL_INPUT_SNAPSHOT]: true;
+  readonly input: RequestView;
+  readonly previous: RequestView | undefined;
+}
+
+export interface ModelInputsSnapshot {
+  readonly [IS_MODEL_INPUTS_SNAPSHOT]: true;
+  readonly inputs: readonly RequestView[];
+  readonly previous: RequestView | undefined;
+}
+
+const assertedModelRequests = new WeakMap<FakeModel, number>();
+
+export function lastModelInput(model: FakeModel): ModelInputSnapshot {
+  const views = model.requests().map((request) => request.view);
+  const asserted = assertedModelRequests.get(model) ?? 0;
+  const pendingCount = views.length - asserted;
+  if (pendingCount === 0) {
+    throw new Error('No unasserted model request. Call lastModelInput(model) after the model received a request.');
+  }
+  if (pendingCount > 1) {
+    throw new Error(
+      `Expected one unasserted model request, but ${String(pendingCount)} were received. ` +
+        'Call lastModelInput(model) after each request, or modelInputs(model) for several.',
+    );
+  }
+  assertedModelRequests.set(model, views.length);
+  return { [IS_MODEL_INPUT_SNAPSHOT]: true, input: views.at(-1)!, previous: views.at(-2) };
+}
+
+export function modelInputs(model: FakeModel): ModelInputsSnapshot {
+  const views = model.requests().map((request) => request.view);
+  const asserted = assertedModelRequests.get(model) ?? 0;
+  if (views.length === asserted) {
+    throw new Error('No unasserted model requests. Call modelInputs(model) after the model received requests.');
+  }
+  assertedModelRequests.set(model, views.length);
+  return { [IS_MODEL_INPUTS_SNAPSHOT]: true, inputs: views.slice(asserted), previous: views[asserted - 1] };
+}
+
 export function normalizeGenerateInput(input: GenerateCall): GenerateCall {
   return stripUndefined(input) as GenerateCall;
 }
@@ -217,11 +261,41 @@ expect.addSnapshotSerializer({
     return events
       .map((v) => {
         const prefix = v['type'] === '[rpc]' ? '[emit]' : '[wire]';
-        return `${prefix} ${String(v['event']).padEnd(maxEventLength, ' ')} ${stringifyCompact(v['args'])}`;
+        const event = String(v['event']);
+        return `${prefix} ${event.padEnd(maxEventLength, ' ')} ${stringifyCompact(maskTokenCounts(v['args'], tokenCountKeysOf(event)))}`;
       })
       .join('\n');
   },
 });
+
+const TOKEN_COUNT_KEYS: ReadonlySet<string> = new Set([
+  'inputOther',
+  'output',
+  'inputCacheRead',
+  'inputCacheCreation',
+  'cached_tokens',
+  'prompt_tokens',
+  'completion_tokens',
+  'total_tokens',
+  'contextTokens',
+]);
+
+const TOKEN_COUNTING_KEYS: ReadonlySet<string> = new Set([...TOKEN_COUNT_KEYS, 'tokens']);
+
+function tokenCountKeysOf(event: string): ReadonlySet<string> {
+  return event.startsWith('token_counting.') ? TOKEN_COUNTING_KEYS : TOKEN_COUNT_KEYS;
+}
+
+function maskTokenCounts(value: unknown, keys: ReadonlySet<string>): unknown {
+  if (Array.isArray(value)) return value.map((item) => maskTokenCounts(item, keys));
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, nested]) => [
+      key,
+      keys.has(key) && typeof nested === 'number' ? '<tokens>' : maskTokenCounts(nested, keys),
+    ]),
+  );
+}
 
 expect.addSnapshotSerializer({
   test(val) {
@@ -249,6 +323,85 @@ expect.addSnapshotSerializer({
       .join('\n\n');
   },
 });
+
+expect.addSnapshotSerializer({
+  test(val) {
+    return hasSnapshotSymbol(val, IS_MODEL_INPUT_SNAPSHOT);
+  },
+  serialize(val) {
+    const snapshot = val as ModelInputSnapshot;
+    return formatModelInput(snapshot.input, snapshot.previous);
+  },
+});
+
+expect.addSnapshotSerializer({
+  test(val) {
+    return hasSnapshotSymbol(val, IS_MODEL_INPUTS_SNAPSHOT);
+  },
+  serialize(val) {
+    const snapshot = val as ModelInputsSnapshot;
+    let previous = snapshot.previous;
+    return snapshot.inputs
+      .map((input, index) => {
+        const formatted = formatModelInput(input, previous);
+        previous = input;
+        return `call ${String(index + 1)}:\n${indentLines(formatted)}`;
+      })
+      .join('\n\n');
+  },
+});
+
+function formatModelInput(input: RequestView, previous: RequestView | undefined): string {
+  const lines: string[] = [];
+
+  if (previous === undefined || previous.system !== input.system) {
+    lines.push(`system: ${formatSystemPrompt(input.system)}`);
+  }
+
+  if (previous === undefined || !isDeepEqual(previous.tools, input.tools)) {
+    lines.push(`tools: ${input.tools.length === 0 ? '[]' : input.tools.map((tool) => tool.name).join(', ')}`);
+  }
+
+  lines.push('messages:');
+
+  const conversation = conversationOf(input);
+  const earlier = previous === undefined ? undefined : conversationOf(previous);
+  if (earlier !== undefined && firstDifference(earlier, conversation, earlier.length) === undefined) {
+    const added = conversation.slice(earlier.length);
+    lines.push('  <last>');
+    if (added.length > 0) lines.push(...formatViewMessages(added));
+    return lines.join('\n');
+  }
+
+  lines.push(...formatViewMessages(conversation));
+  return lines.join('\n');
+}
+
+function conversationOf(view: RequestView): readonly ViewMessage[] {
+  const first = view.messages.findIndex((message) => message.role !== 'system');
+  return first === -1 ? [] : view.messages.slice(first);
+}
+
+function formatViewMessages(messages: readonly ViewMessage[]): string[] {
+  if (messages.length === 0) return ['  []'];
+
+  return messages.map((message) => {
+    const role = message.role === 'tool' ? `tool[${message.callId ?? ''}]` : message.role;
+    const parts = [formatViewContent(message)];
+    if (message.calls.length > 0) {
+      parts.push(`calls ${message.calls.map((call) => `${call.id}:${call.name} ${formatToolCallArguments(call.arguments)}`).join(', ')}`);
+    }
+    return `  ${role}: ${parts.join('  ')}`;
+  });
+}
+
+function formatViewContent(message: ViewMessage): string {
+  const items = [
+    ...(message.reasoning === undefined || message.reasoning === '' ? [] : [`think ${JSON.stringify(message.reasoning)}`]),
+    ...message.parts.map((part) => (part.type === 'text' ? `text ${formatText(part.text)}` : stringifyCompact(part))),
+  ];
+  return items.length === 0 ? '[]' : items.join(' + ');
+}
 
 function formatGenerateInput(input: GenerateCall, previous: GenerateCall | undefined): string {
   const lines: string[] = [];

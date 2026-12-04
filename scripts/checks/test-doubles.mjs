@@ -69,7 +69,7 @@ export const LEGACY_DOUBLES = [
   },
   {
     id: 'engine-mock-provider',
-    instead: 'build the agent with testkitAgentFixtures() and script replies with model.script(...); a reply chosen from the request becomes a testkit step function. A unit test of the loop core that only needs a requester may keep createMockProviderRequester',
+    instead: 'build the agent with testkitAgentFixtures() and script replies with model.script(...); a reply chosen from the request becomes a testkit step function. A unit test of the loop core that only needs a requester uses testkitRequester(model) from the harness',
     applies: () => true,
     count: (text) => occurrences(text, /(?<![\w.$])(?:createMockProvider|withMockProvider|fetchBackedProvider|createScriptedGenerate)\(/g),
   },
