@@ -14,10 +14,14 @@ const traceFlag = `${log}.viz-tracing`;
 let tracing;
 
 if (control === 'no-frame-limit') app.commandLine.appendSwitch('disable-frame-rate-limit');
+if (control === 'no-gpu') app.commandLine.appendSwitch('disable-gpu');
 if (control !== 'original' && !existsSync(traceFlag)) {
   writeFileSync(traceFlag, '');
   tracing = recordCompositor();
 }
+
+app.on('gpu-info-update', () => record('gpu-info-update', { status: app.getGPUFeatureStatus() }));
+app.on('child-process-gone', (_event, details) => record('child-process-gone', { details }));
 
 function record(event, data) {
   appendFileSync(log, `${JSON.stringify({ event, time: Date.now(), pid: process.pid, ...data })}\n`);
@@ -26,7 +30,7 @@ function record(event, data) {
 async function recordCompositor() {
   try {
     await app.whenReady();
-    await contentTracing.startRecording({ categoryFilter: 'cc,viz,benchmark,devtools.timeline,disabled-by-default-cc.debug', traceOptions: 'record-until-full' });
+    await contentTracing.startRecording({ categoryFilter: 'cc,gpu,viz,benchmark,devtools.timeline,disabled-by-default-cc.debug,disabled-by-default-gpu.service', traceOptions: 'record-until-full' });
     record('compositor-trace-start', { control });
     return true;
   } catch (error) {

@@ -27,6 +27,10 @@ on:
         type: boolean
         default: false
         description: Compare normal frame pacing with no screenshot stream and unlimited pacing
+      gpu_controls:
+        type: boolean
+        default: false
+        description: Compare default renderer initialization with hardware acceleration disabled
 
 permissions:
   actions: read
@@ -94,7 +98,7 @@ jobs:
           ATTEMPTS: ${{ inputs.attempts }}
           E2E_ISSUE_110_RELOCATE_EARLY: ${{ matrix.round > inputs.early_after_round && '1' || '' }}
           E2E_HEADED: ${{ matrix.round > inputs.headed_after_round && '1' || '' }}
-          E2E_ISSUE_110_CONTROL: ${{ inputs.compositor_controls && (matrix.round <= 3 && 'traced-baseline' || (matrix.round <= 6 && 'no-screencast' || 'no-frame-limit')) || 'original' }}
+          E2E_ISSUE_110_CONTROL: ${{ inputs.gpu_controls && (matrix.round <= 4 && 'traced-baseline' || 'no-gpu') || inputs.compositor_controls && (matrix.round <= 3 && 'traced-baseline' || (matrix.round <= 6 && 'no-screencast' || 'no-frame-limit')) || 'original' }}
         run: |
           pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --shard="$SHARD/4" --list --reporter=list > "$RUNNER_TEMP/issue-110-cases.txt"
           awk '/^  \[desktop\] › / { if (count++ < 3) print } END { if (count < 3) exit 1 }' "$RUNNER_TEMP/issue-110-cases.txt" > "$RUNNER_TEMP/issue-110-selected.txt"
