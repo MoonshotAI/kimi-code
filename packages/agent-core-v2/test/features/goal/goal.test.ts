@@ -2095,24 +2095,26 @@ describe('goal pause classification on provider errors', () => {
   async function goalAfterFailedTurn(step?: Step) {
     const ctx = testAgent({ model: model(), autoConfigure: step !== undefined, ...singleAttemptAgentOptions() });
     try {
-      if (step !== undefined) ctx.configure();
+      if (step !== undefined) {
+        ctx.configure();
+        model().script(step);
+      }
       await ctx.restorePersisted();
       const goals = ctx.get(IAgentGoalService);
       await goals.createGoal({ objective: 'work' });
-      if (step === undefined) expect(ctx.get(IAgentLoopService).hasModel()).toBe(false);
-      else model().script(step);
+      const hasModel = ctx.get(IAgentLoopService).hasModel();
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'work' }] });
       await ctx.untilTurnEnd();
 
-      return goals.getGoal().goal;
+      return { goal: goals.getGoal().goal, hasModel };
     } finally {
       await ctx.dispose();
     }
   }
 
   it('pauses the goal on provider rate limits', async () => {
-    const goal = await goalAfterFailedTurn(httpError(429, { message: 'Rate limited', requestId: 'req-429' }));
+    const { goal } = await goalAfterFailedTurn(httpError(429, { message: 'Rate limited', requestId: 'req-429' }));
 
     expect(goal).toMatchObject({
       status: 'paused',
@@ -2121,7 +2123,7 @@ describe('goal pause classification on provider errors', () => {
   });
 
   it('pauses the goal on provider connection errors', async () => {
-    const goal = await goalAfterFailedTurn(networkError());
+    const { goal } = await goalAfterFailedTurn(networkError());
 
     expect(goal).toMatchObject({
       status: 'paused',
@@ -2130,7 +2132,7 @@ describe('goal pause classification on provider errors', () => {
   });
 
   it('pauses the goal on provider authentication errors', async () => {
-    const goal = await goalAfterFailedTurn(httpError(401, { message: 'Unauthorized', requestId: 'req-401' }));
+    const { goal } = await goalAfterFailedTurn(httpError(401, { message: 'Unauthorized', requestId: 'req-401' }));
 
     expect(goal).toMatchObject({
       status: 'paused',
@@ -2139,7 +2141,8 @@ describe('goal pause classification on provider errors', () => {
   });
 
   it('pauses the goal on model configuration errors', async () => {
-    const goal = await goalAfterFailedTurn();
+    const { goal, hasModel } = await goalAfterFailedTurn();
+    expect(hasModel).toBe(false);
     expect(model().requests()).toHaveLength(0);
 
     expect(goal).toMatchObject({
@@ -2149,7 +2152,7 @@ describe('goal pause classification on provider errors', () => {
   });
 
   it('pauses the goal on provider safety policy blocks', async () => {
-    const goal = await goalAfterFailedTurn(finishWith('filtered', say('filtered')));
+    const { goal } = await goalAfterFailedTurn(finishWith('filtered', say('filtered')));
 
     expect(goal).toMatchObject({
       status: 'paused',
