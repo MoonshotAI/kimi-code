@@ -14,13 +14,13 @@ import {
   ChangeNotifierSnapshotEvent,
   changeNotifierSnapshotKey,
 } from '#/agent/changeNotifier/changeNotifierOps';
-import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextEvents';
+import { ContextAppendMessage, ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextEvents';
 import { isUndoAnchorTurnPrompt } from '#/agent/undo/turnUndo';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { turnKey, type TurnPrompt } from '#/agent/loop/turnOps';
+import { turnKey, TurnPrompt } from '#/agent/loop/turnOps';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { planKey } from '#/features/plan/planOps';
 import { IAgentTaskService } from '#/agent/task/task';
@@ -1293,18 +1293,35 @@ function legacyWireFold(records: readonly WireRecord[]): {
 describe('AgentLoopService disposing hold guard', () => {
   it('rejects undo and manual compaction once loop close begins during startup', async () => {
     const mcpReady = deferred();
+    const mcpWaitStarted = deferred();
     const ctx = createTestAgent(
+      { autoStart: false },
       sessionService(ISessionMcpHandle, {
         _serviceBrand: undefined,
-        ready: mcpReady.promise,
+        get ready() {
+          mcpWaitStarted.resolve();
+          return mcpReady.promise;
+        },
         connectionManager: new McpConnectionManager(),
         isBaselineServer: () => true,
       }),
     );
     const loop = ctx.get(IAgentLoopService);
-    await ctx.restorePersisted();
-    ctx.appendTurnExchange('kept', 'answer');
+    await ctx.dispatcher.restore();
+    await ctx.dispatcher.dispatch(new TurnPrompt({
+      agentId: 'main',
+      input: [{ type: 'text', text: 'kept' }],
+      origin: { kind: 'user' },
+      trigger: 'normal',
+    }));
+    for (const message of [
+      { role: 'user', content: [{ type: 'text', text: 'kept' }], origin: { kind: 'user' } },
+      { role: 'assistant', content: [{ type: 'text', text: 'answer' }], toolCalls: [] },
+    ] satisfies ContextMessage[]) {
+      await ctx.dispatcher.dispatch(new ContextAppendMessage({ agentId: 'main', message }));
+    }
     const starting = loop.start();
+    await mcpWaitStarted.promise;
     const closing = loop.close();
     try {
       expect(() => loop.tryAcquireHold('quiescence')).toThrow(/disposed/i);

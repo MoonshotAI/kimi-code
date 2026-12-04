@@ -74,6 +74,8 @@ KAP 场景把配置交给 `scenarioFixtures({ mcpServers: { docs: fakeMcpServer(
 | 测试侧决定何时放行一段自己的代码 | `const ready = gate()`，工作方等待 `ready.wait()`，控制方调用 `ready.open()` |
 | 已发起的模型请求到达指定输出位置 | 用 `model.hold(name).reached()` 确认模型到达命名挂起点。要证明客户端已收到输出，再读取对应的 SDK 流事件或 WebSocket 帧 |
 | 某状态只有查询接口 | `until(label, check, { timeoutMs })` 会轮询，回调返回 `undefined`、`null` 或 `false` 代表继续等待。超时信息含标签及最后的值或错误 |
+| 用假时钟测超时边界，要先确认被测代码已经安排了那个定时器 | `const armed = nextTimeout(3_000)`（`@moonshot-ai/testkit/vitest/timers`）在触发被测代码之前调用，等 `armed` 之后再 `vi.advanceTimersByTimeAsync`。它在被测代码调用延时正好为 3000 毫秒的 `setTimeout` 时兑现，不推进时钟；`vi.waitFor` 和 `expect.poll` 在假时钟下每次检查都会把时钟推进一个间隔，用它们等定时器会让边界偏移。被测代码只经过 mock 的 promise 就到达定时器时不需要它，`vi.advanceTimersByTimeAsync` 会先跑完这些微任务。同一时间只能有一个 `nextTimeout` 或 `holdTimeout` 在等，第二个会直接报错；测试结束时还没等到，也会把 `setTimeout` 还原 |
+| 被测代码有一个超时，但测试还要发真实的 HTTP 请求（`fetch`） | `const deadline = holdTimeout(3_000)`，触发被测代码后等 `deadline.scheduled`，再调用 `deadline.fire()` 让这个超时立即发生；其余定时器照常走真实时间。不要在这种测试里全局假 `setTimeout`：Node 自带的 undici 有一个模块级的定时器，在假时钟期间被创建后，换回真时钟就再也不触发，同一文件后面的 keep-alive 连接关不掉，`server.close()` 会一直等。要连 `Date` 一起控制时，只假 `Date`（`vi.useFakeTimers({ toFake: ['Date'] })`）配合 `vi.setSystemTime` |
 
 测取消时，先等脚本进入、请求到达挂起点或客户端收到帧，再发取消操作。这样测试断言的是一个可观察的先后顺序，慢机器上也有相同含义。[生成回复时取消与流中插话](../../../tests/scenarios/conversation.test.ts) · [等待夹具](../src/fixtures/wait.ts)
 

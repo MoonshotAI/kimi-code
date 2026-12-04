@@ -119,6 +119,7 @@ describe('runUpdateDownloadCommand', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -202,9 +203,14 @@ describe('runUpdateDownloadCommand', () => {
       .mockResolvedValueOnce(false)
       .mockResolvedValueOnce(true);
     vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-    await expect(runUpdateDownloadCommand('0.7.0', true)).resolves.toBe(0);
-    expect(mocks.stageNativeUpdate).not.toHaveBeenCalled();
+    vi.useFakeTimers();
+    const result = runUpdateDownloadCommand('0.7.0', true);
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(mocks.promoteStagedUpdateToManual).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
     expect(mocks.promoteStagedUpdateToManual).toHaveBeenCalledTimes(2);
+    await expect(result).resolves.toBe(0);
+    expect(mocks.stageNativeUpdate).not.toHaveBeenCalled();
   });
 
   it('waits instead of adopting when the recorded payload fails the checksum', async () => {
@@ -213,9 +219,14 @@ describe('runUpdateDownloadCommand', () => {
     mocks.readStagedNativeUpdate.mockResolvedValue({ version: '0.7.0', channel: 'latest', sha256: STAGED_HASH });
     mocks.hashFileSha256.mockResolvedValueOnce('corrupt').mockResolvedValue(STAGED_HASH);
     vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-    await expect(runUpdateDownloadCommand('0.7.0')).resolves.toBe(0);
-    expect(mocks.stageNativeUpdate).not.toHaveBeenCalled();
+    vi.useFakeTimers();
+    const result = runUpdateDownloadCommand('0.7.0');
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(mocks.hashFileSha256).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
     expect(mocks.hashFileSha256).toHaveBeenCalledTimes(2);
+    await expect(result).resolves.toBe(0);
+    expect(mocks.stageNativeUpdate).not.toHaveBeenCalled();
   });
 
   it('takes over when the holder dies leaving a corrupt stage behind', async () => {

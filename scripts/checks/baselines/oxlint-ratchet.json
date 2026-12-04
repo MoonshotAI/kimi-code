@@ -1107,7 +1107,6 @@
     "packages/agent-core-v2/test/agent/undo/undo.test.ts": 2,
     "packages/agent-core-v2/test/app/capability/capabilityService.test.ts": 1,
     "packages/agent-core-v2/test/app/capability/kimiCu.test.ts": 3,
-    "packages/agent-core-v2/test/app/llmProtocol/errors.test.ts": 3,
     "packages/agent-core-v2/test/app/model/model.test.ts": 2,
     "packages/agent-core-v2/test/app/telemetry/events.test.ts": 1,
     "packages/agent-core-v2/test/environment/architectureBoundaries.test.ts": 1,
