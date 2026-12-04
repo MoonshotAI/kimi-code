@@ -9,7 +9,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   flushTelemetry,
-  flushTelemetrySync,
   initializeTelemetry,
   setTelemetryEnabled,
   setTelemetryModel,
@@ -1045,21 +1044,15 @@ describe('telemetry bootstrap', () => {
   it('disables the singleton without attaching a sink when opted out', async () => {
     const fetchImpl = vi.fn(async () => new Response('', { status: 200 }));
     vi.stubGlobal('fetch', fetchImpl);
-    const saved = process.env['KIMI_DISABLE_TELEMETRY'];
-    try {
-      process.env['KIMI_DISABLE_TELEMETRY'] = 'true';
-      initializeTelemetry({
-        homeDir: await tempHome(),
-        deviceId: 'dev',
-        appName: 'kimi-code-cli',
-        version: '1.2.3',
-      });
-      track('dropped');
-      await shutdownTelemetry();
-    } finally {
-      if (saved === undefined) delete process.env['KIMI_DISABLE_TELEMETRY'];
-      else process.env['KIMI_DISABLE_TELEMETRY'] = saved;
-    }
+    vi.stubEnv('KIMI_DISABLE_TELEMETRY', 'true');
+    initializeTelemetry({
+      homeDir: await tempHome(),
+      deviceId: 'dev',
+      appName: 'kimi-code-cli',
+      version: '1.2.3',
+    });
+    track('dropped');
+    await shutdownTelemetry();
 
     expect(fetchImpl).not.toHaveBeenCalled();
   });
@@ -1256,7 +1249,7 @@ describe('telemetry bootstrap', () => {
     });
     track('sync_flush');
 
-    flushTelemetrySync();
+    getDefaultTelemetryClient().flushSync();
 
     const telemetryDir = join(homeDir, 'telemetry');
     const file = readFileSync(join(telemetryDir, readdirOne(telemetryDir)), 'utf-8');
@@ -1275,7 +1268,7 @@ describe('telemetry bootstrap', () => {
     });
 
     vi.advanceTimersByTime(1_500);
-    flushTelemetrySync();
+    getDefaultTelemetryClient().flushSync();
 
     const telemetryDir = join(homeDir, 'telemetry');
     const file = readFileSync(join(telemetryDir, readdirOne(telemetryDir)), 'utf-8');

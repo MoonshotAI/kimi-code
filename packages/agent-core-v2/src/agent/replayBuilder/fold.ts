@@ -15,7 +15,7 @@ import type {
   GoalStatus,
 } from '#/features/goal/types';
 import { createToolMessage } from '@moonshot-ai/core/llm/message';
-import { estimateTokens, estimateTokensForMessages } from '#/session/tokenCounting/tokens';
+import { estimateTokens, estimateTokensForMessages } from '#/features/tokenCounting/session/tokens';
 import {
   isNewerWireVersion,
   migrateV1_4ToV1_5,
@@ -364,6 +364,7 @@ class WireReplayFoldState {
           name: event.name,
           arguments:
             event.argsRaw ?? (event.args === undefined ? null : JSON.stringify(event.args)),
+          ...(event.argumentsError === undefined ? {} : { argumentsError: event.argumentsError }),
           extras: event.extras,
         };
         const placed = this.openCallIndexes.get(event.stepUuid);

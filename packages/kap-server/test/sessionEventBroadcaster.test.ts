@@ -77,7 +77,7 @@ import {
   type BroadcastTarget,
   SessionEventBroadcaster,
 } from '../src/transport/ws/v1/sessionEventBroadcaster';
-import { USAGE_FRAME_INTERVAL_MS } from '../src/transport/ws/v1/sessionAgentFeed';
+import { CONTEXT_FRAME_INTERVAL_MS } from '../src/transport/ws/v1/sessionAgentFeed';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
 
 type FakeBusEvent = { type: string };
@@ -570,6 +570,7 @@ function makeCore(
             visibility: sessions.get(sessionId)?.visibility,
           }),
           listRecent: async () => ({ items: [] }),
+          count: async () => 3,
         };
       }
       if (token === IProjectAliases) {
@@ -2724,7 +2725,7 @@ describe('SessionEventBroadcaster', () => {
       state.setContextTokens(200);
       await settle();
       state.setContextTokens(300);
-      await settle(USAGE_FRAME_INTERVAL_MS + 50);
+      await settle(CONTEXT_FRAME_INTERVAL_MS + 50);
 
       expect(stateFramesOf(view).slice(subscribed)).toEqual([
         expect.objectContaining({ type: 'context', context_tokens: 300, max_context_tokens: 1000 }),

@@ -9,7 +9,7 @@ import type { PermissionApprovalResultRecord } from '#/agent/permissionRules/per
 import type { PermissionData, PermissionMode } from '#/agent/permissionPolicy/types';
 import type { PlanData } from '#/features/plan/plan';
 import type { ToolInfo } from '#/tool/toolContract';
-import type { UsageStatus } from '#/agent/usage/usage';
+import type { UsageStatus } from '#/features/usage/agent/usage';
 import type { SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 
 export type JsonPrimitive = string | number | boolean | null;

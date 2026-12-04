@@ -13,17 +13,13 @@ import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { ISessionIndexMirror, type SessionSummary } from './sessionIndex';
 import { markSessionDirty } from './sessionIndexDirtyJournal';
 import {
+  SESSION_COLLECTION,
   SESSION_INDEX_MANIFEST,
-  addSessionCounts,
-  recencyColumn,
-  sessionCollection,
-  sessionCountersCollection,
-  withRecencyField,
-  type SessionProjectCounts,
+  SESSION_INDEX_SCHEMA_VERSION,
 } from './sessionIndexModel';
 
 const FLUSH_INTERVAL_MS = 100;
-const FLUSH_BATCH_SIZE = 500;
+const FLUSH_BATCH_SIZE = 200;
 const MAX_PENDING = 10_000;
 const MAX_CONSECUTIVE_FAILURES = 5;
 
@@ -133,53 +129,18 @@ export class SessionIndexMirror extends Disposable implements ISessionIndexMirro
     if (chunk.length === 0) return;
     try {
       const manifest = await this.queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
-      if (manifest === undefined) {
+      if (manifest === undefined || manifest.schemaVersion !== SESSION_INDEX_SCHEMA_VERSION) {
         this.consecutiveFailures += 1;
         return;
       }
-      const collection = sessionCollection(manifest.seq);
-      const counters = sessionCountersCollection(manifest.seq);
-      const ids = chunk.map(([id]) => id);
-      const olds = await this.queryStore.getMany<SessionSummary>(collection, ids);
-
-      const deltas = new Map<string, { active: number; archived: number }>();
-      const bump = (workspaceId: string, field: 'active' | 'archived', by: number): void => {
-        const entry = deltas.get(workspaceId) ?? { active: 0, archived: 0 };
-        entry[field] += by;
-        deltas.set(workspaceId, entry);
-      };
-      for (const [id, summary] of chunk) {
-        const old = olds.get(id);
-        if (old === undefined) {
-          bump(summary.workspaceId, summary.archived ? 'archived' : 'active', 1);
-        } else if (old.workspaceId !== summary.workspaceId) {
-          bump(old.workspaceId, old.archived ? 'archived' : 'active', -1);
-          bump(summary.workspaceId, summary.archived ? 'archived' : 'active', 1);
-        } else if (old.archived !== summary.archived) {
-          bump(summary.workspaceId, old.archived ? 'archived' : 'active', -1);
-          bump(summary.workspaceId, summary.archived ? 'archived' : 'active', 1);
-        }
-      }
-
-      const current = await this.queryStore.getMany<SessionProjectCounts>(counters, [
-        ...deltas.keys(),
-      ]);
-      const ops = [
-        ...chunk.map(([id, summary]) => ({
+      await this.queryStore.batch(
+        chunk.map(([id, summary]) => ({
           kind: 'put' as const,
-          collection,
+          collection: SESSION_COLLECTION,
           key: id,
-          value: withRecencyField(manifest.seq, summary),
-          columns: { [recencyColumn(manifest.seq)]: summary.updatedAt },
+          value: summary,
         })),
-        ...[...deltas.entries()].map(([workspaceId, delta]) => ({
-          kind: 'put' as const,
-          collection: counters,
-          key: workspaceId,
-          value: addSessionCounts(current.get(workspaceId), delta),
-        })),
-      ];
-      await this.queryStore.batch(ops);
+      );
       for (const [id, summary] of chunk) {
         if (this.pendingMap.get(id) === summary) this.pendingMap.delete(id);
       }

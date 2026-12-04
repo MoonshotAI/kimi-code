@@ -90,8 +90,6 @@ export function createLeadingSlashCommandDecorations(
   });
 }
 
-export const leadingSlashCommandDecorations = createLeadingSlashCommandDecorations();
-
 export function createAttachmentErrorDecorations(
   lookupEntry: (attId: string) => AttachmentEntry | undefined,
 ): Plugin {

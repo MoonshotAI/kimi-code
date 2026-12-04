@@ -22,5 +22,5 @@ import '#/agent/toolPolicy/configSection';
 import '#/agent/permissionMode/configSection';
 import '#/app/update/configSection';
 import '#/app/auth/configSection';
-import '#/agent/tokenCounting/configSection';
+import '#/features/tokenCounting/agent/configSection';
 import '#/agent/media/configSection';

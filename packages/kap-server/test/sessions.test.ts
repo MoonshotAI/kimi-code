@@ -4390,7 +4390,7 @@ describe('server-v2 /api/v1/sessions status context window', () => {
   });
 });
 
-describe('server-v2 /api/v1/sessions (minidb read model)', () => {
+describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
   let server: RunningServer | undefined;
   let home: string | undefined;
   let base: string;
@@ -4413,7 +4413,7 @@ describe('server-v2 /api/v1/sessions (minidb read model)', () => {
   ].join('\n');
 
   beforeAll(async () => {
-    process.env[READ_MODEL_ENV] = '1';
+    vi.stubEnv(READ_MODEL_ENV, '1');
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-sessions-rm-'));
     await writeFile(join(home, 'config.toml'), READ_MODEL_CONFIG, 'utf8');
     server = await startServer({
@@ -4427,8 +4427,11 @@ describe('server-v2 /api/v1/sessions (minidb read model)', () => {
     base = `http://127.0.0.1:${server.port}`;
   });
 
+  beforeEach(() => {
+    vi.stubEnv(READ_MODEL_ENV, '1');
+  });
+
   afterAll(async () => {
-    process.env[READ_MODEL_ENV] = 'false';
     if (server !== undefined) {
       await server.close();
       server = undefined;
@@ -4513,8 +4516,8 @@ describe('server-v2 /api/v1/sessions (minidb read model)', () => {
   it('serves session routes from the authoritative store when the read model cannot open', async () => {
     await (server as RunningServer).close();
     server = undefined;
-    await rm(join(home as string, 'cache', 'query-store'), { recursive: true, force: true });
-    await writeFile(join(home as string, 'cache', 'query-store'), 'sabotage', 'utf8');
+    await rm(join(home as string, 'cache', 'session-index-v1.sqlite'), { recursive: true, force: true });
+    await mkdir(join(home as string, 'cache', 'session-index-v1.sqlite'), { recursive: true });
 
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,

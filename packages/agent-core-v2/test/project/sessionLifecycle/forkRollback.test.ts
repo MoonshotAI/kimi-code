@@ -13,7 +13,7 @@ import { IProjectService } from '#/app/project/project';
 import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { drainAppendLogRetirements } from '#/persistence/backends/node-fs/appendLogStore';
-import { drainQueryStoreDisposals } from '#/persistence/backends/minidb/miniDbQueryStore';
+import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';

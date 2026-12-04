@@ -137,8 +137,8 @@ beforeEach(() => {
   mocks.stat.mockResolvedValue({ isFile: () => true });
   mocks.dataUrl.mockReset();
   mocks.dataUrl.mockReturnValue('error-url');
-  delete process.env['KIMI_SERVER_URL'];
-  delete process.env['KIMI_RENDERER_DEV_URL'];
+  vi.stubEnv('KIMI_SERVER_URL', undefined);
+  vi.stubEnv('KIMI_RENDERER_DEV_URL', undefined);
   vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
 });
@@ -435,7 +435,7 @@ describe('connect', () => {
 
   it('connects to an external server (KIMI_SERVER_URL) without starting the embedded one', async () => {
     const { connect } = await importConnect();
-    process.env['KIMI_SERVER_URL'] = 'http://127.0.0.1:58627';
+    vi.stubEnv('KIMI_SERVER_URL', 'http://127.0.0.1:58627');
     const win = fakeWindow();
 
     await connect(win as unknown as MainWindow);
@@ -450,7 +450,7 @@ describe('connect', () => {
 
   it('awaits the probe before reading the external server token', async () => {
     const { connect } = await importConnect();
-    process.env['KIMI_SERVER_URL'] = 'http://127.0.0.1:58627';
+    vi.stubEnv('KIMI_SERVER_URL', 'http://127.0.0.1:58627');
     mocks.readFileSync.mockReturnValue('tok\n');
 
     await connect(fakeWindow() as unknown as MainWindow);
@@ -504,7 +504,7 @@ describe('connect', () => {
 
   it('does not track a renderer result in external-server mode', async () => {
     const { connect } = await importConnect();
-    process.env['KIMI_SERVER_URL'] = 'http://127.0.0.1:58627';
+    vi.stubEnv('KIMI_SERVER_URL', 'http://127.0.0.1:58627');
     const win = fakeWindow();
 
     await connect(win as unknown as MainWindow);

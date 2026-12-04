@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeLeadingSlashCommand, buildSlashItems, filterCommandMatches, filterCommands, formatSkillSourceLabel, hasMultipleSkillWorkspaces, matchRanges, matchSlashItem, skillCommandArgs, skillDirectoryName, skillIdentity, skillRefMatches, skillSourceKind, stripSkillPrefix, type SlashCommand } from '../src/lib/slashCommands';
+import { analyzeLeadingSlashCommand, buildSlashItems, filterCommandMatches, formatSkillSourceLabel, hasMultipleSkillWorkspaces, matchRanges, matchSlashItem, skillCommandArgs, skillDirectoryName, skillIdentity, skillRefMatches, skillSourceKind, stripSkillPrefix, type SlashCommand } from '../src/lib/slashCommands';
 import { replaceWithSourceMap } from '../src/lib/sourceMappedText';
 
 const passThrough = (item: SlashCommand): string => item.desc;
@@ -116,14 +116,14 @@ describe('analyzeLeadingSlashCommand', () => {
   });
 });
 
-describe('filterCommands', () => {
+describe('filterCommandMatches selection and ranking', () => {
   it('returns everything for an empty or bare-slash query', () => {
-    expect(filterCommands('', zhItems, passThrough)).toHaveLength(zhItems.length);
-    expect(filterCommands('/', zhItems, passThrough)).toHaveLength(zhItems.length);
+    expect(filterCommandMatches('', zhItems, passThrough)).toHaveLength(zhItems.length);
+    expect(filterCommandMatches('/', zhItems, passThrough)).toHaveLength(zhItems.length);
   });
 
   it('ranks an exact name match before a name substring match', () => {
-    const names = filterCommands('goal', zhItems, passThrough).map((i) => i.name);
+    const names = filterCommandMatches('goal', zhItems, passThrough).map((m) => m.item.name);
     expect(names[0]).toBe('/goal');
     expect(names).toContain('/write-goal');
   });
@@ -133,37 +133,37 @@ describe('filterCommands', () => {
       { name: '/skill:preview-tools', desc: 'Preview tools', isSkill: true },
       { name: '/preview', desc: 'Preview the result' },
     ];
-    expect(filterCommands('preview', items, passThrough)[0]?.name).toBe('/preview');
+    expect(filterCommandMatches('preview', items, passThrough)[0]?.item.name).toBe('/preview');
   });
 
   it('is case-insensitive', () => {
-    expect(filterCommands('GOAL', zhItems, passThrough)[0]?.name).toBe('/goal');
+    expect(filterCommandMatches('GOAL', zhItems, passThrough)[0]?.item.name).toBe('/goal');
   });
 
   it('matches against the resolved description text', () => {
-    const names = filterCommands('会话', zhItems, passThrough).map((i) => i.name);
+    const names = filterCommandMatches('会话', zhItems, passThrough).map((m) => m.item.name);
     expect(names).toContain('/new');
     expect(names).toContain('/clear');
     expect(names).not.toContain('/goal');
   });
 
   it('matches full pinyin syllables of the description', () => {
-    const names = filterCommands('xinhuihua', zhItems, passThrough).map((i) => i.name);
+    const names = filterCommandMatches('xinhuihua', zhItems, passThrough).map((m) => m.item.name);
     expect(names[0]).toBe('/new');
   });
 
   it('matches pinyin initials of the description', () => {
-    const names = filterCommands('xhh', zhItems, passThrough).map((i) => i.name);
+    const names = filterCommandMatches('xhh', zhItems, passThrough).map((m) => m.item.name);
     expect(names[0]).toBe('/new');
   });
 
   it('returns nothing when nothing matches', () => {
-    expect(filterCommands('zzzzzz', zhItems, passThrough)).toEqual([]);
+    expect(filterCommandMatches('zzzzzz', zhItems, passThrough)).toEqual([]);
   });
 
   it('defaults to the raw desc when no resolver is given', () => {
     const skills = buildSlashItems([{ name: 'lark-base', description: '飞书多维表格操作' }]);
-    const names = filterCommands('duoweibiaoge', skills).map((i) => i.name);
+    const names = filterCommandMatches('duoweibiaoge', skills).map((m) => m.item.name);
     expect(names).toContain('/skill:lark-base');
   });
 });
@@ -183,8 +183,8 @@ describe('skill grouping', () => {
       '/skill:lark-vc',
     ];
 
-    expect(filterCommands('/', items, passThrough).map((item) => item.name)).toEqual(expected);
-    expect(filterCommands('la', items, passThrough).map((item) => item.name)).toEqual(expected);
+    expect(filterCommandMatches('/', items, passThrough).map((m) => m.item.name)).toEqual(expected);
+    expect(filterCommandMatches('la', items, passThrough).map((m) => m.item.name)).toEqual(expected);
   });
 });
 

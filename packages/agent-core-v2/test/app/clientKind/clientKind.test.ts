@@ -12,6 +12,8 @@ import {
   parseVisibility,
   resolveKapClientKind,
   visibilityClientKind,
+  visibilityFromMask,
+  visibilityMask,
   type ClientKind,
 } from '#/app/clientKind/clientKind';
 
@@ -96,6 +98,11 @@ describe('parseClientKind / parseVisibility', () => {
 
   it('filters and dedupes visibility entries to view kinds only', () => {
     expect(parseVisibility(['cli', 'desktop', 'cli/web', 'cli/rc', 'cli', 'unknown'])).toEqual(['cli', 'desktop']);
+    expect(visibilityFromMask(visibilityMask(undefined))).toBeUndefined();
+    expect(visibilityFromMask(visibilityMask([]))).toBeUndefined();
+    expect(visibilityMask(['cli', 'desktop'])).toBe(3);
+    expect(visibilityFromMask(3)).toEqual(['desktop', 'cli']);
+    expect(visibilityFromMask(visibilityMask(['acp']))).toEqual(['acp']);
   });
 
   it('falls back to unrestricted visibility for non-arrays and empty results', () => {

@@ -83,7 +83,7 @@ import type {
   TurnStepInterruptedPayload,
   TurnStepRetryingPayload,
 } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
-import type { UsageRecord } from '@moonshot-ai/agent-core-v2/agent/usage/usageOps';
+import type { UsageRecord } from '@moonshot-ai/agent-core-v2/features/usage/agent/usageOps';
 import type {
   ConfigUpdate,
   ProfileBind,

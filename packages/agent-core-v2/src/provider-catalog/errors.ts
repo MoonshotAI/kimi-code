@@ -1,14 +1,10 @@
 import { Error2, type Error2Options } from '#/_base/errors/errors';
 import { isAbortError } from '@moonshot-ai/core/llm/protocol/errors';
 import {
-  appendThinkingEffortConfigHint,
   isContextOverflowStatusError,
   isImageFormatStatusError,
-  isProviderOverloadStatusError,
   isRequestStructureStatusError,
   isRequestTooLargeStatusError,
-  isToolExchangeAdjacencyStatusError,
-  isTransientHttpStatus,
 } from '@moonshot-ai/core/llm/protocol/rules/status';
 import {
   llmStatusErrorMessage,
@@ -305,30 +301,6 @@ export function createAbortError(): DOMException {
   return new DOMException('The operation was aborted.', 'AbortError');
 }
 
-export function throwIfAbortError(error: unknown): void {
-  if (isAbortError(error)) {
-    throw createAbortError();
-  }
-}
-
-const IMAGE_FORMAT_PROVIDER_MESSAGE_PATTERNS = [
-  /unsupported media type for base64 image/,
-  /invalid data url for image/,
-] as const;
-
-export function isImageFormatError(error: unknown): boolean {
-  if (error instanceof APIStatusError) {
-    if (error instanceof APIContextOverflowError) return false;
-    if (error instanceof APIRequestTooLargeError) return false;
-    return error.statusCode !== undefined && isImageFormatStatusError(error.statusCode, error.message);
-  }
-  if (error instanceof ChatProviderError) {
-    const lowerMessage = error.message.toLowerCase();
-    return IMAGE_FORMAT_PROVIDER_MESSAGE_PATTERNS.some((pattern) => pattern.test(lowerMessage));
-  }
-  return false;
-}
-
 export function isRetryableGenerateError(error: unknown): boolean {
   if (isLlmErrorMessage(error)) {
     return error.kind !== 'abort' && error.kind !== 'syntax' && error.retryable;
@@ -364,35 +336,6 @@ export function isContextOverflowErrorCode(code: string | null | undefined): boo
   return code === 'context_length_exceeded';
 }
 
-export function normalizeAPIStatusError(
-  statusCode: number,
-  message: string,
-  requestId?: string | null,
-  retryAfterMs?: number | null,
-  diagnostics?: LlmErrorDiagnostics,
-): APIStatusError {
-  if (statusCode === 429) {
-    return new APIProviderRateLimitError(message, requestId, retryAfterMs, diagnostics);
-  }
-  if (isContextOverflowStatusError(statusCode, message)) {
-    return new APIContextOverflowError(statusCode, message, requestId, retryAfterMs, diagnostics);
-  }
-  if (isRequestTooLargeStatusError(statusCode, message)) {
-    return new APIRequestTooLargeError(statusCode, message, requestId, retryAfterMs, diagnostics);
-  }
-  if (isProviderOverloadStatusError(statusCode, message)) {
-    return new APIProviderOverloadedError(statusCode, message, requestId, retryAfterMs, diagnostics);
-  }
-  return new APIStatusError(
-    statusCode,
-    appendThinkingEffortConfigHint(statusCode, message),
-    isTransientHttpStatus(statusCode),
-    requestId,
-    retryAfterMs,
-    diagnostics,
-  );
-}
-
 export function parseTraceId(headers: unknown): string | null {
   const raw =
     headers !== null &&
@@ -410,24 +353,6 @@ export function traceIdFromHeadersRecord(headers: Record<string, string> | null)
     if (key.toLowerCase() === 'x-trace-id' && value.length > 0) return value;
   }
   return null;
-}
-
-export function isToolExchangeAdjacencyError(error: unknown): boolean {
-  if (!(error instanceof APIStatusError)) return false;
-  if (error instanceof APIContextOverflowError) return false;
-  return (
-    error.statusCode !== undefined &&
-    isToolExchangeAdjacencyStatusError(error.statusCode, error.message)
-  );
-}
-
-export function isRecoverableRequestStructureError(error: unknown): boolean {
-  if (!(error instanceof APIStatusError)) return false;
-  if (error instanceof APIContextOverflowError) return false;
-  return (
-    error.statusCode !== undefined &&
-    isRequestStructureStatusError(error.statusCode, error.message)
-  );
 }
 
 export function isProviderRateLimitError(error: unknown): boolean {
@@ -665,7 +590,6 @@ export function errorFromLlmMessage(
         diagnostics,
         false,
       );
-    case 'invalid_tool_arguments':
     case 'provider':
       return new ChatProviderError(
         error.message,

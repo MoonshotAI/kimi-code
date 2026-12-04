@@ -34,7 +34,6 @@ import {
 } from './agentState';
 
 export const CONTEXT_FRAME_INTERVAL_MS = 250;
-export const USAGE_FRAME_INTERVAL_MS = CONTEXT_FRAME_INTERVAL_MS;
 
 const TURN_EVENT_TYPES = ['turn.started', 'step.started', 'turn.resumed', 'turn.ended'] as const;
 
