@@ -1617,6 +1617,7 @@ const VOLATILE_SIGNAL_TYPES = [
   'thinking.delta',
   'tool.call.delta',
   'tool.progress',
+  'tool.updated',
   'shell.output',
   'shell.started',
   'shell.completed',

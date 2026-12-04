@@ -54,6 +54,7 @@ import type {
   ToolCallStartedPayload,
   ToolProgressPayload,
   ToolResultEventPayload,
+  ToolUpdatedPayload,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import type { TurnEndReason } from '@moonshot-ai/agent-core-v2/contract';
 import type { CompactionResult } from '@moonshot-ai/agent-core-v2/contract';
@@ -966,6 +967,23 @@ export const toolProgressEventSchema = z.object({
   update: toolUpdateSchema,
 }) satisfies z.ZodType<ToolProgressPayload>;
 
+export const toolUpdatedEventSchema = z.object({
+  type: z.literal('tool.updated'),
+  agentId: z.string(),
+  turnId: z.number(),
+  toolCallId: z.string(),
+  taskId: z.string(),
+  status: z.enum(['running', 'stopping', 'success', 'failed', 'aborted']),
+  detached: z.boolean(),
+  fields: z.record(z.string(), z.unknown()),
+  output: z
+    .object({
+      offset: z.number(),
+      text: z.string(),
+    })
+    .optional(),
+}) satisfies z.ZodType<ToolUpdatedPayload>;
+
 export const shellOutputEventSchema = z.object({
   type: z.literal('shell.output'),
   agentId: z.string(),
@@ -1188,6 +1206,7 @@ export const agentEventSchema = z.discriminatedUnion('type', [
   toolCallDeltaEventSchema,
   toolCallStartedEventSchema,
   toolProgressEventSchema,
+  toolUpdatedEventSchema,
   shellOutputEventSchema,
   shellStartedEventSchema,
   shellCompletedEventSchema,
