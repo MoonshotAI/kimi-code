@@ -24,6 +24,7 @@ export interface CreateAgentOptions {
   readonly environmentCwd?: string;
   readonly forkedFrom?: string;
   readonly labels?: Readonly<Record<string, string>>;
+  readonly refreshActiveTools?: boolean;
 }
 
 export interface ForkAgentOptions {

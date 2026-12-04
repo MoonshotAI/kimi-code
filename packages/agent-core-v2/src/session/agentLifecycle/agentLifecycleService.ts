@@ -352,6 +352,9 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
         loop.hasPersistedState || opts.initialProfile !== undefined || opts.initialTools !== undefined;
       const initialProfile = await this.bindBootstrap(handle, opts);
       if (initialProfile !== undefined) await loop.setProfile(initialProfile);
+      if (opts.refreshActiveTools === true) {
+        await handle.accessor.get(IAgentProfileService).refreshActiveTools();
+      }
       stage = 'toolActivation';
       await handle.accessor.get(IAgentToolActivationService).activate();
       stage = 'start';

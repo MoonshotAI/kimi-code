@@ -20,6 +20,7 @@ import { IAgentToolPolicyService } from './toolPolicy';
 export class AgentToolPolicyService extends Disposable implements IAgentToolPolicyService {
   declare readonly _serviceBrand: undefined;
   private globalPolicy: ToolsConfig | undefined;
+  private turnActive = false;
   private turnPolicy:
     | { readonly activeToolNames: readonly string[] | undefined; readonly disallowedTools: readonly string[] | undefined }
     | undefined;
@@ -37,14 +38,12 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     this.globalPolicy = this.config.get<ToolsConfig | undefined>(TOOLS_SECTION);
     this._register(eventBus.subscribe(TurnStarted, (event) => {
       if (event.agentId !== scopeContext.agentId) return;
-      const data = this.profile.data();
-      this.turnPolicy = {
-        activeToolNames: data.activeToolNames,
-        disallowedTools: data.disallowedTools,
-      };
+      this.turnActive = true;
+      this.turnPolicy = undefined;
     }));
     this._register(eventBus.subscribe(TurnEnded, (event) => {
       if (event.agentId !== scopeContext.agentId) return;
+      this.turnActive = false;
       this.turnPolicy = undefined;
     }));
     this._register(
@@ -141,7 +140,11 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
   }
 
   private activePolicy(): { readonly activeToolNames: readonly string[] | undefined; readonly disallowedTools: readonly string[] | undefined } {
-    if (this.turnPolicy !== undefined) return this.turnPolicy;
+    if (this.turnActive) this.turnPolicy ??= this.profilePolicy();
+    return this.turnPolicy ?? this.profilePolicy();
+  }
+
+  private profilePolicy(): { readonly activeToolNames: readonly string[] | undefined; readonly disallowedTools: readonly string[] | undefined } {
     const data = this.profile.data();
     return { activeToolNames: data.activeToolNames, disallowedTools: data.disallowedTools };
   }

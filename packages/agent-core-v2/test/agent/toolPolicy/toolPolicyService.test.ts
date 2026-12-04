@@ -1,11 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 
+import { USER_PROMPT_ORIGIN } from '#/agent/contextMemory/types';
+import { TurnStarted } from '#/agent/loop/turnEvents';
+import { TurnEnded } from '#/agent/loop/turnOps';
+import { IAgentProfileService } from '#/agent/profile/profile';
 import { TOOLS_SECTION } from '#/agent/toolPolicy/configSection';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { ConfigTarget, IConfigService } from '#/app/config/config';
+import { IEventBus } from '#/app/event/eventBus';
+import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 
 import { createTestAgent, type TestAgentContext } from '../../harness';
+
+const MOCK_MODEL = 'mock-model';
 
 describe('AgentToolPolicyService', () => {
   let ctx: TestAgentContext;
@@ -94,5 +103,25 @@ describe('AgentToolPolicyService', () => {
   it('refuses to set a session allowlist while no profile is bound', async () => {
     const policy = ctx.get(IAgentToolPolicyService);
     await expect(policy.setSessionAllowedTools(['Bash'])).rejects.toThrow();
+  });
+
+  it('takes the turn snapshot on first use so a tool activated during TurnStarted is active', async () => {
+    const policy = ctx.get(IAgentToolPolicyService);
+    const profile = ctx.get(IAgentProfileService);
+    const bus = ctx.get(IEventBus);
+    await profile.bind({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+
+    bus.publish(new TurnStarted({ agentId: MAIN_AGENT_ID, turnId: 1, origin: USER_PROMPT_ORIGIN }));
+    profile.addActiveTool('LateTurnTool');
+    expect(policy.isToolActive('LateTurnTool')).toBe(true);
+
+    profile.addActiveTool('AfterSnapshotTool');
+    expect(policy.isToolActive('AfterSnapshotTool')).toBe(false);
+
+    bus.publish(
+      new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 1, reason: 'completed' }),
+    );
+    bus.publish(new TurnStarted({ agentId: MAIN_AGENT_ID, turnId: 2, origin: USER_PROMPT_ORIGIN }));
+    expect(policy.isToolActive('AfterSnapshotTool')).toBe(true);
   });
 });
