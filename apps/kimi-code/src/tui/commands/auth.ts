@@ -240,6 +240,7 @@ export async function handleLogoutCommand(host: SlashCommandHost): Promise<void>
   if (target === DEFAULT_OAUTH_PROVIDER_NAME) {
     await host.harness.auth.logout(DEFAULT_OAUTH_PROVIDER_NAME);
   } else {
+    host.track('logout', { provider: target, trigger: 'user' });
     await host.harness.removeProvider(target);
   }
 
@@ -254,7 +255,6 @@ export async function handleLogoutCommand(host: SlashCommandHost): Promise<void>
   }
   refreshKimiRegion();
 
-  host.track('logout', { provider: target });
   const label = target === DEFAULT_OAUTH_PROVIDER_NAME ? PRODUCT_NAME : target;
   host.showStatus(t('tui.commands.auth.loggedOutFrom', { provider: label }));
 }

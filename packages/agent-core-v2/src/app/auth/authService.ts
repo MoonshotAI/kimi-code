@@ -26,6 +26,7 @@ import { declaredProviderCredential } from '@moonshot-ai/kimi-code-oauth/provide
 import { Disposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
+import { timeoutOutcome } from '#/_base/utils/promise';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { IEventService } from '#/app/event/event';
@@ -39,6 +40,7 @@ import { ModelCatalogChanged } from '#/app/kosongConfig/discovery';
 import { IRegionService } from '#/app/region/region';
 import { kimiRegionEnv } from '#/app/region/regionService';
 import { LifecycleScope } from '#/app/scopes';
+import type { OauthLoginFinishedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { Error2, ErrorCodes } from '#/errors';
 import { IModelService, type ModelRecord } from '#/llm-adapter/model/model';
@@ -81,6 +83,7 @@ import type {
 
 const TERMINAL_RETENTION_MS = 5 * 60 * 1000;
 const DEFAULT_DEVICE_EXPIRES_IN_SEC = 15 * 60;
+const LOGOUT_TELEMETRY_FLUSH_TIMEOUT_MS = 1_500;
 const SERVICES_SECTION = 'services';
 
 type TerminalOAuthFlowStatus = Exclude<OAuthFlowStatus, 'pending'>;
@@ -252,11 +255,26 @@ export class OAuthService extends Disposable implements IOAuthService {
     return Promise.resolve({ cancelled: true, status: 'cancelled' });
   }
 
-  async logout(provider = KIMI_CODE_PROVIDER_NAME): Promise<OAuthLogoutResponse> {
+  async logout(
+    provider = KIMI_CODE_PROVIDER_NAME,
+    options?: { readonly reason?: 'revoked' },
+  ): Promise<OAuthLogoutResponse> {
     const oauthRef =
       provider === KIMI_CODE_PROVIDER_NAME
         ? this.resolveRuntimeOAuthRef(provider)
         : this.readOAuthRefOptional(provider);
+    if ((await this.toolkit.getCachedAccessToken(provider, oauthRef)) !== undefined) {
+      this.telemetry.track2('logout', {
+        provider,
+        trigger: options?.reason === 'revoked' ? 'revoked' : 'user',
+      });
+      const deadline = timeoutOutcome(LOGOUT_TELEMETRY_FLUSH_TIMEOUT_MS, null);
+      try {
+        await Promise.race([this.telemetry.flush(), deadline]);
+      } finally {
+        deadline.clear();
+      }
+    }
     const result = await this.toolkit.logout(provider, oauthRef);
     this.abortExisting(provider);
     await this.deprovisionProvider(provider);
@@ -629,17 +647,24 @@ export class OAuthService extends Disposable implements IOAuthService {
   private handleFailure(state: FlowState, err: unknown): void {
     if (state.status !== 'pending') return;
     state.errorMessage = err instanceof Error ? err.message : String(err);
-    this.setTerminal(state, classifyFailure(err));
+    this.setTerminal(state, classifyFailure(err), oauthErrorType(err));
   }
 
-  private setTerminal(state: FlowState, status: TerminalOAuthFlowStatus): void {
+  private setTerminal(
+    state: FlowState,
+    status: TerminalOAuthFlowStatus,
+    errorType?: string,
+  ): void {
     state.status = status;
     state.resolvedAt = new Date().toISOString();
-    this.telemetry.track2('oauth_login_finished', {
+    const event: OauthLoginFinishedEvent = {
       provider: state.provider,
       status,
       duration_ms: Date.now() - state.startedAt,
-    });
+      already_logged_in: status === 'authenticated' && state.device === undefined,
+    };
+    if (errorType !== undefined) event.error_type = errorType;
+    this.telemetry.track2('oauth_login_finished', event);
     const timer = setTimeout(() => {
       if (this.flows.get(state.provider) === state) {
         this.flows.delete(state.provider);
@@ -788,6 +813,11 @@ function ensureReadyFailureReason(
   if (error instanceof AuthTokenMissingError) return 'token_missing';
   if (error instanceof AuthCredentialEnvMissingError) return 'token_missing';
   return undefined;
+}
+
+function oauthErrorType(err: unknown): string {
+  if (err instanceof Error && 'code' in err && typeof err.code === 'string') return err.code;
+  return err instanceof Error ? err.name : 'unknown';
 }
 
 function classifyFailure(err: unknown): TerminalOAuthFlowStatus {

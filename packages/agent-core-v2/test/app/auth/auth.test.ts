@@ -48,9 +48,10 @@ import {
 } from '#/llm-adapter/provider/provider';
 import { setEnv, restoreEnvs, setGlobal, restoreGlobals } from '#test/helpers/stubs';
 import { waitForAssertion, waitUntil } from '#test/helpers/waitFor';
-
 import { registerBootstrapServices } from '../bootstrap/stubs';
 import { registerTelemetryServices } from '../telemetry/stubs';
+
+type AnyMock = Mock<(...args: any[]) => any>;
 
 const OAUTH_PROVIDER = 'managed:kimi-code';
 const NON_OAUTH_PROVIDER = 'openai-main';
@@ -210,7 +211,10 @@ describe('OAuthService', () => {
           subscribe: () => ({ dispose: () => {} }),
         });
         reg.defineInstance(IOAuthToolkit, toolkit as unknown as IOAuthToolkit);
-        reg.definePartialInstance(ITelemetryService, { track2: jest.fn() });
+        reg.definePartialInstance(ITelemetryService, {
+          track2: jest.fn(),
+          flush: jest.fn().mockResolvedValue(undefined),
+        });
         reg.define(IRegionService, RegionService);
         reg.define(IOAuthService, OAuthService);
       },
@@ -1311,12 +1315,119 @@ describe('OAuthService', () => {
     );
     expect(thinking).toEqual({ enabled: false });
   });
+
+  it('distinguishes device-code sign-in from cached credential refresh in oauth_login_finished', async () => {
+    stubManagedModelsFetch();
+    const track2 = ix.get(ITelemetryService).track2 as unknown as AnyMock;
+    const svc = createService();
+
+    toolkit.login.mockImplementation((_provider, options) => {
+      options.onDeviceCode(deviceAuth);
+      return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
+    });
+    await svc.startLogin(OAUTH_PROVIDER);
+    await waitForAssertion(() => {
+      expect(svc.getFlow(OAUTH_PROVIDER)?.status).toBe('authenticated');
+    });
+    expect(track2).toHaveBeenCalledWith('oauth_login_finished', {
+      provider: OAUTH_PROVIDER,
+      status: 'authenticated',
+      duration_ms: expect.any(Number),
+      already_logged_in: false,
+    });
+
+    toolkit.login.mockResolvedValue({ providerName: OAUTH_PROVIDER, ok: true });
+    await svc.startLogin(OAUTH_PROVIDER);
+    expect(track2).toHaveBeenLastCalledWith('oauth_login_finished', {
+      provider: OAUTH_PROVIDER,
+      status: 'authenticated',
+      duration_ms: expect.any(Number),
+      already_logged_in: true,
+    });
+  });
+
+  it('reports oauth_login_finished error_type for membership revocation and omits it on cancel', async () => {
+    const track2 = ix.get(ITelemetryService).track2 as unknown as AnyMock;
+    const svc = createService();
+
+    toolkit.login.mockImplementation((_provider, options) => {
+      options.onDeviceCode(deviceAuth);
+      return Promise.reject(new Error('REASON_BUSINESS_MEMBER_REMOVED'));
+    });
+    await svc.startLogin(OAUTH_PROVIDER);
+    await waitForAssertion(() => {
+      expect(track2).toHaveBeenCalledWith('oauth_login_finished', {
+        provider: OAUTH_PROVIDER,
+        status: 'denied',
+        duration_ms: expect.any(Number),
+        already_logged_in: false,
+        error_type: 'Error',
+      });
+    });
+
+    toolkit.login.mockImplementation((_provider, options) => {
+      options.onDeviceCode(deviceAuth);
+      return new Promise(() => {});
+    });
+    await svc.startLogin(OAUTH_PROVIDER);
+    await svc.cancelLogin(OAUTH_PROVIDER);
+    expect(track2).toHaveBeenLastCalledWith('oauth_login_finished', {
+      provider: OAUTH_PROVIDER,
+      status: 'cancelled',
+      duration_ms: expect.any(Number),
+      already_logged_in: false,
+    });
+  });
+
+  it('tracks and flushes logout before local credentials are removed', async () => {
+    toolkit.getCachedAccessToken.mockResolvedValue('cached-token');
+    const telemetry = ix.get(ITelemetryService);
+    const track2 = telemetry.track2 as unknown as AnyMock;
+    const telemetryFlush = telemetry.flush as unknown as AnyMock;
+    telemetryFlush.mockImplementation(() => {
+      expect(toolkit.logout).not.toHaveBeenCalled();
+      return Promise.resolve();
+    });
+    const svc = createService();
+
+    await svc.logout(OAUTH_PROVIDER);
+
+    expect(track2).toHaveBeenCalledWith('logout', {
+      provider: OAUTH_PROVIDER,
+      trigger: 'user',
+    });
+    expect(telemetryFlush).toHaveBeenCalledOnce();
+    expect(toolkit.logout).toHaveBeenCalledOnce();
+  });
+
+  it('marks revocation-triggered logout and skips logout telemetry when no token is cached', async () => {
+    const telemetry = ix.get(ITelemetryService);
+    const track2 = telemetry.track2 as unknown as AnyMock;
+    const telemetryFlush = telemetry.flush as unknown as AnyMock;
+    const svc = createService();
+
+    toolkit.getCachedAccessToken.mockResolvedValue('cached-token');
+    await svc.logout(OAUTH_PROVIDER, { reason: 'revoked' });
+    expect(track2).toHaveBeenCalledWith('logout', {
+      provider: OAUTH_PROVIDER,
+      trigger: 'revoked',
+    });
+
+    track2.mockClear();
+    telemetryFlush.mockClear();
+    toolkit.getCachedAccessToken.mockResolvedValue(undefined);
+    await svc.logout(OAUTH_PROVIDER);
+    expect(track2).not.toHaveBeenCalledWith('logout', expect.anything());
+    expect(telemetryFlush).not.toHaveBeenCalled();
+    expect(toolkit.logout).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('WebSearchProviderService', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
   let providers: Record<string, ProviderConfig>;
+
   let defaultProvider: string | undefined;
   let models: Record<string, ModelRecord>;
   let defaultModel: string | undefined;
@@ -2001,7 +2112,7 @@ describe('AuthSummaryService', () => {
 
   it('ensureReady emits auth_ensure_ready_failed with reason unexpected for non-auth-classified failures', async () => {
     getCachedAccessToken.mockRejectedValue(new Error('token store unreadable'));
-    const track2 = ix.get(ITelemetryService).track2 as unknown as Mock<ITelemetryService['track2']>;
+    const track2 = ix.get(ITelemetryService).track2 as unknown as AnyMock;
 
     await expect(createSummary().ensureReady()).rejects.toThrow('token store unreadable');
     expect(track2).toHaveBeenCalledWith('auth_ensure_ready_failed', {

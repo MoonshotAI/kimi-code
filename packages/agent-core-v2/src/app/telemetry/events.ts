@@ -747,6 +747,13 @@ export interface OauthLoginFinishedEvent {
   provider: string;
   status: 'authenticated' | 'cancelled' | 'expired' | 'denied' | 'failed';
   duration_ms: number;
+  already_logged_in?: boolean;
+  error_type?: string;
+}
+
+export interface LogoutEvent {
+  provider: string;
+  trigger: 'user' | 'revoked';
 }
 
 export interface OauthModelsRefreshFinishedEvent {
@@ -1829,6 +1836,19 @@ export const telemetryEventDefinitions = {
       provider: 'OAuth provider name',
       status: 'Terminal status of the login flow',
       duration_ms: 'Login flow wall-clock time in milliseconds',
+      already_logged_in:
+        'Whether an authenticated result reused cached credentials without a device authorization flow',
+      error_type:
+        'OAuth error code or error class name when the flow failed; absent on success and user cancellation',
+    },
+  }),
+  logout: defineTelemetryEvent<LogoutEvent>({
+    owner: 'kimi-code',
+    comment: 'Managed credentials are logged out, reported and flushed before local token removal.',
+    properties: {
+      provider: 'OAuth provider name',
+      trigger:
+        'Why the logout happened: user for an explicit logout, revoked for automatic cleanup after business membership revocation',
     },
   }),
   oauth_models_refresh_finished: defineTelemetryEvent<OauthModelsRefreshFinishedEvent>({

@@ -5,6 +5,7 @@ import {
   type TelemetryClient,
 } from '@moonshot-ai/kimi-code-sdk';
 import {
+  flushTelemetry,
   setTelemetryContext,
   shutdownTelemetry,
   track,
@@ -46,6 +47,7 @@ export function createTelemetryHarness(options: TelemetryHarnessOptions = {}): T
     track,
     withContext: withTelemetryContext,
     setContext: setTelemetryContext,
+    flush: () => flushTelemetry(),
   };
   const harness = createCliHarness({
     ...options,

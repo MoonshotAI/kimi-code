@@ -1,3 +1,4 @@
+import { timeoutOutcome } from '@moonshot-ai/agent-core-v2/_base/utils/promise';
 import {
   applyManagedKimiCodeConfig,
   applyManagedKimiCodeLogoutConfig,
@@ -25,6 +26,7 @@ import {
   type OAuthRef,
 } from '#/config/index';
 import { mapOAuthTokenError } from '#/oauth-error';
+import type { TelemetryClient } from '#/telemetry';
 
 export type KimiAuthLoginOptions = Omit<KimiOAuthLoginOptions, 'provisionConfig'> & {
   /**
@@ -56,9 +58,12 @@ export interface KimiAuthFacadeOptions {
   readonly identity?: KimiHostIdentity | undefined;
   readonly onConfigUpdated?: ((config: KimiConfig) => void) | undefined;
   readonly onRefresh?: ((outcome: OAuthRefreshOutcome) => void) | undefined;
+  readonly telemetry?: TelemetryClient;
 }
 
 type SDKManagedConfig = KimiConfig & ManagedKimiConfigShape;
+
+const LOGOUT_TELEMETRY_FLUSH_TIMEOUT_MS = 1_500;
 
 export class KimiAuthFacade {
   private readonly toolkit: KimiOAuthToolkit<SDKManagedConfig>;
@@ -97,12 +102,43 @@ export class KimiAuthFacade {
       requestedBaseUrl: loginOptions.baseUrl ?? regionHosts?.baseUrl,
       requestedOAuthHost: loginOptions.oauthHost ?? regionHosts?.oauthHost,
     });
-    const result = await this.toolkit.login(providerName, {
-      ...loginOptions,
-      baseUrl: loginAuth.baseUrl,
-      oauthHost: loginAuth.oauthHost,
-      oauthRef: loginOptions.oauthRef ?? loginAuth.oauthRef,
-      provisionConfig: true,
+    const startedAt = Date.now();
+    let deviceFlowStarted = false;
+    const onDeviceCode = loginOptions.onDeviceCode;
+    let result: Awaited<ReturnType<typeof this.toolkit.login>>;
+    try {
+      result = await this.toolkit.login(providerName, {
+        ...loginOptions,
+        baseUrl: loginAuth.baseUrl,
+        oauthHost: loginAuth.oauthHost,
+        oauthRef: loginOptions.oauthRef ?? loginAuth.oauthRef,
+        provisionConfig: true,
+        onDeviceCode: async (auth) => {
+          deviceFlowStarted = true;
+          await onDeviceCode?.(auth);
+        },
+      });
+    } catch (error) {
+      const cancelled =
+        loginOptions.signal?.aborted === true ||
+        (error instanceof Error && error.message.toLowerCase().includes('aborted'));
+      const expired =
+        error instanceof Error &&
+        (error.name === 'DeviceCodeExpiredError' || error.name === 'DeviceCodeTimeoutError');
+      this.options.telemetry?.track('oauth_login_finished', {
+        provider: providerName ?? KIMI_CODE_PROVIDER_NAME,
+        status: cancelled ? 'cancelled' : expired ? 'expired' : 'denied',
+        duration_ms: Date.now() - startedAt,
+        already_logged_in: false,
+        ...(cancelled ? {} : { error_type: error instanceof Error ? error.name : 'unknown' }),
+      });
+      throw error;
+    }
+    this.options.telemetry?.track('oauth_login_finished', {
+      provider: result.providerName,
+      status: 'authenticated',
+      duration_ms: Date.now() - startedAt,
+      already_logged_in: !deviceFlowStarted,
     });
     if (result.provision === undefined) {
       throw new Error('Kimi auth login did not provision model config.');
@@ -118,11 +154,30 @@ export class KimiAuthFacade {
     };
   }
 
-  async logout(providerName?: string): Promise<KimiAuthLogoutResult> {
-    const result = await this.toolkit.logout(
-      providerName,
-      this.resolveRuntimeManagedAuth(providerName).oauthRef,
-    );
+  async logout(
+    providerName?: string,
+    options?: { readonly reason?: 'revoked' },
+  ): Promise<KimiAuthLogoutResult> {
+    const oauthRef = this.resolveRuntimeManagedAuth(providerName).oauthRef;
+    const telemetry = this.options.telemetry;
+    if (
+      telemetry !== undefined &&
+      (await this.toolkit.getCachedAccessToken(providerName, oauthRef)) !== undefined
+    ) {
+      telemetry.track('logout', {
+        provider: providerName ?? KIMI_CODE_PROVIDER_NAME,
+        trigger: options?.reason === 'revoked' ? 'revoked' : 'user',
+      });
+      if (telemetry.flush !== undefined) {
+        const deadline = timeoutOutcome(LOGOUT_TELEMETRY_FLUSH_TIMEOUT_MS, null);
+        try {
+          await Promise.race([telemetry.flush(), deadline]);
+        } catch {} finally {
+          deadline.clear();
+        }
+      }
+    }
+    const result = await this.toolkit.logout(providerName, oauthRef);
     const updated = readConfigFile(this.options.configPath);
     this.options.onConfigUpdated?.(updated);
     return {

@@ -18,6 +18,7 @@ export type OAuthLoginQuery = z.infer<typeof oauthLoginQuerySchema>;
 export const oauthLogoutRequestSchema = z
   .object({
     provider: z.string().min(1).optional(),
+    reason: z.enum(['revoked']).optional(),
   })
   .strict();
 export type OAuthLogoutRequest = z.infer<typeof oauthLogoutRequestSchema>;

@@ -5,7 +5,12 @@ import {
   type SessionSummary,
   type ThinkingEffort,
 } from '@moonshot-ai/kimi-code-sdk';
-import { setTelemetryContext, track, withTelemetryContext } from '@moonshot-ai/kimi-telemetry';
+import {
+  flushTelemetry,
+  setTelemetryContext,
+  track,
+  withTelemetryContext,
+} from '@moonshot-ai/kimi-telemetry';
 
 import { areSameFsPath } from '../utils/fs-path';
 import { Events } from '../../shared/bridge';
@@ -80,6 +85,7 @@ export class KimiRuntime {
           track,
           withContext: withTelemetryContext,
           setContext: setTelemetryContext,
+          flush: () => flushTelemetry(),
         },
       });
     this.disposeModelCatalogRefresh = startModelCatalogRefresh({

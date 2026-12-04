@@ -196,7 +196,7 @@ export class KimiHarness {
     if (planMode === true) {
       await session.setPlanMode(true);
     }
-    this.trackSessionStarted(summary.id, false, sessionStartedProperties);
+    this.trackSessionStarted(summary.id, false, { ...sessionStartedProperties, source: 'startup' });
     this.trackSessionEvent(session.id, 'session_new');
     return session;
   }
@@ -256,7 +256,7 @@ export class KimiHarness {
     sessionStartedProperties?: ResumeSessionInput['sessionStartedProperties'],
   ): Session {
     const session = this.bindSessionInstance(summary);
-    this.trackSessionStarted(summary.id, true, sessionStartedProperties);
+    this.trackSessionStarted(summary.id, true, { ...sessionStartedProperties, source: 'resume' });
     return session;
   }
 
@@ -311,6 +311,7 @@ export class KimiHarness {
       turnIndex: input.turnIndex,
     });
     const session = this.registerActiveSession(summary);
+    this.trackSessionStarted(summary.id, false, { source: 'fork' });
     this.trackSessionEvent(session.id, 'session_fork');
     return session;
   }
