@@ -3,12 +3,10 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { reportChanges, runCountCheck, trackedFiles } from './ratchet.mjs';
+import { trackedFiles } from './ratchet.mjs';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const CHECK_FILE = 'scripts/checks/process-env-writes.mjs';
-const BASELINE_FILE = 'scripts/checks/baselines/process-env-writes.json';
-const RULE = 'process-env-write';
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?)$/;
 const TEST_FILE = /(?:^|\/)(?:test|tests|e2e|__tests__)\/|\.(?:test|spec|e2e)\.[cm]?[jt]sx?$/;
 const ENV = String.raw`\b(?:globalThis\.)?process\.env`;
@@ -50,60 +48,38 @@ export function envWrites(text) {
     });
 }
 
-export function countEnvWrites(files) {
-  const counts = {};
-  for (const { file, text } of files) {
-    if (!isCheckedFile(file)) continue;
-    const found = envWrites(text).length;
-    if (found === 0) continue;
-    counts[RULE] ??= {};
-    counts[RULE][file] = found;
-  }
-  return counts;
+export function findEnvWrites(files) {
+  return files.filter(({ file }) => isCheckedFile(file)).flatMap(({ file, text }) => envWrites(text).map((write) => ({ file, ...write })));
 }
 
-export function formatReport(changes, readText) {
-  return reportChanges(changes, {
-    added: (added) => [
-      '✗ process-env-writes: new code in Vitest tests writes process.env directly',
-      ...added.flatMap((change) => [
-        `  ${change.file}: ${change.from} → ${change.to} direct writes`,
-        ...envWrites(readText(change.file)).map((write) => `    ${change.file}:${write.line}  ${write.source}${write.kind === 'replaces process.env' ? '  (replaces process.env)' : ''}`),
-      ]),
-      '  Why: the testkit preset (useIsolatedTestProcess) restores only what vi.stubEnv set, before and after every test. A direct write stays in process.env for the rest of the file unless the test restores it by hand, so a later test can pass or fail because of a value an earlier one left behind. Replacing process.env as a whole is worse: afterwards vi.stubEnv(name, undefined) no longer removes a variable, and the preset can no longer remove stubs of variables that were unset.',
-      '  What to do:',
-      "    - In a test or its beforeEach, use vi.stubEnv('NAME', 'value'); vi.stubEnv('NAME', undefined) removes the variable. Drop the hand-written restore: the preset undoes every stub after the test.",
-      '    - A value the code under test reads only while beforeAll starts it can be stubbed in beforeAll; the preset removes that stub before the first test, so a value the tests read must be stubbed in beforeEach.',
-      '    - A value every test file of a project needs goes into useIsolatedTestProcess({ set }) in the project\'s setup file.',
-      "    - When the code under test writes the variable itself, call vi.stubEnv('NAME', process.env['NAME']) before it; the preset then restores the original.",
-      `    - A file that does not run under Vitest goes into NON_VITEST_SUITES in ${CHECK_FILE}, with the reason.`,
-      `    - If you only moved existing writes between files, run \`node ${CHECK_FILE} --update --allow-increase\` and say so in the PR.`,
-    ],
-    removed: (removed) => [
-      `✗ process-env-writes: ${BASELINE_FILE} allows more direct writes than the tests have`,
-      ...removed.map((change) => `  ${change.file}: ${change.from} → ${change.to}`),
-      '  Why: the baseline only moves down, so a write that was moved to vi.stubEnv cannot come back unnoticed.',
-      `  What to do: run \`node ${CHECK_FILE} --update\` and commit the baseline.`,
-    ],
-  });
+export function formatReport(found) {
+  if (found.length === 0) return [];
+  return [
+    `✗ process-env-writes: ${found.length} direct process.env ${found.length === 1 ? 'write' : 'writes'} in Vitest tests`,
+    ...found.map((write) => `  ${write.file}:${write.line}  ${write.source}${write.kind === 'replaces process.env' ? '  (replaces process.env)' : ''}`),
+    '  Why: the testkit preset (useIsolatedTestProcess) restores only what vi.stubEnv set, before and after every test. A direct write stays in process.env for the rest of the file unless the test restores it by hand, so a later test can pass or fail because of a value an earlier one left behind. Replacing process.env as a whole is worse: afterwards vi.stubEnv(name, undefined) no longer removes a variable, and the preset can no longer remove stubs of variables that were unset.',
+    '  What to do:',
+    "    - In a test or its beforeEach, use vi.stubEnv('NAME', 'value'); vi.stubEnv('NAME', undefined) removes the variable. Drop the hand-written restore: the preset undoes every stub after the test.",
+    '    - A value the code under test reads only while beforeAll starts it can be stubbed in beforeAll; the preset removes that stub before the first test, so a value the tests read must be stubbed in beforeEach.',
+    "    - A value every test file of a project needs goes into useIsolatedTestProcess({ set }) in the project's setup file.",
+    "    - When the code under test writes the variable itself, call vi.stubEnv('NAME', process.env['NAME']) before it; the preset then restores the original.",
+    `    - A file that does not run under Vitest goes into NON_VITEST_SUITES in ${CHECK_FILE}, with the reason.`,
+  ];
 }
 
 export function main(args) {
-  const readText = (file) => readFileSync(join(ROOT, file), 'utf8');
-  return runCountCheck({
-    name: 'process-env-writes',
-    root: ROOT,
-    checkFile: CHECK_FILE,
-    baselineFile: BASELINE_FILE,
-    args,
-    measure: () => countEnvWrites(trackedFiles(ROOT, isCheckedFile).map((file) => ({ file, text: readText(file) }))),
-    formatReport: (changes) => formatReport(changes, readText),
-    summary: (counts) => {
-      const perFile = Object.entries(counts[RULE] ?? {});
-      const total = perFile.reduce((sum, [, count]) => sum + count, 0);
-      return `${total} direct process.env writes frozen in ${perFile.length} existing Vitest test files; new code uses vi.stubEnv`;
-    },
-  });
+  if (args.length > 0) {
+    process.stderr.write(`✗ process-env-writes: unsupported arguments ${args.join(' ')}. Run \`pnpm lint\` or \`node ${CHECK_FILE}\` without arguments.\n`);
+    return 2;
+  }
+  const files = trackedFiles(ROOT, isCheckedFile).map((file) => ({ file, text: readFileSync(join(ROOT, file), 'utf8') }));
+  const report = formatReport(findEnvWrites(files));
+  if (report.length > 0) {
+    process.stderr.write(`${report.join('\n')}\n`);
+    return 1;
+  }
+  process.stdout.write(`✓ process-env-writes: no direct process.env writes in ${files.length} Vitest test files\n`);
+  return 0;
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {

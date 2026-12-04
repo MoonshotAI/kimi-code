@@ -4413,7 +4413,7 @@ describe('server-v2 /api/v1/sessions (minidb read model)', () => {
   ].join('\n');
 
   beforeAll(async () => {
-    process.env[READ_MODEL_ENV] = '1';
+    vi.stubEnv(READ_MODEL_ENV, '1');
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-sessions-rm-'));
     await writeFile(join(home, 'config.toml'), READ_MODEL_CONFIG, 'utf8');
     server = await startServer({
@@ -4427,8 +4427,11 @@ describe('server-v2 /api/v1/sessions (minidb read model)', () => {
     base = `http://127.0.0.1:${server.port}`;
   });
 
+  beforeEach(() => {
+    vi.stubEnv(READ_MODEL_ENV, '1');
+  });
+
   afterAll(async () => {
-    process.env[READ_MODEL_ENV] = 'false';
     if (server !== undefined) {
       await server.close();
       server = undefined;

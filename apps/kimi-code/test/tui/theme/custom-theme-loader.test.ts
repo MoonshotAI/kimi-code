@@ -12,21 +12,15 @@ import {
 import { darkColors, lightColors } from '#/tui/theme';
 
 let home: string;
-const originalHome = process.env['KIMI_CODE_HOME'];
 
 beforeEach(() => {
   home = join(tmpdir(), `kimi-themes-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   mkdirSync(join(home, 'themes'), { recursive: true });
-  process.env['KIMI_CODE_HOME'] = home;
+  vi.stubEnv('KIMI_CODE_HOME', home);
 });
 
 afterEach(() => {
   rmSync(home, { recursive: true, force: true });
-  if (originalHome === undefined) {
-    delete process.env['KIMI_CODE_HOME'];
-  } else {
-    process.env['KIMI_CODE_HOME'] = originalHome;
-  }
 });
 
 function writeTheme(name: string, body: unknown): void {
