@@ -230,7 +230,7 @@ describe('SkillTool nested variants', () => {
       activate: vi.fn(),
       promptWithSkills: vi.fn(),
       recordModelToolActivation: vi.fn(),
-      modelToolContext: () => ({ queryDepth: 0 }),
+      modelToolContext: () => ({}),
     };
 
     const reminders: unknown[] = [];
@@ -240,7 +240,6 @@ describe('SkillTool nested variants', () => {
       { remind: (...entries: unknown[]) => reminders.push(...entries) } as unknown as IAgentLoopService,
       stubToolResultTruncationService(),
       { skill: 'parent.child' },
-      1,
       'session-1',
       'call_skill',
       '/work/B',
@@ -367,10 +366,11 @@ describe('ToolManager SkillTool wire behavior', () => {
     expect(nested).toHaveLength(1);
     expect(JSON.stringify(nested[0])).toContain('child from B');
     expect(JSON.stringify(nested[0])).toContain('/work/B/child/SKILL.md');
-    expect(JSON.stringify(nested[0])).toContain('nested-skill');
+    expect(JSON.stringify(nested[0])).toContain('model-tool');
+    expect(JSON.stringify(nested[0])).not.toContain('nested-skill');
     expect(JSON.stringify(nested[0])).not.toContain('child from A');
   });
-  it('uses the resolved depth for sibling nested calls', async () => {
+  it('keeps the parent workspace for sibling calls after a nested call', async () => {
     const names = ['parent', 'first', 'second', 'third'];
     for (const name of names) {
       skills.register({ ...makeSkill(name), path: `/work/A/${name}/SKILL.md`, dir: `/work/A/${name}`, content: `${name} from A`, workspaceDir: '/work/A' });
@@ -417,7 +417,8 @@ describe('ToolManager SkillTool wire behavior', () => {
     for (const name of names.slice(1)) {
       expect(JSON.stringify(nested)).toContain(`${name} from B`);
       expect(JSON.stringify(nested)).toContain(`/work/B/${name}/SKILL.md`);
-      expect(JSON.stringify(nested)).toContain('nested-skill');
+      expect(JSON.stringify(nested)).toContain('model-tool');
+      expect(JSON.stringify(nested)).not.toContain('nested-skill');
     }
   });
   it('keeps the bundled parent workspace for nested model-tool calls', async () => {
@@ -445,7 +446,8 @@ describe('ToolManager SkillTool wire behavior', () => {
     expect(nested).toHaveLength(1);
     expect(JSON.stringify(nested[0])).toContain('child from B');
     expect(JSON.stringify(nested[0])).toContain('/work/B/child/SKILL.md');
-    expect(JSON.stringify(nested[0])).toContain('nested-skill');
+    expect(JSON.stringify(nested[0])).toContain('model-tool');
+    expect(JSON.stringify(nested[0])).not.toContain('nested-skill');
     expect(JSON.stringify(nested[0])).not.toContain('child from A');
   });
   it('uses one context for all skill calls in the same assistant response', async () => {
@@ -482,7 +484,7 @@ describe('ToolManager SkillTool wire behavior', () => {
     expect(JSON.stringify(siblings[0])).not.toContain('child from B');
     expect(JSON.stringify(siblings[0])).not.toContain('nested-skill');
   });
-  it('resets depth for sibling root calls after a batch', async () => {
+  it('keeps sibling root calls after a batch as model-tool calls', async () => {
     const names = ['first', 'second', 'third'];
     for (const name of names) {
       skills.register({ ...makeSkill(name), path: `/work/A/${name}/SKILL.md`, dir: `/work/A/${name}`, content: `${name} from A`, workspaceDir: '/work/A' });

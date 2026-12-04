@@ -35,7 +35,7 @@ export class SkillActivationComponent extends Container {
   }
 
   get loadedByModel(): boolean {
-    return this.trigger === 'model-tool' || this.trigger === 'nested-skill';
+    return this.trigger === 'model-tool';
   }
 
   override invalidate(): void {

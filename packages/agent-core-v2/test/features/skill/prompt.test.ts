@@ -77,12 +77,7 @@ describe('renderSkillLoadedBlock skill directory', () => {
   };
 
   it('includes the skill directory for model-tool activations', () => {
-    const text = renderModelToolSkillPrompt({ ...base, trigger: 'model-tool' });
-    expect(text).toContain('dir="/home/user/.kimi-code/skills/review"');
-  });
-
-  it('includes the skill directory for nested-skill activations', () => {
-    const text = renderModelToolSkillPrompt({ ...base, trigger: 'nested-skill' });
+    const text = renderModelToolSkillPrompt(base);
     expect(text).toContain('dir="/home/user/.kimi-code/skills/review"');
   });
 

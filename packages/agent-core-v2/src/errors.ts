@@ -184,7 +184,6 @@ export type KimiErrorCode =
   | 'skill.type_unsupported'
   | 'skill.name_empty'
   | 'skill.parse_failed'
-  | 'skill.nested_too_deep'
   | 'records.write_failed'
   | 'compaction.failed'
   | 'compaction.unable'

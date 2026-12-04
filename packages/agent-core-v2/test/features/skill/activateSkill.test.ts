@@ -377,7 +377,8 @@ describe('promptWithSkills', () => {
     expect(nested).toHaveLength(1);
     expect(JSON.stringify(nested[0])).toContain('child from B');
     expect(JSON.stringify(nested[0])).toContain('/work/B/child/SKILL.md');
-    expect(JSON.stringify(nested[0])).toContain('nested-skill');
+    expect(JSON.stringify(nested[0])).toContain('model-tool');
+    expect(JSON.stringify(nested[0])).not.toContain('nested-skill');
     expect(JSON.stringify(nested[0])).not.toContain('child from A');
   });
 

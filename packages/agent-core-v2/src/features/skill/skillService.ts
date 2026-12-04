@@ -35,7 +35,6 @@ import type {
 import { SkillActivated } from './skillOps';
 
 export interface ModelToolSkillContext {
-  readonly queryDepth: number;
   readonly workspaceDir?: string;
 }
 
@@ -43,7 +42,7 @@ export interface IAgentSkillService {
   readonly _serviceBrand: undefined;
   activate(input: SkillActivationInput): Promise<PromptLaunchResult>;
   promptWithSkills(input: PromptWithSkillsInput): Promise<PromptWithSkillsResult>;
-  recordModelToolActivation(origin: SkillActivationOrigin, queryDepth?: number): void;
+  recordModelToolActivation(origin: SkillActivationOrigin): void;
   modelToolContext(): ModelToolSkillContext;
 }
 
@@ -51,7 +50,7 @@ export const IAgentSkillService = createDecorator<IAgentSkillService>('agentSkil
 
 export class AgentSkillService implements IAgentSkillService {
   declare readonly _serviceBrand: undefined;
-  private modelToolParent?: ModelToolSkillContext & { readonly turnId: number };
+  private modelToolParent?: { readonly turnId: number; readonly workspaceDir?: string };
   private ambiguousModelToolTurnId?: number;
 
   constructor(
@@ -202,24 +201,23 @@ export class AgentSkillService implements IAgentSkillService {
     };
   }
 
-  recordModelToolActivation(origin: SkillActivationOrigin, queryDepth?: number): void {
+  recordModelToolActivation(origin: SkillActivationOrigin): void {
     const turnId = this.loop.snapshot().activeTurnId;
-    if (turnId !== undefined) this.rememberModelToolParent(origin, turnId, queryDepth);
+    if (turnId !== undefined) this.rememberModelToolParent(origin, turnId);
     void this.recordActivation(origin);
   }
 
   modelToolContext(): ModelToolSkillContext {
     const status = this.loop.snapshot();
     if (status.state !== 'running' || status.activeTurnId === undefined || this.modelToolParent?.turnId !== status.activeTurnId) {
-      return { queryDepth: 0 };
+      return {};
     }
     return {
-      queryDepth: this.modelToolParent.queryDepth,
       workspaceDir: this.modelToolParent.workspaceDir,
     };
   }
 
-  private rememberModelToolParent(origin: SkillActivationOrigin, turnId: number, resolvedQueryDepth?: number): void {
+  private rememberModelToolParent(origin: SkillActivationOrigin, turnId: number): void {
     if (this.ambiguousModelToolTurnId === turnId) return;
     const parent = this.modelToolParent?.turnId === turnId ? this.modelToolParent : undefined;
     const workspaceDir = this.catalog.catalog.listSkills().find((skill) => skill.path === origin.skillPath)?.workspaceDir;
@@ -228,8 +226,7 @@ export class AgentSkillService implements IAgentSkillService {
       this.ambiguousModelToolTurnId = turnId;
       return;
     }
-    const queryDepth = resolvedQueryDepth ?? (origin.trigger === 'nested-skill' ? (parent?.queryDepth ?? 0) + 1 : 1);
-    this.modelToolParent = { turnId, queryDepth, workspaceDir };
+    this.modelToolParent = { turnId, workspaceDir };
   }
 
   private prepareBundled(input: PromptSkillActivation): {
