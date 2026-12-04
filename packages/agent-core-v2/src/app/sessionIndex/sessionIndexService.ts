@@ -368,7 +368,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
     let attempt = 0;
     while (Date.now() <= deadline) {
       try {
-        this.sessionLocks.hold(SESSION_INDEX_PROJECTION_LOCK_ID);
+        this.sessionLocks.hold(SESSION_INDEX_PROJECTION_LOCK_ID, { required: true });
         try {
           return await operation();
         } finally {
