@@ -26,9 +26,7 @@ function matchesPatternProperty(
       if (new RegExp(pattern).test(key)) {
         return true;
       }
-    } catch {
-      // Ignore invalid regex patterns in external tool schemas.
-    }
+    } catch {}
   }
   return false;
 }
