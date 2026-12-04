@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DaemonKimiWebApi } from '../src/api/daemon/client';
 import {
@@ -29,10 +29,6 @@ function envelope(data: unknown, details?: unknown): Response {
 
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn());
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
 });
 
 function createApi(): DaemonKimiWebApi {

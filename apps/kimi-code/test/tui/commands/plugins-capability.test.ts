@@ -192,8 +192,6 @@ describe('plugins command capability surface', () => {
   });
 
   afterEach(() => {
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
     resetCapabilitiesCache();
   });
 

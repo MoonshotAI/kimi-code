@@ -176,7 +176,6 @@ afterEach(() => {
   app = undefined;
   host = undefined;
   document.body.innerHTML = '';
-  vi.unstubAllGlobals();
 });
 
 describe('MobileSettingsSheet enterprise workspace behavior', () => {

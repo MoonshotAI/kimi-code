@@ -112,7 +112,6 @@ afterEach(() => {
   resetKimiClientDeps();
   vi.useRealTimers();
   setProductTracker(noopProductTracker);
-  vi.unstubAllGlobals();
 });
 
 describe('CreateEnvironmentPicker', () => {

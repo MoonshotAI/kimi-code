@@ -77,7 +77,6 @@ test('passes when the agents differ only in content the live agent has not sent 
       }),
     ]);
   } finally {
-    vi.unstubAllEnvs();
     await rm(dir, { recursive: true, force: true });
   }
 });

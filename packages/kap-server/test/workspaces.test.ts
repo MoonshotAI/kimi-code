@@ -694,7 +694,6 @@ describe('server-v2 /api/v1/workspaces', () => {
       let failed = false;
       const get = vi.spyOn(docs, 'get').mockImplementation(async <T>(scope: string, key: string) => {
         if (shouldFail && scope === 'workspace-trust') {
-          shouldFail = false;
           failed = true;
           throw new Error('temporary trust read failure');
         }
@@ -711,6 +710,7 @@ describe('server-v2 /api/v1/workspaces', () => {
         expect(mcp.connectionManager().list()).toEqual([]);
         const recovered: boolean[] = [];
         workspace.program.trust.onDidChange((change) => recovered.push(change.trusted));
+        shouldFail = false;
 
         const trusted = await postJson<{ trusted: boolean }>(`/api/v1/workspaces/${id}/trust`);
         expect(trusted.body.code).toBe(0);
@@ -749,7 +749,6 @@ describe('server-v2 /api/v1/workspaces', () => {
       let failed = false;
       const get = vi.spyOn(docs, 'get').mockImplementation(async <T>(scope: string, key: string) => {
         if (shouldFail && scope === 'workspace-trust') {
-          shouldFail = false;
           failed = true;
           throw new Error('temporary trust read failure');
         }
@@ -764,6 +763,7 @@ describe('server-v2 /api/v1/workspaces', () => {
         await mcp.ready;
         expect(failed).toBe(true);
         expect(mcp.connectionManager().list()).toEqual([]);
+        shouldFail = false;
 
         const revoked = await postJson<{ trusted: boolean }>(`/api/v1/workspaces/${id}/untrust`);
         expect(revoked.body.code).toBe(0);
@@ -777,7 +777,6 @@ describe('server-v2 /api/v1/workspaces', () => {
         release?.();
       }
     } finally {
-      vi.unstubAllEnvs();
       await rm(root, { recursive: true, force: true });
     }
   });
@@ -827,7 +826,6 @@ describe('server-v2 /api/v1/workspaces', () => {
       expect(read.body.code).toBe(0);
       expect(read.body.data.trusted).toBe(true);
     } finally {
-      vi.unstubAllEnvs();
       await rm(root, { recursive: true, force: true });
     }
   });
@@ -1039,23 +1037,19 @@ describe('server-v2 /api/v1/workspaces', () => {
 
     it('follows a new primary directory and leaves the worktree of a pinned session alone', async () => {
       vi.stubEnv('KIMI_CODE_TRUST_WORKSPACE', '1');
-      try {
-        const { lab, root, worktree } = await repositoryWithServers();
-        const next = await directoryWith('moved', join(lab, 'next'));
-        const id = (await postJson<WorkspaceWire>('/api/v1/workspaces', { root, additional_dirs: [next] })).body.data.id;
-        const following = await openSession({ workspace_id: id });
-        const pinned = await openSession({ workspace_id: id, environment_id: 'local', environment_cwd: worktree });
-        expect([following.servers(), pinned.servers()]).toEqual([['home'], ['worktree']]);
+      const { lab, root, worktree } = await repositoryWithServers();
+      const next = await directoryWith('moved', join(lab, 'next'));
+      const id = (await postJson<WorkspaceWire>('/api/v1/workspaces', { root, additional_dirs: [next] })).body.data.id;
+      const following = await openSession({ workspace_id: id });
+      const pinned = await openSession({ workspace_id: id, environment_id: 'local', environment_cwd: worktree });
+      expect([following.servers(), pinned.servers()]).toEqual([['home'], ['worktree']]);
 
-        expect((await postJson(`/api/v1/workspaces/${id}/primary`, { path: next })).body.code).toBe(0);
+      expect((await postJson(`/api/v1/workspaces/${id}/primary`, { path: next })).body.code).toBe(0);
 
-        await vi.waitFor(() => {
-          expect(following.servers()).toEqual(['moved']);
-        });
-        expect(pinned.servers()).toEqual(['worktree']);
-      } finally {
-        vi.unstubAllEnvs();
-      }
+      await vi.waitFor(() => {
+        expect(following.servers()).toEqual(['moved']);
+      });
+      expect(pinned.servers()).toEqual(['worktree']);
     });
   });
 });

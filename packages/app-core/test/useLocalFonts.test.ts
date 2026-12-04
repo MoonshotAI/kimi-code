@@ -76,13 +76,9 @@ describe('ensureLocalFontsIfPermitted', () => {
     const queryLocalFonts = vi.fn().mockResolvedValue([{ family: 'Inter' }]);
     (globalThis as { window?: unknown }).window = { queryLocalFonts };
     vi.stubGlobal('navigator', { permissions: { query: () => Promise.resolve({ state: 'granted' }) } });
-    try {
-      const { ensureLocalFontsIfPermitted, useLocalFonts } = await freshModule();
-      await Promise.all([ensureLocalFontsIfPermitted(), ensureLocalFontsIfPermitted(), ensureLocalFontsIfPermitted()]);
-      await vi.waitFor(() => expect(useLocalFonts().localFontsState.value).toBe('ready'));
-      expect(queryLocalFonts).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const { ensureLocalFontsIfPermitted, useLocalFonts } = await freshModule();
+    await Promise.all([ensureLocalFontsIfPermitted(), ensureLocalFontsIfPermitted(), ensureLocalFontsIfPermitted()]);
+    await vi.waitFor(() => expect(useLocalFonts().localFontsState.value).toBe('ready'));
+    expect(queryLocalFonts).toHaveBeenCalledTimes(1);
   });
 });

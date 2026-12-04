@@ -14,6 +14,7 @@ import { sessionIndexLine } from '#/app/project/projectAlias';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionStateService } from '#/session/state/sessionState';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
@@ -78,6 +79,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     @ISessionLockService private readonly sessionLocks: ISessionLockService,
     @ISessionProjectInfo private readonly projectInfo: ISessionProjectInfo,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
+    @ITelemetryService private readonly telemetry: ITelemetryService,
     @IProjectService private readonly projects: IProjectService,
     @IAppendLogStore private readonly appendLogStore: IAppendLogStore,
   ) {
@@ -173,7 +175,15 @@ export class SessionMetadata extends Service implements ISessionMetadata {
   }
 
   async setTitle(title: string): Promise<void> {
-    await this.update({ title, titleKind: 'custom' }, { touchUpdatedAt: false });
+    await this.enqueueUpdate(async () => {
+      if (!(await this.prepareWrite())) return;
+      const renamed = title.trim().length > 0 && title !== this.data.title;
+      const applied = await this.applyUpdate(
+        { title, titleKind: 'custom' },
+        { touchUpdatedAt: false },
+      );
+      if (applied && renamed) this.telemetry.track2('session_renamed');
+    });
   }
 
   async setGeneratedTitleIfUncustomized(

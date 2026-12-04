@@ -27,7 +27,6 @@ afterEach(() => {
   }
   process.env = { ...originalEnv };
   vi.clearAllMocks();
-  vi.unstubAllGlobals();
 });
 
 describe('getFdAssetName', () => {

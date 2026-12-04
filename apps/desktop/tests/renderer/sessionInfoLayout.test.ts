@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, nextTick, ref } from 'vue';
 
 import { sessionInfoModeForWidth, sessionInfoPanelVisible, useSessionInfoLayout } from '../../src/renderer/composables/useSessionInfoLayout';
@@ -20,10 +20,6 @@ beforeEach(() => {
   localStorage.clear();
   FakeResizeObserver.current = undefined;
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
 });
 
 describe('session info layout rules', () => {

@@ -77,7 +77,6 @@ oauth = { storage = "file", key = "${ref.key}", oauth_host = "${oauthHost}" }
   vi.stubEnv('KIMI_CODE_BASE_URL', undefined);
   vi.stubEnv('KIMI_CODE_FEEDBACK_BASE_URL', undefined);
   vi.stubEnv('KIMI_OAUTH_HOST', undefined);
-  onTestFinished(() => { vi.unstubAllEnvs(); });
   const server = await startServer({ hostIdentity: TEST_HOST_IDENTITY, host: '127.0.0.1', port: 0, homeDir: home, logLevel: 'silent', skipInstanceRegistry: true });
   onTestFinished(() => server.close());
   const result = await server.app.inject({
@@ -170,7 +169,6 @@ it('wires feedbackProxy and export lock counters through upload telemetry, keeps
     }
     return realFetch(input, rest);
   });
-  onTestFinished(() => { vi.unstubAllGlobals(); });
 
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   onTestFinished(() => { vi.useRealTimers(); });
@@ -261,7 +259,6 @@ it('fails closed without direct requests when system proxy resolution rejects', 
   });
   const fetchSpy = vi.fn(globalThis.fetch);
   vi.stubGlobal('fetch', fetchSpy);
-  onTestFinished(() => { vi.unstubAllGlobals(); });
 
   const createdSession = await server.app.inject({
     method: 'POST', url: '/api/v1/sessions', headers: authHeaders(server), payload: { metadata: { cwd: home } },
@@ -518,7 +515,6 @@ default_model = "alternate"
     await model.close();
     await kimi.close();
     if (home !== undefined) await rm(home, { recursive: true, force: true });
-    vi.unstubAllEnvs();
   });
 
   async function request<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<{ code: number; data: T }> {
@@ -651,7 +647,6 @@ default_model = "alternate"
     const slow = createKimiServices({ accessToken: token });
     vi.stubGlobal('fetch', slow.fetch);
     onTestFinished(async () => {
-      vi.unstubAllGlobals();
       await slow.close();
     });
     const submitted = await fetchSubmitFeedback(`${slow.baseUrl}/feedback`, token, { content: 'slow upload', version: '1.0.0', os: 'darwin', model: null });
@@ -686,7 +681,6 @@ default_model = "alternate"
     const slow = createKimiServices({ accessToken: token });
     vi.stubGlobal('fetch', slow.fetch);
     onTestFinished(async () => {
-      vi.unstubAllGlobals();
       await slow.close();
     });
     const submitted = await fetchSubmitFeedback(`${slow.baseUrl}/feedback`, token, { content: 'stalled upload', version: '1.0.0', os: 'win32', model: null });
@@ -723,7 +717,6 @@ default_model = "alternate"
     const slow = createKimiServices({ accessToken: token });
     vi.stubGlobal('fetch', slow.fetch);
     onTestFinished(async () => {
-      vi.unstubAllGlobals();
       await slow.close();
     });
     const submitted = await fetchSubmitFeedback(`${slow.baseUrl}/feedback`, token, { content: 'complete retry', version: '1.0.0', os: 'win32', model: null });
@@ -856,7 +849,6 @@ default_model = "alternate"
       seen.push({ url, dispatcher });
       return realFetch(input, rest);
     });
-    onTestFinished(() => { vi.unstubAllGlobals(); });
     const endpoint = new URL(`${backend.baseUrl}/feedback`);
     const stageDispatcher = { dispatch: vi.fn(), close: async () => {} };
     const resolveProxy = vi.fn(async (url: string) =>
@@ -902,7 +894,6 @@ default_model = "alternate"
       return backend.fetch(input, init);
     });
     onTestFinished(async () => {
-      vi.unstubAllGlobals();
       await backend.close();
     });
     const submitted = await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, { content: 'proxied upload', version: '1.0.0', os: 'win32', model: null });
@@ -936,7 +927,6 @@ default_model = "alternate"
       return backend.fetch(input, init);
     });
     onTestFinished(async () => {
-      vi.unstubAllGlobals();
       await backend.close();
     });
     const submitted = await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, { content: 'pac failover upload', version: '1.0.0', os: 'win32', model: null });
@@ -1446,7 +1436,6 @@ default_model = "alternate"
       }
       return realFetch(input, init);
     });
-    onTestFinished(() => { vi.unstubAllGlobals(); });
     const denied = await request('POST', path, { session_id: session.id });
     expect(denied.code).toBe(ErrorCode.INTERNAL_ERROR);
     expect(lastUploadEvent()).toMatchObject({
