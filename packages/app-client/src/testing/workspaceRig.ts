@@ -78,7 +78,7 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
     setActiveSessionId: deps.setActiveSessionId,
   });
-  const promptPipeline = usePromptPipeline(rawState, {
+  const promptPipeline = usePromptPipeline({
     sideChat: deps.sideChat,
     modelProvider: deps.modelProvider,
     activity: deps.activity,

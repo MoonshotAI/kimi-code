@@ -1,11 +1,10 @@
 
 import { computed, nextTick, ref, watch } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppApprovalRequest, AppQuestionRequest, AppSession, InteractionRespondResult, PromptSubmission, PromptSubmitResult, ThinkingLevel } from '@moonshot-ai/app-core/api';
+import type { AppApprovalRequest, AppQuestionRequest, AppSession, InteractionRespondResult, PromptSubmission, PromptSubmitResult } from '@moonshot-ai/app-core/api';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
 import { createInitialState } from '@moonshot-ai/app-core/api';
 import { mergeWorkspaces } from '@moonshot-ai/app-core/lib';
-import { foldDaemonThinkingLevel } from '@moonshot-ai/app-core/lib';
 import { loadWorkspaceNameOverridesById, saveWorkspaceNameOverridesById } from '@moonshot-ai/app-core/lib';
 import { insertSessionByRecency } from '@moonshot-ai/app-core/lib';
 import { safeRemove, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
@@ -22,6 +21,8 @@ import { permissionsStore, setPermissionsHooks } from '../src/stores/permissions
 import { promptStore } from '../src/stores/prompt';
 import { connectionStore, setEventConn } from '../src/stores/connection';
 import { sessionRuntimeStore } from '../src/stores/sessionRuntime';
+import { agentStatesStore } from '../src/stores/agentStates';
+import { useThinkingLevel } from '../src/composables/useThinkingLevel';
 import { sessionsStore } from '../src/stores/sessions';
 import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList';
 import { modeStore, setModeHooks } from '../src/stores/mode';
@@ -288,30 +289,6 @@ function createState(): ExtendedState {
     },
     workspaceName: 'kimi-web',
     connection: 'connected',
-    get thinking() {
-      return modeStore().thinking;
-    },
-    set thinking(next: ThinkingLevel | undefined) {
-      modeStore().thinking = next;
-    },
-    get draftThinkingExplicit() {
-      return modeStore().draftThinkingExplicit;
-    },
-    set draftThinkingExplicit(next: boolean) {
-      modeStore().draftThinkingExplicit = next;
-    },
-    get thinkingBySession() {
-      return modeStore().thinkingBySession;
-    },
-    set thinkingBySession(next: Record<string, ThinkingLevel>) {
-      modeStore().thinkingBySession = next;
-    },
-    get pendingThinkingBySession() {
-      return modeStore().pendingThinkingBySession;
-    },
-    set pendingThinkingBySession(next: Record<string, number>) {
-      modeStore().pendingThinkingBySession = next;
-    },
     get planModeBySession() {
       return modeStore().planModeBySession;
     },
@@ -377,7 +354,6 @@ function createState(): ExtendedState {
     sideChatSendingByAgent: {},
     sideChatTurnErrorByAgent: {},
   };
-  state.thinking = 'high';
   state.activeSessionId = 'sess_1';
   state.sessions = [createSession()];
   return state;
@@ -1111,6 +1087,9 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
     apiMock.addWorkspace.mockResolvedValue(registered);
     apiMock.createSession.mockResolvedValue(newSession);
     workspacesStore().workspaces = [workspace('wd_1', '/abs/path', 'A')];
+    modelsStore().setDraftThinking(undefined);
+    agentStatesStore().resetAgentStates();
+    sessionRuntimeStore().pendingThinkingBySession = {};
   });
 
   function useEffortModel(): void {
@@ -1136,8 +1115,6 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
         loadSkillsForSession: vi.fn(),
         activateSkill,
         resolveThinkingForPrompt: () => undefined,
-        draftThinkingForModel: () => modeStore().thinking,
-        normalizeDraftSessionModel: vi.fn(async () => true),
       } as unknown as WorkspaceRigDeps['modelProvider'],
     };
   }
@@ -1253,27 +1230,24 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
     const deps = skillDeps(activateSkill);
     useEffortModel();
     const state = createState();
-    state.thinking = 'max';
-    state.draftThinkingExplicit = true;
+    modelsStore().setDraftThinking('max');
     const ws = createWorkspaceRig(state, deps);
 
     await ws.startSessionAndActivateSkill('wd_1', 'pre-changelog');
 
-    expect(state.thinkingBySession['sess_new']).toBe('max');
+    expect(useThinkingLevel().getStoredThinkingLevel('sess_new')).toBe('max');
   });
 
-  it('seeds the resolved draft level into the new session even without an explicit pick', async () => {
+  it('seeds the model default level into the new session when nothing was picked', async () => {
     const activateSkill = vi.fn().mockResolvedValue(undefined);
     const deps = skillDeps(activateSkill);
     useEffortModel();
     const state = createState();
-    state.thinking = 'max';
-    state.draftThinkingExplicit = false;
     const ws = createWorkspaceRig(state, deps);
 
     await ws.startSessionAndActivateSkill('wd_1', 'pre-changelog');
 
-    expect(state.thinkingBySession['sess_new']).toBe('max');
+    expect(useThinkingLevel().getStoredThinkingLevel('sess_new')).toBe('high');
   });
 
   it('captures the draft thinking pick before the creation awaits', async () => {
@@ -1287,17 +1261,16 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
     const deps = skillDeps(activateSkill);
     useEffortModel();
     const state = createState();
-    state.thinking = 'max';
-    state.draftThinkingExplicit = true;
+    modelsStore().setDraftThinking('max');
     const ws = createWorkspaceRig(state, deps);
 
     const pending = ws.startSessionAndActivateSkill('wd_1', 'pre-changelog');
     await new Promise((r) => setTimeout(r, 0));
-    state.thinking = 'low';
+    modelsStore().setDraftThinking('low');
     resolveCreate(newSession);
     await pending;
 
-    expect(state.thinkingBySession['sess_new']).toBe('max');
+    expect(useThinkingLevel().getStoredThinkingLevel('sess_new')).toBe('max');
   });
 
   it('passes through skill args', async () => {
@@ -1322,8 +1295,7 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
     useEffortModel();
     const state = createState();
     permissionsStore().pickInDraft('auto');
-    state.thinking = 'max';
-    state.draftThinkingExplicit = true;
+    modelsStore().setDraftThinking('max');
     modeStore().draftModes.planMode = true;
     modeStore().draftModes.swarmMode = true;
     const ws = createWorkspaceRig(state, deps);
@@ -1348,14 +1320,13 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
     const deps = skillDeps(activateSkill);
     useEffortModel();
     const state = createState();
-    state.thinking = 'max';
-    state.draftThinkingExplicit = true;
+    modelsStore().setDraftThinking('max');
     deps.upsertSessionSorted = vi.fn((s) => {
       state.sessions = [s, ...state.sessions.filter((x) => x.id !== s.id)];
     });
     let seededWhenSelected: string | undefined;
     deps.setActiveSessionId = vi.fn((sessionId: string | undefined) => {
-      if (sessionId !== undefined) seededWhenSelected = state.thinkingBySession[sessionId];
+      if (sessionId !== undefined) seededWhenSelected = useThinkingLevel().getStoredThinkingLevel(sessionId);
       sessionsStore().setActiveSessionId(sessionId);
     });
     const ws = createWorkspaceRig(state, deps);
@@ -1375,20 +1346,19 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
     const deps = { ...skillDeps(activateSkill), persistSessionProfile };
     useEffortModel();
     const state = createState();
-    state.thinking = 'max';
-    state.draftThinkingExplicit = true;
+    modelsStore().setDraftThinking('max');
     const ws = createWorkspaceRig(state, deps);
 
     const pending = ws.startSessionAndActivateSkill('wd_1', 'pre-changelog');
     await new Promise((r) => setTimeout(r, 0));
-    expect(state.pendingThinkingBySession['sess_new']).toBeDefined();
-    foldDaemonThinkingLevel(state, 'sess_new', 'high');
-    expect(state.thinkingBySession['sess_new']).toBe('max');
+    expect(sessionRuntimeStore().pendingThinkingBySession['sess_new']).toBeDefined();
+    agentStatesStore().setState('sess_new', 'main', { status: 'idle', compacting: false, planMode: false, swarmMode: false, towerMode: false, thinking: 'high' });
+    expect(useThinkingLevel().getStoredThinkingLevel('sess_new')).toBe('max');
 
     releasePersist(true);
     await pending;
 
-    expect(state.thinkingBySession['sess_new']).toBe('max');
+    expect(useThinkingLevel().getStoredThinkingLevel('sess_new')).toBe('max');
     expect(activateSkill).toHaveBeenCalledWith('pre-changelog', undefined, undefined, 'sess_new', {
       snapshot: undefined,
     });

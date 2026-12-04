@@ -1,24 +1,13 @@
 import { computed, ref, type ComputedRef } from 'vue';
 import type { AppModel, ThinkingLevel } from '@moonshot-ai/app-core/api';
-import { levelDeclaredBy, resolveThinkingLevel } from '@moonshot-ai/app-core/lib';
-
-export interface ModelSwitchTarget {
-  readonly sessionId: string | null | undefined;
-  readonly modelId: string | null | undefined;
-  readonly thinking: ThinkingLevel | undefined;
-}
+import { getSupportedThinkingLevel, levelDeclaredBy } from '@moonshot-ai/app-core/lib';
+import { sessionsStore } from '../stores/sessions';
+import { normalizeSessionId, useThinkingLevel } from './useThinkingLevel';
 
 export interface ModelSwitchPlan {
   readonly sessionId: string | null;
   readonly modelId: string;
-  readonly modelChanged: boolean;
   readonly thinking: ThinkingLevel;
-}
-
-export interface ModelSwitchDraftSource {
-  readonly models: () => readonly AppModel[];
-  readonly configThinking: () => unknown;
-  readonly activeSessionId: () => string | null | undefined;
 }
 
 export interface ModelSwitchDraft {
@@ -28,9 +17,9 @@ export interface ModelSwitchDraft {
   readonly anchorModelId: ComputedRef<string | undefined>;
   readonly model: ComputedRef<AppModel | undefined>;
   readonly thinking: ComputedRef<ThinkingLevel | undefined>;
-  open(target: ModelSwitchTarget): void;
-  selectModel(modelId: string, effort?: string): void;
-  selectEffort(effort: string): void;
+  open(sessionId: string | null | undefined): void;
+  setModel(modelId: string, effort?: string): void;
+  setEffort(effort: string): void;
   reconcile(): void;
   close(): ModelSwitchPlan | null;
   discard(): void;
@@ -40,33 +29,30 @@ interface OpenState {
   readonly sessionId: string | null;
   readonly openedFrom: string | null;
   readonly modelId: string | undefined;
-  readonly thinking: ThinkingLevel | undefined;
 }
 
-function sessionKey(sessionId: string | null | undefined): string | null {
-  return sessionId ? sessionId : null;
-}
-
-export function useModelSwitchDraft(source: ModelSwitchDraftSource): ModelSwitchDraft {
+export function useModelSwitchDraft(): ModelSwitchDraft {
+  const { getModel, getSessionModelId, getDefaultThinkingLevel, getThinkingLevel } = useThinkingLevel();
   const state = ref<OpenState | null>(null);
   const draftModelId = ref<string>();
   const draftEffort = ref<string>();
 
-  function findModel(modelId: string | null | undefined): AppModel | undefined {
-    if (!modelId) return undefined;
-    const models = source.models();
-    return models.find((model) => model.id === modelId) ?? models.find((model) => model.model === modelId);
+  function activeSessionKey(): string | null {
+    return normalizeSessionId(sessionsStore().activeSessionId);
   }
 
-  const anchorModel = computed(() => findModel(state.value?.modelId));
-  const model = computed(() => (state.value === null ? undefined : findModel(draftModelId.value)));
+  const anchorModel = computed(() => getModel(state.value?.modelId));
+  const model = computed(() => (state.value === null ? undefined : getModel(draftModelId.value)));
   const modelChanged = computed(() => model.value !== undefined && model.value.id !== anchorModel.value?.id);
 
   function stagedThinking(): ThinkingLevel | undefined {
+    const opened = state.value;
     const target = model.value;
-    if (state.value === null || target === undefined) return undefined;
-    const preferred = draftEffort.value ?? (modelChanged.value ? undefined : state.value.thinking);
-    return resolveThinkingLevel(target, source.configThinking(), preferred);
+    if (opened === null || target === undefined) return undefined;
+    const fallback = modelChanged.value
+      ? getDefaultThinkingLevel(target.id)
+      : getThinkingLevel(opened.sessionId, target.id);
+    return getSupportedThinkingLevel(target, draftEffort.value, fallback);
   }
 
   const thinking = computed(stagedThinking);
@@ -77,28 +63,24 @@ export function useModelSwitchDraft(source: ModelSwitchDraftSource): ModelSwitch
     draftEffort.value = undefined;
   }
 
-  function open(target: ModelSwitchTarget): void {
-    const modelId = target.modelId ?? undefined;
-    state.value = {
-      sessionId: sessionKey(target.sessionId),
-      openedFrom: sessionKey(source.activeSessionId()),
-      modelId,
-      thinking: target.thinking,
-    };
-    draftModelId.value = findModel(modelId)?.id ?? modelId;
+  function open(sessionId: string | null | undefined): void {
+    const key = normalizeSessionId(sessionId);
+    const modelId = getSessionModelId(key) ?? sessionsStore().sessions.find((session) => session.id === key)?.model;
+    state.value = { sessionId: key, openedFrom: activeSessionKey(), modelId: modelId || undefined };
+    draftModelId.value = getModel(modelId)?.id ?? (modelId || undefined);
     draftEffort.value = undefined;
   }
 
-  function selectModel(modelId: string, effort?: string): void {
+  function setModel(modelId: string, effort?: string): void {
     if (state.value === null) return;
-    const selected = findModel(modelId);
+    const selected = getModel(modelId);
     if (selected === undefined) return;
     if (selected.id !== draftModelId.value) draftEffort.value = undefined;
     draftModelId.value = selected.id;
     if (effort !== undefined) draftEffort.value = levelDeclaredBy(selected, effort) ? effort : undefined;
   }
 
-  function selectEffort(effort: string): void {
+  function setEffort(effort: string): void {
     if (state.value === null || model.value === undefined) return;
     if (!levelDeclaredBy(model.value, effort)) return;
     draftEffort.value = effort;
@@ -121,16 +103,11 @@ export function useModelSwitchDraft(source: ModelSwitchDraftSource): ModelSwitch
     const target = model.value;
     const level = stagedThinking();
     const changed = modelChanged.value;
-    const effortPicked = draftEffort.value !== undefined;
-    const anchor = anchorModel.value;
     reset();
     if (opened === null || target === undefined || level === undefined) return null;
-    if (sessionKey(source.activeSessionId()) !== opened.openedFrom) return null;
-    if (!changed) {
-      if (!effortPicked || anchor === undefined) return null;
-      if (level === resolveThinkingLevel(anchor, source.configThinking(), opened.thinking)) return null;
-    }
-    return { sessionId: opened.sessionId, modelId: target.id, modelChanged: changed, thinking: level };
+    if (activeSessionKey() !== opened.openedFrom) return null;
+    if (!changed && level === getThinkingLevel(opened.sessionId, target.id)) return null;
+    return { sessionId: opened.sessionId, modelId: target.id, thinking: level };
   }
 
   return {
@@ -139,15 +116,15 @@ export function useModelSwitchDraft(source: ModelSwitchDraftSource): ModelSwitch
     previewsActiveSession: computed(() => {
       const opened = state.value;
       if (opened === null) return false;
-      const active = sessionKey(source.activeSessionId());
+      const active = activeSessionKey();
       return opened.openedFrom === active && opened.sessionId === active;
     }),
     anchorModelId: computed(() => anchorModel.value?.id ?? state.value?.modelId),
     model,
     thinking,
     open,
-    selectModel,
-    selectEffort,
+    setModel,
+    setEffort,
     reconcile,
     close,
     discard: reset,

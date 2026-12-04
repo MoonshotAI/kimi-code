@@ -79,12 +79,12 @@ import {
   isThinkingOn,
   resolveEffortDescription,
 } from '@moonshot-ai/app-core/lib';
-import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useModelSwitchDraft, useRunningSendMode, useSlashMenu } from '@moonshot-ai/app-client/composables';
+import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useModelSelection, useModelSwitchDraft, useRunningSendMode, useThinkingLevel, useSlashMenu } from '@moonshot-ai/app-client/composables';
 import { useMentionMenu, type MentionEntry } from '@moonshot-ai/app-client/composables';
 import { useComposerDraft } from '@moonshot-ai/app-client/composables';
 import { useAttachmentUpload, usePasteImageAutoMention } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { effortSwitchStore, hostsStore, sessionsStore, modelsStore } from '@moonshot-ai/app-client/stores';
+import { effortSwitchStore, hostsStore, modelsStore } from '@moonshot-ai/app-client/stores';
 import {
   createComposerEditor,
   discardStashedEditorState,
@@ -199,7 +199,8 @@ const compactPhase = computed(() => resolveCompactPhase(client.compaction?.value
 const searchFiles = client.searchFiles;
 const uploadImage = client.uploadImage;
 const status = client.status;
-const thinking = client.thinking;
+const { activeThinkingLevel } = useThinkingLevel();
+const { setSelection } = useModelSelection();
 const planMode = client.planMode;
 const planArmed = client.planArmed;
 const swarmMode = client.swarmMode;
@@ -2743,7 +2744,7 @@ function onCtxCardKeydown(event: KeyboardEvent): void {
 const currentModel = computed(() =>
   models.value?.find((m) => m.id === status.value?.modelId),
 );
-const thinkingLevel = computed(() => effectiveThinkingLevel(currentModel.value, thinking.value));
+const thinkingLevel = computed(() => effectiveThinkingLevel(currentModel.value, activeThinkingLevel.value));
 
 function formatThinkingSuffix(model: AppModel | undefined, level: ThinkingLevel): string {
   if (!isThinkingOn(level)) return '';
@@ -3009,17 +3010,13 @@ const recentModelsSnapshot = ref<AppModel[]>([]);
 const providerModelsSnapshot = ref<AppModel[]>([]);
 const webModelMenuMaxHeight = ref(480);
 const modelDropdownRef = ref<InstanceType<typeof ModelQuickMenu> | null>(null);
-const modelSwitch = useModelSwitchDraft({
-  models: () => models.value ?? [],
-  configThinking: () => client.config.value?.thinking,
-  activeSessionId: () => sessionId.value,
-});
+const modelSwitch = useModelSwitchDraft();
 let menuOpenedInSheet = false;
 let discardMenuDraftOnClose = false;
 
 const menuModel = computed(() => (modelSwitch.isOpen.value ? modelSwitch.model.value : currentModel.value));
 const menuThinkingLevel = computed(() =>
-  effectiveThinkingLevel(menuModel.value, modelSwitch.isOpen.value ? modelSwitch.thinking.value : thinking.value),
+  effectiveThinkingLevel(menuModel.value, modelSwitch.isOpen.value ? modelSwitch.thinking.value : activeThinkingLevel.value),
 );
 
 const previewingCurrentSession = computed(() => dropdownOpen.value && modelSwitch.previewsActiveSession.value);
@@ -3076,15 +3073,7 @@ function prepareModelMenu(targetSid?: string): void {
   const catalog = models.value ?? [];
   menuOpenedInSheet = isMobile.value;
   discardMenuDraftOnClose = false;
-  const targetSessionId = typeof targetSid === 'string' ? targetSid : sessionId.value;
-  const isBackgroundTarget = Boolean(targetSessionId) && targetSessionId !== sessionId.value;
-  modelSwitch.open({
-    sessionId: targetSessionId,
-    modelId: isBackgroundTarget
-      ? sessionsStore().sessions.find((session) => session.id === targetSessionId)?.model
-      : status.value?.modelId,
-    thinking: isBackgroundTarget ? undefined : thinking.value,
-  });
+  modelSwitch.open(typeof targetSid === 'string' ? targetSid : sessionId.value);
   const anchorModelId = modelSwitch.anchorModelId.value;
   const initialModel = catalog.find((model) => model.id === anchorModelId);
   menuProvider.value = initialModel?.provider || currentProvider.value || orderedModelProviders(catalog)[0] || '';
@@ -3140,12 +3129,12 @@ function onQuickModelAction(action: QuickModelMenuAction): void {
     return;
   }
   if (action.type === 'select-effort') {
-    modelSwitch.selectEffort(action.effort);
+    modelSwitch.setEffort(action.effort);
     return;
   }
   const selected = catalog.find((model) => model.id === action.modelId);
   if (selected === undefined) return;
-  modelSwitch.selectModel(selected.id, action.effort);
+  modelSwitch.setModel(selected.id, action.effort);
   if (action.fromSearch === true) {
     menuProvider.value = selected.provider;
     providerModelsSnapshot.value = providerModelsForMenu(catalog, selected.provider, selected.id);
@@ -3159,13 +3148,7 @@ function commitModelMenuDraft(): void {
     return;
   }
   const plan = modelSwitch.close();
-  if (plan === null) return;
-  if (plan.sessionId !== null && plan.sessionId !== sessionId.value) {
-    void client.setSessionModel(plan.sessionId, plan.modelId, plan.thinking);
-    return;
-  }
-  if (plan.modelChanged) void client.selectModel(plan.modelId, plan.thinking);
-  else void client.setThinking(plan.thinking);
+  if (plan !== null) void setSelection(plan.sessionId, { modelId: plan.modelId, thinking: plan.thinking });
 }
 
 function dismissModelMenu(): void {

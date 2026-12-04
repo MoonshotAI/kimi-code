@@ -2,4 +2,4 @@
 "kimi-code-app": patch
 ---
 
-Switching models now applies the configured default thinking effort in both new chats and existing sessions, and the model picker previews the effort that will be applied.
+Switching models now uses each model's own default thinking effort, in new chats and existing sessions alike; the configured default effort applies only to the default model, and the model picker previews the effort that will actually be applied.

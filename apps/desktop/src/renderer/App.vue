@@ -58,7 +58,7 @@ import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachm
 import { sweepPendingQuotes, captureQuoteSource, PANEL_QUOTE_CONTAINER, type SelectionActionPayload } from '@moonshot-ai/app-client/lib';
 import type { ColorScheme, FontScale, PromptAttachment, ChatGateVerdict } from '@moonshot-ai/app-client/client';
 import type { OpenMediaRequest, ToolMedia, TurnAttachment, WorkspaceView } from './types';
-import { usePageTitle } from '@moonshot-ai/app-client/composables';
+import { useModelSelection, usePageTitle, useThinkingLevel } from '@moonshot-ai/app-client/composables';
 import { useSidebarLayout } from '@moonshot-ai/app-client/composables';
 import { useFilePreview } from '@moonshot-ai/app-client/composables';
 import { usePanelTabs } from '@moonshot-ai/app-client/composables';
@@ -234,7 +234,6 @@ const {
   planArmed,
   swarmMode,
   goalMode,
-  thinking,
   working,
   queued,
   pendingQuestionActions,
@@ -248,7 +247,6 @@ const {
   flatSessions,
   flatSessionsHasMore,
   flatSessionsLoadingMore,
-  setThinking,
   togglePlanMode,
   toggleGoalMode,
   toggleSwarmMode,
@@ -341,9 +339,15 @@ usePageTitle({ title: desktopBridge ? 'Kimi Code' : client.documentBaseTitle });
 const statusPanelModel = computed(() =>
   client.models.value.find((m) => m.id === client.status.value.modelId),
 );
+const { activeThinkingLevel } = useThinkingLevel();
+const { setSelection } = useModelSelection();
 const statusPanelThinking = computed<ThinkingLevel>(() =>
-  effectiveThinkingLevel(statusPanelModel.value, client.thinking.value),
+  effectiveThinkingLevel(statusPanelModel.value, activeThinkingLevel.value),
 );
+
+function setThinking(thinking: ThinkingLevel): void {
+  void setSelection(client.activeSessionId.value, { thinking });
+}
 
 let appHeightRaf = 0;
 const writeAppViewportVars = createAppViewportVarsWriter(document.documentElement.style);
@@ -2866,7 +2870,7 @@ function openPr(url: string): void {
       :initial-tab="mobileSettingsInitialTab"
       :highlight-key="settingsHighlightKey"
       :status="status"
-      :thinking="thinking"
+      :thinking="activeThinkingLevel"
       :models="activeModels"
       :plan-mode="planArmed || planMode"
       :goal-mode="goalMode"

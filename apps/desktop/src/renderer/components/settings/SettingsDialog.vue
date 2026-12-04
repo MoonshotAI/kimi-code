@@ -20,13 +20,13 @@ import { canSetDockIconChoice, useDockIconChoice, type DockIconChoice } from '..
 import {
   buildSecondaryModelPatch,
   commitLevel,
-  defaultThinkingLevelFor,
+  getModelDefaultThinkingLevel,
   effortLabel,
   logWarn,
   modelThinkingAvailability,
   nativePath,
   segmentsFor,
-  thinkingLevelFromConfig,
+  getConfigThinkingLevel,
   thinkingLevelToConfig,
   workspaceRootKey,
 } from '@moonshot-ai/app-core/lib';
@@ -719,8 +719,8 @@ const defaultThinkingSegments = computed(() => segmentsFor(defaultModelInfo.valu
 
 function defaultThinkingLevel(): ThinkingLevel {
   return (
-    thinkingLevelFromConfig(props.config?.thinking, defaultModelInfo.value) ??
-    defaultThinkingLevelFor(defaultModelInfo.value)
+    getConfigThinkingLevel(props.config?.thinking, defaultModelInfo.value) ??
+    getModelDefaultThinkingLevel(defaultModelInfo.value)
   );
 }
 

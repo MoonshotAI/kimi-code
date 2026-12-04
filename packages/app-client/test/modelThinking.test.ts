@@ -1,8 +1,8 @@
 import { browserReferenceNode, composerSchema, createComposerSnapshot } from '@moonshot-ai/app-composer/model';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
-import { computed, nextTick, reactive, watch } from 'vue';
+import { computed, watch } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DaemonApiError, type AppModel, type AppSession, type KimiWebApi, type ThinkingLevel } from '@moonshot-ai/app-core/api';
+import { DaemonApiError, type AppModel, type AppSession, type KimiWebApi } from '@moonshot-ai/app-core/api';
 import {
   useModelProviderState,
   type UseModelProviderStateDeps,
@@ -19,19 +19,16 @@ import { warningsStore } from '../src/stores/warnings';
 import { useConfirmDialog } from '../src/composables/useConfirmDialog';
 import type { ExtendedState } from '../src/client/types';
 import {
-  ackThinkingPending,
   commitLevel,
-  defaultThinkingLevelFor,
   effectiveThinkingLevel,
   effortLabel,
-  foldDaemonThinkingLevel,
+  getConfigThinkingLevel,
+  getModelDefaultThinkingLevel,
+  getSupportedThinkingLevel,
   isThinkingOn,
   levelDeclaredBy,
-  markThinkingPending,
   modelThinkingAvailability,
   segmentsFor,
-  resolveThinkingLevel,
-  thinkingLevelFromConfig,
   thinkingLevelToConfig,
 } from '@moonshot-ai/app-core/lib';
 import type { ModelThinkingInfo } from '@moonshot-ai/app-core/lib';
@@ -79,65 +76,26 @@ describe('modelThinking', () => {
     });
   });
 
-  describe('foldDaemonThinkingLevel + pending marks', () => {
-    function state() {
-      return {
-        thinkingBySession: {} as Record<string, ThinkingLevel>,
-        pendingThinkingBySession: {} as Record<string, number>,
-      };
-    }
-
-    it('applies the daemon level when no pick is pending', () => {
-      const s = state();
-      foldDaemonThinkingLevel(s, 's1', 'high');
-      expect(s.thinkingBySession['s1']).toBe('high');
-    });
-
-    it('drops every report while a pick is pending, even a matching echo', () => {
-      const s = state();
-      s.thinkingBySession['s1'] = 'max';
-      markThinkingPending(s, 's1');
-      foldDaemonThinkingLevel(s, 's1', 'high');
-      foldDaemonThinkingLevel(s, 's1', 'max');
-      expect(s.thinkingBySession['s1']).toBe('max');
-      expect(s.pendingThinkingBySession['s1']).toBeDefined();
-    });
-
-    it('acks only the completion of the latest write, then resumes folding', () => {
-      const s = state();
-      s.thinkingBySession['s1'] = 'max';
-      const stale = markThinkingPending(s, 's1');
-      const latest = markThinkingPending(s, 's1');
-      expect(ackThinkingPending(s, 's1', stale)).toBe(false);
-      expect(s.pendingThinkingBySession['s1']).toBe(latest);
-      foldDaemonThinkingLevel(s, 's1', 'low');
-      expect(s.thinkingBySession['s1']).toBe('max');
-      expect(ackThinkingPending(s, 's1', latest)).toBe(true);
-      foldDaemonThinkingLevel(s, 's1', 'low');
-      expect(s.thinkingBySession['s1']).toBe('low');
-    });
-  });
-
-  describe('defaultThinkingLevelFor', () => {
+  describe('getModelDefaultThinkingLevel', () => {
     it('returns off for unsupported models', () => {
-      expect(defaultThinkingLevelFor(model({ capabilities: [] }))).toBe('off');
+      expect(getModelDefaultThinkingLevel(model({ capabilities: [] }))).toBe('off');
     });
 
     it('returns the declared default effort for effort models', () => {
-      expect(defaultThinkingLevelFor(model({ capabilities: ['thinking'], supportEfforts: ['low', 'high', 'max'], defaultEffort: 'high' }))).toBe('high');
+      expect(getModelDefaultThinkingLevel(model({ capabilities: ['thinking'], supportEfforts: ['low', 'high', 'max'], defaultEffort: 'high' }))).toBe('high');
     });
 
     it('falls back to the middle effort when no default is declared', () => {
-      expect(defaultThinkingLevelFor(model({ capabilities: ['thinking'], supportEfforts: ['low', 'high', 'max'] }))).toBe('high');
-      expect(defaultThinkingLevelFor(model({ capabilities: ['thinking'], supportEfforts: ['low', 'high'] }))).toBe('high');
+      expect(getModelDefaultThinkingLevel(model({ capabilities: ['thinking'], supportEfforts: ['low', 'high', 'max'] }))).toBe('high');
+      expect(getModelDefaultThinkingLevel(model({ capabilities: ['thinking'], supportEfforts: ['low', 'high'] }))).toBe('high');
     });
 
     it('falls back to the middle effort when the declared default is not a supported effort', () => {
-      expect(defaultThinkingLevelFor(model({ capabilities: ['thinking'], supportEfforts: ['low', 'high', 'max'], defaultEffort: 'xhigh' }))).toBe('high');
+      expect(getModelDefaultThinkingLevel(model({ capabilities: ['thinking'], supportEfforts: ['low', 'high', 'max'], defaultEffort: 'xhigh' }))).toBe('high');
     });
 
     it('returns on for boolean thinking models', () => {
-      expect(defaultThinkingLevelFor(model({ capabilities: ['thinking'] }))).toBe('on');
+      expect(getModelDefaultThinkingLevel(model({ capabilities: ['thinking'] }))).toBe('on');
     });
   });
 
@@ -169,51 +127,32 @@ describe('modelThinking', () => {
   const maxOnlyModel = model({ capabilities: ['always_thinking'], supportEfforts: ['max'], defaultEffort: 'max' });
   const unsupportedModel = model({ capabilities: [] });
 
-  describe('resolveThinkingLevel', () => {
-    it('keeps a preferred level the model declares', () => {
-      expect(resolveThinkingLevel(effortModel, { enabled: true, effort: 'max' }, 'low')).toBe('low');
-      expect(resolveThinkingLevel(effortModel, undefined, 'off')).toBe('off');
-      expect(resolveThinkingLevel(booleanModel, undefined, 'off')).toBe('off');
+  describe('getSupportedThinkingLevel', () => {
+    it('returns the first candidate the model supports', () => {
+      expect(getSupportedThinkingLevel(effortModel, 'ultra', 'low', 'max')).toBe('low');
+      expect(getSupportedThinkingLevel(effortModel, undefined, 'off')).toBe('off');
+      expect(getSupportedThinkingLevel(booleanModel, 'max', 'off')).toBe('off');
     });
 
-    it('falls through to the config default when the preferred level is not declared', () => {
-      expect(resolveThinkingLevel(effortModel, { enabled: true, effort: 'low' }, 'ultra')).toBe('low');
-      expect(resolveThinkingLevel(alwaysOnModel, undefined, 'off')).toBe('on');
-      expect(resolveThinkingLevel(maxOnlyModel, { enabled: true, effort: 'low' }, 'off')).toBe('max');
+    it('treats on as unsupported for effort models', () => {
+      expect(getSupportedThinkingLevel(effortModel, 'on', 'max')).toBe('max');
     });
 
-    it('treats on as undeclared for effort models instead of passing it through', () => {
-      expect(resolveThinkingLevel(effortModel, { enabled: true, effort: 'max' }, 'on')).toBe('max');
-      expect(resolveThinkingLevel(effortModel, undefined, 'on')).toBe('high');
+    it('falls back to the model default when no candidate is supported', () => {
+      expect(getSupportedThinkingLevel(effortModel)).toBe('high');
+      expect(getSupportedThinkingLevel(effortModel, 'ultra', undefined)).toBe('high');
+      expect(getSupportedThinkingLevel(alwaysOnModel, 'off')).toBe('on');
+      expect(getSupportedThinkingLevel(maxOnlyModel, 'off', 'low')).toBe('max');
+      expect(getSupportedThinkingLevel(unsupportedModel, 'high')).toBe('off');
     });
 
-    it('applies the config default without a preference', () => {
-      expect(resolveThinkingLevel(effortModel, { enabled: true, effort: 'low' })).toBe('low');
-      expect(resolveThinkingLevel(effortModel, { enabled: false })).toBe('off');
-      expect(resolveThinkingLevel(booleanModel, { enabled: false, effort: 'max' })).toBe('off');
-    });
-
-    it('falls back to the model default when the config default does not apply', () => {
-      expect(resolveThinkingLevel(effortModel, { enabled: true, effort: 'ultra' })).toBe('high');
-      expect(resolveThinkingLevel(effortModel, { enabled: true })).toBe('high');
-      expect(resolveThinkingLevel(effortModel, undefined)).toBe('high');
-      expect(resolveThinkingLevel(booleanModel, { enabled: true, effort: 'max' })).toBe('on');
-      expect(resolveThinkingLevel(alwaysOnModel, { enabled: false })).toBe('on');
-      expect(resolveThinkingLevel(maxOnlyModel, { enabled: false })).toBe('max');
-    });
-
-    it('resolves off for models without thinking support', () => {
-      expect(resolveThinkingLevel(unsupportedModel, { enabled: true, effort: 'max' }, 'high')).toBe('off');
-    });
-
-    it('always resolves a level the model declares', () => {
+    it('always returns a level the model supports', () => {
       const models = [effortModel, booleanModel, alwaysOnModel, maxOnlyModel, unsupportedModel];
-      const configs = [undefined, { enabled: false }, { enabled: true }, { enabled: true, effort: 'max' }, { effort: 'ultra' }];
-      const preferences = [undefined, 'off', 'on', 'low', 'high', 'max', 'ultra'];
+      const candidates = [undefined, 'off', 'on', 'low', 'high', 'max', 'ultra'];
       for (const target of models) {
-        for (const config of configs) {
-          for (const preferred of preferences) {
-            expect(levelDeclaredBy(target, resolveThinkingLevel(target, config, preferred))).toBe(true);
+        for (const first of candidates) {
+          for (const second of candidates) {
+            expect(levelDeclaredBy(target, getSupportedThinkingLevel(target, first, second))).toBe(true);
           }
         }
       }
@@ -300,35 +239,35 @@ describe('modelThinking', () => {
     });
   });
 
-  describe('thinkingLevelFromConfig', () => {
+  describe('getConfigThinkingLevel', () => {
     it('returns undefined for a missing or malformed section', () => {
-      expect(thinkingLevelFromConfig(undefined, effortModel)).toBeUndefined();
-      expect(thinkingLevelFromConfig(null, effortModel)).toBeUndefined();
-      expect(thinkingLevelFromConfig('nonsense', effortModel)).toBeUndefined();
+      expect(getConfigThinkingLevel(undefined, effortModel)).toBeUndefined();
+      expect(getConfigThinkingLevel(null, effortModel)).toBeUndefined();
+      expect(getConfigThinkingLevel('nonsense', effortModel)).toBeUndefined();
     });
 
     it('resolves off only when the model can actually be turned off', () => {
-      expect(thinkingLevelFromConfig({ enabled: false }, effortModel)).toBe('off');
-      expect(thinkingLevelFromConfig({ enabled: false }, alwaysOnModel)).toBeUndefined();
+      expect(getConfigThinkingLevel({ enabled: false }, effortModel)).toBe('off');
+      expect(getConfigThinkingLevel({ enabled: false }, alwaysOnModel)).toBeUndefined();
     });
 
     it('never falls through to a leftover effort once enabled is false', () => {
-      expect(thinkingLevelFromConfig({ enabled: false, effort: 'max' }, maxOnlyModel)).toBeUndefined();
+      expect(getConfigThinkingLevel({ enabled: false, effort: 'max' }, maxOnlyModel)).toBeUndefined();
     });
 
     it('resolves a stored effort only when the model still declares it', () => {
-      expect(thinkingLevelFromConfig({ enabled: true, effort: 'low' }, effortModel)).toBe('low');
-      expect(thinkingLevelFromConfig({ enabled: true, effort: 'ultra' }, effortModel)).toBeUndefined();
-      expect(thinkingLevelFromConfig({ effort: 'low' }, booleanModel)).toBeUndefined();
+      expect(getConfigThinkingLevel({ enabled: true, effort: 'low' }, effortModel)).toBe('low');
+      expect(getConfigThinkingLevel({ enabled: true, effort: 'ultra' }, effortModel)).toBeUndefined();
+      expect(getConfigThinkingLevel({ effort: 'low' }, booleanModel)).toBeUndefined();
     });
 
     it('returns undefined when enabled is true with no effort — caller falls back to the model default', () => {
-      expect(thinkingLevelFromConfig({ enabled: true }, effortModel)).toBeUndefined();
+      expect(getConfigThinkingLevel({ enabled: true }, effortModel)).toBeUndefined();
     });
   });
 });
 
-describe('useModelProviderState thinking on model selection', () => {
+describe('useModelProviderState skill activation', () => {
   const effortAppModel: AppModel = {
     id: 'provider/effort-model',
     provider: 'provider',
@@ -387,9 +326,6 @@ describe('useModelProviderState thinking on model selection', () => {
     return {
       activeSessionId: options.activeSession?.id ?? null,
       sessions: options.activeSession ? [options.activeSession] : [],
-      thinking: 'off',
-      thinkingBySession: {},
-      pendingThinkingBySession: {},
       planModeBySession: {},
       planArmedBySession: {},
       pendingPlanBySession: {},
@@ -408,11 +344,6 @@ describe('useModelProviderState thinking on model selection', () => {
       savePlanModeToStorage: vi.fn(),
       saveTowerModeToStorage: vi.fn(),
       activity: computed(() => 'idle'),
-      updateSession: (id, update) => {
-        state.sessions = state.sessions.map((session) =>
-          session.id === id ? update(session) : session,
-        );
-      },
       loadConfig: vi.fn().mockResolvedValue(undefined),
       checkAuth: vi.fn().mockResolvedValue(undefined),
       ...depOverrides,
@@ -424,187 +355,6 @@ describe('useModelProviderState thinking on model selection', () => {
     store.setProviders([]);
     return provider;
   }
-
-  it('applies the given level to the new-session draft on a model switch', async () => {
-    const state = createState({ defaultModel: booleanAppModel.id });
-    const provider = createModelProvider(state);
-
-    await expect(provider.setModel(effortAppModel.id, 'low')).resolves.toBe(true);
-
-    expect(modelsStore().draftModel).toBe(effortAppModel.id);
-    expect(state.thinking).toBe('low');
-    expect(persistSessionProfileMock).not.toHaveBeenCalled();
-  });
-
-  it('treats a draft level only as explicit when it differs from the level the rule resolves', async () => {
-    const state = createState({
-      defaultModel: booleanAppModel.id,
-      configThinking: { enabled: true, effort: 'low' },
-    });
-    const provider = createModelProvider(state);
-
-    await provider.setModel(effortAppModel.id, 'low');
-    expect(state.draftThinkingExplicit).toBe(false);
-
-    await provider.setModel(effortAppModel.id, 'max');
-    expect(state.draftThinkingExplicit).toBe(true);
-  });
-
-  it('writes the model and the level together for an active session, even when the level is unchanged', async () => {
-    const state = createState({
-      activeSession: { id: 'session-1', model: booleanAppModel.id },
-      defaultModel: booleanAppModel.id,
-    });
-    state.thinking = 'high';
-    state.thinkingBySession = { 'session-1': 'high' };
-    const provider = createModelProvider(state);
-
-    await expect(provider.setModel(effortAppModel.id, 'high')).resolves.toBe(true);
-
-    expect(state.thinking).toBe('high');
-    expect(persistSessionProfileMock).toHaveBeenCalledWith(
-      { model: effortAppModel.id, thinking: 'high' },
-      'session-1',
-    );
-  });
-
-  it('writes the level for a session that inherits the selected default model', async () => {
-    const state = createState({
-      activeSession: { id: 'session-1', model: '' },
-      defaultModel: effortAppModel.id,
-    });
-    const provider = createModelProvider(state);
-
-    await provider.setModel(effortAppModel.id, 'off');
-
-    expect(persistSessionProfileMock).toHaveBeenCalledWith(
-      { model: effortAppModel.id, thinking: 'off' },
-      'session-1',
-    );
-  });
-
-  it.each([
-    ['a draft', undefined],
-    ['an active session', { id: 'session-1', model: booleanAppModel.id }],
-  ])('rejects a model outside the model list on %s without writing anything', async (_label, activeSession) => {
-    const state = createState({ ...(activeSession === undefined ? {} : { activeSession }), defaultModel: booleanAppModel.id });
-    const pushOperationFailure = vi.fn();
-    const provider = createModelProvider(state, { pushOperationFailure });
-
-    await expect(provider.setModel('provider/retired-model', 'high')).resolves.toBe(false);
-
-    expect(pushOperationFailure).toHaveBeenCalledWith(
-      'modelSwitch',
-      expect.any(Error),
-      expect.objectContaining({ message: expect.any(String) }),
-    );
-    expect(modelsStore().draftModel).toBeNull();
-    expect(state.thinking).toBe('off');
-    expect(state.sessions.map((session) => session.model)).toEqual(activeSession === undefined ? [] : [booleanAppModel.id]);
-    expect(provider.recentModelIds.value).toEqual([]);
-    expect(persistSessionProfileMock).not.toHaveBeenCalled();
-  });
-
-  it('rejects a level the target model does not declare', async () => {
-    const state = createState({
-      activeSession: { id: 'session-1', model: effortAppModel.id },
-      defaultModel: effortAppModel.id,
-    });
-    const pushOperationFailure = vi.fn();
-    const provider = createModelProvider(state, { pushOperationFailure });
-
-    await expect(provider.setModel(booleanAppModel.id, 'max')).resolves.toBe(false);
-    await expect(provider.setSessionModel('session-1', maxOnlyAppModel.id, 'off')).resolves.toBe(false);
-
-    expect(pushOperationFailure).toHaveBeenCalledTimes(2);
-    expect(state.sessions[0]?.model).toBe(effortAppModel.id);
-    expect(persistSessionProfileMock).not.toHaveBeenCalled();
-  });
-
-  it('rejects a background session switch to a model outside the model list', async () => {
-    const state = createState({
-      activeSession: { id: 'session-1', model: booleanAppModel.id },
-      defaultModel: booleanAppModel.id,
-    });
-    const pushOperationFailure = vi.fn();
-    const provider = createModelProvider(state, { pushOperationFailure });
-
-    await expect(provider.setSessionModel('session-1', 'provider/retired-model', 'high')).resolves.toBe(false);
-
-    expect(pushOperationFailure).toHaveBeenCalledWith(
-      'modelSwitch',
-      expect.any(Error),
-      expect.objectContaining({ sessionId: 'session-1' }),
-    );
-    expect(persistSessionProfileMock).not.toHaveBeenCalled();
-  });
-
-  it('records the selected model before the previous model after a successful draft switch', async () => {
-    const state = createState({ defaultModel: booleanAppModel.id });
-    const provider = createModelProvider(state);
-
-    await provider.setModel(effortAppModel.id, 'high');
-
-    expect(provider.recentModelIds.value).toEqual([effortAppModel.id, booleanAppModel.id]);
-  });
-
-  it('records a successful model selection for a specified session', async () => {
-    const state = createState({
-      activeSession: { id: 'session-1', model: booleanAppModel.id },
-      defaultModel: booleanAppModel.id,
-    });
-    const provider = createModelProvider(state);
-
-    await provider.setSessionModel('session-1', effortAppModel.id, 'high');
-
-    expect(provider.recentModelIds.value).toEqual([effortAppModel.id, booleanAppModel.id]);
-    expect(persistSessionProfileMock).toHaveBeenCalledWith(
-      { model: effortAppModel.id, thinking: 'high' },
-      'session-1',
-    );
-  });
-
-  it('resolves the switch level for a model id with the config default first', () => {
-    const state = createState({
-      defaultModel: booleanAppModel.id,
-      configThinking: { enabled: true, effort: 'low' },
-    });
-    const provider = createModelProvider(state);
-
-    expect(provider.thinkingLevelForModelId(effortAppModel.id)).toBe('low');
-    expect(provider.thinkingLevelForModelId(maxOnlyAppModel.id)).toBe('max');
-    expect(provider.thinkingLevelForModelId('provider/retired-model')).toBeUndefined();
-  });
-
-  it('keeps a draft level the model declares when resolving the draft thinking for a model', () => {
-    const state = createState({
-      defaultModel: booleanAppModel.id,
-      configThinking: { enabled: true, effort: 'low' },
-    });
-    state.thinking = 'max';
-    const provider = createModelProvider(state);
-
-    expect(provider.draftThinkingForModel(effortAppModel.id)).toBe('max');
-    expect(provider.draftThinkingForModel(booleanAppModel.id)).toBe('on');
-  });
-
-  it('preserves the draft thinking level when normalizing a bare model name to its catalog id', async () => {
-    const state = createState({
-      activeSession: { id: 'session-1', model: effortAppModel.model },
-      defaultModel: effortAppModel.id,
-    });
-    state.thinkingBySession = { 'session-1': 'max' };
-    const provider = createModelProvider(state);
-
-    await provider.normalizeDraftSessionModel('session-1', effortAppModel.id);
-
-    expect(state.thinkingBySession['session-1']).toBe('max');
-    expect(persistSessionProfileMock).toHaveBeenCalledWith(
-      { model: effortAppModel.id, thinking: 'max' },
-      'session-1',
-      true,
-    );
-  });
 
   it('reports a network-failed skill as unsuccessful so the caller restores its draft', async () => {
     const state = createState({ activeSession: { id: 'session-1', model: effortAppModel.id }, defaultModel: booleanAppModel.id });
@@ -769,387 +519,6 @@ describe('useModelProviderState thinking on model selection', () => {
       promptId: expect.stringMatching(/^msg_/),
     });
   });
-
-  it('pins the catalog default in memory when no thinking preference exists', async () => {
-    const state = createState({ defaultModel: effortAppModel.id });
-    state.thinking = undefined;
-    const provider = createModelProvider(state);
-
-    await provider.loadModels();
-
-    expect(state.thinking).toBe('high');
-  });
-
-  it('re-resolves the config default once config lands after loadModels() during boot', async () => {
-    const state = reactive(createState({ defaultModel: effortAppModel.id })) as ExtendedState;
-    const provider = createModelProvider(state);
-
-    await provider.loadModels();
-    expect(state.thinking).toBe('high');
-
-    state.config = { thinking: { enabled: true, effort: 'low' } } as ExtendedState['config'];
-    await nextTick();
-
-    expect(state.thinking).toBe('low');
-  });
-
-  it('applies the daemon-wide config default for a session with no level of its own', async () => {
-    const state = createState({
-      activeSession: { id: 'session-1', model: effortAppModel.id },
-      defaultModel: effortAppModel.id,
-      configThinking: { enabled: true, effort: 'low' },
-    });
-    const provider = createModelProvider(state);
-
-    await provider.loadModels();
-
-    expect(state.thinking).toBe('low');
-  });
-
-  it('ignores a config default the active model does not declare', async () => {
-    const state = createState({
-      activeSession: { id: 'session-1', model: booleanAppModel.id },
-      defaultModel: booleanAppModel.id,
-      configThinking: { enabled: true, effort: 'low' },
-    });
-    const provider = createModelProvider(state);
-
-    await provider.loadModels();
-
-    expect(state.thinking).toBe('on');
-  });
-
-  it('prefers the session own level over the config default', async () => {
-    const state = createState({
-      activeSession: { id: 'session-1', model: effortAppModel.id },
-      defaultModel: effortAppModel.id,
-      configThinking: { enabled: true, effort: 'low' },
-    });
-    state.thinkingBySession = { 'session-1': 'max' };
-    const provider = createModelProvider(state);
-
-    await provider.loadModels();
-
-    expect(state.thinking).toBe('max');
-  });
-
-  it('drops a session level the active model does not declare', async () => {
-    const state = createState({
-      activeSession: { id: 'session-1', model: maxOnlyAppModel.id },
-      defaultModel: maxOnlyAppModel.id,
-    });
-    state.thinkingBySession = { 'session-1': 'low' };
-    state.thinking = 'low';
-    const provider = createModelProvider(state);
-
-    await provider.loadModels();
-
-    expect(state.thinking).toBe('max');
-  });
-
-  it('re-resolves the level when the active session switches to another model', async () => {
-    const state = reactive(
-      createState({
-        activeSession: { id: 'session-1', model: maxOnlyAppModel.id },
-        defaultModel: maxOnlyAppModel.id,
-      }),
-    ) as ExtendedState;
-    state.sessions = [
-      { id: 'session-1', model: maxOnlyAppModel.id },
-      { id: 'session-2', model: effortAppModel.id },
-    ] as AppSession[];
-    state.thinking = 'max';
-    createModelProvider(state);
-
-    state.activeSessionId = 'session-2';
-    await nextTick();
-    expect(state.thinking).toBe('high');
-
-    state.activeSessionId = 'session-1';
-    await nextTick();
-    expect(state.thinking).toBe('max');
-  });
-
-  it('restores the session own daemon level when switching sessions on the same model', async () => {
-    const state = reactive(
-      createState({
-        activeSession: { id: 'session-1', model: effortAppModel.id },
-        defaultModel: effortAppModel.id,
-      }),
-    ) as ExtendedState;
-    state.sessions = [
-      { id: 'session-1', model: effortAppModel.id },
-      { id: 'session-2', model: effortAppModel.id },
-    ] as AppSession[];
-    state.thinkingBySession = { 'session-2': 'max' };
-    state.thinking = 'high';
-    createModelProvider(state);
-
-    state.activeSessionId = 'session-2';
-    await nextTick();
-    expect(state.thinking).toBe('max');
-  });
-
-  it('re-resolves the active session when its daemon level arrives after the switch', async () => {
-    const state = reactive(
-      createState({
-        activeSession: { id: 'session-1', model: effortAppModel.id },
-        defaultModel: effortAppModel.id,
-      }),
-    ) as ExtendedState;
-    state.sessions = [
-      { id: 'session-1', model: effortAppModel.id },
-      { id: 'session-2', model: effortAppModel.id },
-    ] as AppSession[];
-    state.thinking = 'high';
-    createModelProvider(state);
-
-    state.activeSessionId = 'session-2';
-    await nextTick();
-    expect(state.thinking).toBe('high');
-
-    state.thinkingBySession = { 'session-2': 'max' };
-    await nextTick();
-    expect(state.thinking).toBe('max');
-  });
-
-  it('falls back to the model default when the session level is not declared by the model', async () => {
-    const lowHighAppModel: AppModel = {
-      id: 'provider/low-high-model',
-      provider: 'provider',
-      model: 'low-high-model',
-      maxContextSize: 128_000,
-      capabilities: ['thinking'],
-      supportEfforts: ['low', 'high'],
-      defaultEffort: 'high',
-    };
-    const state = reactive(
-      createState({
-        activeSession: { id: 'session-1', model: lowHighAppModel.id },
-        defaultModel: lowHighAppModel.id,
-      }),
-    ) as ExtendedState;
-    state.sessions = [
-      { id: 'session-1', model: lowHighAppModel.id },
-      { id: 'session-2', model: lowHighAppModel.id },
-    ] as AppSession[];
-    state.thinkingBySession = { 'session-2': 'max' };
-    createModelProvider(state);
-    modelsStore().setModels([...modelsStore().models, lowHighAppModel]);
-
-    state.activeSessionId = 'session-2';
-    await nextTick();
-    expect(state.thinking).toBe('high');
-  });
-
-  it('corrects a session level the model does not declare to the config default before the model default', async () => {
-    const state = createState({
-      activeSession: { id: 'session-1', model: effortAppModel.id },
-      defaultModel: effortAppModel.id,
-      configThinking: { enabled: true, effort: 'low' },
-    });
-    state.thinkingBySession = { 'session-1': 'xhigh' };
-    const provider = createModelProvider(state);
-
-    await provider.loadModels();
-
-    expect(state.thinking).toBe('low');
-  });
-
-  it('mirrors an explicit setThinking pick into the session own entry', () => {
-    const state = createState({
-      activeSession: { id: 'session-1', model: effortAppModel.id },
-      defaultModel: effortAppModel.id,
-    });
-    const provider = createModelProvider(state);
-
-    provider.setThinking('max');
-
-    expect(state.thinkingBySession['session-1']).toBe('max');
-  });
-
-  it('keeps an explicit new-session-draft pick when config reloads', async () => {
-    const state = reactive(createState({ defaultModel: effortAppModel.id })) as ExtendedState;
-    const provider = createModelProvider(state);
-
-    provider.setThinking('off');
-    expect(state.thinking).toBe('off');
-
-    state.config = { thinking: { enabled: true, effort: 'low' } } as ExtendedState['config'];
-    await nextTick();
-
-    expect(state.thinking).toBe('off');
-  });
-
-  it('updates an INHERITED new-session-draft level when the Settings default changes', async () => {
-    const state = reactive(createState({ defaultModel: effortAppModel.id })) as ExtendedState;
-    const provider = createModelProvider(state);
-    await provider.loadModels();
-    expect(state.thinking).toBe('high');
-
-    state.config = { thinking: { enabled: true, effort: 'low' } } as ExtendedState['config'];
-    await nextTick();
-    expect(state.thinking).toBe('low');
-
-    state.config = { thinking: { enabled: false } } as ExtendedState['config'];
-    await nextTick();
-    expect(state.thinking).toBe('off');
-  });
-
-  it('clears an explicit draft pick after visiting an existing session and back', async () => {
-    const state = reactive(
-      createState({ defaultModel: effortAppModel.id }),
-    ) as ExtendedState;
-    const provider = createModelProvider(state);
-
-    provider.setThinking('max');
-    expect(state.thinking).toBe('max');
-    expect(state.draftThinkingExplicit).toBe(true);
-
-    state.sessions = [{ id: 'session-1', model: booleanAppModel.id } as AppSession];
-    state.thinkingBySession = { 'session-1': 'on' };
-    state.activeSessionId = 'session-1';
-    await nextTick();
-    expect(state.thinking).toBe('on');
-    expect(state.draftThinkingExplicit).toBe(false);
-
-    state.activeSessionId = null;
-    await nextTick();
-    expect(state.thinking).toBe('high');
-    expect(state.draftThinkingExplicit).toBe(false);
-  });
-
-  it('re-resolves an explicit draft pick when the underlying model changes passively', async () => {
-    const state = reactive(
-      createState({ defaultModel: effortAppModel.id }),
-    ) as ExtendedState;
-    const provider = createModelProvider(state);
-
-    provider.setThinking('low');
-    expect(state.thinking).toBe('low');
-    expect(state.draftThinkingExplicit).toBe(true);
-
-    modelsStore().setDefaultModel(booleanAppModel.id);
-    await nextTick();
-
-    expect(state.thinking).toBe('on');
-    expect(state.draftThinkingExplicit).toBe(false);
-  });
-
-  it('keeps protecting an explicit draft pick the new model still declares', async () => {
-    const lowHighAppModel: AppModel = {
-      id: 'provider/low-high-model',
-      provider: 'provider',
-      model: 'low-high-model',
-      maxContextSize: 128_000,
-      capabilities: ['thinking'],
-      supportEfforts: ['low', 'high'],
-      defaultEffort: 'high',
-    };
-    const state = reactive(
-      createState({ defaultModel: effortAppModel.id }),
-    ) as ExtendedState;
-    const provider = createModelProvider(state);
-    modelsStore().setModels([...modelsStore().models, lowHighAppModel]);
-
-    provider.setThinking('low');
-    expect(state.draftThinkingExplicit).toBe(true);
-
-    modelsStore().setDefaultModel(lowHighAppModel.id);
-    await nextTick();
-
-    expect(state.thinking).toBe('low');
-    expect(state.draftThinkingExplicit).toBe(true);
-  });
-
-  it('does not write the global thinking config for the loadModels default pin', async () => {
-    const state = createState({ defaultModel: effortAppModel.id });
-    state.thinking = undefined;
-    const provider = createModelProvider(state);
-
-    await provider.loadModels();
-
-    expect(apiMock.setConfig).not.toHaveBeenCalled();
-  });
-
-  it('keeps a setThinking pick session-scoped — no global config write', () => {
-    const state = createState({
-      activeSession: { id: 'session-1', model: effortAppModel.id },
-      defaultModel: effortAppModel.id,
-    });
-    const provider = createModelProvider(state);
-
-    provider.setThinking('max');
-
-    expect(apiMock.setConfig).not.toHaveBeenCalled();
-    expect(persistSessionProfileMock).toHaveBeenCalledWith({ thinking: 'max' });
-  });
-
-  it('does not write the global thinking config on a model switch', async () => {
-    const state = createState({ defaultModel: booleanAppModel.id });
-    const provider = createModelProvider(state);
-
-    await provider.setModel(effortAppModel.id, 'high');
-
-    expect(apiMock.setConfig).not.toHaveBeenCalled();
-  });
-
-  it('does not write the global thinking config when re-selecting the current model', async () => {
-    const state = createState({ defaultModel: effortAppModel.id });
-    const provider = createModelProvider(state);
-
-    await provider.setModel(effortAppModel.id, 'high');
-
-    expect(apiMock.setConfig).not.toHaveBeenCalled();
-  });
-
-  it('does not write the global thinking config when the session switch fails', async () => {
-    persistSessionProfileMock.mockResolvedValue(false);
-    const state = createState({
-      activeSession: { id: 'session-1', model: booleanAppModel.id },
-      defaultModel: booleanAppModel.id,
-    });
-    const provider = createModelProvider(state);
-
-    const switched = await provider.setModel(effortAppModel.id, 'high');
-
-    expect(switched).toBe(false);
-    expect(apiMock.setConfig).not.toHaveBeenCalled();
-    expect(provider.recentModelIds.value).toEqual([]);
-  });
-
-  it('sends no thinking level for a session whose level has not landed yet', () => {
-    const state = createState({
-      activeSession: { id: 'session-1', model: effortAppModel.id },
-      defaultModel: effortAppModel.id,
-    });
-    const provider = createModelProvider(state);
-
-    expect(provider.resolveThinkingForPrompt('session-1', effortAppModel.id)).toBeUndefined();
-  });
-
-  it('falls back to the active level when the session model has left the catalog', () => {
-    const state = createState({
-      activeSession: { id: 'session-1', model: effortAppModel.id },
-      defaultModel: effortAppModel.id,
-    });
-    state.thinking = 'max';
-    state.thinkingBySession = { 'session-1': 'low' };
-    const provider = createModelProvider(state);
-
-    expect(provider.resolveThinkingForPrompt('session-1', 'retired-model')).toBe('max');
-  });
-
-  it('uses the session level once it is known', () => {
-    const state = createState({
-      activeSession: { id: 'session-1', model: effortAppModel.id },
-      defaultModel: effortAppModel.id,
-    });
-    state.thinkingBySession = { 'session-1': 'max' };
-    const provider = createModelProvider(state);
-
-    expect(provider.resolveThinkingForPrompt('session-1', effortAppModel.id)).toBe('max');
-  });
 });
 
 describe('useModelProviderState provider refresh failures', () => {
@@ -1173,9 +542,6 @@ describe('useModelProviderState provider refresh failures', () => {
     const state = {
       activeSessionId: null,
       sessions: [],
-      thinking: 'off',
-      thinkingBySession: {},
-      pendingThinkingBySession: {},
       planModeBySession: {},
       planArmedBySession: {},
       pendingPlanBySession: {},

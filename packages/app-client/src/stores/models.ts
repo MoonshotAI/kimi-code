@@ -2,7 +2,7 @@
 import { getClientApi, getDeviceApi } from '../client/api';
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
-import type { AppCatalogProvider, AppModel, AppProvider, AppSkill, ReadRequestOptions } from '@moonshot-ai/app-core/api';
+import type { AppCatalogProvider, AppModel, AppProvider, AppSkill, ReadRequestOptions, ThinkingLevel } from '@moonshot-ai/app-core/api';
 import { PROVIDER_PRESETS, safeGetJson, safeSetJson, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { resolveChatModel } from '../lib/chatGate';
 import { clientPinia } from './pinia';
@@ -33,6 +33,7 @@ export const useModelsStore = defineStore('kimi.models', () => {
   const skillsFetchInflightWorkspace = new Map<string, SkillsRequest>();
 
   const draftModel = ref<string | null>(null);
+  const draftThinking = ref<ThinkingLevel>();
 
   const defaultModel = ref<string | null>(null);
   const modelsReady = ref(false);
@@ -139,6 +140,10 @@ export const useModelsStore = defineStore('kimi.models', () => {
 
   function setDraftModel(id: string | null): void {
     draftModel.value = id;
+  }
+
+  function setDraftThinking(level: ThinkingLevel | undefined): void {
+    draftThinking.value = level;
   }
 
   function setDefaultModel(id: string | null): void {
@@ -275,6 +280,7 @@ export const useModelsStore = defineStore('kimi.models', () => {
     recentModelIds,
     providers,
     draftModel,
+    draftThinking,
     defaultModel,
     modelsReady,
     hasModels,
@@ -297,6 +303,7 @@ export const useModelsStore = defineStore('kimi.models', () => {
     setModels,
     setProviders,
     setDraftModel,
+    setDraftThinking,
     setDefaultModel,
     setModelsReady,
     setSkillsForSession,

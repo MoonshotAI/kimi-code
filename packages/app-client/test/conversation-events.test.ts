@@ -185,7 +185,9 @@ async function boot(opts: { deferPages?: boolean; sessionIds?: string[]; promptP
 
   const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
   const { warningsStore } = await import('../src/stores/warnings');
+  const { useModelSelection } = await import('../src/composables/useModelSelection');
   const client = useKimiWebClient();
+  const { setSelection } = useModelSelection();
   await client.load();
   await client.selectSession('s1');
   if (opts.deferPages !== true) await vi.waitFor(() => expect(client.sessionLoading.value).toBe(false));
@@ -230,7 +232,7 @@ async function boot(opts: { deferPages?: boolean; sessionIds?: string[]; promptP
   const turnEndReads = { getGitStatus, getSessionWarnings, listSkills, generateSessionTitle };
   const event = (sid: string, appEvent: AppEvent) => handlers!.onEvent(appEvent, { sessionId: sid });
 
-  return { api, client, submitPrompt, frame, startTurn, endTurn, agentStatus, event, sentPromptId, warningsStore, turnEndReads };
+  return { api, client, setSelection, submitPrompt, frame, startTurn, endTurn, agentStatus, event, sentPromptId, warningsStore, turnEndReads };
 }
 
 describe('conversation events in the client', () => {
@@ -979,7 +981,7 @@ describe('model availability notices', () => {
     clientApiMock['updateSession'] = vi.fn(async () => {
       throw new Error('offline');
     });
-    await h.client.selectModel('stub', 'off');
+    await h.setSelection('s1', { modelId: 'stub', thinking: 'off' });
     expect(h.client.unavailableModelBySession.value['s1']).toBe('old-model');
   });
 
@@ -989,7 +991,7 @@ describe('model availability notices', () => {
     clientApiMock['updateSession'] = vi.fn(async () => ({ id: 's1' }));
     clientApiMock['setConfig'] = vi.fn(async (patch) => patch);
     await useStubModel();
-    await h.client.selectModel('stub', 'off');
+    await h.setSelection('s1', { modelId: 'stub', thinking: 'off' });
     expect(h.client.unavailableModelBySession.value['s1']).toBeUndefined();
 
     h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });

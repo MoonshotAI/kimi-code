@@ -27,7 +27,7 @@ function middleOf(efforts: readonly string[]): string {
   return efforts[Math.floor(efforts.length / 2)]!;
 }
 
-export function defaultThinkingLevelFor(
+export function getModelDefaultThinkingLevel(
   model: ModelThinkingInfo | undefined,
 ): ThinkingLevel {
   if (modelThinkingAvailability(model) === 'unsupported') return 'off';
@@ -68,7 +68,7 @@ export function commitLevel(
   draft: string,
 ): ThinkingLevel {
   if (draft === 'off') return 'off';
-  if (draft === 'on') return defaultThinkingLevelFor(model);
+  if (draft === 'on') return getModelDefaultThinkingLevel(model);
   return draft;
 }
 
@@ -76,7 +76,7 @@ export function effectiveThinkingLevel(
   model: ModelThinkingInfo | undefined,
   level: ThinkingLevel | undefined,
 ): ThinkingLevel {
-  return level ?? defaultThinkingLevelFor(model);
+  return level ?? getModelDefaultThinkingLevel(model);
 }
 
 export function thinkingLevelToConfig(level: ThinkingLevel): {
@@ -88,7 +88,7 @@ export function thinkingLevelToConfig(level: ThinkingLevel): {
   return { enabled: true, effort: level };
 }
 
-export function thinkingLevelFromConfig(
+export function getConfigThinkingLevel(
   thinking: unknown,
   model: ModelThinkingInfo | undefined,
 ): ThinkingLevel | undefined {
@@ -99,44 +99,12 @@ export function thinkingLevelFromConfig(
   return undefined;
 }
 
-export function resolveThinkingLevel(
+export function getSupportedThinkingLevel(
   model: ModelThinkingInfo,
-  configThinking: unknown,
-  preferred?: string,
+  ...candidates: readonly (string | undefined)[]
 ): ThinkingLevel {
-  if (preferred !== undefined && levelDeclaredBy(model, preferred)) return preferred;
-  return thinkingLevelFromConfig(configThinking, model) ?? defaultThinkingLevelFor(model);
-}
-
-let thinkingWriteSeq = 0;
-
-export function markThinkingPending(
-  state: { pendingThinkingBySession: Record<string, number> },
-  sessionId: string,
-): number {
-  const token = ++thinkingWriteSeq;
-  state.pendingThinkingBySession[sessionId] = token;
-  return token;
-}
-
-export function ackThinkingPending(
-  state: { pendingThinkingBySession: Record<string, number> },
-  sessionId: string,
-  token: number | undefined,
-): boolean {
-  if (token === undefined || state.pendingThinkingBySession[sessionId] !== token) return false;
-  delete state.pendingThinkingBySession[sessionId];
-  return true;
-}
-
-export function foldDaemonThinkingLevel(
-  state: {
-    thinkingBySession: Record<string, ThinkingLevel>;
-    pendingThinkingBySession: Record<string, number>;
-  },
-  sessionId: string,
-  daemonLevel: ThinkingLevel,
-): void {
-  if (state.pendingThinkingBySession[sessionId] !== undefined) return;
-  state.thinkingBySession[sessionId] = daemonLevel;
+  for (const candidate of candidates) {
+    if (candidate !== undefined && levelDeclaredBy(model, candidate)) return candidate;
+  }
+  return getModelDefaultThinkingLevel(model);
 }
