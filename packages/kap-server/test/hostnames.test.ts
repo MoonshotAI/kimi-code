@@ -53,7 +53,10 @@ describe('assertValidAllowedHost', () => {
       '.Example.COM.',
       'example.com:8080',
       'example.com:0',
+      'example.com:00000',
+      'example.com:000080',
       'example.com:65535',
+      '[::1]:000001',
       '[2001:db8::10]:443',
       '[2001:db8::10]:65535',
       '2001:db8::10',
@@ -322,10 +325,6 @@ describe('startServer allowedHosts — env + option merge', () => {
   const ENV_KEY = 'KIMI_CODE_ALLOWED_HOSTS';
   let server: RunningServer | undefined;
   let home: string | undefined;
-
-  beforeEach(() => {
-    vi.stubEnv(ENV_KEY, undefined);
-  });
 
   afterEach(async () => {
     if (server !== undefined) {

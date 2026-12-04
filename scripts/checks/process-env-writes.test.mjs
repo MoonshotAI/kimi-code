@@ -1,17 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { compareCounts } from './ratchet.mjs';
-import { countEnvWrites, envWrites, formatReport, isCheckedFile, NON_VITEST_SUITES } from './process-env-writes.mjs';
+import { envWrites, findEnvWrites, formatReport, isCheckedFile, main, NON_VITEST_SUITES } from './process-env-writes.mjs';
 
 const FILE = 'packages/agent-core-v2/test/app/bootstrap/paths.test.ts';
 
-function countIn(text, file = FILE) {
-  return countEnvWrites([{ file, text }]);
-}
-
-function reportFor(baseline, text) {
-  return formatReport(compareCounts(baseline, countIn(text)), () => text).join('\n');
+function reportFor(text, file = FILE) {
+  return formatReport(findEnvWrites([{ file, text }])).join('\n');
 }
 
 await test('isCheckedFile looks at Vitest test sources and skips suites that run elsewhere', () => {
@@ -56,8 +51,8 @@ await test('every way of writing process.env directly counts', () => {
 });
 
 await test('reads, copies, comparisons and vi.stubEnv do not count', () => {
-  assert.deepEqual(
-    countIn(
+  assert.equal(
+    reportFor(
       [
         "vi.stubEnv('KIMI_CODE_HOME', home);",
         "vi.stubEnv('KIMI_CODE_HOME', undefined);",
@@ -70,33 +65,28 @@ await test('reads, copies, comparisons and vi.stubEnv do not count', () => {
         "const restore = isolateProcessEnv({ set: { KIMI_CODE_HOME: home } });",
       ].join('\n'),
     ),
-    {},
+    '',
   );
 });
 
-await test('a file whose writes are frozen passes, and one more write fails with the location and vi.stubEnv', () => {
-  const frozen = ["process.env['KIMI_CODE_HOME'] = home;", "delete process.env['KIMI_CODE_HOME'];"].join('\n');
-  const baseline = { 'process-env-write': { [FILE]: 2 } };
-  assert.equal(reportFor(baseline, frozen), '');
-  const report = reportFor(baseline, `${frozen}\nprocess.env.KIMI_DEBUG = '1';`);
-  assert.match(report, /new code in Vitest tests writes process\.env directly/);
-  assert.match(report, /paths\.test\.ts: 2 → 3 direct writes/);
-  assert.match(report, /paths\.test\.ts:3 {2}process\.env\.KIMI_DEBUG = '1';/);
+await test('any direct write in a Vitest test fails with its location and vi.stubEnv in its place', () => {
+  const report = reportFor(["vi.stubEnv('KIMI_DEBUG', '1');", "process.env['KIMI_CODE_HOME'] = home;", "delete process.env['KIMI_CODE_HOME'];"].join('\n'));
+  assert.match(report, /2 direct process\.env writes in Vitest tests/);
+  assert.match(report, /paths\.test\.ts:2 {2}process\.env\['KIMI_CODE_HOME'\] = home;/);
+  assert.match(report, /paths\.test\.ts:3 {2}delete process\.env\['KIMI_CODE_HOME'\];/);
   assert.match(report, /vi\.stubEnv\('NAME', 'value'\)/);
-  assert.match(report, /--update --allow-increase/);
+  assert.doesNotMatch(report, /--update|baseline/);
 });
 
-await test('a new test file that writes process.env fails even with an empty baseline, and vi.stubEnv in its place passes', () => {
-  const file = 'apps/kimi-code/test/new-feature.test.ts';
-  const direct = formatReport(compareCounts({}, countIn("process.env = { ...saved };", file)), () => 'process.env = { ...saved };').join('\n');
-  assert.match(direct, /new-feature\.test\.ts: 0 → 1 direct writes/);
-  assert.match(direct, /\(replaces process\.env\)/);
-  assert.deepEqual(compareCounts({}, countIn("vi.stubEnv('KIMI_DEBUG', '1');", file)), []);
+await test('replacing process.env is named in the report, and files outside the Vitest suites are not read', () => {
+  const report = reportFor('process.env = { ...saved };', 'apps/kimi-code/test/new-feature.test.ts');
+  assert.match(report, /1 direct process\.env write in Vitest tests/);
+  assert.match(report, /new-feature\.test\.ts:1 {2}process\.env = \{ \.\.\.saved \}; {2}\(replaces process\.env\)/);
+  assert.equal(reportFor("process.env['KIMI_CODE_HOME'] = home;", 'packages/pi-tui/test/a.test.ts'), '');
+  assert.equal(reportFor("process.env['KIMI_CODE_HOME'] = home;", 'packages/kap-server/src/start.ts'), '');
 });
 
-await test('a write moved to vi.stubEnv asks to lower the baseline', () => {
-  const baseline = { 'process-env-write': { [FILE]: 2 } };
-  const report = reportFor(baseline, "process.env['KIMI_CODE_HOME'] = home;\nvi.stubEnv('KIMI_DEBUG', '1');");
-  assert.match(report, /allows more direct writes than the tests have/);
-  assert.match(report, /paths\.test\.ts: 2 → 1/);
+await test('the check takes no arguments, so there is no baseline to raise', () => {
+  assert.equal(main(['--update']), 2);
+  assert.equal(main(['--update', '--allow-increase']), 2);
 });

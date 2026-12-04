@@ -2640,7 +2640,7 @@ describe('rebaseMission', () => {
     const { stdout } = await execFileAsync('which', ['git']);
     const realGit = stdout.trim();
     const wrapperDir = await mkdtemp(join(tmpdir(), 'tower-git-head-wrapper-'));
-    const previousPath = process.env['PATH'] ?? '';
+    const originalPath = process.env['PATH'];
     try {
       await writeFile(
         join(wrapperDir, 'git'),
@@ -2654,13 +2654,13 @@ describe('rebaseMission', () => {
         ].join('\n'),
         { mode: 0o755 },
       );
-      process.env['PATH'] = `${wrapperDir}:${previousPath}`;
+      vi.stubEnv('PATH', `${wrapperDir}:${originalPath ?? ''}`);
 
       await expect(store.rebaseMission('tower', mission.id)).rejects.toThrow(
         /does not match mission branch/,
       );
     } finally {
-      process.env['PATH'] = previousPath;
+      vi.stubEnv('PATH', originalPath);
       await rm(wrapperDir, { recursive: true, force: true });
     }
     expect((await store.load()).missions.find((candidate) => candidate.id === mission.id)?.lastRebase).toBeUndefined();
@@ -2696,7 +2696,7 @@ describe('rebaseMission', () => {
     const { stdout } = await execFileAsync('which', ['git']);
     const realGit = stdout.trim();
     const wrapperDir = await mkdtemp(join(tmpdir(), 'tower-git-wrapper-'));
-    const previousPath = process.env['PATH'] ?? '';
+    const originalPath = process.env['PATH'];
     try {
       await writeFile(
         join(wrapperDir, 'git'),
@@ -2710,11 +2710,11 @@ describe('rebaseMission', () => {
         ].join('\n'),
         { mode: 0o755 },
       );
-      process.env['PATH'] = `${wrapperDir}:${previousPath}`;
+      vi.stubEnv('PATH', `${wrapperDir}:${originalPath ?? ''}`);
 
       await expect(store.rebaseMission('tower', mission.id)).rejects.toThrow(/recovery-required/);
     } finally {
-      process.env['PATH'] = previousPath;
+      vi.stubEnv('PATH', originalPath);
       await rm(wrapperDir, { recursive: true, force: true });
     }
 

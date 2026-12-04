@@ -646,7 +646,6 @@ describe('`kimi web` opens the browser', () => {
       expect(plain).not.toContain('.example.org:58628');
       expect(plain.indexOf('Local UI:')).toBeLessThan(plain.indexOf('Allowed:'));
     } finally {
-      vi.unstubAllEnvs();
       rmSync(home, { recursive: true, force: true });
     }
   });
@@ -1087,16 +1086,12 @@ describe('`kimi web` option threading', () => {
     ).rejects.toThrow(/brackets must contain an IPv6 address/);
 
     vi.stubEnv('KIMI_CODE_ALLOWED_HOSTS', 'ok.example.com, .bad.example.com..');
-    try {
-      await expect(
-        handleWebCommand(
-          { json: true },
-          { startServerForeground, openUrl: vi.fn(), stdout, stderr },
-        ),
-      ).rejects.toThrow(/Invalid allowed host "\.bad\.example\.com\.\.": repeated trailing dots/);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    await expect(
+      handleWebCommand(
+        { json: true },
+        { startServerForeground, openUrl: vi.fn(), stdout, stderr },
+      ),
+    ).rejects.toThrow(/Invalid allowed host "\.bad\.example\.com\.\.": repeated trailing dots/);
     expect(startServerForeground).not.toHaveBeenCalled();
   });
 });
@@ -1505,7 +1500,9 @@ describe('accessUrlLines', () => {
           'Dev.Example.com:8080',
           'dev.example.com.',
           '192.0.2.99:9000',
+          'padded.example.com:000080',
           '[2001:0db8:0:0:0:0:0:10]:443',
+          '[2001:db8::11]:000443',
         ],
         [],
         'tok',
@@ -1513,7 +1510,9 @@ describe('accessUrlLines', () => {
     ).toEqual([
       'http://dev.example.com:58627/#token=tok',
       'http://192.0.2.99:58627/#token=tok',
+      'http://padded.example.com:58627/#token=tok',
       'http://[2001:db8::10]:58627/#token=tok',
+      'http://[2001:db8::11]:58627/#token=tok',
     ]);
   });
 
@@ -1777,21 +1776,14 @@ describe('`kimi server ensure-daemon`', () => {
 
 describe('`kimi web rotate-token`', () => {
   let dir: string;
-  let prevHome: string | undefined;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'kimi-rotate-'));
-    prevHome = process.env['KIMI_CODE_HOME'];
-    process.env['KIMI_CODE_HOME'] = dir;
+    vi.stubEnv('KIMI_CODE_HOME', dir);
     vi.resetModules();
   });
 
   afterEach(() => {
-    if (prevHome === undefined) {
-      delete process.env['KIMI_CODE_HOME'];
-    } else {
-      process.env['KIMI_CODE_HOME'] = prevHome;
-    }
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -1936,23 +1928,19 @@ describe('kimi web --json', () => {
     const { runner } = makeRunner('http://127.0.0.1:49124');
     const io = makeIo();
 
-    try {
-      await handleWebCommand(
-        {
-          port: '0',
-          json: true,
-          allowedHost: ['dev.example.com,.example.com', '127.0.0.1', '2001:db8::5'],
-        },
-        {
-          startServerForeground: runner,
-          openUrl: vi.fn(),
-          stdout: io.stdout,
-          stderr: io.stderr,
-        },
-      );
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    await handleWebCommand(
+      {
+        port: '0',
+        json: true,
+        allowedHost: ['dev.example.com,.example.com', '127.0.0.1', '2001:db8::5'],
+      },
+      {
+        startServerForeground: runner,
+        openUrl: vi.fn(),
+        stdout: io.stdout,
+        stderr: io.stderr,
+      },
+    );
 
     const lines = io.readStdout().trim().split('\n');
     expect(lines).toHaveLength(1);
