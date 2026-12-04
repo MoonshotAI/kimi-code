@@ -77,7 +77,8 @@ async function restoreSession(sessionDir: string) {
   ix.stub(IFileSystemStorageService, new FileStorageService(targetHome));
   ix.stub(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: `${sessionScope}/agents/main` }));
   ix.stub(IAgentBlobService, {
-    offloadParts: async (parts) => parts,
+    dehydrateParts: (parts) => ({ parts, blobs: [] }),
+    writeBlobs: async () => {},
     loadParts: async (parts) => parts,
     isBlobRef: () => false,
   });
@@ -94,7 +95,8 @@ async function restoreSession(sessionDir: string) {
   ix.stub(IAppendLogStore, log);
   const wire = ix.createInstance(WireService);
   try {
-    await wire.readRestoreChains();
+    await wire.open();
+    wire.readRestoreChains();
     return restoreLoopJournal(wire.readLoopChain().map(({ record }) => record));
   } finally {
     wire.dispose();

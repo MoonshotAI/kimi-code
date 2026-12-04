@@ -113,7 +113,6 @@ export class AgentConversationUndoService
         );
       }
       this.runGate.begin();
-      await this.wire.drainPersisted();
       const fromTurnId = this.assertUndoAvailable(turns);
       try {
         await this.wire.switchBranch({ turns, fromTurnId });

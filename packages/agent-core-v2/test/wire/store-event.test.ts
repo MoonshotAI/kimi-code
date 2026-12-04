@@ -21,6 +21,7 @@ import { EventDispatcherService } from '#/state/eventDispatcherService';
 import { defineState } from '#/state/state';
 import { WIRE_PROTOCOL_VERSION } from '#/wire/migration/migration';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
+import { IWireService } from '#/wire/wire';
 
 import {
   recordingWireLog,
@@ -59,9 +60,9 @@ const attachKey = defineState('store-event.attach', (): { parts: unknown[] } => 
   .replayable({
     schema: z.object({ parts: z.array(z.unknown()) }),
     blobs: {
-      dehydrate: async (record, transform) => ({
+      dehydrate: (record, transform) => ({
         ...record,
-        parts: await transform(record['parts'] as readonly unknown[]),
+        parts: transform(record['parts'] as readonly unknown[]),
       }),
       rehydrate: (state) => state,
     },
@@ -124,10 +125,14 @@ describe('durable observable events', () => {
     const offloadCalls: unknown[][] = [];
     const blob: IAgentBlobService = {
       _serviceBrand: undefined,
-      offloadParts: async (parts) => {
+      dehydrateParts: (parts) => {
         offloadCalls.push([...parts]);
-        return parts.map((part) => ({ type: 'blob_ref', part })) as unknown as ContentPart[];
+        return {
+          parts: parts.map((part) => ({ type: 'blob_ref', part })) as unknown as ContentPart[],
+          blobs: [],
+        };
       },
+      writeBlobs: async () => {},
       loadParts: async (parts) => parts,
       isBlobRef: () => false,
     };
@@ -188,6 +193,7 @@ describe('restore from a corrupted journal', () => {
       new TextEncoder().encode(`${healed}GARBAGE\n${note('dropped')}\n`),
     );
 
+    await ix.get(IWireService).open();
     await dispatcher.restore();
 
     expect(agentState.get(noteKey).notes).toEqual(['kept']);
