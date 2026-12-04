@@ -3,11 +3,12 @@ import { ref } from 'vue';
 import TooltipBubble from './TooltipBubble.vue';
 
 withDefaults(defineProps<{
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'sm' | 'md' | 'lg';
   disabled?: boolean;
   pressed?: boolean;
   label?: string;
   tooltip?: string;
+  tooltipArrow?: boolean;
   keys?: string[];
   type?: 'button' | 'submit' | 'reset';
 }>(), {
@@ -15,6 +16,7 @@ withDefaults(defineProps<{
   type: 'button',
   pressed: undefined,
   keys: () => [],
+  tooltipArrow: false,
 });
 
 const el = ref<HTMLButtonElement>();
@@ -32,7 +34,7 @@ defineExpose({ el });
     :aria-label="label"
   >
     <slot />
-    <TooltipBubble v-if="tooltip" :target="el ?? null" :text="tooltip" :keys="keys" />
+    <TooltipBubble v-if="tooltip" :target="el ?? null" :text="tooltip" :keys="keys" :arrow="tooltipArrow" />
   </button>
 </template>
 
@@ -57,11 +59,13 @@ defineExpose({ el });
 .ui-icon-button:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
 .ui-icon-button:disabled { opacity: 0.5; cursor: not-allowed; }
 
+.ui-icon-button--xs { width: var(--icon-button-xs); height: var(--icon-button-xs); border-radius: var(--radius-xs); }
 .ui-icon-button--sm { width: var(--icon-button-sm); height: var(--icon-button-sm); border-radius: var(--radius-sm); }
 .ui-icon-button--md { width: 32px; height: 32px; }
 .ui-icon-button--lg { width: 44px; height: 44px; }
 
 .ui-icon-button :deep(svg) { width: var(--p-ic-md); height: var(--p-ic-md); }
+.ui-icon-button--xs :deep(svg) { width: var(--p-ic-sm); height: var(--p-ic-sm); }
 .ui-icon-button--sm :deep(svg) { width: var(--p-ic-md); height: var(--p-ic-md); }
 .ui-icon-button--lg :deep(svg) { width: var(--p-ic-lg); height: var(--p-ic-lg); }
 </style>

@@ -32,7 +32,7 @@ onBeforeUnmount(() => {
   <div v-if="target && feedback" class="feedback-actions">
     <IconButton
       v-if="activeRating !== 'down'"
-      size="sm"
+      size="xs"
       :label="t(activeRating === 'up' ? 'feedback.undoUp' : 'feedback.up')"
       :tooltip="t(activeRating === 'up' ? 'feedback.undoUp' : 'feedback.up')"
       :pressed="activeRating === 'up'"
@@ -46,7 +46,7 @@ onBeforeUnmount(() => {
     <IconButton
       v-if="activeRating !== 'up'"
       ref="downButton"
-      size="sm"
+      size="xs"
       :label="t(activeRating === 'down' ? 'feedback.undoDown' : 'feedback.down')"
       :tooltip="open ? undefined : t(activeRating === 'down' ? 'feedback.undoDown' : 'feedback.down')"
       :pressed="activeRating === 'down'"
@@ -80,12 +80,6 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 2px;
-}
-.feedback-actions .ui-icon-button {
-  width: var(--icon-button-xs);
-  height: var(--icon-button-xs);
-  border: 0;
-  border-radius: var(--radius-xs);
 }
 .feedback-actions .ui-icon-button:hover:not(:disabled) {
   background: var(--color-hover);

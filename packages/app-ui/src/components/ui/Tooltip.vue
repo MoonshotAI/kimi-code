@@ -11,12 +11,14 @@ withDefaults(
     placement?: Placement;
     maxWidth?: number;
     maxLines?: number;
+    arrow?: boolean;
   }>(),
   {
     keys: () => [],
     placement: 'top',
     maxWidth: 280,
     maxLines: 6,
+    arrow: false,
   },
 );
 
@@ -34,6 +36,7 @@ const trigger = ref<HTMLElement>();
     :placement="placement"
     :max-width="maxWidth"
     :max-lines="maxLines"
+    :arrow="arrow"
   />
 </template>
 

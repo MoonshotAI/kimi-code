@@ -16,6 +16,7 @@ const props = withDefaults(
     placement?: Placement;
     maxWidth?: number;
     maxLines?: number;
+    arrow?: boolean;
   }>(),
   {
     target: null,
@@ -24,6 +25,7 @@ const props = withDefaults(
     placement: 'top',
     maxWidth: 280,
     maxLines: 6,
+    arrow: false,
   },
 );
 
@@ -34,6 +36,7 @@ const SHOW_DELAY = 150;
 const bubble = ref<HTMLElement>();
 const open = ref(false);
 const positioned = ref(false);
+const placedSide = ref<Placement>('top');
 const bubbleStyle = ref<Record<string, string>>({ maxWidth: `${props.maxWidth}px` });
 
 let showTimer: number | undefined;
@@ -82,6 +85,7 @@ function position(anchorEl: HTMLElement): void {
   left = Math.min(Math.max(left, MARGIN), vw - MARGIN - bw);
   top = Math.min(Math.max(top, MARGIN), vh - MARGIN - bh);
 
+  placedSide.value = place;
   bubbleStyle.value = {
     maxWidth: `${props.maxWidth}px`,
     top: `${Math.round(top)}px`,
@@ -263,15 +267,23 @@ onBeforeUnmount(() => {
     <div
       ref="bubble"
       class="ui-tip__bubble"
-      :class="{ positioned, 'ui-tip__bubble--keys': keys.length > 0 }"
+      :class="{
+        positioned,
+        'ui-tip__bubble--keys': keys.length > 0,
+        'ui-tip__bubble--arrow': arrow,
+        [`ui-tip__bubble--${placedSide}`]: arrow,
+      }"
       :style="[bubbleStyle, { '--tip-lines': maxLines }]"
       role="tooltip"
     >
-      <template v-if="keys.length > 0">
-        <span class="ui-tip__label">{{ text }}</span>
-        <Kbd class="ui-tip__kbd" :keys="keys" variant="button" />
-      </template>
-      <template v-else>{{ text }}</template>
+      <span v-if="arrow" class="ui-tip__arrow" aria-hidden="true" />
+      <div class="ui-tip__content">
+        <template v-if="keys.length > 0">
+          <span class="ui-tip__label">{{ text }}</span>
+          <Kbd class="ui-tip__kbd" :keys="keys" variant="button" />
+        </template>
+        <template v-else>{{ text }}</template>
+      </div>
     </div>
   </Teleport>
 </template>
@@ -280,9 +292,6 @@ onBeforeUnmount(() => {
 .ui-tip__bubble {
   position: fixed;
   z-index: var(--z-tooltip);
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: var(--tip-lines);
   max-width: 280px;
   padding: 4px 8px;
   border-radius: var(--radius-sm);
@@ -291,14 +300,20 @@ onBeforeUnmount(() => {
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   line-height: 1.35;
-  overflow: hidden;
-  overflow-wrap: anywhere;
+  overflow: visible;
   pointer-events: none;
   opacity: 0;
   transition: opacity var(--duration-fast) var(--ease-out);
 }
 .ui-tip__bubble.positioned { opacity: 1; }
-.ui-tip__bubble--keys {
+.ui-tip__content {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--tip-lines);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.ui-tip__bubble--keys .ui-tip__content {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -312,4 +327,16 @@ onBeforeUnmount(() => {
 .ui-tip__bubble--keys .ui-tip__kbd {
   flex: none;
 }
+.ui-tip__arrow {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  background: var(--color-text);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.ui-tip__bubble--top .ui-tip__arrow { top: calc(100% - 4px); left: 50%; margin-left: -4px; }
+.ui-tip__bubble--bottom .ui-tip__arrow { bottom: calc(100% - 4px); left: 50%; margin-left: -4px; }
+.ui-tip__bubble--left .ui-tip__arrow { left: calc(100% - 4px); top: 50%; margin-top: -4px; }
+.ui-tip__bubble--right .ui-tip__arrow { right: calc(100% - 4px); top: 50%; margin-top: -4px; }
 </style>

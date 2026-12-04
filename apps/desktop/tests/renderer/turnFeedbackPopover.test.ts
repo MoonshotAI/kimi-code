@@ -117,8 +117,8 @@ describe('TurnFeedbackActions and TurnFeedbackPopover', () => {
 
       const up = container.querySelector<HTMLButtonElement>('button[aria-label="Good response"]');
       const down = container.querySelector<HTMLButtonElement>('button[aria-label="Poor response"]');
-      expect(up?.classList.contains('ui-icon-button--sm')).toBe(true);
-      expect(down?.classList.contains('ui-icon-button--sm')).toBe(true);
+      expect(up?.classList.contains('ui-icon-button--xs')).toBe(true);
+      expect(down?.classList.contains('ui-icon-button--xs')).toBe(true);
       expect(up?.hasAttribute('tooltip-arrow')).toBe(false);
       expect(down?.hasAttribute('tooltip-arrow')).toBe(false);
 
