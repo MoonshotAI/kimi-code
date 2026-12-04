@@ -68,6 +68,7 @@ import {
 import {
   isSessionOccupiedError2,
   type ConversationFeedLike,
+  type ExternalLockFacts,
 } from '../../../services/conversation/externalSessionWatcher';
 import { projectPromptContentParts } from '../../../services/messages/messageProjection';
 import type { TranscriptService } from '../../../services/transcript/transcriptService';
@@ -941,12 +942,16 @@ export class SessionEventBroadcaster {
       this.opts.conversations.external.onDidChangeState((event) => {
         if (event.sessionId !== sessionId || this.sessions.get(sessionId) !== state) return;
         if (event.facts === undefined) return;
-        this.enqueueWorkChanged(state, {
-          busy: event.facts.busy,
-          mainTurnActive: event.facts.mainTurnActive,
-          pendingInteraction: event.facts.pendingInteraction,
-          lastTurnReason: event.facts.lastTurnReason,
-        });
+        this.enqueueWorkChanged(
+          state,
+          {
+            busy: event.facts.busy,
+            mainTurnActive: event.facts.mainTurnActive,
+            pendingInteraction: event.facts.pendingInteraction,
+            lastTurnReason: event.facts.lastTurnReason,
+          },
+          event.facts.externalHolder,
+        );
       }),
       this.opts.conversations.external.onDidReleaseLock((releasedId) => {
         if (releasedId !== sessionId || this.sessions.get(sessionId) !== state) return;
@@ -966,12 +971,16 @@ export class SessionEventBroadcaster {
         return;
       }
       if (state.external !== true) return;
-      this.enqueueWorkChanged(state, {
-        busy: facts.busy,
-        mainTurnActive: facts.mainTurnActive,
-        pendingInteraction: facts.pendingInteraction,
-        lastTurnReason: facts.lastTurnReason,
-      });
+      this.enqueueWorkChanged(
+        state,
+        {
+          busy: facts.busy,
+          mainTurnActive: facts.mainTurnActive,
+          pendingInteraction: facts.pendingInteraction,
+          lastTurnReason: facts.lastTurnReason,
+        },
+        facts.externalHolder,
+      );
     } catch (error) {
       this.opts.logger?.warn(
         { sessionId, err: error },
@@ -1007,7 +1016,7 @@ export class SessionEventBroadcaster {
       if (state.external === true) await this.reattachSession(sessionId);
       if (this.sessions.get(sessionId) !== state) return;
       const work = session.accessor.get(ISessionActivityView).state();
-      this.enqueueWorkChanged(state, work);
+      this.enqueueWorkChanged(state, work, null);
     } catch (error) {
       if (
         isSessionOccupiedError2(error) &&
@@ -1043,12 +1052,16 @@ export class SessionEventBroadcaster {
   private async refreshExternalWork(state: SessionState, sessionId: string): Promise<void> {
     const refreshed = await this.opts.conversations.external.resolveFacts(sessionId);
     if (refreshed !== undefined) {
-      this.enqueueWorkChanged(state, {
-        busy: refreshed.busy,
-        mainTurnActive: refreshed.mainTurnActive,
-        pendingInteraction: refreshed.pendingInteraction,
-        lastTurnReason: refreshed.lastTurnReason,
-      });
+      this.enqueueWorkChanged(
+        state,
+        {
+          busy: refreshed.busy,
+          mainTurnActive: refreshed.mainTurnActive,
+          pendingInteraction: refreshed.pendingInteraction,
+          lastTurnReason: refreshed.lastTurnReason,
+        },
+        refreshed.externalHolder,
+      );
     }
     if (this.sessions.get(sessionId) !== state || state.external !== true) return;
     for (const [target, agents] of state.conversations) {
@@ -1521,7 +1534,11 @@ export class SessionEventBroadcaster {
       .catch((error: unknown) => this.logDispatchDropped(state.sessionId, event.type, error));
   }
 
-  private enqueueWorkChanged(state: SessionState, work: SessionActivityState): void {
+  private enqueueWorkChanged(
+    state: SessionState,
+    work: SessionActivityState,
+    externalOwner?: ExternalLockFacts | null,
+  ): void {
     state.queue = state.queue
       .then(() =>
         this.dispatch(
@@ -1532,6 +1549,18 @@ export class SessionEventBroadcaster {
             main_turn_active: work.mainTurnActive,
             pending_interaction: work.pendingInteraction,
             last_turn_reason: work.lastTurnReason,
+            ...(externalOwner === undefined
+              ? {}
+              : {
+                  external_owner:
+                    externalOwner === null
+                      ? null
+                      : {
+                          client_identity: externalOwner.clientIdentity,
+                          client_display_name: externalOwner.clientDisplayName,
+                          pid: externalOwner.pid,
+                        },
+                }),
             agentId: 'main',
             sessionId: state.sessionId,
           } as Event,

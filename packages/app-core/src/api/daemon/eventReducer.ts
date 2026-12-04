@@ -146,6 +146,9 @@ export function reduceAppEvent(
           mainTurnActive: event.mainTurnActive ?? (event.busy ? base.mainTurnActive : false),
           pendingInteraction,
           lastTurnReason: event.lastTurnReason,
+          ...(event.externalOwner === undefined
+            ? {}
+            : { externalOwner: event.externalOwner === null ? undefined : event.externalOwner }),
         };
       });
       if (pendingInteraction === 'none') {

@@ -594,6 +594,7 @@ export type AppEvent =
       mainTurnActive?: boolean;
       pendingInteraction?: 'none' | 'approval' | 'question';
       lastTurnReason?: 'completed' | 'cancelled' | 'failed';
+      externalOwner?: ExternalSessionOwner | null;
       session?: AppSession;
     }
   | { type: 'sessionMetaUpdated'; sessionId: string; title?: string; lastPrompt?: string }

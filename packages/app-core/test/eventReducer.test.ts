@@ -166,6 +166,27 @@ describe('turn liveness and session recency', () => {
     expect(state.sessions[0]!.updatedAt).toBe('2026-01-01T00:00:00.000Z');
   });
 
+  it('applies and clears the external owner from a work change', () => {
+    const owner = {
+      clientIdentity: 'kimi_code_cli',
+      clientDisplayName: 'Kimi Code CLI',
+      pid: 42,
+    };
+    const owned = reduceAppEvent(
+      stateWithRow(),
+      { type: 'sessionWorkChanged', sessionId: SID, busy: false, externalOwner: owner },
+      { sessionId: SID },
+    );
+    expect(owned.sessions[0]!.externalOwner).toEqual(owner);
+
+    const released = reduceAppEvent(
+      owned,
+      { type: 'sessionWorkChanged', sessionId: SID, busy: false, externalOwner: null },
+      { sessionId: SID },
+    );
+    expect(released.sessions[0]!.externalOwner).toBeUndefined();
+  });
+
   it('preserves live model, usage, messageCount, and pullRequest when compact session snapshot arrives', () => {
     const initial = stateWithRow();
     initial.sessions[0] = {

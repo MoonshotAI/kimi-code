@@ -97,6 +97,24 @@ function toExternalSessionOwner(metadata: WireSession['metadata'] | undefined): 
   return { clientIdentity, clientDisplayName, pid };
 }
 
+function toWorkChangedExternalOwner(
+  value: unknown,
+): ExternalSessionOwner | null | undefined {
+  if (value === null) return null;
+  if (typeof value !== 'object') return undefined;
+  const record = value as Record<string, unknown>;
+  const clientIdentity = record['client_identity'];
+  const pid = record['pid'];
+  if (typeof clientIdentity !== 'string' || typeof pid !== 'number' || !Number.isFinite(pid)) {
+    return undefined;
+  }
+  const clientDisplayName =
+    typeof record['client_display_name'] === 'string' && record['client_display_name'].length > 0
+      ? record['client_display_name']
+      : undefined;
+  return { clientIdentity, clientDisplayName, pid };
+}
+
 export function toAppSession(wire: WireSession): AppSession {
   const externalOwner = toExternalSessionOwner(wire.metadata);
   return {
@@ -856,6 +874,7 @@ export function toAppEvent(wire: WireEvent): AppEvent {
         mainTurnActive: payload['main_turn_active'] === true,
         pendingInteraction: payload['pending_interaction'] as 'none' | 'approval' | 'question' | undefined,
         lastTurnReason: payload['last_turn_reason'] as 'completed' | 'cancelled' | 'failed' | undefined,
+        externalOwner: toWorkChangedExternalOwner(payload['external_owner']),
       };
     }
 

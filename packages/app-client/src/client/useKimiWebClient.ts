@@ -1038,6 +1038,12 @@ function processEvent(appEvent: AppEvent, meta: KimiEventMeta): void {
   const currentSession = rawState.sessions.find((s) => s.id === meta.sessionId);
   const wasMainTurnActive = currentSession?.mainTurnActive === true;
   const hadExternalOwner = currentSession?.externalOwner !== undefined;
+  if (appEvent.type === 'sessionWorkChanged' && appEvent.externalOwner !== undefined) {
+    externalOwnerEpochBySession.set(
+      meta.sessionId,
+      (externalOwnerEpochBySession.get(meta.sessionId) ?? 0) + 1,
+    );
+  }
   applyEvent(appEvent, meta.sessionId);
 
   if (

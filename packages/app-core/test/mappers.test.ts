@@ -111,6 +111,33 @@ describe('toAppEvent session', () => {
     });
   });
 
+  it('maps the external owner carried by a work change and its release', () => {
+    const wire = {
+      type: 'event.session.work_changed',
+      event_created_at: '2026-01-01T00:00:00.000Z',
+      session_id: 'sess_1',
+      payload: {
+        busy: false,
+        external_owner: {
+          client_identity: 'kimi_code_cli',
+          client_display_name: 'Kimi Code CLI',
+          pid: 42,
+        },
+      },
+    };
+    expect(toAppEvent(wire as never)).toMatchObject({
+      type: 'sessionWorkChanged',
+      externalOwner: {
+        clientIdentity: 'kimi_code_cli',
+        clientDisplayName: 'Kimi Code CLI',
+        pid: 42,
+      },
+    });
+    expect(
+      toAppEvent({ ...wire, payload: { busy: false, external_owner: null } } as never),
+    ).toMatchObject({ type: 'sessionWorkChanged', externalOwner: null });
+  });
+
   it('maps the full session on updates', () => {
     expect(toAppEvent(frame('updated'))).toMatchObject({
       type: 'sessionWorkChanged',

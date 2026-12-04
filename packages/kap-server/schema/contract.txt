@@ -5707,6 +5707,12 @@ ws server message session_event.payload<event.session.restored>.type: const "eve
 ws server message session_event.payload<event.session.restored>.workspace_id: string minLength=1
 ws server message session_event.payload<event.session.restored>: object
 ws server message session_event.payload<event.session.work_changed>.busy: boolean
+ws server message session_event.payload<event.session.work_changed>.external_owner: anyOf optional
+ws server message session_event.payload<event.session.work_changed>.external_owner<#0>.client_display_name: string optional
+ws server message session_event.payload<event.session.work_changed>.external_owner<#0>.client_identity: string
+ws server message session_event.payload<event.session.work_changed>.external_owner<#0>.pid: number
+ws server message session_event.payload<event.session.work_changed>.external_owner<#0>: object
+ws server message session_event.payload<event.session.work_changed>.external_owner<#1>: null
 ws server message session_event.payload<event.session.work_changed>.last_turn_reason: enum "cancelled"|"completed"|"failed" optional
 ws server message session_event.payload<event.session.work_changed>.main_turn_active: boolean optional
 ws server message session_event.payload<event.session.work_changed>.pending_interaction: enum "approval"|"none"|"question" optional

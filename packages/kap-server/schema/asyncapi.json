@@ -1365,6 +1365,31 @@
                     "busy": {
                       "type": "boolean"
                     },
+                    "external_owner": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "client_display_name": {
+                              "type": "string"
+                            },
+                            "client_identity": {
+                              "type": "string"
+                            },
+                            "pid": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "client_identity",
+                            "pid"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "last_turn_reason": {
                       "enum": [
                         "completed",

@@ -667,6 +667,14 @@ export const sessionWorkChangedEventSchema = z.object({
   main_turn_active: z.boolean().optional(),
   pending_interaction: sessionPendingInteractionSchema.optional(),
   last_turn_reason: z.enum(['completed', 'cancelled', 'failed']).optional(),
+  external_owner: z
+    .object({
+      client_identity: z.string(),
+      client_display_name: z.string().optional(),
+      pid: z.number(),
+    })
+    .nullable()
+    .optional(),
 });
 
 export const environmentStatusSchema = z.enum([

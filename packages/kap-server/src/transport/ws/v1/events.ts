@@ -81,6 +81,13 @@ export interface SessionWorkChangedEvent {
   readonly main_turn_active?: boolean;
   readonly pending_interaction?: SessionPendingInteraction;
   readonly last_turn_reason?: 'completed' | 'cancelled' | 'failed';
+  readonly external_owner?:
+    | {
+        readonly client_identity: string;
+        readonly client_display_name?: string;
+        readonly pid: number;
+      }
+    | null;
 }
 
 type LegacySessionStatus =

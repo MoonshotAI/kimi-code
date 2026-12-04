@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import type {
+  AppEvent,
   AppSession,
   ExternalSessionOwner,
   KimiEventConnection,
@@ -256,6 +257,9 @@ async function boot(opts: BootOptions = {}) {
     warningsStore,
     subscribed,
     isSubscribed,
+    emit: (event: AppEvent) => {
+      handlers?.onEvent(event, { sessionId: 's1' });
+    },
     rowCalls: () => rowCalls,
     armDeferredRow: (sessionId: string) => {
       deferredSessionId = sessionId;
@@ -377,6 +381,43 @@ describe('external session sync in the client', () => {
     await h.client.selectSession('s1');
     await vi.waitFor(() => { expect(h.client.activeSessionId.value).toBe('s1'); });
     await vi.waitFor(() => { expect(rowOf(h.client, 's1')?.busy).toBe(false); });
+    expect(h.client.activeExternalOwner.value).toBeUndefined();
+  });
+
+  it('keeps the owner carried by a work change over an in-flight row refresh', async () => {
+    const h = await boot({ sessions: [session('s1'), session('s2')] });
+    await vi.waitFor(() => { expect(h.client.activeSessionId.value).toBe('s1'); });
+
+    h.armDeferredRow('s1');
+    await h.client.selectSession('s2');
+    await vi.waitFor(() => { expect(h.client.activeSessionId.value).toBe('s2'); });
+    await h.client.selectSession('s1');
+    await vi.waitFor(() => { expect(h.deferredRowPending()).toBe(true); });
+
+    const owner = externalOwner();
+    h.emit({
+      type: 'sessionWorkChanged',
+      sessionId: 's1',
+      busy: false,
+      mainTurnActive: false,
+      externalOwner: owner,
+    });
+    await nextTick();
+    expect(h.client.activeExternalOwner.value).toEqual(owner);
+
+    h.resolveDeferredRow(session('s1'));
+    await nextTick();
+    await nextTick();
+    expect(h.client.activeExternalOwner.value).toEqual(owner);
+
+    h.emit({
+      type: 'sessionWorkChanged',
+      sessionId: 's1',
+      busy: false,
+      mainTurnActive: false,
+      externalOwner: null,
+    });
+    await nextTick();
     expect(h.client.activeExternalOwner.value).toBeUndefined();
   });
 });
