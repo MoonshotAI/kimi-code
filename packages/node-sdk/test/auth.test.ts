@@ -2,6 +2,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
+
 import { IConfigService, IOAuthService } from '@moonshot-ai/agent-core-v2';
 import {
   applyManagedKimiCodeLogoutConfig,
@@ -523,7 +525,7 @@ describe('KimiAuthFacade inside the harness', () => {
     const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
     try {
       await expect(client.auth.logout()).rejects.toThrow(
-        `Cannot change settings while ${configPath} is invalid`,
+        `Cannot change settings while ${slashPathOf(configPath)} is invalid`,
       );
       expect(await readFile(configPath, 'utf8')).toBe(text);
     } finally {

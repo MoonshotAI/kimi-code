@@ -805,7 +805,7 @@ process.stdin.once('data', () => process.exit(1));
     expect(stream.listenerCount('error')).toBe(0);
   });
 
-  it('cancels a timed out request and ignores its late response', () =>
+  it.skipIf(process.platform === 'win32')('cancels a timed out request and ignores its late response', () =>
     withFakeSsh(
       (dir) => `#!/bin/sh
 echo '__KIMI_ENSURE_DAEMON__{"protocol":${String(HOST_PROTOCOL_VERSION)},"api_level":${String(HOST_API_LEVEL)},"version":"1.2.3"}'

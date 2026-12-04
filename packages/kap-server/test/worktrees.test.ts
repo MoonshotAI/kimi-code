@@ -113,7 +113,7 @@ describe('server-v2 session worktrees', () => {
         kind: 'create',
         state: 'done',
         ref: 'main',
-        command: `git worktree add --no-track -b ${worktree.branch} ${worktree.path} refs/heads/main`,
+        command: `git worktree add --no-track -b ${worktree.branch} ${process.platform === 'win32' ? `'${worktree.path}'` : worktree.path} refs/heads/main`,
       },
     ]);
     expect(ready.cwd).toBe(slashPathOf(worktree.path!));
@@ -134,7 +134,7 @@ describe('server-v2 session worktrees', () => {
 
     const listed = await get<{ items: Session[] }>(`/sessions?workspace_id=${workspaceId}`);
     expect(listed.data.items.find((item) => item.id === created.id)?.worktree?.path).toBe(worktree.path);
-    expect((await worktreeService.list(root)).worktrees.find((entry) => entry.path === worktree.path)).toMatchObject({
+    expect((await worktreeService.list(root)).worktrees.find((entry) => entry.path === slashPathOf(worktree.path!))).toMatchObject({
       branch: worktree.branch,
       managed: true,
       missing: false,
@@ -792,7 +792,7 @@ describe('server-v2 session worktrees', () => {
     expect(started.data.worktree?.setup).toMatchObject({ status: 'running', purpose: 'recreate' });
     expect(started.data.worktree?.setup.steps).toMatchObject([
       { kind: 'prune', command: 'git worktree prune' },
-      { kind: 'create', ref: branch, command: `git worktree add ${path} ${branch}` },
+      { kind: 'create', ref: branch, command: `git worktree add ${process.platform === 'win32' ? `'${path}'` : path} ${branch}` },
     ]);
     const ready = await settled(session.id);
 

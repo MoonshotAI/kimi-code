@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import {
   createGitRepositoryTemplate,
@@ -64,11 +64,12 @@ describe('worktree setup engine', () => {
   }
 
   it('abbreviates the home directory and quotes only what needs quoting', () => {
-    expect(abbreviateHome('/Users/dev/.kimi-code/worktrees/app/1109-a3f2', '/Users/dev')).toBe(
-      '~/.kimi-code/worktrees/app/1109-a3f2',
-    );
-    expect(abbreviateHome('/Users/dev', '/Users/dev')).toBe('~');
-    expect(abbreviateHome('/Users/developer/x', '/Users/dev')).toBe('/Users/developer/x');
+    const home = join(scratch, 'dev');
+    const worktree = join(home, '.kimi-code', 'worktrees', 'app', '1109-a3f2');
+    const other = join(scratch, 'developer', 'x');
+    expect(abbreviateHome(worktree, home)).toBe(`~${sep}${join('.kimi-code', 'worktrees', 'app', '1109-a3f2')}`);
+    expect(abbreviateHome(home, home)).toBe('~');
+    expect(abbreviateHome(other, home)).toBe(other);
     expect(
       displayCommand('git', ['fetch', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main']),
     ).toBe('git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main');
@@ -95,7 +96,9 @@ describe('worktree setup engine', () => {
         kind: 'create',
         state: 'pending',
         ref: 'main',
-        command: 'git worktree add --no-track -b kimi/0102-beef-4 ~/collide-worktrees/0102-beef-4 refs/heads/main',
+        command: process.platform === 'win32'
+          ? `git worktree add --no-track -b kimi/0102-beef-4 '~\\collide-worktrees\\0102-beef-4' refs/heads/main`
+          : 'git worktree add --no-track -b kimi/0102-beef-4 ~/collide-worktrees/0102-beef-4 refs/heads/main',
       },
     ]);
 

@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { startServer, type RunningServer } from '@moonshot-ai/kap-server';
-import { writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { slashPathOf, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { KapClient, type KapSocket } from '@moonshot-ai/testkit/kap';
 import { fakeModelConfig, say } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures } from '@moonshot-ai/testkit/vitest';
@@ -231,7 +231,7 @@ test('desktop and CLI hosts enforce the full client visibility matrix', async ({
       items: { id: string; root: string; session_count: number; visibility?: string[] }[];
     }>('/api/v1/workspaces');
     expect(workspaces.items.map((w) => w.root).toSorted()).toEqual(
-      seeded.filter((s) => DESKTOP_VISIBLE_KINDS.includes(s.kind)).map((s) => s.workDir).toSorted(),
+      seeded.filter((s) => DESKTOP_VISIBLE_KINDS.includes(s.kind)).map((s) => slashPathOf(s.workDir)).toSorted(),
     );
     expect(workspaces.items.find((w) => w.root.endsWith('ws-cli'))).toBeUndefined();
 
@@ -326,7 +326,7 @@ test('only desktop-host prompts widen CLI sessions, and web/RC creates and forks
     const workspaces = await desktop.client.rest.get<{
       items: { id: string; root: string; session_count: number; visibility?: string[] }[];
     }>('/api/v1/workspaces');
-    const wsCli = workspaces.items.find((w) => w.root === cliA.workDir);
+    const wsCli = workspaces.items.find((w) => w.root === slashPathOf(cliA.workDir));
     expect(wsCli?.session_count).toBe(1);
     expect(wsCli?.visibility).toEqual(['cli', 'desktop']);
 
