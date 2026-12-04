@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import {
+  defaultThinkingConfigFor,
   effectiveModelAlias,
   type KimiConfig as SdkKimiConfig,
   type ModelAlias,
@@ -44,11 +45,11 @@ const saveConfig: Handler<SessionConfig, { ok: boolean }> = async (params, ctx) 
   const model = config.models?.[params.model];
   const providerType =
     model === undefined ? undefined : (config.providers?.[model.provider]?.type ?? model.protocol);
-  const full = thinkingConfig(
+  const full = defaultThinkingConfigFor(
     effort,
     model === undefined ? undefined : effectiveModelAlias(model, providerType),
   );
-  const patch = effortChanged ? full : { enabled: full.enabled };
+  const patch = effortChanged || config.defaultModel !== params.model ? full : { enabled: full.enabled };
   if (
     config.defaultModel !== params.model
     || config.thinking?.enabled !== patch.enabled
@@ -173,24 +174,6 @@ function toWebviewModel(
 function sessionConfigEffort(config: SessionConfig): ThinkingEffort {
   if (config.effort !== undefined) return config.effort as ThinkingEffort;
   return config.thinking === true ? "on" : "off";
-}
-
-function thinkingConfig(
-  effort: ThinkingEffort,
-  model?: Pick<ModelAlias, "supportEfforts" | "defaultEffort">,
-): { enabled: boolean; effort?: string } {
-  if (effort === "off") return { enabled: false };
-  if (effort === "on") return { enabled: true };
-  const efforts = model?.supportEfforts;
-  if (efforts !== undefined && efforts.includes(effort)) {
-    const declared = model?.defaultEffort;
-    const ceiling =
-      declared !== undefined && efforts.includes(declared)
-        ? efforts.indexOf(declared)
-        : efforts.length - 2;
-    if (efforts.indexOf(effort) > ceiling) return { enabled: true };
-  }
-  return { enabled: true, effort };
 }
 
 function isUserActivatableSkill(type: string | undefined): boolean {

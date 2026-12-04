@@ -616,7 +616,7 @@ describe("Webview config saves (thinking effort persistence parity with the TUI)
     });
   });
 
-  it("keeps a pick above the model's delivered default session-only", async () => {
+  it("saves the delivered default instead of a pick above it, which stays session-only", async () => {
     mockConfig();
 
     await bridge.handle(
@@ -626,7 +626,7 @@ describe("Webview config saves (thinking effort persistence parity with the TUI)
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
       defaultModel: "kimi/reasoning",
-      thinking: { enabled: true },
+      thinking: { enabled: true, effort: "high" },
     });
   });
 
@@ -647,7 +647,7 @@ describe("Webview config saves (thinking effort persistence parity with the TUI)
     });
   });
 
-  it("keeps an xhigh pick session-only when the default comes from the Anthropic profile inference", async () => {
+  it("saves the inferred Anthropic default instead of an xhigh pick, which stays session-only", async () => {
     host.harness.getConfig.mockResolvedValue({
       defaultModel: "custom/claude",
       models: { "custom/claude": { provider: "custom", model: "claude-opus-4-7" } },
@@ -660,7 +660,7 @@ describe("Webview config saves (thinking effort persistence parity with the TUI)
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
       defaultModel: "custom/claude",
-      thinking: { enabled: true },
+      thinking: { enabled: true, effort: "high" },
     });
   });
 
@@ -689,6 +689,24 @@ describe("Webview config saves (thinking effort persistence parity with the TUI)
     expect(host.harness.setConfig).toHaveBeenCalledWith({
       defaultModel: "kimi/reasoning",
       thinking: { enabled: true },
+    });
+  });
+
+  it("writes the full effort when the default model changes even if the effort is unchanged", async () => {
+    host.harness.getConfig.mockResolvedValue({
+      defaultModel: "other/model",
+      thinking: { enabled: true, effort: "low" },
+      models: { "kimi/reasoning": effortModel },
+    } as never);
+
+    await bridge.handle(
+      { id: "rpc-1", method: Methods.SaveConfig, params: { model: "kimi/reasoning", thinking: true, effort: "high", effortChanged: false } },
+      "view-1",
+    );
+
+    expect(host.harness.setConfig).toHaveBeenCalledWith({
+      defaultModel: "kimi/reasoning",
+      thinking: { enabled: true, effort: "high" },
     });
   });
 

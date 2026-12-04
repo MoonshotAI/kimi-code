@@ -29,6 +29,7 @@ export interface TabbedModelSelectorOptions {
   readonly currentValue: string;
   readonly selectedValue?: string;
   readonly currentThinkingEffort: string;
+  readonly initialEfforts?: Readonly<Record<string, string>>;
   readonly title?: string;
   readonly initialTabId?: string;
   readonly layout?: DockLayout;
@@ -247,6 +248,7 @@ function makeSelector(
     currentValue: opts.currentValue,
     ...(selectedValue !== undefined ? { selectedValue } : {}),
     currentThinkingEffort: opts.currentThinkingEffort,
+    ...(opts.initialEfforts !== undefined ? { initialEfforts: opts.initialEfforts } : {}),
     title: opts.title,
     searchable: true,
     minBodyRows,

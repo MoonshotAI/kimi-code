@@ -6,6 +6,7 @@ import {
   RegistryImportError,
   type ImportCustomRegistryResult,
   DEFAULT_CATALOG_URL,
+  defaultThinkingConfigFor,
   resolveCatalogImport,
   type Catalog,
   type ModelAlias,
@@ -31,7 +32,6 @@ import { DOCK_MODEL_SELECTOR_ROWS } from '../constant/rendering';
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '../constant/kimi-tui';
 import { revokeCliBusinessMembership } from '../utils/business-membership';
 import { formatErrorMessage } from '../utils/event-payload';
-import { thinkingEffortToConfig } from '../utils/thinking-config';
 import { effectiveModelForHost } from '../utils/model-switch';
 import {
   promptApiKey,
@@ -353,7 +353,7 @@ export async function setDefaultModel(
   effort: ThinkingEffort,
 ): Promise<void> {
   const model = host.state.appState.availableModels[alias];
-  const thinking = thinkingEffortToConfig(
+  const thinking = defaultThinkingConfigFor(
     effort,
     model === undefined ? undefined : effectiveModelForHost(host, model),
   );
@@ -367,7 +367,7 @@ export async function setDefaultModel(
   const refreshed = await host.authFlow.refreshConfigAfterLogin(effort);
   const gateOwnsSwitch = refreshed === 'gated';
   let engineTrackedSwitch = refreshed === 'gated' ? true : refreshed;
-  if (!gateOwnsSwitch && thinking.effort === undefined && effort !== 'off' && effort !== 'on') {
+  if (!gateOwnsSwitch && thinking.effort !== effort && effort !== 'off' && effort !== 'on') {
     engineTrackedSwitch =
       (await host.authFlow.activateModelAfterLogin(alias, effort)) || engineTrackedSwitch;
   }

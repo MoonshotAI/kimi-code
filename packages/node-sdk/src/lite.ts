@@ -69,7 +69,12 @@ export { resolveConfigPath, resolveKimiHome } from '@moonshot-ai/agent-core-v2/a
 export { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 export type { LogContext, LogLevel, LogPayload, Logger } from '#/logging/index';
 
-export { effectiveModelAlias, loadRuntimeConfigSafe } from '#/config/index';
+export {
+  defaultThinkingConfigFor,
+  effectiveModelAlias,
+  initialThinkingEffort,
+  loadRuntimeConfigSafe,
+} from '#/config/index';
 export { limitAgentReplayByTurns } from '#/replay';
 export { parseAgentFileText } from '@moonshot-ai/agent-core-v2/project/projectAgentProfileLoader/internal/agentFile';
 export { resolveAgentPath } from '@moonshot-ai/agent-core-v2/project/projectAgentProfileLoader/internal/paths';

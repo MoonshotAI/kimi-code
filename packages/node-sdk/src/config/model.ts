@@ -4,7 +4,10 @@ import {
   matchUnknownClaudeProfile,
 } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/legalize';
 
-import type { ModelAlias, ProviderType } from './schema';
+import { resolveDefaultThinkingEffort } from '@moonshot-ai/agent-core-v2/provider-catalog/model/default-thinking-effort';
+import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
+
+import type { KimiConfig, ModelAlias, ProviderType } from './schema';
 
 export function effectiveModelAlias(
   alias: ModelAlias,
@@ -64,4 +67,46 @@ export function effectiveModelAliases(
   return Object.fromEntries(
     Object.entries(models).map(([alias, model]) => [alias, effectiveModelAlias(model)]),
   );
+}
+
+export function initialThinkingEffort(config: KimiConfig, alias: string): ThinkingEffort | undefined {
+  const raw = config.models?.[alias];
+  if (raw === undefined) return undefined;
+  const model = effectiveModelAlias(raw, config.providers?.[raw.provider]?.type ?? raw.protocol);
+  const capabilities = model.capabilities ?? [];
+  const alwaysThinking = capabilities.includes('always_thinking');
+  return resolveDefaultThinkingEffort(
+    config.thinking,
+    {
+      provider: model.provider,
+      name: model.model,
+      capability: { thinking: alwaysThinking || capabilities.includes('thinking') },
+      thinking: {
+        supportEfforts: model.supportEfforts,
+        defaultEffort: model.defaultEffort,
+        alwaysThinking,
+        adaptiveThinking: model.adaptiveThinking,
+      },
+    },
+    alias === config.defaultModel,
+  );
+}
+
+export function defaultThinkingConfigFor(
+  effort: ThinkingEffort,
+  model?: Pick<ModelAlias, 'supportEfforts' | 'defaultEffort'>,
+): { enabled: boolean; effort?: string } {
+  if (effort === 'off') return { enabled: false };
+  if (effort === 'on') return { enabled: true };
+  const efforts = model?.supportEfforts;
+  if (efforts !== undefined && efforts.includes(effort)) {
+    const declared = model?.defaultEffort;
+    const ceiling =
+      declared !== undefined && efforts.includes(declared)
+        ? efforts.indexOf(declared)
+        : efforts.length - 2;
+    if (ceiling < 0) return { enabled: true };
+    if (efforts.indexOf(effort) > ceiling) return { enabled: true, effort: efforts[ceiling]! };
+  }
+  return { enabled: true, effort };
 }

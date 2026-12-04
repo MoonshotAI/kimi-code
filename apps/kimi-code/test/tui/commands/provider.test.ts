@@ -105,7 +105,7 @@ describe('setDefaultModel', () => {
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
       defaultModel: 'opus',
-      thinking: { enabled: true },
+      thinking: { enabled: true, effort: 'high' },
     });
     expect(host.authFlow.activateModelAfterLogin).toHaveBeenCalledWith('opus', 'xhigh');
     expect(

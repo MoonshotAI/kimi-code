@@ -7,6 +7,7 @@ import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-oauth';
 import {
   BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   ErrorCodes,
+  initialThinkingEffort,
   isKimiError,
   log,
   sameDir,
@@ -3649,7 +3650,8 @@ export class KimiTUI {
       model,
       thinking:
         this.session === undefined
-          ? this.state.appState.lazySessionThinking
+          ? (this.state.appState.lazySessionThinking ??
+            initialThinkingEffort(await this.harness.getConfig(), model))
           : this.state.appState.thinkingEffort,
       permission: this.state.appState.permissionMode,
       planMode: explicitPlanMode ? true : undefined,
