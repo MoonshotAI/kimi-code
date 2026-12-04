@@ -26,6 +26,7 @@ import { SessionMetaUpdated } from '#/session/sessionMetadata/sessionMetaEvents'
 import { ISessionStateService } from '#/session/state/sessionState';
 import { SessionStateService } from '#/session/state/sessionStateService';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { waitForAssertion, waitUntil } from '#test/helpers/waitFor';
 
 import { stubLog } from '../../_base/log/stubs';
@@ -99,11 +100,14 @@ describe('SessionMetadata', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
   let mirror: ReturnType<typeof stubSessionIndexMirror>;
+  let track2: ReturnType<typeof jest.fn>;
 
   beforeEach(() => {
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
     mirror = stubSessionIndexMirror();
+    track2 = jest.fn();
+    ix.stub(ITelemetryService, { ...noopTelemetryService, track2 } as ITelemetryService);
     ix.stub(ILogService, stubLog());
     ix.stub(ISessionContext, makeContext());
     ix.stub(ISessionProjectInfo, {
@@ -462,6 +466,22 @@ describe('SessionMetadata', () => {
     const persisted = await store.get<Record<string, unknown>>(META_SCOPE, 'state.json');
     expect(persisted).toMatchObject({ isCustomTitle: true });
     expect(persisted).not.toHaveProperty('customTitle');
+  });
+
+  it('tracks session_renamed only when setTitle changes to a different non-empty title', async () => {
+    const meta = ix.get(ISessionMetadata);
+    await meta.setGeneratedTitleIfUncustomized('generated');
+    await meta.setTitle('');
+    await meta.setTitle('   ');
+    expect(track2).not.toHaveBeenCalled();
+
+    await meta.setTitle('first custom');
+    await meta.setTitle('first custom');
+    await meta.setTitle('second custom');
+    expect(track2.mock.calls.filter(([event]) => event === 'session_renamed')).toEqual([
+      ['session_renamed'],
+      ['session_renamed'],
+    ]);
   });
 
   it('migrates a legacy non-custom title to replaceable title state', async () => {

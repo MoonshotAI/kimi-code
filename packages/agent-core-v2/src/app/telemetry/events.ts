@@ -1,7 +1,10 @@
 import type { CacheBreakCause } from '#/agent/usage/cacheBreak';
 import type { DegradedLocation } from '#/app/git/workTree';
 import type { TowerExitReason } from '#/features/tower/tower';
-import type { SessionCloseReason } from '#/project/sessionLifecycle/sessionLifecycle';
+import type {
+  SessionCloseReason,
+  SessionCreateSource,
+} from '#/project/sessionLifecycle/sessionLifecycle';
 
 import type { AgentTelemetryContext } from './context';
 import type { TelemetryPrimitive } from './telemetry';
@@ -696,8 +699,13 @@ export interface VideoUploadEvent {
 
 export interface SessionStartedEvent {
   resumed: boolean;
+  source: SessionCreateSource;
   experimental_flags: string;
 }
+
+export interface SessionRenamedEvent {}
+
+export interface SessionDeletedEvent {}
 
 export interface SessionTitleGenerationFinishedEvent {
   trigger: 'auto' | 'manual';
@@ -1759,9 +1767,21 @@ export const telemetryEventDefinitions = {
     comment: 'A session becomes active (created, forked, or resumed).',
     properties: {
       resumed: 'Whether the session was resumed from disk',
+      source:
+        'How the session became active: startup for a new session, fork for a copied session, resume or reclaimed for an existing session',
       experimental_flags:
         'Sorted comma-separated ids of enabled experimental flags, empty when none are enabled',
     },
+  }),
+  session_renamed: defineTelemetryEvent<SessionRenamedEvent>({
+    owner: 'kimi-code',
+    comment: 'The user changes a session title to a different non-empty custom title.',
+    properties: {},
+  }),
+  session_deleted: defineTelemetryEvent<SessionDeletedEvent>({
+    owner: 'kimi-code',
+    comment: 'A session is permanently deleted from disk.',
+    properties: {},
   }),
   session_title_generation_finished: defineTelemetryEvent<SessionTitleGenerationFinishedEvent>({
     owner: 'kimi-code',

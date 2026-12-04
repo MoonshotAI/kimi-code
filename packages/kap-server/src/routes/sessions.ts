@@ -362,7 +362,10 @@ export function registerSessionsRoutes(
           },
         });
         if (typeof body.title === 'string') {
-          await handle.accessor.get(ISessionMetadata).setTitle(body.title);
+          await handle.accessor.get(ISessionMetadata).update(
+            { title: body.title, titleKind: 'custom' },
+            { touchUpdatedAt: false },
+          );
         }
         const session = await toLiveWireSession(core, handle);
         core.accessor
