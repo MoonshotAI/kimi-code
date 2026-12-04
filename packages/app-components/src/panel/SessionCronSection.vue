@@ -113,7 +113,7 @@ async function confirmDelete(job: AppCronJob): Promise<void> {
       else sectionRef.value?.focus();
     }
   } catch (err) {
-    actionError.value = err instanceof Error ? err.message : String(err);
+    if (props.sessionId === id) actionError.value = err instanceof Error ? err.message : String(err);
     await nextTick();
     if (wasConfirming && props.sessionId === id) focusRowButton(job.id, 'confirm');
   }

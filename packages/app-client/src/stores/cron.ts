@@ -66,7 +66,9 @@ export const useCronStore = defineStore('kimi.cron', () => {
     try {
       await getClientApi().deleteCronJob(sessionId, jobId);
       if (deleteRequests.get(key) !== request) return;
+      loadGenerations.set(sessionId, (loadGenerations.get(sessionId) ?? 0) + 1);
       jobsBySession.value[sessionId] = jobsOf(sessionId).filter((item) => item.id !== jobId);
+      loadingBySession.value[sessionId] = false;
     } finally {
       if (deleteRequests.get(key) === request) {
         deleteRequests.delete(key);

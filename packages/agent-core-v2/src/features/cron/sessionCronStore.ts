@@ -33,9 +33,12 @@ import {
 import { Forked } from '#/session/agentLifecycle/forked';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import {
+  isNewerWireVersion,
   migrateV1_4ToV1_5,
   migrateWireRecord,
   resolveWireMigrations,
+  WIRE_MIN_READER_VERSION,
+  WIRE_PROTOCOL_VERSION,
 } from '#/wire/migration/migration';
 import {
   AGENT_WIRE_RECORD_KEY,
@@ -192,12 +195,22 @@ export async function deleteSessionCronTask(
         appendLog.append(scope, AGENT_WIRE_RECORD_KEY, deletion);
         await appendLog.flushLog(scope, AGENT_WIRE_RECORD_KEY);
       } else {
+        const newerWireVersion = isWireMetadataRecord(first) && isNewerWireVersion(first.protocol_version);
         const records: WireRecord[] = first.type === 'metadata' ? [] : [createWireMetadataRecord()];
         const migrations = isWireMetadataRecord(first)
           ? resolveWireMigrations(first.protocol_version)
           : [migrateV1_4ToV1_5];
         for await (const record of appendLog.read<WireRecord>(scope, AGENT_WIRE_RECORD_KEY, { onTruncate: () => {} })) {
-          records.push(migrateWireRecord(record, migrations));
+          const migrated = migrateWireRecord(record, migrations);
+          records.push(
+            !newerWireVersion && migrated.type === 'metadata'
+              ? {
+                  ...migrated,
+                  protocol_version: WIRE_PROTOCOL_VERSION,
+                  min_protocol_version: WIRE_MIN_READER_VERSION,
+                }
+              : migrated,
+          );
         }
         records.push(deletion);
         if (truncation !== undefined) {

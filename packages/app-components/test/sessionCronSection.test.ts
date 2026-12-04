@@ -186,6 +186,29 @@ describe('SessionCronSection', () => {
     expect(document.activeElement).toBe(document.querySelector('[data-job-id="01J00000000000000000000002"] [data-test="cron-delete"]'));
   });
 
+  it('ignores a pending delete failure after switching to another session', async () => {
+    cronStore().applyCronFrame('s1', [makeJob()]);
+    cronStore().applyCronFrame('s2', [makeJob({ id: '01J00000000000000000000002', prompt: 'Other session' })]);
+    const sid = mountSection('s1');
+    await flush();
+
+    let rejectDelete!: (reason: Error) => void;
+    deleteCronJob.mockReturnValueOnce(new Promise<void>((_, reject) => { rejectDelete = reject; }));
+    document.querySelector<HTMLButtonElement>('[data-test="cron-delete"]')!.click();
+    await flush();
+    document.querySelector<HTMLButtonElement>('[data-test="cron-confirm-delete"]')!.click();
+    await flush();
+    expect(deleteCronJob).toHaveBeenCalledExactlyOnceWith('s1', '01J00000000000000000000001');
+
+    sid.value = 's2';
+    await flush();
+    rejectDelete(new Error('stale failure'));
+    await flush();
+
+    expect(document.querySelector('.sicron-error')).toBeNull();
+    expect(document.querySelector('.sicron-prompt')?.textContent).toBe('· Other session');
+  });
+
   it('refetches recurring jobs once when they cross the stale boundary', async () => {
     vi.useFakeTimers();
     try {

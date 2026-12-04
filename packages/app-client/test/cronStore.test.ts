@@ -171,4 +171,19 @@ describe('cronStore', () => {
     expect(cronStore().isJobBusy('s1', 'a')).toBe(false);
     expect(cronStore().jobsOf('s1').map((job) => job.id)).toEqual(['b']);
   });
+
+  it('ignores an older in-flight cold load that resolves after a successful delete', async () => {
+    cronStore().applyCronFrame('s1', [makeJob('a'), makeJob('b')]);
+    const slowLoad = deferred<AppCronJob[]>();
+    listCronJobs.mockReturnValueOnce(slowLoad.promise);
+    const loading = cronStore().loadCronJobs('s1');
+
+    await cronStore().deleteCronJob('s1', 'a');
+    expect(cronStore().jobsOf('s1').map((job) => job.id)).toEqual(['b']);
+    expect(cronStore().isLoading('s1')).toBe(false);
+
+    slowLoad.resolve([makeJob('a'), makeJob('b')]);
+    await loading;
+    expect(cronStore().jobsOf('s1').map((job) => job.id)).toEqual(['b']);
+  });
 });

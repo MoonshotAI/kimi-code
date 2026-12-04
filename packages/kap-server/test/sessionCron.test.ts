@@ -264,6 +264,46 @@ describe('session cron routes', () => {
     expect(resumedMain.accessor.get(IAgentCronService).list().map((task) => task.id)).toEqual([recurring.id]);
   });
 
+  it('stamps repaired legacy journals with the migrated wire version so resume does not migrate twice', async () => {
+    const r = server as RunningServer;
+    const { sessionId, recurring, oneShot } = await createSessionWithLiveTasks();
+    const summary = await r.core.accessor.get(ISessionIndex).get(sessionId);
+    const manager = r.core.accessor.get(ISessionManager);
+    await manager.close(sessionId);
+
+    const resumeSpy = vi.spyOn(manager, 'resume');
+    const wirePath = join(home, 'sessions', summary!.workspaceId, sessionId, 'agents', MAIN_AGENT_ID, 'wire.jsonl');
+    const lines = (await readFile(wirePath, 'utf8')).trimEnd().split('\n');
+    const legacyHeader = JSON.stringify({ type: 'metadata', protocol_version: '1.0', created_at: 1 });
+    const legacyMessage = JSON.stringify({
+      type: 'context.append_message',
+      message: {
+        role: 'assistant',
+        content: [],
+        toolCalls: [
+          { type: 'function', id: 'call_legacy_bash', function: { name: 'Bash', arguments: '{"command":"pwd"}' } },
+        ],
+      },
+    });
+    await writeFile(wirePath, `${[legacyHeader, legacyMessage, ...lines.slice(1)].join('\n')}\n{"type":"cron.add","task":`, 'utf8');
+
+    const deleted = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
+    expect((deleted.json() as Envelope)).toMatchObject({ code: 0, data: { deleted: true } });
+    expect(getLiveSessionById(r.core.accessor, sessionId)).toBeUndefined();
+    expect(resumeSpy).not.toHaveBeenCalled();
+
+    const rewritten = (await readFile(wirePath, 'utf8')).trimEnd().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(rewritten[0]).toMatchObject({ type: 'metadata', protocol_version: '1.5', min_protocol_version: '1.5' });
+    expect(rewritten[1]).toMatchObject({
+      type: 'context.append_message',
+      message: { toolCalls: [{ type: 'function', id: 'call_legacy_bash', name: 'Bash', arguments: '{"command":"pwd"}' }] },
+    });
+
+    const resumed = await resumeSessionById(r.core.accessor, sessionId);
+    const resumedMain = resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+    expect(resumedMain.accessor.get(IAgentCronService).list().map((task) => task.id)).toEqual([recurring.id]);
+  });
+
   it('rejects incompatible or malformed cold wire metadata before folding or reporting a missing job', async () => {
     const r = server as RunningServer;
     const { sessionId } = await createSessionWithLiveTasks();
