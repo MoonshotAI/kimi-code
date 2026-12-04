@@ -99,7 +99,7 @@ packages/agent-core-v2/src/features/cron/cronService.ts  2
 packages/agent-core-v2/src/features/cron/internal/clock.ts  1
 packages/agent-core-v2/src/features/cron/tools/cron-list/cronListTool.ts  1
 packages/agent-core-v2/src/features/externalHooks/agent/agentExternalHooksService.ts  1
-packages/agent-core-v2/src/features/externalHooks/app/externalHooksRunnerService.ts  3
+packages/agent-core-v2/src/features/externalHooks/app/externalHooksRunnerService.ts  2
 packages/agent-core-v2/src/features/externalHooks/internal/matchHooks.ts  3
 packages/agent-core-v2/src/features/externalHooks/session/sessionExternalHooksService.ts  3
 packages/agent-core-v2/src/features/goal/goalService.ts  1
