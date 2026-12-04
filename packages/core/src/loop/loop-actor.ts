@@ -403,9 +403,11 @@ class LoopActor implements Loop {
       read: () => ({ messages: this.durable.messages, profile: this.durable.profile }),
       emit: (event) => {
         if (event.type === 'turn.ended' && this.turn?.machine.id === event.turnId) {
-          const continuation = this.postTurnContinuation(this.turn, event.outcome);
+          const turn = this.turn;
+          if (this.retractTurn(turn)) return;
+          const continuation = this.postTurnContinuation(turn, event.outcome);
           this.record(continuation === undefined ? event : { ...event, continuation });
-          this.finishTurn(this.turn, event.outcome);
+          this.finishTurn(turn, event.outcome);
           return;
         }
         this.record(event);
@@ -1120,6 +1122,7 @@ class LoopActor implements Loop {
       this.settleBlockedTurn(turn, ctx);
       return;
     }
+    if (turn.cancelledBeforeStart === true && !turn.announced) return;
     this.announceTurn(turn);
     if (event.at === 'requesting') {
       this.mailbox.restore(event.uncommitted.filter(
@@ -1206,6 +1209,12 @@ class LoopActor implements Loop {
       return;
     }
     this.held = false;
+  }
+
+  private retractTurn(turn: RunningTurn): boolean {
+    if (turn.cancelledBeforeStart !== true || turn.announced) return false;
+    this.finishTurn(turn, turn.machine.state.outcome ?? { type: 'aborted' });
+    return true;
   }
 
   private finishTurn(turn: RunningTurn, outcome: TurnOutcome): void {

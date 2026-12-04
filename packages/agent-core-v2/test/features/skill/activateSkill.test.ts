@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { subscribeLegacyTurnEvents } from '#/agent/loop/legacyTurnEventProjector';
 import { IEventBus } from '#/app/event/eventBus';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { PromptCompleted, PromptStarted, PromptSubmitted } from '#/agent/prompt/promptEvents';
@@ -111,6 +112,13 @@ describe('promptWithSkills', () => {
 
   it('bundles every skill into the prompt message and launches exactly one turn', async () => {
     ctx = agentWithSkills();
+    const startedPrompts: Array<string | undefined> = [];
+    subscribeLegacyTurnEvents(ctx.get(IEventBus), {
+      agentId: 'main',
+      onEvent: (event) => {
+        if (event.type === 'turn.started') startedPrompts.push(event.prompt);
+      },
+    });
     ctx.mockNextResponse({ type: 'text', text: 'done' });
 
     const launched = await ctx.rpc.promptWithSkills({
@@ -146,21 +154,20 @@ describe('promptWithSkills', () => {
 
     const events = ctx.allEvents.filter(
       (event) =>
-        event.type === '[rpc]' &&
-        (event.event === 'skill.activated' || event.event === 'turn.started'),
+        (event.type === '[rpc]' && event.event === 'skill.activated') ||
+        (event.type === '[wire]' && event.event === 'turn.prompt'),
     );
     expect(events.map((event) => event.event)).toEqual([
       'skill.activated',
       'skill.activated',
-      'turn.started',
+      'turn.prompt',
     ]);
     expect(
       events
         .slice(0, 2)
         .map((event) => (event.args as { readonly skillName?: string }).skillName),
     ).toEqual(['review', 'security']);
-    const started = events[2]?.args as { readonly prompt?: string };
-    expect(started.prompt).toBe('Review this change.');
+    expect(startedPrompts).toEqual(['Review this change.']);
   });
 
   it('uses the caller prompt id for the bundled submission', async () => {
@@ -197,7 +204,6 @@ describe('promptWithSkills', () => {
         origin: { kind: 'system_trigger', name: 'goal_continuation' } as PromptOrigin,
       },
     });
-    const activeHandle = loop.promptHandle(active.id)!;
     await hold.started;
     expect(loop.snapshot()).toMatchObject({ activeTurnId: 0, activePromptId: active.id });
 
@@ -213,7 +219,7 @@ describe('promptWithSkills', () => {
     expect(steered.steered).toBe(true);
     expect(steered.prompt_id).toBeTruthy();
 
-    await expect(activeHandle.completion).resolves.toMatchObject({ state: 'completed' });
+    await expect(loop.waitPrompt(active.id, 'settled')).resolves.toMatchObject({ state: 'completed' });
     await loop.settled();
 
     expect(ctx.llmCalls).toHaveLength(1);
@@ -245,10 +251,10 @@ describe('promptWithSkills', () => {
 
     const events = ctx.allEvents.filter(
       (event) =>
-        event.type === '[rpc]' &&
-        (event.event === 'skill.activated' || event.event === 'turn.started'),
+        (event.type === '[rpc]' && event.event === 'skill.activated') ||
+        (event.type === '[wire]' && event.event === 'turn.prompt'),
     );
-    expect(events.map((event) => event.event)).toEqual(['turn.started', 'skill.activated', 'turn.started']);
+    expect(events.map((event) => event.event)).toEqual(['turn.prompt', 'skill.activated', 'turn.prompt']);
   });
 
   it('clears a previous parent workspace when a multi-skill bundle steers into the turn', async () => {
@@ -333,7 +339,7 @@ describe('promptWithSkills', () => {
       expect(secondInput).toContain('/review src/app.ts');
 
       const started = ctx.allEvents.filter(
-        (event) => event.type === '[rpc]' && event.event === 'turn.started',
+        (event) => event.type === '[wire]' && event.event === 'turn.prompt',
       );
       expect(started).toHaveLength(2);
     },

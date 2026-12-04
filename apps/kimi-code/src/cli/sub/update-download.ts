@@ -1,4 +1,4 @@
-import { log } from '@moonshot-ai/kimi-code-sdk';
+import { log } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import {
   readUpdateInstallLockVersion,

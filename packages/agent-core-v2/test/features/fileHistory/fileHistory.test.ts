@@ -871,7 +871,7 @@ describe('AgentFileHistoryService turn lifecycle (testkit engine)', () => {
           await expect(
             loop.submit({ input: [{ type: 'text', text: 'blocked' }], promptId: 'blocked-fh' }),
           ).resolves.toBeUndefined();
-          await expect(loop.promptHandle('blocked-fh')!.completion).resolves.toMatchObject({ state: 'blocked' });
+          await expect(loop.waitPrompt('blocked-fh', 'settled')).resolves.toMatchObject({ state: 'blocked' });
         } finally {
           gate.dispose();
         }

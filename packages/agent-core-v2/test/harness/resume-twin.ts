@@ -230,7 +230,7 @@ async function replay(judge: FakeModel, request: SentRequest): Promise<void> {
 }
 
 export function turnEndOf(events: readonly unknown[]): string {
-  const args = recordOf(recordOf(events.findLast(isTurnEnded))?.['args']);
+  const args = recordOf(recordOf(recordOf(events.findLast(isTurnEnded))?.['args'])?.['committed']);
   const reason = typeof args?.['reason'] === 'string' ? args['reason'] : 'without a reason';
   const message = recordOf(args?.['error'])?.['message'];
   return typeof message === 'string' ? `${reason} (${message})` : reason;
@@ -238,7 +238,9 @@ export function turnEndOf(events: readonly unknown[]): string {
 
 function isTurnEnded(entry: unknown): boolean {
   const record = recordOf(entry);
-  return record?.['type'] === '[rpc]' && record['event'] === 'turn.ended';
+  if (record?.['type'] !== '[rpc]' || record['event'] !== 'core.loop.event') return false;
+  const args = recordOf(record['args']);
+  return recordOf(args?.['event'])?.['type'] === 'turn.ended' && args?.['committed'] !== undefined;
 }
 
 function keptPhrase(segments: number): string {

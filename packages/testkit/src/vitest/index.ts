@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, type TestContext } from 'vitest';
+import { afterAll, afterEach, beforeAll, type TestContext } from 'vitest';
 
 import { createTestHome, type TestHome } from '#/fixtures/home';
 import { startKap, type KapHarness, type KapLaunchOptions, type KapRunningServer, type StartKapOptions } from '#/kap/harness';
@@ -150,6 +150,14 @@ export function useKimiServices(options: KimiServicesOptions = {}): () => KimiSe
     services = await startKimiServices(options);
     previousBaseUrl = process.env['KIMI_CODE_BASE_URL'];
     process.env['KIMI_CODE_BASE_URL'] = services.baseUrl;
+  });
+  afterEach(async () => {
+    if (services === undefined) return;
+    try {
+      services.verify();
+    } finally {
+      await services.reset();
+    }
   });
   afterAll(async () => {
     if (previousBaseUrl === undefined) delete process.env['KIMI_CODE_BASE_URL'];
