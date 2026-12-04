@@ -580,14 +580,6 @@ export function createInlineMathMatcher(src: string): InlineMathMatcher {
   };
 }
 
-export function matchInlineMath(
-  src: string,
-  pos: number,
-  prevMatchEnd?: number,
-): InlineMathMatch | null {
-  return createInlineMathMatcher(src)(pos, prevMatchEnd);
-}
-
 interface InlineMathRuleState {
   src: string;
   pos: number;

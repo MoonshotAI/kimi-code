@@ -53,15 +53,6 @@ export async function prepareSystemPromptContext(
   };
 }
 
-export async function loadAgentsMd(
-  deps: ProfileContextDeps,
-  workDir: string,
-  brandHome?: string,
-): Promise<string> {
-  const result = await loadAgentsMdForRoots(deps, brandHome, [workDir]);
-  return result.content;
-}
-
 export async function loadAgentsMdDetailed(
   deps: ProfileContextDeps,
   workDir: string,

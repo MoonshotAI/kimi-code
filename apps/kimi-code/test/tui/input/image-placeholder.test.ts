@@ -34,12 +34,9 @@ function storeWith(
 
 function setupTempCache(): { cleanup: () => void } {
   const home = mkdtempSync(join(tmpdir(), 'kimi-home-'));
-  const prev = process.env[KIMI_CODE_HOME_ENV];
-  process.env[KIMI_CODE_HOME_ENV] = home;
+  vi.stubEnv(KIMI_CODE_HOME_ENV, home);
   return {
     cleanup: () => {
-      if (prev === undefined) delete process.env[KIMI_CODE_HOME_ENV];
-      else process.env[KIMI_CODE_HOME_ENV] = prev;
       rmSync(home, { recursive: true, force: true });
     },
   };

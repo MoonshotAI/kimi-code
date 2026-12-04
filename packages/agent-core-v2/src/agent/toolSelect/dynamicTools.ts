@@ -168,12 +168,6 @@ export function collectPendingSchemaUpdateNames(
   return pending;
 }
 
-export function collectLoadedDynamicToolNames(
-  history: readonly ContextMessage[],
-): Set<string> {
-  return new Set(collectLoadedDynamicTools(history).keys());
-}
-
 const TOOLS_ADDED_BLOCK = /<tools_added>\n?([\s\S]*?)\n?<\/tools_added>/g;
 const TOOLS_REMOVED_BLOCK = /<tools_removed>\n?([\s\S]*?)\n?<\/tools_removed>/g;
 

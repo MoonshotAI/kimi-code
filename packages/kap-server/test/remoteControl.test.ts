@@ -7,7 +7,6 @@ import { join } from 'node:path';
 import {
   createKimiDeviceId,
   FileTokenStorage,
-  KIMI_CODE_PLATFORM,
   KIMI_CODE_PROVIDER_NAME,
   resolveKimiTokenStorageName,
   type TokenInfo,
@@ -835,7 +834,7 @@ describe('remote-control registration identity', () => {
         hostIdentity: {
           productName: 'kimi-code-cli',
           version: '9.9.9',
-          platform: KIMI_CODE_PLATFORM,
+          platform: 'kimi_code_cli',
         },
         serverVersion: '9.9.9',
         host: '127.0.0.1',

@@ -1,5 +1,4 @@
-import { CoreErrors, registerErrorDomain, type ErrorDomain } from '#/_base/errors/codes';
-import { Error2, isError2 } from '#/_base/errors/errors';
+import { registerErrorDomain, type ErrorDomain } from '#/_base/errors/codes';
 import {
   CONTEXT_OVERFLOW_ERROR_CODE,
   PROVIDER_API_ERROR_CODE,
@@ -8,7 +7,6 @@ import {
   PROVIDER_FILTERED_ERROR_CODE,
   PROVIDER_OVERLOADED_ERROR_CODE,
   PROVIDER_RATE_LIMIT_ERROR_CODE,
-  throwIfAbortError,
 } from '../errors';
 
 export { sanitizeStatusErrorMessage } from '../errors';
@@ -64,17 +62,3 @@ export const ProtocolErrors = {
 } as const satisfies ErrorDomain;
 
 registerErrorDomain(ProtocolErrors);
-
-export function translateProviderError(error: unknown): Error2 {
-  throwIfAbortError(error);
-  if (isError2(error)) {
-    return error;
-  }
-  if (error instanceof Error) {
-    return new Error2(CoreErrors.codes.INTERNAL, error.message, {
-      name: error.name,
-      cause: error,
-    });
-  }
-  return new Error2(CoreErrors.codes.INTERNAL, String(error), { cause: error });
-}

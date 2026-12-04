@@ -248,27 +248,9 @@ describe('runShell', () => {
     mocks.tuiStart.mockResolvedValue(undefined);
   }
 
-  function withEnv(patch: Record<string, string | undefined>, fn: () => Promise<void>): Promise<void> {
-    const saved: Record<string, string | undefined> = {};
-    for (const key of Object.keys(patch)) {
-      saved[key] = process.env[key];
-      const value = patch[key];
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-    return fn().finally(() => {
-      for (const key of Object.keys(patch)) {
-        const value = saved[key];
-        if (value === undefined) {
-          delete process.env[key];
-        } else {
-          process.env[key] = value;
-        }
-      }
-    });
+  async function withEnv(patch: Record<string, string | undefined>, fn: () => Promise<void>): Promise<void> {
+    for (const [key, value] of Object.entries(patch)) vi.stubEnv(key, value);
+    await fn();
   }
 
   it('builds the harness through the SDK factory', async () => {

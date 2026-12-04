@@ -12,7 +12,7 @@ import type { Event2 } from '#/app/event/event2';
 import { EventService } from '#/app/event/eventService';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
-import { DI_UNIT_CHANGED_EVENT, DiUnitChanged } from '#/debug/debugCascade';
+import { DiUnitChanged } from '#/debug/debugCascade';
 import { DebugCascadeService } from '#/debug/debugCascadeService';
 import { DebugGraphService } from '#/debug/debugGraphService';
 import { DebugLedgerService } from '#/debug/debugLedgerService';
@@ -261,11 +261,11 @@ describe('debug domain — IDebugCascadeService', () => {
 
     app.provide(IRoot, new SyncDescriptor(Root));
     const rootEvents = events.published.filter(
-      (event) => event.type === DI_UNIT_CHANGED_EVENT,
+      (event) => event.type === DiUnitChanged.type,
     );
     expect(rootEvents).toContainEqual(
       expect.objectContaining({
-        type: DI_UNIT_CHANGED_EVENT,
+        type: DiUnitChanged.type,
         payload: { scope: 'app', token: 'debug-root', state: 'Active', error: undefined },
       }),
     );
@@ -275,7 +275,7 @@ describe('debug domain — IDebugCascadeService', () => {
     ws.provide(IMid, new SyncDescriptor(Mid));
     const wsEvents = events.published.filter(
       (event): event is DiUnitChanged =>
-        event.type === DI_UNIT_CHANGED_EVENT &&
+        event.type === DiUnitChanged.type &&
         (event as DiUnitChanged).payload.scope === 'app/workspace:late',
     );
     expect(wsEvents.length).toBeGreaterThan(0);

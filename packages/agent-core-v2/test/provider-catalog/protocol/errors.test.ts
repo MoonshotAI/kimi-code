@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import { errorInfo, isErrorCode } from '#/_base/errors/codes';
-import { Error2 } from '#/_base/errors/errors';
 import {
   APIConnectionError,
   APIContextOverflowError,
@@ -10,28 +9,8 @@ import {
   APIStatusError,
   APITimeoutError,
   ChatProviderError,
-  createAbortError,
 } from '#/provider-catalog/errors';
-import {
-  ProtocolErrors,
-  sanitizeStatusErrorMessage,
-  translateProviderError,
-} from '#/provider-catalog/protocol/errors';
-
-class APIUserAbortError extends Error {
-  constructor(message = 'Request was aborted.') {
-    super(message);
-  }
-}
-
-function catchThrown(fn: () => unknown): unknown {
-  try {
-    fn();
-    return undefined;
-  } catch (error) {
-    return error;
-  }
-}
+import { ProtocolErrors, sanitizeStatusErrorMessage } from '#/provider-catalog/protocol/errors';
 
 describe('ProtocolErrors domain', () => {
   it('registers its codes at import time', () => {
@@ -43,31 +22,7 @@ describe('ProtocolErrors domain', () => {
   });
 });
 
-describe('translateProviderError — abort guard', () => {
-  it('throws the standard abort DOMException for every abort shape', () => {
-    for (const abort of [
-      createAbortError(),
-      Object.assign(new Error('Aborted'), { name: 'AbortError' }),
-      new APIUserAbortError(),
-    ]) {
-      const thrown = catchThrown(() => translateProviderError(abort));
-      expect(thrown).toBeInstanceOf(DOMException);
-      expect((thrown as DOMException).name).toBe('AbortError');
-    }
-  });
-
-  it('never converts an abort into a retryable provider Error2', () => {
-    const thrown = catchThrown(() => translateProviderError(new APIUserAbortError()));
-    expect(thrown).not.toBeInstanceOf(Error2);
-  });
-});
-
-describe('translateProviderError — classification', () => {
-  it('passes an Error2 through unchanged', () => {
-    const original = new Error2('provider.rate_limit', 'slow down');
-    expect(translateProviderError(original)).toBe(original);
-  });
-
+describe('provider error classification', () => {
   it('maps status errors to their codes at birth and preserves wire details', () => {
     const cases: ReadonlyArray<[APIStatusError, string]> = [
       [new APIStatusError(429, 'too many requests', true), 'provider.rate_limit'],
@@ -79,18 +34,16 @@ describe('translateProviderError — classification', () => {
       [new APIStatusError(500, 'boom', true), 'provider.api_error'],
     ];
     for (const [error, code] of cases) {
-      const translated = translateProviderError(error);
-      expect(translated).toBe(error);
-      expect(translated.code).toBe(code);
-      expect(translated.details?.['statusCode']).toBe(error.statusCode);
+      expect(error.code).toBe(code);
+      expect(error.details?.['statusCode']).toBe(error.statusCode);
     }
   });
 
   it('keeps requestId and diagnostics in the details', () => {
-    const translated = translateProviderError(
-      new APIStatusError(429, 'too many requests', true, 'req-1', null, { requestId: 'trace-1' }),
-    );
-    expect(translated.details).toMatchObject({
+    const error = new APIStatusError(429, 'too many requests', true, 'req-1', null, {
+      requestId: 'trace-1',
+    });
+    expect(error.details).toMatchObject({
       statusCode: 429,
       requestId: 'req-1',
       diagnostics: { requestId: 'trace-1' },
@@ -98,12 +51,8 @@ describe('translateProviderError — classification', () => {
   });
 
   it('maps connection and timeout errors to the connection code', () => {
-    expect(translateProviderError(new APIConnectionError('down')).code).toBe(
-      'provider.connection_error',
-    );
-    expect(translateProviderError(new APITimeoutError('slow')).code).toBe(
-      'provider.connection_error',
-    );
+    expect(new APIConnectionError('down').code).toBe('provider.connection_error');
+    expect(new APITimeoutError('slow').code).toBe('provider.connection_error');
   });
 
   it('maps an empty filtered response to the filtered code', () => {
@@ -111,25 +60,18 @@ describe('translateProviderError — classification', () => {
       finishReason: 'filtered',
       rawFinishReason: 'content_filter',
     });
-    const translated = translateProviderError(filtered);
-    expect(translated.code).toBe('provider.filtered');
-    expect(translated.details).toMatchObject({
+    expect(filtered.code).toBe('provider.filtered');
+    expect(filtered.details).toMatchObject({
       finishReason: 'filtered',
       rawFinishReason: 'content_filter',
     });
 
     const other = new APIEmptyResponseError('empty', { finishReason: 'completed' });
-    expect(translateProviderError(other).code).toBe('provider.api_error');
+    expect(other.code).toBe('provider.api_error');
   });
 
   it('maps a plain provider error to the generic api code', () => {
-    expect(translateProviderError(new ChatProviderError('weird')).code).toBe('provider.api_error');
-  });
-
-  it('maps unknown errors and non-errors to internal', () => {
-    expect(translateProviderError(new Error('boom')).code).toBe('internal');
-    expect(translateProviderError('boom').code).toBe('internal');
-    expect(translateProviderError('boom').message).toBe('boom');
+    expect(new ChatProviderError('weird').code).toBe('provider.api_error');
   });
 });
 

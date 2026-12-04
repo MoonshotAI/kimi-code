@@ -3,7 +3,7 @@ import type { IAgentLoopService, LoopErrorHandler, LoopErrorHandlerRegistrationO
 import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
 import { ToolExecutor } from '#/tool/executor';
 import type { Message, UserMessage } from '@moonshot-ai/core/llm/message';
-import { contextFromHistoryEntry, historyFromContext } from '#/agent/loop/history';
+import { contextFromHistoryEntry, historyEntryFromContext } from '#/agent/loop/history';
 import { UNKNOWN_CAPABILITY, type ModelCapability } from '#/provider-catalog/capability';
 
 export function submitPromptTurn(
@@ -313,7 +313,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
       for (const entry of batch) {
         entry.onConsume?.();
         if (context !== undefined && entry.message !== undefined && entry.message.content.length > 0) {
-          context.replaceHistory(historyFromContext([...context.history(), entry.message]), 'fork');
+          context.replaceHistory([...context.history(), entry.message].map(historyEntryFromContext), 'fork');
         }
       }
       return { driver: { kind: batch[0]!.kind } };
