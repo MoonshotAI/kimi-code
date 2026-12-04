@@ -1267,8 +1267,8 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           const activeTurnId = snapshot.activeTurnId ?? snapshot.turn?.turnId;
           const requiresHistorySnapshot = activeTurnId !== undefined || snapshot.hasPendingRequests;
           const hold = requiresHistorySnapshot
-            ? loop.tryAcquireHistorySnapshot()
-            : loop.tryAcquireQuiescence();
+            ? loop.tryAcquireHold('history')
+            : loop.tryAcquireHold('quiescence');
           if (hold === undefined) {
             throw new Error2(
               ErrorCodes.SESSION_FORK_ACTIVE_TURN,

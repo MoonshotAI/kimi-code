@@ -1,3 +1,4 @@
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { providerHttpError } from '../../harness/index';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { appendContext, compactContext } from '../contextMemory/stubs';
@@ -31,6 +32,8 @@ import { IEventBus } from '#/app/event/eventBus';
 import { ErrorCodes } from '#/errors';
 import { APIRequestTooLargeError, APIStatusError } from '#/provider-catalog/errors';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { ToolsUpdateStore } from '#/features/todo/todoOps';
 import type { TodoItem } from '#/features/todo/todoItem';
 import { IAgentTodoService } from '#/features/todo/todoService';
@@ -46,6 +49,7 @@ import {
   telemetryServices,
   InMemoryWireRecordPersistence,
   createMockProvider,
+  sessionService,
   type TestAgentOptions,
   type TestAgentContext,
 } from '../../harness';
@@ -1260,3 +1264,33 @@ function legacyWireFold(records: readonly WireRecord[]): {
     skippedUnknownTypes,
   };
 }
+
+describe('AgentLoopService disposing hold guard', () => {
+  it('rejects undo and manual compaction once loop close begins during startup', async () => {
+    const mcpReady = deferred();
+    const ctx = createTestAgent(
+      sessionService(ISessionMcpHandle, {
+        _serviceBrand: undefined,
+        ready: mcpReady.promise,
+        connectionManager: new McpConnectionManager(),
+        isBaselineServer: () => true,
+      }),
+    );
+    const loop = ctx.get(IAgentLoopService);
+    await ctx.restorePersisted();
+    ctx.appendTurnExchange('kept', 'answer');
+    const starting = loop.start();
+    const closing = loop.close();
+    try {
+      expect(() => loop.tryAcquireHold('quiescence')).toThrow(/disposed/i);
+      await expect(ctx.get(IAgentConversationUndoService).undo(1)).rejects.toThrow(/disposed/i);
+      expect(() => ctx.get(IAgentFullCompactionService).begin({ source: 'manual' })).toThrow(/disposed/i);
+      expect(ctx.llmCalls).toHaveLength(0);
+    } finally {
+      mcpReady.resolve();
+      await starting;
+      await closing;
+      await ctx.dispose();
+    }
+  });
+});

@@ -100,7 +100,7 @@ export class AgentConversationUndoService
   private async undoNow(turns: number): Promise<number> {
     let quiescence: IDisposable | undefined;
     try {
-      quiescence = this.loop.tryAcquireQuiescence();
+      quiescence = this.loop.tryAcquireHold('quiescence');
       if (quiescence === undefined) {
         throw this.busyError('loop');
       }
