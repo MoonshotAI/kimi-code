@@ -276,7 +276,7 @@ jobs:
       - name: Install a virtual display and the libraries Electron needs
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb libgtk-3-0 libgbm1 libasound2t64
+          sudo apt-get install -y --no-upgrade xvfb libgtk-3-0 libgbm1 libasound2t64
       - name: Download the Electron binary before parallel cases start it
         run: pnpm --filter kimi-code-app exec node -e "require('electron')"
       - name: Run the scenarios and driver self-tests on Desktop
@@ -329,7 +329,7 @@ jobs:
           name: e2e-cli
           path: apps/kimi-code
       - name: Install the browser the Web scenarios run in
-        run: pnpm --filter @moonshot-ai/e2e exec playwright install --with-deps chromium
+        run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
       - name: Run the scenarios and driver self-tests on the Web interface
         id: suite
         run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=web --shard=${{ matrix.shard }}/2
