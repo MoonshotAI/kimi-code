@@ -5,6 +5,7 @@ import { existsSync, chmodSync, mkdtempSync, rmSync } from 'node:fs';
 import { mkdir, chmod, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { gunzipSync } from 'node:zlib';
 
 import { currentProcessLiveness } from '@moonshot-ai/agent-core-v2/_base/utils/processLiveness';
@@ -34,7 +35,13 @@ import { RemoteControlDeviceClient } from '../src/device-client';
 import { acquireRemoteControlLock, remoteControlLockPath } from '../src/lock';
 import { createRemoteControlManager } from '../src/manager';
 
+vi.mock('node:timers/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:timers/promises')>();
+  return { ...actual, setTimeout: vi.fn(actual.setTimeout) };
+});
+
 const CLIENT_VERSION = 'kimi-code/test';
+const TEST_RECONNECT_DELAY_MS = 1;
 
 const TOKEN: TokenInfo = {
   accessToken: 'access-token',
@@ -286,8 +293,16 @@ describe('Remote Control tunnel', () => {
   });
 
   it('keeps the initial start pending through transient failures and recovers', async () => {
+    const reconnectDelays: number[] = [];
+    const reconnectWait = vi.mocked(sleep);
+    reconnectWait.mockImplementation(async (delay) => {
+      reconnectDelays.push(delay ?? 0);
+    });
+    cleanups.push(async () => {
+      reconnectWait.mockReset();
+    });
     const homeDir = await createRemoteControlHome(TOKEN.refreshToken);
-    const relay = await startAuthRelay({ rejectUpgrades: 2 });
+    const relay = await startAuthRelay({ rejectUpgrades: 14 });
     let handle: RemoteControlHandle | undefined;
     cleanups.push(async () => handle?.close());
 
@@ -301,7 +316,8 @@ describe('Remote Control tunnel', () => {
       stderr: { write: () => true },
     });
 
-    expect(relay.requests.length).toBeGreaterThanOrEqual(4);
+    expect(reconnectDelays).toEqual([1000, 2000, 4000, 8000, 16_000, 30_000, 30_000]);
+    expect(relay.requests.length).toBeGreaterThanOrEqual(16);
     expect(handle.url).toContain('?rc=1&from=kimi_code_cli');
   }, 6000);
 
@@ -319,6 +335,7 @@ describe('Remote Control tunnel', () => {
       urlSource: 'kimi_code_cli',
       relayOrigin: `http://127.0.0.1:${relay.port}/coding-relay`,
       stderr: { write: () => true },
+      reconnectDelayMs: TEST_RECONNECT_DELAY_MS,
     });
 
     expect(relay.requests.length).toBeGreaterThanOrEqual(4);
@@ -853,7 +870,10 @@ describe('Remote Control tunnel', () => {
   });
 
   it('reconnects the tunnel pair after the relay drops it', async () => {
-    const scenario = await startTunnelScenario({ earlyHttpProbe: 'request-20' });
+    const scenario = await startTunnelScenario({
+      earlyHttpProbe: 'request-20',
+      reconnectDelayMs: TEST_RECONNECT_DELAY_MS,
+    });
 
     try {
       scenario.httpConnections[0]!.terminate();
@@ -935,6 +955,7 @@ describe('Remote Control tunnel', () => {
       urlSource: 'kimi_code_cli',
       relayOrigin: `http://127.0.0.1:${relay.port}/coding-relay`,
       stderr: { write: (text) => ((logs += String(text)), true) },
+      reconnectDelayMs: TEST_RECONNECT_DELAY_MS,
     });
 
     expect(relay.registrations).toHaveLength(1);
@@ -951,7 +972,7 @@ describe('Remote Control tunnel', () => {
   }, 15_000);
 
   it('reloads a rotated OAuth refresh token for new WebSocket streams and relay reconnects', async () => {
-    const scenario = await startTunnelScenario();
+    const scenario = await startTunnelScenario({ reconnectDelayMs: TEST_RECONNECT_DELAY_MS });
 
     expect(scenario.relayUpgradeRequests).toEqual([
       {
@@ -1063,7 +1084,7 @@ describe('Remote Control tunnel', () => {
   });
 
   it('exits cleanly and releases the lock on reconnect when stored credentials are tombstoned', async () => {
-    const scenario = await startTunnelScenario();
+    const scenario = await startTunnelScenario({ reconnectDelayMs: TEST_RECONNECT_DELAY_MS });
 
     expect(existsSync(remoteControlLockPath(scenario.homeDir))).toBe(true);
 
@@ -2173,6 +2194,7 @@ async function startTunnelScenario(
     bigBytes?: number;
     alignedResponseBytes?: number;
     earlyHttpProbe?: string;
+    reconnectDelayMs?: number;
   } = {},
 ): Promise<TunnelScenario> {
   const homeDir = await createRemoteControlHome(TOKEN.refreshToken);
@@ -2362,6 +2384,7 @@ async function startTunnelScenario(
     relayOrigin: `http://127.0.0.1:${relayPort}/coding-relay`,
     stderr: { write: (text) => ((logs += String(text)), true) },
     httpTunnelLimits: options.limits,
+    reconnectDelayMs: options.reconnectDelayMs,
   });
 
   return {
@@ -2423,7 +2446,6 @@ async function startAuthRelay(
   const httpSockets: WebSocket[] = [];
   let remainingRejections = options.rejectUpgrades ?? 0;
   let closeManagement = options.closeManagementDuringFirstHttpHandshake === true;
-  let delayHttpUpgrade = closeManagement;
   let pendingNaks = options.nakRegistrationsAfterFirst ?? 0;
 
   managementServer.on('connection', (ws) => {
@@ -2448,10 +2470,6 @@ async function startAuthRelay(
           return;
         }
         ws.send(JSON.stringify({ type: 'register_ack', payload: { success: true } }));
-        if (closeManagement) {
-          closeManagement = false;
-          setTimeout(() => ws.close(), 10);
-        }
       }
     });
   });
@@ -2480,9 +2498,11 @@ async function startAuthRelay(
     const upgrade = (): void => {
       target.handleUpgrade(request, socket, head, (ws) => target.emit('connection', ws, request));
     };
-    if (target === httpTunnelServer && delayHttpUpgrade) {
-      delayHttpUpgrade = false;
-      setTimeout(upgrade, 50);
+    if (target === httpTunnelServer && closeManagement) {
+      closeManagement = false;
+      const management = managementSockets[0]!;
+      management.once('close', upgrade);
+      management.close();
       return;
     }
     upgrade();

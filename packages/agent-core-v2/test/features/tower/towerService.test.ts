@@ -3743,13 +3743,19 @@ describe('AgentTowerService', () => {
         IAgentScopeContext,
         makeAgentScopeContext({ agentId: 'agent-w1', agentScope: testWireScope('wire', 'tower-test'), generation: 0 }),
       );
-      ix.get(IAgentTowerService);
+      const tower = ix.get(IAgentTowerService);
+      expect(await tower.enter()).toEqual({ entered: false, reason: 'not-main-agent' });
+      expect(tower.isActive).toBe(false);
+      const scheduleWake = vi.spyOn(globalThis, 'queueMicrotask');
+      try {
+        publishInbox({ from: 'w2', to: 'tower', subject: 'hello' });
 
-      publishInbox({ from: 'w2', to: 'tower', subject: 'hello' });
-      await flushWake();
-
-      expect(drainWakeMessages()).toEqual([]);
-      expect(loop.snapshot().hasPendingRequests).toBe(false);
+        expect(scheduleWake).not.toHaveBeenCalled();
+        expect(drainWakeMessages()).toEqual([]);
+        expect(loop.snapshot().hasPendingRequests).toBe(false);
+      } finally {
+        scheduleWake.mockRestore();
+      }
     });
 
     function publishPrompt(promptId: string, origin: PromptSubmitted['origin']): void {
