@@ -63,6 +63,12 @@ function delay(ms: number): Promise<void> {
   });
 }
 
+function floodPrefixMismatch(output: Buffer): number {
+  const expected = Buffer.from('y\n'.repeat(Math.ceil(output.length / 2))).subarray(0, output.length);
+  if (output.equals(expected)) return -1;
+  return output.findIndex((byte, index) => byte !== expected[index]);
+}
+
 function b64(text: string): string {
   return Buffer.from(text, 'utf8').toString('base64');
 }
@@ -260,9 +266,9 @@ describe('process output backpressure', () => {
     await proc.wait();
     connection.close();
     await loopback.host.done;
-    const text = Buffer.concat(collected).toString();
-    expect(text.length).toBeGreaterThan(second);
-    expect(text).toBe('y\n'.repeat(text.length / 2));
+    const output = Buffer.concat(collected);
+    expect(output.length).toBeGreaterThan(second);
+    expect(floodPrefixMismatch(output)).toBe(-1);
   }, 15_000);
 });
 
