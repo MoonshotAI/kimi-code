@@ -573,7 +573,7 @@ class ScenarioSession {
     const method: unknown = Reflect.get(driver, verb);
     if (typeof method !== 'function') throw new Error(`The ${this.surface} driver does not implement ${verb}().`);
     await Reflect.apply(method, driver, args);
-    if (verb === 'send' || verb === 'queue' || verb === 'steer' || verb === 'submit') {
+    if (verb === 'send' || verb === 'queue' || verb === 'steer' || verb === 'submit' || verb === 'startGoal') {
       const prompt = String(args[0]);
       this.conversation.title ??= prompt;
       this.conversation.lastPrompt = prompt;

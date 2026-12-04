@@ -487,6 +487,16 @@ interface MentionChoice {
   readonly selected: boolean;
 }
 
+function showsPath(shown: string, path: string): boolean {
+  const full = `/${path}`;
+  if (shown === path) return true;
+  const named = full.lastIndexOf('/') + 2;
+  for (let end = full.length; end >= named; end -= 1) {
+    if (shown.endsWith(full.slice(0, end))) return true;
+  }
+  return false;
+}
+
 function mentionChoices(screen: Screen): readonly MentionChoice[] {
   const lines = screen.viewport.map((row) => row.trim());
   const top = lines.findLastIndex((line, index) => EDITOR_TOP.test(line) && lines[index + 1]?.startsWith(EDITOR_PROMPT) === true);
@@ -1595,7 +1605,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       );
     }
     const name = path.slice(path.lastIndexOf('/') + 1);
-    const names = (choice: MentionChoice): boolean => choice.label === name && (choice.path === path || choice.path.endsWith(`/${path}`));
+    const names = (choice: MentionChoice): boolean => choice.label === name && showsPath(choice.path, path);
     for (const key of `@${name}`) this.write(key);
     const offered = await this.wait(`the @ menu to offer ${JSON.stringify(path)}`, (current) => {
       const choices = mentionChoices(current);
