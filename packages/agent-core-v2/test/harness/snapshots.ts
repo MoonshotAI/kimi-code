@@ -1,12 +1,9 @@
-import type { Message, ToolDescription as LLMTool } from '@moonshot-ai/core/llm/message';
 import type { FakeModel, RequestView, ViewMessage } from '@moonshot-ai/testkit/model';
 import { expect } from 'vitest';
 
 import { WIRE_PROTOCOL_VERSION } from '#/wire/migration/migration';
 
 const IS_EVENT_ARRAY = Symbol('isEventArray');
-const IS_GENERATE_INPUT_SNAPSHOT = Symbol('isGenerateInputSnapshot');
-const IS_GENERATE_INPUTS_SNAPSHOT = Symbol('isGenerateInputsSnapshot');
 const IS_MODEL_INPUT_SNAPSHOT = Symbol('isModelInputSnapshot');
 const IS_MODEL_INPUTS_SNAPSHOT = Symbol('isModelInputsSnapshot');
 
@@ -26,25 +23,7 @@ export interface WireSnapshotEntry {
 
 export type EventSnapshotEntry = WireSnapshotEntry | RpcSnapshotEntry;
 
-export interface GenerateCall {
-  readonly systemPrompt: string;
-  readonly tools: Array<Pick<LLMTool, 'name' | 'description' | 'parameters'>>;
-  readonly history: Message[];
-}
-
 export type EventSnapshot = ReturnType<typeof eventSnapshot>;
-
-export interface GenerateInputSnapshot {
-  readonly [IS_GENERATE_INPUT_SNAPSHOT]: true;
-  readonly input: GenerateCall;
-  readonly previous: GenerateCall | undefined;
-}
-
-export interface GenerateInputsSnapshot {
-  readonly [IS_GENERATE_INPUTS_SNAPSHOT]: true;
-  readonly inputs: readonly GenerateCall[];
-  readonly previous: GenerateCall | undefined;
-}
 
 export function eventSnapshot(
   events: readonly EventSnapshotEntry[],
@@ -122,28 +101,6 @@ export function createEventSnapshotter() {
   return (events: readonly EventSnapshotEntry[]): EventSnapshot => eventSnapshot(events, labels);
 }
 
-export function generateInputSnapshot(
-  input: GenerateCall,
-  previous: GenerateCall | undefined,
-): GenerateInputSnapshot {
-  return {
-    [IS_GENERATE_INPUT_SNAPSHOT]: true,
-    input,
-    previous,
-  };
-}
-
-export function generateInputsSnapshot(
-  inputs: readonly GenerateCall[],
-  previous: GenerateCall | undefined,
-): GenerateInputsSnapshot {
-  return {
-    [IS_GENERATE_INPUTS_SNAPSHOT]: true,
-    inputs,
-    previous,
-  };
-}
-
 export interface ModelInputSnapshot {
   readonly [IS_MODEL_INPUT_SNAPSHOT]: true;
   readonly input: RequestView;
@@ -183,49 +140,6 @@ export function modelInputs(model: FakeModel): ModelInputsSnapshot {
   }
   assertedModelRequests.set(model, views.length);
   return { [IS_MODEL_INPUTS_SNAPSHOT]: true, inputs: views.slice(asserted), previous: views[asserted - 1] };
-}
-
-export function normalizeGenerateInput(input: GenerateCall): GenerateCall {
-  return stripUndefined(input) as GenerateCall;
-}
-
-export type GenerateCallPrefixBreak =
-  | { readonly at: 'systemPrompt'; readonly previous: string; readonly next: string }
-  | {
-      readonly at: 'tools' | 'history';
-      readonly index: number;
-      readonly previous: unknown;
-      readonly next: unknown;
-    };
-
-export function findGenerateCallPrefixBreak(
-  previous: GenerateCall,
-  next: GenerateCall,
-): GenerateCallPrefixBreak | undefined {
-  if (previous.systemPrompt !== next.systemPrompt) {
-    return { at: 'systemPrompt', previous: previous.systemPrompt, next: next.systemPrompt };
-  }
-  const toolIndex = firstDifference(
-    previous.tools,
-    next.tools,
-    Math.max(previous.tools.length, next.tools.length),
-  );
-  if (toolIndex !== undefined) {
-    return {
-      at: 'tools',
-      index: toolIndex,
-      previous: previous.tools[toolIndex],
-      next: next.tools[toolIndex],
-    };
-  }
-  const historyIndex = firstDifference(previous.history, next.history, previous.history.length);
-  if (historyIndex === undefined) return undefined;
-  return {
-    at: 'history',
-    index: historyIndex,
-    previous: previous.history[historyIndex],
-    next: next.history[historyIndex],
-  };
 }
 
 function firstDifference(
@@ -296,33 +210,6 @@ function maskTokenCounts(value: unknown, keys: ReadonlySet<string>): unknown {
     ]),
   );
 }
-
-expect.addSnapshotSerializer({
-  test(val) {
-    return hasSnapshotSymbol(val, IS_GENERATE_INPUT_SNAPSHOT);
-  },
-  serialize(val) {
-    const snapshot = val as GenerateInputSnapshot;
-    return formatGenerateInput(snapshot.input, snapshot.previous);
-  },
-});
-
-expect.addSnapshotSerializer({
-  test(val) {
-    return hasSnapshotSymbol(val, IS_GENERATE_INPUTS_SNAPSHOT);
-  },
-  serialize(val) {
-    const snapshot = val as GenerateInputsSnapshot;
-    let previous = snapshot.previous;
-    return snapshot.inputs
-      .map((input, index) => {
-        const formatted = formatGenerateInput(input, previous);
-        previous = input;
-        return `call ${String(index + 1)}:\n${indentLines(formatted)}`;
-      })
-      .join('\n\n');
-  },
-});
 
 expect.addSnapshotSerializer({
   test(val) {
@@ -403,32 +290,6 @@ function formatViewContent(message: ViewMessage): string {
   return items.length === 0 ? '[]' : items.join(' + ');
 }
 
-function formatGenerateInput(input: GenerateCall, previous: GenerateCall | undefined): string {
-  const lines: string[] = [];
-
-  if (previous === undefined || previous.systemPrompt !== input.systemPrompt) {
-    lines.push(`system: ${formatSystemPrompt(input.systemPrompt)}`);
-  }
-
-  if (previous === undefined || !isDeepEqual(previous.tools, input.tools)) {
-    lines.push(`tools: ${formatToolNames(input.tools)}`);
-  }
-
-  lines.push('messages:');
-
-  if (previous !== undefined && isMessagePrefix(previous.history, input.history)) {
-    const addedMessages = input.history.slice(previous.history.length);
-    lines.push('  <last>');
-    if (addedMessages.length > 0) {
-      lines.push(...formatMessages(addedMessages));
-    }
-    return lines.join('\n');
-  }
-
-  lines.push(...formatMessages(input.history));
-  return lines.join('\n');
-}
-
 function indentLines(text: string): string {
   return text
     .split('\n')
@@ -439,40 +300,6 @@ function indentLines(text: string): string {
 function formatSystemPrompt(systemPrompt: string): string {
   if (systemPrompt === DEFAULT_TEST_SYSTEM_PROMPT) return '<system-prompt>';
   return JSON.stringify(systemPrompt);
-}
-
-function formatToolNames(tools: GenerateCall['tools']): string {
-  if (tools.length === 0) return '[]';
-  return tools.map((tool) => tool.name).join(', ');
-}
-
-function isMessagePrefix(previous: readonly Message[], input: readonly Message[]): boolean {
-  return firstDifference(previous, input, previous.length) === undefined;
-}
-
-function formatMessages(messages: readonly Message[]): string[] {
-  if (messages.length === 0) return ['  []'];
-
-  return messages.map((message) => {
-    const role = message.role === 'tool' ? `${message.role}[${message.toolCallId}]` : message.role;
-    const parts = [formatContent(message.content)];
-    if (message.role === 'assistant' && message.toolCalls.length > 0) {
-      parts.push(`calls ${message.toolCalls.map((call) => formatToolCall(call)).join(', ')}`);
-    }
-    return `  ${role}: ${parts.join('  ')}`;
-  });
-}
-
-function formatContent(content: Message['content']): string {
-  if (content.length === 0) return '[]';
-
-  return content
-    .map((part) => {
-      if (part.type === 'text') return `text ${formatText(part.text)}`;
-      if (part.type === 'think') return `think ${JSON.stringify(part.think)}`;
-      return stringifyCompact(part);
-    })
-    .join(' + ');
 }
 
 function formatText(text: string): string {
@@ -492,10 +319,6 @@ function formatText(text: string): string {
     return '<compaction-instruction>';
   }
   return JSON.stringify(normalizeWallTime(text));
-}
-
-function formatToolCall(call: Extract<Message, { role: 'assistant' }>['toolCalls'][number]): string {
-  return `${call.id}:${call.name} ${formatToolCallArguments(call.arguments)}`;
 }
 
 function formatToolCallArguments(args: string | null): string {
@@ -557,22 +380,6 @@ function normalizeObjectField(key: string, value: unknown, labels: SnapshotLabel
   if (key === 'localDate' && typeof value === 'string') return '<date>';
   if (key === 'timeZone' && typeof value === 'string') return '<time-zone>';
   return normalizeValue(value, labels);
-}
-
-function stripUndefined(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => stripUndefined(item));
-  }
-
-  if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value)
-        .filter(([, nested]) => nested !== undefined)
-        .map(([key, nested]) => [key, stripUndefined(nested)]),
-    );
-  }
-
-  return value;
 }
 
 function isUuid(value: string): boolean {
