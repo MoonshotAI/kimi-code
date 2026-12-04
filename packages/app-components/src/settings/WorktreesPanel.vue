@@ -72,10 +72,12 @@ const reminder = computed(
   () => store.totalSizeBytes !== undefined && store.totalSizeBytes >= WORKTREE_DISK_REMINDER_THRESHOLD_BYTES,
 );
 
-const hasFailedSizes = computed(() => store.items.some((item) => item.sizeStatus === 'failed'));
+const hasFailedSizes = computed(
+  () => sizePollFailed.value || store.items.some((item) => item.sizeStatus === 'failed'),
+);
 
 const totalText = computed(() => {
-  if (store.totalSizeBytes === undefined || (hasFailedSizes.value && store.sizesPending)) {
+  if (store.totalSizeBytes === undefined || (store.sizesPending && !sizePollFailed.value)) {
     return store.sizesPending && !sizePollFailed.value ? t('worktreeManage.totalCalculating') : '';
   }
   const size = formatWorktreeSize(store.totalSizeBytes);

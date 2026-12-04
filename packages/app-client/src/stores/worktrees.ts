@@ -182,7 +182,13 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
         scheduleSizeBackfill(backfill);
         return true;
       } catch (error) {
-        if (seq === listSeq) loadError.value = errorText(error);
+        if (seq === listSeq) {
+          loadError.value = errorText(error);
+          if (sizesPending.value) {
+            const knownBytes = knownSizeBytes(items.value);
+            if (knownBytes !== undefined) setTotalSize(knownBytes);
+          }
+        }
         return false;
       } finally {
         if (seq === listSeq) refreshingSizes.value = false;

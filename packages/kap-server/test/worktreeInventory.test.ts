@@ -1293,6 +1293,37 @@ describe('server-v2 worktree inventory', () => {
     );
   });
 
+  it('remaps cached worktrees of a shared repository to a visible workspace', async () => {
+    const root = await createRepo('remap-shared');
+    const projects = fixture.server.core.accessor.get(IProjectService);
+    const cliProject = await projects.create({ root, name: 'remap-cli-hidden', clientKind: 'cli' });
+    const linked = join(fixture.scratch, 'remap-linked');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'remap-branch', linked);
+    const desktopProject = await projects.create({
+      root: linked,
+      name: 'remap-desktop-visible',
+      clientKind: 'desktop',
+    });
+
+    const unfiltered = await listWorktrees();
+    const cached = unfiltered.items.filter((item) => item.repo_root === root);
+    expect(cached.map((item) => item.path)).toEqual([linked]);
+    expect(cached[0]?.workspace_id).toBe(cliProject.id);
+    expect(cached[0]?.workspace_name).toBe('remap-cli-hidden');
+
+    const base = `http://127.0.0.1:${fixture.server.port}`;
+    const listed = (await (
+      await authedFetch(fixture.server, base, '/api/v1/worktrees', {
+        headers: { 'x-kimi-caller-client-kind': 'desktop' },
+      })
+    ).json()) as Envelope<{ items: WorktreeWire[] }>;
+    expect(listed.code).toBe(0);
+    const visible = listed.data.items.filter((item) => item.repo_root === root);
+    expect(visible.map((item) => item.path)).toEqual([linked]);
+    expect(visible[0]?.workspace_id).toBe(desktopProject.id);
+    expect(visible[0]?.workspace_name).toBe('remap-desktop-visible');
+  });
+
   it('reports what removing a worktree would lose', async () => {
     const { root, workspaceId } = await project('inspect');
     addRemote(root);

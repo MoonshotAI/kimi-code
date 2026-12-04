@@ -411,6 +411,39 @@ describe('Worktrees settings page', () => {
     expect(store.shouldRemindDiskUsage).toBe(false);
   });
 
+  it('shows the known lower bound as partial when a backfill poll fails', async () => {
+    const { store } = mount({
+      items: [
+        worktree('ready', { sizeBytes: 5.3 * GB, sizeStatus: 'ready' }),
+        worktree('slow', { sizeBytes: undefined, sizeStatus: 'measuring' }),
+      ],
+      total: undefined,
+    });
+    await settle();
+    expect(view().getByText(msg('worktreeManage.totalCalculating'))).toBeTruthy();
+
+    store.totalSizeBytes = 5.3 * GB;
+    store.loadError = 'offline';
+    await settle();
+
+    expect(view().queryByText(msg('worktreeManage.totalReminder', { size: '5.3 GB' }))).toBeNull();
+    expect(view().queryByText(msg('worktreeManage.totalCalculating'))).toBeNull();
+    expect(view().getByText(msg('worktreeManage.totalPartialReminder', { size: '5.3 GB' }))).toBeTruthy();
+    expect(view().getByText(msg('worktreeManage.sizeLoadFailed'))).toBeTruthy();
+    expect(trackMock.mock.calls.filter(([event]) => event === 'worktree_manage_viewed')).toEqual([
+      [
+        'worktree_manage_viewed',
+        {
+          project_count: 1,
+          worktree_count: 2,
+          total_size_bucket: 'unknown',
+          total_size_partial: true,
+          disk_reminder_shown: true,
+        },
+      ],
+    ]);
+  });
+
   it('surfaces a failed size-backfill poll with a retry action instead of calculating forever', async () => {
     const pending = worktree('demo', {
       workspaceId: 'ws-demo',

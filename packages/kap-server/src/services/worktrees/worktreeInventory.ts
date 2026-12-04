@@ -412,7 +412,19 @@ export class WorktreeInventory {
     const all = await this.knownAll(force);
     if (filter?.visibleWorkspaceIds === undefined) return all;
     const visibleRoots = await this.projectRoots(filter);
-    return all.filter((worktree) => worktree.sourceRoots.some((root) => visibleRoots.has(root)));
+    const visible: KnownWorktree[] = [];
+    for (const worktree of all) {
+      const workspace = worktree.sourceRoots
+        .map((root) => visibleRoots.get(root))
+        .find((project) => project !== undefined);
+      if (workspace === undefined) continue;
+      visible.push(
+        worktree.workspace === undefined || worktree.workspace === workspace
+          ? worktree
+          : { ...worktree, workspace },
+      );
+    }
+    return visible;
   }
 
   private async knownAll(force = false): Promise<readonly KnownWorktree[]> {

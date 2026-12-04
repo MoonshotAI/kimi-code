@@ -672,6 +672,59 @@ describe('worktree disk reminder', () => {
     expect(await store.checkDiskUsageReminder()).toBeNull();
   });
 
+  it('retains the ready-byte lower bound when a backfill poll rejects', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees
+      .mockResolvedValueOnce({
+        items: [
+          item('known', { sizeBytes: 6 * GB, sizeStatus: 'ready' }),
+          item('slow', { sizeBytes: undefined, sizeStatus: 'measuring' }),
+        ],
+      })
+      .mockRejectedValue(new Error('offline'));
+    const store = await loadedStore();
+    const release = store.acquireSizeBackfill();
+    expect(store.totalSizeBytes).toBeUndefined();
+    expect(store.sizesPending).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+    expect(store.loadError).toBe('offline');
+    expect(store.sizesPending).toBe(true);
+    expect(store.sizesPartial).toBe(true);
+    expect(store.totalSizeBytes).toBe(6 * GB);
+    expect(store.shouldRemindDiskUsage).toBe(true);
+    expect(await store.checkDiskUsageReminder()).toBe(6 * GB);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(3);
+    release();
+  });
+
+  it('preserves the reminded level when a failed backfill poll leaves a partial sum below the threshold', async () => {
+    vi.useFakeTimers();
+    storage.set(STORAGE_KEYS.worktreeDiskRemindedLevel, '6');
+    api.listWorktrees
+      .mockResolvedValueOnce({
+        items: [
+          item('known', { sizeBytes: 2 * GB, sizeStatus: 'ready' }),
+          item('slow', { sizeBytes: undefined, sizeStatus: 'measuring' }),
+        ],
+      })
+      .mockRejectedValueOnce(new Error('offline'));
+    const store = await loadedStore();
+    const release = store.acquireSizeBackfill();
+
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+
+    expect(store.loadError).toBe('offline');
+    expect(store.totalSizeBytes).toBe(2 * GB);
+    expect(store.sizesPartial).toBe(true);
+    expect(store.lastRemindedLevel).toBe(6);
+    expect(storage.get(STORAGE_KEYS.worktreeDiskRemindedLevel)).toBe('6');
+    expect(store.shouldRemindDiskUsage).toBe(false);
+    release();
+  });
+
   it('waits for an in-flight refresh of a settled cache before checking the disk reminder', async () => {
     const store = await loadedStore();
     expect(store.totalSizeBytes).toBe(3 * GB);
