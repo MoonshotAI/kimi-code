@@ -57,6 +57,7 @@ export {
   updateGoal,
   waitFor,
   write,
+  writePlan,
   type AgentArgs,
   type AskUserQuestionArgs,
   type BashArgs,

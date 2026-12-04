@@ -18,6 +18,7 @@
 - TUI 补全菜单的排序、同名文件显示完整路径、带空格的路径加引号、没有 `fd` 时的文件系统回退：`apps/kimi-code/test/tui/components/editor/file-mention-provider.test.ts`。
 - Desktop 和 Web 的提及标签怎么写进消息：`packages/app-composer/test/model/mention-matrix.test.ts`。
 - ACP 的 `resource_link` 和内嵌资源怎么变成模型看到的文字：`packages/acp-server/test/convert.test.ts`。
+- 粘贴一大段文字后折叠成占位、发送时展开：没有场景。Desktop 和 Web 的折叠只在浏览器的粘贴事件里发生，驱动只按键和点击，造不出这个事件；两边的折叠和展开由 `packages/app-composer/test/runtime/pasted-text-paste.test.ts` 和 `apps/kimi-code/test/tui/components/editor/custom-editor.test.ts` 覆盖。
 - 模型没声明能看图时图片怎么处理：没有场景。现状是 TUI、Desktop、Web 的图片被引擎换成「不支持图片」的文字，ACP 的图片照样发给模型，两边不一致，等产品给出结论再定契约。
 
 ## 红了先看

@@ -88,6 +88,8 @@ const NO_ADD_DIR = {
   web: 'The web UI has no /add-dir: it adds a directory to the whole project in the project dialog, which changes every session of the project rather than this one.',
 };
 const ONLY_THE_DOCK_HAS_WORK_PILLS = 'Only Desktop and Web show background task pills above the message input; the terminal UI lists tasks elsewhere and an ACP editor draws its own input.';
+const NO_PLAN_FEEDBACK_OVER_ACP = 'ACP permission options carry only an option id, so an editor can choose Revise on a plan review but cannot send what to change.';
+const NO_REJECT_AND_EXIT_IN_THE_TERMINAL = "Product gap: the terminal UI's plan review offers Approve, Reject and Revise; its Reject keeps plan mode on, and it has no Reject and Exit.";
 const ONLY_DESKTOP_HAS_A_BROWSER = 'Only the Desktop app has a built-in browser that agents control, and only its settings have a Browser page that turns that control off.';
 
 export const VERBS = {
@@ -113,6 +115,10 @@ export const VERBS = {
   reject: { on: SURFACES, checksInterface: false },
   rejectWithFeedback: { on: ['tui', 'desktop', 'web'], absentBecause: NO_REASON_OVER_ACP, checksInterface: false },
   expectApproval: { on: SURFACES, checksInterface: true },
+  approvePlan: { on: SURFACES, checksInterface: false },
+  revisePlan: { on: ['tui', 'desktop', 'web'], absentBecause: NO_PLAN_FEEDBACK_OVER_ACP, checksInterface: false },
+  rejectPlanAndExit: { on: ['desktop', 'web', 'acp'], absentBecause: NO_REJECT_AND_EXIT_IN_THE_TERMINAL, checksInterface: false },
+  expectPlanReview: { on: SURFACES, checksInterface: true },
   answer: { on: SURFACES, checksInterface: false },
   answerOther: { on: ['tui', 'desktop', 'web'], absentBecause: NO_FREE_TEXT_OVER_ACP, checksInterface: false },
   dismissQuestion: { on: SURFACES, checksInterface: false },
@@ -290,6 +296,8 @@ export const QUESTION_PENDING = 'a question is pending; answer it with answer() 
 
 export const APPROVAL_PENDING = 'an approval is pending; answer it with approve() or reject() first';
 
+export const PLAN_REVIEW_PENDING = 'a plan review is pending; answer it with approvePlan(), revisePlan() or rejectPlanAndExit() first';
+
 export interface ChangedLines {
   readonly added: readonly string[];
   readonly removed: readonly string[];
@@ -375,6 +383,10 @@ interface VerbSignatures {
   reject(): Promise<void>;
   rejectWithFeedback(feedback: string): Promise<void>;
   expectApproval(expectation: ApprovalExpectation): Promise<void>;
+  approvePlan(approach?: string): Promise<void>;
+  revisePlan(feedback: string): Promise<void>;
+  rejectPlanAndExit(): Promise<void>;
+  expectPlanReview(text: string): Promise<void>;
   answer(option: string): Promise<void>;
   answerOther(text: string): Promise<void>;
   dismissQuestion(): Promise<void>;

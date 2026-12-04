@@ -263,7 +263,7 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'answer' | 'answerOther' | 'switchModel' | 'btw'): (text: string) => void {
+function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'btw'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -333,6 +333,11 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   steer: promptCheck('steer'),
   expectTool: assertToolExpectation,
   rejectWithFeedback: lineCheck('rejectWithFeedback'),
+  approvePlan: (approach) => {
+    if (approach !== undefined) lineCheck('approvePlan')(approach);
+  },
+  revisePlan: lineCheck('revisePlan'),
+  expectPlanReview: lineCheck('expectPlanReview'),
   answer: lineCheck('answer'),
   answerOther: lineCheck('answerOther'),
   expectApproval: assertApprovalExpectation,
@@ -574,7 +579,8 @@ class ScenarioSession {
       this.conversation.title ??= prompt;
       this.conversation.lastPrompt = prompt;
     }
-    if (verb === 'undo' || verb === 'sendMention' || verb === 'sendAttachment' || verb === 'sendPastedImage') this.conversation.lastPrompt = undefined;
+    if (verb === 'sendMention' || verb === 'sendAttachment' || verb === 'sendPastedImage') this.conversation.lastPrompt = String(args[0]);
+    if (verb === 'undo') this.conversation.lastPrompt = undefined;
     if (verb === 'newSession' || verb === 'addWorkspace') {
       this.conversation = {};
       this.conversations.push(this.conversation);

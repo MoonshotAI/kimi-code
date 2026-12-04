@@ -25,6 +25,7 @@ import {
   firstPromptOf,
   namesFile,
   PERMISSION_MODE_NAMES,
+  PLAN_REVIEW_PENDING,
   QUESTION_PENDING,
   waitOutcome,
   wantedOutput,
@@ -163,6 +164,17 @@ const APPROVED_FOR_SESSION = 'Approved for session: ';
 const REJECTED = 'Rejected: ';
 const FEEDBACK_HINT = 'Type feedback · ↵ submit.';
 const FEEDBACK_CHOICE = '4. Reject with feedback';
+const PLAN_REVIEW_TITLE = 'Ready to build with this plan?';
+const PLAN_CHOICE = /^(?:▶ )?(\d+)\. (.+)$/;
+const PLAN_APPROVE = 'Approve';
+const PLAN_REJECT = 'Reject';
+const PLAN_REVISE = 'Revise';
+const PLAN_HEADER = 'Current plan';
+const PLAN_APPROVED = `${PLAN_HEADER} · Approved`;
+const PLAN_SUGGESTION = '↪ Suggestion';
+const PLAN_BOX_TOP = '┌ plan: ';
+const PLAN_BOX_SIDE = '│';
+const PLAN_BOX_BOTTOM = '└';
 const APPROVAL_TITLE = '▶ ';
 const APPROVAL_HEADERS: Readonly<Record<string, ApprovalToolName>> = { 'Run this command?': 'Bash', 'Apply these edits?': 'Edit', 'Write this file?': 'Write' };
 const COMMAND_PROMPT = '$ ';
@@ -302,6 +314,16 @@ interface SessionCard {
   readonly id: string;
   readonly selected: boolean;
   readonly current: boolean;
+}
+
+interface PlanChoice {
+  readonly key: string;
+  readonly label: string;
+}
+
+interface PendingPlanReview {
+  readonly screen: Screen;
+  readonly choices: readonly PlanChoice[];
 }
 
 interface ApprovalPanel {
@@ -699,6 +721,41 @@ function userMessages(screen: Screen, text: string): number {
 
 function showsApproval(screen: Screen): boolean {
   return screen.input === 'approval';
+}
+
+function showsPlanReview(screen: Screen): boolean {
+  return approvalPanel(screen)?.title === PLAN_REVIEW_TITLE;
+}
+
+function planChoices(screen: Screen): PlanChoice[] {
+  return (approvalPanel(screen)?.rows ?? []).flatMap((row) => {
+    const match = PLAN_CHOICE.exec(row.trim());
+    return match === null ? [] : [{ key: match[1] ?? '', label: match[2] ?? '' }];
+  });
+}
+
+function shownPlan(screen: Screen): string[] {
+  const rows = screen.viewport.map((row) => row.trim());
+  const top = rows.findLastIndex((row) => row.startsWith(PLAN_BOX_TOP));
+  if (top < 0) return [];
+  const bottom = rows.findIndex((row, index) => index > top && row.startsWith(PLAN_BOX_BOTTOM));
+  return rows
+    .slice(top + 1, bottom < 0 ? undefined : bottom)
+    .filter((row) => row.startsWith(PLAN_BOX_SIDE))
+    .map((row) => row.slice(PLAN_BOX_SIDE.length, row.endsWith(PLAN_BOX_SIDE) ? -PLAN_BOX_SIDE.length : undefined).trim());
+}
+
+function latestPlanHeader(screen: Screen): string | undefined {
+  return screen.transcript.map((row) => row.trim()).findLast((row) => row === PLAN_HEADER || row.startsWith(`${PLAN_HEADER} · `));
+}
+
+function planSuggestions(screen: Screen, feedback: string): number {
+  const rows = screen.transcript.map((row) => row.trim());
+  return rows.filter((row, index) => {
+    if (row !== PLAN_SUGGESTION) return false;
+    const end = rows.findIndex((next, after) => after > index && next === '');
+    return squash(rows.slice(index + 1, end < 0 ? undefined : end).join(' ')) === squash(feedback);
+  }).length;
 }
 
 function showsQuestion(screen: Screen): boolean {
@@ -1983,6 +2040,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       throw this.failure(`expectApproval() found no approval for ${wanted}: the turn ended without asking for one. It shows:\n${latestTurnEntries(settled.over)}`, settled.over);
     }
     if (settled.found === QUESTION_TITLE) throw this.failure(`expectApproval() found no approval for ${wanted}: ${QUESTION_PENDING}.`, await this.read());
+    if (settled.found.title === PLAN_REVIEW_TITLE) throw this.failure(`expectApproval() found no approval for ${wanted}: ${PLAN_REVIEW_PENDING}.`, await this.read());
     if (!panelShows(settled.found, expectation, this.workspace)) {
       throw this.failure(
         `expectApproval() found an approval, but it does not show ${wanted}. The approval shows:\n${settled.found.rows.join('\n').trimEnd()}`,
@@ -1993,6 +2051,69 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const missing = missingChanges(expectation, shown);
     if (missing.length > 0) {
       throw this.failure(`expectApproval() found the approval, but its change does not show ${missing.join(', ')}. The change shows:\n${describeChanges(shown)}`, await this.read());
+    }
+  }
+
+  async approvePlan(approach?: string): Promise<void> {
+    const { screen, choices } = await this.pendingPlanReview('approvePlan()');
+    const offered = choices.filter((choice) => choice.label !== PLAN_REJECT && choice.label !== PLAN_REVISE);
+    const approaches = offered.filter((choice) => choice.label !== PLAN_APPROVE).map((choice) => JSON.stringify(choice.label));
+    const wanted = approach ?? PLAN_APPROVE;
+    const choice = offered.find((candidate) => candidate.label === wanted);
+    if (choice === undefined) {
+      const reason =
+        approach === undefined
+          ? `the plan review offers the approaches ${approaches.join(', ')}; name the one to approve`
+          : approaches.length === 0
+            ? `the plan review offers no approaches, only ${JSON.stringify(PLAN_APPROVE)}`
+            : `the plan review offers ${approaches.join(', ')}`;
+      throw this.failure(`approvePlan() found no approach ${JSON.stringify(wanted)} to approve: ${reason}.`, screen);
+    }
+    this.write(choice.key);
+    const recorded = approach === undefined ? PLAN_APPROVED : `${PLAN_APPROVED}: ${approach}`;
+    await this.wait(`the plan review to close and the latest plan to read "${recorded}"`, (current) =>
+      !showsPlanReview(current) && latestPlanHeader(current) === recorded ? true : undefined,
+    );
+  }
+
+  async revisePlan(feedback: string): Promise<void> {
+    const { screen, choices } = await this.pendingPlanReview('revisePlan()');
+    const revise = choices.find((choice) => choice.label === PLAN_REVISE);
+    if (revise === undefined) {
+      throw this.failure(`revisePlan() found a plan review without ${JSON.stringify(PLAN_REVISE)}: it offers ${choices.map((choice) => JSON.stringify(choice.label)).join(', ')}.`, screen);
+    }
+    this.write(revise.key);
+    await this.wait('the plan review to ask for feedback', (current) => (current.viewport.some((row) => row.trim() === FEEDBACK_HINT) ? true : undefined));
+    this.write(paste(feedback));
+    const choiceRow = `${revise.key}. ${PLAN_REVISE}`;
+    await this.wait(`the feedback ${JSON.stringify(feedback)} to appear in the plan review`, (current) =>
+      current.viewport.some((row) => row.includes(choiceRow) && squash(row).endsWith(squash(feedback))) ? true : undefined,
+    );
+    this.write(KEYS.enter);
+    await this.wait(`the transcript to record the feedback ${JSON.stringify(feedback)} under "${PLAN_SUGGESTION}"`, (current) =>
+      this.appeared(screen, current, (shown) => planSuggestions(shown, feedback)) ? true : undefined,
+    );
+  }
+
+  async expectPlanReview(text: string): Promise<void> {
+    await this.pendingPlanReview('expectPlanReview()');
+    let plan: string[] = [];
+    try {
+      await until(
+        `the plan review to show ${JSON.stringify(text)}`,
+        async () => {
+          const screen = await this.read();
+          plan = shownPlan(screen);
+          return showsPlanReview(screen) && squash(plan.join(' ')).includes(squash(text)) ? true : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw this.failure(
+        `expectPlanReview() found the plan review, but the plan above it does not show ${JSON.stringify(text)}. The plan shows:\n${plan.length === 0 ? '(no plan box on screen)' : plan.join('\n')}`,
+        await this.read(),
+      );
     }
   }
 
@@ -2205,6 +2326,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const settled = await this.settle('the turn to end', (screen) => (showsApproval(screen) || showsQuestion(screen) ? screen : undefined));
     if ('over' in settled) return;
     if (showsQuestion(settled.found)) throw this.failure(`waitIdle() found the turn waiting: ${QUESTION_PENDING}.`, settled.found);
+    if (showsPlanReview(settled.found)) throw this.failure(`waitIdle() found the turn waiting: ${PLAN_REVIEW_PENDING}.`, settled.found);
     throw this.failure('waitIdle() found a pending approval; answer it with approve() or reject() first.', settled.found);
   }
 
@@ -2525,7 +2647,16 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const settled = await this.settleConversation('an approval request', (screen) => (showsApproval(screen) || showsQuestion(screen) ? screen : undefined));
     if ('over' in settled) throw this.failure(`${verb} found no approval: the turn ended without asking for one.`, settled.over);
     if (showsQuestion(settled.found)) throw this.failure(`${verb} found no approval: ${QUESTION_PENDING}.`, settled.found);
+    if (showsPlanReview(settled.found)) throw this.failure(`${verb} found no approval: ${PLAN_REVIEW_PENDING}.`, settled.found);
     return settled.found;
+  }
+
+  private async pendingPlanReview(verb: string): Promise<PendingPlanReview> {
+    const settled = await this.settleConversation('a plan review', (screen) => (showsApproval(screen) || showsQuestion(screen) ? screen : undefined));
+    if ('over' in settled) throw this.failure(`${verb} found no plan review: the turn ended without asking for one.`, settled.over);
+    if (showsQuestion(settled.found)) throw this.failure(`${verb} found no plan review: ${QUESTION_PENDING}.`, settled.found);
+    if (!showsPlanReview(settled.found)) throw this.failure(`${verb} found no plan review: ${APPROVAL_PENDING}.`, settled.found);
+    return { screen: settled.found, choices: planChoices(settled.found) };
   }
 
   private async pendingQuestion(verb: string): Promise<PendingQuestion> {

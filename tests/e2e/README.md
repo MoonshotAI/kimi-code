@@ -45,6 +45,7 @@
 | [`input/`](scenarios/input/README.md) | 提到、附上、粘贴进提示的文件和图片，模型收到的就是用户选的那个 |
 | [`layout/`](scenarios/layout/README.md) | 窄窗口里内容不丢、不重复 |
 | [`model/`](scenarios/model/README.md) | 切换的模型和思考强度进了请求 |
+| [`plan/`](scenarios/plan/README.md) | 批准、修改、拒绝计划和选方案的结果跟用户的选择一致，计划模式该关就关、该留就留 |
 | [`question/`](scenarios/question/README.md) | 模型提问时用户的回答原样交给模型 |
 | [`sessions/`](scenarios/sessions/README.md) | 对一个会话的操作不影响其他会话 |
 | [`shell/`](scenarios/shell/README.md) | 命令只跑一次、输出和退出码交给模型，后台命令跑完会报告 |

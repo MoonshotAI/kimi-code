@@ -107,6 +107,22 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectApproval(expectation);
   }
 
+  approvePlan(approach?: string): Promise<void> {
+    return this.window().approvePlan(approach);
+  }
+
+  revisePlan(feedback: string): Promise<void> {
+    return this.window().revisePlan(feedback);
+  }
+
+  rejectPlanAndExit(): Promise<void> {
+    return this.window().rejectPlanAndExit();
+  }
+
+  expectPlanReview(text: string): Promise<void> {
+    return this.window().expectPlanReview(text);
+  }
+
   answer(option: string): Promise<void> {
     return this.window().answer(option);
   }

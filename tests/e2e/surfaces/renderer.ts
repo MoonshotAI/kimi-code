@@ -6,6 +6,7 @@ import type { Locator, Page } from '@playwright/test';
 
 import {
   APPROVAL_PENDING,
+  PLAN_REVIEW_PENDING,
   describeApproval,
   describeTool,
   firstPromptOf,
@@ -111,6 +112,11 @@ const SKILL_COMMAND = '/skill:';
 const APPROVAL_TITLES: Readonly<Record<string, ApprovalToolName>> = { 'Run command?': 'Bash', 'Apply changes?': 'Edit', 'Write file?': 'Write' };
 const COMMAND_PROMPT = '$ ';
 const FEEDBACK_BOX = 'Explain why you are rejecting…';
+const PLAN_REVIEW_TITLE = 'Ready to build with this plan?';
+const APPROVE_PLAN = 'Approve plan';
+const REVISE_PLAN = 'Revise';
+const REJECT_AND_EXIT = 'Reject and Exit';
+const PLAN_APPROACH_LABEL = '.popt-label';
 const MANUALLY_STOPPED = 'Manually stopped';
 const STOP_MARK_QUIET_MS = 200;
 const CONTINUE = 'Continue';
@@ -156,7 +162,7 @@ export type MenuPage = () => Promise<Page>;
 
 type CardHandle = NonNullable<Awaited<ReturnType<Locator['elementHandle']>>>;
 
-type Ask = 'approval' | 'question';
+type Ask = 'approval' | 'question' | 'plan';
 
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -633,6 +639,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const ask = await this.pendingAsk(`an approval for ${wanted}`);
     if (ask === undefined) throw new Error(`expectApproval() found no approval for ${wanted}: the turn ended without asking for one.\n${await this.describe()}`);
     if (ask === 'question') throw new Error(`expectApproval() found no approval for ${wanted}: ${QUESTION_PENDING}.\n${await this.describe()}`);
+    if (ask === 'plan') throw new Error(`expectApproval() found no approval for ${wanted}: ${PLAN_REVIEW_PENDING}.\n${await this.describe()}`);
     const lines = (await this.approvalCard().innerText({ timeout: TIMEOUTS.wait }))
       .split('\n')
       .map((line) => line.trim())
@@ -644,6 +651,58 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const missing = missingChanges(expectation, shown);
     if (missing.length > 0) {
       throw new Error(`expectApproval() found the approval, but its change does not show ${missing.join(', ')}. The change shows:\n${describeChanges(shown)}\n${await this.describe()}`);
+    }
+  }
+
+  async approvePlan(approach?: string): Promise<void> {
+    const card = await this.pendingPlanReview('approvePlan()');
+    const approaches = (await card.locator(PLAN_APPROACH_LABEL).allInnerTexts()).map((label) => label.trim());
+    const offered = approaches.map((label) => JSON.stringify(label)).join(', ');
+    if (approach === undefined) {
+      if (approaches.length > 0) throw new Error(`approvePlan() found no approach "${APPROVE_PLAN}" to approve: the plan review offers the approaches ${offered}; name the one to approve.\n${await this.describe()}`);
+      await this.answerPlanReview('approvePlan()', card.getByRole('button', { name: APPROVE_PLAN, exact: true }));
+      return;
+    }
+    if (!approaches.includes(approach)) {
+      const reason = approaches.length === 0 ? `the plan review offers no approaches, only ${JSON.stringify(APPROVE_PLAN)}` : `the plan review offers ${offered}`;
+      throw new Error(`approvePlan() found no approach ${JSON.stringify(approach)} to approve: ${reason}.\n${await this.describe()}`);
+    }
+    await this.answerPlanReview('approvePlan()', card.getByRole('button', { name: new RegExp(`^\\d+ ${containing(approach).source}(?: |$)`) }));
+  }
+
+  async revisePlan(feedback: string): Promise<void> {
+    const card = await this.pendingPlanReview('revisePlan()');
+    await this.press('revisePlan()', REVISE_PLAN, card.getByRole('button', { name: REVISE_PLAN, exact: true }));
+    const box = this.page.getByRole('textbox', { name: FEEDBACK_BOX, exact: true });
+    await this.press('revisePlan()', 'the feedback box', box);
+    await this.page.keyboard.type(feedback);
+    await this.wait(`the feedback box to hold ${JSON.stringify(feedback)}`, async () => ((await box.inputValue({ timeout: TIMEOUTS.wait })) === feedback ? true : undefined));
+    await this.answerPlanReview('revisePlan()', this.page.getByRole('button', { name: 'Reject with feedback', exact: true }));
+  }
+
+  async rejectPlanAndExit(): Promise<void> {
+    const card = await this.pendingPlanReview('rejectPlanAndExit()');
+    await this.answerPlanReview('rejectPlanAndExit()', card.getByRole('button', { name: REJECT_AND_EXIT, exact: true }));
+  }
+
+  async expectPlanReview(text: string): Promise<void> {
+    const card = await this.pendingPlanReview('expectPlanReview()');
+    let shown: string[] = [];
+    try {
+      await until(
+        `the plan review to show ${JSON.stringify(text)}`,
+        async () => {
+          shown = (await card.innerText({ timeout: TIMEOUTS.wait }))
+            .split('\n')
+            .map((line) => line.trim())
+            .filter((line) => line !== '');
+          return squashed(shown.join(' ')).includes(squashed(text)) ? true : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(`expectPlanReview() found the plan review, but it does not show ${JSON.stringify(text)}. The plan review shows:\n${shown.join('\n')}\n${await this.describe()}`, { cause });
     }
   }
 
@@ -780,6 +839,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     });
     if (ask === 'question') throw new Error(`waitIdle() found the turn waiting: ${QUESTION_PENDING}.\n${await this.describe()}`);
     if (ask === 'approval') throw new Error(`waitIdle() found a pending approval; answer it with approve() or reject() first.\n${await this.describe()}`);
+    if (ask === 'plan') throw new Error(`waitIdle() found the turn waiting: ${PLAN_REVIEW_PENDING}.\n${await this.describe()}`);
   }
 
   async expectTool(expectation: ToolExpectation): Promise<void> {
@@ -899,7 +959,8 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async awaitMessage(text: string): Promise<void> {
-    await this.wait(`the conversation to show the user message ${JSON.stringify(text)}`, async () => ((await this.userMessages(1, text).count()) > 0 ? true : undefined));
+    const sent = this.conversation().locator('xpath=./*[@role="listitem"]').filter({ hasNot: this.page.locator(GROUPED) }).filter({ hasText: text });
+    await this.wait(`the conversation to show the user message ${JSON.stringify(text)}`, async () => ((await sent.count()) > 0 ? true : undefined));
   }
 
   async awaitConversation(size: number): Promise<void> {
@@ -1942,6 +2003,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   private async askShown(): Promise<Ask | undefined> {
     if (await this.approvalShown()) return 'approval';
+    if (await this.planReviewShown()) return 'plan';
     return (await this.questionShown()) ? 'question' : undefined;
   }
 
@@ -1949,6 +2011,35 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const ask = await this.pendingAsk('an approval request');
     if (ask === undefined) throw new Error(`${verb} found no approval: the turn ended without asking for one.\n${await this.describe()}`);
     if (ask === 'question') throw new Error(`${verb} found no approval: ${QUESTION_PENDING}.\n${await this.describe()}`);
+    if (ask === 'plan') throw new Error(`${verb} found no approval: ${PLAN_REVIEW_PENDING}.\n${await this.describe()}`);
+  }
+
+  private async pendingPlanReview(verb: string): Promise<Locator> {
+    const ask = await this.pendingAsk('a plan review');
+    if (ask === undefined) throw new Error(`${verb} found no plan review: the turn ended without asking for one.\n${await this.describe()}`);
+    if (ask === 'question') throw new Error(`${verb} found no plan review: ${QUESTION_PENDING}.\n${await this.describe()}`);
+    if (ask === 'approval') throw new Error(`${verb} found no plan review: ${APPROVAL_PENDING}.\n${await this.describe()}`);
+    return this.planReviewCard();
+  }
+
+  private planReviewCard(): Locator {
+    return this.minimizeButton().locator('xpath=ancestor::*').filter({ has: this.rejectAndExitButton() }).last();
+  }
+
+  private rejectAndExitButton(): Locator {
+    return this.page.getByRole('button', { name: REJECT_AND_EXIT, exact: true });
+  }
+
+  private async planReviewShown(): Promise<boolean> {
+    const rejectAndExit = this.page.getByRole('button', { name: REJECT_AND_EXIT, exact: true, disabled: false });
+    return (await rejectAndExit.isVisible()) && (await this.page.getByText(PLAN_REVIEW_TITLE, { exact: true }).isVisible());
+  }
+
+  private async answerPlanReview(verb: string, button: Locator): Promise<void> {
+    const pressed = await button.elementHandle({ timeout: TIMEOUTS.wait });
+    if (pressed === null) throw new Error(`${verb} lost the plan review before it could answer it.\n${await this.describe()}`);
+    await pressed.click({ timeout: TIMEOUTS.wait });
+    await pressed.waitForElementState('hidden', { timeout: TIMEOUTS.server });
   }
 
   private async pendingQuestion(verb: string): Promise<Locator> {

@@ -15,6 +15,7 @@ import {
   type CreateTerminalRequest,
   type JsonRpcId,
   type McpServer,
+  type PermissionOption,
   type ReadTextFileRequest,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
@@ -33,6 +34,7 @@ import { killProcessTree, kimiCliCommand, kimiCliEnv, TestProcess, TIMEOUTS, unt
 import { quote, TOOL_STATUS_WORDS } from '../support/steps';
 import {
   APPROVAL_PENDING,
+  PLAN_REVIEW_PENDING,
   describeApproval,
   describeTool,
   firstPromptOf,
@@ -84,6 +86,14 @@ const PERMISSION_OPTIONS: Readonly<Record<string, string>> = {
 const SESSION_MODES: Readonly<Record<PermissionMode, string>> = { manual: 'default', yolo: 'yolo', auto: 'auto' };
 const PLAN_MODE = 'plan';
 const QUESTION_TOOL = 'AskUserQuestion';
+const PLAN_REVIEW_TOOL = 'ExitPlanMode';
+const PLAN_APPROVE = { optionId: 'plan_approve', name: 'Approve', kind: 'allow_once' } as const;
+const PLAN_APPROACH = /^plan_opt_\d+$/;
+const PLAN_REJECTIONS = [
+  { optionId: 'plan_revise', name: 'Revise', kind: 'reject_once' },
+  { optionId: 'plan_reject_and_exit', name: 'Reject and Exit', kind: 'reject_once' },
+] as const;
+const PLAN_REJECT_AND_EXIT = 'plan_reject_and_exit';
 const QUESTION_OPTION = /^q0_opt_\d+$/;
 const QUESTION_SKIP = { optionId: 'q0_skip', name: 'Skip', kind: 'reject_once' } as const;
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
@@ -204,6 +214,32 @@ function questionsOf(rawInput: unknown): string[] {
 
 function asksQuestion(pending: PendingPermission): boolean {
   return pending.params.toolCall.title === QUESTION_TOOL;
+}
+
+function reviewsPlan(pending: PendingPermission): boolean {
+  return pending.params.toolCall.title === PLAN_REVIEW_TOOL;
+}
+
+function planApproaches(pending: PendingPermission): readonly PermissionOption[] {
+  return pending.params.options.filter((option) => PLAN_APPROACH.test(option.optionId));
+}
+
+function planOptionsShaped(options: readonly PermissionOption[]): boolean {
+  const rejections = options.slice(-PLAN_REJECTIONS.length);
+  const approvals = options.slice(0, -PLAN_REJECTIONS.length);
+  const approves =
+    approvals.length === 1
+      ? approvals[0]?.optionId === PLAN_APPROVE.optionId && approvals[0].name === PLAN_APPROVE.name && approvals[0].kind === PLAN_APPROVE.kind
+      : approvals.length >= 2 && approvals.every((option, index) => option.optionId === `plan_opt_${index}` && option.kind === 'allow_once');
+  return approves && PLAN_REJECTIONS.every((wanted, index) => rejections[index]?.optionId === wanted.optionId && rejections[index].name === wanted.name && rejections[index].kind === wanted.kind);
+}
+
+function toolCallText(pending: PendingPermission): string {
+  return (pending.params.toolCall.content ?? []).flatMap((item) => (item.type === 'content' && item.content.type === 'text' ? [item.content.text] : [])).join('\n');
+}
+
+function squashed(text: string): string {
+  return text.replaceAll(/\s+/g, ' ').trim();
 }
 
 function entriesOf(updates: readonly SessionUpdate[]): Entry[] {
@@ -506,6 +542,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
       throw new Error(`expectApproval() found no approval for ${wanted}: the turn ended without asking for one.\n${this.describe()}`);
     }
     if (asksQuestion(pending)) throw new Error(`expectApproval() found no approval for ${wanted}: ${QUESTION_PENDING}.\n${this.describe()}`);
+    if (reviewsPlan(pending)) throw new Error(`expectApproval() found no approval for ${wanted}: ${PLAN_REVIEW_PENDING}.\n${this.describe()}`);
     const { toolCall } = pending.params;
     if (!approvalShows(toolCall, expectation, this.home.workspace)) {
       const shown = { title: toolCall.title, content: toolCall.content, rawInput: toolCall.rawInput, locations: toolCall.locations };
@@ -515,6 +552,35 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     const missing = missingChanges(expectation, changes);
     if (missing.length > 0) {
       throw new Error(`expectApproval() found the approval, but its change does not show ${missing.join(', ')}. The change shows:\n${describeChanges(changes)}\n${this.describe()}`);
+    }
+  }
+
+  async approvePlan(approach?: string): Promise<void> {
+    const pending = await this.pendingPlanReview('approvePlan()');
+    const approaches = planApproaches(pending);
+    const offered = approaches.map((option) => JSON.stringify(option.name)).join(', ');
+    if (approach === undefined) {
+      if (approaches.length > 0) throw new Error(`approvePlan() found no approach "${PLAN_APPROVE.name}" to approve: the plan review offers the approaches ${offered}; name the one to approve.\n${this.describe()}`);
+      await this.answerPlanReview(pending, PLAN_APPROVE.optionId);
+      return;
+    }
+    const choice = approaches.find((option) => option.name === approach);
+    if (choice === undefined) {
+      const reason = approaches.length === 0 ? `the plan review offers no approaches, only ${JSON.stringify(PLAN_APPROVE.name)}` : `the plan review offers ${offered}`;
+      throw new Error(`approvePlan() found no approach ${JSON.stringify(approach)} to approve: ${reason}.\n${this.describe()}`);
+    }
+    await this.answerPlanReview(pending, choice.optionId);
+  }
+
+  async rejectPlanAndExit(): Promise<void> {
+    await this.answerPlanReview(await this.pendingPlanReview('rejectPlanAndExit()'), PLAN_REJECT_AND_EXIT);
+  }
+
+  async expectPlanReview(text: string): Promise<void> {
+    const pending = await this.pendingPlanReview('expectPlanReview()');
+    const shown = toolCallText(pending);
+    if (!squashed(shown).includes(squashed(text))) {
+      throw new Error(`expectPlanReview() found the plan review, but its request does not show ${JSON.stringify(text)}. The request shows:\n${shown}\n${this.describe()}`);
     }
   }
 
@@ -802,10 +868,11 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   async waitIdle(): Promise<void> {
     const state = await this.wait('the turn to end', () => {
       const pending = this.permissions[0];
-      if (pending !== undefined) return asksQuestion(pending) ? ('question' as const) : ('approval' as const);
+      if (pending !== undefined) return asksQuestion(pending) ? ('question' as const) : reviewsPlan(pending) ? ('plan' as const) : ('approval' as const);
       return this.turnOver() ? ('idle' as const) : undefined;
     });
     if (state === 'question') throw new Error(`waitIdle() found the turn waiting: ${QUESTION_PENDING}.\n${this.describe()}`);
+    if (state === 'plan') throw new Error(`waitIdle() found the turn waiting: ${PLAN_REVIEW_PENDING}.\n${this.describe()}`);
     if (state === 'approval') {
       throw new Error(`waitIdle() found a pending approval; answer it with approve() or reject() first.\n${this.describe()}`);
     }
@@ -1157,6 +1224,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
       throw new Error(`${verb} found no approval: the turn ended without asking for one.\n${this.describe()}`);
     }
     if (asksQuestion(pending)) throw new Error(`${verb} found no approval: ${QUESTION_PENDING}.\n${this.describe()}`);
+    if (reviewsPlan(pending)) throw new Error(`${verb} found no approval: ${PLAN_REVIEW_PENDING}.\n${this.describe()}`);
     const offered = Object.fromEntries(pending.params.options.map((option) => [option.optionId, option.kind]));
     const expected = Object.entries(PERMISSION_OPTIONS);
     if (Object.keys(offered).length !== expected.length || expected.some(([id, kind]) => offered[id] !== kind)) {
@@ -1165,6 +1233,24 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     this.permissions.shift();
     pending.answer({ outcome: { outcome: 'selected', optionId } });
     await this.wait('the answer to the approval request to be sent', () => (this.answered.has(pending.requestId) ? true : undefined));
+  }
+
+  private async pendingPlanReview(verb: string): Promise<PendingPermission> {
+    const pending = await this.wait('a plan review', () => this.permissions[0] ?? (this.turnOver() ? null : undefined));
+    if (pending === null) {
+      this.assertPromptValid();
+      throw new Error(`${verb} found no plan review: the turn ended without asking for one.\n${this.describe()}`);
+    }
+    if (asksQuestion(pending)) throw new Error(`${verb} found no plan review: ${QUESTION_PENDING}.\n${this.describe()}`);
+    if (!reviewsPlan(pending)) throw new Error(`${verb} found no plan review: ${APPROVAL_PENDING}.\n${this.describe()}`);
+    if (!planOptionsShaped(pending.params.options)) throw new Error(`${verb} got a plan review with unexpected options: ${JSON.stringify(pending.params.options)}\n${this.describe()}`);
+    return pending;
+  }
+
+  private async answerPlanReview(pending: PendingPermission, optionId: string): Promise<void> {
+    this.permissions.shift();
+    pending.answer({ outcome: { outcome: 'selected', optionId } });
+    await this.wait('the answer to the plan review to be sent', () => (this.answered.has(pending.requestId) ? true : undefined));
   }
 
   private async pendingQuestion(verb: string): Promise<PendingPermission> {
