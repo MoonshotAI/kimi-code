@@ -3053,6 +3053,51 @@ describe('AcpServer reattachment', () => {
     }
   });
 
+  test('bridges approvals after cold session/resume restores a persisted session', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(
+      call('Bash', { command: 'printf approved > cold-restore-approval.txt' }, { id: 'cold_restore_bash' }),
+      say('Cold restore approval handled.'),
+    );
+    await model.listen();
+    await writeKimiConfig(testHome.dataDir, fakeModelConfig(model));
+
+    const first = await createTestClient({ homeDir: testHome.dataDir });
+    let sessionId!: string;
+    try {
+      await first.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+      const created = (await first.send('session/new', {
+        cwd: testHome.workspace,
+        mcpServers: [],
+      })) as { sessionId: string };
+      sessionId = created.sessionId;
+    } finally {
+      await first.close();
+    }
+
+    const restarted = await createTestClient({ homeDir: testHome.dataDir });
+    try {
+      const permissionRequests: unknown[] = [];
+      let answerPermission!: (response: unknown) => void;
+      restarted.onRequest('session/request_permission', (params) => {
+        permissionRequests.push(params);
+        return new Promise((resolve) => {
+          answerPermission = resolve;
+        });
+      });
+      await restarted.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+      expect(getLiveSessionById(restarted.server.core.accessor, sessionId)).toBeUndefined();
+      await restarted.send('session/resume', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+
+      const prompting = promptAnswer(restarted, sessionId, 'Write the approval probe.');
+      await expect.poll(() => permissionRequests, { timeout: 10_000 }).toHaveLength(1);
+      answerPermission({ outcome: { outcome: 'selected', optionId: 'approve_once' } });
+      await expect(prompting).resolves.toEqual({ result: { stopReason: 'end_turn' } });
+      expect(agentText(restarted, sessionId)).toBe('Cold restore approval handled.');
+    } finally {
+      await restarted.close();
+    }
+  });
+
   test('gates direct skills and mode updates until setup succeeds and while a replacement is muted', async () => {
     const disposable = { dispose: () => {} };
     const handlers = new Map<string, Set<(event: unknown) => void>>();

@@ -87,6 +87,7 @@ const SESSION_STALE_CODE = 'session.stale';
 
 const AGENT_STARTED_ORIGIN_KINDS: ReadonlySet<string> = new Set(['task', 'cron_job', 'cron_missed', 'system_trigger']);
 const AGENT_STARTED_INJECTION_VARIANTS: ReadonlySet<string> = new Set(['tower_inbox', 'shell_command_backgrounded']);
+const EMPTY_DISPATCHED_INTERACTION_IDS: ReadonlySet<string> = new Set();
 
 export function isAgentStartedOrigin(origin: unknown): boolean {
   if (typeof origin !== 'object' || origin === null || !('kind' in origin)) return false;
@@ -234,21 +235,21 @@ export class AcpSession {
   private readonly liveOutput = new LiveToolOutput((toolCallId, text) => {
     this.emit(liveToolOutputToSessionUpdate(this.sessionId, toolCallId, text));
   });
-  private readonly interactionBridge: AcpInteractionBridge;
+  private interactionBridge?: AcpInteractionBridge;
 
   constructor(
     private readonly conn: AcpClient,
     klient: Klient,
     readonly sessionId: string,
     private readonly acpConnection: IAcpConnection,
-    elicitationForm: boolean,
+    private readonly elicitationForm: boolean,
     private readonly resolveOriginalsDir: ((sessionId: string) => string | undefined) | undefined,
     private readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined,
     private hostCommands:
       | ReadonlyArray<AvailableCommand>
       | HostSlashCommandsSnapshot = [],
     private readonly notices = false,
-    priorDispatchedInteractionIds?: ReadonlySet<string>,
+    private readonly priorDispatchedInteractionIds?: ReadonlySet<string>,
     private readonly resolveMainAgentActiveTurn?: (sessionId: string) => AgentStartedTurnSeed | undefined,
     private muted = false,
     bufferReplay = false,
@@ -258,16 +259,20 @@ export class AcpSession {
     this.klient = klient;
     this.session = klient.session(sessionId);
     this.agent = this.session.agent('main');
-    this.interactionBridge = new AcpInteractionBridge(
-      conn,
+  }
+
+  private ensureInteractionBridge(): AcpInteractionBridge {
+    this.interactionBridge ??= new AcpInteractionBridge(
+      this.conn,
       this.session,
-      sessionId,
-      elicitationForm,
+      this.sessionId,
+      this.elicitationForm,
       (dispatch) => {
         this.dispatchInteraction(dispatch);
       },
-      priorDispatchedInteractionIds,
+      this.priorDispatchedInteractionIds,
     );
+    return this.interactionBridge;
   }
 
   attach(): void {
@@ -410,6 +415,7 @@ export class AcpSession {
     if (!this.attached) {
       throw new Error(`acp: main agent event bus is unavailable for session ${this.sessionId}`);
     }
+    this.ensureInteractionBridge();
     this.readMode = readMode;
     this.currentModeId = readMode?.() ?? DEFAULT_MODE_ID;
     if (prepare !== undefined) {
@@ -456,11 +462,11 @@ export class AcpSession {
   }
 
   get dispatchedInteractionIds(): ReadonlySet<string> {
-    return this.interactionBridge.dispatchedIds;
+    return this.interactionBridge?.dispatchedIds ?? EMPTY_DISPATCHED_INTERACTION_IDS;
   }
 
   transferAgentStartedTurnTo(next: AcpSession): void {
-    this.interactionBridge.handoffTo(next.interactionBridge);
+    this.interactionBridge?.handoffTo(next.ensureInteractionBridge());
     if (next.replayBuffer !== undefined && this.replayBuffer !== undefined) {
       next.replayBuffer.unshift(...this.replayBuffer.splice(0));
       next.replayAppendedMessages.unshift(...this.replayAppendedMessages.splice(0));
@@ -533,7 +539,7 @@ export class AcpSession {
     this.initBuffer = undefined;
     this.initInteractions = undefined;
     this.initTerminalReleases = undefined;
-    this.interactionBridge.dispose();
+    this.interactionBridge?.dispose();
     this.liveOutput.dispose();
     this.streamToolIds.clear();
     this.seededToolCalls.clear();
