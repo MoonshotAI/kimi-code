@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { open, readFile, writeFile } from 'node:fs/promises';
-import { isAbsolute, join, normalize, relative, sep } from 'node:path';
+import { extname, isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import {
@@ -63,6 +63,8 @@ import {
 import { editorServedFile, type WireEvent } from './acp-evidence';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
+
+const IMAGE_TYPES: Readonly<Record<string, string>> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 
 const EDITOR_NAME = 'e2e-editor';
 const WIRE_LOG_LINES = 4000;
@@ -450,6 +452,20 @@ class AcpDriver implements SurfaceDriver<'acp'> {
       { type: 'text', text: `${text} ` },
       { type: 'resource_link', uri: pathToFileURL(file).href, name },
     ]);
+  }
+
+  sendAttachment(text: string, path: string): Promise<void> {
+    const file = join(this.home.workspace, ...path.split('/'));
+    if (!existsSync(file)) {
+      throw new Error(`sendAttachment() found no ${JSON.stringify(path)} to attach: the workspace has no such file, so the editor could not attach it.\n${this.describe()}`);
+    }
+    const name = path.split('/').at(-1) ?? path;
+    const imageType = IMAGE_TYPES[extname(name).toLowerCase()];
+    const attachment: ContentBlock =
+      imageType === undefined
+        ? { type: 'resource', resource: { uri: pathToFileURL(file).href, mimeType: 'text/plain', text: readFileSync(file, 'utf8') } }
+        : { type: 'image', mimeType: imageType, data: readFileSync(file).toString('base64') };
+    return this.prompt('sendAttachment()', `${text} [${name}]`, [{ type: 'text', text }, attachment]);
   }
 
   private async prompt(verb: string, shown: string, prompt: ContentBlock[]): Promise<void> {

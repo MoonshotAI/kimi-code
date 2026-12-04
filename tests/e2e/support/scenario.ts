@@ -62,6 +62,8 @@ import {
 
 export { expect };
 
+export { solidPng } from '@moonshot-ai/testkit/fixtures';
+
 export interface SurfaceOptions {
   surface: Surface | undefined;
   variant: Variant | undefined;
@@ -88,7 +90,7 @@ export interface ScenarioGit {
 }
 
 export interface ScenarioOptions {
-  readonly workspace?: Readonly<Record<string, string>>;
+  readonly workspace?: Readonly<Record<string, string | Uint8Array>>;
   readonly homeFiles?: Readonly<Record<string, string>>;
   readonly git?: ScenarioGit;
   readonly clock?: string;
@@ -202,7 +204,7 @@ function workspaceKey(path: string): string {
   return normalized.split(sep).join('/');
 }
 
-async function seedFiles(root: string, files: Readonly<Record<string, string>>): Promise<void> {
+async function seedFiles(root: string, files: Readonly<Record<string, string | Uint8Array>>): Promise<void> {
   for (const [path, content] of Object.entries(files)) {
     const target = join(root, workspaceKey(path));
     await mkdir(dirname(target), { recursive: true });
@@ -219,7 +221,7 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-function promptCheck(verb: 'send' | 'sendMention' | 'queue' | 'steer' | 'openSession' | 'btw'): (text: string) => void {
+function promptCheck(verb: 'send' | 'sendMention' | 'sendAttachment' | 'sendPastedImage' | 'queue' | 'steer' | 'openSession' | 'btw'): (text: string) => void {
   return (text) => {
     if (!/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable text without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -297,10 +299,19 @@ function assertApprovalExpectation(expectation: ApprovalExpectation): void {
   }
 }
 
-function assertMention(text: string, path: string): void {
-  promptCheck('sendMention')(text);
-  if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
-    throw new Error(`sendMention() takes a file as a normalized path relative to the workspace, without spaces, like "src/a.ts", got ${JSON.stringify(path)}`);
+function workspaceFileCheck(verb: 'sendMention' | 'sendAttachment' | 'sendPastedImage'): (text: string, path: string) => void {
+  return (text, path) => {
+    promptCheck(verb)(text);
+    if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
+      throw new Error(`${verb}() takes a file as a normalized path relative to the workspace, without spaces, like "src/a.ts", got ${JSON.stringify(path)}`);
+    }
+  };
+}
+
+function assertPastedImage(text: string, path: string): void {
+  workspaceFileCheck('sendPastedImage')(text, path);
+  if (!/\.(?:png|jpe?g|gif|webp)$/i.test(path)) {
+    throw new Error(`sendPastedImage() pastes an image file (.png, .jpg, .jpeg, .gif or .webp), got ${JSON.stringify(path)}`);
   }
 }
 
@@ -315,7 +326,9 @@ function assertWorkspaceDirectory(path: string): void {
 
 const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => void } = {
   send: promptCheck('send'),
-  sendMention: assertMention,
+  sendMention: workspaceFileCheck('sendMention'),
+  sendAttachment: workspaceFileCheck('sendAttachment'),
+  sendPastedImage: assertPastedImage,
   queue: promptCheck('queue'),
   steer: promptCheck('steer'),
   expectTool: assertToolExpectation,
@@ -561,7 +574,7 @@ class ScenarioSession {
       this.conversation.title ??= prompt;
       this.conversation.lastPrompt = prompt;
     }
-    if (verb === 'undo' || verb === 'sendMention') this.conversation.lastPrompt = undefined;
+    if (verb === 'undo' || verb === 'sendMention' || verb === 'sendAttachment' || verb === 'sendPastedImage') this.conversation.lastPrompt = undefined;
     if (verb === 'newSession' || verb === 'addWorkspace') {
       this.conversation = {};
       this.conversations.push(this.conversation);

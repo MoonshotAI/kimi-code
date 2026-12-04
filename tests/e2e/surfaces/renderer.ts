@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
 
@@ -47,6 +50,8 @@ const PANEL_BODY = 'xpath=ancestor::*[2]/following-sibling::*[1]';
 const INTERRUPT = /^(?:Interrupt|Press Esc again to interrupt)$/;
 const SHOWN = ':not([inert], [inert] *)';
 const LIST = '[role="list"]';
+const MEDIA_RAIL = 'Media rail';
+const GROUPED = `${LIST}:not([aria-label="${MEDIA_RAIL}"])`;
 const LOAD_EARLIER = 'Load earlier messages';
 const LOADING_EARLIER = 'Loading earlier messages…';
 const LATEST_MESSAGES = 'Jump to latest message';
@@ -131,6 +136,7 @@ const BROWSER_SETTINGS = 'Browser';
 const AGENT_BROWSER_CONTROL = 'Let agents control the built-in browser';
 const PLAN_PLACEHOLDER = 'What should the agent plan for?';
 const ADD_MENU = 'Add';
+const FILES_ITEM = 'Files';
 const PLAN_ITEM = /^Plan/;
 const PLAN_PILL = 'Plan';
 const EXIT_MODE = 'Exit mode';
@@ -293,10 +299,45 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     this.recalled = undefined;
     const sent = this.conversation()
       .locator(`xpath=./*[@role="listitem" and number(@aria-posinset) > ${before}]`)
-      .filter({ hasNot: this.page.locator(LIST) })
+      .filter({ hasNot: this.page.locator(GROUPED) })
       .filter({ hasText: text })
       .filter({ has: this.page.getByRole('button', { name, exact: true }) });
     await this.wait(`the user message ${JSON.stringify(text)} with a tag for ${JSON.stringify(path)} to appear in the conversation`, async () => ((await sent.count()) > 0 ? true : undefined));
+    this.steered = [];
+  }
+
+  async sendAttachment(text: string, path: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`sendAttachment() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('sendAttachment()');
+    const file = join(this.workspace, ...path.split('/'));
+    if (!existsSync(file)) throw new Error(`sendAttachment() found no ${JSON.stringify(path)} to attach: the workspace has no such file.\n${await this.describe()}`);
+    const before = await this.conversationSize();
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    await this.press('sendAttachment()', 'the message input', this.composer());
+    await this.page.keyboard.type(text);
+    const area = this.composerArea();
+    await this.press('sendAttachment()', ADD_MENU, area.getByRole('button', { name: ADD_MENU, exact: true }));
+    const [chooser] = await Promise.all([
+      this.page.waitForEvent('filechooser', { timeout: TIMEOUTS.wait }),
+      this.press('sendAttachment()', FILES_ITEM, area.getByRole('menuitem', { name: startingWith(FILES_ITEM) })),
+    ]);
+    await chooser.setFiles(file);
+    const thumbnail = area.getByRole('list', { name: MEDIA_RAIL, exact: true }).getByRole('button', { name, exact: true });
+    await this.wait(`the message input to show the attachment ${JSON.stringify(name)}`, async () =>
+      (await thumbnail.count()) > 0 || (await this.composerText()).slice(text.length).includes(name) ? true : undefined,
+    );
+    const send = this.page.getByRole('button', { name: SEND, exact: true, disabled: false });
+    await this.wait(`the Send button to become enabled once ${JSON.stringify(name)} is uploaded`, async () => (await send.isVisible()) || undefined);
+    await this.page.keyboard.press('Enter');
+    this.recalled = undefined;
+    const sent = this.conversation()
+      .locator(`xpath=./*[@role="listitem" and number(@aria-posinset) > ${before}]`)
+      .filter({ hasNot: this.page.locator(GROUPED) })
+      .filter({ hasText: text })
+      .filter({ has: this.page.getByRole('button', { name, exact: true }) });
+    await this.wait(`the user message ${JSON.stringify(text)} with the attachment ${JSON.stringify(name)} to appear in the conversation`, async () => ((await sent.count()) > 0 ? true : undefined));
     this.steered = [];
   }
 
@@ -1287,9 +1328,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     return (await this.composer().getAttribute('aria-placeholder', { timeout: TIMEOUTS.wait })) === PLAN_PLACEHOLDER;
   }
 
-  private async armPlanMode(): Promise<void> {
+  private composerArea(): Locator {
     const add = this.page.getByRole('button', { name: ADD_MENU, exact: true });
-    const composerArea = this.composer().locator('xpath=ancestor::*').filter({ has: add }).last();
+    return this.composer().locator('xpath=ancestor::*').filter({ has: add }).last();
+  }
+
+  private async armPlanMode(): Promise<void> {
+    const composerArea = this.composerArea();
     await this.press('setPlanMode()', ADD_MENU, composerArea.getByRole('button', { name: ADD_MENU, exact: true }));
     await this.press('setPlanMode()', PLAN_PILL, composerArea.getByRole('menuitem', { name: PLAN_ITEM }));
   }
@@ -1644,7 +1689,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       if (!Number.isInteger(position) || (read.has(position) && !again)) continue;
       const row = this.rowAt(position);
       if ((await row.count()) !== 1) continue;
-      const texts = (await row.locator(LIST).count()) > 0 ? await row.locator(`${BLOCK}${REPLY}`).allTextContents() : await row.allTextContents();
+      const texts = (await row.locator(GROUPED).count()) > 0 ? await row.locator(`${BLOCK}${REPLY}`).allTextContents() : await row.allTextContents();
       if ((await row.count()) === 1) read.set(position, texts);
     }
   }
@@ -1686,13 +1731,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   private userRows(): Locator {
     return this.conversation()
       .locator(`:scope > ${ROW}`)
-      .filter({ hasNot: this.page.locator(LIST) });
+      .filter({ hasNot: this.page.locator(GROUPED) });
   }
 
   private userMessages(from: number, text: string): Locator {
     return this.conversation()
       .locator(`xpath=./*[@role="listitem" and number(@aria-posinset) >= ${from}]`)
-      .filter({ hasNot: this.page.locator(LIST) })
+      .filter({ hasNot: this.page.locator(GROUPED) })
       .filter({ has: this.page.getByText(text, { exact: true }) });
   }
 

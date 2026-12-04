@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import {
@@ -126,6 +127,7 @@ const KEYS = {
   confirmStop: 'y',
   deleteSession: '\x18',
   confirmDelete: 'y',
+  pasteImage: '\x16',
 } as const;
 
 const USER_MARK = '❯';
@@ -139,6 +141,7 @@ const APPROVAL_RULE = /^─+$/;
 const EDITOR_TOP = /^╭─+╮$/;
 const EDITOR_PROMPT = '│ >';
 const EDITOR_BOTTOM = /^╰─+╯$/;
+const IMAGE_PLACEHOLDER = /^\[image #\d+ \(\d+×\d+\)\]$/;
 const UNDO_PICKER = 'Enter select · Esc cancel';
 const UNDO_FAILED = 'Failed to undo:';
 const ACTIVITY = /^[\u{1F311}-\u{1F318}\u2800-\u28FF]/u;
@@ -1193,6 +1196,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   private readonly kitty: boolean;
   private readonly fullscreen: boolean;
   private readonly models: readonly string[];
+  private readonly clipboard: string | undefined;
   private keyboardFlags = 0;
   private recalled: string | undefined;
   private readonly keyboardStack: number[] = [];
@@ -1207,10 +1211,11 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     pty: IPty,
     networkLog: string,
     exitMarker: string | undefined,
-    { workspace, lastPrompt, size, kitty, fullscreen, models }: { readonly workspace: string; readonly lastPrompt: string | undefined; readonly size: WindowSize; readonly kitty: boolean; readonly fullscreen: boolean; readonly models: readonly string[] },
+    { workspace, lastPrompt, size, kitty, fullscreen, models, clipboard }: { readonly workspace: string; readonly lastPrompt: string | undefined; readonly size: WindowSize; readonly kitty: boolean; readonly fullscreen: boolean; readonly models: readonly string[]; readonly clipboard: string | undefined },
   ) {
     this.pty = pty;
     this.models = models;
+    this.clipboard = clipboard;
     this.kitty = kitty;
     this.fullscreen = fullscreen;
     this.size = size;
@@ -1683,6 +1688,31 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       throw this.failure(`sendMention() accepted ${JSON.stringify(name)} from the completion menu, but the input box holds ${JSON.stringify(held)} instead of ${JSON.stringify(completed)}.`, accepted);
     }
     await this.enter(completed, screen);
+    this.steered = [];
+  }
+
+  async sendPastedImage(text: string, path: string): Promise<void> {
+    const screen = await this.readPainted();
+    if (!this.turnOver(screen)) {
+      throw this.failure('sendPastedImage() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
+    }
+    this.assertEmptyInput('sendPastedImage()', screen);
+    if (this.clipboard === undefined) throw this.failure(`sendPastedImage() has no stand-in clipboard on ${process.platform}.`, screen);
+    const file = join(this.workspace, ...path.split('/'));
+    if (!existsSync(file)) throw this.failure(`sendPastedImage() found no ${JSON.stringify(path)} to copy: the workspace has no such file.`, screen);
+    await writeFile(this.clipboard, process.platform === 'darwin' ? file : pathToFileURL(file).href);
+    try {
+      this.write(paste(`${text} `));
+      await this.wait(`the input box to hold ${JSON.stringify(text)}`, (current) => (composerText(current) === text ? true : undefined));
+      this.write(KEYS.pasteImage);
+      const held = await this.wait('the input box to show the pasted image', (current) => {
+        const now = composerText(current) ?? '';
+        return now.startsWith(`${text} `) && IMAGE_PLACEHOLDER.test(now.slice(text.length + 1)) ? now : undefined;
+      });
+      await this.enter(held, screen);
+    } finally {
+      await writeFile(this.clipboard, '');
+    }
     this.steered = [];
   }
 
@@ -2779,6 +2809,47 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 }
 
+interface StandInClipboard {
+  readonly file: string;
+  env(path: string): Readonly<Record<string, string>>;
+}
+
+const CLIPBOARD_READERS: Readonly<Partial<Record<NodeJS.Platform, { readonly command: string; readonly script: (file: string) => string; readonly env: Readonly<Record<string, string>> }>>> = {
+  linux: {
+    command: 'wl-paste',
+    script: (file) =>
+      [
+        '#!/bin/sh',
+        `clip=${quote(file)}`,
+        '[ -s "$clip" ] || exit 1',
+        'case "$*" in',
+        "  *--list-types*) printf 'text/uri-list\\n' ;;",
+        '  *text/uri-list*) cat "$clip" ;;',
+        '  *) exit 1 ;;',
+        'esac',
+        '',
+      ].join('\n'),
+    env: { WAYLAND_DISPLAY: 'e2e-stand-in' },
+  },
+  darwin: {
+    command: 'osascript',
+    script: (file) =>
+      ['#!/bin/sh', `clip=${quote(file)}`, 'case "$*" in', '  *NSPasteboard*) [ -s "$clip" ] && cat "$clip"; exit 0 ;;', 'esac', 'exec /usr/bin/osascript "$@"', ''].join('\n'),
+    env: {},
+  },
+};
+
+async function standInClipboard(root: string): Promise<StandInClipboard | undefined> {
+  const reader = CLIPBOARD_READERS[process.platform];
+  if (reader === undefined) return undefined;
+  const bin = join(root, 'clipboard-bin');
+  const file = join(root, 'clipboard.txt');
+  await mkdir(bin, { recursive: true });
+  await writeFile(file, '');
+  await writeFile(join(bin, reader.command), reader.script(file), { mode: 0o755 });
+  return { file, env: (path) => ({ ...reader.env, PATH: [bin, path].join(delimiter) }) };
+}
+
 export async function startTui({ home, reopen, variant, workspaceTrust, args: given = [] }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
   const command = kimiCliCommand();
   if (!existsSync(command.entry)) {
@@ -2800,6 +2871,8 @@ export async function startTui({ home, reopen, variant, workspaceTrust, args: gi
     KIMI_CODE_TUI_FULL_SCREEN: variant === 'regular' ? '0' : undefined,
     ...(workspaceTrust === undefined ? {} : { KIMI_CODE_TRUST_WORKSPACE: undefined }),
   });
+  const clipboard = await standInClipboard(home.root);
+  if (clipboard !== undefined) Object.assign(env, clipboard.env(env['PATH'] ?? ''));
   const options = {
     name: TERMINAL_NAME,
     cols: TERMINAL_SIZES[size].columns,
@@ -2818,7 +2891,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, args: gi
   }
   const flagged = modelFlag(given);
   const models = [...(reopen?.state.models ?? []), ...(flagged === undefined ? [] : [flagged])];
-  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', models });
+  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', models, clipboard: clipboard?.file });
   try {
     await driver.ready(reopen === undefined ? workspaceTrust : undefined);
   } catch (error) {
