@@ -1,5 +1,5 @@
 import { readdir, readFile } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 
 import { expect, it } from 'vitest';
 
@@ -11,14 +11,28 @@ it('depends on no product package, so every package can use it', async () => {
   expect(declared.filter((name) => name.startsWith('@moonshot-ai/'))).toEqual([]);
   const offending: string[] = [];
   for (const file of await sourceFiles(join(PACKAGE_ROOT, 'src'))) {
-    const source = await readFile(file, 'utf8');
-    for (const match of source.matchAll(/\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)) {
-      const specifier = match[1] ?? '';
+    for (const specifier of importSpecifiers(await readFile(file, 'utf8'))) {
       if (specifier.startsWith('@moonshot-ai/') || specifier.startsWith('.')) offending.push(`${relative(PACKAGE_ROOT, file)} imports ${specifier}`);
     }
   }
   expect(offending).toEqual([]);
 });
+
+it('keeps every other module off the Vitest preset, so the E2E suite never loads it', async () => {
+  const preset = join(PACKAGE_ROOT, 'src', 'vitest') + sep;
+  const offending: string[] = [];
+  for (const file of await sourceFiles(join(PACKAGE_ROOT, 'src'))) {
+    if (file.startsWith(preset)) continue;
+    for (const specifier of importSpecifiers(await readFile(file, 'utf8'))) {
+      if (specifier === '#/vitest' || specifier.startsWith('#/vitest/')) offending.push(`${relative(PACKAGE_ROOT, file)} imports ${specifier}`);
+    }
+  }
+  expect(offending).toEqual([]);
+});
+
+function importSpecifiers(source: string): string[] {
+  return [...source.matchAll(/\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)].map((match) => match[1] ?? '');
+}
 
 async function sourceFiles(directory: string): Promise<string[]> {
   const files: string[] = [];

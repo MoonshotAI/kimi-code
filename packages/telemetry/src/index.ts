@@ -49,7 +49,5 @@ export type { TelemetryBootstrapOptions } from './bootstrap';
 export { installCrashHandlers, setCrashPhase } from './crash';
 export type { CrashPhase } from './crash';
 
-export { normalizeRemote } from './remote';
-
 export type { TelemetryPrimitive, TelemetryProperties } from './types';
 export type { TelemetryClient, TelemetryContextIds } from './client';

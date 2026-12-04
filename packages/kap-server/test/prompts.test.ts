@@ -340,7 +340,7 @@ describe('server-v2 /api/v1 prompts', () => {
       const agent = session.accessor.get(IAgentLifecycleService).handleOf('main')!;
       const loop = agent.accessor.get(IAgentLoopService);
       await loop.settled();
-      const quiescence = loop.tryAcquireQuiescence();
+      const quiescence = loop.loop.tryAcquireHold('quiescence');
       expect(quiescence).toBeDefined();
       loop.submit({
         role: 'user',

@@ -11,7 +11,7 @@ import {
 } from '@moonshot-ai/kimi-code-oauth';
 import { createGitRepository, createGitWorktree, fakeMcpServer, slashPathOf, type GitWorktreeLayout } from '@moonshot-ai/testkit/fixtures';
 import { createFakeModel, say } from '@moonshot-ai/testkit/model';
-import { createKimiServices } from '@moonshot-ai/testkit/services';
+import { createKimiServices, createModelCatalog, startModelCatalog } from '@moonshot-ai/testkit/services';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -2723,17 +2723,17 @@ key = "${titleOAuthRef.key}"
   });
 
   it('imports a registry through the harness without selecting a default when the caller defers selection', async () => {
-    setModelsDevUpstreamForTest({
-      fetchImpl: async () => Response.json({
-        example: {
-          id: 'example',
-          name: 'Example',
-          type: 'openai',
-          api: 'https://api.example.test/v1',
-          models: { m1: { id: 'm1' } },
-        },
-      }),
+    const registry = createModelCatalog();
+    registry.providers({
+      example: {
+        id: 'example',
+        name: 'Example',
+        type: 'openai',
+        api: 'https://api.example.test/v1',
+        models: { m1: { id: 'm1' } },
+      },
     });
+    setModelsDevUpstreamForTest({ fetchImpl: registry.fetch });
     const { harness } = await makeHarness();
     try {
       const result = await harness.importCustomRegistry({
@@ -2745,23 +2745,24 @@ key = "${titleOAuthRef.key}"
       expect(config.providers['example']).toMatchObject({ type: 'openai', apiKey: '' });
       expect(config.models?.['example/m1']).toMatchObject({ provider: 'example', model: 'm1' });
       expect(config.defaultModel).toBeUndefined();
+      expect(registry.requests('catalog').map((request) => request.path)).toEqual(['/api.json']);
+      expect(() => registry.verify()).not.toThrow();
     } finally {
       await harness.close();
     }
   });
 
   it('refreshes provider models through the harness and moves sessions off a retired default', async () => {
-    vi.stubGlobal('fetch', async () =>
-      Response.json({
-        acme: {
-          id: 'acme',
-          name: 'Acme',
-          type: 'openai',
-          api: 'https://acme.example.test/v1',
-          models: { next: { id: 'next', default_effort: 'high' } },
-        },
-      }),
-    );
+    const catalog = await startModelCatalog({ apiKey: 'sk-registry' });
+    catalog.providers({
+      acme: {
+        id: 'acme',
+        name: 'Acme',
+        type: 'openai',
+        api: 'https://acme.example.test/v1',
+        models: { next: { id: 'next', default_effort: 'high' } },
+      },
+    });
     const { harness } = await makeHarness();
     try {
       await harness.setConfig({
@@ -2769,7 +2770,7 @@ key = "${titleOAuthRef.key}"
           acme: {
             type: 'openai',
             apiKey: 'sk-acme',
-            source: { kind: 'apiJson', url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' },
+            source: { kind: 'apiJson', url: catalog.url, apiKey: 'sk-registry' },
           },
         },
         models: {
@@ -2812,9 +2813,10 @@ key = "${titleOAuthRef.key}"
       const config = await harness.getConfig({ reload: true });
       expect(config.defaultModel).toBe('acme/next');
       expect((await session.getStatus()).model).toBe('acme/next');
+      catalog.verify();
     } finally {
-      vi.unstubAllGlobals();
       await harness.close();
+      await catalog.close();
     }
   });
 
