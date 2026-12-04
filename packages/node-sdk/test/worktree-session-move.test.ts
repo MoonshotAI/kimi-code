@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -126,6 +126,37 @@ describe('worktree session move & KV prefix cache', () => {
     await configureFakeProvider(harness);
     return { harness, homeDir, repo };
   }
+
+  it('preserves clientKind and visibility in session_index.jsonl across worktree session moves', async () => {
+    const homeDir = await realpath(await mkdtemp(join(tmpdir(), 'kimi-wt-move-tags-home-')));
+    const repoDir = await mkdtemp(join(tmpdir(), 'kimi-wt-move-tags-repo-'));
+    tempDirs.push(homeDir, repoDir);
+    await git(repoDir, 'init', '-q', '-b', 'main');
+    await git(repoDir, 'config', 'user.email', 'test@example.com');
+    await git(repoDir, 'config', 'user.name', 'Test');
+    await git(repoDir, 'config', 'commit.gpgsign', 'false');
+    await writeFile(join(repoDir, 'README.md'), 'hello\n');
+    await git(repoDir, 'add', '.');
+    await git(repoDir, 'commit', '-q', '-m', 'init');
+    const repo = await realpath(repoDir);
+    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY, clientKind: 'cli' });
+    try {
+      const session = await harness.createSession({ workDir: repo });
+      const created = await harness.createWorktree({ cwd: repo, name: 'feat-tags' });
+      await session.moveSession(created.cwd);
+
+      const raw = await readFile(join(homeDir, 'session_index.jsonl'), 'utf8');
+      const lines = raw.trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(lines.at(-1)).toMatchObject({
+        sessionId: session.id,
+        workDir: created.cwd,
+        clientKind: 'cli',
+        visibility: ['cli'],
+      });
+    } finally {
+      await harness.close();
+    }
+  });
 
   it('moves an active session into a new worktree, executes tools in the new cwd, and preserves the KV prefix cache across compaction', async () => {
     const { harness, repo } = await makeRepoHarness('Always follow repo rules v1.\n');

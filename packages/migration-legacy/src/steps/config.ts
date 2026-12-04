@@ -8,11 +8,12 @@ import {
   modelsFromToml,
   providersFromToml,
 } from '@moonshot-ai/agent-core-v2/app/kosongConfig/configSection';
-import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/configSection';
+import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
 import { getConfigSectionContributions } from '@moonshot-ai/agent-core-v2/app/config/configSectionContributions';
 import { camelToSnake } from '@moonshot-ai/agent-core-v2/app/config/toml';
 
 import '@moonshot-ai/agent-core-v2/agent/loop/configSection';
+import '@moonshot-ai/agent-core-v2/features/externalHooks/configSection';
 import '@moonshot-ai/agent-core-v2/agent/task/configSection';
 import '@moonshot-ai/agent-core-v2/agent/permissionMode/configSection';
 import '@moonshot-ai/agent-core-v2/app/mcpConfig/configSection';

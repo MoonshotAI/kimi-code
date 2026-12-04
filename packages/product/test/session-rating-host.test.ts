@@ -20,7 +20,7 @@ import {
   type ISessionScopeHandle,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
-import { TurnStarted } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
+import { CoreLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
 import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -81,10 +81,29 @@ async function mainAgent(session: ISessionScopeHandle): Promise<IAgentScopeHandl
 
 async function completeTurn(agent: IAgentScopeHandle): Promise<void> {
   const origin = { kind: 'user' } as const;
-  await agent.accessor.get(IEventDispatcher).dispatch(new TurnPrompt({ agentId: MAIN_AGENT_ID, input: [], origin }));
+  const dispatcher = agent.accessor.get(IEventDispatcher);
+  await dispatcher.dispatch(new TurnPrompt({ agentId: MAIN_AGENT_ID, input: [], origin, turnId: 1 }));
   const bus = agent.accessor.get(IEventBus);
-  bus.publish(new TurnStarted({ agentId: MAIN_AGENT_ID, turnId: 1, origin }));
-  bus.publish(new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 1, reason: 'completed' }));
+  const message = {
+    role: 'user' as const,
+    content: [{ type: 'text' as const, text: 'rate this turn' }],
+    attributes: { origin },
+  };
+  bus.publish(new CoreLoopEvent({
+    agentId: MAIN_AGENT_ID,
+    event: { type: 'turn.started', turnId: 1, trigger: 'normal', message },
+  }));
+  bus.publish(new CoreLoopEvent({
+    agentId: MAIN_AGENT_ID,
+    event: { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' },
+  }));
+  const ended = new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 1, reason: 'completed', requestId: 'req-rating-1' });
+  await dispatcher.dispatch(ended);
+  bus.publish(new CoreLoopEvent({
+    agentId: MAIN_AGENT_ID,
+    event: { type: 'turn.ended', turnId: 1, outcome: { type: 'done' }, requestId: 'req-rating-1' },
+    committed: ended,
+  }));
   await setImmediate();
   now += 2000;
 }

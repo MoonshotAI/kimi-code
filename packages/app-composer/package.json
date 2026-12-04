@@ -32,6 +32,7 @@
   },
   "devDependencies": {
     "@moonshot-ai/app-ui": "workspace:*",
+    "@moonshot-ai/testkit": "workspace:^",
     "@moonshot-ai/vite-preset": "workspace:*",
     "linkedom": "^0.18.12",
     "typescript": "6.0.2",

@@ -254,6 +254,7 @@ import {
   type SessionSummary as V2SessionSummary,
   type ProjectInstance,
   type ProjectInstanceLease,
+  type ClientKind,
 } from '@moonshot-ai/agent-core-v2';
 import {
   RPCError,
@@ -271,6 +272,7 @@ import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/rem
 
 import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/app/auth/feedback';
 import { KimiAuthFacade, type KimiAuthIdentityChange } from '#/auth';
+import { engineAuthConfigStore } from '#/v2/auth-config-store';
 import { ensureConfigFile, HookDefSchema } from '#/config/index';
 import type { AgentContextData } from '#/context';
 import { ErrorCodes, isKimiErrorCode, KimiError, type KimiErrorCode } from '#/errors';
@@ -420,6 +422,7 @@ export interface SDKRpcClientV2Options {
   readonly uiMode?: string;
   /** UI surfaces this host renders; forwarded as `BootstrapInput.args.uiCapabilities`. */
   readonly uiCapabilities?: readonly HostUiCapability[];
+  readonly clientKind?: ClientKind;
 }
 
 /**
@@ -529,6 +532,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     this.auth = new KimiAuthFacade({
       homeDir: this.homeDir,
       configPath: this.configPath,
+      configStore: engineAuthConfigStore(this.configPath, () => this.app.accessor.get(IConfigService)),
       identity: this.identity,
       onRefresh: options.onOAuthRefresh,
       onIdentityChanged: (change) => notifyIdentityChanged(change),
@@ -546,6 +550,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
           agentFiles: options.agentFiles,
           nonInteractive: options.nonInteractive,
           uiCapabilities: options.uiCapabilities,
+          clientKind: options.clientKind,
         },
       },
       [...logSeed(resolveLoggingConfig({ homeDir: this.homeDir, env: process.env }))],

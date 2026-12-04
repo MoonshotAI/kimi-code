@@ -33,6 +33,7 @@ function closeHarness(environments: EnvironmentRegistry): SessionLifecycleServic
     environments as unknown as IEnvironmentService,
     undefined as never,
     undefined as never,
+    undefined as never,
   );
 }
 

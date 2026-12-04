@@ -1367,7 +1367,7 @@ describe('WaitForTool (harness)', () => {
       expect(tasks.getTask(taskId)?.status).toBe('running');
       await ctx.get(IAgentLoopService).settled();
       const continuations = () => ctx.allEvents.filter(
-        (event) => event.type === '[rpc]' && event.event === 'turn.ended',
+        (event) => event.type === '[wire]' && event.event === 'turn.ended',
       ).map((event) => (event.args as { continuation?: string } | undefined)?.continuation);
       expect(continuations().at(-1)).toBe('background');
       expect(continuations()).not.toContain('none');

@@ -14,7 +14,7 @@ import {
   type ManagedWorkspace,
   type WorktreeListing,
   type WorktreeRemovalCheck,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import { fetchOpenPlatformModels } from '@moonshot-ai/kimi-code-oauth';
 import type { MigrationPlan } from '@moonshot-ai/migration-legacy';
 import type { Component, Focusable, ProgramStatus } from '@moonshot-ai/pi-tui';
@@ -2459,7 +2459,7 @@ describe('KimiTUI startup', () => {
     });
     expect(resumeSession).not.toHaveBeenCalled();
     expect(driver.state.activeDialog).toBeNull();
-    const transcript = driver.state.transcriptContainer.render(160).join('\n');
+    const transcript = driver.state.transcriptContainer.render(160 + expectedResumeCmd.length).join('\n');
     expect(transcript).toContain('Current session is in a different working directory.');
     expect(transcript).toContain(`To resume, run: ${expectedResumeCmd}`);
     expect(transcript).toContain('Command copied to clipboard');
@@ -2498,7 +2498,7 @@ describe('KimiTUI startup', () => {
       expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResumeCmd);
     });
     expect(resumeSession).not.toHaveBeenCalled();
-    const transcript = driver.state.transcriptContainer.render(160).join('\n');
+    const transcript = driver.state.transcriptContainer.render(160 + expectedResumeCmd.length).join('\n');
     expect(transcript).toContain(`To resume, run: ${expectedResumeCmd}`);
   });
 

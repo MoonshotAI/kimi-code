@@ -150,9 +150,10 @@ function promptPrefix(body: unknown, path: string): PromptPrefix {
       ...asArray(record['contents']).flatMap((raw, index) => {
         const content = asRecord(raw);
         const label = `contents[${index}] ${stringOf(content['role'])}`;
+        const fromModel = content['role'] === 'model';
         return [
-          promptSegment('messages', label, { ...content, parts: undefined }),
-          ...asArray(content['parts']).map((part, position) => promptSegment('messages', `${label} parts[${position}]`, part)),
+          promptSegment('messages', label, { ...content, parts: undefined }, fromModel),
+          ...asArray(content['parts']).map((part, position) => promptSegment('messages', `${label} parts[${position}]`, part, fromModel)),
         ];
       }),
     ],

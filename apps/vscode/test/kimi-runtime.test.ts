@@ -518,6 +518,7 @@ describe("Kimi runtime (owns shared SDK sessions for Webviews)", () => {
         platform: "kimi_code_vscode",
       },
       uiMode: "vscode",
+      clientKind: "vscode",
       telemetry: {
         track,
         withContext: withTelemetryContext,
