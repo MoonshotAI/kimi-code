@@ -747,10 +747,6 @@ export function reservePromptId(sessionId: string, promptId?: string): PromptIdR
   };
 }
 
-export function reservedPromptIdCount(sessionId: string): number {
-  return reservedPromptIds.get(sessionId)?.size ?? 0;
-}
-
 export function watchPromptSettlements(events: IEventBus): {
   settle(promptId: string, discard: () => void | Promise<void>): void;
   dispose(): void;
