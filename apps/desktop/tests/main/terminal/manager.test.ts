@@ -1,3 +1,4 @@
+import { release } from 'node:os';
 import { describe, it, expect, vi } from 'vitest';
 import { resolveWindowsBashEnv } from '../../../src/main/server/windows-bash-runtime';
 import {
@@ -9,8 +10,11 @@ import {
   type SpawnPty,
   type TerminalManagerDeps,
 } from '../../../src/main/terminal/manager';
+import { readTerminalProcesses } from '../../../src/main/terminal/processes';
 
 vi.mock('electron', () => ({ app: {} }));
+
+const consoleHostExitsWhenItsInputCloses = process.platform === 'win32' && Number(release().split('.')[2]) >= 26100;
 
 class FakePty implements PtyProcess {
   written: string[] = [];
@@ -374,6 +378,33 @@ describe('createTerminalManager', () => {
     void second;
     expect(() => manager.killAll()).not.toThrow();
   });
+
+  it.runIf(consoleHostExitsWhenItsInputCloses)('releases the console host of a real shell that exits on its own', async () => {
+    const exits: Array<[string, number | null]> = [];
+    const manager = createTerminalManager({
+      platform: 'win32',
+      env: process.env,
+      homeDir: process.cwd(),
+      pushExit: (id, exitCode) => exits.push([id, exitCode]),
+    });
+    const consoleHosts = async (): Promise<number[]> => (await readTerminalProcesses('win32'))
+      .filter(entry => entry.ppid === process.pid && entry.binary === 'conhost')
+      .map(entry => entry.pid);
+    const before = await vi.waitFor(consoleHosts, { timeout: 10_000, interval: 500 });
+    try {
+      const info = await manager.create({});
+      const opened = await vi.waitFor(async () => {
+        const fresh = (await consoleHosts()).filter(pid => !before.includes(pid));
+        expect(fresh).toHaveLength(1);
+        return fresh[0];
+      }, { timeout: 10_000, interval: 500 });
+      manager.write(info.id, 'exit 0\r');
+      await vi.waitFor(() => expect(exits).toEqual([[info.id, 0]]), { timeout: 20_000, interval: 100 });
+      await vi.waitFor(async () => expect(await consoleHosts()).not.toContain(opened), { timeout: 15_000, interval: 500 });
+    } finally {
+      manager.killAll();
+    }
+  }, 60_000);
 });
 
 

@@ -18,6 +18,9 @@ patchedDependencies:
   markstream-vue@2.0.19:
     hash: e379fa73cafd4b419eba05e1f2666d9749b11ca264bb8384635b219c60356a1d
     path: patches/markstream-vue@2.0.19.patch
+  node-pty@1.1.0:
+    hash: 251ebae3b01f557f6634f8c85b01cc4140cc65dd0f362c6d9b98244fc4af8046
+    path: patches/node-pty@1.1.0.patch
 
 importers:
 
@@ -130,7 +133,7 @@ importers:
         version: 6.8.12
       node-pty:
         specifier: ^1.1.0
-        version: 1.1.0
+        version: 1.1.0(patch_hash=251ebae3b01f557f6634f8c85b01cc4140cc65dd0f362c6d9b98244fc4af8046)
       semver:
         specifier: ^7.7.4
         version: 7.7.4
@@ -1577,7 +1580,7 @@ importers:
         version: 1.63.0
       node-pty:
         specifier: ^1.1.0
-        version: 1.1.0
+        version: 1.1.0(patch_hash=251ebae3b01f557f6634f8c85b01cc4140cc65dd0f362c6d9b98244fc4af8046)
 
   tests/scenarios:
     devDependencies:
@@ -20255,7 +20258,7 @@ snapshots:
 
   node-int64@0.4.0: {}
 
-  node-pty@1.1.0:
+  node-pty@1.1.0(patch_hash=251ebae3b01f557f6634f8c85b01cc4140cc65dd0f362c6d9b98244fc4af8046):
     dependencies:
       node-addon-api: 7.1.1
 

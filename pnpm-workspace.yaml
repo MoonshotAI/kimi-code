@@ -33,3 +33,11 @@ overrides:
 
 patchedDependencies:
   markstream-vue@2.0.19: patches/markstream-vue@2.0.19.patch
+  # On Windows, node-pty 1.1.0 leaves conhost.exe and its conout worker thread
+  # behind when the program in a terminal exits on its own: the patch closes the
+  # input pipe and disposes the worker in _cleanUpProcess. Closing the input pipe
+  # ends conhost only from Windows build 26100 (Windows 11 24H2, Server 2025);
+  # older builds keep it until ClosePseudoConsole, which node-pty never calls
+  # after an exit. Guarded on build 26100 and later by
+  # apps/desktop/tests/main/terminal/manager.test.ts.
+  node-pty@1.1.0: patches/node-pty@1.1.0.patch
