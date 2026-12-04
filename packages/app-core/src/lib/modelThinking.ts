@@ -110,10 +110,11 @@ export function defaultThinkingConfigFor(
   if (level === 'off') return { enabled: false };
   const efforts = effortsOf(model);
   if (efforts.length === 0) return { enabled: true };
-  const fallback = defaultThinkingLevelFor(model);
-  const ceiling = efforts.indexOf(fallback);
+  const declared = model?.defaultEffort;
+  const ceiling = declared !== undefined && efforts.includes(declared) ? efforts.indexOf(declared) : Math.max(efforts.length - 2, 0);
   const index = efforts.indexOf(level);
-  return { enabled: true, effort: index < 0 || (ceiling >= 0 && index > ceiling) ? fallback : level };
+  if (index < 0) return { enabled: true, effort: defaultThinkingLevelFor(model) };
+  return { enabled: true, effort: efforts[Math.min(index, ceiling)]! };
 }
 
 export function thinkingLevelForModelSwitch(

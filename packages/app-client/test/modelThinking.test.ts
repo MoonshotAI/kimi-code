@@ -213,6 +213,13 @@ describe('modelThinking', () => {
       expect(defaultThinkingConfigFor('max', maxOnlyModel)).toEqual({ enabled: true, effort: 'max' });
     });
 
+    it('caps only the top effort of a model that declares no default', () => {
+      const undeclared = model({ capabilities: ['thinking'], supportEfforts: ['low', 'medium', 'high', 'max'] });
+      expect(defaultThinkingConfigFor('max', undeclared)).toEqual({ enabled: true, effort: 'high' });
+      expect(defaultThinkingConfigFor('high', undeclared)).toEqual({ enabled: true, effort: 'high' });
+      expect(defaultThinkingConfigFor('on', undeclared)).toEqual({ enabled: true, effort: 'high' });
+    });
+
     it('saves the model default for an effort the model does not declare', () => {
       expect(defaultThinkingConfigFor('on', effortModel)).toEqual({ enabled: true, effort: 'high' });
       expect(defaultThinkingConfigFor('xhigh', effortModel)).toEqual({ enabled: true, effort: 'high' });
