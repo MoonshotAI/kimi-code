@@ -67,6 +67,7 @@ const NO_SIDE_QUESTION_OVER_ACP =
   'ACP has no side question: an editor can only send /btw as a prompt, and the agent answers it with "Unknown ACP command: /btw" without asking the model.';
 const NO_FILE_PICKER_IN_THE_TERMINAL =
   'The terminal UI has no file picker: it attaches only an image pasted from the clipboard, and the E2E leaves the clipboard to the product\'s own copy buttons.';
+const NO_GOAL_OVER_ACP = 'kimi acp does not publish /goal among its commands, and ACP has no request that starts, pauses, resumes or cancels a goal.';
 const NO_SESSION_LIST = 'The terminal UI and an ACP editor show one conversation and have no session list to pin it in.';
 const ONLY_THE_WEB_UI_HAS_AN_ADDRESS = {
   tui: 'The terminal UI runs in the terminal; there is no address a user opens it at.',
@@ -154,6 +155,9 @@ export const VERBS = {
   setBrowserControl: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   setPlanMode: { on: SURFACES, checksInterface: false },
   btw: { on: ['tui', 'desktop', 'web'], absentBecause: NO_SIDE_QUESTION_OVER_ACP, checksInterface: false },
+  startGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
+  controlGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
+  expectGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: true },
 } as const satisfies Readonly<Record<string, VerbSpec>>;
 
 export type Verb = keyof typeof VERBS;
@@ -339,6 +343,8 @@ export type WindowSize = 'normal' | 'narrow';
 
 export type BrowserControl = 'on' | 'off';
 export type PlanModeState = 'on' | 'off';
+export type GoalAction = 'pause' | 'resume' | 'cancel';
+export type GoalState = 'active' | 'paused' | 'blocked' | 'none';
 
 export const PERMISSION_MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
   manual: 'Always Ask',
@@ -408,6 +414,9 @@ interface VerbSignatures {
   setBrowserControl(state: BrowserControl): Promise<void>;
   setPlanMode(state: PlanModeState): Promise<void>;
   btw(question: string, reply: string): Promise<void>;
+  startGoal(objective: string): Promise<void>;
+  controlGoal(action: GoalAction): Promise<void>;
+  expectGoal(state: GoalState): Promise<void>;
 }
 
 export type Actions = { readonly [Name in Verb]: VerbSignatures[Name] };

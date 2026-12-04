@@ -1,7 +1,6 @@
 {
   "legacy-e2e-case": {
     "apps/desktop/e2e/agent-confirm.spec.ts": 1,
-    "apps/desktop/e2e/agents-goal.spec.ts": 1,
     "apps/desktop/e2e/agents-subagents.spec.ts": 1,
     "apps/desktop/e2e/agents-tasks-todos.spec.ts": 1,
     "apps/desktop/e2e/approval-plan-review.spec.ts": 1,
@@ -9,7 +8,6 @@
     "apps/desktop/e2e/bash-background.spec.ts": 1,
     "apps/desktop/e2e/browser-agent-control.spec.ts": 1,
     "apps/desktop/e2e/browser-site-settings.spec.ts": 1,
-    "apps/desktop/e2e/composer-commands.spec.ts": 1,
     "apps/desktop/e2e/desktop-feedback.spec.ts": 1,
     "apps/desktop/e2e/downloads-and-print.spec.ts": 1,
     "apps/desktop/e2e/files-git-changes.spec.ts": 1,

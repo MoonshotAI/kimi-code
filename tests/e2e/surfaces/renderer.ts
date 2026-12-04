@@ -27,6 +27,8 @@ import {
   type ApproveOptions,
   type DriverActionsOn,
   type PermissionMode,
+  type GoalAction,
+  type GoalState,
   type PlanModeState,
   type ToolExpectation,
   type ToolName,
@@ -138,6 +140,15 @@ const ADD_MENU = 'Add';
 const PLAN_ITEM = /^Plan/;
 const ADD_FILES = /^Files\b/;
 const PLAN_PILL = 'Plan';
+const GOAL_ITEM = /^Goal\b/;
+const GOAL_PLACEHOLDER = 'What should the agent achieve?';
+const GOAL_START_DIALOG = 'Start goal?';
+const GOAL_PILL = /^Goal (?:Active|Paused|Blocked|Complete)$/;
+const GOAL_PILL_NAMES: { readonly [S in Exclude<GoalState, 'none'>]: string } = { active: 'Goal Active', paused: 'Goal Paused', blocked: 'Goal Blocked' };
+const GOAL_PANEL = '.dock-work-panel.panel-goal';
+const GOAL_CONTROLS: { readonly [A in GoalAction]: string } = { pause: 'Pause', resume: 'Resume', cancel: 'Cancel' };
+const GOAL_CANCEL_DIALOG = 'Cancel';
+const GOAL_CANCEL_YES = 'Yes';
 const EXIT_MODE = 'Exit mode';
 const CLOSE_DOCK_PANEL = 'Close panel';
 const BTW_COMMAND = '/btw';
@@ -952,6 +963,95 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.page.keyboard.type(text);
     await this.enter(shown === 'inline' ? `${name} ${text}` : text, before);
     this.steered = [];
+  }
+
+  async startGoal(objective: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`startGoal() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('startGoal()');
+    const current = await this.goalPillName();
+    if (current !== undefined) throw new Error(`startGoal() needs a session without a goal, but it shows ${JSON.stringify(current)}.\n${await this.describe()}`);
+    const before = await this.conversationSize();
+    const add = this.page.getByRole('button', { name: ADD_MENU, exact: true });
+    const composerArea = this.composer().locator('xpath=ancestor::*').filter({ has: add }).last();
+    await this.press('startGoal()', ADD_MENU, composerArea.getByRole('button', { name: ADD_MENU, exact: true }));
+    await this.press('startGoal()', 'Goal in the Add menu', composerArea.getByRole('menuitem', { name: GOAL_ITEM }));
+    await this.wait('the message input to ask for the goal objective', async () =>
+      (await this.composer().getAttribute('aria-placeholder', { timeout: TIMEOUTS.wait })) === GOAL_PLACEHOLDER ? true : undefined,
+    );
+    await this.focusComposer('startGoal()');
+    await this.page.keyboard.type(objective);
+    const send = this.page.getByRole('button', { name: SEND, exact: true, disabled: false });
+    await this.wait('the Send button to become enabled', async () => (await send.isVisible()) || undefined);
+    await this.page.keyboard.press('Enter');
+    this.recalled = undefined;
+    this.steered = [];
+    const confirm = this.page.getByRole('dialog', { name: GOAL_START_DIALOG, exact: true }).getByRole('button', { name: CONFIRM, exact: true });
+    const outcome = await this.wait(`the goal ${JSON.stringify(objective)} to start, or the product to ask before starting it`, async () => {
+      if (await confirm.isVisible()) return 'asked' as const;
+      return (await this.messageAfter(before, objective)) === undefined ? undefined : ('started' as const);
+    });
+    if (outcome === 'asked') {
+      await this.press('startGoal()', `${CONFIRM} in ${JSON.stringify(GOAL_START_DIALOG)}`, confirm);
+      await this.wait(`the user message ${JSON.stringify(objective)} to appear in the conversation`, () => this.messageAfter(before, objective));
+    }
+  }
+
+  async controlGoal(action: GoalAction): Promise<void> {
+    const before = await this.goalPillName();
+    if (before === undefined) throw new Error(`controlGoal() found no goal to ${action}.\n${await this.describe()}`);
+    const panel = this.page.locator(`${GOAL_PANEL}${SHOWN}`);
+    if (!(await panel.isVisible())) await this.press('controlGoal()', `the ${JSON.stringify(before)} pill`, this.goalPill());
+    await this.wait('the goal panel to open', async () => ((await panel.isVisible()) ? true : undefined));
+    const control = panel.getByRole('button', { name: GOAL_CONTROLS[action], exact: true });
+    if ((await control.count()) === 0) {
+      throw new Error(`controlGoal() cannot ${action} the goal: the goal panel of ${JSON.stringify(before)} has no ${GOAL_CONTROLS[action]} button.\n${await this.describe()}`);
+    }
+    await this.press('controlGoal()', `${GOAL_CONTROLS[action]} in the goal panel`, control);
+    if (action === 'cancel') {
+      const yes = this.page.getByRole('dialog', { name: GOAL_CANCEL_DIALOG, exact: true }).getByRole('button', { name: GOAL_CANCEL_YES, exact: true });
+      await this.press('controlGoal()', `${GOAL_CANCEL_YES} in the ${JSON.stringify(GOAL_CANCEL_DIALOG)} dialog`, yes);
+    }
+    const evidence = action === 'cancel' ? 'the goal pill to go away' : action === 'pause' ? `the goal pill to read ${JSON.stringify(GOAL_PILL_NAMES.paused)}` : `the goal pill to stop reading ${JSON.stringify(before)}`;
+    await this.wait(evidence, async () => {
+      const now = await this.goalPillName();
+      if (action === 'cancel') return now === undefined ? true : undefined;
+      if (action === 'pause') return now === GOAL_PILL_NAMES.paused ? true : undefined;
+      return now !== before ? true : undefined;
+    });
+    const close = panel.getByRole('button', { name: CLOSE_DOCK_PANEL, exact: true });
+    await this.wait('the goal panel to close, by its Close panel button or by itself once the goal is gone', async () => {
+      if ((await panel.count()) === 0) return true;
+      await close.click({ timeout: TIMEOUTS.wait }).catch(() => undefined);
+      return undefined;
+    });
+  }
+
+  async expectGoal(state: GoalState): Promise<void> {
+    const wanted = state === 'none' ? undefined : GOAL_PILL_NAMES[state];
+    let shown: string | undefined;
+    const settled = await this.settle(
+      state === 'none' ? 'the goal pill to go away' : `the goal pill to read ${JSON.stringify(wanted)}`,
+      async () => {
+        shown = await this.goalPillName();
+        return shown === wanted;
+      },
+      [this.page.locator('.dock-workbar')],
+    );
+    if (settled === 'over') {
+      const expected = state === 'none' ? 'no goal' : `a goal that is ${state}`;
+      throw new Error(`expectGoal() expected ${expected}, but the product shows ${shown === undefined ? 'no goal' : `the pill ${JSON.stringify(shown)}`}.\n${await this.describe()}`);
+    }
+  }
+
+  private goalPill(): Locator {
+    return this.page.getByRole('button', { name: GOAL_PILL }).and(this.page.locator(SHOWN));
+  }
+
+  private async goalPillName(): Promise<string | undefined> {
+    const names = await this.goalPill().evaluateAll((pills) => pills.map((pill) => pill.getAttribute('aria-label') ?? pill.textContent ?? ''));
+    return names[0]?.trim();
   }
 
   async setPlanMode(state: PlanModeState): Promise<void> {

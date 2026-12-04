@@ -10,7 +10,6 @@ const journeySpecs = ['**/desktop/e2e/*.spec.ts', '**/desktop/test/e2e/**/*.spec
 const approvalsStateSpecs = [
   'approval-plan-review.spec.ts',
   'agents-tasks-todos.spec.ts',
-  'agents-goal.spec.ts',
   'lifecycle-connection.spec.ts',
 ];
 const turnsTranscriptSpecs = [

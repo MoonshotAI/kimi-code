@@ -41,6 +41,8 @@ import {
   type Diagnostic,
   type Frame,
   type PermissionMode,
+  type GoalAction,
+  type GoalState,
   type PlanModeState,
   type ReopenState,
   type SurfaceDriver,
@@ -274,6 +276,15 @@ const ADD_DIR_SESSION_ONLY = 'For this session only';
 const COMMAND_ERROR = 'Error: ';
 const PLAN_COMMAND = '/plan';
 const PLAN_SET: Readonly<Record<PlanModeState, string>> = { on: 'Plan mode: ON', off: 'Plan mode: OFF' };
+const GOAL_COMMAND = '/goal';
+const GOAL_START_TITLES = ['Start a goal with approvals on?', 'Start a goal in Ask When Needed mode?'];
+const GOAL_START_CHOICES = ['Switch to Never Ask and start', 'Switch to Ask When Needed and start', 'Keep Ask When Needed and start', 'Start in Always Ask', 'Do not start'];
+const GOAL_KEEP_MODE = ['Start in Always Ask', 'Keep Ask When Needed and start'];
+const GOAL_PAUSED = 'Goal paused. Use `/goal resume` to continue.';
+const GOAL_CANCELLED = 'Goal cancelled.';
+const GOAL_TURN_CANCELLED = ['Error: Goal cancelled', 'Error: Goal continuation cancelled'];
+const GOAL_RESUME_INPUT = 'Resume the active goal.';
+const GOAL_BADGE = /\[goal ● (active|paused|blocked) · /;
 const PLAN_ALREADY = 'Plan mode is already ';
 const PLAN_NOTICES = ['Plan mode: ', PLAN_ALREADY, 'Error: Failed to set plan mode'] as const;
 const BTW_COMMAND = '/btw';
@@ -545,6 +556,32 @@ function resumeFailures(screen: Screen): number {
 
 function rowsShowing(screen: Screen, text: string, whole: boolean): number {
   return screen.text.split('\n').filter((row) => (whole ? row.trim() === text : row.includes(text))).length;
+}
+
+function goalState(screen: Screen): GoalState {
+  const badge = screen.viewport.map((row) => GOAL_BADGE.exec(row)?.[1]).find((state) => state !== undefined);
+  return badge === 'active' || badge === 'paused' || badge === 'blocked' ? badge : 'none';
+}
+
+function goalPhrase(state: GoalState): string {
+  return state === 'none' ? 'no goal' : `a goal that is ${state}`;
+}
+
+function goalCommandFailures(screen: Screen): number {
+  return commandFailures(screen) - GOAL_TURN_CANCELLED.reduce((count, line) => count + rowsShowing(screen, line, true), 0);
+}
+
+function goalStartChoices(screen: Screen): { readonly labels: readonly string[]; readonly cursor: string | undefined } | undefined {
+  const lines = screen.viewport.map((row) => row.replace(/^\s*│/, '').replace(/│\s*$/, '').trim());
+  const title = lines.findLastIndex((line) => GOAL_START_TITLES.includes(line));
+  if (title < 0) return undefined;
+  const items = lines.slice(title + 1).flatMap((line) => {
+    const cursor = line.startsWith(`${USER_MARK} `);
+    const label = cursor ? line.slice(USER_MARK.length + 1).trim() : line;
+    return GOAL_START_CHOICES.includes(label) ? [{ label, cursor }] : [];
+  });
+  if (items.length === 0) return undefined;
+  return { labels: items.map((item) => item.label), cursor: items.find((item) => item.cursor)?.label };
 }
 
 function commandFailures(screen: Screen): number {
@@ -2075,6 +2112,74 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     }
   }
 
+  async startGoal(objective: string): Promise<void> {
+    const before = await this.read();
+    if (!this.turnOver(before)) throw this.failure('startGoal() needs an idle product: the CLI starts a goal only when no turn runs, no message is queued and no approval is pending.', before);
+    this.assertEmptyInput('startGoal()', before);
+    const current = goalState(before);
+    if (current !== 'none') throw this.failure(`startGoal() needs a session without a goal, but the footer shows a goal that is ${current}.`, before);
+    const failures = commandFailures(before);
+    this.prompted = true;
+    this.turn = { since: before };
+    this.queued = [];
+    this.recalled = undefined;
+    this.write(paste(`${GOAL_COMMAND} ${objective}`));
+    this.write(KEYS.enter);
+    const outcome = await this.wait(`the goal ${JSON.stringify(objective)} to start, or the CLI to ask before starting it`, (screen) => {
+      if (commandFailures(screen) > failures) return { kind: 'failed' as const, screen };
+      const choices = goalStartChoices(screen);
+      if (choices !== undefined) return { kind: 'asked' as const, choices };
+      return this.sentMessage(before, screen, objective) ? { kind: 'started' as const } : undefined;
+    });
+    if (outcome.kind === 'failed') throw this.failure(`startGoal() saw the CLI refuse to start the goal ${JSON.stringify(objective)}.`, outcome.screen);
+    if (outcome.kind === 'started') return;
+    let choices = outcome.choices;
+    const keep = choices.labels.find((label) => GOAL_KEEP_MODE.includes(label));
+    if (keep === undefined) throw this.failure(`startGoal() found no choice that starts the goal in the current permission mode; the CLI offers ${choices.labels.map((label) => JSON.stringify(label)).join(', ')}.`, await this.read());
+    while (choices.cursor !== keep) {
+      const from = choices.cursor;
+      this.write(choices.labels.indexOf(keep) > choices.labels.indexOf(from ?? '') ? KEYS.down : KEYS.up);
+      choices = await this.wait('the goal start prompt to move its cursor', (screen) => {
+        const moved = goalStartChoices(screen);
+        return moved !== undefined && moved.cursor !== from ? moved : undefined;
+      });
+    }
+    this.write(KEYS.enter);
+    await this.wait(`the user message ${JSON.stringify(objective)} to appear in the transcript`, (screen) => (this.sentMessage(before, screen, objective) ? true : undefined));
+  }
+
+  async controlGoal(action: GoalAction): Promise<void> {
+    const before = await this.read();
+    const current = goalState(before);
+    if (current === 'none') throw this.failure(`controlGoal() found no goal to ${action}: the footer shows none.`, before);
+    this.assertEmptyInput('controlGoal()', before);
+    if (action === 'resume') {
+      if (!this.turnOver(before)) throw this.failure('controlGoal() resumes a goal only on an idle product: the CLI runs /goal resume only when no turn runs.', before);
+      this.prompted = true;
+      this.turn = { since: before };
+      this.queued = [];
+      this.recalled = undefined;
+    }
+    const failures = goalCommandFailures(before);
+    this.write(paste(`${GOAL_COMMAND} ${action}`));
+    this.write(KEYS.enter);
+    const evidence = action === 'resume' ? `the user message ${JSON.stringify(GOAL_RESUME_INPUT)} to appear in the transcript` : `the transcript to record ${JSON.stringify(action === 'pause' ? GOAL_PAUSED : GOAL_CANCELLED)}`;
+    const outcome = await this.wait(evidence, (screen) => {
+      if (goalCommandFailures(screen) > failures) return screen;
+      if (action === 'resume') return this.sentMessage(before, screen, GOAL_RESUME_INPUT) ? 'done' : undefined;
+      const line = action === 'pause' ? GOAL_PAUSED : GOAL_CANCELLED;
+      return this.appeared(before, screen, (shown) => statusLines(shown, line)) ? 'done' : undefined;
+    });
+    if (outcome !== 'done') throw this.failure(`controlGoal() saw the CLI fail to ${action} the goal.`, outcome);
+  }
+
+  async expectGoal(state: GoalState): Promise<void> {
+    const settled = await this.settle(`the footer to show ${goalPhrase(state)}`, (screen) => (goalState(screen) === state ? true : undefined));
+    if ('over' in settled) {
+      throw this.failure(`expectGoal() expected ${goalPhrase(state)}, but the footer shows ${goalPhrase(goalState(settled.over))}.`, settled.over);
+    }
+  }
+
   async setPlanMode(state: PlanModeState): Promise<void> {
     const screen = await this.read();
     if (!this.turnOver(screen)) {
@@ -2555,7 +2660,8 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     return (
       screen.status.some((line) => line.startsWith(TURN_COMPLETED)) ||
       this.appeared(since, screen, (shown) => statusLines(shown, TURN_STOPPED)) ||
-      this.appeared(since, screen, (shown) => statusLines(shown, TURN_FAILED))
+      this.appeared(since, screen, (shown) => statusLines(shown, TURN_FAILED)) ||
+      GOAL_TURN_CANCELLED.some((line) => this.appeared(since, screen, (shown) => statusLines(shown, line)))
     );
   }
 
