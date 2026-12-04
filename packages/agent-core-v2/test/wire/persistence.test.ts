@@ -498,6 +498,102 @@ describe('WireService migration rewrite', () => {
   });
 });
 
+describe('WireService with two clients on one journal', () => {
+  function promptRecord(text: string): WireRecord {
+    return { type: 'turn.prompt', input: [{ type: 'text', text }], origin: { kind: 'user' } };
+  }
+
+  async function promptTextsOnDisk(dir: string): Promise<string[]> {
+    const records = (await readLines(join(dir, SCOPE, KEY))).map(
+      (line) => JSON.parse(line) as { type: string; input?: Array<{ text?: string }> },
+    );
+    return records
+      .filter((record) => record.type === 'turn.prompt')
+      .map((record) => record.input?.[0]?.text ?? '');
+  }
+
+  async function heldBackByAnotherClient(): Promise<{
+    readonly dir: string;
+    readonly owner: IWireService;
+    readonly client: IWireService;
+    readonly ownerReleasesSession: () => void;
+    readonly closeClient: () => Promise<void>;
+  }> {
+    const dir = await makeDir('wire-two-clients');
+    const ownerStorage = new FileStorageService(dir);
+    const owner = createAgentWireHarness(createAppendLogHarness(ownerStorage), ownerStorage);
+    await owner.seal();
+    await owner.flush();
+
+    const storage = new FileStorageService(dir);
+    const log = createAppendLogHarness(storage);
+    const locks = new InMemorySessionLockService();
+    const hold = locks.hold.bind(locks);
+    let occupied = true;
+    locks.hold = (sessionId) => {
+      if (occupied) throw sessionOccupiedError(sessionId);
+      hold(sessionId);
+    };
+    const clientScope = new DisposableStore();
+    disposables.push(clientScope);
+    const ix = clientScope.add(new TestInstantiationService());
+    ix.stub(ISessionLockService, locks);
+    const client = registerTestAgentWire(ix, SCOPE, {
+      log,
+      storage,
+      logger: noopLogger,
+      telemetry: noopTelemetryService,
+    });
+    await drainJournal(client);
+    client.appendRecord(promptRecord('held back by the client'));
+    await client.flush();
+    expect(await promptTextsOnDisk(dir)).toEqual([]);
+    return {
+      dir,
+      owner,
+      client,
+      ownerReleasesSession: () => {
+        occupied = false;
+      },
+      closeClient: async () => {
+        clientScope.dispose();
+        await log.drainRetirements();
+      },
+    };
+  }
+
+  const persistHeldBackRecords = {
+    'flushing the open client': (clients: { client: IWireService }) => clients.client.flush(),
+    'closing the client': (clients: { closeClient: () => Promise<void> }) => clients.closeClient(),
+  };
+
+  it.each(Object.entries(persistHeldBackRecords))(
+    'drops held-back records on %s once the session owner changed the journal',
+    async (_label, persist) => {
+      const clients = await heldBackByAnotherClient();
+
+      clients.owner.appendRecord(promptRecord('written by the owner'));
+      await clients.owner.flush();
+      clients.ownerReleasesSession();
+      await persist(clients);
+
+      expect(await promptTextsOnDisk(clients.dir)).toEqual(['written by the owner']);
+    },
+  );
+
+  it.each(Object.entries(persistHeldBackRecords))(
+    'appends held-back records on %s once the session owner releases it unchanged',
+    async (_label, persist) => {
+      const clients = await heldBackByAnotherClient();
+
+      clients.ownerReleasesSession();
+      await persist(clients);
+
+      expect(await promptTextsOnDisk(clients.dir)).toEqual(['held back by the client']);
+    },
+  );
+});
+
 describe('WireService corruption repair on disk', () => {
   async function seedCorruptJournal(dir: string, raw: string): Promise<void> {
     await mkdir(join(dir, SCOPE), { recursive: true });

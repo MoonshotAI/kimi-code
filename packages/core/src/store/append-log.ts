@@ -118,6 +118,7 @@ interface LogState {
   knownLength: number | undefined;
   inFlightBytes: number;
   rewriteInFlight: number | undefined;
+  guarded: boolean;
   guardWarned: boolean;
   onError?: (error: unknown) => void;
 }
@@ -343,18 +344,23 @@ export class AppendLogStore {
 
   externallyModified(scope: string, key: string): boolean {
     const state = this.logs.get(logId(scope, key));
-    if (state?.recovery?.externallyModifiedAtStart === true) return true;
-    const known = state?.knownLength;
+    return state !== undefined && this.modifiedOutside(scope, key, state);
+  }
+
+  private modifiedOutside(scope: string, key: string, state: LogState): boolean {
+    if (state.recovery?.externallyModifiedAtStart === true) return true;
+    const known = state.knownLength;
     if (known === undefined) return false;
     const disk = this.diskLength(scope, key);
     if (disk === undefined) return false;
-    if (state?.rewriteInFlight !== undefined && disk === state.rewriteInFlight) return false;
-    const inFlight = state?.recovery?.encoded.length ?? state?.inFlightBytes ?? 0;
+    if (state.rewriteInFlight !== undefined && disk === state.rewriteInFlight) return false;
+    const inFlight = state.recovery?.encoded.length ?? state.inFlightBytes;
     return disk < known || disk > known + inFlight;
   }
 
   bindWriteGuard(scope: string, key: string, guard: () => boolean): AppendLogDisposable {
     const id = logId(scope, key);
+    this.state(scope, key).guarded = true;
     this.writeGuards.set(id, guard);
     return disposable(() => {
       if (this.writeGuards.get(id) === guard) this.writeGuards.delete(id);
@@ -363,7 +369,8 @@ export class AppendLogStore {
 
   private writeAllowed(scope: string, key: string, state: LogState): boolean {
     const guard = this.writeGuards.get(logId(scope, key));
-    if (guard === undefined || guard()) {
+    const modifiedOutside = state.guarded && this.modifiedOutside(scope, key, state);
+    if (!modifiedOutside && (guard === undefined || guard())) {
       state.guardWarned = false;
       return true;
     }
@@ -405,6 +412,7 @@ export class AppendLogStore {
         knownLength: undefined,
         inFlightBytes: 0,
         rewriteInFlight: undefined,
+        guarded: false,
         guardWarned: false,
       };
       this.logs.set(id, state);

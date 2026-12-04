@@ -1188,6 +1188,33 @@ describe('AppendLogStore session lock integration', () => {
     expect(log.externallyModified(SCOPE, KEY)).toBe(false);
   });
 
+  it('drops a retiring guarded log\'s held-back writes after another writer extended it, even when a reopened owner allows writes', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const path = join(homeDir, SCOPE, KEY);
+    writeFileSync(path, `${JSON.stringify({ n: 1 })}\n`);
+    const staleOwner = log.acquire(SCOPE, KEY);
+    const staleBinding = log.bindWriteGuard(SCOPE, KEY, () => false);
+    await readAll();
+    log.append<Rec>(SCOPE, KEY, { n: 2 });
+    await log.flush();
+    appendFileSync(path, `${JSON.stringify({ n: 3 })}\n`);
+
+    staleBinding.dispose();
+    staleOwner.dispose();
+    const reopenedOwner = log.acquire(SCOPE, KEY);
+    const reopenedBinding = log.bindWriteGuard(SCOPE, KEY, () => true);
+    await log.drainRetirements();
+
+    expect(readFileSync(path, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Rec)).toEqual([
+      { n: 1 },
+      { n: 3 },
+    ]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('dropping 1 unflushed record(s) on close'));
+    reopenedBinding.dispose();
+    reopenedOwner.dispose();
+    warn.mockRestore();
+  });
+
   it('keeps writes in memory while the session lock binding rejects, then flushes when released', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     let acquired = false;
