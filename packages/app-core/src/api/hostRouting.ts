@@ -91,6 +91,7 @@ const ROUTES = {
   listCapabilities: 'local',
   getCapability: 'local',
   installCapability: 'local',
+  requestCapabilityPermissions: 'local',
   listPlugins: 'local',
   listPluginCommands: 'local',
   activatePluginCommand: 'session',

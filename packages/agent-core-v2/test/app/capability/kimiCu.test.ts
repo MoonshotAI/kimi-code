@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
@@ -24,6 +24,8 @@ import type { ResolvedMarketplacePluginInstallOptions } from '#/app/plugin/plugi
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 
 const WINDOWS_SETUP_BODY = "Write-Host 'official setup'";
+
+
 
 function windowsSetupFetch(): FetchLike {
   const bytes = new TextEncoder().encode(WINDOWS_SETUP_BODY);
@@ -1209,6 +1211,130 @@ describe('kimi-cu entry', () => {
       ['permissions.accessibility', 'missing'],
       ['permissions.screenRecording', 'missing'],
     ]);
+  });
+
+  it('requests macOS permissions directly without reinstalling plugin or app', async () => {
+    const applicationsDir = await fakeAppBundle();
+    const plugins = fakePlugins([{ id: 'kimi-cu', enabled: true, state: 'ok', version: '0.5.4' }]);
+    const host = fakeHostProcess([
+      { match: 'service-status', code: 0, stdout: 'SMAppService status=1' },
+      { match: 'xpc-ping', code: 0, stdout: 'permissionStatus: accessibility=true screenRecording=false' },
+      { match: 'request-permissions', code: 0 },
+    ]);
+    const entry = createKimiCuEntry(
+      makeCtx({ applicationsDir, plugins: plugins.service, hostProcess: host.service }),
+    );
+
+    await entry.requestPermissions?.();
+
+    expect(host.calls).toEqual([
+      `${path.join(applicationsDir, 'KimiCU.app', 'Contents', 'MacOS', 'kimi-cu')} request-permissions --ax --screen`,
+    ]);
+    expect(plugins.installs).toEqual([]);
+    expect(plugins.resolvedInstalls).toEqual([]);
+  });
+
+  it('rejects direct macOS permission requests before KimiCU.app is installed', async () => {
+    const host = fakeHostProcess([]);
+    const entry = createKimiCuEntry(
+      makeCtx({ applicationsDir: path.join(root, 'Applications'), hostProcess: host.service }),
+    );
+
+    const requesting = (entry.requestPermissions as () => Promise<void>)();
+    const error = await requesting.then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(String(error)).toMatch(/KimiCU\.app is not installed/);
+    expect(host.calls).toEqual([]);
+  });
+
+  it('propagates non-zero permission-helper exits instead of reporting success', async () => {
+    const applicationsDir = await fakeAppBundle();
+    const host = fakeHostProcess([
+      { match: 'request-permissions', code: 1, stderr: 'xpc service unavailable' },
+    ]);
+    const entry = createKimiCuEntry(makeCtx({ applicationsDir, hostProcess: host.service }));
+
+    const requesting = (entry.requestPermissions as () => Promise<void>)();
+    const error = await requesting.then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(String(error)).toMatch(/xpc service unavailable/);
+  });
+
+  it('waits up to 240s for explicit permission requests and treats timeout as unfinished', async () => {
+    jest.useFakeTimers();
+    try {
+      const applicationsDir = await fakeAppBundle();
+      const host = fakeHostProcess([{ match: 'request-permissions', code: 0, hang: true }]);
+      const entry = createKimiCuEntry(makeCtx({ applicationsDir, hostProcess: host.service }));
+
+      let state = 'pending';
+      const requesting = entry.requestPermissions!().then(
+        () => {
+          state = 'resolved';
+          return state;
+        },
+        () => {
+          state = 'rejected';
+          return state;
+        },
+      );
+      for (let index = 0; index < 100; index += 1) {
+        await access(tmpdir());
+      }
+      expect(host.calls.length).toBe(1);
+      for (let index = 0; index < 20; index += 1) await Promise.resolve();
+      jest.advanceTimersByTime(60_000);
+      await Promise.resolve();
+      expect(state).toBe('pending');
+      jest.advanceTimersByTime(180_000);
+      await requesting;
+      expect(state).toBe('resolved');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps the 15s best-effort permission prompt timeout during install', async () => {
+    jest.useFakeTimers();
+    try {
+      const applicationsDir = await fakeAppBundle();
+      const plugins = fakePlugins([{ id: 'kimi-cu', enabled: true, state: 'ok', version: '0.5.4' }]);
+      const host = fakeHostProcess([
+        { match: 'service-status', code: 0, stdout: 'SMAppService status=1' },
+        { match: 'xpc-ping', code: 0, stdout: 'permissionStatus: accessibility=false screenRecording=false' },
+        { match: 'request-permissions', code: 0, hang: true },
+      ]);
+      const entry = createKimiCuEntry(
+        makeCtx({ applicationsDir, plugins: plugins.service, hostProcess: host.service }),
+      );
+
+      let settled = false;
+      const installing = entry.install(() => {}).then(() => {
+        settled = true;
+        return settled;
+      });
+      for (let index = 0; index < 100; index += 1) {
+        await access(tmpdir());
+      }
+      expect(host.calls.some((call) => call.includes('request-permissions'))).toBe(true);
+      for (let index = 0; index < 20; index += 1) await Promise.resolve();
+      jest.advanceTimersByTime(10_000);
+      expect(settled).toBe(false);
+      jest.advanceTimersByTime(5_100);
+      await installing;
+      expect(settled).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not expose direct permission requests on Windows', () => {
+    const entry = createKimiCuEntry(makeCtx({ platform: 'win32', arch: 'x64' }));
+    expect(entry.requestPermissions).toBeUndefined();
   });
 
   it('rejects install on non-macOS before any side effect', async () => {
