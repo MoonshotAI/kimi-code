@@ -12,13 +12,11 @@ import {
   kimiAnthropicProtocol,
   kimiResponsesProtocol,
 } from '@moonshot-ai/core/llm/builtin/provider/kimi/protocol';
-import { openAIProtocol } from '@moonshot-ai/core/llm/builtin/protocol/openai/index';
 import { googleGenAIProtocol } from '@moonshot-ai/core/llm/builtin/protocol/google-genai/index';
 import type { LlmRequest } from '@moonshot-ai/core/llm/request';
 import type { LlmResolver } from '@moonshot-ai/core/llm/policy/resolver';
 import {
   contentsOf,
-  createRequester,
   requesterContents,
   type InitializedLlmRequester,
   type LlmRequestPart,
@@ -229,32 +227,6 @@ export function providerHttpError(
   options: Omit<MockProviderHttpError, 'statusCode' | 'message'> = {},
 ): MockProviderResponse {
   return { httpError: { statusCode, message, ...options } };
-}
-
-export function createMockProviderRequester(
-  input: MockProviderHandler | readonly MockProviderResponse[],
-): InitializedLlmRequester {
-  const responses = typeof input === 'function' ? undefined : [...input];
-  if (responses !== undefined) scriptedChecks.add(() => leftoverProblems(responses));
-  const provider = createModelProvider(
-    (request, signal) => {
-      if (responses === undefined) return (input as MockProviderHandler)(request, signal);
-      return responses.shift() ?? UNSCRIPTED;
-    },
-    {},
-  );
-  return withMockProvider(
-    createRequester().with({
-      protocol: { base: openAIProtocol },
-      model: { spec: { provider: 'mock', name: 'mock-model' } },
-      policy: { retry: { maxAttemptsPerStep: 1 } },
-      endpoint: {
-        baseUrl: 'https://provider.example.test/v1',
-        credentials: { resolve: () => ({ apiKey: 'test-key' }) },
-      },
-    }),
-    provider,
-  );
 }
 
 export function createScriptedGenerate(options: MockProviderOptions = {}) {

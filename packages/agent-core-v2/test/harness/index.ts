@@ -39,7 +39,6 @@ export {
 export {
   createScriptedGenerate,
   createMockProvider,
-  createMockProviderRequester,
   fetchBackedProvider,
   providerHttpError,
   type MockProviderHandler,
@@ -67,4 +66,4 @@ export {
   type RpcSnapshotEntry,
   type WireSnapshotEntry,
 } from './snapshots';
-export { testkitAgentFixtures, useTestkitModel, type TestkitAgentFixtureDefinitions, type TestkitAgentFixtures } from './testkit';
+export { testkitAgentFixtures, testkitRequester, useTestkitModel, useTestkitModels, type TestkitAgentFixtureDefinitions, type TestkitAgentFixtures } from './testkit';
