@@ -83,6 +83,23 @@ describe('ToolExecutor', () => {
     await Promise.all([first.wait(), second.wait()]);
   });
 
+  it('applies argument aliases before schema validation', async () => {
+    const execute = vi.fn(() => ({ content: textToolContent('done') }));
+    const executor = new ToolExecutor([defineTool('Read', {
+      argAliases: { offset: 'line_offset', limit: 'n_lines' },
+      parameters: {
+        type: 'object',
+        properties: { line_offset: { type: 'number' }, n_lines: { type: 'number' } },
+        additionalProperties: false,
+      },
+      execute,
+    })]);
+
+    await executor.execute(toolCall('alias', 'Read', { offset: 10, limit: 20 }), undefined).wait();
+
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
   it('uses the task prefix when a tool name has no alphanumeric characters', async () => {
     const handler = new ToolExecutor([defineTool('---')]).execute(toolCall('task-id-fallback', '---'), undefined);
 
