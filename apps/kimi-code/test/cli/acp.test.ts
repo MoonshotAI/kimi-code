@@ -162,6 +162,7 @@ describe('kimi acp', () => {
       createKimiHarness: () =>
         ({
           auth: { login: loginStub },
+          getConfig: () => Promise.resolve({ telemetry: false }),
         }) as unknown as ReturnType<typeof sdkModule.createKimiHarness>,
     }));
     try {

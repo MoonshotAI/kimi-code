@@ -9,11 +9,17 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import type { Mock } from 'bun:test';
 
-import { OAuthAccessDeniedError } from '@moonshot-ai/kimi-code-oauth';
+import { KIMI_REGION_PROFILES, OAuthAccessDeniedError } from '@moonshot-ai/kimi-code-oauth';
 import * as sdkModule from '@moonshot-ai/kimi-code-sdk';
+import * as telemetryModule from '@moonshot-ai/kimi-telemetry';
 import { Command } from 'commander';
 
+import { CLI_SHUTDOWN_TIMEOUT_MS } from '#/constant/app';
+import { currentKimiProfile, currentKimiRegion } from '#/utils/region';
+
 const mockLogin = mock();
+const mockInitializeTelemetry = mock();
+const mockFlushTelemetry = mock(() => Promise.resolve());
 
 void mock.module('@moonshot-ai/kimi-code-sdk', () => {
   return {
@@ -25,6 +31,14 @@ void mock.module('@moonshot-ai/kimi-code-sdk', () => {
       getConfig: mock(async () => ({ providers: {}, models: {} })),
       setConfig: mock(async () => {}),
     })),
+  };
+});
+
+void mock.module('@moonshot-ai/kimi-telemetry', () => {
+  return {
+    ...telemetryModule,
+    initializeTelemetry: mockInitializeTelemetry,
+    flushTelemetry: mockFlushTelemetry,
   };
 });
 
@@ -51,6 +65,8 @@ describe('kimi login', () => {
 
   beforeEach(() => {
     mockLogin.mockReset();
+    mockInitializeTelemetry.mockReset();
+    mockFlushTelemetry.mockReset();
     openUrlMock.mockReset();
     createKimiHarnessMock.mockClear();
     exitSpy = spyOn(process, 'exit').mockImplementation(((code?: number | string | null) => {
@@ -90,6 +106,58 @@ describe('kimi login', () => {
       }),
     );
     expect(exitSpy).toHaveBeenCalledWith(0);
+  });
+
+  it('initializes telemetry with the profile endpoint and flushes before exiting', async () => {
+    mockLogin.mockResolvedValue({ providerName: 'kimi-code', ok: true });
+    let flushed = false;
+    mockFlushTelemetry.mockImplementation(() => {
+      flushed = true;
+      return Promise.resolve();
+    });
+
+    const program = new Command('kimi').exitOverride();
+    registerLoginCommand(program);
+
+    const run = program.parseAsync(['node', 'kimi', 'login']).catch((error: unknown) => error);
+    expect(await run).toBeInstanceOf(ExitCalled);
+
+    expect(mockInitializeTelemetry).toHaveBeenCalledTimes(1);
+    const init = mockInitializeTelemetry.mock.calls[0]?.[0] as {
+      endpoint?: () => string | undefined;
+    };
+    expect(typeof init.endpoint).toBe('function');
+    expect(init.endpoint?.()).toBe(currentKimiProfile().telemetryEndpoint);
+    expect(init.endpoint?.()?.length).toBeGreaterThan(0);
+    expect(mockFlushTelemetry).toHaveBeenCalledWith({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
+    expect(flushed).toBe(true);
+  });
+
+  it('routes telemetry to the requested --region instead of the persisted profile', async () => {
+    mockLogin.mockRejectedValue(new Error('access_denied'));
+    const alternateRegion: Record<'mainland-cn' | 'global', 'mainland-cn' | 'global'> = {
+      'mainland-cn': 'global',
+      global: 'mainland-cn',
+    };
+    const requested = alternateRegion[currentKimiRegion()];
+
+    const program = new Command('kimi').exitOverride();
+    registerLoginCommand(program);
+
+    const run = program.parseAsync(['node', 'kimi', 'login', '--region', requested]).catch(
+      (error: unknown) => error,
+    );
+    expect(await run).toBeInstanceOf(ExitCalled);
+
+    const init = mockInitializeTelemetry.mock.calls[0]?.[0] as {
+      region?: string;
+      resolveRegion?: () => { region: string };
+      endpoint?: () => string | undefined;
+    };
+    expect(init.region).toBe(requested);
+    expect(init.resolveRegion?.().region).toBe(requested);
+    expect(init.endpoint?.()).toBe(KIMI_REGION_PROFILES[requested].telemetryEndpoint);
+    expect(exitSpy).toHaveBeenCalledWith(1);
   });
 
   it('prints device code prompt to stderr', async () => {

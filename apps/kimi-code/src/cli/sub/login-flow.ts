@@ -11,6 +11,8 @@ import type {
   ManagedKimiConfigShape,
 } from '@moonshot-ai/kimi-code-oauth';
 
+import { createKimiCodeHostIdentity } from '#/cli/version';
+import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_USER_AGENT_PRODUCT } from '#/constant/app';
 import { t } from '#/i18n';
 import { openUrl } from '#/utils/open-url';
 
@@ -23,6 +25,11 @@ async function loadOAuth() {
 async function loadHarness() {
   const { createCliHarness } = await import('#/cli/harness');
   return createCliHarness;
+}
+
+async function loadTelemetryHarness() {
+  const { createTelemetryHarness } = await import('#/cli/harness');
+  return createTelemetryHarness;
 }
 
 /** Parse a `--region` CLI flag; exits with an actionable message on bad input. */
@@ -67,12 +74,35 @@ export async function runLoginFlow(
   // regionForBareLogin — the default slot re-pins mainland-cn, a scoped slot
   // keeps its configured hosts).
   const [
-    { persistedKimiOAuthRef, regionForBareLogin },
-    { OAuthAccessDeniedError },
-    createCliHarness,
-  ] = await Promise.all([import('#/utils/region'), loadOAuth(), loadHarness()]);
+    { persistedKimiOAuthRef, regionForBareLogin, currentKimiRegionResolution },
+    { OAuthAccessDeniedError, KIMI_REGION_PROFILES },
+    createTelemetryHarness,
+    { flushTelemetry, initializeTelemetry },
+  ] = await Promise.all([
+    import('#/utils/region'),
+    loadOAuth(),
+    loadTelemetryHarness(),
+    import('@moonshot-ai/kimi-telemetry'),
+  ]);
   const region = options.region ?? regionForBareLogin(persistedKimiOAuthRef());
-  const harness = createCliHarness({ uiMode: 'cli' });
+  const { harness, telemetryBootstrap } = createTelemetryHarness({ uiMode: 'cli' });
+  const config = await harness.getConfig();
+  const resolution = currentKimiRegionResolution();
+  const telemetryRegion = region ?? resolution.region;
+  const telemetryRegionSource = options.region === undefined ? resolution.source : 'login';
+  initializeTelemetry({
+    homeDir: telemetryBootstrap.homeDir,
+    deviceId: telemetryBootstrap.deviceId,
+    enabled: config.telemetry !== false,
+    appName: CLI_USER_AGENT_PRODUCT,
+    version: createKimiCodeHostIdentity().version,
+    uiMode: 'cli',
+    region: telemetryRegion,
+    regionSource: telemetryRegionSource,
+    resolveRegion: () => ({ region: telemetryRegion, source: telemetryRegionSource }),
+    endpoint: () => KIMI_REGION_PROFILES[telemetryRegion].telemetryEndpoint,
+    getAccessToken: async () => (await harness.auth.getCachedAccessToken()) ?? null,
+  });
   const controller = new AbortController();
   process.once('SIGINT', () => {
     controller.abort();
@@ -110,6 +140,7 @@ export async function runLoginFlow(
     process.stderr.write(
       t('tui.statusMessages.loginSuccess', { provider: result.providerName }) + '\n',
     );
+    await flushTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
     process.exit(0);
   } catch (error) {
     if (controller.signal.aborted) {
@@ -121,6 +152,7 @@ export async function runLoginFlow(
       const message = error instanceof Error ? error.message : String(error);
       process.stderr.write(t('tui.statusMessages.loginFailedMsg', { message }) + '\n');
     }
+    await flushTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
     process.exit(1);
   }
 }
