@@ -397,8 +397,14 @@ interface QueuedMessage {
 
 type Settled<T> = { readonly found: T } | { readonly over: Screen };
 
-function namesSessionModel(line: string): boolean {
-  return line.includes(FAKE_PROVIDER_DEFAULTS.modelName) || line.trimStart().startsWith(`${FAKE_PROVIDER_DEFAULTS.alias}  `);
+function namesSessionModel(line: string, models: readonly string[]): boolean {
+  return [FAKE_PROVIDER_DEFAULTS.modelName, ...models].some((name) => line.includes(name)) || line.trimStart().startsWith(`${FAKE_PROVIDER_DEFAULTS.alias}  `);
+}
+
+function modelFlag(args: readonly string[]): string | undefined {
+  const index = args.findIndex((arg) => arg === '-m' || arg === '--model');
+  if (index !== -1) return args[index + 1];
+  return args.find((arg) => arg.startsWith('--model='))?.slice('--model='.length);
 }
 
 type SideOutcome = { readonly opened: false } | { readonly opened: true; readonly shown: string; readonly answered: boolean };
@@ -1168,6 +1174,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   private received = 0;
   private readonly kitty: boolean;
   private readonly fullscreen: boolean;
+  private readonly models: readonly string[];
   private keyboardFlags = 0;
   private recalled: string | undefined;
   private readonly keyboardStack: number[] = [];
@@ -1182,9 +1189,10 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     pty: IPty,
     networkLog: string,
     exitMarker: string | undefined,
-    { workspace, lastPrompt, size, kitty, fullscreen }: { readonly workspace: string; readonly lastPrompt: string | undefined; readonly size: WindowSize; readonly kitty: boolean; readonly fullscreen: boolean },
+    { workspace, lastPrompt, size, kitty, fullscreen, models }: { readonly workspace: string; readonly lastPrompt: string | undefined; readonly size: WindowSize; readonly kitty: boolean; readonly fullscreen: boolean; readonly models: readonly string[] },
   ) {
     this.pty = pty;
+    this.models = models;
     this.kitty = kitty;
     this.fullscreen = fullscreen;
     this.size = size;
@@ -1233,7 +1241,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       this.write(KEYS.enter);
     }
     await this.wait('the TUI to show its editor and the session model', (screen) =>
-      screen.input === 'editor' && screen.viewport.some(namesSessionModel) ? true : undefined,
+      screen.input === 'editor' && screen.viewport.some((line) => namesSessionModel(line, this.models)) ? true : undefined,
     );
     this.assertKeyboard();
     const { lastPrompt } = this;
@@ -1247,7 +1255,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   reopenState(): ReopenState {
-    return { size: this.size };
+    return { size: this.size, ...(this.models.length === 0 ? {} : { models: this.models }) };
   }
 
   async expectTranscript(text: string): Promise<void> {
@@ -2702,7 +2710,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 }
 
-export async function startTui({ home, reopen, variant, workspaceTrust }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
+export async function startTui({ home, reopen, variant, workspaceTrust, args: given = [] }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
   const command = kimiCliCommand();
   if (!existsSync(command.entry)) {
     throw new Error(`The CLI entry ${command.entry} does not exist; build the CLI before running against its bundle.`);
@@ -2711,7 +2719,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust }: Surfac
   const networkLog = join(home.root, `tui-network-${launch}.log`);
   const launcher = join(home.root, `tui-launch-${launch}.sh`);
   const preloads = [...(command.imports ?? []), NETWORK_GUARD_PRELOAD.href].flatMap((specifier) => ['--import', specifier]);
-  const args = [...preloads, command.entry, ...(reopen === undefined ? [] : ['--continue'])];
+  const args = [...preloads, command.entry, ...(reopen === undefined ? given : ['--continue'])];
   const { spawn } = await loadNodePty();
   const size = reopen?.state.size ?? 'normal';
   const env = productEnv(home, {
@@ -2739,7 +2747,9 @@ export async function startTui({ home, reopen, variant, workspaceTrust }: Surfac
     await writeFile(launcher, [[process.execPath, ...args].map(quote).join(' '), `printf '\\n${exitMarker}%s\\n' "$?"`, 'stty -a', ''].join('\n'));
     pty = spawn('/bin/sh', [launcher], options);
   }
-  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular' });
+  const flagged = modelFlag(given);
+  const models = [...(reopen?.state.models ?? []), ...(flagged === undefined ? [] : [flagged])];
+  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', models });
   try {
     await driver.ready(reopen === undefined ? workspaceTrust : undefined);
   } catch (error) {

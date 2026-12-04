@@ -7,8 +7,7 @@ const instructions = 'Use the project name Copper Finch in summaries.\n';
 scenario(
   'keeps the prompt cache prefix across turns and a restart after the user trusts a new folder',
   {
-    onlyOn: ['tui'],
-    reason: 'The TUI presents a workspace trust dialog before opening the conversation.',
+    except: { acp: 'kimi acp never asks whether to trust the folder an editor opens.' },
     workspace: { 'AGENTS.md': instructions },
     workspaceTrust: 'trust',
   },

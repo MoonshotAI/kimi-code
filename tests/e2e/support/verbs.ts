@@ -429,6 +429,7 @@ export interface ReopenState {
   readonly sessionId?: string;
   readonly port?: string;
   readonly size?: WindowSize;
+  readonly models?: readonly string[];
 }
 
 export interface Reopen {
@@ -462,6 +463,7 @@ export interface SurfaceLaunch {
   readonly home: TestHome;
   readonly model: FakeModel;
   readonly workspaceTrust?: 'trust' | 'exit';
+  readonly args?: readonly string[];
   readonly reopen?: Reopen;
   readonly variant?: Variant;
   readonly editorMcpServers?: readonly EditorMcpServer[];

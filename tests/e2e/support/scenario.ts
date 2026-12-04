@@ -96,6 +96,7 @@ export interface ScenarioOptions {
   readonly config?: KimiConfig;
   readonly mcp?: Readonly<Record<string, ScenarioMcpServer>>;
   readonly workspaceTrust?: SurfaceLaunch['workspaceTrust'];
+  readonly args?: readonly string[];
   readonly except?: Readonly<Partial<Record<Surface, string>>>;
   readonly onlyOn?: readonly Surface[];
   readonly reason?: string;
@@ -156,6 +157,13 @@ type FramePolicy = 'every-step' | 'on-failure';
 type CaseKind = 'scenario' | 'self-test';
 
 const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reload', 'reloadPage', 'openSession', 'fork']);
+
+const TRUST_PROMPTS: Readonly<Record<NonNullable<SurfaceLaunch['workspaceTrust']>, { readonly on: readonly Surface[]; readonly elsewhere: string }>> = {
+  trust: { on: ['tui', 'desktop', 'web'], elsewhere: 'kimi acp never asks whether to trust the folder an editor opens.' },
+  exit: { on: ['tui'], elsewhere: 'only the terminal UI quits when the user declines; Desktop and Web keep the window open and block sending instead.' },
+};
+
+const DRIVER_ARGS: ReadonlySet<string> = new Set(['-c', '--continue', '-C', '-S', '--session', '-r', '--resume', '-p', '--prompt', '--output-format']);
 
 const SELF_TEST_KINDS = ['positive', 'negative'] as const;
 const SELF_TEST_DIRECTORY = fileURLToPath(new URL('../self-test/', import.meta.url));
@@ -397,7 +405,7 @@ class ScenarioSession {
     if (options.clock !== undefined) await writeFile(clockFileOf(home), timeOf(options.clock));
     const startupStep = this.workspaceTrust === undefined ? '启动产品，等到可以输入' : '启动产品，处理工作区信任提示';
     await base.step(startupStep, async () => {
-      this.driver = await this.launch({ home, model, workspaceTrust: this.workspaceTrust, ...this.launchOptions() });
+      this.driver = await this.launch({ home, model, workspaceTrust: this.workspaceTrust, ...(options.args === undefined ? {} : { args: options.args }), ...this.launchOptions() });
       this.baseline = await this.workTreeSnapshot(home.workspace);
       if (frames === 'every-step') await this.show('00 启动完成');
     });
@@ -824,8 +832,21 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
   if (fromEditor.some(([, server]) => server.deferred !== undefined)) {
     throw new Error(`Scenario "${title}" sets deferred on an MCP server the editor passes; an ACP editor cannot mark a server as deferred.`);
   }
-  if (options.workspaceTrust !== undefined && (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'tui')) {
-    throw new Error(`Scenario "${title}" sets workspaceTrust without limiting the scenario to TUI.`);
+  if (options.args !== undefined) {
+    if (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'tui') {
+      throw new Error(`Scenario "${title}" passes command-line arguments, which only the terminal UI takes from the user; limit the scenario to TUI.`);
+    }
+    const owned = options.args.filter((arg) => DRIVER_ARGS.has(arg.split('=')[0] ?? arg));
+    if (owned.length > 0) {
+      throw new Error(`Scenario "${title}" passes ${owned.join(', ')}: the driver starts the product interactively and reopens it with --continue, so it owns these arguments.`);
+    }
+  }
+  if (options.workspaceTrust !== undefined) {
+    const { on, elsewhere } = TRUST_PROMPTS[options.workspaceTrust];
+    const outside = SURFACES.filter((surface) => notApplicableReason(options, surface) === undefined && !on.includes(surface));
+    if (outside.length > 0) {
+      throw new Error(`Scenario "${title}" sets workspaceTrust: '${options.workspaceTrust}' but runs on ${outside.join(', ')}: ${elsewhere} Leave them out with except or onlyOn.`);
+    }
   }
   for (const [surface, reason] of Object.entries(options.except ?? {})) {
     if (reason.trim() === '') throw new Error(`Scenario "${title}" excludes ${surface} without a reason.`);

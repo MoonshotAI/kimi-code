@@ -9,12 +9,18 @@ import { _electron, type ElectronApplication } from '@playwright/test';
 import { StartupFailure, type BrowserControl, type Diagnostic, type ReopenState, type SurfaceDriver, type SurfaceLaunch } from '../support/verbs';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
-import { OFFLINE_NAMES, PageDriver, reasonOf, WELCOME_DIALOG } from './page-driver';
+import { OFFLINE_NAMES, PageDriver, reasonOf } from './page-driver';
 
 const MAIN_PAGE = 'app://renderer/';
 const MENU_OVERLAY = 'app://renderer/browser-overlay.html';
 const AUXILIARY_PAGES = /^app:\/\/renderer\/(?:browser-overlay|browser-control|screenshot|pin|capture-host)\b/;
 const OUTPUT_TAIL = 64 * 1024;
+
+interface DesktopLaunch {
+  readonly launch: number;
+  readonly lastPrompt: string | undefined;
+  readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
+}
 
 class DesktopDriver extends PageDriver {
   private readonly app: ElectronApplication;
@@ -23,13 +29,15 @@ class DesktopDriver extends PageDriver {
   private readonly networkLog: string;
   private readonly reopening: boolean;
   private readonly lastPrompt: string | undefined;
+  private readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
   private output = '';
   private exit: { readonly code: number | null; readonly signal: string | null } | undefined;
 
-  constructor(app: ElectronApplication, root: string, workspace: string, networkLog: string, launch: number, lastPrompt: string | undefined) {
+  constructor(app: ElectronApplication, root: string, workspace: string, networkLog: string, { launch, lastPrompt, workspaceTrust }: DesktopLaunch) {
     super(app.context(), root, 'desktop', launch);
     this.reopening = launch > 1;
     this.lastPrompt = lastPrompt;
+    this.workspaceTrust = workspaceTrust;
     this.app = app;
     this.child = app.process();
     this.workspace = workspace;
@@ -52,10 +60,8 @@ class DesktopDriver extends PageDriver {
     this.show(page, this.workspace, () => this.wait('the window that shows menus', () => this.app.windows().find((candidate) => candidate.url().startsWith(MENU_OVERLAY))));
     await page.waitForLoadState('domcontentloaded', { timeout: TIMEOUTS.server });
     if (!this.reopening) {
-      const welcome = page.getByRole('dialog', { name: WELCOME_DIALOG });
-      await welcome.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
-      await welcome.getByRole('button', { name: 'Skip', exact: true }).click({ timeout: TIMEOUTS.wait });
-      await welcome.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+      if (this.workspaceTrust === 'trust') await this.trustWorkspace(page);
+      await this.skipWelcome(page);
       await page.getByRole('button', { name: basename(this.workspace), exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     }
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
@@ -204,7 +210,7 @@ class DesktopDriver extends PageDriver {
   }
 }
 
-export async function startDesktop({ home, reopen }: SurfaceLaunch): Promise<SurfaceDriver<'desktop'>> {
+export async function startDesktop({ home, reopen, workspaceTrust }: SurfaceLaunch): Promise<SurfaceDriver<'desktop'>> {
   const desktop = repoPath('apps', 'desktop');
   for (const built of [join(desktop, 'out', 'main.cjs'), join(desktop, 'desktop-dist', 'index.html')]) {
     if (!existsSync(built)) throw new Error(`${built} does not exist; build the Desktop app first with "pnpm --filter kimi-code-app run build".`);
@@ -224,12 +230,13 @@ export async function startDesktop({ home, reopen }: SurfaceLaunch): Promise<Sur
         LANG: 'en_US.UTF-8',
         KIMI_DESKTOP_E2E: process.env['E2E_HEADED'] === '1' ? '1' : 'quiet',
         KIMI_DESKTOP_NO_SHELL_ENV: '1',
+        ...(workspaceTrust === undefined ? {} : { KIMI_CODE_TRUST_WORKSPACE: undefined }),
       }),
       ...networkGuardEnv(networkLog, offlineStubs()),
     },
     timeout: TIMEOUTS.server,
   });
-  const driver = new DesktopDriver(app, home.root, home.workspace, networkLog, launch, reopen?.lastPrompt);
+  const driver = new DesktopDriver(app, home.root, home.workspace, networkLog, { launch, lastPrompt: reopen?.lastPrompt, workspaceTrust });
   try {
     await driver.ready();
     const expectedBash = process.env['E2E_EXPECT_WINDOWS_BASH'];
