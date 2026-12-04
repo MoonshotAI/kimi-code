@@ -498,12 +498,10 @@ describe('core LoopService integration', () => {
       ctx.get(IEventBus).subscribe(PromptCompleted, (event) => lifecycle.push(event.type)),
       onCoreLoopEvent(ctx.get(IEventBus), 'turn.ended', (event) => lifecycle.push(event.type)),
     ];
-    let handle: ReturnType<IAgentLoopService['promptHandle']>;
     await vi.waitFor(() => {
-      handle = loop.promptHandle('seed-1');
-      expect(handle).toBeDefined();
+      expect(loop.promptSnapshot('seed-1')).toBeDefined();
     });
-    await expect(handle!.completion).resolves.toMatchObject({ state: 'completed' });
+    await expect(loop.waitPrompt('seed-1', 'settled')).resolves.toMatchObject({ state: 'completed' });
     await loop.settled();
     expect(lifecycle).toEqual(['turn.ended', 'prompt.completed']);
     for (const subscription of subscriptions) subscription.dispose();
@@ -541,13 +539,13 @@ describe('core LoopService integration', () => {
       content: [{ type: 'text', text: 'block' }],
       attributes: { promptId: 'blocked' },
     });
-    await expect(loop.promptHandle(blocked.id)!.completion).resolves.toMatchObject({ state: 'blocked' });
+    await expect(loop.waitPrompt(blocked.id, 'settled')).resolves.toMatchObject({ state: 'blocked' });
     const failed = loop.submit({
       role: 'user',
       content: [{ type: 'text', text: 'fail' }],
       attributes: { promptId: 'failed' },
     });
-    await expect(loop.promptHandle(failed.id)!.completion).resolves.toMatchObject({ state: 'failed' });
+    await expect(loop.waitPrompt(failed.id, 'settled')).resolves.toMatchObject({ state: 'failed' });
 
     ctx.mockNextResponse({ type: 'text', text: 'allowed' });
     const allowed = loop.submit({
@@ -555,7 +553,7 @@ describe('core LoopService integration', () => {
       content: [{ type: 'text', text: 'allowed' }],
       attributes: { promptId: 'allowed' },
     });
-    const allowedCompletion = await loop.promptHandle(allowed.id)!.completion;
+    const allowedCompletion = await loop.waitPrompt(allowed.id, 'settled');
     expect(allowedCompletion).toMatchObject({ state: 'completed' });
     expect(ctx.llmCalls).toHaveLength(1);
     expect(JSON.stringify(ctx.lastLlmInput())).toContain('hook-prefix');
@@ -644,8 +642,8 @@ describe('core LoopService integration', () => {
     ctx.mockNextResponse({ type: 'text', text: 'steered answer' });
     release();
 
-    await expect(loop.promptHandle(first.id)!.completion).resolves.toMatchObject({ state: 'completed' });
-    await expect(loop.promptHandle(second.id)!.completion).resolves.toMatchObject({ state: 'completed' });
+    await expect(loop.waitPrompt(first.id, 'settled')).resolves.toMatchObject({ state: 'completed' });
+    await expect(loop.waitPrompt(second.id, 'settled')).resolves.toMatchObject({ state: 'completed' });
     expect(ctx.llmCalls).toHaveLength(2);
     expect(ctx.allEvents).toContainEqual(
       expect.objectContaining({ event: 'prompt.steered', args: expect.objectContaining({ promptIds: ['second'] }) }),
@@ -780,8 +778,8 @@ describe('core LoopService integration', () => {
         content: [{ type: 'text', text: 'second' }],
         attributes: { promptId: 'second' },
       });
-      const firstCompletion = loop.promptHandle(first.id)!.completion;
-      const secondCompletion = loop.promptHandle(second.id)!.completion;
+      const firstCompletion = loop.waitPrompt(first.id, 'settled');
+      const secondCompletion = loop.waitPrompt(second.id, 'settled');
       await started;
 
       let closed = false;
@@ -834,7 +832,7 @@ describe('core LoopService integration', () => {
         content: [{ type: 'text', text: 'parked' }],
         attributes: { promptId: 'parked' },
       });
-      const completion = loop.promptHandle(parked.id)!.completion;
+      const completion = loop.waitPrompt(parked.id, 'settled');
 
       await loop.close();
       lease?.dispose();
@@ -951,7 +949,7 @@ describe('core LoopService integration', () => {
               stopCode: 'TASK_TIMEOUT',
             };
           }
-          await expect(loop.promptHandle(submitted.id)!.completion).resolves.toMatchObject({ state: 'completed' });
+          await expect(loop.waitPrompt(submitted.id, 'settled')).resolves.toMatchObject({ state: 'completed' });
           subject.expectCacheBreak('undo rewrites the history', { at: 'history' });
           await subject.get(IAgentConversationUndoService).undo(1);
           expect(stop).not.toHaveBeenCalled();
@@ -1825,16 +1823,14 @@ testkitTest(
       content: [{ type: 'text', text: 'tail' }],
       attributes: { promptId: 'p_tail', origin: { kind: 'user' } },
     });
-    const queuedHandle = loop.promptHandle('p_queued')!;
-
     expect(loop.cancel({ promptId: 'p_queued' })).toBe(true);
-    await expect(queuedHandle.launched).resolves.toBeUndefined();
-    await expect(queuedHandle.completion).resolves.toEqual({
+    await expect(loop.waitPrompt('p_queued', 'launched')).resolves.toBeUndefined();
+    await expect(loop.waitPrompt('p_queued', 'settled')).resolves.toEqual({
       promptId: 'p_queued',
       result: undefined,
       state: 'cancelled',
     });
-    expect(queuedHandle.state).toBe('cancelled');
+    expect(loop.promptSnapshot('p_queued')?.state).toBe('cancelled');
     expect(aborted).toEqual(['p_queued']);
     expect(() => loop.cancel({ promptId: 'p_queued' })).toThrow(
       expect.objectContaining({ code: ErrorCodes.PROMPT_NOT_FOUND }),
@@ -1844,8 +1840,8 @@ testkitTest(
     );
 
     model.hold('queued-active').release();
-    await expect(loop.promptHandle('p_first')!.completion).resolves.toMatchObject({ state: 'completed' });
-    await expect(loop.promptHandle('p_tail')!.completion).resolves.toMatchObject({ state: 'completed' });
+    await expect(loop.waitPrompt('p_first', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    await expect(loop.waitPrompt('p_tail', 'settled')).resolves.toMatchObject({ state: 'completed' });
     expect(() => loop.cancel({ promptId: 'p_first' })).toThrow(
       expect.objectContaining({ code: ErrorCodes.PROMPT_NOT_FOUND }),
     );
@@ -1898,13 +1894,12 @@ testkitTest(
         wireTypes.push(record.type);
         return appendRecord(record, dehydrate);
       });
-      const handle = loop.promptHandle('p_starting')!;
       expect(loop.cancel({ promptId: 'p_starting' })).toBe(true);
       wireSpy.mockRestore();
 
       expect(wireTypes).toEqual(['turn.cancel', 'prompt.aborted']);
-      await expect(handle.launched).resolves.toBeUndefined();
-      await expect(handle.completion).resolves.toEqual({
+      await expect(loop.waitPrompt('p_starting', 'launched')).resolves.toBeUndefined();
+      await expect(loop.waitPrompt('p_starting', 'settled')).resolves.toEqual({
         promptId: 'p_starting',
         result: undefined,
         state: 'cancelled',
@@ -1920,7 +1915,7 @@ testkitTest(
         content: [{ type: 'text', text: 'survivor prompt' }],
         attributes: { promptId: 'p_survivor', origin: { kind: 'user' } },
       });
-      await expect(loop.promptHandle('p_survivor')!.completion).resolves.toMatchObject({ state: 'completed' });
+      await expect(loop.waitPrompt('p_survivor', 'settled')).resolves.toMatchObject({ state: 'completed' });
       expect(model.requests('main').map((request) => request.firstUserText)).toEqual(['survivor prompt']);
       await agent.expectResumeMatches();
     } finally {
@@ -1942,10 +1937,9 @@ testkitTest(
       content: [{ type: 'text', text: 'parked before start' }],
       attributes: { promptId: 'p_parked', origin: { kind: 'user' } },
     });
-    const parkedHandle = loop.promptHandle('p_parked')!;
     expect(loop.cancel({ promptId: 'p_parked' })).toBe(true);
-    await expect(parkedHandle.launched).resolves.toBeUndefined();
-    await expect(parkedHandle.completion).resolves.toEqual({
+    await expect(loop.waitPrompt('p_parked', 'launched')).resolves.toBeUndefined();
+    await expect(loop.waitPrompt('p_parked', 'settled')).resolves.toEqual({
       promptId: 'p_parked',
       result: undefined,
       state: 'cancelled',
@@ -1959,12 +1953,11 @@ testkitTest(
       message: { role: 'user', id: 'n_parked', content: [{ type: 'text', text: 'parked notification' }] },
       onDrop,
     });
-    const noteHandle = loop.promptHandle('n_parked')!;
     note.drop();
     expect(note.dropped).toBe(true);
     expect(onDrop).toHaveBeenCalledOnce();
-    await expect(noteHandle.launched).resolves.toBeUndefined();
-    await expect(noteHandle.completion).resolves.toEqual({
+    await expect(loop.waitPrompt('n_parked', 'launched')).resolves.toBeUndefined();
+    await expect(loop.waitPrompt('n_parked', 'settled')).resolves.toEqual({
       promptId: 'n_parked',
       result: undefined,
       state: 'cancelled',
@@ -1978,7 +1971,7 @@ testkitTest(
       content: [{ type: 'text', text: 'live prompt' }],
       attributes: { promptId: 'p_live', origin: { kind: 'user' } },
     });
-    await expect(loop.promptHandle('p_live')!.completion).resolves.toMatchObject({ state: 'completed' });
+    await expect(loop.waitPrompt('p_live', 'settled')).resolves.toMatchObject({ state: 'completed' });
     expect(model.requests('main').map((request) => request.firstUserText)).toEqual(['live prompt']);
     const records = await agent.persistedWireRecords();
     const prompts = records.filter((record) => record.type === 'turn.prompt');
@@ -2008,13 +2001,12 @@ testkitTest(
       message: { role: 'user', id: 'n_drop', content: [{ type: 'text', text: 'drop before consume' }] },
       onDrop,
     });
-    const noteHandle = loop.promptHandle('n_drop')!;
     note.drop();
 
     expect(note.dropped).toBe(true);
     expect(onDrop).toHaveBeenCalledOnce();
-    await expect(noteHandle.launched).resolves.toBeUndefined();
-    await expect(noteHandle.completion).resolves.toEqual({
+    await expect(loop.waitPrompt('n_drop', 'launched')).resolves.toBeUndefined();
+    await expect(loop.waitPrompt('n_drop', 'settled')).resolves.toEqual({
       promptId: 'n_drop',
       result: undefined,
       state: 'cancelled',
@@ -2027,8 +2019,8 @@ testkitTest(
       attributes: { promptId: 'p_tail', origin: { kind: 'user' } },
     });
     model.hold('notify-blocker').release();
-    await expect(loop.promptHandle('p_blocker')!.completion).resolves.toMatchObject({ state: 'completed' });
-    await expect(loop.promptHandle('p_tail')!.completion).resolves.toMatchObject({ state: 'completed' });
+    await expect(loop.waitPrompt('p_blocker', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    await expect(loop.waitPrompt('p_tail', 'settled')).resolves.toMatchObject({ state: 'completed' });
     expect(model.requests('main').map((request) => request.userTextsSinceReply.at(-1))).toEqual(['blocker', 'tail']);
     expect(aborted).toEqual(['n_drop']);
     await agent.expectResumeMatches();
@@ -2047,8 +2039,8 @@ testkitTest(
       content: [{ type: 'text', text: 'first' }],
       attributes: { promptId: 'p_first', origin: { kind: 'user' } },
     });
-    const firstTurn = await loop.promptHandle('p_first')!.launched;
-    await loop.promptHandle('p_first')!.completion;
+    const firstTurn = await loop.waitPrompt('p_first', 'launched');
+    await loop.waitPrompt('p_first', 'settled');
     expect(firstTurn?.id).toBe(0);
 
     loop.submit({
@@ -2057,7 +2049,7 @@ testkitTest(
       attributes: { promptId: 'p_second', origin: { kind: 'user' } },
     });
     await model.hold('stale-second').reached();
-    const secondTurn = await loop.promptHandle('p_second')!.launched;
+    const secondTurn = await loop.waitPrompt('p_second', 'launched');
     expect(secondTurn?.id).toBe(1);
 
     expect(firstTurn!.cancel()).toBe(false);
@@ -2108,7 +2100,7 @@ testkitTest(
       attributes: { promptId: 'p_explicit', origin: { kind: 'user' } },
     });
     await model.hold('user-cancel-active').reached();
-    const activeTurn = await loop.promptHandle('p_active')!.launched;
+    const activeTurn = await loop.waitPrompt('p_active', 'launched');
 
     expect(loop.cancel()).toBe(true);
     expect(loop.snapshot().turn?.ending).toBe(true);
@@ -2118,13 +2110,13 @@ testkitTest(
     expect(turnCancels[0]).toMatchObject({ turnId: 0, target: 'active', reason: 'user_cancelled' });
     expect(reminders).toEqual([0]);
     expect(aborted).toEqual(['p_skill']);
-    await expect(loop.promptHandle('p_skill')!.completion).resolves.toEqual({
+    await expect(loop.waitPrompt('p_skill', 'settled')).resolves.toEqual({
       promptId: 'p_skill',
       result: undefined,
       state: 'cancelled',
     });
     await expect(activeTurn!.result).resolves.toMatchObject({ type: 'cancelled' });
-    await expect(loop.promptHandle('p_explicit')!.completion).resolves.toMatchObject({ state: 'completed' });
+    await expect(loop.waitPrompt('p_explicit', 'settled')).resolves.toMatchObject({ state: 'completed' });
     expect(aborted).toEqual(['p_skill', 'p_active']);
     expect(turnCancels).toHaveLength(1);
     expect(reminders).toEqual([0]);
@@ -2146,8 +2138,8 @@ testkitTest(
     });
     await model.hold('programmatic-active').reached();
     expect(loop.cancel(undefined, abortError('programmatic stop'))).toBe(true);
-    await expect(loop.promptHandle('p_prog')!.completion).resolves.toMatchObject({ state: 'cancelled' });
-    await expect(loop.promptHandle('p_skill_kept')!.completion).resolves.toMatchObject({ state: 'completed' });
+    await expect(loop.waitPrompt('p_prog', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+    await expect(loop.waitPrompt('p_skill_kept', 'settled')).resolves.toMatchObject({ state: 'completed' });
 
     expect(reminders).toEqual([0]);
     expect(turnCancels).toHaveLength(2);
@@ -2155,6 +2147,211 @@ testkitTest(
     expect(aborted).toEqual(['p_skill', 'p_active', 'p_prog']);
     expect(model.requests('main')).toHaveLength(4);
     await agent.expectResumeMatches();
+  },
+);
+testkitTest(
+  'derives waitPrompt modes and re-entrant waits from loop events without missing synchronous transitions',
+  async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const loop = agent.get(IAgentLoopService);
+    const bus = agent.get(IEventBus);
+    model.script(held('wait-modes', say('mode answer')));
+
+    const reentrantLaunched: Array<Promise<unknown>> = [];
+    const reentrantCompleted: Array<Promise<unknown>> = [];
+    bus.subscribe(PromptStarted, (event) => {
+      if (event.promptId !== 'p_modes') return;
+      reentrantLaunched.push(loop.waitPrompt('p_modes', 'launched'));
+      reentrantLaunched.push(loop.waitPrompt('p_modes', 'launched-or-completed'));
+    });
+    bus.subscribe(PromptCompleted, (event) => {
+      if (event.promptId !== 'p_modes') return;
+      reentrantCompleted.push(loop.waitPrompt('p_modes', 'completed'));
+      reentrantCompleted.push(loop.waitPrompt('p_modes', 'settled'));
+    });
+
+    loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'modes' }],
+      attributes: { promptId: 'p_modes', origin: { kind: 'user' } },
+    });
+    const launched = await loop.waitPrompt('p_modes', 'launched');
+    expect(launched?.id).toBe(0);
+    expect(reentrantLaunched).toHaveLength(2);
+    await expect(reentrantLaunched[0]).resolves.toMatchObject({ id: 0 });
+    await expect(reentrantLaunched[1]).resolves.toMatchObject({
+      turn: { id: 0 },
+      snapshot: { id: 'p_modes', turnId: 0 },
+    });
+
+    await model.hold('wait-modes').reached();
+    let completedEarly = false;
+    const completedWait = loop.waitPrompt('p_modes', 'completed').then((outcome) => {
+      completedEarly = true;
+      return outcome;
+    });
+    await Promise.resolve();
+    expect(completedEarly).toBe(false);
+
+    model.hold('wait-modes').release();
+    await expect(completedWait).resolves.toMatchObject({
+      promptId: 'p_modes',
+      state: 'completed',
+      result: { type: 'completed' },
+    });
+    await expect(loop.waitPrompt('p_modes', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    expect(reentrantCompleted).toHaveLength(2);
+    await expect(reentrantCompleted[0]).resolves.toMatchObject({ state: 'completed' });
+    await expect(reentrantCompleted[1]).resolves.toMatchObject({ state: 'completed' });
+    expect(loop.promptSnapshot('p_modes')).toMatchObject({
+      id: 'p_modes',
+      state: 'completed',
+      turnId: 0,
+      result: { type: 'completed' },
+    });
+    await agent.expectResumeMatches();
+  },
+);
+
+testkitTest(
+  'holds waitPrompt(settled) until durable records flush while waitPrompt(completed) observes in-memory settlement',
+  async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const loop = agent.get(IAgentLoopService);
+    const wire = agent.get(IWireService);
+    model.script(say('flushed answer'));
+
+    const flushGate = createControlledPromise<void>();
+    const originalFlush = wire.flush.bind(wire);
+    let holdFlush = false;
+    const flushSpy = vi.spyOn(wire, 'flush').mockImplementation(async () => {
+      if (holdFlush) await flushGate;
+      await originalFlush();
+    });
+    try {
+      loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'flush me' }],
+        attributes: { promptId: 'p_flush', origin: { kind: 'user' } },
+      });
+      await loop.waitPrompt('p_flush', 'launched');
+      holdFlush = true;
+
+      await expect(loop.waitPrompt('p_flush', 'completed')).resolves.toMatchObject({ state: 'completed' });
+      let settledResolved = false;
+      const settledWait = loop.waitPrompt('p_flush', 'settled').then((outcome) => {
+        settledResolved = true;
+        return outcome;
+      });
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      expect(settledResolved).toBe(false);
+      expect(flushSpy).toHaveBeenCalled();
+
+      flushGate.resolve();
+      await expect(settledWait).resolves.toMatchObject({ promptId: 'p_flush', state: 'completed' });
+      const records = await agent.persistedWireRecords();
+      expect(records.some((record) => record.type === 'turn.ended' && record['turnId'] === 0)).toBe(true);
+      expect(records.some((record) => record.type === 'prompt.completed' && record['promptId'] === 'p_flush')).toBe(true);
+    } finally {
+      flushGate.resolve();
+      flushSpy.mockRestore();
+    }
+    await agent.expectResumeMatches();
+  },
+);
+
+testkitTest(
+  'aborts only the waitPrompt waiter on signal abort and settles starting-window retraction with turnId reuse',
+  async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const loop = agent.get(IAgentLoopService);
+    const internals = loop as unknown as {
+      promptWaitListeners: Set<() => void>;
+      prompts: { cancel(id: string): boolean; hasPendingTurns(): boolean };
+    };
+    const bus = agent.get(IEventBus);
+    const coreEvents: LoopEmitted[] = [];
+    bus.subscribe(CoreLoopEvent, (envelope) => coreEvents.push(envelope.event));
+    model.script(held('waiter-abort', say('kept running')), say('survivor reused'));
+
+    loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'keep running' }],
+      attributes: { promptId: 'p_wait', origin: { kind: 'user' } },
+    });
+    await model.hold('waiter-abort').reached();
+    const controller = new AbortController();
+    const abortedWait = loop.waitPrompt('p_wait', 'settled', { signal: controller.signal });
+    expect(internals.promptWaitListeners.size).toBe(1);
+    controller.abort();
+    await expect(abortedWait).rejects.toMatchObject({ name: 'AbortError' });
+    expect(internals.promptWaitListeners.size).toBe(0);
+    expect(loop.promptSnapshot('p_wait')?.state).toBe('running');
+    expect(loop.snapshot().turn?.ending).toBe(false);
+
+    model.hold('waiter-abort').release();
+    await expect(loop.waitPrompt('p_wait', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    expect(internals.prompts.cancel('p_wait')).toBe(false);
+    expect(loop.promptSnapshot('p_wait')?.state).toBe('completed');
+
+    const startingEntered = createControlledPromise<void>();
+    const gate = loop.hooks.onBeforeSubmitPrompt.register('hold-retract', async (hookCtx, next) => {
+      if (hookCtx.promptMessage.id !== 'p_retract') {
+        await next();
+        return;
+      }
+      startingEntered.resolve();
+      await new Promise<void>((resolve) => {
+        if (hookCtx.signal.aborted) resolve();
+        else hookCtx.signal.addEventListener('abort', () => resolve(), { once: true });
+      });
+      await next();
+    });
+    try {
+      const baselineEnds = coreEvents.filter((event) => event.type === 'turn.ended').length;
+      loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'retracted in starting window' }],
+        attributes: { promptId: 'p_retract', origin: { kind: 'user' } },
+      });
+      loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'survivor' }],
+        attributes: { promptId: 'p_survivor', origin: { kind: 'user' } },
+      });
+      await startingEntered;
+      expect(internals.prompts.hasPendingTurns()).toBe(true);
+
+      const raceOutcome = loop.waitPrompt('p_retract', 'launched-or-completed');
+      expect(loop.cancel({ promptId: 'p_retract' })).toBe(true);
+      await expect(loop.waitPrompt('p_retract', 'launched')).resolves.toBeUndefined();
+      await expect(loop.waitPrompt('p_retract', 'settled')).resolves.toEqual({
+        promptId: 'p_retract',
+        state: 'cancelled',
+        result: undefined,
+      });
+      await expect(raceOutcome).resolves.toMatchObject({
+        snapshot: { id: 'p_retract', state: 'cancelled' },
+      });
+
+      const survivorTurn = await loop.waitPrompt('p_survivor', 'launched');
+      expect(survivorTurn?.id).toBe(1);
+      await expect(loop.waitPrompt('p_survivor', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      expect(internals.prompts.hasPendingTurns()).toBe(false);
+
+      const afterCancel = coreEvents.slice(baselineEnds);
+      expect(afterCancel.some((event) => event.type === 'turn.ended' && event.outcome.type === 'aborted')).toBe(false);
+      const records = await agent.persistedWireRecords();
+      expect(records).toContainEqual(expect.objectContaining({ type: 'turn.cancel', turnId: 1, target: 'queued' }));
+      expect(records.filter((record) => record.type === 'turn.prompt').map((record) => [record['promptId'], record['turnId']])).toEqual([
+        ['p_wait', 0],
+        ['p_survivor', 1],
+      ]);
+      expect(model.requests('main').map((request) => request.userTextsSinceReply.at(-1))).toEqual(['keep running', 'survivor']);
+      await agent.expectResumeMatches();
+    } finally {
+      gate.dispose();
+    }
   },
 );
 

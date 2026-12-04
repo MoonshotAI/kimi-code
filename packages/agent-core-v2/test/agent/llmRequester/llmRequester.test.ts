@@ -336,7 +336,7 @@ describe('LLMRequester service migration coverage', () => {
           content: [{ type: 'text', text }],
           attributes: { origin: { kind: 'user' } },
         });
-        expect((await childLoop.promptHandle(id)!.completion).state).toBe('completed');
+        expect((await childLoop.waitPrompt(id, 'settled')).state).toBe('completed');
       };
       provider.expectCacheBreak(
         'the test harness keeps the wire records of every agent in one log, so the subagent restores the main conversation and sends it under its own system prompt',

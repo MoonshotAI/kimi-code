@@ -1917,7 +1917,7 @@ describe('UserPromptSubmit hook during a cancelled turn start', () => {
 
     await agent.rpc.prompt({ promptId: 'second', input: [{ type: 'text', text: 'second' }] });
     await expect(firstLaunch).resolves.toEqual({ turn_id: expect.any(Number) });
-    await expect(loop.promptHandle('second')!.completion).resolves.toMatchObject({ state: 'completed' });
+    await expect(loop.waitPrompt('second', 'settled')).resolves.toMatchObject({ state: 'completed' });
     await loop.settled();
 
     expect(promptSubmitHook).toHaveBeenCalledTimes(3);
@@ -2038,7 +2038,7 @@ describe('turn-boundary external hooks driven by committed core events', () => {
           input: [{ type: 'text', text: 'blocked at gate' }],
           promptId: 'gate-blocked-prompt',
         });
-        await expect(loop.promptHandle('gate-blocked-prompt')!.completion).resolves.toMatchObject({
+        await expect(loop.waitPrompt('gate-blocked-prompt', 'settled')).resolves.toMatchObject({
           state: 'blocked',
         });
       } finally {

@@ -294,15 +294,14 @@ describe('progressive tool disclosure end-to-end', () => {
         role: 'user',
         content: [{ type: 'text', text: 'use the server tool' }],
       });
-      const handle = loop.promptHandle(id)!;
       await waiting;
       expect(model.requests('main')).toHaveLength(0);
       loop.cancel({ promptId: id });
       ready.resolve();
       await agent.restorePersisted();
-      await handle.completion;
+      await loop.waitPrompt(id, 'settled');
 
-      expect(handle.state).toBe('cancelled');
+      expect(loop.promptSnapshot(id)?.state).toBe('cancelled');
       expect(model.requests('main')).toHaveLength(0);
     });
   });

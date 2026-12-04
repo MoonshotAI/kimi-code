@@ -59,7 +59,7 @@ export async function runAgentTurn(
     attributes: { origin: AGENT_RUN_PROMPT_ORIGIN },
   });
   const output = collectRunOutput(target.accessor.get(IEventBus));
-  const turn = await loop.promptHandle(id)?.launched;
+  const turn = await loop.waitPrompt(id, 'launched');
   if (turn === undefined) {
     output.dispose();
     throw new Error2(ErrorCodes.INTERNAL, 'Agent turn could not be started');

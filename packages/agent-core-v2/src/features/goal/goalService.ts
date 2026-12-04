@@ -772,13 +772,12 @@ function launchContinuationTurn(context: GoalOperationContext, goalId: string, s
     content: message.content,
     attributes: { origin: message.origin },
   });
-  const handle = loop.promptHandle(id)!;
   const pending: PendingContinuation = { promptId: id, goalId };
   context.effects.pendingContinuation = pending;
-  void handle.launched.then((launchedTurn) => {
+  void loop.waitPrompt(id, 'launched').then((launchedTurn) => {
     pending.turnId = launchedTurn?.id;
   }).catch(() => undefined);
-  void handle.completion.finally(() => {
+  void loop.waitPrompt(id, 'completed').finally(() => {
     if (pending.turnId !== undefined) context.effects.pendingContinuationGoals.delete(pending.turnId);
     if (context.effects.pendingContinuation === pending) context.effects.pendingContinuation = undefined;
   });

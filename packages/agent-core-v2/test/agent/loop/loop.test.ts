@@ -1514,10 +1514,9 @@ describe('Agent loop', () => {
       input: [{ type: 'text', text: queued }],
       promptId: 'queued-prompt',
     })).resolves.toBeUndefined();
-    const queuedPrompt = agentLoop.promptHandle('queued-prompt');
-    expect(queuedPrompt).toBeDefined();
+    expect(agentLoop.promptSnapshot('queued-prompt')).toBeDefined();
     model.hold('first').release();
-    await expect(queuedPrompt?.completion).resolves.toMatchObject({ state: 'completed' });
+    await expect(agentLoop.waitPrompt('queued-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
     expect(model.requests('main')[1]?.texts('user')).toContain(queued);
     await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: queued });
   });
@@ -2745,9 +2744,9 @@ describe('Agent loop', () => {
       },
     });
     await vi.waitFor(() => {
-      expect(loop.promptHandle('seed-1')).toBeDefined();
+      expect(loop.promptSnapshot('seed-1')).toBeDefined();
     });
-    await expect(loop.promptHandle('seed-1')!.completion).resolves.toMatchObject({
+    await expect(loop.waitPrompt('seed-1', 'settled')).resolves.toMatchObject({
       state: 'completed',
     });
     await loop.settled();
