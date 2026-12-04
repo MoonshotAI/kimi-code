@@ -1048,6 +1048,8 @@ describe('`kimi web` option threading', () => {
       /scoped IPv6 addresses with a zone ID/,
     );
     expect(() => parseAllowedHostArgs(['fe80::1'])).toThrow(/link-local IPv6 addresses/);
+    expect(() => parseAllowedHostArgs(['ff02::1'])).toThrow(/multicast addresses/);
+    expect(() => parseAllowedHostArgs(['224.0.0.1'])).toThrow(/multicast addresses/);
     await expect(
       handleWebCommand(
         { allowedHost: ['dev.example.com:65536'], open: false },
@@ -1070,6 +1072,18 @@ describe('`kimi web` option threading', () => {
         { startServerForeground, openUrl: vi.fn(), stdout, stderr },
       ),
     ).rejects.toThrow(/Invalid allowed host "\[fe80::1\]:8080": link-local IPv6 addresses/);
+    await expect(
+      handleWebCommand(
+        { allowedHost: ['[ff02::1]:8080'], open: false },
+        { startServerForeground, openUrl: vi.fn(), stdout, stderr },
+      ),
+    ).rejects.toThrow(/Invalid allowed host "\[ff02::1\]:8080": multicast addresses/);
+    await expect(
+      handleWebCommand(
+        { allowedHost: ['224.0.0.1'], open: false },
+        { startServerForeground, openUrl: vi.fn(), stdout, stderr },
+      ),
+    ).rejects.toThrow(/Invalid allowed host "224\.0\.0\.1": multicast addresses/);
     await expect(
       handleWebCommand(
         { allowedHost: ['foo|bar.example'], open: false },
@@ -1596,6 +1610,8 @@ describe('accessUrlLines', () => {
       'foo:bar',
       'fe80::1%eth0',
       'fe80::1',
+      'ff02::1',
+      '224.0.0.1',
       'dev.example.com..',
       'dev.example.com..:443',
       'dev..example.com',

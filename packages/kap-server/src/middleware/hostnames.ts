@@ -73,6 +73,20 @@ export function isLinkLocalIPv6(address: string): boolean {
   return first >= 0xfe80 && first <= 0xfebf;
 }
 
+export function isMulticastIP(address: string): boolean {
+  const unscoped = address.split('%')[0] ?? address;
+  const family = net.isIP(unscoped);
+  if (family === 4) {
+    const first = Number(unscoped.split('.')[0]);
+    return first >= 224 && first <= 239;
+  }
+  if (family === 6) {
+    const first = Number.parseInt(unscoped.split(':')[0] ?? '', 16);
+    return first >= 0xff00 && first <= 0xffff;
+  }
+  return false;
+}
+
 function assertValidAllowedHostPort(rawEntry: string, rawPort: string): void {
   if (!/^\d+$/.test(rawPort)) {
     throw new Error(`Invalid allowed host "${rawEntry}": port must be numeric.`);
@@ -128,6 +142,11 @@ export function assertValidAllowedHost(rawEntry: string): void {
   if (isLinkLocalIPv6(name)) {
     throw new Error(
       `Invalid allowed host "${rawEntry}": link-local IPv6 addresses (fe80::/10) require a zone ID and are not supported in browser URLs.`,
+    );
+  }
+  if (isMulticastIP(name)) {
+    throw new Error(
+      `Invalid allowed host "${rawEntry}": multicast addresses (224.0.0.0/4 or ff00::/8) cannot be used as HTTP server destinations.`,
     );
   }
   if (net.isIP(name) === 0) {

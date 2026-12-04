@@ -14,6 +14,7 @@ import {
   isAllowedHost,
   isHostCheckDisabled,
   isLinkLocalIPv6,
+  isMulticastIP,
   parseAllowedHosts,
   stripPort,
 } from '../src/middleware/hostnames';
@@ -69,6 +70,12 @@ describe('assertValidAllowedHost', () => {
       '2001:db8::fe80:1',
       '::fe80:1',
       'fec0::1',
+      '223.255.255.255',
+      '240.0.0.1',
+      'fe00::1',
+      '::ff02:1',
+      '224.example.com',
+      'ff02.example.com',
     ]) {
       expect(() => assertValidAllowedHost(entry)).not.toThrow();
     }
@@ -102,6 +109,50 @@ describe('assertValidAllowedHost', () => {
     ]) {
       expect(() => assertValidAllowedHost(entry)).toThrow(/link-local IPv6 addresses/);
       expect(() => createHostCheck({ extra: [entry] })).toThrow(/link-local IPv6 addresses/);
+    }
+  });
+
+  it('identifies IPv4 and IPv6 multicast literals without matching hostnames or unicast IPs', () => {
+    for (const address of [
+      '224.0.0.1',
+      '239.255.255.255',
+      'ff02::1',
+      'FF00::abcd',
+      'ffff:ffff::1',
+      'ff02::1%eth0',
+    ]) {
+      expect(isMulticastIP(address)).toBe(true);
+    }
+    for (const address of [
+      '223.255.255.255',
+      '240.0.0.1',
+      '192.168.1.1',
+      'fe00::1',
+      'fe80::1',
+      '::ff02:1',
+      '::1',
+      '224.example.com',
+      'ff02.example.com',
+      '',
+    ]) {
+      expect(isMulticastIP(address)).toBe(false);
+    }
+  });
+
+  it('rejects multicast allowed hosts that cannot be HTTP server destinations', () => {
+    for (const entry of [
+      '224.0.0.1',
+      '224.0.0.1:8080',
+      '239.255.255.255',
+      'ff02::1',
+      '[ff02::1]',
+      '[ff02::1]:8080',
+      'FF02::abcd',
+      'ff00::1',
+      'ff05::1:3',
+    ]) {
+      expect(() => assertValidAllowedHost(entry)).toThrow(/multicast addresses/);
+      expect(() => createHostCheck({ extra: [entry] })).toThrow(/multicast addresses/);
     }
   });
 

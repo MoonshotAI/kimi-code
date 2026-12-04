@@ -8,6 +8,7 @@ export {
   assertValidAllowedHost,
   canonicalHostname,
   isLinkLocalIPv6,
+  isMulticastIP,
 } from './middleware/hostnames';
 export {
   loadOrCreateServerToken,
