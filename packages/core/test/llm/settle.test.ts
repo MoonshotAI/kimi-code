@@ -324,8 +324,8 @@ describe('tool argument settlement', () => {
     }
   });
 
-  it('keeps empty, blank, and omitted arguments as emitted without argumentsError', async () => {
-    for (const args of [null, '', '   ']) {
+  it('keeps empty and omitted arguments as emitted without argumentsError', async () => {
+    for (const args of [null, '']) {
       const generated = await runGenerate(fakeProtocol({
         chunks: [
           { tool: { type: 'function', id: 'call-noop', name: 'noop', arguments: args } },
@@ -359,6 +359,7 @@ describe('tool argument settlement', () => {
     ['42', 'Tool arguments must be a JSON object.'],
     ['"text"', 'Tool arguments must be a JSON object.'],
     ['true', 'Tool arguments must be a JSON object.'],
+    ['   ', 'Tool arguments are not valid JSON:'],
     ['{"city":', 'Tool arguments are not valid JSON:'],
   ])('normalizes non-object arguments %s into an empty object with argumentsError', async (args, reason) => {
     for (const stream of [true, false]) {

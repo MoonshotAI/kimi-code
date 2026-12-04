@@ -314,7 +314,12 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
   }
 
   private finalContent(event: ToolExecutionEvent<any, any, any>): string {
-    return event.handler.snapshot().error?.reason ?? '';
+    const snapshot = event.handler.snapshot();
+    const content = snapshot.result?.content;
+    if (content !== undefined && content.every((part) => part.type === 'text')) {
+      return content.map((part) => part.type === 'text' ? part.text : '').join('');
+    }
+    return snapshot.error?.reason ?? '';
   }
 
   private track(event: ToolExecutionEvent<any, any, any>, outcome: 'success' | 'failed' | 'aborted'): void {

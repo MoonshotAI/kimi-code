@@ -7,7 +7,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 export function normalizeCompletedToolCall(call: ToolCall): ToolCall {
   const raw = call.arguments;
-  if (raw === null || raw.trim() === '') return call;
+  if (raw === null || raw === '') return call;
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw) as unknown;

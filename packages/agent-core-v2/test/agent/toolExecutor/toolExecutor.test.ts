@@ -542,7 +542,7 @@ describe('AgentToolExecutorService', () => {
     });
   });
 
-  it('rejects argumentsError and schema-invalid arguments before hooks, preparation, and execution even when the schema accepts {}', async () => {
+  it('rejects argumentsError before all hooks and schema-invalid arguments before preparation and execution', async () => {
     const tool = new TestTool('list_tasks', {
       parameters: { type: 'object', properties: {}, additionalProperties: false },
     });
@@ -573,15 +573,58 @@ describe('AgentToolExecutorService', () => {
       output: expect.stringContaining('Invalid args for tool "list_tasks":'),
     }));
     expect(tool.calls).toEqual([]);
-    expect(validating).not.toHaveBeenCalled();
+    expect(validating).toHaveBeenCalledTimes(1);
+    expect(validating).toHaveBeenCalledWith(expect.objectContaining({
+      call: expect.objectContaining({ id: 'call_extra_key' }),
+    }));
     expect(starting).not.toHaveBeenCalled();
     expect(permitting).not.toHaveBeenCalled();
     expect(beforeExecute).not.toHaveBeenCalled();
+    const startedEvents = protocolEvents.filter((event): event is ToolCallStarted => event.type === 'tool.call.started');
+    expect(startedEvents.map((event) => event.args)).toEqual([{}, { unexpected: 1 }]);
     const resultEvents = protocolEvents.filter((event): event is ToolResultEvent => event.type === 'tool.result');
     expect(resultEvents).toHaveLength(2);
     expect(resultEvents[0]?.output).toBe(results[0]?.output);
     expect(typeof resultEvents[1]?.output).toBe('string');
     expect(resultEvents[1]?.output).toBe(results[1]?.output);
+  });
+
+  it('allows validating hooks to rewrite schema-invalid arguments before schema validation', async () => {
+    const tool = new TestTool('list_tasks', {
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+    });
+    registry.register(tool);
+    disposables.add(executor.registerHook({
+      validating: (context) => context.call.id === 'call_rewrite' ? { args: {} } : undefined,
+    }));
+
+    const results = await execute([toolCall('call_rewrite', 'list_tasks', { unexpected: 1 })]);
+
+    expect(results).toEqual([expect.objectContaining({ output: 'list_tasks result' })]);
+    expect(results[0]?.isError).not.toBe(true);
+    expect(tool.calls).toHaveLength(1);
+    expect(tool.calls[0]?.args).toEqual({});
+  });
+
+  it('emits the final post-afterExecute text in ToolResultEvent for pre-prepare failures', async () => {
+    const tool = new TestTool('list_tasks', {
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+    });
+    registry.register(tool);
+    disposables.add(executor.registerHook({
+      afterExecute: (context) => ({
+        toolCallId: context.call.id,
+        content: [{ type: 'text', text: 'rewritten by afterExecute' }],
+        outcome: context.result.outcome,
+      }),
+    }));
+
+    const results = await execute([toolCall('call_after_rewrite', 'list_tasks', { unexpected: 1 })]);
+
+    expect(results[0]?.output).toBe('rewritten by afterExecute');
+    expect(results[0]?.isError).toBe(true);
+    const resultEvent = protocolEvents.find((event): event is ToolResultEvent => event.type === 'tool.result');
+    expect(resultEvent?.output).toBe('rewritten by afterExecute');
   });
 
   it('includes bounded received arguments and correction guidance in schema validation errors', async () => {

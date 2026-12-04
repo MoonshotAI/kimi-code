@@ -194,6 +194,7 @@ class CallControl<TContext> {
   private currentPhase: ToolPhase = 'resolve';
   private currentArgs: unknown;
   private outcome: ToolOutcome | undefined;
+  private settledResult: ToolResult | undefined;
   private structured: Record<string, unknown> = {};
   private stopping: ((reason: unknown) => void) | undefined;
   private responseSettled = false;
@@ -312,6 +313,7 @@ class CallControl<TContext> {
       result = this.errorResult(error, [{ type: 'text', text: error.reason }]);
     }
     this.change(() => {
+      this.settledResult = result;
       this.remember(result.outcome);
       this.total.end();
       this.execution?.end();
@@ -325,6 +327,7 @@ class CallControl<TContext> {
       const tool = this.host.resolveTool(this.call.name);
       this.enter('parse');
       if (this.call.argumentsError !== undefined) {
+        this.setArgs({});
         throw new ToolStop(rejected(
           'parse',
           invalidToolArgsMessage(this.call.name, this.call.argumentsError),
@@ -346,7 +349,6 @@ class CallControl<TContext> {
       if (tool === undefined) {
         throw new ToolStop(rejected('resolve', `Tool "${this.call.name}" not found`, undefined, 'resolve'));
       }
-      this.validateArgs(tool);
       const validating = this.decide('validate', (ctx) => this.host.hook?.validating?.(ctx));
       if (isPromiseLike(validating)) await validating;
       const synthetic = await this.prepare(tool);
@@ -638,6 +640,7 @@ class CallControl<TContext> {
       detached: this.detachedAck !== undefined,
       fields: this.fields(),
       prepared: this.hasPrepared ? this.prepared : undefined,
+      ...(this.settledResult === undefined ? {} : { result: this.settledResult }),
       error,
       stopReason,
       outputError,
