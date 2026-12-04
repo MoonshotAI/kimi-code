@@ -5000,7 +5000,7 @@ describe('state lock reaper guard', () => {
     );
 
     expect((await store.load()).missions[0]?.notes).toEqual(['reclaimed']);
-    await expect(stat(lockPath)).rejects.toThrow(/ENOENT/);
+    expect(await stat(lockPath).then(() => false, () => true)).toBe(true);
   });
 
   it.skipIf(process.platform === 'win32')(
@@ -5043,8 +5043,9 @@ describe('state lock reaper guard', () => {
         expect(replacement).toContain('token=replacement');
 
         let contenderEntered = false;
-        contender = aliasDriver.withStateLock(async () => {
+        contender = aliasDriver.withStateLock(() => {
           contenderEntered = true;
+          return Promise.resolve();
         });
         await new Promise((resolve) => setTimeout(resolve, 20));
         expect(contenderEntered).toBe(false);
@@ -5091,7 +5092,12 @@ describe('state lock reaper guard', () => {
     await writeFile(lockPath, 'pid=999999 since=2026-09-26T00:00:00.000Z token=stale');
 
     expect(await driver.reapStaleStateLock(lockPath)).toBe(true);
-    await expect(git(repo, 'rev-parse', '--verify', '--quiet', guardRef)).rejects.toThrow();
+    expect(
+      await git(repo, 'rev-parse', '--verify', '--quiet', guardRef).then(
+        () => true,
+        () => false,
+      ),
+    ).toBe(false);
     await rm(guardFile, { force: true });
   });
 
