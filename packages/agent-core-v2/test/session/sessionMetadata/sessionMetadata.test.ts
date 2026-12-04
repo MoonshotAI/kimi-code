@@ -186,6 +186,22 @@ describe('SessionMetadata', () => {
     await drainSessionMetadataWrites();
   });
 
+  it('keeps the drain settled when a pending metadata write fails', async () => {
+    const store = ix.get(IAtomicDocumentStore);
+    const reached = deferred();
+    const release = deferred();
+    jest.spyOn(store, 'set').mockImplementation(async () => {
+      reached.resolve();
+      await release.promise;
+      throw new Error('disk full');
+    });
+    ix.get(ISessionMetadata);
+    await reached;
+    const drained = drainSessionMetadataWrites();
+    release.resolve();
+    await expect(drained).resolves.toBeUndefined();
+  });
+
   it('exposes the live effective cwd while preserving explicit and remote bindings', async () => {
     const sessionProjectInfo: Record<string, string> = { wd_test: '/old' };
     ix.stub(ISessionProjectInfo, {
