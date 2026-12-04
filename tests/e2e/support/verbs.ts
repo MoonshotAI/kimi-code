@@ -85,6 +85,11 @@ const NO_ADD_DIR = {
 };
 const ONLY_THE_DOCK_HAS_WORK_PILLS = 'Only Desktop and Web show background task pills above the message input; the terminal UI lists tasks elsewhere and an ACP editor draws its own input.';
 const ONLY_DESKTOP_HAS_A_BROWSER = 'Only the Desktop app has a built-in browser that agents control, and only its settings have a Browser page that turns that control off.';
+const SERVER_STOPS_APART_ONLY_ON_THE_WEB = {
+  tui: 'The terminal UI runs the engine in its own process; stopping it closes the conversation too.',
+  acp: 'An ACP editor starts the agent over stdio; stopping the agent closes the connection the editor sends prompts over.',
+  desktop: 'Desktop runs its server inside the app, so the server stops only when the app quits; restart() covers that.',
+};
 const PROVIDERS_IN_SETTINGS = {
   tui: 'The terminal UI adds a provider only from a catalog, its built-in list of known providers or an api.json registry; it has no form where the user types the address and the models of a provider.',
   acp: 'An ACP editor only picks among the models the agent offers; ACP has no request that adds or deletes a provider.',
@@ -165,6 +170,9 @@ export const VERBS = {
   addProvider: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: false },
   deleteProvider: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: false },
   sendWithoutModel: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: true },
+  stopServer: { on: ['web'], absentBecause: SERVER_STOPS_APART_ONLY_ON_THE_WEB, checksInterface: false },
+  startServer: { on: ['web'], absentBecause: SERVER_STOPS_APART_ONLY_ON_THE_WEB, checksInterface: false },
+  sendWithoutServer: { on: ['web'], absentBecause: SERVER_STOPS_APART_ONLY_ON_THE_WEB, checksInterface: true },
 } as const satisfies Readonly<Record<string, VerbSpec>>;
 
 export type Verb = keyof typeof VERBS;
@@ -440,6 +448,9 @@ interface VerbSignatures {
   addProvider(provider: CustomProvider): Promise<void>;
   deleteProvider(name: string): Promise<void>;
   sendWithoutModel(text: string): Promise<void>;
+  stopServer(): Promise<void>;
+  startServer(): Promise<void>;
+  sendWithoutServer(text: string): Promise<void>;
 }
 
 export type Actions = { readonly [Name in Verb]: VerbSignatures[Name] };

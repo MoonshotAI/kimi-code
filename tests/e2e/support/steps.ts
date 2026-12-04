@@ -112,6 +112,9 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   addProvider: (provider) => `用户在设置里添加 OpenAI 兼容的自定义服务商${quote(provider.name)}`,
   deleteProvider: (name) => `用户在设置里删除服务商${quote(name)}`,
   sendWithoutModel: (text) => `用户发送${quote(text)}，产品先要求选择模型、什么也没发`,
+  stopServer: () => '用户在终端里按 Ctrl+C 停掉 kimi web，页面开着不关',
+  startServer: () => '用户在终端里用同一个端口重新启动 kimi web，页面不刷新，自己连回来',
+  sendWithoutServer: (text) => `用户发送${quote(text)}，提示连不上服务，消息没有发出、文字回到输入框`,
 };
 
 export const DISK_TITLES = {

@@ -297,6 +297,24 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().idle();
   }
 
+  protected sendUnanswered(text: string): Promise<void> {
+    return this.window().sendWithoutServer(text);
+  }
+
+  protected watchReconnect(): () => boolean {
+    const page = this.page;
+    if (page === undefined) throw new Error(`The ${this.name} page is not ready.`);
+    let answered = false;
+    const listen = (socket: { on(event: 'framereceived', handler: () => void): unknown }): void => {
+      socket.on('framereceived', () => {
+        answered = true;
+        page.off('websocket', listen);
+      });
+    };
+    page.on('websocket', listen);
+    return () => answered;
+  }
+
   protected resizeWindow(viewport: { readonly width: number; readonly height: number }): Promise<void> {
     return this.window().resize(viewport);
   }

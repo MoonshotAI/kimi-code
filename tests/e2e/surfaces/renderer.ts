@@ -183,6 +183,8 @@ const SAVE_PROVIDER = 'Save';
 const DELETE_PROVIDER = 'Delete provider';
 const DELETE_PROVIDER_YES = 'Delete';
 const PICK_MODEL_DIALOG = 'Choose a model';
+const CANNOT_CONNECT = 'Cannot connect';
+const NO_SERVICE = 'No response from the Kimi Code service.';
 const CANCEL = 'Cancel';
 
 export type MenuPage = () => Promise<Page>;
@@ -1467,6 +1469,29 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if (after !== before) {
       throw new Error(`sendWithoutModel() saw the conversation grow from ${before} to ${after} entries although the product asked for a model.\n${await this.describe()}`);
     }
+  }
+
+  async sendWithoutServer(text: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`sendWithoutServer() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('sendWithoutServer()');
+    const before = await this.conversationSize();
+    const failures = this.notices(CANNOT_CONNECT).filter({ hasText: NO_SERVICE });
+    const earlier = await failures.count();
+    await this.typeMessage('sendWithoutServer()', text);
+    await this.pressSend();
+    const outcome = await this.wait(`a ${JSON.stringify(CANNOT_CONNECT)} notice instead of ${JSON.stringify(text)} going out`, async () => {
+      if ((await failures.count()) > earlier) return 'refused';
+      if ((await this.messageAfter(before, text)) === undefined) return undefined;
+      return (await this.conversationSize()) > before + 1 ? 'sent' : undefined;
+    });
+    if (outcome === 'sent') {
+      throw new Error(`sendWithoutServer() expected the product to say it cannot connect, but it sent ${JSON.stringify(text)} and the turn went on.\n${await this.describe()}`);
+    }
+    await this.wait(`${JSON.stringify(text)} to leave the conversation and come back to the message input`, async () =>
+      (await this.conversationSize()) === before && (await this.composerText()) === text && (await this.idle()) ? true : undefined,
+    );
   }
 
   private async openSettings(verb: string, tab: string): Promise<Locator> {
