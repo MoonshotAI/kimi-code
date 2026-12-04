@@ -1,6 +1,4 @@
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 
 import { isToolSelectAnnouncementDisclosure, LOADABLE_TOOLS_VARIANT } from './dynamicTools';
@@ -26,11 +24,3 @@ export class AgentToolSelectAnnouncementsService extends Service implements IAge
     );
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentToolSelectAnnouncementsService,
-  AgentToolSelectAnnouncementsService,
-  ScopeActivation.OnScopeCreated,
-  'toolSelect',
-);

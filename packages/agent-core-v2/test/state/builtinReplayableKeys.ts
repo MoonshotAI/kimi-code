@@ -16,7 +16,7 @@ import { changeNotifierSnapshotKey } from '#/agent/changeNotifier/changeNotifier
 import { environmentBindingKey } from '#/agent/environmentBinding/environmentBindingOps';
 import { workdirMoveStateKey } from '#/features/worktree/agent/workdirMoveOps';
 import { taskKey } from '#/agent/task/taskOps';
-import { toolSelectKey } from '#/agent/toolSelect/toolSelectOps';
+import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { userToolKey } from '#/agent/userTool/userToolOps';
 import { fileHistoryKey } from '#/features/fileHistory/fileHistoryOps';
 import { planKey } from '#/features/plan/planOps';

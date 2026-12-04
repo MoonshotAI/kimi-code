@@ -80,8 +80,8 @@
 //   token_counting.rebased             (none)                                                     src/features/tokenCounting/agent/tokenCountingOps.ts
 //   token_counting.truncated           (none)                                                     src/features/tokenCounting/agent/tokenCountingOps.ts
 //   token_counting.turn_recorded       (none)                                                     src/features/tokenCounting/agent/tokenCountingOps.ts
-//   tool_select.initialized            toolSelect                                                 src/agent/toolSelect/toolSelectOps.ts
-//   tool_select.tools_changed          toolSelect                                                 src/agent/toolSelect/toolSelectOps.ts
+//   tool_select.initialized            toolSelect                                                 src/features/toolSelect/toolSelectOps.ts
+//   tool_select.tools_changed          toolSelect                                                 src/features/toolSelect/toolSelectOps.ts
 //   tools.register_user_tool           userTool                                                   src/agent/userTool/userToolOps.ts
 //   tools.reset_active_tools           (none)                                                     src/agent/profile/profileOps.ts
 //   tools.set_active_tools             (none)                                                     src/agent/profile/profileOps.ts
@@ -836,7 +836,7 @@ interface TokenCountingTurnRecordedPayload {
 
 /**
  * states: toolSelect
- * owner: src/agent/toolSelect/toolSelectOps.ts
+ * owner: src/features/toolSelect/toolSelectOps.ts
  */
 interface ToolSelectInitializedPayload {
   _name: 'tool_select.initialized';
@@ -846,7 +846,7 @@ interface ToolSelectInitializedPayload {
 
 /**
  * states: toolSelect
- * owner: src/agent/toolSelect/toolSelectOps.ts
+ * owner: src/features/toolSelect/toolSelectOps.ts
  */
 interface ToolSelectToolsChangedPayload {
   _name: 'tool_select.tools_changed';

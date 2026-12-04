@@ -1,9 +1,8 @@
 import { toInputJsonSchema } from '#/tool/input-schema';
 import type { ToolExecution } from '#/tool/toolContract';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
-import { DYNAMIC_TOOL_SCHEMA_VARIANT } from '#/agent/toolSelect/dynamicTools';
-import { IAgentToolSelectService, SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
+import { DYNAMIC_TOOL_SCHEMA_VARIANT } from '#/features/toolSelect/dynamicTools';
+import { IAgentToolSelectService, SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 
 import {
   ISelectToolsTool,
@@ -124,5 +123,3 @@ export class SelectToolsTool implements ISelectToolsTool {
     };
   }
 }
-
-registerAgentToolService(ISelectToolsTool, SelectToolsTool, { name: SELECT_TOOLS_TOOL_NAME, domain: 'toolSelect' });

@@ -27,7 +27,7 @@ import {
 } from '#/agent/loop/loop';
 import { createToolSelectResolver } from '#/agent/loop/toolSelectPolicy';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
-import { StubEffectiveProfileReader, stubToolExecutor, stubWire } from '../loop/stubs';
+import { StubEffectiveProfileReader, stubToolExecutor, stubWire } from '../../agent/loop/stubs';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -37,27 +37,27 @@ import type {
   ToolExecution,
 } from '#/tool/toolContract';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { executeLegacyTool, type LegacyExecutionResult } from '../toolExecutor/execute';
+import { executeLegacyTool, type LegacyExecutionResult } from '../../agent/toolExecutor/execute';
 import { AgentToolExecutorService } from '#/agent/toolExecutor/toolExecutorService';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { memoryOutputStore } from '#/tool/executor';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
-import { DYNAMIC_TOOL_SCHEMA_VARIANT, LOADABLE_TOOLS_VARIANT } from '#/agent/toolSelect/dynamicTools';
+import { DYNAMIC_TOOL_SCHEMA_VARIANT, LOADABLE_TOOLS_VARIANT } from '#/features/toolSelect/dynamicTools';
 import {
   IAgentToolSelectService,
   SELECT_TOOLS_TOOL_NAME,
   type ToolSelectAnnouncement,
-} from '#/agent/toolSelect/toolSelect';
-import { IAgentToolSelectAnnouncementsService } from '#/agent/toolSelect/toolSelectAnnouncements';
-import { AgentToolSelectAnnouncementsService } from '#/agent/toolSelect/toolSelectAnnouncementsService';
-import { AgentToolSelectService } from '#/agent/toolSelect/toolSelectService';
+} from '#/features/toolSelect/toolSelect';
+import { IAgentToolSelectAnnouncementsService } from '#/features/toolSelect/toolSelectAnnouncements';
+import { AgentToolSelectAnnouncementsService } from '#/features/toolSelect/toolSelectAnnouncementsService';
+import { AgentToolSelectService } from '#/features/toolSelect/toolSelectService';
 import {
   ToolSelectInitialized,
   ToolSelectToolsChanged,
   toolSelectKey,
-} from '#/agent/toolSelect/toolSelectOps';
-import { SelectToolsTool } from '#/agent/tools/select-tools/selectToolsTool';
+} from '#/features/toolSelect/toolSelectOps';
+import { SelectToolsTool } from '#/features/toolSelect/tools/select-tools/selectToolsTool';
 import { kimiOpenAIProtocol } from '@moonshot-ai/core/llm/builtin/provider/kimi/protocol';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IWireService } from '#/wire/wire';
@@ -69,7 +69,7 @@ import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { recordingTelemetry } from '../../app/telemetry/stubs';
 import { registerStateServices } from '../../state/stubs';
-import { registerToolResultTruncationServices } from '../toolResultTruncation/stubs';
+import { registerToolResultTruncationServices } from '../../agent/toolResultTruncation/stubs';
 
 function toolsOf(message: Message | undefined) {
   return message?.role === 'system' ? message.tools : undefined;

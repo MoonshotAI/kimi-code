@@ -9,9 +9,9 @@ import {
   LOADABLE_TOOLS_VARIANT,
   renderLoadableToolsAnnouncement,
   shapeUnsupportedDynamicToolContext,
-} from '#/agent/toolSelect/dynamicTools';
+} from '#/features/toolSelect/dynamicTools';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import type { ToolSelectTool } from '#/agent/toolSelect/toolSelectOps';
+import type { ToolSelectTool } from '#/features/toolSelect/toolSelectOps';
 
 function tool(name: string, origin: ToolSelectTool['origin'] = 'runtime'): ToolSelectTool {
   return {

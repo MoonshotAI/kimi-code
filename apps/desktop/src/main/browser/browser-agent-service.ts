@@ -12,7 +12,7 @@ import { IAgentToolExecutorService } from '@moonshot-ai/agent-core-v2/agent/tool
 import { legacyDidExecuteContext, legacyRejectedResult, type LegacyAfterContext } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/legacyHooks';
 import type { ToolDidExecuteContext } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolHooks';
 import { IAgentToolRegistryService } from '@moonshot-ai/agent-core-v2/agent/toolRegistry/toolRegistry';
-import { IAgentToolSelectService } from '@moonshot-ai/agent-core-v2/agent/toolSelect/toolSelect';
+import { IAgentToolSelectService } from '@moonshot-ai/agent-core-v2/features/toolSelect/toolSelect';
 import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
 import { IEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
 import { MCP_SECTION, type McpSection } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configSection';

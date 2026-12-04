@@ -1,6 +1,4 @@
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { abortable } from '#/_base/utils/abort';
 import {
   TOOL_LIFECYCLE_PART_KIND,
@@ -906,11 +904,3 @@ function inactiveLoadedToolOutput(name: string): string {
     'Ask the user to enable it before calling it again.'
   );
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentToolSelectService,
-  AgentToolSelectService,
-  ScopeActivation.OnScopeCreated,
-  'toolSelect',
-);

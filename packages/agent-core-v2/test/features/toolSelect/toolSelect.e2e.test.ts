@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type TestContext } from 'vitest';
-import { appendContext } from '../contextMemory/stubs';
+import { appendContext } from '../../agent/contextMemory/stubs';
 import { createControlledPromise } from '@antfu/utils';
 import { call, say } from '@moonshot-ai/testkit/model';
 
@@ -10,17 +10,17 @@ import type { ExecutableTool, ToolExecution } from '#/tool/toolContract';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IAgentToolSelectService } from '#/agent/toolSelect/toolSelect';
-import { IAgentToolSelectAnnouncementsService } from '#/agent/toolSelect/toolSelectAnnouncements';
-import { isToolSelectAnnouncementDisclosure, LOADABLE_TOOLS_VARIANT } from '#/agent/toolSelect/dynamicTools';
-import { toolSelectKey } from '#/agent/toolSelect/toolSelectOps';
+import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
+import { IAgentToolSelectAnnouncementsService } from '#/features/toolSelect/toolSelectAnnouncements';
+import { isToolSelectAnnouncementDisclosure, LOADABLE_TOOLS_VARIANT } from '#/features/toolSelect/dynamicTools';
+import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { McpOAuthService } from '#/mcpCore/oauth/service';
 import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
 import { IConfigService } from '#/app/config/config';
 import { MCP_SECTION } from '#/app/mcpConfig/configSection';
-import '#/agent/tools/select-tools/selectToolsTool';
+import '#/features/toolSelect/tools/select-tools/selectToolsTool';
 
 import {
   createTestAgent,
