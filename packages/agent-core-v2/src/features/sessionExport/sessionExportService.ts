@@ -1,6 +1,4 @@
 import { join, relative, resolve } from 'pathe';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import type { ISessionScopeHandle } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { resolveGlobalLogPath } from '#/_base/log/logConfig';
@@ -446,11 +444,3 @@ async function openOptionalZipSource(
     throw error;
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  ISessionExportService,
-  SessionExportService,
-  ScopeActivation.OnScopeCreated,
-  'sessionExport',
-);

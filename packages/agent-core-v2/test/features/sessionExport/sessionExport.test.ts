@@ -33,16 +33,16 @@ import type { ServiceIdentifier, ServicesAccessor } from '#/_base/di/instantiati
 import { ILogService, type ILogService as LogService } from '#/_base/log/log';
 import { IWireService } from '#/wire/wire';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { openZipSource, type ZipSource } from '#/app/sessionExport/file-source';
+import { openZipSource, type ZipSource } from '#/features/sessionExport/file-source';
 import {
   type ExportSessionManifest,
   ISessionExportService,
-} from '#/app/sessionExport/sessionExport';
+} from '#/features/sessionExport/sessionExport';
 import {
   exportSessionDirectory,
   SessionExportService,
-} from '#/app/sessionExport/sessionExportService';
-import { writeExportZip } from '#/app/sessionExport/zip';
+} from '#/features/sessionExport/sessionExportService';
+import { writeExportZip } from '#/features/sessionExport/zip';
 import { ISessionIndex, type SessionSummary } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager, type UnguardedSessionLifecycle } from '#/app/sessionManager/sessionManager';
 import { ISessionLifecycleService } from '#/project/sessionLifecycle/sessionLifecycle';
@@ -51,7 +51,7 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { ISessionMetadata, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 
-import { stubBootstrap } from '../bootstrap/stubs';
+import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { stubLog } from '../../_base/log/stubs';
 import { stubAgentWire } from '../../wire/stubs';
 import { stubAgentContext } from '../../agent/agentContext/stubs';
