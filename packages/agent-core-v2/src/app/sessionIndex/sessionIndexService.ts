@@ -936,9 +936,10 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
   private workspaceIdFromSessionDir(sessionDir: string): string | undefined {
     const root = this.storage.pathFor(this.sessionsScope, '');
     if (root === undefined) return undefined;
-    const prefix = root.endsWith('/') ? root : `${root}/`;
-    if (!sessionDir.startsWith(prefix)) return undefined;
-    const rest = sessionDir.slice(prefix.length);
+    const prefix = `${root.replaceAll('\\', '/').replace(/\/+$/, '')}/`;
+    const normalized = sessionDir.replaceAll('\\', '/');
+    if (!normalized.startsWith(prefix)) return undefined;
+    const rest = normalized.slice(prefix.length);
     const slash = rest.indexOf('/');
     if (slash <= 0) return undefined;
     return rest.slice(0, slash);
