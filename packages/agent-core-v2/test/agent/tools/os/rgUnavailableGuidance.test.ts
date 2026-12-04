@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
 import type { IHostFileSystem, HostFileStat } from '#/os/interface/hostFileSystem';
@@ -120,18 +120,9 @@ function outputOf(result: ExecutableToolResult): string {
 }
 
 describe('rg-unavailable guidance', () => {
-  let savedHome: string | undefined;
   beforeEach(() => {
     ensureRgPathMock.mockReset();
-    savedHome = process.env['KIMI_CODE_HOME'];
-    process.env['KIMI_CODE_HOME'] = '/kimi-home-test';
-  });
-  afterEach(() => {
-    if (savedHome === undefined) {
-      delete process.env['KIMI_CODE_HOME'];
-    } else {
-      process.env['KIMI_CODE_HOME'] = savedHome;
-    }
+    vi.stubEnv('KIMI_CODE_HOME', '/kimi-home-test');
   });
 
   for (const { name, execute } of TOOLS) {

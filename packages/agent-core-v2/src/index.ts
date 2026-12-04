@@ -741,7 +741,6 @@ export {
 export type { DaemonFileRef, MediaKind } from '#/agent/media/mediaRef';
 export * from '#/agent/media/sessionMediaStore';
 import '#/agent/media/sessionMediaStoreService';
-export * from '#/agent/media/kimiFileUrl';
 export * from '#/agent/media/videoUpload';
 export * from '#/agent/media/mediaResolver';
 export * from '#/agent/media/mediaResolverService';

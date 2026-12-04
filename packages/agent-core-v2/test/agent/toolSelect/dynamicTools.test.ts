@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   collectCurrentDynamicTools,
-  collectLoadedDynamicToolNames,
+  collectLoadedDynamicTools,
   foldAnnouncedToolNames,
   isDynamicToolSchemaMessage,
   isLoadableToolsAnnouncement,
@@ -220,7 +220,7 @@ describe('predicates and ledger scan', () => {
 
   it('separates ordered history folding from current execution validation', () => {
     const history = [schemaMessage(['a', 'b']), userMessage('x'), schemaMessage(['b', 'c'])];
-    expect([...collectLoadedDynamicToolNames(history)].toSorted()).toEqual(['a', 'b', 'c']);
+    expect([...collectLoadedDynamicTools(history).keys()].toSorted()).toEqual(['a', 'b', 'c']);
     expect([...collectCurrentDynamicTools(history, [tool('a'), tool('b'), tool('c')]).keys()].toSorted())
       .toEqual(['a', 'b', 'c']);
     expect([...collectCurrentDynamicTools(history, [
@@ -238,6 +238,6 @@ describe('predicates and ledger scan', () => {
       schemaMessage(['b']),
       deltaAnnouncement([a], [b], 2),
     ];
-    expect(collectLoadedDynamicToolNames(aba).size).toBe(0);
+    expect(collectLoadedDynamicTools(aba).size).toBe(0);
   });
 });
