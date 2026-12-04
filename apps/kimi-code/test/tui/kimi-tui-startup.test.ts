@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 import {
@@ -19,7 +19,7 @@ import { fetchOpenPlatformModels } from '@moonshot-ai/kimi-code-oauth';
 import type { MigrationPlan } from '@moonshot-ai/migration-legacy';
 import type { Component, Focusable, ProgramStatus } from '@moonshot-ai/pi-tui';
 import { useKimiServices } from '@moonshot-ai/testkit/vitest';
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { BannerProvider } from '#/tui/banner/banner-provider';
 import { readBannerDisplayState } from '#/tui/banner/state';
@@ -5769,9 +5769,9 @@ describe('KimiTUI work location', () => {
       listWorktrees.mockImplementation(async (cwd: string): Promise<WorktreeListing> => ({
         repoRoot: project,
         currentCheckoutRoot:
-          cwd === managed || cwd.startsWith(`${managed}/`)
+          cwd === managed || cwd.startsWith(`${managed}${sep}`)
             ? managed
-            : cwd === external || cwd.startsWith(`${external}/`)
+            : cwd === external || cwd.startsWith(`${external}${sep}`)
               ? external
               : project,
         bare: false,
@@ -7122,6 +7122,14 @@ describe('KimiTUI work location', () => {
 });
 
 describe('OSC 7577 program resume lifecycle', () => {
+  beforeEach(() => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { configurable: true, value: 'linux' });
+    onTestFinished(() => {
+      Object.defineProperty(process, 'platform', platform);
+    });
+  });
+
   const TEST_OSC_TOKEN = 'tui-osc-token';
 
   type Osc7577Event =

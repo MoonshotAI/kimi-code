@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { slashPathOf } from "@moonshot-ai/testkit/fixtures";
 
 import {
   createKimiHarness,
@@ -477,7 +478,7 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
         transport: "http",
         url: "https://example.test/mcp",
         source: "global",
-        origin: join(rig.homeDir, "mcp.json"),
+        origin: slashPathOf(join(rig.homeDir, "mcp.json")),
         mutable: true,
       },
     ]);

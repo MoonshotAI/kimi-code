@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 import { visibleWidth, type Component, type Focusable, type TUI } from '@moonshot-ai/pi-tui';
@@ -252,8 +253,8 @@ describe('promptFeedbackAttachment', () => {
     expect(rendered).toContain('Choose what to include with your feedback');
     expect(rendered).toContain('session ID, request ID, model, CLI version, OS, and shell');
     expect(rendered).toContain('3 session files · showing 1–3');
-    expect(rendered).toContain('  /tmp/sessions/ses-42/agents/main/wire.jsonl');
-    expect(rendered).toContain('  /tmp/sessions/ses-42/state.json');
+    expect(rendered).toContain(`  ${join('/tmp/sessions/ses-42', 'agents/main/wire.jsonl')}`);
+    expect(rendered).toContain(`  ${join('/tmp/sessions/ses-42', 'state.json')}`);
     expect(rendered).toContain('application log, which may mention other sessions');
     expect(rendered).not.toContain('manifest.json');
     expect(rendered).toContain('Secrets, dependencies,');
@@ -282,21 +283,21 @@ describe('promptFeedbackAttachment', () => {
     expect(mounted).toBeDefined();
     const dialog = mounted as Component & Focusable & { handleInput: (data: string) => void };
     const collapsed = strip(dialog.render(100).join('\n'));
-    expect(collapsed).toContain('/tmp/sessions/ses-42/agents/main/task-0.jsonl');
-    expect(collapsed).not.toContain('/tmp/sessions/ses-42/agents/main/task-12.jsonl');
+    expect(collapsed).toContain(join('/tmp/sessions/ses-42', 'agents/main/task-0.jsonl'));
+    expect(collapsed).not.toContain(join('/tmp/sessions/ses-42', 'agents/main/task-12.jsonl'));
     expect(collapsed).toContain('15 session files · showing 1–5');
     expect(collapsed).toContain('10 more files · → next page');
 
     dialog.handleInput(`${ESC}[C`);
     const secondPage = strip(dialog.render(100).join('\n'));
     expect(secondPage).toContain('15 session files · showing 6–10');
-    expect(secondPage).toContain('/tmp/sessions/ses-42/agents/main/task-5.jsonl');
-    expect(secondPage).toContain('/tmp/sessions/ses-42/agents/main/task-9.jsonl');
+    expect(secondPage).toContain(join('/tmp/sessions/ses-42', 'agents/main/task-5.jsonl'));
+    expect(secondPage).toContain(join('/tmp/sessions/ses-42', 'agents/main/task-9.jsonl'));
 
     dialog.handleInput(`${ESC}[C`);
     const expanded = strip(dialog.render(100).join('\n'));
-    expect(expanded).toContain('/tmp/sessions/ses-42/agents/main/task-10.jsonl');
-    expect(expanded).toContain('/tmp/sessions/ses-42/agents/main/task-14.jsonl');
+    expect(expanded).toContain(join('/tmp/sessions/ses-42', 'agents/main/task-10.jsonl'));
+    expect(expanded).toContain(join('/tmp/sessions/ses-42', 'agents/main/task-14.jsonl'));
     expect(expanded).toContain('15 session files · showing 11–15');
     expect(expanded).not.toContain('0 more below');
     expect(expanded).toContain('← previous page');
