@@ -828,6 +828,14 @@ GET /api/v1/sessions response 200<code=50005>.details: any optional
 GET /api/v1/sessions response 200<code=50005>.msg: string
 GET /api/v1/sessions response 200<code=50005>.request_id: string
 GET /api/v1/sessions response 200<code=50005>: object closed
+GET /api/v1/sessions/hidden-cli-sessions response 200.code: enum 0
+GET /api/v1/sessions/hidden-cli-sessions response 200.data.has_hidden_cli_sessions: boolean
+GET /api/v1/sessions/hidden-cli-sessions response 200.data: object closed
+GET /api/v1/sessions/hidden-cli-sessions response 200.details: any optional
+GET /api/v1/sessions/hidden-cli-sessions response 200.msg: string
+GET /api/v1/sessions/hidden-cli-sessions response 200.request_id: string
+GET /api/v1/sessions/hidden-cli-sessions response 200: object closed
+GET /api/v1/sessions/hidden-cli-sessions: operation
 GET /api/v1/sessions/{session_id} param path:session_id: string minLength=1
 GET /api/v1/sessions/{session_id} param query:hosts: enum "include" optional
 GET /api/v1/sessions/{session_id} response 200: oneOf

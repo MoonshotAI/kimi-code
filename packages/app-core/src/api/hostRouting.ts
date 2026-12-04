@@ -106,6 +106,7 @@ const ROUTES = {
   openInApp: 'localSession',
   connectEvents: 'custom',
   listWorkspaces: 'custom',
+  getHiddenCliSessionsStatus: 'local',
   addWorkspace: 'custom',
   updateWorkspace: 'custom',
   setWorkspacePrimary: 'custom',

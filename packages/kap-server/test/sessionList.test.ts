@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -311,6 +311,24 @@ describe('server /api/v1/sessions list', () => {
     expect(body.data).toBeNull();
     return body;
   }
+
+  it('reports no hidden CLI sessions for hosts without a desktop client kind', async () => {
+    await mkdir(join(home as string, 'cache'), { recursive: true });
+    await writeFile(
+      join(home as string, 'cache', 'cli-sessions.json'),
+      JSON.stringify({ version: 1, has_hidden_cli_sessions: true }),
+      'utf8',
+    );
+    try {
+      const res = await authedFetch(server as RunningServer, base, '/api/v1/sessions/hidden-cli-sessions');
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as EnvelopeWire<{ has_hidden_cli_sessions: boolean }>;
+      expect(body.code).toBe(0);
+      expect(body.data).toEqual({ has_hidden_cli_sessions: false });
+    } finally {
+      await rm(join(home as string, 'cache', 'cli-sessions.json'), { force: true });
+    }
+  });
 
   it('drops the legacy /api/v2/sessions routes', async () => {
     const list = await authedFetch(server as RunningServer, base, '/api/v2/sessions');

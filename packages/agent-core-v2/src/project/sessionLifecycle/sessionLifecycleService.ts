@@ -55,7 +55,8 @@ import { IEventService } from '#/app/event/event';
 import { IFlagService } from '#/app/flag/flag';
 import { sessionIndexLine } from '#/app/project/projectAlias';
 import { IProjectService } from '#/app/project/project';
-import { initialVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
+import { initialVisibility, isVisibleToClient, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
+import { markHiddenCliSession } from '#/app/clientKind/hiddenCliSessionMarker';
 import { ISessionPresence, SESSION_PRESENCE_DIR } from '#/app/sessionPresence/sessionPresence';
 import { canonicalPath, resolveWorktreeCheckout, worktreesDirFor } from '#/app/worktree/worktreeCheckout';
 import { sessionWorktreeProperties, worktreeOriginOf } from '#/app/worktree/worktreeTelemetry';
@@ -316,6 +317,9 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       }
       await opts.prepare?.(handle);
       await this.appendSessionIndexEntry(sessionId, workDir, clientKind, visibility);
+      if (clientKind === 'cli' && !isVisibleToClient(visibility, 'desktop')) {
+        await markHiddenCliSession(this.docs, this.bootstrap);
+      }
     } catch (error) {
       const sessionDir = handle.accessor.get(ISessionContext).sessionDir;
       this.sessions.delete(sessionId);
@@ -1465,6 +1469,13 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         clientKind,
         visibility,
       );
+      if (
+        clientKind === 'cli' &&
+        !isVisibleToClient(visibility, 'desktop') &&
+        meta.custom?.[PARENT_SESSION_ID_KEY] === undefined
+      ) {
+        await markHiddenCliSession(this.docs, this.bootstrap);
+      }
       this._onDidForkSession.fire({ sourceSessionId: sourceId, sessionId: targetId });
       return meta;
     } catch (error) {

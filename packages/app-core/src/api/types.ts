@@ -440,6 +440,10 @@ export interface BatchSessionResponse {
   failed: number;
 }
 
+export interface HiddenCliSessionsStatus {
+  hasHiddenCliSessions: boolean;
+}
+
 export interface AppWorkspace {
   id: string;
   root: string;
@@ -1467,6 +1471,7 @@ export interface KimiWebApi {
   connectEvents(handlers: KimiEventHandlers): KimiEventConnection;
 
   listWorkspaces(): Promise<AppWorkspace[]>;
+  getHiddenCliSessionsStatus(): Promise<HiddenCliSessionsStatus>;
   addWorkspace(input: { root: string; name?: string; additionalDirs?: string[]; idempotencyKey: string; hostId?: string }): Promise<AppWorkspace>;
   updateWorkspace(id: string, input: { name?: string; additionalDirs?: string[] }): Promise<AppWorkspace>;
   setWorkspacePrimary(id: string, path: string): Promise<AppWorkspace>;

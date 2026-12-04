@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { startServer, type RunningServer } from '@moonshot-ai/kap-server';
@@ -206,6 +206,17 @@ async function seedMatrixSessions(
   return seeded;
 }
 
+async function readHiddenCliStatus(
+  started: StartedClient,
+  headers: Record<string, string> = {},
+): Promise<boolean> {
+  const data = await started.client.rest.request<{ has_hidden_cli_sessions: boolean }>(
+    '/api/v1/sessions/hidden-cli-sessions',
+    { headers },
+  );
+  return data.has_hidden_cli_sessions;
+}
+
 function idsOf(seeded: readonly SeededSession[], kinds: readonly SeedKind[]): string[] {
   return seeded.filter((s) => kinds.includes(s.kind)).map((s) => s.id).toSorted();
 }
@@ -257,6 +268,67 @@ test('desktop and CLI hosts enforce the full client visibility matrix', async ({
     expect(workspaces.items.some((w) => w.root.endsWith('ws-acp'))).toBe(false);
   } finally {
     await cliWeb.close();
+  }
+}, 60_000);
+
+test('exposes the hidden CLI session marker only to desktop hosts without backfilling or marking web creates', async ({ testHome, model }) => {
+  const homeDir = testHome.dataDir;
+  await model.listen();
+  await writeKimiConfig(homeDir, fakeModelConfig(model));
+  const seeded = await seedMatrixSessions(homeDir, testHome.root);
+  const source = seeded.find((s) => s.kind === 'desktop')!;
+
+  const initialDesktop = await startClientServer(homeDir, 'desktop');
+  try {
+    expect(await readHiddenCliStatus(initialDesktop)).toBe(false);
+  } finally {
+    await initialDesktop.close();
+  }
+
+  const cliWeb = await startClientServer(homeDir, 'cli');
+  try {
+    const webCreated = await cliWeb.client.createSession({ cwd: source.workDir, title: 'created from cli web' });
+    expect(webCreated['client_kind']).toBe('cli/web');
+    const vscodeCreated = await cliWeb.client.rest.request<{ client_kind?: string }>('/api/v1/sessions', {
+      method: 'POST',
+      headers: { 'x-kimi-caller-client-kind': 'vscode' },
+      body: { cwd: source.workDir, title: 'created from vscode' },
+    });
+    expect(vscodeCreated.client_kind).toBe('vscode');
+    expect(await readHiddenCliStatus(cliWeb)).toBe(false);
+
+    const duringCreate = await startClientServer(homeDir, 'desktop');
+    try {
+      expect(await readHiddenCliStatus(duringCreate)).toBe(false);
+    } finally {
+      await duringCreate.close();
+    }
+
+    await mkdir(join(homeDir, 'cache'), { recursive: true });
+    await writeFile(
+      join(homeDir, 'cache', 'cli-sessions.json'),
+      JSON.stringify({ version: 1, has_hidden_cli_sessions: true }),
+      'utf8',
+    );
+    expect(await readHiddenCliStatus(cliWeb)).toBe(false);
+  } finally {
+    await cliWeb.close();
+  }
+
+  const desktop = await startClientServer(homeDir, 'desktop');
+  try {
+    expect(await readHiddenCliStatus(desktop)).toBe(true);
+    expect(await readHiddenCliStatus(desktop, { 'x-kimi-access-channel': 'rc' })).toBe(true);
+  } finally {
+    await desktop.close();
+  }
+
+  await rm(join(homeDir, 'cache', 'cli-sessions.json'), { force: true });
+  const afterCacheClear = await startClientServer(homeDir, 'desktop');
+  try {
+    expect(await readHiddenCliStatus(afterCacheClear)).toBe(false);
+  } finally {
+    await afterCacheClear.close();
   }
 }, 60_000);
 

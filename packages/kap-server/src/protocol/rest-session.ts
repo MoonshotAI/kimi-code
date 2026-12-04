@@ -288,6 +288,11 @@ export const batchSessionsResponseSchema = z.object({
 });
 export type BatchSessionsResponse = z.infer<typeof batchSessionsResponseSchema>;
 
+export const hiddenCliSessionsStatusResponseSchema = z.object({
+  has_hidden_cli_sessions: z.boolean(),
+});
+export type HiddenCliSessionsStatusResponse = z.infer<typeof hiddenCliSessionsStatusResponseSchema>;
+
 export const getSessionResponseSchema = sessionSchema;
 export type GetSessionResponse = z.infer<typeof getSessionResponseSchema>;
 
