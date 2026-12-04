@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   drivesThinkingThroughTraits,
   requiresStrictThinkingValidation,
-  resolveDefaultThinkingEffort,
 } from '#/provider-catalog/model/thinking';
+import { resolveDefaultThinkingEffort } from '#/provider-catalog/model/default-thinking-effort';
 import {
   declaredDefaultEffortForModel,
   defaultThinkingEffortForModel,
