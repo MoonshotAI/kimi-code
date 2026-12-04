@@ -1,3 +1,4 @@
+import type { Stats } from 'node:fs';
 import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
@@ -180,12 +181,16 @@ function isProbeFailure(error: unknown): boolean {
   return !isHostFsNotFound(error) && !isHostFsNotDirectory(error);
 }
 
-async function probeDirectory(path: string): Promise<boolean | undefined> {
+async function probeStat(path: string, matches: (info: Stats) => boolean): Promise<boolean | undefined> {
   try {
-    return (await stat(path)).isDirectory();
+    return matches(await stat(path));
   } catch (error) {
     return isProbeFailure(error) ? undefined : false;
   }
+}
+
+async function probeDirectory(path: string): Promise<boolean | undefined> {
+  return probeStat(path, (info) => info.isDirectory());
 }
 
 function trackProbeErrors(fs: IHostFileSystem, onFailure: () => void): IHostFileSystem {
@@ -651,9 +656,11 @@ export class WorktreeInventory {
       for (const worktree of entry.listing.worktrees) flat.push({ listing: entry.listing, worktree, sourceRoots });
     }
     const keys = await mapConcurrent(flat, REALPATH_CONCURRENCY, ({ worktree }) => canonical(worktree.path));
-    const present = await mapConcurrent(flat, REALPATH_CONCURRENCY, ({ worktree }) =>
-      worktree.missing ? Promise.resolve(false) : probeDirectory(worktree.path),
-    );
+    const present = await mapConcurrent(flat, REALPATH_CONCURRENCY, async ({ worktree }) => {
+      const directory = await probeDirectory(worktree.path);
+      if (directory !== true || !worktree.missing) return directory;
+      return probeStat(join(worktree.path, '.git'), () => true);
+    });
     const found = new Map<string, KnownWorktree>();
     for (const [index, { listing, worktree, sourceRoots }] of flat.entries()) {
       const key = keys[index]!;

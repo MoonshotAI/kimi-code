@@ -3348,4 +3348,69 @@ describe('server-v2 worktree inventory', () => {
     });
     expect(duCalls).toBe(5);
   });
+  it('reprobes managed and locked worktrees marked missing after a transient listing lstat failure', async () => {
+    const { root, workspaceId } = await project('missing-reprobe');
+    const session = await settledWorktree(workspaceId);
+    const managed = session.worktree!.path!;
+    const locked = join(fixture.scratch, 'missing-reprobe-locked');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'missing-reprobe-locked', locked);
+    gitOutput(root, 'worktree', 'lock', locked);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const originalList = service.list.bind(service);
+    let inList = false;
+    const listSpy = vi.spyOn(service, 'list').mockImplementation(async (cwd) => {
+      if (cwd !== root) return originalList(cwd);
+      inList = true;
+      try {
+        return await originalList(cwd);
+      } finally {
+        inList = false;
+      }
+    });
+    const realNow = Date.now.bind(Date);
+    let offset = 380_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    const failed = new Set<string>();
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      const resolved = resolve(path);
+      if (inList && (resolved === resolve(managed) || resolved === resolve(locked)) && !failed.has(resolved)) {
+        failed.add(resolved);
+        throw Object.assign(new Error('transient listing lstat failure'), { code: 'EIO' });
+      }
+      return originalLstat(path);
+    });
+    onTestFinished(() => {
+      lstatSpy.mockRestore();
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+    const mine = async () =>
+      (await listWorktrees()).items
+        .filter((item) => item.repo_root === root)
+        .map((item) => [item.path, item.origin]);
+
+    const expected = [
+      [locked, 'external'],
+      [managed, 'product'],
+    ].toSorted((a, b) => a[0]!.localeCompare(b[0]!));
+    expect(await mine()).toEqual(expected);
+    expect(failed.size).toBe(2);
+    expect(repoCalls()).toBe(1);
+
+    offset = 385_000;
+    expect(await mine()).toEqual(expected);
+    expect(repoCalls()).toBe(1);
+
+    failed.clear();
+    gitOutput(root, 'branch', 'reprobe-stamp-bump');
+    offset = 390_000;
+    expect(await mine()).toEqual(expected);
+    expect(failed.size).toBe(2);
+    expect(repoCalls()).toBe(2);
+  });
 });
+
