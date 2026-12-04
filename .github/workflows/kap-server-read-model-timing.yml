@@ -1,0 +1,58 @@
+name: kap-server read model timing
+
+on:
+  pull_request:
+    paths:
+      - 'packages/kap-server/**'
+      - '.github/workflows/kap-server-read-model-timing.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kap-server-read-model-timing-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  timing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Check out the base next to the pull request
+        run: |
+          git worktree add ../base HEAD^1
+          cd ../base
+          pnpm install --frozen-lockfile
+
+      - name: Time the kap-server suite on base and head, alternating
+        run: |
+          mkdir -p timing
+          for run in base:1 head:1 head:2 base:2; do
+            side=${run%%:*}
+            round=${run##*:}
+            dir=.
+            if [ "$side" = base ]; then dir=../base; fi
+            start=$(date +%s)
+            rc=0
+            (cd "$dir" && pnpm exec vitest run --project kap-server --reporter=default --reporter=json --outputFile.json="$GITHUB_WORKSPACE/timing/$side-$round.json" > "$GITHUB_WORKSPACE/timing/$side-$round.log" 2>&1) || rc=$?
+            echo "$side round $round: $(( $(date +%s) - start ))s, exit $rc, $(grep -E '^ +Tests ' "timing/$side-$round.log" | tail -1 | sed 's/^ *//')" | tee -a timing/summary.txt
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kap-server-read-model-timing
+          path: timing

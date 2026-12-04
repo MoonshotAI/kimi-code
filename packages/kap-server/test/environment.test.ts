@@ -16,6 +16,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, test as base, vi
 import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authHeaders } from './helpers/auth';
+import { PRODUCT_DEFAULT_READ_MODEL } from './helpers/readModel';
 
 const require = createRequire(import.meta.url);
 
@@ -207,6 +208,7 @@ describe('server-v2 /api/v1 environment routes', () => {
 
 const kapTest = base.extend<KapFixtures<RunningServer>>(kapFixtures({
   startServer,
+  env: PRODUCT_DEFAULT_READ_MODEL,
   config: {
     extra: {
       environments: {
