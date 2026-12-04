@@ -387,6 +387,10 @@ describe('AgentToolExecutorService', () => {
       (event): event is ToolCallStarted => event.type === 'tool.call.started',
     );
     expect(toolCallEvent?.args).toEqual({ x: 1 });
+    const missingResult = protocolEvents.find(
+      (event): event is ToolResultEvent => event.type === 'tool.result',
+    );
+    expect(missingResult?.output).toBe('Tool "missing" not found');
     expect(telemetryEvents).toContainEqual({
       event: 'tool_call',
       properties: expect.objectContaining({
@@ -573,6 +577,11 @@ describe('AgentToolExecutorService', () => {
     expect(starting).not.toHaveBeenCalled();
     expect(permitting).not.toHaveBeenCalled();
     expect(beforeExecute).not.toHaveBeenCalled();
+    const resultEvents = protocolEvents.filter((event): event is ToolResultEvent => event.type === 'tool.result');
+    expect(resultEvents).toHaveLength(2);
+    expect(resultEvents[0]?.output).toBe(results[0]?.output);
+    expect(typeof resultEvents[1]?.output).toBe('string');
+    expect(resultEvents[1]?.output).toBe(results[1]?.output);
   });
 
   it('includes bounded received arguments and correction guidance in schema validation errors', async () => {
