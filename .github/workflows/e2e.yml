@@ -3,6 +3,11 @@ name: E2E
 # Every push to main runs the suite. A pull request runs it only when it is
 # ready for review and either carries the e2e label or changes the suite
 # itself, so the shared runner pool is not spent on every push of every PR.
+# A change to testkit counts as a change to the suite, unless it only touches
+# testkit's Vitest preset, its own tests or its docs, which the suite never
+# loads: scripts/checks/e2e-boundary.mjs lets it import only testkit's model
+# and fixtures, and packages/testkit/test/boundaries.test.ts keeps every other
+# testkit module off the preset. A renamed file counts under its old path too.
 # The Windows jobs run on those pull requests, on manual runs and every night,
 # not on pushes to main, so each merge does not take another ten runners.
 # The macOS jobs run every night, on manual runs with the macos input and on
@@ -107,12 +112,13 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename')
-          if grep -qE '^(tests/e2e/|packages/testkit/|\.github/workflows/e2e\.yml$)' <<<"$files"; then
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')
+          suite_files=$(grep -vE '^packages/testkit/(src/vitest/|test/|test-fixtures/|docs/|[^/]+\.md$|vitest\.config\.ts$)' <<<"$files" || true)
+          if grep -qE '^(tests/e2e/|packages/testkit/|\.github/workflows/e2e\.yml$)' <<<"$suite_files"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "E2E skipped: this pull request does not change the E2E suite. Add the \`e2e\` label to run it, or \`e2e-macos\` to run it on macOS as well." >> "$GITHUB_STEP_SUMMARY"
+            echo "E2E skipped: this pull request does not change the E2E suite or the parts of testkit it loads. Add the \`e2e\` label to run it, or \`e2e-macos\` to run it on macOS as well." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   build:
