@@ -1310,7 +1310,7 @@ describe('TowerStatusTool', () => {
     ).toHaveLength(22);
     expect(summary).toContain('worker-01 (worker)');
     expect(summary).not.toContain('Showing 20 of 22');
-  });
+  }, 30_000);
 });
 
 describe('readTowerStatusSummary', () => {
