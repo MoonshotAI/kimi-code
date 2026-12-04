@@ -1134,15 +1134,21 @@ async function withdrawQueuedQuotaAutoResume(sessionId: string, promptId: string
   }
 }
 
+function isConsumedQuotaAutoResumeTurn(turn: ConversationTurn | undefined): boolean {
+  return turn !== undefined && !isBlockedAutoResumeTurn(turn) && !isCancelledAutoResumeTurn(turn);
+}
+
 async function cleanupQuotaAutoResume(
   sessionId: string,
   input: { turnId: string; promptId: string },
 ): Promise<boolean> {
-  if (await confirmQuotaAutoResumeStarted(sessionId, input.turnId, input.promptId)) return true;
+  const initial = await findRecentQuotaResumeTurn(sessionId, input.turnId, input.promptId);
+  if (isConsumedQuotaAutoResumeTurn(initial)) return true;
   if (!(await withdrawQueuedQuotaAutoResume(sessionId, input.promptId))) {
     throw new Error('Failed to withdraw queued quota auto-resume prompt');
   }
-  return confirmQuotaAutoResumeStarted(sessionId, input.turnId, input.promptId);
+  const settled = await findRecentQuotaResumeTurn(sessionId, input.turnId, input.promptId);
+  return settled !== undefined && settled.status === 'ended' && isConsumedQuotaAutoResumeTurn(settled);
 }
 
 type AutoResumeSubmitState = {
@@ -1225,6 +1231,15 @@ async function submitQuotaAutoResume(
     quotaAutoResumeController.markTurnStarted(sessionId);
     return true;
   };
+  const settleWithdrawnLaunch = async (): Promise<boolean> => {
+    if (submitState.settledLaunch === undefined) {
+      const launched = await findRecentQuotaResumeTurn(sessionId, input.turnId, input.promptId);
+      if (launched === undefined || launched.status !== 'ended') return false;
+      submitState.launchedTurnId ??= launched.turn_id;
+      submitState.settledLaunch = launched;
+    }
+    return settleLaunchedTurn();
+  };
   autoResumeSubmitStates.set(sessionId, submitState);
   try {
     const result = await getClientApi().submitPrompt(sessionId, {
@@ -1244,20 +1259,16 @@ async function submitQuotaAutoResume(
       submitState.withdrawing = true;
       const withdrawn = await withdrawQueuedQuotaAutoResume(sessionId, input.promptId);
       if (submitState.launchedTurnId !== undefined) {
+        if (withdrawn) return await settleWithdrawnLaunch();
         if (settleLaunchedTurn()) return true;
-        if (withdrawn || submitState.settledLaunch !== undefined) return false;
+        if (submitState.settledLaunch !== undefined) return false;
         return await confirmAndSettle();
       }
       if (!withdrawn) {
         if (await confirmAndSettle()) return true;
         throw new Error('Failed to withdraw queued quota auto-resume prompt');
       }
-      const launched = await findRecentQuotaResumeTurn(sessionId, input.turnId, input.promptId);
-      if (launched === undefined || isCancelledAutoResumeTurn(launched) || isBlockedAutoResumeTurn(launched)) {
-        return false;
-      }
-      quotaAutoResumeController.markTurnStarted(sessionId);
-      return true;
+      return await settleWithdrawnLaunch();
     }
     quotaAutoResumeController.markTurnStarted(sessionId);
     return true;
@@ -1304,7 +1315,7 @@ const quotaAutoResumeController = createQuotaAutoResume({
 });
 
 function restoreQuotaAutoResumeIfReady(): void {
-  if (quotaAutoResumeEnabled.value && workspaceBoot.initialized.value) {
+  if (workspaceBoot.initialized.value) {
     quotaAutoResumeController.restore();
   }
 }

@@ -240,6 +240,17 @@ describe('quota auto-resume Lab gate', () => {
         total: sessions.length,
       })),
       getSession: vi.fn(async (id: string) => sessions.find((s) => s.id === id) ?? sessionFixture(id)),
+      getSessionProfile: vi.fn(async (id: string) => ({
+        session: { ...(sessions.find((s) => s.id === id) ?? sessionFixture(id)), model: '' },
+        agent: {
+          status: 'idle' as const,
+          compacting: false,
+          model: 'k2',
+          planMode: false,
+          swarmMode: false,
+          towerMode: false,
+        },
+      })),
       getSessionWarnings: vi.fn(async () => []),
       getGitStatus: vi.fn(async () => ({ branch: '', ahead: 0, behind: 0, entries: {}, additions: 0, deletions: 0, pullRequest: null })),
       listSkills: vi.fn(async () => []),
