@@ -177,6 +177,14 @@ export function useKimiServices(options: KimiServicesOptions = {}): () => KimiSe
     previousBaseUrl = process.env['KIMI_CODE_BASE_URL'];
     process.env['KIMI_CODE_BASE_URL'] = services.baseUrl;
   });
+  afterEach(async () => {
+    if (services === undefined) return;
+    try {
+      services.verify();
+    } finally {
+      await services.reset();
+    }
+  });
   afterAll(async () => {
     if (previousBaseUrl === undefined) delete process.env['KIMI_CODE_BASE_URL'];
     else process.env['KIMI_CODE_BASE_URL'] = previousBaseUrl;
