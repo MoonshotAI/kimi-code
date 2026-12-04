@@ -45,6 +45,7 @@ import { createAsyncApiDocument } from './protocol/asyncapi';
 import Fastify, { type FastifyInstance } from 'fastify';
 
 import { installErrorHandler } from './error-handler';
+import { trackHttpConnections } from './httpConnections';
 import { createInstanceRegistry, type InstanceRegistration } from './instanceRegistry';
 import { transformOpenApiDocument } from './openapi/transforms';
 import { registerRequestLogging } from './requestLogging';
@@ -365,6 +366,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     genReqId: (req) => resolveRequestId(req.headers),
   }) as unknown as FastifyInstance;
   app.server.requestTimeout = 0;
+  const httpConnections = trackHttpConnections(app.server);
   registerRequestLogging(app);
   app.setValidatorCompiler(() => () => true);
   app.setSerializerCompiler(() => (data) => JSON.stringify(data));
@@ -656,6 +658,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     connectionRegistry.closeAll('server shutting down');
     wssV1.close();
     wssDebug?.close();
+    httpConnections.closeWhenIdle();
   });
   app.addHook('onClose', async () => {
     await broadcaster.close();
