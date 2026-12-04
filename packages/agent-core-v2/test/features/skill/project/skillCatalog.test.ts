@@ -456,7 +456,7 @@ describe('WorkspaceSkillCatalogService', () => {
         slashPathOf(await realpath(join(primary, 'team-skills'))),
         slashPathOf(await realpath(join(secondary, 'team-skills'))),
       ]);
-      expect(catalog.catalog.getModelSkillListing()).toContain(`- \`${await realpath(join(secondary, 'team-skills'))}\``);
+      expect(catalog.catalog.getModelSkillListing()).toContain(`- \`${slashPathOf(await realpath(join(secondary, 'team-skills')))}\``);
     } finally {
       host.dispose();
       await rm(base, { recursive: true, force: true });
