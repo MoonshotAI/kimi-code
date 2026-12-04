@@ -19,30 +19,6 @@
     "apps/desktop/e2e/user-answers-and-takeover.spec.ts": 1,
     "apps/desktop/tests/main/e2e-stub-model.test.ts": 1
   },
-  "engine-mock-provider": {
-    "packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts": 47,
-    "packages/agent-core-v2/test/agent/llmRequester/llmRequester.test.ts": 10,
-    "packages/agent-core-v2/test/agent/loop/loop.test.ts": 4,
-    "packages/agent-core-v2/test/features/goal/goal.test.ts": 6,
-    "packages/agent-core-v2/test/session/subagent/forkParity.test.ts": 5
-  },
-  "engine-mock-response": {
-    "packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts": 35,
-    "packages/agent-core-v2/test/agent/llmRequester/llmRequester.test.ts": 11,
-    "packages/agent-core-v2/test/agent/loop/coreLoopService.test.ts": 33,
-    "packages/agent-core-v2/test/agent/loop/loop.test.ts": 100,
-    "packages/agent-core-v2/test/agent/profile/binding.test.ts": 1,
-    "packages/agent-core-v2/test/app/config/config.test.ts": 3,
-    "packages/agent-core-v2/test/features/externalHooks/integration.test.ts": 7,
-    "packages/agent-core-v2/test/features/goal/goal.test.ts": 33,
-    "packages/agent-core-v2/test/features/plan/plan.test.ts": 29,
-    "packages/agent-core-v2/test/features/toolSelect/toolSelect.e2e.test.ts": 42,
-    "packages/agent-core-v2/test/features/tower/towerService.test.ts": 3,
-    "packages/agent-core-v2/test/integration/conversation/testkit-model.test.ts": 1,
-    "packages/agent-core-v2/test/session/subagent/forkParity.test.ts": 8,
-    "packages/agent-core-v2/test/tool/tool.test.ts": 24,
-    "packages/agent-core-v2/test/wire/resume.test.ts": 14
-  },
   "kimi-service-stub": {
     "packages/kap-server/test/clientConfigs.test.ts": 1
   },

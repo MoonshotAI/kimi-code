@@ -36,10 +36,6 @@ await test('stubTestNames finds the stub test export, following aliases, and ign
 await test('countLegacyDoubles counts each legacy double per file', () => {
   const counts = countLegacyDoubles([
     {
-      file: 'packages/agent-core-v2/test/tool/tool.test.ts',
-      text: "ctx.mockNextResponse({ type: 'text' });\nctx.mockNextProviderResponse({ parts: [] });",
-    },
-    {
       file: 'apps/desktop/e2e/core-turn.spec.ts',
       text: [
         "import { expect, test, testWithProvider } from './fixtures/app';",
@@ -52,42 +48,14 @@ await test('countLegacyDoubles counts each legacy double per file', () => {
     { file: 'apps/desktop/test/e2e/new.spec.ts', text: "import { expect, testWithProvider as test } from '../../e2e/fixtures/app';\ntest('x', async () => {});" },
     { file: 'packages/klient/test/e2e/matrix.test.ts', text: "object: 'chat.completion.chunk'" },
     { file: 'packages/core/test/llm/openai.test.ts', text: "object: 'chat.completion.chunk'" },
-    { file: 'packages/acp-server/test/helper.ts', text: "import { x } from '../../agent-core-v2/test/harness/scripted-generate';" },
+    { file: 'packages/acp-server/test/helper.ts', text: "import { x } from '../../agent-core-v2/test/harness/agent';" },
     { file: 'packages/agent-core-v2/test/other.test.ts', text: "import { x } from '../harness/agent-core-v2/test/harness';" },
   ]);
   assert.deepEqual(counts, {
-    'engine-mock-response': { 'packages/agent-core-v2/test/tool/tool.test.ts': 2 },
     'desktop-stub-model': { 'apps/desktop/e2e/core-turn.spec.ts': 3 },
     'inline-openai-stream': { 'packages/klient/test/e2e/matrix.test.ts': 1 },
     'engine-harness-import': { 'packages/acp-server/test/helper.ts': 1 },
   });
-});
-
-await test('countLegacyDoubles counts direct calls to the engine harness provider helpers but not their imports or types', () => {
-  const counts = countLegacyDoubles([
-    {
-      file: 'packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts',
-      text: [
-        "import { createMockProvider, withMockProvider } from '../../harness/scripted-generate';",
-        'type Scripted = ReturnType<typeof createScriptedGenerate>;',
-        'const generate = createMockProvider(async () => ({ parts: [] }));',
-        'const wrapped = withMockProvider(initial, generate);',
-        'const backed = fetchBackedProvider(model.fetch);',
-        'const other = harness.createMockProvider(handler);',
-      ].join('\n'),
-    },
-  ]);
-  assert.deepEqual(counts, { 'engine-mock-provider': { 'packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts': 3 } });
-});
-
-await test('a loop-core unit test may keep the requester-level helper', () => {
-  const counts = countLegacyDoubles([
-    {
-      file: 'packages/agent-core-v2/test/agent/loop/toolAdapter.test.ts',
-      text: "const requester = createMockProviderRequester((_request, signal) => ({ parts: [] }));\nconst listed = createMockProviderRequester([{ parts: [] }]);",
-    },
-  ]);
-  assert.deepEqual(counts, {});
 });
 
 await test('a listed engine harness importer is exempt and names its reason', () => {
@@ -167,15 +135,15 @@ await test('a hand-written Remote Control relay counts everywhere except the tun
 });
 
 await test('a new legacy double fails with the testkit alternative, and a migrated one asks to lower the baseline', () => {
-  const baseline = { 'engine-mock-response': { 'packages/agent-core-v2/test/a.test.ts': 2 } };
+  const baseline = { 'inline-openai-stream': { 'packages/klient/test/a.test.ts': 2 } };
   const added = formatReport(compareCounts(baseline, {
-    'engine-mock-response': { 'packages/agent-core-v2/test/a.test.ts': 2, 'packages/agent-core-v2/test/b.test.ts': 1 },
+    'inline-openai-stream': { 'packages/klient/test/a.test.ts': 2, 'packages/klient/test/b.test.ts': 1 },
   })).join('\n');
-  assert.match(added, /engine-mock-response in packages\/agent-core-v2\/test\/b\.test\.ts: 0 → 1/);
-  assert.match(added, /instead: build the agent with testkitAgentFixtures\(\)/);
+  assert.match(added, /inline-openai-stream in packages\/klient\/test\/b\.test\.ts: 0 → 1/);
+  assert.match(added, /instead: script the reply with the testkit fake model/);
   const removed = formatReport(compareCounts(baseline, {})).join('\n');
   assert.match(removed, /allows more legacy doubles than the tests use/);
-  assert.match(removed, /engine-mock-response in packages\/agent-core-v2\/test\/a\.test\.ts: 2 → 0/);
+  assert.match(removed, /inline-openai-stream in packages\/klient\/test\/a\.test\.ts: 2 → 0/);
   assert.deepEqual(formatReport(compareCounts(baseline, baseline)), []);
 });
 
