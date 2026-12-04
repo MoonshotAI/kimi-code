@@ -279,7 +279,7 @@ describe("acp-server session/close", () => {
     };
     const closeReq = c.send("session/close", { sessionId: s.sessionId });
     const shutdown = c.close();
-    await Promise.all([closeReq, shutdown]);
+    await expect(Promise.all([closeReq, shutdown])).resolves.toBeDefined();
   }, 30_000);
 
   it("deleteSession following an in-flight closeSession still deletes the session", async () => {
@@ -310,7 +310,9 @@ describe("acp-server session/close", () => {
     const closeReq = c.send("session/close", { sessionId: s.sessionId });
     const deleteReq = c.send("session/delete", { sessionId: s.sessionId });
     const shutdown = c.close();
-    await Promise.all([closeReq, deleteReq, shutdown]);
+    await expect(
+      Promise.all([closeReq, deleteReq, shutdown]),
+    ).resolves.toBeDefined();
   }, 30_000);
 
   it("closeSession succeeds even when concurrent deleteSession for an unknown id fails", async () => {

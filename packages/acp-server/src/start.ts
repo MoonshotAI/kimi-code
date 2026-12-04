@@ -159,6 +159,7 @@ export async function runAcpServerWithStream(
       } catch (err) {
         serverCloseError = err;
       }
+      let cleanupError: unknown;
       try {
         await klient.close();
         const appendLogStore = core.accessor.get(IAppendLogStore);
@@ -174,10 +175,14 @@ export async function runAcpServerWithStream(
         await drainQueryStoreDisposals();
         await drainSessionMetadataWrites();
         await drainLogCloses();
-      } finally {
-        if (serverCloseError !== undefined) {
-          throw serverCloseError;
-        }
+      } catch (err) {
+        cleanupError = err;
+      }
+      const errorToThrow = cleanupError ?? serverCloseError;
+      if (errorToThrow !== undefined) {
+        throw errorToThrow instanceof Error
+          ? errorToThrow
+          : new Error(String(errorToThrow));
       }
     })();
     return closePromise;
