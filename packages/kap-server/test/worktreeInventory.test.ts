@@ -2352,14 +2352,14 @@ describe('server-v2 worktree inventory', () => {
     expect(await lookupOf(join(fixture.scratch, 'nowhere'))).toBeNull();
   });
 
-  it('promotes queued warm size refreshes for ordinary list readers without size_status', async () => {
-    const { root, workspaceId } = await project('size-legacy-promote');
+  it('preserves warmed sizes and bounded concurrency for ordinary list readers during a size_status refresh', async () => {
+    const { root, workspaceId } = await project('size-legacy-warmed');
     const count = WORKTREE_SIZE_CONCURRENCY + 2;
     const expectedPaths = new Set<string>();
     for (let i = 0; i < count; i++) {
-      const path = join(fixture.scratch, `size-legacy-promote-${i}`);
+      const path = join(fixture.scratch, `size-legacy-warmed-${i}`);
       expectedPaths.add(path);
-      gitOutput(root, 'worktree', 'add', '-q', '-b', `size-legacy-promote-${i}`, path);
+      gitOutput(root, 'worktree', 'add', '-q', '-b', `size-legacy-warmed-${i}`, path);
     }
     const service = new SessionWorktreeService(fixture.server.core);
     const filter = { visibleWorkspaceIds: new Set([workspaceId]) };
@@ -2367,20 +2367,22 @@ describe('server-v2 worktree inventory', () => {
       service.inventory.list(refreshSizes, filter, sizeStatus);
 
     await listMine(true);
+    const warmedByPath = new Map<string, number>();
     await eventually(async () => {
       const warmed = (await listMine(false)).items;
       expect(warmed).toHaveLength(count);
       expect(warmed.every((item) => item.size_status === 'ready' && (item.size_bytes ?? 0) > 0)).toBe(true);
+      for (const item of warmed) warmedByPath.set(item.path, item.size_bytes!);
     });
 
     const realNow = Date.now.bind(Date);
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 320_000);
     const realSpawn = HostProcessService.prototype.spawn;
     const firstWaveStarted = withResolvers();
-    const allStarted = withResolvers();
     const waiters: (() => void)[] = [];
     let holdOpen = true;
     let active = 0;
+    let peak = 0;
     let duCalls = 0;
     const releaseAll = (): void => {
       holdOpen = false;
@@ -2397,8 +2399,8 @@ describe('server-v2 worktree inventory', () => {
       }
       duCalls += 1;
       active += 1;
+      peak = Math.max(peak, active);
       if (active === WORKTREE_SIZE_CONCURRENCY) firstWaveStarted.resolve();
-      if (active === count) allStarted.resolve();
       try {
         const child = await realSpawn.call(this, command, args, options);
         if (holdOpen) await new Promise<void>((resolve) => waiters.push(resolve));
@@ -2414,26 +2416,45 @@ describe('server-v2 worktree inventory', () => {
       clock.mockRestore();
     });
 
-    const refreshing = (await listMine(true)).items;
-    expect(refreshing.filter((item) => item.size_status === 'measuring')).toHaveLength(WORKTREE_SIZE_CONCURRENCY);
-    expect(refreshing.filter((item) => item.size_status === 'pending')).toHaveLength(
+    const refreshing = await listMine(true);
+    expect(refreshing.items.filter((item) => item.size_status === 'measuring')).toHaveLength(
+      WORKTREE_SIZE_CONCURRENCY,
+    );
+    expect(refreshing.items.filter((item) => item.size_status === 'pending')).toHaveLength(
       count - WORKTREE_SIZE_CONCURRENCY,
     );
+    expect(refreshing.items.every((item) => item.size_bytes === undefined)).toBe(true);
+    expect(refreshing.total_size_bytes).toBeUndefined();
     await firstWaveStarted.promise;
     expect(duCalls).toBe(WORKTREE_SIZE_CONCURRENCY);
 
-    const legacy = (await listMine(false, false)).items;
-    expect(legacy.every((item) => item.size_status === undefined && item.size_bytes === undefined)).toBe(true);
-    await allStarted.promise;
-    expect(active).toBe(count);
-    expect(duCalls).toBe(count);
+    const legacy = await listMine(false, false);
+    expect(legacy.items).toHaveLength(count);
+    expect(
+      legacy.items.every(
+        (item) => item.size_status === undefined && item.size_bytes === warmedByPath.get(item.path),
+      ),
+    ).toBe(true);
+    expect(legacy.total_size_bytes).toBe([...warmedByPath.values()].reduce((sum, bytes) => sum + bytes, 0));
+    expect(duCalls).toBe(WORKTREE_SIZE_CONCURRENCY);
 
     releaseAll();
     await eventually(async () => {
-      const done = (await listMine(false, false)).items;
-      expect(done).toHaveLength(count);
-      expect(done.every((item) => item.size_status === undefined && (item.size_bytes ?? 0) > 0)).toBe(true);
+      const done = await listMine(false);
+      expect(done.items).toHaveLength(count);
+      expect(done.items.every((item) => item.size_status === 'ready' && (item.size_bytes ?? 0) > 0)).toBe(true);
+      expect(done.total_size_bytes).toBe(done.items.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0));
     });
+    expect(duCalls).toBe(count);
+    expect(peak).toBe(WORKTREE_SIZE_CONCURRENCY);
+
+    const settledLegacy = await listMine(false, false);
+    expect(
+      settledLegacy.items.every((item) => item.size_status === undefined && (item.size_bytes ?? 0) > 0),
+    ).toBe(true);
+    expect(settledLegacy.total_size_bytes).toBe(
+      settledLegacy.items.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0),
+    );
     expect(duCalls).toBe(count);
   });
 

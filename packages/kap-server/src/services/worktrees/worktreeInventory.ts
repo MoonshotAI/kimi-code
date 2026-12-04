@@ -743,11 +743,9 @@ export class WorktreeInventory {
   }
 
   private measureLegacy(path: string, key: string): void {
-    if (this.closed || this.sizing.has(key)) return;
+    if (this.closed || this.sizing.has(key) || this.sizes.has(key)) return;
     if (this.queued.delete(key)) {
       this.sizeQueue = this.sizeQueue.filter((entry) => entry.key !== key);
-    } else if (this.sizes.has(key)) {
-      return;
     }
     void this.runSizeMeasurement(path, key);
   }
@@ -797,7 +795,8 @@ export class WorktreeInventory {
       this.sessionsByDirectory(refreshSizes, filter),
     ]);
     const present = known.filter((worktree) => worktree.exists);
-    if (!sizeStatus && !refreshSizes) {
+    const legacyWarmRead = !sizeStatus && !refreshSizes;
+    if (legacyWarmRead) {
       for (const worktree of present) {
         this.measureLegacy(worktree.path, worktree.key);
       }
@@ -813,6 +812,7 @@ export class WorktreeInventory {
       .map((worktree) => {
         const status = this.sizeStatusOf(worktree.key);
         const record = this.sizes.get(worktree.key);
+        const warmedBytes = record?.status === 'ready' ? record.bytes : undefined;
         return {
           path: worktree.path,
           name: basename(worktree.path),
@@ -821,15 +821,17 @@ export class WorktreeInventory {
           workspace_name: worktree.workspace?.name,
           branch: worktree.branch,
           origin: worktree.origin,
-          size_bytes: status === 'ready' ? record?.bytes : undefined,
+          size_bytes: status === 'ready' ? record?.bytes : legacyWarmRead ? warmedBytes : undefined,
           size_status: sizeStatus ? status : undefined,
           sessions: sessions.under(worktree.key),
         };
       })
       .toSorted((a, b) => a.path.localeCompare(b.path));
-    const exact = present.every(
-      (worktree) => this.sizeStatusOf(worktree.key) === 'ready' && this.sizes.get(worktree.key)?.bytes !== undefined,
-    );
+    const exact = legacyWarmRead
+      ? items.every((item) => item.size_bytes !== undefined)
+      : present.every(
+          (worktree) => this.sizeStatusOf(worktree.key) === 'ready' && this.sizes.get(worktree.key)?.bytes !== undefined,
+        );
     return {
       items,
       total_size_bytes: exact
