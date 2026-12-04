@@ -659,9 +659,11 @@ async function handleBuiltInSlashCommand(
     case 'web':
       await handleWebCommand(host);
       return;
-    case 'desktop':
-      await handleDesktopCommand(host, args);
+    case 'desktop': {
+      const invoked = parseSlashInput(input)?.name.toLowerCase();
+      await handleDesktopCommand(host, invoked === 'install-desktop' ? 'install' : args);
       return;
+    }
     case 'remote-control':
       await handleRemoteControlCommand(host);
       return;
