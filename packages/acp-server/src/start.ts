@@ -182,7 +182,7 @@ export async function runAcpServerWithStream(
       if (errorToThrow !== undefined) {
         throw errorToThrow instanceof Error
           ? errorToThrow
-          : new Error(String(errorToThrow));
+          : new Error("ACP server teardown failed", { cause: errorToThrow });
       }
     })();
     return closePromise;
