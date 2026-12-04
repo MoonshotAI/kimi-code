@@ -221,6 +221,7 @@ import {
   programForSession,
   environmentEntryInfo,
   snapshotAgentEnvironmentBinding,
+  sessionWorktreeProperties,
   reloadProgramForSession,
   resumeSessionById,
   sessionDirOf,
@@ -669,6 +670,10 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     return this.engineAccessor.get(IFlagService).exposedIds().toSorted().join(',');
   }
 
+  experimentalBetaEnabled(): boolean {
+    return this.engineAccessor.get(IFlagService).betaState().enabled;
+  }
+
   /**
    * Escape hatch to the in-process engine's app-scope service accessor, for
    * SDK methods whose capability exists in agent-core-v2 but is not (yet)
@@ -880,7 +885,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
 
   override async removeWorktree(input: RemoveWorktreeInput): Promise<void> {
     await this.configReady;
-    return withKimiErrors(this.engineAccessor.get(IWorktreeService).remove(input));
+    await withKimiErrors(this.engineAccessor.get(IWorktreeService).remove(input));
   }
 
   /**
@@ -1051,6 +1056,17 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     listener: (change: ConfigSectionChange) => void,
   ): Unsubscribe {
     const subscription = this.klient.events.on('config.sectionChanged', listener);
+    return () => {
+      subscription.dispose();
+    };
+  }
+
+  override onConfigDiagnosticsChanged(
+    listener: (diagnostics: ConfigDiagnostics) => void,
+  ): Unsubscribe {
+    const subscription = this.klient.events.on('config.diagnosticsChanged', (diagnostics) => {
+      listener(diagnosticsToConfigDiagnostics(diagnostics));
+    });
     return () => {
       subscription.dispose();
     };
@@ -2634,7 +2650,8 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    */
   override async getSessionWarnings(input: SessionIdRpcInput) {
     const agent = await this.agentScope(input.sessionId);
-    let warning = agent.accessor.get(IAgentLoopService).getAgentsMdWarning();
+    const loop = agent.accessor.get(IAgentLoopService);
+    let warning = loop.getAgentsMdWarning();
     if (warning === undefined) {
       const session = this.requireLiveSession(input.sessionId);
       const prepared = await prepareSystemPromptContext(
@@ -2648,9 +2665,16 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       );
       warning = prepared.agentsMdWarning;
     }
-    return warning === undefined
-      ? []
-      : [{ code: 'agents-md-oversized', message: warning, severity: 'warning' as const }];
+    return [
+      ...(warning === undefined
+        ? []
+        : [{ code: 'agents-md-oversized', message: warning, severity: 'warning' as const }]),
+      ...loop.getManagedFallbackWarnings().map((message) => ({
+        code: 'managed-policy-fallback',
+        message,
+        severity: 'warning' as const,
+      })),
+    ];
   }
 
   /**
@@ -3291,9 +3315,17 @@ export function createKimiHarness(options: KimiHarnessOptions): KimiHarness {
     onClose: () => rpc.close(),
     imageLimits: undefined,
     sessionStartedProperties: options.sessionStartedProperties,
-    sessionStartedDynamicProperties: () => ({
-      experimental_flags: rpc.enabledExperimentalFlags(),
-    }),
+    sessionStartedDynamicProperties: async ({ sessionId }) => {
+      const session = getLiveSessionById(rpc.engineAccessor, sessionId);
+      const worktrees = rpc.engineAccessor.get(IWorktreeService);
+      return {
+        experimental_flags: rpc.enabledExperimentalFlags(),
+        experimental_beta: rpc.experimentalBetaEnabled(),
+        ...(session === undefined
+          ? {}
+          : await sessionWorktreeProperties(session, (cwd) => worktrees.resolveCheckout(cwd))),
+      };
+    },
   });
 }
 

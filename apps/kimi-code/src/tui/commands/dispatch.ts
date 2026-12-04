@@ -13,8 +13,9 @@ import type { ModelMigrationController } from '../controllers/model-migration';
 import type { StreamingUIController } from '../controllers/streaming-ui';
 import type { TasksBrowserController } from '../controllers/tasks-browser';
 import { tryHandleDanceCommand } from '../easter-eggs/dance';
-import type { FollowUpDelivery } from '../config';
+import type { FollowUpDelivery, TuiMode } from '../config';
 import type { ResolvedTheme } from '../theme/colors';
+import type { TuiModeSwitchResult } from '../tui-renderer';
 import type { TUIState } from '../tui-state';
 import type {
   AppState,
@@ -75,6 +76,7 @@ import { handleSwarmCommand } from './swarm';
 import { handleTowerCommand } from './tower';
 import { handleUndoCommand } from './undo';
 import { handleRemoteControlCommand, handleWebCommand } from './web';
+import { handleWorkspaceCommand } from './workspace';
 
 export { handleLoginCommand, handleLogoutCommand } from './auth';
 export { handleBtwCommand } from './btw';
@@ -109,6 +111,7 @@ export {
 } from './session';
 export { handleUndoCommand } from './undo';
 export { handleRemoteControlCommand, handleWebCommand } from './web';
+export { handleWorkspaceCommand } from './workspace';
 
 export interface SlashCommandHost {
   state: TUIState;
@@ -165,6 +168,7 @@ export interface SlashCommandHost {
 
   applyTheme(theme: ThemeName, resolved?: ResolvedTheme): Promise<void>;
   refreshTerminalThemeTracking(): void;
+  switchTuiMode(mode: TuiMode): TuiModeSwitchResult;
 
   stop(exitCode?: number): Promise<void>;
   requestExit(): Promise<void>;
@@ -445,6 +449,9 @@ async function handleBuiltInSlashCommand(
       return;
     case 'status':
       void showStatusReport(host);
+      return;
+    case 'workspace':
+      await handleWorkspaceCommand(host);
       return;
     case 'feedback':
       await handleFeedbackCommand(host);

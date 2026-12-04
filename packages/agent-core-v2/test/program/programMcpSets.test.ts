@@ -150,6 +150,7 @@ describe('ProgramMcpSets', () => {
       oauth,
       plugins: {
         enabledMcpServers: async () => pluginServers,
+        enabledManagedMcpServers: async () => ({}),
         mcpServerEntries: async () =>
           Object.entries(pluginServers).map(([name, config]) => ({ name, config, pluginId: 'plugin', serverName: name })),
         onDidReload: pluginReloads.event,

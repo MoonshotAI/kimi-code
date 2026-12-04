@@ -1,4 +1,3 @@
-import { goalStore } from '../stores/goal';
 import { modeStore } from '../stores/mode';
 
 export function workspaceModeActions(
@@ -14,8 +13,5 @@ export function workspaceModeActions(
     sendTowerPrompt,
     setGoalMode: modeStore().setGoalMode,
     toggleGoalMode: modeStore().toggleGoalMode,
-    createGoal: goalStore().createGoal,
-    controlGoal: goalStore().controlGoal,
-    editGoalObjective: goalStore().editGoalObjective,
   };
 }

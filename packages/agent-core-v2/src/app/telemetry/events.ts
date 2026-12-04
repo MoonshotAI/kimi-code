@@ -1,4 +1,5 @@
 import type { DegradedLocation } from '#/app/git/workTree';
+import type { CoreWorktreeErrorCode, UnpushedCommitsBucket, WorktreeOrigin } from '#/app/worktree/worktreeTelemetry';
 import type { PromptPredictionCancelReason } from '#/features/promptPrediction/promptPrediction';
 import type { TowerExitReason } from '#/features/tower/tower';
 import type { SessionCloseReason } from '#/project/sessionLifecycle/sessionLifecycle';
@@ -265,6 +266,29 @@ export interface ExternalHookResolvedEvent {
 export interface RemoteControlToggleEvent {
   enabled: boolean;
   outcome: 'ok' | 'already_running' | 'rejected' | 'error';
+}
+
+export interface FeedbackAttachmentUploadEvent {
+  emitter: 'client' | 'server';
+  attachment_kind: 'session' | 'diagnostics' | 'media';
+  stage: 'validation' | 'authorize' | 'collect' | 'export' | 'presign' | 'upload' | 'complete';
+  outcome: 'succeeded' | 'failed' | 'aborted' | 'skipped' | 'validation_rejected';
+  duration_ms: number;
+  feedback_id?: number;
+  upload_id?: number;
+  attempt?: 'initial' | 'retry';
+  host_kind?: 'local' | 'ssh';
+  media_kind?: 'image' | 'video';
+  size_bytes?: number;
+  size_bucket?: '<1mb' | '1-10mb' | '10-50mb' | '50-100mb' | '100-500mb' | '500mb+';
+  part_count?: number;
+  proxy_used?: boolean;
+  part_retries?: number;
+  skipped_files?: number;
+  lock_retries?: number;
+  error_class?: string;
+  error_code?: string;
+  http_status?: number;
 }
 
 export interface PluginToggleEvent {
@@ -602,6 +626,9 @@ export interface VideoUploadEvent {
 export interface SessionStartedEvent {
   resumed: boolean;
   experimental_flags: string;
+  experimental_beta: boolean;
+  is_worktree?: boolean;
+  worktree_origin?: WorktreeOrigin;
 }
 
 export interface SessionTitleGenerationFinishedEvent {
@@ -718,6 +745,51 @@ export interface ProjectTrustChangedEvent {
 
 export interface ProjectTrustReadFailedEvent {
   error_type: string;
+}
+
+export interface WorktreeSetupFinishedEvent {
+  purpose: 'create' | 'recreate';
+  outcome: 'ready' | 'failed' | 'stopped' | 'local';
+  duration_ms: number;
+  use_remote?: boolean;
+  include_local_changes?: boolean;
+  has_include_file?: boolean;
+  included_files_count?: number;
+  failed_step?: 'fetch' | 'prune' | 'create' | 'changes' | 'include';
+  failure_kind?: 'fetch_failed' | 'fetch_timeout' | 'conflict' | 'disk_full' | 'create_failed';
+  conflict_count?: number;
+  error_code?: number;
+  head_mode?: 'branch' | 'detached';
+  core_error_code?: CoreWorktreeErrorCode;
+}
+
+export interface WorktreeActionInvokedEvent {
+  action: 'retry' | 'use_local' | 'recreate' | 'cancel';
+  source: 'decision_card' | 'invalid_card' | 'cli_prompt';
+  use_remote?: boolean;
+  include_local_changes?: boolean;
+}
+
+export interface WorktreeRemoveFinishedEvent {
+  trigger: 'manage_panel' | 'delete_session' | 'cli_exit' | 'cli_panel';
+  outcome: 'removed' | 'kept' | 'kept_in_use' | 'failed' | 'cancelled';
+  batch_count: number;
+  delete_branch: boolean;
+  duration_ms: number;
+  worktree_origin?: WorktreeOrigin;
+  has_uncommitted?: boolean;
+  unpushed_commits_bucket?: UnpushedCommitsBucket;
+  failure_reason?: 'in_use' | 'session_busy' | 'unknown';
+  error_code?: number;
+}
+
+export interface WorktreeEntrySelectedEvent {
+  source: 'new_session_picker' | 'cli_flag' | 'slash_command';
+  available: boolean;
+}
+
+export interface WorktreeResumeRelocatedEvent {
+  outcome: 'switched_to_worktree' | 'switched_to_project' | 'missing_fallback' | 'rejected_cross_project';
 }
 
 export const telemetryEventDefinitions = {
@@ -1036,6 +1108,32 @@ export const telemetryEventDefinitions = {
     properties: {
       enabled: 'Whether the request was to enable or disable the tunnel',
       outcome: 'How the request resolved',
+    },
+  }),
+  feedback_attachment_upload: defineTelemetryEvent<FeedbackAttachmentUploadEvent>({
+    owner: 'kimi-code',
+    comment: 'A feedback attachment validation, session archive export, or upload attempt settles.',
+    properties: {
+      emitter: 'Side that observed the outcome: renderer client or kap-server',
+      attachment_kind: 'Kind of feedback attachment',
+      stage: 'Furthest pipeline stage reached when the attempt settled',
+      outcome: 'How the attachment attempt resolved',
+      duration_ms: 'Attempt wall-clock time in milliseconds',
+      feedback_id: 'Feedback record id the attachment belongs to',
+      upload_id: 'Upload id returned by the feedback service when available',
+      attempt: 'Whether the client attempt was the initial upload or a manual retry',
+      host_kind: 'Whether the session archive came from the local host or an SSH host',
+      media_kind: 'Media type for image or video attachments',
+      size_bytes: 'Attachment byte size when known',
+      size_bucket: 'Bucketed attachment byte size reported by kap-server',
+      part_count: 'Number of multipart upload parts returned by the feedback service',
+      proxy_used: 'Whether the upload used an environment or system proxy',
+      part_retries: 'Number of storage part retries attempted before the upload settled',
+      skipped_files: 'Number of locked or vanished non-core files omitted from the session archive',
+      lock_retries: 'Number of transient file-lock retries attempted while exporting the session archive',
+      error_class: 'Bounded failure category; never contains message text or paths',
+      error_code: 'Protocol or OS/network error code such as 41301 or ECONNRESET',
+      http_status: 'Upstream feedback or storage HTTP status code when available',
     },
   }),
   plugin_toggle: defineTelemetryEvent<PluginToggleEvent>({
@@ -1484,6 +1582,10 @@ export const telemetryEventDefinitions = {
       resumed: 'Whether the session was resumed from disk',
       experimental_flags:
         'Sorted comma-separated ids of enabled experimental flags, empty when none are enabled',
+      experimental_beta:
+        'Whether the active host profile enable-all Beta master switch is enabled',
+      is_worktree: 'Whether the session runs inside a linked git worktree checkout',
+      worktree_origin: 'Whether the worktree is managed by Kimi (product) or created externally; omitted when not a worktree',
     },
   }),
   session_title_generation_finished: defineTelemetryEvent<SessionTitleGenerationFinishedEvent>({
@@ -1641,6 +1743,70 @@ export const telemetryEventDefinitions = {
     owner: 'kimi-code',
     comment: 'Reading the workspace trust record fails and the error is propagated to the caller.',
     properties: { error_type: 'Classified error category' },
+  }),
+  worktree_setup_finished: defineTelemetryEvent<WorktreeSetupFinishedEvent>({
+    owner: 'kimi-code',
+    comment:
+      'A worktree create or recreate run reaches a terminal state. kap-server SessionWorktreeService covers Desktop and Web (including use_remote, include_local_changes, conflict_count and numeric protocol error_code); Core WorktreeService.create covers CLI -w, /worktree and print mode (detached or branch head_mode and bounded core_error_code). The two paths never run for the same setup.',
+    properties: {
+      purpose: 'Whether this run created a new worktree or recreated a missing one',
+      outcome: 'Terminal setup state: ready, failed, stopped, or local when the session stayed on the project checkout',
+      duration_ms: 'Wall-clock time from setup start to its terminal state in milliseconds',
+      use_remote: 'Whether the latest remote branch was requested as the base (kap-server)',
+      include_local_changes: 'Whether uncommitted local changes were requested to carry over (kap-server)',
+      has_include_file: 'Whether the source checkout has a .worktreeinclude file',
+      included_files_count: 'Number of ignored files copied from .worktreeinclude; file names are never recorded',
+      failed_step: 'Setup step that failed or was stopped',
+      failure_kind: 'Classified setup failure kind',
+      conflict_count: 'Number of conflicting files when applying local changes failed with a conflict; names are never recorded',
+      error_code: 'Numeric KAP protocol error code for kap-server preflight or setup errors',
+      head_mode: 'Whether the created worktree checked out a new branch or a detached HEAD (Core/CLI)',
+      core_error_code: 'Bounded engine worktree error code for Core/CLI setup failures; raw stderr is never recorded',
+    },
+  }),
+  worktree_action_invoked: defineTelemetryEvent<WorktreeActionInvokedEvent>({
+    owner: 'kimi-code',
+    comment:
+      'A user invokes a recovery or fallback action on a worktree decision card, invalid-worktree card, or CLI failure prompt.',
+    properties: {
+      action: 'Recovery or fallback action chosen by the user',
+      source: 'Surface where the action was invoked: creation decision card, missing/recreate invalid card, or CLI prompt',
+      use_remote: 'Effective use_remote option applied to a retry action',
+      include_local_changes: 'Effective include_local_changes option applied to a retry action',
+    },
+  }),
+  worktree_remove_finished: defineTelemetryEvent<WorktreeRemoveFinishedEvent>({
+    owner: 'kimi-code',
+    comment:
+      'A worktree removal or keep decision settles from the manage panel, session deletion, CLI exit prompt, or CLI /worktree panel.',
+    properties: {
+      trigger: 'Surface that initiated the removal flow',
+      outcome: 'Settlement result: removed, kept, kept_in_use, failed, or cancelled before removal',
+      batch_count: 'Number of worktrees in the user batch action; 1 for single removals',
+      delete_branch: 'Whether deleting the associated local branch was requested',
+      duration_ms: 'Wall-clock time of the removal attempt in milliseconds; 0 for keep or cancelled decisions',
+      worktree_origin: 'Whether the target worktree is managed by Kimi (product) or external',
+      has_uncommitted: 'Whether the worktree had uncommitted changes before removal',
+      unpushed_commits_bucket: 'Bucketed count of commits unique to the worktree or branch before removal',
+      failure_reason: 'Classified removal failure reason',
+      error_code: 'Numeric KAP protocol error code when removal failed in kap-server',
+    },
+  }),
+  worktree_entry_selected: defineTelemetryEvent<WorktreeEntrySelectedEvent>({
+    owner: 'kimi-code',
+    comment: 'A user selects the worktree entry from the new-session environment picker, CLI -w flag, or /worktree command.',
+    properties: {
+      source: 'Entry surface where worktree mode was selected',
+      available: 'Whether the current environment supports worktrees (local git repository)',
+    },
+  }),
+  worktree_resume_relocated: defineTelemetryEvent<WorktreeResumeRelocatedEvent>({
+    owner: 'kimi-code',
+    comment:
+      'Moving or resuming a session switches it between a project checkout and a worktree, falls back from a missing worktree directory, or is rejected for crossing project boundaries.',
+    properties: {
+      outcome: 'Relocation settlement result',
+    },
   }),
 } as const;
 

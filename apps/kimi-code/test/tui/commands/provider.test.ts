@@ -1,4 +1,8 @@
-import type { ModelAlias, RefreshProviderModelsResponse } from '@moonshot-ai/kimi-code-sdk';
+import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+  type ModelAlias,
+  type RefreshProviderModelsResponse,
+} from '@moonshot-ai/kimi-code-sdk';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { SlashCommandHost } from '#/tui/commands';
@@ -307,5 +311,61 @@ describe('handleProviderCommand refresh', () => {
     expect(host.showError).toHaveBeenCalledWith('Usage: /provider [refresh [providerId]]');
     expect(host.authFlow.refreshProviderModels).not.toHaveBeenCalled();
     expect(spinner.stop).not.toHaveBeenCalled();
+  });
+
+  it('handles managed OAuth business membership revocation with the formatted CLI error', async () => {
+    const { host } = makeRefreshHost({
+      changed: [],
+      unchanged: [],
+      failed: [{ provider: 'managed:kimi-code', reason: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE }],
+    });
+    let resolveLogout!: () => void;
+    const handleBusinessMembershipRevoked = vi.fn();
+    const waitForRevocationLogout = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveLogout = resolve;
+        }),
+    );
+    (
+      host.authFlow as unknown as {
+        handleBusinessMembershipRevoked: ReturnType<typeof vi.fn>;
+        waitForRevocationLogout: ReturnType<typeof vi.fn>;
+      }
+    ).handleBusinessMembershipRevoked = handleBusinessMembershipRevoked;
+    (
+      host.authFlow as unknown as {
+        waitForRevocationLogout: ReturnType<typeof vi.fn>;
+      }
+    ).waitForRevocationLogout = waitForRevocationLogout;
+    (host as unknown as { state: unknown }).state = {
+      appState: {
+        managedWorkspace: {
+          hasBusinessWorkspace: true,
+          workspaceName: 'Acme Corp',
+          statusWorkspaceLine: 'Alice · Acme Corp',
+        },
+      },
+    };
+
+    let settled = false;
+    const command = handleProviderCommand(host, 'refresh').then(() => {
+      settled = true;
+    });
+    await vi.waitFor(() => expect(waitForRevocationLogout).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    resolveLogout();
+    await command;
+
+    expect(settled).toBe(true);
+    expect(handleBusinessMembershipRevoked).toHaveBeenCalledWith('Acme Corp');
+    expect(host.showError).toHaveBeenCalledWith(
+      'You have been removed from Acme Corp. Run /login to sign in to another workspace, or contact your workspace administrator.',
+    );
+    expect(host.showStatus).not.toHaveBeenCalledWith(
+      expect.stringContaining(BUSINESS_MEMBERSHIP_REVOKED_MESSAGE),
+      expect.anything(),
+    );
   });
 });

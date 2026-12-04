@@ -3,7 +3,7 @@
 
   inputs = {
     # nixos-unstable provides fetchPnpmDeps fetcherVersion 5. The nodejsFor
-    # check below enforces the native SEA build's >= 24.15.0 Node.js floor.
+    # check below enforces the native SEA build's >= 24.16.0 Node.js floor.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   };
 
@@ -28,7 +28,7 @@
           })
         );
 
-      minNodeVersion = "24.15.0";
+      minNodeVersion = "24.16.0";
 
       # Hardcode to Node.js 24.x; fail the evaluation if the pinned nixpkgs
       # does not offer a new enough 24.x.
@@ -181,7 +181,7 @@
               inherit (finalAttrs) pname version src pnpmWorkspaces;
               inherit pnpm;
               fetcherVersion = 5;
-              hash = "sha256-il3ytNAPoCFqHrw/2wToEKVR53ghdPXT07fIhY9LAZk=";
+              hash = "sha256-NSr1GLiiro0rOIn1iA7fPi+IiQCCBKbfHDwtGDhfRcM=";
             };
 
             nativeBuildInputs = [

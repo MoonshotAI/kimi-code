@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { noopProductTracker, setProductTracker } from '../src/contracts';
 import { filesStore, setFilesHooks } from '../src/stores/files';
@@ -38,10 +39,11 @@ function resetStores(): void {
 beforeEach(() => {
   resetStores();
   for (const mock of Object.values(apiMock)) mock.mockReset();
-  setKimiClientDeps({ api: () => apiMock as unknown as KimiWebApi });
+  initClientApi(apiMock as unknown as KimiWebApi);
 });
 
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
   setFilesHooks(null);
   setProductTracker(noopProductTracker);
@@ -816,8 +818,8 @@ describe('filesStore searchFiles', () => {
 
     it('asks the SSH host that runs the session', async () => {
       const remote = { suggestFilesAtRoots: vi.fn().mockResolvedValue(atRoots) };
+      initClientApi({ ...apiMock, deviceApi: (hostId?: string) => (hostId === 'devbox' ? remote : apiMock) } as never);
       setKimiClientDeps({
-        api: () => ({ ...apiMock, deviceApi: (hostId?: string) => (hostId === 'devbox' ? remote : apiMock) }) as unknown as KimiWebApi,
         t: (key) => key,
       });
       workspacesStore().workspaces = [

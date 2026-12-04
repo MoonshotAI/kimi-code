@@ -43,13 +43,20 @@ export class ProjectSkillCatalogService extends Disposable implements IProjectSk
     @IPluginSkillSource plugin: IPluginSkillSource,
     @IProjectStateService private readonly states: IProjectStateService,
     private readonly log?: ILogService,
+    managedPlugin?: ISkillSource,
   ) {
     super();
     this.states.contributeState(projectSkillCatalogContributionsKey);
     this.states.contributeState(projectSkillCatalogMergedKey);
-    this.sources = [builtin, user, explicit, extra, project, plugin].toSorted(
-      (a, b) => a.priority - b.priority,
-    );
+    this.sources = [
+      builtin,
+      user,
+      explicit,
+      extra,
+      project,
+      plugin,
+      ...(managedPlugin === undefined ? [] : [managedPlugin]),
+    ].toSorted((a, b) => a.priority - b.priority);
     for (const s of this.sources) {
       if (s.onDidChange) this._register(s.onDidChange(() => this.queueSourceChange(s)));
     }

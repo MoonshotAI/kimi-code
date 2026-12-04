@@ -153,6 +153,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectTranscript(text);
   }
 
+  expectNotice(text: string): Promise<void> {
+    return this.window().expectNotice(text);
+  }
+
   undo(): Promise<void> {
     return this.window().undo();
   }
@@ -219,6 +223,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   addWorkspace(): Promise<void> {
     return this.window().addWorkspace();
+  }
+
+  pinSession(): Promise<void> {
+    return this.window().pinSession();
+  }
+
+  expectPinned(): Promise<void> {
+    return this.window().expectPinned();
   }
 
   compact(): Promise<void> {

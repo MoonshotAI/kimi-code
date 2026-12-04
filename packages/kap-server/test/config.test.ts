@@ -1,4 +1,5 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmodSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -9,6 +10,10 @@ import {
   IConfigRegistry,
   IConfigService,
   IEventService,
+  IManagedPolicyOptions,
+  IManagedPolicyService,
+  IManagedPolicyTrustChecker,
+  createPosixTrustChecker,
   type ConfigSectionChangedEvent,
   type Event2,
   type Scope,
@@ -376,6 +381,87 @@ describe('server-v2 config changed WS notifications', () => {
       expect(warnings).toContainEqual(expect.stringMatching(/failed to (parse|decode)/i));
     });
     subscription.dispose();
+  });
+
+  it('sends the current config warnings to a client that connects after config.toml was broken', async () => {
+    await boot('[permission]\nrules = "deny everything"\n');
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+
+    const frames = await openWs();
+
+    await vi.waitFor(() => expect(frames.filter((frame) => frame.warnings !== undefined)).toHaveLength(1));
+    expect(frames.find((frame) => frame.warnings !== undefined)?.warnings).toEqual([
+      {
+        domain: 'permission',
+        message:
+          'Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string',
+      },
+    ]);
+  });
+
+  it('sends no config warnings to a client that connects while config.toml is valid', async () => {
+    await boot('default_permission_mode = "auto"\n');
+    const frames = await openWs();
+
+    await patchConfig({ yolo: true });
+
+    await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(1));
+    expect(frames.filter((frame) => frame.warnings !== undefined)).toEqual([]);
+  });
+
+  it('returns startup managed diagnostics in GET /config for clients that connect after startup', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'kimi-server-v2-config-managed-'));
+    const managedDir = join(root, 'managed');
+    const homeDir = join(root, 'home');
+    let managedServer: RunningServer | undefined;
+    try {
+      await mkdir(managedDir, { recursive: true, mode: 0o755 });
+      await mkdir(homeDir, { recursive: true });
+      chmodSync(managedDir, 0o755);
+      const policyPath = join(managedDir, 'policy.toml');
+      await writeFile(policyPath, '[models]\nallowd_models = ["typo"]\n', { mode: 0o644 });
+      chmodSync(policyPath, 0o644);
+
+      const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
+      managedServer = await startServer({
+        hostIdentity: TEST_HOST_IDENTITY,
+        host: '127.0.0.1',
+        port: 0,
+        homeDir,
+        logLevel: 'silent',
+        seeds: [
+          [IManagedPolicyOptions, { _serviceBrand: undefined, rootDir: managedDir }],
+          [IManagedPolicyTrustChecker, createPosixTrustChecker(uid)],
+        ],
+      });
+      await managedServer.core.accessor.get(IConfigService).ready;
+
+      const read = async (): Promise<ConfigResponse> => {
+        const res = await authedFetch(
+          managedServer as RunningServer,
+          `http://127.0.0.1:${(managedServer as RunningServer).port}`,
+          '/api/v1/config',
+        );
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as Envelope<ConfigResponse>;
+        return configResponseSchema.parse(body.data);
+      };
+
+      const initial = await read();
+      expect(initial.warnings).toHaveLength(1);
+      expect(initial.warnings?.[0]?.message).toContain('Ignoring unknown keys in managed policy file');
+      expect(initial.warnings?.[0]?.message).toContain('models.allowd_models');
+
+      await writeFile(policyPath, '[tools]\ndisabled = ["FetchURL"]\n', { mode: 0o644 });
+      chmodSync(policyPath, 0o644);
+      await managedServer.core.accessor.get(IManagedPolicyService).reload();
+      await vi.waitFor(async () => {
+        expect((await read()).warnings).toBeUndefined();
+      });
+    } finally {
+      await managedServer?.close();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('closes the config publisher before the app, so a pending change is never delivered during shutdown', async () => {

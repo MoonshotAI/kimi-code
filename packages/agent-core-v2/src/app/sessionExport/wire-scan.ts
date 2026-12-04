@@ -1,9 +1,11 @@
-import { open, readdir, type FileHandle } from 'node:fs/promises';
+import { readdir, type FileHandle } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import { finished } from 'node:stream/promises';
 
 import { join } from 'pathe';
+
+import { exportErrnoCode, type ExportLockRetryOptions, openExportFile } from './file-source';
 
 const WIRE_FILENAME = 'wire.jsonl';
 
@@ -17,6 +19,7 @@ export interface SessionWireScan {
 export async function scanSessionWire(
   sessionDir: string,
   signal?: AbortSignal,
+  lock?: ExportLockRetryOptions,
 ): Promise<SessionWireScan> {
   signal?.throwIfAborted();
   const wireFiles = await collectWireFiles(sessionDir, signal);
@@ -27,7 +30,7 @@ export async function scanSessionWire(
 
   for (const file of wireFiles) {
     signal?.throwIfAborted();
-    const scan = await scanWireFile(file, signal);
+    const scan = await scanWireFile(file, signal, lock);
     firstActivityMs = minDefined(firstActivityMs, scan.firstActivityMs);
     lastActivityMs = maxDefined(lastActivityMs, scan.lastActivityMs);
     lastUserMessageMs = maxDefined(lastUserMessageMs, scan.lastUserMessageMs);
@@ -61,10 +64,14 @@ async function collectWireFiles(
   return files;
 }
 
-async function scanWireFile(path: string, signal?: AbortSignal): Promise<SessionWireScan> {
+async function scanWireFile(
+  path: string,
+  signal?: AbortSignal,
+  lock?: ExportLockRetryOptions,
+): Promise<SessionWireScan> {
   let file: FileHandle;
   try {
-    file = await open(path, 'r');
+    file = await openExportFile(path, signal, lock);
   } catch (error) {
     if (!isMissingPath(error)) throw error;
     return {};
@@ -157,10 +164,5 @@ function maxDefined(a: number | undefined, b: number | undefined): number | unde
 }
 
 function isMissingPath(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as NodeJS.ErrnoException).code === 'ENOENT'
-  );
+  return exportErrnoCode(error) === 'ENOENT';
 }

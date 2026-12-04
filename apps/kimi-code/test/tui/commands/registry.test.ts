@@ -284,4 +284,11 @@ describe('built-in slash command registry', () => {
     });
   });
 
+  it('registers workspace as idle-only without an experimental flag', () => {
+    const command = findBuiltInSlashCommand('workspace');
+    expect(command).toBeDefined();
+    expect(command?.description).toBe('Switch to a business or personal workspace');
+    expect((command as KimiSlashCommand).experimentalFlag).toBeUndefined();
+    expect(resolveSlashCommandAvailability(command!, '')).toBe('idle-only');
+  });
 });

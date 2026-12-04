@@ -1,6 +1,10 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { ScopeSeed } from '#/_base/di/scope';
 import type { Event } from '#/_base/event';
+import {
+  MANAGED_MCP_SOURCE_ID,
+  MANAGED_PLUGIN_MCP_SOURCE_ID,
+} from '#/app/managedPolicy/managedPolicy';
 import type { McpConnectionView } from '#/mcpCore/connection-manager';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import { isMcpServerConfig, type McpServerConfigEntry } from '#/mcpCore/config-override';
@@ -12,6 +16,8 @@ export const MCP_SOURCE_PRIORITY = {
   workspace: 30,
   runtime: 50,
   caller: 100,
+  [MANAGED_PLUGIN_MCP_SOURCE_ID]: 150,
+  [MANAGED_MCP_SOURCE_ID]: 200,
 } as const;
 
 export interface McpSource {
@@ -43,15 +49,17 @@ export function sessionDisabledMcpSourcesSeed(sourceIds: readonly string[]): Sco
 
 export function arbitrateMcpSources(
   sources: readonly McpSource[],
+  entriesOf: (source: McpSource) => Readonly<Record<string, McpServerConfigEntry>> = (source) =>
+    source.entries(),
 ): Map<string, Record<string, McpServerConfig>> {
   const activeSources = [...sources].toSorted((a, b) => a.priority - b.priority);
   const winnersBySource = new Map<string, Record<string, McpServerConfig>>();
-  const vetoed = new Set<string>();
+  const vetoPriorities = new Map<string, number>();
   for (const source of activeSources) {
-    for (const [name, entry] of Object.entries(source.entries())) {
+    for (const [name, entry] of Object.entries(entriesOf(source))) {
       if (!isMcpServerConfig(entry)) {
         if (entry.enabled === false) {
-          vetoed.add(name);
+          vetoPriorities.set(name, source.priority);
           for (const configs of winnersBySource.values()) delete configs[name];
         }
         continue;
@@ -59,7 +67,10 @@ export function arbitrateMcpSources(
       for (const [otherId, configs] of winnersBySource) {
         if (otherId !== source.id) delete configs[name];
       }
-      if (entry.enabled === false || vetoed.has(name)) continue;
+      if (entry.enabled === false) continue;
+      const vetoPriority = vetoPriorities.get(name);
+      if (vetoPriority !== undefined && source.priority <= vetoPriority) continue;
+      vetoPriorities.delete(name);
       const configs = winnersBySource.get(source.id) ?? {};
       configs[name] = entry;
       winnersBySource.set(source.id, configs);

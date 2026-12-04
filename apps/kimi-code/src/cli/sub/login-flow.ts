@@ -1,7 +1,8 @@
-import { createKimiHarness } from '@moonshot-ai/kimi-code-sdk';
+import { createKimiHarness, type ManagedAccountProfile } from '@moonshot-ai/kimi-code-sdk';
 import { OAuthAccessDeniedError, type KimiRegion } from '@moonshot-ai/kimi-code-oauth';
 
 import { createKimiCodeHostIdentity } from '#/cli/host-identity';
+import { formatManagedLoginSuccessLabel } from '#/utils/login-workspace-label';
 import { openUrl } from '#/utils/open-url';
 import { persistedKimiOAuthRef, regionForBareLogin } from '#/utils/region';
 
@@ -49,7 +50,20 @@ export async function runLoginFlow(options: { region?: KimiRegion } = {}): Promi
         } catch {}
       },
     });
-    process.stderr.write(`Logged in to ${result.providerName}.\n`);
+    let profile: ManagedAccountProfile | undefined;
+    if (typeof harness.auth.getAccountProfile === 'function') {
+      try {
+        const profileRes = await harness.auth.getAccountProfile(result.providerName);
+        if (profileRes.kind === 'ok') {
+          profile = profileRes.profile;
+        }
+      } catch {}
+    }
+    const loginLabel = formatManagedLoginSuccessLabel(
+      profile,
+      `Logged in to ${result.providerName}.`,
+    );
+    process.stderr.write(`${loginLabel}\n`);
     process.exit(0);
   } catch (error) {
     if (controller.signal.aborted) {

@@ -16,6 +16,7 @@ import type {
   ConversationTurnHeader,
   UserMessageItem,
 } from '@moonshot-ai/app-core/conversation';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { agentState } from './agentFrames';
 import { networkError } from './daemonErrors';
@@ -62,11 +63,13 @@ async function compileClientModules(): Promise<void> {
 await compileClientModules();
 
 beforeEach(() => {
-  setKimiClientDeps({ api: () => clientApiMock as unknown as KimiWebApi, t: (key) => key });
+  initClientApi(clientApiMock as never);
+  setKimiClientDeps({ t: (key) => key });
 });
 
 afterEach(() => {
   vi.useRealTimers();
+  resetClientApi();
   resetKimiClientDeps();
   vi.unstubAllGlobals();
 });
@@ -101,6 +104,8 @@ function session(id: string): AppSession {
 async function boot(opts: { deferPages?: boolean; sessionIds?: string[]; promptPrediction?: boolean } = {}) {
   vi.stubGlobal('WebSocket', class {});
   vi.resetModules();
+  const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+  initFreshClientApi(clientApiMock as never);
   const sessions = (opts.sessionIds ?? ['s1']).map(session);
   let handlers: KimiEventHandlers | undefined;
   const connection: KimiEventConnection = {
@@ -868,7 +873,7 @@ describe('model availability notices', () => {
   it('opens the model picker from the unavailable-model confirmation dialog', async () => {
     const h = await boot();
     const { useConfirmDialog } = await import('../src/composables/useConfirmDialog');
-    const { registerModelPickerOpener } = await import('../src/client/deps');
+    const { registerModelPickerOpener } = await import('../src/contracts');
     const open = vi.fn(async () => {});
     registerModelPickerOpener(open);
     const { current, runAction } = useConfirmDialog();
@@ -1042,5 +1047,34 @@ describe('session continuation', () => {
     await vi.waitFor(() => expect(configStore().experimentalBeta?.enabled).toBe(true));
     expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
     expect(configStore().experimentalFlags['notify_user']).toBe(true);
+  });
+
+  it('preserves config warning dedupe when an ordinary configChanged omits warnings', async () => {
+    const h = await boot();
+    const { warningsStore } = await import('../src/stores/warnings');
+    const store = warningsStore();
+    const diagnostic = { message: 'Skipping untrusted managed file /etc/kimi/code/policy.toml' };
+
+    h.event('__global__', {
+      type: 'configChanged',
+      changedFields: ['defaultModel'],
+      config: { providers: {}, warnings: [diagnostic] },
+    });
+    await vi.waitFor(() =>
+      expect(store.warnings.filter((item) => item.message === diagnostic.message)).toHaveLength(1),
+    );
+
+    h.event('__global__', {
+      type: 'configChanged',
+      changedFields: ['defaultModel'],
+      config: { providers: {} },
+    });
+    h.event('__global__', {
+      type: 'configChanged',
+      changedFields: ['defaultModel'],
+      config: { providers: {}, warnings: [diagnostic] },
+    });
+    await vi.waitFor(() => expect(store.warnings.length).toBeGreaterThan(0));
+    expect(store.warnings.filter((item) => item.message === diagnostic.message)).toHaveLength(1);
   });
 });

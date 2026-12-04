@@ -1,4 +1,7 @@
-import { parseKimiCodeCustomHeaders } from '@moonshot-ai/kimi-code-oauth';
+import {
+  isBusinessMembershipRevokedCode,
+  parseKimiCodeCustomHeaders,
+} from '@moonshot-ai/kimi-code-oauth';
 import {
   apiKeyEnvMissingMessage,
   declaredProviderCredential,
@@ -653,6 +656,7 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
         throw new Error2(
           CONFIG_INVALID_ERROR_CODE,
           `Provider "${providerId}" referenced by model "${id}" is not configured.`,
+          { details: { model: id, provider: providerId } },
         );
       }
       return {
@@ -717,8 +721,9 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
       const oauthRef = auth.oauth;
       const providerKey = auth.oauthProviderKey ?? providerName;
       const tokens = this.oauth;
-      return createOAuthCredentialProvider((options) =>
-        tokens.getAccessToken(providerKey, oauthRef, { force: options?.force === true }),
+      return createOAuthCredentialProvider(
+        (options) => tokens.getAccessToken(providerKey, oauthRef, { force: options?.force === true }),
+        { isNonRecoverableCode: isBusinessMembershipRevokedCode },
       );
     }
     if (auth.aws !== undefined) {

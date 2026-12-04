@@ -1,0 +1,400 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { computed, createApp, defineComponent, h, nextTick, ref, type App, type Ref } from 'vue';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { clientPinia, type SwitchManagedWorkspaceOutcome } from '@moonshot-ai/app-client/stores';
+import { BUSINESS_WORKSPACE_DISABLED_ERROR_CODE } from '@moonshot-ai/app-core/api';
+import type { ManagedUserInfo, ManagedWorkspace, ManagedWorkspaceTarget } from '../../src/renderer/api/types';
+import type { ConversationStatus } from '../../src/renderer/types';
+
+const mockConfig = ref<{ autoSessionTitle?: boolean } | null>({ autoSessionTitle: true });
+const mockManagedProviderStatus = ref<string | null>('authenticated');
+const mockManagedUserInfo = ref<ManagedUserInfo | null>(null);
+const mockManagedWorkspaces = ref<readonly ManagedWorkspace[]>([]);
+const mockManagedWorkspacesLoading = ref(false);
+const mockManagedWorkspacesError = ref<string | null>(null);
+const mockSwitchingWorkspaceKey = ref<string | null>(null);
+const mockHasBusinessWorkspace = computed(
+  () =>
+    mockManagedWorkspaces.value.some((entry) => entry.kind === 'business') ||
+    Boolean(mockManagedUserInfo.value?.workspaceName),
+);
+
+const mockToast = vi.fn();
+const mockProbeManagedMembership = vi.fn().mockResolvedValue(undefined);
+const mockReloadManagedWorkspaces = vi.fn().mockResolvedValue(undefined);
+const mockSwitchManagedWorkspace = vi.fn<
+  (target: ManagedWorkspaceTarget, displayName?: string) => Promise<SwitchManagedWorkspaceOutcome>
+>();
+const mockGetUsage = vi.fn().mockResolvedValue({ kind: 'ok', quota: { usages: {}, extraUsage: null } });
+const mockUpdateConfig = vi.fn().mockResolvedValue(undefined);
+const mockNotify = vi.fn();
+
+vi.mock('@moonshot-ai/app-client/client', () => ({
+  toast: (...args: unknown[]) => mockToast(...args),
+  useKimiWebClient: () => ({
+    config: mockConfig,
+    managedProviderStatus: mockManagedProviderStatus,
+    managedUserInfo: mockManagedUserInfo,
+    managedWorkspaces: mockManagedWorkspaces,
+    managedWorkspacesLoading: mockManagedWorkspacesLoading,
+    managedWorkspacesError: mockManagedWorkspacesError,
+    hasBusinessWorkspace: mockHasBusinessWorkspace,
+    switchingWorkspaceKey: mockSwitchingWorkspaceKey,
+    probeManagedMembership: mockProbeManagedMembership,
+    reloadManagedWorkspaces: mockReloadManagedWorkspaces,
+    switchManagedWorkspace: mockSwitchManagedWorkspace,
+    getUsage: mockGetUsage,
+    updateConfig: mockUpdateConfig,
+    notify: mockNotify,
+  }),
+}));
+
+vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
+  return {
+    ...actual,
+    useConfirmDialog: () => ({ confirm: vi.fn(), isConfirmOpen: ref(false) }),
+  };
+});
+
+vi.mock('@moonshot-ai/app-client/contracts', () => ({
+  track: vi.fn(),
+}));
+
+import MobileSettingsSheet from '../../src/renderer/components/mobile/MobileSettingsSheet.vue';
+
+let app: App | undefined;
+let host: HTMLDivElement | undefined;
+
+const baseUserInfo: ManagedUserInfo = {
+  userId: 'u_alice',
+  nickname: 'Alice',
+  status: 'active',
+  region: 'mainland-cn',
+  userLevel: 30,
+  userLevelName: 'Pro',
+  domain: 1,
+  domainName: 'DOMAIN_EXAMPLE',
+  avatar: 'https://example.com/avatar.png',
+};
+
+const baseStatus: ConversationStatus = {
+  model: 'kimi-k2',
+  modelId: 'kimi-k2',
+  ctxUsed: 0,
+  ctxMax: 128_000,
+  permission: 'manual',
+  branch: 'main',
+  cwd: '/workspace',
+  isGitRepo: true,
+};
+
+const personalWorkspace: ManagedWorkspace = {
+  kind: 'personal',
+  key: 'personal',
+  name: 'Alice',
+  current: true,
+  disabled: false,
+  switchable: true,
+  roles: ['ROLE_OWNER'],
+};
+
+const businessWorkspace: ManagedWorkspace = {
+  kind: 'business',
+  key: 'business:biz_acme_991',
+  businessId: 'biz_acme_991',
+  name: 'Acme Studio',
+  status: 'STATUS_ACTIVE',
+  current: false,
+  disabled: false,
+  switchable: true,
+  roles: ['ROLE_MEMBER'],
+};
+
+function mountMobileSettingsSheet(locale: 'zh' | 'en' = 'zh', initialOpen = true): {
+  el: HTMLDivElement;
+  open: Ref<boolean>;
+  onUpdateModelValue: ReturnType<typeof vi.fn>;
+} {
+  host = document.createElement('div');
+  document.body.append(host);
+  const open = ref(initialOpen);
+  const onUpdateModelValue = vi.fn((value: boolean) => {
+    open.value = value;
+  });
+  app = createApp({
+    render: () =>
+      h(MobileSettingsSheet, {
+        modelValue: open.value,
+        'onUpdate:modelValue': onUpdateModelValue,
+        status: baseStatus,
+        managedProviderStatus: mockManagedProviderStatus.value,
+        managedUserInfo: mockManagedUserInfo.value,
+      }),
+  });
+  app.use(createKimiI18n({ locale }));
+  app.use(clientPinia);
+  app.provide(IconResolverKey, (name: string) =>
+    defineComponent({
+      setup: () => () => h('svg', { 'data-icon': name }),
+    }),
+  );
+  app.mount(host);
+  return { el: host, open, onUpdateModelValue };
+}
+
+beforeEach(() => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  );
+  mockConfig.value = { autoSessionTitle: true };
+  mockManagedProviderStatus.value = 'authenticated';
+  mockManagedUserInfo.value = baseUserInfo;
+  mockManagedWorkspaces.value = [];
+  mockManagedWorkspacesLoading.value = false;
+  mockManagedWorkspacesError.value = null;
+  mockSwitchingWorkspaceKey.value = null;
+  mockToast.mockReset();
+  mockProbeManagedMembership.mockClear();
+  mockReloadManagedWorkspaces.mockClear();
+  mockSwitchManagedWorkspace.mockReset();
+  mockGetUsage.mockClear();
+  mockUpdateConfig.mockClear();
+  mockNotify.mockReset();
+});
+
+afterEach(() => {
+  app?.unmount();
+  host?.remove();
+  app = undefined;
+  host = undefined;
+  document.body.innerHTML = '';
+  vi.unstubAllGlobals();
+});
+
+describe('MobileSettingsSheet enterprise workspace behavior', () => {
+  it('renders workspace switching, closes sheet with a success toast on switch, and hides sign out in Remote Control (?rc=1) mode', async () => {
+    const previousUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace];
+    mockSwitchManagedWorkspace.mockResolvedValueOnce({ ok: true });
+
+    window.history.replaceState({}, '', '/devices/dev-1/?rc=1');
+    try {
+      const { el, open, onUpdateModelValue } = mountMobileSettingsSheet('zh');
+      await nextTick();
+      await nextTick();
+
+      const groupTitles = [...el.querySelectorAll<HTMLElement>('.group-title')].map((node) =>
+        node.textContent?.trim(),
+      );
+      expect(groupTitles).toContain('工作空间');
+      expect(el.textContent).not.toContain('退出登录');
+      expect(el.querySelector('.srow.acct.out')).toBeNull();
+      expect(el.textContent).not.toContain('biz_acme_991');
+
+      const workspaceRows = [...el.querySelectorAll<HTMLButtonElement>('.mobile-ws-row')];
+      expect(workspaceRows).toHaveLength(2);
+      const businessRow = workspaceRows.find((row) => row.textContent?.includes('Acme Studio'));
+      if (!businessRow) throw new Error('Expected business workspace row in RC mode');
+
+      businessRow.click();
+      await Promise.resolve();
+      await nextTick();
+
+      expect(mockSwitchManagedWorkspace).toHaveBeenCalledExactlyOnceWith(
+        { kind: 'business', businessId: 'biz_acme_991' },
+        'Acme Studio',
+      );
+      expect(onUpdateModelValue).toHaveBeenCalledExactlyOnceWith(false);
+      expect(open.value).toBe(false);
+      expect(mockToast).toHaveBeenCalledExactlyOnceWith({
+        variant: 'success',
+        position: 'bottom-right',
+        title: '当前身份已切换为「Acme Studio」，后续用量计入对应空间',
+      });
+    } finally {
+      window.history.replaceState({}, '', previousUrl);
+    }
+  });
+
+  it('does not render the workspace section for a pure personal account', async () => {
+    mockManagedWorkspaces.value = [personalWorkspace];
+
+    const { el } = mountMobileSettingsSheet('zh');
+    await nextTick();
+    await nextTick();
+
+    expect(mockHasBusinessWorkspace.value).toBe(false);
+    const groupTitles = [...el.querySelectorAll<HTMLElement>('.group-title')].map((node) =>
+      node.textContent?.trim(),
+    );
+    expect(groupTitles).not.toContain('工作空间');
+    expect(el.querySelectorAll('.mobile-ws-row')).toHaveLength(0);
+    expect(el.querySelector('.srow.acct.out')?.textContent).toContain('退出登录');
+  });
+
+  it('shows the localized disabled-workspace toast when switchManagedWorkspace fails with business_workspace_disabled', async () => {
+    mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace];
+    mockSwitchManagedWorkspace
+      .mockResolvedValueOnce({
+        ok: false,
+        errorCode: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+        message: 'This business workspace is disabled. Contact your workspace administrator.',
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        message: 'Workspace service temporarily unavailable',
+      });
+
+    const { el, open, onUpdateModelValue } = mountMobileSettingsSheet('zh');
+    await nextTick();
+    await nextTick();
+
+    const businessRow = [...el.querySelectorAll<HTMLButtonElement>('.mobile-ws-row')].find((row) =>
+      row.textContent?.includes('Acme Studio'),
+    );
+    if (!businessRow) throw new Error('Expected business workspace row');
+
+    businessRow.click();
+    await Promise.resolve();
+    await nextTick();
+
+    expect(mockToast).toHaveBeenNthCalledWith(1, {
+      variant: 'danger',
+      position: 'bottom-right',
+      title: '企业空间已停用',
+      message: '请联系企业管理员恢复使用',
+    });
+    expect(open.value).toBe(true);
+    expect(onUpdateModelValue).not.toHaveBeenCalled();
+
+    businessRow.click();
+    await Promise.resolve();
+    await nextTick();
+
+    expect(mockToast).toHaveBeenNthCalledWith(2, {
+      variant: 'danger',
+      position: 'bottom-right',
+      title: '切换工作空间失败',
+      message: 'Workspace service temporarily unavailable',
+    });
+  });
+
+  it('probes managed membership when mounted open or opened later, and disables Retry while switching', async () => {
+    mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace];
+    mockManagedWorkspacesError.value = 'Workspace service unavailable';
+
+    const closed = mountMobileSettingsSheet('zh', false);
+    await nextTick();
+    expect(mockProbeManagedMembership).not.toHaveBeenCalled();
+
+    closed.open.value = true;
+    await nextTick();
+    await nextTick();
+    expect(mockProbeManagedMembership).toHaveBeenCalledTimes(1);
+
+    const retryButton = [...closed.el.querySelectorAll<HTMLButtonElement>('button')].find(
+      (btn) => btn.textContent?.trim() === '重试',
+    );
+    if (!retryButton) throw new Error('Expected mobile workspace retry button');
+    expect(retryButton.disabled).toBe(false);
+
+    mockSwitchingWorkspaceKey.value = 'business:biz_acme_991';
+    await nextTick();
+    expect(retryButton.disabled).toBe(true);
+    retryButton.click();
+    expect(mockReloadManagedWorkspaces).not.toHaveBeenCalled();
+
+    mockSwitchingWorkspaceKey.value = null;
+    await nextTick();
+    expect(retryButton.disabled).toBe(false);
+    retryButton.click();
+    expect(mockReloadManagedWorkspaces).toHaveBeenCalledTimes(1);
+
+    app?.unmount();
+    host?.remove();
+    mockProbeManagedMembership.mockClear();
+
+    mountMobileSettingsSheet('zh', true);
+    await nextTick();
+    expect(mockProbeManagedMembership).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears the mobile workspace search filter and shows all remaining workspaces when the list shrinks from 4 to 3', async () => {
+    const betaWorkspace: ManagedWorkspace = {
+      kind: 'business',
+      key: 'business:biz_beta_992',
+      businessId: 'biz_beta_992',
+      name: 'Beta Labs',
+      status: 'STATUS_ACTIVE',
+      current: false,
+      disabled: false,
+      switchable: true,
+      roles: ['ROLE_MEMBER'],
+    };
+    const cobaltWorkspace: ManagedWorkspace = {
+      kind: 'business',
+      key: 'business:biz_cobalt_993',
+      businessId: 'biz_cobalt_993',
+      name: 'Cobalt Works',
+      status: 'STATUS_ACTIVE',
+      current: false,
+      disabled: false,
+      switchable: true,
+      roles: ['ROLE_MEMBER'],
+    };
+    mockManagedWorkspaces.value = [
+      personalWorkspace,
+      businessWorkspace,
+      betaWorkspace,
+      cobaltWorkspace,
+    ];
+
+    const { el } = mountMobileSettingsSheet('zh', true);
+    await nextTick();
+    await nextTick();
+
+    const searchInput = el.querySelector<HTMLInputElement>('.mobile-ws-search');
+    if (!searchInput) throw new Error('Expected mobile workspace search input for 4 workspaces');
+    searchInput.value = 'Cobalt';
+    searchInput.dispatchEvent(new Event('input'));
+    await nextTick();
+
+    const filteredRows = [...el.querySelectorAll<HTMLButtonElement>('.mobile-ws-row')];
+    expect(filteredRows).toHaveLength(1);
+    expect(filteredRows[0]?.textContent).toContain('Cobalt Works');
+
+    mockManagedWorkspaces.value = [personalWorkspace, businessWorkspace, betaWorkspace];
+    await nextTick();
+    await nextTick();
+
+    expect(el.querySelector('.mobile-ws-search')).toBeNull();
+    expect(el.textContent).not.toContain('没有找到匹配的工作空间');
+    const remainingRows = [...el.querySelectorAll<HTMLButtonElement>('.mobile-ws-row')];
+    expect(remainingRows).toHaveLength(3);
+    expect(remainingRows.map((row) => row.textContent)).toEqual([
+      expect.stringContaining('Alice'),
+      expect.stringContaining('Acme Studio'),
+      expect.stringContaining('Beta Labs'),
+    ]);
+
+    mockManagedWorkspaces.value = [
+      personalWorkspace,
+      businessWorkspace,
+      betaWorkspace,
+      cobaltWorkspace,
+    ];
+    await nextTick();
+
+    const restoredSearch = el.querySelector<HTMLInputElement>('.mobile-ws-search');
+    expect(restoredSearch?.value).toBe('');
+    expect(el.querySelectorAll('.mobile-ws-row')).toHaveLength(4);
+  });
+});

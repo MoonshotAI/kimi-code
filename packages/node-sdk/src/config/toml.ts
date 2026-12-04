@@ -6,6 +6,11 @@ import {
   experimentalFromToml,
   experimentalToToml as coreExperimentalToToml,
 } from '@moonshot-ai/agent-core-v2/app/flag/flag';
+import { cloneRecord, cloneTomlData } from '@moonshot-ai/agent-core-v2/app/config/toml';
+import {
+  type DomainUpdate,
+  planConfigWriteback,
+} from '@moonshot-ai/agent-core-v2/app/config/tomlWriteback';
 import { parse as parseToml, stringify as stringifyToml, TomlError } from 'smol-toml';
 
 import { ErrorCodes, KimiError } from '#/errors';
@@ -264,7 +269,7 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
     const targetKey = snakeToCamel(key);
 
     if (targetKey === 'providers' && isPlainObject(value)) {
-      result[targetKey] = transformRecord(value, transformProviderData);
+      result[targetKey] = transformRecord(value, transformCredentialEntryData);
     } else if (targetKey === 'models' && isPlainObject(value)) {
       result[targetKey] = transformRecord(value, transformModelData);
     } else if (targetKey === 'thinking' && isPlainObject(value)) {
@@ -272,7 +277,7 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
     } else if (targetKey === 'permission' && isPlainObject(value)) {
       result[targetKey] = transformPermissionData(value);
     } else if (targetKey === 'services' && isPlainObject(value)) {
-      result[targetKey] = transformRecord(value, transformServiceData, snakeToCamel);
+      result[targetKey] = transformRecord(value, transformCredentialEntryData, snakeToCamel);
     } else if (targetKey === 'loopControl' && isPlainObject(value)) {
       result[targetKey] = transformLoopControlData(value);
     } else if (targetKey === 'background' && isPlainObject(value)) {
@@ -318,14 +323,14 @@ function transformPlainObject(data: Record<string, unknown>): Record<string, unk
   return out;
 }
 
-function transformProviderData(data: Record<string, unknown>): Record<string, unknown> {
+function transformCredentialEntryData(data: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(data)) {
     const targetKey = snakeToCamel(key);
-    if (targetKey === 'oauth') {
-      out[targetKey] = isPlainObject(value) ? transformPlainObject(value) : value;
+    if (targetKey === 'oauth' && isPlainObject(value)) {
+      out[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'env' || targetKey === 'customHeaders') {
-      out[targetKey] = cloneObjectValue(value);
+      out[targetKey] = cloneTomlData(value);
     } else {
       out[targetKey] = value;
     }
@@ -398,21 +403,6 @@ function transformPermissionRule(value: unknown, decision?: 'allow' | 'deny' | '
   return out;
 }
 
-function transformServiceData(data: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(data)) {
-    const targetKey = snakeToCamel(key);
-    if (targetKey === 'oauth') {
-      out[targetKey] = isPlainObject(value) ? transformPlainObject(value) : value;
-    } else if (targetKey === 'customHeaders') {
-      out[targetKey] = cloneObjectValue(value);
-    } else {
-      out[targetKey] = value;
-    }
-  }
-  return out;
-}
-
 function transformLoopControlData(data: Record<string, unknown>): Record<string, unknown> {
   const out = transformPlainObject(data);
   if (out['maxStepsPerTurn'] === undefined && out['maxStepsPerRun'] !== undefined) {
@@ -425,7 +415,34 @@ function transformLoopControlData(data: Record<string, unknown>): Record<string,
 export async function writeConfigFile(filePath: string, config: KimiConfig): Promise<void> {
   const validated = validateConfig(stripEnvModelConfig(config));
   await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
-  await atomicWrite(filePath, `${stringifyToml(configToTomlData(validated))}\n`);
+  const nextData = configToTomlData(validated);
+  if (!existsSync(filePath)) {
+    await atomicWrite(filePath, `${stringifyToml(nextData)}\n`);
+    return;
+  }
+  const originalText = readFileSync(filePath, 'utf-8');
+  if (originalText.trim().length === 0) {
+    const rendered = stringifyToml(nextData);
+    await atomicWrite(filePath, rendered.length > 0 ? `${rendered}\n` : rendered);
+    return;
+  }
+  let previousData: Record<string, unknown>;
+  try {
+    previousData = parseToml(originalText) as Record<string, unknown>;
+  } catch (error) {
+    throw new KimiError(ErrorCodes.CONFIG_INVALID, `Invalid TOML in ${filePath}: ${error instanceof Error ? error.message : String(error)}`, {
+      cause: error,
+    });
+  }
+  const keys = [...new Set([...Object.keys(previousData), ...Object.keys(nextData)])];
+  const updates: DomainUpdate[] = keys.map((snakeKey) => ({
+    snakeKey,
+    previousValue: previousData[snakeKey],
+    nextValue: nextData[snakeKey],
+  }));
+  const planned = planConfigWriteback(originalText, updates, nextData);
+  if (planned === originalText) return;
+  await atomicWrite(filePath, planned ?? `${stringifyToml(nextData)}\n`);
 }
 
 export function configToTomlData(config: KimiConfig): Record<string, unknown> {
@@ -524,7 +541,7 @@ function providerToToml(provider: ProviderConfig, rawProvider: unknown): Record<
     if (key === 'oauth' && value !== undefined) {
       out[camelToSnake(key)] = oauthToToml(value as OAuthRef);
     } else if ((key === 'env' || key === 'customHeaders') && value !== undefined) {
-      out[camelToSnake(key)] = cloneUnknown(value);
+      out[camelToSnake(key)] = cloneTomlData(value);
     } else {
       setDefined(out, camelToSnake(key), value);
     }
@@ -630,7 +647,7 @@ function serviceToToml(service: MoonshotServiceConfig): Record<string, unknown> 
     if (key === 'oauth' && value !== undefined) {
       out[camelToSnake(key)] = oauthToToml(value as OAuthRef);
     } else if (key === 'customHeaders' && value !== undefined) {
-      out[camelToSnake(key)] = cloneUnknown(value);
+      out[camelToSnake(key)] = cloneTomlData(value);
     } else {
       setDefined(out, camelToSnake(key), value);
     }
@@ -728,19 +745,6 @@ function oauthToToml(oauth: OAuthRef): Record<string, unknown> {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function cloneRecord(value: unknown): Record<string, unknown> {
-  if (!isPlainObject(value)) return {};
-  return cloneUnknown(value);
-}
-
-function cloneUnknown<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
-}
-
-function cloneObjectValue(value: unknown): unknown {
-  return isPlainObject(value) ? cloneUnknown(value) : value;
 }
 
 function setDefined(target: Record<string, unknown>, key: string, value: unknown): void {
