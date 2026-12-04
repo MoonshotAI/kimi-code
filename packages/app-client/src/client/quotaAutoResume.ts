@@ -27,7 +27,7 @@ export interface QuotaAutoResumeHost {
   submitResume: (
     sessionId: string,
     input: { turnId: string; resetAt: string | null; promptId: string },
-    options?: { isCancelled?: () => boolean; recheckReady?: () => Promise<boolean> },
+    options?: { isCancelled?: () => boolean; recheckReady?: () => Promise<boolean>; onBeforeSubmit?: () => void },
   ) => Promise<boolean>;
   onGiveUp?: (sessionId: string, error: unknown) => void;
   captureIdentity?: (sessionId: string, failedTurnId: string) => Promise<string | undefined>;
@@ -226,9 +226,12 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   }
 
   function readActiveReservation(): QuotaAutoResumePendingRecord | null {
-    const record = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
+    const raw = safeGetString(STORAGE_KEYS.quotaAutoResumePending);
+    const record = parseStoredReservation(raw);
     if (record !== null && isExpiredReservation(record, now())) {
-      safeRemove(STORAGE_KEYS.quotaAutoResumePending);
+      if (safeGetString(STORAGE_KEYS.quotaAutoResumePending) === raw) {
+        safeRemove(STORAGE_KEYS.quotaAutoResumePending);
+      }
       return null;
     }
     return record;
@@ -406,8 +409,18 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     ) {
       return false;
     }
+    if (
+      running !== undefined &&
+      running.dispatchedAtMs !== undefined &&
+      isSameReservation(record, running.sessionId, running.failedTurnId)
+    ) {
+      return true;
+    }
     restore();
-    return true;
+    return (
+      unsettledDispatch !== undefined &&
+      isSameReservation(record, unsettledDispatch.sessionId, unsettledDispatch.failedTurnId)
+    );
   }
 
   function releaseStoredReservation(task: PendingResume): void {
@@ -689,6 +702,12 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     if (writeStoredReservation(task) || writeStoredReservation(task)) return true;
     retainUnsettledDispatch(task);
     return false;
+  }
+
+  function clearDispatchIntent(task: PendingResume): void {
+    if (task.dispatchedAtMs === undefined) return;
+    task.dispatchedAtMs = undefined;
+    if (task.hasStoredReservation) writeStoredReservation(task, { clearDispatch: true });
   }
 
   function expiryDeadlineMs(task: PendingResume): number {
@@ -1054,10 +1073,16 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
                 if (!(await host.checkSessionReady(task.sessionId, task.failedTurnId, task.promptId))) return false;
                 return stillEligible();
               },
+              onBeforeSubmit: () => {
+                if (!persistAmbiguousDispatch(task)) {
+                  throw new Error('Failed to persist quota auto-resume dispatch intent');
+                }
+              },
             },
           );
         } catch (err) {
           if (err instanceof QuotaAutoResumeTerminalError) {
+            clearDispatchIntent(task);
             if (!stillEligible()) return;
             const rotated = rotatePromptId(task);
             failure = { error: err, giveUp: !rotated };
@@ -1098,7 +1123,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
           settleConsumption(task);
           return;
         }
-        if (task.cancelled || !host.enabled()) return;
+        clearDispatchIntent(task);
         releaseAndStop();
       });
       if (failure !== undefined && !task.cancelled && host.enabled()) {
@@ -1114,11 +1139,16 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     } catch (err) {
       if (!task.cancelled && host.enabled()) {
         retryOrGiveUp(task, err);
-      } else if (task.retryAttempt > 0 || task.restored) {
+      } else if (task.retryAttempt > 0 || task.restored || task.dispatchedAtMs !== undefined) {
         retainUnsettledDispatch(task);
       }
     } finally {
-      if (running === task) running = undefined;
+      if (running === task) {
+        running = undefined;
+        if ((task.cancelled || !host.enabled()) && task.dispatchedAtMs !== undefined && !task.consumptionSettled) {
+          retainUnsettledDispatch(task);
+        }
+      }
       maybeStopWatchdog();
     }
   }

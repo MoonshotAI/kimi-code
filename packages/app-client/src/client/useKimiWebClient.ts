@@ -927,10 +927,20 @@ let activeQuotaResumePinKey: string | undefined;
 async function fetchQuotaResumeIdentity(hostId: string | undefined): Promise<QuotaResumeIdentity> {
   try {
     const api = getDeviceApi(hostId);
-    const info = await api.getUserInfo();
+    const [before, info] = await Promise.all([
+      api.listManagedWorkspaces().catch((): null => null),
+      api.getUserInfo(),
+    ]);
+    if (before === null) return { kind: 'unknown' };
+    if (before.kind !== 'ok') {
+      return before.status === 401 || before.status === 403
+        ? { kind: 'unauthorized' }
+        : { kind: 'unknown' };
+    }
     if (info.kind !== 'ok') {
       return info.status === 401 || info.status === 403 ? { kind: 'unauthorized' } : { kind: 'unknown' };
     }
+    const beforeWorkspaceKey = before.workspaces.find((workspace) => workspace.current)?.key ?? null;
     const workspaces = await api.listManagedWorkspaces().catch((): null => null);
     if (workspaces === null) return { kind: 'unknown' };
     if (workspaces.kind !== 'ok') {
@@ -939,6 +949,13 @@ async function fetchQuotaResumeIdentity(hostId: string | undefined): Promise<Quo
         : { kind: 'unknown' };
     }
     const currentWorkspace = workspaces.workspaces.find((workspace) => workspace.current);
+    if ((currentWorkspace?.key ?? null) !== beforeWorkspaceKey) return { kind: 'unknown' };
+    if (currentWorkspace !== undefined) {
+      const workspaceName = info.userInfo.workspaceName ?? '';
+      const consistent =
+        currentWorkspace.kind === 'business' ? workspaceName === currentWorkspace.name : workspaceName === '';
+      if (!consistent) return { kind: 'unknown' };
+    }
     return {
       kind: 'ok',
       userId: info.userInfo.userId,
@@ -1246,7 +1263,7 @@ function cancelQuotaAutoResumeForTurnActivity(sessionId: string): void {
 async function submitQuotaAutoResume(
   sessionId: string,
   input: { turnId: string; resetAt: string | null; promptId: string },
-  options?: { isCancelled?: () => boolean; recheckReady?: () => Promise<boolean> },
+  options?: { isCancelled?: () => boolean; recheckReady?: () => Promise<boolean>; onBeforeSubmit?: () => void },
 ): Promise<boolean> {
   const stillSubmittable = (): boolean =>
     options?.isCancelled?.() !== true && quotaAutoResumeEnabled.value && !sessionBusyForAutoResume(sessionId);
@@ -1303,6 +1320,7 @@ async function submitQuotaAutoResume(
   };
   autoResumeSubmitStates.set(sessionId, submitState);
   try {
+    options?.onBeforeSubmit?.();
     const result = await getClientApi().submitPrompt(sessionId, {
       promptId: input.promptId,
       content: [{ type: 'text', text: t('conversation.quotaAutoResumePrompt') }],
