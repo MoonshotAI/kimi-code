@@ -1608,6 +1608,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const names = (choice: MentionChoice): boolean => choice.label === name && showsPath(choice.path, path);
     for (const key of `@${name}`) this.write(key);
     const offered = await this.wait(`the @ menu to offer ${JSON.stringify(path)}`, (current) => {
+      if (composerText(current) !== `@${name}`) return undefined;
       const choices = mentionChoices(current);
       return choices.some(names) ? choices : undefined;
     });
@@ -1618,7 +1619,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const selected = offered.findIndex((choice) => choice.selected);
     const step = target > selected ? KEYS.down : KEYS.up;
     for (let moves = Math.abs(target - selected); moves > 0; moves -= 1) this.write(step);
-    await this.wait(`${JSON.stringify(name)} to be selected in the @ menu`, (current) => (mentionChoices(current)[target]?.selected === true ? true : undefined));
+    await this.wait(`${JSON.stringify(name)} to be selected in the @ menu`, (current) => (mentionChoices(current).find(names)?.selected === true ? true : undefined));
     this.write(KEYS.complete);
     let held: string | undefined;
     const picked = await this.wait(`the input box to hold the mention of ${JSON.stringify(path)}`, (current) => {
