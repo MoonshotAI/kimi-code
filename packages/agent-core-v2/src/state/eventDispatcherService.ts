@@ -123,6 +123,7 @@ interface PreparedParticipant {
 interface ResolvedRecord {
   readonly cls: Event2Class<any, any> | undefined;
   readonly event: Event2<any> | undefined;
+  readonly skipped?: boolean;
 }
 
 class FoldContextImpl implements FoldContext {
@@ -1061,7 +1062,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
         resolved.set(record, entry);
       }
       if (entry.event === undefined) {
-        if (!undoable) {
+        if (!undoable && !entry.skipped) {
           if (entry.cls === undefined) {
             if (
               !UNREPORTED_WIRE_RECORD_TYPES.has(record.type) &&
@@ -1089,13 +1090,13 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     let eventRecord = record;
     if (cls.agentDomain) {
       if (this.agentScope === undefined) {
-        return { cls, event: undefined };
+        return { cls, event: undefined, skipped: true };
       }
       const recordAgentId = record['agentId'];
       if (recordAgentId === undefined) {
         eventRecord = { ...record, agentId: this.agentScope.agentId };
-      } else if (recordAgentId !== this.agentScope.agentId) {
-        return { cls, event: undefined };
+      } else if (typeof recordAgentId === 'string' && recordAgentId !== this.agentScope.agentId) {
+        return { cls, event: undefined, skipped: true };
       }
     }
     return { cls, event: event2FromRecord(cls, eventRecord) };
