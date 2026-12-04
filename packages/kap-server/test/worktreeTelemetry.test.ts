@@ -38,18 +38,18 @@ describe('server-v2 worktree telemetry', () => {
     sessionId: string,
     match: Record<string, unknown> = {},
   ): Promise<TelemetryAppenderRecord['properties']> {
-    let matched: TelemetryAppenderRecord['properties'] | undefined;
+    let matched: TelemetryAppenderRecord['properties'][] = [];
     await eventually(() => {
       matched = eventsOf(records, 'worktree_setup_finished')
         .map((row) => row.properties)
-        .find(
+        .filter(
           (props) =>
             props['sessionId'] === sessionId &&
             Object.entries(match).every(([key, value]) => props[key] === value),
         );
-      expect(matched).toBeDefined();
+      expect(matched).toHaveLength(1);
     });
-    return matched as TelemetryAppenderRecord['properties'];
+    return matched[0]!;
   }
 
   it('tags session_started for plain, product worktree, and external worktree sessions', async () => {
