@@ -420,7 +420,7 @@ describe('startSessionAndActivateSkill', () => {
   });
 
   it('writes the normalized model id together with the draft level in the first settings write', async () => {
-    const { api, persistSessionProfile, ws } = createWorkspaceState();
+    const { rawState, api, persistSessionProfile, ws } = createWorkspaceState();
     modelsStore().setDefaultModel('kimi-k3');
     const session = { ...createdSession('session-1'), model: 'legacy-k3' };
     api.createSession.mockResolvedValue(session);
@@ -443,7 +443,7 @@ describe('startSessionAndActivateSkill', () => {
   });
 
   it('writes the model default level when nothing was picked and the created session reports no model yet', async () => {
-    const { api, persistSessionProfile, ws } = createWorkspaceState();
+    const { rawState, api, persistSessionProfile, ws } = createWorkspaceState();
     modelsStore().setDraftThinking(undefined);
     modelsStore().setDefaultModel('kimi-k3');
     api.createSession.mockResolvedValue({ ...createdSession('session-1'), model: '' });
