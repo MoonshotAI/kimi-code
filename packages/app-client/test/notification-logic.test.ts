@@ -10,6 +10,7 @@ import {
 } from '../src/composables/useNotification';
 import { notificationsStore } from '../src/stores/notifications';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 
 const i18n = createKimiI18n({ locale: 'en' });
@@ -202,7 +203,7 @@ describe('notification tags', () => {
   beforeEach(() => {
     FakeNotification.fired = [];
     (globalThis as Record<string, unknown>).Notification = FakeNotification;
-    initClientApi({} as never);
+    initClientApi(createFakeKimiWebApi());
     setKimiClientDeps({ t });
     store.notifyEnabled = true;
     store.notifySound = true;

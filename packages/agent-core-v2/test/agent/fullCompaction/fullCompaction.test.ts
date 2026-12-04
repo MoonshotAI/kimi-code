@@ -9,11 +9,15 @@ import {
   type ToolCall,
 } from '@moonshot-ai/core/llm/message';
 import { resolveEndpoint } from '@moonshot-ai/core/llm/endpoint';
+import { openAIProtocol } from '@moonshot-ai/core/llm/builtin/protocol/openai/index';
+import type { LlmRequest } from '@moonshot-ai/core/llm/request';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { afterEach, describe, expect, it, test as base, vi } from 'vitest';
 
 import {
   DefaultCompactionStrategy,
 } from '#/agent/fullCompaction/strategy';
+import { withCompactionUsageBudget } from '#/agent/fullCompaction/compactionBudget';
 import {
   fullCompactionActiveTurnIdKey,
   fullCompactionCompactionCountInTurnKey,
@@ -123,6 +127,87 @@ const EXACT_COMPACTION_PROFILE: ResolvedAgentProfile = normalizeAgentProfile({
       `extra:${context.additionalDirsInfo ?? ''}`,
     ].join('\n'),
   tools: ['Read', 'Write', 'Skill'],
+});
+
+describe('compaction request budget', () => {
+  const usage: TokenUsage = { inputOther: 800, inputCacheRead: 100, inputCacheCreation: 0, output: 100 };
+  const request = (anchor: TokenUsage | undefined): LlmRequest => ({
+    protocol: { base: openAIProtocol },
+    model: { spec: { provider: 'test', name: 'test', maxContextSize: 10_000 }, maxOutputTokens: 2_000,
+      thinking: { effort: 'high' } },
+    profile: { systemPrompt: 'Included in measured usage', tools: [] },
+    content: { usedTokens: 21_000, messages: [
+      { role: 'user', content: [{ type: 'text', text: 'context '.repeat(20_000) }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'ok' }], toolCalls: [],
+        ...(anchor === undefined ? {} : { attributes: { usage: anchor } }) },
+      { role: 'user', content: [{ type: 'text', text: 'summarize' }] },
+    ] },
+    attributes: { kind: 'compaction', logFields: { droppedCount: 0 } },
+    policy: { retry: { maxAttemptsPerStep: 1 } },
+  });
+
+  it('reserves two percent after measured usage and the tail without accumulating it on retries', () => {
+    const original = request(usage);
+    const corrected = withCompactionUsageBudget(original);
+    expect(corrected.content.usedTokens).toBe(1_204);
+    expect(original.content.usedTokens).toBe(21_000);
+    expect(corrected.content.messages).toBe(original.content.messages);
+    for (const key of ['model', 'profile', 'protocol', 'policy', 'attributes'] as const) expect(corrected[key]).toBe(original[key]);
+    expect(withCompactionUsageBudget(original).content.usedTokens).toBe(1_204);
+    expect(withCompactionUsageBudget(corrected)).toBe(corrected);
+  });
+
+  it.each([
+    ['ordinary', { kind: 'loop' }],
+    ['already shrunk', { kind: 'compaction', logFields: { droppedCount: 1 } }],
+    ['unknown history', { kind: 'compaction' }],
+  ] as const)('preserves the %s request budget', (_label, attributes) => {
+    const original = { ...request(usage), attributes };
+    expect(withCompactionUsageBudget(original)).toBe(original);
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['incomplete', { inputOther: 800, inputCacheCreation: 0, output: 100 }],
+    ['empty', { inputOther: 0, inputCacheRead: 0, inputCacheCreation: 0, output: 0 }],
+    ['non-finite', { ...usage, output: Infinity }],
+    ['invalid', { ...usage, inputOther: Number.NaN }],
+  ] as const)('preserves the original budget with %s usage', (_label, anchor) => {
+    const original = request(anchor);
+    expect(withCompactionUsageBudget(original)).toBe(original);
+  });
+
+  it('does not skip a newer non-finite positive usage anchor in favor of an older one', () => {
+    const original = request(usage);
+    const candidate = { ...original, content: { ...original.content, messages: [
+      ...original.content.messages,
+      { role: 'assistant' as const, content: [], toolCalls: [], attributes: { usage: { ...usage, output: Infinity } } },
+    ] } };
+    expect(withCompactionUsageBudget(candidate)).toBe(candidate);
+  });
+
+  it('keeps exhausted windows conservative and never raises an existing smaller budget', () => {
+    const exhausted = request({ ...usage, inputOther: 10_000 });
+    expect(withCompactionUsageBudget(exhausted).content.usedTokens).toBe(10_404);
+    const original = request(usage);
+    const smaller = { ...original, content: { ...original.content, usedTokens: 1_000 } };
+    expect(withCompactionUsageBudget(smaller)).toBe(smaller);
+    const inputWindow = { ...original, model: { ...original.model,
+      spec: { ...original.model.spec, maxInputSize: 8_000 } } };
+    expect(withCompactionUsageBudget(inputWindow).content.usedTokens).toBe(1_164);
+  });
+
+  it('preserves budgets when the explicit estimate or configured window is unavailable', () => {
+    const original = request(usage);
+    for (const usedTokens of [undefined, Number.NaN, Infinity]) {
+      const candidate = { ...original, content: { ...original.content, usedTokens } };
+      expect(withCompactionUsageBudget(candidate)).toBe(candidate);
+    }
+    for (const maxContextSize of [undefined, 0, Number.NaN, Infinity]) {
+      const candidate = { ...original, model: { ...original.model, spec: { ...original.model.spec, maxContextSize } } };
+      expect(withCompactionUsageBudget(candidate)).toBe(candidate);
+    }
+  });
 });
 
 describe('FullCompaction', () => {

@@ -424,6 +424,38 @@ void test('VS Code publish supports manual dispatch only for commits on a releas
   assert.match(runResolve(second, { RELEASE_BRANCH: 'main' }).stderr, /requires a release\/\* branch/);
 });
 
+void test('VS Code publish gate checks marketplaces even when the version bump landed in an earlier release commit', () => {
+  const workflow = parse(readFileSync(fileURLToPath(new URL('../.github/workflows/vscode-publish.yml', import.meta.url)), 'utf8'));
+  const gate = workflow.jobs.publish.steps.find((step) => step.id === 'gate');
+  assert.ok(gate);
+  const platforms = ['darwin-x64', 'darwin-arm64', 'linux-x64', 'linux-arm64', 'win32-x64', 'win32-arm64'];
+  const dir = mkdtempSync(join(tmpdir(), 'vscode-gate-'));
+  dirs.push(dir);
+  mkdirSync(join(dir, 'apps/vscode'), { recursive: true });
+  mkdirSync(join(dir, 'bin'));
+  writeFileSync(join(dir, 'apps/vscode/package.json'), JSON.stringify({ name: 'kimi-code', version: '0.11.0' }));
+  writeFileSync(join(dir, 'bin/git'), '#!/usr/bin/env node\nconsole.log(JSON.stringify({ version: process.env.PREV_VERSION }));\n', { mode: 0o755 });
+  writeFileSync(join(dir, 'bin/curl'), '#!/usr/bin/env node\nprocess.exit(process.env.OVSX_ONLINE === \'true\' ? 0 : 22);\n', { mode: 0o755 });
+  writeFileSync(join(dir, 'bin/pnpm'), `#!/usr/bin/env node\nconst targets = process.env.VSIX_ONLINE === 'true' ? ${JSON.stringify(platforms)} : [];\nconsole.log(JSON.stringify({ versions: [{ version: '0.11.0', targetPlatform: '' }, ...targets.map((targetPlatform) => ({ version: '0.11.0', targetPlatform }))] }));\n`, { mode: 0o755 });
+
+  const runGate = (env) => {
+    const output = join(dir, 'output');
+    writeFileSync(output, '');
+    const result = spawnSync('bash', ['-c', gate.run], {
+      cwd: dir,
+      env: { ...process.env, PATH: `${join(dir, 'bin')}${delimiter}${process.env.PATH}`, GITHUB_OUTPUT: output, BEFORE_SHA: 'a'.repeat(40), PREV_VERSION: '0.10.0', OVSX_ONLINE: 'false', VSIX_ONLINE: 'false', ...env },
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return Object.fromEntries(readFileSync(output, 'utf8').trim().split('\n').map((line) => line.split('=')));
+  };
+
+  assert.deepEqual(runGate({ PREV_VERSION: '0.11.0' }), { version: '0.11.0', ovsx_published: 'false', vsix_published: 'false', should_publish: 'true' });
+  assert.deepEqual(runGate({ PREV_VERSION: '0.11.0', OVSX_ONLINE: 'true', VSIX_ONLINE: 'true' }), { version: '0.11.0', ovsx_published: 'true', vsix_published: 'true', should_publish: 'false' });
+  assert.deepEqual(runGate({ OVSX_ONLINE: 'false', VSIX_ONLINE: 'true' }), { version: '0.11.0', ovsx_published: 'false', vsix_published: 'true', should_publish: 'true' });
+  assert.deepEqual(runGate({ BEFORE_SHA: '', OVSX_ONLINE: 'true', VSIX_ONLINE: 'true' }), { version: '0.11.0', ovsx_published: 'true', vsix_published: 'true', should_publish: 'false' });
+});
+
 void test('desktop canary fetches the main base ref when resolving versions on main', () => {
   const workflow = parse(readFileSync(fileURLToPath(new URL('../.github/workflows/desktop-build.yml', import.meta.url)), 'utf8'));
   const steps = workflow.jobs['matrix-source'].steps;
