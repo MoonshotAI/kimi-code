@@ -73,3 +73,4 @@ src/human/tool/executor.ts  fork-dead  machine-loop tool cluster retired with th
 src/human/tool/machine.ts  fork-dead  machine-loop tool cluster retired with the 2.7.0 loop runtime; no product path imports it
 src/human/tool/tool.ts  fork-dead  machine-loop tool cluster retired with the 2.7.0 loop runtime; no product path imports it
 src/human/utils/abort.ts  fork-dead  machine-loop utility retired with the 2.7.0 loop runtime; no product path imports it
+src/tool/executor/validate.ts  upstream-dead  one-line re-export of @moonshot-ai/core/tool/validate; product code imports the core module directly

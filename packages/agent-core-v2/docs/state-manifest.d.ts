@@ -952,13 +952,16 @@ export interface AgentStateSnapshot {
         activationId?: string;
         [key: string]: unknown;
       };
+      blockIndex?: number;
     } | /* ThinkPart — packages/agent-core-v2/src/human/llm/message.ts */ {
       type: 'think';
       think: string;
       encrypted?: string;
+      redacted?: true;
       detailsIndex?: number;
       hidden?: boolean;
       reasoningKey?: string;
+      blockIndex?: number;
     } | /* ImageURLPart — packages/agent-core-v2/src/human/llm/message.ts */ {
       type: 'image_url';
       imageUrl: {
@@ -972,6 +975,7 @@ export interface AgentStateSnapshot {
         detail?: string;
       };
       omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
+      blockIndex?: number;
     } | /* AudioURLPart — packages/agent-core-v2/src/human/llm/message.ts */ {
       type: 'audio_url';
       audioUrl: {
@@ -979,6 +983,7 @@ export interface AgentStateSnapshot {
         id?: string;
       };
       omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
+      blockIndex?: number;
     } | /* VideoURLPart — packages/agent-core-v2/src/human/llm/message.ts */ {
       type: 'video_url';
       videoUrl: {
@@ -987,6 +992,7 @@ export interface AgentStateSnapshot {
         name?: string;
       };
       omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
+      blockIndex?: number;
     } | /* DocumentURLPart — packages/agent-core-v2/src/human/llm/message.ts */ {
       type: 'document_url';
       documentUrl: {
@@ -995,6 +1001,7 @@ export interface AgentStateSnapshot {
         id?: string;
         name?: string;
       };
+      blockIndex?: number;
     })[];
     readonly toolCalls: /* ToolCall — packages/agent-core-v2/src/human/llm/message.ts */ {
       type: 'function';
@@ -1003,6 +1010,7 @@ export interface AgentStateSnapshot {
       arguments: string | null;
       extras?: Record<string, unknown>;
       rawId?: string;
+      blockIndex?: number;
       _streamIndex?: string | number;
     }[];
     readonly toolCallId?: string;
@@ -1323,10 +1331,12 @@ export interface AgentStateSnapshot {
       readonly kind?: string;
       [key: string]: unknown;
     };
+    blockIndex?: number;
   } | /* ThinkPart — packages/core/src/llm/message.ts */ {
     type: 'think';
     think: string;
     encrypted?: string;
+    redacted?: true;
     detailsIndex?: number;
     hidden?: boolean;
     reasoningKey?: string;
@@ -1335,6 +1345,7 @@ export interface AgentStateSnapshot {
       readonly kind?: string;
       [key: string]: unknown;
     };
+    blockIndex?: number;
   } | /* ImageURLPart — packages/core/src/llm/message.ts */ {
     type: 'image_url';
     imageUrl: {
@@ -1347,6 +1358,7 @@ export interface AgentStateSnapshot {
       };
     };
     omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
+    blockIndex?: number;
   } | /* AudioURLPart — packages/core/src/llm/message.ts */ {
     type: 'audio_url';
     audioUrl: {
@@ -1354,6 +1366,7 @@ export interface AgentStateSnapshot {
       id?: string;
     };
     omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
+    blockIndex?: number;
   } | /* VideoURLPart — packages/core/src/llm/message.ts */ {
     type: 'video_url';
     videoUrl: {
@@ -1362,6 +1375,7 @@ export interface AgentStateSnapshot {
       name?: string;
     };
     omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
+    blockIndex?: number;
   } | /* DocumentURLPart — packages/core/src/llm/message.ts */ {
     type: 'document_url';
     documentUrl: {
@@ -1370,6 +1384,7 @@ export interface AgentStateSnapshot {
       id?: string;
       name?: string;
     };
+    blockIndex?: number;
   }>;
   // src/agent/microCompaction/microCompactionOps.ts
   // replayable · durable — folds: MicroCompactionApplied, MicroCompactionClamped, ContextClear, ContextApplyCompaction
