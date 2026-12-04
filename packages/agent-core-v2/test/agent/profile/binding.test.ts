@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, normalize } from 'pathe';
 
+import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Emitter, Event } from '#/_base/event';
@@ -55,6 +56,7 @@ import {
   createTestAgent,
   hostEnvironmentServices,
   sessionService,
+  useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
 
@@ -687,6 +689,7 @@ describe('AgentProfileService.bind', () => {
 });
 
 describe('AgentToolPolicyService tool denylist', () => {
+  const model = useTestkitModel();
   beforeAll(() => {
     registerAgentProfile({
       name: 'deny-builtin',
@@ -844,7 +847,7 @@ describe('AgentToolPolicyService tool denylist', () => {
       reload: async () => {},
     } as unknown as ISessionAgentProfileCatalog;
     ctx = createTestAgent(
-      { persistence },
+      { persistence, model: model() },
       hostEnvironmentServices(homeDir),
       sessionService(ISessionAgentProfileCatalog, emptyCatalog),
     );
@@ -883,10 +886,10 @@ describe('AgentToolPolicyService tool denylist', () => {
       activeToolNames: ['Grep'],
     });
 
-    ctx.mockNextResponse({ type: 'text', text: 'ok' });
+    model().script(say('ok'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
     await ctx.untilTurnEnd();
-    expect(ctx.lastLlmInput().input.systemPrompt).toBe('persisted-effective-SP');
+    expect(model().request(0).view.system).toBe('persisted-effective-SP');
     await ctx.get(IAgentConversationUndoService).undo(1);
     expect(resumed.profile.data()).toMatchObject({
       modelAlias: MOCK_MODEL,
