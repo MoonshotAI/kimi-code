@@ -590,6 +590,17 @@ export class WorktreeInventory {
   }
 
   private async scanKnown(projectByRoot: ReadonlyMap<string, Project>): Promise<KnownSnapshot> {
+    for (let attempt = 0; ; attempt += 1) {
+      const mayRescan = attempt + 1 < LISTING_MARKER_ATTEMPTS;
+      const snapshot = await this.scanKnownPass(projectByRoot, mayRescan);
+      if (snapshot !== undefined) return snapshot;
+    }
+  }
+
+  private async scanKnownPass(
+    projectByRoot: ReadonlyMap<string, Project>,
+    mayRescan: boolean,
+  ): Promise<KnownSnapshot | undefined> {
     const roots = [...projectByRoot.keys()];
     const resolved = await mapConcurrent(roots, REALPATH_CONCURRENCY, (root) => this.resolveRepo(root));
     let incomplete = false;
@@ -621,8 +632,20 @@ export class WorktreeInventory {
         else sources.push(root);
       }
     }
+    const candidateListDirs: string[] = [];
+    for (const candidates of uniqueRepos.values()) {
+      for (const candidate of candidates) {
+        if (
+          !watchedRoots.some((root) => sameDir(root, candidate.listDir)) &&
+          !candidateListDirs.some((root) => sameDir(root, candidate.listDir))
+        ) {
+          candidateListDirs.push(candidate.listDir);
+        }
+      }
+    }
     const service = this.core.accessor.get(IWorktreeService);
     const watchedFlight = this.watchedRootStamps(watchedRoots);
+    const candidateStampsFlight = this.watchedRootStamps(candidateListDirs);
     const listings = await mapConcurrent(
       [...uniqueRepos.values()],
       REALPATH_CONCURRENCY,
@@ -662,22 +685,16 @@ export class WorktreeInventory {
     for (const entry of listings) {
       if (entry !== undefined) selectedListDirs.add(entry.ref.listDir);
     }
-    const unselectedListDirs: string[] = [];
-    for (const candidates of uniqueRepos.values()) {
-      for (const candidate of candidates) {
-        if (
-          !selectedListDirs.has(candidate.listDir) &&
-          !watchedRoots.some((root) => sameDir(root, candidate.listDir)) &&
-          !unselectedListDirs.some((root) => sameDir(root, candidate.listDir))
-        ) {
-          unselectedListDirs.push(candidate.listDir);
-        }
-      }
-    }
-    const [watched, unselectedWatched] = await Promise.all([
+    const unselectedListDirs = candidateListDirs.filter((dir) => !selectedListDirs.has(dir));
+    const [watched, candidateStamps, unselectedWatched] = await Promise.all([
       watchedFlight,
+      candidateStampsFlight,
       this.watchedRootStamps(unselectedListDirs),
     ]);
+    if (unselectedListDirs.some((dir) => candidateStamps.get(dir) !== unselectedWatched.get(dir))) {
+      if (mayRescan) return undefined;
+      incomplete = true;
+    }
 
     const flat: { listing: WorktreeListing; worktree: KimiWorktree; sourceRoots: readonly string[] }[] = [];
     const scanned = new Set<string>();

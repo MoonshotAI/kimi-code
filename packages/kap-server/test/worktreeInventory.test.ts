@@ -3538,5 +3538,64 @@ describe('server-v2 worktree inventory', () => {
     expect(await mine()).toEqual([[worktreeB, 'failover-b', mainWorkspace.data.id]]);
     expect(repoCalls()).toEqual([sourceA, worktreeA, sourceA]);
   });
+
+  it('rescans when a failed primary checkout is repointed during listing failover', async () => {
+    const repoA = await createRepo('failover-midscan-a');
+    const repoB = await createRepo('failover-midscan-b');
+    const sourceA = join(fixture.scratch, 'failover-midscan-primary');
+    const worktreeA = join(fixture.scratch, 'failover-midscan-wt-a');
+    const worktreeB = join(fixture.scratch, 'failover-midscan-wt-b');
+    gitOutput(repoA, 'worktree', 'add', '-q', '-b', 'midscan-primary', sourceA);
+    gitOutput(repoA, 'worktree', 'add', '-q', '-b', 'midscan-a', worktreeA);
+    gitOutput(repoB, 'worktree', 'add', '-q', '-b', 'midscan-b', worktreeB);
+
+    const primaryWorkspace = await post<{ id: string }>('/workspaces', { root: sourceA });
+    expect(primaryWorkspace.code).toBe(0);
+    const linkedWorkspace = await post<{ id: string }>('/workspaces', { root: worktreeA });
+    expect(linkedWorkspace.code).toBe(0);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const originalList = service.list.bind(service);
+    let failPrimary = true;
+    let repointDuringFailover = true;
+    const listSpy = vi.spyOn(service, 'list').mockImplementation(async (cwd) => {
+      if (cwd === sourceA && failPrimary) throw new Error('primary checkout listing failed');
+      if (cwd === worktreeA && repointDuringFailover) {
+        repointDuringFailover = false;
+        await writeFile(join(sourceA, '.git'), `gitdir: ${join(repoB, '.git')}\n`);
+        failPrimary = false;
+      }
+      return originalList(cwd);
+    });
+    const realNow = Date.now.bind(Date);
+    let offset = 415_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const repoCalls = () =>
+      listSpy.mock.calls.filter(([cwd]) => cwd === sourceA || cwd === worktreeA).map(([cwd]) => cwd);
+    const mine = async () =>
+      (await listWorktrees()).items
+        .filter((item) => item.repo_root === repoA || item.repo_root === sourceA)
+        .map((item) => [item.path, item.branch, item.repo_root]);
+    const expected = [
+      [sourceA, 'midscan-primary', repoA],
+      [worktreeA, 'midscan-a', repoA],
+      [worktreeB, 'midscan-b', sourceA],
+    ];
+
+    expect(await mine()).toEqual(expected);
+    expect(repoCalls()).toEqual([sourceA, worktreeA, worktreeA, sourceA]);
+
+    offset = 415_500;
+    expect(await mine()).toEqual(expected);
+    expect(repoCalls()).toEqual([sourceA, worktreeA, worktreeA, sourceA]);
+
+    offset = 416_000;
+    expect(await mine()).toEqual(expected);
+    expect(repoCalls()).toEqual([sourceA, worktreeA, worktreeA, sourceA]);
+  });
 });
 
