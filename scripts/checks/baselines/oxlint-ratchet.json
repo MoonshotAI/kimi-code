@@ -214,7 +214,6 @@
     "apps/kimi-code/src/tui/controllers/btw-panel.ts": 1,
     "apps/kimi-code/src/tui/controllers/staging-leases.ts": 1,
     "apps/kimi-code/src/tui/utils/tmux-keyboard.ts": 1,
-    "apps/kimi-code/src/utils/clipboard/clipboard-common.ts": 1,
     "packages/agent-core-v2/src/agent/actorService/agentActorService.ts": 1,
     "packages/agent-core-v2/src/agent/profile/profileService.ts": 2,
     "packages/agent-core-v2/src/features/tower/protocol/store.ts": 1,
