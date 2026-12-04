@@ -1243,6 +1243,30 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
     expect(state.thinkingBySession['sess_new']).toBe('max');
   });
 
+  it('leaves an initial effort the model cannot display to the engine instead of seeding the displayed level', async () => {
+    modelsStore().setModels([
+      {
+        id: 'provider/toggle-model',
+        provider: 'provider',
+        model: 'toggle-model',
+        maxContextSize: 128_000,
+        capabilities: ['thinking'],
+        initialEffort: 'high',
+      },
+    ]);
+    modelsStore().setDefaultModel('provider/toggle-model');
+    const activateSkill = vi.fn().mockResolvedValue(undefined);
+    const deps = skillDeps(activateSkill);
+    const state = createState();
+    state.thinking = 'on';
+    state.draftThinkingExplicit = false;
+    const ws = createWorkspaceRig(state, deps);
+
+    await ws.startSessionAndActivateSkill('wd_1', 'pre-changelog');
+
+    expect(state.thinkingBySession['sess_new']).toBeUndefined();
+  });
+
   it('seeds the inherited (non-explicit) draft level into the new session so it matches the composer', async () => {
     const activateSkill = vi.fn().mockResolvedValue(undefined);
     const deps = skillDeps(activateSkill);

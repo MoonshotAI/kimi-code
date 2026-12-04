@@ -78,9 +78,15 @@ describe('resolveDefaultThinkingEffort', () => {
   it('falls back to the model default when the default model does not declare the configured effort', () => {
     expect(resolveDefaultThinkingEffort({ effort: 'max' }, undeclared, true)).toBe('medium');
     expect(resolveDefaultThinkingEffort({ effort: 'on' }, declared, true)).toBe('high');
-    expect(resolveDefaultThinkingEffort({ effort: 'high' }, spec({ capabilities: ['thinking'] }), true)).toBe('on');
-    expect(resolveDefaultThinkingEffort({ effort: 'high' }, spec({}), true)).toBe('off');
-    expect(resolveDefaultThinkingEffort({ effort: 'high' }, undefined, true)).toBe('off');
+  });
+
+  it('passes the configured effort through for a default model that declares no effort levels', () => {
+    expect(resolveDefaultThinkingEffort({ effort: 'high' }, spec({ capabilities: ['thinking'] }), true)).toBe('high');
+    expect(resolveDefaultThinkingEffort({ effort: 'high' }, spec({}), true)).toBe('high');
+    expect(resolveDefaultThinkingEffort({ effort: 'on' }, spec({ capabilities: ['thinking'] }), true)).toBe('on');
+    expect(resolveDefaultThinkingEffort({ effort: 'high' }, spec({ capabilities: ['thinking'] }), false)).toBe('on');
+    expect(resolveDefaultThinkingEffort({ effort: 'high' }, spec({}), false)).toBe('off');
+    expect(resolveDefaultThinkingEffort(undefined, spec({}), true)).toBe('off');
   });
 
   it('uses the model default when nothing is configured', () => {

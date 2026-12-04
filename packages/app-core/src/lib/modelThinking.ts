@@ -98,6 +98,11 @@ export function thinkingLevelFromConfig(
   return undefined;
 }
 
+export function declaresInitialEffort(model: ModelThinkingInfo | undefined): boolean {
+  const initial = model?.initialEffort;
+  return initial === undefined || levelDeclaredBy(model, initial);
+}
+
 export function initialThinkingLevelFor(model: ModelThinkingInfo | undefined): ThinkingLevel {
   const initial = model?.initialEffort;
   return initial !== undefined && levelDeclaredBy(model, initial) ? initial : defaultThinkingLevelFor(model);

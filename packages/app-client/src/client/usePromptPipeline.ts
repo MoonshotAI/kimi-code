@@ -11,6 +11,7 @@ import type {
   SessionWorktreeRetryInput,
 } from '@moonshot-ai/app-core/api';
 import {
+  declaresInitialEffort,
   defaultSkillPath,
   isSessionWorktreeSettingUp,
   markSwarmPending,
@@ -338,8 +339,14 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     if (!ws) return null;
     const sessionSource = consumeSessionIntent('sidebar');
     const draftThinking = modeStore().thinking;
+    const draftThinkingExplicit = modeStore().draftThinkingExplicit;
     const draftPermission = permissionsStore().forDraftPrompt();
     const draftPick = modelsStore().resolveSendModel(null, { includeDraft: true }) ?? undefined;
+    const draftModelInfo =
+      modelsStore().activeModels.find((model) => model.id === draftPick) ??
+      modelsStore().activeModels.find((model) => model.model === draftPick);
+    const draftThinkingWrite =
+      draftThinkingExplicit || declaresInitialEffort(draftModelInfo) ? draftThinking : undefined;
     const { session: createdSession, workspaceId: workspaceIdForCreate } =
       await createSessionInWorkspace(ws, draftPick, opts);
     const known = sessionOf(createdSession.id);
@@ -353,7 +360,6 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const sid = session.id;
     sessionListStore().notePoolInsert(sid);
     upsertSessionSorted(session.model === '' && draftPick !== undefined ? { ...session, model: draftPick } : session);
-    const draftThinkingWrite = draftThinking;
     if (draftThinkingWrite !== undefined) {
       modeStore().thinkingBySession = { ...modeStore().thinkingBySession, [sid]: draftThinkingWrite };
       markThinkingPending(rawState, sid);

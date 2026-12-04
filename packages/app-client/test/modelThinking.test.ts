@@ -31,6 +31,7 @@ import {
   modelThinkingAvailability,
   segmentsFor,
   thinkingLevelForModelSwitch,
+  declaresInitialEffort,
   defaultThinkingConfigFor,
   thinkingLevelFromConfig,
   thinkingLevelToConfig,
@@ -199,6 +200,19 @@ describe('modelThinking', () => {
 
     it('falls back to the catalog default when the target model does not declare the initial effort', () => {
       expect(thinkingLevelForModelSwitch({ ...booleanModel, initialEffort: 'low' }, 'off', true)).toBe('on');
+    });
+  });
+
+  describe('declaresInitialEffort', () => {
+    it('is true when the model can display the engine-reported initial effort', () => {
+      expect(declaresInitialEffort({ ...effortModel, initialEffort: 'max' })).toBe(true);
+      expect(declaresInitialEffort(effortModel)).toBe(true);
+      expect(declaresInitialEffort(undefined)).toBe(true);
+    });
+
+    it('is false for an initial effort outside the model levels', () => {
+      expect(declaresInitialEffort({ ...booleanModel, initialEffort: 'high' })).toBe(false);
+      expect(declaresInitialEffort({ ...unsupportedModel, initialEffort: 'high' })).toBe(false);
     });
   });
 

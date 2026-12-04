@@ -21,10 +21,9 @@ export function resolveDefaultThinkingEffort(
   const alwaysThinking = model?.thinking?.alwaysThinking === true;
   const configured = normalizeRequestedThinkingEffort(config?.effort);
   const requested = config?.enabled === false && !alwaysThinking ? 'off' : configured;
-  if (requested === undefined || requested === 'on') return fallback;
+  if (requested === undefined) return fallback;
   if (requested === 'off') return alwaysThinking ? fallback : 'off';
-  const declaresEfforts = (model?.thinking?.supportEfforts?.length ?? 0) > 0;
-  return modelSupportsThinking(model) && declaresEfforts && modelSupportsThinkingEffort(requested, model, true)
-    ? requested
-    : fallback;
+  if ((model?.thinking?.supportEfforts?.length ?? 0) === 0) return requested;
+  if (requested === 'on') return fallback;
+  return modelSupportsThinking(model) && modelSupportsThinkingEffort(requested, model, true) ? requested : fallback;
 }
