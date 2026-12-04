@@ -1736,10 +1736,9 @@ describe('WorkspaceFsService.suggest', () => {
     const fixtureDir = mkdtempSync(join(tmpdir(), 'kimi-fs-local-ohos-fd-'));
     const shareDir = join(fixtureDir, 'home');
     const installedFd = join(shareDir, 'bin', 'fd');
-    const savedHome = process.env['KIMI_CODE_HOME'];
     const savedPlatform = process.platform;
     const savedArch = process.arch;
-    process.env['KIMI_CODE_HOME'] = shareDir;
+    vi.stubEnv('KIMI_CODE_HOME', shareDir);
     Object.defineProperty(process, 'platform', { value: 'openharmony' });
     Object.defineProperty(process, 'arch', { value: 'arm64' });
     try {
@@ -1795,8 +1794,6 @@ describe('WorkspaceFsService.suggest', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(hasOhosElfCodeSign(readFileSync(installedFd))).toBe(true);
     } finally {
-      if (savedHome === undefined) delete process.env['KIMI_CODE_HOME'];
-      else process.env['KIMI_CODE_HOME'] = savedHome;
       Object.defineProperty(process, 'platform', { value: savedPlatform });
       Object.defineProperty(process, 'arch', { value: savedArch });
       rmSync(fixtureDir, { recursive: true, force: true });

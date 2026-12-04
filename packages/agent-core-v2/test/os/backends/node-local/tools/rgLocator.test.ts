@@ -790,7 +790,6 @@ function expectedInstalledRgMode(hostPlatform: string): number {
 describe('ensureRgPath OpenHarmony branch', () => {
   let fakeShare: string;
   let savedFetch: typeof globalThis.fetch | undefined;
-  let savedPath: string | undefined;
   let savedArch: string;
   let savedPlatform: string;
 
@@ -801,8 +800,7 @@ describe('ensureRgPath OpenHarmony branch', () => {
     );
     mkdirSync(join(fakeShare, 'bin'), { recursive: true });
     savedFetch = globalThis.fetch;
-    savedPath = process.env['PATH'];
-    process.env['PATH'] = '';
+    vi.stubEnv('PATH', '');
     savedArch = process.arch;
     savedPlatform = process.platform;
     Object.defineProperty(process, 'arch', { value: 'arm64' });
@@ -815,11 +813,6 @@ describe('ensureRgPath OpenHarmony branch', () => {
       delete (globalThis as unknown as { fetch?: typeof fetch }).fetch;
     } else {
       globalThis.fetch = savedFetch;
-    }
-    if (savedPath === undefined) {
-      delete process.env['PATH'];
-    } else {
-      process.env['PATH'] = savedPath;
     }
     Object.defineProperty(process, 'arch', { value: savedArch });
     Object.defineProperty(process, 'platform', { value: savedPlatform });
@@ -910,7 +903,7 @@ describe('ensureRgPath OpenHarmony branch', () => {
     const systemRg = join(pathDir, 'rg');
     const unsigned = buildUnsignedElf64(Buffer.from('unsigned rg on PATH'));
     writeFileSync(systemRg, unsigned, { mode: 0o755 });
-    process.env['PATH'] = pathDir;
+    vi.stubEnv('PATH', pathDir);
     const fetchMock = vi.fn();
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -996,7 +989,7 @@ describe('ensureRgPath OpenHarmony branch', () => {
     mkdirSync(pathDir, { recursive: true });
     const systemRg = join(pathDir, 'rg');
     writeFileSync(systemRg, buildUnsignedElf64(Buffer.from('unsigned rg on PATH')), { mode: 0o755 });
-    process.env['PATH'] = pathDir;
+    vi.stubEnv('PATH', pathDir);
     const cached = join(fakeShare, 'bin', 'rg');
 
     const first = await ensureRgPath(noRgProbe(), { shareDir: fakeShare, allowCachedFallback: true });
@@ -1017,7 +1010,7 @@ describe('ensureRgPath OpenHarmony branch', () => {
     mkdirSync(pathDir, { recursive: true });
     const systemRg = join(pathDir, 'rg');
     writeFileSync(systemRg, buildUnsignedElf64(Buffer.from('unsigned rg on PATH')), { mode: 0o755 });
-    process.env['PATH'] = pathDir;
+    vi.stubEnv('PATH', pathDir);
     const cached = join(fakeShare, 'bin', 'rg');
     const installSpy = vi.spyOn(binaryInstall, 'stageAndInstallBinary');
 
@@ -1046,7 +1039,7 @@ describe('ensureRgPath OpenHarmony branch', () => {
       join(fakeShare, 'bin', 'rg'),
       selfSignOhosElf(buildUnsignedElf64(Buffer.from('signed cached rg'))),
     );
-    process.env['PATH'] = pathDir;
+    vi.stubEnv('PATH', pathDir);
     const installSpy = vi.spyOn(binaryInstall, 'stageAndInstallBinary');
 
     const resolution = await ensureRgPath(noRgProbe(), { shareDir: fakeShare, allowCachedFallback: true });

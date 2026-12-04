@@ -113,7 +113,7 @@ describe('detectFdPath', () => {
 describe('ensureFdPath', () => {
   it('delegates bootstrap to the shared locator with CLI region, cache preference and trusted PATH resolution', async () => {
     tempHome = mkdtempSync(join(tmpdir(), 'kimi-fd-home-'));
-    process.env['KIMI_CODE_HOME'] = tempHome;
+    vi.stubEnv('KIMI_CODE_HOME', tempHome);
     mocks.locateFdPath.mockResolvedValue({
       path: join(getBinDir(), 'fd'),
       source: 'share-bin-downloaded',
@@ -134,7 +134,7 @@ describe('ensureFdPath', () => {
 
   it('probes binaries asynchronously with a timeout instead of blocking the event loop', async () => {
     tempHome = mkdtempSync(join(tmpdir(), 'kimi-fd-home-'));
-    process.env['KIMI_CODE_HOME'] = tempHome;
+    vi.stubEnv('KIMI_CODE_HOME', tempHome);
     mocks.locateFdPath.mockImplementation(
       async (probe: { exec(args: readonly string[]): Promise<{ exitCode: number }> }) => {
         await expect(probe.exec(['/usr/bin/fd', '--version'])).resolves.toEqual({ exitCode: 0 });
@@ -169,7 +169,7 @@ describe('ensureFdPath', () => {
 
   it('returns null when the shared locator fails', async () => {
     tempHome = mkdtempSync(join(tmpdir(), 'kimi-fd-home-'));
-    process.env['KIMI_CODE_HOME'] = tempHome;
+    vi.stubEnv('KIMI_CODE_HOME', tempHome);
     mocks.locateFdPath.mockRejectedValue(new Error('offline'));
 
     await expect(ensureFdPath()).resolves.toBeNull();
