@@ -456,7 +456,8 @@ describe('Agent loop', () => {
       });
       const resolvers = requests[0]?.policy?.resolvers;
       const resolved = typeof resolvers === 'function' ? resolvers() : resolvers;
-      expect(resolved?.slice(0, 4).map((resolver) => resolver.id)).toEqual([
+      expect(resolved?.slice(0, 5).map((resolver) => resolver.id)).toEqual([
+        'compaction-budget',
         'tool-select',
         'agent-media-tools',
         'structure',
@@ -637,7 +638,7 @@ describe('Agent loop', () => {
         return (typeof resolvers === 'function' ? resolvers() : resolvers)?.map((resolver) => resolver.id);
       });
       expect(resolverIds).toEqual(Array.from({ length: 4 }, () => [
-        'tool-select', 'agent-media-tools', 'structure', 'agent-media', 'agent-request-metadata', 'managed-instructions', 'loop-policy', 'rest-policy',
+        'compaction-budget', 'tool-select', 'agent-media-tools', 'structure', 'agent-media', 'agent-request-metadata', 'managed-instructions', 'loop-policy', 'rest-policy',
       ]));
       for (const request of requests.slice(3)) {
         const recoveries = request.policy?.recoveries;
@@ -839,7 +840,7 @@ describe('Agent loop', () => {
         return (typeof resolvers === 'function' ? resolvers() : resolvers)?.map((resolver) => resolver.id);
       });
       expect(operationResolverIds).toEqual(Array.from({ length: 4 }, () => [
-        'tool-select', 'agent-media-tools', 'structure', 'agent-media', 'agent-request-metadata', 'managed-instructions',
+        'compaction-budget', 'tool-select', 'agent-media-tools', 'structure', 'agent-media', 'agent-request-metadata', 'managed-instructions',
         'live-loop-policy', 'loop-policy', 'rest-policy',
       ]));
       for (const request of requests.slice(operationRequestStart, operationRequestStart + 4)) {
