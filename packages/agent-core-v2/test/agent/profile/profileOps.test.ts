@@ -68,6 +68,13 @@ import {
   IProviderCatalogService,
   ProviderCatalogService,
 } from '#/provider-catalog/providerCatalogService';
+import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
+import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { IPluginService } from '#/app/plugin/plugin';
+import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import { ISessionNotify } from '#/features/notify/sessionNotify';
 
 const SCOPE = 'wire';
 const KEY = 'profile-test';
@@ -277,6 +284,13 @@ function buildHost(key: string): {
   host.stub(IHostEnvironment, stubUnused());
   host.stub(IHostFileSystem, stubUnused());
   host.stub(IBootstrapService, stubUnused());
+  host.stub(IAgentIdentity, stubUnused());
+  host.stub(IPluginService, stubUnused());
+  host.stub(IBuiltinAgentProfileLoader, stubUnused());
+  host.stub(IAgentToolRegistryService, stubUnused());
+  host.stub(ISessionToolPolicyGate, stubUnused());
+  host.stub(ISessionNotify, stubUnused());
+  host.stub(IAgentEnvironmentService, stubUnused());
   host.stub(ISessionContext, createSessionContextStub());
   host.stub(ISessionWorkspaceContext, stubUnused());
   host.stub(ISessionAgentProfileCatalog, {

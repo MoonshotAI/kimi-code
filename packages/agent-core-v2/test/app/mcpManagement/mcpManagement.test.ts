@@ -18,6 +18,7 @@ import {
   type AgentIdentitySnapshot,
 } from '#/app/agentIdentity/agentIdentity';
 import { IConfigService } from '#/app/config/config';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IMcpConfigStore, McpConfigStore } from '#/app/mcpConfig/configStore';
 import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
 import {
@@ -59,6 +60,7 @@ import {
   mockStdioServer,
 } from '../../mcpCore/stubs';
 import { stubAgentIdentity } from '../agentIdentity/stubs';
+import { stubManagedPolicyService } from '../managedPolicy/stubs';
 
 function stdioServer(name: string, command = 'npx'): GlobalMcpServerConfig {
   return { name, transport: 'stdio', command };
@@ -146,6 +148,7 @@ describe('McpManagementService', () => {
           list: async () => [],
         });
         reg.defineInstance(ITelemetryService, noopTelemetryService);
+        reg.defineInstance(IManagedPolicyService, stubManagedPolicyService());
         reg.define(IProjectTrustStore, ProjectTrustStore);
         reg.definePartialInstance(IProjectService, {
           peekImplicit: async (dir: string) => ({ id: 'test-workspace', root: dir }),

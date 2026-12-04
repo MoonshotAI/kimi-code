@@ -43,6 +43,11 @@ import { EventBusService } from '#/app/event/eventBusService';
 import { IFlagService } from '#/app/flag/flag';
 import { createMcpOAuthStore } from '#/app/mcpConfig/oauthStore';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IKosongConfigService } from '#/app/kosongConfig/kosongConfig';
+import { IAgentEnvironmentOverlay } from '#/agent/environmentBinding/agentEnvironment';
+import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
+import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
+import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { IPluginService } from '#/app/plugin/plugin';
 import { IProviderDiscoveryService } from '#/app/kosongConfig/discovery';
 import { LifecycleScope } from '#/app/scopes';
@@ -362,6 +367,13 @@ describe('SessionSubagentScopeCacheService', () => {
     } as unknown as ISessionWorkspaceContext);
     ix.stub(IPluginService, pluginServiceStub);
     ix.stub(IManagedPolicyService, stubManagedPolicyService());
+    ix.stub(IKosongConfigService, { _serviceBrand: undefined, ready: Promise.resolve() });
+    ix.stub(ISessionLockService, new InMemorySessionLockService());
+    ix.stub(ISessionSnapshotService, {});
+    ix.stub(IAgentEnvironmentOverlay, {
+      _serviceBrand: undefined,
+      decorate: (lease) => lease,
+    });
     ix.stub(IProviderDiscoveryService, stubProviderDiscovery());
     ix.stub(IConfigService, {
       ready: Promise.resolve(),

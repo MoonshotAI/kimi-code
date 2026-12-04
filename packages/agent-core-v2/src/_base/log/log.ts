@@ -45,6 +45,18 @@ export interface ILogService extends ILogger {
 export const ILogService: ServiceIdentifier<ILogService> =
   createDecorator<ILogService>('logService');
 
+export const noopLogService: ILogService = {
+  _serviceBrand: undefined,
+  level: 'off',
+  error: () => {},
+  warn: () => {},
+  info: () => {},
+  debug: () => {},
+  child: () => noopLogService,
+  setLevel: () => {},
+  flush: () => Promise.resolve(),
+};
+
 const LEVEL_ORDER: Record<LogLevel, number> = {
   off: 0,
   error: 1,

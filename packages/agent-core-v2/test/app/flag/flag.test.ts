@@ -37,6 +37,8 @@ import {
 import { FlagRegistryService } from '#/app/flag/flagRegistryService';
 import { EXPERIMENTAL_MIGRATIONS_FILENAME, FlagService } from '#/app/flag/flagService';
 import { TOWER_FLAG_ENV, TOWER_FLAG_ID } from '#/features/tower/tower';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { stubManagedPolicyService } from '../managedPolicy/stubs';
 import { ILogService } from '#/_base/log/log';
 import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { TomlAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
@@ -113,6 +115,7 @@ describe('FlagService', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     ix.set(IFlagRegistry, new SyncDescriptor(FlagRegistryService));
     ix.set(IFlagService, new SyncDescriptor(FlagService));
@@ -460,6 +463,7 @@ describe('FlagService legacy tower migration', () => {
     ix.stub(IFileSystemStorageService, new FileStorageService(targetHome));
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.stub(IManagedPolicyService, stubManagedPolicyService());
     ix.set(IConfigService, new SyncDescriptor(ConfigService));
     ix.set(IFlagRegistry, new SyncDescriptor(FlagRegistryService));
     ix.set(IFlagService, new SyncDescriptor(FlagService));

@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { createDecorator } from '#/_base/di/instantiation';
+import { DisposableStore } from '#/_base/di/lifecycle';
+import { ILogService, noopLogService } from '#/_base/log/log';
 import { LifecycleScope } from '#/app/scopes';
 import {
   _clearScopedRegistryForTests,
   registerScopedService,
 } from '#/_base/di/scope';
-import { createScopedTestHost, stubPair } from '#/_base/di/test';
+import { createScopedTestHost, createServices, stubPair } from '#/_base/di/test';
 
 interface IGreeter {
   greet(): string;
@@ -68,5 +70,43 @@ describe('scoped test container', () => {
     expect(session.accessor.get(IGreeter).greet()).toBe('deep');
 
     host.dispose();
+  });
+});
+
+describe('createServices', () => {
+  it('throws on unregistered dependencies by default and only injects undefined when strict is false', () => {
+    const disposables = new DisposableStore();
+    try {
+      const strictIx = createServices(disposables, {
+        additionalServices: (reg) => reg.define(IConsumer, Consumer),
+      });
+      expect(() => strictIx.get(IConsumer)).toThrow(
+        '[createInstance] container-consumer depends on container-greeter which is NOT registered.',
+      );
+
+      const looseIx = createServices(disposables, {
+        strict: false,
+        additionalServices: (reg) => reg.define(IConsumer, Consumer),
+      });
+      expect(looseIx.get(IConsumer)).toBeInstanceOf(Consumer);
+    } finally {
+      disposables.dispose();
+    }
+  });
+
+  it('provides a noop logger by default without overriding an explicitly registered logger', () => {
+    const disposables = new DisposableStore();
+    try {
+      const defaultIx = createServices(disposables);
+      expect(defaultIx.get(ILogService)).toBe(noopLogService);
+
+      const custom: ILogService = { ...noopLogService, level: 'debug' };
+      const customIx = createServices(disposables, {
+        additionalServices: (reg) => reg.defineInstance(ILogService, custom),
+      });
+      expect(customIx.get(ILogService)).toBe(custom);
+    } finally {
+      disposables.dispose();
+    }
   });
 });

@@ -17,6 +17,8 @@ import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventBus } from '#/app/event/eventBus';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
+import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
@@ -84,6 +86,8 @@ beforeEach(() => {
   ix.stub(IAgentReminderService, injectorStub);
   ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', bootstrapEnv));
   ix.set(IAgentStateService, new AgentStateService());
+  ix.stub(ITelemetryService, noopTelemetryService);
+  ix.stub(IAgentLifecycleService, {});
   ix.set(IAgentPermissionModeService, new SyncDescriptor(AgentPermissionModeService));
   log = ix.get(IAppendLogStore);
   registerTestAgentWire(ix, testWireScope(SCOPE, KEY), { log, eventBus: recordingEventBus });
@@ -282,6 +286,8 @@ describe('AgentPermissionModeService (wire-backed)', () => {
       stubBootstrap('/tmp/kimi-home', { [PERMISSION_MODE_REMINDER_ENV]: '0' }),
     );
     ix2.set(IAgentStateService, new AgentStateService());
+    ix2.stub(ITelemetryService, noopTelemetryService);
+    ix2.stub(IAgentLifecycleService, {});
     ix2.set(IAgentPermissionModeService, new SyncDescriptor(AgentPermissionModeService));
     registerTestAgentWire(ix2, testWireScope(SCOPE, 'permission-mode-no-reminder'), {
       log: ix2.get(IAppendLogStore),
@@ -307,6 +313,8 @@ describe('AgentPermissionModeService (wire-backed)', () => {
       stubBootstrap('/tmp/kimi-home', { [PERMISSION_MODE_REMINDER_ENV]: '1' }),
     );
     ix2.set(IAgentStateService, new AgentStateService());
+    ix2.stub(ITelemetryService, noopTelemetryService);
+    ix2.stub(IAgentLifecycleService, {});
     ix2.set(IAgentPermissionModeService, new SyncDescriptor(AgentPermissionModeService));
     registerTestAgentWire(ix2, testWireScope(SCOPE, 'permission-mode-reminder-on'), {
       log: ix2.get(IAppendLogStore),

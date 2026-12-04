@@ -9,6 +9,7 @@ import {
 import { InstantiationService, Trace } from './instantiationService';
 import { DisposableStore, dispose, isDisposable, toDisposable, type IDisposable } from './lifecycle';
 import { ServiceCollection } from './serviceCollection';
+import { ILogService, noopLogService } from '../log/log';
 
 type AnyConstructor<T = unknown> = new (...args: any[]) => T;
 
@@ -31,6 +32,9 @@ export class TestInstantiationService extends InstantiationService implements ID
     private readonly _properDispose: boolean = true,
   ) {
     super(_serviceCollection, strict, parent);
+    if (parent === undefined && !_serviceCollection.has(ILogService)) {
+      _serviceCollection.set(ILogService, noopLogService);
+    }
     if (parent instanceof TestInstantiationService) {
       this._parentTestService = parent;
     }
@@ -332,7 +336,7 @@ export function createServices(
   }
 
   const instantiationService = disposables.add(
-    new TestInstantiationService(serviceCollection, options.strict ?? false),
+    new TestInstantiationService(serviceCollection, options.strict ?? true),
   );
   disposables.add(toDisposable(() => {
     const serviceDisposables: IDisposable[] = [];
