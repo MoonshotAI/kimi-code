@@ -2214,6 +2214,8 @@ POST /api/v1/mcp/servers:test response 200<code=40001>: shape d4845858
 POST /api/v1/mcp/servers:test response 200<code=40408>: shape 6c14572c
 POST /api/v1/mcp/servers:test: operation
 POST /api/v1/models/{tail} param path:tail: string minLength=1
+POST /api/v1/models/{tail} request.thinking: string minLength=1 optional
+POST /api/v1/models/{tail} request: object
 POST /api/v1/models/{tail} response 200: oneOf
 POST /api/v1/models/{tail} response 200<code=0>.code: enum 0
 POST /api/v1/models/{tail} response 200<code=0>.data.default_model: string minLength=1

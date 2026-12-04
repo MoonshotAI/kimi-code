@@ -980,7 +980,7 @@ describe('model availability notices', () => {
     const h = await boot();
     h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
     clientApiMock['updateSession'] = vi.fn(async () => ({ id: 's1' }));
-    clientApiMock['setConfig'] = vi.fn(async (patch) => patch);
+    clientApiMock['setDefaultModel'] = vi.fn(async (defaultModel: string) => ({ defaultModel }));
     await h.client.selectModel('stub');
     expect(h.client.unavailableModelBySession.value['s1']).toBeUndefined();
 

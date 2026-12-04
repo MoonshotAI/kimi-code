@@ -10,6 +10,7 @@ import type {
   AddProviderModelInput,
   AppCatalogProvider,
   AppConfig,
+  ThinkingLevel,
   AppUiPreferences,
   EditableTextFile,
   AppHost,
@@ -1991,6 +1992,14 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async getConfig(): Promise<AppConfig> {
     const data = await this.http.get<WireConfig>('/config');
     return toAppConfig(data);
+  }
+
+  async setDefaultModel(modelId: string, thinking?: ThinkingLevel): Promise<AppConfig> {
+    await this.http.post(
+      `/models/${encodeURIComponent(modelId)}:set_default`,
+      thinking === undefined ? {} : { thinking },
+    );
+    return this.getConfig();
   }
 
   async setConfig(patch: Partial<AppConfig>): Promise<AppConfig> {

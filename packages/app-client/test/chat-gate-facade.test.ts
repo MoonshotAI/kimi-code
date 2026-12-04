@@ -598,19 +598,16 @@ describe('remote chat isolation', () => {
     models.setModels([MODEL]);
     models.setDefaultModel('openai/gpt-4o');
     clientApiMock.getConfig = vi.fn(async () => ({ providers: {}, defaultModel: 'openai/gpt-4o' }));
-    clientApiMock.setConfig = vi.fn(async (patch) => patch);
+    clientApiMock.setDefaultModel = vi.fn(async (defaultModel: string) => ({ providers: {}, defaultModel }));
     await client.selectModel('managed:kimi-code/kimi-k2');
-    expect(clientApiMock.setConfig).not.toHaveBeenCalled();
+    expect(clientApiMock.setDefaultModel).not.toHaveBeenCalled();
     expect(models.defaultModel).toBe('openai/gpt-4o');
     workspaces.workspaces = [];
     workspaces.storedActiveWorkspaceId = null;
     models.setDefaultModel(null);
     await nextTick();
     await client.selectModel('openai/gpt-4o');
-    expect(clientApiMock.setConfig).toHaveBeenCalledWith({
-      defaultModel: 'openai/gpt-4o',
-      thinking: { enabled: false },
-    });
+    expect(clientApiMock.setDefaultModel).toHaveBeenCalledWith('openai/gpt-4o', 'off');
   });
 });
 

@@ -6,8 +6,8 @@ import {
   RegistryImportError,
   type ImportCustomRegistryResult,
   DEFAULT_CATALOG_URL,
-  defaultThinkingConfigFor,
   resolveCatalogImport,
+  saveDefaultModel,
   type Catalog,
   type ModelAlias,
   type RefreshProviderModelsResponse,
@@ -32,7 +32,6 @@ import { DOCK_MODEL_SELECTOR_ROWS } from '../constant/rendering';
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '../constant/kimi-tui';
 import { revokeCliBusinessMembership } from '../utils/business-membership';
 import { formatErrorMessage } from '../utils/event-payload';
-import { effectiveModelForHost } from '../utils/model-switch';
 import {
   promptApiKey,
   promptBaseUrl,
@@ -352,18 +351,10 @@ export async function setDefaultModel(
   alias: string,
   effort: ThinkingEffort,
 ): Promise<void> {
-  const model = host.state.appState.availableModels[alias];
-  const thinking = defaultThinkingConfigFor(
-    effort,
-    model === undefined ? undefined : effectiveModelForHost(host, model),
-  );
   if (host.session === undefined) {
     await host.waitForSessionAssembly();
   }
-  await host.harness.setConfig({
-    defaultModel: alias,
-    thinking,
-  });
+  const { thinking } = await saveDefaultModel(host.harness, alias, effort);
   const refreshed = await host.authFlow.refreshConfigAfterLogin(effort);
   const gateOwnsSwitch = refreshed === 'gated';
   let engineTrackedSwitch = refreshed === 'gated' ? true : refreshed;

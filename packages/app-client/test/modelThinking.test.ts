@@ -31,7 +31,6 @@ import {
   modelThinkingAvailability,
   segmentsFor,
   declaresInitialEffort,
-  defaultThinkingConfigFor,
   thinkingLevelFromConfig,
   thinkingLevelToConfig,
 } from '@moonshot-ai/app-core/lib';
@@ -160,36 +159,6 @@ describe('modelThinking', () => {
     it('is false for an initial effort outside the model levels', () => {
       expect(declaresInitialEffort({ ...booleanModel, initialEffort: 'high' })).toBe(false);
       expect(declaresInitialEffort({ ...unsupportedModel, initialEffort: 'high' })).toBe(false);
-    });
-  });
-
-  describe('defaultThinkingConfigFor', () => {
-    it('saves the chosen effort as the default when it does not exceed the model default', () => {
-      expect(defaultThinkingConfigFor('low', effortModel)).toEqual({ enabled: true, effort: 'low' });
-      expect(defaultThinkingConfigFor('high', effortModel)).toEqual({ enabled: true, effort: 'high' });
-    });
-
-    it('caps an effort above the model default at the model default', () => {
-      expect(defaultThinkingConfigFor('max', effortModel)).toEqual({ enabled: true, effort: 'high' });
-      expect(defaultThinkingConfigFor('max', maxOnlyModel)).toEqual({ enabled: true, effort: 'max' });
-    });
-
-    it('caps only the top effort of a model that declares no default', () => {
-      const undeclared = model({ capabilities: ['thinking'], supportEfforts: ['low', 'medium', 'high', 'max'] });
-      expect(defaultThinkingConfigFor('max', undeclared)).toEqual({ enabled: true, effort: 'high' });
-      expect(defaultThinkingConfigFor('high', undeclared)).toEqual({ enabled: true, effort: 'high' });
-      expect(defaultThinkingConfigFor('on', undeclared)).toEqual({ enabled: true, effort: 'high' });
-    });
-
-    it('saves the model default for an effort the model does not declare', () => {
-      expect(defaultThinkingConfigFor('on', effortModel)).toEqual({ enabled: true, effort: 'high' });
-      expect(defaultThinkingConfigFor('xhigh', effortModel)).toEqual({ enabled: true, effort: 'high' });
-    });
-
-    it('saves only the switch for models without effort levels', () => {
-      expect(defaultThinkingConfigFor('off', effortModel)).toEqual({ enabled: false });
-      expect(defaultThinkingConfigFor('on', booleanModel)).toEqual({ enabled: true });
-      expect(defaultThinkingConfigFor('off', unsupportedModel)).toEqual({ enabled: false });
     });
   });
 

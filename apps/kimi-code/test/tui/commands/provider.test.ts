@@ -31,6 +31,10 @@ function makeHost(
     state: { appState },
     waitForSessionAssembly: vi.fn(async () => {}),
     harness: {
+      getConfig: vi.fn(async () => ({
+        models: appState.availableModels,
+        providers: appState.availableProviders,
+      })),
       setConfig: vi.fn(async () => ({})),
     },
     authFlow: {

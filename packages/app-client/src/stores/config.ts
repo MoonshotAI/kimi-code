@@ -10,8 +10,10 @@ import {
 import type {
   AppConfig,
   ExperimentalProfile,
+  KimiWebApi,
   ServerExperimentalBeta,
   ServerExperimentalFeature,
+  ThinkingLevel,
 } from '@moonshot-ai/app-core/api';
 import {
   STORAGE_KEYS,
@@ -198,8 +200,16 @@ export const useConfigStore = defineStore('kimi.config', () => {
     }
   }
 
-  async function updateConfig(patch: Partial<AppConfig>): Promise<boolean> {
-    const run = configWriteQueue.then(() => updateConfigNow(patch));
+  function updateConfig(patch: Partial<AppConfig>): Promise<boolean> {
+    return enqueueConfigWrite('setConfig', (api) => api.setConfig(patch));
+  }
+
+  function setDefaultModel(modelId: string, thinking?: ThinkingLevel): Promise<boolean> {
+    return enqueueConfigWrite('setDefaultModel', (api) => api.setDefaultModel(modelId, thinking));
+  }
+
+  function enqueueConfigWrite(operation: string, write: (api: KimiWebApi) => Promise<AppConfig>): Promise<boolean> {
+    const run = configWriteQueue.then(() => writeConfigNow(operation, write));
     configWriteQueue = run.then(
       () => undefined,
       () => undefined,
@@ -207,11 +217,10 @@ export const useConfigStore = defineStore('kimi.config', () => {
     return run;
   }
 
-  async function updateConfigNow(patch: Partial<AppConfig>): Promise<boolean> {
+  async function writeConfigNow(operation: string, write: (api: KimiWebApi) => Promise<AppConfig>): Promise<boolean> {
     const generation = ++configWriteGeneration;
     try {
-      const api = getClientApi();
-      const next = await api.setConfig(patch);
+      const next = await write(getClientApi());
       if (generation > configWriteCommittedGeneration) {
         configWriteCommittedGeneration = generation;
         configCommittedGeneration = Math.max(configCommittedGeneration, generation);
@@ -222,7 +231,7 @@ export const useConfigStore = defineStore('kimi.config', () => {
       await nextTick();
       return true;
     } catch (err) {
-      configHooks?.pushOperationFailure('setConfig', err);
+      configHooks?.pushOperationFailure(operation, err);
       return false;
     }
   }
@@ -520,6 +529,7 @@ export const useConfigStore = defineStore('kimi.config', () => {
     noteConfigWrite,
     loadConfig,
     updateConfig,
+    setDefaultModel,
     setExperimentalFlag,
     setBetaFeaturesEnabled,
     setNotifyUserEnabled,

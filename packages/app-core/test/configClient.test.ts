@@ -278,3 +278,34 @@ describe('host text editing', () => {
     await expect(makeApi().readHostTextFile(path)).rejects.toMatchObject({ code: 40411 });
   });
 });
+
+describe('DaemonKimiWebApi.setDefaultModel', () => {
+  it('POSTs the set_default action with the effort, then returns the reloaded config', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(envelope({ default_model: 'kimi/k2', model: {} }))
+      .mockResolvedValueOnce(envelope({ providers: {}, default_model: 'kimi/k2', thinking: { enabled: true, effort: 'high' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const config = await makeApi().setDefaultModel('kimi/k2', 'max');
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://test.local/api/v1/models/kimi%2Fk2:set_default');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual({ thinking: 'max' });
+    expect((fetchMock.mock.calls[1] as [string])[0]).toBe('http://test.local/api/v1/config');
+    expect(config).toMatchObject({ defaultModel: 'kimi/k2', thinking: { enabled: true, effort: 'high' } });
+  });
+
+  it('sends an empty body when there is no effort to save', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(envelope({ default_model: 'kimi/k2', model: {} }))
+      .mockResolvedValueOnce(envelope({ providers: {}, default_model: 'kimi/k2' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await makeApi().setDefaultModel('kimi/k2');
+
+    expect(JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)).toEqual({});
+  });
+});

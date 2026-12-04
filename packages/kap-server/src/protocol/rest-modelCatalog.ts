@@ -142,6 +142,10 @@ export type ListCatalogProvidersResponse = z.infer<typeof listCatalogProvidersRe
 export const getCatalogProviderResponseSchema = catalogProviderItemSchema;
 export type GetCatalogProviderResponse = z.infer<typeof getCatalogProviderResponseSchema>;
 
+export const setDefaultModelBodySchema = z.object({
+  thinking: z.string().min(1).optional(),
+});
+
 export const providerCollectionActionBodySchema = z.object({
   catalog_id: z.string().min(1).optional(),
   api_key: z.string().optional(),

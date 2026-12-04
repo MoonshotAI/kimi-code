@@ -283,6 +283,39 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
     expect(config.body.data.default_model).toBe('turbo');
   });
 
+  it('saves the effort as the default thinking for the new default model, capped at the model default', async () => {
+    await boot(
+      [
+        CATALOG_TOML,
+        '[models."kimi/effort"]',
+        'provider = "kimi"',
+        'model = "kimi-effort"',
+        'max_context_size = 131072',
+        'capabilities = ["thinking"]',
+        'support_efforts = ["low", "high", "max"]',
+        'default_effort = "high"',
+        '',
+      ].join('\n'),
+    );
+    const readConfig = async () =>
+      (await getJson<{ default_model: string; thinking?: { enabled?: boolean; effort?: string } }>('/api/v1/config')).body
+        .data;
+
+    const path = `/api/v1/models/${encodeURIComponent('kimi/effort')}:set_default`;
+    const saved = await postJson<unknown>(path, { thinking: 'max' });
+    expect(saved.body.code).toBe(0);
+    await expect(readConfig()).resolves.toMatchObject({
+      default_model: 'kimi/effort',
+      thinking: { enabled: true, effort: 'high' },
+    });
+
+    await postJson<unknown>(path, { thinking: 'off' });
+    await expect(readConfig()).resolves.toMatchObject({ thinking: { enabled: false } });
+
+    await postJson<unknown>('/api/v1/models/turbo:set_default', {});
+    await expect(readConfig()).resolves.toMatchObject({ default_model: 'turbo', thinking: { enabled: false } });
+  });
+
   it('maps unknown provider and model ids to catalog not-found codes', async () => {
     await boot(CATALOG_TOML);
     const provider = await getJson<unknown>('/api/v1/providers/missing');

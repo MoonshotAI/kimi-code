@@ -169,6 +169,7 @@ function emptyDaemon(): KimiWebApi {
     downloadHostFile: () => notScripted('downloadHostFile'),
     getConfig: async () => ({ providers: {} }),
     setConfig: () => notScripted('setConfig'),
+    setDefaultModel: () => notScripted('setDefaultModel'),
     readHostTextFile: () => notScripted('readHostTextFile'),
     writeHostTextFile: () => notScripted('writeHostTextFile'),
     getAuth: async () => ({ modelsReady: false, providersCount: 0, managedProvider: null }),

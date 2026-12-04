@@ -23,6 +23,7 @@ import {
   THINKING_SECTION,
 } from '@moonshot-ai/agent-core-v2/app/kosongConfig/configSection';
 import type { ThinkingConfig } from '@moonshot-ai/agent-core-v2/provider-catalog/model/thinking';
+import { defaultThinkingConfigFor } from '@moonshot-ai/agent-core-v2/provider-catalog/model/default-thinking-effort';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
@@ -41,6 +42,7 @@ import {
   providerCollectionActionBodySchema,
   replaceProviderRequestSchema,
   replaceProviderResponseSchema,
+  setDefaultModelBodySchema,
   type ProviderCollectionActionBody,
 } from '../protocol/rest-modelCatalog';
 import { enqueueProviderWrite } from '../services/providerWrites';
@@ -163,12 +165,14 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
       method: 'POST',
       path: '/models/{tail}',
       params: modelActionTailParamSchema,
+      body: setDefaultModelBodySchema.optional(),
       success: { data: setDefaultModelResponseSchema },
       errors: {
         [ErrorCode.VALIDATION_FAILED]: {},
         [ErrorCode.MODEL_NOT_FOUND]: {},
       },
-      description: 'Set the global default model alias',
+      description:
+        'Set the global default model alias. With `thinking`, also save that effort as the default `[thinking]` for the new default model, capped at the model default effort (or at the second-highest level when the model declares no default).',
       tags: ['models'],
       operationId: 'setDefaultModel',
     },
@@ -186,7 +190,14 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
           reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, message, req.id));
           return;
         }
-        const result = await (await loadCatalog(core)).setDefaultModel(parsed.id);
+        const catalog = await loadCatalog(core);
+        const result = await catalog.setDefaultModel(parsed.id);
+        const thinking = req.body?.thinking;
+        if (thinking !== undefined) {
+          await core.accessor
+            .get(IConfigService)
+            .set(THINKING_SECTION, defaultThinkingConfigFor(thinking, catalog.get(parsed.id).spec));
+        }
         reply.send(okEnvelope(result, req.id));
       } catch (error) {
         if (sendMappedError(reply, req.id, error)) return;

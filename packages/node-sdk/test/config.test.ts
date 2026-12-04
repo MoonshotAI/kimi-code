@@ -3,14 +3,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createKimiConfigRpc, loadRuntimeConfigSafe } from '#/index';
 import {
   configToTomlData,
-  defaultThinkingConfigFor,
   initialThinkingEffort,
   parseConfigString,
+  saveDefaultModel,
+  type KimiConfig,
   readConfigFileForUpdate,
   writeConfigFile,
 } from '#/config/index';
@@ -29,93 +30,7 @@ async function makeTempDir(): Promise<string> {
   return dir;
 }
 
-describe('defaultThinkingConfigFor', () => {
-  it.each([
-    ['off', { enabled: false }],
-    ['on', { enabled: true }],
-    ['low', { enabled: true, effort: 'low' }],
-    ['high', { enabled: true, effort: 'high' }],
-    ['max', { enabled: true, effort: 'max' }],
-  ] as const)('maps %s → %o without model efforts', (effort, expected) => {
-    expect(defaultThinkingConfigFor(effort)).toEqual(expected);
-  });
-
-  it.each([
-    ['low', { enabled: true, effort: 'low' }],
-    ['high', { enabled: true, effort: 'high' }],
-    ['max', { enabled: true, effort: 'high' }],
-    ['ultra', { enabled: true, effort: 'ultra' }],
-  ] as const)('maps %s → %o for [low, high, max] without a default', (effort, expected) => {
-    expect(defaultThinkingConfigFor(effort, { supportEfforts: ['low', 'high', 'max'] })).toEqual(
-      expected,
-    );
-  });
-
-  it('treats a single declared level as the top tier', () => {
-    expect(defaultThinkingConfigFor('max', { supportEfforts: ['max'] })).toEqual({ enabled: true });
-  });
-
-  it.each([
-    ['low', { enabled: true, effort: 'low' }],
-    ['high', { enabled: true, effort: 'high' }],
-    ['max', { enabled: true, effort: 'high' }],
-  ] as const)('maps %s → %o for [low, high, max] with default high', (effort, expected) => {
-    expect(
-      defaultThinkingConfigFor(effort, {
-        supportEfforts: ['low', 'high', 'max'],
-        defaultEffort: 'high',
-      }),
-    ).toEqual(expected);
-  });
-
-  it('persists the top tier when the delivered default is the top tier', () => {
-    expect(
-      defaultThinkingConfigFor('max', {
-        supportEfforts: ['low', 'high', 'max'],
-        defaultEffort: 'max',
-      }),
-    ).toEqual({ enabled: true, effort: 'max' });
-  });
-
-  it('saves the delivered default instead of a non-top pick above it', () => {
-    expect(
-      defaultThinkingConfigFor('high', {
-        supportEfforts: ['low', 'high', 'max'],
-        defaultEffort: 'low',
-      }),
-    ).toEqual({ enabled: true, effort: 'low' });
-  });
-
-  it('falls back to the top-tier rule when the declared default is not a listed level', () => {
-    expect(
-      defaultThinkingConfigFor('max', {
-        supportEfforts: ['low', 'high', 'max'],
-        defaultEffort: 'ultra',
-      }),
-    ).toEqual({ enabled: true, effort: 'high' });
-  });
-
-  it.each([
-    ['low', { enabled: true, effort: 'low' }],
-    ['medium', { enabled: true, effort: 'medium' }],
-    ['high', { enabled: true, effort: 'high' }],
-    ['xhigh', { enabled: true, effort: 'high' }],
-    ['max', { enabled: true, effort: 'high' }],
-  ] as const)(
-    'maps %s → %o for [low, medium, high, xhigh, max] with default high',
-    (effort, expected) => {
-      expect(
-        defaultThinkingConfigFor(effort, {
-          supportEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-          defaultEffort: 'high',
-        }),
-      ).toEqual(expected);
-    },
-  );
-});
-
-describe('initialThinkingEffort', () => {
-  const config = parseConfigString(`
+const modelConfig = parseConfigString(`
 default_model = "default"
 
 [thinking]
@@ -147,22 +62,77 @@ model = "plain-model"
 max_context_size = 100000
 `);
 
+describe('initialThinkingEffort', () => {
   it('applies the configured effort only to the default model', () => {
-    expect(initialThinkingEffort(config, 'default')).toBe('max');
-    expect(initialThinkingEffort(config, 'other')).toBe('medium');
-    expect(initialThinkingEffort(config, 'plain')).toBe('off');
+    expect(initialThinkingEffort(modelConfig, 'default')).toBe('max');
+    expect(initialThinkingEffort(modelConfig, 'other')).toBe('medium');
+    expect(initialThinkingEffort(modelConfig, 'plain')).toBe('off');
   });
 
   it('falls back to the model default when the default model does not declare the configured effort', () => {
-    expect(initialThinkingEffort({ ...config, defaultModel: 'other' }, 'other')).toBe('medium');
+    expect(initialThinkingEffort({ ...modelConfig, defaultModel: 'other' }, 'other')).toBe('medium');
   });
 
   it('passes the configured effort through for a default model without effort levels', () => {
-    expect(initialThinkingEffort({ ...config, defaultModel: 'plain' }, 'plain')).toBe('max');
+    expect(initialThinkingEffort({ ...modelConfig, defaultModel: 'plain' }, 'plain')).toBe('max');
   });
 
   it('is undefined for an alias outside the model table', () => {
-    expect(initialThinkingEffort(config, 'missing')).toBeUndefined();
+    expect(initialThinkingEffort(modelConfig, 'missing')).toBeUndefined();
+  });
+});
+
+describe('saveDefaultModel', () => {
+  function storeFor(current: KimiConfig) {
+    return { getConfig: vi.fn(async () => current), setConfig: vi.fn(async () => current) };
+  }
+
+  it('saves the model with its effort capped at the model default', async () => {
+    const store = storeFor({ ...modelConfig, defaultModel: 'other' });
+
+    await expect(saveDefaultModel(store, 'default', 'max')).resolves.toEqual({
+      saved: true,
+      thinking: { enabled: true, effort: 'high' },
+    });
+    expect(store.getConfig).toHaveBeenCalledWith({ reload: true });
+    expect(store.setConfig).toHaveBeenCalledWith({ defaultModel: 'default', thinking: { enabled: true, effort: 'high' } });
+  });
+
+  it('turns thinking off without writing an effort', async () => {
+    const store = storeFor(modelConfig);
+
+    await saveDefaultModel(store, 'default', 'off');
+
+    expect(store.setConfig).toHaveBeenCalledWith({ defaultModel: 'default', thinking: { enabled: false } });
+  });
+
+  it('keeps the configured effort when only the switch changes on the same default model', async () => {
+    const store = storeFor({ ...modelConfig, thinking: { enabled: false, effort: 'max' } });
+
+    await expect(saveDefaultModel(store, 'default', 'low', { keepEffort: true })).resolves.toEqual({
+      saved: true,
+      thinking: { enabled: true, effort: 'low' },
+    });
+    expect(store.setConfig).toHaveBeenCalledWith({ defaultModel: 'default', thinking: { enabled: true } });
+  });
+
+  it('writes the full effort when the default model changes, even when asked to keep the effort', async () => {
+    const store = storeFor({ ...modelConfig, defaultModel: 'other' });
+
+    await saveDefaultModel(store, 'default', 'low', { keepEffort: true });
+
+    expect(store.setConfig).toHaveBeenCalledWith({ defaultModel: 'default', thinking: { enabled: true, effort: 'low' } });
+  });
+
+  it('skips the write when the config already holds the model and effort', async () => {
+    const store = storeFor({ ...modelConfig, thinking: { enabled: true, effort: 'high' } });
+
+    await expect(saveDefaultModel(store, 'default', 'high')).resolves.toEqual({
+      saved: false,
+      thinking: { enabled: true, effort: 'high' },
+    });
+    await expect(saveDefaultModel(store, 'default', 'max', { keepEffort: true })).resolves.toMatchObject({ saved: false });
+    expect(store.setConfig).not.toHaveBeenCalled();
   });
 });
 
