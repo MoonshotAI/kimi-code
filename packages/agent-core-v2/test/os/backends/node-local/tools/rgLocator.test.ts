@@ -59,20 +59,13 @@ function deferred<T>(): {
 
 describe('findExistingRg', () => {
   let fakeShare: string;
-  let savedPath: string | undefined;
   beforeEach(() => {
     fakeShare = join(tmpdir(), `kimi-rg-${String(Date.now())}-${String(Math.random()).slice(2)}`);
     mkdirSync(join(fakeShare, 'bin'), { recursive: true });
-    savedPath = process.env['PATH'];
-    process.env['PATH'] = '';
+    vi.stubEnv('PATH', '');
   });
   afterEach(() => {
     rmSync(fakeShare, { recursive: true, force: true });
-    if (savedPath === undefined) {
-      delete process.env['PATH'];
-    } else {
-      process.env['PATH'] = savedPath;
-    }
   });
 
   it('returns undefined when no rg anywhere', async () => {
@@ -97,7 +90,7 @@ describe('findExistingRg', () => {
     const cached = join(fakeShare, 'bin', process.platform === 'win32' ? 'rg.exe' : 'rg');
     writeFileSync(systemRg, 'fake system rg');
     writeFileSync(cached, 'fake cached rg');
-    process.env['PATH'] = binDir;
+    vi.stubEnv('PATH', binDir);
     const probe = noRgProbe();
     const result = await findExistingRg(probe, fakeShare);
 
@@ -204,18 +197,12 @@ describe('ensureRgPath remote environment branch', () => {
     );
     const fakeShare = join(tmpdir(), `kimi-rg-local-${String(Date.now())}-${String(Math.random()).slice(2)}`);
     mkdirSync(join(fakeShare, 'bin'), { recursive: true });
-    const savedPath = process.env['PATH'];
-    process.env['PATH'] = '';
+    vi.stubEnv('PATH', '');
     try {
       writeFileSync(join(fakeShare, 'bin', process.platform === 'win32' ? 'rg.exe' : 'rg'), 'fake rg');
       const resolution = await ensureRgPath(probe, { environment, shareDir: fakeShare, allowCachedFallback: true });
       expect(resolution.source).toBe('share-bin-cached');
     } finally {
-      if (savedPath === undefined) {
-        delete process.env['PATH'];
-      } else {
-        process.env['PATH'] = savedPath;
-      }
       rmSync(fakeShare, { recursive: true, force: true });
     }
   });
@@ -404,7 +391,6 @@ describe('verifyArchiveChecksum', () => {
 describe('ensureRgPath download branch', () => {
   let fakeShare: string;
   let savedFetch: typeof globalThis.fetch | undefined;
-  let savedPath: string | undefined;
   let savedArch: string;
   let savedPlatform: string;
   beforeEach(() => {
@@ -414,8 +400,7 @@ describe('ensureRgPath download branch', () => {
     );
     mkdirSync(join(fakeShare, 'bin'), { recursive: true });
     savedFetch = globalThis.fetch;
-    savedPath = process.env['PATH'];
-    process.env['PATH'] = '';
+    vi.stubEnv('PATH', '');
     savedArch = process.arch;
     savedPlatform = process.platform;
     Object.defineProperty(process, 'arch', { value: 'x64' });
@@ -427,11 +412,6 @@ describe('ensureRgPath download branch', () => {
       delete (globalThis as unknown as { fetch?: typeof fetch }).fetch;
     } else {
       globalThis.fetch = savedFetch;
-    }
-    if (savedPath === undefined) {
-      delete process.env['PATH'];
-    } else {
-      process.env['PATH'] = savedPath;
     }
     Object.defineProperty(process, 'arch', { value: savedArch });
     Object.defineProperty(process, 'platform', { value: savedPlatform });
@@ -573,61 +553,43 @@ describe('ensureRgPath download branch', () => {
   });
 
   it('downloads from the global CDN when the env pins the global region', async () => {
-    const savedHost = process.env['KIMI_CODE_OAUTH_HOST'];
-    process.env['KIMI_CODE_OAUTH_HOST'] = 'https://auth.kimi.ai';
-    try {
-      const body = bodyFromBuffer(Buffer.from('not a real archive', 'utf8'));
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        statusText: 'OK',
-        body,
-      });
-      globalThis.fetch = fetchMock as unknown as typeof fetch;
+    vi.stubEnv('KIMI_CODE_OAUTH_HOST', 'https://auth.kimi.ai');
+    const body = bodyFromBuffer(Buffer.from('not a real archive', 'utf8'));
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      body,
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-      await expect(
-        ensureRgPath(noRgProbe(), { shareDir: fakeShare, allowCachedFallback: true }),
-      ).rejects.toThrow();
+    await expect(
+      ensureRgPath(noRgProbe(), { shareDir: fakeShare, allowCachedFallback: true }),
+    ).rejects.toThrow();
 
-      const [url] = fetchMock.mock.calls[0] as [string];
-      expect(url).toMatch(/^https:\/\/code\.kimi\.ai\/kimi-code\/rg\/ripgrep-/);
-    } finally {
-      if (savedHost === undefined) delete process.env['KIMI_CODE_OAUTH_HOST'];
-      else process.env['KIMI_CODE_OAUTH_HOST'] = savedHost;
-    }
+    const [url] = fetchMock.mock.calls[0] as [string];
+    expect(url).toMatch(/^https:\/\/code\.kimi\.ai\/kimi-code\/rg\/ripgrep-/);
   });
 
   it('downloads from the cn CDN by default (no env override, no install marker)', async () => {
-    const savedHost = process.env['KIMI_CODE_OAUTH_HOST'];
-    const savedLegacyHost = process.env['KIMI_OAUTH_HOST'];
-    const savedHome = process.env['KIMI_CODE_HOME'];
-    delete process.env['KIMI_CODE_OAUTH_HOST'];
-    delete process.env['KIMI_OAUTH_HOST'];
-    process.env['KIMI_CODE_HOME'] = fakeShare;
-    try {
-      const body = bodyFromBuffer(Buffer.from('not a real archive', 'utf8'));
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        statusText: 'OK',
-        body,
-      });
-      globalThis.fetch = fetchMock as unknown as typeof fetch;
+    vi.stubEnv('KIMI_CODE_OAUTH_HOST', undefined);
+    vi.stubEnv('KIMI_OAUTH_HOST', undefined);
+    vi.stubEnv('KIMI_CODE_HOME', fakeShare);
+    const body = bodyFromBuffer(Buffer.from('not a real archive', 'utf8'));
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      body,
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-      await expect(
-        ensureRgPath(noRgProbe(), { shareDir: fakeShare, allowCachedFallback: true }),
-      ).rejects.toThrow();
+    await expect(
+      ensureRgPath(noRgProbe(), { shareDir: fakeShare, allowCachedFallback: true }),
+    ).rejects.toThrow();
 
-      const [url] = fetchMock.mock.calls[0] as [string];
-      expect(url).toMatch(/^https:\/\/code\.kimi\.com\/kimi-code\/rg\/ripgrep-/);
-    } finally {
-      if (savedHost === undefined) delete process.env['KIMI_CODE_OAUTH_HOST'];
-      else process.env['KIMI_CODE_OAUTH_HOST'] = savedHost;
-      if (savedLegacyHost === undefined) delete process.env['KIMI_OAUTH_HOST'];
-      else process.env['KIMI_OAUTH_HOST'] = savedLegacyHost;
-      if (savedHome === undefined) delete process.env['KIMI_CODE_HOME'];
-      else process.env['KIMI_CODE_HOME'] = savedHome;
-    }
+    const [url] = fetchMock.mock.calls[0] as [string];
+    expect(url).toMatch(/^https:\/\/code\.kimi\.com\/kimi-code\/rg\/ripgrep-/);
   });
 
   it('rejects archives that do not match the pinned SHA-256 before extraction', async () => {
@@ -684,7 +646,6 @@ describe('ensureRgPath Windows download branch', () => {
   let savedFetch: typeof globalThis.fetch | undefined;
   let savedArch: string;
   let savedPlatform: string;
-  let savedPath: string | undefined;
   beforeEach(() => {
     fakeShare = join(
       tmpdir(),
@@ -692,8 +653,7 @@ describe('ensureRgPath Windows download branch', () => {
     );
     mkdirSync(join(fakeShare, 'bin'), { recursive: true });
     savedFetch = globalThis.fetch;
-    savedPath = process.env['PATH'];
-    process.env['PATH'] = '';
+    vi.stubEnv('PATH', '');
     savedArch = process.arch;
     savedPlatform = process.platform;
     Object.defineProperty(process, 'arch', { value: 'x64' });
@@ -705,11 +665,6 @@ describe('ensureRgPath Windows download branch', () => {
       delete (globalThis as unknown as { fetch?: typeof fetch }).fetch;
     } else {
       globalThis.fetch = savedFetch;
-    }
-    if (savedPath === undefined) {
-      delete process.env['PATH'];
-    } else {
-      process.env['PATH'] = savedPath;
     }
     Object.defineProperty(process, 'arch', { value: savedArch });
     Object.defineProperty(process, 'platform', { value: savedPlatform });

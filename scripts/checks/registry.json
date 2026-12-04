@@ -43,7 +43,7 @@
     {
       "run": "node scripts/checks/process-env-writes.mjs",
       "in": "package.json#scripts.lint",
-      "why": "The testkit preset restores only what vi.stubEnv set, before and after every test, so a direct write to process.env in a Vitest test leaks into the later tests of its file; this check freezes the existing direct writes per test file so new code uses vi.stubEnv."
+      "why": "The testkit preset restores only what vi.stubEnv set, before and after every test, so a direct write to process.env in a Vitest test leaks into the later tests of its file; this check rejects every direct write in Vitest tests so they use vi.stubEnv."
     },
     {
       "run": "node scripts/checks/cache-check-optouts.mjs",

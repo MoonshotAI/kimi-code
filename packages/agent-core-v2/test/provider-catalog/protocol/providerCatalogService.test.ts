@@ -1,5 +1,5 @@
 import { APIError as RawOpenAISDKAPIError } from 'openai/error';
-import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { contentsOf } from '@moonshot-ai/core/llm/requester';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
@@ -22,25 +22,8 @@ const ENV_KEYS = [
   'VERTEXAI_API_KEY',
 ] as const;
 
-let envSnapshot: Record<string, string | undefined>;
-
 beforeEach(() => {
-  envSnapshot = {};
-  for (const key of ENV_KEYS) {
-    envSnapshot[key] = process.env[key];
-    delete process.env[key];
-  }
-});
-
-afterEach(() => {
-  for (const key of ENV_KEYS) {
-    const value = envSnapshot[key];
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
+  for (const key of ENV_KEYS) vi.stubEnv(key, undefined);
 });
 
 registerProviderDefinition({
@@ -327,7 +310,7 @@ describe('ProviderCatalogService routes', () => {
 
 describe('resolveProviderEndpoint', () => {
   it('resolves the kimi endpoint chain from process.env', () => {
-    process.env['KIMI_API_KEY'] = 'sk-kimi-env';
+    vi.stubEnv('KIMI_API_KEY', 'sk-kimi-env');
     expect(resolveProviderEndpoint('kimi')).toEqual({
       apiKey: 'sk-kimi-env',
       baseUrl: 'https://api.moonshot.ai/v1',
@@ -335,7 +318,7 @@ describe('resolveProviderEndpoint', () => {
   });
 
   it('reads a caller-supplied env bag instead of process.env', () => {
-    process.env['KIMI_API_KEY'] = 'sk-kimi-env';
+    vi.stubEnv('KIMI_API_KEY', 'sk-kimi-env');
     expect(resolveProviderEndpoint('kimi', { KIMI_BASE_URL: 'https://example.com/v1' })).toEqual({
       baseUrl: 'https://example.com/v1',
     });

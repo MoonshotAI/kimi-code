@@ -120,20 +120,16 @@ describe('process group over a subprocess loopback', () => {
 
   it('sends only explicit env overrides and never the local process env', async () => {
     const witness = 'REMOTE_EXEC_LOCAL_WITNESS_9F3X';
-    process.env[witness] = 'local-secret';
-    try {
-      const withoutOverride = await processes.spawn('sh', ['-c', `printf '[%s]' "$${witness}"`]);
-      const [plainOut] = await Promise.all([collect(withoutOverride.stdout), withoutOverride.wait()]);
-      expect(plainOut.toString()).toBe('[]');
+    vi.stubEnv(witness, 'local-secret');
+    const withoutOverride = await processes.spawn('sh', ['-c', `printf '[%s]' "$${witness}"`]);
+    const [plainOut] = await Promise.all([collect(withoutOverride.stdout), withoutOverride.wait()]);
+    expect(plainOut.toString()).toBe('[]');
 
-      const withOverride = await processes.spawn('sh', ['-c', `printf '[%s]' "$${witness}"`], {
-        env: { [witness]: 'explicit' },
-      });
-      const [overrideOut] = await Promise.all([collect(withOverride.stdout), withOverride.wait()]);
-      expect(overrideOut.toString()).toBe('[explicit]');
-    } finally {
-      delete process.env[witness];
-    }
+    const withOverride = await processes.spawn('sh', ['-c', `printf '[%s]' "$${witness}"`], {
+      env: { [witness]: 'explicit' },
+    });
+    const [overrideOut] = await Promise.all([collect(withOverride.stdout), withOverride.wait()]);
+    expect(overrideOut.toString()).toBe('[explicit]');
   });
 
   it('delivers tail output emitted after the exit event', async () => {
