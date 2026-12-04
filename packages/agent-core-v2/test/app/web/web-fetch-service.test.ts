@@ -75,7 +75,6 @@ describe('WebFetchService', () => {
 
   afterEach(() => {
     disposables.dispose();
-    vi.unstubAllGlobals();
   });
 
   function fetcher(): ReturnType<IWebFetchService['getUrlFetcher']> {

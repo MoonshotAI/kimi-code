@@ -1542,7 +1542,7 @@ export interface KimiWebApi {
     errorMessage?: string;
   } | null>;
   cancelOAuthLogin(): Promise<{ cancelled: boolean; status: string }>;
-  logout(): Promise<{ loggedOut: boolean }>;
+  logout(options?: { readonly reason?: 'revoked' }): Promise<{ loggedOut: boolean }>;
   getUsage(): Promise<ManagedQuotaResult>;
   getUserInfo(): Promise<ManagedUserInfoResult>;
   listManagedWorkspaces(): Promise<ManagedWorkspacesResult>;

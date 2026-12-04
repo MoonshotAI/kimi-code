@@ -163,7 +163,6 @@ describe('progressive tool disclosure end-to-end', () => {
 
   afterEach(async () => {
     registration?.dispose();
-    vi.unstubAllEnvs();
     await ctx.dispose();
   });
 
@@ -909,7 +908,6 @@ describe('same-turn MCP tool replacement', () => {
       await oauthService.shutdown();
       await server.close();
       vi.restoreAllMocks();
-      vi.unstubAllEnvs();
     }
   });
 });

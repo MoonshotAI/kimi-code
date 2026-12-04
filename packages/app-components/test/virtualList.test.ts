@@ -99,7 +99,6 @@ afterEach(() => {
   app = null;
   scroller.remove();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 describe('VirtualList', () => {

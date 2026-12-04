@@ -298,7 +298,6 @@ describe("Model catalog refresh", () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    vi.unstubAllEnvs();
   });
 
   it("refreshes on start and every six hours, then broadcasts changes until disposal", async () => {
@@ -523,6 +522,7 @@ describe("Kimi runtime (owns shared SDK sessions for Webviews)", () => {
         track,
         withContext: withTelemetryContext,
         setContext: setTelemetryContext,
+        flush: expect.any(Function),
       },
     });
     expect(runtime.harness).toBe(sdkFactories.harness as unknown as KimiHarness);

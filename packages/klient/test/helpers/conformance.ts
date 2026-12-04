@@ -12,6 +12,7 @@ import { IEventBus, ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/even
 import type { EventBusService } from '@moonshot-ai/agent-core-v2/app/event/eventBusService';
 import { IFeatureManager } from '@moonshot-ai/agent-core-v2/app/feature/featureManager';
 import { getLiveSessionById } from '@moonshot-ai/agent-core-v2/app/sessionManager/sessionLookup';
+import { ITelemetryService } from '@moonshot-ai/agent-core-v2/app/telemetry/telemetry';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import { IAgentLifecycleService } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
 import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
@@ -196,6 +197,12 @@ export function defineKlientConformance(
     });
 
     it('creates a titled session through implicit workspace materialization', async () => {
+      const renamed: Record<string, unknown>[] = [];
+      const telemetrySub = target.app.accessor.get(ITelemetryService).addAppender({
+        track: (record) => {
+          if (record.event === 'session_renamed') renamed.push({ ...record.properties });
+        },
+      });
       const created = await target.klient.global.sessions.create({
         workDir: process.cwd(),
         title: 'conformance session',
@@ -204,10 +211,12 @@ export function defineKlientConformance(
       try {
         expect(created).toMatchObject({
           title: 'conformance session',
+          titleKind: 'custom',
           cwd: slashPathOf(process.cwd()),
           archived: false,
         });
         expect(created.id.length).toBeGreaterThan(0);
+        expect(renamed).toEqual([]);
         expect(await target.klient.global.sessions.get(created.id)).toMatchObject({
           id: created.id,
           title: 'conformance session',
@@ -215,7 +224,10 @@ export function defineKlientConformance(
         const context = await target.klient.session(created.id).agent('main').getContext();
         expect(context.history).toEqual([]);
         expect(typeof context.tokenCount).toBe('number');
+        await target.klient.session(created.id).setTitle('renamed conformance session');
+        expect(renamed).toEqual([{ sessionId: created.id }]);
       } finally {
+        telemetrySub.dispose();
         await target.klient.session(created.id).close();
       }
     });

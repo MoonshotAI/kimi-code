@@ -70,7 +70,6 @@ describe('useMcpAuthorization', () => {
 
   afterEach(() => {
     __resetMcpAuthorizationForTests();
-    vi.unstubAllGlobals();
   });
 
   it('shares concurrent flows and does not reopen after remounting', async () => {

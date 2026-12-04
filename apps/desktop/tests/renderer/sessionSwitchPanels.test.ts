@@ -232,7 +232,6 @@ afterEach(() => {
   host?.remove();
   app = undefined;
   host = undefined;
-  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
 });

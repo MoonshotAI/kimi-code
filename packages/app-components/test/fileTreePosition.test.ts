@@ -67,7 +67,6 @@ afterEach(() => {
   closeFileContextMenu();
   insertPathMention = undefined;
   vi.useRealTimers();
-  vi.unstubAllGlobals();
 });
 
 describe('useFileTreePosition', () => {

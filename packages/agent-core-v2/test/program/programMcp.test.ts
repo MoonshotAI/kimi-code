@@ -64,7 +64,6 @@ describe('ProgramMcp', () => {
     await mcp.dispose();
     await oauth.dispose();
     vi.restoreAllMocks();
-    vi.unstubAllEnvs();
     await Promise.all([homeDir, primary].map((dir) => rm(dir, { recursive: true, force: true })));
   });
 

@@ -130,83 +130,79 @@ describe('core LoopService integration', () => {
       .register(deferredTool, { source: 'mcp', disclosure: 'deferred' });
     await ctx.restorePersisted();
     const loop = ctx.get(IAgentLoopService);
-    try {
-      const assistant = (content: ContentPart[], id: string, name: string): Message => ({
-        role: 'assistant',
-        content,
-        toolCalls: [{ type: 'function', id, name, arguments: '{}' }],
-        attributes: { usage: emptyUsage() },
-      });
-      loop.replaceHistory([
-        { role: 'user', content: [{ type: 'text', text: 'run it' }] },
-        assistant([{ type: 'text', text: 'Running.' }, { type: 'text', text: ' ' }], 'call_bash', 'Bash'),
-        { role: 'user', content: [{ type: 'text', text: 'sent while the tool ran' }] },
-        {
-          role: 'tool',
-          toolCallId: 'call_bash',
-          content: [{ type: 'text', text: 'ok' }],
-          attributes: { durationMs: 1500, note: 'Output truncated.' },
-        },
-        assistant([{ type: 'text', text: 'Reading.' }], 'call_read', 'Read'),
-        {
-          role: 'tool',
-          toolCallId: 'call_read',
-          content: [{ type: 'text', text: 'missing file' }],
-          attributes: { isError: true },
-        },
-        assistant([{ type: 'text', text: 'Looking.' }], 'call_media', 'ReadMediaFile'),
-        { role: 'tool', toolCallId: 'call_media', content: [{ type: 'text', text: '<image path="/tmp/shot.png"></image>' }] },
-        assistant([{ type: 'text', text: 'Trying again.' }], 'call_lost', 'Bash'),
-        { role: 'user', content: [{ type: 'text', text: 'continue' }] },
-      ], 'fork');
-      const preview = loop.previewRequestContent();
-
-      expect(preview.systemPrompt).toBe(loop.getSystemPrompt());
-      expect(preview.tools).toBe(loop.baselineTools());
-      expect(preview.tools.find((tool) => tool.name === 'DeferredPreview')?.deferred).toBe(true);
-      expect(preview.tools.some((tool) => tool.name === 'ReadMediaFile')).toBe(true);
-      expect(preview.messages[0]).toMatchObject({
-        role: 'user',
-        content: [{ type: 'text', text: 'run it' }],
-      });
-      const previewBash = preview.messages[1];
-      expect(previewBash?.role === 'assistant' ? previewBash.toolCalls.map((call) => call.id) : []).toEqual([
-        'call_bash',
-      ]);
-      expect(preview.messages[3]).toMatchObject({
+    const assistant = (content: ContentPart[], id: string, name: string): Message => ({
+      role: 'assistant',
+      content,
+      toolCalls: [{ type: 'function', id, name, arguments: '{}' }],
+      attributes: { usage: emptyUsage() },
+    });
+    loop.replaceHistory([
+      { role: 'user', content: [{ type: 'text', text: 'run it' }] },
+      assistant([{ type: 'text', text: 'Running.' }, { type: 'text', text: ' ' }], 'call_bash', 'Bash'),
+      { role: 'user', content: [{ type: 'text', text: 'sent while the tool ran' }] },
+      {
         role: 'tool',
         toolCallId: 'call_bash',
+        content: [{ type: 'text', text: 'ok' }],
         attributes: { durationMs: 1500, note: 'Output truncated.' },
-      });
-      expect(preview.messages[8]).toBe(loop.rawHistory()[8]);
-      const replacedOpen = loop.history()[8];
-      expect(replacedOpen?.role === 'assistant' ? replacedOpen.toolCalls.map((call: ToolCall) => call.id) : []).toEqual([
-        'call_lost',
-      ]);
+      },
+      assistant([{ type: 'text', text: 'Reading.' }], 'call_read', 'Read'),
+      {
+        role: 'tool',
+        toolCallId: 'call_read',
+        content: [{ type: 'text', text: 'missing file' }],
+        attributes: { isError: true },
+      },
+      assistant([{ type: 'text', text: 'Looking.' }], 'call_media', 'ReadMediaFile'),
+      { role: 'tool', toolCallId: 'call_media', content: [{ type: 'text', text: '<image path="/tmp/shot.png"></image>' }] },
+      assistant([{ type: 'text', text: 'Trying again.' }], 'call_lost', 'Bash'),
+      { role: 'user', content: [{ type: 'text', text: 'continue' }] },
+    ], 'fork');
+    const preview = loop.previewRequestContent();
 
-      ctx.mockNextResponse({ type: 'text', text: 'done' });
-      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'next' }] });
-      await ctx.untilTurnEnd();
+    expect(preview.systemPrompt).toBe(loop.getSystemPrompt());
+    expect(preview.tools).toBe(loop.baselineTools());
+    expect(preview.tools.find((tool) => tool.name === 'DeferredPreview')?.deferred).toBe(true);
+    expect(preview.tools.some((tool) => tool.name === 'ReadMediaFile')).toBe(true);
+    expect(preview.messages[0]).toMatchObject({
+      role: 'user',
+      content: [{ type: 'text', text: 'run it' }],
+    });
+    const previewBash = preview.messages[1];
+    expect(previewBash?.role === 'assistant' ? previewBash.toolCalls.map((call) => call.id) : []).toEqual([
+      'call_bash',
+    ]);
+    expect(preview.messages[3]).toMatchObject({
+      role: 'tool',
+      toolCallId: 'call_bash',
+      attributes: { durationMs: 1500, note: 'Output truncated.' },
+    });
+    expect(preview.messages[8]).toBe(loop.rawHistory()[8]);
+    const replacedOpen = loop.history()[8];
+    expect(replacedOpen?.role === 'assistant' ? replacedOpen.toolCalls.map((call: ToolCall) => call.id) : []).toEqual([
+      'call_lost',
+    ]);
 
-      const sent = ctx.llmCalls.at(-1)!;
-      const sentOpen = sent.history[8];
-      expect(sentOpen?.role === 'assistant' ? sentOpen.toolCalls : []).toEqual([]);
-      const rawOpen = loop.rawHistory()[8];
-      expect(rawOpen?.role === 'assistant' ? rawOpen.toolCalls.map((call) => call.id) : []).toEqual([
-        'call_lost',
-      ]);
-      const sentToolNames = sent.tools.map((tool) => tool.name);
-      expect(sentToolNames).not.toContain('DeferredPreview');
-      expect(sentToolNames).not.toContain('ReadMediaFile');
-      expect(sent.history[0]?.content).toContainEqual({
-        type: 'text',
-        text: expect.stringContaining('<tools_added>\nDeferredPreview\n</tools_added>'),
-        meta: { kind: 'tool_lifecycle', added: ['DeferredPreview'], removed: [] },
-      });
-      expect(sent.history.length).toBeGreaterThan(preview.messages.length);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'next' }] });
+    await ctx.untilTurnEnd();
+
+    const sent = ctx.llmCalls.at(-1)!;
+    const sentOpen = sent.history[8];
+    expect(sentOpen?.role === 'assistant' ? sentOpen.toolCalls : []).toEqual([]);
+    const rawOpen = loop.rawHistory()[8];
+    expect(rawOpen?.role === 'assistant' ? rawOpen.toolCalls.map((call) => call.id) : []).toEqual([
+      'call_lost',
+    ]);
+    const sentToolNames = sent.tools.map((tool) => tool.name);
+    expect(sentToolNames).not.toContain('DeferredPreview');
+    expect(sentToolNames).not.toContain('ReadMediaFile');
+    expect(sent.history[0]?.content).toContainEqual({
+      type: 'text',
+      text: expect.stringContaining('<tools_added>\nDeferredPreview\n</tools_added>'),
+      meta: { kind: 'tool_lifecycle', added: ['DeferredPreview'], removed: [] },
+    });
+    expect(sent.history.length).toBeGreaterThan(preview.messages.length);
   });
 
   it('executes a tool batch and continues with a second core step', async () => {
