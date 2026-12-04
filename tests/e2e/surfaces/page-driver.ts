@@ -9,6 +9,8 @@ import { RendererSurface, type MenuPage } from './renderer';
 
 export const WELCOME_DIALOG = 'Welcome to Kimi Code';
 
+const TRUST_DIALOG = 'Trust this project';
+
 export const OFFLINE_NAMES = '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1';
 
 const LOCAL_SCHEMES = new Set(['app:', 'file:', 'data:', 'blob:', 'about:', 'devtools:', 'chrome:']);
@@ -271,6 +273,13 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   protected switchBrowserControl(enabled: boolean): Promise<void> {
     return this.window().setBrowserControl(enabled);
+  }
+
+  protected async trustWorkspace(page: Page): Promise<void> {
+    const dialog = page.getByRole('dialog', { name: TRUST_DIALOG });
+    await dialog.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    await dialog.getByRole('button', { name: 'Trust project' }).click({ timeout: TIMEOUTS.wait });
+    await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
   }
 
   protected async awaitResumed(lastPrompt: string | undefined): Promise<void> {
