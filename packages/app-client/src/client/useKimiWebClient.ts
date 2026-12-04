@@ -974,6 +974,42 @@ async function hasQuotaResumeIdentityChanged(sessionId: string, failedTurnId: st
   );
 }
 
+async function captureQuotaResumeIdentityKey(
+  sessionId: string,
+  failedTurnId: string,
+): Promise<string | undefined> {
+  const pin = quotaResumeIdentityPins.get(quotaResumePinKey(sessionId, failedTurnId));
+  const pinned = pin === undefined ? null : await pin;
+  if (pinned === null || pinned === undefined || pinned.kind !== 'ok') return undefined;
+  return JSON.stringify([pinned.userId, pinned.workspaceKey]);
+}
+
+function restoreQuotaResumeIdentityPin(
+  sessionId: string,
+  failedTurnId: string,
+  identityKey: string | undefined,
+): boolean {
+  if (identityKey === undefined) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(identityKey);
+  } catch {
+    return false;
+  }
+  if (
+    !Array.isArray(parsed) ||
+    parsed.length !== 2 ||
+    typeof parsed[0] !== 'string' ||
+    typeof parsed[1] !== 'string'
+  ) {
+    return false;
+  }
+  const key = quotaResumePinKey(sessionId, failedTurnId);
+  quotaResumeIdentityPins.set(key, Promise.resolve({ kind: 'ok', userId: parsed[0], workspaceKey: parsed[1] }));
+  activeQuotaResumePinKey = key;
+  return true;
+}
+
 async function canAutoResumeSession(sessionId: string, failedTurnId: string, promptId: string): Promise<boolean> {
   if (sessionBusyForAutoResume(sessionId)) return false;
   if (await hasQuotaResumeIdentityChanged(sessionId, failedTurnId)) return false;
@@ -1099,8 +1135,13 @@ async function submitQuotaAutoResume(
     return false;
   }
   if (options?.recheckReady !== undefined && !(await options.recheckReady())) return false;
+  let finalChecksPassed = false;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     if (!(await whenSessionProfileSettled(sessionId))) return false;
+    if (options?.isCancelled?.() === true || !quotaAutoResumeEnabled.value || sessionBusyForAutoResume(sessionId)) {
+      return false;
+    }
+    if (!(await isManagedKimiSessionOnOwningHost(sessionId, { refresh: true }))) return false;
     if (options?.isCancelled?.() === true || !quotaAutoResumeEnabled.value || sessionBusyForAutoResume(sessionId)) {
       return false;
     }
@@ -1108,10 +1149,12 @@ async function submitQuotaAutoResume(
     const profilePending =
       sessionRuntimeStore().profileWriteChainBySid.has(sessionId) ||
       (chatHostId(sessionId) === undefined && authStore().switchingWorkspaceKey !== null);
-    if (!profilePending) break;
-    if (attempt === 2) return false;
+    if (!profilePending) {
+      finalChecksPassed = true;
+      break;
+    }
   }
-  if (!(await isManagedKimiSessionOnOwningHost(sessionId, { refresh: true }))) return false;
+  if (!finalChecksPassed) return false;
   if (options?.isCancelled?.() === true || !quotaAutoResumeEnabled.value || sessionBusyForAutoResume(sessionId)) {
     return false;
   }
@@ -1190,9 +1233,8 @@ async function submitQuotaAutoResume(
 const { quotaAutoResumeEnabled } = useQuotaAutoResume();
 const quotaAutoResumeController = createQuotaAutoResume({
   enabled: () => quotaAutoResumeEnabled.value,
-  onRestoreReservation: (sessionId, failedTurnId) => {
-    pinQuotaResumeIdentity(sessionId, failedTurnId);
-  },
+  captureIdentity: captureQuotaResumeIdentityKey,
+  validateRestoredIdentity: restoreQuotaResumeIdentityPin,
   isManagedKimiSession: isManagedKimiSessionOnOwningHost,
   getUsage: getUsageForSession,
   checkSessionReady: canAutoResumeSession,

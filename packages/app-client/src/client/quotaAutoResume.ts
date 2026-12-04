@@ -30,7 +30,12 @@ export interface QuotaAutoResumeHost {
     options?: { isCancelled?: () => boolean; recheckReady?: () => Promise<boolean> },
   ) => Promise<boolean>;
   onGiveUp?: (sessionId: string, error: unknown) => void;
-  onRestoreReservation?: (sessionId: string, failedTurnId: string) => void;
+  captureIdentity?: (sessionId: string, failedTurnId: string) => Promise<string | undefined>;
+  validateRestoredIdentity?: (
+    sessionId: string,
+    failedTurnId: string,
+    identity: string | undefined,
+  ) => boolean | Promise<boolean>;
   withLock?: <T>(fn: () => Promise<T>) => Promise<T>;
   now?: () => number;
   random?: () => number;
@@ -41,6 +46,8 @@ export interface QuotaAutoResumePendingRecord {
   readonly failedTurnId: string;
   readonly resetAt: string | null;
   readonly updatedAt: number;
+  readonly failedAt?: number;
+  readonly identity?: string;
   readonly recoveredAt?: string;
   readonly consumedAt?: string;
 }
@@ -50,6 +57,7 @@ interface PendingResume {
   readonly failedTurnId: string;
   promptId: string;
   readonly failedAt: number;
+  identity: string | undefined;
   resetAt: string | null;
   resetAtMs: number | null;
   recoveredAtMs: number | undefined;
@@ -59,6 +67,7 @@ interface PendingResume {
   retryAttempt: number;
   refreshing: boolean;
   cancelled: boolean;
+  readonly restored: boolean;
   hasStoredReservation: boolean;
   consumptionSettled: boolean;
   timer: ReturnType<typeof setTimeout> | undefined;
@@ -125,9 +134,10 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   }
 
   function isExpiredReservation(record: QuotaAutoResumePendingRecord, currentNow: number): boolean {
+    const failedAt = record.failedAt ?? record.updatedAt;
     if (record.resetAt !== null) {
       const resetAtMs = parseResetMs(record.resetAt);
-      if (resetAtMs === null || resetAtMs - record.updatedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS) return true;
+      if (resetAtMs === null || resetAtMs - failedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS) return true;
       const recoveredAtMs = record.recoveredAt === undefined ? null : parseResetMs(record.recoveredAt);
       if (recoveredAtMs !== null) {
         return (
@@ -141,8 +151,16 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       const consumedAtMs = parseResetMs(record.consumedAt);
       return consumedAtMs === null || currentNow - consumedAtMs > QUOTA_AUTO_RESUME_NULL_RESET_COOLDOWN_MS;
     }
+    if (record.recoveredAt !== undefined) {
+      const recoveredAtMs = parseResetMs(record.recoveredAt);
+      return (
+        recoveredAtMs === null ||
+        recoveredAtMs - failedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS ||
+        currentNow - recoveredAtMs > QUOTA_AUTO_RESUME_GRACE_MS
+      );
+    }
     return (
-      currentNow - record.updatedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS ||
+      currentNow - failedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS ||
       currentNow - record.updatedAt > 2 * QUOTA_AUTO_RESUME_MAX_POLL_MS
     );
   }
@@ -165,6 +183,8 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       (record.resetAt !== null && typeof record.resetAt !== 'string') ||
       typeof record.updatedAt !== 'number' ||
       !Number.isFinite(record.updatedAt) ||
+      (record.failedAt !== undefined && (typeof record.failedAt !== 'number' || !Number.isFinite(record.failedAt))) ||
+      (record.identity !== undefined && typeof record.identity !== 'string') ||
       (record.recoveredAt !== undefined && typeof record.recoveredAt !== 'string') ||
       (record.consumedAt !== undefined && typeof record.consumedAt !== 'string')
     ) {
@@ -175,6 +195,8 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       failedTurnId: record.failedTurnId,
       resetAt: record.resetAt ?? null,
       updatedAt: record.updatedAt,
+      ...(typeof record.failedAt === 'number' ? { failedAt: record.failedAt } : {}),
+      ...(typeof record.identity === 'string' ? { identity: record.identity } : {}),
       ...(typeof record.recoveredAt === 'string' ? { recoveredAt: record.recoveredAt } : {}),
       ...(typeof record.consumedAt === 'string' ? { consumedAt: record.consumedAt } : {}),
     };
@@ -202,7 +224,8 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       sessionId: record.sessionId,
       failedTurnId: record.failedTurnId,
       promptId: stablePromptId(`kimi-quota-auto-resume:${record.sessionId}:${record.failedTurnId}`),
-      failedAt: record.updatedAt,
+      failedAt: record.failedAt ?? record.updatedAt,
+      identity: record.identity,
       resetAt: record.resetAt,
       resetAtMs,
       recoveredAtMs: record.recoveredAt === undefined ? undefined : (parseResetMs(record.recoveredAt) ?? undefined),
@@ -212,18 +235,34 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       retryAttempt: 0,
       refreshing: false,
       cancelled: false,
+      restored: true,
       hasStoredReservation: true,
       consumptionSettled: false,
       timer: undefined,
     };
     pending = task;
     startWatchdog();
-    host.onRestoreReservation?.(task.sessionId, task.failedTurnId);
-    if (resetAtMs !== null) {
-      if (!adoptStoredSchedule(task)) dropPending(task);
-      return;
-    }
-    void refreshSchedule(task);
+    void (async () => {
+      let identityValid = true;
+      if (host.validateRestoredIdentity !== undefined) {
+        try {
+          identityValid = await host.validateRestoredIdentity(task.sessionId, task.failedTurnId, task.identity);
+        } catch {
+          identityValid = false;
+        }
+      }
+      if (!identityValid) {
+        if (isCurrent(task)) dropPending(task);
+        else releaseStoredReservation(task);
+        return;
+      }
+      if (!isCurrent(task)) return;
+      if (resetAtMs !== null) {
+        if (!adoptStoredSchedule(task)) dropPending(task);
+        return;
+      }
+      await refreshSchedule(task);
+    })();
   }
 
   readActiveReservation();
@@ -237,20 +276,28 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     ) {
       return true;
     }
+    const sameReservation =
+      existing !== null && isSameReservation(existing, task.sessionId, task.failedTurnId);
     const keepKnownReset =
-      existing !== null &&
-      isSameReservation(existing, task.sessionId, task.failedTurnId) &&
+      sameReservation &&
       existing.resetAt !== null &&
       !isExpiredReservation(existing, now()) &&
       task.resetAt === null &&
       task.recoveredAtMs === undefined;
+    const preservedIdentity = sameReservation ? (existing.identity ?? task.identity) : task.identity;
     const record: QuotaAutoResumePendingRecord = keepKnownReset
-      ? existing
+      ? {
+          ...existing,
+          failedAt: existing.failedAt ?? task.failedAt,
+          ...(preservedIdentity !== undefined ? { identity: preservedIdentity } : {}),
+        }
       : {
           sessionId: task.sessionId,
           failedTurnId: task.failedTurnId,
+          failedAt: sameReservation ? (existing.failedAt ?? task.failedAt) : task.failedAt,
           resetAt: task.resetAt,
           updatedAt: now(),
+          ...(preservedIdentity !== undefined ? { identity: preservedIdentity } : {}),
           ...(task.recoveredAtMs !== undefined ? { recoveredAt: new Date(task.recoveredAtMs).toISOString() } : {}),
         };
     safeSetJson(STORAGE_KEYS.quotaAutoResumePending, record);
@@ -650,7 +697,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
         if (task.cancelled || !host.enabled()) return;
         if (!ready) {
           if (
-            task.retryAttempt > 0 &&
+            (task.retryAttempt > 0 || task.restored) &&
             host.confirmSessionResumed !== undefined &&
             stillEligible() &&
             (await host.confirmSessionResumed(task.sessionId, task.failedTurnId, task.promptId))
@@ -780,6 +827,14 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       } catch {
         lookupFailed = true;
       }
+      let identity: string | undefined;
+      if (host.captureIdentity !== undefined) {
+        try {
+          identity = await host.captureIdentity(sessionId, failedTurnId);
+        } catch {
+          identity = undefined;
+        }
+      }
       if (checkingSessions.get(sessionId) !== token) return;
       checkingSessions.delete(sessionId);
       if ((!managed && !lookupFailed) || !host.enabled() || pending !== undefined || running !== undefined) return;
@@ -788,6 +843,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
         failedTurnId,
         promptId: stablePromptId(`kimi-quota-auto-resume:${sessionId}:${failedTurnId}`),
         failedAt,
+        identity,
         resetAt: null,
         resetAtMs: null,
         recoveredAtMs: undefined,
@@ -797,6 +853,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
         retryAttempt: 0,
         refreshing: false,
         cancelled: false,
+        restored: false,
         hasStoredReservation: false,
         consumptionSettled: false,
         timer: undefined,
