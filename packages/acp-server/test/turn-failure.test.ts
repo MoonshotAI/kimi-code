@@ -2243,6 +2243,138 @@ describe('AcpServer reattachment', () => {
     }
   });
 
+  test('retains an attached terminal when cold session setup fails', async () => {
+    const disposable = { dispose: () => {} };
+    const events = { on: () => disposable };
+    const emitted: SessionNotification[] = [];
+    const agentHandle = {
+      events,
+      getModel: async () => 'test-model',
+      getThinking: async () => 'off',
+      getContext: async () => ({ tokenCount: 0, history: [] }),
+      cancel: async () => {},
+    };
+    const sessionHandle = {
+      events,
+      agent: () => agentHandle,
+      interactions: { list: async () => [], respond: async () => {} },
+      skills: { list: async () => [] },
+      restore: async () => ({ id: 'session-test' }),
+    };
+    const klient = {
+      session: () => sessionHandle,
+      global: {
+        auth: { ensureReady: async () => {} },
+        config: { inspect: async () => ({ value: undefined }) },
+        kosong: { listModels: async () => [] },
+        sessions: { get: async () => ({ cwd: '/workspace' }) },
+      },
+    } as unknown as Klient;
+    const unattached = new Map<string, AcpTerminalCreatedEvent>([
+      ['term-1', { sessionId: 'session-test', terminalId: 'term-1', shellCommand: 'bash -lc sleep 30' }],
+    ]);
+    const listeners = new Set<(event: AcpTerminalCreatedEvent) => void>();
+    const released: string[] = [];
+    const acpConnection = {
+      unattachedTerminals: (sessionId: string) =>
+        [...unattached.values()].filter((event) => event.sessionId === sessionId),
+      releaseTerminal: (terminalId: string) => {
+        released.push(terminalId);
+        unattached.delete(terminalId);
+      },
+      onTerminalCreated: (listener: (event: AcpTerminalCreatedEvent) => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    } as unknown as IAcpConnection;
+    const bus = { subscribe: () => disposable } as unknown as IEventBus;
+    const conn = {
+      sessionUpdate: async (update: SessionNotification) => {
+        emitted.push(update);
+      },
+    } as unknown as AcpClient;
+    let failSetup = true;
+    let setupEntered = false;
+    let releaseSetup!: () => void;
+    const setupGate = new Promise<void>((resolve) => {
+      releaseSetup = resolve;
+    });
+    const server = new AcpServer(conn, klient, acpConnection, {
+      resolveMainAgentBus: () => bus,
+      resolveMainAgentActiveTurn: () => ({
+        turnId: 7,
+        toolCalls: [{ toolCallId: 'bash_1', name: 'Bash', command: 'sleep 30' }],
+      }),
+      slashCommands: async () => {
+        if (failSetup) {
+          setupEntered = true;
+          await setupGate;
+          throw new Error('setup failed');
+        }
+        return [];
+      },
+    });
+    const params = { sessionId: 'session-test', cwd: '/workspace', mcpServers: [] };
+    const initSpy = vi.spyOn(AcpSession.prototype, 'init');
+    try {
+      const firstLoad = server.loadSession(params);
+      await vi.waitFor(() => {
+        expect(setupEntered).toBe(true);
+      });
+      const initializing = initSpy.mock.contexts[0]! as unknown as HandoffInternals;
+      initializing.onToolCallStarted({
+        turnId: 7,
+        toolCallId: 'bash_1',
+        name: 'Bash',
+        args: { command: 'sleep 30' },
+      });
+      expect(initializing.terminalBackedCalls.get('7:bash_1')).toBe('term-1');
+      expect(released).toEqual([]);
+
+      releaseSetup();
+      await expect(firstLoad).rejects.toThrow('setup failed');
+      expect(released).toEqual([]);
+      expect(unattached.has('term-1')).toBe(true);
+      expect(server.getSession('session-test')).toBeUndefined();
+
+      failSetup = false;
+      await server.loadSession(params);
+      const active = server.getSession('session-test')! as unknown as HandoffInternals;
+      active.onToolCallStarted({
+        turnId: 7,
+        toolCallId: 'bash_1',
+        name: 'Bash',
+        args: { command: 'sleep 30' },
+      });
+      expect(released).toEqual(['term-1']);
+      active.onToolResult({
+        turnId: 7,
+        toolCallId: 'bash_1',
+        output: [{ type: 'text', text: 'done' }],
+      });
+
+      const completion = emitted
+        .map((notification) => notification.update)
+        .find(
+          (update) =>
+            update.sessionUpdate === 'tool_call_update' &&
+            update.toolCallId === '7:bash_1' &&
+            update.status === 'completed',
+        );
+      expect(completion).toEqual(
+        expect.objectContaining({
+          content: [{ type: 'terminal', terminalId: 'term-1' }],
+        }),
+      );
+    } finally {
+      releaseSetup();
+      initSpy.mockRestore();
+      server.getSession('session-test')?.dispose();
+    }
+  });
+
   test('buffers previous wrapper output while a replacement session/load awaits session setup', async () => {
     const disposable = { dispose: () => {} };
     const events = { on: () => disposable };
@@ -3312,6 +3444,7 @@ describe('agent-started turn handoff', () => {
             role: 'assistant',
             content: [{ type: 'text', text: 'Committed reply.' }],
             toolCalls: [],
+            attributes: { messageId: 'msg-committed' },
           },
         });
         session.onStreamPart({
@@ -3327,6 +3460,7 @@ describe('agent-started turn handoff', () => {
               role: 'assistant',
               content: [{ type: 'text', text: 'Committed reply.' }],
               toolCalls: [],
+              providerMessageId: 'msg-committed',
             },
           ],
         };
@@ -3339,6 +3473,238 @@ describe('agent-started turn handoff', () => {
       .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
       .map((update) => (update.update as { content: { text: string } }).content.text);
     expect(texts).toEqual(['Committed reply.', 'Live tail.']);
+  });
+
+  test('retains an unanchored post-snapshot step that repeats the snapshot tail', async () => {
+    const emitted: SessionNotification[] = [];
+    const session = handoffSession() as unknown as HandoffInternals & {
+      agent: { getContext(): Promise<{ history: unknown[]; tokenCount: number }> };
+      conn: { sessionUpdate(update: SessionNotification): Promise<void> };
+      onStreamPart(event: unknown): void;
+      onMessageAppended(event: unknown): void;
+      replayHistory(cwd?: string): Promise<void>;
+    };
+    session.agentStartedTurnId = 7;
+    session.conn = {
+      sessionUpdate: async (update) => {
+        emitted.push(update);
+      },
+    };
+    session.agent = {
+      getContext: async () => {
+        const history = [
+          { role: 'user', content: [{ type: 'text', text: 'Run the check.' }], id: 'prompt-1' },
+          { role: 'assistant', content: [{ type: 'text', text: 'Done.' }], toolCalls: [] },
+        ];
+        session.onStreamPart({
+          turnId: 7,
+          step: 1,
+          block: 0,
+          part: { type: 'text', text: 'Done.' },
+        });
+        session.onMessageAppended({
+          turnId: 7,
+          step: 1,
+          source: 'llm',
+          message: {
+            role: 'assistant',
+            content: [{ type: 'text', text: 'Done.' }],
+            toolCalls: [],
+          },
+        });
+        return { tokenCount: 0, history };
+      },
+    };
+
+    await session.replayHistory();
+
+    const texts = emitted
+      .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
+      .map((update) => (update.update as { content: { text: string } }).content.text);
+    expect(texts).toEqual(['Done.', 'Done.']);
+  });
+
+  test('suppresses an unanchored assistant commit recorded before the history read starts', async () => {
+    const emitted: SessionNotification[] = [];
+    const session = handoffSession() as unknown as HandoffInternals & {
+      agent: { getContext(): Promise<{ history: unknown[]; tokenCount: number }> };
+      conn: { sessionUpdate(update: SessionNotification): Promise<void> };
+      onStreamPart(event: unknown): void;
+      onMessageAppended(event: unknown): void;
+      beginReplay(): void;
+      replayHistory(cwd?: string): Promise<void>;
+    };
+    session.agentStartedTurnId = 7;
+    session.conn = {
+      sessionUpdate: async (update) => {
+        emitted.push(update);
+      },
+    };
+    session.agent = {
+      getContext: async () => ({
+        tokenCount: 0,
+        history: [
+          { role: 'assistant', content: [{ type: 'text', text: 'Committed reply.' }], toolCalls: [] },
+        ],
+      }),
+    };
+    session.beginReplay();
+    session.onStreamPart({
+      turnId: 7,
+      step: 0,
+      block: 0,
+      part: { type: 'text', text: 'Committed reply.' },
+    });
+    session.onMessageAppended({
+      turnId: 7,
+      step: 0,
+      source: 'llm',
+      message: {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Committed reply.' }],
+        toolCalls: [],
+      },
+    });
+
+    await session.replayHistory();
+
+    const texts = emitted
+      .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
+      .map((update) => (update.update as { content: { text: string } }).content.text);
+    expect(texts).toEqual(['Committed reply.']);
+  });
+
+  test('retains only the post-snapshot step when identical unanchored replies straddle the history read', async () => {
+    const emitted: SessionNotification[] = [];
+    const session = handoffSession() as unknown as HandoffInternals & {
+      agent: { getContext(): Promise<{ history: unknown[]; tokenCount: number }> };
+      conn: { sessionUpdate(update: SessionNotification): Promise<void> };
+      onStreamPart(event: unknown): void;
+      onMessageAppended(event: unknown): void;
+      beginReplay(): void;
+      replayHistory(cwd?: string): Promise<void>;
+    };
+    session.agentStartedTurnId = 7;
+    session.conn = {
+      sessionUpdate: async (update) => {
+        emitted.push(update);
+      },
+    };
+    session.agent = {
+      getContext: async () => {
+        const history = [
+          { role: 'assistant', content: [{ type: 'text', text: 'Done.' }], toolCalls: [] },
+          { role: 'assistant', content: [{ type: 'text', text: 'Done.' }], toolCalls: [] },
+        ];
+        session.onStreamPart({
+          turnId: 7,
+          step: 1,
+          block: 0,
+          part: { type: 'text', text: 'Done.' },
+        });
+        session.onMessageAppended({
+          turnId: 7,
+          step: 1,
+          source: 'llm',
+          message: {
+            role: 'assistant',
+            content: [{ type: 'text', text: 'Done.' }],
+            toolCalls: [],
+          },
+        });
+        return { tokenCount: 0, history };
+      },
+    };
+    session.beginReplay();
+    session.onStreamPart({
+      turnId: 7,
+      step: 0,
+      block: 0,
+      part: { type: 'text', text: 'Done.' },
+    });
+    session.onMessageAppended({
+      turnId: 7,
+      step: 0,
+      source: 'llm',
+      message: {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Done.' }],
+        toolCalls: [],
+      },
+    });
+
+    await session.replayHistory();
+
+    const texts = emitted
+      .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
+      .map((update) => (update.update as { content: { text: string } }).content.text);
+    expect(texts).toEqual(['Done.', 'Done.', 'Done.']);
+  });
+
+  test('preserves terminal completion payloads covered by history replay', async () => {
+    const emitted: SessionNotification[] = [];
+    const session = handoffSession() as unknown as HandoffInternals & {
+      agent: { getContext(): Promise<{ history: unknown[]; tokenCount: number }> };
+      conn: { sessionUpdate(update: SessionNotification): Promise<void> };
+      replayHistory(cwd?: string): Promise<void>;
+    };
+    session.agentStartedTurnId = 7;
+    session.agentStartedToolCallIds.add('terminal_call');
+    session.terminalBackedCalls.set('7:terminal_call', 'term-1');
+    session.conn = {
+      sessionUpdate: async (update) => {
+        emitted.push(update);
+      },
+    };
+    session.agent = {
+      getContext: async () => {
+        session.onToolResult({
+          turnId: 7,
+          toolCallId: 'terminal_call',
+          output: [{ type: 'text', text: 'finished' }],
+        });
+        return {
+          tokenCount: 0,
+          history: [
+            {
+              role: 'assistant',
+              content: [],
+              toolCalls: [
+                { type: 'function', id: 'terminal_call', name: 'Bash', arguments: '{"command":"sleep 1"}' },
+              ],
+            },
+            {
+              role: 'tool',
+              toolCallId: 'terminal_call',
+              content: [{ type: 'text', text: 'finished' }],
+            },
+          ],
+        };
+      },
+    };
+
+    await session.replayHistory();
+
+    const callUpdates = emitted
+      .map((notification) => notification.update)
+      .filter(
+        (update) =>
+          update.sessionUpdate === 'tool_call_update' && update.toolCallId === '7:terminal_call',
+      );
+    expect(callUpdates).toEqual([
+      expect.objectContaining({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: '7:terminal_call',
+        status: 'completed',
+        content: [{ type: 'content', content: { type: 'text', text: 'finished' } }],
+      }),
+      expect.objectContaining({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: '7:terminal_call',
+        status: 'completed',
+        content: [{ type: 'terminal', terminalId: 'term-1' }],
+      }),
+    ]);
   });
 
   test('retains assistant chunks committed after the history snapshot was captured', async () => {

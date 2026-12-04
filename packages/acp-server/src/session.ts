@@ -218,6 +218,7 @@ export class AcpSession {
   private readonly terminalsAwaitingCall: AcpTerminalCreatedEvent[] = [];
   private initBuffer: ReplayBufferEntry[] | undefined;
   private initInteractions: Array<() => void> | undefined;
+  private initTerminalReleases: Set<string> | undefined;
   private replayBuffer: ReplayBufferEntry[] | undefined;
   private readonly replayAppendedMessages: ReplayAppendedEntry[] = [];
   private readonly replayToolCallTurnIds = new Map<string, number>();
@@ -266,6 +267,7 @@ export class AcpSession {
   ): Promise<void> {
     this.initBuffer = [];
     this.initInteractions = [];
+    this.initTerminalReleases = new Set();
     this.readMode = readMode;
     this.currentModeId = readMode?.() ?? DEFAULT_MODE_ID;
     const bus = this.resolveMainAgentBus(this.sessionId);
@@ -413,6 +415,13 @@ export class AcpSession {
     this.initInteractions = undefined;
     const initBuffer = this.initBuffer?.splice(0) ?? [];
     this.initBuffer = undefined;
+    const initTerminalReleases = this.initTerminalReleases;
+    this.initTerminalReleases = undefined;
+    if (initTerminalReleases !== undefined) {
+      for (const terminalId of initTerminalReleases) {
+        this.acpConnection?.releaseTerminal?.(terminalId);
+      }
+    }
     for (const entry of initBuffer) this.emit(entry.notification, entry.assistantStep);
     for (const dispatch of initInteractions) dispatch();
   }
@@ -507,6 +516,7 @@ export class AcpSession {
     this.agentStartedTurnWaiters.clear();
     this.initBuffer = undefined;
     this.initInteractions = undefined;
+    this.initTerminalReleases = undefined;
     this.interactionBridge.dispose();
     this.liveOutput.dispose();
     this.streamToolIds.clear();
@@ -569,6 +579,7 @@ export class AcpSession {
     replayedAssistantSteps: Set<string>,
   ): Promise<SessionNotification[]> {
     let messages: readonly ContextMessage[];
+    const preSnapshotCount = this.replayAppendedMessages.length;
     try {
       messages = (await this.agent.getContext()).history.map((message) => ({
         ...toCoreMessage(toLlmMessage(message)),
@@ -591,7 +602,12 @@ export class AcpSession {
       });
       return [];
     }
-    markReplayedAssistantSteps(messages, this.replayAppendedMessages, replayedAssistantSteps);
+    markReplayedAssistantSteps(
+      messages,
+      this.replayAppendedMessages,
+      replayedAssistantSteps,
+      preSnapshotCount,
+    );
     this.replayAppendedMessages.length = 0;
     const liveToolCallTurnIds = this.liveAgentStartedToolCallTurnIds();
     const updates = projectHistoryToSessionUpdates(this.sessionId, messages, {
@@ -637,7 +653,8 @@ export class AcpSession {
         const update = entry.notification.update;
         if (
           (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') &&
-          replayedToolResults.has(update.toolCallId)
+          replayedToolResults.has(update.toolCallId) &&
+          !carriesTerminalPayload(update)
         ) {
           continue;
         }
@@ -1198,7 +1215,11 @@ export class AcpSession {
 
   private attachTerminal(key: string, terminalId: string): void {
     if (!this.muted) this.ensureSeededToolCall(key);
-    this.acpConnection?.releaseTerminal?.(terminalId);
+    if (this.initTerminalReleases !== undefined) {
+      this.initTerminalReleases.add(terminalId);
+    } else {
+      this.acpConnection?.releaseTerminal?.(terminalId);
+    }
     this.liveOutput.end(key);
     this.seededOutputOffsets.delete(key);
     this.bashCallsAwaitingTerminal.delete(key);
@@ -1489,6 +1510,13 @@ function nonEmptyId(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined;
 }
 
+function carriesTerminalPayload(update: SessionNotification['update']): boolean {
+  return (
+    (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') &&
+    update.content?.some((item) => item.type === 'terminal') === true
+  );
+}
+
 function hasSnapshotIdentity(entry: ReplayAppendedEntry): boolean {
   const { message } = entry;
   if (message.role === 'assistant') {
@@ -1536,12 +1564,13 @@ function markReplayedAssistantSteps(
   messages: readonly ReplaySnapshotMessage[],
   appended: readonly ReplayAppendedEntry[],
   replayedSteps: Set<string>,
+  preSnapshotCount: number,
 ): void {
   const conversation = messages.filter(
     (message) => message.role === 'assistant' || message.role === 'user',
   );
   let cursor = conversation.length - 1;
-  let tentativeSteps: string[] = [];
+  let tentativeSteps: Array<{ readonly step: string; readonly preSnapshot: boolean }> = [];
   for (let index = appended.length - 1; index >= 0; index--) {
     const entry = appended[index]!;
     const { message } = entry;
@@ -1556,7 +1585,7 @@ function markReplayedAssistantSteps(
       }
       if (matched >= 0) {
         if (entry.step !== undefined) replayedSteps.add(entry.step);
-        for (const step of tentativeSteps) replayedSteps.add(step);
+        for (const tentative of tentativeSteps) replayedSteps.add(tentative.step);
         cursor = matched - 1;
       }
       tentativeSteps = [];
@@ -1573,13 +1602,17 @@ function markReplayedAssistantSteps(
       contentKey !== '[]' &&
       visibleAssistantContentKey(candidate.content) === contentKey
     ) {
-      if (entry.step !== undefined) tentativeSteps.push(entry.step);
+      if (entry.step !== undefined) {
+        tentativeSteps.push({ step: entry.step, preSnapshot: index < preSnapshotCount });
+      }
       cursor -= 1;
     } else {
       tentativeSteps = [];
     }
   }
-  for (const step of tentativeSteps) replayedSteps.add(step);
+  for (const tentative of tentativeSteps) {
+    if (tentative.preSnapshot) replayedSteps.add(tentative.step);
+  }
 }
 
 function formatCompactionCompleted(result: {
