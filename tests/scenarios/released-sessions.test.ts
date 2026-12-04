@@ -4,7 +4,7 @@ import { kimiCliCommand, kimiCliEnv, kimiServiceStubs, TestProcess, writeKimiCon
 import { KapProcess, type KapTurn } from '@moonshot-ai/testkit/kap';
 import { fakeModelConfig, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
-import { expect, test as base } from 'vitest';
+import { expect, onTestFinished, test as base } from 'vitest';
 
 import {
   contextOf,
@@ -64,6 +64,9 @@ test.for(corpora)('continues the session $version wrote through kimi -p with the
     env: kimiCliEnv(testHome),
     logDir: testHome.root,
     fetchStubs: kimiServiceStubs(),
+  });
+  onTestFinished(async () => {
+    await cli.forceKill();
   });
   const exit = await cli.closed;
   expect(await cli.networkViolations()).toEqual([]);
