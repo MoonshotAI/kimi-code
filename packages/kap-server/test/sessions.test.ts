@@ -1436,6 +1436,16 @@ describe('server-v2 /api/v1/sessions', () => {
       ]);
       expect(records.filter((r) => r.event === 'session_renamed')).toHaveLength(1);
 
+      await postJson<SessionWire>(`/api/v1/sessions/${forkId}:restore`);
+      expect(records.filter((r) => r.event === 'session_started')).toHaveLength(2);
+      await (server as RunningServer).core.accessor.get(ISessionManager).close(forkId);
+      await postJson<SessionWire>(`/api/v1/sessions/${forkId}:restore`);
+      expect(records.filter((r) => r.event === 'session_started')).toMatchObject([
+        { properties: { sessionId: id, resumed: false, source: 'startup' } },
+        { properties: { sessionId: forkId, resumed: false, source: 'fork' } },
+        { properties: { sessionId: forkId, resumed: true, source: 'resume' } },
+      ]);
+
       const deleted = await postJson<{ deleted: boolean }>(`/api/v1/sessions/${id}:delete`);
       expect(deleted.body.code).toBe(0);
       expect(records.filter((r) => r.event === 'session_deleted')).toEqual([

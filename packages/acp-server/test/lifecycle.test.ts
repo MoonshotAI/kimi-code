@@ -14,6 +14,7 @@ import {
   ISessionManager,
   ISessionMcpHandle,
   IProjectInstanceManager,
+  ITelemetryService,
   SyncDescriptor,
 } from '@moonshot-ai/agent-core-v2';
 import { createFakeModel, fakeModelConfig, say, type FakeModel } from '@moonshot-ai/testkit/model';
@@ -247,11 +248,20 @@ describe('acp-server session lifecycle', () => {
       })) as { stopReason: string };
       expect(sourceTurn.stopReason).toBe('end_turn');
 
+      const started: Record<string, unknown>[] = [];
+      const telemetrySub = c.server.core.accessor.get(ITelemetryService).addAppender({
+        track: (record) => {
+          if (record.event === 'session_started') started.push({ ...record.properties });
+        },
+      });
       const forked = (await c.send('session/fork', {
         sessionId: created.sessionId,
         cwd: homeDir,
         mcpServers: [],
       })) as { sessionId: string; configOptions?: unknown[]; modes?: unknown };
+      expect(started).toEqual([
+        expect.objectContaining({ sessionId: forked.sessionId, resumed: false, source: 'fork' }),
+      ]);
       expect(forked.sessionId).toMatch(/^session_/);
       expect(forked.sessionId).not.toBe(created.sessionId);
       const forkedHandle = c.server.core.accessor.get(ISessionManager).get(forked.sessionId)!;
@@ -310,11 +320,20 @@ describe('acp-server session lifecycle', () => {
       records[bindingIndex]!.environmentId = `acp:${created.sessionId}`;
       await writeFile(join(homeDir!, wirePath), `${records.map((record) => JSON.stringify(record)).join('\n')}\n`);
 
+      started.length = 0;
       const legacyForked = (await c.send('session/fork', {
         sessionId: created.sessionId,
         cwd: homeDir,
         mcpServers: [],
       })) as { sessionId: string };
+      expect(started).toEqual([
+        expect.objectContaining({
+          sessionId: legacyForked.sessionId,
+          resumed: false,
+          source: 'fork',
+        }),
+      ]);
+      telemetrySub.dispose();
       const legacyHandle = c.server.core.accessor.get(ISessionManager).get(legacyForked.sessionId)!;
       const legacyMain = await ensureMainAgent(legacyHandle);
       expect(legacyHandle.accessor.get(IAgentLifecycleService).handleOf(legacyMain.agentId)!

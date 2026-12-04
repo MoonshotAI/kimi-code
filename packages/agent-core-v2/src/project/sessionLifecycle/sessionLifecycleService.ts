@@ -215,6 +215,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
   readonly onDidForkSession: Event<SessionForkedEvent> = this._onDidForkSession.event;
   private readonly resuming = new Map<string, Promise<ISessionScopeHandle | undefined>>();
   private readonly resumeFailures = new Map<string, Error>();
+  private readonly forkedPendingFirstResume = new Set<string>();
 
   constructor(
     private readonly instantiation: IInstantiationService,
@@ -972,6 +973,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
 
   private async announceCreated(event: SessionCreatedEvent): Promise<void> {
     await this._onDidCreateSession.fireAsync(event, NO_ABORT);
+    if (this.forkedPendingFirstResume.delete(event.sessionId)) return;
     event.handle.accessor.get(ITelemetryService).track2('session_started', {
       resumed: event.source !== 'startup',
       source: event.source,
@@ -1137,6 +1139,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       }
       await this.hostFs.remove(sessionDirOf(this.bootstrap.homeDir, this.handlerScope, sessionId));
       await this.index.remove(sessionId);
+      this.forkedPendingFirstResume.delete(sessionId);
       await dropFileHistorySession({ docs: this.docs, workspaceId: this.workspaceId, projectRoot: this.projectContext.meta.root, placement: summary ?? {}, sessionId });
       this.appendLogStore.append('', 'session_index.jsonl', { sessionId, deleted: true });
       await this.appendLogStore.flush();
@@ -1385,6 +1388,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         this.sessionWorkDir(hostCwd, sessionEnvironment(meta.environmentId, meta.environmentCwd)),
       );
       this._onDidForkSession.fire({ sourceSessionId: sourceId, sessionId: targetId });
+      this.forkedPendingFirstResume.add(targetId);
       this.telemetry.withContext({ session_id: targetId }).track2('session_started', {
         resumed: false,
         source: 'fork',

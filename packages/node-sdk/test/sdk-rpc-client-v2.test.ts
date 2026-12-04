@@ -5490,8 +5490,6 @@ describe('SDKRpcClientV2 engine telemetry', () => {
         sessionId: forked.id,
         properties: { resumed: false, source: 'fork' },
       });
-      const rpcInternals = Reflect.get(harness, 'rpc') as { forkedSessionResumePending: Set<string> };
-      expect(rpcInternals.forkedSessionResumePending.size).toBe(0);
       await session.close();
       await harness.resumeSession({ id: session.id });
       const afterResume = records.filter((record) => record.event === 'session_started');
@@ -5529,11 +5527,16 @@ describe('SDKRpcClientV2 engine telemetry', () => {
       expect(afterFork[1]).toMatchObject({
         properties: { sessionId: forked.id, resumed: false, source: 'fork' },
       });
+      await client.closeSession({ sessionId: forked.id });
+      await client.resumeSession({ id: forked.id });
       await client.closeSession({ sessionId: summary.id });
       await client.resumeSession({ id: summary.id });
       const afterResume = records.filter((record) => record.event === 'session_started');
-      expect(afterResume).toHaveLength(3);
+      expect(afterResume).toHaveLength(4);
       expect(afterResume[2]).toMatchObject({
+        properties: { sessionId: forked.id, resumed: true, source: 'resume' },
+      });
+      expect(afterResume[3]).toMatchObject({
         properties: { sessionId: summary.id, resumed: true, source: 'resume' },
       });
     } finally {

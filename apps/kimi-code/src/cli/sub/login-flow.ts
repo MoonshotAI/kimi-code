@@ -3,7 +3,11 @@ import {
   loadRuntimeConfigSafe,
   type ManagedAccountProfile,
 } from '@moonshot-ai/kimi-code-sdk';
-import { OAuthAccessDeniedError, type KimiRegion } from '@moonshot-ai/kimi-code-oauth';
+import {
+  KIMI_REGION_PROFILES,
+  OAuthAccessDeniedError,
+  type KimiRegion,
+} from '@moonshot-ai/kimi-code-oauth';
 import {
   flushTelemetry,
   initializeTelemetry,
@@ -18,7 +22,6 @@ import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_USER_AGENT_PRODUCT } from '#/constant/app'
 import { formatManagedLoginSuccessLabel } from '#/utils/login-workspace-label';
 import { openUrl } from '#/utils/open-url';
 import {
-  currentKimiProfile,
   currentKimiRegionResolution,
   persistedKimiOAuthRef,
   regionForBareLogin,
@@ -49,6 +52,8 @@ export async function runLoginFlow(options: { region?: KimiRegion } = {}): Promi
   });
   const { config } = loadRuntimeConfigSafe(harness.configPath);
   const resolution = currentKimiRegionResolution();
+  const telemetryRegion = region ?? resolution.region;
+  const telemetryRegionSource = region === undefined ? resolution.source : 'login';
   initializeTelemetry({
     homeDir: bootstrap.homeDir,
     deviceId: bootstrap.deviceId,
@@ -56,10 +61,10 @@ export async function runLoginFlow(options: { region?: KimiRegion } = {}): Promi
     appName: CLI_USER_AGENT_PRODUCT,
     version: identity.version,
     uiMode: 'cli',
-    region: resolution.region,
-    regionSource: resolution.source,
-    resolveRegion: () => currentKimiRegionResolution(),
-    endpoint: () => currentKimiProfile().telemetryEndpoint,
+    region: telemetryRegion,
+    regionSource: telemetryRegionSource,
+    resolveRegion: () => ({ region: telemetryRegion, source: telemetryRegionSource }),
+    endpoint: () => KIMI_REGION_PROFILES[telemetryRegion].telemetryEndpoint,
     getAccessToken: async () => (await harness.auth.getCachedAccessToken()) ?? null,
   });
   const controller = new AbortController();

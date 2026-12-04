@@ -333,10 +333,12 @@ export function createGlobalFacade(scoped: ScopedCaller, scopedStream: ScopedStr
           { workDir, additionalDirs, mcpServers, environmentId },
         ])) as { id: string };
         const scope = { sessionId: handle.id };
-        if (title !== undefined) {
-          await scoped(scope, 'sessionMetadata', 'setTitle', [title]);
-        }
-        return scoped(scope, 'sessionMetadata', 'read', []) as Promise<SessionMeta>;
+        const meta = (await scoped(scope, 'sessionMetadata', 'read', [])) as SessionMeta;
+        if (title === undefined) return meta;
+        await scoped(scope, 'sessionMetadata', 'update', [
+          { title, titleKind: 'custom', updatedAt: meta.updatedAt },
+        ]);
+        return { ...meta, title, titleKind: 'custom' };
       },
     },
 

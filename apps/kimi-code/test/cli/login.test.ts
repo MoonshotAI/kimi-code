@@ -1,7 +1,7 @@
 import { Command } from 'commander';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { OAuthAccessDeniedError } from '@moonshot-ai/kimi-code-oauth';
+import { KIMI_REGION_PROFILES, OAuthAccessDeniedError } from '@moonshot-ai/kimi-code-oauth';
 
 const mockLogin = vi.fn();
 const mockGetAccountProfile = vi.fn();
@@ -129,6 +129,25 @@ describe('kimi login', () => {
     expect(vi.mocked(flushTelemetry).mock.invocationCallOrder[0]).toBeLessThan(
       exitSpy.mock.invocationCallOrder[0]!,
     );
+  });
+
+  it('routes telemetry to the requested --region instead of the persisted profile', async () => {
+    mockLogin.mockRejectedValue(new Error('access_denied'));
+    const requested = currentKimiProfile() === KIMI_REGION_PROFILES.global ? 'mainland-cn' : 'global';
+
+    const program = new Command('kimi').exitOverride();
+    registerLoginCommand(program);
+
+    await expect(
+      program.parseAsync(['node', 'kimi', 'login', '--region', requested]),
+    ).rejects.toThrow(ExitCalled);
+
+    const init = vi.mocked(initializeTelemetry).mock.calls[0]![0];
+    expect(init.region).toBe(requested);
+    expect(init.resolveRegion?.().region).toBe(requested);
+    const endpoint = typeof init.endpoint === 'function' ? init.endpoint() : init.endpoint;
+    expect(endpoint).toBe(KIMI_REGION_PROFILES[requested].telemetryEndpoint);
+    expect(exitSpy).toHaveBeenCalledWith(1);
   });
 
   it('prints device code prompt to stderr', async () => {
