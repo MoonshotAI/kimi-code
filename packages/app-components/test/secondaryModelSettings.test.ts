@@ -218,7 +218,7 @@ describe('SecondaryModelSettings', () => {
     expect(menuOption('跟随主模型').disabled).toBe(true);
   });
 
-  it('keeps the follow-main row pinned when the only concrete model is the main model, while muting the rule card', async () => {
+  it('keeps the follow-main row pinned when the only concrete model is the main model, muting the rule card only when efforts match', async () => {
     mount({ followMain: true, rule: '复杂推理用 K2', models: { 'kimi/k2': '擅长推理' } }, 'kimi/k2');
     expect(trigger().textContent?.trim()).toBe('跟随主模型 +1');
     expect(host.textContent).toContain('主 Agent 结合模型描述与选择规则在已选模型中选择');
@@ -229,6 +229,14 @@ describe('SecondaryModelSettings', () => {
     expect(host.textContent).toContain('仅选择 1 个模型时，无需设置模型选择规则');
     expect(host.querySelector('.sm-rule-card')?.textContent).toContain('复杂推理用 K2');
     expect(maybeButtonWithText('添加')).toBeUndefined();
+    expect(maybeButtonWithText('编辑')).toBeUndefined();
+
+    await pickEffort('Kimi K2', 'Low');
+    expect(host.textContent).not.toContain('仅选择 1 个模型时，无需设置模型选择规则');
+    expect(maybeButtonWithText('编辑')).toBeDefined();
+
+    await pickEffort('Kimi K2', 'High');
+    expect(host.textContent).toContain('仅选择 1 个模型时，无需设置模型选择规则');
     expect(maybeButtonWithText('编辑')).toBeUndefined();
 
     modelRow('跟随主模型').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!.click();

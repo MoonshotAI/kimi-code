@@ -259,7 +259,7 @@ Rules for the `model` parameter:
 
 - Without a pool, subagents inherit the caller's model and thinking, no model list is announced, and passing any `model` is rejected.
 - With a single candidate, no model list is announced, and omitting `model` binds that sole candidate automatically (passing that candidate's alias explicitly is also accepted; Tower reviewers still inherit Tower's current model when `model` is omitted).
-- With two or more candidates, only the candidates are accepted, and omitting `model` fails the spawn with an error listing them. With `follow_main`, passing the caller's current model alias inherits the main session's model and thinking effort; if that alias is also in the pool, its description is kept, and only an explicit entry `effort` overrides inheritance (otherwise it still inherits the main session's model and thinking effort). Without `follow_main`, the main agent's own model is not a candidate: to let hard subtasks run on the main model, enable `follow_main` or list that model's alias in the pool.
+- With two or more candidates, only the candidates are accepted, and omitting `model` fails the spawn with an error listing them. With `follow_main`, passing the reserved value `inherit` inherits the main session's current model and live thinking effort (passing the caller's model alias also inherits when that alias is not in the pool); when the caller's current model is also in the pool, the two fold into that alias when their effective thinking efforts match, and otherwise both `inherit` and the pool alias are listed so passing the pool alias always binds the pool entry's own effort without either overriding the other. Without `follow_main`, the main agent's own model is not a candidate: to let hard subtasks run on the main model, enable `follow_main` or list that model's alias in the pool.
 - Binding a pool alias uses the entry's `effort` as the thinking effort. When it is not set, the bound model's own default applies (its declared `default_effort` when listed in `support_efforts`, else the middle of `support_efforts`). The global `[thinking]` section, both `enabled` and `effort`, applies only to the main agent and does not affect pool models; to turn Thinking off for a pool model, set `effort = "off"` on its entry.
 - Any value outside the available subagent models fails the spawn with an error listing the available choices. Passing `model` when resuming an existing subagent or calling `AgentSwarm` without `items` also fails with an error.
 
@@ -312,7 +312,7 @@ Note the asymmetry between the main agent and pool-bound subagents: for the main
 ::: warning Note
 Configuration errors fail loudly instead of falling back silently. Session creation, resume, and fork all fail at startup when:
 
-- `default_model` or a `models` key does not resolve to a configured [`[models]`](#models) entry, or `providers` lists an unconfigured provider ID.
+- `default_model` or a `models` key does not resolve to a configured [`[models]`](#models) entry, `providers` lists an unconfigured provider ID, or the reserved alias `inherit` is used in `[secondary_model]` (or present in `[models]` while `follow_main` is enabled).
 - `follow_main` is not enabled and `models`, `providers`, and `default_model` expand to zero candidates (for example, every selected provider currently has no configured models).
 - A model named in `models`, expanded from `providers`, or set as `default_model` does not support the `effort` written on its entry.
 

@@ -78,9 +78,15 @@ const mainModelLabel = computed(() =>
 
 const candidateCount = computed(() => {
   if (!followMain.value) return items.value.length;
-  const followsListedMain =
-    props.defaultModel !== undefined && selectedAliases.value.includes(props.defaultModel);
-  return items.value.length + (followsListedMain ? 0 : 1);
+  const listedMain =
+    props.defaultModel === undefined
+      ? undefined
+      : items.value.find((item) => item.alias === props.defaultModel);
+  const collapsesWithMain =
+    listedMain !== undefined &&
+    (!listedMain.effort ||
+      listedMain.effort === defaultThinkingLevelFor(props.modelInfoById[listedMain.alias]));
+  return items.value.length + (collapsesWithMain ? 0 : 1);
 });
 
 const ruleApplicable = computed(() => candidateCount.value >= 2);

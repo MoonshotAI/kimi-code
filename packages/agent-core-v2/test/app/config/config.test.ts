@@ -2527,7 +2527,7 @@ describe('subagent config section', () => {
     disposables.dispose();
   });
 
-  it('resolves follow_main candidates, same-alias overrides, and a legacy default_model outside models', async () => {
+  it('resolves follow_main via inherit, folds only equal-effort same-alias entries, and keeps distinct efforts separate', async () => {
     const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
     const following = await createConfig(
       {},
@@ -2540,6 +2540,11 @@ describe('subagent config section', () => {
       followMain: true,
       models: { 'provider/fast': { description: 'fast' } },
     });
+    expect(read(following.config, 'inherit')).toEqual({
+      model: 'provider/main',
+      thinking: 'medium',
+      modelSource: 'inherited',
+    });
     expect(read(following.config, 'provider/main')).toEqual({
       model: 'provider/main',
       thinking: 'medium',
@@ -2550,39 +2555,66 @@ describe('subagent config section', () => {
       thinking: 'on',
       modelSource: 'secondary_pool',
     });
-    expect(() => read(following.config)).toThrow('Available models: provider/main, provider/fast.');
+    expect(() => read(following.config)).toThrow('Available models: inherit, provider/fast.');
     following.disposables.dispose();
 
-    for (const [toml, catalog, expected] of [
-      [
-        '[secondary_model]\nfollow_main = true\n\n[secondary_model.models]\n"provider/main" = "deep"\n"provider/fast" = ""\n',
-        EMPTY_CATALOG,
-        { model: 'provider/main', thinking: 'medium', modelSource: 'inherited' },
-      ],
-      [
-        '[secondary_model]\nfollow_main = true\nproviders = ["provider"]\n',
-        catalogOf('provider/main'),
-        { model: 'provider/main', thinking: 'medium', modelSource: 'inherited' },
-      ],
-      [
-        '[secondary_model]\nfollow_main = true\n\n[secondary_model.models]\n"provider/main" = { effort = "low" }\n"provider/fast" = ""\n',
-        EMPTY_CATALOG,
-        { model: 'provider/main', thinking: 'low', modelSource: 'secondary_pool' },
-      ],
-      [
-        '[secondary_model.models]\n"provider/main" = "deep"\n"provider/fast" = ""\n',
-        EMPTY_CATALOG,
-        { model: 'provider/main', thinking: 'on', modelSource: 'secondary_pool' },
-      ],
-    ] as const) {
-      const { config, disposables } = await createConfig({}, toml);
-      expect(resolveSubagentBinding(config, catalog, own, 'provider/main')).toEqual(expected);
-      disposables.dispose();
-    }
+    const sameEffortCaller = { modelAlias: 'provider/main', thinkingLevel: 'on' };
+    const foldedSingle = await createConfig(
+      {},
+      '[secondary_model]\nfollow_main = true\nproviders = ["provider"]\n',
+    );
+    const mainCatalog = catalogOf('provider/main');
+    expect(resolveSubagentBinding(foldedSingle.config, mainCatalog, sameEffortCaller)).toEqual({
+      model: 'provider/main',
+      thinking: 'on',
+      modelSource: 'inherited',
+    });
+    expect(
+      resolveSubagentBinding(foldedSingle.config, mainCatalog, sameEffortCaller, 'inherit'),
+    ).toEqual({
+      model: 'provider/main',
+      thinking: 'on',
+      modelSource: 'inherited',
+    });
+    expect(() => resolveSubagentBinding(foldedSingle.config, mainCatalog, own)).toThrow(
+      'Available models: inherit, provider/main.',
+    );
+    expect(resolveSubagentBinding(foldedSingle.config, mainCatalog, own, 'inherit')).toEqual({
+      model: 'provider/main',
+      thinking: 'medium',
+      modelSource: 'inherited',
+    });
+    expect(resolveSubagentBinding(foldedSingle.config, mainCatalog, own, 'provider/main')).toEqual({
+      model: 'provider/main',
+      thinking: 'on',
+      modelSource: 'secondary_pool',
+    });
+    foldedSingle.disposables.dispose();
+
+    const explicitConflict = await createConfig(
+      {},
+      '[secondary_model]\nfollow_main = true\n\n[secondary_model.models]\n"provider/main" = { effort = "low" }\n"provider/fast" = ""\n',
+    );
+    expect(resolveSubagentBinding(explicitConflict.config, EMPTY_CATALOG, own, 'inherit')).toEqual({
+      model: 'provider/main',
+      thinking: 'medium',
+      modelSource: 'inherited',
+    });
+    expect(
+      resolveSubagentBinding(explicitConflict.config, EMPTY_CATALOG, own, 'provider/main'),
+    ).toEqual({
+      model: 'provider/main',
+      thinking: 'low',
+      modelSource: 'secondary_pool',
+    });
+    explicitConflict.disposables.dispose();
 
     const notFollowing = await createConfig({}, '[secondary_model.models]\n"provider/fast" = "fast"\n');
     expect(() => read(notFollowing.config, 'provider/main')).toThrow(
       'Invalid model "provider/main". Available models: provider/fast.',
+    );
+    expect(() => read(notFollowing.config, 'inherit')).toThrow(
+      'Invalid model "inherit". Available models: provider/fast.',
     );
     notFollowing.disposables.dispose();
 
@@ -2669,7 +2701,7 @@ describe('subagent config section', () => {
       thinking: 'high',
     });
     expect(() => resolveSubagentBinding(config, catalog, own, 'missing/nope')).toThrow(
-      'Available models: acme/main, acme/smart, solo/extra, acme/fast, other/plus.',
+      'Available models: inherit, acme/smart, solo/extra, acme/fast, other/plus.',
     );
 
     disposables.dispose();

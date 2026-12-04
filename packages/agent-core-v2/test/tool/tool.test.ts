@@ -191,34 +191,53 @@ function noopDisposable() {
   return { dispose: () => {} };
 }
 
-function modelCatalogResolving(...aliases: readonly string[]): IProviderCatalogService {
+function modelCatalogWithThinking(
+  specs: Readonly<
+    Record<
+      string,
+      {
+        readonly capabilities?: Model['spec']['capability'];
+        readonly supportEfforts?: readonly string[];
+      }
+    >
+  >,
+): IProviderCatalogService {
+  const buildModel = (alias: string): Model => {
+    const entry = specs[alias];
+    if (entry === undefined) {
+      throw new Error2(
+        ErrorCodes.CONFIG_INVALID,
+        `Model "${alias}" is not configured in config.toml.`,
+        { details: { model: alias } },
+      );
+    }
+    return {
+      id: alias,
+      protocol: 'openai',
+      spec: {
+        provider: 'test',
+        name: alias,
+        capability: entry.capabilities,
+        ...(entry.supportEfforts !== undefined
+          ? { thinking: { supportEfforts: [...entry.supportEfforts] } }
+          : {}),
+      },
+      endpoint: {},
+    } as Model;
+  };
   return {
     _serviceBrand: undefined,
-    get: (alias: string) => {
-      if (!aliases.includes(alias)) {
-        throw new Error2(
-          ErrorCodes.CONFIG_INVALID,
-          `Model "${alias}" is not configured in config.toml.`,
-          { details: { model: alias } },
-        );
-      }
-      return {
-        id: alias,
-        protocol: 'openai',
-        spec: { provider: 'test', name: alias },
-        endpoint: {},
-      } as Model;
-    },
+    get: buildModel,
     getRequester: (alias: string) => ({
-      model: {
-        id: alias,
-        spec: { provider: 'test', name: alias },
-        endpoint: {},
-      } as Model,
+      model: buildModel(alias),
       request: async function* () {},
     }),
     notifyConfigChanged: () => {},
   } as unknown as IProviderCatalogService;
+}
+
+function modelCatalogResolving(...aliases: readonly string[]): IProviderCatalogService {
+  return modelCatalogWithThinking(Object.fromEntries(aliases.map((alias) => [alias, {}])));
 }
 
 interface AgentLifecycleStubOptions {
@@ -1578,15 +1597,33 @@ describe('subagent models reminder', () => {
     });
     await runTurn('turn 4');
     expect(subagentModelReminders()[3]).toContain(
-      '- provider/smart (your current model) [effort: high]: deep',
+      '- inherit (your current model: provider/smart) [effort: off]: inherits your model and thinking effort\n- provider/smart [effort: high]: deep\n- provider/fast: fast and cheap',
     );
-    expect(subagentModelReminders()[3]).not.toContain('inherits your thinking effort');
+
+    await config.replace(SECONDARY_MODEL_SECTION, {
+      followMain: true,
+      models: {
+        'provider/smart': { description: 'deep', effort: 'off' },
+        'provider/fast': 'fast and cheap',
+      },
+    });
+    await runTurn('turn 5');
+    expect(subagentModelReminders()[4]).toContain(
+      '- provider/smart (your current model) [effort: off]: deep',
+    );
+    expect(subagentModelReminders()[4]).not.toContain('- inherit');
+
+    await ctx.get(IAgentLoopService).setModel('mock-model');
+    await runTurn('turn 6');
+    expect(subagentModelReminders()[5]).toContain(
+      '- inherit (your current model: mock-model): inherits your model and thinking effort',
+    );
 
     await config.replace(SECONDARY_MODEL_SECTION, { models: { 'provider/fast': '' } });
-    await runTurn('turn 5');
-    await runTurn('turn 6');
-    expect(subagentModelReminders()).toHaveLength(5);
-    expect(subagentModelReminders()[4]).toBe(
+    await runTurn('turn 7');
+    await runTurn('turn 8');
+    expect(subagentModelReminders()).toHaveLength(7);
+    expect(subagentModelReminders()[6]).toBe(
       '<system-reminder>\nThe subagent model list was withdrawn: only one subagent model is configured now, and subagents bind it automatically. Omit the model parameter.\n</system-reminder>',
     );
   });
@@ -2252,34 +2289,84 @@ describe('Agent tool execution contract', () => {
     expect(lifecycle.create).not.toHaveBeenCalled();
   });
 
-  it('inherits the caller model and live thinking level when follow_main offers it by alias', async () => {
-    const lifecycle = createAgentLifecycleStub({ createAgentIds: ['agent-child'] });
-    const context = createAgentToolContext(lifecycle, {
-      initialConfig: {
-        secondaryModel: {
-          followMain: true,
-          models: { 'provider/fast': 'fast and cheap' },
+  it('keeps follow_main via inherit orthogonal to a same-alias pool entry with a different effort', async () => {
+    const lifecycle = createAgentLifecycleStub({
+      createAgentIds: ['agent-inherit', 'agent-pool-default', 'agent-inherit-2', 'agent-pool-low'],
+    });
+    const context = createAgentToolContext(
+      lifecycle,
+      modelProviderServices(
+        modelCatalogWithThinking({
+          'mock-model': { capabilities: { thinking: true }, supportEfforts: ['low', 'high'] },
+          'provider/fast': {},
+        }),
+      ),
+      {
+        initialConfig: {
+          secondaryModel: {
+            followMain: true,
+            models: { 'mock-model': 'the main model', 'provider/fast': 'fast and cheap' },
+          },
         },
       },
+    );
+    context.get(IAgentLoopService).update({ thinkingLevel: 'low' });
+
+    await executeAgentTool(context, {
+      prompt: 'Investigate',
+      description: 'Find cause',
+      model: 'inherit',
     });
-    context.get(IAgentLoopService).update({ thinkingLevel: 'high' });
+    expect(lifecycle.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        binding: expect.objectContaining({ model: 'mock-model', thinking: 'low' }),
+      }),
+    );
+    expect(lifecycle.publishedEvents).toContainEqual(
+      expect.objectContaining({
+        type: 'subagent.spawned',
+        subagentId: 'agent-inherit',
+        model: 'mock-model',
+      }),
+    );
 
     await executeAgentTool(context, {
       prompt: 'Investigate',
       description: 'Find cause',
       model: 'mock-model',
     });
-
-    expect(lifecycle.create).toHaveBeenCalledWith(
+    expect(lifecycle.create).toHaveBeenLastCalledWith(
       expect.objectContaining({
         binding: expect.objectContaining({ model: 'mock-model', thinking: 'high' }),
       }),
     );
-    expect(lifecycle.publishedEvents).toContainEqual(
+
+    const config = context.get(IConfigService) as StubConfigService;
+    await config.replace(SECONDARY_MODEL_SECTION, {
+      followMain: true,
+      models: { 'mock-model': { effort: 'low' }, 'provider/fast': 'fast and cheap' },
+    });
+    context.get(IAgentLoopService).update({ thinkingLevel: 'high' });
+
+    await executeAgentTool(context, {
+      prompt: 'Investigate',
+      description: 'Find cause',
+      model: 'inherit',
+    });
+    expect(lifecycle.create).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        type: 'subagent.spawned',
-        subagentId: 'agent-child',
-        model: 'mock-model',
+        binding: expect.objectContaining({ model: 'mock-model', thinking: 'high' }),
+      }),
+    );
+
+    await executeAgentTool(context, {
+      prompt: 'Investigate',
+      description: 'Find cause',
+      model: 'mock-model',
+    });
+    expect(lifecycle.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        binding: expect.objectContaining({ model: 'mock-model', thinking: 'low' }),
       }),
     );
   });

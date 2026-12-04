@@ -469,4 +469,31 @@ describe('SessionSubagentModelsValidationService', () => {
     });
     expect(resolve()).toBeUndefined();
   });
+
+  it('rejects the reserved inherit alias in secondary_model or in [models] when follow_main is enabled', () => {
+    modelIds.add('inherit');
+    modelProviders.set('inherit', 'other');
+    modelIds.add('other/fast');
+    modelProviders.set('other/fast', 'other');
+    configuredProviders.add('other');
+
+    setup({});
+    expect(resolve()).toBeUndefined();
+
+    setup({ [SECONDARY_MODEL_SECTION]: { models: { 'other/fast': '' } } });
+    expect(resolve()).toBeUndefined();
+
+    for (const secondaryModel of [
+      { models: { inherit: 'bad' } },
+      { defaultModel: 'inherit' },
+      { providers: ['other'] },
+      { followMain: true, models: { 'other/fast': '' } },
+    ]) {
+      setup({ [SECONDARY_MODEL_SECTION]: secondaryModel });
+      const error = resolve();
+      expect(isError2(error)).toBe(true);
+      expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
+      expect((error as Error2).message).toContain('"inherit"');
+    }
+  });
 });

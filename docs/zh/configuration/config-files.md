@@ -259,7 +259,7 @@ rule = "检索、阅读、总结与简单修改优先使用轻量模型；复杂
 
 - 未配置模型池时，subagent 继承调用方的模型与 Thinking 设置，不注入可选模型列表，传入任何 `model` 都会被拒绝。
 - 实际候选只有 1 个时，不注入可选模型列表，省略 `model` 会自动绑定到该唯一候选（显式传入该候选别名也允许；Tower reviewer 省略时仍继承 Tower 当前模型）。
-- 实际候选不少于 2 个时，只接受候选模型，省略 `model` 会使本次派生报错并列出可选值。开启 `follow_main` 时，传入调用方当前的模型别名会继承主会话的模型与 Thinking 档位；如果该别名同时在池中，保留其描述，仅当条目配置了 `effort` 时使用该档位，否则仍继承主会话的模型与 Thinking 档位。未开启 `follow_main` 时，main agent 自己的模型不是候选：如果希望难的子任务能用主模型，开启 `follow_main` 或把主模型的别名写进模型池。
+- 实际候选不少于 2 个时，只接受候选模型，省略 `model` 会使本次派生报错并列出可选值。开启 `follow_main` 时，传入保留值 `inherit` 会继承主会话当前的模型与实时 Thinking 档位（当前主模型不在池中时，传入该主模型别名同样继承主会话）；如果当前主模型同时也在池中，当池条目的有效 Thinking 档位与主会话当前一致时合并展示为该别名一条，不一致时列表同时展示 `inherit` 和该池别名两条，传入池别名始终按池条目自身的档位绑定，互不覆盖。未开启 `follow_main` 时，main agent 自己的模型不是候选：如果希望难的子任务能用主模型，开启 `follow_main` 或把主模型的别名写进模型池。
 - 绑定池中别名时，Thinking 档位取该条目的 `effort`；未设置时使用所绑定模型自己的默认档位（模型声明且在 `support_efforts` 中的 `default_effort`，否则取 `support_efforts` 的中间项）。全局 `[thinking]` 节（包括 `enabled` 和 `effort`）只作用于 main agent，不影响池中模型；想让池中模型关闭 Thinking，请在条目上写 `effort = "off"`。
 - 传入不在可选列表中的值时，本次派生报错并列出可选值；恢复已有 subagent 或未传 `items` 调用 `AgentSwarm` 时传入 `model`，也会报错。
 
@@ -311,7 +311,7 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 ::: warning 注意
 配置错误一律直接报错，不做静默回退。出现以下情况时，会话的创建、恢复（resume）与 fork 都会在启动时失败：
 
-- `default_model` 或 `models` 中的 key 无法解析到已配置的 [`[models]`](#models) 条目，或 `providers` 中包含未配置的供应商 ID。
+- `default_model` 或 `models` 中的 key 无法解析到已配置的 [`[models]`](#models) 条目，`providers` 中包含未配置的供应商 ID，或使用了保留别名 `inherit`（开启 `follow_main` 时 `[models]` 中存在 `inherit` 也会报错）。
 - 未开启 `follow_main`，且 `models`、`providers`、`default_model` 展开后没有任何可用候选（例如所选供应商当前都没有配置模型）。
 - `models` 中点名的模型、`providers` 展开的模型或 `default_model` 不支持其条目上写的 `effort`。
 

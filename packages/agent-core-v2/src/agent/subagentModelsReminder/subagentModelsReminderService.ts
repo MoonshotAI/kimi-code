@@ -8,9 +8,13 @@ import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';
 import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 import {
+  INHERIT_SUBAGENT_MODEL,
+  resolvePoolEntryThinking,
   resolveSubagentModelPool,
   subagentModelCandidates,
+  tryLookupSubagentModelSpec,
   type NormalizedSubagentModelEntry,
+  type SubagentCallerIdentity,
   type SubagentModelPool,
 } from '#/session/subagent/configSection';
 
@@ -48,18 +52,28 @@ export class AgentSubagentModelsReminderService
   }: ContextInjectionContext<SubagentModelsDisclosure>):
     | ContextInjectionResult<SubagentModelsDisclosure>
     | undefined {
-    if (this.profile.data().profileName === undefined) return undefined;
+    const loopData = this.profile.data();
+    if (loopData.profileName === undefined) return undefined;
     if (!this.hasActiveSubagentTool()) return undefined;
     const pool = resolveSubagentModelPool(this.config, this.modelCatalog);
-    const callerModel = this.profile.data().modelAlias;
-    const current = currentDisclosure(pool, callerModel);
+    const caller =
+      loopData.modelAlias !== undefined
+        ? { modelAlias: loopData.modelAlias, thinkingLevel: loopData.thinkingLevel }
+        : undefined;
+    const current = currentDisclosure(pool, this.modelCatalog, caller);
     const unchanged =
       lastDisclosure === undefined
         ? !offersModels(current)
         : sameDisclosure(lastDisclosure, current);
     if (unchanged) return undefined;
     return {
-      content: renderSubagentModelsReminder(current, pool, callerModel, lastDisclosure !== undefined),
+      content: renderSubagentModelsReminder(
+        current,
+        pool,
+        this.modelCatalog,
+        caller,
+        lastDisclosure !== undefined,
+      ),
       disclosure: current,
     };
   }
@@ -78,30 +92,55 @@ const INHERITED_CALLER_DESCRIPTION = 'inherits your model and thinking effort';
 
 function mergeCallerModel(
   pool: SubagentModelPool,
-  callerModel: string | undefined,
+  modelCatalog: IProviderCatalogService,
+  caller: SubagentCallerIdentity | undefined,
 ): Record<string, NormalizedSubagentModelEntry> {
-  if (pool.followMain !== true || callerModel === undefined) return { ...pool.models };
-  const entry = Object.hasOwn(pool.models, callerModel) ? pool.models[callerModel] : undefined;
+  if (pool.followMain !== true || caller === undefined) return { ...pool.models };
+  const entry = Object.hasOwn(pool.models, caller.modelAlias)
+    ? pool.models[caller.modelAlias]
+    : undefined;
   if (entry === undefined) {
-    return { [callerModel]: { description: INHERITED_CALLER_DESCRIPTION }, ...pool.models };
+    return { [INHERIT_SUBAGENT_MODEL]: { description: INHERITED_CALLER_DESCRIPTION }, ...pool.models };
+  }
+  const poolThinking = resolvePoolEntryThinking(
+    entry,
+    tryLookupSubagentModelSpec(modelCatalog, caller.modelAlias),
+  );
+  if (poolThinking !== caller.thinkingLevel) {
+    return {
+      [INHERIT_SUBAGENT_MODEL]: {
+        description: INHERITED_CALLER_DESCRIPTION,
+        effort: caller.thinkingLevel,
+      },
+      ...pool.models,
+      [caller.modelAlias]: {
+        description: entry.description,
+        effort: poolThinking,
+      },
+    };
   }
   if (entry.effort !== undefined) return { ...pool.models };
   const description =
     entry.description === ''
       ? INHERITED_CALLER_DESCRIPTION
       : `${entry.description} (inherits your thinking effort)`;
-  return { ...pool.models, [callerModel]: { description } };
+  return { ...pool.models, [caller.modelAlias]: { description } };
 }
 
 function currentDisclosure(
   pool: SubagentModelPool | undefined,
-  callerModel: string | undefined,
+  modelCatalog: IProviderCatalogService,
+  caller: SubagentCallerIdentity | undefined,
 ): SubagentModelsDisclosure {
   if (pool === undefined) return NO_SUBAGENT_MODELS;
-  const models = mergeCallerModel(pool, callerModel);
+  const models = mergeCallerModel(pool, modelCatalog, caller);
   if (Object.keys(models).length <= 1) return NO_SUBAGENT_MODELS;
+  const callerModel = caller?.modelAlias;
+  const includesCaller =
+    callerModel !== undefined &&
+    (Object.hasOwn(models, callerModel) || Object.hasOwn(models, INHERIT_SUBAGENT_MODEL));
   return {
-    ...(callerModel !== undefined && Object.hasOwn(models, callerModel) ? { callerModel } : {}),
+    ...(includesCaller ? { callerModel } : {}),
     ...(pool.rule !== undefined ? { rule: pool.rule } : {}),
     models,
   };
@@ -135,14 +174,29 @@ function formatModelLine(label: string, description: string): string {
   return description === '' ? `- ${label}` : `- ${label}: ${description}`;
 }
 
+function callerMarkerFor(
+  alias: string,
+  disclosure: SubagentModelsDisclosure,
+  callerModel: string | undefined,
+): string {
+  if (alias === INHERIT_SUBAGENT_MODEL) {
+    return callerModel !== undefined ? ` (your current model: ${callerModel})` : '';
+  }
+  if (alias === callerModel && !Object.hasOwn(disclosure.models, INHERIT_SUBAGENT_MODEL)) {
+    return ' (your current model)';
+  }
+  return '';
+}
+
 function renderSubagentModelsReminder(
   disclosure: SubagentModelsDisclosure,
   pool: SubagentModelPool | undefined,
-  callerModel: string | undefined,
+  modelCatalog: IProviderCatalogService,
+  caller: SubagentCallerIdentity | undefined,
   changed: boolean,
 ): string {
   if (!offersModels(disclosure)) {
-    if (pool !== undefined && subagentModelCandidates(pool, callerModel).length === 0) {
+    if (pool !== undefined && subagentModelCandidates(pool, modelCatalog, caller).length === 0) {
       return 'The subagent model list was withdrawn: no subagent models are currently available from [secondary_model]. Spawning subagents will fail until a candidate model is added or follow_main is enabled.';
     }
     if (pool !== undefined) {
@@ -150,9 +204,10 @@ function renderSubagentModelsReminder(
     }
     return 'The subagent model list was withdrawn: no [secondary_model] pool is configured now. Omit the model parameter; subagents inherit your model.';
   }
+  const callerModel = caller?.modelAlias;
   const lines = ['Available subagent models (pass one via model for every new subagent):'];
   for (const [alias, entry] of Object.entries(disclosure.models)) {
-    const callerMarker = alias === callerModel ? ' (your current model)' : '';
+    const callerMarker = callerMarkerFor(alias, disclosure, callerModel);
     const effortMarker = entry.effort !== undefined ? ` [effort: ${entry.effort}]` : '';
     lines.push(formatModelLine(`${alias}${callerMarker}${effortMarker}`, entry.description));
   }

@@ -42,6 +42,7 @@ export {
 
 export const SUBAGENT_SECTION = 'subagent';
 export const SECONDARY_MODEL_SECTION = 'secondaryModel';
+export const INHERIT_SUBAGENT_MODEL = 'inherit';
 
 export const SubagentConfigSchema = z.object({
   timeoutMs: z.number().int().min(0).optional(),
@@ -265,23 +266,68 @@ export function resolveSubagentModelPool(
   );
 }
 
+export function resolvePoolEntryThinking(
+  entry: NormalizedSubagentModelEntry,
+  modelSpec: Model['spec'] | undefined,
+): string {
+  return normalizeRequestedThinkingEffort(entry.effort) ?? defaultThinkingEffortForModel(modelSpec);
+}
+
+export function tryLookupSubagentModelSpec(
+  modelCatalog: IProviderCatalogService,
+  alias: string,
+): Model['spec'] | undefined {
+  try {
+    return modelCatalog.get(alias).spec;
+  } catch {
+    return undefined;
+  }
+}
+
+export interface SubagentCallerIdentity {
+  readonly modelAlias: string;
+  readonly thinkingLevel: string;
+}
+
 export function subagentModelCandidates(
   pool: SubagentModelPool,
-  callerModel: string | undefined,
+  modelCatalog: IProviderCatalogService,
+  caller: SubagentCallerIdentity | undefined,
 ): string[] {
   const aliases = Object.keys(pool.models);
-  if (pool.followMain !== true || callerModel === undefined) return aliases;
-  if (Object.hasOwn(pool.models, callerModel)) return aliases;
-  return [callerModel, ...aliases];
+  if (pool.followMain !== true || caller === undefined) return aliases;
+  const entry = Object.hasOwn(pool.models, caller.modelAlias)
+    ? pool.models[caller.modelAlias]
+    : undefined;
+  if (entry === undefined) return [INHERIT_SUBAGENT_MODEL, ...aliases];
+  const poolThinking = resolvePoolEntryThinking(
+    entry,
+    tryLookupSubagentModelSpec(modelCatalog, caller.modelAlias),
+  );
+  if (poolThinking === caller.thinkingLevel) return aliases;
+  return [INHERIT_SUBAGENT_MODEL, ...aliases];
 }
 
 export const SECONDARY_MODEL_LEGACY_MODEL_STRANDED_MESSAGE =
   '[secondary_model].model only applies when [secondary_model.models] is not set; set default_model instead';
 
+export const SECONDARY_MODEL_RESERVED_INHERIT_MESSAGE = `Model alias "${INHERIT_SUBAGENT_MODEL}" is reserved for [secondary_model].follow_main and cannot be configured as a pool entry.`;
+
+export const SECONDARY_MODEL_RESERVED_INHERIT_CATALOG_MESSAGE = `Model alias "${INHERIT_SUBAGENT_MODEL}" in [models] conflicts with [secondary_model].follow_main; rename the [models] entry or disable follow_main.`;
+
 function assertCoherentSection(section: SecondaryModelConfig | null | undefined): void {
   if (section?.model !== undefined && sectionDefaultModel(section) === undefined) {
     throw new Error2(ErrorCodes.CONFIG_INVALID, SECONDARY_MODEL_LEGACY_MODEL_STRANDED_MESSAGE, {
       details: { section: SECONDARY_MODEL_SECTION, field: 'model' },
+    });
+  }
+  if (
+    section?.defaultModel === INHERIT_SUBAGENT_MODEL ||
+    section?.model === INHERIT_SUBAGENT_MODEL ||
+    (section?.models !== undefined && Object.hasOwn(section.models, INHERIT_SUBAGENT_MODEL))
+  ) {
+    throw new Error2(ErrorCodes.CONFIG_INVALID, SECONDARY_MODEL_RESERVED_INHERIT_MESSAGE, {
+      details: { section: SECONDARY_MODEL_SECTION, model: INHERIT_SUBAGENT_MODEL },
     });
   }
 }
@@ -311,6 +357,16 @@ export function assertValidSubagentModelConfig(
   }
   const defaultModel = sectionDefaultModel(section);
   const models = expandSectionModels(section, modelCatalog);
+  if (Object.hasOwn(models, INHERIT_SUBAGENT_MODEL)) {
+    throw new Error2(ErrorCodes.CONFIG_INVALID, SECONDARY_MODEL_RESERVED_INHERIT_MESSAGE, {
+      details: { section: SECONDARY_MODEL_SECTION, model: INHERIT_SUBAGENT_MODEL },
+    });
+  }
+  if (section.followMain === true && modelCatalog.aliases().includes(INHERIT_SUBAGENT_MODEL)) {
+    throw new Error2(ErrorCodes.CONFIG_INVALID, SECONDARY_MODEL_RESERVED_INHERIT_CATALOG_MESSAGE, {
+      details: { section: SECONDARY_MODEL_SECTION, model: INHERIT_SUBAGENT_MODEL },
+    });
+  }
   if (
     Object.keys(models).length === 0 &&
     section.providers !== undefined &&
@@ -394,7 +450,7 @@ type SubagentBinding = { model: string; thinking: string; modelSource: SubagentM
 export function resolveSubagentBinding(
   config: IConfigService,
   modelCatalog: IProviderCatalogService,
-  own: { modelAlias: string; thinkingLevel: string },
+  own: SubagentCallerIdentity,
   requested?: string,
 ): SubagentBinding {
   const section = config.get<SecondaryModelConfig | null | undefined>(SECONDARY_MODEL_SECTION);
@@ -415,7 +471,7 @@ export function resolveSubagentBinding(
     }
     return inherited;
   }
-  const available = subagentModelCandidates(pool, own.modelAlias);
+  const available = subagentModelCandidates(pool, modelCatalog, own);
   if (available.length === 0) {
     throw new Error2(ErrorCodes.CONFIG_INVALID, emptySecondaryPoolMessage(section?.providers), {
       details: { section: SECONDARY_MODEL_SECTION, field: 'providers' },
@@ -429,9 +485,11 @@ export function resolveSubagentBinding(
       { details: { availableModels: available } },
     );
   }
+  if (pool.followMain === true && choice === INHERIT_SUBAGENT_MODEL) {
+    return inherited;
+  }
   const inPool = Object.hasOwn(pool.models, choice);
-  const entryEffort = inPool ? pool.models[choice]?.effort : undefined;
-  if (pool.followMain === true && choice === own.modelAlias && entryEffort === undefined) {
+  if (pool.followMain === true && !inPool && choice === own.modelAlias) {
     return inherited;
   }
   if (!inPool) {
@@ -441,17 +499,26 @@ export function resolveSubagentBinding(
       { details: { model: choice, availableModels: available } },
     );
   }
+  const entry = pool.models[choice]!;
   let model: Model;
   try {
     model = modelCatalog.get(choice);
   } catch (error) {
     throw wrapSubagentModelError(error, choice, own.modelAlias);
   }
-  if (entryEffort !== undefined) assertModelSupportsEntryEffort(entryEffort, choice, model);
+  if (entry.effort !== undefined) assertModelSupportsEntryEffort(entry.effort, choice, model);
+  const poolThinking = resolvePoolEntryThinking(entry, model.spec);
+  if (
+    pool.followMain === true &&
+    choice === own.modelAlias &&
+    entry.effort === undefined &&
+    poolThinking === own.thinkingLevel
+  ) {
+    return inherited;
+  }
   return {
     model: choice,
-    thinking:
-      normalizeRequestedThinkingEffort(entryEffort) ?? defaultThinkingEffortForModel(model.spec),
+    thinking: poolThinking,
     modelSource: 'secondary_pool',
   };
 }
