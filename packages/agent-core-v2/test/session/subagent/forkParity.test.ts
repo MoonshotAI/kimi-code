@@ -10,7 +10,7 @@ import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { Event } from '#/_base/event';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { AssistantDelta } from '#/agent/loop/turnEvents';
+import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentTaskService } from '#/agent/task/task';
 import type { LlmRequestContent } from '@moonshot-ai/core/llm/request';
@@ -184,8 +184,8 @@ describe('subagent task reminders and btw request parity', () => {
 
   function childWrote(text: string): Promise<void> {
     return new Promise((resolve) => {
-      const subscription = ctx.get(ISessionEventBus).subscribe(AssistantDelta, (event) => {
-        if (!event.delta.includes(text)) return;
+      const subscription = onCoreLoopEvent(ctx.get(ISessionEventBus), 'llm.delta.part', (event) => {
+        if (event.part.type !== 'text' || !event.part.text.includes(text)) return;
         subscription.dispose();
         resolve();
       });

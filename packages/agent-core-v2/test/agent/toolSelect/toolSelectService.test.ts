@@ -26,7 +26,7 @@ import {
   type Turn,
 } from '#/agent/loop/loop';
 import { createToolSelectResolver } from '#/agent/loop/toolSelectPolicy';
-import { TurnStarted } from '#/agent/loop/turnEvents';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { StubEffectiveProfileReader, stubToolExecutor, stubWire } from '../loop/stubs';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
@@ -2206,7 +2206,7 @@ describe('AgentToolSelectService consecutive failures', () => {
   it('counts failed calls across different names and turns, not names within a batch', () => {
     const h = createHarness();
     expect(h.sut.load(['Automation', 'automations', 'AutomationList']).consecutiveFailures).toBe(1);
-    h.eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 99, origin: { kind: 'user' } }));
+    h.eventBus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 99, step: 1, stepId: `step-99` } }));
     expect(h.sut.load(['mcp__example__automation']).consecutiveFailures).toBe(2);
     expect(h.sut.load(['another_name']).consecutiveFailures).toBe(3);
   });
@@ -2465,7 +2465,7 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
     expect(await announce(h)).toBeUndefined();
     expect(await announce(h, 2)).toBeUndefined();
 
-    h.eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 99, origin: { kind: 'user' } }));
+    h.eventBus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 99, step: 1, stepId: `step-99` } }));
     expect(await announce(h)).toBeUndefined();
   });
 
@@ -2479,7 +2479,7 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
           origin: { kind: 'system_trigger', name: LOADABLE_TOOLS_VARIANT },
       });
     }
-    h.eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 99, origin: { kind: 'user' } }));
+    h.eventBus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 99, step: 1, stepId: `step-99` } }));
     expect(await announce(h)).toBeUndefined();
     expect(await resolveInitialAnnouncement(h)).toBeUndefined();
     expect(await announce(h, 2)).toBeUndefined();
@@ -2490,18 +2490,18 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
     await announce(h);
 
     const registration = registerMcp(h, new StubMcpTool(MCP_ALPHA));
-    h.eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 99, origin: { kind: 'user' } }));
+    h.eventBus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 99, step: 1, stepId: `step-99` } }));
     const added = await announce(h);
     expect(added).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
     expect(added).not.toContain('No tools are currently available');
 
     registration.dispose();
-    h.eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 100, origin: { kind: 'user' } }));
+    h.eventBus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 100, step: 1, stepId: `step-100` } }));
     const removed = await announce(h);
     expect(removed).toContain(`<tools_removed>\n${MCP_ALPHA}\n</tools_removed>`);
     expect(removed).toContain('No tools are currently available for dynamic loading in this session.');
 
-    h.eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 101, origin: { kind: 'user' } }));
+    h.eventBus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 101, step: 1, stepId: `step-101` } }));
     expect(await announce(h)).toBeUndefined();
   });
 
@@ -2512,7 +2512,7 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
     await announce(h);
 
     alpha.dispose();
-    h.eventBus.publish(new TurnStarted({ agentId: 'main', turnId: 99, origin: { kind: 'user' } }));
+    h.eventBus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 99, step: 1, stepId: `step-99` } }));
     const removed = await announce(h);
     expect(removed).toContain(`<tools_removed>\n${MCP_ALPHA}\n</tools_removed>`);
     expect(removed).not.toContain('No tools are currently available');

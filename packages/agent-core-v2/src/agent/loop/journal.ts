@@ -350,7 +350,7 @@ export class LoopJournal implements IDisposable {
       const event = this.turnEndedEvents.get(committed.turnId);
       if (event === undefined) return;
       this.turnEndedEvents.delete(committed.turnId);
-      commit.events.publish(new CoreLoopEvent({ agentId: this.agentId, event }));
+      commit.events.publish(new CoreLoopEvent({ agentId: this.agentId, event, committed }));
     });
   }
 

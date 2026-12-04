@@ -3,7 +3,7 @@ import type { IDisposable } from '#/_base/di/lifecycle';
 import { Error2, isError2, type Error2Options } from '#/_base/errors/errors';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { AgentTaskInfo } from '#/agent/task/types';
-import type { FinishReason } from '@moonshot-ai/core/llm/response';
+import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
 import type { ContentPart, Message, TextPart, ToolCall, ToolDescription as Tool, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { Hooks } from '#/hooks';
@@ -41,10 +41,15 @@ export interface AgentActivityTurnSnapshot {
   readonly turnId: number;
   readonly phase: 'running' | 'tool_call' | 'retrying';
   readonly step: number;
+  readonly stepId?: string;
   readonly ending: boolean;
   readonly endingReason?: 'aborted';
   readonly retry?: AgentActivityRetrySnapshot;
   readonly activeToolCalls: readonly AgentActivityToolCallSnapshot[];
+  readonly usage?: TokenUsage;
+  readonly timing?: LlmTiming;
+  readonly providerFinishReason?: FinishReason;
+  readonly rawFinishReason?: string;
   readonly since?: number;
 }
 

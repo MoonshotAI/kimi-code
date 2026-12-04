@@ -3,12 +3,11 @@ import { EventEmitter } from 'node:events';
 
 import { createControlledPromise } from '@antfu/utils';
 
-import { abortError, isAbortError, isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
+import { abortError, isAbortError, userCancellationReason } from '#/_base/utils/abort';
 import { toErrorMessage } from '#/_base/errors/errorMessage';
 import { retryErrorFields } from '#/_base/utils/retry';
 import { defineState } from '#/state/state';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
-import type { IEventBus } from '#/app/event/eventBus';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import type {
   TurnEndedEvent as TurnEndedTelemetryEvent,
@@ -20,7 +19,7 @@ import type { ILogService } from '#/_base/log/log';
 import type { IAgentStateService } from '#/agent/state/agentState';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type { AgentLoopService, LoopInterruptReason } from './loopService';
+import type { AgentLoopService } from './loopService';
 import type { AgentPromptProjection, ActivePrompt, PendingTurn } from './promptProjection';
 import {
   pairedRequestMessages,
@@ -36,27 +35,14 @@ import {
 import { apiRequestId, type LLMRequestTrace } from '#/agent/loop/requestObservation';
 import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
 import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
-import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { emptyUsage, mergeUsagePatch, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { AssistantMessage, Message, UserMessage } from '@moonshot-ai/core/llm/message';
-import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
+import type { ContextMessage } from '#/agent/contextMemory/types';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import { contextFromHistoryEntry, EMPTY_LOOP_PROMPT } from './history';
-import {
-  AssistantDelta,
-  ThinkingDelta,
-  ToolCallDelta,
-  turnPromptAttachments,
-  turnPromptText,
-  TurnStarted,
-  TurnStepCompleted,
-  TurnStepInterrupted,
-  TurnStepRetrying,
-  TurnStepStarted,
-  TurnStepStreamReset,
-} from './turnEvents';
 import { AgentErrorEvent } from '#/agent/mcp/mcpEvents';
 import type { TurnEndedCommit } from './journal';
-import { TurnPrompt, turnInterruptReason, type TurnReplyModel } from './turnOps';
+import { turnInterruptReason, type TurnReplyModel } from './turnOps';
 import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toKimiErrorPayload } from '#/errors';
 import type {
   AfterStepContext,
@@ -68,8 +54,6 @@ import type {
   Turn,
   TurnResult,
 } from './loop';
-import { isMaxStepsExceededError } from './loop';
-import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 
 export const loopLastRequestIdKey = defineState<string | undefined>(
   'loop.lastRequestId',
@@ -87,7 +71,6 @@ interface CoreStepState {
   timing?: LlmTiming;
   providerFinishReason?: FinishReason;
   rawFinishReason?: string;
-  messageId?: string;
   pendingToolIds: Set<string>;
   tools: AfterStepTool[];
 }
@@ -100,20 +83,17 @@ interface ActiveTurn {
   readonly turn: MutableTurn;
   readonly ready: ReturnType<typeof createControlledPromise<void>>;
   readonly result: ReturnType<typeof createControlledPromise<TurnResult>>;
-  started?: Promise<void>;
   readonly startedAt: number;
   steps: number;
   gatedSteps: number;
   readonly steeredPromptIds: Set<string>;
   readonly stepIds: Map<number, string>;
   current: CoreStepState | undefined;
-  interruptStep: number | undefined;
   forcedStopReason: string | undefined;
   lastStopReason: FinishReason | undefined;
   retryRequested: boolean;
   retry: { failedAttempt: number; nextAttempt: number; maxAttempts: number; delayMs: number; errorName?: string; statusCode?: number } | undefined;
   streamPartCount: number;
-  streamToolIds: Map<number | string | undefined, string>;
   readyResolved: boolean;
   mode: 'agent' | 'plan' | undefined;
   providerType: string | undefined;
@@ -130,7 +110,6 @@ type TurnEndedEvent = Extract<LoopEmitted, { type: 'turn.ended' }>;
 export interface TurnProjectionOptions {
   readonly commitTurnEnded: (commit: TurnEndedCommit) => Promise<void>;
   readonly dispatcher: IEventDispatcher;
-  readonly events: IEventBus;
   readonly scopeContext: IAgentScopeContext;
   readonly telemetry: ITelemetryService;
   readonly plugins: IPluginService;
@@ -149,7 +128,6 @@ export class AgentTurnProjection {
   private activeRequestId: string | undefined;
   private turnWatch: { timer: NodeJS.Timeout; signature: string; since: number; lastWarnAt: number } | undefined;
   private readonly promptOnlyTurnIds = new Set<number>();
-  private readonly publishedPromptTurns = new Set<number>();
   private readonly turnTriggers = new Map<number, TurnTrigger>();
   private readonly toolDurations = new Map<string, number>();
   private readonly toolNotes = new Map<string, string>();
@@ -234,6 +212,7 @@ export class AgentTurnProjection {
     const active = this.active;
     const current = active?.current;
     const retry = active?.retry;
+    const step = current?.number ?? active?.gatedSteps;
     return {
       state: loop?.state.status === 'running' || active !== undefined ? 'running' : 'idle',
       activeTurnId: loop?.state.turn?.id ?? active?.id,
@@ -242,16 +221,21 @@ export class AgentTurnProjection {
       notificationCount,
       paused,
       hasPendingRequests,
-      turn: active === undefined
+      turn: active === undefined || step === undefined
         ? undefined
         : {
             turnId: active.id,
             phase: retry !== undefined ? 'retrying' : (current?.pendingToolIds.size ?? 0) > 0 ? 'tool_call' : 'running',
-            step: active.gatedSteps,
+            step,
+            stepId: active.stepIds.get(step),
             ending: active.controller.signal.aborted,
             endingReason: active.controller.signal.aborted ? 'aborted' : undefined,
             retry,
             activeToolCalls: (loop?.state.calls ?? []).map((call) => ({ toolCallId: call.toolCall.id, name: call.toolCall.name })),
+            usage: current?.usage,
+            timing: current?.timing,
+            providerFinishReason: current?.providerFinishReason,
+            rawFinishReason: current?.rawFinishReason,
             since: active.startedAt,
           },
       activeRequestId: this.activeRequestId,
@@ -269,8 +253,6 @@ export class AgentTurnProjection {
     this.options.telemetry.setContext({ request_id: undefined });
     const step = turn.current ?? createStepState(event.step, turn.controller.signal);
     turn.current = step;
-    turn.stepIds.set(step.number, step.uuid);
-    turn.interruptStep = event.step;
     EventEmitter.setMaxListeners(MAX_STEP_SIGNAL_LISTENERS, turn.controller.signal);
     return this.runStepStarting(turn, step, event);
   }
@@ -331,7 +313,6 @@ export class AgentTurnProjection {
           ? { type: 'aborted', reason: turn.controller.signal.aborted ? turn.controller.signal.reason : error }
           : { type: 'failed', error };
       }
-      turn.interruptStep = undefined;
       if (turnOutcome !== undefined) {
         return { type: 'done', cause: { by: 'afterStep', reason: 'step_hook_failed' }, turnOutcome };
       }
@@ -364,7 +345,6 @@ export class AgentTurnProjection {
     if (handler !== undefined) {
       try {
         if (await handler.handle(context)) {
-          turn.interruptStep = undefined;
           if (turn.retryRequested) {
             turn.retryRequested = false;
             return { type: 'continue', cause: { by: handler.id, reason: 'retry' } };
@@ -452,7 +432,6 @@ export class AgentTurnProjection {
     switch (event.type) {
       case 'turn.started': {
         if (event.promptOnly === true) {
-          this.publishTurnPrompt(event.turnId, event.trigger, event.message);
           const pending = this.options.prompts.activatePromptOnly(event);
           if (pending !== undefined) this.activate(pending, event.turnId);
         }
@@ -470,7 +449,6 @@ export class AgentTurnProjection {
           const trigger = this.turnTriggers.get(event.turnId) ?? 'continue';
           const pending = this.options.prompts.activatePending(event.turnId);
           const entry = pending?.entry ?? this.options.prompts.entryForTurn(event.turnId);
-          this.publishTurnPrompt(event.turnId, trigger, entry);
           if (entry !== undefined) {
             const waiter = pending?.waiter ?? this.options.prompts.ensure(entry, false);
             this.activate({ entry, waiter, trigger, message: pending?.message ?? entry }, event.turnId);
@@ -490,12 +468,6 @@ export class AgentTurnProjection {
           turn.readyResolved = true;
           turn.ready.resolve();
         }
-        void this.options.dispatcher.dispatch(new TurnStepStarted({
-          agentId: this.options.scopeContext.agentId,
-          turnId: turn.id,
-          step: step.number,
-          stepId: step.uuid,
-        }));
         return;
       }
       case 'llm.requested': {
@@ -504,58 +476,17 @@ export class AgentTurnProjection {
         this.activeRequestId = undefined;
         if (turn.retry === undefined && turn.current !== undefined) return;
         const stepNumber = turn.current?.number ?? turn.gatedSteps;
-        const step = createStepState(stepNumber, turn.controller.signal, turn.stepIds.get(stepNumber));
-        turn.current = step;
-        turn.stepIds.set(step.number, step.uuid);
+        turn.current = createStepState(stepNumber, turn.controller.signal, turn.stepIds.get(stepNumber));
         turn.retry = undefined;
-        void this.options.dispatcher.dispatch(new TurnStepStarted({
-          agentId: this.options.scopeContext.agentId,
-          turnId: turn.id,
-          step: step.number,
-          stepId: step.uuid,
-        }));
         return;
       }
       case 'llm.delta.part': {
         const turn = this.active;
         if (turn === undefined) return;
-        const part = event.part;
         const step = turn.current;
         if (event.block !== undefined && step !== undefined) this.options.recordStreamPart(turn.id, step.number, event.block);
         turn.streamPartCount += 1;
-        switch (part.type) {
-          case 'text':
-            void this.options.dispatcher.dispatch(new AssistantDelta({ agentId: this.options.scopeContext.agentId, turnId: turn.id, delta: part.text, block: event.block }));
-            return;
-          case 'think': {
-            if (part.hidden === true) return;
-            void this.options.dispatcher.dispatch(new ThinkingDelta({ agentId: this.options.scopeContext.agentId, turnId: turn.id, delta: part.think, block: event.block }));
-            return;
-          }
-          case 'function':
-            turn.streamToolIds.set(part._streamIndex, part.id);
-            void this.options.dispatcher.dispatch(new ToolCallDelta({
-              agentId: this.options.scopeContext.agentId,
-              turnId: turn.id,
-              toolCallId: part.id,
-              name: part.name,
-              argumentsPart: part.arguments ?? undefined,
-            }));
-            return;
-          case 'tool_call_part': {
-            const toolCallId = turn.streamToolIds.get(part.index);
-            if (toolCallId === undefined) return;
-            void this.options.dispatcher.dispatch(new ToolCallDelta({
-              agentId: this.options.scopeContext.agentId,
-              turnId: turn.id,
-              toolCallId,
-              argumentsPart: part.argumentsPart ?? undefined,
-            }));
-            return;
-          }
-          default:
-            return;
-        }
+        return;
       }
       case 'llm.delta.request_id': {
         this.activeRequestId = event.requestId;
@@ -571,7 +502,7 @@ export class AgentTurnProjection {
       }
       case 'llm.delta.usage': {
         const step = this.active?.current;
-        if (step !== undefined) step.usage = mergeUsage(step.usage, event.usage);
+        if (step !== undefined) step.usage = mergeUsagePatch(step.usage, event.usage);
         return;
       }
       case 'llm.delta.finish': {
@@ -582,23 +513,9 @@ export class AgentTurnProjection {
         }
         return;
       }
-      case 'llm.delta.message_id': {
-        const step = this.active?.current;
-        if (step !== undefined) step.messageId = event.messageId;
-        return;
-      }
       case 'llm.retry': {
         const turn = this.active;
         if (turn === undefined) return;
-        const step = turn.current;
-        if (step !== undefined) {
-          void this.options.dispatcher.dispatch(new TurnStepStreamReset({
-            agentId: this.options.scopeContext.agentId,
-            turnId: turn.id,
-            step: step.number,
-            stepId: step.uuid,
-          }));
-        }
         if (event.reason === 'recovery') {
           turn.current = undefined;
           return;
@@ -612,19 +529,6 @@ export class AgentTurnProjection {
           errorName: fields.errorName,
           statusCode: fields.statusCode,
         };
-        void this.options.dispatcher.dispatch(new TurnStepRetrying({
-          agentId: this.options.scopeContext.agentId,
-          turnId: turn.id,
-          step: step?.number ?? turn.gatedSteps,
-          stepId: step?.uuid,
-          failedAttempt: event.failedAttempt,
-          nextAttempt: event.nextAttempt,
-          maxAttempts: event.maxAttempts,
-          delayMs: event.delayMs,
-          errorName: fields.errorName,
-          errorMessage: fields.errorMessage,
-          statusCode: fields.statusCode,
-        }));
         turn.current = undefined;
         return;
       }
@@ -650,13 +554,20 @@ export class AgentTurnProjection {
         step.usage = attributes?.usage ?? step.usage;
         step.providerFinishReason = attributes?.finish?.finishReason ?? step.providerFinishReason;
         step.rawFinishReason = attributes?.finish?.rawFinishReason ?? step.rawFinishReason;
-        step.messageId = attributes?.messageId ?? step.messageId;
         const requestId = this.activeRequestId;
         this.lastRequestId = requestId;
         turn.replyModel = attributes?.model === undefined ? undefined : { requestId, model: attributes.model };
         const toolCalls = step.entry.toolCalls;
-        if (toolCalls.length === 0 && attributes?.partial !== true) this.endOrInterruptStep(turn, step, step.providerFinishReason ?? 'completed');
-        else if (toolCalls.length > 0) step.pendingToolIds = new Set(toolCalls.map((call) => call.id));
+        if (toolCalls.length > 0) {
+          step.pendingToolIds = new Set(toolCalls.map((call) => call.id));
+          return;
+        }
+        if (attributes?.partial === true) return;
+        if (turn.controller.signal.aborted) {
+          turn.current = undefined;
+          return;
+        }
+        turn.lastStopReason = step.providerFinishReason ?? 'completed';
         return;
       }
       case 'tool.ended': {
@@ -668,23 +579,18 @@ export class AgentTurnProjection {
         step.pendingToolIds.delete(event.toolCallId);
         const toolCall = step.entry?.toolCalls.find((call) => call.id === event.toolCallId);
         if (toolCall !== undefined) step.tools.push({ toolCall, outcome: event.outcome, result: event.result });
-        if (step.pendingToolIds.size === 0) this.endOrInterruptStep(turn, step, 'tool_calls');
+        if (step.pendingToolIds.size > 0) return;
+        if (turn.controller.signal.aborted) {
+          turn.current = undefined;
+          return;
+        }
+        turn.lastStopReason = 'tool_calls';
         return;
       }
       case 'tool.async_ended':
         return;
       case 'step.ended': {
-        const turn = this.active;
-        const step = turn?.current;
-        if (turn === undefined) return;
-        const outcome = event.outcome;
-        if (outcome.type === 'done' && outcome.cause?.reason === 'steered') {
-          this.emitStepInterrupted(turn.id, event.step, 'steered', undefined, turn.stepIds.get(event.step));
-          turn.interruptStep = undefined;
-          turn.current = undefined;
-          return;
-        }
-        if (step !== undefined && turn.current !== undefined) turn.current = undefined;
+        if (this.active?.current !== undefined) this.active.current = undefined;
         return;
       }
       case 'turn.ended': {
@@ -739,13 +645,11 @@ export class AgentTurnProjection {
       steeredPromptIds: new Set(),
       stepIds: new Map(),
       current: undefined,
-      interruptStep: undefined,
       forcedStopReason: undefined,
       lastStopReason: undefined,
       retryRequested: false,
       retry: undefined,
       streamPartCount: 0,
-      streamToolIds: new Map(),
       readyResolved: false,
       mode: undefined,
       providerType: undefined,
@@ -762,14 +666,6 @@ export class AgentTurnProjection {
     this.options.telemetry.setContext({ turn_id: turnId });
     this.options.telemetry.setContext({ thinking_effort: this.thinkingEffort });
     turn.state = 'running';
-    active.started = this.options.dispatcher.dispatch(new TurnStarted({
-      agentId: this.options.scopeContext.agentId,
-      turnId,
-      promptId: prompt.promptId,
-      origin: prompt.origin,
-      prompt: turnPromptText(prompt.message.content.filter((part) => !isUserPromptSubmitHookPart(part)), prompt.origin),
-      promptAttachments: turnPromptAttachments(prompt.message.content, prompt.origin),
-    }));
     const started: TurnStartedTelemetryEvent = {
       turn_id: turnId,
       mode: active.mode ?? 'agent',
@@ -782,48 +678,6 @@ export class AgentTurnProjection {
     this.options.prompts.materialized(turn);
   }
 
-  private publishTurnPrompt(turnId: number, trigger: TurnTrigger, entry: UserMessage | undefined): void {
-    if (this.publishedPromptTurns.has(turnId)) return;
-    this.publishedPromptTurns.add(turnId);
-    const origin = (entry?.attributes?.origin as PromptOrigin | undefined) ?? { kind: 'user' };
-    this.options.events.publish(new TurnPrompt({
-      agentId: this.options.scopeContext.agentId,
-      input: entry?.content ?? [],
-      origin,
-      promptId: entry?.attributes?.promptId,
-      turnId,
-      trigger: trigger === 'notify' || trigger === 'continue' ? trigger : 'normal',
-    }));
-  }
-
-  private endOrInterruptStep(turn: ActiveTurn, step: CoreStepState, finishReason: FinishReason): void {
-    if (turn.controller.signal.aborted) {
-      turn.current = undefined;
-      return;
-    }
-    const normalized = finishReason === 'tool_calls' && step.entry?.toolCalls.length === 0 ? 'other' : normalizeFinishReason(finishReason);
-    const usage = step.usage ?? emptyUsage();
-    turn.lastStopReason = finishReason;
-    turn.current = step;
-    void this.options.dispatcher.dispatch(new TurnStepCompleted({
-      agentId: this.options.scopeContext.agentId,
-      turnId: turn.id,
-      step: step.number,
-      stepId: step.uuid,
-      usage,
-      finishReason: normalized,
-      llmFirstTokenLatencyMs: step.timing?.firstTokenLatencyMs,
-      llmStreamDurationMs: step.timing?.streamDurationMs,
-      llmRequestBuildMs: step.timing?.requestBuildMs,
-      llmServerFirstTokenMs: step.timing?.serverFirstTokenMs,
-      llmServerDecodeMs: step.timing?.serverDecodeMs,
-      llmClientConsumeMs: step.timing?.clientConsumeMs,
-      llmClientBlockedMs: step.timing?.clientBlockedMs,
-      providerFinishReason: step.providerFinishReason,
-      rawFinishReason: step.rawFinishReason,
-    }));
-  }
-
   private async finishTurn(turn: ActiveTurn, event: TurnEndedEvent): Promise<void> {
     if (this.active !== turn) return;
     const outcome = event.outcome;
@@ -831,7 +685,6 @@ export class AgentTurnProjection {
       const reason = (turn.controller.signal.aborted ? turn.controller.signal.reason : undefined)
         ?? (outcome.type === 'aborted' ? outcome.reason : undefined)
         ?? abortError('Turn aborted');
-      this.interruptRunForCancel(turn, reason);
       await this.endTurn(turn, { type: 'cancelled', steps: turn.steps, reason }, event);
       return;
     }
@@ -841,13 +694,11 @@ export class AgentTurnProjection {
         ?? (isCodedError(failure) ? fromErrorPayload(toKimiErrorPayload(failure)) : undefined)
         ?? failure
         ?? new Error('Turn failed');
-      this.failStep(turn.id, turn.interruptStep, error);
       await this.endTurn(turn, { type: 'failed', steps: turn.steps, error }, event);
       return;
     }
     if (outcome.type === 'blocked') {
       const error = new Error2(ErrorCodes.INTERNAL, outcome.cause.message ?? outcome.cause.reason);
-      this.failStep(turn.id, turn.interruptStep, error);
       await this.endTurn(turn, { type: 'failed', steps: turn.steps, error }, event);
       return;
     }
@@ -858,21 +709,6 @@ export class AgentTurnProjection {
       stopReason: this.promptOnlyTurnIds.has(turn.id) ? 'prompt_only' : turn.forcedStopReason,
     };
     await this.endTurn(turn, result, event);
-  }
-
-  private failStep(turnId: number, step: number | undefined, error: unknown): void {
-    const reason: LoopInterruptReason = isMaxStepsExceededError(error) ? 'max_steps' : 'error';
-    const interruptedError = isError2(error) && error.code === ErrorCodes.INTERNAL && error.cause !== undefined ? error.cause : error;
-    this.emitStepInterrupted(turnId, step, reason, toErrorMessage(interruptedError));
-  }
-
-  private interruptRunForCancel(turn: ActiveTurn, reason: unknown): void {
-    const current = turn.current;
-    if (current !== undefined) turn.current = undefined;
-    if (turn.interruptStep !== undefined) {
-      this.emitStepInterrupted(turn.id, turn.interruptStep, 'aborted', isUserCancellation(reason) ? undefined : toErrorMessage(reason));
-      turn.interruptStep = undefined;
-    }
   }
 
   private async endTurn(turn: ActiveTurn, result: TurnResult, event: TurnEndedEvent): Promise<void> {
@@ -930,20 +766,7 @@ export class AgentTurnProjection {
     this.lastRequestId = undefined;
     await turnEnded;
     await this.options.dispatcher.flush();
-    await turn.started;
     turn.result.resolve(result);
-  }
-
-  private emitStepInterrupted(turnId: number, activeStep: number | undefined, reason: LoopInterruptReason, message?: string, stepId?: string): void {
-    if (activeStep === undefined) return;
-    void this.options.dispatcher.dispatch(new TurnStepInterrupted({
-      agentId: this.options.scopeContext.agentId,
-      turnId,
-      step: activeStep,
-      stepId,
-      reason,
-      message,
-    }));
   }
 
   private armTurnWatch(active: ActiveTurn): void {
@@ -1005,20 +828,4 @@ function signalReason(signal: AbortSignal): unknown {
 
 function createStepState(number: number, signal: AbortSignal, uuid: string = randomUUID()): CoreStepState {
   return { number, uuid, signal, pendingToolIds: new Set(), tools: [] };
-}
-
-function mergeUsage(base: TokenUsage | undefined, patch: Partial<TokenUsage>): TokenUsage {
-  return {
-    inputOther: patch.inputOther ?? base?.inputOther ?? 0,
-    output: patch.output ?? base?.output ?? 0,
-    inputCacheRead: patch.inputCacheRead ?? base?.inputCacheRead,
-    inputCacheCreation: patch.inputCacheCreation ?? base?.inputCacheCreation ?? 0,
-  };
-}
-
-function normalizeFinishReason(reason: FinishReason): string {
-  if (reason === 'tool_calls') return 'tool_use';
-  if (reason === 'completed') return 'end_turn';
-  if (reason === 'truncated') return 'max_tokens';
-  return reason;
 }

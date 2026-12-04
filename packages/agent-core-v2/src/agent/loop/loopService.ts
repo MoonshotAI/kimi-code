@@ -255,7 +255,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.turns = new AgentTurnProjection({
       commitTurnEnded: (commit) => this.journal.commitTurnEnded(commit),
       dispatcher,
-      events: eventBus,
       scopeContext,
       telemetry,
       plugins,
