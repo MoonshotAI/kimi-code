@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import * as main from '#/index';
 import * as lite from '#/lite';
@@ -15,4 +15,31 @@ it('is re-exported whole by the main entry, which adds only what runs the engine
     'createKimiHarness',
   ]);
   for (const [name, value] of Object.entries(lite)) expect(mainExports.get(name)).toBe(value);
+});
+
+async function engineRegistrationOrder(load: () => Promise<unknown>) {
+  vi.resetModules();
+  await load();
+  const [{ EVENT2_REGISTRY }, { getConfigSectionContributions }, { getScopedServiceDescriptors }, { listProviderDefinitions }] =
+    await Promise.all([
+      import('@moonshot-ai/agent-core-v2/app/event/event2'),
+      import('@moonshot-ai/agent-core-v2/app/config/configSectionContributions'),
+      import('@moonshot-ai/agent-core-v2/_base/di/scope'),
+      import('@moonshot-ai/agent-core-v2/provider-catalog/provider/provider-definition'),
+    ]);
+  return {
+    events: [...EVENT2_REGISTRY.keys()],
+    configSections: getConfigSectionContributions().map((contribution) => contribution.domain),
+    scopedServices: (['app', 'session', 'agent'] as const).flatMap((scope) =>
+      getScopedServiceDescriptors(scope).map((entry) => `${scope}:${String(entry.id)}`),
+    ),
+    providerDefinitions: listProviderDefinitions().map((definition) => definition.id),
+  };
+}
+
+it('loads the engine root before its own modules, so the engine registers in the same order as when the root is loaded alone', async () => {
+  const rootAlone = await engineRegistrationOrder(() => import('@moonshot-ai/agent-core-v2'));
+  const mainEntry = await engineRegistrationOrder(() => import('#/index'));
+  expect(rootAlone.events.length).toBeGreaterThan(0);
+  expect(mainEntry).toEqual(rootAlone);
 });
