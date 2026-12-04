@@ -530,11 +530,16 @@ export class WorktreeInventory {
       if (ref === undefined) {
         watchedRoots.push(root);
       } else {
-        if (!sameDir(root, ref.listDir)) watchedRoots.push(root);
+        const retained = uniqueRepos.get(ref.key);
+        if (retained === undefined) {
+          uniqueRepos.set(ref.key, ref);
+          if (!sameDir(root, ref.listDir)) watchedRoots.push(root);
+        } else if (!sameDir(root, retained.listDir)) {
+          watchedRoots.push(root);
+        }
         const sources = repoSourceRoots.get(ref.key);
         if (sources === undefined) repoSourceRoots.set(ref.key, [root]);
         else sources.push(root);
-        if (!uniqueRepos.has(ref.key)) uniqueRepos.set(ref.key, ref);
       }
     }
     const service = this.core.accessor.get(IWorktreeService);
@@ -738,9 +743,11 @@ export class WorktreeInventory {
   }
 
   private measureLegacy(path: string, key: string): void {
-    if (this.closed || this.sizing.has(key) || this.sizes.has(key)) return;
+    if (this.closed || this.sizing.has(key)) return;
     if (this.queued.delete(key)) {
       this.sizeQueue = this.sizeQueue.filter((entry) => entry.key !== key);
+    } else if (this.sizes.has(key)) {
+      return;
     }
     void this.runSizeMeasurement(path, key);
   }

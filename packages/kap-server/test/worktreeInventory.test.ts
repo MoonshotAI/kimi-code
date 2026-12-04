@@ -2351,4 +2351,134 @@ describe('server-v2 worktree inventory', () => {
     expect(await lookupOf(fixture.scratch)).toBeNull();
     expect(await lookupOf(join(fixture.scratch, 'nowhere'))).toBeNull();
   });
+
+  it('promotes queued warm size refreshes for ordinary list readers without size_status', async () => {
+    const { root, workspaceId } = await project('size-legacy-promote');
+    const count = WORKTREE_SIZE_CONCURRENCY + 2;
+    const expectedPaths = new Set<string>();
+    for (let i = 0; i < count; i++) {
+      const path = join(fixture.scratch, `size-legacy-promote-${i}`);
+      expectedPaths.add(path);
+      gitOutput(root, 'worktree', 'add', '-q', '-b', `size-legacy-promote-${i}`, path);
+    }
+    const service = new SessionWorktreeService(fixture.server.core);
+    const filter = { visibleWorkspaceIds: new Set([workspaceId]) };
+    const listMine = (refreshSizes: boolean, sizeStatus = true) =>
+      service.inventory.list(refreshSizes, filter, sizeStatus);
+
+    await listMine(true);
+    await eventually(async () => {
+      const warmed = (await listMine(false)).items;
+      expect(warmed).toHaveLength(count);
+      expect(warmed.every((item) => item.size_status === 'ready' && (item.size_bytes ?? 0) > 0)).toBe(true);
+    });
+
+    const realNow = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 320_000);
+    const realSpawn = HostProcessService.prototype.spawn;
+    const firstWaveStarted = withResolvers();
+    const allStarted = withResolvers();
+    const waiters: (() => void)[] = [];
+    let holdOpen = true;
+    let active = 0;
+    let duCalls = 0;
+    const releaseAll = (): void => {
+      holdOpen = false;
+      for (const wake of waiters.splice(0)) wake();
+    };
+    const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+      this: HostProcessService,
+      command,
+      args,
+      options,
+    ) {
+      if (command !== 'du' || options?.cwd === undefined || !expectedPaths.has(options.cwd)) {
+        return realSpawn.call(this, command, args, options);
+      }
+      duCalls += 1;
+      active += 1;
+      if (active === WORKTREE_SIZE_CONCURRENCY) firstWaveStarted.resolve();
+      if (active === count) allStarted.resolve();
+      try {
+        const child = await realSpawn.call(this, command, args, options);
+        if (holdOpen) await new Promise<void>((resolve) => waiters.push(resolve));
+        return child;
+      } finally {
+        active -= 1;
+      }
+    });
+    onTestFinished(async () => {
+      releaseAll();
+      await service.close();
+      spawnSpy.mockRestore();
+      clock.mockRestore();
+    });
+
+    const refreshing = (await listMine(true)).items;
+    expect(refreshing.filter((item) => item.size_status === 'measuring')).toHaveLength(WORKTREE_SIZE_CONCURRENCY);
+    expect(refreshing.filter((item) => item.size_status === 'pending')).toHaveLength(
+      count - WORKTREE_SIZE_CONCURRENCY,
+    );
+    await firstWaveStarted.promise;
+    expect(duCalls).toBe(WORKTREE_SIZE_CONCURRENCY);
+
+    const legacy = (await listMine(false, false)).items;
+    expect(legacy.every((item) => item.size_status === undefined && item.size_bytes === undefined)).toBe(true);
+    await allStarted.promise;
+    expect(active).toBe(count);
+    expect(duCalls).toBe(count);
+
+    releaseAll();
+    await eventually(async () => {
+      const done = (await listMine(false, false)).items;
+      expect(done).toHaveLength(count);
+      expect(done.every((item) => item.size_status === undefined && (item.size_bytes ?? 0) > 0)).toBe(true);
+    });
+    expect(duCalls).toBe(count);
+  });
+
+  it('revalidates a deduplicated main checkout repointed within the TTL after a linked workspace', async () => {
+    const sourceA = await createRepo('dedupe-pointer-a');
+    const sourceB = await createRepo('dedupe-pointer-b');
+    const worktreeA = join(fixture.scratch, 'dedupe-pointer-wt-a');
+    const worktreeB = join(fixture.scratch, 'dedupe-pointer-wt-b');
+    gitOutput(sourceA, 'worktree', 'add', '-q', '-b', 'dedupe-a', worktreeA);
+    gitOutput(sourceB, 'worktree', 'add', '-q', '-b', 'dedupe-b', worktreeB);
+    const gitDirA = join(fixture.scratch, 'dedupe-git-a');
+    const gitDirB = join(fixture.scratch, 'dedupe-git-b');
+    await rename(join(sourceA, '.git'), gitDirA);
+    await writeFile(join(sourceA, '.git'), `gitdir: ${gitDirA}\n`);
+    await writeFile(join(worktreeA, '.git'), `gitdir: ${join(gitDirA, 'worktrees', 'dedupe-pointer-wt-a')}\n`);
+    gitOutput(sourceA, 'config', 'core.worktree', sourceA);
+    await rename(join(sourceB, '.git'), gitDirB);
+    await writeFile(join(sourceB, '.git'), `gitdir: ${gitDirB}\n`);
+    await writeFile(join(worktreeB, '.git'), `gitdir: ${join(gitDirB, 'worktrees', 'dedupe-pointer-wt-b')}\n`);
+    gitOutput(sourceB, 'config', 'core.worktree', sourceB);
+
+    const linkedWorkspace = await post<{ id: string }>('/workspaces', { root: worktreeA });
+    expect(linkedWorkspace.code).toBe(0);
+    const mainWorkspace = await post<{ id: string }>('/workspaces', { root: sourceA });
+    expect(mainWorkspace.code).toBe(0);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 325_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const repoACalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === worktreeA || cwd === sourceA);
+    const mineA = async () => (await listWorktrees()).items.filter((item) => item.repo_root === sourceA);
+
+    expect((await mineA()).map((item) => [item.path, item.branch])).toEqual([[worktreeA, 'dedupe-a']]);
+    expect(repoACalls()).toEqual([[worktreeA]]);
+
+    offset = 325_500;
+    await writeFile(join(sourceA, '.git'), `gitdir: ${gitDirB}\n`);
+
+    expect((await mineA()).map((item) => [item.path, item.branch])).toEqual([[worktreeB, 'dedupe-b']]);
+    expect(repoACalls()).toEqual([[worktreeA], [sourceA]]);
+  });
 });
