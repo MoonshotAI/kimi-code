@@ -1,10 +1,10 @@
 import { existsSync } from 'node:fs';
-import { appendFile, mkdir, readFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { killProcessTree, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, repoPath, TIMEOUTS, until } from '@moonshot-ai/testkit/fixtures';
-import { _electron, type ElectronApplication } from '@playwright/test';
+import { _electron, type ElectronApplication, type Locator } from '@playwright/test';
 
 import { StartupFailure, type BrowserControl, type Diagnostic, type ReopenState, type SurfaceDriver, type SurfaceLaunch } from '../support/verbs';
 import { productEnv } from './environment';
@@ -55,11 +55,13 @@ class DesktopDriver extends PageDriver {
     if (!this.reopening) {
       const welcome = page.getByRole('dialog', { name: WELCOME_DIALOG });
       await welcome.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+      const skip = welcome.getByRole('button', { name: 'Skip', exact: true });
       await this.recordStartupProbe('click-start');
       try {
-        await welcome.getByRole('button', { name: 'Skip', exact: true }).click({ timeout: TIMEOUTS.wait });
+        await skip.click({ timeout: TIMEOUTS.wait });
       } catch (error) {
         await this.recordStartupProbe('click-failed', reasonOf(error));
+        await this.probeStartupRecovery(skip);
         throw error;
       }
       await this.recordStartupProbe('click-passed');
@@ -78,6 +80,19 @@ class DesktopDriver extends PageDriver {
   private async recordStartupProbe(event: string, error?: string): Promise<void> {
     if (STARTUP_PROBE_LOG === undefined) return;
     await appendFile(STARTUP_PROBE_LOG, `${JSON.stringify({ event, time: Date.now(), pid: this.child.pid, error })}\n`);
+  }
+
+  private async probeStartupRecovery(skip: Locator): Promise<void> {
+    if (STARTUP_PROBE_LOG === undefined) return;
+    const signal = `${STARTUP_PROBE_LOG}.${this.child.pid}`;
+    try {
+      await writeFile(`${signal}.relocate`, '');
+      await until('animation frames after moving the window onto the virtual display', () => existsSync(`${signal}.recovered`) || undefined, { timeoutMs: TIMEOUTS.wait });
+      await skip.click({ trial: true, timeout: TIMEOUTS.wait });
+      await this.recordStartupProbe('trial-passed');
+    } catch (error) {
+      await this.recordStartupProbe('trial-failed', reasonOf(error));
+    }
   }
 
   setBrowserControl(state: BrowserControl): Promise<void> {

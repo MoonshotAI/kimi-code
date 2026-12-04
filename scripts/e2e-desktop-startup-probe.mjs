@@ -1,10 +1,15 @@
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, watch, writeFileSync } from 'node:fs';
+import { basename, dirname } from 'node:path';
 
 import { app, BaseWindow, screen } from 'electron';
 
 const log = process.env.E2E_ISSUE_110_LOG;
 const prefix = '[issue-110-probe] ';
 const mainUrl = 'app://renderer/index.html';
+const relocateFile = `${log}.${process.pid}.relocate`;
+const recoveredFile = `${log}.${process.pid}.recovered`;
+let currentFrames = 0;
+let framesAtMove;
 
 function record(event, data) {
   appendFileSync(log, `${JSON.stringify({ event, time: Date.now(), pid: process.pid, ...data })}\n`);
@@ -37,7 +42,7 @@ function measureRenderer(prefix) {
       now, frames, lastFrameAgoMs: Math.round(now - previousFrame), longestFrameGap, heartbeat, longestHeartbeatGap,
       visibility: document.visibilityState, splashClass: splash?.className, focus: document.hasFocus(),
     }));
-    if (now - start >= 16_000) {
+    if (now - start >= 25_000) {
       clearInterval(timer);
       cancelAnimationFrame(frameHandle);
     }
@@ -51,6 +56,16 @@ async function startProbe(contents) {
     visible: win?.isVisible(), minimized: win?.isMinimized(), opacity: win?.getOpacity(),
     focused: win?.isFocused(), backgroundThrottling: contents.getBackgroundThrottling(),
   });
+  const watcher = watch(dirname(log), { persistent: false }, (_event, name) => {
+    if (name !== basename(relocateFile) || win === undefined || win.isDestroyed()) return;
+    watcher.close();
+    framesAtMove = currentFrames;
+    const before = win.getBounds();
+    const { x, y } = screen.getPrimaryDisplay().bounds;
+    win.setPosition(x, y);
+    record('window-relocated', { before, after: win.getBounds(), frames: currentFrames });
+  });
+  contents.once('destroyed', () => watcher.close());
   try {
     await contents.executeJavaScript(`(${measureRenderer.toString()})(${JSON.stringify(prefix)})`);
   } catch (error) {
@@ -59,11 +74,21 @@ async function startProbe(contents) {
 }
 
 app.on('web-contents-created', (_event, contents) => {
+  let started = false;
   contents.on('console-message', (event) => {
     if (!event.message.startsWith(prefix)) return;
-    record('renderer-sample', JSON.parse(event.message.slice(prefix.length)));
+    const sample = JSON.parse(event.message.slice(prefix.length));
+    record('renderer-sample', sample);
+    currentFrames = sample.frames;
+    if (framesAtMove !== undefined && currentFrames >= framesAtMove + 2) {
+      record('frames-recovered', { framesAtMove, frames: currentFrames });
+      writeFileSync(recoveredFile, '');
+      framesAtMove = undefined;
+    }
   });
   contents.on('dom-ready', () => {
-    if (contents.getURL() === mainUrl) void startProbe(contents);
+    if (started || contents.getURL().split('?')[0] !== mainUrl) return;
+    started = true;
+    void startProbe(contents);
   });
 });

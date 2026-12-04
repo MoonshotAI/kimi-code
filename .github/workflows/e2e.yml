@@ -7,13 +7,19 @@ on:
         type: string
         default: '[1,2,3,4,5,6,7,8,9,10]'
         description: Independent runner rounds, with four shards per round
+      build_run:
+        type: string
+        default: ''
+        description: Reuse the Desktop artifact when only the test-side probes changed
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
   build:
     name: Build (optional)
+    if: inputs.build_run == ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -37,6 +43,7 @@ jobs:
   desktop:
     name: Desktop startup (${{ matrix.round }}, ${{ matrix.shard }}/4)
     needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.build_run != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -57,6 +64,8 @@ jobs:
         with:
           name: e2e-desktop
           path: apps/desktop
+          run-id: ${{ inputs.build_run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Install a virtual display and the libraries Electron needs
         run: |
           sudo apt-get update
