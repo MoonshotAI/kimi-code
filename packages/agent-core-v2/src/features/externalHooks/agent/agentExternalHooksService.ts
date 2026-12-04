@@ -353,7 +353,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   private async runPreToolUse(
     context: ToolPrepareContext<unknown, LegacyToolAgentContext>,
   ): Promise<ToolDecision | void> {
-    await this.runner.ready;
+    await this.runner.settled();
     if (!this.runner.hasHooksFor('PreToolUse')) return;
     context.signal.throwIfAborted();
     const toolInput = isPlainRecord(context.args) ? context.args : {};
@@ -389,7 +389,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     const output = toolOutputText(ctx.result.output);
     const isError = ctx.result.isError === true;
     const event = isError ? 'PostToolUseFailure' : 'PostToolUse';
-    await this.runner.ready;
+    await this.runner.settled();
     if (!this.runner.hasHooksFor(event)) return;
     const payload = {
       toolName: ctx.toolCall.name,
@@ -543,7 +543,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   ): Promise<void> {
     const signal = this.stopHookAbortController.signal;
     signal.throwIfAborted();
-    await this.runner.ready;
+    await this.runner.settled();
     if (!this.runner.hasHooksFor('Stop')) return;
     await this.wire.flush().catch(() => {});
 

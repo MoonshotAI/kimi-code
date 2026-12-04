@@ -21,6 +21,7 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
   declare readonly _serviceBrand: undefined;
 
   private byEvent = new Map<string, HookDef[]>();
+  private reloadTail: Promise<void>;
   readonly ready: Promise<void>;
 
   private readonly _onDidReload = this._register(new Emitter<void>());
@@ -40,11 +41,20 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
   ) {
     super();
     this.ready = this.loadSafe();
+    this.reloadTail = this.ready;
     this._register(
       this.plugins.onDidReload(() => {
         void this.reloadSafe();
       }),
     );
+    if (this.config.onDidSectionChange !== undefined) {
+      this._register(
+        this.config.onDidSectionChange((event) => {
+          if (event.domain !== HOOKS_SECTION) return;
+          void this.reloadSafe();
+        }),
+      );
+    }
   }
 
   get summary(): Record<string, number> {
@@ -96,6 +106,10 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
     return (this.byEvent.get(event)?.length ?? 0) > 0;
   }
 
+  settled(): Promise<void> {
+    return this.reloadTail;
+  }
+
   private reportFailure(
     event: string,
     hook: HookDef | undefined,
@@ -116,7 +130,7 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
     args: ExternalHooksRunnerTriggerArgs,
     failClosed = false,
   ): Promise<HookResult[]> {
-    await this.ready;
+    await this.reloadTail;
     const results = await runMatchedHooks(
       this.hostProcess,
       this.byEvent,
@@ -160,10 +174,9 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
     } catch {}
   }
 
-  private async reloadSafe(): Promise<void> {
-    try {
-      await this.load();
-    } catch {}
+  private reloadSafe(): Promise<void> {
+    this.reloadTail = this.reloadTail.catch(() => {}).then(() => this.loadSafe());
+    return this.reloadTail;
   }
 
   private async load(): Promise<void> {

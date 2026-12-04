@@ -153,7 +153,7 @@ export class SessionExternalHooksService extends Service implements ISessionExte
   }
 
   async whenSessionStartSettled(): Promise<void> {
-    await this.runner.ready;
+    await this.runner.settled();
     if (!this.runner.hasHooksFor('SessionStart')) return;
     if (this.sessionStartSettled) return;
     await new Promise<void>((resolve) => {

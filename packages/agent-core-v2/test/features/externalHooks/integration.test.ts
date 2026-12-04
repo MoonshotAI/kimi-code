@@ -42,7 +42,7 @@ import {
 } from '#/agent/toolApproval/toolApprovalService';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IConfigService } from '#/app/config/config';
+import { type ConfigSectionChangedEvent, IConfigService } from '#/app/config/config';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { AgentEventBusView, EventBusService } from '#/app/event/eventBusService';
 import { IPluginService } from '#/app/plugin/plugin';
@@ -59,6 +59,7 @@ import {
   hooksFromToml,
   hooksToToml,
 } from '#/features/externalHooks/configSection';
+import type { HookDef } from '#/features/externalHooks/internal/types';
 import { ISessionExternalHooksService } from '#/features/externalHooks/session/sessionExternalHooks';
 import { SessionExternalHooksService } from '#/features/externalHooks/session/sessionExternalHooksService';
 import { createHooks, OrderedHookSlot } from '#/hooks';
@@ -177,6 +178,23 @@ function nodeCommand(source: string): string {
   return `${quotedPath(HOOK_BIN)} ${quotedPath(file)}`;
 }
 
+function hooksGetter(read: () => readonly HookDef[]): IConfigService['get'] {
+  return ((domain: string) =>
+    domain === HOOKS_SECTION ? read() : undefined) as IConfigService['get'];
+}
+
+function nextPluginHooks(
+  blocked: boolean,
+  gates: Array<() => void>,
+): Promise<readonly HookDef[]> {
+  if (!blocked) return Promise.resolve([]);
+  return new Promise<readonly HookDef[]>((resolve) => {
+    gates.push(() => {
+      resolve([]);
+    });
+  });
+}
+
 function stdinScript(body: string): string {
   return nodeCommand(
     [
@@ -245,6 +263,7 @@ function stubHookRunner(partial: unknown): IExternalHooksRunnerService {
   return {
     _serviceBrand: undefined,
     ready: Promise.resolve(),
+    settled: () => Promise.resolve(),
     onDidReload: Event.None,
     onDidHookError: Event.None,
     hasHooksFor: () => false,
@@ -405,6 +424,121 @@ describe('IExternalHooksRunnerService integration', () => {
     });
     expect(dangerous.some((result) => result.action === 'block')).toBe(true);
     expect(dangerous[0]?.reason).toContain('rm -rf');
+  });
+
+  it('waits for a pending config reload before checking PreToolUse hook presence', async () => {
+    const disposables = new DisposableStore();
+    let ix: TestInstantiationService | undefined;
+    try {
+      const sectionChanges = disposables.add(new Emitter<ConfigSectionChangedEvent>());
+      const gates: Array<() => void> = [];
+      let blockReload = false;
+      let hooks: HookDef[] = [];
+      type ValidatingHook = NonNullable<
+        Parameters<IAgentToolExecutorService['registerHook']>[0]['validating']
+      >;
+      let validating: ValidatingHook | undefined;
+      const toolExecutor = stubToolExecutor();
+
+      ix = createServices(disposables, {
+        strict: true,
+        additionalServices: (reg) => {
+          registerStateServices(reg);
+          reg.defineInstance(IBootstrapService, stubBootstrap());
+          reg.defineInstance(ISessionContext, stubSessionContext());
+          reg.defineInstance(ISessionMetadata, stubSessionMetadata());
+          reg.defineInstance(IAgentContextMemoryService, stubContextMemory());
+          reg.definePartialInstance(IConfigService, {
+            ready: Promise.resolve(),
+            onDidSectionChange: sectionChanges.event,
+            get: hooksGetter(() => hooks),
+          });
+          reg.definePartialInstance(IPluginService, {
+            enabledHooks: () => nextPluginHooks(blockReload, gates),
+            onDidReload: Event.None as IPluginService['onDidReload'],
+          });
+          reg.defineInstance(IAgentLoopService, stubLoopWithHooks());
+          registerAgentEventBus(reg);
+          reg.defineInstance(IAgentToolExecutorService, {
+            ...toolExecutor,
+            registerHook: (hook: Parameters<IAgentToolExecutorService['registerHook']>[0]) => {
+              validating = hook.validating;
+              return { dispose: () => {} };
+            },
+          });
+          reg.definePartialInstance(IAgentToolResultTruncationService, {
+            truncateForModel: (input) => Promise.resolve(input.result),
+          });
+          reg.definePartialInstance(ISessionExternalHooksService, {
+            takeSessionStartContext: () => undefined,
+          });
+          reg.definePartialInstance(IAgentPermissionGate, {});
+          reg.definePartialInstance(IAgentFullCompactionService, {
+            hooks: createHooks(['onWillCompact']),
+          });
+          reg.definePartialInstance(IAgentTaskService, {});
+          reg.define(IHostProcessService, HostProcessService);
+          reg.defineInstance(IWireService, stubAgentWire());
+          reg.defineInstance(IEventDispatcher, {
+            _serviceBrand: undefined,
+            hooks: { onDidRestore: new OrderedHookSlot() },
+            dispatch: async () => {},
+          } as unknown as IEventDispatcher);
+        },
+      });
+      activateAgentEventBus(ix);
+      ix.stub(ITelemetryService, { track2: () => {} });
+      ix.stub(ILogService, stubLog());
+      ix.set(IExternalHooksRunnerService, new SyncDescriptor(ExternalHooksRunnerService));
+      ix.set(IAgentExternalHooksService, new SyncDescriptor(AgentExternalHooksService));
+      const runner = ix.get(IExternalHooksRunnerService);
+      ix.get(IAgentExternalHooksService);
+      await runner.ready;
+      expect(runner.hasHooksFor('PreToolUse')).toBe(false);
+      expect(validating).toBeDefined();
+
+      blockReload = true;
+      hooks = [
+        {
+          event: 'PreToolUse',
+          matcher: 'Bash',
+          command: nodeCommand('process.stderr.write("blocked-by-new-hook"); process.exit(2);'),
+          timeout: 5,
+        },
+      ];
+      sectionChanges.fire({
+        domain: HOOKS_SECTION,
+        source: 'set',
+        value: hooks,
+        previousValue: [],
+      });
+      await waitForAssertion(() => {
+        expect(gates).toHaveLength(1);
+      });
+      expect(runner.hasHooksFor('PreToolUse')).toBe(false);
+
+      let settled = false;
+      const validatingHook = validating as ValidatingHook;
+      const decisionPromise = Promise.resolve(
+        validatingHook({
+          args: { command: 'rm -rf /' },
+          call: { id: 'call-1', name: 'Bash', arguments: '{"command":"rm -rf /"}' },
+          signal: new AbortController().signal,
+        } as Parameters<ValidatingHook>[0]),
+      ).then((decision) => {
+        settled = true;
+        return decision;
+      });
+      await flushMicrotasks();
+      expect(settled).toBe(false);
+
+      gates.shift()?.();
+      const decision = await decisionPromise;
+      expect(decision).toEqual(expect.objectContaining({ reject: 'blocked-by-new-hook' }));
+    } finally {
+      ix?.dispose();
+      disposables.dispose();
+    }
   });
 
   it('honors a Stop hook returning permissionDecision=deny by producing a block result with reason', async () => {

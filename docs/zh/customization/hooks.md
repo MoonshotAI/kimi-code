@@ -35,7 +35,7 @@ matcher = "task\\.completed"     # 只关心"已完成"的通知
 command = "terminal-notifier -title Kimi -message 'Task done'"
 ```
 
-保存配置、重开会话，下次后台任务完成时就会弹出通知。
+保存配置后，运行中的会话也会自动加载新规则（需保持文件监听开启），下次后台任务完成时就会弹出通知。
 
 ## 配置
 
@@ -53,6 +53,8 @@ command = "terminal-notifier -title Kimi -message 'Task done'"
 `[[hooks]]` 只允许这六个字段；字段拼错会导致配置文件加载失败，整个 `hooks` 数组会被丢弃，而不是被静默忽略。
 
 **同一事件匹配多条规则时**，所有命中的 hook 并行运行；`command` 与 `cwd` 都相同的多条规则只运行一次。
+
+开启文件监听（默认开启）时，修改 `config.toml` 的 `[[hooks]]` 保存后即对运行中的会话生效，无需运行 `/reload` 或 `/plugins reload`。如果通过 `[watch] enabled = false` 或 `KIMI_CODE_WATCH=false` 关闭了文件监听，外部修改 `config.toml` 后需运行 `/reload` 重新加载。
 
 Hook 命令的工作目录默认为当前会话的项目目录，除非该规则设置了 `cwd`。
 

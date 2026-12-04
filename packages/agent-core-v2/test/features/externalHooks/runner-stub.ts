@@ -23,18 +23,23 @@ export function makeHookRunner(
       reason: string | undefined,
       durationMs: number,
     ) => void;
+    config?: Partial<IConfigService>;
+    plugins?: Partial<IPluginService>;
   } = {},
 ): ExternalHooksRunnerService {
   return new ExternalHooksRunnerService(
     {
       _serviceBrand: undefined,
       ready: Promise.resolve(),
+      onDidSectionChange: Event.None,
       get: (section: string) => (section === HOOKS_SECTION ? hooks : undefined),
+      ...options.config,
     } as unknown as IConfigService,
     {
       _serviceBrand: undefined,
       enabledHooks: async () => [],
       onDidReload: Event.None as IPluginService['onDidReload'],
+      ...options.plugins,
     } as unknown as IPluginService,
     {
       _serviceBrand: undefined,

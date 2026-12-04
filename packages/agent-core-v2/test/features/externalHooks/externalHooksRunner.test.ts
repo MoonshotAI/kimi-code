@@ -5,9 +5,15 @@ import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { Emitter } from '#/_base/event';
+import type { ConfigSectionChangedEvent, IConfigService } from '#/app/config/config';
+import type { PluginReloadEvent } from '#/app/plugin/types';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { HOOKS_SECTION } from '#/features/externalHooks/configSection';
+import type { HookDef } from '#/features/externalHooks/internal/types';
 import type { ContentPart } from '#human/llm/message';
 
+import { waitForAssertion } from '../../helpers/waitFor';
 import { makeHookRunner } from './runner-stub';
 
 const HOOK_BIN = process.execPath;
@@ -17,6 +23,23 @@ function nodeCommand(source: string): string {
   writeFileSync(file, source);
   const quoted = (value: string): string => (/\s/.test(value) ? `"${value}"` : value);
   return `${quoted(HOOK_BIN)} ${quoted(file)}`;
+}
+
+function hooksGetter(read: () => HookDef[]): IConfigService['get'] {
+  return ((section: string) =>
+    section === HOOKS_SECTION ? read() : undefined) as IConfigService['get'];
+}
+
+function holdPluginHooks(
+  blocked: boolean,
+  gates: Array<() => void>,
+): Promise<readonly HookDef[]> {
+  if (!blocked) return Promise.resolve([]);
+  return new Promise<readonly HookDef[]>((resolve) => {
+    gates.push(() => {
+      resolve([]);
+    });
+  });
 }
 
 describe('ExternalHooksRunnerService', () => {
@@ -495,5 +518,130 @@ describe('ExternalHooksRunnerService', () => {
     expect(runner.hasHooksFor('PreToolUse')).toBe(true);
     expect(runner.hasHooksFor('SessionHeartbeat')).toBe(true);
     expect(runner.hasHooksFor('Stop')).toBe(false);
+  });
+
+  it('reloads hooks when the hooks config section changes and ignores other sections', async () => {
+    const sectionChanges = new Emitter<ConfigSectionChangedEvent>();
+    let hooks: HookDef[] = [
+      {
+        event: 'PreToolUse',
+        matcher: 'Read',
+        command: nodeCommand('process.stdout.write("v1");'),
+        timeout: 5,
+      },
+    ];
+    const runner = makeHookRunner([], {
+      config: {
+        onDidSectionChange: sectionChanges.event,
+        get: hooksGetter(() => hooks),
+      },
+    });
+    try {
+      let reloads = 0;
+      runner.onDidReload(() => {
+        reloads += 1;
+      });
+      await runner.ready;
+      expect(reloads).toBe(1);
+
+      sectionChanges.fire({ domain: 'model', source: 'reload', value: 'x', previousValue: 'y' });
+      expect(reloads).toBe(1);
+
+      const first = await runner.trigger('PreToolUse', { matcherValue: 'Read', inputData: {} });
+      expect(first.map((result) => result.stdout)).toEqual(['v1']);
+
+      const previous = hooks;
+      hooks = [
+        {
+          event: 'PreToolUse',
+          matcher: 'Write',
+          command: nodeCommand('process.stdout.write("v2");'),
+          timeout: 5,
+        },
+      ];
+      sectionChanges.fire({
+        domain: HOOKS_SECTION,
+        source: 'reload',
+        value: hooks,
+        previousValue: previous,
+      });
+
+      const removed = await runner.trigger('PreToolUse', { matcherValue: 'Read', inputData: {} });
+      expect(removed).toHaveLength(0);
+      const added = await runner.trigger('PreToolUse', { matcherValue: 'Write', inputData: {} });
+      expect(added.map((result) => result.stdout)).toEqual(['v2']);
+      expect(reloads).toBe(2);
+    } finally {
+      runner.dispose();
+      sectionChanges.dispose();
+    }
+  });
+
+  it('serializes overlapping config reloads and waits for pending reloads before triggering', async () => {
+    const sectionChanges = new Emitter<ConfigSectionChangedEvent>();
+    const pluginReload = new Emitter<PluginReloadEvent>();
+    const gates: Array<() => void> = [];
+    let blockPluginHooks = false;
+    const echo = (label: string): HookDef => ({
+      event: 'PreToolUse',
+      command: nodeCommand(`process.stdout.write(${JSON.stringify(label)});`),
+      timeout: 5,
+    });
+    let hooks: HookDef[] = [echo('v1')];
+    const runner = makeHookRunner([], {
+      config: {
+        onDidSectionChange: sectionChanges.event,
+        get: hooksGetter(() => hooks),
+      },
+      plugins: {
+        onDidReload: pluginReload.event,
+        enabledHooks: () => holdPluginHooks(blockPluginHooks, gates),
+      },
+    });
+    try {
+      await runner.ready;
+      blockPluginHooks = true;
+
+      hooks = [echo('v2')];
+      sectionChanges.fire({ domain: HOOKS_SECTION, source: 'reload', value: hooks, previousValue: [] });
+      hooks = [echo('v3')];
+      sectionChanges.fire({ domain: HOOKS_SECTION, source: 'set', value: hooks, previousValue: [] });
+      pluginReload.fire({
+        added: [],
+        removed: [],
+        errors: [],
+        signal: new AbortController().signal,
+        waitUntil: () => {},
+      });
+
+      let settled = false;
+      const pending = runner.trigger('PreToolUse', { inputData: {} }).then((results) => {
+        settled = true;
+        return results;
+      });
+      await waitForAssertion(() => {
+        expect(gates).toHaveLength(1);
+      });
+      expect(settled).toBe(false);
+
+      gates.shift()?.();
+      await waitForAssertion(() => {
+        expect(gates).toHaveLength(1);
+      });
+      expect(settled).toBe(false);
+
+      gates.shift()?.();
+      await waitForAssertion(() => {
+        expect(gates).toHaveLength(1);
+      });
+      gates.shift()?.();
+
+      const results = await pending;
+      expect(results.map((result) => result.stdout)).toEqual(['v3']);
+    } finally {
+      runner.dispose();
+      sectionChanges.dispose();
+      pluginReload.dispose();
+    }
   });
 });
