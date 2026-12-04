@@ -521,8 +521,8 @@ describe('SecondaryModelSettings', () => {
     groups.value = [groups.value[0]!, { provider: 'acme', options: [] }];
     await nextTick();
 
-    expect(trigger().textContent?.trim()).toBe('acme · 全部模型（暂无可用模型）');
-    expect(host.textContent).toContain('所选供应商暂无可用模型，请先添加模型或勾选「跟随主模型」');
+    expect(trigger().textContent?.trim()).toBe('acme（暂无可用模型）');
+    expect(host.textContent).toContain('请添加模型，或勾选「跟随主模型」');
     expect(host.textContent).not.toContain('仅选择 1 个模型时，无需设置模型选择规则');
     expect(host.textContent).toContain('选择多个模型后，可按任务类型指定子智能体使用的模型');
 

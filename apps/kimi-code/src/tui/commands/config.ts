@@ -277,7 +277,7 @@ export async function handleSecondaryModelCommand(host: SlashCommandHost, args: 
       secondary?.model ??
       (modelKeys.length === 1 ? modelKeys[0]! : ''));
   const title = replacesPool
-    ? ' Use one model for subagents (replaces the current candidate pool and descriptions)'
+    ? ' Select a subagent model (replaces current pool)'
     : ' Select a secondary model (subagents)';
   showSecondaryModelPicker(host, models, current, alias.length > 0 ? alias : undefined, title);
 }

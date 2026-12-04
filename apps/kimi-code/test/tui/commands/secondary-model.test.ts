@@ -110,7 +110,7 @@ describe('handleSecondaryModelCommand', () => {
     await handleSecondaryModelCommand(pooled.host, '');
     expect(mountedPicker(pooled.host)).toMatchObject({
       currentValue: '',
-      title: ' Use one model for subagents (replaces the current candidate pool and descriptions)',
+      title: ' Select a subagent model (replaces current pool)',
     });
   });
 
