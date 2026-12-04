@@ -56,6 +56,7 @@ export interface IAgentLifecycleService {
 
   handleOf(agentId: string): IAgentScopeHandle | undefined;
   whenCreateSettled?(agentId?: string): Promise<void>;
+  withLifecycleSerialization?<T>(agentId: string, work: () => Promise<T>): Promise<T>;
 
   adopt(handle: IAgentScopeHandle): AgentContext;
 }

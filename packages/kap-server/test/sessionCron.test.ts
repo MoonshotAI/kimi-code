@@ -4,15 +4,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
+  AGENT_WIRE_RECORD_KEY,
   AgentLifecycleService,
   IAgentCronService,
   IAgentLifecycleService,
+  IAppendLogStore,
   IEventDispatcher,
   ISessionIndex,
   ISessionManager,
   ITelemetryService,
   IWireService,
   MAIN_AGENT_ID,
+  type IDisposable,
+  type ITelemetryAppender,
+  type TelemetryProperties,
   getLiveSessionById,
   resumeSessionById,
 } from '@moonshot-ai/agent-core-v2';
@@ -25,6 +30,7 @@ import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
 let home: string;
 let server: RunningServer | undefined;
+const disposables: IDisposable[] = [];
 
 beforeAll(async () => {
   home = mkdtempSync(join(tmpdir(), 'kimi-server-v2-session-cron-'));
@@ -39,6 +45,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  while (disposables.length > 0) disposables.pop()?.dispose();
 });
 
 afterAll(async () => {
@@ -89,12 +96,22 @@ async function createSessionWithLiveTasks() {
   return { sessionId, recurring, oneShot };
 }
 
+function captureCronDeletedTelemetry(): TelemetryProperties[] {
+  const captured: TelemetryProperties[] = [];
+  const appender: ITelemetryAppender = {
+    track(record) {
+      if (record.event === 'cron_deleted') captured.push({ ...record.properties });
+    },
+  };
+  const r = server as RunningServer;
+  disposables.push(r.core.accessor.get(ITelemetryService).addAppender(appender));
+  return captured;
+}
+
 describe('session cron routes', () => {
   it('reuses the in-memory cron service for live sessions and deletes through the dispatcher', async () => {
-    const r = server as RunningServer;
     const { sessionId, recurring, oneShot } = await createSessionWithLiveTasks();
-    const liveMain = getLiveSessionById(r.core.accessor, sessionId)!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
-    const trackSpy = vi.spyOn(liveMain.accessor.get(ITelemetryService), 'track2');
+    const telemetry = captureCronDeletedTelemetry();
     const listed = await listJobs(sessionId);
     expect(listed.jobs.map((job) => job.id)).toEqual([recurring.id, oneShot.id]);
     expect(listed.jobs[0]).toMatchObject({
@@ -109,7 +126,7 @@ describe('session cron routes', () => {
 
     const deleted = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
     expect((deleted.json() as Envelope)).toMatchObject({ code: 0, data: { deleted: true } });
-    expect(trackSpy).toHaveBeenCalledWith('cron_deleted', { task_id: oneShot.id, agent_id: undefined });
+    expect(telemetry).toEqual([{ sessionId, task_id: oneShot.id }]);
     expect((await listJobs(sessionId)).jobs.map((job) => job.id)).toEqual([recurring.id]);
   });
 
@@ -175,6 +192,50 @@ describe('session cron routes', () => {
     }
   });
 
+  it('serializes a cold journal delete that starts before main-agent creation on a live session', async () => {
+    const r = server as RunningServer;
+    const { sessionId, recurring, oneShot } = await createSessionWithLiveTasks();
+    const session = getLiveSessionById(r.core.accessor, sessionId)!;
+    const agents = session.accessor.get(IAgentLifecycleService);
+    await agents.removeById?.(MAIN_AGENT_ID);
+    expect(agents.handleOf(MAIN_AGENT_ID)).toBeUndefined();
+
+    const appendLog = r.core.accessor.get(IAppendLogStore);
+    let releaseFlush!: () => void;
+    const flushGate = new Promise<void>((done) => { releaseFlush = done; });
+    let enteredFlush!: () => void;
+    const flushEntered = new Promise<void>((done) => { enteredFlush = done; });
+    const originalFlushLog = appendLog.flushLog.bind(appendLog);
+    vi.spyOn(appendLog, 'flushLog').mockImplementation(async (scope, key) => {
+      if (key === AGENT_WIRE_RECORD_KEY) {
+        enteredFlush();
+        await flushGate;
+      }
+      await originalFlushLog(scope, key);
+    });
+
+    try {
+      const deleting = inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
+      await flushEntered;
+
+      let createSettled = false;
+      const creating = agents.create({ agentId: MAIN_AGENT_ID }).finally(() => { createSettled = true; });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(createSettled).toBe(false);
+      expect(agents.handleOf(MAIN_AGENT_ID)).toBeUndefined();
+
+      releaseFlush();
+      expect(((await deleting).json() as Envelope)).toMatchObject({ code: 0, data: { deleted: true } });
+      await creating;
+
+      const liveCron = agents.handleOf(MAIN_AGENT_ID)!.accessor.get(IAgentCronService);
+      expect(liveCron.list().map((task) => task.id)).toEqual([recurring.id]);
+    } finally {
+      releaseFlush();
+    }
+  });
+
   it('reads and deletes cold-session cron jobs from wire.jsonl without resuming the session or creating agents', async () => {
     const r = server as RunningServer;
     const { sessionId, recurring, oneShot } = await createSessionWithLiveTasks();
@@ -186,7 +247,7 @@ describe('session cron routes', () => {
 
     const resumeSpy = vi.spyOn(manager, 'resume');
     const createAgentSpy = vi.spyOn(AgentLifecycleService.prototype, 'create');
-    const trackSpy = vi.spyOn(r.core.accessor.get(ITelemetryService), 'track2');
+    const telemetry = captureCronDeletedTelemetry();
 
     const coldSnapshot = await listJobs(sessionId);
     expect(coldSnapshot).toEqual(liveSnapshot);
@@ -199,7 +260,7 @@ describe('session cron routes', () => {
 
     const deleted = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
     expect((deleted.json() as Envelope)).toMatchObject({ code: 0, data: { deleted: true } });
-    expect(trackSpy).toHaveBeenCalledExactlyOnceWith('cron_deleted', { task_id: oneShot.id });
+    expect(telemetry).toEqual([{ sessionId, task_id: oneShot.id }]);
     expect(getLiveSessionById(r.core.accessor, sessionId)).toBeUndefined();
     expect(resumeSpy).not.toHaveBeenCalled();
     expect(createAgentSpy).not.toHaveBeenCalled();
@@ -341,6 +402,39 @@ describe('session cron routes', () => {
     expect(getLiveSessionById(r.core.accessor, sessionId)).toBeUndefined();
     expect(resumeSpy).not.toHaveBeenCalled();
     expect(createAgentSpy).not.toHaveBeenCalled();
+  });
+
+  it('skips non-wire JSON lines before selecting cold wire metadata for version checks', async () => {
+    const r = server as RunningServer;
+    const { sessionId, recurring, oneShot } = await createSessionWithLiveTasks();
+    const summary = await r.core.accessor.get(ISessionIndex).get(sessionId);
+    const manager = r.core.accessor.get(ISessionManager);
+    await manager.close(sessionId);
+
+    const wirePath = join(home, 'sessions', summary!.workspaceId, sessionId, 'agents', MAIN_AGENT_ID, 'wire.jsonl');
+    const sourceWire = await readFile(wirePath, 'utf8');
+    const futureWire = `{}\n${sourceWire
+      .replace('"protocol_version":"1.5"', '"protocol_version":"9.9"')
+      .replace('"min_protocol_version":"1.5"', '"min_protocol_version":"9.9"')}`;
+    await writeFile(wirePath, futureWire, 'utf8');
+
+    const incompatibleGet = await inject({ method: 'GET', url: `/api/v1/sessions/${sessionId}/cron` });
+    expect((incompatibleGet.json() as Envelope).code).toBe(ErrorCode.WIRE_VERSION_TOO_LOW);
+    const incompatibleDelete = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
+    expect((incompatibleDelete.json() as Envelope).code).toBe(ErrorCode.WIRE_VERSION_TOO_LOW);
+    await expect(readFile(wirePath, 'utf8')).resolves.toBe(futureWire);
+
+    await writeFile(wirePath, `{}\n${sourceWire}`, 'utf8');
+    const listed = await listJobs(sessionId);
+    expect(listed.jobs.map((job) => job.id)).toEqual([recurring.id, oneShot.id]);
+
+    const deleted = await inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
+    expect((deleted.json() as Envelope)).toMatchObject({ code: 0, data: { deleted: true } });
+    expect((await listJobs(sessionId)).jobs.map((job) => job.id)).toEqual([recurring.id]);
+
+    const resumed = await resumeSessionById(r.core.accessor, sessionId);
+    const resumedMain = resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+    expect(resumedMain.accessor.get(IAgentCronService).list().map((task) => task.id)).toEqual([recurring.id]);
   });
 
   it('returns 40401 for missing sessions, 40001 for malformed job ids, and no longer exposes write/trigger routes', async () => {

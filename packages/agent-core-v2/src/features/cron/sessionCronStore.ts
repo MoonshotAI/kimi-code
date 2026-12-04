@@ -7,6 +7,7 @@ import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { getLiveSessionById } from '#/app/sessionManager/sessionLookup';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
+import type { CronDeletedEvent } from '#/app/telemetry/events';
 import { Error2, ErrorCodes } from '#/errors';
 import { CronAdd, CronCursor, CronDelete } from '#/features/cron/cronOps';
 import type { CronTask } from '#/features/cron/cronTask';
@@ -45,6 +46,7 @@ import {
   assertWireRecordsReaderVersion,
   createWireMetadataRecord,
   isWireMetadataRecord,
+  isWireRecord,
   type WireRecord,
 } from '#/wire/record';
 import { repairWireJournal } from '#/wire/repair';
@@ -79,14 +81,45 @@ function liveMainAgentOf(
     .handleOf(MAIN_AGENT_ID);
 }
 
-export async function settledLiveMainAgentOf(
+function withMainAgentSerialization<T>(
+  accessor: ServicesAccessor,
+  sessionId: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  const lifecycle = getLiveSessionById(accessor, sessionId)?.accessor.get(IAgentLifecycleService);
+  if (lifecycle?.withLifecycleSerialization !== undefined) {
+    return lifecycle.withLifecycleSerialization(MAIN_AGENT_ID, work);
+  }
+  return work();
+}
+
+export function settledLiveMainAgentOf(
   accessor: ServicesAccessor,
   sessionId: string,
 ): Promise<IAgentScopeHandle | undefined> {
   const session = getLiveSessionById(accessor, sessionId);
-  if (session === undefined) return undefined;
-  await session.accessor.get(IAgentLifecycleService).whenCreateSettled?.(MAIN_AGENT_ID);
-  return liveMainAgentOf(accessor, sessionId);
+  if (session === undefined) return Promise.resolve(undefined);
+  const lifecycle = session.accessor.get(IAgentLifecycleService);
+  if (lifecycle.withLifecycleSerialization !== undefined) {
+    return lifecycle.withLifecycleSerialization(MAIN_AGENT_ID, () =>
+      Promise.resolve(liveMainAgentOf(accessor, sessionId)),
+    );
+  }
+  return Promise.resolve(lifecycle.whenCreateSettled?.(MAIN_AGENT_ID)).then(() =>
+    liveMainAgentOf(accessor, sessionId),
+  );
+}
+
+function emitPanelDeleteTelemetry(
+  accessor: ServicesAccessor,
+  sessionId: string,
+  jobId: string,
+): void {
+  const base =
+    getLiveSessionById(accessor, sessionId)?.accessor.get(ITelemetryService) ??
+    accessor.get(ITelemetryService);
+  const properties: CronDeletedEvent = { task_id: jobId, agent_id: undefined };
+  base.withContext({ session_id: sessionId, agent_id: undefined }).track2(CRON_DELETED, properties);
 }
 
 function foldCronWireRecord(tasks: Map<string, CronTask>, record: WireRecord): void {
@@ -124,16 +157,17 @@ async function foldColdCronWireLog(
   const tasks = new Map<string, CronTask>();
   let first: WireRecord | undefined;
   let truncation: AppendLogTruncation | undefined;
-  for await (const record of appendLog.read<WireRecord>(scope, AGENT_WIRE_RECORD_KEY, {
+  for await (const candidate of appendLog.read<unknown>(scope, AGENT_WIRE_RECORD_KEY, {
     onTruncate: (info) => {
       truncation ??= info;
     },
   })) {
+    if (!isWireRecord(candidate)) continue;
     if (first === undefined) {
-      first = record;
-      assertWireRecordsReaderVersion([record]);
+      first = candidate;
+      assertWireRecordsReaderVersion([candidate]);
     }
-    foldCronWireRecord(tasks, record);
+    foldCronWireRecord(tasks, candidate);
   }
   return { first, tasks, truncation };
 }
@@ -150,16 +184,18 @@ export async function listSessionCronTasks(
   accessor: ServicesAccessor,
   sessionId: string,
 ): Promise<readonly CronTask[]> {
-  const cron = (await settledLiveMainAgentOf(accessor, sessionId))?.accessor.get(IAgentCronService);
-  if (cron !== undefined) return cron.list();
-  const summary = await accessor.get(ISessionIndex).get(sessionId);
-  if (summary === undefined) {
-    throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
-  }
-  return readColdCronTasks(
-    accessor.get(IAppendLogStore),
-    mainCronWireScopeOf(accessor, summary.workspaceId, sessionId),
-  );
+  return withMainAgentSerialization(accessor, sessionId, async () => {
+    const cron = liveMainAgentOf(accessor, sessionId)?.accessor.get(IAgentCronService);
+    if (cron !== undefined) return cron.list();
+    const summary = await accessor.get(ISessionIndex).get(sessionId);
+    if (summary === undefined) {
+      throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
+    }
+    return readColdCronTasks(
+      accessor.get(IAppendLogStore),
+      mainCronWireScopeOf(accessor, summary.workspaceId, sessionId),
+    );
+  });
 }
 
 export async function deleteSessionCronTask(
@@ -169,77 +205,80 @@ export async function deleteSessionCronTask(
 ): Promise<DeleteSessionCronTaskOutcome> {
   const manager = accessor.get(ISessionManager);
   await manager.whenResumeSettled(sessionId).catch(() => undefined);
-  return manager.withLifecycleSerialization(sessionId, async () => {
-    const agent = await settledLiveMainAgentOf(accessor, sessionId);
-    if (agent !== undefined) {
-      const cron = agent.accessor.get(IAgentCronService);
-      const removed = cron.removeTasks([jobId]);
-      if (removed.length === 0) return 'job_not_found';
-      cron.emitDeleted(jobId);
-      await agent.accessor.get(IEventDispatcher).flush();
-      return 'deleted';
-    }
+  return manager.withLifecycleSerialization(sessionId, () =>
+    withMainAgentSerialization(accessor, sessionId, async () => {
+      const agent = liveMainAgentOf(accessor, sessionId);
+      if (agent !== undefined) {
+        const cron = agent.accessor.get(IAgentCronService);
+        const removed = cron.removeTasks([jobId]);
+        if (removed.length === 0) return 'job_not_found';
+        emitPanelDeleteTelemetry(accessor, sessionId, jobId);
+        await agent.accessor.get(IEventDispatcher).flush();
+        return 'deleted';
+      }
 
-    const summary = await accessor.get(ISessionIndex).get(sessionId);
-    if (summary === undefined) {
-      throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
-    }
-    const scope = mainCronWireScopeOf(accessor, summary.workspaceId, sessionId);
-    const appendLog = accessor.get(IAppendLogStore);
-    const lease = accessor.get(ISessionLockService).lease(sessionId);
-    try {
-      const { first, tasks, truncation } = await foldColdCronWireLog(appendLog, scope);
-      if (first === undefined || !tasks.has(jobId)) return 'job_not_found';
-      const deletion = new CronDelete({ ids: [jobId] }).serialize();
-      if (first.type === 'metadata' && truncation === undefined) {
-        appendLog.append(scope, AGENT_WIRE_RECORD_KEY, deletion);
-        await appendLog.flushLog(scope, AGENT_WIRE_RECORD_KEY);
-      } else {
-        const newerWireVersion = isWireMetadataRecord(first) && isNewerWireVersion(first.protocol_version);
-        const records: WireRecord[] = first.type === 'metadata' ? [] : [createWireMetadataRecord()];
-        const migrations = isWireMetadataRecord(first)
-          ? resolveWireMigrations(first.protocol_version)
-          : [migrateV1_4ToV1_5];
-        for await (const record of appendLog.read<WireRecord>(scope, AGENT_WIRE_RECORD_KEY, { onTruncate: () => {} })) {
-          const migrated = migrateWireRecord(record, migrations);
-          records.push(
-            !newerWireVersion && migrated.type === 'metadata'
-              ? {
-                  ...migrated,
-                  protocol_version: WIRE_PROTOCOL_VERSION,
-                  min_protocol_version: WIRE_MIN_READER_VERSION,
-                }
-              : migrated,
-          );
-        }
-        records.push(deletion);
-        if (truncation !== undefined) {
-          const outcome = await repairWireJournal(
-            {
-              appendLog,
-              storage: accessor.get(IFileSystemStorageService),
-              log: accessor.get(ILogService),
-              telemetry: accessor.get(ITelemetryService),
-            },
-            scope,
-            AGENT_WIRE_RECORD_KEY,
-            records,
-            truncation,
-          );
-          if (outcome !== 'repaired') {
-            throw new StorageError(
-              StorageErrors.codes.STORAGE_IO_FAILED,
-              `failed to repair wire journal for session ${sessionId}`,
+      const summary = await accessor.get(ISessionIndex).get(sessionId);
+      if (summary === undefined) {
+        throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
+      }
+      const scope = mainCronWireScopeOf(accessor, summary.workspaceId, sessionId);
+      const appendLog = accessor.get(IAppendLogStore);
+      const lease = accessor.get(ISessionLockService).lease(sessionId);
+      try {
+        const { first, tasks, truncation } = await foldColdCronWireLog(appendLog, scope);
+        if (first === undefined || !tasks.has(jobId)) return 'job_not_found';
+        const deletion = new CronDelete({ ids: [jobId] }).serialize();
+        if (first.type === 'metadata' && truncation === undefined) {
+          appendLog.append(scope, AGENT_WIRE_RECORD_KEY, deletion);
+          await appendLog.flushLog(scope, AGENT_WIRE_RECORD_KEY);
+        } else {
+          const newerWireVersion = isWireMetadataRecord(first) && isNewerWireVersion(first.protocol_version);
+          const records: WireRecord[] = first.type === 'metadata' ? [] : [createWireMetadataRecord()];
+          const migrations = isWireMetadataRecord(first)
+            ? resolveWireMigrations(first.protocol_version)
+            : [migrateV1_4ToV1_5];
+          for await (const candidate of appendLog.read<unknown>(scope, AGENT_WIRE_RECORD_KEY, { onTruncate: () => {} })) {
+            if (!isWireRecord(candidate)) continue;
+            const migrated = migrateWireRecord(candidate, migrations);
+            records.push(
+              !newerWireVersion && migrated.type === 'metadata'
+                ? {
+                    ...migrated,
+                    protocol_version: WIRE_PROTOCOL_VERSION,
+                    min_protocol_version: WIRE_MIN_READER_VERSION,
+                  }
+                : migrated,
             );
           }
-        } else {
-          await appendLog.rewrite(scope, AGENT_WIRE_RECORD_KEY, records);
+          records.push(deletion);
+          if (truncation !== undefined) {
+            const outcome = await repairWireJournal(
+              {
+                appendLog,
+                storage: accessor.get(IFileSystemStorageService),
+                log: accessor.get(ILogService),
+                telemetry: accessor.get(ITelemetryService),
+              },
+              scope,
+              AGENT_WIRE_RECORD_KEY,
+              records,
+              truncation,
+            );
+            if (outcome !== 'repaired') {
+              throw new StorageError(
+                StorageErrors.codes.STORAGE_IO_FAILED,
+                `failed to repair wire journal for session ${sessionId}`,
+              );
+            }
+          } else {
+            await appendLog.rewrite(scope, AGENT_WIRE_RECORD_KEY, records);
+          }
         }
+        emitPanelDeleteTelemetry(accessor, sessionId, jobId);
+        return 'deleted';
+      } finally {
+        lease.release();
       }
-      accessor.get(ITelemetryService).track2(CRON_DELETED, { task_id: jobId });
-      return 'deleted';
-    } finally {
-      lease.release();
-    }
-  });
+    }),
+  );
 }

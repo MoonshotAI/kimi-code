@@ -89,6 +89,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
   declare readonly _serviceBrand: undefined;
   private readonly roster = new Map<string, ManagedAgent>();
   private readonly creating = new Map<string, Promise<AgentContext>>();
+  private readonly lifecycleChains = new Map<string, Promise<void>>();
   private readonly removing = new Map<ManagedAgent, Promise<void>>();
   private readonly cancelledAgentIds = new Set<string>();
   private nextLifecycleGeneration = 0;
@@ -148,14 +149,43 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     });
   }
 
-  async create(opts: CreateAgentOptions = {}): Promise<AgentContext> {
+  create(opts: CreateAgentOptions = {}): Promise<AgentContext> {
     if (opts.agentId !== undefined) {
-      const inflight = this.creating.get(opts.agentId);
+      const agentId = opts.agentId;
+      const inflight = this.creating.get(agentId);
       if (inflight !== undefined) return inflight;
-      const existing = this.roster.get(opts.agentId);
-      if (existing !== undefined && !existing.closing) return existing.context;
+      const existing = this.roster.get(agentId);
+      if (existing !== undefined && !existing.closing) return Promise.resolve(existing.context);
+      return this.serializeLifecycle(agentId, () => this.createKnownId(agentId, opts));
     }
-    const agentId = opts.agentId ?? (await this.nextAvailableAgentId());
+    return this.nextAvailableAgentId().then((agentId) =>
+      this.serializeLifecycle(agentId, () => this.createKnownId(agentId, opts)),
+    );
+  }
+
+  withLifecycleSerialization<T>(agentId: string, work: () => Promise<T>): Promise<T> {
+    return this.serializeLifecycle(agentId, work);
+  }
+
+  private serializeLifecycle<T>(agentId: string, work: () => Promise<T>): Promise<T> {
+    const prev = this.lifecycleChains.get(agentId);
+    const run = prev === undefined ? work() : prev.then(work, work);
+    const next = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.lifecycleChains.set(agentId, next);
+    void next.finally(() => {
+      if (this.lifecycleChains.get(agentId) === next) this.lifecycleChains.delete(agentId);
+    });
+    return run;
+  }
+
+  private async createKnownId(agentId: string, opts: CreateAgentOptions): Promise<AgentContext> {
+    const inflight = this.creating.get(agentId);
+    if (inflight !== undefined) return inflight;
+    const existing = this.roster.get(agentId);
+    if (existing !== undefined && !existing.closing) return existing.context;
     const promise = this.doCreate(agentId, opts);
     this.creating.set(agentId, promise);
     try {
