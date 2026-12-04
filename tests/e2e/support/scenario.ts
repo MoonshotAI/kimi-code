@@ -219,7 +219,7 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-function promptCheck(verb: 'send' | 'queue' | 'steer' | 'openSession' | 'btw'): (text: string) => void {
+function promptCheck(verb: 'send' | 'sendMention' | 'queue' | 'steer' | 'openSession' | 'btw'): (text: string) => void {
   return (text) => {
     if (!/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable text without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -297,6 +297,13 @@ function assertApprovalExpectation(expectation: ApprovalExpectation): void {
   }
 }
 
+function assertMention(text: string, path: string): void {
+  promptCheck('sendMention')(text);
+  if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
+    throw new Error(`sendMention() takes a file as a normalized path relative to the workspace, without spaces, like "src/a.ts", got ${JSON.stringify(path)}`);
+  }
+}
+
 function assertWorkspaceDirectory(path: string): void {
   if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path) {
     throw new Error(`addDir() takes a directory as a normalized path relative to the workspace, without spaces, like "docs", got ${JSON.stringify(path)}`);
@@ -308,6 +315,7 @@ function assertWorkspaceDirectory(path: string): void {
 
 const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => void } = {
   send: promptCheck('send'),
+  sendMention: assertMention,
   queue: promptCheck('queue'),
   steer: promptCheck('steer'),
   expectTool: assertToolExpectation,
@@ -553,7 +561,7 @@ class ScenarioSession {
       this.conversation.title ??= prompt;
       this.conversation.lastPrompt = prompt;
     }
-    if (verb === 'undo') this.conversation.lastPrompt = undefined;
+    if (verb === 'undo' || verb === 'sendMention') this.conversation.lastPrompt = undefined;
     if (verb === 'newSession' || verb === 'addWorkspace') {
       this.conversation = {};
       this.conversations.push(this.conversation);

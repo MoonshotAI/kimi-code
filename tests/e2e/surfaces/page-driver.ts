@@ -75,6 +75,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().send(text);
   }
 
+  sendMention(text: string, path: string): Promise<void> {
+    return this.window().sendMention(text, path);
+  }
+
   queue(text: string): Promise<void> {
     return this.window().queue(text);
   }

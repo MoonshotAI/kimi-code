@@ -30,6 +30,10 @@ import {
   type ToolStatus,
 } from '../support/verbs';
 
+function literalPattern(text: string): string {
+  return text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+}
+
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
 const TOOL_LABELS: Readonly<Record<Exclude<ToolName, 'AskUserQuestion'>, string>> = { Read: 'Read', Edit: 'Edit', Write: 'Write', Bash: 'Run', WaitFor: 'Wait' };
 const WAIT_SHOWS: { readonly [O in WaitOutcome | 'running']: RegExp } = {
@@ -248,6 +252,51 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.press('send()', 'the message input', this.composer());
     await this.page.keyboard.type(text);
     await this.enter(text, before);
+    this.steered = [];
+  }
+
+  async sendMention(text: string, path: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`sendMention() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('sendMention()');
+    const before = await this.conversationSize();
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+    await this.press('sendMention()', 'the message input', this.composer());
+    await this.page.keyboard.type(`${text} @${name}`);
+    const menu = this.page.getByRole('listbox');
+    const option = menu.getByRole('option', { name: new RegExp(`^${literalPattern(name)}${folder === '' ? '' : `\\s+${literalPattern(folder)}`}\\s*$`) });
+    try {
+      await option.waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    } catch (cause) {
+      const offered = await menu.getByRole('option').allTextContents();
+      throw new Error(`sendMention() found no ${JSON.stringify(path)} to mention: the mention menu offered ${JSON.stringify(offered)}.\n${await this.describe()}`, { cause });
+    }
+    const offered = await menu.getByRole('option').count();
+    const selected = menu.getByRole('option', { selected: true });
+    for (let presses = 0; (await option.getAttribute('aria-selected')) !== 'true'; presses += 1) {
+      if (presses >= offered) throw new Error(`sendMention() could not move the selection of the mention menu to ${JSON.stringify(path)}.\n${await this.describe()}`);
+      const current = await selected.textContent();
+      await this.page.keyboard.press('ArrowDown');
+      await this.wait('the mention menu to move its selection', async () => ((await selected.textContent()) === current ? undefined : true));
+    }
+    await this.page.keyboard.press('Enter');
+    await menu.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+    const held = await this.composerText();
+    if (held.includes('@') || !held.startsWith(`${text} `) || !held.includes(name)) {
+      throw new Error(`sendMention() picked ${JSON.stringify(path)}, but the message input holds ${JSON.stringify(held)} instead of the prompt and a tag for the file.\n${await this.describe()}`);
+    }
+    const send = this.page.getByRole('button', { name: SEND, exact: true, disabled: false });
+    await this.wait('the Send button to become enabled', async () => (await send.isVisible()) || undefined);
+    await this.page.keyboard.press('Enter');
+    this.recalled = undefined;
+    const sent = this.conversation()
+      .locator(`xpath=./*[@role="listitem" and number(@aria-posinset) > ${before}]`)
+      .filter({ hasNot: this.page.locator(LIST) })
+      .filter({ hasText: text })
+      .filter({ has: this.page.getByRole('button', { name, exact: true }) });
+    await this.wait(`the user message ${JSON.stringify(text)} with a tag for ${JSON.stringify(path)} to appear in the conversation`, async () => ((await sent.count()) > 0 ? true : undefined));
     this.steered = [];
   }
 

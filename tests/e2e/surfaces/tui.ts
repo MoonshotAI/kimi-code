@@ -474,6 +474,24 @@ function composerText(screen: Screen): string | undefined {
     .trimEnd();
 }
 
+interface Suggestion {
+  readonly label: string;
+  readonly selected: boolean;
+}
+
+function suggestionsBelowInput(screen: Screen): readonly Suggestion[] {
+  const lines = screen.viewport.map((row) => row.trim());
+  const top = lines.findLastIndex((line, index) => EDITOR_TOP.test(line) && lines[index + 1]?.startsWith(EDITOR_PROMPT) === true);
+  const bottom = lines.findIndex((line, index) => index > top && EDITOR_BOTTOM.test(line));
+  if (top < 0 || bottom < 0) return [];
+  return lines.slice(bottom + 1).flatMap((line) => {
+    const row = line.replace(/^│/, '').replace(/│$/, '').trim();
+    const selected = row.startsWith('→ ');
+    const label = (selected ? row.slice(2) : row).split(/\s{2,}/)[0]?.trim() ?? '';
+    return label === '' ? [] : [{ label, selected }];
+  });
+}
+
 function showsAddDirChoice(screen: Screen, path: string): boolean {
   const lines = screen.viewport.map((row) => row.trim());
   const title = lines.lastIndexOf(`${ADD_DIR_TITLE}${path}`);
@@ -1614,6 +1632,57 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.assertEmptyInput('send()', screen);
     this.write(paste(text));
     await this.enter(text, screen);
+    this.steered = [];
+  }
+
+  async sendMention(text: string, path: string): Promise<void> {
+    const screen = await this.readPainted();
+    if (!this.turnOver(screen)) {
+      throw this.failure('sendMention() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
+    }
+    this.assertEmptyInput('sendMention()', screen);
+    const name = path.split('/').at(-1) ?? path;
+    this.write(paste(`${text} `));
+    let typed = `${text} `;
+    for (const key of `@${name}`) {
+      typed += key;
+      this.write(key);
+      await this.wait(`the input box to echo ${JSON.stringify(key)}`, (current) => (composerText(current) === typed ? true : undefined));
+    }
+    let offered: readonly Suggestion[] = [];
+    const listed = async (): Promise<Suggestion | undefined> => {
+      offered = suggestionsBelowInput(await this.read());
+      return offered.some((suggestion) => suggestion.label === name) ? offered.find((suggestion) => suggestion.selected) : undefined;
+    };
+    const notOffered = async (): Promise<Error> =>
+      this.failure(`sendMention() found no ${JSON.stringify(path)} to mention: the completion menu for @${name} offered ${JSON.stringify(offered.map((suggestion) => suggestion.label))}.`, await this.read());
+    let selected: Suggestion;
+    try {
+      selected = await until(`the completion menu to offer ${JSON.stringify(name)}`, listed, { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw await notOffered();
+    }
+    if (offered.filter((suggestion) => suggestion.label === name).length > 1) {
+      throw this.failure(`sendMention() cannot tell ${JSON.stringify(path)} apart: the completion menu lists files by name and offers more than one ${JSON.stringify(name)}; give the file a name of its own.`, await this.read());
+    }
+    for (let moves = 0; selected.label !== name; moves += 1) {
+      if (moves >= offered.length) throw await notOffered();
+      const before: string = selected.label;
+      this.write(KEYS.down);
+      selected = await this.wait('the completion menu to move to the next file', (current): Suggestion | undefined => {
+        const now = suggestionsBelowInput(current).find((suggestion) => suggestion.selected);
+        return now !== undefined && now.label !== before ? now : undefined;
+      });
+    }
+    this.write('\t');
+    const completed = `${text} @${path}`;
+    const accepted = await this.wait('the completion menu to close', (current) => (suggestionsBelowInput(current).some((suggestion) => suggestion.selected) ? undefined : current));
+    const held = composerText(accepted);
+    if (held !== completed) {
+      throw this.failure(`sendMention() accepted ${JSON.stringify(name)} from the completion menu, but the input box holds ${JSON.stringify(held)} instead of ${JSON.stringify(completed)}.`, accepted);
+    }
+    await this.enter(completed, screen);
     this.steered = [];
   }
 

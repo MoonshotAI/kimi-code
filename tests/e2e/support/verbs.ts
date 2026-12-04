@@ -85,6 +85,7 @@ const ONLY_DESKTOP_HAS_A_BROWSER = 'Only the Desktop app has a built-in browser 
 
 export const VERBS = {
   send: { on: SURFACES, checksInterface: false },
+  sendMention: { on: SURFACES, checksInterface: false },
   queue: { on: ['tui', 'desktop', 'web'], absentBecause: ONE_PROMPT_AT_A_TIME_OVER_ACP, checksInterface: false },
   steer: { on: ['tui', 'desktop', 'web'], absentBecause: ONE_PROMPT_AT_A_TIME_OVER_ACP, checksInterface: false },
   steerQueued: { on: ['tui', 'desktop', 'web'], absentBecause: ONE_PROMPT_AT_A_TIME_OVER_ACP, checksInterface: false },
@@ -344,6 +345,7 @@ export const PERMISSION_MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
 
 interface VerbSignatures {
   send(text: string): Promise<void>;
+  sendMention(text: string, path: string): Promise<void>;
   queue(text: string): Promise<void>;
   steer(text: string): Promise<void>;
   steerQueued(): Promise<void>;

@@ -37,6 +37,7 @@ function toolCheck(expectation: ToolExpectation): string {
 
 export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Actions[Name]>) => string } = {
   send: (text) => `用户发送${quote(text)}`,
+  sendMention: (text, path) => `用户发送${quote(text)}，用 @ 提到${quote(path)}`,
   queue: (text) => `用户趁回合还在进行，把${quote(text)}排进队列`,
   steer: (text) => `用户趁回合还在进行，插话${quote(text)}`,
   steerQueued: () => '用户把排队的那条消息改成插进当前回合（Ctrl+S）',

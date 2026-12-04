@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { open, readFile, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, normalize, relative, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import {
   client,
@@ -10,6 +11,7 @@ import {
   RequestError,
   type AnyMessage,
   type ClientConnection,
+  type ContentBlock,
   type CreateTerminalRequest,
   type JsonRpcId,
   type McpServer,
@@ -434,16 +436,32 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     return [...userTextsOf(updates).map((text) => `user: ${text}`), ...this.prompts.map((text) => `user: ${text}`), ...repliesOf(updates).map((text) => `assistant: ${text}`)];
   }
 
-  async send(text: string): Promise<void> {
-    if (!this.turnOver() || this.permissions.length > 0) {
-      throw new Error(`send() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
+  send(text: string): Promise<void> {
+    return this.prompt('send()', text, [{ type: 'text', text }]);
+  }
+
+  sendMention(text: string, path: string): Promise<void> {
+    const file = join(this.home.workspace, ...path.split('/'));
+    if (!existsSync(file)) {
+      throw new Error(`sendMention() found no ${JSON.stringify(path)} to mention: the workspace has no such file, so the editor would not offer it.\n${this.describe()}`);
     }
-    const turn: Turn = { prompt: text, updates: this.updates.length, timeline: this.timeline.length, stopReason: undefined, rejection: undefined, done: false };
+    const name = path.split('/').at(-1) ?? path;
+    return this.prompt('sendMention()', `${text} @${path}`, [
+      { type: 'text', text: `${text} ` },
+      { type: 'resource_link', uri: pathToFileURL(file).href, name },
+    ]);
+  }
+
+  private async prompt(verb: string, shown: string, prompt: ContentBlock[]): Promise<void> {
+    if (!this.turnOver() || this.permissions.length > 0) {
+      throw new Error(`${verb} needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
+    }
+    const turn: Turn = { prompt: shown, updates: this.updates.length, timeline: this.timeline.length, stopReason: undefined, rejection: undefined, done: false };
     this.turn = turn;
     this.restored = false;
-    this.prompts.push(text);
+    this.prompts.push(shown);
     const sent = this.sentPrompts;
-    void this.connection.agent.request(methods.agent.session.prompt, { sessionId: this.sessionId, prompt: [{ type: 'text', text }] }).then(
+    void this.connection.agent.request(methods.agent.session.prompt, { sessionId: this.sessionId, prompt }).then(
       (response) => {
         turn.stopReason = response.stopReason;
         turn.done = true;
