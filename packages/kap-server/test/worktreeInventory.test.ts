@@ -1335,6 +1335,97 @@ describe('server-v2 worktree inventory', () => {
     );
   });
 
+  it('skips filesystem and git scans for hidden workspaces and sessions before caching', async () => {
+    const { workspaceId } = await project('visibility-prefilter');
+    const visible = await settledWorktree(workspaceId);
+    const visiblePath = visible.worktree!.path!;
+    const cliRoot = await createRepo('visibility-prefilter-cli');
+    const cliWorktree = join(fixture.scratch, 'visibility-prefilter-cli-wt');
+    gitOutput(cliRoot, 'worktree', 'add', '-q', '-b', 'cli-hidden', cliWorktree);
+    const cliProject = await fixture.server.core.accessor
+      .get(IProjectService)
+      .create({ root: cliRoot, name: 'visibility-prefilter-cli', clientKind: 'cli' });
+    const hiddenSession = await fixture.server.core.accessor.get(ISessionManager).create({
+      workspaceId: cliProject.id,
+      workDir: cliWorktree,
+      clientKind: 'cli',
+    });
+
+    await listWorktrees('?refresh=sizes');
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const listSpy = vi.spyOn(service, 'list');
+    const lstatSpy = vi.spyOn(hostFs, 'lstat');
+    const inventoryProto = WorktreeInventory.prototype as unknown as {
+      buildSessionSnapshot(filter?: {
+        clientKind?: string;
+        visibleWorkspaceIds?: ReadonlySet<string>;
+      }): Promise<{ byDir: ReadonlyMap<string, readonly { id: string }[]> }>;
+    };
+    const originalBuild = inventoryProto.buildSessionSnapshot;
+    const desktopSnapshotIds: string[] = [];
+    const buildSpy = vi.spyOn(inventoryProto, 'buildSessionSnapshot').mockImplementation(async function (
+      this: WorktreeInventory,
+      filter,
+    ) {
+      const snapshot = await originalBuild.call(this, filter);
+      if (filter?.clientKind === 'desktop') {
+        desktopSnapshotIds.push(...[...snapshot.byDir.values()].flat().map((entry) => entry.id));
+      }
+      return snapshot;
+    });
+    onTestFinished(() => {
+      buildSpy.mockRestore();
+      lstatSpy.mockRestore();
+      listSpy.mockRestore();
+    });
+
+    const base = `http://127.0.0.1:${fixture.server.port}`;
+    const desktopHeaders = { 'x-kimi-caller-client-kind': 'desktop' };
+    const touchesHidden = () =>
+      listSpy.mock.calls.some(([cwd]) => cwd === cliRoot || cwd === cliWorktree) ||
+      lstatSpy.mock.calls.some(
+        ([target]) => target.startsWith(cliRoot) || target.startsWith(cliWorktree),
+      );
+    const listForDesktop = async () => {
+      const response = (await (
+        await authedFetch(fixture.server, base, '/api/v1/worktrees', { headers: desktopHeaders })
+      ).json()) as Envelope<{ items: WorktreeWire[] }>;
+      expect(response.code).toBe(0);
+      return response.data.items;
+    };
+
+    const first = await listForDesktop();
+    const second = await listForDesktop();
+    for (const items of [first, second]) {
+      expect(items.some((item) => item.repo_root === cliRoot)).toBe(false);
+      expect(items.find((item) => item.path === visiblePath)?.sessions.map((s) => s.id)).toEqual([visible.id]);
+    }
+    expect(touchesHidden()).toBe(false);
+    expect(desktopSnapshotIds).toContain(visible.id);
+    expect(desktopSnapshotIds).not.toContain(hiddenSession.id);
+
+    listSpy.mockClear();
+    lstatSpy.mockClear();
+    const inspected = (await (
+      await authedFetch(fixture.server, base, '/api/v1/worktrees:inspect', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...desktopHeaders },
+        body: JSON.stringify({ paths: [cliWorktree, visiblePath] }),
+      })
+    ).json()) as Envelope<{ items: { path: string }[]; errors: Record<string, { code: number }> }>;
+    expect(inspected.code).toBe(0);
+    expect(inspected.data.items.map((item) => item.path)).toEqual([visiblePath]);
+    expect(inspected.data.errors[cliWorktree]?.code).toBe(ErrorCode.WORKTREE_NOT_FOUND);
+    expect(touchesHidden()).toBe(false);
+
+    const all = await listWorktrees('?refresh=sizes');
+    expect(all.items.find((item) => item.path === cliWorktree)?.sessions.map((s) => s.id)).toEqual([
+      hiddenSession.id,
+    ]);
+  });
+
   it('remaps cached worktrees of a shared repository to a visible workspace', async () => {
     const root = await createRepo('remap-shared');
     const projects = fixture.server.core.accessor.get(IProjectService);

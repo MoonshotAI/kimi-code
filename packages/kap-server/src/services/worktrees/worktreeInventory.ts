@@ -62,7 +62,6 @@ interface KnownWorktree {
   readonly origin: Worktree['origin'];
   readonly workspace?: Project;
   readonly exists: boolean;
-  readonly sourceRoots: readonly string[];
 }
 
 interface SessionsByDirectory {
@@ -99,8 +98,6 @@ interface IndexedSession {
   readonly title: string;
   readonly archived: boolean;
   readonly settingUp: boolean;
-  readonly workspaceId: string;
-  readonly visibility?: readonly VisibilityClientKind[];
 }
 
 interface SessionIndexSnapshot {
@@ -110,6 +107,7 @@ interface SessionIndexSnapshot {
 const IN_USE_OUTPUT = /resource busy|being used by another process|permission denied|directory not empty/i;
 const DU_TIMEOUT_MS = 10 * 60_000;
 const INVENTORY_CACHE_TTL_MS = 2_000;
+const MAX_VISIBILITY_CACHES = 8;
 const REALPATH_CONCURRENCY = 16;
 const WALK_YIELD_INTERVAL = 256;
 const LISTING_MARKER_ATTEMPTS = 3;
@@ -170,6 +168,36 @@ function projectRegistryStamp(roots: ReadonlyMap<string, Project>): string {
   return JSON.stringify(entries.toSorted((a, b) => a[0].localeCompare(b[0]) || a[2].localeCompare(b[2])));
 }
 
+function workspaceFilterKey(filter?: WorktreeVisibilityFilter): string {
+  const ids = filter?.visibleWorkspaceIds;
+  return ids === undefined ? '*' : [...ids].toSorted().join('\0');
+}
+
+function sessionFilterKey(filter?: WorktreeVisibilityFilter): string {
+  if (filter === undefined) return '*';
+  return `${filter.clientKind ?? '*'}:${workspaceFilterKey(filter)}`;
+}
+
+function sessionVisibleToFilter(
+  summary: { readonly workspaceId: string; readonly visibility?: readonly VisibilityClientKind[] },
+  filter?: WorktreeVisibilityFilter,
+): boolean {
+  return (
+    filter === undefined ||
+    (isVisibleToClient(summary.visibility, filter.clientKind) &&
+      (filter.visibleWorkspaceIds === undefined || filter.visibleWorkspaceIds.has(summary.workspaceId)))
+  );
+}
+
+function pruneVisibilityCaches<T extends { readonly expiresAt: number }>(
+  caches: Map<string, T>,
+  now: number,
+): void {
+  for (const [key, entry] of caches) {
+    if (entry.expiresAt <= now || caches.size >= MAX_VISIBILITY_CACHES) caches.delete(key);
+  }
+}
+
 async function walkSize(directory: string, signal?: AbortSignal): Promise<number> {
   const isAborted = (): boolean => signal?.aborted === true;
   let total = 0;
@@ -218,10 +246,13 @@ export class WorktreeInventory {
   private closed = false;
   private readonly removing = new Set<string>();
   private readonly repoListings = new Map<string, CachedRepo>();
-  private knownCache: (KnownSnapshot & { readonly expiresAt: number }) | undefined;
-  private knownFlight: Promise<readonly KnownWorktree[]> | undefined;
-  private sessionCache: { readonly expiresAt: number; readonly value: SessionIndexSnapshot } | undefined;
-  private sessionFlight: Promise<SessionIndexSnapshot> | undefined;
+  private readonly knownCaches = new Map<string, KnownSnapshot & { readonly expiresAt: number }>();
+  private readonly knownFlights = new Map<string, Promise<readonly KnownWorktree[]>>();
+  private readonly sessionCaches = new Map<
+    string,
+    { readonly expiresAt: number; readonly value: SessionIndexSnapshot }
+  >();
+  private readonly sessionFlights = new Map<string, Promise<SessionIndexSnapshot>>();
   private readonly sessionSubscription: IDisposable;
 
   constructor(
@@ -238,13 +269,13 @@ export class WorktreeInventory {
   }
 
   invalidateSessions(): void {
-    this.sessionCache = undefined;
-    this.sessionFlight = undefined;
+    this.sessionCaches.clear();
+    this.sessionFlights.clear();
   }
 
   invalidate(): void {
-    this.knownCache = undefined;
-    this.knownFlight = undefined;
+    this.knownCaches.clear();
+    this.knownFlights.clear();
     this.repoListings.clear();
     this.invalidateSessions();
   }
@@ -424,56 +455,42 @@ export class WorktreeInventory {
   }
 
   private async known(force = false, filter?: WorktreeVisibilityFilter): Promise<readonly KnownWorktree[]> {
-    const all = await this.knownAll(force);
-    if (filter?.visibleWorkspaceIds === undefined) return all;
-    const visibleRoots = await this.projectRoots(filter);
-    const visible: KnownWorktree[] = [];
-    for (const worktree of all) {
-      const workspace = worktree.sourceRoots
-        .map((root) => visibleRoots.get(root))
-        .find((project) => project !== undefined);
-      if (workspace === undefined) continue;
-      visible.push(
-        worktree.workspace === undefined || worktree.workspace === workspace
-          ? worktree
-          : { ...worktree, workspace },
-      );
-    }
-    return visible;
-  }
-
-  private async knownAll(force = false): Promise<readonly KnownWorktree[]> {
-    const cached = this.knownCache;
+    const key = workspaceFilterKey(filter);
+    const cached = this.knownCaches.get(key);
     if (!force && cached !== undefined && cached.expiresAt > Date.now()) {
       const [registryChanged, reposChanged, unresolvedChanged] = await Promise.all([
-        this.projectRoots().then((roots) => projectRegistryStamp(roots) !== cached.registryStamp),
+        this.projectRoots(filter).then((roots) => projectRegistryStamp(roots) !== cached.registryStamp),
         this.cachedReposChanged(cached.repos),
         this.unresolvedRootsChanged(cached.unresolvedRoots),
       ]);
-      if (!registryChanged && !reposChanged && !unresolvedChanged && this.knownCache === cached) {
+      if (!registryChanged && !reposChanged && !unresolvedChanged && this.knownCaches.get(key) === cached) {
         return cached.value;
       }
     }
-    if (force && this.knownFlight !== undefined) {
-      await this.knownFlight.catch(() => undefined);
+    const pending = this.knownFlights.get(key);
+    if (force && pending !== undefined) {
+      await pending.catch(() => undefined);
     }
-    if (this.knownFlight !== undefined) return this.knownFlight;
-    const flight = this.scanKnown()
+    const inFlight = this.knownFlights.get(key);
+    if (inFlight !== undefined) return inFlight;
+    const flight = this.projectRoots(filter)
+      .then((roots) => this.scanKnown(roots))
       .then((snapshot) => {
-        if (this.knownFlight === flight) {
-          this.knownCache = { expiresAt: Date.now() + INVENTORY_CACHE_TTL_MS, ...snapshot };
+        if (this.knownFlights.get(key) === flight) {
+          const now = Date.now();
+          pruneVisibilityCaches(this.knownCaches, now);
+          this.knownCaches.set(key, { expiresAt: now + INVENTORY_CACHE_TTL_MS, ...snapshot });
         }
         return snapshot.value;
       })
       .finally(() => {
-        if (this.knownFlight === flight) this.knownFlight = undefined;
+        if (this.knownFlights.get(key) === flight) this.knownFlights.delete(key);
       });
-    this.knownFlight = flight;
+    this.knownFlights.set(key, flight);
     return flight;
   }
 
-  private async scanKnown(): Promise<KnownSnapshot> {
-    const projectByRoot = await this.projectRoots();
+  private async scanKnown(projectByRoot: ReadonlyMap<string, Project>): Promise<KnownSnapshot> {
     const roots = [...projectByRoot.keys()];
     const refs = await mapConcurrent(roots, REALPATH_CONCURRENCY, (root) => this.resolveRepo(root));
     const uniqueRepos = new Map<string, RepoRef>();
@@ -529,15 +546,17 @@ export class WorktreeInventory {
     const found = new Map<string, KnownWorktree>();
     for (const [index, { listing, worktree, sourceRoots }] of flat.entries()) {
       const key = keys[index]!;
+      const workspace =
+        projectByRoot.get(listing.repoRoot) ??
+        sourceRoots.map((root) => projectByRoot.get(root)).find((project) => project !== undefined);
       found.set(key, {
         path: worktree.path,
         key,
         repoRoot: listing.repoRoot,
         branch: worktree.branch,
         origin: worktree.managed ? 'product' : 'external',
-        workspace: projectByRoot.get(listing.repoRoot),
+        workspace,
         exists: present[index]!,
-        sourceRoots,
       });
     }
     return {
@@ -560,32 +579,40 @@ export class WorktreeInventory {
     return found;
   }
 
-  private async sessionSnapshot(force = false): Promise<SessionIndexSnapshot> {
+  private async sessionSnapshot(force = false, filter?: WorktreeVisibilityFilter): Promise<SessionIndexSnapshot> {
+    const key = sessionFilterKey(filter);
     const now = Date.now();
-    if (!force && this.sessionCache !== undefined && this.sessionCache.expiresAt > now) {
-      return this.sessionCache.value;
+    const cached = this.sessionCaches.get(key);
+    if (!force && cached !== undefined && cached.expiresAt > now) {
+      return cached.value;
     }
-    if (force && this.sessionFlight !== undefined) {
-      await this.sessionFlight.catch(() => undefined);
+    const pending = this.sessionFlights.get(key);
+    if (force && pending !== undefined) {
+      await pending.catch(() => undefined);
     }
-    if (this.sessionFlight !== undefined) return this.sessionFlight;
-    const flight = this.buildSessionSnapshot()
+    const inFlight = this.sessionFlights.get(key);
+    if (inFlight !== undefined) return inFlight;
+    const flight = this.buildSessionSnapshot(filter)
       .then((value) => {
-        if (this.sessionFlight === flight) {
-          this.sessionCache = { expiresAt: Date.now() + INVENTORY_CACHE_TTL_MS, value };
+        if (this.sessionFlights.get(key) === flight) {
+          const finishedAt = Date.now();
+          pruneVisibilityCaches(this.sessionCaches, finishedAt);
+          this.sessionCaches.set(key, { expiresAt: finishedAt + INVENTORY_CACHE_TTL_MS, value });
         }
         return value;
       })
       .finally(() => {
-        if (this.sessionFlight === flight) this.sessionFlight = undefined;
+        if (this.sessionFlights.get(key) === flight) this.sessionFlights.delete(key);
       });
-    this.sessionFlight = flight;
+    this.sessionFlights.set(key, flight);
     return flight;
   }
 
-  private async buildSessionSnapshot(): Promise<SessionIndexSnapshot> {
+  private async buildSessionSnapshot(filter?: WorktreeVisibilityFilter): Promise<SessionIndexSnapshot> {
     const page = await this.core.accessor.get(ISessionIndex).listRecent({ includeArchived: true });
-    const summaries = page.items.filter((summary) => summary.cwd !== undefined);
+    const summaries = page.items.filter(
+      (summary) => summary.cwd !== undefined && sessionVisibleToFilter(summary, filter),
+    );
     const uniqueCwds = [...new Set(summaries.map((summary) => summary.cwd!))];
     const resolved = await mapConcurrent(uniqueCwds, REALPATH_CONCURRENCY, (cwd) => canonical(cwd));
     const canonicalByCwd = new Map(uniqueCwds.map((cwd, index) => [cwd, resolved[index]!]));
@@ -597,8 +624,6 @@ export class WorktreeInventory {
         title: summary.title ?? '',
         archived: summary.archived,
         settingUp: storedSessionWorktree(summary.custom)?.setup.status === 'running',
-        workspaceId: summary.workspaceId,
-        visibility: summary.visibility,
       };
       for (let dir = key; ; dir = dirname(dir)) {
         const bucket = byDir.get(dir);
@@ -611,22 +636,15 @@ export class WorktreeInventory {
   }
 
   private async sessionsByDirectory(force = false, filter?: WorktreeVisibilityFilter): Promise<SessionsByDirectory> {
-    const snapshot = await this.sessionSnapshot(force);
+    const snapshot = await this.sessionSnapshot(force, filter);
     return {
       under: (directory) =>
-        (snapshot.byDir.get(directory) ?? [])
-          .filter(
-            (entry) =>
-              filter === undefined ||
-              (isVisibleToClient(entry.visibility, filter.clientKind) &&
-                (filter.visibleWorkspaceIds === undefined || filter.visibleWorkspaceIds.has(entry.workspaceId))),
-          )
-          .map((entry) => ({
-            id: entry.id,
-            title: entry.title,
-            archived: entry.archived,
-            busy: entry.settingUp || sessionActive(this.core, entry.id),
-          })),
+        (snapshot.byDir.get(directory) ?? []).map((entry) => ({
+          id: entry.id,
+          title: entry.title,
+          archived: entry.archived,
+          busy: entry.settingUp || sessionActive(this.core, entry.id),
+        })),
     };
   }
 
@@ -723,7 +741,10 @@ export class WorktreeInventory {
   }
 
   async inspect(paths: readonly string[], filter?: WorktreeVisibilityFilter): Promise<InspectWorktreesResponse> {
-    const [known, sessions] = await Promise.all([this.known(true), this.sessionsByDirectory(true, filter)]);
+    const [known, sessions] = await Promise.all([
+      this.known(true, filter),
+      this.sessionsByDirectory(true, filter),
+    ]);
     const byKey = new Map(known.map((worktree) => [worktree.key, worktree]));
     const items: InspectWorktreesResponse['items'] = [];
     const errors: InspectWorktreesResponse['errors'] = {};
