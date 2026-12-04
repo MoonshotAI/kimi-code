@@ -792,9 +792,11 @@ export class WorktreeInventory {
     this.sizeAborts.set(key, controller);
     const run: Promise<void> = directorySize(path, signal)
       .then(async (bytes) => {
-        if (!signal.aborted && (await isDirectory(path)) && !signal.aborted) {
-          this.sizes.set(key, { status: 'ready', bytes });
-        }
+        if (signal.aborted) return;
+        const present = await probeDirectory(path);
+        if (signal.aborted) return;
+        if (present !== true) throw new Error(`worktree directory check failed after sizing: ${path}`);
+        this.sizes.set(key, { status: 'ready', bytes });
       })
       .catch(() => {
         if (!signal.aborted) this.sizes.set(key, { status: 'failed' });

@@ -3244,4 +3244,108 @@ describe('server-v2 worktree inventory', () => {
     });
     expect(calls()).toBe(1);
   });
+
+  it('marks refreshed sizes failed instead of serving stale bytes when the post-du directory probe fails', async () => {
+    const { root, workspaceId } = await project('size-post-du-probe');
+    const worktree = join(fixture.scratch, 'size-post-du-probe-wt');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'size-post-du-probe-wt', worktree);
+
+    const service = new SessionWorktreeService(fixture.server.core);
+    const filter = { visibleWorkspaceIds: new Set([workspaceId]) };
+    const listMine = (refreshSizes: boolean, sizeStatus = true) =>
+      service.inventory.list(refreshSizes, filter, sizeStatus);
+
+    const realNow = Date.now.bind(Date);
+    let offset = 365_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    const realSpawn = HostProcessService.prototype.spawn;
+    let duCompleted = false;
+    let failNextStat = false;
+    let duCalls = 0;
+    const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+      this: HostProcessService,
+      command,
+      args,
+      options,
+    ) {
+      if (command !== 'du' || options?.cwd !== worktree) {
+        return realSpawn.call(this, command, args, options);
+      }
+      const result = await realSpawn.call(this, command, args, options);
+      duCalls += 1;
+      duCompleted = true;
+      return result;
+    });
+    fsStatHook.beforeStat = (path) => {
+      if (duCompleted && failNextStat && resolve(path) === worktree) {
+        failNextStat = false;
+        throw Object.assign(new Error('transient post-du stat failure'), { code: 'EIO' });
+      }
+    };
+    onTestFinished(async () => {
+      fsStatHook.beforeStat = undefined;
+      spawnSpy.mockRestore();
+      clock.mockRestore();
+      await service.close();
+    });
+
+    const warmed = await listMine(true, false);
+    const warmedItem = warmed.items.find((item) => item.path === worktree);
+    expect(warmedItem?.size_bytes).toBeGreaterThan(0);
+    expect(warmed.total_size_bytes).toBeGreaterThan(0);
+    const warmedBytes = warmedItem!.size_bytes!;
+
+    await writeFile(join(worktree, 'payload.bin'), 'x'.repeat(65_536));
+
+    offset = 367_500;
+    duCompleted = false;
+    failNextStat = true;
+    await listMine(true);
+    await eventually(async () => {
+      const failed = await listMine(false);
+      const item = failed.items.find((entry) => entry.path === worktree);
+      expect(item?.size_status).toBe('failed');
+      expect(item?.size_bytes).toBeUndefined();
+      expect(failed.total_size_bytes).toBeUndefined();
+    });
+    expect(duCalls).toBe(2);
+    expect(failNextStat).toBe(false);
+    await listMine(false);
+    expect(duCalls).toBe(2);
+
+    offset = 370_000;
+    duCompleted = false;
+    await listMine(true);
+    await eventually(async () => {
+      const recovered = await listMine(false);
+      const item = recovered.items.find((entry) => entry.path === worktree);
+      expect(item?.size_status).toBe('ready');
+      expect(item?.size_bytes).toBeGreaterThan(warmedBytes);
+      expect(recovered.total_size_bytes).toBe(item?.size_bytes);
+    });
+    expect(duCalls).toBe(3);
+    const refreshedBytes = (await listMine(false)).items.find((entry) => entry.path === worktree)!.size_bytes!;
+
+    await writeFile(join(worktree, 'payload-2.bin'), 'y'.repeat(65_536));
+
+    offset = 372_500;
+    duCompleted = false;
+    failNextStat = true;
+    const legacyFailed = await listMine(true, false);
+    const legacyItem = legacyFailed.items.find((entry) => entry.path === worktree);
+    expect(legacyItem?.size_bytes).toBeUndefined();
+    expect(legacyFailed.total_size_bytes).toBeUndefined();
+    expect(duCalls).toBe(4);
+
+    offset = 375_000;
+    duCompleted = false;
+    await listMine(false, false);
+    await eventually(async () => {
+      const legacyRecovered = await listMine(false, false);
+      const item = legacyRecovered.items.find((entry) => entry.path === worktree);
+      expect(item?.size_bytes).toBeGreaterThan(refreshedBytes);
+      expect(legacyRecovered.total_size_bytes).toBe(item?.size_bytes);
+    });
+    expect(duCalls).toBe(5);
+  });
 });
