@@ -160,8 +160,6 @@ export async function runAcpServerWithStream(
         serverCloseError = err;
       }
       try {
-        // Detach the klient's event subscriptions first so disposal below cannot
-        // deliver into a torn-down scope.
         await klient.close();
         const appendLogStore = core.accessor.get(IAppendLogStore);
         try {
