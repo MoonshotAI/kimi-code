@@ -490,7 +490,6 @@ describe('agent state frames', () => {
     );
 
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
-    const { modeStore } = await import('../src/stores/mode');
     const client = useKimiWebClient();
     await client.load();
     await flush();
@@ -511,15 +510,15 @@ describe('agent state frames', () => {
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', frame('high'));
     await flush();
-    expect(modeStore().thinkingBySession['s_1']).toBe('max');
+    expect(client.thinking.value).toBe('max');
 
     releaseWrite();
     await expect(starting).resolves.toEqual({ sessionId: 's_1', promptRejected: false });
-    expect(modeStore().thinkingBySession['s_1']).toBe('max');
+    expect(client.thinking.value).toBe('max');
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', frame('low'));
     await flush();
-    expect(modeStore().thinkingBySession['s_1']).toBe('low');
+    expect(client.thinking.value).toBe('low');
   });
 
   it('falls back to the latest agent frame when a model switch fails', async () => {
@@ -578,7 +577,6 @@ describe('agent state frames', () => {
 
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
     const { sessionsStore } = await import('../src/stores/sessions');
-    const { modeStore } = await import('../src/stores/mode');
     const client = useKimiWebClient();
     await client.load();
     await client.selectSession('s_1');
@@ -589,7 +587,7 @@ describe('agent state frames', () => {
     await flush();
     const modelOf = () => sessionsStore().sessions.find((s) => s.id === 's_1')?.model;
     expect(modelOf()).toBe('');
-    expect(modeStore().thinkingBySession['s_1']).toBeUndefined();
+    expect(client.thinking.value).toBeUndefined();
 
     await expect(client.setSessionModel('s_1', 'model-2')).resolves.toBe(false);
     expect(modelOf()).toBe('');

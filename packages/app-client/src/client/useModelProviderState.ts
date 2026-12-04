@@ -8,12 +8,8 @@ import type { AddProviderInput, AppCatalogProvider, AppMessage, AppModel, AppPro
 import { logError, logWarn, providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { attachmentsToContent } from './attachmentsToContent';
 import { newPromptId } from './promptId';
-import {
-  initialThinkingLevelFor,
-  levelDeclaredBy,
-  markThinkingPending,
-  thinkingLevelForModelSwitch,
-} from '@moonshot-ai/app-core/lib';
+import { initialThinkingLevelFor, levelDeclaredBy } from '@moonshot-ai/app-core/lib';
+import { agentStatesStore } from '../stores/agentStates';
 import type { ActivityState } from '@moonshot-ai/app-core/client/types';
 import type { ExtendedState, PromptAttachment } from './types';
 import type { ChatGateVerdict } from '../lib/chatGate';
@@ -29,6 +25,7 @@ import { getDeviceApi } from './api';
 import { t } from './deps';
 
 const PROFILE_PERSIST_FAILED = new Error('profile persist failed');
+const MAIN_AGENT_ID = 'main';
 
 export interface PersistSessionProfilePatch {
   model?: string;
@@ -117,18 +114,20 @@ export function useModelProviderState(
     return model === undefined ? undefined : initialThinkingLevelFor(model);
   }
 
+  function storedThinkingLevel(sessionId: string | null | undefined): ThinkingLevel | undefined {
+    if (sessionId === null || sessionId === undefined) return store.draftThinking;
+    return (
+      sessionRuntimeStore().thinkingOverride(sessionId)?.level ??
+      agentStatesStore().stateOf(sessionId, MAIN_AGENT_ID)?.thinking
+    );
+  }
+
   function thinkingLevelForSession(
     sessionId: string | null | undefined,
     model: AppModel,
   ): ThinkingLevel {
-    const sessionLevel =
-      sessionId === null || sessionId === undefined
-        ? undefined
-        : rawState.thinkingBySession[sessionId];
-    if (sessionLevel !== undefined) {
-      return levelDeclaredBy(model, sessionLevel) ? sessionLevel : initialThinkingLevelFor(model);
-    }
-    return initialThinkingLevelFor(model);
+    const stored = storedThinkingLevel(sessionId);
+    return stored !== undefined && levelDeclaredBy(model, stored) ? stored : initialThinkingLevelFor(model);
   }
 
   function thinkingLevelForSessionId(
@@ -140,59 +139,33 @@ export function useModelProviderState(
     return model === undefined ? undefined : thinkingLevelForSession(sessionId, model);
   }
 
+  const thinking = computed<ThinkingLevel | undefined>(() => {
+    const sid = rawState.activeSessionId;
+    const model = modelById(currentModelId());
+    return model === undefined ? storedThinkingLevel(sid) : thinkingLevelForSession(sid, model);
+  });
+
   function resolveThinkingForPrompt(
     sessionId: string | null | undefined,
     modelId: string | undefined,
   ): ThinkingLevel | undefined {
-    if (
-      sessionId !== null &&
-      sessionId !== undefined &&
-      rawState.thinkingBySession[sessionId] === undefined
-    ) {
+    if (sessionId !== null && sessionId !== undefined && storedThinkingLevel(sessionId) === undefined) {
       return undefined;
     }
-    return thinkingLevelForSessionId(sessionId, modelId) ?? rawState.thinking;
-  }
-
-  function applyThinkingLevel(level: ThinkingLevel | undefined): ThinkingLevel | undefined {
-    rawState.thinking = level;
-    const sid = rawState.activeSessionId;
-    if (level !== undefined && sid !== null && sid !== undefined) {
-      rawState.thinkingBySession = { ...rawState.thinkingBySession, [sid]: level };
-      markThinkingPending(rawState, sid);
-    } else if (sid === null || sid === undefined) {
-      rawState.draftThinkingExplicit = level !== undefined;
-    }
-    return level;
-  }
-
-  function resolveActiveThinking(): void {
-    const sid = rawState.activeSessionId;
-    const model = modelById(currentModelId());
-    if (sid === null || sid === undefined) {
-      if (rawState.draftThinkingExplicit) {
-        if (model === undefined) return;
-        if (rawState.thinking !== undefined && levelDeclaredBy(model, rawState.thinking)) return;
-        rawState.draftThinkingExplicit = false;
-      }
-    } else if (rawState.draftThinkingExplicit) {
-      rawState.draftThinkingExplicit = false;
-    }
-    if (model === undefined) return;
-    rawState.thinking = thinkingLevelForSession(sid, model);
+    return thinkingLevelForSessionId(sessionId, modelId) ?? thinking.value;
   }
 
   watch(
-    [
-      () => rawState.activeSessionId,
-      () => currentModelId(),
-      () => {
-        const sid = rawState.activeSessionId;
-        return sid === null || sid === undefined ? undefined : rawState.thinkingBySession[sid];
-      },
-      () => modelById(currentModelId())?.initialEffort,
-    ],
-    resolveActiveThinking,
+    () => {
+      const draft = store.draftThinking;
+      if (draft === undefined) return false;
+      if (rawState.activeSessionId !== null && rawState.activeSessionId !== undefined) return true;
+      const model = modelById(currentModelId());
+      return model !== undefined && !levelDeclaredBy(model, draft);
+    },
+    (stale) => {
+      if (stale) store.setDraftThinking(undefined);
+    },
   );
 
   watch(
@@ -210,7 +183,6 @@ export function useModelProviderState(
   async function loadModels(onError?: (error: unknown) => void): Promise<boolean> {
     try {
       store.setModels(await api().listModels());
-      resolveActiveThinking();
       return true;
     } catch (err) {
       onError?.(err);
@@ -235,10 +207,7 @@ export function useModelProviderState(
   ): Promise<boolean> {
     updateSession(sid, (s) => ({ ...s, model: modelId }));
     sessionRuntimeStore().markModelPending(sid);
-    if (nextThinking !== undefined) {
-      rawState.thinkingBySession = { ...rawState.thinkingBySession, [sid]: nextThinking };
-      markThinkingPending(rawState, sid);
-    }
+    if (nextThinking !== undefined) sessionRuntimeStore().markThinkingPending(sid, nextThinking);
     const persisted = preserveDraftThinking
       ? persistSessionProfile({ model: modelId, thinking: nextThinking }, sid, true)
       : persistSessionProfile({ model: modelId, thinking: nextThinking }, sid);
@@ -256,17 +225,15 @@ export function useModelProviderState(
     const targetModel = modelById(modelId);
     const targetModelId = canonicalModelId(modelId) ?? modelId;
     const previousModelId = currentModelId();
-    const prevThinking = rawState.thinking;
+    const prevThinking = thinking.value;
     const isSwitch = previousModelId !== targetModelId;
-    const nextThinking = thinkingLevelForModelSwitch(targetModel, prevThinking, isSwitch);
+    const nextThinking = isSwitch && targetModel !== undefined ? initialThinkingLevelFor(targetModel) : prevThinking;
     if (!sid) {
       store.setDraftModel(modelId);
-      rawState.thinking = nextThinking;
-      if (isSwitch) rawState.draftThinkingExplicit = false;
+      if (isSwitch) store.setDraftThinking(targetModel === undefined ? prevThinking : undefined);
       store.noteRecentModel(targetModelId, previousModelId);
       return true;
     }
-    if (nextThinking !== prevThinking) rawState.thinking = nextThinking;
     const switched = await writeSessionModel(sid, modelId, nextThinking === prevThinking ? undefined : nextThinking);
     if (switched) store.noteRecentModel(targetModelId, previousModelId);
     return switched;
@@ -278,9 +245,10 @@ export function useModelProviderState(
     const targetModel = modelById(modelId);
     const targetModelId = canonicalModelId(modelId) ?? modelId;
     const previousModelId = canonicalModelId(sessionEntry.model || store.activeDefaultModel);
-    const prevThinking = rawState.thinkingBySession[sessionId];
+    const prevThinking = storedThinkingLevel(sessionId);
     const isSwitch = previousModelId !== targetModelId;
-    const nextThinking = thinking ?? thinkingLevelForModelSwitch(targetModel, prevThinking, isSwitch);
+    const nextThinking =
+      thinking ?? (isSwitch && targetModel !== undefined ? initialThinkingLevelFor(targetModel) : prevThinking);
     const switched = await writeSessionModel(
       sessionId,
       modelId,
@@ -291,7 +259,7 @@ export function useModelProviderState(
   }
 
   function normalizeDraftSessionModel(sessionId: string, modelId: string): Promise<boolean> {
-    return writeSessionModel(sessionId, modelId, rawState.thinkingBySession[sessionId], true);
+    return writeSessionModel(sessionId, modelId, storedThinkingLevel(sessionId), true);
   }
 
   async function activateSkill(
@@ -602,8 +570,13 @@ export function useModelProviderState(
   }
 
   function setThinking(level: ThinkingLevel): void {
-    const next = applyThinkingLevel(level);
-    void persistSessionProfile({ thinking: next });
+    const sid = rawState.activeSessionId;
+    if (sid === null || sid === undefined) {
+      store.setDraftThinking(level);
+      return;
+    }
+    sessionRuntimeStore().markThinkingPending(sid, level);
+    void persistSessionProfile({ thinking: level });
   }
 
   return {
@@ -624,6 +597,7 @@ export function useModelProviderState(
     setModel,
     setSessionModel,
     normalizeDraftSessionModel,
+    thinking,
     thinkingLevelForModelId,
     thinkingLevelForSessionId,
     resolveThinkingForPrompt,

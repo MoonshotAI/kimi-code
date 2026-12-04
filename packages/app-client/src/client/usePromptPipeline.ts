@@ -15,7 +15,6 @@ import {
   defaultSkillPath,
   isSessionWorktreeSettingUp,
   markSwarmPending,
-  markThinkingPending,
   markTowerPending,
   sessionWorktreeBlocksSend,
   sessionWorktreeHoldsPrompts,
@@ -338,8 +337,8 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const ws = workspacesStore().mergedWorkspaces.find((w) => w.id === workspaceId);
     if (!ws) return null;
     const sessionSource = consumeSessionIntent('sidebar');
-    const draftThinking = modeStore().thinking;
-    const draftThinkingExplicit = modeStore().draftThinkingExplicit;
+    const draftThinking = modelProvider.thinking.value;
+    const draftThinkingExplicit = draftThinking !== undefined && draftThinking === modelsStore().draftThinking;
     const draftPermission = permissionsStore().forDraftPrompt();
     const draftPick = modelsStore().resolveSendModel(null, { includeDraft: true }) ?? undefined;
     const draftModelInfo =
@@ -360,12 +359,9 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const sid = session.id;
     sessionListStore().notePoolInsert(sid);
     upsertSessionSorted(session.model === '' && draftPick !== undefined ? { ...session, model: draftPick } : session);
-    if (draftThinkingWrite !== undefined) {
-      modeStore().thinkingBySession = { ...modeStore().thinkingBySession, [sid]: draftThinkingWrite };
-      markThinkingPending(rawState, sid);
-    }
+    if (draftThinkingWrite !== undefined) sessionRuntimeStore().markThinkingPending(sid, draftThinkingWrite);
     markDraftPromotion({ workspaceId, sessionId: sid });
-    modeStore().draftThinkingExplicit = false;
+    modelsStore().setDraftThinking(undefined);
     workspacesStore().selectWorkspace(session.workspaceId ?? workspaceIdForCreate ?? workspaceId);
     const isWorktree = session.worktree !== undefined && session.worktree.setup.status !== 'local';
     track('session_created', {
