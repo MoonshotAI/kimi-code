@@ -17834,7 +17834,33 @@
                                                 "type": "string"
                                               },
                                               "hello_world_mode": {
-                                                "type": "boolean"
+                                                "anyOf": [
+                                                  {
+                                                    "type": "boolean"
+                                                  },
+                                                  {
+                                                    "additionalProperties": false,
+                                                    "properties": {
+                                                      "enabled": {
+                                                        "type": "boolean"
+                                                      },
+                                                      "task": {
+                                                        "type": "string"
+                                                      },
+                                                      "trigger": {
+                                                        "enum": [
+                                                          "manual",
+                                                          "task"
+                                                        ],
+                                                        "type": "string"
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "enabled"
+                                                    ],
+                                                    "type": "object"
+                                                  }
+                                                ]
                                               },
                                               "model": {
                                                 "type": "string"
@@ -18212,7 +18238,33 @@
                                                       "type": "string"
                                                     },
                                                     "hello_world_mode": {
-                                                      "type": "boolean"
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "boolean"
+                                                        },
+                                                        {
+                                                          "additionalProperties": false,
+                                                          "properties": {
+                                                            "enabled": {
+                                                              "type": "boolean"
+                                                            },
+                                                            "task": {
+                                                              "type": "string"
+                                                            },
+                                                            "trigger": {
+                                                              "enum": [
+                                                                "manual",
+                                                                "task"
+                                                              ],
+                                                              "type": "string"
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "enabled"
+                                                          ],
+                                                          "type": "object"
+                                                        }
+                                                      ]
                                                     },
                                                     "model": {
                                                       "type": "string"
@@ -18739,7 +18791,32 @@
                         "type": "string"
                       },
                       "hello_world_mode": {
-                        "type": "boolean"
+                        "anyOf": [
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "properties": {
+                              "enabled": {
+                                "type": "boolean"
+                              },
+                              "task": {
+                                "type": "string"
+                              },
+                              "trigger": {
+                                "enum": [
+                                  "manual",
+                                  "task"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "enabled"
+                            ],
+                            "type": "object"
+                          }
+                        ]
                       },
                       "model": {
                         "type": "string"
@@ -18858,7 +18935,33 @@
                                   "type": "string"
                                 },
                                 "hello_world_mode": {
-                                  "type": "boolean"
+                                  "anyOf": [
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "enabled": {
+                                          "type": "boolean"
+                                        },
+                                        "task": {
+                                          "type": "string"
+                                        },
+                                        "trigger": {
+                                          "enum": [
+                                            "manual",
+                                            "task"
+                                          ],
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "enabled"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ]
                                 },
                                 "model": {
                                   "type": "string"
@@ -19679,7 +19782,33 @@
                                   "type": "string"
                                 },
                                 "hello_world_mode": {
-                                  "type": "boolean"
+                                  "anyOf": [
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "enabled": {
+                                          "type": "boolean"
+                                        },
+                                        "task": {
+                                          "type": "string"
+                                        },
+                                        "trigger": {
+                                          "enum": [
+                                            "manual",
+                                            "task"
+                                          ],
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "enabled"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ]
                                 },
                                 "model": {
                                   "type": "string"
@@ -22337,7 +22466,33 @@
                                         "type": "string"
                                       },
                                       "hello_world_mode": {
-                                        "type": "boolean"
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "enabled": {
+                                                "type": "boolean"
+                                              },
+                                              "task": {
+                                                "type": "string"
+                                              },
+                                              "trigger": {
+                                                "enum": [
+                                                  "manual",
+                                                  "task"
+                                                ],
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "enabled"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
                                       },
                                       "model": {
                                         "type": "string"
@@ -22826,7 +22981,33 @@
                                   "type": "string"
                                 },
                                 "hello_world_mode": {
-                                  "type": "boolean"
+                                  "anyOf": [
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "enabled": {
+                                          "type": "boolean"
+                                        },
+                                        "task": {
+                                          "type": "string"
+                                        },
+                                        "trigger": {
+                                          "enum": [
+                                            "manual",
+                                            "task"
+                                          ],
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "enabled"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ]
                                 },
                                 "model": {
                                   "type": "string"
@@ -33436,7 +33617,33 @@
                                   "type": "string"
                                 },
                                 "hello_world_mode": {
-                                  "type": "boolean"
+                                  "anyOf": [
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "enabled": {
+                                          "type": "boolean"
+                                        },
+                                        "task": {
+                                          "type": "string"
+                                        },
+                                        "trigger": {
+                                          "enum": [
+                                            "manual",
+                                            "task"
+                                          ],
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "enabled"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ]
                                 },
                                 "model": {
                                   "type": "string"
@@ -33871,7 +34078,32 @@
                         "type": "string"
                       },
                       "hello_world_mode": {
-                        "type": "boolean"
+                        "anyOf": [
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "properties": {
+                              "enabled": {
+                                "type": "boolean"
+                              },
+                              "task": {
+                                "type": "string"
+                              },
+                              "trigger": {
+                                "enum": [
+                                  "manual",
+                                  "task"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "enabled"
+                            ],
+                            "type": "object"
+                          }
+                        ]
                       },
                       "model": {
                         "type": "string"
@@ -34032,7 +34264,33 @@
                                   "type": "string"
                                 },
                                 "hello_world_mode": {
-                                  "type": "boolean"
+                                  "anyOf": [
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "enabled": {
+                                          "type": "boolean"
+                                        },
+                                        "task": {
+                                          "type": "string"
+                                        },
+                                        "trigger": {
+                                          "enum": [
+                                            "manual",
+                                            "task"
+                                          ],
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "enabled"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ]
                                 },
                                 "model": {
                                   "type": "string"
@@ -51887,7 +52145,33 @@
                                   "type": "string"
                                 },
                                 "hello_world_mode": {
-                                  "type": "boolean"
+                                  "anyOf": [
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "enabled": {
+                                          "type": "boolean"
+                                        },
+                                        "task": {
+                                          "type": "string"
+                                        },
+                                        "trigger": {
+                                          "enum": [
+                                            "manual",
+                                            "task"
+                                          ],
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "enabled"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ]
                                 },
                                 "model": {
                                   "type": "string"
@@ -53526,7 +53810,33 @@
                                   "type": "string"
                                 },
                                 "hello_world_mode": {
-                                  "type": "boolean"
+                                  "anyOf": [
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "enabled": {
+                                          "type": "boolean"
+                                        },
+                                        "task": {
+                                          "type": "string"
+                                        },
+                                        "trigger": {
+                                          "enum": [
+                                            "manual",
+                                            "task"
+                                          ],
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "enabled"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ]
                                 },
                                 "model": {
                                   "type": "string"
@@ -54497,7 +54807,33 @@
                                   "type": "string"
                                 },
                                 "hello_world_mode": {
-                                  "type": "boolean"
+                                  "anyOf": [
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "enabled": {
+                                          "type": "boolean"
+                                        },
+                                        "task": {
+                                          "type": "string"
+                                        },
+                                        "trigger": {
+                                          "enum": [
+                                            "manual",
+                                            "task"
+                                          ],
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "enabled"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  ]
                                 },
                                 "model": {
                                   "type": "string"
@@ -57065,7 +57401,33 @@
                                       "type": "string"
                                     },
                                     "hello_world_mode": {
-                                      "type": "boolean"
+                                      "anyOf": [
+                                        {
+                                          "type": "boolean"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "enabled": {
+                                              "type": "boolean"
+                                            },
+                                            "task": {
+                                              "type": "string"
+                                            },
+                                            "trigger": {
+                                              "enum": [
+                                                "manual",
+                                                "task"
+                                              ],
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "enabled"
+                                          ],
+                                          "type": "object"
+                                        }
+                                      ]
                                     },
                                     "model": {
                                       "type": "string"

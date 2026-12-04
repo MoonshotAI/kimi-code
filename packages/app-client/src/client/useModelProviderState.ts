@@ -34,7 +34,7 @@ export interface PersistSessionProfilePatch {
   planMode?: boolean;
   specMode?: boolean;
   swarmMode?: boolean;
-  helloWorldMode?: boolean;
+  helloWorldMode?: boolean | { enabled: boolean; trigger?: 'manual' | 'task'; task?: string };
   towerMode?: boolean;
   towerBase?: string;
   goalObjective?: string;

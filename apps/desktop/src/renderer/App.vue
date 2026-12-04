@@ -2127,7 +2127,7 @@ async function startHelloWorldTask(task: string, payload: CommandPayload): Promi
     setPermission('auto');
     switched = true;
   }
-  if (!client.helloWorldMode.value && !(await client.setHelloWorldMode(true))) {
+  if (!client.helloWorldMode.value && !(await client.setHelloWorldMode(true, 'task', task))) {
     if (switched) setPermission(previousPermission);
     client.notify({ severity: 'warning', title: t('commands.helloWorld.enableFailed') });
     return;

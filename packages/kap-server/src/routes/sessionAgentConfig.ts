@@ -142,9 +142,17 @@ export async function applyAgentConfigToSession(
   }
   if (agentConfig.hello_world_mode !== undefined) {
     const helloWorld = agent.accessor.get(IAgentHelloWorldService);
-    if (helloWorld.isActive !== agentConfig.hello_world_mode) {
-      if (agentConfig.hello_world_mode) {
-        await agent.accessor.get(IAgentModeMutexService).switchTo('hello-world');
+    const config = agentConfig.hello_world_mode;
+    const enabled = typeof config === 'boolean' ? config : config.enabled;
+    if (helloWorld.isActive !== enabled) {
+      if (enabled) {
+        const trigger = typeof config === 'boolean' ? undefined : config.trigger;
+        const task = typeof config === 'boolean' ? undefined : config.task;
+        if (trigger === 'task' && task !== undefined && task.trim().length > 0) {
+          helloWorld.enter('task', task);
+        } else {
+          await agent.accessor.get(IAgentModeMutexService).switchTo('hello-world');
+        }
       } else {
         helloWorld.exit();
       }

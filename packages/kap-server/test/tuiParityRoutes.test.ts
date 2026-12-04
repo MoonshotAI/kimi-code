@@ -184,6 +184,27 @@ describe('kap-server TUI parity routes', () => {
     expect(waived.data.run?.waivers).toContain('tests-green');
   });
 
+  it('records the task when hello_world_mode carries a task trigger', async () => {
+    const sessionId = await createSession();
+    const enter = await requestJson<unknown>(`/api/v1/sessions/${sessionId}/profile`, {
+      method: 'POST',
+      body: JSON.stringify({
+        agent_config: {
+          hello_world_mode: { enabled: true, trigger: 'task', task: 'ship the fix' },
+        },
+      }),
+    });
+    expect(enter.code).toBe(0);
+
+    const status = await requestJson<{
+      active: boolean;
+      run: { task?: string } | null;
+    }>(`/api/v1/sessions/${sessionId}/hello-world`);
+    expect(status.code).toBe(0);
+    expect(status.data.active).toBe(true);
+    expect(status.data.run?.task).toBe('ship the fix');
+  });
+
   it('clears plan, exports markdown, and lists operations for a session', async () => {
     const sessionId = await createSession();
     const clearPlan = await requestJson<{ cleared: boolean }>(

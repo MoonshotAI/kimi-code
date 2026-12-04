@@ -224,11 +224,16 @@ export const useModeStore = defineStore('kimi.mode', () => {
     return Promise.resolve(true);
   }
 
-  function setHelloWorldMode(on: boolean): Promise<boolean> {
+  function setHelloWorldMode(
+    on: boolean,
+    trigger?: 'manual' | 'task',
+    task?: string,
+  ): Promise<boolean> {
     const sid = sessionsStore().activeSessionId;
     if (sid) {
       helloWorldModeBySession.value = { ...helloWorldModeBySession.value, [sid]: on };
-      return modeHooks?.persistSessionProfile({ helloWorldMode: on }, sid) ?? Promise.resolve(true);
+      const value = on && (trigger !== undefined || task !== undefined) ? { enabled: on, trigger, task } : on;
+      return modeHooks?.persistSessionProfile({ helloWorldMode: value }, sid) ?? Promise.resolve(true);
     }
     draftModes.helloWorldMode = on;
     return Promise.resolve(true);

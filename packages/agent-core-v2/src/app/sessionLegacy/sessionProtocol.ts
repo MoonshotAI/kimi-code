@@ -31,6 +31,16 @@ export const sessionMetadataSchema = z
   .catchall(z.unknown());
 export type SessionMetadata = z.infer<typeof sessionMetadataSchema>;
 
+export const helloWorldModeConfigSchema = z.union([
+  z.boolean(),
+  z.object({
+    enabled: z.boolean(),
+    trigger: z.enum(['manual', 'task']).optional(),
+    task: z.string().optional(),
+  }),
+]);
+export type HelloWorldModeConfig = z.infer<typeof helloWorldModeConfigSchema>;
+
 export const sessionAgentConfigSchema = z.object({
   model: z.string(),
   thinking: promptThinkingSchema.optional(),
@@ -38,7 +48,7 @@ export const sessionAgentConfigSchema = z.object({
   plan_mode: z.boolean().optional(),
   spec_mode: z.boolean().optional(),
   swarm_mode: z.boolean().optional(),
-  hello_world_mode: z.boolean().optional(),
+  hello_world_mode: helloWorldModeConfigSchema.optional(),
   tower_mode: z.boolean().optional(),
   tower_base: z.string().min(1).optional(),
   goal_objective: z.string().optional(),

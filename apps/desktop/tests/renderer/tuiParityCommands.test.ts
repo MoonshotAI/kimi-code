@@ -153,7 +153,7 @@ describe('App.vue command wiring', () => {
     expect(body).toContain('helloWorldRunSubcommand(arg)');
     expect(body).toContain('await startHelloWorldTask(arg, payload)');
     const start = block('async function startHelloWorldTask(', 'async function handleCommand(');
-    expect(start).toContain('client.setHelloWorldMode(true)');
+    expect(start).toContain("client.setHelloWorldMode(true, 'task', task)");
     expect(start).toContain('client.sendPrompt(');
     expect(start).toContain("client.createPromptEnvelope({ text: task })");
   });
