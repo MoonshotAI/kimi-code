@@ -723,7 +723,7 @@ onBeforeUnmount(() => {
   gap: 6px;
 }
 .sm-effort {
-  width: 96px;
+  width: 112px;
   flex: none;
 }
 .sm-no-thinking {
