@@ -155,7 +155,6 @@ export {
   boosterWalletInfoSchema,
   fetchManagedUsage,
   formatDuration,
-  isManagedKimiCode,
   isManagedKimiCodeBaseUrl,
   kimiCodeBaseUrl,
   kimiCodeUsageUrl,
@@ -224,7 +223,6 @@ export {
   isOpenPlatformId,
   OPEN_PLATFORMS,
   OpenPlatformApiError,
-  removeOpenPlatformConfig,
 } from './open-platform';
 export type {
   ApplyOpenPlatformResult,
