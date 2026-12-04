@@ -819,6 +819,7 @@ describe('send-failure → verdict channel (§2.2)', () => {
   it('prompt failure from a network error keeps the network copy and produces no verdict', async () => {
     const f = await freshFacade();
     await seedIdleSession(f);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     clientApiMock.submitPrompt = vi.fn(async () => {
       throw new f.DaemonNetworkError({
         message: 'fetch failed',
@@ -832,15 +833,30 @@ describe('send-failure → verdict channel (§2.2)', () => {
       });
     });
 
-    await expect(f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('rejected');
+    try {
+      const result = f.client.sendPrompt(f.client.createPromptEnvelope({ text: 'hello' }));
+      await vi.advanceTimersByTimeAsync(499);
+      expect(clientApiMock.submitPrompt).toHaveBeenCalledTimes(1);
+      expect(f.client.warnings.value).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(clientApiMock.submitPrompt).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1499);
+      expect(clientApiMock.submitPrompt).toHaveBeenCalledTimes(2);
+      expect(f.client.warnings.value).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(result).resolves.toBe('rejected');
+      expect(clientApiMock.submitPrompt).toHaveBeenCalledTimes(3);
 
-    expect(f.client.sendFailureVerdict.value).toBeNull();
-    expect(f.client.warnings.value).toHaveLength(1);
-    expect(f.client.warnings.value[0]).toMatchObject({
-      severity: 'error',
-      title: 'warnings.daemonNetworkTitle',
-      message: 'warnings.daemonNetworkMessage',
-    });
+      expect(f.client.sendFailureVerdict.value).toBeNull();
+      expect(f.client.warnings.value).toHaveLength(1);
+      expect(f.client.warnings.value[0]).toMatchObject({
+        severity: 'error',
+        title: 'warnings.daemonNetworkTitle',
+        message: 'warnings.daemonNetworkMessage',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('steers browser reference evidence and client metadata only when the composer snapshot is carried', async () => {

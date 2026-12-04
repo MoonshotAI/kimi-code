@@ -1,6 +1,7 @@
 import { deferred } from '@moonshot-ai/testkit/fixtures';
-import { providerHttpError } from '../../harness/index';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { httpError, say, type StepFactory } from '@moonshot-ai/testkit/model';
 import { appendContext, compactContext } from '../contextMemory/stubs';
 
 import { type IDisposable } from '#/_base/di/lifecycle';
@@ -14,13 +15,13 @@ import {
   ChangeNotifierSnapshotEvent,
   changeNotifierSnapshotKey,
 } from '#/agent/changeNotifier/changeNotifierOps';
-import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextEvents';
+import { ContextAppendMessage, ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextEvents';
 import { isUndoAnchorTurnPrompt } from '#/agent/undo/turnUndo';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { turnKey, type TurnPrompt } from '#/agent/loop/turnOps';
+import { turnKey, TurnPrompt } from '#/agent/loop/turnOps';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { planKey } from '#/features/plan/planOps';
 import { IAgentTaskService } from '#/agent/task/task';
@@ -49,8 +50,8 @@ import {
   execEnvServices,
   telemetryServices,
   InMemoryWireRecordPersistence,
-  createMockProvider,
   sessionService,
+  useTestkitModel,
   type TestAgentOptions,
   type TestAgentContext,
 } from '../../harness';
@@ -62,6 +63,7 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 describe('AgentConversationUndoService', () => {
   let ctx: TestAgentContext;
   let records: TelemetryRecord[];
+  const model = useTestkitModel();
 
   afterEach(async () => {
     try {
@@ -74,7 +76,7 @@ describe('AgentConversationUndoService', () => {
   async function setup(options: TestAgentOptions = {}, beforeStart?: (ctx: TestAgentContext) => void) {
     records = [];
     ctx = createTestAgent(
-      options,
+      { ...options, model: model() },
       telemetryServices(recordingTelemetry(records)),
       execEnvServices({ hostFs: createFakeHostFs({ mkdir: async () => {} }) }),
     );
@@ -186,7 +188,7 @@ describe('AgentConversationUndoService', () => {
       await canFinish;
       await next();
     });
-    ctx.mockNextResponse({ type: 'text', text: 'system result' });
+    model().script(say('system result'));
     const turn = submitPromptTurn(loop, {
       role: 'user',
       content: [{ type: 'text', text: 'system work' }],
@@ -462,31 +464,21 @@ describe('AgentConversationUndoService', () => {
     'restores visible media after undoing the turn that triggered %s recovery',
     async (mode) => {
       const imageCounts: number[] = [];
-      await setup({
-        generate: createMockProvider(async (request, _signal) => {
-          const history = [...request.content.messages];
-          const images = history
-            .flatMap((message) => message.content)
-            .filter((part) => part.type === 'image_url');
-          imageCounts.push(images.length);
-          if (mode === 'degraded' && images.length > 3) {
-            return providerHttpError(413, 'Request Entity Too Large')
-          }
-          if (
-            mode === 'stripped' &&
-            images.some((part) => part.imageUrl.url.endsWith('/1-0.png'))
-          ) {
-            return providerHttpError(400, 'unsupported image format')
-          }
-          return {
-            id: 'media-response',
-            message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }], toolCalls: [] },
-            usage: { inputOther: 1, output: 1, inputCacheRead: 0, inputCacheCreation: 0 },
-            finishReason: 'completed',
-            rawFinishReason: 'stop',
-          };
-        }),
-      });
+      await setup();
+      const replyByImages: StepFactory = (request) => {
+        const images = request.view.messages
+          .flatMap((message) => message.parts)
+          .filter((part) => part.type === 'image');
+        imageCounts.push(images.length);
+        if (mode === 'degraded' && images.length > 3) {
+          return httpError(413, { message: 'Request Entity Too Large' });
+        }
+        if (mode === 'stripped' && images.some((part) => part.url.endsWith('/1-0.png'))) {
+          return httpError(400, { message: 'unsupported image format' });
+        }
+        return say('ok');
+      };
+      model().script(replyByImages, replyByImages, replyByImages, replyByImages);
       ctx.configure({
         modelCapabilities: {
           image_in: true, video_in: false, audio_in: false,
@@ -514,12 +506,12 @@ describe('AgentConversationUndoService', () => {
       const originalCount = mode === 'degraded' ? 3 : 1;
       const recoveredCount = mode === 'degraded' ? 2 : 0;
       expect(await runTurn(originalCount)).toBe(0);
-      ctx.expectCacheBreak('media recovery replaces the images an earlier turn sent', { at: 'history' });
+      model().expectCacheBreak('media recovery replaces the images an earlier turn sent', { at: 'history' });
       expect(await runTurn(1)).toBe(1);
       expect(imageCounts).toEqual([originalCount, originalCount + 1, recoveredCount]);
       expect(ctx.context.historyRevision()).toBe(revision);
 
-      ctx.expectCacheBreak('undo rewrites the history', { at: 'history' });
+      model().expectCacheBreak('undo rewrites the history', { at: 'history' });
       await ctx.get(IAgentConversationUndoService).undo(1);
       expect(await runTurn(0)).toBe(2);
 
@@ -536,7 +528,7 @@ describe('AgentConversationUndoService', () => {
       target: TestAgentContext,
       text: string,
     ): Promise<number | undefined> => {
-      target.mockNextResponse({ type: 'text', text: `answer to ${text}` });
+      model().script(say(`answer to ${text}`));
       const { turn } = submitPromptTurn(target.get(IAgentLoopService), {
         role: 'user',
         content: [{ type: 'text', text }],
@@ -550,7 +542,7 @@ describe('AgentConversationUndoService', () => {
     await runTurn(ctx, 'u2');
     expect(ctx.agentState.get(turnKey).nextTurnId).toBe(2);
 
-    ctx.expectCacheBreak('undo rewrites the history', { at: 'history' });
+    model().expectCacheBreak('undo rewrites the history', { at: 'history' });
     await undo.undo(1);
 
     expect(ctx.agentState.get(turnKey).nextTurnId).toBe(2);
@@ -568,7 +560,7 @@ describe('AgentConversationUndoService', () => {
     ).toEqual([0, 1, 2]);
 
     const resumed = createTestAgent(
-      { autoConfigure: false, persistence: new InMemoryWireRecordPersistence(persisted) },
+      { autoConfigure: false, persistence: new InMemoryWireRecordPersistence(persisted), model: model() },
       telemetryServices(recordingTelemetry(records)),
       execEnvServices({ hostFs: createFakeHostFs({ mkdir: async () => {} }) }),
     );
@@ -593,7 +585,7 @@ describe('AgentConversationUndoService', () => {
     const undo = ctx.get(IAgentConversationUndoService);
     const loop = ctx.get(IAgentLoopService);
 
-    ctx.mockNextResponse({ type: 'text', text: 'a1' });
+    model().script(say('a1'));
     const userTurn = submitPromptTurn(loop, {
       role: 'user',
       content: [{ type: 'text', text: 'u1' }],
@@ -601,7 +593,7 @@ describe('AgentConversationUndoService', () => {
     }).turn;
     await expect(userTurn.result).resolves.toMatchObject({ type: 'completed' });
 
-    ctx.mockNextResponse({ type: 'text', text: 'cron done' });
+    model().script(say('cron done'));
     const cronTurn = submitPromptTurn(loop, {
       role: 'user',
       content: [{ type: 'text', text: 'cron work' }],
@@ -913,9 +905,9 @@ describe('AgentConversationUndoService', () => {
     const tasks = ctx.get(IAgentTaskService);
     ctx.appendTurnExchange('u1', 'a1');
 
-    const controlledA = await startControlledTaskInLoop(ctx, { description: 'task A' });
-    const controlledB = await startControlledTaskInLoop(ctx, { description: 'task B' });
-    const controlledC = await startControlledTaskInLoop(ctx, { description: 'task C' });
+    const controlledA = await startControlledTaskInLoop(ctx, model(), { description: 'task A' });
+    const controlledB = await startControlledTaskInLoop(ctx, model(), { description: 'task B' });
+    const controlledC = await startControlledTaskInLoop(ctx, model(), { description: 'task C' });
     const taskA = controlledA.handler.taskId;
     const taskB = controlledB.handler.taskId;
     const taskC = controlledC.handler.taskId;
@@ -936,7 +928,7 @@ describe('AgentConversationUndoService', () => {
       return message;
     });
 
-    ctx.mockNextResponse({ type: 'text', text: 'completion ack' });
+    model().script(say('completion ack'));
     try {
       controlledA.resolve('a\n');
       controlledB.resolve('b\n');
@@ -955,8 +947,8 @@ describe('AgentConversationUndoService', () => {
       [taskA, taskB].toSorted(),
     );
 
-    ctx.mockNextResponse({ type: 'text', text: 'task C ack' });
-    ctx.expectCacheBreak('undo rewrites the history', { at: 'history' });
+    model().script(say('task C ack'));
+    model().expectCacheBreak('undo rewrites the history', { at: 'history' });
     const resetting = undo.undo(1);
     controlledC.resolve('c\n');
     await resetting;
@@ -1291,26 +1283,46 @@ function legacyWireFold(records: readonly WireRecord[]): {
 }
 
 describe('AgentLoopService disposing hold guard', () => {
+  const model = useTestkitModel();
+
   it('rejects undo and manual compaction once loop close begins during startup', async () => {
     const mcpReady = deferred();
+    const mcpWaitStarted = deferred();
     const ctx = createTestAgent(
+      { autoStart: false },
       sessionService(ISessionMcpHandle, {
         _serviceBrand: undefined,
-        ready: mcpReady.promise,
+        get ready() {
+          mcpWaitStarted.resolve();
+          return mcpReady.promise;
+        },
         connectionManager: new McpConnectionManager(),
         isBaselineServer: () => true,
       }),
+      { model: model() },
     );
     const loop = ctx.get(IAgentLoopService);
-    await ctx.restorePersisted();
-    ctx.appendTurnExchange('kept', 'answer');
+    await ctx.dispatcher.restore();
+    await ctx.dispatcher.dispatch(new TurnPrompt({
+      agentId: 'main',
+      input: [{ type: 'text', text: 'kept' }],
+      origin: { kind: 'user' },
+      trigger: 'normal',
+    }));
+    for (const message of [
+      { role: 'user', content: [{ type: 'text', text: 'kept' }], origin: { kind: 'user' } },
+      { role: 'assistant', content: [{ type: 'text', text: 'answer' }], toolCalls: [] },
+    ] satisfies ContextMessage[]) {
+      await ctx.dispatcher.dispatch(new ContextAppendMessage({ agentId: 'main', message }));
+    }
     const starting = loop.start();
+    await mcpWaitStarted.promise;
     const closing = loop.close();
     try {
       expect(() => loop.tryAcquireHold('quiescence')).toThrow(/disposed/i);
       await expect(ctx.get(IAgentConversationUndoService).undo(1)).rejects.toThrow(/disposed/i);
       expect(() => ctx.get(IAgentFullCompactionService).begin({ source: 'manual' })).toThrow(/disposed/i);
-      expect(ctx.llmCalls).toHaveLength(0);
+      expect(model().requests()).toHaveLength(0);
     } finally {
       mcpReady.resolve();
       await starting;

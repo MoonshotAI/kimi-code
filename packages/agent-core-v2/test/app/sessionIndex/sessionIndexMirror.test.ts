@@ -2,7 +2,7 @@ import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LifecycleScope } from '#/app/scopes';
 import {
@@ -194,6 +194,32 @@ describe('SessionIndexMirror', () => {
     await mirror.drain();
     expect(mirror.pending().map((s) => s.id)).toEqual(['a']);
     expect(await queryStore.get(SESSION_COLLECTION, 'a')).toBeUndefined();
+  });
+
+  it('stops reading the query store once disposed with entries still queued', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      build();
+      mirror.record(summary('a'));
+      await mirror.drain();
+      expect(mirror.pending().map((s) => s.id)).toEqual(['a']);
+
+      disposeHost?.();
+      disposeHost = undefined;
+      await drainSessionIndexMirror();
+      await drainQueryStoreDisposals();
+
+      let readsAfterClose = 0;
+      const realGetCheckpoint = queryStore.getCheckpoint.bind(queryStore);
+      queryStore.getCheckpoint = async (source: string) => {
+        readsAfterClose += 1;
+        return realGetCheckpoint(source);
+      };
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(readsAfterClose).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('retries a failed flush instead of dropping entries', async () => {

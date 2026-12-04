@@ -787,6 +787,46 @@ describe('FileSessionIndex (read model)', () => {
     expect(await store.count({ workspaceIds: [workspaceId], includeArchived: true })).toBe(2);
   });
 
+  it.each(['before', 'after'] as const)(
+    'counts a queued session once when its mirror flush lands %s the stored count',
+    async (flushLands) => {
+      await seedSession('existing', { createdAt: 1, updatedAt: 2 });
+      const store = build();
+      await store.prepare();
+      mirror.record(summary('fresh', { createdAt: 3, updatedAt: 10 }));
+      const storedCount = queryStore.count.bind(queryStore);
+      queryStore.count = async (collection: string, filter?: Record<string, unknown>) => {
+        if (flushLands === 'before') await mirror.drain();
+        const total = await storedCount(collection, filter);
+        if (flushLands === 'after') await mirror.drain();
+        return total;
+      };
+
+      expect(await store.count({ workspaceIds: [workspaceId] })).toBe(2);
+    },
+  );
+
+  it('pages before a queued session whose mirror flush lands while the cursor is read', async () => {
+    await seedSession('older', { createdAt: 1, updatedAt: 2 });
+    const store = build();
+    await store.prepare();
+    mirror.record(summary('fresh', { createdAt: 3, updatedAt: 10 }));
+    const storedGet = queryStore.get.bind(queryStore);
+    let flushLanded = false;
+    queryStore.get = async <T,>(collection: string, key: string) => {
+      const value = await storedGet<T>(collection, key);
+      if (key === 'fresh' && !flushLanded) {
+        flushLanded = true;
+        await mirror.drain();
+      }
+      return value;
+    };
+
+    const page = await store.listRecent({ workspaceIds: [workspaceId], before: 'fresh' });
+
+    expect(page.items.map((s) => s.id)).toEqual(['older']);
+  });
+
   it('prepare skips stray files and state-less directories instead of failing the projection', async () => {
     await seedSession('active', { title: 'hello', createdAt: 1, updatedAt: 2 });
     await fsp.writeFile(join(sessionsDir, 'workspace.json'), '{}');

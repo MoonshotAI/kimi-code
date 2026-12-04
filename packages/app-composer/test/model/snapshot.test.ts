@@ -46,7 +46,7 @@ describe('composer document snapshots', () => {
     const merged = mergeComposerSnapshots([snapshot, missingCapture])!;
     expect(merged.browserReferences![0]!.captureId).not.toBe(merged.browserReferences![1]!.captureId);
     expect(merged.browserCaptures).toHaveLength(1);
-    const restored = EditorState.create({ doc: composerSnapshotDocument(parsed), plugins: composerPlugins(parsed.attachments, undefined, parsed.attachmentOrder, parsed) });
+    const restored = EditorState.create({ doc: composerSnapshotDocument(parsed), plugins: composerPlugins(parsed.attachments, (attId) => parsed.attachments.find((entry) => entry.attId === attId), parsed.attachmentOrder, parsed) });
     expect(attachmentInventory(restored).orderedIds).toEqual(['screenshot']);
   });
 
@@ -109,7 +109,7 @@ describe('composer document snapshots', () => {
     const snapshot = parseComposerSnapshot(JSON.parse(JSON.stringify(createComposerSnapshot(doc, entries, ['image2', 'image1']))))!;
     const state = EditorState.create({
       doc: composerSnapshotDocument(snapshot),
-      plugins: composerPlugins(snapshot.attachments, undefined, snapshot.attachmentOrder),
+      plugins: composerPlugins(snapshot.attachments, (attId) => snapshot.attachments.find((entry) => entry.attId === attId), snapshot.attachmentOrder),
     });
     expect(attachmentInventory(state).orderedIds).toEqual(['image2', 'image1']);
     expect(attachmentInventory(state).refCounts.get('image1')).toBe(1);

@@ -22,7 +22,6 @@ import {
   serializableAttachmentEntry,
   type AttachmentEntry,
 } from './entry';
-import { attachmentRegistryKey, type AttachmentRegistryCommand } from './registry';
 import {
   activateAttachmentStep,
   attachmentInventoryKey,
@@ -161,7 +160,7 @@ export function remapSliceAttachments(
 export function buildAttachmentClipboardPaste(
   state: EditorState,
   json: string,
-  resources?: {
+  resources: {
     entries: readonly AttachmentEntry[];
     upsert: (entry: AttachmentEntry) => void;
     referenceName?: (entry: AttachmentEntry) => string;
@@ -169,11 +168,9 @@ export function buildAttachmentClipboardPaste(
 ): Transaction | null {
   const payload = parseComposerClipboardPayload(json);
   if (!payload) return null;
-  const current = resources === undefined
-    ? [...(attachmentRegistryKey.getState(state)?.values() ?? [])]
-    : [...resources.entries];
+  const current = [...resources.entries];
   const { entries, attIdRemap } = mergePastedEntries(current, payload.attachments);
-  let slice = remapSliceAttachments(payload.slice, attIdRemap, entries, resources?.referenceName);
+  let slice = remapSliceAttachments(payload.slice, attIdRemap, entries, resources.referenceName);
   const browser = browserReferenceKey.getState(state);
   const captures: BrowserCapture[] = [];
   const references: BrowserReference[] = [];
@@ -218,12 +215,7 @@ export function buildAttachmentClipboardPaste(
   if (captures.length > 0) tr.setMeta(browserReferenceKey, { captures });
   const currentIds = new Set(current.map((entry) => entry.attId));
   const added = entries.filter((entry) => !currentIds.has(entry.attId));
-  if (resources === undefined) {
-    const commands: AttachmentRegistryCommand[] = added.map((entry) => ({ type: 'upsert', entry }));
-    if (commands.length > 0) tr.setMeta(attachmentRegistryKey, commands);
-  } else {
-    for (const entry of added) resources.upsert(entry);
-  }
+  for (const entry of added) resources.upsert(entry);
   const inventory = attachmentInventoryKey.getState(state);
   if (inventory !== undefined) {
     const referenced = sliceAttachmentAttIds(slice);

@@ -698,6 +698,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
   }
 
   private async countFromReadModel(query: SessionCountQuery): Promise<number> {
+    const queued = this.mirror.pending();
     const filter: Record<string, unknown> = {};
     if (query.workspaceIds !== undefined) {
       filter['workspaceId'] =
@@ -707,29 +708,15 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
     }
     if (query.includeArchived !== true) filter['archived'] = false;
     if (query.visibility !== undefined) filter['visibility'] = { $visibleTo: query.visibility };
-    let total = await this.queryStore.count(SESSION_COLLECTION, filter);
-    const pending = this.mirror
-      .pending()
-      .filter(
-        (summary) =>
-          (query.workspaceIds === undefined || query.workspaceIds.includes(summary.workspaceId)) &&
-          isVisibleToClient(summary.visibility, query.visibility),
-      );
-    if (pending.length === 0) return total;
-    const stored = await this.queryStore.getMany<SessionSummary>(
-      SESSION_COLLECTION,
-      pending.map((summary) => summary.id),
+    if (queued.length > 0) filter['id'] = { $nin: queued.map((summary) => summary.id) };
+    const stored = await this.queryStore.count(SESSION_COLLECTION, filter);
+    const counted = queued.filter(
+      (summary) =>
+        (query.workspaceIds === undefined || query.workspaceIds.includes(summary.workspaceId)) &&
+        (query.includeArchived === true || !summary.archived) &&
+        isVisibleToClient(summary.visibility, query.visibility),
     );
-    const weight = (summary: SessionSummary | undefined): number =>
-      summary !== undefined &&
-      (query.includeArchived === true || !summary.archived) &&
-      isVisibleToClient(summary.visibility, query.visibility)
-        ? 1
-        : 0;
-    for (const summary of pending) {
-      total += weight(summary) - weight(stored.get(summary.id));
-    }
-    return total;
+    return stored + counted.length;
   }
 
   private mergePending(
@@ -762,9 +749,9 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
   private async resolveCursor(query: SessionListQuery): Promise<CursorPosition | null | undefined> {
     const id = query.before ?? query.after;
     if (id === undefined) return undefined;
-    const storedValue: unknown = await this.queryStore.get(SESSION_COLLECTION, id);
-    const stored = isSessionSummaryShape(storedValue) ? storedValue : undefined;
-    const cursor = stored ?? this.mirror.pending().find((summary) => summary.id === id);
+    const queued = this.mirror.pending().find((summary) => summary.id === id);
+    const stored: unknown = queued === undefined ? await this.queryStore.get(SESSION_COLLECTION, id) : undefined;
+    const cursor = queued ?? (isSessionSummaryShape(stored) ? stored : undefined);
     if (cursor === undefined) return null;
     return { u: cursor.updatedAt, id, before: query.before !== undefined };
   }

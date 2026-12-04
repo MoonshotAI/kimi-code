@@ -18,6 +18,7 @@ import { usableOutputOf } from '@moonshot-ai/core/llm/policy/settle';
 import { contextFromHistoryEntry } from '#/agent/loop/history';
 import { createAssistantMessage, createUserMessage, type ToolCall, type UserMessage } from '@moonshot-ai/core/llm/message';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
+import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { TurnCancel } from '#/agent/loop/turnOps';
 import { PromptCompleted } from '#/agent/prompt/promptEvents';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
@@ -818,5 +819,182 @@ describe('loop journal terminal records', () => {
       ix.dispose();
       sessionBus.dispose();
     }
+  });
+});
+
+describe('restored context undo boundaries', () => {
+  function userMessage(text: string, origin?: PromptOrigin): ContextMessage {
+    return {
+      role: 'user',
+      content: [{ type: 'text', text }],
+      ...(origin === undefined ? {} : { origin }),
+    };
+  }
+
+  function assistantMessage(text: string): ContextMessage {
+    return { role: 'assistant', content: [{ type: 'text', text }], toolCalls: [] };
+  }
+
+  function appendMessage(message: ContextMessage): WireRecord {
+    return { type: 'context.append_message', message };
+  }
+
+  function loopEvent(event: LoopRecordedEvent): WireRecord {
+    return { type: 'context.append_loop_event', event };
+  }
+
+  function assistantStep(uuid: string, text: string): WireRecord[] {
+    return [
+      loopEvent({ type: 'step.begin', uuid }),
+      loopEvent({ type: 'content.part', stepUuid: uuid, part: { type: 'text', text } }),
+      loopEvent({ type: 'step.end', uuid }),
+    ];
+  }
+
+  function turnPrompt(text: string, promptId = text): WireRecord {
+    return {
+      type: 'turn.prompt',
+      input: [{ type: 'text', text }],
+      origin: { kind: 'user' },
+      promptId,
+      trigger: 'normal',
+    };
+  }
+
+  function undo(count: number): WireRecord {
+    return { type: 'context.undo', count };
+  }
+
+  function texts(messages: readonly ContextMessage[]): string[] {
+    return messages.map((message) =>
+      message.content.map((part) => (part.type === 'text' ? part.text : `[${part.type}]`)).join(''),
+    );
+  }
+
+  it('undo without compaction keeps the earlier exchange intact', () => {
+    const messages = restoreLoopJournal([
+      appendMessage(userMessage('message A')),
+      appendMessage(assistantMessage('reply A')),
+      turnPrompt('message B'),
+      appendMessage(userMessage('message B')),
+      appendMessage(assistantMessage('reply B')),
+      undo(1),
+    ]).input.messages!.map((entry) => contextFromHistoryEntry(entry));
+    expect(texts(messages)).toEqual(['message A', 'reply A']);
+  });
+
+  it('removes a pre-anchor image compression reminder owned by the undone prompt', () => {
+    const messages = restoreLoopJournal([
+      appendMessage(
+        userMessage('compressed image', {
+          kind: 'injection',
+          variant: 'image_compression',
+          ownerPromptId: 'prompt-1',
+        }),
+      ),
+      turnPrompt('undo me', 'prompt-1'),
+      appendMessage({ ...userMessage('undo me', { kind: 'user' }), id: 'prompt-1' }),
+      appendMessage(assistantMessage('undone answer')),
+      undo(1),
+      appendMessage(userMessage('keep me', { kind: 'user' })),
+      appendMessage(assistantMessage('kept answer')),
+    ]).input.messages!.map((entry) => contextFromHistoryEntry(entry));
+
+    expect(texts(messages)).toEqual(['keep me', 'kept answer']);
+  });
+
+  it('removes injections owned by every removed prompt on multi-turn undo', () => {
+    const records: WireRecord[] = [
+      appendMessage(
+        userMessage('injA', {
+          kind: 'injection',
+          variant: 'image_compression',
+          ownerPromptId: 'p1',
+        }),
+      ),
+      turnPrompt('u1', 'p1'),
+      appendMessage({ ...userMessage('u1', { kind: 'user' }), id: 'p1' }),
+      ...assistantStep('s1', 'a1'),
+      appendMessage(
+        userMessage('injB', {
+          kind: 'injection',
+          variant: 'image_compression',
+          ownerPromptId: 'p2',
+        }),
+      ),
+      turnPrompt('u2', 'p2'),
+      appendMessage({ ...userMessage('u2', { kind: 'user' }), id: 'p2' }),
+      ...assistantStep('s2', 'a2'),
+      undo(2),
+    ];
+    const messages = restoreLoopJournal(records).input.messages!.map((entry) => contextFromHistoryEntry(entry));
+    expect(messages).toEqual([]);
+  });
+
+  it('keeps the older prompt injection when the removed prompt reuses its id', () => {
+    const records: WireRecord[] = [
+      appendMessage(
+        userMessage('injA', {
+          kind: 'injection',
+          variant: 'image_compression',
+          ownerPromptId: 'shared',
+        }),
+      ),
+      appendMessage({ ...userMessage('u1', { kind: 'user' }), id: 'shared' }),
+      ...assistantStep('s1', 'a1'),
+      appendMessage(
+        userMessage('injB', {
+          kind: 'injection',
+          variant: 'image_compression',
+          ownerPromptId: 'shared',
+        }),
+      ),
+      turnPrompt('u2', 'shared'),
+      appendMessage({ ...userMessage('u2', { kind: 'user' }), id: 'shared' }),
+      ...assistantStep('s2', 'a2'),
+      undo(1),
+    ];
+    const messages = restoreLoopJournal(records).input.messages!.map((entry) => contextFromHistoryEntry(entry));
+    expect(texts(messages)).toEqual(['injA', 'u1', 'a1']);
+    expect(messages.map((message) => ({
+      role: message.role,
+      content: message.content,
+      toolCalls: message.role === 'assistant' ? message.toolCalls : undefined,
+      toolCallId: message.role === 'tool' ? message.toolCallId : undefined,
+      isError: message.isError,
+      note: message.note,
+    }))).toEqual([
+      { role: 'user', content: [{ type: 'text', text: 'injA' }] },
+      { role: 'user', content: [{ type: 'text', text: 'u1' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'a1' }], toolCalls: [] },
+    ]);
+  });
+
+  it('keeps injections not owned by any removed prompt across undo', () => {
+    const messages = restoreLoopJournal([
+      appendMessage(userMessage('note', { kind: 'injection', variant: 'test' })),
+      turnPrompt('u1'),
+      appendMessage(userMessage('u1')),
+      appendMessage(assistantMessage('a1')),
+      undo(1),
+    ]).input.messages!.map((entry) => contextFromHistoryEntry(entry));
+    expect(texts(messages)).toEqual(['note']);
+  });
+
+  it('restores only the surviving exchange after clear and undo', () => {
+    const records: WireRecord[] = [
+      appendMessage(userMessage('u1')),
+      ...assistantStep('s1', 'a1'),
+      { type: 'context.clear' },
+      appendMessage(userMessage('u2')),
+      ...assistantStep('s2', 'a2'),
+      turnPrompt('u3'),
+      appendMessage(userMessage('u3')),
+      ...assistantStep('s3', 'a3'),
+      undo(1),
+    ];
+    const messages = restoreLoopJournal(records).input.messages!;
+    expect(messages.map((message) => message.role)).toEqual(['user', 'assistant']);
+    expect(texts(messages.map((entry) => contextFromHistoryEntry(entry)))).toEqual(['u2', 'a2']);
   });
 });

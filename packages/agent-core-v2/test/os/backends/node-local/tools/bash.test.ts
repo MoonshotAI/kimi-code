@@ -24,6 +24,8 @@ import { type ISessionContext, makeSessionContext } from '#/session/sessionConte
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { type BashInput, BashInputSchema } from '#/agent/tools/os/bash/bash';
 import { BashTool } from '#/agent/tools/os/bash/bashTool';
+import { BashParserService } from '#/app/bashParser/bashParserService';
+import { isConcurrencySafe } from '#/tool/toolContract';
 import { AgentWorkspaceContextService } from '#/session/workspaceContext/agentWorkspaceContextService';
 import { SessionStateService } from '#/session/state/sessionStateService';
 import {
@@ -445,6 +447,71 @@ describe('BashTool', () => {
     expect(taskId).toMatch(/^bash-[0-9a-z]{8}$/);
     expect(result.output).toContain(`task_id: ${taskId}`);
     await expect(service.wait(taskId!)).resolves.toMatchObject({ status: 'completed' });
+  });
+
+  describe('concurrency safety', () => {
+    function classifiedSafety(command: string, env: IHostEnvironment = createTestEnv()): boolean {
+      const channel = createTaskChannel();
+      const backend = Object.assign(
+        new FakeEnvironment(
+          { environmentId: 'local', generation: 'test' },
+          { capabilities: ['process'], pathClass: env.pathClass },
+        ),
+        { host: env },
+      );
+      const ctx = createTestCtx();
+      const environment = stubAgentEnvironment(backend, { workDir: ctx.cwd });
+      const tool = new BashTool(
+        environment,
+        ctx,
+        stubWorkspaceContext(ctx.cwd),
+        channel.toolExecutor,
+        channel.outputs,
+        stubToolPolicy(),
+        stubConfig(),
+        new BashParserService(),
+      );
+      const execution = tool.resolveExecution({ command });
+      if (!('execute' in execution)) throw new Error('expected runnable execution');
+      return isConcurrencySafe(execution);
+    }
+
+    it.for([
+      'ls',
+      'ls -la src',
+      'cat package.json',
+      'sed -n "1,5p" package.json',
+      'git status',
+      'git diff --stat',
+      'ls && cat package.json',
+    ])('marks AST-proven read-only command %j as concurrency-safe', (command) => {
+      expect(classifiedSafety(command)).toBe(true);
+    });
+
+    it.for([
+      'npm test',
+      'node script.js',
+      'echo hi > out.txt',
+      'cat a.txt > b.txt',
+      'rm -f a.txt',
+      'ls &',
+      'cat $(whoami)',
+      'git commit -m "wip"',
+    ])('marks non-read-only command %j as an exclusive barrier', (command) => {
+      expect(classifiedSafety(command)).toBe(false);
+    });
+
+    it('falls back to exclusive when no bash parser is provided', () => {
+      const { runner } = createTestRunner(processWithOutput());
+      const execution = bashTool(runner).resolveExecution({ command: 'ls' });
+      if (!('execute' in execution)) throw new Error('expected runnable execution');
+      expect(isConcurrencySafe(execution)).toBe(false);
+    });
+
+    it('treats risky Windows UNC path arguments as exclusive on win32 only', () => {
+      expect(classifiedSafety('cat //server/share/a.txt', windowsBashEnv)).toBe(false);
+      expect(classifiedSafety('cat //server/share/a.txt', createTestEnv())).toBe(true);
+    });
   });
 
   it('exposes current metadata and schema', () => {

@@ -19,6 +19,7 @@ import {
   createTestAgent,
   homeDirServices,
   taskServices,
+  useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
 import {
@@ -51,10 +52,11 @@ function processInfo(
 describe('AgentTaskService Wire history', () => {
   let sessionDir: string;
   let ctx: TestAgentContext;
+  const model = useTestkitModel();
 
   beforeEach(async () => {
     sessionDir = await mkdtemp(join(tmpdir(), 'kimi-task-wire-history-'));
-    ctx = createTestAgent(homeDirServices(sessionDir), taskServices());
+    ctx = createTestAgent(homeDirServices(sessionDir), taskServices(), { model: model() });
   });
 
   afterEach(async () => {
@@ -77,7 +79,7 @@ describe('AgentTaskService Wire history', () => {
     });
     await ctx.get(IAgentLoopService).settled();
 
-    expect(ctx.llmCalls).toEqual([]);
+    expect(model().requests()).toEqual([]);
     expect(ctx.get(IAgentTaskService).getTask('bash-00000001')).toMatchObject({
       status: 'lost',
       startedAt: 100,
@@ -97,7 +99,7 @@ describe('AgentTaskService Wire history', () => {
     });
     await ctx.get(IAgentLoopService).settled();
 
-    expect(ctx.llmCalls).toEqual([]);
+    expect(model().requests()).toEqual([]);
     expect(emitted.filter((type) => type === 'task.terminated')).toEqual([]);
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'task.terminated')).toEqual([]);
   });
@@ -170,7 +172,7 @@ describe('AgentTaskService Wire history', () => {
 
   it('prefers a live entry over journal history with the same task id', async () => {
     const tasks = ctx.get(IAgentTaskService);
-    const controlled = await startControlledTaskInLoop(ctx, { description: 'live process' });
+    const controlled = await startControlledTaskInLoop(ctx, model(), { description: 'live process' });
     const taskId = controlled.handler.taskId;
     const historical = processInfo({
       taskId,
@@ -203,7 +205,7 @@ describe('AgentTaskService Wire history', () => {
     });
     await ctx.get(IAgentLoopService).settled();
     const tasks = ctx.get(IAgentTaskService);
-    const controlled = await startControlledTaskInLoop(ctx, { description: 'live process' });
+    const controlled = await startControlledTaskInLoop(ctx, model(), { description: 'live process' });
     const liveId = controlled.handler.taskId;
 
     expect(tasks.list(true).map((info) => info.taskId)).toEqual([liveId]);
@@ -231,7 +233,7 @@ describe('AgentTaskService Wire history', () => {
     quiescence!.dispose();
     await loop.settled();
 
-    expect(ctx.llmCalls).toEqual([]);
+    expect(model().requests()).toEqual([]);
     const origins = ctx.get(IAgentLoopService).history().map((message) => message.origin);
     expect(origins.filter((origin) => origin?.kind === 'task' && origin.taskId === completed.taskId)).toHaveLength(1);
     expect(ctx.allEvents.filter((event) => event.event === 'task.notified')).toHaveLength(0);
@@ -366,7 +368,7 @@ describe('AgentTaskService Wire history', () => {
     await ctx.restore(await ctx.persistedWireRecords());
     await ctx.get(IAgentLoopService).settled();
 
-    expect(ctx.llmCalls).toEqual([]);
+    expect(model().requests()).toEqual([]);
     expect(ctx.get(IAgentTaskService).list(false)).toHaveLength(1);
     expect(ctx.get(IAgentTaskService).getTask('bash-00000001')?.endedAt).toBeNull();
     expect(ctx.get(IAgentLoopService).history().filter((message) =>
