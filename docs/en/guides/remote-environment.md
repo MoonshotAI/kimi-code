@@ -146,4 +146,4 @@ defaultCwd = 'C:\work\project'
 ## Next steps
 
 - [`environments` configuration reference](../configuration/config-files.md#environments): view all fields.
-- [Remote Control](./remote-control.md): steer this machine's sessions from another device.
+- [Remote Control](./remote-control.md): check progress, handle approvals, and steer this machine's sessions from a phone or another computer.

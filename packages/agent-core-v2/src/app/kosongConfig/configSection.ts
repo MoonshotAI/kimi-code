@@ -21,10 +21,10 @@ import {
   type ModelOverride,
   type ModelRecord,
   type ModelsSection,
-} from '#/llm-adapter/model/model';
-import type { ThinkingConfig } from '#/llm-adapter/model/thinking';
-import type { OAuthRef, ProviderConfig, ProvidersSection } from '#/llm-adapter/provider/provider';
-import { ProtocolSchema } from '#/llm-adapter/protocol/protocol';
+} from '#/provider-catalog/model/model';
+import type { ThinkingConfig } from '#/provider-catalog/model/thinking';
+import type { OAuthRef, ProviderConfig, ProvidersSection } from '#/provider-catalog/provider/provider';
+import { ProtocolSchema } from '#/provider-catalog/protocol/protocol';
 
 export const PROVIDERS_SECTION = 'providers';
 
@@ -45,9 +45,12 @@ export const ModelSourceSchema = z.enum(['static', 'discover', 'oauth-catalog'])
 const StringRecordSchema = z.record(z.string(), z.string());
 
 export const ProviderConfigSchema = z.object({
+  displayName: z.string().optional(),
   modelSource: ModelSourceSchema.optional(),
 
   baseUrl: z.string().optional(),
+  searchUrl: z.string().optional(),
+  feedbackUrl: z.string().optional(),
   customHeaders: StringRecordSchema.optional(),
   defaultModel: z.string().optional(),
 
@@ -139,7 +142,13 @@ function providerEntryToToml(
   return out;
 }
 
-const PROVIDER_CREDENTIAL_FIELDS = ['apiKey', 'oauth', 'apiKeyEnv'] as const;
+const PROVIDER_CREDENTIAL_FIELDS = [
+  'apiKey',
+  'oauth',
+  'apiKeyEnv',
+  'searchUrl',
+  'feedbackUrl',
+] as const;
 
 registerConfigSection(PROVIDERS_SECTION, ProvidersSectionSchema, {
   defaultValue: {},

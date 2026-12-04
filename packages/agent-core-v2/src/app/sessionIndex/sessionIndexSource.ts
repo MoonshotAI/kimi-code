@@ -1,7 +1,7 @@
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
-import { resolveEffectiveWorkspaceRoots } from '#/session/workspaceContext/workspaceRoots';
+import { normalizeSessionDirs, sessionWorkDir } from '#/session/workspaceContext/workspaceRoots';
+import { parseClientKind, parseVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 
 import { CHILD_SESSION_KIND, CHILD_SESSION_KIND_KEY, type SessionSummary } from './sessionIndex';
 import { SESSION_INDEX_DIRTY_DIR } from './sessionIndexDirtyJournal';
@@ -12,7 +12,7 @@ const META_KEY = 'state.json';
 export const SESSION_INDEX_SCAN_CACHE_DIR = '.index-cache';
 
 const SCAN_CACHE_KEY = 'scan.json';
-const SCAN_CACHE_VERSION = 2;
+const SCAN_CACHE_VERSION = 3;
 
 export interface SessionScanCacheEntry {
   readonly ws: string;
@@ -168,6 +168,8 @@ export function buildSessionSummary(fields: {
   archivedAt?: number;
   custom?: Record<string, unknown>;
   lastTurnReason?: 'completed' | 'cancelled' | 'failed';
+  clientKind?: ClientKind;
+  visibility?: readonly VisibilityClientKind[];
 }): SessionSummary {
   return {
     id: fields.id,
@@ -183,6 +185,8 @@ export function buildSessionSummary(fields: {
     archivedAt: fields.archivedAt,
     custom: fields.custom,
     lastTurnReason: fields.lastTurnReason,
+    clientKind: fields.clientKind,
+    visibility: fields.visibility,
   };
 }
 
@@ -212,11 +216,19 @@ export function summaryEquals(a: SessionSummary, b: SessionSummary): boolean {
     a.archived === b.archived &&
     a.archivedAt === b.archivedAt &&
     a.lastTurnReason === b.lastTurnReason &&
+    a.clientKind === b.clientKind &&
+    visibilityEquals(a.visibility, b.visibility) &&
     JSON.stringify(a.custom) === JSON.stringify(b.custom)
   );
 }
 
-export async function listWorkspaceIds(
+function visibilityEquals(a: readonly ClientKind[] | undefined, b: readonly ClientKind[] | undefined): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined || a.length !== b.length) return false;
+  return a.every((surface, index) => surface === b[index]);
+}
+
+export async function listProjectIds(
   storage: IFileSystemStorageService,
   sessionsScope: string,
 ): Promise<readonly string[]> {
@@ -256,26 +268,18 @@ export async function readSessionSummary(
     rawCustom !== null && typeof rawCustom === 'object' && !Array.isArray(rawCustom)
       ? (rawCustom as Record<string, unknown>)
       : undefined;
-  const originalCwd = recoverCwd(meta);
-  const environmentId = typeof meta['environmentId'] === 'string'
-    ? meta['environmentId']
-    : LOCAL_ENVIRONMENT_ID;
-  const environmentCwd = typeof meta['environmentCwd'] === 'string'
-    ? meta['environmentCwd']
-    : undefined;
-  const cwd = primaryDir === undefined || environmentId !== LOCAL_ENVIRONMENT_ID
-    ? originalCwd
-    : resolveEffectiveWorkspaceRoots(
-        { workspaceId, cwd: originalCwd ?? primaryDir },
-        { environmentId, cwd: environmentCwd },
-        { primaryByWorkspace: { [workspaceId]: primaryDir }, additionalDirs: [] },
-      ).workDir;
+  const environmentId = typeof meta['environmentId'] === 'string' ? meta['environmentId'] : undefined;
+  const placement = normalizeSessionDirs({
+    cwd: recoverCwd(meta),
+    environmentId,
+    environmentCwd: typeof meta['environmentCwd'] === 'string' ? meta['environmentCwd'] : undefined,
+  });
   return buildSessionSummary({
     id: sessionId,
     workspaceId,
-    cwd,
-    environmentId: typeof meta['environmentId'] === 'string' ? meta['environmentId'] : undefined,
-    environmentCwd,
+    cwd: sessionWorkDir(placement, primaryDir),
+    environmentId,
+    environmentCwd: placement.environmentCwd,
     title: typeof meta['title'] === 'string' ? meta['title'] : undefined,
     lastPrompt: typeof meta['lastPrompt'] === 'string' ? meta['lastPrompt'] : undefined,
     createdAt: parseTime(meta['createdAt']),
@@ -284,6 +288,8 @@ export async function readSessionSummary(
     archivedAt: meta['archivedAt'] === undefined ? undefined : parseTime(meta['archivedAt']),
     custom,
     lastTurnReason: parseTurnOutcome(meta['lastTurnReason']),
+    clientKind: parseClientKind(meta['clientKind']),
+    visibility: parseVisibility(meta['visibility']),
   });
 }
 

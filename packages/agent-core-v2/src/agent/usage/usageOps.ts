@@ -1,4 +1,4 @@
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging, eslint-plugin-import/namespace -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
 import { AgentEvent2 } from '#/app/event/event2';
@@ -8,6 +8,7 @@ export type UsageRecordScope = 'session' | 'turn' | 'prediction';
 
 export interface UsageModelState {
   readonly byModel: Record<string, TokenUsage>;
+  readonly lastRecordedAt?: number;
 }
 
 const usageRecordSchema = z.object({

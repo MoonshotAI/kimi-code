@@ -1,7 +1,3 @@
-/**
- * Request error helpers: local syntax errors (`SyntaxRequestFormatError`, `ThinkingConfigError`), abort
- * detection, error text, and conversion of unknown errors into `LlmErrorMessage`.
- */
 import type { LlmErrorMessage, LlmRemoteErrorMessage } from '#/llm/response';
 
 export function sanitizeStatusErrorMessage(message: string): string {
@@ -16,6 +12,12 @@ export function errorStatusCode(error: unknown): number | undefined {
   const record = error as Record<string, unknown>;
   const status = record['status'] ?? record['statusCode'];
   return typeof status === 'number' ? status : undefined;
+}
+
+export function errorCode(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null) return undefined;
+  const code = (error as { readonly code?: unknown }).code;
+  return typeof code === 'string' && code.length > 0 ? code : undefined;
 }
 
 export class SyntaxRequestFormatError extends Error {

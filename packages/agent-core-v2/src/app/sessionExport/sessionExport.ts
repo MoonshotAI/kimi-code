@@ -19,6 +19,13 @@ export interface ExportSessionPayload {
   readonly shellEnv?: ShellEnvironment | undefined;
 }
 
+export interface ExportSessionPreview {
+  readonly sessionId: string;
+  readonly sessionDir: string;
+  readonly files: readonly string[];
+  readonly requestId?: string;
+}
+
 export interface ExportSessionManifest {
   readonly sessionId: string;
   readonly exportedAt: string;
@@ -37,9 +44,15 @@ export interface ExportSessionManifest {
   readonly desktopVersion?: string;
   readonly installSource?: string | undefined;
   readonly shellEnv?: ShellEnvironment | undefined;
+  readonly skippedFiles?: number;
 }
 
-export interface ExportSessionResult {
+export interface ExportSessionStats {
+  readonly skippedFiles?: number;
+  readonly lockRetries?: number;
+}
+
+export interface ExportSessionResult extends ExportSessionStats {
   readonly zipPath: string;
   readonly entries: readonly string[];
   readonly sessionDir: string;
@@ -49,6 +62,7 @@ export interface ExportSessionResult {
 export interface ExportSessionOptions {
   readonly webLog?: string;
   readonly signal?: AbortSignal;
+  readonly onStats?: (stats: ExportSessionStats) => void;
 }
 
 export interface ISessionExportService {
@@ -58,6 +72,7 @@ export interface ISessionExportService {
     input: ExportSessionPayload,
     options?: ExportSessionOptions,
   ): Promise<ExportSessionResult>;
+  preview?(sessionId: string): Promise<ExportSessionPreview | undefined>;
 }
 
 export const ISessionExportService: ServiceIdentifier<ISessionExportService> =

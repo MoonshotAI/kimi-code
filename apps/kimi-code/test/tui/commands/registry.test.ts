@@ -1,15 +1,23 @@
+import { mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
 import {
   BUILTIN_SLASH_COMMANDS,
   findBuiltInSlashCommand,
+  findVisibleBuiltInSlashCommand,
+  getVisibleBuiltInSlashCommands,
+  isSlashCommandVisible,
   parseSlashInput,
   resolveSlashCommandAvailability,
+  setExperimentalFeatures,
   addDirArgumentCompletions,
   sortSlashCommands,
   swarmArgumentCompletions,
   towerArgumentCompletions,
   type KimiSlashCommand,
 } from '#/tui/commands/index';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 describe('parseSlashInput', () => {
   it('parses command names and trimmed args', () => {
@@ -106,6 +114,8 @@ describe('built-in slash command registry', () => {
     expect(directoryCompletions.every((value) => value.startsWith('/') && value.endsWith('/'))).toBe(true);
     expect(directoryCompletions.some((value) => value.startsWith('/.'))).toBe(false);
     expect(values('/.')).toBeNull();
+    mkdirSync(join(homedir(), 'projects'), { recursive: true });
+    mkdirSync(join(homedir(), '.hidden-settings'), { recursive: true });
     const homeCompletions = values('~/') ?? [];
     expect(homeCompletions.length).toBeGreaterThan(0);
     expect(homeCompletions.every((value) => value.startsWith('~/') && value.endsWith('/'))).toBe(true);
@@ -153,7 +163,6 @@ describe('built-in slash command registry', () => {
     expect(resolveSlashCommandAvailability(goal!, 'status report')).toBe('idle-only');
     expect(resolveSlashCommandAvailability(goal!, 'pause the rollout')).toBe('idle-only');
     expect(resolveSlashCommandAvailability(goal!, 'cancel the migration')).toBe('idle-only');
-    // `clear` is no longer a subcommand; it parses as an objective -> idle-only.
     expect(resolveSlashCommandAvailability(goal!, 'clear')).toBe('idle-only');
     expect(resolveSlashCommandAvailability(goal!, 'resume')).toBe('idle-only');
     expect(resolveSlashCommandAvailability(goal!, 'Ship feature X')).toBe('idle-only');
@@ -173,6 +182,7 @@ describe('built-in slash command registry', () => {
         'editor',
         'exit',
         'export-debug-zip',
+        'find',
         'fork',
         'help',
         'import-sessions',
@@ -196,6 +206,7 @@ describe('built-in slash command registry', () => {
         'undo',
         'usage',
         'version',
+        'worktree',
         'yolo',
         'auto',
       ]),
@@ -225,6 +236,13 @@ describe('built-in slash command registry', () => {
     expect((command as KimiSlashCommand).experimentalFlag).toBe('tower');
   });
 
+  it('registers worktree without an experimental flag and keeps it idle-only', () => {
+    const command = findBuiltInSlashCommand('worktree');
+    expect(command).toBeDefined();
+    expect((command as KimiSlashCommand).experimentalFlag).toBeUndefined();
+    expect(resolveSlashCommandAvailability(command!, '')).toBe('idle-only');
+  });
+
   it('keeps every tower subcommand always available, including objectives', () => {
     const command = findBuiltInSlashCommand('tower');
     expect(command).toBeDefined();
@@ -243,4 +261,40 @@ describe('built-in slash command registry', () => {
     expect(resolveSlashCommandAvailability(command!, '')).toBe('always');
   });
 
+  describe('command visibility', () => {
+    afterEach(() => {
+      setExperimentalFeatures([]);
+    });
+
+    it('registers find as always available and visible only in fullscreen mode', () => {
+      const command = findBuiltInSlashCommand('find');
+      expect(command).toBeDefined();
+      expect((command as KimiSlashCommand).argumentHint).toBe('[query]');
+      expect(resolveSlashCommandAvailability(command!, '')).toBe('always');
+      expect(isSlashCommandVisible(command!, 'regular')).toBe(false);
+      expect(isSlashCommandVisible(command!, 'fullscreen')).toBe(true);
+    });
+
+    it('filters visible built-in commands by tuiMode and experimental flags', () => {
+      expect(findVisibleBuiltInSlashCommand('find', 'regular')).toBeUndefined();
+      expect(findVisibleBuiltInSlashCommand('find', 'fullscreen')?.name).toBe('find');
+      expect(getVisibleBuiltInSlashCommands('regular').map((command) => command.name)).not.toContain('find');
+      expect(getVisibleBuiltInSlashCommands('fullscreen').map((command) => command.name)).toContain('find');
+
+      expect(findVisibleBuiltInSlashCommand('tower', 'fullscreen')).toBeUndefined();
+      expect(getVisibleBuiltInSlashCommands('fullscreen').map((command) => command.name)).not.toContain('tower');
+
+      setExperimentalFeatures([{ id: 'tower', enabled: true }]);
+      expect(findVisibleBuiltInSlashCommand('tower', 'regular')?.name).toBe('tower');
+      expect(getVisibleBuiltInSlashCommands('regular').map((command) => command.name)).toContain('tower');
+    });
+  });
+
+  it('registers workspace as idle-only without an experimental flag', () => {
+    const command = findBuiltInSlashCommand('workspace');
+    expect(command).toBeDefined();
+    expect(command?.description).toBe('Switch to a business or personal workspace');
+    expect((command as KimiSlashCommand).experimentalFlag).toBeUndefined();
+    expect(resolveSlashCommandAvailability(command!, '')).toBe('idle-only');
+  });
 });

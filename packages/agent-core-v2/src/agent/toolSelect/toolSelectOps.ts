@@ -1,11 +1,11 @@
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging, eslint-plugin-import/namespace -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
 import { AgentEvent2 } from '#/app/event/event2';
 import { defineState } from '#/state/state';
 import {
+  toolDefinitionParametersSignature,
   toolDefinitionSchemaSignature,
-  toolDefinitionVersionSignature,
   type ToolDisclosure,
   type ToolSource,
 } from '#/tool/toolContract';
@@ -36,8 +36,8 @@ export function toolSelectSchemaSignature(
   return toolDefinitionSchemaSignature(tool);
 }
 
-export function toolSelectVersionSignature(tool: ToolSelectTool): string {
-  return toolDefinitionVersionSignature(tool);
+export function toolSelectParametersSignature(tool: ToolSelectTool): string {
+  return toolDefinitionParametersSignature(tool);
 }
 
 const toolSchema = z.custom<ToolSelectTool>();

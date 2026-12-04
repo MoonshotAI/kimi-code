@@ -62,6 +62,10 @@ export class BtwPanelController {
       markdownTheme: createMarkdownTheme(),
       canUseScrollKeys: () => this.host.state.editor.getText().length === 0,
       terminalRows: () => this.host.state.terminal.rows,
+      fullscreen: this.host.state.dockContainer !== undefined,
+      onClose: () => {
+        this.closeOrCancel();
+      },
       onPrompt: (prompt, inlineSkillActivations) => {
         this.promptAgent(agentId, prompt, panel, inlineSkillActivations);
       },
@@ -233,8 +237,6 @@ export class BtwPanelController {
         prompt, this.imageStore, MEDIA_INGESTION_SUBMIT_WAIT_MS,
       );
       if (ingestionWait !== undefined) await ingestionWait;
-      // Ctrl-C during the media wait: no child turn existed for cancel() to
-      // stop, so settle the question here instead of dispatching it anyway.
       if (this.cancelledAgentIds.delete(agentId)) {
         panel.markFailed('Interrupted by user');
         return;

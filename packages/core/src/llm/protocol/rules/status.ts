@@ -1,7 +1,3 @@
-/**
- * Classifies transport, stream, and HTTP status failures into `LlmRemoteErrorMessage` kinds (timeout,
- * connection, context overflow, overload, request too large, image format, and others) with retryability.
- */
 import type { LlmRemoteErrorMessage, LlmStatusErrorInfo } from '#/llm/response';
 
 const NETWORK_RE = /network|connection|connect|disconnect|terminated/i;
@@ -74,6 +70,7 @@ const TOOL_EXCHANGE_ADJACENCY_MESSAGE_PATTERNS = [
 const STRUCTURAL_REQUEST_MESSAGE_PATTERNS = [
   /text content blocks must be non-empty/,
   /text content blocks must contain non-whitespace/,
+  /text content is empty/,
   /first message must use the .*user.* role/,
   /roles must alternate/,
   /multiple .*(?:user|assistant).* roles in a row/,
@@ -148,6 +145,7 @@ export interface LlmStatusErrorInput {
   readonly retryAfterMs?: number | null;
   readonly headers?: Record<string, string> | null;
   readonly retryable: boolean;
+  readonly code?: string;
 }
 
 export function isTransientHttpStatus(statusCode: number | undefined): boolean {
@@ -176,6 +174,7 @@ export function toLlmStreamErrorMessage(
     retryAfterMs: input.retryAfterMs ?? null,
     headers: input.headers ?? null,
     retryable: input.retryable,
+    ...(input.code !== undefined ? { code: input.code } : {}),
   };
   if (input.businessCode === 429) {
     return { kind: 'rate_limit', message: input.message, ...info };
@@ -212,6 +211,7 @@ export function toLlmStatusErrorMessage(input: LlmStatusErrorInput): LlmRemoteEr
     retryAfterMs: input.retryAfterMs ?? null,
     headers: input.headers ?? null,
     retryable: input.retryable,
+    ...(input.code !== undefined ? { code: input.code } : {}),
   };
   if (input.statusCode === 429) {
     return { kind: 'rate_limit', message: input.message, ...info };

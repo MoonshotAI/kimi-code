@@ -15,63 +15,22 @@ import {
   resolveKimiCodeLoginAuth,
   resolveKimiCodeRuntimeAuth,
   type AuthManagedUsageResult,
+  type AuthManagedUserInfoResult,
   type AuthStatus,
   type BearerTokenProvider,
-  type FetchCompleteFeedbackUploadResult,
-  type FetchFeedbackUploadError,
-  type FetchSubmitFeedbackResult,
   type KimiHostIdentity,
   type KimiOAuthLoginOptions,
   type KimiRegion,
+  type ManagedAccountProfile,
+  type ManagedKimiConfigAdapter,
+  type ManagedAccountProfileResult,
   type ManagedKimiConfigShape,
+  type ManagedWorkspacesResult,
   type OAuthRefreshOutcome,
+  type WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-oauth';
 
 import { mapOAuthTokenError } from '#/oauth-error';
-
-export interface KimiAuthSubmitFeedbackInput {
-  readonly content: string;
-  readonly sessionId: string;
-  readonly version: string;
-  readonly os: string;
-  readonly model: string | null;
-  readonly contact?: string;
-  readonly info?: Record<string, unknown>;
-}
-
-export interface KimiAuthCreateFeedbackUploadUrlInput {
-  readonly feedbackId: number;
-  readonly filename: string;
-  readonly size: number;
-  readonly sha256: string;
-}
-
-export interface KimiAuthCompleteFeedbackUploadPart {
-  readonly partNumber: number;
-  readonly etag: string;
-}
-
-export interface KimiAuthCompleteFeedbackUploadInput {
-  readonly uploadId: number;
-  readonly parts: readonly KimiAuthCompleteFeedbackUploadPart[];
-}
-
-export interface KimiAuthFeedbackUploadPart {
-  readonly partNumber: number;
-  readonly url: string;
-  readonly method: string;
-  readonly size: number;
-}
-
-export interface KimiAuthCreateFeedbackUploadUrlOk {
-  readonly kind: 'ok';
-  readonly uploadId: number;
-  readonly parts: readonly KimiAuthFeedbackUploadPart[];
-}
-
-export type KimiAuthCreateFeedbackUploadUrlResult =
-  | KimiAuthCreateFeedbackUploadUrlOk
-  | FetchFeedbackUploadError;
 
 export type KimiAuthLoginOptions = Omit<KimiOAuthLoginOptions, 'provisionConfig'> & {
   /**
@@ -97,39 +56,63 @@ export interface KimiAuthLogoutResult {
   readonly ok: true;
 }
 
+export interface KimiAuthWorkspaceSwitchResult {
+  readonly providerName: string;
+  readonly ok: true;
+  readonly target: WorkspaceTarget;
+  readonly defaultModel?: string;
+  readonly defaultThinking?: boolean;
+  readonly configPath?: string;
+  readonly profile?: ManagedAccountProfile;
+  readonly warning?: string;
+}
+
+export type KimiAuthIdentityChange =
+  | { readonly providerName: string; readonly kind: 'authenticated' }
+  | { readonly providerName: string; readonly kind: 'logged_out' };
+
+export type KimiAuthConfigStore = Pick<
+  ManagedKimiConfigAdapter<ManagedKimiConfigShape>,
+  'read' | 'write'
+>;
+
 export interface KimiAuthFacadeOptions {
   readonly homeDir: string;
   readonly configPath: string;
+  readonly configStore?: KimiAuthConfigStore;
   readonly identity?: KimiHostIdentity | undefined;
   readonly onConfigUpdated?: ((config: KimiConfig) => void) | undefined;
   readonly onRefresh?: ((outcome: OAuthRefreshOutcome) => void) | undefined;
+  readonly onIdentityChanged?: ((change: KimiAuthIdentityChange) => void) | undefined;
 }
 
 type SDKManagedConfig = KimiConfig & ManagedKimiConfigShape;
 
 export class KimiAuthFacade {
-  private readonly toolkit: KimiOAuthToolkit<SDKManagedConfig>;
+  private readonly toolkit: KimiOAuthToolkit<ManagedKimiConfigShape>;
 
   constructor(private readonly options: KimiAuthFacadeOptions) {
-    this.toolkit = new KimiOAuthToolkit<SDKManagedConfig>({
+    const store: KimiAuthConfigStore = options.configStore ?? {
+      read: () => readConfigFileForUpdate(options.configPath) as SDKManagedConfig,
+      write: async (config) => {
+        await writeConfigFile(options.configPath, config as SDKManagedConfig);
+      },
+    };
+    this.toolkit = new KimiOAuthToolkit<ManagedKimiConfigShape>({
       homeDir: options.homeDir,
       identity: options.identity,
       onRefresh: options.onRefresh,
       configAdapter: {
         configPath: options.configPath,
-        // Write-path base read: strict (a salvaged base would drop the user's
-        // broken-but-fixable sections on rewrite) with an actionable message.
-        read: () => readConfigFileForUpdate(options.configPath) as SDKManagedConfig,
-        write: async (config) => {
-          await writeConfigFile(options.configPath, config);
-        },
+        read: () => store.read(),
+        write: (config) => store.write(config),
         apply: applyManagedKimiCodeConfig,
         remove: applyManagedKimiCodeLogoutConfig,
       },
     });
   }
 
-  async status(providerName?: string | undefined): Promise<AuthStatus> {
+  async status(providerName?: string): Promise<AuthStatus> {
     return this.toolkit.status(providerName, this.resolveRuntimeManagedAuth(providerName).oauthRef);
   }
 
@@ -152,12 +135,21 @@ export class KimiAuthFacade {
       oauthHost: loginAuth.oauthHost,
       oauthRef: loginOptions.oauthRef ?? loginAuth.oauthRef,
       provisionConfig: true,
+      onTokenGranted: () => {
+        this.options.onIdentityChanged?.({
+          providerName,
+          kind: 'logged_out',
+        });
+      },
     });
     if (result.provision === undefined) {
       throw new Error('Kimi auth login did not provision model config.');
     }
-    const updated = readConfigFile(this.options.configPath);
-    this.options.onConfigUpdated?.(updated);
+    this.notifyConfigUpdated();
+    this.options.onIdentityChanged?.({
+      providerName: result.providerName,
+      kind: 'authenticated',
+    });
     return {
       providerName: result.providerName,
       ok: true,
@@ -167,20 +159,23 @@ export class KimiAuthFacade {
     };
   }
 
-  async logout(providerName?: string | undefined): Promise<KimiAuthLogoutResult> {
+  async logout(providerName?: string): Promise<KimiAuthLogoutResult> {
     const result = await this.toolkit.logout(
       providerName,
       this.resolveRuntimeManagedAuth(providerName).oauthRef,
     );
-    const updated = readConfigFile(this.options.configPath);
-    this.options.onConfigUpdated?.(updated);
+    this.notifyConfigUpdated();
+    this.options.onIdentityChanged?.({
+      providerName: result.providerName,
+      kind: 'logged_out',
+    });
     return {
       providerName: result.providerName,
       ok: result.ok,
     };
   }
 
-  async getManagedUsage(providerName?: string | undefined): Promise<AuthManagedUsageResult> {
+  async getManagedUsage(providerName?: string): Promise<AuthManagedUsageResult> {
     const auth = this.resolveRuntimeManagedAuth(providerName);
     return this.toolkit.getManagedUsage(providerName, {
       oauthRef: auth.oauthRef,
@@ -188,81 +183,69 @@ export class KimiAuthFacade {
     });
   }
 
-  async submitFeedback(
-    input: KimiAuthSubmitFeedbackInput,
-    providerName?: string | undefined,
-  ): Promise<FetchSubmitFeedbackResult> {
+  async getManagedUserInfo(providerName?: string): Promise<AuthManagedUserInfoResult> {
     const auth = this.resolveRuntimeManagedAuth(providerName);
-    return this.toolkit.submitFeedback(
-      {
-        session_id: input.sessionId,
-        content: input.content,
-        version: input.version,
-        os: input.os,
-        model: input.model,
-        contact: input.contact,
-        info: input.info,
-      },
-      providerName,
-      {
-        oauthRef: auth.oauthRef,
-        baseUrl: auth.baseUrl,
-      },
-    );
+    return this.toolkit.getManagedUserInfo(providerName, {
+      oauthRef: auth.oauthRef,
+      baseUrl: auth.baseUrl,
+    });
   }
 
-  async createFeedbackUploadUrl(
-    input: KimiAuthCreateFeedbackUploadUrlInput,
-    providerName?: string | undefined,
-  ): Promise<KimiAuthCreateFeedbackUploadUrlResult> {
+  async listWorkspaces(providerName?: string): Promise<ManagedWorkspacesResult> {
     const auth = this.resolveRuntimeManagedAuth(providerName);
-    const result = await this.toolkit.createFeedbackUploadUrl(
-      {
-        file_hash: input.sha256,
-        file_name: input.filename,
-        file_size: input.size,
-        feedback_id: input.feedbackId,
-      },
-      providerName,
-      {
-        oauthRef: auth.oauthRef,
-        baseUrl: auth.baseUrl,
-      },
-    );
-    if (result.kind !== 'ok') return result;
+    return this.toolkit.listWorkspaces(providerName, {
+      oauthRef: auth.oauthRef,
+      ...(auth.baseUrl !== undefined ? { baseUrl: auth.baseUrl } : {}),
+    });
+  }
+
+  async getAccountProfile(providerName?: string): Promise<ManagedAccountProfileResult> {
+    const auth = this.resolveRuntimeManagedAuth(providerName);
+    return this.toolkit.getAccountProfile(providerName, {
+      oauthRef: auth.oauthRef,
+      ...(auth.baseUrl !== undefined ? { baseUrl: auth.baseUrl } : {}),
+    });
+  }
+
+  async switchWorkspace(
+    target: WorkspaceTarget,
+    providerName: string | undefined = KIMI_CODE_PROVIDER_NAME,
+  ): Promise<KimiAuthWorkspaceSwitchResult> {
+    const auth = this.resolveRuntimeManagedAuth(providerName);
+    const result = await this.toolkit.switchWorkspace(target, providerName, {
+      oauthRef: auth.oauthRef,
+      ...(auth.baseUrl !== undefined ? { baseUrl: auth.baseUrl } : {}),
+      ...(auth.oauthRef.oauthHost !== undefined ? { oauthHost: auth.oauthRef.oauthHost } : {}),
+      provisionConfig: true,
+    });
+    if (result.provision !== undefined) {
+      this.notifyConfigUpdated();
+    }
+    this.options.onIdentityChanged?.({
+      providerName: result.providerName,
+      kind: 'authenticated',
+    });
     return {
-      kind: 'ok',
-      uploadId: result.upload_id,
-      parts: result.parts.map((part) => ({
-        partNumber: part.part_number,
-        url: part.url,
-        method: part.method,
-        size: part.size,
-      })),
+      providerName: result.providerName,
+      ok: true,
+      target: result.target,
+      ...(result.provision !== undefined
+        ? {
+            defaultModel: result.provision.defaultModel,
+            defaultThinking: result.provision.defaultThinking,
+            ...(result.provision.configPath !== undefined
+              ? { configPath: result.provision.configPath }
+              : {}),
+          }
+        : {}),
+      ...(result.profile !== undefined ? { profile: result.profile } : {}),
+      ...(result.warning !== undefined ? { warning: result.warning } : {}),
     };
-  }
-
-  async completeFeedbackUpload(
-    input: KimiAuthCompleteFeedbackUploadInput,
-    providerName?: string | undefined,
-  ): Promise<FetchCompleteFeedbackUploadResult> {
-    const auth = this.resolveRuntimeManagedAuth(providerName);
-    return this.toolkit.completeFeedbackUpload(
-      {
-        upload_id: input.uploadId,
-        parts: input.parts.map((part) => ({ part_number: part.partNumber, etag: part.etag })),
-      },
-      providerName,
-      {
-        oauthRef: auth.oauthRef,
-        baseUrl: auth.baseUrl,
-      },
-    );
   }
 
   async getCachedAccessToken(
     providerName?: string,
-    oauthRef?: OAuthRef | undefined,
+    oauthRef?: OAuthRef,
   ): Promise<string | undefined> {
     return this.toolkit.getCachedAccessToken(
       providerName,
@@ -272,7 +255,7 @@ export class KimiAuthFacade {
 
   readonly resolveOAuthTokenProvider = (
     providerName: string,
-    oauthRef?: OAuthRef | undefined,
+    oauthRef?: OAuthRef,
   ): BearerTokenProvider => {
     const provider = this.toolkit.tokenProvider(
       providerName,
@@ -283,22 +266,25 @@ export class KimiAuthFacade {
         try {
           return await provider.getAccessToken(options);
         } catch (error) {
-          // Classify OAuth token failures into the public KimiError protocol;
-          // unrecognized errors are rethrown raw (see mapOAuthTokenError).
           throw mapOAuthTokenError(error, providerName) ?? error;
         }
       },
+      ...(provider.isNonRecoverableErrorCode !== undefined
+        ? { isNonRecoverableErrorCode: (code: string) => provider.isNonRecoverableErrorCode?.(code) === true }
+        : {}),
     };
   };
 
-  private resolveManagedAuth(providerName?: string | undefined): {
+  private notifyConfigUpdated(): void {
+    const onConfigUpdated = this.options.onConfigUpdated;
+    if (onConfigUpdated !== undefined) onConfigUpdated(readConfigFile(this.options.configPath));
+  }
+
+  private resolveManagedAuth(providerName?: string): {
     readonly oauthRef?: OAuthRef | undefined;
     readonly baseUrl?: string | undefined;
   } {
     const name = providerName ?? KIMI_CODE_PROVIDER_NAME;
-    // Read path: token/status resolution must work off a degraded config
-    // instead of failing the session when an unrelated section is broken.
-    // Write paths (the toolkit's configAdapter.read) stay strict.
     const config = loadRuntimeConfigSafe(this.options.configPath).config;
     const provider = config.providers[name];
     return {
@@ -307,7 +293,7 @@ export class KimiAuthFacade {
     };
   }
 
-  private resolveRuntimeManagedAuth(providerName?: string | undefined): {
+  private resolveRuntimeManagedAuth(providerName?: string): {
     readonly oauthRef: OAuthRef;
     readonly baseUrl?: string | undefined;
   } {
@@ -320,7 +306,7 @@ export class KimiAuthFacade {
 
   private runtimeOAuthRef(
     providerName: string | undefined,
-    oauthRef?: OAuthRef | undefined,
+    oauthRef?: OAuthRef,
   ): OAuthRef | undefined {
     if ((providerName ?? KIMI_CODE_PROVIDER_NAME) !== KIMI_CODE_PROVIDER_NAME) return oauthRef;
     const auth = this.resolveManagedAuth(providerName);

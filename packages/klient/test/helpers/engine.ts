@@ -1,18 +1,9 @@
-/**
- * Shared engine bootstrap for klient integration tests. Mirrors what
- * kap-server does: `bootstrap()` plus the `ILogOptions` seed the
- * Session-scoped log writer needs (bare `bootstrap({ homeDir })` leaves
- * `logOptions` unregistered and any eager service depending on `ILogService`
- * fails to instantiate).
- */
-
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { bootstrap, logSeed, resolveLoggingConfig } from '@moonshot-ai/agent-core-v2';
+import { bootstrap, logSeed, resolveLoggingConfig, type ClientKind } from '@moonshot-ai/agent-core-v2';
 
-/** Shared host identity for klient test engines (bootstrap requires one). */
 export const TEST_CLIENT_IDENTITY = {
   productName: 'klient-test',
   version: '0.0.0-test',
@@ -24,9 +15,13 @@ export interface TestEngine {
   readonly app: ReturnType<typeof bootstrap>['app'];
 }
 
-export async function makeEngine(prefix = 'klient-test-engine-'): Promise<TestEngine> {
+export async function makeEngine(prefix = 'klient-test-engine-', surface?: ClientKind): Promise<TestEngine> {
   const homeDir = await mkdtemp(join(tmpdir(), prefix));
-  const { app } = bootstrap({ homeDir, clientIdentity: TEST_CLIENT_IDENTITY }, [
+  const { app } = bootstrap({
+    homeDir,
+    clientIdentity: TEST_CLIENT_IDENTITY,
+    args: surface === undefined ? {} : { clientKind: surface },
+  }, [
     ...logSeed(resolveLoggingConfig({ homeDir, env: process.env })),
   ]);
   return { homeDir, app };

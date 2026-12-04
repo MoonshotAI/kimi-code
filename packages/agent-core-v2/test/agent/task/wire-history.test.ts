@@ -10,7 +10,9 @@ import {
 } from '#/agent/task/task';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
+import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
 import { IWireService } from '#/wire/wire';
+import type { WireRecord } from '#/wire/record';
 import { stubAgentWire } from '../../wire/stubs';
 import {
   agentService,
@@ -57,6 +59,7 @@ describe('AgentTaskService Wire history', () => {
 
   afterEach(async () => {
     await ctx.dispose();
+    await drainSessionIndexMirror();
     await rm(sessionDir, { recursive: true, force: true });
   });
 
@@ -67,7 +70,6 @@ describe('AgentTaskService Wire history', () => {
   });
 
   it('projects a restored running task as lost without manufacturing endedAt', async () => {
-    ctx.mockNextResponse({ type: 'text', text: 'restored lost task acknowledged' });
     await restoreTaskHistory(ctx, [processInfo()]);
     await vi.waitFor(() => {
       expect(ctx.get(IAgentLoopService).history().filter((message) =>
@@ -75,6 +77,7 @@ describe('AgentTaskService Wire history', () => {
     });
     await ctx.get(IAgentLoopService).settled();
 
+    expect(ctx.llmCalls).toEqual([]);
     expect(ctx.get(IAgentTaskService).getTask('bash-00000001')).toMatchObject({
       status: 'lost',
       startedAt: 100,
@@ -87,7 +90,6 @@ describe('AgentTaskService Wire history', () => {
     ctx.get(IEventBus).subscribe((event) => {
       emitted.push(event.type);
     });
-    ctx.mockNextResponse({ type: 'text', text: 'restored lost task acknowledged' });
     await restoreTaskHistory(ctx, [processInfo()]);
     await vi.waitFor(() => {
       expect(ctx.get(IAgentLoopService).history().filter((message) =>
@@ -95,6 +97,7 @@ describe('AgentTaskService Wire history', () => {
     });
     await ctx.get(IAgentLoopService).settled();
 
+    expect(ctx.llmCalls).toEqual([]);
     expect(emitted.filter((type) => type === 'task.terminated')).toEqual([]);
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'task.terminated')).toEqual([]);
   });
@@ -147,6 +150,7 @@ describe('AgentTaskService Wire history', () => {
     const wire = {
       ...stubAgentWire(),
       readRestoreChains: async () => ({ restorable: [], journal }),
+      readTaskRestore: async () => ({ restorable: [], journal }),
     };
     const subject = createTestAgent(
       taskServices(),
@@ -177,6 +181,7 @@ describe('AgentTaskService Wire history', () => {
       terminalNotificationSuppressed: true,
     });
 
+    ctx.skipResumeCheck('restoring task records into the running agent leaves it without a model, so neither agent can send a request after the test');
     await restoreTaskHistory(ctx, [historical]);
 
     expect(tasks.getTask(taskId)).toMatchObject({
@@ -191,7 +196,6 @@ describe('AgentTaskService Wire history', () => {
 
   it('lists live tasks as active and includes lost tasks only in full history', async () => {
     installControlledTask(ctx);
-    ctx.mockNextResponse({ type: 'text', text: 'restored lost task acknowledged' });
     await restoreTaskHistory(ctx, [processInfo()]);
     await vi.waitFor(() => {
       expect(ctx.get(IAgentLoopService).history().filter((message) =>
@@ -219,16 +223,26 @@ describe('AgentTaskService Wire history', () => {
 
   it('restores an undelivered terminal notification through Core once', async () => {
     const completed = processInfo({ status: 'completed', endedAt: 200, exitCode: 0 });
-    ctx.mockNextResponse({ type: 'text', text: 'restored completion' });
+    const loop = ctx.get(IAgentLoopService);
+    const quiescence = loop.tryAcquireQuiescence();
+    expect(quiescence).toBeDefined();
 
     await restoreTaskHistory(ctx, [completed]);
-    await ctx.get(IAgentLoopService).settled();
+    quiescence!.dispose();
+    await loop.settled();
 
+    expect(ctx.llmCalls).toEqual([]);
     const origins = ctx.get(IAgentLoopService).history().map((message) => message.origin);
     expect(origins.filter((origin) => origin?.kind === 'task' && origin.taskId === completed.taskId)).toHaveLength(1);
     expect(ctx.allEvents.filter((event) => event.event === 'task.notified')).toHaveLength(0);
     const records = await ctx.persistedWireRecords();
     expect(records.some((record) => record.type === 'turn.prompt' && (record['origin'] as { kind?: string }).kind === 'task')).toBe(true);
+    expect(records.some((record) => record.type === 'turn.ended' && record['stopReason'] === 'prompt_only')).toBe(true);
+    expect(records.filter((record) =>
+      record.type === 'context.append_message' &&
+      ((record['message'] as { origin?: { kind?: string; taskId?: string } } | undefined)?.origin?.kind === 'task') &&
+      ((record['message'] as { origin?: { taskId?: string } } | undefined)?.origin?.taskId === completed.taskId)
+    )).toHaveLength(1);
     expect(JSON.stringify(records)).toContain('<notification');
     expect(JSON.stringify(records)).not.toContain('[async tool completed]');
   });
@@ -276,6 +290,50 @@ describe('AgentTaskService Wire history', () => {
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'task.waitDelivered')).toHaveLength(1);
   });
 
+  it('restores task history and completions with a single full chain read', async () => {
+    const completed = processInfo({ status: 'completed', endedAt: 200, exitCode: 0 });
+    const waitCompleted = processInfo({
+      taskId: 'bash-00000002',
+      parentToolCallId: 'tool-call-2',
+      status: 'completed',
+      endedAt: 201,
+      exitCode: 0,
+    });
+    const records: WireRecord[] = [
+      {
+        type: 'context.append_message',
+        agentId: 'main',
+        message: {
+          role: 'tool',
+          toolCallId: 'tool-call-0',
+          content: [{ type: 'text', text: 'z'.repeat(256 * 1024) }],
+        },
+      },
+      ...taskHistoryRecords([completed, waitCompleted]),
+      {
+        type: 'task.waitDelivered',
+        agentId: 'main',
+        keys: [`${waitCompleted.taskId}\0completed\0task:${waitCompleted.taskId}:completed`],
+      },
+    ];
+    const fullRead = vi.spyOn(ctx.get(IWireService), 'readRestoreChains');
+    const loop = ctx.get(IAgentLoopService);
+    const quiescence = loop.tryAcquireQuiescence();
+
+    await ctx.restore(records);
+    quiescence?.dispose();
+    await loop.settled();
+
+    expect(fullRead).toHaveBeenCalledTimes(1);
+    expect(ctx.get(IAgentTaskService).list(false).map((info) => info.taskId)).toEqual([
+      completed.taskId,
+      waitCompleted.taskId,
+    ]);
+    const origins = ctx.get(IAgentLoopService).history().map((message) => message.origin);
+    expect(origins.filter((origin) => origin?.kind === 'task' && origin.taskId === completed.taskId)).toHaveLength(1);
+    expect(origins.some((origin) => origin?.kind === 'task' && origin.taskId === waitCompleted.taskId)).toBe(false);
+  });
+
   it('reads restored output exclusively from output.log', async () => {
     const completed = processInfo({
       status: 'completed',
@@ -299,7 +357,6 @@ describe('AgentTaskService Wire history', () => {
   });
 
   it('keeps repeated restores idempotent without synthesizing terminal records', async () => {
-    ctx.mockNextResponse({ type: 'text', text: 'restored lost task acknowledged' });
     await restoreTaskHistory(ctx, [processInfo()]);
     await vi.waitFor(() => {
       expect(ctx.get(IAgentLoopService).history().filter((message) =>
@@ -309,6 +366,7 @@ describe('AgentTaskService Wire history', () => {
     await ctx.restore(await ctx.persistedWireRecords());
     await ctx.get(IAgentLoopService).settled();
 
+    expect(ctx.llmCalls).toEqual([]);
     expect(ctx.get(IAgentTaskService).list(false)).toHaveLength(1);
     expect(ctx.get(IAgentTaskService).getTask('bash-00000001')?.endedAt).toBeNull();
     expect(ctx.get(IAgentLoopService).history().filter((message) =>

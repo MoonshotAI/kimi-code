@@ -1,24 +1,20 @@
-/**
- * Device Code OAuth flow — pure HTTP wrappers.
- *
- * Three endpoints, all POST form-encoded to the OAuth host:
- *  - `/api/oauth/device_authorization` → DeviceAuthorization
- *  - `/api/oauth/token` (grant_type=device_code) → polling result
- *  - `/api/oauth/token` (grant_type=refresh_token) → refreshed TokenInfo
- *
- * No state is kept here — `OAuthManager` drives the flow and decides
- * when to poll / refresh / store.
- */
-
-import { extractApiErrorMessage } from './api-error';
+import { extractApiErrorCode, extractApiErrorMessage } from './api-error';
+import {
+  BusinessMembershipRevokedError,
+  isBusinessMembershipRevokedCode,
+} from './business-membership';
 import {
   OAuthConnectionError,
   OAuthError,
   OAuthUnauthorizedError,
+  OAuthWorkspaceSwitchError,
   RetryableRefreshError,
 } from './errors';
+import type { WorkspaceTarget } from './managed-workspaces';
 import type { DeviceAuthorization, DeviceHeaders, OAuthFlowConfig, OAuthRequestHeaders, TokenInfo } from './types';
 import { isRecord } from './utils';
+
+export const WORKSPACE_SWITCH_GRANT_TYPE = 'urn:kimi:params:oauth:grant-type:workspace_switch';
 
 const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
 
@@ -27,9 +23,6 @@ function pickErrorDetail(data: Record<string, unknown>): string {
 }
 
 function tokenFromResponse(payload: Record<string, unknown>): TokenInfo {
-  // Required-field validation. Reject responses that are missing
-  // any of the three load-bearing fields rather than persisting empty
-  // strings that will fail mysteriously later.
   const accessToken = payload['access_token'];
   if (typeof accessToken !== 'string' || accessToken.length === 0) {
     throw new OAuthError('OAuth response missing access_token');
@@ -53,18 +46,16 @@ function tokenFromResponse(payload: Record<string, unknown>): TokenInfo {
   };
 }
 
-/** HTTP client default timeout for OAuth requests. */
 const DEFAULT_HTTP_TIMEOUT_MS = 30_000;
 
 async function postForm(
   url: string,
   params: Record<string, string>,
-  deviceHeaders?: OAuthRequestHeaders | undefined,
+  deviceHeaders?: OAuthRequestHeaders,
   options?: { timeoutMs?: number; signal?: AbortSignal },
 ): Promise<{ status: number; data: Record<string, unknown> }> {
   const timeoutMs = options?.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
   const body = new URLSearchParams(params).toString();
-  // Compose a timeout signal with the optional caller signal.
   const signals: AbortSignal[] = [AbortSignal.timeout(timeoutMs)];
   if (options?.signal !== undefined) signals.push(options.signal);
   const signal = AbortSignal.any(signals);
@@ -91,18 +82,10 @@ async function postForm(
   try {
     const parsed: unknown = await response.json();
     if (isRecord(parsed)) data = parsed;
-  } catch {
-    // Non-JSON response — leave data empty; caller interprets by status.
-  }
+  } catch {}
   return { status, data };
 }
 
-/**
- * Flatten a fetch rejection into a readable message. undici throws a generic
- * `TypeError: fetch failed` and hides the real reason (DNS, refused, TLS,
- * timeout) in a nested `cause` chain — walk it so the surfaced message names
- * the actual failure instead of just "fetch failed".
- */
 function describeFetchFailure(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
   const messages = new Set<string>();
@@ -113,8 +96,6 @@ function describeFetchFailure(error: unknown): string {
   }
   return [...messages].join(': ');
 }
-
-// ── requestDeviceAuthorization ────────────────────────────────────────
 
 export async function requestDeviceAuthorization(
   config: OAuthFlowConfig,
@@ -133,7 +114,6 @@ export async function requestDeviceAuthorization(
     );
   }
 
-  // Required-field validation for the device authorization response.
   const userCode = data['user_code'];
   const deviceCode = data['device_code'];
   const verificationUriComplete = data['verification_uri_complete'];
@@ -156,8 +136,6 @@ export async function requestDeviceAuthorization(
     interval: Number(data['interval'] ?? 5),
   };
 }
-
-// ── pollDeviceToken ───────────────────────────────────────────────────
 
 export type DevicePollResult =
   | { readonly kind: 'success'; readonly token: TokenInfo }
@@ -210,23 +188,22 @@ export async function pollDeviceToken(
   }
 }
 
-// ── refreshAccessToken ────────────────────────────────────────────────
-
 export interface RefreshOptions {
   readonly deviceHeaders?: OAuthRequestHeaders | undefined;
   readonly maxRetries?: number | undefined;
-  /**
-   * Backoff between retries in ms. Defaults to `2 ** attempt * 1000` (1s, 2s).
-   * Accepts an attempt-indexed callable for testability (set to `() => 0`).
-   */
   readonly backoffMs?: ((attempt: number) => number) | undefined;
   readonly sleep?: ((ms: number) => Promise<void>) | undefined;
 }
 
-export async function refreshAccessToken(
+async function postTokenGrantWithRetry(
   config: OAuthFlowConfig,
-  refreshToken: string,
+  params: Record<string, string>,
   options: RefreshOptions,
+  classifyHttpError: (
+    status: number,
+    data: Record<string, unknown>,
+  ) => { readonly error: Error; readonly retryable: boolean },
+  exhaustedError: () => Error,
 ): Promise<TokenInfo> {
   const maxRetries = options.maxRetries ?? 3;
   const backoff = options.backoffMs ?? ((attempt) => 2 ** attempt * 1000);
@@ -243,50 +220,113 @@ export async function refreshAccessToken(
     let status: number;
     let data: Record<string, unknown>;
     try {
-      ({ status, data } = await postForm(
-        url,
-        {
-          client_id: config.clientId,
-          grant_type: 'refresh_token',
-          refresh_token: refreshToken,
-        },
-        options.deviceHeaders,
-      ));
+      ({ status, data } = await postForm(url, params, options.deviceHeaders));
     } catch (error) {
-      // Transport-level failure (DNS, connection refused, timeout). Treat
-      // as retryable to match Python's `aiohttp.ClientError` handling.
       lastError = error instanceof Error ? error : new OAuthError(String(error));
       if (attempt < maxRetries - 1) {
         await sleep(backoff(attempt));
         continue;
       }
-      throw lastError instanceof Error ? lastError : new OAuthError(String(lastError));
+      throw lastError;
     }
 
     if (status === 200 && typeof data['access_token'] === 'string') {
       return tokenFromResponse(data);
     }
 
-    const errorCode = typeof data['error'] === 'string' ? data['error'] : '';
-    const detail = extractApiErrorMessage(data);
-    if (status === 401 || status === 403 || errorCode === 'invalid_grant') {
-      throw new OAuthUnauthorizedError(detail ?? 'Token refresh unauthorized.');
+    const classified = classifyHttpError(status, data);
+    if (!classified.retryable) {
+      throw classified.error;
     }
-
-    const desc = detail ?? `Token refresh failed (HTTP ${status}).`;
-    if (RETRYABLE_STATUSES.has(status)) {
-      lastError = new RetryableRefreshError(desc);
-      if (attempt < maxRetries - 1) {
-        await sleep(backoff(attempt));
-        continue;
-      }
-      // fall through: out of retries, surface the retryable error
-    } else {
-      throw new OAuthError(desc);
+    lastError = classified.error;
+    if (attempt < maxRetries - 1) {
+      await sleep(backoff(attempt));
+      continue;
     }
   }
 
-  throw lastError ?? new OAuthError('Token refresh failed after retries.');
+  throw lastError ?? exhaustedError();
+}
+
+export async function refreshAccessToken(
+  config: OAuthFlowConfig,
+  refreshToken: string,
+  options: RefreshOptions,
+): Promise<TokenInfo> {
+  return postTokenGrantWithRetry(
+    config,
+    {
+      client_id: config.clientId,
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+    },
+    options,
+    (status, data) => {
+      const errorCode =
+        extractApiErrorCode(data) ??
+        (typeof data['error'] === 'string' && data['error'].length > 0 ? data['error'] : '');
+      const detail = extractApiErrorMessage(data);
+      if (status === 401 && isBusinessMembershipRevokedCode(errorCode)) {
+        return {
+          error: new BusinessMembershipRevokedError(errorCode),
+          retryable: false,
+        };
+      }
+      if (status === 401 || status === 403 || errorCode === 'invalid_grant') {
+        return {
+          error: new OAuthUnauthorizedError(detail ?? 'Token refresh unauthorized.'),
+          retryable: false,
+        };
+      }
+      const desc = detail ?? `Token refresh failed (HTTP ${status}).`;
+      if (RETRYABLE_STATUSES.has(status)) {
+        return { error: new RetryableRefreshError(desc), retryable: true };
+      }
+      return { error: new OAuthError(desc), retryable: false };
+    },
+    () => new OAuthError('Token refresh failed after retries.'),
+  );
+}
+
+export async function switchWorkspaceToken(
+  config: OAuthFlowConfig,
+  refreshToken: string,
+  target: WorkspaceTarget,
+  options: RefreshOptions = {},
+): Promise<TokenInfo> {
+  if (target.kind === 'business' && target.businessId.trim().length === 0) {
+    throw new OAuthWorkspaceSwitchError(
+      'Business workspace target requires a non-empty businessId.',
+      { committed: false },
+    );
+  }
+  const businessId = target.kind === 'business' ? target.businessId : '';
+  return postTokenGrantWithRetry(
+    config,
+    {
+      client_id: config.clientId,
+      grant_type: WORKSPACE_SWITCH_GRANT_TYPE,
+      refresh_token: refreshToken,
+      business_id: businessId,
+    },
+    options,
+    (status, data) => {
+      const errorCode =
+        extractApiErrorCode(data) ??
+        (typeof data['error'] === 'string' && data['error'].length > 0 ? data['error'] : undefined);
+      const detail = extractApiErrorMessage(data);
+      const desc = detail ?? `Workspace switch failed (HTTP ${status}).`;
+      return {
+        error: new OAuthWorkspaceSwitchError(desc, {
+          status,
+          ...(errorCode !== undefined ? { oauthError: errorCode } : {}),
+          committed: false,
+        }),
+        retryable: RETRYABLE_STATUSES.has(status),
+      };
+    },
+    () => new OAuthWorkspaceSwitchError('Workspace switch failed after retries.'),
+  );
 }
 
 export type { DeviceHeaders, OAuthRequestHeaders };

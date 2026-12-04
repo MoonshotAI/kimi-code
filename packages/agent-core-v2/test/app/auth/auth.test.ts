@@ -4,6 +4,11 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+  BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+  BUSINESS_WORKSPACE_DISABLED_MESSAGE,
+  BusinessMembershipRevokedError,
+  OAuthWorkspaceSwitchError,
   clearManagedKimiCodeConfig,
   resolveKimiCodeOAuthKey,
   resolveKimiCodeRuntimeAuth,
@@ -25,6 +30,8 @@ import { IWebSearchProviderService } from '#/app/auth/webSearch/webSearch';
 import { WebSearchProviderService } from '#/app/auth/webSearch/webSearchService';
 import { IAuthLegacyService } from '#/app/authLegacy/authLegacy';
 import { AuthLegacyService } from '#/app/authLegacy/authLegacyService';
+import { ModelOAuthTokenAdapter } from '#/app/kosongConfig/oauthTokenAdapter';
+import { toErrorPayload } from '#/_base/errors/serialize';
 import { IConfigService } from '#/app/config/config';
 import { ConfigRegistry } from '#/app/config/configService';
 import { IEventService } from '#/app/event/event';
@@ -34,15 +41,15 @@ import { IRegionService } from '#/app/region/region';
 import { RegionService } from '#/app/region/regionService';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IModelService, type ModelRecord } from '#/llm-adapter/model/model';
+import { type ModelRecord } from '#/provider-catalog/model/model';
 import { MODELS_SECTION } from '#/app/kosongConfig/configSection';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IProviderService, type ProviderConfig, type ProvidersChangedEvent } from '#/llm-adapter/provider/provider';
-
+import { type ProviderConfig, type ProvidersChangedEvent } from '#/provider-catalog/provider/provider';
 
 import { registerBootstrapServices } from '../bootstrap/stubs';
 import { registerTelemetryServices } from '../telemetry/stubs';
 import { stubAgentIdentity } from '../../app/agentIdentity/stubs';
+import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 const OAUTH_PROVIDER = 'managed:kimi-code';
 const NON_OAUTH_PROVIDER = 'openai-main';
@@ -85,6 +92,7 @@ const OVERSEAS_SCOPED_REF = {
 interface FakeToolkit {
   readonly login: Mock<(...args: any[]) => any>;
   readonly logout: ReturnType<typeof vi.fn>;
+  readonly switchWorkspace: ReturnType<typeof vi.fn>;
   readonly getCachedAccessToken: ReturnType<typeof vi.fn>;
   readonly tokenProvider: ReturnType<typeof vi.fn>;
   readonly getManagedUsage: ReturnType<typeof vi.fn>;
@@ -162,6 +170,11 @@ describe('OAuthService', () => {
     toolkit = {
       login: vi.fn<(...args: any[]) => any>(),
       logout: vi.fn().mockResolvedValue({ providerName: OAUTH_PROVIDER, ok: true }),
+      switchWorkspace: vi.fn().mockResolvedValue({
+        providerName: OAUTH_PROVIDER,
+        ok: true,
+        target: { kind: 'personal' },
+      }),
       getCachedAccessToken: vi.fn().mockResolvedValue(undefined),
       tokenProvider: vi.fn().mockReturnValue({ getAccessToken: async () => 'access-token' }),
       getManagedUsage: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
@@ -170,12 +183,12 @@ describe('OAuthService', () => {
     ix = createServices(disposables, {
       base: [registerBootstrapServices, registerTelemetryServices],
       additionalServices: (reg) => {
-        reg.definePartialInstance(IProviderService, {
+        reg.definePartialInstance(IProviderCatalogService, {
           ready: Promise.resolve(),
-          get: ((name: string) => providers[name]) as IProviderService['get'],
-          list: (() => providers) as IProviderService['list'],
-          set: providerSet as unknown as IProviderService['set'],
-          onDidChangeProviders: providerChangedEmitter.event as IProviderService['onDidChangeProviders'],
+          getProviderConfig: ((name: string) => providers[name]) as IProviderCatalogService['getProviderConfig'],
+          listProviderConfigs: (() => providers) as IProviderCatalogService['listProviderConfigs'],
+          setProviderConfig: providerSet as unknown as IProviderCatalogService['setProviderConfig'],
+          onDidChangeProviders: providerChangedEmitter.event as IProviderCatalogService['onDidChangeProviders'],
         });
         reg.definePartialInstance(IConfigService, {
           get: ((domain: string) => configBacking()[domain]) as IConfigService['get'],
@@ -346,6 +359,23 @@ describe('OAuthService', () => {
     );
   });
 
+  it('keeps the provider display name a user set when login provisions the managed provider again', async () => {
+    providers[OAUTH_PROVIDER] = { type: 'kimi', baseUrl: 'https://api.example.com', displayName: 'Work Kimi' };
+    stubManagedModelsFetch();
+    toolkit.login.mockImplementation((_provider, options) => {
+      options.onDeviceCode(deviceAuth);
+      return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
+    });
+    const svc = createService();
+    await svc.startLogin(OAUTH_PROVIDER);
+    await flush();
+
+    expect(providerSet).toHaveBeenCalledWith(
+      OAUTH_PROVIDER,
+      expect.objectContaining({ type: 'kimi', apiKey: '', displayName: 'Work Kimi' }),
+    );
+  });
+
   it('startLogin resolves an env-scoped oauth ref for the managed provider without oauth config', async () => {
     providers[OAUTH_PROVIDER] = { type: 'kimi', baseUrl: 'https://api.example.com' };
     stubManagedModelsFetch();
@@ -504,7 +534,7 @@ describe('OAuthService', () => {
       expect(await createService().getRegionAsync()).toBe('global');
 
       vi.stubEnv('KIMI_CODE_REGION_MARKER', 'off');
-      const offRegions = new RegionService(ix.get(IProviderService), ix.get(IBootstrapService));
+      const offRegions = new RegionService(ix.get(IProviderCatalogService), ix.get(IBootstrapService));
       try {
         expect(await offRegions.getRegionAsync()).toBe('mainland-cn');
       } finally {
@@ -600,6 +630,45 @@ describe('OAuthService', () => {
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(configReplace).toHaveBeenCalledWith('defaultModel', 'kimi-code/kimi-k2');
+  });
+
+  it('publishes an authenticated identity change after fast-path provisioning', async () => {
+    stubManagedModelsFetch();
+    toolkit.login.mockResolvedValue({ providerName: OAUTH_PROVIDER, ok: true });
+    const svc = createService();
+    const changed = vi.fn();
+    svc.onDidChangeIdentity(changed);
+
+    await svc.startLogin(OAUTH_PROVIDER);
+
+    expect(changed).toHaveBeenNthCalledWith(1, {
+      provider: OAUTH_PROVIDER,
+      kind: 'logged_out',
+    });
+    expect(changed).toHaveBeenNthCalledWith(2, {
+      provider: OAUTH_PROVIDER,
+      kind: 'authenticated',
+    });
+  });
+
+  it('clears the previous identity when login provisioning fails after token grant', async () => {
+    stubManagedModelsFetch();
+    toolkit.login.mockImplementation((_provider, options) => {
+      options.onDeviceCode(deviceAuth);
+      return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
+    });
+    providerSet.mockRejectedValue(new Error('config is read-only'));
+    const svc = createService();
+    const changed = vi.fn();
+    svc.onDidChangeIdentity(changed);
+
+    await svc.startLogin(OAUTH_PROVIDER);
+    await vi.waitFor(() => expect(svc.getFlow(OAUTH_PROVIDER)?.status).toBe('authenticated'));
+
+    expect(changed).toHaveBeenCalledExactlyOnceWith({
+      provider: OAUTH_PROVIDER,
+      kind: 'logged_out',
+    });
   });
 
   it('startLogin returns authenticated when model refresh fails on the already-authenticated fast path', async () => {
@@ -793,6 +862,19 @@ describe('OAuthService', () => {
     expect(result).toEqual({ cancelled: true, status: 'cancelled' });
     expect(capturedSignal?.aborted).toBe(true);
     expect(svc.getFlow(OAUTH_PROVIDER)?.status).toBe('cancelled');
+  });
+
+  it('publishes a logged-out identity change after token removal', async () => {
+    const svc = createService();
+    const changed = vi.fn();
+    svc.onDidChangeIdentity(changed);
+
+    await svc.logout(OAUTH_PROVIDER);
+
+    expect(changed).toHaveBeenCalledExactlyOnceWith({
+      provider: OAUTH_PROVIDER,
+      kind: 'logged_out',
+    });
   });
 
   it('logout delegates to the toolkit and clears any pending flow', async () => {
@@ -1210,26 +1292,146 @@ describe('OAuthService', () => {
     expect(configReplace).toHaveBeenCalledWith('thinking', { enabled: false });
     expect(thinking).toEqual({ enabled: false });
   });
+
+  it('surfaces model catalog refresh failures as a warning in switchManagedWorkspace', async () => {
+    toolkit.getCachedAccessToken.mockResolvedValue('switched-token');
+    toolkit.switchWorkspace.mockResolvedValue({
+      providerName: OAUTH_PROVIDER,
+      ok: true,
+      target: { kind: 'business', businessId: 'biz_1' },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('upstream unavailable', { status: 503 })),
+    );
+    const svc = createService();
+
+    const response = await svc.switchManagedWorkspace(
+      { kind: 'business', business_id: 'biz_1' },
+      OAUTH_PROVIDER,
+    );
+
+    expect(response).toMatchObject({
+      kind: 'ok',
+      provider: OAUTH_PROVIDER,
+      target: { kind: 'business', business_id: 'biz_1' },
+      warning: expect.stringContaining('Failed to refresh model catalog'),
+    });
+    expect(events.some((event) => event.type === 'event.model_catalog.changed')).toBe(true);
+  });
+
+  it('publishes ModelCatalogChanged after switchManagedWorkspace even when models are unchanged', async () => {
+    stubManagedModelsFetch();
+    models = {
+      'kimi-code/kimi-k2': {
+        provider: OAUTH_PROVIDER,
+        model: 'kimi-k2',
+        maxContextSize: 131072,
+      },
+    };
+    defaultModel = 'kimi-code/kimi-k2';
+    toolkit.getCachedAccessToken.mockResolvedValue('switched-token');
+    toolkit.switchWorkspace.mockResolvedValue({
+      providerName: OAUTH_PROVIDER,
+      ok: true,
+      target: { kind: 'business', businessId: 'biz_1' },
+    });
+    const svc = createService();
+    const identityChanged = vi.fn();
+    svc.onDidChangeIdentity(identityChanged);
+
+    const response = await svc.switchManagedWorkspace(
+      { kind: 'business', business_id: 'biz_1' },
+      OAUTH_PROVIDER,
+    );
+
+    expect(response).toEqual({
+      kind: 'ok',
+      provider: OAUTH_PROVIDER,
+      target: { kind: 'business', business_id: 'biz_1' },
+    });
+    expect(identityChanged).toHaveBeenCalledExactlyOnceWith({
+      provider: OAUTH_PROVIDER,
+      kind: 'authenticated',
+    });
+    expect(events.filter((event) => event.type === 'event.model_catalog.changed')).toHaveLength(1);
+  });
+
+  it('propagates REASON_BUSINESS_MEMBER_REMOVED from a target-scoped OAuthWorkspaceSwitchError in switchManagedWorkspace', async () => {
+    toolkit.switchWorkspace.mockRejectedValue(
+      new OAuthWorkspaceSwitchError(BUSINESS_MEMBERSHIP_REVOKED_MESSAGE, {
+        status: 401,
+        oauthError: 'REASON_BUSINESS_MEMBER_REMOVED',
+        committed: false,
+        revokedScope: 'target',
+      }),
+    );
+    const svc = createService();
+
+    const response = await svc.switchManagedWorkspace(
+      { kind: 'business', business_id: 'biz_removed' },
+      OAUTH_PROVIDER,
+    );
+
+    expect(response).toEqual({
+      kind: 'error',
+      status: 401,
+      error_code: 'REASON_BUSINESS_MEMBER_REMOVED',
+      message: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+    });
+  });
+
+  it('propagates business_workspace_disabled from OAuthWorkspaceSwitchError in switchManagedWorkspace', async () => {
+    toolkit.switchWorkspace.mockRejectedValue(
+      new OAuthWorkspaceSwitchError(BUSINESS_WORKSPACE_DISABLED_MESSAGE, {
+        status: 403,
+        oauthError: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+        committed: false,
+      }),
+    );
+    const svc = createService();
+
+    const response = await svc.switchManagedWorkspace(
+      { kind: 'business', business_id: 'biz_disabled' },
+      OAUTH_PROVIDER,
+    );
+
+    expect(response).toEqual({
+      kind: 'error',
+      status: 403,
+      error_code: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+      message: BUSINESS_WORKSPACE_DISABLED_MESSAGE,
+    });
+  });
 });
 
 describe('WebSearchProviderService', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
   let providers: Record<string, ProviderConfig>;
+  let defaultProvider: string | undefined;
+  let models: Record<string, ModelRecord>;
+  let defaultModel: string | undefined;
   let servicesConfig: ServicesConfig | undefined;
   let resolveTokenProvider: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     disposables = new DisposableStore();
     providers = {};
+    defaultProvider = undefined;
+    models = {};
+    defaultModel = undefined;
     servicesConfig = undefined;
     resolveTokenProvider = vi
       .fn()
       .mockReturnValue({ getAccessToken: async () => 'access-token' });
     ix = createServices(disposables, {
       additionalServices: (reg) => {
-        reg.definePartialInstance(IProviderService, {
-          get: ((name: string) => providers[name]) as IProviderService['get'],
+        reg.definePartialInstance(IProviderCatalogService, {
+          getProviderConfig: ((name: string) => providers[name]) as IProviderCatalogService['getProviderConfig'],
+          getDefaultProviderId: (() => defaultProvider) as IProviderCatalogService['getDefaultProviderId'],
+          getModelRecord: ((id: string) => models[id]) as IProviderCatalogService['getModelRecord'],
+          getDefaultModelId: (() => defaultModel) as IProviderCatalogService['getDefaultModelId'],
         });
         reg.definePartialInstance(IOAuthService, {
           resolveTokenProvider:
@@ -1444,7 +1646,11 @@ describe('WebSearchProviderService', () => {
       moonshotSearch: { baseUrl: 'https://search.example.com/search', apiKey: 'k' },
     };
     const svc = new WebSearchProviderService(
-      { get: ((name: string) => providers[name]) as IProviderService['get'] } as IProviderService,
+      {
+        getProviderConfig: ((name: string) => providers[name]) as IProviderCatalogService['getProviderConfig'],
+        getModelRecord: ((id: string) => models[id]) as IProviderCatalogService['getModelRecord'],
+        getDefaultModelId: (() => defaultModel) as IProviderCatalogService['getDefaultModelId'],
+      } as unknown as IProviderCatalogService,
       {
         resolveTokenProvider:
           resolveTokenProvider as unknown as IOAuthService['resolveTokenProvider'],
@@ -1472,6 +1678,114 @@ describe('WebSearchProviderService', () => {
       },
     };
     expect(svc.hasWebSearchProvider()).toBe(true);
+  });
+
+  it('prefers active model provider searchUrl over OAuth moonshot_search while honoring explicit non-OAuth overrides', async () => {
+    providers = {
+      'registry-kimi': {
+        type: 'kimi',
+        baseUrl: 'https://registry.example.test/v1',
+        apiKey: 'YOUR_API_KEY',
+        searchUrl: 'https://registry.example.test/v1/search',
+        customHeaders: { 'X-Registry': '1' },
+      },
+      'registry-plain': {
+        type: 'openai_responses',
+        baseUrl: 'https://registry.example.test/v1',
+        apiKey: 'YOUR_API_KEY',
+      },
+      [OAUTH_PROVIDER]: {
+        type: 'kimi',
+        baseUrl: 'https://managed.example.test/v1',
+        oauth: { storage: 'file', key: 'oauth/kimi-code' },
+      },
+    };
+    models = {
+      'registry-kimi/k3': { provider: 'registry-kimi', model: 'k3', maxContextSize: 131072 },
+      'registry-plain/gpt': { provider: 'registry-plain', model: 'gpt', maxContextSize: 131072 },
+    };
+    servicesConfig = {
+      moonshotSearch: {
+        baseUrl: 'https://managed.example.test/v1/search',
+        apiKey: '',
+        oauth: { storage: 'file', key: 'oauth/kimi-code' },
+      },
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      status: 200,
+      json: async () => ({ search_results: [] }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const svc = createService();
+    expect(svc.hasWebSearchProvider('registry-kimi/k3')).toBe(true);
+    await svc.getWebSearchProvider('registry-kimi/k3')!.search('q1');
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://registry.example.test/v1/search');
+    expect(
+      ((fetchMock.mock.calls[0]?.[1] as RequestInit).headers as Record<string, string>)[
+        'Authorization'
+      ],
+    ).toBe('Bearer YOUR_API_KEY');
+    expect(
+      ((fetchMock.mock.calls[0]?.[1] as RequestInit).headers as Record<string, string>)[
+        'X-Registry'
+      ],
+    ).toBe('1');
+
+    await svc.getWebSearchProvider('registry-plain/gpt')!.search('q2');
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('https://managed.example.test/v1/search');
+
+    servicesConfig = {
+      moonshotSearch: {
+        baseUrl: 'https://override.example.test/search',
+        apiKey: 'override-key',
+      },
+    };
+    await svc.getWebSearchProvider('registry-kimi/k3')!.search('q3');
+    expect(fetchMock.mock.calls[2]?.[0]).toBe('https://override.example.test/search');
+  });
+
+  it('honors defaultProvider fallback and providerId precedence over provider', async () => {
+    defaultModel = 'default-k3';
+    defaultProvider = 'fallback-provider';
+    providers = {
+      'fallback-provider': {
+        type: 'kimi',
+        baseUrl: 'https://fallback.example.test/v1',
+        apiKey: 'YOUR_API_KEY',
+        searchUrl: 'https://fallback.example.test/v1/search',
+      },
+      'primary-provider': {
+        type: 'kimi',
+        baseUrl: 'https://primary.example.test/v1',
+        apiKey: 'YOUR_API_KEY',
+        searchUrl: 'https://primary.example.test/v1/search',
+      },
+    };
+    models = {
+      'default-k3': { model: 'k3', maxContextSize: 131072 },
+      'dual-k3': {
+        providerId: 'primary-provider',
+        provider: 'fallback-provider',
+        model: 'k3',
+        maxContextSize: 131072,
+      },
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      status: 200,
+      json: async () => ({ search_results: [] }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const svc = createService();
+    expect(svc.hasWebSearchProvider()).toBe(true);
+    await svc.getWebSearchProvider()!.search('q1');
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://fallback.example.test/v1/search');
+
+    await svc.getWebSearchProvider('dual-k3')!.search('q2');
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('https://primary.example.test/v1/search');
   });
 });
 
@@ -1616,15 +1930,13 @@ describe('AuthSummaryService', () => {
     reload = vi.fn().mockResolvedValue(undefined);
     ix = createServices(disposables, {
       additionalServices: (reg) => {
-        reg.definePartialInstance(IProviderService, {
-          get: ((name: string) => providers[name]) as IProviderService['get'],
-          list: (() => providers) as IProviderService['list'],
-          getDefaultProvider: (() => defaultProvider) as IProviderService['getDefaultProvider'],
-        });
-        reg.definePartialInstance(IModelService, {
-          get: ((id: string) => models[id]) as IModelService['get'],
-          list: (() => models) as IModelService['list'],
-          getDefaultModel: (() => defaultModel) as IModelService['getDefaultModel'],
+        reg.definePartialInstance(IProviderCatalogService, {
+          getProviderConfig: ((name: string) => providers[name]) as IProviderCatalogService['getProviderConfig'],
+          listProviderConfigs: (() => providers) as IProviderCatalogService['listProviderConfigs'],
+          getDefaultProviderId: (() => defaultProvider) as IProviderCatalogService['getDefaultProviderId'],
+          getModelRecord: ((id: string) => models[id]) as IProviderCatalogService['getModelRecord'],
+          listModelRecords: (() => models) as IProviderCatalogService['listModelRecords'],
+          getDefaultModelId: (() => defaultModel) as IProviderCatalogService['getDefaultModelId'],
         });
         reg.definePartialInstance(IConfigService, {
           get: ((domain: string) => {
@@ -1752,6 +2064,22 @@ describe('AuthSummaryService', () => {
     };
     await expect(createSummary().ensureReady('openai')).resolves.toBeUndefined();
     await expect(createSummary().ensureReady('bedrock')).resolves.toBeUndefined();
+    expect(getCachedAccessToken).not.toHaveBeenCalled();
+  });
+
+  it('ensureReady accepts Vertex AI ADC without an API key', async () => {
+    providers['vertex-main'] = {
+      type: 'vertexai',
+      env: { GOOGLE_CLOUD_PROJECT: 'test-project', GOOGLE_CLOUD_LOCATION: 'global' },
+    };
+    models['vertex'] = {
+      provider: 'vertex-main',
+      model: 'gemini-test',
+      protocol: 'google-genai',
+      maxContextSize: 128000,
+    };
+
+    await expect(createSummary().ensureReady('vertex')).resolves.toBeUndefined();
     expect(getCachedAccessToken).not.toHaveBeenCalled();
   });
 
@@ -1958,5 +2286,32 @@ describe('AuthLegacyService', () => {
     defaultModel = 'k2';
     await expect(svc.get()).resolves.toMatchObject({ models_ready: true });
     expect(configReload).not.toHaveBeenCalled();
+  });
+
+  it('preserves providerErrorCode when ModelOAuthTokenAdapter encounters BusinessMembershipRevokedError during refresh', async () => {
+    const adapter = new ModelOAuthTokenAdapter({
+      getCachedAccessToken: vi.fn(),
+      resolveTokenProvider: vi.fn(() => ({
+        getAccessToken: vi
+          .fn()
+          .mockRejectedValue(
+            new BusinessMembershipRevokedError('REASON_BUSINESS_MEMBER_REMOVED'),
+          ),
+      })),
+    } as unknown as IOAuthService);
+
+    const caught = await adapter
+      .getAccessToken('managed:kimi-code', { storage: 'file', key: 'oauth/kimi-code' })
+      .catch((error: unknown) => error);
+
+    expect(toErrorPayload(caught)).toMatchObject({
+      code: 'provider.auth_error',
+      message: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+      retryable: false,
+      details: {
+        statusCode: 401,
+        providerErrorCode: 'REASON_BUSINESS_MEMBER_REMOVED',
+      },
+    });
   });
 });

@@ -5,6 +5,7 @@ import type { Command } from 'commander';
 
 import { createCliTelemetryBootstrap } from '#/cli/telemetry';
 import { createKimiCodeHostIdentity } from '#/cli/host-identity';
+import { CLI_CLIENT_KIND } from '#/constant/app';
 
 import { importBudget, importSessions, scanImportableSessions, sourceHomes } from './run-import';
 import { ImportSessionsScreenComponent } from './screen';
@@ -21,7 +22,6 @@ export function registerImportSessionsCommand(
     });
 }
 
-/** `kimi import-sessions`: show only the import page in a bare terminal UI, then exit. */
 export async function runImportSessionsCommand(): Promise<number> {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
     process.stderr.write('kimi import-sessions needs an interactive terminal.\n');
@@ -31,6 +31,7 @@ export async function runImportSessionsCommand(): Promise<number> {
   const harness = createKimiHarness({
     homeDir: createCliTelemetryBootstrap().homeDir,
     identity: createKimiCodeHostIdentity(),
+    clientKind: CLI_CLIENT_KIND,
     telemetry,
   });
   try {
@@ -43,7 +44,7 @@ export async function runImportSessionsCommand(): Promise<number> {
       const screen = new ImportSessionsScreenComponent({
         now,
         scan: () => scanImportableSessions({ kimiHome, ...homes, now }),
-        run: (candidates, hooks) => importSessions(candidates, { kimiHome, ...budget, now, ...hooks }),
+        run: (candidates, hooks) => importSessions(candidates, { harness, ...budget, now, ...hooks }),
         requestRender: () => {
           ui.requestRender();
         },

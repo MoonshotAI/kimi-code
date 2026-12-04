@@ -1,7 +1,3 @@
-for (const key of Object.keys(process.env)) {
-  if (key.startsWith('KIMI_CODE_')) {
-    delete process.env[key];
-  }
-}
+import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest';
 
-process.env['KIMI_CODE_PERSISTENCE_MINIDB_READMODEL'] = 'false';
+useIsolatedTestProcess();

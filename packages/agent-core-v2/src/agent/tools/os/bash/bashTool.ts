@@ -24,6 +24,7 @@ import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution'
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import { renderPrompt } from '#/_base/utils/render-prompt';
+import { sliceOnCodePointBoundary } from '#/_base/text/code-points';
 import { isAbortError, userCancellationReason } from '#/_base/utils/abort';
 import bashDescriptionTemplate from './bash.md?raw';
 import {
@@ -51,6 +52,11 @@ const TIMEOUT_KILLS_WITH_BACKGROUND =
   'Set `timeout` for possibly long-running commands. A foreground command that hits its timeout is killed. The user can also move a running foreground command to the background at any time.';
 
 const TIMEOUT_KILLS = 'Set `timeout` for possibly long-running commands. A command that hits its timeout is killed.';
+
+interface BashStopContext {
+  readonly reason: unknown;
+  readonly abandon: (result?: ExecutableToolResult) => void;
+}
 
 function timeoutCapS(isBackground: boolean): number {
   return isBackground ? MAX_BACKGROUND_TIMEOUT_S : MAX_TIMEOUT_S;
@@ -118,10 +124,7 @@ export class BashTool implements IBashTool {
   resolveExecution(args: BashInput): ToolExecution {
     const expectedGeneration = this.reviewedGeneration();
     const preview = args.command.length > 50 ? `${args.command.slice(0, 50)}…` : args.command;
-    let stop = ({ abandon }: {
-      readonly reason: unknown;
-      readonly abandon: (result?: ExecutableToolResult) => void;
-    }): void => {
+    let stop = ({ abandon }: BashStopContext): void => {
       abandon({ isError: true, output: 'Aborted before command started' });
     };
     return {
@@ -176,6 +179,8 @@ export class BashTool implements IBashTool {
       TERM: 'dumb',
       GIT_TERMINAL_PROMPT: process.env['GIT_TERMINAL_PROMPT'] ?? '0',
       SHELL: env.shellPath,
+      KIMI_CODE_SESSION_ID: this.ctx.sessionId,
+      KIMI_CODE_WORKSPACE_ID: this.ctx.workspaceId,
     };
 
     return processService.spawn(env.shellPath, ['-c', shellCommand], { cwd: effectiveCwd, env: noninteractiveEnv });
@@ -185,10 +190,7 @@ export class BashTool implements IBashTool {
     args: BashInput,
     ctx: ExecutableToolContext,
     expectedGeneration: string | undefined,
-    setStop: (stop: (context: {
-      readonly reason: unknown;
-      readonly abandon: (result?: ExecutableToolResult) => void;
-    }) => void) => void,
+    setStop: (stop: (context: BashStopContext) => void) => void,
   ): Promise<ExecutableToolResult> {
     const { signal, toolCallId, onForegroundTaskStart, taskId = toolCallId, write, set, detach, onDetach } = ctx;
     const validationError = this.validateRunRequest(args, signal);
@@ -212,6 +214,10 @@ export class BashTool implements IBashTool {
           : normalizeTimeoutMs(args.timeout, true)
       : foregroundTimeoutMs;
     const builder = new ToolOutputAccumulator();
+    let stopWhileStarting: BashStopContext | undefined;
+    setStop((context) => {
+      stopWhileStarting = context;
+    });
     let proc: IHostProcess;
     try {
       proc = lease.track(await this.spawn(lease.environment.process!, view, args.cwd, command), this.ctx.sessionId);
@@ -317,7 +323,7 @@ export class BashTool implements IBashTool {
         brief: started.brief,
       };
     });
-    setStop(({ reason, abandon }) => {
+    const stop = ({ reason, abandon }: BashStopContext): void => {
       if (typeof reason === 'string') stopReason = reason;
       else if (isAbortError(reason)) stopReason = userCancellationReason().message;
       else if (reason instanceof Error) stopReason = reason.message;
@@ -330,7 +336,9 @@ export class BashTool implements IBashTool {
         });
       }, graceMs);
       forceHandle.unref?.();
-    });
+    };
+    setStop(stop);
+    if (stopWhileStarting !== undefined) stop(stopWhileStarting);
 
     if (!startsInBackground) onForegroundTaskStart?.(taskId);
     setFields('running', null);
@@ -474,7 +482,18 @@ export class BashTool implements IBashTool {
       'human_shell_hint: The task is visible in the background-task panel.';
 
     const foregroundResult = builder.ok('');
-    const foregroundOutput = foregroundResult.output.length > 0 ? foregroundResult.output : '';
+    const retainedOutput = foregroundResult.output.length > 0 ? foregroundResult.output : '';
+    const foregroundOutput = sliceOnCodePointBoundary(retainedOutput, DEFAULT_TOOL_RESULT_MAX_CHARS);
+    let truncationNotice = '';
+    if (foregroundOutput.length < retainedOutput.length) {
+      const fullOutputHint = this.allowBackground()
+        ? `use TaskOutput(task_id="${taskId}") to read the full output, including output produced after this message`
+        : 'you will be automatically notified when it completes';
+      truncationNotice =
+        `\n[foreground output truncated: ${String(builder.totalChars)} characters were produced ` +
+        `before this task moved to the background; only the first ${String(foregroundOutput.length)} are shown. ` +
+        `The task is still running and its output keeps growing — ${fullOutputHint}.]`;
+    }
     const result: ExecutableToolResult & {
       readonly brief: string;
       readonly output: string;
@@ -483,7 +502,7 @@ export class BashTool implements IBashTool {
       output:
         foregroundOutput.length === 0
           ? metadata
-          : `${metadata}\n\nforeground_output:\n${foregroundOutput}`,
+          : `${metadata}\n\nforeground_output:\n${foregroundOutput}${truncationNotice}`,
       brief: labels.brief,
     };
     return result;

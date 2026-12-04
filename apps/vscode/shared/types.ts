@@ -4,12 +4,6 @@ export interface SessionConfig {
   model: string;
   thinking?: boolean;
   effort?: string;
-  /**
-   * Whether the user explicitly changed the effort. Re-confirming the effort
-   * already shown is not an explicit choice: the model is persisted but the
-   * stored effort preference is left alone (mirrors the TUI's
-   * persistModelSelection). Treated as true when omitted.
-   */
   effortChanged?: boolean;
 }
 
@@ -17,7 +11,6 @@ export interface ProjectFile {
   path: string;
   name: string;
   isDirectory: boolean;
-  /** Matched-character offsets into `path`, for mention-style highlighting. */
   matchPositions?: number[];
 }
 
@@ -50,13 +43,9 @@ export interface StreamError {
   type: "error";
   code: string;
   message: string;
-  detail?: string; // 原始服务器错误信息
+  detail?: string;
+  providerErrorCode?: string;
   phase: ErrorPhase;
-  /**
-   * `false` marks a mid-turn warning: the turn is still running, so UIs must
-   * not treat it as turn-ending. Do not unlock the composer, offer Retry, or
-   * flush the queued messages for non-terminal errors.
-   */
   terminal?: boolean;
 }
 
@@ -70,5 +59,53 @@ export interface LoginStatus {
   loggedIn: boolean;
   siteBase: string;
 }
+
+export type WorkspaceTarget =
+  | { readonly kind: "personal" }
+  | { readonly kind: "business"; readonly businessId: string };
+
+export interface ManagedWorkspaceItem {
+  readonly kind: "personal" | "business";
+  readonly key: string;
+  readonly businessId?: string;
+  readonly name: string;
+  readonly status?: string;
+  readonly current: boolean;
+  readonly disabled: boolean;
+  readonly switchable: boolean;
+  readonly roles: readonly string[];
+}
+
+export interface AccountProfileSnapshot {
+  readonly nickname: string;
+  readonly avatar?: string;
+  readonly userLevelName: string;
+  readonly hasBusinessWorkspace: boolean;
+  readonly activeWorkspaceName: string;
+  readonly workspaces: readonly ManagedWorkspaceItem[];
+}
+
+export type AccountProfileResponse =
+  | { readonly kind: "ok"; readonly profile: AccountProfileSnapshot }
+  | {
+      readonly kind: "error";
+      readonly message: string;
+      readonly errorCode?: string;
+      readonly revoked?: boolean;
+    };
+
+export type SwitchWorkspaceResponse =
+  | {
+      readonly kind: "ok";
+      readonly target: WorkspaceTarget;
+      readonly profile?: AccountProfileSnapshot;
+      readonly warning?: string;
+    }
+  | {
+      readonly kind: "error";
+      readonly message: string;
+      readonly errorCode?: string;
+      readonly revoked?: boolean;
+    };
 
 export type { QuestionRequest, QuestionItem, QuestionOption, QuestionResponse } from "./legacy-sdk";

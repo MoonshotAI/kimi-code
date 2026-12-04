@@ -18,10 +18,9 @@ import {
 import { IWireService } from '#/wire/wire';
 import { noopTelemetryService } from '#/app/telemetry/telemetry';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
-import { sessionOccupiedError } from '#/persistence/interface/sessionLock';
+import { sessionOccupiedError, ISessionLockService } from '#/persistence/interface/sessionLock';
 import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
-import { ISessionLockService } from '#/persistence/interface/sessionLock';
 
 import { noopLogger, registerTestAgentWire } from './stubs';
 
@@ -415,6 +414,33 @@ describe('WireService migration rewrite', () => {
       type: 'metadata',
       protocol_version: WIRE_PROTOCOL_VERSION,
     });
+  });
+
+  it('does not report external modification when an own record lands while restore chains are read', async () => {
+    const { dir, log, storage } = await createFileAppendLogHarness();
+    const svc = createAgentWireHarness(log, storage);
+    await svc.seal();
+    await svc.flush();
+    await svc.readRestoreChains();
+
+    const originalReadStream = storage.readStream.bind(storage);
+    storage.readStream = async function* (scope, key, range) {
+      yield* originalReadStream(scope, key, range);
+      svc.appendRecord({
+        type: 'mcp.server_failed',
+        agentId: 'main',
+        serverName: 'slow-server',
+        transport: 'http',
+        error: 'MCP server slow-server is not enabled',
+      });
+      await svc.flush();
+    };
+
+    const chains = await svc.readRestoreChains();
+
+    expect(svc.externallyModified()).toBe(false);
+    expect(chains.journal.at(-1)).toMatchObject({ type: 'metadata' });
+    expect(await readLines(join(dir, SCOPE, KEY))).toHaveLength(2);
   });
 
   it('completes a deferred migration before appending', async () => {
