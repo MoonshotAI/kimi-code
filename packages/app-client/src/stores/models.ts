@@ -54,8 +54,9 @@ export const useModelsStore = defineStore('kimi.models', () => {
     return hostId === undefined ? defaultModel.value : defaultModelByHost.value[hostId] ?? null;
   }
 
-  function resolveHostSendModel(sessionModel: string | null | undefined, hostId: string | undefined): string | null {
-    return resolveChatModel(sessionModel, null, defaultModelForHost(hostId), modelsForHost(hostId));
+  function findHostModel(modelId: string | null | undefined, hostId: string | undefined): AppModel | undefined {
+    if (modelId === null || modelId === undefined || modelId === '') return undefined;
+    return modelsForHost(hostId).find((m) => m.id === modelId || m.model === modelId);
   }
 
   const activeModels = computed(() => modelsForHost(activeHostId.value));
@@ -298,7 +299,7 @@ export const useModelsStore = defineStore('kimi.models', () => {
     hasHostCatalog,
     modelsForHost,
     defaultModelForHost,
-    resolveHostSendModel,
+    findHostModel,
     setActiveHost,
     loadHostCatalog,
     setHostDefaultModel,

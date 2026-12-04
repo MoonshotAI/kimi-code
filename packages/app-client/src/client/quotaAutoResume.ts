@@ -49,6 +49,7 @@ export interface QuotaAutoResumePendingRecord {
   readonly updatedAt: number;
   readonly failedAt?: number;
   readonly identity?: string;
+  readonly promptId?: string;
   readonly recoveredAt?: string;
   readonly consumedAt?: string;
 }
@@ -186,6 +187,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       !Number.isFinite(record.updatedAt) ||
       (record.failedAt !== undefined && (typeof record.failedAt !== 'number' || !Number.isFinite(record.failedAt))) ||
       (record.identity !== undefined && typeof record.identity !== 'string') ||
+      (record.promptId !== undefined && (typeof record.promptId !== 'string' || record.promptId === '')) ||
       (record.recoveredAt !== undefined && typeof record.recoveredAt !== 'string') ||
       (record.consumedAt !== undefined && typeof record.consumedAt !== 'string')
     ) {
@@ -198,6 +200,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       updatedAt: record.updatedAt,
       ...(typeof record.failedAt === 'number' ? { failedAt: record.failedAt } : {}),
       ...(typeof record.identity === 'string' ? { identity: record.identity } : {}),
+      ...(typeof record.promptId === 'string' ? { promptId: record.promptId } : {}),
       ...(typeof record.recoveredAt === 'string' ? { recoveredAt: record.recoveredAt } : {}),
       ...(typeof record.consumedAt === 'string' ? { consumedAt: record.consumedAt } : {}),
     };
@@ -224,7 +227,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     const task: PendingResume = {
       sessionId: record.sessionId,
       failedTurnId: record.failedTurnId,
-      promptId: stablePromptId(`kimi-quota-auto-resume:${record.sessionId}:${record.failedTurnId}`),
+      promptId: record.promptId ?? stablePromptId(`kimi-quota-auto-resume:${record.sessionId}:${record.failedTurnId}`),
       failedAt: record.failedAt ?? record.updatedAt,
       identity: record.identity,
       resetAt: record.resetAt,
@@ -290,6 +293,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       ? {
           ...existing,
           failedAt: existing.failedAt ?? task.failedAt,
+          promptId: task.promptId,
           ...(preservedIdentity !== undefined ? { identity: preservedIdentity } : {}),
         }
       : {
@@ -298,6 +302,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
           failedAt: sameReservation ? (existing.failedAt ?? task.failedAt) : task.failedAt,
           resetAt: task.resetAt,
           updatedAt: now(),
+          promptId: task.promptId,
           ...(preservedIdentity !== undefined ? { identity: preservedIdentity } : {}),
           ...(task.recoveredAtMs !== undefined ? { recoveredAt: new Date(task.recoveredAtMs).toISOString() } : {}),
         };
@@ -311,6 +316,17 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     if (stored !== null && isSameReservation(stored, task.sessionId, task.failedTurnId)) {
       writeStoredReservation(task);
     }
+  }
+
+  function syncStoredPromptId(task: PendingResume, stored: QuotaAutoResumePendingRecord): void {
+    if (stored.consumedAt === undefined && stored.promptId !== undefined) {
+      task.promptId = stored.promptId;
+    }
+  }
+
+  function rotatePromptId(task: PendingResume): void {
+    task.promptId = newPromptId();
+    if (task.hasStoredReservation) refreshStoredReservation(task);
   }
 
   function keepsUnverifiedReservation(record: QuotaAutoResumePendingRecord, currentNow: number): boolean {
@@ -536,6 +552,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       dropPending(task, { release: false });
       return true;
     }
+    syncStoredPromptId(task, stored);
     const resetAtMs = parseResetMs(stored.resetAt);
     if (resetAtMs === null || isConsumedWindow(resetAtMs)) {
       dropPending(task);
@@ -690,6 +707,10 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     try {
       await withLock(async () => {
         if (task.cancelled || !host.enabled() || reservationRevoked(task)) return;
+        const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
+        if (stored !== null && isSameReservation(stored, task.sessionId, task.failedTurnId)) {
+          syncStoredPromptId(task, stored);
+        }
         if (task.resetAtMs !== null && isConsumedWindow(task.resetAtMs)) {
           releaseAndStop();
           return;
@@ -747,7 +768,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
           );
         } catch (err) {
           if (err instanceof QuotaAutoResumeTerminalError) {
-            task.promptId = newPromptId();
+            rotatePromptId(task);
             failure = { error: err };
             return;
           }
@@ -767,7 +788,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
             resumed = true;
           } else {
             if (!stillEligible()) return;
-            if (isPromptIdConflict(err)) task.promptId = newPromptId();
+            if (isPromptIdConflict(err)) rotatePromptId(task);
             failure = { error: err };
             return;
           }
