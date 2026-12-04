@@ -574,7 +574,6 @@ class ActorTurn implements Turn {
           profile,
           policy: this.runtime.policy.asPolicy(),
           signal: step.scope.signal,
-          observer: this.runtime.llmObserver,
         },
         onProgress,
       );

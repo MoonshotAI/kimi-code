@@ -1,6 +1,6 @@
 import type { IWaitUntil } from '#/_base/event';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
-import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
+import type { LLMRequestTrace } from '#/agent/llm/requestTrace';
 
 import type {
   ExecutableTool,

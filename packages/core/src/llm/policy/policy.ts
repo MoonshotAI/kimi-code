@@ -6,6 +6,7 @@ import type { LlmOutcome, LlmRunEvent, LlmRunRequested, LlmRunStarted } from '#/
 import { sha256Hex } from '#/utils/hash';
 import { log } from '#/utils/log';
 
+import type { LlmRunObserver } from './observer';
 import {
   createRecoveryLedger,
   createRecoveryMemory,
@@ -70,10 +71,16 @@ export function mergeLlmPolicies(base: LlmPolicy | undefined, extra: LlmPolicy |
 
 export interface LlmRequesterExecution {
   readonly recoveries: LlmRecoveryMemory;
+  readonly observer?: LlmRunObserver;
 }
 
-export function createLlmRequesterExecution(): LlmRequesterExecution {
-  return { recoveries: createRecoveryMemory() };
+export function createLlmRequesterExecution(
+  options: { readonly observer?: LlmRunObserver } = {},
+): LlmRequesterExecution {
+  return {
+    recoveries: createRecoveryMemory(),
+    ...(options.observer === undefined ? {} : { observer: options.observer }),
+  };
 }
 
 function listOf<T>(value: LlmPolicyList<T> | undefined): readonly T[] {

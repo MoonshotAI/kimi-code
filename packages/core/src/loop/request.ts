@@ -1,7 +1,6 @@
 import { estimateMessageTokens } from '#/llm/context-usage';
 import type { AssistantMessage, Message, SettledAssistantMessage } from '#/llm/message';
 import type { LlmPolicy } from '#/llm/policy/policy';
-import type { LlmRecoveryRecord } from '#/llm/policy/recovery';
 import { isAbortError, toLlmErrorMessage } from '#/llm/protocol/errors';
 import type { LlmRequest, LlmRequestProfile } from '#/llm/request';
 import type { LlmDimension, LlmRequester } from '#/llm/requester';
@@ -17,19 +16,6 @@ export interface LoopRequestRuntime {
   readonly historyRevision: () => number;
 }
 
-export interface LoopLlmRunObservation {
-  attempt?(
-    request: LlmRequest,
-    info: { readonly appliedRecoveries: readonly LlmRecoveryRecord[] },
-  ): void;
-  event?(event: LlmRunEvent): void;
-  settle?(outcome: LlmOutcome, signal: AbortSignal): void;
-}
-
-export interface LoopLlmRunObserver {
-  start?(request: LlmRequest): LoopLlmRunObservation | undefined;
-}
-
 export interface LoopRequestInput {
   readonly turnId: number;
   readonly step: number;
@@ -37,7 +23,6 @@ export interface LoopRequestInput {
   readonly profile: LoopProfile;
   readonly policy?: LlmPolicy;
   readonly signal: AbortSignal;
-  readonly observer?: LoopLlmRunObserver;
 }
 
 export type LoopRequestProgress = Exclude<LlmRunEvent, { type: 'llm.ended' }>;
@@ -151,7 +136,6 @@ export function runLoopRequest(
     resolve(normalizeLlmOutcome(value, activeRequest));
   };
   void (async () => {
-    let observation: LoopLlmRunObservation | undefined;
     let outcome: LlmOutcome;
     try {
       const prepared = requester.with({
@@ -160,20 +144,14 @@ export function runLoopRequest(
         policy: input.policy,
         attributes: { kind: 'loop', turnId: input.turnId, step: input.step },
       });
-      if (input.observer?.start !== undefined) {
-        activeRequest = prepared.request({});
-        observation = input.observer.start(activeRequest);
-      }
       outcome = normalizeLlmOutcome(await prepared.generate(
         {},
         {
           signal: input.signal,
-          onAttempt: (attemptRequest, info) => {
+          onAttempt: (attemptRequest) => {
             activeRequest = attemptRequest;
-            observation?.attempt?.(attemptRequest, info);
           },
           onEvent: (event) => {
-            observation?.event?.(event);
             if (event.type === 'llm.ended') end(event.outcome);
             else onProgress(event);
           },
@@ -182,7 +160,6 @@ export function runLoopRequest(
     } catch (error) {
       outcome = outcomeForError(input.signal, error);
     }
-    observation?.settle?.(outcome, input.signal);
     end(outcome);
   })();
   return promise;

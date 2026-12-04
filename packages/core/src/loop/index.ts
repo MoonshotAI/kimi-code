@@ -8,8 +8,6 @@ export { createMaxStepsHook } from '#/hook/loop/builtin';
 export { pairedRequestMessages } from './request';
 export type {
   FullLoopLlmRequester,
-  LoopLlmRunObservation,
-  LoopLlmRunObserver,
   LoopRequestRuntime,
 } from './request';
 export type { PolicyRegistry } from '#/llm/policy/registry';

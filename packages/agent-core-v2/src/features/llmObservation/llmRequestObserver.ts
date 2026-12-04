@@ -1,97 +1,57 @@
 import { createHash } from 'node:crypto';
 import { isManagedKimiCodeBaseUrl } from '@moonshot-ai/kimi-code-oauth';
 
+import { createDecorator } from '#/_base/di/instantiation';
 import { ILogService, type LogContext } from '#/_base/log/log';
 import { isAbortError } from '#/_base/utils/abort';
+import { parseBooleanEnv } from '#/_base/utils/env';
 import { retryErrorFields } from '#/_base/utils/retry';
+import { apiRequestId } from '#/agent/llm/requestTrace';
+import {
+  KIMI_CODE_INFINITE_RETRY_ENV,
+  agentLLMRequestLogFields,
+  requestKindForTelemetry,
+  requestSourceOf,
+} from '#/agent/llm/requesterContract';
+import { llmRequestTraceKey, LlmToolsSnapshot, llmToolsSnapshotPayload } from '#/agent/loop/llmRequestOps';
+import { countMediaParts } from '#/agent/loop/mediaPolicy';
+import { hasStrictStructureRecovery } from '#/agent/loop/projectionPolicy';
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { cacheProbeUsage } from '#/features/usage/agent/cacheProbe';
+import type { AgentLLMRequestLogFields, AgentLLMRequestSource } from '#/features/usage/agent/usage';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { ApiErrorEvent, CacheBreakDetectedEvent } from '#/app/telemetry/events';
+import type { ApiErrorEvent } from '#/app/telemetry/events';
 import { unwrapErrorCause } from '#/errors';
-import { countMediaParts } from '@moonshot-ai/core/llm/builtin/policy/media-degrade';
-import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
-import type { LlmRequest, ThinkingEffort } from '@moonshot-ai/core/llm/request';
-import type { LlmRecoveryRecord } from '@moonshot-ai/core/llm/policy/recovery';
-import { llmErrorRequestId, type LlmOutcome, type LlmRunEvent, type LlmTiming } from '@moonshot-ai/core/llm/response';
-import {
-  grandTotal,
-  inputTotal,
-  isCacheReported,
-  usageSourceOf,
-  type TokenUsage,
-} from '@moonshot-ai/core/llm/usage';
 import {
   APIStatusError,
   classifyApiError,
   errorDiagnostics,
-  isLlmErrorMessage,
   isRetryableGenerateError,
 } from '#/features/providerCatalog/catalog/errors';
-import { IEventDispatcher } from '#/state/eventDispatcher';
-import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
-import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
-import { defineState } from '#/state/state';
-import { summarizeProjectionRepairs, type ProjectionAnomaly } from './projection';
-import { hasStrictStructureRecovery } from './projectionPolicy';
-import { llmRequestTraceKey, LlmToolsSnapshot, llmToolsSnapshotPayload } from './llmRequestOps';
-import type { AgentLLMRequestLogFields, AgentLLMRequestSource } from '#/features/usage/agent/usage';
-import type { LoopLlmRunObservation, LoopLlmRunObserver, LoopRequestRuntime } from '@moonshot-ai/core/loop/index';
 import { requestModelOf, type RequestModel } from '#/features/providerCatalog/catalog/requester';
-import {
-  agentLLMRequestLogFields,
-  requestSourceOf,
-} from './requesterContract';
-
-export interface LLMRequestTrace {
-  readonly requestId: string | undefined;
-}
+import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
+import { IEventDispatcher } from '#/state/eventDispatcher';
+import { defineState } from '#/state/state';
+import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
+import type { LlmRunObservation, LlmRunObserver } from '@moonshot-ai/core/llm/policy/observer';
+import type { LlmRecoveryRecord } from '@moonshot-ai/core/llm/policy/recovery';
+import type { LlmRequest, ThinkingEffort } from '@moonshot-ai/core/llm/request';
+import type { LlmOutcome, LlmRunEvent, LlmTiming } from '@moonshot-ai/core/llm/response';
+import { inputTotal, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 export interface ResolvedRequestContext {
   readonly model: RequestModel;
   readonly modelAlias: string;
   readonly thinkingEffort: ThinkingEffort;
   readonly systemPrompt: string;
-  readonly tools?: readonly Tool[];
-  readonly messages: Message[];
   readonly usedContextTokens?: number;
-  readonly contextRevision: number;
   readonly promptCacheProbe: 'compaction' | undefined;
   readonly source: AgentLLMRequestSource;
   readonly logFields: AgentLLMRequestLogFields;
-  readonly runtime: LoopRequestRuntime;
-}
-
-interface ObserverLoopContext {
-  readonly historyRevision: number;
-  readonly infiniteRetry: boolean;
-}
-
-const CACHE_BREAK_MIN_DROP_TOKENS = 2000;
-const CACHE_BREAK_DROP_RATIO = 0.95;
-
-interface RecordedRequestSnapshot {
-  readonly toolsHash: string;
-  readonly systemPromptHash: string;
-  readonly messageCount: number;
-  readonly historyHash: string;
-  readonly messages: readonly Message[];
-}
-
-interface MeasuredRequest extends Omit<RecordedRequestSnapshot, 'messages'> {
-  readonly modelAlias: string;
-  readonly contextRevision: number;
-  readonly inputTokens: number;
-  readonly startedAt: number;
-  readonly finishedAt: number;
-  readonly thinkingEffort: ThinkingEffort;
-  readonly requestKind?: string;
-  readonly turnId?: number;
-  readonly step?: number;
-  readonly traceId?: string;
-  readonly usage: TokenUsage;
 }
 
 interface AttemptObservation {
@@ -108,28 +68,23 @@ interface RequestLogInput {
 
 type RequestProjection = 'strict' | 'media-degraded' | 'media-stripped' | 'strict-media-degraded' | 'strict-media-stripped';
 
-export const contextProjectorLastRepairSignatureKey = defineState<string | null>(
-  'contextProjector.lastRepairSignature',
-  () => null,
-);
 export const llmRequesterLastConfigLogSignatureKey = defineState<string | undefined>(
   'llmRequester.lastConfigLogSignature',
   () => undefined as string | undefined,
-);
-export const llmRequesterLastMeasuredRequestKey = defineState<MeasuredRequest | undefined>(
-  'llmRequester.lastMeasuredRequest',
-  () => undefined as MeasuredRequest | undefined,
 );
 export const llmRequesterEmittedThinkingEffortWarningsKey = defineState<Set<string>>(
   'llmRequester.emittedThinkingEffortWarnings',
   () => new Set(),
 );
 
-export class AgentLoopRequestObserver implements LoopLlmRunObserver {
-  private loopContext: () => ObserverLoopContext = () => ({
-    historyRevision: 0,
-    infiniteRetry: false,
-  });
+export const IAgentLlmRequestObserver = createDecorator<IAgentLlmRequestObserver>('agentLlmRequestObserver');
+
+export interface IAgentLlmRequestObserver extends LlmRunObserver {
+  readonly _serviceBrand: undefined;
+}
+
+export class AgentLlmRequestObserver implements IAgentLlmRequestObserver {
+  declare readonly _serviceBrand: undefined;
 
   constructor(
     @ILogService private readonly log: ILogService,
@@ -139,20 +94,19 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionRequestAttributionService private readonly attribution: ISessionRequestAttributionService,
+    @IBootstrapService private readonly bootstrap: IBootstrapService,
   ) {
     if (!this.states.has(llmRequestTraceKey)) this.states.contributeState(llmRequestTraceKey);
-    this.states.contributeState(contextProjectorLastRepairSignatureKey);
     this.states.contributeState(llmRequesterLastConfigLogSignatureKey);
-    this.states.contributeState(llmRequesterLastMeasuredRequestKey);
     this.states.contributeState(llmRequesterEmittedThinkingEffortWarningsKey);
   }
 
-  bindLoop(context: () => ObserverLoopContext): void {
-    this.loopContext = context;
+  private get infiniteRetry(): boolean {
+    return parseBooleanEnv(this.bootstrap.getEnv(KIMI_CODE_INFINITE_RETRY_ENV)) === true;
   }
 
-  start(request: LlmRequest): AgentRequestObservation {
-    const { historyRevision, infiniteRetry } = this.loopContext();
+  start(request: LlmRequest): AgentLlmRequestObservation {
+    const infiniteRetry = this.infiniteRetry;
     const source = requestSourceOf(request.attributes);
     const modelAlias = request.attributes?.modelAlias;
     if (modelAlias === undefined) throw new Error('llm request has no bound model');
@@ -161,17 +115,13 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
       modelAlias,
       thinkingEffort: request.model.thinking?.effort ?? 'off',
       systemPrompt: request.profile?.systemPrompt ?? '',
-      tools: request.profile?.tools === undefined ? undefined : [...request.profile.tools],
-      messages: [...request.content.messages],
       usedContextTokens: request.content.usedTokens,
-      contextRevision: historyRevision,
       promptCacheProbe: request.attributes?.promptCacheProbe,
       source,
       logFields: agentLLMRequestLogFields(source),
-      runtime: { historyRevision: () => this.loopContext().historyRevision },
     };
     this.noteModel(context);
-    return new AgentRequestObservation(this, source, context, infiniteRetry);
+    return new AgentLlmRequestObservation(this, source, context, infiniteRetry);
   }
 
   setRequestId(source: AgentLLMRequestSource, requestId: string | undefined, active = true): void {
@@ -189,7 +139,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
   }
 
   recordAttempt(
-    observation: AgentRequestObservation,
+    observation: AgentLlmRequestObservation,
     attemptRequest: LlmRequest,
     appliedRecoveries: readonly LlmRecoveryRecord[],
   ): void {
@@ -248,17 +198,10 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
       }));
     }
     this.logRequest(request, logInput);
-    observation.recorded = {
-      toolsHash: toolsSnapshot.hash,
-      systemPromptHash: fingerprint(logInput.systemPrompt),
-      messageCount: logInput.messages.length,
-      historyHash: fingerprint(JSON.stringify(logInput.messages)),
-      messages: logInput.messages,
-    };
   }
 
   reportEvent(
-    observation: AgentRequestObservation,
+    observation: AgentLlmRequestObservation,
     event: LlmRunEvent,
     infiniteRetry: boolean,
   ): void {
@@ -317,7 +260,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
   }
 
   completeRequest(
-    observation: AgentRequestObservation,
+    observation: AgentLlmRequestObservation,
     outcome: Extract<LlmOutcome, { type: 'done' }>,
   ): void {
     const request = observation.requireContext();
@@ -332,29 +275,6 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
         ...cacheProbeUsage(usageSourceOf(usage) === 'remote' ? usage : undefined),
       });
     }
-    const inputTokens = usage === undefined ? undefined : inputTotal(usage);
-    const recorded = observation.recorded;
-    if (recorded !== undefined && usage !== undefined && inputTokens !== undefined && inputTokens + usage.output > 0) {
-      const measured: MeasuredRequest = {
-        modelAlias: request.modelAlias,
-        contextRevision: request.contextRevision,
-        toolsHash: recorded.toolsHash,
-        systemPromptHash: recorded.systemPromptHash,
-        messageCount: recorded.messageCount,
-        historyHash: recorded.historyHash,
-        inputTokens,
-        startedAt: observation.startedAt,
-        finishedAt: Date.now(),
-        thinkingEffort: request.thinkingEffort,
-        requestKind: requestKindForTelemetry(request.source),
-        turnId: request.source.turnId,
-        step: request.source.type === 'turn' ? request.source.step : undefined,
-        traceId: outcome.requestId,
-        usage,
-      };
-      this.trackCacheBreak(measured, recorded.messages);
-      this.states.set(llmRequesterLastMeasuredRequestKey, measured);
-    }
     void this.usage.record(
       this.scopeContext.agentContext,
       request.modelAlias,
@@ -366,7 +286,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
   }
 
   failRequest(
-    observation: AgentRequestObservation,
+    observation: AgentLlmRequestObservation,
     error: unknown,
     signal: AbortSignal,
     outcomeRequestId?: string,
@@ -380,62 +300,6 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
       this.trackApiError(observation, error, requestId);
     }
     observation.setRequestId(requestId, false);
-  }
-
-  reportProjectionRepairs(anomalies: readonly ProjectionAnomaly[]): void {
-    const notable = anomalies.filter(
-      (anomaly) => !(anomaly.kind === 'tool_result_synthesized' && anomaly.trailing),
-    );
-    if (notable.length === 0) {
-      this.states.set(contextProjectorLastRepairSignatureKey, null);
-      return;
-    }
-    const signature = notable
-      .map((anomaly) => ('toolCallId' in anomaly ? `${anomaly.kind}:${anomaly.toolCallId}` : anomaly.kind))
-      .toSorted()
-      .join('|');
-    if (signature === this.states.get(contextProjectorLastRepairSignatureKey)) return;
-    this.states.set(contextProjectorLastRepairSignatureKey, signature);
-
-    const {
-      reordered,
-      synthesized,
-      droppedOrphan,
-      duplicateCallsDropped,
-      duplicateResultsDropped,
-      leadingDropped,
-      assistantsMerged,
-      whitespaceDropped,
-      vacuousDropped,
-    } = summarizeProjectionRepairs(notable);
-    const toolCallIds = [
-      ...new Set(
-        notable.flatMap((anomaly) => ('toolCallId' in anomaly ? [anomaly.toolCallId] : [])),
-      ),
-    ].slice(0, 5);
-    this.log.warn('repaired the request to keep it wire-valid', {
-      reordered,
-      synthesized,
-      droppedOrphan,
-      duplicateCallsDropped,
-      duplicateResultsDropped,
-      leadingDropped,
-      assistantsMerged,
-      whitespaceDropped,
-      vacuousDropped,
-      toolCallIds,
-    });
-    this.telemetry.track2('context_projection_repaired', {
-      reordered,
-      synthesized,
-      dropped_orphan: droppedOrphan,
-      duplicate_calls_dropped: duplicateCallsDropped,
-      duplicate_results_dropped: duplicateResultsDropped,
-      leading_dropped: leadingDropped,
-      assistants_merged: assistantsMerged,
-      whitespace_dropped: whitespaceDropped,
-      vacuous_dropped: vacuousDropped,
-    });
   }
 
   private logRequest(request: ResolvedRequestContext, input: RequestLogInput): void {
@@ -487,7 +351,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     this.log.info('llm response', payload);
   }
 
-  private logRequestFailure(observation: AgentRequestObservation, error: unknown): void {
+  private logRequestFailure(observation: AgentLlmRequestObservation, error: unknown): void {
     const modelAlias = observation.context?.modelAlias ?? 'unknown';
     this.log.warn('llm request failed', {
       ...agentLLMRequestLogFields(observation.source),
@@ -497,7 +361,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     });
   }
 
-  private trackApiError(observation: AgentRequestObservation, error: unknown, requestId?: string): void {
+  private trackApiError(observation: AgentLlmRequestObservation, error: unknown, requestId?: string): void {
     const model = observation.context?.model;
     const modelAlias = observation.context?.modelAlias ?? 'unknown';
     const source = observation.source;
@@ -520,52 +384,6 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     const currentTurn = this.usage.status(this.scopeContext.agentContext).currentTurn;
     if (currentTurn !== undefined) properties['input_tokens'] = inputTotal(currentTurn);
     this.telemetry.track2('api_error', properties);
-  }
-
-  private trackCacheBreak(curr: MeasuredRequest, messages: readonly Message[]): void {
-    const prev = this.states.get(llmRequesterLastMeasuredRequestKey);
-    if (prev === undefined || prev.contextRevision !== curr.contextRevision) return;
-    if (!isCacheReported(prev.usage) || !isCacheReported(curr.usage)) return;
-    const prevRead = prev.usage.inputCacheRead;
-    const currRead = curr.usage.inputCacheRead;
-    const prevTotal = grandTotal(prev.usage);
-    if (prevRead === undefined || currRead === undefined) return;
-    const readDrop = prevRead - currRead;
-    const reusableDrop = prevTotal - currRead;
-    const readBreak = currRead < prevRead * CACHE_BREAK_DROP_RATIO && readDrop > CACHE_BREAK_MIN_DROP_TOKENS;
-    const reuseBreak = currRead < prevTotal * CACHE_BREAK_DROP_RATIO && reusableDrop > CACHE_BREAK_MIN_DROP_TOKENS;
-    if (!readBreak && !reuseBreak) return;
-    const properties: CacheBreakDetectedEvent = {
-      request_kind: curr.requestKind,
-      turn_id: curr.turnId,
-      step_no: curr.step,
-      trace_id: curr.traceId,
-      prev_request_kind: prev.requestKind,
-      prev_turn_id: prev.turnId,
-      prev_step_no: prev.step,
-      prev_trace_id: prev.traceId,
-      prev_model: prev.modelAlias,
-      curr_model: curr.modelAlias,
-      prev_effort: prev.thinkingEffort,
-      curr_effort: curr.thinkingEffort,
-      prev_input_cache_read: prevRead,
-      curr_input_cache_read: currRead,
-      prev_input_other: prev.usage.inputOther,
-      curr_input_other: curr.usage.inputOther,
-      prev_output: prev.usage.output,
-      curr_output: curr.usage.output,
-      prev_input_cache_creation: prev.usage.inputCacheCreation,
-      curr_input_cache_creation: curr.usage.inputCacheCreation,
-      prev_total_tokens: prevTotal,
-      cache_reuse_ratio: currRead / prevTotal,
-      cache_read_drop_ratio: prevRead === 0 ? undefined : readDrop / prevRead,
-      tools_match: prev.toolsHash === curr.toolsHash,
-      system_prompt_match: prev.systemPromptHash === curr.systemPromptHash,
-      history_prefix_match: historyPrefixMatches(prev, messages),
-      gap_ms: curr.startedAt - prev.finishedAt,
-      interval_ms: curr.finishedAt - prev.finishedAt,
-    };
-    this.telemetry.track2('cache_break_detected', properties);
   }
 
   private warnAboutAnthropicThinkingEffort(request: ResolvedRequestContext): void {
@@ -599,14 +417,13 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
   }
 }
 
-export class AgentRequestObservation implements LoopLlmRunObservation {
+export class AgentLlmRequestObservation implements LlmRunObservation {
   readonly startedAt = Date.now();
   readonly media: AttemptObservation = {};
-  recorded: RecordedRequestSnapshot | undefined;
   currentRequestId: string | undefined;
 
   constructor(
-    private readonly observer: AgentLoopRequestObserver,
+    private readonly observer: AgentLlmRequestObserver,
     readonly source: AgentLLMRequestSource,
     readonly context: ResolvedRequestContext,
     private readonly infiniteRetry: boolean,
@@ -642,10 +459,6 @@ export class AgentRequestObservation implements LoopLlmRunObservation {
   }
 }
 
-function requestKindForTelemetry(source: AgentLLMRequestSource): string {
-  return source.type === 'turn' ? 'turn' : source.requestKind ?? 'operation';
-}
-
 function latestMediaRecovery(recoveries: readonly LlmRecoveryRecord[]): LlmRecoveryRecord | undefined {
   return recoveries.findLast((recovery) => recovery.strategy === 'media-degrade');
 }
@@ -666,13 +479,6 @@ function fingerprint(content: string): string {
   return createHash('sha256').update(content).digest('hex');
 }
 
-function historyPrefixMatches(baseline: MeasuredRequest, messages: readonly Message[]): boolean {
-  return (
-    baseline.messageCount <= messages.length &&
-    fingerprint(JSON.stringify(messages.slice(0, baseline.messageCount))) === baseline.historyHash
-  );
-}
-
 function apiStatusCode(error: unknown): number | undefined {
   const raw = unwrapErrorCause(error);
   if (raw instanceof APIStatusError) return raw.statusCode;
@@ -690,18 +496,4 @@ function apiStatusCode(error: unknown): number | undefined {
     }
   }
   return undefined;
-}
-
-export function apiRequestId(error: unknown): string | undefined {
-  const raw = unwrapErrorCause(error);
-  const fromDiagnostics = nonEmptyRequestId((errorDiagnostics(error) ?? errorDiagnostics(raw))?.['requestId']);
-  if (fromDiagnostics !== undefined) return fromDiagnostics;
-  if (raw instanceof APIStatusError) return nonEmptyRequestId(raw.requestId);
-  return isLlmErrorMessage(error) ? nonEmptyRequestId(llmErrorRequestId(error)) : undefined;
-}
-
-function nonEmptyRequestId(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
 }

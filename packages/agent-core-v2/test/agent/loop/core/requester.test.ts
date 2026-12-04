@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createUserMessage, extractText } from '@moonshot-ai/core/llm/message';
+import { createLlmRequesterExecution } from '@moonshot-ai/core/llm/policy/policy';
 import type { LlmRecovery } from '@moonshot-ai/core/llm/policy/recovery';
 import type { LlmResolver } from '@moonshot-ai/core/llm/policy/resolver';
 import type { LlmRetryable } from '@moonshot-ai/core/llm/policy/retry';
@@ -32,18 +33,22 @@ describe('loop.requester', () => {
   it('fills live history and policies on the turn requester', async () => {
     const seen: LlmRequest[] = [];
     const tools = [{ name: 'baseline', description: 'baseline tool', parameters: { type: 'object', properties: {} } }];
-    const requester = testkitRequester(scriptedModel(say('reply'), say('reply'))).with({ model: { spec } });
-    const loop = createLoop({
-      requester,
-      executor: noopExecutor,
-      input: { profile: { tools } },
-      llmObserver: {
+    const execution = createLlmRequesterExecution({
+      observer: {
         start: () => ({
           attempt: (request) => {
             seen.push(request);
           },
         }),
       },
+    });
+    const requester = createRequester(execution)
+      .with(testkitRequester(scriptedModel(say('reply'), say('reply'))))
+      .with({ model: { spec } });
+    const loop = createLoop({
+      requester,
+      executor: noopExecutor,
+      input: { profile: { tools } },
     });
     expect('setTools' in loop).toBe(false);
     const resolver: LlmResolver = { id: 'probe', resolve: async (request) => request };

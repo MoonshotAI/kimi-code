@@ -4,12 +4,7 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { ILogService, type ILogger } from '#/_base/log/log';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { AgentLoopProjector } from '#/agent/loop/projector';
-import { AgentLoopRequestObserver } from '#/agent/loop/requestObservation';
-import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentStateService } from '#/agent/state/agentState';
-import { IEventDispatcher } from '#/state/eventDispatcher';
-import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
-import { SessionRequestAttributionService } from '#/session/requestAttribution/requestAttributionService';
+import { contextProjectorLastRepairSignatureKey, reportProjectionRepairs } from '#/agent/loop/projectionRepairs';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import type { ContentPart, MediaPart, Message } from '@moonshot-ai/core/llm/message';
 import { mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
@@ -22,7 +17,6 @@ import {
   stripMediaParts,
 } from '@moonshot-ai/core/llm/builtin/policy/media-degrade';
 import { buildMediaPathTag, mediaKindOfPart } from '#/agent/media/mediaRef';
-import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 
 const REPAIR_WARNING = 'repaired the request to keep it wire-valid';
@@ -111,16 +105,11 @@ describe('projector tool-exchange normalization', () => {
     disposables = new DisposableStore();
     warnings = [];
     telemetryRecords = [];
-    const observer = new AgentLoopRequestObserver(
-      createCapturingLog(warnings),
-      recordingTelemetry(telemetryRecords),
-      {} as IEventDispatcher,
-      {} as ISessionUsageService,
-      {} as IAgentScopeContext,
-      new AgentStateService(),
-      new SessionRequestAttributionService(),
-    );
-    projector = new AgentLoopProjector((anomalies) => observer.reportProjectionRepairs(anomalies));
+    const states = new AgentStateService();
+    states.contributeState(contextProjectorLastRepairSignatureKey);
+    const log = createCapturingLog(warnings);
+    const telemetry = recordingTelemetry(telemetryRecords);
+    projector = new AgentLoopProjector((anomalies) => reportProjectionRepairs(states, log, telemetry, anomalies));
   });
 
   afterEach(() => disposables.dispose());

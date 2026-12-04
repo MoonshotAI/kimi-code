@@ -3,6 +3,8 @@ import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester'
 import type { ProfileModelContext } from '#/agent/profile/profile';
 import type { AgentLLMRequestLogFields, AgentLLMRequestSource } from '#/features/usage/agent/usage';
 
+export const KIMI_CODE_INFINITE_RETRY_ENV = 'KIMI_CODE_INFINITE_RETRY';
+
 export interface RequestConfigSnapshot {
   readonly resolved: ProfileModelContext;
   readonly params: InitializedLlmRequestPart;
@@ -34,6 +36,10 @@ export function requestSourceOf(attributes: LlmRequestAttributes | undefined): A
   };
 }
 
+export function requestKindForTelemetry(source: AgentLLMRequestSource): string {
+  return source.type === 'turn' ? 'turn' : source.requestKind ?? 'operation';
+}
+
 export function agentLLMRequestLogFields(source: AgentLLMRequestSource | undefined): AgentLLMRequestLogFields {
   switch (source?.type) {
     case 'turn':
@@ -48,7 +54,7 @@ export function agentLLMRequestLogFields(source: AgentLLMRequestSource | undefin
         ...source.logFields,
         ...(source.requestKind === undefined ? {} : { requestKind: source.requestKind }),
       };
-    default:
+    case undefined:
       return {};
   }
 }

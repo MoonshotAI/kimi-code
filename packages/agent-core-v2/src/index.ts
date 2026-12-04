@@ -158,7 +158,8 @@ export type { ThinkingEffort, ThinkingRequestOptions } from '@moonshot-ai/core/l
 export type { VideoUploadInput } from '#human/media/upload';
 export type { ToolCallIdPolicy } from '@moonshot-ai/core/llm/protocol/rules/tool-call-ids';
 export type { LlmSampling as SamplingOptions } from '@moonshot-ai/core/llm/request';
-export type { LLMRequestTrace } from '#/agent/loop/requestObservation';
+export * from '#/agent/llm/requestTrace';
+export * from '#/agent/llm/llmObserverContribution';
 export type { KimiThinkingConfig } from '@moonshot-ai/core/llm/builtin/provider/kimi/protocol';
 
 export * from '#/app/sessionIndex/flag';
@@ -370,6 +371,9 @@ import '#/features/externalHooks/externalHooksFeature';
 export * from '#/features/debugEvents/debugEvents';
 export * from '#/features/debugEvents/debugEventsService';
 import '#/features/debugEvents/debugEventsFeature';
+import '#/features/cacheBreak/cacheBreakFeature';
+export * from '#/features/llmObservation/llmRequestObserver';
+import '#/features/llmObservation/llmObservationFeature';
 export * from '#/features/swarm/configSection';
 export * from '#/features/swarm/agent/swarm';
 export * from '#/features/swarm/agent/swarmService';
@@ -703,7 +707,7 @@ export * from '#/agent/fullCompaction/compactionOps';
 export * from '#/agent/fullCompaction/types';
 export * from '#/agent/fullCompaction/contextRecovery';
 export * from '#/agent/fullCompaction/compactionInstruction';
-export * from '#/agent/loop/requesterContract';
+export * from '#/agent/llm/requesterContract';
 export * from '#/agent/loop/llmRequestOps';
 export * from '#/_base/utils/promise';
 export * from '#/_base/utils/retry';

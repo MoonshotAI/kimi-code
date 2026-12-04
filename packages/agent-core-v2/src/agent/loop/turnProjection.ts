@@ -32,7 +32,7 @@ import {
   type TerminalTurnOutcome,
   type TurnTrigger,
 } from '@moonshot-ai/core/loop/index';
-import { apiRequestId, type LLMRequestTrace } from '#/agent/loop/requestObservation';
+import { apiRequestId, type LLMRequestTrace } from '#/agent/llm/requestTrace';
 import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
 import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import {

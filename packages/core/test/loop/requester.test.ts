@@ -23,11 +23,12 @@ import {
   type Message,
   type ToolCall,
 } from '#/llm/message';
+import { createLlmObserverRegistry } from '#/llm/policy/observer';
 import { createLlmRequesterExecution, type LlmRunControl } from '#/llm/policy/policy';
 import { emptyUsage, grandTotal } from '#/llm/usage';
 import type { LlmRecoveryRecord } from '#/llm/policy/recovery';
 import { SyntaxRequestFormatError } from '#/llm/protocol/errors';
-import type { Protocol } from '#/llm/protocol/protocol';
+import type { LlmModule, Protocol } from '#/llm/protocol/protocol';
 import type { LlmRequest } from '#/llm/request';
 import {
   contentsOf,
@@ -394,22 +395,69 @@ describe('loop llm observer and policy merging', () => {
       content: { messages: [] },
       profile: {},
     });
-    const firstFull = fullRequester((request) => {
-      seen.push({ base: 'first', request });
-      firstCalls += 1;
-      if (firstCalls === 1) {
-        return done('', {
-          toolCalls: [{ type: 'function', id: 'call-work', name: 'work', arguments: '{}' }],
-        });
-      }
-      return done('first response');
-    }, contentsOf(first));
-    const second = fullRequester((request) => {
-      seen.push({ base: 'second', request });
-      return done('second response');
-    });
     const started: LlmRequest[] = [];
     const settled: LlmOutcome[] = [];
+    const addedSettled: LlmOutcome[] = [];
+    const lateSettled: LlmOutcome[] = [];
+    const registry = createLlmObserverRegistry(() => [{
+      start: (request) => {
+        started.push(request);
+        seen.push({ base: request.model.spec.name, request });
+        return {
+          attempt: () => {
+            if (started.length !== 1) return;
+            registry.add({ start: () => ({ settle: (outcome) => lateSettled.push(outcome) }) });
+          },
+          settle: (outcome) => settled.push(outcome),
+        };
+      },
+    }]);
+    const removeAdded = registry.add({
+      start: () => ({
+        attempt: () => {
+          if (started.length === 2) removeAdded();
+        },
+        settle: (outcome) => addedSettled.push(outcome),
+      }),
+    });
+    const execution = createLlmRequesterExecution({ observer: registry.observer });
+    const protocol: Protocol<unknown, LlmModule, readonly { text?: string; toolCallId?: string; finish?: boolean }[]> = {
+      media: { kinds: {} },
+      encode: (module) => module,
+      client: () => null,
+      send: async (_client, module) => ({ body: [{ text: `${module.model.spec.name} response`, finish: true }] }),
+      sendStream: async (_client, module) => {
+        if (module.model.spec.name === 'first' && firstCalls++ === 0) {
+          return { body: (async function* () { yield { toolCallId: 'call-work', finish: true }; })() };
+        }
+        return { body: (async function* () { yield { text: `${module.model.spec.name} response`, finish: true }; })() };
+      },
+      decoder: (_module, sink) => ({
+        push: (chunk) => {
+          if (chunk.text !== undefined) sink.onDelta({ type: 'text', text: chunk.text });
+          if (chunk.toolCallId !== undefined) {
+            sink.onDelta({ type: 'function', id: chunk.toolCallId, name: 'work', arguments: '{}' });
+            sink.onToolCallEnd(0);
+          }
+          if (chunk.finish === true) sink.onFinish({ finishReason: 'completed', rawFinishReason: 'stop' });
+        },
+        end: () => {},
+      }),
+      replay: (response) => response,
+      decodeError: (error) => ({
+        kind: 'provider',
+        message: error instanceof Error ? error.message : String(error),
+        retryable: false,
+      }),
+    };
+    const makeBase = (name: string): FullLoopLlmRequester => createRequester(execution).with({
+      protocol: { base: protocol },
+      endpoint: {},
+      model: { spec: { provider: 'test', name } },
+      policy: { resolvers: [baseResolver], retry: { maxAttemptsPerStep: 1 } },
+    }).with({ content: { messages: [] }, profile: {} });
+    const firstFull = makeBase('first');
+    const second = makeBase('second');
     const tools = new ToolExecutor<LoopToolContext>([{
       name: 'work',
       description: 'switch the next turn base',
@@ -421,12 +469,6 @@ describe('loop llm observer and policy merging', () => {
     }]);
     const loop = createLoop({
       requester: firstFull,
-      llmObserver: {
-        start: (request) => {
-          started.push(request);
-          return { settle: (outcome) => settled.push(outcome) };
-        },
-      },
       executor: tools,
     });
     loop.policy.addResolver(loopResolver);
@@ -459,6 +501,8 @@ describe('loop llm observer and policy merging', () => {
     expect(resolverIds(mergedPolicy)).toEqual(['base', 'loop', 'call']);
     expect(started).toHaveLength(3);
     expect(settled.map((outcome) => outcome.type)).toEqual(['done', 'done', 'done']);
+    expect(addedSettled).toHaveLength(2);
+    expect(lateSettled).toHaveLength(2);
     expect(loop.baseRequester).toBe(second);
     await loop.close();
   });

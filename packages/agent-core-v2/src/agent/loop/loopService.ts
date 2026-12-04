@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
+import type { CollectionView } from '#/_base/di/collection';
 import { Disposable, toDisposable, type IDisposable } from '#/_base/di/lifecycle';
-import { IInstantiationService, ref, type LiveRef } from '#/_base/di/instantiation';
+import { IInstantiationService, ref, type LiveRef, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { ILogService } from '#/_base/log/log';
 import { LifecycleScope } from '#/app/scopes';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
@@ -14,10 +15,11 @@ import {
 } from '#/agent/prompt/promptEvents';
 import { toErrorMessage } from '#/_base/errors/errorMessage';
 import { parseBooleanEnv } from '#/_base/utils/env';
-import { AgentLoopRequestObserver } from './requestObservation';
+import { LlmObserverContribution } from '#/agent/llm/llmObserverContribution';
+import { KIMI_CODE_INFINITE_RETRY_ENV, type RequestConfigSnapshot } from '#/agent/llm/requesterContract';
 import { registerAgentMediaPolicy, registerAgentMediaTools } from './mediaPolicy';
-import type { RequestConfigSnapshot } from './requesterContract';
 import { AgentLoopProjector } from './projector';
+import { contextProjectorLastRepairSignatureKey, reportProjectionRepairs } from './projectionRepairs';
 import { createStructureRecovery, createStructureResolver } from './projectionPolicy';
 import { createManagedInstructionsResolver } from './managedInstructionsPolicy';
 import { RequestMetadataTracker, createRequestMetadataResolver } from './requestMetadata';
@@ -83,7 +85,8 @@ import {
   type InitializedLlmRequester,
   type InitializedLlmRequestPart,
 } from '@moonshot-ai/core/llm/requester';
-import { createLlmRequesterExecution } from '@moonshot-ai/core/llm/policy/policy';
+import { createLlmObserverRegistry, type LlmRunObserver } from '@moonshot-ai/core/llm/policy/observer';
+import { createLlmRequesterExecution, type LlmRequesterExecution } from '@moonshot-ai/core/llm/policy/policy';
 import { resolveMaxOutputTokens } from '#/features/providerCatalog/catalog/model/completion-budget';
 import type { ModelOverrides } from '#/features/providerCatalog/catalog/model/model.types';
 import { getProviderDefinition } from '#/features/providerCatalog/catalog/provider/provider-definition';
@@ -169,7 +172,6 @@ interface ClientPromptAdmission {
   cancellation?: unknown;
 }
 
-const KIMI_CODE_INFINITE_RETRY_ENV = 'KIMI_CODE_INFINITE_RETRY';
 const REQUEST_CONFIG_SECTIONS: ReadonlySet<string> = new Set([
   LOOP_CONTROL_SECTION,
   THINKING_SECTION,
@@ -182,8 +184,7 @@ export const loopDisposingKey = defineState<boolean>('loop.disposing', () => fal
 export class AgentLoopService extends Disposable implements IAgentLoopService {
   declare readonly _serviceBrand: undefined;
 
-  private readonly requesterExecution = createLlmRequesterExecution();
-  private readonly observer: AgentLoopRequestObserver;
+  private readonly requesterExecution: LlmRequesterExecution;
   private readonly projector: AgentLoopProjector;
   private readonly requestMetadata: RequestMetadataTracker;
   readonly hooks: IAgentLoopService['hooks'] = {
@@ -239,16 +240,18 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IAgentMediaResolverService private readonly mediaResolver: IAgentMediaResolverService,
     @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
+    @LlmObserverContribution llmObservers: CollectionView<ServiceIdentifier<LlmRunObserver>>,
   ) {
     super();
     const space = this.scopeContext.agentContext.space;
     if (space instanceof AgentSpaceImpl) this._register(space._setHistoryProvider(() => this.history()));
-    this.observer = instantiation.createInstance(AgentLoopRequestObserver);
-    this.observer.bindLoop(() => ({
-      historyRevision: this.historyRevision(),
-      infiniteRetry: this.infiniteRetryEnabled,
-    }));
-    this.projector = new AgentLoopProjector((anomalies) => this.observer.reportProjectionRepairs(anomalies));
+    const llmObserverRegistry = createLlmObserverRegistry(() =>
+      this.instantiation.invokeFunction((accessor) => llmObservers.items.map((id) => accessor.get(id))),
+    );
+    this.requesterExecution = createLlmRequesterExecution({ observer: llmObserverRegistry.observer });
+    this.projector = new AgentLoopProjector((anomalies) =>
+      reportProjectionRepairs(this.states, this.logger, this.telemetry, anomalies),
+    );
     this.requestMetadata = new RequestMetadataTracker(
       scopeContext,
       dispatcher,
@@ -321,7 +324,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     );
     this.profileAdapter.restore(snapshot);
     const loop = createLoop({
-      llmObserver: this.observer,
       shouldQueueTaskNotification: (taskId) => !this.suppressedTaskNotifications.has(taskId),
       completionMessage: (input: ToolCompletionInput) => {
         const handler = this.toolExecutor.handlerForCall(input.toolCall.id);
@@ -372,6 +374,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.states.contributeState(turnKey);
     this.states.contributeState(loopLastRequestIdKey);
     this.states.contributeState(loopDisposingKey);
+    this.states.contributeState(contextProjectorLastRepairSignatureKey);
     this._register(this.dispatcher.afterRestore('loop.profile', async () => {
       this.profileAdapter.restore(this.journal.snapshot());
       await this.profileAdapter.afterRestore();

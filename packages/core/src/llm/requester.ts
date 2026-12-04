@@ -93,7 +93,28 @@ function partialRequester<F extends LlmDimension>(
     with: ((part: LlmRequestPart | LlmRequester<LlmDimension>) =>
       partialRequester(mergeRequest(filled, contentsOf(part)), execution)) as LlmRequester<F>['with'],
     request: complete,
-    generate: (rest, control) => runLlmRequest(complete(rest), control, execution),
+    generate: async (rest, control) => {
+      const request = complete(rest);
+      const observation = execution.observer?.start?.(request);
+      if (observation === undefined) return runLlmRequest(request, control, execution);
+      const outcome = await runLlmRequest(
+        request,
+        {
+          signal: control.signal,
+          onAttempt: (attemptRequest, info) => {
+            observation.attempt?.(attemptRequest, info);
+            control.onAttempt?.(attemptRequest, info);
+          },
+          onEvent: (event) => {
+            observation.event?.(event);
+            control.onEvent?.(event);
+          },
+        },
+        execution,
+      );
+      observation.settle?.(outcome, control.signal);
+      return outcome;
+    },
   };
 }
 

@@ -18,6 +18,8 @@ import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog
 import type { ConfigSchema, RegisterSectionOptions } from '#/app/config/config';
 import { ConfigSectionContribution } from '#/app/config/configSectionContributions';
 import { LifecycleScope } from '#/app/scopes';
+import { LlmObserverContribution } from '#/agent/llm/llmObserverContribution';
+import type { LlmRunObserver } from '@moonshot-ai/core/llm/policy/observer';
 import {
   CommandContribution,
   type CommandContribution as CommandContributionPayload,
@@ -94,6 +96,14 @@ export abstract class Feature extends Service {
       activation: ScopeActivation.OnDemand,
     });
     this.provide(AgentToolContribution, { id, ctor, options });
+  }
+
+  contributeLlmObserver<T extends LlmRunObserver>(
+    id: ServiceIdentifier<T>,
+    ctor: ServiceClassRecipe,
+  ): FiberHandle {
+    this.contributeAgentService(id, ctor);
+    return this.contribute(LlmObserverContribution, id);
   }
 
   contributeCommand(contribution: CommandContributionPayload): FiberHandle {
