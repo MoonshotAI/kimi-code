@@ -774,6 +774,7 @@ function isRunnerLike(
 const noopHookRunner: IExternalHooksRunnerService = {
   _serviceBrand: undefined,
   ready: Promise.resolve(),
+  settled: async () => {},
   onDidReload: Event.None as Event<void>,
   onDidHookError: Event.None as IExternalHooksRunnerService['onDidHookError'],
   trigger: async () => [],
