@@ -3,8 +3,10 @@ import {
   OAuthConnectionError,
   OAuthError,
   OAuthUnauthorizedError,
+  OAuthWorkspaceSwitchError,
   RetryableRefreshError,
 } from './errors';
+import type { WorkspaceTarget } from './managed-workspaces';
 import { redactString } from './redact';
 import type {
   DeviceAuthorization,
@@ -14,6 +16,8 @@ import type {
   TokenInfo,
 } from './types';
 import { isRecord } from './utils';
+
+export const WORKSPACE_SWITCH_GRANT_TYPE = 'urn:kimi:params:oauth:grant-type:workspace_switch';
 
 const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
 
@@ -25,6 +29,11 @@ const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
  */
 function pickErrorDetail(data: Record<string, unknown>): string {
   return redactString(extractApiErrorMessage(data) ?? 'unknown');
+}
+
+function redactedDetail(data: Record<string, unknown>): string | undefined {
+  const detail = extractApiErrorMessage(data);
+  return detail === undefined ? undefined : redactString(detail);
 }
 
 function tokenFromResponse(payload: Record<string, unknown>): TokenInfo {
@@ -214,10 +223,15 @@ export interface RefreshOptions {
   readonly sleep?: ((ms: number) => Promise<void>) | undefined;
 }
 
-export async function refreshAccessToken(
+async function postTokenGrantWithRetry(
   config: OAuthFlowConfig,
-  refreshToken: string,
+  params: Record<string, string>,
   options: RefreshOptions,
+  classifyHttpError: (
+    status: number,
+    data: Record<string, unknown>,
+  ) => { readonly error: Error; readonly retryable: boolean },
+  exhaustedError: () => Error,
 ): Promise<TokenInfo> {
   const maxRetries = options.maxRetries ?? 3;
   const backoff = options.backoffMs ?? ((attempt) => 2 ** attempt * 1000);
@@ -234,47 +248,103 @@ export async function refreshAccessToken(
     let status: number;
     let data: Record<string, unknown>;
     try {
-      ({ status, data } = await postForm(
-        url,
-        {
-          client_id: config.clientId,
-          grant_type: 'refresh_token',
-          refresh_token: refreshToken,
-        },
-        options.deviceHeaders,
-      ));
+      ({ status, data } = await postForm(url, params, options.deviceHeaders));
     } catch (error) {
       lastError = error instanceof Error ? error : new OAuthError(String(error));
       if (attempt < maxRetries - 1) {
         await sleep(backoff(attempt));
         continue;
       }
-      throw lastError instanceof Error ? lastError : new OAuthError(String(lastError));
+      throw lastError;
     }
 
     if (status === 200 && typeof data['access_token'] === 'string') {
       return tokenFromResponse(data);
     }
 
-    const errorCode = typeof data['error'] === 'string' ? data['error'] : '';
-    const detail = extractApiErrorMessage(data);
-    if (status === 401 || status === 403 || errorCode === 'invalid_grant') {
-      throw new OAuthUnauthorizedError(detail ?? 'Token refresh unauthorized.');
-    }
-
-    const desc = detail ?? `Token refresh failed (HTTP ${status}).`;
-    if (RETRYABLE_STATUSES.has(status)) {
-      lastError = new RetryableRefreshError(desc);
-      if (attempt < maxRetries - 1) {
-        await sleep(backoff(attempt));
-        continue;
-      }
-    } else {
-      throw new OAuthError(desc);
+    const classified = classifyHttpError(status, data);
+    if (!classified.retryable) throw classified.error;
+    lastError = classified.error;
+    if (attempt < maxRetries - 1) {
+      await sleep(backoff(attempt));
+      continue;
     }
   }
 
-  throw lastError ?? new OAuthError('Token refresh failed after retries.');
+  throw lastError ?? exhaustedError();
+}
+
+export function refreshAccessToken(
+  config: OAuthFlowConfig,
+  refreshToken: string,
+  options: RefreshOptions,
+): Promise<TokenInfo> {
+  return postTokenGrantWithRetry(
+    config,
+    {
+      client_id: config.clientId,
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+    },
+    options,
+    (status, data) => {
+      const errorCode = typeof data['error'] === 'string' ? data['error'] : '';
+      const detail = redactedDetail(data);
+      if (status === 401 || status === 403 || errorCode === 'invalid_grant') {
+        return {
+          error: new OAuthUnauthorizedError(detail ?? 'Token refresh unauthorized.'),
+          retryable: false,
+        };
+      }
+      const desc = detail ?? `Token refresh failed (HTTP ${status}).`;
+      if (RETRYABLE_STATUSES.has(status)) {
+        return { error: new RetryableRefreshError(desc), retryable: true };
+      }
+      return { error: new OAuthError(desc), retryable: false };
+    },
+    () => new OAuthError('Token refresh failed after retries.'),
+  );
+}
+
+export async function switchWorkspaceToken(
+  config: OAuthFlowConfig,
+  refreshToken: string,
+  target: WorkspaceTarget,
+  options: RefreshOptions = {},
+): Promise<TokenInfo> {
+  if (target.kind === 'business' && target.businessId.trim().length === 0) {
+    throw new OAuthWorkspaceSwitchError(
+      'Business workspace target requires a non-empty businessId.',
+      { committed: false },
+    );
+  }
+  const businessId = target.kind === 'business' ? target.businessId : '';
+  const token = await postTokenGrantWithRetry(
+    config,
+    {
+      client_id: config.clientId,
+      grant_type: WORKSPACE_SWITCH_GRANT_TYPE,
+      refresh_token: refreshToken,
+      business_id: businessId,
+    },
+    options,
+    (status, data) => {
+      const errorCode =
+        typeof data['error'] === 'string' && data['error'].length > 0 ? data['error'] : undefined;
+      const detail = redactedDetail(data);
+      const desc = detail ?? `Workspace switch failed (HTTP ${status}).`;
+      return {
+        error: new OAuthWorkspaceSwitchError(desc, {
+          status,
+          ...(errorCode !== undefined ? { oauthError: errorCode } : {}),
+          committed: false,
+        }),
+        retryable: RETRYABLE_STATUSES.has(status),
+      };
+    },
+    () => new OAuthWorkspaceSwitchError('Workspace switch failed after retries.'),
+  );
+  return token;
 }
 
 export type { DeviceHeaders, OAuthRequestHeaders };

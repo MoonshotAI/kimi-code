@@ -6,7 +6,7 @@
  * and `sleep` for determinism. The storage is an in-memory implementation.
  */
 
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +15,7 @@ import {
   DeviceCodeTimeoutError,
   OAuthAccessDeniedError,
   OAuthUnauthorizedError,
+  OAuthWorkspaceSwitchError,
 } from '../src/errors';
 import type { DevicePollResult } from '../src/oauth';
 import { OAuthManager } from '../src/oauth-manager';
@@ -982,5 +983,224 @@ describe('OAuthManager + FileTokenStorage integration', () => {
     const persisted = await storage.load('kimi-code');
     expect(persisted?.accessToken).toBe('rotated-access');
     expect(persisted?.refreshToken).toBe('rotated-refresh');
+  });
+});
+
+describe('OAuthManager.switchWorkspace', () => {
+  async function flushMicrotasks(): Promise<void> {
+    for (let index = 0; index < 20; index += 1) await Promise.resolve();
+  }
+
+  it('waits for an in-flight refresh, uses the newly rotated refresh token, and blocks subsequent ensureFresh until committed', async () => {
+    const storage = new InMemoryStorage();
+    await storage.save(
+      'kimi-code',
+      makeToken({
+        accessToken: 'at-initial',
+        refreshToken: 'rt-initial',
+        expiresAt: currentNow + 100,
+      }),
+    );
+
+    let resolveRefresh!: (token: TokenInfo) => void;
+    const refreshImpl = mock(
+      () =>
+        new Promise<TokenInfo>((resolve) => {
+          resolveRefresh = resolve;
+        }),
+    );
+
+    let resolveSwitch!: (token: TokenInfo) => void;
+    const switchImpl = mock(
+      () =>
+        new Promise<TokenInfo>((resolve) => {
+          resolveSwitch = resolve;
+        }),
+    );
+
+    const mgr = new OAuthManager({
+      config,
+      storage,
+      now,
+      refreshTokenImpl: refreshImpl,
+      switchWorkspaceImpl: switchImpl,
+    });
+
+    const pRefresh = mgr.ensureFresh();
+    await flushMicrotasks();
+    expect(refreshImpl).toHaveBeenCalledTimes(1);
+    const pSwitch = mgr.switchWorkspace({ kind: 'business', businessId: 'biz-1' });
+    const pAfterSwitch = mgr.ensureFresh();
+
+    resolveRefresh(
+      makeToken({
+        accessToken: 'at-refreshed',
+        refreshToken: 'rt-refreshed',
+        expiresAt: currentNow + 7200,
+      }),
+    );
+    expect(await pRefresh).toBe('at-refreshed');
+    await flushMicrotasks();
+    expect(switchImpl).toHaveBeenCalledWith(config, 'rt-refreshed', {
+      kind: 'business',
+      businessId: 'biz-1',
+    });
+
+    resolveSwitch(
+      makeToken({
+        accessToken: 'at-biz-1',
+        refreshToken: 'rt-biz-1',
+        expiresAt: currentNow + 7200,
+      }),
+    );
+    expect(await pSwitch).toMatchObject({ accessToken: 'at-biz-1' });
+    expect(await pAfterSwitch).toBe('at-biz-1');
+    expect((await storage.load('kimi-code'))?.refreshToken).toBe('rt-biz-1');
+  });
+
+  it('preserves the active token without writing a revoked tombstone when switchWorkspace fails with invalid_grant', async () => {
+    const storage = new InMemoryStorage();
+    const valid = makeToken({
+      accessToken: 'at-still-valid',
+      refreshToken: 'rt-still-valid',
+      expiresAt: currentNow + 7200,
+    });
+    await storage.save('kimi-code', valid);
+
+    const mgr = new OAuthManager({
+      config,
+      storage,
+      now,
+      switchWorkspaceImpl: mock().mockRejectedValue(
+        new OAuthWorkspaceSwitchError('target disabled', {
+          status: 400,
+          oauthError: 'invalid_grant',
+        }),
+      ),
+    });
+
+    const caught = await mgr
+      .switchWorkspace({ kind: 'business', businessId: 'disabled-biz' })
+      .catch((error: unknown) => error);
+    expect(caught).toBeInstanceOf(OAuthWorkspaceSwitchError);
+    expect(await storage.load('kimi-code')).toEqual(valid);
+    expect(await mgr.ensureFresh()).toBe('at-still-valid');
+  });
+
+  it('switches from a business workspace back to personal workspace and persists the rotated token', async () => {
+    const storage = new InMemoryStorage();
+    await storage.save(
+      'kimi-code',
+      makeToken({
+        accessToken: 'at-biz-current',
+        refreshToken: 'rt-biz-current',
+        expiresAt: currentNow + 7200,
+      }),
+    );
+    const switchImpl = mock(() =>
+      Promise.resolve(
+        makeToken({
+          accessToken: 'at-personal-next',
+          refreshToken: 'rt-personal-next',
+          expiresAt: currentNow + 7200,
+        }),
+      ),
+    );
+    const mgr = new OAuthManager({
+      config,
+      storage,
+      now,
+      switchWorkspaceImpl: switchImpl,
+    });
+
+    const next = await mgr.switchWorkspace({ kind: 'personal' });
+
+    expect(switchImpl).toHaveBeenCalledWith(config, 'rt-biz-current', { kind: 'personal' });
+    expect(next.accessToken).toBe('at-personal-next');
+    expect(await storage.load('kimi-code')).toMatchObject({
+      accessToken: 'at-personal-next',
+      refreshToken: 'rt-personal-next',
+    });
+  });
+
+  it('retains the rotated token in memory and marks committed=true when storage.save fails after switch', async () => {
+    const storage = new InMemoryStorage();
+    await storage.save(
+      'kimi-code',
+      makeToken({
+        accessToken: 'at-before',
+        refreshToken: 'rt-before',
+        expiresAt: currentNow + 7200,
+      }),
+    );
+    spyOn(storage, 'save').mockRejectedValueOnce(new Error('ENOSPC: no space left on device'));
+    const switchedToken = makeToken({
+      accessToken: 'at-committed',
+      refreshToken: 'rt-committed',
+      expiresAt: currentNow + 7200,
+    });
+    const mgr = new OAuthManager({
+      config,
+      storage,
+      now,
+      switchWorkspaceImpl: mock(() => Promise.resolve(switchedToken)),
+    });
+
+    const caught = await mgr
+      .switchWorkspace({ kind: 'business', businessId: 'biz-1' })
+      .catch((error: unknown) => error);
+
+    expect(caught).toBeInstanceOf(OAuthWorkspaceSwitchError);
+    expect((caught as OAuthWorkspaceSwitchError).committed).toBe(true);
+    expect((caught as OAuthWorkspaceSwitchError).token?.accessToken).toBe('at-committed');
+    expect(await mgr.ensureFresh()).toBe('at-committed');
+    expect(await mgr.getCachedAccessToken()).toBe('at-committed');
+  });
+
+  it('serializes logout behind an in-flight switchWorkspace so rotated tokens are not resurrected', async () => {
+    const storage = new InMemoryStorage();
+    await storage.save(
+      'kimi-code',
+      makeToken({
+        accessToken: 'at-before',
+        refreshToken: 'rt-before',
+        expiresAt: currentNow + 7200,
+      }),
+    );
+
+    let resolveSwitch!: (token: TokenInfo) => void;
+    const switchImpl = mock(
+      () =>
+        new Promise<TokenInfo>((resolve) => {
+          resolveSwitch = resolve;
+        }),
+    );
+    const mgr = new OAuthManager({
+      config,
+      storage,
+      now,
+      switchWorkspaceImpl: switchImpl,
+    });
+
+    const pendingSwitch = mgr.switchWorkspace({ kind: 'business', businessId: 'biz-1' });
+    await flushMicrotasks();
+    expect(switchImpl).toHaveBeenCalledTimes(1);
+
+    const pendingLogout = mgr.logout();
+
+    resolveSwitch(
+      makeToken({
+        accessToken: 'at-rotated-during-logout',
+        refreshToken: 'rt-rotated-during-logout',
+        expiresAt: currentNow + 7200,
+      }),
+    );
+
+    expect(await pendingSwitch).toMatchObject({ accessToken: 'at-rotated-during-logout' });
+    await pendingLogout;
+
+    expect(await storage.load('kimi-code')).toBeUndefined();
+    expect(await mgr.hasToken()).toBe(false);
+    expect(await mgr.getCachedAccessToken()).toBeUndefined();
   });
 });
