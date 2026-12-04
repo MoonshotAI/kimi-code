@@ -12,14 +12,14 @@ import {
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
-import { type ProviderConfig } from '#/provider-catalog/provider/provider';
+import { type ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
 import { LocalFetchURLProvider } from '#/features/web/app/providers/local-fetch-url';
 import { MoonshotFetchURLProvider } from '#/features/web/app/providers/moonshot-fetch-url';
 import { IWebFetchService, type UrlFetcher } from '#/features/web/app/web';
 import { WebFetchService } from '#/features/web/app/webService';
 
 import { stubAgentIdentity } from '../../app/agentIdentity/stubs';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const OAUTH_PROVIDER = 'managed:kimi-code';
 const NON_OAUTH_PROVIDER = 'openai-main';

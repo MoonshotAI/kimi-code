@@ -56,21 +56,21 @@ import {
   resolveModelForReady,
   providerNameFromFlatModel,
   type ModelReadyFailureReason,
-} from '#/provider-catalog/model/model-auth';
-import { type ModelRecord } from '#/provider-catalog/model/model';
+} from '#/features/providerCatalog/catalog/model/model-auth';
+import { type ModelRecord } from '#/features/providerCatalog/catalog/model/model';
 import {
   DEFAULT_MODEL_SECTION,
   MODELS_SECTION,
   PROVIDERS_SECTION,
   THINKING_SECTION,
-} from '#/app/kosongConfig/configSection';
-import { ModelCatalogChanged } from '#/app/kosongConfig/discovery';
+} from '#/features/providerCatalog/config/configSection';
+import { ModelCatalogChanged } from '#/features/providerCatalog/config/discovery';
 import {
   type OAuthRef,
   type ProviderConfig,
   type ProvidersChangedEvent,
-} from '#/provider-catalog/provider/provider';
-import { isOAuthCatalogVendor } from '#/provider-catalog/provider/provider-definition';
+} from '#/features/providerCatalog/catalog/provider/provider';
+import { isOAuthCatalogVendor } from '#/features/providerCatalog/catalog/provider/provider-definition';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type {
   OauthLoginFinishedEvent,
@@ -91,7 +91,7 @@ import {
   type OAuthIdentityChange,
   type OAuthLoginOptions,
 } from './auth';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 import { readUserManagedConfigShape } from './managedConfigShape';
 

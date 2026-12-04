@@ -19,7 +19,7 @@ import { IConfigService } from '#/app/config/config';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
-import { IKosongConfigService } from '#/app/kosongConfig/kosongConfig';
+import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
 import { permissionModeConfiguredKey } from '#/agent/permissionMode/permissionModeOps';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { hasPinnedPermissionMode } from '#/features/tower/tower';

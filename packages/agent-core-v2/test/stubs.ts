@@ -8,8 +8,8 @@ import {
   IConfigService,
   type ResolvedConfig,
 } from '#/app/config/config';
-import type { IProviderDiscoveryService, RetiredModel } from '#/app/kosongConfig/discovery';
-import type { IModelOAuthTokens } from '#/provider-catalog/model/model-oauth';
+import type { IProviderDiscoveryService, RetiredModel } from '#/features/providerCatalog/config/discovery';
+import type { IModelOAuthTokens } from '#/features/providerCatalog/catalog/model/model-oauth';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { ErrorCodes } from '#/errors';

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentLLMRequestSource } from '#/features/usage/agent/usage';
 import type { LlmOutcome, LlmRunEvent } from '@moonshot-ai/core/llm/response';
-import { errorFromLlmMessage } from '#/provider-catalog/errors';
+import { errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { subscribeLegacyTurnEvents } from '#/agent/loop/legacyTurnEventProjector';
 import { IEventBus } from '#/app/event/eventBus';

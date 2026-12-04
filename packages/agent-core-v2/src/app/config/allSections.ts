@@ -11,7 +11,7 @@ import '#/agent/permissionRules/configSection';
 import '#/agent/task/configSection';
 import '#/agent/tools/os/read/configSection';
 import '#/persistence/configSection';
-import '#/app/kosongConfig/configSection';
+import '#/features/providerCatalog/config/configSection';
 import '#/agent/loop/configSection';
 import '#/app/watch/configSection';
 import '#/app/agentIdentity/configSection';

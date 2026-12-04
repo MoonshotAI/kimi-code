@@ -75,7 +75,7 @@ import {
   SessionEventBroadcaster,
 } from '../src/transport/ws/v1/sessionEventBroadcaster';
 import { CONTEXT_FRAME_INTERVAL_MS } from '../src/transport/ws/v1/sessionAgentFeed';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 type FakeBusEvent = { type: string };
 

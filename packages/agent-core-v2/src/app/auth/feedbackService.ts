@@ -25,14 +25,14 @@ import {
   ISessionExportService,
   type ExportSessionPreview,
 } from '#/features/sessionExport/sessionExport';
-import { type ModelRecord } from '#/provider-catalog/model/model';
+import { type ModelRecord } from '#/features/providerCatalog/catalog/model/model';
 import {
   nonEmpty,
   resolveActiveModelProvider,
   resolveModelAuthMaterial,
-} from '#/provider-catalog/model/model-auth';
-import type { ResolvedModelAuthMaterial } from '#/provider-catalog/model/model.types';
-import { type ProviderConfig } from '#/provider-catalog/provider/provider';
+} from '#/features/providerCatalog/catalog/model/model-auth';
+import type { ResolvedModelAuthMaterial } from '#/features/providerCatalog/catalog/model/model.types';
+import { type ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
 
 import {
   IFeedbackService,
@@ -49,7 +49,7 @@ import {
   type FeedbackCodebaseScanResult,
 } from './feedback/codebase/index';
 import { uploadArchive, type FeedbackUploadUrlApi } from './feedback/upload';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 export const CODEBASE_ARCHIVE_FILENAME = 'repo.zip';
 export const SESSION_ARCHIVE_FILENAME = 'session.zip';

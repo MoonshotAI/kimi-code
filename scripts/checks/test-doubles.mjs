@@ -55,7 +55,7 @@ export const PROXY_CLIENT_PROTOCOL_TESTS = new Map([
 ]);
 
 export const MODEL_CATALOG_CLIENT_PROTOCOL_TESTS = new Map([
-  ['packages/agent-core-v2/test/app/kosongConfig/', 'the models.dev upstream and registry import clients test their own fetching, caching and parsing'],
+  ['packages/agent-core-v2/test/features/providerCatalog/config/', 'the models.dev upstream and registry import clients test their own fetching, caching and parsing'],
 ]);
 
 const isListed = (listed, file) => [...listed.keys()].some((prefix) => file.startsWith(prefix));

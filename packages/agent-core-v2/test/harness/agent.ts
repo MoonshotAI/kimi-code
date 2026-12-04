@@ -212,19 +212,19 @@ import { WireService } from '#/wire/wireService';
 import { TurnPrompt } from '#/agent/loop/turnOps';
 import { UsageRecord } from '#/features/usage/agent/usageOps';
 import { TokenCountingMeasured } from '#/features/tokenCounting/agent/tokenCountingOps';
-import { type ModelsSection } from '#/provider-catalog/model/model';
+import { type ModelsSection } from '#/features/providerCatalog/catalog/model/model';
 import {
   DEFAULT_MODEL_SECTION,
   DEFAULT_PROVIDER_SECTION,
   MODELS_SECTION,
   PROVIDERS_SECTION,
-} from '#/app/kosongConfig/configSection';
-import { type Model } from '#/provider-catalog/model/catalog';
-import { IModelOAuthTokens } from '#/provider-catalog/model/model-oauth';
+} from '#/features/providerCatalog/config/configSection';
+import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
+import { IModelOAuthTokens } from '#/features/providerCatalog/catalog/model/model-oauth';
 import {
   type ProviderConfig,
   type ProvidersSection,
-} from '#/provider-catalog/provider/provider';
+} from '#/features/providerCatalog/catalog/provider/provider';
 import type { ApprovalRequest, ApprovalResponse } from '#/features/interaction/approval';
 import type { QuestionRequest, QuestionResult } from '#/features/interaction/question';
 import {
@@ -272,7 +272,7 @@ import {
   type EventSnapshotEntry,
   type WireSnapshotEntry,
 } from './snapshots';
-import { IProviderCatalogService, ProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService, ProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const TEST_HOME_DIR = '/nonexistent';
 

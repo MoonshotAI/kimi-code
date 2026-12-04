@@ -18,8 +18,8 @@ import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiatio
 import type { Event } from '#/_base/event';
 import { Error2 } from '#/_base/errors/errors';
 
-import { CONFIG_INVALID_ERROR_CODE } from '#/provider-catalog/errors';
-import type { OAuthRef } from '#/provider-catalog/provider/provider';
+import { CONFIG_INVALID_ERROR_CODE } from '#/features/providerCatalog/catalog/errors';
+import type { OAuthRef } from '#/features/providerCatalog/catalog/provider/provider';
 
 import { AuthErrors } from './errors';
 import type {

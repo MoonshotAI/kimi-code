@@ -9,10 +9,10 @@ import {
   DEFAULT_PROVIDER_SECTION,
   MODELS_SECTION,
   PROVIDERS_SECTION,
-} from '#/app/kosongConfig/configSection';
-import { resolveModelForReady } from '#/provider-catalog/model/model-auth';
-import type { ModelRecord } from '#/provider-catalog/model/model';
-import type { ProviderConfig } from '#/provider-catalog/provider/provider';
+} from '#/features/providerCatalog/config/configSection';
+import { resolveModelForReady } from '#/features/providerCatalog/catalog/model/model-auth';
+import type { ModelRecord } from '#/features/providerCatalog/catalog/model/model';
+import type { ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
 
 import { IAuthLegacyService } from './authLegacy';
 

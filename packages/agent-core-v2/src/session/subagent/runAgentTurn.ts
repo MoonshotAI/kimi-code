@@ -1,4 +1,4 @@
-import { APIProviderRateLimitError, isProviderRateLimitError } from '#/provider-catalog/errors';
+import { APIProviderRateLimitError, isProviderRateLimitError } from '#/features/providerCatalog/catalog/errors';
 
 import { userCancellationReason } from '#/_base/utils/abort';
 import type { IDisposable } from '#/_base/di/lifecycle';

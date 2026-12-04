@@ -30,7 +30,7 @@ import { IWebSearchProviderService } from '#/features/web/app/webSearch/webSearc
 import { WebSearchProviderService } from '#/features/web/app/webSearch/webSearchService';
 import { IAuthLegacyService } from '#/app/authLegacy/authLegacy';
 import { AuthLegacyService } from '#/app/authLegacy/authLegacyService';
-import { ModelOAuthTokenAdapter } from '#/app/kosongConfig/oauthTokenAdapter';
+import { ModelOAuthTokenAdapter } from '#/features/providerCatalog/config/oauthTokenAdapter';
 import { toErrorPayload } from '#/_base/errors/serialize';
 import { IConfigService } from '#/app/config/config';
 import { ConfigRegistry } from '#/app/config/configService';
@@ -41,15 +41,15 @@ import { IRegionService } from '#/app/region/region';
 import { RegionService } from '#/app/region/regionService';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { type ModelRecord } from '#/provider-catalog/model/model';
-import { MODELS_SECTION } from '#/app/kosongConfig/configSection';
+import { type ModelRecord } from '#/features/providerCatalog/catalog/model/model';
+import { MODELS_SECTION } from '#/features/providerCatalog/config/configSection';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { type ProviderConfig, type ProvidersChangedEvent } from '#/provider-catalog/provider/provider';
+import { type ProviderConfig, type ProvidersChangedEvent } from '#/features/providerCatalog/catalog/provider/provider';
 
 import { registerBootstrapServices } from '../bootstrap/stubs';
 import { registerTelemetryServices } from '../telemetry/stubs';
 import { stubAgentIdentity } from '../../app/agentIdentity/stubs';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const OAUTH_PROVIDER = 'managed:kimi-code';
 const NON_OAUTH_PROVIDER = 'openai-main';

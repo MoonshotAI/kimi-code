@@ -7,9 +7,9 @@ import {
   MODELS_SECTION,
   PROVIDERS_SECTION,
   THINKING_SECTION,
-} from '#/app/kosongConfig/configSection';
-import type { ModelRecord } from '#/provider-catalog/model/model';
-import type { ProviderConfig } from '#/provider-catalog/provider/provider';
+} from '#/features/providerCatalog/config/configSection';
+import type { ModelRecord } from '#/features/providerCatalog/catalog/model/model';
+import type { ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
 
 import { SERVICES_SECTION } from './configSection';
 

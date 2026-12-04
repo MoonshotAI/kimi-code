@@ -12,11 +12,11 @@ import { IOAuthService } from '#/app/auth/auth';
 import { IEventService } from '#/app/event/event';
 import type { Event2 } from '#/app/event/event2';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IHostRequestHeaders } from '#/provider-catalog/model/host-request-headers';
+import { IHostRequestHeaders } from '#/features/providerCatalog/catalog/model/host-request-headers';
 import {
   type OAuthRef,
   type ProviderConfig,
-} from '#/provider-catalog/provider/provider';
+} from '#/features/providerCatalog/catalog/provider/provider';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 import {
   IAgentLifecycleService,
@@ -41,7 +41,7 @@ import { SessionMetaUpdated } from '#/session/sessionMetadata/sessionMetaEvents'
 import { registerLogServices } from '../../_base/log/stubs';
 import { stubProviderService } from '../../app/provider/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const SESSION_ID = 'sess-1';
 const GENERATED_TITLE = '生成的标题';

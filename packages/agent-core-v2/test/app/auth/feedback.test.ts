@@ -11,9 +11,9 @@ import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IConfigService } from '#/app/config/config';
 import type { IOAuthService } from '#/app/auth/auth';
 import type { ISessionExportService } from '#/features/sessionExport/sessionExport';
-import type { ModelRecord } from '#/provider-catalog/model/model';
-import type { ProviderConfig } from '#/provider-catalog/provider/provider';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import type { ModelRecord } from '#/features/providerCatalog/catalog/model/model';
+import type { ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const SUBMIT = {
   content: 'test',

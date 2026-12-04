@@ -9,21 +9,21 @@ import { IOAuthService } from '#/app/auth/auth';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { CONFIG_INVALID_ERROR_CODE } from '#/provider-catalog/errors';
-import { type ModelRecord } from '#/provider-catalog/model/model';
+import { CONFIG_INVALID_ERROR_CODE } from '#/features/providerCatalog/catalog/errors';
+import { type ModelRecord } from '#/features/providerCatalog/catalog/model/model';
 import {
   resolveActiveModelProvider,
   resolveModelAuthMaterial,
-} from '#/provider-catalog/model/model-auth';
-import type { ResolvedModelAuthMaterial } from '#/provider-catalog/model/model.types';
-import { type ProviderConfig } from '#/provider-catalog/provider/provider';
-import { isOAuthCatalogVendor } from '#/provider-catalog/provider/provider-definition';
+} from '#/features/providerCatalog/catalog/model/model-auth';
+import type { ResolvedModelAuthMaterial } from '#/features/providerCatalog/catalog/model/model.types';
+import { type ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
+import { isOAuthCatalogVendor } from '#/features/providerCatalog/catalog/provider/provider-definition';
 
 import { SERVICES_SECTION, type ServicesConfig } from '#/app/auth/configSection';
 import { MoonshotWebSearchProvider } from './providers/moonshot-web-search';
 import type { WebSearchProvider } from '#/features/web/tools/web-search/web-search';
 import { IWebSearchProviderService } from './webSearch';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 export class WebSearchProviderService implements IWebSearchProviderService {
   declare readonly _serviceBrand: undefined;

@@ -16,8 +16,8 @@ import {
 } from '#/app/businessSystemPrompt/businessSystemPrompt';
 import { BusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPromptService';
 import { IConfigService } from '#/app/config/config';
-import type { ProviderConfig } from '#/provider-catalog/provider/provider';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import type { ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const BASE_URL = 'https://coding.example.test/coding/v1';
 const OAUTH_HOST = 'https://oauth.example.test';
