@@ -13,6 +13,7 @@ const TWIN_DEADLINE_MS = 5_000;
 const TAIL_EXCERPT_CHARS = 240;
 
 export const RESUME_CHECK_PROMPT = 'Continue after the resume.';
+export const RESUMED_AGENT_COMPACTED = 'Only the resumed agent ran a compaction before that request.';
 export const RESUME_CHECK_REPLY = 'Resumed.';
 
 export type SentRole = 'main' | 'btw' | 'other';

@@ -16,6 +16,7 @@ export {
   llmGenerateServices,
   logServices,
   mcpServices,
+  MOCK_PROVIDER,
   modelProviderOptionServices,
   modelProviderServices,
   permissionModeServices,
