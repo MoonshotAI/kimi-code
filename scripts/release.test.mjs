@@ -376,7 +376,19 @@ void test('VS Code publish supports manual dispatch only for commits on a releas
   const workflow = parse(readFileSync(fileURLToPath(new URL('../.github/workflows/vscode-publish.yml', import.meta.url)), 'utf8'));
   assert.equal(workflow.on.workflow_dispatch.inputs.sha.required, false);
   assert.equal(workflow.on.workflow_dispatch.inputs.sha.default, '');
-  assert.equal(workflow.jobs.publish.if, "github.repository_owner == 'MoonshotAI' && startsWith(github.ref, 'refs/heads/release/')");
+  assert.equal(workflow.jobs.publish.if, "github.repository_owner == 'MoonshotAI'");
+  const [branchCheck, checkout] = workflow.jobs.publish.steps;
+  assert.equal(branchCheck.id, 'branch');
+  assert.equal(checkout.uses, 'actions/checkout@v6');
+  for (const ref of ['refs/heads/main', 'refs/tags/v1.0.0', 'refs/pull/1/merge']) {
+    const result = spawnSync('bash', ['-c', branchCheck.run], {
+      env: { ...process.env, RELEASE_REF: ref },
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 1, ref);
+    assert.match(result.stderr, /requires a release\/\* branch/);
+  }
+  assert.equal(spawnSync('bash', ['-c', branchCheck.run], { env: { ...process.env, RELEASE_REF: 'refs/heads/release/test' } }).status, 0);
   const resolve = workflow.jobs.publish.steps.find((step) => step.id === 'commit');
   assert.ok(resolve);
   assert.equal(resolve.if, "github.event_name == 'workflow_dispatch'");

@@ -32,9 +32,21 @@ jobs:
   publish:
     name: Publish VSIX to marketplaces
     runs-on: ubuntu-latest
-    if: github.repository_owner == 'MoonshotAI' && startsWith(github.ref, 'refs/heads/release/')
+    if: github.repository_owner == 'MoonshotAI'
     timeout-minutes: 90
     steps:
+      - name: Check release branch
+        id: branch
+        shell: bash
+        env:
+          RELEASE_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_REF" =~ ^refs/heads/release/[A-Za-z0-9._/-]+$ ]]; then
+            echo "VS Code publish requires a release/* branch, got ${RELEASE_REF}" >&2
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@v6
         with:
