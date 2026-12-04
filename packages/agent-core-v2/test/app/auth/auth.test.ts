@@ -215,7 +215,10 @@ describe('OAuthService', () => {
           subscribe: () => ({ dispose: () => {} }),
         });
         reg.defineInstance(IOAuthToolkit, toolkit as unknown as IOAuthToolkit);
-        reg.definePartialInstance(ITelemetryService, { track2: vi.fn() });
+        reg.definePartialInstance(ITelemetryService, {
+          track2: vi.fn(),
+          flush: vi.fn().mockResolvedValue(undefined),
+        });
         reg.define(IRegionService, RegionService);
         reg.define(IOAuthService, OAuthService);
       },
@@ -223,8 +226,6 @@ describe('OAuthService', () => {
   });
   afterEach(() => {
     disposables.dispose();
-    vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
   });
 
   function createService(): IOAuthService {
@@ -1403,6 +1404,159 @@ describe('OAuthService', () => {
       message: BUSINESS_WORKSPACE_DISABLED_MESSAGE,
     });
   });
+
+  it('distinguishes device-code sign-in from cached credential refresh in oauth_login_finished', async () => {
+    stubManagedModelsFetch();
+    const track2 = ix.get(ITelemetryService).track2 as unknown as Mock;
+    const svc = createService();
+
+    toolkit.login.mockImplementation((_provider, options) => {
+      options.onDeviceCode(deviceAuth);
+      return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
+    });
+    await svc.startLogin(OAUTH_PROVIDER);
+    await vi.waitFor(() => expect(svc.getFlow(OAUTH_PROVIDER)?.status).toBe('authenticated'));
+    expect(track2).toHaveBeenCalledWith('oauth_login_finished', {
+      provider: OAUTH_PROVIDER,
+      status: 'authenticated',
+      duration_ms: expect.any(Number),
+      already_logged_in: false,
+    });
+
+    toolkit.login.mockResolvedValue({ providerName: OAUTH_PROVIDER, ok: true });
+    await svc.startLogin(OAUTH_PROVIDER);
+    expect(track2).toHaveBeenLastCalledWith('oauth_login_finished', {
+      provider: OAUTH_PROVIDER,
+      status: 'authenticated',
+      duration_ms: expect.any(Number),
+      already_logged_in: true,
+    });
+  });
+
+  it('reports oauth_login_finished error_type for membership revocation and omits it on cancel', async () => {
+    const track2 = ix.get(ITelemetryService).track2 as unknown as Mock;
+    const svc = createService();
+
+    toolkit.login.mockImplementation((_provider, options) => {
+      options.onDeviceCode(deviceAuth);
+      return Promise.reject(new BusinessMembershipRevokedError('REASON_BUSINESS_MEMBER_REMOVED'));
+    });
+    await svc.startLogin(OAUTH_PROVIDER);
+    await vi.waitFor(() =>
+      expect(track2).toHaveBeenCalledWith('oauth_login_finished', {
+        provider: OAUTH_PROVIDER,
+        status: 'denied',
+        duration_ms: expect.any(Number),
+        already_logged_in: false,
+        error_type: 'REASON_BUSINESS_MEMBER_REMOVED',
+      }),
+    );
+
+    toolkit.login.mockImplementation((_provider, options) => {
+      options.onDeviceCode(deviceAuth);
+      return new Promise(() => {});
+    });
+    await svc.startLogin(OAUTH_PROVIDER);
+    await svc.cancelLogin(OAUTH_PROVIDER);
+    expect(track2).toHaveBeenLastCalledWith('oauth_login_finished', {
+      provider: OAUTH_PROVIDER,
+      status: 'cancelled',
+      duration_ms: expect.any(Number),
+      already_logged_in: false,
+    });
+  });
+
+  it('tracks and flushes logout before local credentials are removed', async () => {
+    toolkit.getCachedAccessToken.mockResolvedValue('cached-token');
+    const telemetry = ix.get(ITelemetryService);
+    const track2 = telemetry.track2 as unknown as Mock;
+    const telemetryFlush = telemetry.flush as unknown as Mock;
+    telemetryFlush.mockImplementation(async () => {
+      expect(toolkit.logout).not.toHaveBeenCalled();
+    });
+    const svc = createService();
+
+    await svc.logout(OAUTH_PROVIDER);
+
+    expect(track2).toHaveBeenCalledWith('logout', {
+      provider: OAUTH_PROVIDER,
+      trigger: 'user',
+    });
+    expect(telemetryFlush).toHaveBeenCalledOnce();
+    expect(toolkit.logout).toHaveBeenCalledOnce();
+  });
+
+  it('marks revocation-triggered logout and skips logout telemetry when no token is cached', async () => {
+    const telemetry = ix.get(ITelemetryService);
+    const track2 = telemetry.track2 as unknown as Mock;
+    const telemetryFlush = telemetry.flush as unknown as Mock;
+    const svc = createService();
+
+    toolkit.getCachedAccessToken.mockResolvedValue('cached-token');
+    await svc.logout(OAUTH_PROVIDER, { reason: 'revoked' });
+    expect(track2).toHaveBeenCalledWith('logout', {
+      provider: OAUTH_PROVIDER,
+      trigger: 'revoked',
+    });
+
+    track2.mockClear();
+    telemetryFlush.mockClear();
+    toolkit.getCachedAccessToken.mockResolvedValue(undefined);
+    await svc.logout(OAUTH_PROVIDER);
+    expect(track2).not.toHaveBeenCalledWith('logout', expect.anything());
+    expect(telemetryFlush).not.toHaveBeenCalled();
+    expect(toolkit.logout).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports oauth_workspace_switch_finished outcomes with the target business id', async () => {
+    stubManagedModelsFetch();
+    toolkit.getCachedAccessToken.mockResolvedValue('switched-token');
+    toolkit.switchWorkspace.mockResolvedValue({
+      providerName: OAUTH_PROVIDER,
+      ok: true,
+      target: { kind: 'business', businessId: 'biz_1' },
+    });
+    const track2 = ix.get(ITelemetryService).track2 as unknown as Mock;
+    const svc = createService();
+
+    await svc.switchManagedWorkspace({ kind: 'business', business_id: 'biz_1' }, OAUTH_PROVIDER);
+    expect(track2).toHaveBeenLastCalledWith('oauth_workspace_switch_finished', {
+      provider: OAUTH_PROVIDER,
+      target_type: 'business',
+      business_id: 'biz_1',
+      outcome: 'ok',
+      duration_ms: expect.any(Number),
+    });
+
+    await svc.switchManagedWorkspace({ kind: 'personal' }, OAUTH_PROVIDER);
+    expect(track2).toHaveBeenLastCalledWith('oauth_workspace_switch_finished', {
+      provider: OAUTH_PROVIDER,
+      target_type: 'personal',
+      business_id: '',
+      outcome: 'ok',
+      duration_ms: expect.any(Number),
+    });
+
+    toolkit.switchWorkspace.mockRejectedValue(
+      new OAuthWorkspaceSwitchError(BUSINESS_WORKSPACE_DISABLED_MESSAGE, {
+        status: 403,
+        oauthError: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+        committed: false,
+      }),
+    );
+    await svc.switchManagedWorkspace(
+      { kind: 'business', business_id: 'biz_disabled' },
+      OAUTH_PROVIDER,
+    );
+    expect(track2).toHaveBeenLastCalledWith('oauth_workspace_switch_finished', {
+      provider: OAUTH_PROVIDER,
+      target_type: 'business',
+      business_id: 'biz_disabled',
+      outcome: 'error',
+      duration_ms: expect.any(Number),
+      error_type: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+    });
+  });
 });
 
 describe('WebSearchProviderService', () => {
@@ -1458,7 +1612,6 @@ describe('WebSearchProviderService', () => {
   });
   afterEach(() => {
     disposables.dispose();
-    vi.unstubAllGlobals();
   });
 
   function createService(): IWebSearchProviderService {

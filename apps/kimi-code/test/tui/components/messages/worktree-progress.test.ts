@@ -1,6 +1,6 @@
 import { stripVTControlCharacters } from 'node:util';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   WorktreeProgressComponent,
@@ -25,10 +25,6 @@ function rendered(progress: WorktreeProgress, width = 120): string {
 describe('WorktreeProgressComponent', () => {
   beforeEach(() => {
     vi.stubEnv('HOME', '/home/me');
-  });
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
   });
 
   it('titles itself before and after the name is known', () => {

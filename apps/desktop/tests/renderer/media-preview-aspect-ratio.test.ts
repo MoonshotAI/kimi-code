@@ -117,7 +117,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   for (const [name, descriptor] of [
     ['createObjectURL', realCreateObjectURL],
     ['revokeObjectURL', realRevokeObjectURL],

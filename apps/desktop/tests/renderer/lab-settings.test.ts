@@ -20,7 +20,6 @@ afterEach(async () => {
   app = null;
   document.body.innerHTML = '';
   localStorage.clear();
-  vi.unstubAllGlobals();
   const { configStore } = await import('@moonshot-ai/app-client/stores');
   configStore().resetConfig();
   const { resetClientApi, resetKimiClientDeps } = await import('@moonshot-ai/app-client/client');

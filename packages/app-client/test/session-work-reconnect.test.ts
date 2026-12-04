@@ -458,7 +458,6 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       vi.useRealTimers();
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
@@ -588,7 +587,6 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       );
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
@@ -678,7 +676,6 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       await vi.waitFor(() => expect(client.swarmMode.value).toBe(true));
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
@@ -817,7 +814,6 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       );
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
@@ -922,7 +918,6 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       await vi.waitFor(() => expect(statusOf()).toBe('cancelled'));
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
@@ -1024,7 +1019,6 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       );
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
@@ -1134,7 +1128,6 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       await vi.waitFor(() => expect(approvalIds()).toEqual(['inter-main-1']));
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
@@ -1240,7 +1233,6 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       expect(JSON.parse(storageData.get(STORAGE_KEYS.towerMode) ?? '{}')).toEqual({});
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
@@ -1332,7 +1324,6 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       expect(notifySpy).not.toHaveBeenCalled();
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 

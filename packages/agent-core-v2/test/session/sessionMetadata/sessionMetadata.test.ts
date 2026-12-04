@@ -25,6 +25,7 @@ import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStor
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { IProjectService, type Project } from '#/app/project/project';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
@@ -76,11 +77,14 @@ describe('SessionMetadata', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
   let mirror: ReturnType<typeof stubSessionIndexMirror>;
+  let track2: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
     mirror = stubSessionIndexMirror();
+    track2 = vi.fn();
+    ix.stub(ITelemetryService, { ...noopTelemetryService, track2 } as ITelemetryService);
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap());
     ix.stub(ISessionContext, makeContext());
@@ -444,6 +448,22 @@ describe('SessionMetadata', () => {
     await meta.setTitle('t');
     await meta.setArchived(true);
     expect(await meta.read()).toMatchObject({ title: 't', titleKind: 'custom', archived: true });
+  });
+
+  it('tracks session_renamed only when setTitle changes to a different non-empty title', async () => {
+    const meta = ix.get(ISessionMetadata);
+    await meta.setGeneratedTitleIfUncustomized('generated');
+    await meta.setTitle('');
+    await meta.setTitle('   ');
+    expect(track2).not.toHaveBeenCalled();
+
+    await meta.setTitle('first custom');
+    await meta.setTitle('first custom');
+    await meta.setTitle('second custom');
+    expect(track2.mock.calls.filter(([event]) => event === 'session_renamed')).toEqual([
+      ['session_renamed'],
+      ['session_renamed'],
+    ]);
   });
 
   it('sets a generated title while the metadata remains uncustomized', async () => {

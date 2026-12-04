@@ -1,11 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fetchRcDevices, RcDevicesFetchError } from '../src/lib/rcDevicesApi';
 
 describe('fetchRcDevices', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   function stubResponse(body: unknown, status = 200): void {
     vi.stubGlobal(
       'fetch',

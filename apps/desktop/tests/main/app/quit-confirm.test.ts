@@ -131,7 +131,6 @@ function stubDeferredSessionsFetch(): { resolvers: Array<(payload: unknown) => v
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.unstubAllGlobals();
   mocks.embeddedServerOrigin.mockReturnValue('http://127.0.0.1:54321');
   mocks.desktopServerSecret.mockReturnValue('launch-secret');
   mocks.getLocale.mockReturnValue('zh-CN');

@@ -168,7 +168,6 @@ afterEach(() => {
   app = undefined;
   host = undefined;
   document.body.innerHTML = '';
-  vi.unstubAllGlobals();
 });
 
 describe('UserMenu enterprise workspace behavior', () => {

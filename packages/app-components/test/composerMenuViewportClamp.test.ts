@@ -224,7 +224,6 @@ afterEach(() => {
   if (origScrollWidth) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', origScrollWidth);
   else Reflect.deleteProperty(HTMLElement.prototype, 'scrollWidth');
   Reflect.deleteProperty(window, 'visualViewport');
-  vi.unstubAllGlobals();
   vi.resetModules();
 });
 
