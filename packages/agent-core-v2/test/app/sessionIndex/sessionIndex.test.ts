@@ -2113,6 +2113,14 @@ describe('FileSessionIndex (read model)', () => {
     expect(republished.items.map((s) => s.id)).toEqual(['d', 'c', 'b', 'a']);
   });
 
+  let workspaceMtimeBump = 0;
+
+  async function bumpWorkspaceMtime(): Promise<void> {
+    workspaceMtimeBump += 10_000;
+    const next = new Date(Date.now() + workspaceMtimeBump);
+    await fsp.utimes(join(sessionsDir, workspaceId), next, next);
+  }
+
   it('the periodic tick skips reconciliation while the session directories are unchanged', async () => {
     await seedSession('a', { title: 'a', createdAt: 1, updatedAt: 2 });
     const store = build();
@@ -2132,10 +2140,12 @@ describe('FileSessionIndex (read model)', () => {
     expect(reconciles).toBe(0);
 
     await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 3 });
+    await bumpWorkspaceMtime();
     await internals.tick();
     expect(reconciles).toBe(1);
 
     await fsp.rm(join(sessionsDir, workspaceId, 'b'), { recursive: true, force: true });
+    await bumpWorkspaceMtime();
     await internals.tick();
     expect(reconciles).toBe(2);
     const remaining = await store.listRecent({ workspaceIds: [workspaceId] });
@@ -2145,6 +2155,7 @@ describe('FileSessionIndex (read model)', () => {
     expect(reconciles).toBe(2);
 
     await fsp.mkdir(join(sessionsDir, workspaceId, 'ghost'), { recursive: true });
+    await bumpWorkspaceMtime();
     await internals.tick();
     expect(reconciles).toBe(3);
     const withoutGhost = await store.listRecent({ workspaceIds: [workspaceId] });
@@ -2188,12 +2199,14 @@ describe('FileSessionIndex (read model)', () => {
     expect(fileStorage.listCalls).toBe(2);
 
     await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 3 });
+    await bumpWorkspaceMtime();
     await internals.tick();
     expect(reconciles).toBe(1);
     const page = await store.listRecent({ workspaceIds: [workspaceId] });
     expect(page.items.map((s) => s.id)).toEqual(['b', 'a']);
 
     await fsp.rm(join(sessionsDir, workspaceId, 'b'), { recursive: true, force: true });
+    await bumpWorkspaceMtime();
     await internals.tick();
     expect(reconciles).toBe(2);
     const remaining = await store.listRecent({ workspaceIds: [workspaceId] });

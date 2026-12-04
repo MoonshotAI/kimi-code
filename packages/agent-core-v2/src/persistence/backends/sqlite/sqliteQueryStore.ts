@@ -887,6 +887,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
   private rebuildPromise: Promise<void> | undefined;
   private storeEpochCounter = 0;
   private networkFs = false;
+  private closed = false;
 
   constructor(
     @IBootstrapService private readonly bootstrap: IBootstrapService,
@@ -904,6 +905,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
   }
 
   private openDb(): Promise<DatabaseSync> {
+    if (this.closed) throw new Error('sqlite query-store is closed');
     if (this.rebuildPromise !== undefined) return this.openDbAfterRebuild();
     this.dbPromise ??= this.openFresh().catch((error: unknown) => {
       this.dbPromise = undefined;
@@ -1024,11 +1026,18 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
       await this.quarantineCorruptStore();
       this.storeEpochCounter += 1;
       const fresh = await this.openFresh();
-      withWriteTransaction(fresh, () => {
-        fresh
-          .prepare('UPDATE query_store_metadata SET epoch = ? WHERE id = 1')
-          .run(this.storeEpochCounter);
-      });
+      try {
+        withWriteTransaction(fresh, () => {
+          fresh
+            .prepare('UPDATE query_store_metadata SET epoch = ? WHERE id = 1')
+            .run(this.storeEpochCounter);
+        });
+        if (this.closed) throw new Error('sqlite query-store is closed');
+        this.dbPromise = Promise.resolve(fresh);
+      } catch (error) {
+        if (fresh.isOpen) fresh.close();
+        throw error;
+      }
     })();
     const settled = this.rebuildPromise;
     return settled.then(
@@ -1299,8 +1308,11 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
   }
 
   async close(): Promise<void> {
+    this.closed = true;
     await this.rebuildPromise?.catch(() => {});
-    const db = await this.dbPromise?.catch(() => undefined);
+    const pending = this.dbPromise;
+    this.dbPromise = undefined;
+    const db = await pending?.catch(() => undefined);
     if (db?.isOpen) db.close();
   }
 }
