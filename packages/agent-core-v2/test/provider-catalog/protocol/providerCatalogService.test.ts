@@ -462,7 +462,7 @@ describe("ProviderCatalogService routes", () => {
         { model: { cacheKey: "session-adapter-1" } },
       );
       try {
-        for await (const _ of streamLlmRequest(
+        for await (const event of streamLlmRequest(
           routed.request({
             profile: { systemPrompt: "", tools: [] },
             content: {
@@ -473,8 +473,11 @@ describe("ProviderCatalogService routes", () => {
           }),
           { signal: new AbortController().signal },
         )) {
+          void event;
         }
-      } catch {}
+      } catch (err) {
+        void err;
+      }
       return captured;
     };
 
