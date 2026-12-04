@@ -1343,6 +1343,82 @@ describe('server-v2 worktree inventory', () => {
     });
   });
 
+  it('omits superseded size_bytes while an explicit refresh recomputes warmed sizes', async () => {
+    const { root } = await project('size-refresh-omit');
+    const count = WORKTREE_SIZE_CONCURRENCY + 1;
+    const expectedPaths = new Set<string>();
+    for (let i = 0; i < count; i++) {
+      const path = join(fixture.scratch, `size-refresh-omit-${i}`);
+      expectedPaths.add(path);
+      gitOutput(root, 'worktree', 'add', '-q', '-b', `size-refresh-omit-${i}`, path);
+    }
+    const mine = (page: { items: WorktreeWire[] }) => page.items.filter((item) => item.repo_root === root);
+
+    await listWorktrees('?refresh=sizes');
+    await eventually(async () => {
+      const warmed = await listWorktrees();
+      expect(mine(warmed)).toHaveLength(count);
+      expect(mine(warmed).every((item) => item.size_status === 'ready' && (item.size_bytes ?? 0) > 0)).toBe(true);
+    });
+
+    const realSpawn = HostProcessService.prototype.spawn;
+    const firstWaveStarted = withResolvers();
+    const waiters: (() => void)[] = [];
+    let holdOpen = true;
+    let active = 0;
+    const releaseAll = (): void => {
+      holdOpen = false;
+      for (const wake of waiters.splice(0)) wake();
+    };
+    const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+      this: HostProcessService,
+      command,
+      args,
+      options,
+    ) {
+      if (command !== 'du' || options?.cwd === undefined || !expectedPaths.has(options.cwd)) {
+        return realSpawn.call(this, command, args, options);
+      }
+      active += 1;
+      if (active === WORKTREE_SIZE_CONCURRENCY) firstWaveStarted.resolve();
+      try {
+        const child = await realSpawn.call(this, command, args, options);
+        if (holdOpen) await new Promise<void>((resolve) => waiters.push(resolve));
+        return child;
+      } finally {
+        active -= 1;
+      }
+    });
+    onTestFinished(() => {
+      releaseAll();
+      spawnSpy.mockRestore();
+    });
+
+    const refreshing = await listWorktrees('?refresh=sizes');
+    expect(
+      mine(refreshing).every((item) => item.size_status === 'pending' || item.size_status === 'measuring'),
+    ).toBe(true);
+    expect(mine(refreshing).every((item) => item.size_bytes === undefined)).toBe(true);
+    expect(refreshing.total_size_bytes).toBeUndefined();
+
+    await firstWaveStarted.promise;
+    const polled = await listWorktrees();
+    expect(mine(polled).filter((item) => item.size_status === 'measuring')).toHaveLength(WORKTREE_SIZE_CONCURRENCY);
+    expect(mine(polled).filter((item) => item.size_status === 'pending')).toHaveLength(
+      count - WORKTREE_SIZE_CONCURRENCY,
+    );
+    expect(mine(polled).every((item) => item.size_bytes === undefined)).toBe(true);
+    expect(polled.total_size_bytes).toBeUndefined();
+
+    releaseAll();
+    await eventually(async () => {
+      const done = await listWorktrees();
+      expect(done.items.every((item) => item.size_status === 'ready')).toBe(true);
+      expect(mine(done).every((item) => (item.size_bytes ?? 0) > 0)).toBe(true);
+      expect(done.total_size_bytes).toBe(done.items.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0));
+    });
+  });
+
   it('matches sessions by directory boundary rather than string prefix', async () => {
     const { root, workspaceId } = await project('boundary');
     const app = join(fixture.scratch, 'app');

@@ -733,18 +733,22 @@ export class WorktreeInventory {
       this.enqueueSize(worktree.path, worktree.key, refreshSizes);
     }
     const items: Worktree[] = present
-      .map((worktree) => ({
-        path: worktree.path,
-        name: basename(worktree.path),
-        repo_root: worktree.repoRoot,
-        workspace_id: worktree.workspace?.id,
-        workspace_name: worktree.workspace?.name,
-        branch: worktree.branch,
-        origin: worktree.origin,
-        size_bytes: this.sizes.get(worktree.key)?.bytes,
-        size_status: this.sizeStatusOf(worktree.key),
-        sessions: sessions.under(worktree.key),
-      }))
+      .map((worktree) => {
+        const size_status = this.sizeStatusOf(worktree.key);
+        const record = this.sizes.get(worktree.key);
+        return {
+          path: worktree.path,
+          name: basename(worktree.path),
+          repo_root: worktree.repoRoot,
+          workspace_id: worktree.workspace?.id,
+          workspace_name: worktree.workspace?.name,
+          branch: worktree.branch,
+          origin: worktree.origin,
+          size_bytes: size_status === 'ready' ? record?.bytes : undefined,
+          size_status,
+          sessions: sessions.under(worktree.key),
+        };
+      })
       .toSorted((a, b) => a.path.localeCompare(b.path));
     const exact = items.every((item) => item.size_status === 'ready' && item.size_bytes !== undefined);
     return {
