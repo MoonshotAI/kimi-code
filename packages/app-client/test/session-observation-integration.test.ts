@@ -48,7 +48,6 @@ beforeAll(async () => {
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 async function setup() {

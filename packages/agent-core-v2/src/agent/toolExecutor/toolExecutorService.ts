@@ -313,9 +313,13 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     return prepared?.kind === 'synthetic' ? prepared.result : undefined;
   }
 
-  private finalContent(event: ToolExecutionEvent<any, any, any>) {
+  private finalContent(event: ToolExecutionEvent<any, any, any>): string {
     const snapshot = event.handler.snapshot();
-    return snapshot.error === undefined ? [] : [{ type: 'text' as const, text: snapshot.error.reason }];
+    const content = snapshot.result?.content;
+    if (content !== undefined && content.every((part) => part.type === 'text')) {
+      return content.map((part) => part.type === 'text' ? part.text : '').join('');
+    }
+    return snapshot.error?.reason ?? '';
   }
 
   private track(event: ToolExecutionEvent<any, any, any>, outcome: 'success' | 'failed' | 'aborted'): void {

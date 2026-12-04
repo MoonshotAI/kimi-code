@@ -1,7 +1,5 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createBrowserFocusRequest } from '../../src/renderer/lib/browserFocusRequest';
-
-afterEach(() => vi.unstubAllGlobals());
 
 it.each(['pointerdown', 'keydown', 'blur', 'hidden', 'dispose', 'none'] as const)('respects %s while native focus is pending', async (action) => {
   const doc = Object.assign(new EventTarget(), { hasFocus: () => true });

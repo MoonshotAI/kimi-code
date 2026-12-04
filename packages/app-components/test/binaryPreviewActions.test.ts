@@ -25,7 +25,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 function binaryFile(path: string): FileData {

@@ -25,7 +25,7 @@ const renderer = createRenderer<HostNode, HostNode>({
   parentNode: (node) => node.parent ?? null, nextSibling: () => null,
   setScopeId: () => {},
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { vi.clearAllMocks(); });
 
 
 it.each([false, true])('preserves responsive edits across pending requests (failure=%s)', async (failure) => {

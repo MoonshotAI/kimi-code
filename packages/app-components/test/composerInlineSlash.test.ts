@@ -166,7 +166,6 @@ afterEach(() => {
   host.remove();
   document.querySelectorAll('body > .sheet-root').forEach((el) => el.remove());
   useInlineSlashTrigger().setInlineSlashTrigger(true);
-  vi.unstubAllGlobals();
   resetClientApi();
 });
 

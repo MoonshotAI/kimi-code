@@ -35,7 +35,6 @@ afterEach(() => {
   resetClientApi();
   resetKimiClientDeps();
   setSessionLifecycleHandlers(null);
-  vi.unstubAllGlobals();
 });
 
 async function freshFacade(options?: { deps?: Partial<KimiClientDeps>; lifecycle?: SessionLifecycleHandlers }) {
@@ -350,7 +349,6 @@ describe('deleteSessionWithToast', () => {
       expect(stored.get('kimi-web.draft.s2')).toBe('other draft');
     } finally {
       scope.stop();
-      vi.unstubAllGlobals();
     }
   });
 

@@ -58,7 +58,11 @@ import { IProjectService } from '#/app/project/project';
 import { initialVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 import { ISessionPresence, SESSION_PRESENCE_DIR } from '#/app/sessionPresence/sessionPresence';
 import { canonicalPath, resolveWorktreeCheckout, worktreesDirFor } from '#/app/worktree/worktreeCheckout';
-import { sessionWorktreeProperties, worktreeOriginOf } from '#/app/worktree/worktreeTelemetry';
+import {
+  sessionWorktreeProperties,
+  worktreeOriginOf,
+  worktreeSessionProperties,
+} from '#/app/worktree/worktreeTelemetry';
 import { CHILD_SESSION_KIND,
   CHILD_SESSION_KIND_KEY,
   ISessionIndex,
@@ -219,6 +223,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
   readonly onDidForkSession: Event<SessionForkedEvent> = this._onDidForkSession.event;
   private readonly resuming = new Map<string, Promise<ISessionScopeHandle | undefined>>();
   private readonly resumeFailures = new Map<string, Error>();
+  private readonly forkedPendingFirstResume = new Set<string>();
 
   constructor(
     private readonly instantiation: IInstantiationService,
@@ -1005,11 +1010,13 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
 
   private async announceCreated(event: SessionCreatedEvent): Promise<void> {
     await this._onDidCreateSession.fireAsync(event, NO_ABORT);
+    if (this.forkedPendingFirstResume.delete(event.sessionId)) return;
     const worktree = await sessionWorktreeProperties(event.handle, (cwd) =>
       resolveWorktreeCheckout(this.hostFs, this.bootstrap.homeDir, cwd),
     );
     const started: SessionStartedEvent = {
       resumed: event.source !== 'startup',
+      source: event.source,
       experimental_flags: this.flags.exposedIds().toSorted().join(','),
       experimental_beta: this.flags.betaState().enabled,
       ...worktree,
@@ -1210,6 +1217,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       }
       await this.hostFs.remove(sessionDirOf(this.bootstrap.homeDir, this.handlerScope, sessionId));
       await this.index.remove(sessionId);
+      this.forkedPendingFirstResume.delete(sessionId);
       await dropFileHistorySession({ docs: this.docs, workspaceId: this.workspaceId, projectRoot: this.projectContext.meta.root, placement: summary ?? {}, sessionId });
       this.appendLogStore.append('', 'session_index.jsonl', { sessionId, deleted: true });
       await this.appendLogStore.flush();
@@ -1218,6 +1226,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           payload: { sessionId, workspaceId: this.projectContext.workspaceId, session: summary },
         }),
       );
+      this.telemetry.withContext({ session_id: sessionId }).track2('session_deleted');
     } finally {
       lease.release();
     }
@@ -1466,6 +1475,22 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         visibility,
       );
       this._onDidForkSession.fire({ sourceSessionId: sourceId, sessionId: targetId });
+      const worktree =
+        meta.environmentId !== undefined && meta.environmentId !== LOCAL_ENVIRONMENT_ID
+          ? worktreeSessionProperties(undefined)
+          : worktreeSessionProperties(
+              await resolveWorktreeCheckout(this.hostFs, this.bootstrap.homeDir, hostCwd).catch(
+                () => undefined,
+              ),
+            );
+      this.forkedPendingFirstResume.add(targetId);
+      this.telemetry.withContext({ session_id: targetId }).track2('session_started', {
+        resumed: false,
+        source: 'fork',
+        experimental_flags: this.flags.exposedIds().toSorted().join(','),
+        experimental_beta: this.flags.betaState().enabled,
+        ...worktree,
+      });
       return meta;
     } catch (error) {
       if (targetSessionDir !== undefined) {

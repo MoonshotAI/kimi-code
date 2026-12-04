@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@moonshot-ai/kimi-telemetry', () => ({
   initializeTelemetry: mocks.initializeTelemetry,
+  flushTelemetry: vi.fn(async () => {}),
   setTelemetryContext: vi.fn(),
   track: vi.fn(),
   withTelemetryContext: vi.fn(),
@@ -60,7 +61,6 @@ describe('initializeServerTelemetry', () => {
   });
 
   afterEach(() => {
-    vi.unstubAllEnvs();
     resetKimiRegionCache();
   });
 
