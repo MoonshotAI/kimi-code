@@ -10,7 +10,7 @@ import {
   isKimiError,
   log,
   sameDir,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import type {
   ApprovalRequest,
   ApprovalResponse,
