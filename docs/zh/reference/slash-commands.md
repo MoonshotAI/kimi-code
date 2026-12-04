@@ -35,6 +35,7 @@
 | `/title [<text>]` | `/rename` | 不带参数时显示当前会话标题；带参数时设置为新标题（最长 200 字符） | 是 |
 | `/compact [<instruction>]` | — | 压缩当前对话上下文，释放 token 占用；可附带自定义指令，提示模型压缩时保留哪些信息；Agent 运行期间使用会加入消息队列，轮到它时自动执行；等待期间若上下文已被自动压缩，该次排队会被跳过 | 是 |
 | `/undo [<count>]` | — | 从当前上下文撤销最近的提示词。不带数量时打开选择器；带数量时撤销对应条数。最后一次上下文压缩之前的提示词不能撤销。撤销会一并回滚这些提示词产生的 todo 列表和计划模式状态；只有开启 [Operation Log](#operation-log实验性) 时才会回滚代码改动 | 否 |
+| `/find [<query>]` | — | 在全屏模式下搜索对话内容；打开转录搜索，可附带初始查询 | 是 |
 | `/operation [list]` | `/op` | 按最新优先列出已记录的仓库操作及其完整操作 ID；需要开启 [Operation Log](#operation-log实验性) | 否 |
 | `/operation undo` 或 `/operation redo` | `/op` | 撤销或重做一个仓库操作，不改变当前对话；需要开启 [Operation Log](#operation-log实验性) | 否 |
 | `/operation restore <operation-id>` | `/op` | 恢复任意操作记录的仓库视图；需要开启 [Operation Log](#operation-log实验性) | 否 |
