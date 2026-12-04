@@ -1280,10 +1280,12 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     }
   }
 
-  function clearAll(): void {
-    checkingSessions.clear();
-    if (pending !== undefined) dropPending(pending);
-    if (running !== undefined) {
+  function clearAll(shouldClear: (sessionId: string) => boolean = () => true): void {
+    for (const sessionId of checkingSessions.keys()) {
+      if (shouldClear(sessionId)) checkingSessions.delete(sessionId);
+    }
+    if (pending !== undefined && shouldClear(pending.sessionId)) dropPending(pending);
+    if (running !== undefined && shouldClear(running.sessionId)) {
       running.cancelled = true;
       releaseStoredReservation(running);
     }
@@ -1292,6 +1294,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
       if (
         stored !== null &&
+        shouldClear(stored.sessionId) &&
         (stored.consumedAt === undefined || isExpiredReservation(stored, currentNow)) &&
         !keepsUnverifiedReservation(stored, currentNow) &&
         !retainsDispatchedCleanup(stored, currentNow)

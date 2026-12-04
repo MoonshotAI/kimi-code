@@ -835,7 +835,16 @@ async function isManagedKimiSessionOnOwningHost(
   if (opts.refresh !== true && cachedManaged) return true;
   if (!cachedManaged && (session.model ?? '') !== '') return false;
   const { session: fresh, agent } = await getDeviceApi(hostId).getSessionProfile(sessionId, { background: true });
+  return isManagedKimiProfileOnOwningHost(fresh, agent, hostId);
+}
+
+async function isManagedKimiProfileOnOwningHost(
+  fresh: AppSession,
+  agent: AppAgentState,
+  hostId: string | undefined,
+): Promise<boolean> {
   if (fresh.archived || agent.status === 'ended') return false;
+  const store = modelsStore();
   const serverModel = agent.missingModel ?? agent.model ?? '';
   if (serverModel !== '' && store.findHostModel(serverModel, hostId) === undefined) {
     if (hostId !== undefined) await store.loadHostCatalog(hostId);
@@ -980,21 +989,19 @@ function pinQuotaResumeIdentityAtTurnStart(sessionId: string, turnId: string): v
   if (isManagedKimiSessionModelLoaded(sessionId)) pinQuotaResumeIdentity(sessionId, turnId);
 }
 
-async function hasQuotaResumeIdentityChanged(sessionId: string, failedTurnId: string): Promise<boolean> {
-  const hostId = chatHostId(sessionId);
-  const pin = quotaResumeIdentityPins.get(quotaResumePinKey(sessionId, failedTurnId));
-  const pinned = pin === undefined ? null : await pin;
-  if (pinned === null) return true;
+function quotaResumeIdentityMatches(
+  pinned: QuotaResumeIdentity | null,
+  current: QuotaResumeIdentity,
+): boolean {
+  if (pinned === null) return false;
   if (pinned.kind === 'unknown') {
     throw new Error('Failed to snapshot account identity for quota auto-resume');
   }
-  if (pinned.kind === 'unauthorized') return true;
-  const current = await fetchQuotaResumeIdentity(hostId);
-  if (current.kind === 'unauthorized') return true;
+  if (pinned.kind === 'unauthorized' || current.kind === 'unauthorized') return false;
   if (current.kind === 'unknown') {
     throw new Error('Failed to verify current account identity for quota auto-resume');
   }
-  return current.userId !== pinned.userId || current.workspaceKey !== pinned.workspaceKey;
+  return current.userId === pinned.userId && current.workspaceKey === pinned.workspaceKey;
 }
 
 async function captureQuotaResumeIdentityKey(
@@ -1035,26 +1042,78 @@ function restoreQuotaResumeIdentityPin(
 
 async function canAutoResumeSession(sessionId: string, failedTurnId: string, promptId: string): Promise<boolean> {
   if (sessionBusyForAutoResume(sessionId)) return false;
-  if (await hasQuotaResumeIdentityChanged(sessionId, failedTurnId)) return false;
-  if (!(await isManagedKimiSessionOnOwningHost(sessionId, { refresh: true }))) return false;
   const session = rawState.sessions.find((s) => s.id === sessionId);
   if (session === undefined) return false;
   const trust = await ensureWorkspaceTrust(workspacesStore().workspaceIdForSession(session));
   if (trust.status === 'error') throw new Error(trust.error.message);
   if (trust.status !== 'success' || !trust.trusted) return false;
-  if (sessionBusyForAutoResume(sessionId)) return false;
-  const page = await getClientApi().getAgentTurns(sessionId, MAIN_AGENT_ID, {
-    pageSize: QUOTA_RESUME_CONFIRM_PAGE_SIZE,
-  });
-  if (sessionBusyForAutoResume(sessionId)) return false;
-  if (!(await isManagedKimiSessionOnOwningHost(sessionId, { refresh: true }))) return false;
-  const latest = page.turns.findLast(
+  return (await readQuotaResumeRemoteSnapshot(sessionId, failedTurnId, promptId)) !== null;
+}
+
+type QuotaResumeRemoteSnapshot = {
+  readonly userId: string;
+  readonly workspaceKey: string;
+  readonly model: string;
+  readonly profileRevision: number | undefined;
+  readonly latestOrdinal: number;
+};
+
+function isSameQuotaResumeSnapshot(a: QuotaResumeRemoteSnapshot, b: QuotaResumeRemoteSnapshot): boolean {
+  return (
+    a.userId === b.userId &&
+    a.workspaceKey === b.workspaceKey &&
+    a.model === b.model &&
+    a.profileRevision === b.profileRevision &&
+    a.latestOrdinal === b.latestOrdinal
+  );
+}
+
+async function readQuotaResumeRemoteSnapshot(
+  sessionId: string,
+  failedTurnId: string,
+  promptId: string,
+): Promise<QuotaResumeRemoteSnapshot | null> {
+  const listed = rawState.sessions.find((s) => s.id === sessionId);
+  if (listed === undefined || listed.archived) return null;
+  const hostId = chatHostId(sessionId);
+  const store = modelsStore();
+  if (hostId !== undefined && !store.hasHostCatalog(hostId)) {
+    await store.loadHostCatalog(hostId);
+  }
+  if (!isManagedKimiSessionModelLoaded(sessionId) && (listed.model ?? '') !== '') return null;
+  const pin = quotaResumeIdentityPins.get(quotaResumePinKey(sessionId, failedTurnId));
+  if (pin === undefined) return null;
+  const api = getDeviceApi(hostId);
+  const [pinnedResult, currentResult, profileResult, turnsResult] = await Promise.allSettled([
+    pin,
+    fetchQuotaResumeIdentity(hostId),
+    api.getSessionProfile(sessionId, { background: true }),
+    api.getAgentTurns(sessionId, MAIN_AGENT_ID, { pageSize: QUOTA_RESUME_CONFIRM_PAGE_SIZE }),
+  ]);
+  if (sessionBusyForAutoResume(sessionId)) return null;
+  if (pinnedResult.status === 'rejected') throw pinnedResult.reason;
+  if (currentResult.status === 'rejected') throw currentResult.reason;
+  if (chatHostId(sessionId) !== hostId) return null;
+  const current = currentResult.value;
+  if (!quotaResumeIdentityMatches(pinnedResult.value, current) || current.kind !== 'ok') return null;
+  if (profileResult.status === 'rejected') throw profileResult.reason;
+  const { session: fresh, agent } = profileResult.value;
+  if (!(await isManagedKimiProfileOnOwningHost(fresh, agent, hostId))) return null;
+  if (turnsResult.status === 'rejected') throw turnsResult.reason;
+  const latest = turnsResult.value.turns.findLast(
     (turn) =>
       !isBlockedAutoResumeTurn(turn) ||
       turnOpenerHasPrompt(turn, promptId) ||
       !hasQuotaAutoResumeMetadata(turn),
   );
-  return latest?.turn_id === failedTurnId && latest.status === 'ended' && latest.outcome === 'failed';
+  if (latest?.turn_id !== failedTurnId || latest.status !== 'ended' || latest.outcome !== 'failed') return null;
+  return {
+    userId: current.userId,
+    workspaceKey: current.workspaceKey,
+    model: agent.missingModel ?? agent.model ?? '',
+    profileRevision: agent.profileRevision,
+    latestOrdinal: latest.ordinal,
+  };
 }
 
 function turnOpenerItem(turn: ConversationTurn | undefined): UserMessageItem | undefined {
@@ -1196,16 +1255,15 @@ async function submitQuotaAutoResume(
     if (!(await whenSessionProfileSettled(sessionId)) || !stillSubmittable()) return false;
     if (options?.recheckReady !== undefined && !(await options.recheckReady())) return false;
     if (!stillSubmittable()) return false;
-    if (!(await isManagedKimiSessionOnOwningHost(sessionId, { refresh: true }))) return false;
-    if (!stillSubmittable()) return false;
-    if (await hasQuotaResumeIdentityChanged(sessionId, input.turnId)) return false;
-    if (!stillSubmittable()) return false;
-    if (!(await isManagedKimiSessionOnOwningHost(sessionId, { refresh: true }))) return false;
-    if (!stillSubmittable()) return false;
-    const profilePending =
+    const first = await readQuotaResumeRemoteSnapshot(sessionId, input.turnId, input.promptId);
+    if (first === null || !stillSubmittable()) return false;
+    const profilePending = (): boolean =>
       sessionRuntimeStore().profileWriteChainBySid.has(sessionId) ||
       (chatHostId(sessionId) === undefined && authStore().switchingWorkspaceKey !== null);
-    if (!profilePending) {
+    if (profilePending()) continue;
+    const second = await readQuotaResumeRemoteSnapshot(sessionId, input.turnId, input.promptId);
+    if (second === null || !isSameQuotaResumeSnapshot(first, second) || !stillSubmittable()) return false;
+    if (!profilePending()) {
       finalChecksPassed = true;
       break;
     }
@@ -1345,10 +1403,16 @@ watch(quotaAutoResumeEnabled, (on) => {
   mainConversations.trim();
 });
 
-function invalidateQuotaResumePinsForAuthChange(): void {
-  admittingQuotaResumePinKeys.clear();
+function sessionIdOfQuotaResumePinKey(key: string): string {
+  return key.slice(0, key.lastIndexOf(':'));
+}
+
+function invalidateQuotaResumePinsForAuthChange(shouldInvalidate: (sessionId: string) => boolean): void {
+  for (const key of admittingQuotaResumePinKeys) {
+    if (shouldInvalidate(sessionIdOfQuotaResumePinKey(key))) admittingQuotaResumePinKeys.delete(key);
+  }
   for (const key of quotaResumeIdentityPins.keys()) {
-    if (key === activeQuotaResumePinKey) continue;
+    if (key === activeQuotaResumePinKey || !shouldInvalidate(sessionIdOfQuotaResumePinKey(key))) continue;
     invalidatedQuotaResumePinKeys.add(key);
   }
   while (invalidatedQuotaResumePinKeys.size > QUOTA_RESUME_INVALIDATED_LIMIT) {
@@ -1356,8 +1420,15 @@ function invalidateQuotaResumePinsForAuthChange(): void {
     if (oldest === undefined) break;
     invalidatedQuotaResumePinKeys.delete(oldest);
   }
-  quotaResumeIdentityPins.clear();
-  activeQuotaResumePinKey = undefined;
+  for (const key of quotaResumeIdentityPins.keys()) {
+    if (shouldInvalidate(sessionIdOfQuotaResumePinKey(key))) quotaResumeIdentityPins.delete(key);
+  }
+  if (
+    activeQuotaResumePinKey !== undefined &&
+    shouldInvalidate(sessionIdOfQuotaResumePinKey(activeQuotaResumePinKey))
+  ) {
+    activeQuotaResumePinKey = undefined;
+  }
 }
 
 watch(
@@ -1365,8 +1436,9 @@ watch(
   (next, prev) => {
     if (prev === null && next !== null && !workspaceBoot.initialized.value) return;
     if (hasLocalManagedAuthIdentityChanged(prev, next)) {
-      quotaAutoResumeController.clearAll();
-      invalidateQuotaResumePinsForAuthChange();
+      const isLocalSession = (sessionId: string): boolean => chatHostId(sessionId) === undefined;
+      quotaAutoResumeController.clearAll(isLocalSession);
+      invalidateQuotaResumePinsForAuthChange(isLocalSession);
     }
   },
   { flush: 'sync' },

@@ -1241,6 +1241,7 @@ async function bootClient(opts: {
     getSessionProfile: vi.fn(async (id: string) =>
       sessionProfileOf(sessions.find((s) => s.id === id) ?? clientSession(id)),
     ),
+    getAgentTurns,
   } as unknown as KimiWebApi;
   const routedApi = new Proxy(
     { deviceApi: (hostId: string | undefined) => (hostId === 'ssh-remote' ? remoteApi : clientApiMock) },
@@ -1945,7 +1946,7 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
     );
     vi.mocked(h.api.getSessionProfile!).mockImplementation(async (id: string) => {
       getProfileCalls += 1;
-      if (getProfileCalls === 5) return finalRefresh();
+      if (getProfileCalls === 3) return finalRefresh();
       return sessionProfileOf(h.sessions.find((s) => s.id === id) ?? clientSession(id));
     });
     let releaseProfile!: (value: AppSessionProfileUpdate) => void;
@@ -1994,7 +1995,7 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
     );
     vi.mocked(h.remoteApi.getSessionProfile!).mockImplementation(async (id: string) => {
       getProfileCalls += 1;
-      if (getProfileCalls === 5) return finalRefresh();
+      if (getProfileCalls === 3) return finalRefresh();
       return sessionProfileOf(h.sessions.find((s) => s.id === id) ?? clientSession(id));
     });
 
@@ -2029,7 +2030,7 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
     let releaseIdentity!: () => void;
     vi.mocked(h.api.getSessionProfile!).mockImplementation(async (id: string) => {
       profileCalls += 1;
-      if (profileCalls === 5) holdIdentity = true;
+      if (profileCalls === 3) holdIdentity = true;
       return sessionProfileOf(h.sessions.find((s) => s.id === id) ?? clientSession(id));
     });
     const baseListWorkspaces = h.api.listManagedWorkspaces!.getMockImplementation()!;
@@ -2046,15 +2047,81 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
 
     const advance = vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
     await vi.waitFor(() => expect(identityHeld).toBe(true));
-    expect(profileCalls).toBe(5);
+    expect(profileCalls).toBe(3);
     h.sessions[0] = { ...h.sessions[0]!, model: 'local-custom' };
     releaseIdentity();
     await advance;
     await flushAsync();
 
-    expect(profileCalls).toBe(6);
+    expect(profileCalls).toBe(4);
     expect(h.submitPrompt).not.toHaveBeenCalled();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it('rejects a newer remote turn completed while the first final profile snapshot is pending', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.startLiveTurn('s1', 't-stale-turn');
+    h.failLiveTurn('s1', 't-stale-turn');
+    await flushAsync();
+
+    let turnLookups = 0;
+    let heldFinalRefresh = false;
+    let releaseRefresh!: (value: AppSessionProfile) => void;
+    let refreshReached!: () => void;
+    const refreshPending = new Promise<void>((resolve) => {
+      refreshReached = resolve;
+    });
+    vi.mocked(h.api.getSessionProfile!).mockImplementation(async (id: string) => {
+      if (turnLookups >= 2 && !heldFinalRefresh) {
+        heldFinalRefresh = true;
+        refreshReached();
+        return new Promise<AppSessionProfile>((resolve) => {
+          releaseRefresh = resolve;
+        });
+      }
+      return sessionProfileOf(h.sessions.find((s) => s.id === id) ?? clientSession(id));
+    });
+    const baseGetAgentTurns = h.getAgentTurns.getMockImplementation()!;
+    let externalTurnCompleted = false;
+    h.getAgentTurns.mockImplementation(async (sid: string) => {
+      turnLookups += 1;
+      const base = await baseGetAgentTurns(sid);
+      if (!externalTurnCompleted) return base;
+      return {
+        turns: [
+          ...base.turns,
+          {
+            turn_id: 't-external-completed',
+            ordinal: 1,
+            kind: 'agent' as const,
+            status: 'ended' as const,
+            outcome: 'completed' as const,
+            started_at: new Date(BASE_MS + 60 * 60 * 1000 + 5_000).toISOString(),
+            ended_at: new Date(BASE_MS + 60 * 60 * 1000 + 6_000).toISOString(),
+            steps: [],
+            items: [openerItem('msg_externalcompleted000000000')],
+          },
+        ],
+        has_more: false,
+      };
+    });
+
+    const advance = vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await refreshPending;
+    await flushAsync();
+    externalTurnCompleted = true;
+    releaseRefresh(sessionProfileOf(h.sessions[0]!));
+    await advance;
+    await flushAsync();
+
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
   });
 
   it('skips when the workspace is untrusted or the session became busy before reset', async () => {
@@ -2257,7 +2324,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
 
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
 
-    expect(turnLookups).toBe(2);
+    expect(turnLookups).toBe(3);
     expect(h.remoteGetUserInfo).toHaveBeenCalledTimes(4);
     expect(h.submitPrompt).not.toHaveBeenCalled();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
@@ -3772,6 +3839,54 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
   });
 
+  it('keeps an SSH-owned reservation and pin when the local managed workspace changes', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      sshBackground: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    await flushAsync();
+    h.startLiveTurn('s1', 't-ssh-local-switch');
+    h.failLiveTurn('s1', 't-ssh-local-switch');
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).not.toBeNull();
+
+    const switched = await h.client.switchManagedWorkspace({ kind: 'business', businessId: 'b1' }, 'Biz');
+    expect(switched.ok).toBe(true);
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).not.toBeNull();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(h.submitPrompt.mock.calls[0]![0]).toBe('s1');
+  });
+
+  it('still cancels a local reservation when the local managed workspace changes', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    await flushAsync();
+    h.startLiveTurn('s1', 't-local-switch');
+    h.failLiveTurn('s1', 't-local-switch');
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).not.toBeNull();
+
+    const switched = await h.client.switchManagedWorkspace({ kind: 'business', businessId: 'b1' }, 'Biz');
+    expect(switched.ok).toBe(true);
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+  });
+
   it('confirms a lost auto-resume launch across history after a newer turn has started', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const h = await bootClient({
@@ -4103,7 +4218,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     let turnLookups = 0;
     h.getAgentTurns.mockImplementation(async (sid: string) => {
       turnLookups += 1;
-      if (turnLookups >= 2) {
+      if (turnLookups === 2 || turnLookups === 3) {
         await new Promise<void>((resolve) => {
           turnLookupResolvers.push(resolve);
         });
