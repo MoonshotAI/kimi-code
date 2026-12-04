@@ -86,10 +86,18 @@ const SESSION_OCCUPIED_CODE = 'session.occupied';
 const SESSION_STALE_CODE = 'session.stale';
 
 const AGENT_STARTED_ORIGIN_KINDS: ReadonlySet<string> = new Set(['task', 'cron_job', 'cron_missed', 'system_trigger']);
+const AGENT_STARTED_INJECTION_VARIANTS: ReadonlySet<string> = new Set(['tower_inbox', 'shell_command_backgrounded']);
 
 export function isAgentStartedOrigin(origin: unknown): boolean {
   if (typeof origin !== 'object' || origin === null || !('kind' in origin)) return false;
-  return typeof origin.kind === 'string' && AGENT_STARTED_ORIGIN_KINDS.has(origin.kind);
+  if (typeof origin.kind !== 'string') return false;
+  if (AGENT_STARTED_ORIGIN_KINDS.has(origin.kind)) return true;
+  return (
+    origin.kind === 'injection' &&
+    'variant' in origin &&
+    typeof origin.variant === 'string' &&
+    AGENT_STARTED_INJECTION_VARIANTS.has(origin.variant)
+  );
 }
 
 function isTurnAgentBusyError(error: unknown): boolean {
@@ -216,9 +224,10 @@ export class AcpSession {
   private readonly bashCallsAwaitingTerminal = new Map<string, string>();
   private readonly terminalBackedCalls = new Map<string, string>();
   private readonly terminalsAwaitingCall: AcpTerminalCreatedEvent[] = [];
-  private initBuffer: ReplayBufferEntry[] | undefined;
-  private initInteractions: Array<() => void> | undefined;
-  private initTerminalReleases: Set<string> | undefined;
+  private initBuffer: ReplayBufferEntry[] | undefined = [];
+  private initInteractions: Array<() => void> | undefined = [];
+  private initTerminalReleases: Set<string> | undefined = new Set();
+  private attached = false;
   private replayBuffer: ReplayBufferEntry[] | undefined;
   private readonly replayAppendedMessages: ReplayAppendedEntry[] = [];
   private readonly replayToolCallTurnIds = new Map<string, number>();
@@ -261,19 +270,11 @@ export class AcpSession {
     );
   }
 
-  async init(
-    readMode?: () => AcpModeId | undefined,
-    prepare?: () => Promise<ReadonlyArray<AvailableCommand> | HostSlashCommandsSnapshot>,
-  ): Promise<void> {
-    this.initBuffer = [];
-    this.initInteractions = [];
-    this.initTerminalReleases = new Set();
-    this.readMode = readMode;
-    this.currentModeId = readMode?.() ?? DEFAULT_MODE_ID;
+  attach(): void {
+    if (this.attached || this.initBuffer === undefined) return;
     const bus = this.resolveMainAgentBus(this.sessionId);
-    if (bus === undefined) {
-      throw new Error(`acp: main agent event bus is unavailable for session ${this.sessionId}`);
-    }
+    if (bus === undefined) return;
+    this.attached = true;
     this.subscriptions.push(
       bus.subscribe('turn.started', (event) => {
         const { turnId, origin } = event as unknown as AgentEventPayloads['turn.started'];
@@ -393,11 +394,24 @@ export class AcpSession {
           }
         }
         for (const terminal of this.acpConnection.unattachedTerminals?.(this.sessionId) ?? []) {
+          if (terminal.turnId !== undefined && terminal.turnId !== active.turnId) continue;
           if (terminal.exited === true) this.attachAwaitingBashCall(terminal);
           else this.onTerminalCreated(terminal);
         }
       }
     }
+  }
+
+  async init(
+    readMode?: () => AcpModeId | undefined,
+    prepare?: () => Promise<ReadonlyArray<AvailableCommand> | HostSlashCommandsSnapshot>,
+  ): Promise<void> {
+    this.attach();
+    if (!this.attached) {
+      throw new Error(`acp: main agent event bus is unavailable for session ${this.sessionId}`);
+    }
+    this.readMode = readMode;
+    this.currentModeId = readMode?.() ?? DEFAULT_MODE_ID;
     if (prepare !== undefined) {
       this.hostCommands = await prepare();
     }
@@ -506,6 +520,8 @@ export class AcpSession {
   }
 
   detach(): void {
+    this.muted = true;
+    this.liveOutput.setPaused(true);
     const driver = this.driver;
     if (driver !== undefined) {
       this.settleDriver(driver, () => {
@@ -745,7 +761,7 @@ export class AcpSession {
   async emitAvailableCommandsUpdate(): Promise<void> {
     try {
       const { commands } = this.resolveCommands();
-      await this.conn.sessionUpdate(availableCommandsUpdateNotification(this.sessionId, commands));
+      await this.sendWhenReady(availableCommandsUpdateNotification(this.sessionId, commands));
     } catch (error) {
       log.warn('acp: failed to push available_commands_update', {
         sessionId: this.sessionId,
@@ -1126,7 +1142,11 @@ export class AcpSession {
       );
     }
     if (typeof command === 'string' && command.length > 0) {
-      const index = this.terminalsAwaitingCall.findIndex((terminal) => terminal.shellCommand.endsWith(command));
+      const index = this.terminalsAwaitingCall.findIndex(
+        (terminal) =>
+          (terminal.turnId === undefined || terminal.turnId === event.turnId) &&
+          terminal.shellCommand.endsWith(command),
+      );
       const [terminal] = index < 0 ? [] : this.terminalsAwaitingCall.splice(index, 1);
       if (terminal !== undefined) this.attachTerminal(key, terminal.terminalId);
     }
@@ -1198,6 +1218,7 @@ export class AcpSession {
 
   private attachAwaitingBashCall(event: AcpTerminalCreatedEvent): boolean {
     for (const [key, command] of this.bashCallsAwaitingTerminal) {
+      if (event.turnId !== undefined && !key.startsWith(`${event.turnId}:`)) continue;
       if (command.length === 0 || !event.shellCommand.endsWith(command)) continue;
       this.attachTerminal(key, event.terminalId);
       return true;
@@ -1475,7 +1496,7 @@ export class AcpSession {
 
   private async emitConfigOptionUpdate(): Promise<void> {
     try {
-      await this.conn.sessionUpdate(
+      await this.sendWhenReady(
         configOptionUpdateNotification(this.sessionId, await this.configOptions()),
       );
     } catch (error) {
@@ -1484,6 +1505,14 @@ export class AcpSession {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+
+  private async sendWhenReady(notification: SessionNotification): Promise<void> {
+    if (this.muted || this.initBuffer !== undefined || this.replayBuffer !== undefined) {
+      this.emit(notification);
+      return;
+    }
+    await this.conn.sessionUpdate(notification);
   }
 }
 

@@ -56,6 +56,7 @@ class AcpProcessService implements IHostProcessService {
     for (const terminal of this.connection.unattachedTerminals(this.sessionId)) {
       if (terminal.exited === true) this.connection.releaseTerminal(terminal.terminalId);
     }
+    const turnId = this.connection.activeTurnId?.(this.sessionId);
     const handle = await this.connection.get().createTerminal({
       sessionId: this.sessionId,
       command,
@@ -68,6 +69,7 @@ class AcpProcessService implements IHostProcessService {
       sessionId: this.sessionId,
       shellCommand: args[1] ?? '',
       terminalId: handle.id,
+      ...(turnId === undefined ? {} : { turnId }),
     });
     return new AcpTerminalProcess(handle, () => {
       this.connection.retireTerminal(handle.id);

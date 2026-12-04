@@ -441,14 +441,16 @@ export class AcpServer {
   ): Promise<AcpSession> {
     const previous = this.sessions.get(sessionId);
     if (bufferReplay) previous?.beginReplay();
-    let acpSession: AcpSession;
+    const acpSession = this.createSession(sessionId, previous, bufferReplay);
+    if (previous === undefined) acpSession.attach();
     try {
       const restored = await this.klient.session(sessionId).restore({ mcpServers });
       if (!restored) {
         throw RequestError.invalidParams({ sessionId }, `Unknown sessionId: ${sessionId}`);
       }
-      acpSession = await this.wireSession(sessionId, previous, false, bufferReplay);
+      await this.initSession(acpSession, sessionId, false);
     } catch (error) {
+      acpSession.detach();
       if (bufferReplay) previous?.abortReplay();
       throw error;
     }
@@ -461,14 +463,12 @@ export class AcpServer {
     return acpSession;
   }
 
-  private async wireSession(
+  private createSession(
     sessionId: string,
     previous?: AcpSession,
-    cancelOnFailure = true,
     bufferReplay = false,
-  ): Promise<AcpSession> {
-    const session = this.klient.session(sessionId);
-    const acpSession = new AcpSession(
+  ): AcpSession {
+    return new AcpSession(
       this.conn,
       this.klient,
       sessionId,
@@ -483,6 +483,14 @@ export class AcpServer {
       previous !== undefined,
       bufferReplay,
     );
+  }
+
+  private async initSession(
+    acpSession: AcpSession,
+    sessionId: string,
+    cancelOnFailure: boolean,
+  ): Promise<void> {
+    const session = this.klient.session(sessionId);
     try {
       await acpSession.init(
         () => this.resolveSessionMode?.(sessionId),
@@ -496,7 +504,6 @@ export class AcpServer {
       else acpSession.detach();
       throw error;
     }
-    return acpSession;
   }
 
   private async activateSession(sessionId: string): Promise<{
@@ -504,7 +511,8 @@ export class AcpServer {
     modes: ReturnType<AcpSession['modeState']>;
   }> {
     await this.bindDefaultModel(this.klient.session(sessionId).agent('main'));
-    const acpSession = await this.wireSession(sessionId);
+    const acpSession = this.createSession(sessionId);
+    await this.initSession(acpSession, sessionId, true);
     this.sessions.set(sessionId, acpSession);
     this.scheduleAvailableCommandsUpdate(acpSession);
     return { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };

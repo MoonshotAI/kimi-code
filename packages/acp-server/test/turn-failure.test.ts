@@ -2996,6 +2996,354 @@ describe('AcpServer reattachment', () => {
     expect(active.agentStartedTurnId).toBe(7);
     server.getSession('session-test')?.dispose();
   });
+
+  test('buffers an autonomous turn that streams and finishes while a cold session/resume awaits restore', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(say('Finished during restore.'));
+    await model.listen();
+    const config = fakeModelConfig(model);
+    await writeKimiConfig(testHome.dataDir, config);
+    const client = await createTestClient({ homeDir: testHome.dataDir });
+    let restoreEntered!: () => void;
+    let releaseRestore!: () => void;
+    const restoreStarted = new Promise<void>((resolve) => { restoreEntered = resolve; });
+    const restoreGate = new Promise<void>((resolve) => { releaseRestore = resolve; });
+    const originalSession = client.server.klient.session.bind(client.server.klient);
+    let armRestoreGate = false;
+    const sessionSpy = vi.spyOn(client.server.klient, 'session').mockImplementation((id: string) => {
+      const handle = originalSession(id);
+      if (!armRestoreGate) return handle;
+      return {
+        ...handle,
+        restore: async (opts?: Parameters<SessionHandle['restore']>[0]) => {
+          restoreEntered();
+          await restoreGate;
+          return handle.restore(opts);
+        },
+      };
+    });
+    try {
+      await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+      const meta = await client.server.klient.global.sessions.create({
+        workDir: testHome.workspace,
+        environmentId: 'local',
+      });
+      const sessionId = meta.id;
+      await client.server.klient.session(sessionId).restore();
+      await client.server.klient.session(sessionId).agent('main').setModel(config.defaultModel!);
+      const loop = getLiveSessionById(client.server.core.accessor, sessionId)
+        ?.accessor.get(IAgentLifecycleService)
+        .handleOf('main')
+        ?.accessor.get(IAgentLoopService);
+      await loop?.start();
+
+      armRestoreGate = true;
+      const resuming = client.send('session/resume', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+      await restoreStarted;
+      await startCronTurn(client, sessionId, 'job-during-cold-restore', 'Run while restore waits.');
+      await loop?.settled();
+      expect(agentText(client, sessionId)).toBe('');
+
+      releaseRestore();
+      await resuming;
+      expect(agentText(client, sessionId)).toBe('Finished during restore.');
+    } finally {
+      releaseRestore();
+      sessionSpy.mockRestore();
+      await client.close();
+    }
+  });
+
+  test('gates direct skills and mode updates until setup succeeds and while a replacement is muted', async () => {
+    const disposable = { dispose: () => {} };
+    const handlers = new Map<string, Set<(event: unknown) => void>>();
+    const events = {
+      on: (type: string, handler: (event: unknown) => void) => {
+        const set = handlers.get(type) ?? new Set();
+        set.add(handler);
+        handlers.set(type, set);
+        return { dispose: () => { set.delete(handler); } };
+      },
+    };
+    const emitEvent = (type: string, event: unknown = {}): void => {
+      for (const handler of handlers.get(type) ?? []) handler(event);
+    };
+    const emitted: SessionNotification[] = [];
+    const agentHandle = {
+      events,
+      getModel: async () => 'test-model',
+      getThinking: async () => 'off',
+      cancel: vi.fn(async () => {}),
+    };
+    const sessionHandle = {
+      events,
+      agent: () => agentHandle,
+      interactions: { list: async () => [], respond: async () => {} },
+      skills: { list: async () => [] },
+      restore: async () => ({ id: 'session-test' }),
+    };
+    const klient = {
+      session: () => sessionHandle,
+      global: {
+        auth: { ensureReady: async () => {} },
+        config: { inspect: async () => ({ value: undefined }) },
+        kosong: { listModels: async () => [] },
+      },
+    } as unknown as Klient;
+    const acpConnection = { onTerminalCreated: () => () => {} } as unknown as IAcpConnection;
+    const bus = { subscribe: () => disposable } as unknown as IEventBus;
+    const conn = {
+      sessionUpdate: async (update: SessionNotification) => {
+        emitted.push(update);
+      },
+    } as unknown as AcpClient;
+    let mode: 'default' | 'plan' | 'auto' = 'default';
+    let failNextSetup = true;
+    let setupEntered = false;
+    let releaseSetup!: () => void;
+    let setupGate = Promise.resolve();
+    const server = new AcpServer(conn, klient, acpConnection, {
+      resolveMainAgentBus: () => bus,
+      resolveSessionMode: () => mode,
+      slashCommands: async () => {
+        setupEntered = true;
+        await setupGate;
+        if (failNextSetup) throw new Error('setup failed');
+        return [];
+      },
+    });
+    const params = { sessionId: 'session-test', cwd: '/workspace', mcpServers: [] };
+    try {
+      await expect(server.resumeSession(params)).rejects.toThrow('setup failed');
+      emitted.length = 0;
+
+      setupEntered = false;
+      setupGate = new Promise<void>((resolve) => { releaseSetup = resolve; });
+      const failing = server.resumeSession(params);
+      const observed = failing.catch((error: unknown) => error);
+      await vi.waitFor(() => {
+        expect(setupEntered).toBe(true);
+      });
+      mode = 'plan';
+      emitEvent('agent.status.updated', { planMode: true });
+      emitEvent('skills.changed');
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(emitted).toEqual([]);
+      releaseSetup();
+      await expect(observed).resolves.toBeInstanceOf(Error);
+      await Promise.resolve();
+      expect(emitted).toEqual([]);
+
+      failNextSetup = false;
+      setupEntered = false;
+      setupGate = new Promise<void>((resolve) => { releaseSetup = resolve; });
+      const succeeding = server.resumeSession(params);
+      await vi.waitFor(() => {
+        expect(setupEntered).toBe(true);
+      });
+      mode = 'auto';
+      emitEvent('agent.status.updated', { planMode: false });
+      emitEvent('skills.changed');
+      expect(emitted).toEqual([]);
+      releaseSetup();
+      await succeeding;
+      const kinds = emitted.map((item) => item.update.sessionUpdate);
+      expect(kinds).toContain('current_mode_update');
+      expect(kinds).toContain('config_option_update');
+      expect(kinds).toContain('available_commands_update');
+
+      await vi.waitFor(() => {
+        expect(
+          emitted.filter((item) => item.update.sessionUpdate === 'available_commands_update'),
+        ).toHaveLength(2);
+      });
+      emitted.length = 0;
+      setupEntered = false;
+      setupGate = new Promise<void>((resolve) => { releaseSetup = resolve; });
+      const replacing = server.resumeSession(params);
+      await vi.waitFor(() => {
+        expect(setupEntered).toBe(true);
+      });
+      mode = 'plan';
+      emitEvent('agent.status.updated', { planMode: true });
+      emitEvent('skills.changed');
+      await vi.waitFor(() => {
+        const kinds = emitted.map((item) => item.update.sessionUpdate);
+        expect(kinds.filter((kind) => kind === 'config_option_update')).toHaveLength(1);
+        expect(kinds.filter((kind) => kind === 'available_commands_update')).toHaveLength(1);
+      });
+      releaseSetup();
+      await replacing;
+      await vi.waitFor(() => {
+        expect(
+          emitted.filter((item) => item.update.sessionUpdate === 'available_commands_update'),
+        ).toHaveLength(2);
+      });
+    } finally {
+      releaseSetup();
+      server.getSession('session-test')?.dispose();
+    }
+  });
+
+  test('does not bind an older turn running detached terminal to a cold-seeded Bash call', { timeout: 30_000 }, async ({ model, testHome }) => {
+    const command = "printf 'same\\n'";
+    model.script(
+      call('Bash', { command, run_in_background: true, description: 'older background' }, { id: 'older_detached_bash' }),
+      say('Background started.'),
+      call('Bash', { command }, { id: 'current_foreground_bash' }),
+      say('Foreground finished.'),
+    );
+    await model.listen();
+    const config = fakeModelConfig(model);
+    await writeKimiConfig(testHome.dataDir, mergeKimiConfig(config, { defaultPermissionMode: 'auto' }));
+    const client = await createTestClient({ homeDir: testHome.dataDir });
+    let releaseOldExit!: () => void;
+    let releaseCurrentExit!: () => void;
+    const oldExitGate = new Promise<void>((resolve) => { releaseOldExit = resolve; });
+    const currentExitGate = new Promise<void>((resolve) => { releaseCurrentExit = resolve; });
+    const createdIds: string[] = [];
+    client.onRequest('terminal/create', () => {
+      const id = createdIds.length === 0 ? 'term-old' : 'term-current';
+      createdIds.push(id);
+      return { terminalId: id };
+    });
+    client.onRequest('terminal/output', () => ({ output: 'same\n', truncated: false }));
+    client.onRequest('terminal/wait_for_exit', (params) => {
+      const { terminalId } = params as { terminalId: string };
+      return (terminalId === 'term-old' ? oldExitGate : currentExitGate).then(() => ({ exitCode: 0, signal: null }));
+    });
+    client.onRequest('terminal/kill', () => ({}));
+    client.onRequest('terminal/release', () => ({}));
+    try {
+      await client.send('initialize', { protocolVersion: 1, clientCapabilities: { terminal: true } });
+      const meta = await client.server.klient.global.sessions.create({
+        workDir: testHome.workspace,
+        environmentId: 'local',
+      });
+      const sessionId = meta.id;
+      await client.server.klient.session(sessionId).restore();
+      const agentHandle = client.server.klient.session(sessionId).agent('main');
+      await agentHandle.setModel(config.defaultModel!);
+      const loop = getLiveSessionById(client.server.core.accessor, sessionId)
+        ?.accessor.get(IAgentLifecycleService)
+        .handleOf('main')
+        ?.accessor.get(IAgentLoopService);
+      await agentHandle.prompt({ input: [{ type: 'text', text: 'Start the background command.' }] });
+      await loop?.settled();
+
+      await startCronTurn(client, sessionId, 'job-same-command', 'Run the foreground command.');
+      await expect.poll(() => {
+        const active = loop?.snapshot().turn?.activeToolCalls ?? [];
+        return createdIds.length === 2 && active.some((tool) => tool.toolCallId === 'current_foreground_bash');
+      }).toBe(true);
+
+      await client.send('session/resume', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+      type ToolUpdate = Extract<SessionNotification['update'], { sessionUpdate: 'tool_call' | 'tool_call_update' }>;
+      const attachedUpdates = () => client.sessionUpdates()
+        .map(({ params }) => (params as SessionNotification).update)
+        .filter((update): update is ToolUpdate =>
+          update.sessionUpdate === 'tool_call_update' &&
+          update.toolCallId.endsWith(':current_foreground_bash') &&
+          update.content?.some((item) => item.type === 'terminal') === true,
+        );
+      expect(attachedUpdates()[0]?.content).toEqual([{ type: 'terminal', terminalId: 'term-current' }]);
+
+      releaseCurrentExit();
+      await expect.poll(() => agentText(client, sessionId)).toContain('Foreground finished.');
+      expect(attachedUpdates().at(-1)).toMatchObject({
+        status: 'completed',
+        content: [{ type: 'terminal', terminalId: 'term-current' }],
+      });
+    } finally {
+      releaseOldExit();
+      releaseCurrentExit();
+      await client.close();
+    }
+  });
+
+  test('reattaches to an in-flight tower inbox wake turn so a cold session/resume can cancel it', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(held('tower_wake', say('Wake finished.')));
+    await model.listen();
+    const config = fakeModelConfig(model);
+    await writeKimiConfig(testHome.dataDir, config);
+    const client = await createTestClient({ homeDir: testHome.dataDir });
+    try {
+      await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+      const meta = await client.server.klient.global.sessions.create({
+        workDir: testHome.workspace,
+        environmentId: 'local',
+      });
+      const sessionId = meta.id;
+      await client.server.klient.session(sessionId).restore();
+      await client.server.klient.session(sessionId).agent('main').setModel(config.defaultModel!);
+      const loop = getLiveSessionById(client.server.core.accessor, sessionId)
+        ?.accessor.get(IAgentLifecycleService)
+        .handleOf('main')
+        ?.accessor.get(IAgentLoopService);
+      await loop?.start();
+      loop?.notify({
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: '[tower inbox] check new messages' }],
+          origin: { kind: 'injection', variant: 'tower_inbox' },
+        },
+      });
+      await model.hold('tower_wake').reached();
+
+      await client.send('session/resume', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+      client.notify('session/cancel', { sessionId });
+      await expect.poll(() => model.requests('main')[0]?.state).toBe('aborted');
+      await loop?.settled();
+    } finally {
+      model.hold('tower_wake').release();
+      await client.close();
+    }
+  });
+
+  test('preempts an in-flight tower inbox wake turn after a cold session/resume when the editor prompts', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(
+      held('tower_wake_preempt', say('Wake finished.')),
+      say('Editor answer.'),
+    );
+    await model.listen();
+    const config = fakeModelConfig(model);
+    await writeKimiConfig(testHome.dataDir, config);
+    const client = await createTestClient({ homeDir: testHome.dataDir });
+    try {
+      await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+      const meta = await client.server.klient.global.sessions.create({
+        workDir: testHome.workspace,
+        environmentId: 'local',
+      });
+      const sessionId = meta.id;
+      await client.server.klient.session(sessionId).restore();
+      await client.server.klient.session(sessionId).agent('main').setModel(config.defaultModel!);
+      const loop = getLiveSessionById(client.server.core.accessor, sessionId)
+        ?.accessor.get(IAgentLifecycleService)
+        .handleOf('main')
+        ?.accessor.get(IAgentLoopService);
+      await loop?.start();
+      loop?.notify({
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: '[tower inbox] check new messages' }],
+          origin: { kind: 'injection', variant: 'tower_inbox' },
+        },
+      });
+      await model.hold('tower_wake_preempt').reached();
+
+      await client.send('session/resume', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+      expect(await promptAnswer(client, sessionId, 'Take over from the editor.')).toEqual({
+        result: { stopReason: 'end_turn' },
+      });
+      expect(model.requests('main')[0]?.state).toBe('aborted');
+      expect(model.requests('main')[1]?.texts('user').join('\n')).toContain('Take over from the editor.');
+      expect(agentText(client, sessionId)).toContain('Editor answer.');
+    } finally {
+      model.hold('tower_wake_preempt').release();
+      await client.close();
+    }
+  });
 });
 
 interface HandoffInternals {

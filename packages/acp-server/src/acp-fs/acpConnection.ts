@@ -1,6 +1,10 @@
 import {
   createDecorator,
+  IAgentLifecycleService,
+  IAgentLoopService,
+  ISessionManager,
   LifecycleScope,
+  MAIN_AGENT_ID,
   registerScopedService,
   ScopeActivation,
   type ServiceIdentifier,
@@ -44,6 +48,7 @@ export interface AcpTerminalCreatedEvent {
   readonly sessionId: string;
   readonly shellCommand: string;
   readonly terminalId: string;
+  readonly turnId?: number;
   readonly exited?: boolean;
 }
 
@@ -60,6 +65,7 @@ export interface IAcpConnection {
   bindTerminalCapability(terminal: boolean | undefined): void;
   readonly terminalEnabled: boolean;
   notifyTerminalCreated(event: AcpTerminalCreatedEvent): void;
+  activeTurnId?(sessionId: string): number | undefined;
   unattachedTerminals(sessionId: string): readonly AcpTerminalCreatedEvent[];
   releaseTerminal(terminalId: string): void;
   retireTerminal(terminalId: string): void;
@@ -80,6 +86,8 @@ export class AcpConnection implements IAcpConnection {
   private _terminalEnabled = false;
   private readonly terminalCreatedListeners = new Set<AcpTerminalCreatedListener>();
   private readonly unattached = new Map<string, AcpTerminalCreatedEvent>();
+
+  constructor(@ISessionManager private readonly sessionManager: ISessionManager) {}
 
   bind(client: IAcpFsClient & IAcpTerminalClient): void {
     this.client = client;
@@ -130,6 +138,15 @@ export class AcpConnection implements IAcpConnection {
         listener(event);
       } catch {}
     }
+  }
+
+  activeTurnId(sessionId: string): number | undefined {
+    return this.sessionManager
+      .get(sessionId)
+      ?.accessor.get(IAgentLifecycleService)
+      .handleOf(MAIN_AGENT_ID)
+      ?.accessor.get(IAgentLoopService)
+      .snapshot().activeTurnId;
   }
 
   unattachedTerminals(sessionId: string): readonly AcpTerminalCreatedEvent[] {
