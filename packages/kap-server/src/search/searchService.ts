@@ -11,12 +11,15 @@ import {
   IConfigService,
   ILogService,
   ISessionIndex,
+  isVisibleToClient,
+  visibilityClientKind,
   LifecycleScope,
   ScopeActivation,
   registerScopedService,
   sessionDirOf,
   projectPersistenceScope,
   type SessionSummary,
+  type VisibilityClientKind,
 } from '@moonshot-ai/agent-core-v2';
 import { normalizeLiteral, tokenize } from '@moonshot-ai/minidb';
 
@@ -86,7 +89,7 @@ export async function drainGlobalSearchDisposals(): Promise<void> {
 
 export interface IGlobalSearchService {
   readonly _serviceBrand: undefined;
-  search(query: GlobalSearchQuery): Promise<GlobalSearchPage>;
+  search(query: GlobalSearchQuery, clientKind?: VisibilityClientKind): Promise<GlobalSearchPage>;
   reindex(): Promise<{ sessions: number; documents: number }>;
   status(): Promise<{
     sessions: number;
@@ -400,12 +403,15 @@ export class GlobalSearchService implements IGlobalSearchService {
     return this.refreshPromise;
   }
 
-  async search(input: GlobalSearchQuery): Promise<GlobalSearchPage> {
+  async search(
+    input: GlobalSearchQuery,
+    clientKind: VisibilityClientKind | undefined = visibilityClientKind(this.bootstrap.clientKind),
+  ): Promise<GlobalSearchPage> {
     const q = normalizeQuery(input, this.maxQueryTerms);
     if (!(await this.enabled())) {
       throw new GlobalSearchError('index_unavailable', GLOBAL_SEARCH_DISABLED_DETAIL);
     }
-    return this.searchIndex(q, input.pageToken);
+    return this.searchIndex(q, input.pageToken, clientKind);
   }
 
   private budgets(): SearchBudgets {
@@ -421,6 +427,7 @@ export class GlobalSearchService implements IGlobalSearchService {
   private async searchIndex(
     q: NormalizedQuery,
     pageToken: string | undefined,
+    clientKind: VisibilityClientKind | undefined,
   ): Promise<GlobalSearchPage> {
     if (q.mode === 'literal') {
       const literalLength = Array.from(q.literalQuery ?? '').length;
@@ -438,6 +445,61 @@ export class GlobalSearchService implements IGlobalSearchService {
       }
     }
 
+    if (clientKind === undefined || q.container?.sessionId !== undefined) {
+      const result = await this.searchBackendPage(q, pageToken);
+      if (!('kind' in result)) return result;
+      return {
+        items: result.rows.map((row) => this.projectHit(q, row)),
+        hasMore: result.hasMore,
+        pageToken: result.hasMore
+          ? encodePageToken(q, 'index', boundaryOf(q, result.rows.at(-1)!), result.generation)
+          : undefined,
+        incomplete: result.incomplete,
+        indexState: this.composeIndexState(result.index),
+      };
+    }
+
+    const deadlineAt = Date.now() + this.queryDeadlineMs;
+    const visibleById = new Map<string, boolean>();
+    const items: GlobalSearchHit[] = [];
+    let cursor = pageToken;
+    for (;;) {
+      const result = await this.searchBackendPage(q, cursor);
+      if (!('kind' in result)) return result;
+      let lastScanned: MatchedRow | undefined;
+      for (const row of result.rows) {
+        lastScanned = row;
+        let visible = visibleById.get(row.value.sessionId);
+        if (visible === undefined) {
+          const summary = await this.sessionIndex.get(row.value.sessionId);
+          visible = summary !== undefined && isVisibleToClient(summary.visibility, clientKind);
+          visibleById.set(row.value.sessionId, visible);
+        }
+        if (visible) items.push(this.projectHit(q, row));
+        if (items.length >= q.pageSize) break;
+      }
+      const hasMore = lastScanned !== undefined && (result.hasMore || lastScanned !== result.rows.at(-1));
+      const timedOut = items.length < q.pageSize && hasMore && Date.now() >= deadlineAt;
+      if (items.length >= q.pageSize || !hasMore || timedOut) {
+        return {
+          items,
+          hasMore,
+          pageToken:
+            hasMore && lastScanned !== undefined
+              ? encodePageToken(q, 'index', boundaryOf(q, lastScanned), result.generation)
+              : undefined,
+          incomplete: timedOut ? (result.incomplete ?? 'deadline') : result.incomplete,
+          indexState: this.composeIndexState(result.index),
+        };
+      }
+      cursor = encodePageToken(q, 'index', boundaryOf(q, lastScanned!), result.generation);
+    }
+  }
+
+  private async searchBackendPage(
+    q: NormalizedQuery,
+    pageToken: string | undefined,
+  ): Promise<GlobalSearchPage | Extract<CoreSearchResult, { readonly kind: 'page' }>> {
     let result: CoreSearchResult;
     try {
       const backend = await this.ensureBackend();
@@ -471,21 +533,7 @@ export class GlobalSearchService implements IGlobalSearchService {
     if (!result.index.readOnly) this.requestSync();
 
     if (result.kind === 'building') return this.buildingPage(result.index);
-
-    return {
-      items: result.rows.map((row) => this.projectHit(q, row)),
-      hasMore: result.hasMore,
-      pageToken: result.hasMore
-        ? encodePageToken(
-            q,
-            'index',
-            boundaryOf(q, result.rows.at(-1)!),
-            result.generation,
-          )
-        : undefined,
-      incomplete: result.incomplete,
-      indexState: this.composeIndexState(result.index),
-    };
+    return result;
   }
 
   private projectHit(q: NormalizedQuery, row: MatchedRow): GlobalSearchHit {

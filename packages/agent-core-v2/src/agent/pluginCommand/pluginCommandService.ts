@@ -8,6 +8,8 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { expandCommandArguments } from '#/app/plugin/commands';
 import { IPluginService } from '#/app/plugin/plugin';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { visibilityClientKind } from '#/app/clientKind/clientKind';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { promptMetadataTextFromText } from '#/agent/prompt/promptMetadataText';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
@@ -32,6 +34,7 @@ export class AgentPluginCommandService implements IAgentPluginCommandService {
     @IEventService private readonly eventService: IEventService,
     @ISessionContext private readonly sessionContext: ISessionContext,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
+    @IBootstrapService private readonly bootstrap: IBootstrapService,
   ) { }
 
   async activate(payload: ActivatePluginCommandPayload): Promise<void> {
@@ -76,6 +79,7 @@ export class AgentPluginCommandService implements IAgentPluginCommandService {
           metadata: this.metadata,
           eventService: this.eventService,
           sessionId: this.sessionContext.sessionId,
+          clientKind: visibilityClientKind(this.bootstrap.clientKind),
         },
         promptMetadataTextFromPluginCommand(payload),
       );

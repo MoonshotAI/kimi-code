@@ -3651,7 +3651,7 @@ describe('AgentTowerService', () => {
       await realTower.enter();
       await realCtx.restorePersisted();
       const realLoop = realCtx.get(IAgentLoopService);
-      const quiescence = realLoop.tryAcquireQuiescence();
+      const quiescence = realLoop.loop.tryAcquireHold('quiescence');
       let release!: () => void;
       let markStarted!: () => void;
       const started = new Promise<void>((resolve) => { markStarted = resolve; });

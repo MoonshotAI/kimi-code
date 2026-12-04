@@ -168,6 +168,33 @@ describe('acp-server session lifecycle', () => {
   );
 
   it(
+    'session/list hides non-ACP tagged sessions while session/resume can still open them',
+    async () => {
+      const c = await boot();
+      const acpSession = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+        sessionId: string;
+      };
+      const manager = c.server.core.accessor.get(ISessionManager);
+      const cliHandle = await manager.create({ workDir: homeDir!, clientKind: 'cli' });
+      const cliSessionId = cliHandle.accessor.get(ISessionContext).sessionId;
+      await manager.close(cliSessionId);
+
+      const listed = (await c.send('session/list', {})) as {
+        sessions: { sessionId: string }[];
+      };
+      expect(listed.sessions.map((s) => s.sessionId)).toEqual([acpSession.sessionId]);
+
+      await c.send('session/resume', {
+        sessionId: cliSessionId,
+        cwd: homeDir,
+        mcpServers: [],
+      });
+      expect(manager.get(cliSessionId)).toBeDefined();
+    },
+    30_000,
+  );
+
+  it(
     'session/new records acp clientKind on the project and session while keeping the CLI platform header',
     async () => {
       const c = await boot();

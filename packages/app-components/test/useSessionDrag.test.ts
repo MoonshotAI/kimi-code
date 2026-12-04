@@ -3,7 +3,6 @@ import { SESSION_ROW_DRAG_MIME, WORKSPACE_DRAG_MIME } from '@moonshot-ai/app-cor
 
 import {
   useSessionDrag,
-  usePinnedDropTarget,
   usePinnedListDrag,
   usePinnedReturnTarget,
   useWorkspaceReorder,
@@ -116,48 +115,6 @@ describe('isSessionRowDrag', () => {
     expect(isSessionRowDrag(mockDragEvent({ types: [SESSION_ROW_DRAG_MIME] }).event)).toBe(true);
     expect(isSessionRowDrag(mockDragEvent({ types: ['text/plain'] }).event)).toBe(false);
     expect(isSessionRowDrag({ dataTransfer: null } as unknown as DragEvent)).toBe(false);
-  });
-});
-
-describe('usePinnedDropTarget', () => {
-  it('ignores drags without the session row MIME', () => {
-    const onDropPin = vi.fn();
-    const target = usePinnedDropTarget(onDropPin);
-    const { event, preventDefault } = mockDragEvent({ types: ['text/plain'] });
-    target.onDragOver(event);
-    expect(preventDefault).not.toHaveBeenCalled();
-    expect(target.dropActive.value).toBe(false);
-  });
-
-  it('activates on session row dragover and reports the dropped id', () => {
-    const onDropPin = vi.fn();
-    const target = usePinnedDropTarget(onDropPin);
-    const over = mockDragEvent({ types: [SESSION_ROW_DRAG_MIME] });
-    target.onDragOver(over.event);
-    expect(over.preventDefault).toHaveBeenCalled();
-    expect(over.dataTransfer.dropEffect).toBe('move');
-    expect(target.dropActive.value).toBe(true);
-
-    const drop = mockDragEvent({ data: { [SESSION_ROW_DRAG_MIME]: 's1' } });
-    target.onDrop(drop.event);
-    expect(onDropPin).toHaveBeenCalledWith('s1');
-    expect(target.dropActive.value).toBe(false);
-  });
-
-  it('drop without payload does not call back', () => {
-    const onDropPin = vi.fn();
-    const target = usePinnedDropTarget(onDropPin);
-    target.onDrop(mockDragEvent().event);
-    expect(onDropPin).not.toHaveBeenCalled();
-  });
-
-  it('dragleave clears hover only when leaving the container', () => {
-    const target = usePinnedDropTarget(vi.fn());
-    target.dropActive.value = true;
-    target.onDragLeave(mockDragEvent({ contains: true }).event);
-    expect(target.dropActive.value).toBe(true);
-    target.onDragLeave(mockDragEvent({ contains: false }).event);
-    expect(target.dropActive.value).toBe(false);
   });
 });
 

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, afterEach, aroundEach, beforeAll, type TestContext } from 'vitest';
+import { afterAll, afterEach, aroundEach, beforeAll, beforeEach, type TestContext, vi } from 'vitest';
 
 import { isolateProcessEnv } from '#/fixtures/env';
 import { createTestHome, osHomeEnv, type TestHome } from '#/fixtures/home';
@@ -166,6 +166,8 @@ export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {})
     for (const dir of [temp, root]) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   useNetworkGuard(options.network);
+  beforeEach(restoreStubs);
+  afterEach(restoreStubs);
   afterEach(failPassingRetry);
 }
 
@@ -176,6 +178,14 @@ export function useKimiServices(options: KimiServicesOptions = {}): () => KimiSe
     services = await startKimiServices(options);
     previousBaseUrl = process.env['KIMI_CODE_BASE_URL'];
     process.env['KIMI_CODE_BASE_URL'] = services.baseUrl;
+  });
+  afterEach(async () => {
+    if (services === undefined) return;
+    try {
+      services.verify();
+    } finally {
+      await services.reset();
+    }
   });
   afterAll(async () => {
     if (previousBaseUrl === undefined) delete process.env['KIMI_CODE_BASE_URL'];
@@ -191,6 +201,11 @@ export function useKimiServices(options: KimiServicesOptions = {}): () => KimiSe
     if (services === undefined) throw new Error('useKimiServices() is only ready inside tests, after its beforeAll hook started the fake services.');
     return services;
   };
+}
+
+function restoreStubs(): void {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 }
 
 function failPassingRetry({ task }: TestContext): void {

@@ -5,6 +5,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import { patchSessionMetadata, type Scope } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
 
+import { clientKindSchema } from '../../protocol/workspace';
 import {
   sessionWorktreeSchema,
   type SessionWorktree,
@@ -22,7 +23,11 @@ const storedSessionWorktreeSchema = sessionWorktreeSchema
     pending: z.object({ path: z.string().min(1), branch: z.string().min(1) }).optional(),
     held_request: z
       .discriminatedUnion('route', [
-        z.object({ route: z.literal('prompts'), body: z.record(z.string(), z.unknown()) }),
+        z.object({
+          route: z.literal('prompts'),
+          body: z.record(z.string(), z.unknown()),
+          client_kind: clientKindSchema.optional(),
+        }),
         z.object({ route: z.literal('skills'), skill_id: z.string().min(1), body: z.record(z.string(), z.unknown()) }),
       ])
       .optional(),

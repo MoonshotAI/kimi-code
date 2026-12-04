@@ -427,8 +427,12 @@ describe('SessionSubagentScopeCacheService', () => {
       }),
       cancel: () => true,
       settled: async () => {},
-      tryAcquireQuiescence: () => ({ dispose: () => {} }),
+      loop: { tryAcquireHold: () => ({ dispose: () => {} }) },
+      tryAcquireHold: () => ({ dispose: () => {} }),
       close: async () => {
+        await Promise.all(ix.get(IAgentToolExecutorService).handlers().map(async (handler) => handler.stop()));
+      },
+      quiesceAndClose: async () => {
         await Promise.all(ix.get(IAgentToolExecutorService).handlers().map(async (handler) => handler.stop()));
       },
     } as unknown as IAgentLoopService);

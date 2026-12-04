@@ -1,10 +1,12 @@
-import { daemonFileRefFromPart, parseDaemonFileUrl, type ContextMessage } from '@moonshot-ai/agent-core-v2';
+import { daemonFileRefFromPart, parseDaemonFileUrl, projectPromptContentParts, type ContextMessage } from '@moonshot-ai/agent-core-v2';
 import { isUserPromptSubmitHookPart } from '@moonshot-ai/agent-core-v2/agent/contextMemory/hookParts';
 import { stripBundledSkillBlocks, type SteerMessage } from '@moonshot-ai/core/llm/origin';
 import { fromCorePart, isCoreMediaPart } from '@moonshot-ai/agent-core-v2/human/message';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 
 import type { Message, MessageContent, MessageRole, ToolUseContent } from '../../protocol/message';
+
+export { projectPromptContentParts } from '@moonshot-ai/agent-core-v2';
 
 function deriveMessageId(sessionId: string, index: number): string {
   const padded = String(index).padStart(6, '0');
@@ -131,40 +133,6 @@ function buildProtocolContent(msg: ContextMessage): MessageContent[] {
   }
 
   return base;
-}
-
-export function projectPromptContentParts(content: readonly ContentPart[]): MessageContent[] {
-  const parts: MessageContent[] = [];
-  for (const part of content) {
-    const daemonRef = daemonFileRefFromPart(part);
-    const legacy = fromCorePart(part);
-    if (daemonRef !== undefined) {
-      parts.push({
-        type: daemonRef.kind,
-        source: { kind: 'session_media', file_id: daemonRef.ref.fileId },
-        name:
-          legacy.type === 'image_url'
-            ? legacy.imageUrl.name
-            : legacy.type === 'video_url'
-              ? legacy.videoUrl.name
-              : undefined,
-      });
-      continue;
-    }
-    if (legacy.type === 'text') parts.push({ type: 'text', text: legacy.text });
-    else if (legacy.type === 'image_url') {
-      const match = /^data:([^;]+);base64,(.*)$/.exec(legacy.imageUrl.url);
-      parts.push(match === null
-        ? { type: 'image', source: { kind: 'url', url: legacy.imageUrl.url, id: legacy.imageUrl.id }, name: legacy.imageUrl.name }
-        : { type: 'image', source: { kind: 'base64', media_type: match[1]!, data: match[2]! }, name: legacy.imageUrl.name });
-    } else if (legacy.type === 'video_url') {
-      const match = /^data:([^;]+);base64,(.*)$/.exec(legacy.videoUrl.url);
-      parts.push(match === null
-        ? { type: 'video', source: { kind: 'url', url: legacy.videoUrl.url, id: legacy.videoUrl.id }, name: legacy.videoUrl.name }
-        : { type: 'video', source: { kind: 'base64', media_type: match[1]!, data: match[2]! }, name: legacy.videoUrl.name });
-    }
-  }
-  return parts;
 }
 
 export function projectUserContent(message: SteerMessage): MessageContent[] {

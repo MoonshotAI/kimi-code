@@ -6,7 +6,7 @@ import {
   sessionMetadataSchema,
 } from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
 
-import { workspaceIdSchema } from './workspace';
+import { clientKindSchema, visibilityClientKindSchema, workspaceIdSchema } from './workspace';
 import { sessionWorktreeSchema, worktreeSetupRequestSchema } from './worktree';
 
 export const sessionPendingInteractionSchema = z.enum(['none', 'approval', 'question']);
@@ -51,6 +51,8 @@ export const sessionSchema = z.object({
   git: sessionGitSchema.optional(),
   worktree: sessionWorktreeSchema.optional(),
   host_id: z.string().optional(),
+  client_kind: clientKindSchema.optional(),
+  visibility: z.array(visibilityClientKindSchema).optional(),
 });
 
 export type Session = z.infer<typeof sessionSchema>;

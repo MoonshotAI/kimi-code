@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
   drivesThinkingThroughTraits,
   requiresStrictThinkingValidation,
-  usesTraitDrivenThinking,
 } from '#/provider-catalog/model/thinking';
 import {
   declaredDefaultEffortForModel,
@@ -52,15 +51,6 @@ describe('registry-driven vendor verdicts', () => {
     expect(drivesThinkingThroughTraits('anthropic')).toBe(false);
     expect(drivesThinkingThroughTraits('never-registered')).toBe(false);
     expect(drivesThinkingThroughTraits(undefined)).toBe(false);
-  });
-
-  it('usesTraitDrivenThinking: native traits and the (kimi, anthropic) pair registration', () => {
-    expect(usesTraitDrivenThinking(registry, 'openai', 'kimi')).toBe(true);
-    expect(usesTraitDrivenThinking(registry, 'anthropic', 'kimi')).toBe(true);
-    expect(usesTraitDrivenThinking(registry, 'openai', 'openai')).toBe(false);
-    expect(usesTraitDrivenThinking(registry, 'openai', undefined)).toBe(false);
-    expect(usesTraitDrivenThinking(registry, 'anthropic', 'anthropic')).toBe(false);
-    expect(usesTraitDrivenThinking(registry, 'google-genai', 'kimi')).toBe(false);
   });
 
   it('requiresStrictThinkingValidation: only the strict-validation thinking driver', () => {
