@@ -109,6 +109,9 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   startGoal: (objective) => `用户开始一个目标${quote(objective)}`,
   controlGoal: (action) => GOAL_ACTION_STEPS[action],
   expectGoal: (state) => GOAL_STATE_STEPS[state],
+  addProvider: (provider) => `用户在设置里添加 OpenAI 兼容的自定义服务商${quote(provider.name)}`,
+  deleteProvider: (name) => `用户在设置里删除服务商${quote(name)}`,
+  sendWithoutModel: (text) => `用户发送${quote(text)}，产品先要求选择模型、什么也没发`,
 };
 
 export const DISK_TITLES = {

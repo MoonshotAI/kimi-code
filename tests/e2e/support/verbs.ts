@@ -85,6 +85,10 @@ const NO_ADD_DIR = {
 };
 const ONLY_THE_DOCK_HAS_WORK_PILLS = 'Only Desktop and Web show background task pills above the message input; the terminal UI lists tasks elsewhere and an ACP editor draws its own input.';
 const ONLY_DESKTOP_HAS_A_BROWSER = 'Only the Desktop app has a built-in browser that agents control, and only its settings have a Browser page that turns that control off.';
+const PROVIDERS_IN_SETTINGS = {
+  tui: 'The terminal UI adds a provider only from a catalog, its built-in list of known providers or an api.json registry; it has no form where the user types the address and the models of a provider.',
+  acp: 'An ACP editor only picks among the models the agent offers; ACP has no request that adds or deletes a provider.',
+};
 
 export const VERBS = {
   send: { on: SURFACES, checksInterface: false },
@@ -158,6 +162,9 @@ export const VERBS = {
   startGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
   controlGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
   expectGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: true },
+  addProvider: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: false },
+  deleteProvider: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: false },
+  sendWithoutModel: { on: ['desktop', 'web'], absentBecause: PROVIDERS_IN_SETTINGS, checksInterface: true },
 } as const satisfies Readonly<Record<string, VerbSpec>>;
 
 export type Verb = keyof typeof VERBS;
@@ -346,6 +353,19 @@ export type PlanModeState = 'on' | 'off';
 export type GoalAction = 'pause' | 'resume' | 'cancel';
 export type GoalState = 'active' | 'paused' | 'blocked' | 'none';
 
+export interface ProviderModel {
+  readonly id: string;
+  readonly contextSize: number;
+  readonly displayName?: string;
+}
+
+export interface CustomProvider {
+  readonly name: string;
+  readonly apiKey: string;
+  readonly baseUrl: string;
+  readonly models: readonly ProviderModel[];
+}
+
 export const PERMISSION_MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
   manual: 'Always Ask',
   yolo: 'Ask When Needed',
@@ -417,6 +437,9 @@ interface VerbSignatures {
   startGoal(objective: string): Promise<void>;
   controlGoal(action: GoalAction): Promise<void>;
   expectGoal(state: GoalState): Promise<void>;
+  addProvider(provider: CustomProvider): Promise<void>;
+  deleteProvider(name: string): Promise<void>;
+  sendWithoutModel(text: string): Promise<void>;
 }
 
 export type Actions = { readonly [Name in Verb]: VerbSignatures[Name] };

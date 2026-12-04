@@ -33,6 +33,7 @@ import {
   type ToolExpectation,
   type ToolName,
   type ToolStatus,
+  type CustomProvider,
 } from '../support/verbs';
 
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
@@ -131,6 +132,8 @@ const ASKED = 'Collected your answers';
 const UNANSWERED = ' —— No answer';
 const THINKING_ROW = 'Thinking';
 const THINKING_ON = 'Thinking';
+const PROVIDER_SWITCH = 'Provider';
+const PROVIDER_FLYOUT = '[role="menu"] [role="menu"]';
 const MODEL_SUFFIX = ' · ';
 const CLOSE_SETTINGS = 'Close (Esc)';
 const BROWSER_SETTINGS = 'Browser';
@@ -161,6 +164,26 @@ const PIN = 'Pin';
 const UNPIN = 'Unpin';
 const PINNED_SECTION = /^(?:Collapse|Expand) pinned$/;
 const OUTSIDE_SIDEBARS = ':not(aside *, [role="complementary"] *)';
+const PROVIDERS_SETTINGS = 'Model Providers';
+const CUSTOM_PROVIDERS = 'Custom providers';
+const ADD_PROVIDER = 'Add provider';
+const CUSTOM_PROVIDER = 'Custom';
+const PROVIDER_FORM = '.pf';
+const PROVIDER_ROW = '.pp-row';
+const PROVIDER_ROW_NAME = '.pp-id';
+const CUSTOM_PROTOCOL = 'openai';
+const PROVIDER_NAME_BOX = 'My OpenAI';
+const PROVIDER_KEY_BOX = 'sk-…';
+const PROVIDER_URL_BOX = 'https://api.example.com/v1';
+const MODEL_ID_BOX = 'kimi-k3';
+const MODEL_CONTEXT_BOX = '1048576';
+const MODEL_NAME_BOX = 'Optional';
+const ADD_MODEL = 'Add model';
+const SAVE_PROVIDER = 'Save';
+const DELETE_PROVIDER = 'Delete provider';
+const DELETE_PROVIDER_YES = 'Delete';
+const PICK_MODEL_DIALOG = 'Choose a model';
+const CANCEL = 'Cancel';
 
 export type MenuPage = () => Promise<Page>;
 
@@ -265,11 +288,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
     await this.assertEmptyInput('send()');
     const before = await this.conversationSize();
-    await this.press('send()', 'the message input', this.composer());
-    for (const [index, line] of text.split('\n').entries()) {
-      if (index > 0) await this.page.keyboard.press('Shift+Enter');
-      await this.page.keyboard.type(line);
-    }
+    await this.typeMessage('send()', text);
     await this.enter(text, before);
     this.steered = [];
   }
@@ -343,11 +362,23 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     this.recalled = undefined;
   }
 
-  private async enter(text: string, before: number): Promise<void> {
+  private async typeMessage(verb: string, text: string): Promise<void> {
+    await this.press(verb, 'the message input', this.composer());
+    for (const [index, line] of text.split('\n').entries()) {
+      if (index > 0) await this.page.keyboard.press('Shift+Enter');
+      await this.page.keyboard.type(line);
+    }
+  }
+
+  private async pressSend(): Promise<void> {
     const send = this.page.getByRole('button', { name: SEND, exact: true, disabled: false });
     await this.wait('the Send button to become enabled', async () => (await send.isVisible()) || undefined);
     await this.page.keyboard.press('Enter');
     this.recalled = undefined;
+  }
+
+  private async enter(text: string, before: number): Promise<void> {
+    await this.pressSend();
     await this.wait(`the user message ${JSON.stringify(text)} to appear in the conversation`, () => this.messageAfter(before, text));
   }
 
@@ -638,8 +669,12 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const choice = menu.getByRole('menuitemradio', { name, exact: true });
     if ((await choice.count()) === 0) {
       const offered = (await menu.getByRole('menuitemradio').allTextContents()).map(squashed);
-      await this.closeModelMenu('switchModel()', this.thinkingRow(menu));
-      throw new Error(`switchModel() asked for ${JSON.stringify(name)}, but the model menu offers only ${JSON.stringify(offered)}.\n${await this.describe()}`);
+      const tried = await this.showModelOfAnotherProvider(menu, choice);
+      if ((await choice.count()) === 0) {
+        await this.closeModelMenu('switchModel()', this.thinkingRow(menu));
+        const elsewhere = tried.length === 0 ? '' : `, and none of the other providers (${JSON.stringify(tried)}) lists it`;
+        throw new Error(`switchModel() asked for ${JSON.stringify(name)}, but the model menu offers only ${JSON.stringify(offered)}${elsewhere}.\n${await this.describe()}`);
+      }
     }
     await this.press('switchModel()', name, choice);
     await this.wait(`the model menu to mark ${name} as chosen`, async () => ((await choice.getAttribute('aria-checked')) === 'true' ? true : undefined));
@@ -1333,12 +1368,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   async setBrowserControl(enabled: boolean): Promise<void> {
     const wanted = enabled ? 'on' : 'off';
-    if (!(await this.idle())) {
-      throw new Error(`setBrowserControl() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
-    }
-    await this.press('setBrowserControl()', `the ${SETTINGS} button`, this.page.getByRole('button', { name: SETTINGS, exact: true }).first());
-    const settings = this.page.getByRole('dialog', { name: SETTINGS, exact: true });
-    await this.press('setBrowserControl()', `the ${BROWSER_SETTINGS} tab`, settings.getByRole('tab', { name: BROWSER_SETTINGS, exact: true }));
+    const settings = await this.openSettings('setBrowserControl()', BROWSER_SETTINGS);
     const control = settings.getByRole('switch', { name: AGENT_BROWSER_CONTROL, exact: true });
     const shown = async (): Promise<boolean | undefined> => {
       const checked = await control.getAttribute('aria-checked', { timeout: TIMEOUTS.wait }).catch(() => null);
@@ -1350,9 +1380,127 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       await this.press('setBrowserControl()', `the ${JSON.stringify(AGENT_BROWSER_CONTROL)} switch`, control);
       await this.wait(`the ${JSON.stringify(AGENT_BROWSER_CONTROL)} switch to turn ${wanted}`, async () => ((await shown()) === enabled ? true : undefined));
     }
-    await this.press('setBrowserControl()', `the ${JSON.stringify(CLOSE_SETTINGS)} button`, settings.getByRole('button', { name: CLOSE_SETTINGS, exact: true }));
-    await this.wait('the settings to close and the message input to come back', async () => (!(await settings.isVisible()) && (await this.composer().isVisible()) ? true : undefined));
+    await this.closeSettings('setBrowserControl()', settings);
     if (already) throw new Error(`setBrowserControl() asked to turn agent control of the built-in browser ${wanted}, but it is already ${wanted}.\n${await this.describe()}`);
+  }
+
+  async addProvider(provider: CustomProvider): Promise<void> {
+    const settings = await this.openProviderList('addProvider()');
+    const row = this.providerRow(settings, provider.name);
+    if ((await row.count()) > 0) {
+      await this.closeSettings('addProvider()', settings);
+      throw new Error(`addProvider() asked to add ${JSON.stringify(provider.name)}, but the provider list already has it.\n${await this.describe()}`);
+    }
+    await this.press('addProvider()', `the ${JSON.stringify(ADD_PROVIDER)} button`, settings.getByRole('button', { name: ADD_PROVIDER, exact: true }));
+    await this.press('addProvider()', `the ${JSON.stringify(CUSTOM_PROVIDER)} choice`, settings.getByRole('button', { name: CUSTOM_PROVIDER, exact: true }));
+    const form = settings.locator(PROVIDER_FORM).filter({ visible: true });
+    await this.fill('addProvider()', 'the provider name', form.getByPlaceholder(PROVIDER_NAME_BOX, { exact: true }), provider.name);
+    await this.fill('addProvider()', 'the API key', form.getByPlaceholder(PROVIDER_KEY_BOX, { exact: true }), provider.apiKey);
+    await this.fill('addProvider()', 'the base URL', form.getByPlaceholder(PROVIDER_URL_BOX, { exact: true }), provider.baseUrl);
+    for (const [index, model] of provider.models.entries()) {
+      if (index > 0) await this.press('addProvider()', `the ${JSON.stringify(ADD_MODEL)} button`, form.getByRole('button', { name: ADD_MODEL, exact: true }));
+      await this.fill('addProvider()', `the id of model ${index + 1}`, form.getByPlaceholder(MODEL_ID_BOX, { exact: true }).nth(index), model.id);
+      await this.fill('addProvider()', `the context size of model ${index + 1}`, form.getByPlaceholder(MODEL_CONTEXT_BOX, { exact: true }).nth(index), String(model.contextSize));
+      if (model.displayName !== undefined) {
+        await this.fill('addProvider()', `the display name of model ${index + 1}`, form.getByPlaceholder(MODEL_NAME_BOX, { exact: true }).nth(index), model.displayName);
+      }
+    }
+    await this.press('addProvider()', `the ${JSON.stringify(SAVE_PROVIDER)} button`, form.getByRole('button', { name: SAVE_PROVIDER, exact: true }));
+    const refusal = form.getByRole('status');
+    const outcome = await this.wait(`the provider list to show ${JSON.stringify(provider.name)} or the form to refuse it`, async () => {
+      if ((await row.count()) > 0) return 'listed';
+      return (await refusal.first().isVisible()) ? 'refused' : undefined;
+    });
+    if (outcome === 'refused') {
+      const reason = squashed(await refusal.first().textContent());
+      await this.closeSettings('addProvider()', settings);
+      throw new Error(`addProvider() could not save ${JSON.stringify(provider.name)}: the form says ${JSON.stringify(reason)}.\n${await this.describe()}`);
+    }
+    const expected = `${provider.name} ${CUSTOM_PROTOCOL} ${provider.models.length} models`;
+    const matching = row.and(settings.getByRole('button', { name: new RegExp(`${containing(expected).source}$`) }));
+    const listed = (await matching.count()) > 0 ? undefined : await row.first().ariaSnapshot({ timeout: TIMEOUTS.wait });
+    await this.closeSettings('addProvider()', settings);
+    if (listed !== undefined) {
+      throw new Error(`addProvider() saved ${JSON.stringify(provider.name)}, but its row in the provider list reads ${JSON.stringify(listed)} instead of ending with ${JSON.stringify(expected)}.\n${await this.describe()}`);
+    }
+  }
+
+  async deleteProvider(name: string): Promise<void> {
+    const settings = await this.openProviderList('deleteProvider()');
+    const row = this.providerRow(settings, name);
+    if ((await row.count()) === 0) {
+      const listed = (await settings.locator(PROVIDER_ROW).locator(PROVIDER_ROW_NAME).allTextContents()).map(squashed);
+      await this.closeSettings('deleteProvider()', settings);
+      throw new Error(`deleteProvider() asked to delete ${JSON.stringify(name)}, but the provider list shows only ${JSON.stringify(listed)}.\n${await this.describe()}`);
+    }
+    await this.press('deleteProvider()', `the row of ${JSON.stringify(name)}`, row.first());
+    const form = settings.locator(PROVIDER_FORM).filter({ visible: true });
+    await this.press('deleteProvider()', `the ${JSON.stringify(DELETE_PROVIDER)} button`, form.getByRole('button', { name: DELETE_PROVIDER, exact: true }));
+    await this.press('deleteProvider()', `the ${JSON.stringify(DELETE_PROVIDER_YES)} confirmation`, form.getByRole('button', { name: DELETE_PROVIDER_YES, exact: true }));
+    await this.wait(`the provider list to come back without ${JSON.stringify(name)}`, async () =>
+      (await settings.getByRole('button', { name: ADD_PROVIDER, exact: true }).isVisible()) && (await row.count()) === 0 ? true : undefined,
+    );
+    await this.closeSettings('deleteProvider()', settings);
+  }
+
+  async sendWithoutModel(text: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`sendWithoutModel() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('sendWithoutModel()');
+    const before = await this.conversationSize();
+    await this.typeMessage('sendWithoutModel()', text);
+    await this.pressSend();
+    const ask = this.page.getByRole('dialog', { name: PICK_MODEL_DIALOG, exact: true });
+    const outcome = await this.wait(`the product to ask for a model instead of sending ${JSON.stringify(text)}`, async () => {
+      if (await ask.isVisible()) return 'asked';
+      return (await this.messageAfter(before, text)) === undefined ? undefined : 'sent';
+    });
+    if (outcome === 'sent') {
+      throw new Error(`sendWithoutModel() expected the product to ask for a model, but it sent ${JSON.stringify(text)} to the conversation.\n${await this.describe()}`);
+    }
+    await this.press('sendWithoutModel()', `the ${CANCEL} button of ${JSON.stringify(PICK_MODEL_DIALOG)}`, ask.getByRole('button', { name: CANCEL, exact: true }));
+    await this.wait(`the dialog to close and the message input to hold ${JSON.stringify(text)} again`, async () =>
+      !(await ask.isVisible()) && (await this.composerText()) === text ? true : undefined,
+    );
+    const after = await this.conversationSize();
+    if (after !== before) {
+      throw new Error(`sendWithoutModel() saw the conversation grow from ${before} to ${after} entries although the product asked for a model.\n${await this.describe()}`);
+    }
+  }
+
+  private async openSettings(verb: string, tab: string): Promise<Locator> {
+    if (!(await this.idle())) {
+      throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.press(verb, `the ${SETTINGS} button`, this.page.getByRole('button', { name: SETTINGS, exact: true }).first());
+    const settings = this.page.getByRole('dialog', { name: SETTINGS, exact: true });
+    await this.press(verb, `the ${tab} tab`, settings.getByRole('tab', { name: tab, exact: true }));
+    return settings;
+  }
+
+  private async closeSettings(verb: string, settings: Locator): Promise<void> {
+    await this.press(verb, `the ${JSON.stringify(CLOSE_SETTINGS)} button`, settings.getByRole('button', { name: CLOSE_SETTINGS, exact: true }));
+    await this.wait('the settings to close and the message input to come back', async () => (!(await settings.isVisible()) && (await this.composer().isVisible()) ? true : undefined));
+  }
+
+  private async openProviderList(verb: string): Promise<Locator> {
+    const settings = await this.openSettings(verb, PROVIDERS_SETTINGS);
+    const custom = settings.getByRole('heading', { name: CUSTOM_PROVIDERS, exact: true });
+    await this.wait(`the ${JSON.stringify(CUSTOM_PROVIDERS)} list to load`, async () => (await custom.isVisible()) || undefined);
+    return settings;
+  }
+
+  private providerRow(settings: Locator, name: string): Locator {
+    return settings.locator(PROVIDER_ROW).filter({ has: this.page.locator(PROVIDER_ROW_NAME).getByText(name, { exact: true }) });
+  }
+
+  private async fill(verb: string, name: string, box: Locator, value: string): Promise<void> {
+    try {
+      await box.fill(value, { timeout: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`${verb} could not fill ${name}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
   }
 
   async resize(viewport: { readonly width: number; readonly height: number }): Promise<void> {
@@ -1561,6 +1709,28 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   private async thinkingShown(row: Locator): Promise<string> {
     return squashed(await row.textContent()).slice(THINKING_ROW.length).trim();
+  }
+
+  private async showModelOfAnotherProvider(menu: Page, choice: Locator): Promise<string[]> {
+    const switcher = menu.getByRole('menuitem', { name: startingWith(PROVIDER_SWITCH) });
+    if ((await switcher.count()) === 0) return [];
+    try {
+      await switcher.hover({ timeout: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`switchModel() could not point at the ${PROVIDER_SWITCH} row: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
+    await this.wait('the providers to open beside the model menu', async () => ((await switcher.getAttribute('aria-expanded')) === 'true' ? true : undefined));
+    const providers = menu.locator(PROVIDER_FLYOUT).getByRole('menuitemradio');
+    const tried: string[] = [];
+    for (const provider of (await providers.allTextContents()).map(squashed)) {
+      const option = providers.filter({ has: menu.getByText(provider, { exact: true }) });
+      if ((await option.getAttribute('aria-checked', { timeout: TIMEOUTS.wait })) === 'true') continue;
+      await this.press('switchModel()', `${provider} in the provider list`, option);
+      await this.wait(`the model menu to list the models of ${provider}`, async () => ((await option.getAttribute('aria-checked')) === 'true' ? true : undefined));
+      tried.push(provider);
+      if ((await choice.count()) > 0) break;
+    }
+    return tried;
   }
 
   private async openModelMenu(verb: string): Promise<Page> {

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, Diagnostic, Frame, GoalAction, GoalState, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, ToolExpectation } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, Frame, GoalAction, GoalState, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, ToolExpectation } from '../support/verbs';
 import { RendererSurface, type MenuPage } from './renderer';
 
 export const WELCOME_DIALOG = 'Welcome to Kimi Code';
@@ -279,6 +279,18 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   expectGoal(state: GoalState): Promise<void> {
     return this.window().expectGoal(state);
+  }
+
+  addProvider(provider: CustomProvider): Promise<void> {
+    return this.window().addProvider(provider);
+  }
+
+  deleteProvider(name: string): Promise<void> {
+    return this.window().deleteProvider(name);
+  }
+
+  sendWithoutModel(text: string): Promise<void> {
+    return this.window().sendWithoutModel(text);
   }
 
   idle(): Promise<boolean> {
