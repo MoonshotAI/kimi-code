@@ -4196,5 +4196,173 @@ describe('server-v2 worktree inventory', () => {
     expect(callsFor(churn)).toBe(2);
     expect(callsFor(kept)).toBe(1);
   });
+
+  it('reconciles unregistered workspace size jobs during incomplete scans while keeping registered ones', async () => {
+    const bad = await createRepo('size-incomplete-bad');
+    const stale = await createRepo('size-incomplete-stale');
+    const live = await createRepo('size-incomplete-live');
+    const badPath = join(fixture.scratch, 'size-incomplete-bad-wt');
+    const livePath = join(fixture.scratch, 'size-incomplete-live-wt');
+    gitOutput(bad, 'worktree', 'add', '-q', '-b', 'size-incomplete-bad', badPath);
+    gitOutput(live, 'worktree', 'add', '-q', '-b', 'size-incomplete-live', livePath);
+    const stalePaths: string[] = [];
+    for (let i = 0; i < WORKTREE_SIZE_CONCURRENCY; i++) {
+      const path = join(fixture.scratch, `size-incomplete-stale-${i}`);
+      stalePaths.push(path);
+      gitOutput(stale, 'worktree', 'add', '-q', '-b', `size-incomplete-stale-${i}`, path);
+    }
+    const badWorkspace = await post<{ id: string }>('/workspaces', { root: bad, name: 'size-incomplete-bad' });
+    const staleWorkspace = await post<{ id: string }>('/workspaces', { root: stale, name: 'size-incomplete-stale' });
+    const liveWorkspace = await post<{ id: string }>('/workspaces', { root: live, name: 'size-incomplete-live' });
+    expect(badWorkspace.code).toBe(0);
+    expect(staleWorkspace.code).toBe(0);
+    expect(liveWorkspace.code).toBe(0);
+
+    const realNow = Date.now.bind(Date);
+    let offset = 470_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    const realSpawn = HostProcessService.prototype.spawn;
+    const staleSet = new Set(stalePaths);
+    const held = new Set([badPath, ...stalePaths]);
+    const firstWaveStarted = withResolvers();
+    const waiters = new Map<string, () => void>();
+    const started: string[] = [];
+    const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+      this: HostProcessService,
+      command,
+      args,
+      options,
+    ) {
+      if (command !== 'du' || options?.cwd === undefined || !held.has(options.cwd)) {
+        return realSpawn.call(this, command, args, options);
+      }
+      const cwd = options.cwd;
+      started.push(cwd);
+      if (started.length === WORKTREE_SIZE_CONCURRENCY) firstWaveStarted.resolve();
+      await new Promise<void>((resolve) => waiters.set(cwd, resolve));
+      return realSpawn.call(this, command, args, options);
+    });
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    let badOffline = false;
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      if (badOffline && resolve(path) === join(bad, '.git')) {
+        throw Object.assign(new Error('offline workspace root'), { code: 'EIO' });
+      }
+      return originalLstat(path);
+    });
+    onTestFinished(() => {
+      for (const wake of waiters.values()) wake();
+      waiters.clear();
+      lstatSpy.mockRestore();
+      spawnSpy.mockRestore();
+      clock.mockRestore();
+    });
+
+    await listWorktrees();
+    await firstWaveStarted.promise;
+    expect(started.toSorted()).toEqual([badPath, stalePaths[0]!, stalePaths[1]!].toSorted());
+
+    badOffline = true;
+    offset = 471_000;
+    const deleted = await fixture.request<{ deleted: boolean }>('DELETE', `/workspaces/${staleWorkspace.data.id}`);
+    expect(deleted.code).toBe(0);
+    const incomplete = await listWorktrees();
+    expect(incomplete.items.some((item) => item.repo_root === stale)).toBe(false);
+
+    for (const cwd of [badPath, stalePaths[0]!, stalePaths[1]!]) waiters.get(cwd)?.();
+    offset = 472_000;
+    await eventually(async () => {
+      expect((await listedAt(livePath))?.size_status).toBe('ready');
+    });
+    expect(started.filter((cwd) => staleSet.has(cwd))).toHaveLength(2);
+    expect(started.filter((cwd) => cwd === badPath)).toHaveLength(1);
+
+    badOffline = false;
+    offset = 473_000;
+    expect((await listedAt(badPath))?.size_status).toBe('ready');
+    expect(started.filter((cwd) => cwd === badPath)).toHaveLength(1);
+  });
+
+  it('skips size jobs from superseded inventory flights after workspace deletion', async () => {
+    const stale = await createRepo('size-superseded-stale');
+    const live = await createRepo('size-superseded-live');
+    const livePath = join(fixture.scratch, 'size-superseded-live-wt');
+    gitOutput(live, 'worktree', 'add', '-q', '-b', 'size-superseded-live', livePath);
+    const stalePaths: string[] = [];
+    for (let i = 0; i < WORKTREE_SIZE_CONCURRENCY; i++) {
+      const path = join(fixture.scratch, `size-superseded-stale-${i}`);
+      stalePaths.push(path);
+      gitOutput(stale, 'worktree', 'add', '-q', '-b', `size-superseded-stale-${i}`, path);
+    }
+    const staleWorkspace = await post<{ id: string }>('/workspaces', { root: stale, name: 'size-superseded-stale' });
+    const liveWorkspace = await post<{ id: string }>('/workspaces', { root: live, name: 'size-superseded-live' });
+    expect(staleWorkspace.code).toBe(0);
+    expect(liveWorkspace.code).toBe(0);
+
+    const realNow = Date.now.bind(Date);
+    let offset = 475_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const originalList = service.list.bind(service);
+    const staleListStarted = withResolvers();
+    const releaseStaleList = withResolvers();
+    const listSpy = vi.spyOn(service, 'list').mockImplementation(async (cwd) => {
+      if (resolve(cwd) === resolve(stale)) {
+        staleListStarted.resolve();
+        await releaseStaleList.promise;
+      }
+      return originalList(cwd);
+    });
+    const realSpawn = HostProcessService.prototype.spawn;
+    const staleSet = new Set(stalePaths);
+    const staleDuCwds: string[] = [];
+    const staleDuWaiters: (() => void)[] = [];
+    const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+      this: HostProcessService,
+      command,
+      args,
+      options,
+    ) {
+      if (command !== 'du' || options?.cwd === undefined || !staleSet.has(options.cwd)) {
+        return realSpawn.call(this, command, args, options);
+      }
+      staleDuCwds.push(options.cwd);
+      await new Promise<void>((resolve) => staleDuWaiters.push(resolve));
+      return realSpawn.call(this, command, args, options);
+    });
+    onTestFinished(() => {
+      releaseStaleList.resolve();
+      for (const wake of staleDuWaiters.splice(0)) wake();
+      spawnSpy.mockRestore();
+      listSpy.mockRestore();
+      clock.mockRestore();
+    });
+
+    const flightA = listWorktrees();
+    await staleListStarted.promise;
+
+    const deleted = await fixture.request<{ deleted: boolean }>('DELETE', `/workspaces/${staleWorkspace.data.id}`);
+    expect(deleted.code).toBe(0);
+    offset = 476_000;
+    const flightB = await listWorktrees();
+    expect(flightB.items.some((item) => item.repo_root === stale)).toBe(false);
+    await eventually(async () => {
+      expect((await listedAt(livePath))?.size_status).toBe('ready');
+    });
+
+    releaseStaleList.resolve();
+    const staleResult = await flightA;
+    expect(staleResult.items.filter((item) => item.repo_root === stale)).toHaveLength(WORKTREE_SIZE_CONCURRENCY);
+    expect(staleDuCwds).toEqual([]);
+
+    offset = 478_000;
+    const liveSecondPath = join(fixture.scratch, 'size-superseded-live-second');
+    gitOutput(live, 'worktree', 'add', '-q', '-b', 'size-superseded-live-second', liveSecondPath);
+    await eventually(async () => {
+      expect((await listedAt(liveSecondPath))?.size_status).toBe('ready');
+    });
+    expect(staleDuCwds).toEqual([]);
+  });
 });
 
