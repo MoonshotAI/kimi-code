@@ -37,7 +37,16 @@ export async function copyToClipboard(text: string): Promise<boolean> {
       document.body.append(textarea);
       textarea.focus();
       textarea.select();
-      const success = document.execCommand("copy");
+      const legacyCopy = (
+        document as unknown as Record<
+          string,
+          ((commandId: string) => boolean) | undefined
+        >
+      )["execCommand"];
+      const success =
+        typeof legacyCopy === "function"
+          ? legacyCopy.call(document, "copy")
+          : false;
       if (success) return true;
     } catch {
     } finally {
