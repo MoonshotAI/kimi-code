@@ -1500,6 +1500,30 @@ describe('AgentProfileService tool-pattern warnings', () => {
     expect(toolPatternWarnings()).toEqual([]);
   });
 
+  it('stays silent when a feature-contributed tool is disabled in global [tools] config', async () => {
+    ctx = createTestAgent(
+      { initialConfig: { tools: { disabled: [SELECT_TOOLS_TOOL_NAME] } } },
+      hostEnvironmentServices(homeDir),
+    );
+    await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+
+    expect(toolPatternWarnings()).toEqual([]);
+  });
+
+  it('stays silent when an inactive feature-contributed tool is listed in profile disallowedTools', async () => {
+    ctx = createTestAgent(hostEnvironmentServices(homeDir));
+    ctx.get(IAgentToolRegistryService).unregister(SELECT_TOOLS_TOOL_NAME);
+    await ctx.get(IAgentLoopService).applyProfile(
+      normalizeAgentProfile({
+        name: 'no-dynamic-tools',
+        disallowedTools: [SELECT_TOOLS_TOOL_NAME],
+        systemPrompt: () => 'static profile',
+      }),
+    );
+
+    expect(toolPatternWarnings()).toEqual([]);
+  });
+
   it('bind also publishes the warnings', async () => {
     registerAgentProfile({
       name: 'bind-bad-patterns',
