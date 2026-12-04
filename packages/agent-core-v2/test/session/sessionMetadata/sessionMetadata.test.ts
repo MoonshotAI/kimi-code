@@ -199,7 +199,7 @@ describe('SessionMetadata', () => {
     await reached;
     const drained = drainSessionMetadataWrites();
     release.resolve();
-    await expect(drained).resolves.toBeUndefined();
+    await drained;
   });
 
   it('exposes the live effective cwd while preserving explicit and remote bindings', async () => {
