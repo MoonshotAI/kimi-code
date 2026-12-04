@@ -8,7 +8,7 @@ import type { ContentPart, Message, TextPart, ToolCall, ToolDescription as Tool,
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { Hooks } from '#/hooks';
 import type { LlmRequestModel } from '@moonshot-ai/core/llm/request';
-import type { FullLoopLlmRequester } from '@moonshot-ai/core/loop/request';
+import type { FullLoopLlmRequester, LoopLlmRunObserver } from '@moonshot-ai/core/loop/request';
 import type {
   BindAgentInput,
   EffectiveProfileReader,
@@ -346,6 +346,8 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   abortTool(toolCallId: string, reason?: unknown): void;
 
   registerToolBatchStarting(hook: LoopHooks['tool.batch-starting']): IDisposable;
+
+  registerLlmObserver(observer: LoopLlmRunObserver): IDisposable;
 
   snapshot(): LoopSnapshot;
 

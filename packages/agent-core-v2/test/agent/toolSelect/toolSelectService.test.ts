@@ -311,6 +311,10 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
     return toDisposable(() => {});
   }
 
+  registerLlmObserver(): IDisposable {
+    return toDisposable(() => {});
+  }
+
   abortTool(): void {}
 
   snapshot(): LoopSnapshot {

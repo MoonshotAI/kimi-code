@@ -68,7 +68,7 @@
 //     llm.requestTrace                                src/agent/loop/llmRequestOps.ts
 //     llmRequester.emittedThinkingEffortWarnings      src/agent/loop/requestObservation.ts
 //     llmRequester.lastConfigLogSignature             src/agent/loop/requestObservation.ts
-//     llmRequester.lastMeasuredRequest                src/agent/loop/requestObservation.ts
+//     llmRequester.lastMeasuredRequest                src/features/cacheBreak/cacheBreakObservation.ts
 //     loop.disposing                                  src/agent/loop/loopService.ts
 //     loop.lastRequestId                              src/agent/loop/turnProjection.ts
 //     mcp.discovery                                   src/agent/mcp/mcpDiscoveryOps.ts
@@ -966,29 +966,6 @@ export interface AgentStateSnapshot {
   'contextProjector.lastRepairSignature': string | null;
   'llmRequester.emittedThinkingEffortWarnings': Set<string>;
   'llmRequester.lastConfigLogSignature': string | undefined;
-  'llmRequester.lastMeasuredRequest': /* MeasuredRequest — packages/agent-core-v2/src/agent/loop/requestObservation.ts */ {
-    readonly modelAlias: string;
-    readonly contextRevision: number;
-    readonly inputTokens: number;
-    readonly startedAt: number;
-    readonly finishedAt: number;
-    readonly thinkingEffort: /* ThinkingEffort — packages/core/src/llm/request.ts */ 'off' | 'on' | (string & {});
-    readonly requestKind?: string;
-    readonly turnId?: number;
-    readonly step?: number;
-    readonly traceId?: string;
-    readonly usage: /* TokenUsage — packages/core/src/llm/usage.ts */ {
-      inputOther: number;
-      output: number;
-      inputCacheRead?: number;
-      inputCacheCreation: number;
-      raw?: Record<string, unknown>;
-    };
-    readonly systemPromptHash: string;
-    readonly toolsHash: string;
-    readonly messageCount: number;
-    readonly historyHash: string;
-  } | undefined;
   // src/agent/loop/turnOps.ts
   // replayable · durable — folds: ContextAppendLoopEvent, TurnPrompt, TurnSteer, ToolsSettled, ContextUndo, ContextApplyCompaction, ContextClear, TurnCancel, TurnEnded
   'turn': /* TurnModelState — packages/agent-core-v2/src/agent/loop/turnOps.ts */ {
@@ -1231,6 +1208,30 @@ export interface AgentStateSnapshot {
       }[];
     };
   };
+  // src/features/cacheBreak/cacheBreakObservation.ts
+  'llmRequester.lastMeasuredRequest': /* MeasuredRequest — packages/agent-core-v2/src/features/cacheBreak/cacheBreakObservation.ts */ {
+    readonly modelAlias: string;
+    readonly contextRevision: number;
+    readonly inputTokens: number;
+    readonly startedAt: number;
+    readonly finishedAt: number;
+    readonly thinkingEffort: /* ThinkingEffort — packages/core/src/llm/request.ts */ 'off' | 'on' | (string & {});
+    readonly requestKind?: string;
+    readonly turnId?: number;
+    readonly step?: number;
+    readonly traceId?: string;
+    readonly usage: /* TokenUsage — packages/core/src/llm/usage.ts */ {
+      inputOther: number;
+      output: number;
+      inputCacheRead?: number;
+      inputCacheCreation: number;
+      raw?: Record<string, unknown>;
+    };
+    readonly systemPromptHash: string;
+    readonly toolsHash: string;
+    readonly messageCount: number;
+    readonly historyHash: string;
+  } | undefined;
   // src/features/fileHistory/fileHistoryOps.ts
   // replayable · durable — folds: FileHistoryCheckpointed, FileHistoryTracked
   'fileHistory': /* FileHistoryState — packages/agent-core-v2/src/features/fileHistory/fileHistory.ts */ {

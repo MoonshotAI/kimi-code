@@ -17,6 +17,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IDisposable } from '#/_base/di/lifecycle';
 import { toErrorMessage } from '#/_base/errors/errorMessage';
 import { Event } from '#/_base/event';
+import {
+  AgentCacheBreakObserver,
+  type AgentCacheBreakObservation,
+} from '#/features/cacheBreak/cacheBreakObservation';
 import type { AgentLoopRequestObserver, AgentRequestObservation } from '#/agent/loop/requestObservation';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
@@ -336,6 +340,7 @@ describe('Agent loop', () => {
       telemetryServices(recordingTelemetry(telemetryRecords)),
       permissionModeServices('yolo'),
     );
+    let cacheBreakStartSpy: { mockRestore(): void } | undefined;
     try {
       await local.restorePersisted();
       onProjected(local, 'turn.ended', (event) => endedTurns.push(event));
@@ -472,6 +477,13 @@ describe('Agent loop', () => {
       vi.spyOn(internals.observer, 'start').mockImplementation((request) => {
         const observation = startObservation(request);
         observations.push(observation);
+        return observation;
+      });
+      const cacheBreakObservations: AgentCacheBreakObservation[] = [];
+      const startCacheBreak = AgentCacheBreakObserver.prototype.start;
+      cacheBreakStartSpy = vi.spyOn(AgentCacheBreakObserver.prototype, 'start').mockImplementation(function (this: AgentCacheBreakObserver, request) {
+        const observation = startCacheBreak.call(this, request);
+        cacheBreakObservations.push(observation);
         return observation;
       });
       const observedAttempts: [LlmRequest, readonly LlmRecoveryRecord[]][] = [];
@@ -661,16 +673,26 @@ describe('Agent loop', () => {
           systemPrompt: observation.context.systemPrompt,
           tools: observation.context.tools,
           messages: observation.context.messages,
-          contextRevision: observation.context.contextRevision,
           source: observation.context.source,
           logFields: observation.context.logFields,
         },
-        recorded: observation.recorded,
+        lastAttemptMessages: observation.lastAttemptMessages,
         media: observation.media,
       }));
       expect(observed).toHaveLength(2);
       expect(observed[1]).toEqual(observed[0]);
       expect(observed[0]?.source).toEqual({ type: 'operation', turnId: 90, requestKind: 'turn_comparison' });
+      expect(cacheBreakObservations.map((observation) => ({
+        source: observation.context.source,
+        contextRevision: observation.context.contextRevision,
+        modelAlias: observation.context.modelAlias,
+        messageCount: observation.snapshot?.messageCount,
+      }))).toEqual(Array.from({ length: 2 }, () => ({
+        source: { type: 'operation', turnId: 90, requestKind: 'turn_comparison' },
+        contextRevision: coreLoop.historyRevision,
+        modelAlias: 'second-model',
+        messageCount: derivedMessages.length + 1,
+      })));
 
       generate.expectCacheBreak('operation comparison replaces system prompt', { at: 'header' });
       const operationRequestStart = requests.length;
@@ -864,18 +886,31 @@ describe('Agent loop', () => {
           systemPrompt: observation.context.systemPrompt,
           tools: observation.context.tools,
           messages: observation.context.messages,
-          contextRevision: observation.context.contextRevision,
           promptCacheProbe: observation.context.promptCacheProbe,
           source: observation.context.source,
           logFields: observation.context.logFields,
         },
-        recorded: observation.recorded,
+        lastAttemptMessages: observation.lastAttemptMessages,
         media: observation.media,
       }));
       expect(operationObserved[1]).toEqual(operationObserved[0]);
       expect(operationObserved[0]?.context).toMatchObject({
         promptCacheProbe: 'compaction',
         source: operationSource,
+      });
+      const operationCacheBreakObserved = cacheBreakObservations
+        .slice(operationObservationStart, operationObservationStart + 2)
+        .map((observation) => ({
+          source: observation.context.source,
+          contextRevision: observation.context.contextRevision,
+          modelAlias: observation.context.modelAlias,
+          systemPromptHash: observation.snapshot?.systemPromptHash,
+        }));
+      expect(operationCacheBreakObserved[1]).toEqual(operationCacheBreakObserved[0]);
+      expect(operationCacheBreakObserved[0]).toMatchObject({
+        source: operationSource,
+        contextRevision: coreLoop.historyRevision,
+        modelAlias: 'second-model',
       });
       removeLiveResolver();
       removeLiveRecovery();
@@ -962,6 +997,7 @@ describe('Agent loop', () => {
       });
       expect(requests).toHaveLength(settledRequestCount);
     } finally {
+      cacheBreakStartSpy?.mockRestore();
       await local.dispose();
     }
   });
