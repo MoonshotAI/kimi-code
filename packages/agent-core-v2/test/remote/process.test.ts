@@ -249,10 +249,13 @@ describe('process output backpressure', () => {
     expect(second).toBeLessThan(1024 * 1024);
 
     const collected: Buffer[] = [];
-    proc.stdout.on('data', (chunk: Buffer) => {
+    const keep = (chunk: Buffer): void => {
       collected.push(chunk);
-    });
+    };
+    proc.stdout.on('data', keep);
     await delay(250);
+    proc.stdout.off('data', keep);
+    proc.stdout.pause();
     await proc.kill('SIGKILL');
     await proc.wait();
     connection.close();
