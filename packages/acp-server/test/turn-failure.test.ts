@@ -1295,6 +1295,81 @@ describe('AcpServer reattachment', () => {
     }
   });
 
+  test('does not seed a detached Bash call from an earlier turn on cold session/load', { timeout: 30_000 }, async ({ model, testHome }) => {
+    const command = "printf 'bg\\n'";
+    model.script(
+      call('Bash', { command, run_in_background: true, description: 'old background' }, { id: 'old_detached_bash' }),
+      say('Background started.'),
+      say('Acknowledged.'),
+      held('restore_cron', say('Cron finished.')),
+      say('Background done.'),
+    );
+    await model.listen();
+    const config = fakeModelConfig(model);
+    await writeKimiConfig(testHome.dataDir, mergeKimiConfig(config, { defaultPermissionMode: 'auto' }));
+    const client = await createTestClient({ homeDir: testHome.dataDir });
+    let releaseExit!: () => void;
+    const exitGate = new Promise<void>((resolve) => { releaseExit = resolve; });
+    client.onRequest('terminal/create', () => ({ terminalId: 'term-bg-1' }));
+    client.onRequest('terminal/output', () => ({ output: '', truncated: false }));
+    client.onRequest('terminal/wait_for_exit', async () => {
+      await exitGate;
+      return { exitCode: 0, signal: null };
+    });
+    client.onRequest('terminal/kill', () => ({}));
+    client.onRequest('terminal/release', () => ({}));
+    try {
+      await client.send('initialize', { protocolVersion: 1, clientCapabilities: { terminal: true } });
+      const meta = await client.server.klient.global.sessions.create({
+        workDir: testHome.workspace,
+        environmentId: 'local',
+      });
+      const sessionId = meta.id;
+      await client.server.klient.session(sessionId).restore();
+      const agentHandle = client.server.klient.session(sessionId).agent('main');
+      await agentHandle.setModel(config.defaultModel!);
+      const loop = getLiveSessionById(client.server.core.accessor, sessionId)
+        ?.accessor.get(IAgentLifecycleService)
+        .handleOf('main')
+        ?.accessor.get(IAgentLoopService);
+      await agentHandle.prompt({ input: [{ type: 'text', text: 'Start the background command.' }] });
+      await loop?.settled();
+      await agentHandle.prompt({ input: [{ type: 'text', text: 'Acknowledge it.' }] });
+      await loop?.settled();
+
+      await startCronTurn(client, sessionId, 'job-after-detached', 'Run the scheduled check.');
+      await model.hold('restore_cron').reached();
+      expect(loop).toBeDefined();
+      const cronTurnId = loop!.snapshot().activeTurnId!;
+      expect(loop!.snapshot().turn?.activeToolCalls ?? []).toEqual([]);
+
+      await client.send('session/load', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+      type ToolUpdate = Extract<SessionNotification['update'], { sessionUpdate: 'tool_call' | 'tool_call_update' }>;
+      const detachedUpdates = client.sessionUpdates()
+        .map(({ params }) => (params as SessionNotification).update)
+        .filter((update): update is ToolUpdate =>
+          (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') &&
+          update.toolCallId.endsWith(':old_detached_bash'),
+        );
+      const createdCards = detachedUpdates.filter((update) => update.sessionUpdate === 'tool_call');
+      expect(createdCards).toHaveLength(1);
+      expect(createdCards[0]?.toolCallId.startsWith(`${cronTurnId}:`)).toBe(false);
+      expect(detachedUpdates.some((update) =>
+        JSON.stringify(update.content ?? []).includes('"terminalId":"term-bg-1"'),
+      )).toBe(false);
+      expect(detachedUpdates.at(-1)).toMatchObject({ sessionUpdate: 'tool_call_update', status: 'completed' });
+
+      releaseExit();
+      model.hold('restore_cron').release();
+      await expect.poll(() => agentText(client, sessionId)).toContain('Background done.');
+      await loop?.settled();
+    } finally {
+      model.hold('restore_cron').release();
+      releaseExit();
+      await client.close();
+    }
+  });
+
   test('seeds an autonomous turn in its pre-step gate instead of a queued user prompt', { timeout: 30_000 }, async ({ model, testHome }) => {
     model.script(say('Restored cron finished.'), say('Queued user finished.'));
     await model.listen();
@@ -3871,6 +3946,73 @@ describe('agent-started turn handoff', () => {
     };
 
     await session.replayHistory();
+
+    const texts = emitted
+      .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
+      .map((update) => (update.update as { content: { text: string } }).content.text);
+    expect(texts).toEqual(['Done.', 'Done.']);
+  });
+
+  test('suppresses a pre-snapshot text-only step when a post-snapshot step repeats its text', async () => {
+    const emitted: SessionNotification[] = [];
+    const session = handoffSession() as unknown as HandoffInternals & {
+      agent: { getContext(): Promise<{ history: unknown[]; tokenCount: number }> };
+      conn: { sessionUpdate(update: SessionNotification): Promise<void> };
+      onStreamPart(event: unknown): void;
+      onMessageAppended(event: unknown): void;
+      replayHistory(cwd?: string | (() => Promise<string | undefined>)): Promise<void>;
+    };
+    session.agentStartedTurnId = 7;
+    session.conn = {
+      sessionUpdate: async (update) => {
+        emitted.push(update);
+      },
+    };
+    session.agent = {
+      getContext: async () => {
+        const history = [
+          { role: 'user', content: [{ type: 'text', text: 'Run the check.' }], id: 'prompt-1' },
+          { role: 'assistant', content: [{ type: 'text', text: 'Done.' }], toolCalls: [] },
+        ];
+        session.onStreamPart({
+          turnId: 7,
+          step: 2,
+          block: 0,
+          part: { type: 'text', text: 'Done.' },
+        });
+        session.onMessageAppended({
+          turnId: 7,
+          step: 2,
+          source: 'llm',
+          message: {
+            role: 'assistant',
+            content: [{ type: 'text', text: 'Done.' }],
+            toolCalls: [],
+          },
+        });
+        return { tokenCount: 0, history };
+      },
+    };
+
+    await session.replayHistory(async () => {
+      session.onStreamPart({
+        turnId: 7,
+        step: 1,
+        block: 0,
+        part: { type: 'text', text: 'Done.' },
+      });
+      session.onMessageAppended({
+        turnId: 7,
+        step: 1,
+        source: 'llm',
+        message: {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'Done.' }],
+          toolCalls: [],
+        },
+      });
+      return undefined;
+    });
 
     const texts = emitted
       .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')

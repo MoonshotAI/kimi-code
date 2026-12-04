@@ -235,7 +235,9 @@ export class AgentTurnProjection {
             ending: active.controller.signal.aborted,
             endingReason: active.controller.signal.aborted ? 'aborted' : undefined,
             retry,
-            activeToolCalls: (loop?.state.calls ?? []).map((call) => ({ toolCallId: call.toolCall.id, name: call.toolCall.name })),
+            activeToolCalls: (loop?.state.calls ?? [])
+              .filter((call) => !call.detached && call.turnId === active.id)
+              .map((call) => ({ toolCallId: call.toolCall.id, name: call.toolCall.name })),
             usage: current?.usage,
             timing: current?.timing,
             providerFinishReason: current?.providerFinishReason,

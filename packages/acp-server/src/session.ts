@@ -1560,6 +1560,52 @@ function sameSnapshotIdentity(
   return false;
 }
 
+function matchesTextOnlyCandidate(
+  candidate: ReplaySnapshotMessage | undefined,
+  role: 'assistant' | 'user',
+  contentKey: string,
+): boolean {
+  return (
+    candidate !== undefined &&
+    candidate.role === role &&
+    nonEmptyId(candidate.providerMessageId) === undefined &&
+    nonEmptyId(candidate.id) === undefined &&
+    (candidate.toolCalls?.length ?? 0) === 0 &&
+    contentKey !== '[]' &&
+    visibleAssistantContentKey(candidate.content) === contentKey
+  );
+}
+
+function hasSpareTextOnlyOccurrence(
+  conversation: readonly ReplaySnapshotMessage[],
+  cursor: number,
+  appended: readonly ReplayAppendedEntry[],
+  runStart: number,
+  index: number,
+  preSnapshotCount: number,
+  role: 'assistant' | 'user',
+  contentKey: string,
+): boolean {
+  let needed = 0;
+  const preEnd = Math.min(index, preSnapshotCount);
+  for (let j = runStart; j < preEnd; j++) {
+    const older = appended[j]!.message;
+    if (older.role === role && visibleAssistantContentKey(older.content) === contentKey) {
+      needed += 1;
+    }
+  }
+  if (needed === 0) return true;
+  let available = 0;
+  for (
+    let i = cursor;
+    i >= 0 && available <= needed && matchesTextOnlyCandidate(conversation[i], role, contentKey);
+    i--
+  ) {
+    available += 1;
+  }
+  return available > needed;
+}
+
 function markReplayedAssistantSteps(
   messages: readonly ReplaySnapshotMessage[],
   appended: readonly ReplayAppendedEntry[],
@@ -1570,6 +1616,7 @@ function markReplayedAssistantSteps(
     (message) => message.role === 'assistant' || message.role === 'user',
   );
   let cursor = conversation.length - 1;
+  let runStart = 0;
   let tentativeSteps: Array<{ readonly step: string; readonly preSnapshot: boolean }> = [];
   for (let index = appended.length - 1; index >= 0; index--) {
     const entry = appended[index]!;
@@ -1589,19 +1636,26 @@ function markReplayedAssistantSteps(
         cursor = matched - 1;
       }
       tentativeSteps = [];
+      runStart = index + 1;
       continue;
     }
-    const candidate = conversation[cursor];
     const contentKey = visibleAssistantContentKey(message.content);
-    if (
-      candidate !== undefined &&
-      candidate.role === message.role &&
-      nonEmptyId(candidate.providerMessageId) === undefined &&
-      nonEmptyId(candidate.id) === undefined &&
-      (candidate.toolCalls?.length ?? 0) === 0 &&
-      contentKey !== '[]' &&
-      visibleAssistantContentKey(candidate.content) === contentKey
-    ) {
+    if (matchesTextOnlyCandidate(conversation[cursor], message.role, contentKey)) {
+      if (
+        index >= preSnapshotCount &&
+        !hasSpareTextOnlyOccurrence(
+          conversation,
+          cursor,
+          appended,
+          runStart,
+          index,
+          preSnapshotCount,
+          message.role,
+          contentKey,
+        )
+      ) {
+        continue;
+      }
       if (entry.step !== undefined) {
         tentativeSteps.push({ step: entry.step, preSnapshot: index < preSnapshotCount });
       }
