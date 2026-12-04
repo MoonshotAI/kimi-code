@@ -65,7 +65,7 @@ function withoutKept(kept: readonly string[], after: readonly string[]): readonl
   return fresh;
 }
 
-function mayRead(shown: string, text: string): boolean {
+export function mayRead(shown: string, text: string): boolean {
   const visible = shown.trimEnd();
   const whole = squash(text);
   if (!visible.endsWith(CUT_SHORT)) return squash(visible).startsWith(whole);

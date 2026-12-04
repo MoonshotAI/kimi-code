@@ -85,8 +85,7 @@ export function estimateTokensForContentPart(part: ContentPart): number {
     case 'video_url':
       return MEDIA_TOKEN_ESTIMATE;
     default: {
-      const exhaustive: never = part;
-      void exhaustive;
+      const _exhaustive: never = part;
       return 0;
     }
   }

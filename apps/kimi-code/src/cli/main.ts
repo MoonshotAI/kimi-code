@@ -10,6 +10,7 @@ import {
   type TelemetryClient,
 } from '@moonshot-ai/kimi-code-sdk';
 import {
+  flushTelemetry,
   installCrashHandlers,
   setTelemetryContext,
   shutdownTelemetry,
@@ -18,7 +19,7 @@ import {
 } from '@moonshot-ai/kimi-telemetry';
 import { takeProgramResumeToken } from '@moonshot-ai/pi-tui';
 
-import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, PROCESS_NAME } from '#/constant/app';
+import { CLI_CLIENT_KIND, CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, PROCESS_NAME } from '#/constant/app';
 import { runHeadlessMigrate, type MigrateCommandOptions } from '#/migration/index';
 import { installMinidbTextBuildWorker } from '#/native/minidb-worker';
 import { installNativeModuleHook } from '#/native/module-hook';
@@ -128,10 +129,12 @@ export async function handleUpgradeCommand(version: string, yes: boolean): Promi
     track,
     withContext: withTelemetryContext,
     setContext: setTelemetryContext,
+    flush: () => flushTelemetry(),
   };
   const harness = createKimiHarness({
     homeDir: telemetryBootstrap.homeDir,
     identity: createKimiCodeHostIdentity(version),
+    clientKind: CLI_CLIENT_KIND,
     telemetry: telemetryClient,
   });
   let exitCode = 1;

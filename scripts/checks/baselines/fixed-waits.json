@@ -102,7 +102,6 @@
     "packages/agent-core-v2/test/features/plan/plan.test.ts": 1,
     "packages/agent-core-v2/test/features/skill/project/skillCatalog.test.ts": 3,
     "packages/agent-core-v2/test/features/swarm/sessionSwarm.test.ts": 3,
-    "packages/agent-core-v2/test/features/todo/sessionTodo.test.ts": 1,
     "packages/agent-core-v2/test/features/tower/towerFeature.test.ts": 1,
     "packages/agent-core-v2/test/features/tower/towerService.test.ts": 2,
     "packages/agent-core-v2/test/harness/agent.ts": 1,

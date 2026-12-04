@@ -1,8 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   consumeSelectedMediaEscape,
   formatAttachmentSize,
-  isBubbleInternalScroll,
   isPointInTooltipHoverRegion,
   isSameTooltipPill,
   mediaProgressRingDash,
@@ -56,38 +55,6 @@ describe('pillAttachment (data-attribute readback)', () => {
     expect(pillAttachment(pill({ attachmentId: 'x', attachmentKind: 'image', attachmentName: 'a.png' })).kind).toBe('image');
     expect(pillAttachment(pill({ attachmentId: 'x', attachmentKind: 'video', attachmentName: 'a.mp4' })).kind).toBe('video');
     expect(pillAttachment(pill({ attachmentId: 'x', attachmentKind: 'widget', attachmentName: 'a.w' })).kind).toBe('file');
-  });
-});
-
-describe('isBubbleInternalScroll', () => {
-  class FakeNode {}
-  const inner = new FakeNode();
-  const outer = new FakeNode();
-  const bubble = { contains: (target: unknown) => target === inner } as unknown as HTMLElement;
-  let savedNode: unknown;
-
-  beforeEach(() => {
-    savedNode = (globalThis as { Node?: unknown }).Node;
-    (globalThis as { Node?: unknown }).Node = FakeNode;
-  });
-  afterEach(() => {
-    (globalThis as { Node?: unknown }).Node = savedNode;
-  });
-
-  it('returns true for a target inside the bubble', () => {
-    expect(isBubbleInternalScroll(bubble, inner as unknown as EventTarget)).toBe(true);
-  });
-
-  it('returns false for an outside target or a missing bubble', () => {
-    expect(isBubbleInternalScroll(bubble, outer as unknown as EventTarget)).toBe(false);
-    expect(isBubbleInternalScroll(null, inner as unknown as EventTarget)).toBe(false);
-    expect(isBubbleInternalScroll(bubble, null)).toBe(false);
-  });
-
-  it('handles a non-Node target without throwing', () => {
-    const windowLike = { id: 'window' } as unknown as EventTarget;
-    expect(() => isBubbleInternalScroll(bubble, windowLike)).not.toThrow();
-    expect(isBubbleInternalScroll(bubble, windowLike)).toBe(false);
   });
 });
 

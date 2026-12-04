@@ -9,10 +9,16 @@ import {
   ISessionAdmission,
   ISessionIndex,
   IProjectService,
+  ITelemetryService,
   IWorktreeService,
   getLiveSessionById,
   isError2,
+  isVisibleToClient,
+  unpushedCommitsBucket,
   type Scope,
+  type VisibilityClientKind,
+  type WorktreeRemoveFinishedEvent,
+  type WorktreeRemovalCheck,
 } from '@moonshot-ai/agent-core-v2';
 import type { Project } from '@moonshot-ai/agent-core-v2/app/project/project';
 
@@ -30,6 +36,11 @@ import { headBranch } from './gitRefs';
 import { publishSessionUpdated } from './sessionUpdates';
 import { forgetWorktreeFacts, storedSessionWorktree } from './sessionWorktreeState';
 import { WorktreeError } from './worktreeError';
+
+export interface WorktreeVisibilityFilter {
+  readonly clientKind?: VisibilityClientKind;
+  readonly visibleWorkspaceIds?: ReadonlySet<string>;
+}
 
 interface KnownWorktree {
   readonly path: string;
@@ -109,10 +120,11 @@ export class WorktreeInventory {
     return this.removing.has(await canonical(path));
   }
 
-  private async known(): Promise<readonly KnownWorktree[]> {
+  private async known(filter?: WorktreeVisibilityFilter): Promise<readonly KnownWorktree[]> {
     const projects = await this.core.accessor.get(IProjectService).list();
     const projectByRoot = new Map<string, Project>();
     for (const project of projects) {
+      if (filter?.visibleWorkspaceIds !== undefined && !filter.visibleWorkspaceIds.has(project.id)) continue;
       const key = await canonical(project.root);
       if (!projectByRoot.has(key)) projectByRoot.set(key, project);
     }
@@ -150,12 +162,19 @@ export class WorktreeInventory {
     return found;
   }
 
-  private async sessionsByDirectory(): Promise<SessionsByDirectory> {
+  private async sessionsByDirectory(filter?: WorktreeVisibilityFilter): Promise<SessionsByDirectory> {
     const page = await this.core.accessor.get(ISessionIndex).listRecent({ includeArchived: true });
     const entries: { readonly key: string; readonly ref: WorktreeSessionRef }[] = [];
     const canonicalByCwd = new Map<string, string>();
     for (const summary of page.items) {
       if (summary.cwd === undefined) continue;
+      if (
+        filter !== undefined &&
+        (!isVisibleToClient(summary.visibility, filter.clientKind) ||
+          (filter.visibleWorkspaceIds !== undefined && !filter.visibleWorkspaceIds.has(summary.workspaceId)))
+      ) {
+        continue;
+      }
       let key = canonicalByCwd.get(summary.cwd);
       if (key === undefined) {
         key = await canonical(summary.cwd);
@@ -195,8 +214,8 @@ export class WorktreeInventory {
     return pending;
   }
 
-  async list(refreshSizes: boolean): Promise<ListWorktreesResponse> {
-    const [known, sessions] = await Promise.all([this.known(), this.sessionsByDirectory()]);
+  async list(refreshSizes: boolean, filter?: WorktreeVisibilityFilter): Promise<ListWorktreesResponse> {
+    const [known, sessions] = await Promise.all([this.known(filter), this.sessionsByDirectory(filter)]);
     const present = known.filter((worktree) => worktree.exists);
     if (refreshSizes) {
       await Promise.all(present.map((worktree) => this.measure(worktree)));
@@ -227,8 +246,8 @@ export class WorktreeInventory {
     };
   }
 
-  async inspect(paths: readonly string[]): Promise<InspectWorktreesResponse> {
-    const [known, sessions] = await Promise.all([this.known(), this.sessionsByDirectory()]);
+  async inspect(paths: readonly string[], filter?: WorktreeVisibilityFilter): Promise<InspectWorktreesResponse> {
+    const [known, sessions] = await Promise.all([this.known(), this.sessionsByDirectory(filter)]);
     const items: InspectWorktreesResponse['items'] = [];
     const errors: InspectWorktreesResponse['errors'] = {};
     const requested: { path: string; worktree: (typeof known)[number] }[] = [];
@@ -274,7 +293,8 @@ export class WorktreeInventory {
     return { items, errors };
   }
 
-  async remove(path: string, deleteBranch: boolean): Promise<RemoveWorktreeResponse> {
+  async remove(path: string, deleteBranch: boolean, batchCount = 1): Promise<RemoveWorktreeResponse> {
+    const startedAt = Date.now();
     const worktree = await this.find(path);
     if (this.removing.has(worktree.key)) {
       throw removeFailed(path, 'session_busy', 'this worktree is already being removed');
@@ -293,57 +313,145 @@ export class WorktreeInventory {
         if (sessions.some((session) => session.busy || sessionActive(this.core, session.id))) {
           throw removeFailed(path, 'session_busy', 'a session that uses this worktree is running');
         }
-        const branchDeleted = await this.discard(worktree, deleteBranch, sessionIds);
+        const removed = await this.discard(worktree, deleteBranch, sessionIds);
+        this.trackRemoveFinished({
+          trigger: 'manage_panel',
+          outcome: 'removed',
+          batch_count: batchCount,
+          delete_branch: deleteBranch,
+          duration_ms: Date.now() - startedAt,
+          worktree,
+          check: removed.check,
+        });
         for (const session of sessions) publishSessionUpdated(this.core, session.id);
-        return { removed: true, branch_deleted: branchDeleted };
+        return { removed: true, branch_deleted: removed.branchDeleted };
       } finally {
         suspension.dispose();
       }
+    } catch (error) {
+      const reason =
+        error instanceof WorktreeError
+          ? (error.details as WorktreeRemoveFailedDetails | undefined)?.reason ?? 'unknown'
+          : 'unknown';
+      this.trackRemoveFinished({
+        trigger: 'manage_panel',
+        outcome: 'failed',
+        batch_count: batchCount,
+        delete_branch: deleteBranch,
+        duration_ms: Date.now() - startedAt,
+        worktree,
+        failureReason: reason,
+        errorCode: error instanceof WorktreeError ? error.code : undefined,
+      });
+      throw error;
     } finally {
       this.removing.delete(worktree.key);
     }
+  }
+
+  private trackRemoveFinished(input: {
+    readonly trigger: 'manage_panel' | 'delete_session';
+    readonly outcome: 'removed' | 'kept_in_use' | 'failed';
+    readonly batch_count: number;
+    readonly delete_branch: boolean;
+    readonly duration_ms: number;
+    readonly worktree: KnownWorktree;
+    readonly check?: WorktreeRemovalCheck;
+    readonly failureReason?: 'in_use' | 'session_busy' | 'unknown';
+    readonly errorCode?: number;
+  }): void {
+    const props: WorktreeRemoveFinishedEvent = {
+      trigger: input.trigger,
+      outcome: input.outcome,
+      batch_count: input.batch_count,
+      delete_branch: input.delete_branch,
+      duration_ms: input.duration_ms,
+      worktree_origin: input.worktree.origin,
+      ...(input.check !== undefined
+        ? {
+            has_uncommitted: input.check.uncommittedFiles > 0,
+            unpushed_commits_bucket: unpushedCommitsBucket(input.check.uniqueCommits),
+          }
+        : {}),
+      ...(input.failureReason !== undefined ? { failure_reason: input.failureReason } : {}),
+      ...(input.errorCode !== undefined ? { error_code: input.errorCode } : {}),
+    };
+    this.core.accessor.get(ITelemetryService).track2('worktree_remove_finished', props);
   }
 
   private async discard(
     worktree: KnownWorktree,
     deleteBranch: boolean,
     sessionIds: readonly string[],
-  ): Promise<boolean> {
-    try {
-      await this.core.accessor.get(IWorktreeService).remove({
+  ): Promise<{ readonly branchDeleted: boolean; readonly check: WorktreeRemovalCheck }> {
+    const check = await this.core.accessor
+      .get(IWorktreeService)
+      .remove({
         repoRoot: worktree.repoRoot,
         path: worktree.path,
         deleteBranch,
         discard: 'all',
         force: true,
         excludeSessionIds: sessionIds,
+      })
+      .catch((error: unknown) => {
+        throw removalError(worktree.path, error);
       });
-    } catch (error) {
-      throw removalError(worktree.path, error);
-    }
     this.sizes.delete(worktree.key);
     forgetWorktreeFacts({ repo_root: worktree.repoRoot, path: worktree.path, branch: worktree.branch });
-    return deleteBranch && worktree.branch !== undefined;
+    return { branchDeleted: deleteBranch && worktree.branch !== undefined, check };
   }
 
   async removeAfterSessionDeletion(
     directory: string,
     deleteBranch: boolean,
   ): Promise<DeleteSessionWorktreeOutcome | undefined> {
+    const startedAt = Date.now();
     const key = await canonical(directory);
     const worktree = (await this.known()).find((candidate) => candidate.key === key);
     if (worktree === undefined) return undefined;
     let others = (await this.sessionsByDirectory()).under(key).length;
     if (others === 0 && (await this.settingUp(key))) others = 1;
-    if (others > 0) return { outcome: 'kept_in_use', other_sessions: others };
+    if (others > 0) {
+      this.trackRemoveFinished({
+        trigger: 'delete_session',
+        outcome: 'kept_in_use',
+        batch_count: 1,
+        delete_branch: deleteBranch,
+        duration_ms: 0,
+        worktree,
+        failureReason: 'in_use',
+      });
+      return { outcome: 'kept_in_use', other_sessions: others };
+    }
     try {
-      const branchDeleted = await this.discard(worktree, deleteBranch, []);
-      return { outcome: worktree.exists ? 'removed' : 'missing', branch_deleted: branchDeleted };
+      const removed = await this.discard(worktree, deleteBranch, []);
+      this.trackRemoveFinished({
+        trigger: 'delete_session',
+        outcome: 'removed',
+        batch_count: 1,
+        delete_branch: deleteBranch,
+        duration_ms: Date.now() - startedAt,
+        worktree,
+        check: removed.check,
+      });
+      return { outcome: worktree.exists ? 'removed' : 'missing', branch_deleted: removed.branchDeleted };
     } catch (error) {
       const details = error instanceof WorktreeError ? (error.details as WorktreeRemoveFailedDetails) : undefined;
+      const reason = details?.reason ?? 'unknown';
+      this.trackRemoveFinished({
+        trigger: 'delete_session',
+        outcome: 'failed',
+        batch_count: 1,
+        delete_branch: deleteBranch,
+        duration_ms: Date.now() - startedAt,
+        worktree,
+        failureReason: reason,
+        errorCode: error instanceof WorktreeError ? error.code : undefined,
+      });
       return {
         outcome: 'failed',
-        reason: details?.reason ?? 'unknown',
+        reason,
         output: details?.output ?? (error instanceof Error ? error.message : String(error)),
       };
     }

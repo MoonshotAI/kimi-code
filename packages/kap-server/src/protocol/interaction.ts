@@ -79,7 +79,7 @@ export const questionInteractionRespondSchema = z
     method: questionAnswerMethodSchema.optional(),
   })
   .refine((body) => (body.dismissed === true) !== (body.answers !== undefined), {
-    message: 'provide exactly one of answers or dismissed',
+    error: 'provide exactly one of answers or dismissed',
   });
 
 export const interactionRespondRequestSchema = z.discriminatedUnion('kind', [

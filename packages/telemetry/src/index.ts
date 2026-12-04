@@ -1,5 +1,6 @@
 import {
   flushSync,
+  getDefaultTelemetryClient,
   getSink,
   setContext,
   setEnabled,
@@ -35,6 +36,16 @@ export function flushTelemetrySync(): void {
   flushSync();
 }
 
+export async function flushTelemetry(
+  options: { readonly timeoutMs?: number } = {},
+): Promise<void> {
+  try {
+    await getDefaultTelemetryClient().flush(
+      options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs),
+    );
+  } catch {}
+}
+
 export async function shutdownTelemetry(
   options: { readonly timeoutMs?: number } = {},
 ): Promise<void> {
@@ -48,8 +59,6 @@ export type { TelemetryBootstrapOptions } from './bootstrap';
 
 export { installCrashHandlers, setCrashPhase } from './crash';
 export type { CrashPhase } from './crash';
-
-export { normalizeRemote } from './remote';
 
 export type { TelemetryPrimitive, TelemetryProperties } from './types';
 export type { TelemetryClient, TelemetryContextIds } from './client';

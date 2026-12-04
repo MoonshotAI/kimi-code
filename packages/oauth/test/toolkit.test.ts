@@ -59,7 +59,6 @@ const TEST_IDENTITY = {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 function managedModelsResponse(): Response {
@@ -307,9 +306,15 @@ describe('KimiOAuthToolkit', () => {
 
   it('provisions managed config after login when an adapter is configured', async () => {
     const storage = new MemoryTokenStorage();
-    const write = vi.fn();
+    const order: string[] = [];
+    const write = vi.fn(() => {
+      order.push('write');
+    });
+    const onTokenGranted = vi.fn(() => {
+      order.push('token-granted');
+    });
     const fetchImpl = vi.fn(async () => managedModelsResponse()) as unknown as typeof fetch;
-    const config = { providers: {} };
+    const config: { providers: Record<string, unknown> } = { providers: {} };
     const toolkit = new KimiOAuthToolkit({
       homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
       identity: TEST_IDENTITY,
@@ -333,7 +338,7 @@ describe('KimiOAuthToolkit', () => {
     });
 
     storage.tokens.set('kimi-code', token('access-1'));
-    await expect(toolkit.login()).resolves.toMatchObject({
+    await expect(toolkit.login(undefined, { onTokenGranted })).resolves.toMatchObject({
       providerName: KIMI_CODE_PROVIDER_NAME,
       ok: true,
       provision: {
@@ -341,6 +346,7 @@ describe('KimiOAuthToolkit', () => {
       },
     });
     expect(write).toHaveBeenCalledWith(config);
+    expect(order).toEqual(['token-granted', 'write']);
   });
 
   it.each([401, 402])(

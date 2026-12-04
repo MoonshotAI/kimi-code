@@ -181,6 +181,7 @@ describe('AgentTaskService Wire history', () => {
       terminalNotificationSuppressed: true,
     });
 
+    ctx.skipResumeCheck('restoring task records into the running agent leaves it without a model, so neither agent can send a request after the test');
     await restoreTaskHistory(ctx, [historical]);
 
     expect(tasks.getTask(taskId)).toMatchObject({
@@ -223,7 +224,7 @@ describe('AgentTaskService Wire history', () => {
   it('restores an undelivered terminal notification through Core once', async () => {
     const completed = processInfo({ status: 'completed', endedAt: 200, exitCode: 0 });
     const loop = ctx.get(IAgentLoopService);
-    const quiescence = loop.tryAcquireQuiescence();
+    const quiescence = loop.loop.tryAcquireHold('quiescence');
     expect(quiescence).toBeDefined();
 
     await restoreTaskHistory(ctx, [completed]);
@@ -317,7 +318,7 @@ describe('AgentTaskService Wire history', () => {
     ];
     const fullRead = vi.spyOn(ctx.get(IWireService), 'readRestoreChains');
     const loop = ctx.get(IAgentLoopService);
-    const quiescence = loop.tryAcquireQuiescence();
+    const quiescence = loop.loop.tryAcquireHold('quiescence');
 
     await ctx.restore(records);
     quiescence?.dispose();

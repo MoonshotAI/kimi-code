@@ -128,10 +128,6 @@ describe('reconcileWorkspaceOrder initialRank', () => {
       'ws-2',
     ]);
   });
-
-  it('keeps the legacy wire-order snapshot when no rank is provided', () => {
-    expect(reconcileWorkspaceOrder(['ws-2', 'ws-1'], [])).toEqual(['ws-2', 'ws-1']);
-  });
 });
 
 describe('sortWorkspacesByRecent', () => {

@@ -9,6 +9,8 @@ import { IEnvironmentService } from '#/app/environment/environment';
 import { IProjectService } from '#/app/project/project';
 import { LifecycleScope } from '#/app/scopes';
 import { ISessionPresence } from '#/app/sessionPresence/sessionPresence';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
+import type { WorktreeSetupFinishedEvent } from '#/app/telemetry/events';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { resolveProgramPath } from '#/environment/programPath';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
@@ -33,6 +35,7 @@ import {
 import { canonicalPath, resolveWorktreeCheckout, worktreesDirFor } from './worktreeCheckout';
 import { copyIncludedFiles } from './worktreeInclude';
 import { generateWorktreeName, normalizeWorktreeName } from './worktreeName';
+import { coreWorktreeErrorCode, isDiskFullErrorText } from './worktreeTelemetry';
 import {
   countStatusEntries,
   hiddenIndexEntries,
@@ -100,6 +103,7 @@ export class WorktreeService implements IWorktreeService {
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @IProjectService private readonly projects: IProjectService,
     @ISessionPresence private readonly presence: ISessionPresence,
+    @ITelemetryService private readonly telemetry: ITelemetryService,
   ) {}
 
   resolveCheckout(cwd: string): Promise<WorktreeCheckout | undefined> {
@@ -150,55 +154,93 @@ export class WorktreeService implements IWorktreeService {
   }
 
   async create(input: CreateWorktreeInput, options: CreateWorktreeOptions = {}): Promise<CreatedWorktree> {
+    const startedAt = Date.now();
     const { signal } = options;
     const emit = (event: WorktreeCreateEvent): void => options.onEvent?.(event);
+    let headMode: 'branch' | 'detached' | undefined;
+    let hasIncludeFile = false;
+    let step: 'create' | 'include' = 'create';
 
-    emit({ type: 'step', step: 'check', status: 'started' });
-    const plan = await this.planCreation(input, signal);
-    emit({ type: 'step', step: 'check', status: 'finished' });
-    emit({ type: 'planned', name: plan.name, path: plan.path, head: plan.commit });
-
-    emit({ type: 'step', step: 'add', status: 'started' });
-    throwIfCancelled(signal);
-    await this.claimDirectory(plan.path);
-    let copiedFiles: readonly string[];
-    let branchCreated = false;
     try {
-      if (plan.branch !== undefined) {
-        try {
-          await this.createBranchRef(plan, signal);
-          branchCreated = true;
-        } catch (error) {
-          if (isError2(error) && error.code === ErrorCodes.WORKTREE_CANCELLED) branchCreated = true;
-          throw error;
-        }
-      }
-      await this.addWorktree(plan, signal, (text) => {
-        emit({ type: 'output', step: 'add', text });
-      });
-      emit({ type: 'step', step: 'add', status: 'finished' });
+      emit({ type: 'step', step: 'check', status: 'started' });
+      const plan = await this.planCreation(input, signal);
+      headMode = plan.branch === undefined ? 'detached' : 'branch';
+      emit({ type: 'step', step: 'check', status: 'finished' });
+      emit({ type: 'planned', name: plan.name, path: plan.path, head: plan.commit });
 
-      emit({ type: 'step', step: 'include', status: 'started' });
-      copiedFiles = await this.copyIncludedFiles({ sourceRoot: plan.sourceRoot, worktreePath: plan.path }, { signal });
+      emit({ type: 'step', step: 'add', status: 'started' });
       throwIfCancelled(signal);
-      emit({ type: 'step', step: 'include', status: 'finished' });
+      await this.claimDirectory(plan.path);
+      let copiedFiles: readonly string[];
+      let branchCreated = false;
+      try {
+        if (plan.branch !== undefined) {
+          try {
+            await this.createBranchRef(plan, signal);
+            branchCreated = true;
+          } catch (error) {
+            if (isError2(error) && error.code === ErrorCodes.WORKTREE_CANCELLED) branchCreated = true;
+            throw error;
+          }
+        }
+        await this.addWorktree(plan, signal, (text) => {
+          emit({ type: 'output', step: 'add', text });
+        });
+        emit({ type: 'step', step: 'add', status: 'finished' });
+
+        step = 'include';
+        hasIncludeFile = await this.isFile(join(plan.sourceRoot, INCLUDE_FILE));
+        emit({ type: 'step', step: 'include', status: 'started' });
+        copiedFiles = await this.copyIncludedFiles({ sourceRoot: plan.sourceRoot, worktreePath: plan.path }, { signal });
+        throwIfCancelled(signal);
+        emit({ type: 'step', step: 'include', status: 'finished' });
+      } catch (error) {
+        await this.discardWorktree(plan, branchCreated).catch(() => {});
+        throw error;
+      }
+
+      const relativeCwd = relative(plan.sourceRoot, plan.cwd);
+      const mappedCwd = isOutsideRoot(relativeCwd) ? plan.path : join(plan.path, relativeCwd);
+      const cwdFallback = !(await this.isDirectory(mappedCwd));
+      const readyEvent: WorktreeSetupFinishedEvent = {
+        purpose: 'create',
+        outcome: 'ready',
+        duration_ms: Date.now() - startedAt,
+        head_mode: headMode,
+        has_include_file: hasIncludeFile,
+        included_files_count: copiedFiles.length,
+      };
+      this.telemetry.track2('worktree_setup_finished', readyEvent);
+      return {
+        worktree: { path: plan.path, name: plan.name, head: plan.commit, branch: plan.branch, missing: false, managed: true },
+        repoRoot: plan.repoRoot,
+        sourceRoot: plan.sourceRoot,
+        cwd: cwdFallback ? plan.path : mappedCwd,
+        cwdFallback,
+        copiedFiles,
+        sourceDirty: plan.sourceDirty,
+      };
     } catch (error) {
-      await this.discardWorktree(plan, branchCreated).catch(() => {});
+      const stopped =
+        signal?.aborted === true || (isError2(error) && error.code === ErrorCodes.WORKTREE_CANCELLED);
+      const coreErrorCode = coreWorktreeErrorCode(error);
+      const failedEvent: WorktreeSetupFinishedEvent = {
+        purpose: 'create',
+        outcome: stopped ? 'stopped' : 'failed',
+        duration_ms: Date.now() - startedAt,
+        ...(headMode !== undefined ? { head_mode: headMode } : {}),
+        ...(hasIncludeFile ? { has_include_file: true } : {}),
+        ...(stopped
+          ? {}
+          : {
+              failed_step: step,
+              failure_kind: isDiskFullErrorText(errorText(error)) ? 'disk_full' : 'create_failed',
+            }),
+        ...(coreErrorCode !== undefined ? { core_error_code: coreErrorCode } : {}),
+      };
+      this.telemetry.track2('worktree_setup_finished', failedEvent);
       throw error;
     }
-
-    const relativeCwd = relative(plan.sourceRoot, plan.cwd);
-    const mappedCwd = isOutsideRoot(relativeCwd) ? plan.path : join(plan.path, relativeCwd);
-    const cwdFallback = !(await this.isDirectory(mappedCwd));
-    return {
-      worktree: { path: plan.path, name: plan.name, head: plan.commit, branch: plan.branch, missing: false, managed: true },
-      repoRoot: plan.repoRoot,
-      sourceRoot: plan.sourceRoot,
-      cwd: cwdFallback ? plan.path : mappedCwd,
-      cwdFallback,
-      copiedFiles,
-      sourceDirty: plan.sourceDirty,
-    };
   }
 
   async inspectRemoval(input: InspectWorktreeRemovalInput): Promise<WorktreeRemovalCheck> {
@@ -207,7 +249,7 @@ export class WorktreeService implements IWorktreeService {
     return this.measureRemoval(repo, target, input);
   }
 
-  async remove(input: RemoveWorktreeInput): Promise<void> {
+  async remove(input: RemoveWorktreeInput): Promise<WorktreeRemovalCheck> {
     const repo = await this.readRepository(input.repoRoot, input.repoRoot);
     const target = await this.findLinkedEntry(repo, input.path);
     const check = await this.measureRemoval(repo, target, input);
@@ -253,6 +295,7 @@ export class WorktreeService implements IWorktreeService {
       );
       if (deleted.exitCode !== 0) throw gitFailed(`Could not delete branch ${check.branch}.`, deleted);
     }
+    return check;
   }
 
   private async planCreation(input: CreateWorktreeInput, signal: AbortSignal | undefined): Promise<CreationPlan> {
@@ -895,6 +938,14 @@ function isOutsideRoot(rel: string): boolean {
 
 function throwIfCancelled(signal: AbortSignal | undefined): void {
   if (signal?.aborted === true) throw cancelledError();
+}
+
+function errorText(error: unknown): string {
+  if (isError2(error)) {
+    const stderr = error.details?.['stderr'];
+    return typeof stderr === 'string' && stderr !== '' ? stderr : error.message;
+  }
+  return error instanceof Error ? error.message : String(error);
 }
 
 function cancelledError(): Error2 {

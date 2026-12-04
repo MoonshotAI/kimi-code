@@ -90,6 +90,12 @@ class FakeSessionMetadata implements ISessionMetadata {
     return Promise.resolve();
   }
 
+  updateSnapshot(snapshot: NonNullable<SessionMeta['snapshot']>): Promise<void> {
+    this.meta = { ...this.meta, snapshot };
+    this.emitter.fire({ changed: ['snapshot'] });
+    return Promise.resolve();
+  }
+
   async applyPromptMetadata(lastPrompt: string, title: string): Promise<boolean> {
     const applyTitle = this.meta.titleKind !== 'custom' && isUntitled(this.meta.title);
     const patch: SessionMetaPatch = applyTitle
@@ -97,6 +103,10 @@ class FakeSessionMetadata implements ISessionMetadata {
       : { lastPrompt };
     await this.update(patch);
     return applyTitle;
+  }
+
+  addVisibleClients(): Promise<undefined> {
+    return Promise.resolve(undefined);
   }
 
   setTitle(title: string): Promise<void> {
@@ -219,8 +229,6 @@ describe('SessionTitleService', () => {
   afterEach(async () => {
     disposables.dispose();
     vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
     await services.close();
     services.verify();
   });

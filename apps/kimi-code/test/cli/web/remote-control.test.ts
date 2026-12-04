@@ -1,15 +1,11 @@
 import chalk, { Chalk } from 'chalk';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   formatRemoteControlOutput,
   formatRemoteControlStatus,
 } from '#/cli/sub/web/remote-control';
 import { darkColors } from '#/tui/theme/colors';
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-});
 
 describe('Remote Control output', () => {
   const outputOptions = {

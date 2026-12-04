@@ -163,7 +163,6 @@ describe('progressive tool disclosure end-to-end', () => {
 
   afterEach(async () => {
     registration?.dispose();
-    vi.unstubAllEnvs();
     await ctx.dispose();
   });
 
@@ -294,15 +293,14 @@ describe('progressive tool disclosure end-to-end', () => {
         role: 'user',
         content: [{ type: 'text', text: 'use the server tool' }],
       });
-      const handle = loop.promptHandle(id)!;
       await waiting;
       expect(model.requests('main')).toHaveLength(0);
       loop.cancel({ promptId: id });
       ready.resolve();
       await agent.restorePersisted();
-      await handle.completion;
+      await loop.waitPrompt(id, 'settled');
 
-      expect(handle.state).toBe('cancelled');
+      expect(loop.promptSnapshot(id)?.state).toBe('cancelled');
       expect(model.requests('main')).toHaveLength(0);
     });
   });
@@ -844,6 +842,7 @@ describe('same-turn MCP tool replacement', () => {
     });
     const manager = new McpConnectionManager({ oauthService });
     const ctx = createTestAgent(mcpServices({ manager }));
+    if (deferred) ctx.expectResumeBreak('the authenticate tool result of a deferred MCP server gains a Wall time header only after a resume');
     const authenticate = 'mcp__srv__authenticate';
     const echo = 'mcp__srv__echo';
     try {
@@ -909,7 +908,6 @@ describe('same-turn MCP tool replacement', () => {
       await oauthService.shutdown();
       await server.close();
       vi.restoreAllMocks();
-      vi.unstubAllEnvs();
     }
   });
 });

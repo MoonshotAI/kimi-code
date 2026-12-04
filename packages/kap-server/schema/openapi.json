@@ -3976,6 +3976,30 @@
         ],
         "type": "object"
       },
+      "GetWorkspacesResponseItemClientKind": {
+        "enum": [
+          "desktop",
+          "desktop/rc",
+          "cli",
+          "cli/web",
+          "cli/rc",
+          "vscode",
+          "acp"
+        ],
+        "type": "string"
+      },
+      "GetWorkspacesResponseItemVisibility": {
+        "items": {
+          "enum": [
+            "desktop",
+            "cli",
+            "vscode",
+            "acp"
+          ],
+          "type": "string"
+        },
+        "type": "array"
+      },
       "GetWorkspacesTrustResponse": {
         "oneOf": [
           {
@@ -6330,6 +6354,9 @@
             },
             "type": "array"
           },
+          "client_kind": {
+            "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
+          },
           "created_at": {},
           "id": {
             "pattern": "^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
@@ -6356,6 +6383,9 @@
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/GetWorkspacesResponseItemVisibility"
           }
         },
         "required": [
@@ -6438,6 +6468,9 @@
             "type": "boolean"
           },
           "archived_at": {},
+          "client_kind": {
+            "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
+          },
           "created_at": {},
           "cwd": {
             "deprecated": true,
@@ -6519,6 +6552,9 @@
             "type": "string"
           },
           "updated_at": {},
+          "visibility": {
+            "$ref": "#/components/schemas/GetWorkspacesResponseItemVisibility"
+          },
           "workspace_id": {
             "pattern": "^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
             "type": "string"
@@ -11304,6 +11340,12 @@
                 "properties": {
                   "provider": {
                     "minLength": 1,
+                    "type": "string"
+                  },
+                  "reason": {
+                    "enum": [
+                      "revoked"
+                    ],
                     "type": "string"
                   }
                 },
@@ -22356,6 +22398,9 @@
                                 },
                                 "type": "array"
                               },
+                              "client_kind": {
+                                "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
+                              },
                               "created_at": {},
                               "host_id": {
                                 "type": "string"
@@ -22385,6 +22430,9 @@
                                 "maximum": 9007199254740991,
                                 "minimum": 0,
                                 "type": "integer"
+                              },
+                              "visibility": {
+                                "$ref": "#/components/schemas/GetWorkspacesResponseItemVisibility"
                               }
                             },
                             "required": [
@@ -23344,6 +23392,11 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "batch_count": {
+                    "maximum": 256,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
                   "delete_branch": {
                     "type": "boolean"
                   },

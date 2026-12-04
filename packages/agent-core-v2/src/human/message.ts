@@ -199,8 +199,7 @@ export function isVacuousContentPart(part: ContentPart): boolean {
     case 'video_url':
       return false;
     default: {
-      const exhaustive: never = part;
-      void exhaustive;
+      const _exhaustive: never = part;
       return false;
     }
   }
@@ -360,6 +359,37 @@ export function fromCorePart(part: CoreStreamedMessagePart): StreamedMessagePart
     case 'tool_call_part':
       return { ...part };
   }
+}
+
+export interface SourceMediaPart {
+  readonly type: 'image_url' | 'audio_url' | 'video_url';
+  readonly source:
+    | { readonly kind: 'url'; readonly url: string }
+    | { readonly kind: 'inline' | 'file' | 'store' };
+}
+
+export function isCoreMediaPart(part: unknown): part is SourceMediaPart {
+  if (typeof part !== 'object' || part === null || !('type' in part) || !('source' in part)) {
+    return false;
+  }
+  if (part.type !== 'image_url' && part.type !== 'audio_url' && part.type !== 'video_url') {
+    return false;
+  }
+  const source = part.source;
+  if (typeof source !== 'object' || source === null || !('kind' in source)) return false;
+  return (
+    source.kind === 'url' ||
+    source.kind === 'inline' ||
+    source.kind === 'file' ||
+    source.kind === 'store'
+  );
+}
+
+export function fromCoreToolOutput(output: unknown): unknown {
+  if (!Array.isArray(output)) return output;
+  return (output as unknown[]).map((part) =>
+    isCoreMediaPart(part) ? fromCorePart(part as unknown as CoreContentPart) : part,
+  );
 }
 
 export function fromCoreMessage(message: CoreMessage): Message {

@@ -46,7 +46,6 @@ const require = createRequire(import.meta.url);
 const configPath = require.resolve('../../../electron-builder.config.cjs');
 
 afterEach(() => {
-  vi.unstubAllEnvs();
   vi.clearAllMocks();
   vi.restoreAllMocks();
   vi.resetModules();

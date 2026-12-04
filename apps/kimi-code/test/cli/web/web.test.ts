@@ -325,10 +325,6 @@ describe('ready banner reflects the bind class', () => {
 });
 
 describe('`kimi web` allowed hosts', () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
   it('prints aligned Allowed URLs with #token= for concrete --allowed-host entries when auth is enabled', async () => {
     const { handleWebCommand } = await import('#/cli/sub/web/run');
     const { runner, calls } = makeRunner('http://127.0.0.1:58628');
@@ -488,7 +484,6 @@ describe('`kimi web` allowed hosts', () => {
 
 describe('`kimi web` opens the browser', () => {
   afterEach(() => {
-    vi.unstubAllEnvs();
     resetCapabilitiesCache();
   });
 
@@ -759,10 +754,6 @@ describe('`kimi web` opens the browser', () => {
 });
 
 describe('kimi rc', () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
   it('registers `rc` with the `remote` alias and the web server options, without a --remote-control flag', () => {
     const program = makeProgram();
     const rc = program.commands.find((c) => c.name() === 'rc');

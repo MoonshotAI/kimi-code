@@ -101,7 +101,6 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLElement.prototype, 'animate');
   Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations');
   HTMLElement.prototype.getClientRects = origGetClientRects;
-  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });

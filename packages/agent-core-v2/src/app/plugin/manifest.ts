@@ -2,7 +2,7 @@ import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 
-import { HookDefSchema, type HookDefConfig } from '#/features/externalHooks/configSection';
+import { HookDefSchema, type HookDefConfig } from '#/features/externalHooks/hookConfig';
 import { McpServerConfigSchema, type McpServerConfig } from '#/mcpCore/config-schema';
 
 import {

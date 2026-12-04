@@ -7,7 +7,7 @@ import TurnFeedbackPopover from './TurnFeedbackPopover.vue';
 
 const props = defineProps<{ target: TurnFeedbackTarget | undefined }>();
 const { t } = useI18n();
-const feedback = inject(DesktopFeedbackKey);
+const feedback = inject(DesktopFeedbackKey, undefined);
 const downButton = ref<InstanceType<typeof IconButton>>();
 const popoverId = useId();
 const state = computed(() => feedback?.state(props.target));

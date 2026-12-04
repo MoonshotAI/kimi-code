@@ -42,6 +42,7 @@ export type InspectWorktreesResponse = z.infer<typeof inspectWorktreesResponseSc
 export const removeWorktreeRequestSchema = z.object({
   path: z.string().min(1),
   delete_branch: z.boolean().optional(),
+  batch_count: z.number().int().min(1).max(256).optional(),
 });
 export type RemoveWorktreeRequest = z.infer<typeof removeWorktreeRequestSchema>;
 

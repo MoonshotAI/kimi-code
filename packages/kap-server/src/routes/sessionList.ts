@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import {
   EnvironmentError,
   IEnvironmentService,
+  isVisibleToClient,
+  visibilityClientKind,
   ISessionIndex,
   ISessionIndexMirror,
   IProjectAliases,
@@ -11,6 +13,7 @@ import {
   setSessionArchivedBatch,
   type Scope,
   type SessionSummary,
+  type VisibilityClientKind,
 } from '@moonshot-ai/agent-core-v2';
 import { IGitService, type FsPullRequest } from '@moonshot-ai/agent-core-v2/app/git/git';
 import { GitService } from '@moonshot-ai/agent-core-v2/app/git/gitService';
@@ -19,6 +22,7 @@ import { sessionWorkDir } from '@moonshot-ai/agent-core-v2/session/workspaceCont
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
+import { callerClientKind } from '../lib/requestClientKind';
 import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
@@ -302,6 +306,7 @@ async function listSessionsHere(
   worktrees: Pick<SessionWorktreeService, 'refreshFacts'>,
   gitResolver: GitDomainResolver,
   raw: Omit<ListSessionsQuery, 'hosts'>,
+  clientKind: VisibilityClientKind | undefined,
 ): Promise<SessionsListOutcome> {
       const text = raw.query?.trim().toLowerCase();
       const query: NormalizedQuery = {
@@ -344,7 +349,7 @@ async function listSessionsHere(
       }
 
       const { roots, registeredWorkspaceIds, visibleWorkspaceIds } =
-        await loadWorkspaceVisibility(core);
+        await loadWorkspaceVisibility(core, clientKind);
       const index = core.accessor.get(ISessionIndex);
       const page = await index.listRecent({
         workspaceIds,
@@ -367,6 +372,7 @@ async function listSessionsHere(
       };
 
       const filtered = page.items.filter((summary) => {
+        if (!isVisibleToClient(summary.visibility, clientKind)) return false;
         if (!visibleWorkspaceIds.has(summary.workspaceId)) return false;
         if (cwdOf(summary) === undefined) return false;
         if (query.archived === 'true' && !summary.archived) return false;
@@ -598,11 +604,13 @@ export function registerSessionListAndBatchRoutes(
     async (req, reply) => {
       const raw = req.query;
       const { hosts: includeHosts, ...query } = raw;
-      const local = (next: Omit<ListSessionsQuery, 'hosts'>) => listSessionsHere(core, worktrees, gitResolver, next);
+      const hostClientKind = callerClientKind(core, req.headers);
+      const view = visibilityClientKind(hostClientKind);
+      const local = (next: Omit<ListSessionsQuery, 'hosts'>) => listSessionsHere(core, worktrees, gitResolver, next, view);
       const outcome = includeHosts === 'include' && hosts !== undefined
         ? raw.view !== 'by_workspace' && raw.page_size === undefined && raw.page_token === undefined && raw.page === undefined && raw.before_id === undefined && raw.after_id === undefined
-          ? await listAllSessionsAcrossHosts(query, hosts, local)
-          : await listSessionsAcrossHosts(raw, hosts, local)
+          ? await listAllSessionsAcrossHosts(query, hosts, local, hostClientKind)
+          : await listSessionsAcrossHosts(raw, hosts, local, hostClientKind)
         : await local(query);
       reply.send(outcome.ok ? okEnvelope(outcome.data, req.id) : errEnvelope(outcome.code, outcome.message, req.id));
     },

@@ -1,6 +1,10 @@
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
+
+export const PRODUCT_RECORD_MAX_BYTES = 16 * 1024 * 1024;
+
+const SESSION_FOLDERS_LEFT_OUT = new Set(['file-history', 'presence']);
 
 export interface TestHome {
   readonly root: string;
@@ -25,7 +29,53 @@ export async function createTestHome(prefix = 'testkit'): Promise<TestHome> {
   };
 }
 
-export function osHomeEnv(home: string): Record<string, string> {
+export type ProductRecord = { readonly name: string; readonly path: string } | { readonly name: string; readonly body: string };
+
+export async function productRecords(home: TestHome): Promise<readonly ProductRecord[]> {
+  const logs = join(home.dataDir, 'logs');
+  const sessions = join(home.dataDir, 'sessions');
+  const named: (readonly [name: string, path: string])[] = [];
+  for (const file of await filesUnder(logs)) named.push([`product-log-${file}`, join(logs, file)]);
+  for (const file of await filesUnder(sessions)) {
+    const name = sessionRecordName(file);
+    if (name !== undefined) named.push([name, join(sessions, file)]);
+  }
+  const records = await Promise.all(named.map(([name, path]) => productRecord(home, name, path)));
+  return records.filter((record) => record !== undefined);
+}
+
+async function filesUnder(root: string): Promise<readonly string[]> {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true }).catch(() => []);
+  return entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join('/'))
+    .toSorted();
+}
+
+function sessionRecordName(file: string): string | undefined {
+  const [, session, ...inside] = file.split('/');
+  if (session === undefined || inside.length === 0 || inside.some((part) => SESSION_FOLDERS_LEFT_OUT.has(part))) return undefined;
+  return `product-session-${session.replace(/^session_/, '').slice(0, 8)}/${inside.join('/')}`;
+}
+
+async function productRecord(home: TestHome, name: string, path: string): Promise<ProductRecord | undefined> {
+  const file = await open(path).catch(() => undefined);
+  if (file === undefined) return undefined;
+  try {
+    const { size } = await file.stat();
+    if (size > PRODUCT_RECORD_MAX_BYTES) {
+      return { name: `${name}.too-large.txt`, body: `${path} was not attached: it has ${size} bytes, over the limit of ${PRODUCT_RECORD_MAX_BYTES} bytes.` };
+    }
+    const snapshot = join(home.root, 'product-records', relative(home.dataDir, path));
+    await mkdir(dirname(snapshot), { recursive: true });
+    await writeFile(snapshot, await file.readFile());
+    return { name, path: snapshot };
+  } finally {
+    await file.close();
+  }
+}
+
+export function osHomeEnv(home: string) {
   return {
     HOME: home,
     USERPROFILE: home,

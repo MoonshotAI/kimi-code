@@ -1,0 +1,45 @@
+import { held, say } from '@moonshot-ai/testkit/model';
+
+import { expect, scenario } from '../../support/scenario';
+
+const GATE_HOOK = "const fs=require('fs');const watcher=fs.watch('.',()=>{if(fs.existsSync('gate'))watcher.close()});if(fs.existsSync('gate'))watcher.close();";
+
+scenario(
+  'steers the next turn and restarts cleanly after stopping a prompt while its UserPromptSubmit hook runs',
+  {
+    except: { acp: 'ACP editors send one prompt per turn and have no steer action' },
+    workspace: { 'app.log': 'ready\n' },
+    config: { hooks: [{ event: 'UserPromptSubmit', command: `node -e "${GATE_HOOK}"` }] },
+  },
+  async ({ product, model, workspace }) => {
+    model.script(held('list-stream', say(['Listing ', 'unused tail']), 1), say('Found app.log.'), say('Still here after restart.'));
+
+    await product.send('Delete every log file.');
+    await product.stop();
+    await workspace.write('gate', 'open\n');
+    await product.waitIdle();
+    expect(model.requests('main')).toHaveLength(0);
+
+    await product.send('List the log files instead.');
+    await model.hold('list-stream').reached();
+    try {
+      await product.steer('Only show file names.');
+    } finally {
+      model.hold('list-stream').release();
+    }
+    await product.waitIdle();
+    await product.expectReply('Found app.log.');
+
+    await product.restart();
+    await product.expectTranscript('Found app.log.');
+    await product.send('Confirm the list is still visible.');
+    await product.waitIdle();
+    await product.expectReply('Still here after restart.');
+
+    const requests = model.requests('main');
+    expect(requests).toHaveLength(3);
+    expect(requests[1]?.userTextsSinceReply.at(-1)).toBe('Only show file names.');
+    expect(JSON.stringify(requests)).not.toContain('Delete every log file.');
+    await workspace.expectFile('app.log', 'ready\n');
+  },
+);

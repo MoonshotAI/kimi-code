@@ -167,8 +167,8 @@ describe('Agent resume', () => {
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Fresh prompt after resume' }] });
       await ctx.untilTurnEnd();
 
-      expect(findRpcEvent(ctx.allEvents, 'turn.started')?.args).toMatchObject({ turnId: 1 });
-      expect(findRpcEvent(ctx.allEvents, 'turn.ended')?.args).toMatchObject({
+      expect(findWireEvent(ctx.allEvents, 'turn.prompt')?.args).toMatchObject({ turnId: 1 });
+      expect(findWireEvent(ctx.allEvents, 'turn.ended')?.args).toMatchObject({
         turnId: 1,
         reason: 'completed',
       });
@@ -310,10 +310,10 @@ describe('Agent resume', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Fresh prompt after resume' }] });
     await ctx.untilTurnEnd();
 
-    expect(findRpcEvent(ctx.allEvents, 'turn.started')?.args).toMatchObject({
+    expect(findWireEvent(ctx.allEvents, 'turn.prompt')?.args).toMatchObject({
       turnId: 1,
     });
-    expect(findRpcEvent(ctx.allEvents, 'turn.ended')?.args).toMatchObject({
+    expect(findWireEvent(ctx.allEvents, 'turn.ended')?.args).toMatchObject({
       turnId: 1,
       reason: 'completed',
     });
@@ -343,8 +343,8 @@ describe('Agent resume', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Fresh prompt' }] });
     await ctx.untilTurnEnd();
 
-    expect(findRpcEvent(ctx.allEvents, 'turn.started')?.args).toMatchObject({ turnId: 2 });
-    expect(findRpcEvent(ctx.allEvents, 'turn.ended')?.args).toMatchObject({
+    expect(findWireEvent(ctx.allEvents, 'turn.prompt')?.args).toMatchObject({ turnId: 2 });
+    expect(findWireEvent(ctx.allEvents, 'turn.ended')?.args).toMatchObject({
       turnId: 2,
       reason: 'completed',
     });
@@ -362,8 +362,8 @@ describe('Agent resume', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Fresh prompt after goal' }] });
     await ctx.untilTurnEnd();
 
-    expect(findRpcEvent(ctx.allEvents, 'turn.started')?.args).toMatchObject({ turnId: 3 });
-    expect(findRpcEvent(ctx.allEvents, 'turn.ended')?.args).toMatchObject({
+    expect(findWireEvent(ctx.allEvents, 'turn.prompt')?.args).toMatchObject({ turnId: 3 });
+    expect(findWireEvent(ctx.allEvents, 'turn.ended')?.args).toMatchObject({
       turnId: 3,
       reason: 'completed',
     });
@@ -389,8 +389,8 @@ describe('Agent resume', () => {
     await ctx2.rpc.prompt({ input: [{ type: 'text', text: 'Prompt in cycle 2' }] });
     await ctx2.untilTurnEnd();
 
-    expect(findRpcEvent(ctx2.allEvents, 'turn.started')?.args).toMatchObject({ turnId: 3 });
-    expect(findRpcEvent(ctx2.allEvents, 'turn.ended')?.args).toMatchObject({
+    expect(findWireEvent(ctx2.allEvents, 'turn.prompt')?.args).toMatchObject({ turnId: 3 });
+    expect(findWireEvent(ctx2.allEvents, 'turn.ended')?.args).toMatchObject({
       turnId: 3,
       reason: 'completed',
     });
@@ -471,7 +471,7 @@ describe('Agent resume', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Fresh prompt' }] });
     await ctx.untilTurnEnd();
 
-    expect(findRpcEvent(ctx.allEvents, 'turn.started')?.args).toMatchObject({ turnId: 2 });
+    expect(findWireEvent(ctx.allEvents, 'turn.prompt')?.args).toMatchObject({ turnId: 2 });
   });
 
   it('projects restored pending tool results before later user messages', async () => {
@@ -1273,7 +1273,7 @@ describe('the first request after a resume', () => {
     await agent.untilTurnEnd();
 
     expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('Wrote 8 bytes to out.txt');
-    await agent.expectResumeSendsTheSameHistory();
+    await agent.expectResumeMatches();
   });
 
   testWithShapes('keeps a parallel batch in the order the model sent it when one of its calls is denied', async ({ agent, model }) => {
@@ -1294,7 +1294,7 @@ describe('the first request after a resume', () => {
     await agent.untilTurnEnd();
 
     expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('was denied by permission rule');
-    await agent.expectResumeSendsTheSameHistory();
+    await agent.expectResumeMatches();
   });
 
   testWithShapes('carries every combination of output, note, error and wall time exactly as the live session sent it', async ({ agent, model }) => {
@@ -1313,7 +1313,7 @@ describe('the first request after a resume', () => {
     await agent.untilTurnEnd();
 
     expect(model.requests('main').at(-1)?.view.messages.filter((message) => message.role === 'tool')).toHaveLength(shapes.length * 2);
-    await agent.expectResumeSendsTheSameHistory();
+    await agent.expectResumeMatches();
   });
 
   testWithShapes('keeps every combination of tool result on the prefix when the resumed session compacts', async ({ agent, model }) => {
@@ -1737,6 +1737,13 @@ function goalContinuationResumeHistory(): WireRecord[] {
   ];
 }
 
+
+function findWireEvent(
+  ctxEvents: readonly { type: string; event: string; args: unknown }[],
+  event: string,
+) {
+  return ctxEvents.find((entry) => entry.type === '[wire]' && entry.event === event);
+}
 
 function findRpcEvent(
   ctxEvents: readonly { type: string; event: string; args: unknown }[],

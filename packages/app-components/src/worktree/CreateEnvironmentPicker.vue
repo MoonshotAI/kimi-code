@@ -2,7 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { NewSessionEnvironment } from '@moonshot-ai/app-core/lib';
-import { toastWithManage, useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
+import { toastWithManage, useIsMobile, useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
+import { track } from '@moonshot-ai/app-client/contracts';
 import { formatWorktreeSize } from '@moonshot-ai/app-client/lib';
 import { worktreesStore } from '@moonshot-ai/app-client/stores';
 import { Icon, MenuItem, Spinner, menuNavigationIndex } from '@moonshot-ai/app-ui';
@@ -23,6 +24,7 @@ interface EnvironmentOption {
 
 const { t } = useI18n();
 const store = useNewSessionEnvironment();
+const isMobile = useIsMobile();
 
 const view = computed(() => store.view(props.workspaceId));
 
@@ -73,43 +75,65 @@ watch(open, async (isOpen) => {
 
 let stopAwaitingDiskUsage: (() => void) | null = null;
 
+function stopDiskUsageReminder(): void {
+  stopAwaitingDiskUsage?.();
+  stopAwaitingDiskUsage = null;
+}
+
 function awaitDiskUsage(): void {
+  if (isMobile.value) return;
   if (stopAwaitingDiskUsage !== null || worktreesStore().totalSizeBytes !== undefined) return;
   stopAwaitingDiskUsage = watch(
     () => worktreesStore().totalSizeBytes,
     (total) => {
       if (total === undefined) return;
-      stopAwaitingDiskUsage?.();
-      stopAwaitingDiskUsage = null;
+      stopDiskUsageReminder();
       if (store.preferred === 'worktree') void remindDiskUsage();
     },
   );
 }
 
-onBeforeUnmount(() => stopAwaitingDiskUsage?.());
+watch(isMobile, (mobile) => {
+  if (mobile) stopDiskUsageReminder();
+});
+
+onBeforeUnmount(() => stopDiskUsageReminder());
 
 async function remindDiskUsage(): Promise<void> {
+  if (isMobile.value) return;
   let bytes: number | null = null;
   try {
     bytes = await worktreesStore().checkDiskUsageReminder();
   } catch {
     return;
   }
+  if (isMobile.value) return;
   if (bytes === null) {
     awaitDiskUsage();
     return;
   }
-  stopAwaitingDiskUsage?.();
-  stopAwaitingDiskUsage = null;
+  stopDiskUsageReminder();
   worktreesStore().markDiskUsageReminded();
   toastWithManage(t('worktreeCreate.disk.reminder', { size: formatWorktreeSize(bytes) }), { replace: false });
 }
 
 function select(option: EnvironmentOption): void {
+  if (option.id === 'worktree') {
+    track('worktree_entry_selected', {
+      source: 'new_session_picker',
+      available: !option.disabled && !option.loading,
+    });
+  }
   if (option.disabled) return;
   store.selectEnvironment(option.id);
   picker.value?.close({ focusTrigger: true });
   if (option.id === 'worktree') void remindDiskUsage();
+}
+
+function onOptionPointerCapture(option: EnvironmentOption): void {
+  if (option.id === 'worktree' && option.disabled) {
+    track('worktree_entry_selected', { source: 'new_session_picker', available: false });
+  }
 }
 
 function hover(option: EnvironmentOption, index: number): void {
@@ -151,27 +175,32 @@ function onPanelKeydown(event: KeyboardEvent): void {
       <Icon class="wce-chip-icon" :name="current.icon" size="md" />
       <span class="wce-chip-name">{{ current.label }}</span>
     </template>
-    <MenuItem
+    <div
       v-for="(option, index) in options"
       :key="option.id"
-      :id="`${rowId}-${index}`"
-      class="wce-row"
-      role="menuitemradio"
-      tabindex="-1"
-      :selected="option.id === current.id"
-      :active="index === activeIndex"
-      :disabled="option.disabled"
-      :data-option="option.id"
-      @mousemove="hover(option, index)"
-      @click.stop="select(option)"
+      role="none"
+      @pointerdown.capture="onOptionPointerCapture(option)"
     >
-      <template #icon><Icon :name="option.icon" size="md" /></template>
-      <span class="wce-row-text">
-        <span class="wce-row-label">{{ option.label }}</span>
-        <span class="wce-row-desc">{{ option.description }}</span>
-      </span>
-      <Spinner v-if="option.loading" class="wce-row-spinner" size="sm" :label="t('worktreeCreate.environment.checking')" />
-    </MenuItem>
+      <MenuItem
+        :id="`${rowId}-${index}`"
+        class="wce-row"
+        role="menuitemradio"
+        tabindex="-1"
+        :selected="option.id === current.id"
+        :active="!isMobile && index === activeIndex"
+        :disabled="option.disabled"
+        :data-option="option.id"
+        @mousemove="hover(option, index)"
+        @click.stop="select(option)"
+      >
+        <template #icon><Icon :name="option.icon" size="md" /></template>
+        <span class="wce-row-text">
+          <span class="wce-row-label">{{ option.label }}</span>
+          <span class="wce-row-desc">{{ option.description }}</span>
+        </span>
+        <Spinner v-if="option.loading" class="wce-row-spinner" size="sm" :label="t('worktreeCreate.environment.checking')" />
+      </MenuItem>
+    </div>
   </CreatePicker>
 </template>
 
@@ -217,5 +246,31 @@ function onPanelKeydown(event: KeyboardEvent): void {
   flex: none;
   margin-top: calc((var(--text-base) * var(--leading-normal) - var(--p-ic-sm)) / 2);
   margin-left: var(--space-3);
+}
+:global(.cp-sheet.wce-panel) {
+  gap: var(--space-1);
+}
+:global(.cp-sheet.wce-panel .wce-row.ui-menu-item) {
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 52px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg);
+}
+:global(.cp-sheet.wce-panel .wce-row.ui-menu-item:active:not(:disabled)) {
+  background: var(--color-hover);
+}
+:global(.cp-sheet.wce-panel .wce-row > svg) {
+  margin-top: 0;
+}
+:global(.cp-sheet.wce-panel .wce-row-label) {
+  font-size: var(--text-base);
+}
+:global(.cp-sheet.wce-panel .wce-row-desc) {
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+:global(.cp-sheet.wce-panel .wce-row-spinner) {
+  margin-top: 0;
 }
 </style>

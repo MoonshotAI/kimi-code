@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk';
+import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { validateOptions } from '#/cli/options';
 import type { CLIOptions } from '#/cli/options';
@@ -57,6 +57,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('@moonshot-ai/kimi-telemetry', () => ({
   installCrashHandlers: mocks.installCrashHandlers,
+  flushTelemetry: vi.fn(async () => {}),
   track: mocks.track,
   setTelemetryContext: mocks.setTelemetryContext,
   withTelemetryContext: mocks.withTelemetryContext,
@@ -66,6 +67,19 @@ vi.mock('@moonshot-ai/kimi-telemetry', () => ({
 vi.mock('@moonshot-ai/kimi-code-sdk', async () => {
   const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-sdk')>(
     '@moonshot-ai/kimi-code-sdk',
+  );
+  return {
+    ...actual,
+    createKimiHarness: (...args: unknown[]) => {
+      mocks.createKimiHarness(...args);
+      return mocks.harness;
+    },
+  };
+});
+
+vi.mock('@moonshot-ai/kimi-code-sdk/lite', async () => {
+  const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-sdk/lite')>(
+    '@moonshot-ai/kimi-code-sdk/lite',
   );
   class MockKimiHarness {
     readonly homeDir = mocks.harness.homeDir;
@@ -80,10 +94,6 @@ vi.mock('@moonshot-ai/kimi-code-sdk', async () => {
   }
   return {
     ...actual,
-    createKimiHarness: (...args: unknown[]) => {
-      mocks.createKimiHarness(...args);
-      return mocks.harness;
-    },
     flushDiagnosticLogs: mocks.flushDiagnosticLogs,
     KimiHarness: MockKimiHarness,
     log: mocks.log,
@@ -490,6 +500,7 @@ describe('main entry command handling', () => {
         track: mocks.track,
         withContext: mocks.withTelemetryContext,
         setContext: mocks.setTelemetryContext,
+        flush: expect.any(Function),
       },
     }));
     expect(mocks.harness.ensureConfigFile).toHaveBeenCalledTimes(1);

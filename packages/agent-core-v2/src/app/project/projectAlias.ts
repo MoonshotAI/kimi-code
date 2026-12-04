@@ -1,4 +1,5 @@
 import { encodeWorkDirKey, isWorkDirKey, sameDir, workspaceRootKey } from '#/_base/utils/workdir-slug';
+import { parseClientKind, parseVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 import type { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import type { IFileSystemStorageService } from '#/persistence/interface/storage';
 
@@ -20,6 +21,8 @@ export interface SessionIndexLine {
   readonly sessionDir: string;
   readonly workDir: string;
   readonly projectRoot?: string;
+  readonly clientKind?: ClientKind;
+  readonly visibility?: readonly VisibilityClientKind[];
 }
 
 export function sessionIndexLine(session: Omit<SessionIndexLine, 'projectRoot'>, projectRoot: string): SessionIndexLine {
@@ -236,11 +239,15 @@ export function parseSessionIndexLine(line: string): SessionIndexLine | undefine
     ) {
       return undefined;
     }
+    const clientKind = parseClientKind((entry as Record<string, unknown>)['clientKind']);
+    const visibility = parseVisibility((entry as Record<string, unknown>)['visibility']);
     return {
       sessionId: entry.sessionId,
       sessionDir: entry.sessionDir,
       workDir: entry.workDir,
       ...(typeof entry.projectRoot === 'string' ? { projectRoot: entry.projectRoot } : {}),
+      clientKind,
+      visibility,
     };
   } catch {
     return undefined;

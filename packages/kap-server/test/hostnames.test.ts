@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import Fastify, { type FastifyInstance } from 'fastify';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createInstanceRegistry } from '../src/instanceRegistry';
 import {
@@ -304,18 +304,12 @@ describe('startServer allowedHosts — env + option merge', () => {
   const ENV_KEY = 'KIMI_CODE_ALLOWED_HOSTS';
   let server: RunningServer | undefined;
   let home: string | undefined;
-  let prevEnv: string | undefined;
 
   beforeEach(() => {
-    prevEnv = process.env[ENV_KEY];
+    vi.stubEnv(ENV_KEY, undefined);
   });
 
   afterEach(async () => {
-    if (prevEnv === undefined) {
-      delete process.env[ENV_KEY];
-    } else {
-      process.env[ENV_KEY] = prevEnv;
-    }
     if (server !== undefined) {
       await server.close();
       server = undefined;
@@ -327,7 +321,7 @@ describe('startServer allowedHosts — env + option merge', () => {
   });
 
   it('appends opts.allowedHosts to KIMI_CODE_ALLOWED_HOSTS instead of replacing it', async () => {
-    process.env[ENV_KEY] = 'env-only.example.com';
+    vi.stubEnv(ENV_KEY, 'env-only.example.com');
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-host-merge-'));
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
@@ -368,7 +362,7 @@ describe('startServer allowedHosts — env + option merge', () => {
     ).rejects.toThrow(/Invalid allowed host "dev\.example\.com\.\.": repeated trailing dots/);
     expect(existsSync(join(home, 'server'))).toBe(false);
 
-    process.env[ENV_KEY] = 'env.example.com..';
+    vi.stubEnv(ENV_KEY, 'env.example.com..');
     await expect(
       startServer({
         hostIdentity: TEST_HOST_IDENTITY,
@@ -385,7 +379,7 @@ describe('startServer allowedHosts — env + option merge', () => {
   });
 
   it('accepts normalized banner URLs for unbracketed IPv6 and mixed-case trailing-dot hosts', async () => {
-    process.env[ENV_KEY] = 'Env.Example.com.';
+    vi.stubEnv(ENV_KEY, 'Env.Example.com.');
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-host-canonical-'));
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,

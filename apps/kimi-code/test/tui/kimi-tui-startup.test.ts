@@ -14,7 +14,7 @@ import {
   type ManagedWorkspace,
   type WorktreeListing,
   type WorktreeRemovalCheck,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import { fetchOpenPlatformModels } from '@moonshot-ai/kimi-code-oauth';
 import type { MigrationPlan } from '@moonshot-ai/migration-legacy';
 import type { Component, Focusable, ProgramStatus } from '@moonshot-ai/pi-tui';
@@ -2459,7 +2459,7 @@ describe('KimiTUI startup', () => {
     });
     expect(resumeSession).not.toHaveBeenCalled();
     expect(driver.state.activeDialog).toBeNull();
-    const transcript = driver.state.transcriptContainer.render(160).join('\n');
+    const transcript = driver.state.transcriptContainer.render(160 + expectedResumeCmd.length).join('\n');
     expect(transcript).toContain('Current session is in a different working directory.');
     expect(transcript).toContain(`To resume, run: ${expectedResumeCmd}`);
     expect(transcript).toContain('Command copied to clipboard');
@@ -2498,7 +2498,7 @@ describe('KimiTUI startup', () => {
       expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResumeCmd);
     });
     expect(resumeSession).not.toHaveBeenCalled();
-    const transcript = driver.state.transcriptContainer.render(160).join('\n');
+    const transcript = driver.state.transcriptContainer.render(160 + expectedResumeCmd.length).join('\n');
     expect(transcript).toContain(`To resume, run: ${expectedResumeCmd}`);
   });
 
@@ -3098,7 +3098,6 @@ describe('KimiTUI startup', () => {
     vi.stubEnv('TMUX', '');
     tuiModePromptState.settled = false;
     onTestFinished(() => {
-      vi.unstubAllEnvs();
       tuiModePromptState.settled = true;
     });
   }
@@ -4073,7 +4072,6 @@ describe('KimiTUI startup', () => {
       availableModels: {},
       availableProviders: {},
     });
-    expect(harness.track).toHaveBeenCalledWith('logout', { provider: 'managed:kimi-code' });
   });
 
   it('clears the config-derived model when logging out without an active session', async () => {
@@ -4165,7 +4163,7 @@ describe('KimiTUI startup', () => {
       sessionId: 'ses-1',
       model: 'k2',
     });
-    expect(harness.track).toHaveBeenCalledWith('logout', { provider: 'openai' });
+    expect(harness.track).toHaveBeenCalledWith('logout', { provider: 'openai', trigger: 'user' });
   });
 
   it('clears managed workspace state when logging out managed OAuth while another provider is active', async () => {
@@ -5002,23 +5000,15 @@ describe('survey telemetry gate wiring', () => {
 
   it('treats the runtime config opt-out as telemetry-disabled', () => {
     vi.stubEnv('KIMI_DISABLE_TELEMETRY', '');
-    try {
-      expect(
-        surveyGateTelemetryDisabled({ ...makeStartupInput(), telemetryDisabled: true }),
-      ).toBe(true);
-      expect(surveyGateTelemetryDisabled(makeStartupInput())).toBe(false);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    expect(
+      surveyGateTelemetryDisabled({ ...makeStartupInput(), telemetryDisabled: true }),
+    ).toBe(true);
+    expect(surveyGateTelemetryDisabled(makeStartupInput())).toBe(false);
   });
 
   it('treats the env kill switch as telemetry-disabled', () => {
     vi.stubEnv('KIMI_DISABLE_TELEMETRY', '1');
-    try {
-      expect(surveyGateTelemetryDisabled(makeStartupInput())).toBe(true);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    expect(surveyGateTelemetryDisabled(makeStartupInput())).toBe(true);
   });
 });
 
@@ -5422,9 +5412,6 @@ describe('KimiTUI work location', () => {
 
   it('reloads input history when switching working directories', async () => {
     vi.stubEnv('KIMI_CODE_HOME', tempDir('kimi-location-home-'));
-    onTestFinished(() => {
-      vi.unstubAllEnvs();
-    });
     const projectA = tempDir('kimi-location-a-');
     const projectB = tempDir('kimi-location-b-');
     await appendInputHistory(getInputHistoryFile(projectA), { content: 'typed in A' });
