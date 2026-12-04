@@ -14,6 +14,7 @@
 | `quit-during-turn-keeps-the-prompt` | 模型回答到一半时用户退出，重开后提示还在；下一条消息里它只出现一次 | #5512 | 契约：被打断的提示只发一次 |
 | `compact-builds-the-next-turn-from-the-summary` | 手动压缩后重启，下一回合从摘要开始，不再带压缩前的回复 | #5423，迁自 P0 journey | 契约 |
 | `compact-after-an-mcp-server-added-a-tool` | MCP 服务刚加了工具时手动压缩不失败，下一回合从摘要开始；新工具只提醒一次 | #5582；守 #4822（老会话手动压缩必然失败，摘要被丢）、#5454 | 契约：压缩成功、提醒恰好一次。和 `cache/mcp-tool-change-keeps-the-tool-list` 分工：那边查缓存前缀，这里查压缩没被取消 |
+| `side-question-stays-out-of-the-conversation` | 用 `/btw` 问的旁路问题按到目前为止的对话回答；问题和回答不进主对话，之后的主请求里没有它们，重启后也是 | #5981，迁自旧 Desktop journey `agents-side-chat-compaction`（E29）；守 App #1108、#1086 | 契约：旁路问答不进主对话和之后的主请求；旁路请求带着主对话的历史和 side-channel 提醒。ACP 排除：没有旁路问题 |
 | `undo-puts-the-prompt-back` | 撤销把提示退回输入框，下一次请求不带被撤销的回合 | #5530 | 契约：被撤销的回复不进下一次请求。撤销不回滚文件是现状，产品加了回滚就改。缓存断点声明的规矩见 `tests/e2e/AGENTS.md`。ACP 排除是协议如此 |
 | `undo-a-blocked-prompt-and-resubmit` | 提示被 `UserPromptSubmit` hook 拦截后撤销该提示：不报 `session.busy`，提示退回输入框，原样重发正常完成 | #5831（守 #5241 / #5518） | 契约：被拦截回合可以撤销；拦截提醒属于该被拦截回合，随撤销一起移除。ACP 排除是协议无撤销；TUI 排除是驱动缺口：`turnOver()` 认不出无模型回复的 hook 拦截回合 |
 | `recalls-earlier-prompts-after-restart` | 上键按从新到旧调回之前的提示，重启后也能 | #5530 | 契约：顺序从新到旧。只在 Desktop、Web 上跑：TUI 的历史里记着重启用的 `/exit`（现状），由驱动自测覆盖；ACP 的输入归编辑器 |

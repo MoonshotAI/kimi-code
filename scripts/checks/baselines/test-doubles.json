@@ -2,7 +2,6 @@
   "desktop-stub-model": {
     "apps/desktop/e2e/agent-confirm.spec.ts": 1,
     "apps/desktop/e2e/agents-goal.spec.ts": 2,
-    "apps/desktop/e2e/agents-side-chat-compaction.spec.ts": 2,
     "apps/desktop/e2e/agents-subagents.spec.ts": 2,
     "apps/desktop/e2e/agents-tasks-todos.spec.ts": 2,
     "apps/desktop/e2e/approval-plan-review.spec.ts": 2,
