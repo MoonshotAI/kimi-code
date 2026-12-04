@@ -465,7 +465,9 @@ export class WorktreeInventory {
       this.repoStamp(ref.controlDir),
       this.sourceMarkerStamp(ref.listDir),
     ]);
-    if (cached.stamp !== stamp || ref.sourceStamp !== sourceStamp) return undefined;
+    if (cached.stamp !== stamp || ref.sourceStamp !== sourceStamp || !sameDir(cached.listing.repoRoot, ref.key)) {
+      return undefined;
+    }
     if (await this.worktreeMarkersChanged(cached)) return undefined;
     const current = this.repoListings.get(ref.key);
     if (current === undefined) return undefined;
@@ -646,6 +648,7 @@ export class WorktreeInventory {
     const service = this.core.accessor.get(IWorktreeService);
     const watchedFlight = this.watchedRootStamps(watchedRoots);
     const candidateStampsFlight = this.watchedRootStamps(candidateListDirs);
+    let repoMismatch = false;
     const listings = await mapConcurrent(
       [...uniqueRepos.values()],
       REALPATH_CONCURRENCY,
@@ -664,6 +667,10 @@ export class WorktreeInventory {
             const before = await this.registeredWorktreeMarkers(ref.controlDir);
             const listing = await service.list(ref.listDir).catch(() => undefined);
             if (listing === undefined) break;
+            if (!sameDir(listing.repoRoot, ref.key)) {
+              repoMismatch = true;
+              break;
+            }
             const gitStamps = await this.worktreeGitStamps(listing);
             const omitted = await this.markerStamps([...before.keys()].filter((path) => !gitStamps.has(path)));
             const stable = [...before].every(
@@ -686,15 +693,16 @@ export class WorktreeInventory {
       if (entry !== undefined) selectedListDirs.add(entry.ref.listDir);
     }
     const unselectedListDirs = candidateListDirs.filter((dir) => !selectedListDirs.has(dir));
-    const [watched, candidateStamps, unselectedWatched] = await Promise.all([
+    const [watched, candidateStamps, afterCandidateStamps] = await Promise.all([
       watchedFlight,
       candidateStampsFlight,
-      this.watchedRootStamps(unselectedListDirs),
+      this.watchedRootStamps(candidateListDirs),
     ]);
-    if (unselectedListDirs.some((dir) => candidateStamps.get(dir) !== unselectedWatched.get(dir))) {
+    if (repoMismatch || candidateListDirs.some((dir) => candidateStamps.get(dir) !== afterCandidateStamps.get(dir))) {
       if (mayRescan) return undefined;
       incomplete = true;
     }
+    const unselectedWatched = new Map(unselectedListDirs.map((dir) => [dir, afterCandidateStamps.get(dir)!]));
 
     const flat: { listing: WorktreeListing; worktree: KimiWorktree; sourceRoots: readonly string[] }[] = [];
     const scanned = new Set<string>();
