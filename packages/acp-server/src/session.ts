@@ -639,8 +639,7 @@ export class AcpSession {
     }
   }
 
-  private ensureSeededToolCall(turnId: number, toolCallId: string): boolean {
-    const key = acpToolCallId(turnId, toolCallId);
+  private ensureSeededToolCall(key: string): boolean {
     const name = this.seededToolCalls.get(key);
     if (name === undefined) return false;
     this.seededToolCalls.delete(key);
@@ -1002,7 +1001,7 @@ export class AcpSession {
   }
 
   private onMessageAppended(event: Extract<LoopEmitted, { type: 'message.appended' }>): void {
-    if (this.replayBuffer === undefined) return;
+    if (this.replayBuffer === undefined || this.muted) return;
     const { message } = event;
     if (message.role === 'assistant') {
       this.replayAppendedMessages.push({ step: `${event.turnId}:${event.step}`, message });
@@ -1021,7 +1020,9 @@ export class AcpSession {
   }
 
   private trackReplayToolCall(turnId: number, toolCallId: string): void {
-    if (this.replayBuffer !== undefined) this.replayToolCallTurnIds.set(toolCallId, turnId);
+    if (this.replayBuffer !== undefined && !this.muted) {
+      this.replayToolCallTurnIds.set(toolCallId, turnId);
+    }
   }
 
   private streamToolCallDelta(
@@ -1075,7 +1076,7 @@ export class AcpSession {
     }
     const streamArgs = { args: stringifyArgs(mapped.args) };
     const lazyCreated = this.toolCallStreamArgs.has(key);
-    if (lazyCreated) this.ensureSeededToolCall(event.turnId, event.toolCallId);
+    if (lazyCreated) this.ensureSeededToolCall(key);
     else this.seededToolCalls.delete(key);
     this.seededOutputOffsets.delete(key);
     this.toolCallStreamArgs.set(key, streamArgs);
@@ -1103,7 +1104,7 @@ export class AcpSession {
       this.agentStartedToolCallIds.add(event.toolCallId);
     }
     const key = acpToolCallId(event.turnId, event.toolCallId);
-    const seeded = this.ensureSeededToolCall(event.turnId, event.toolCallId);
+    const seeded = this.ensureSeededToolCall(key);
     const acc = this.toolCallStreamArgs.get(key);
     if (acc === undefined) {
       this.toolCallStreamArgs.set(key, { args: event.argumentsPart ?? '' });
@@ -1116,7 +1117,7 @@ export class AcpSession {
   private onToolUpdated(event: AgentEventPayloads['tool.updated']): void {
     this.trackReplayToolCall(event.turnId, event.toolCallId);
     const key = acpToolCallId(event.turnId, event.toolCallId);
-    const seeded = this.ensureSeededToolCall(event.turnId, event.toolCallId);
+    const seeded = this.ensureSeededToolCall(key);
     if (event.output !== undefined && this.toolCallStreamArgs.has(key) && !this.terminalBackedCalls.has(key)) {
       const startAtOffset = seeded || this.seededOutputOffsets.has(key);
       this.liveOutput.append(key, event.output.offset, event.output.text, startAtOffset);
@@ -1132,7 +1133,7 @@ export class AcpSession {
   private onToolResult(event: AgentEventPayloads['tool.result']): void {
     this.trackReplayToolCall(event.turnId, event.toolCallId);
     const key = acpToolCallId(event.turnId, event.toolCallId);
-    this.ensureSeededToolCall(event.turnId, event.toolCallId);
+    this.ensureSeededToolCall(key);
     this.liveOutput.end(key);
     this.toolStatuses.delete(key);
     const locations = this.toolLocations.get(key);
@@ -1173,6 +1174,7 @@ export class AcpSession {
   }
 
   private attachTerminal(key: string, terminalId: string): void {
+    if (!this.muted) this.ensureSeededToolCall(key);
     this.acpConnection?.releaseTerminal?.(terminalId);
     this.liveOutput.end(key);
     this.seededOutputOffsets.delete(key);
@@ -1214,7 +1216,7 @@ export class AcpSession {
   private onTurnEnded(event: AgentEventPayloads['turn.ended']): void {
     this.terminalsAwaitingCall.length = 0;
     if (event.turnId === this.agentStartedTurnId) {
-      if (this.replayBuffer !== undefined) {
+      if (this.replayBuffer !== undefined && !this.muted) {
         for (const id of this.agentStartedToolCallIds) {
           this.replayToolCallTurnIds.set(id, event.turnId);
         }

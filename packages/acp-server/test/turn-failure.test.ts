@@ -1430,21 +1430,32 @@ describe('AcpServer reattachment', () => {
       }).toBe(true);
 
       await client.send('session/resume', { sessionId, cwd: testHome.workspace, mcpServers: [] });
-      releaseExit();
-
-      await expect.poll(() => agentText(client, sessionId)).toContain('Cron terminal finished.');
       type ToolUpdate = Extract<SessionNotification['update'], { sessionUpdate: 'tool_call' | 'tool_call_update' }>;
-      const toolUpdates = client.sessionUpdates()
+      const toolUpdates = () => client.sessionUpdates()
         .map(({ params }) => (params as SessionNotification).update)
         .filter((update): update is ToolUpdate =>
           (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') &&
           update.toolCallId.endsWith(':resume_cron_terminal'),
         );
-      expect(toolUpdates.some((update) =>
+      expect(toolUpdates().slice(0, 2)).toEqual([
+        expect.objectContaining({
+          sessionUpdate: 'tool_call',
+          title: 'Bash',
+          status: 'in_progress',
+        }),
+        expect.objectContaining({
+          sessionUpdate: 'tool_call_update',
+          content: [{ type: 'terminal', terminalId: 'term-seeded-1' }],
+        }),
+      ]);
+      releaseExit();
+
+      await expect.poll(() => agentText(client, sessionId)).toContain('Cron terminal finished.');
+      expect(toolUpdates().some((update) =>
         update.sessionUpdate === 'tool_call_update' &&
         JSON.stringify(update.content ?? []).includes('"terminalId":"term-seeded-1"'),
       )).toBe(true);
-      expect(toolUpdates.at(-1)).toMatchObject({
+      expect(toolUpdates().at(-1)).toMatchObject({
         sessionUpdate: 'tool_call_update',
         status: 'completed',
         content: [{ type: 'terminal', terminalId: 'term-seeded-1' }],
@@ -1982,6 +1993,127 @@ describe('AcpServer reattachment', () => {
     }
   });
 
+  test('deduplicates content-only assistant commits observed by both wrappers during replacement load setup', async () => {
+    const disposable = { dispose: () => {} };
+    const events = { on: () => disposable };
+    const emitted: SessionNotification[] = [];
+    const history = [
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Committed during setup.' }],
+        toolCalls: [],
+      },
+    ];
+    const agentHandle = {
+      events,
+      getModel: async () => 'test-model',
+      getThinking: async () => 'off',
+      getContext: async () => ({ tokenCount: 0, history }),
+      cancel: async () => {},
+    };
+    const sessionHandle = {
+      events,
+      agent: () => agentHandle,
+      interactions: { list: async () => [], respond: async () => {} },
+      skills: { list: async () => [] },
+      restore: async () => ({ id: 'session-test' }),
+    };
+    let blockSetup = false;
+    let setupEntered = false;
+    let releaseSetup!: () => void;
+    const setupGate = new Promise<void>((resolve) => {
+      releaseSetup = resolve;
+    });
+    const klient = {
+      session: () => sessionHandle,
+      global: {
+        auth: { ensureReady: async () => {} },
+        config: { inspect: async () => ({ value: undefined }) },
+        kosong: { listModels: async () => [] },
+        sessions: { get: async () => ({ cwd: '/workspace' }) },
+      },
+    } as unknown as Klient;
+    const acpConnection = { onTerminalCreated: () => () => {} } as unknown as IAcpConnection;
+    const bus = { subscribe: () => disposable } as unknown as IEventBus;
+    const conn = {
+      sessionUpdate: async (update: SessionNotification) => {
+        emitted.push(update);
+      },
+    } as unknown as AcpClient;
+    const server = new AcpServer(conn, klient, acpConnection, {
+      resolveMainAgentBus: () => bus,
+      slashCommands: async () => {
+        if (blockSetup) {
+          setupEntered = true;
+          await setupGate;
+        }
+        return [];
+      },
+    });
+    const params = { sessionId: 'session-test', cwd: '/workspace', mcpServers: [] };
+    const initSpy = vi.spyOn(AcpSession.prototype, 'init');
+    try {
+      await server.resumeSession(params);
+      const previous = server.getSession('session-test')! as unknown as HandoffInternals & {
+        onStreamPart(event: unknown): void;
+        onMessageAppended(event: unknown): void;
+      };
+      previous.agentStartedTurnId = 7;
+
+      blockSetup = true;
+      const loading = server.loadSession(params);
+      await vi.waitFor(() => {
+        expect(setupEntered).toBe(true);
+      });
+      const replacement = initSpy.mock.contexts.at(-1)! as unknown as HandoffInternals & {
+        onStreamPart(event: unknown): void;
+        onMessageAppended(event: unknown): void;
+      };
+      const textChunk = {
+        turnId: 7,
+        step: 1,
+        block: 0,
+        part: { type: 'text', text: 'Committed during setup.' },
+      };
+      const appended = {
+        turnId: 7,
+        step: 1,
+        source: 'llm',
+        message: {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'Committed during setup.' }],
+          toolCalls: [],
+        },
+      };
+      const tailChunk = {
+        turnId: 7,
+        step: 2,
+        block: 0,
+        part: { type: 'text', text: 'Live tail.' },
+      };
+      for (const wrapper of [previous, replacement]) {
+        wrapper.onStreamPart(textChunk);
+        wrapper.onMessageAppended(appended);
+        wrapper.onStreamPart(tailChunk);
+      }
+      expect(emitted.filter((update) => update.update.sessionUpdate === 'agent_message_chunk')).toEqual(
+        [],
+      );
+
+      releaseSetup();
+      await loading;
+
+      const texts = emitted
+        .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
+        .map((update) => (update.update as { content: { text: string } }).content.text);
+      expect(texts).toEqual(['Committed during setup.', 'Live tail.']);
+    } finally {
+      releaseSetup();
+      initSpy.mockRestore();
+      server.getSession('session-test')?.dispose();
+    }
+  });
+
   test('flushes previous wrapper buffered output when replacement session/load setup fails', async () => {
     const disposable = { dispose: () => {} };
     const events = { on: () => disposable };
@@ -2173,6 +2305,7 @@ interface HandoffInternals {
   seededToolCalls: Map<string, string>;
   seededOutputOffsets: Set<string>;
   toolCallStreamArgs: Map<string, { args: string }>;
+  bashCallsAwaitingTerminal: Map<string, string>;
   terminalBackedCalls: Map<string, string>;
   terminalsAwaitingCall: AcpTerminalCreatedEvent[];
   liveOutput: LiveToolOutput;
@@ -2455,6 +2588,46 @@ describe('agent-started turn handoff', () => {
     expect(callUpdates).toEqual([
       expect.objectContaining({ sessionUpdate: 'tool_call', status: 'in_progress' }),
       expect.objectContaining({ sessionUpdate: 'tool_call_update', status: 'completed' }),
+    ]);
+  });
+
+  test('recreates a seeded tool card before attaching a retained terminal', async () => {
+    const emitted: SessionNotification[] = [];
+    const session = handoffSession() as unknown as HandoffInternals & {
+      conn: { sessionUpdate(update: SessionNotification): Promise<void> };
+      acpConnection: { releaseTerminal(id: string): void };
+      onTerminalCreated(event: AcpTerminalCreatedEvent): void;
+    };
+    session.agentStartedTurnId = 7;
+    session.agentStartedToolCallIds.add('seeded_bash');
+    session.seededToolCalls.set('7:seeded_bash', 'Bash');
+    session.bashCallsAwaitingTerminal.set('7:seeded_bash', 'sleep 30');
+    session.acpConnection = { releaseTerminal: () => {} };
+    session.conn = {
+      sessionUpdate: async (update) => {
+        emitted.push(update);
+      },
+    };
+
+    session.onTerminalCreated({
+      sessionId: 'session-test',
+      terminalId: 'term-1',
+      shellCommand: 'bash -lc sleep 30',
+    });
+
+    expect(emitted.map((notification) => notification.update)).toEqual([
+      expect.objectContaining({
+        sessionUpdate: 'tool_call',
+        toolCallId: '7:seeded_bash',
+        title: 'Bash',
+        kind: 'execute',
+        status: 'in_progress',
+      }),
+      expect.objectContaining({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: '7:seeded_bash',
+        content: [{ type: 'terminal', terminalId: 'term-1' }],
+      }),
     ]);
   });
 
