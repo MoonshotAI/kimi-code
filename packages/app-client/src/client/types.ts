@@ -4,7 +4,6 @@ import type {
   AppSession,
   GitStatusEntry,
   KimiClientState,
-  ThinkingLevel,
 } from '@moonshot-ai/app-core/api';
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 
@@ -69,10 +68,6 @@ export interface ExtendedState extends KimiClientState {
   experimentalFlags: Record<string, boolean>;
   webTitle: string;
   workspaceName: string;
-  thinking: ThinkingLevel | undefined;
-  draftThinkingExplicit: boolean;
-  thinkingBySession: Record<string, ThinkingLevel>;
-  pendingThinkingBySession: Record<string, number>;
   planModeBySession: Record<string, boolean>;
   planArmedBySession: Record<string, boolean>;
   pendingPlanBySession: Record<string, number>;

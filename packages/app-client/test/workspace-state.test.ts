@@ -5,7 +5,6 @@ import type { AppApprovalRequest, AppQuestionRequest, AppSession, InteractionRes
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
 import { createInitialState } from '@moonshot-ai/app-core/api';
 import { mergeWorkspaces } from '@moonshot-ai/app-core/lib';
-import { foldDaemonThinkingLevel } from '@moonshot-ai/app-core/lib';
 import { loadWorkspaceNameOverridesById, saveWorkspaceNameOverridesById } from '@moonshot-ai/app-core/lib';
 import { insertSessionByRecency } from '@moonshot-ai/app-core/lib';
 import { safeRemove, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
@@ -22,6 +21,7 @@ import { permissionsStore, setPermissionsHooks } from '../src/stores/permissions
 import { promptStore } from '../src/stores/prompt';
 import { connectionStore, setEventConn } from '../src/stores/connection';
 import { sessionRuntimeStore } from '../src/stores/sessionRuntime';
+import { agentStatesStore } from '../src/stores/agentStates';
 import { sessionsStore } from '../src/stores/sessions';
 import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList';
 import { modeStore, setModeHooks } from '../src/stores/mode';
@@ -190,7 +190,10 @@ function resetSessionRuntimeStore(): void {
   store.runtimes.clear();
   store.profileWriteChainBySid.clear();
   store.lastTurnReasonChangeBySession = {};
+  store.thinkingOverrideBySession = {};
 }
+
+const displayedThinking = ref<ThinkingLevel | undefined>();
 const pushFailureSpy = vi.spyOn(warningsStore(), 'pushOperationFailure');
 beforeEach(() => {
   initClientApi(createFakeKimiWebApi(apiMock as never));
@@ -207,6 +210,8 @@ beforeEach(() => {
   modelsStore().setModelsReady(false);
   modelsStore().setDefaultModel(null);
   modelsStore().setDraftModel(null);
+  modelsStore().setDraftThinking(undefined);
+  agentStatesStore().$resetSession('sess_new');
   safeRemove(STORAGE_KEYS.permission);
   safeRemove(STORAGE_KEYS.permissionBySession);
   safeRemove(STORAGE_KEYS.permissionExplicit);
@@ -288,30 +293,6 @@ function createState(): ExtendedState {
     },
     workspaceName: 'kimi-web',
     connection: 'connected',
-    get thinking() {
-      return modeStore().thinking;
-    },
-    set thinking(next: ThinkingLevel | undefined) {
-      modeStore().thinking = next;
-    },
-    get draftThinkingExplicit() {
-      return modeStore().draftThinkingExplicit;
-    },
-    set draftThinkingExplicit(next: boolean) {
-      modeStore().draftThinkingExplicit = next;
-    },
-    get thinkingBySession() {
-      return modeStore().thinkingBySession;
-    },
-    set thinkingBySession(next: Record<string, ThinkingLevel>) {
-      modeStore().thinkingBySession = next;
-    },
-    get pendingThinkingBySession() {
-      return modeStore().pendingThinkingBySession;
-    },
-    set pendingThinkingBySession(next: Record<string, number>) {
-      modeStore().pendingThinkingBySession = next;
-    },
     get planModeBySession() {
       return modeStore().planModeBySession;
     },
@@ -377,7 +358,7 @@ function createState(): ExtendedState {
     sideChatSendingByAgent: {},
     sideChatTurnErrorByAgent: {},
   };
-  state.thinking = 'high';
+  displayedThinking.value = 'high';
   state.activeSessionId = 'sess_1';
   state.sessions = [createSession()];
   return state;
@@ -386,7 +367,7 @@ function createState(): ExtendedState {
 function createDeps(): WorkspaceRigDeps {
   return {
     sideChat: { clearSideChatForSession: vi.fn() },
-    modelProvider: { resolveThinkingForPrompt: () => undefined },
+    modelProvider: { thinking: displayedThinking, resolveThinkingForPrompt: () => undefined },
     activity: computed(() => 'running'),
     setSessions: vi.fn(),
     updateSession: vi.fn(),
@@ -1119,6 +1100,7 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
         skillsBySession: ref({}),
         loadSkillsForSession: vi.fn(),
         activateSkill,
+        thinking: displayedThinking,
         resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
     };
@@ -1234,13 +1216,13 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
     const activateSkill = vi.fn().mockResolvedValue(undefined);
     const deps = skillDeps(activateSkill);
     const state = createState();
-    state.thinking = 'max';
-    state.draftThinkingExplicit = true;
+    displayedThinking.value = 'max';
+    modelsStore().setDraftThinking('max');
     const ws = createWorkspaceRig(state, deps);
 
     await ws.startSessionAndActivateSkill('wd_1', 'pre-changelog');
 
-    expect(state.thinkingBySession['sess_new']).toBe('max');
+    expect(sessionRuntimeStore().thinkingOverride('sess_new')?.level).toBe('max');
   });
 
   it('leaves an initial effort the model cannot display to the engine instead of seeding the displayed level', async () => {
@@ -1258,26 +1240,24 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
     const activateSkill = vi.fn().mockResolvedValue(undefined);
     const deps = skillDeps(activateSkill);
     const state = createState();
-    state.thinking = 'on';
-    state.draftThinkingExplicit = false;
+    displayedThinking.value = 'on';
     const ws = createWorkspaceRig(state, deps);
 
     await ws.startSessionAndActivateSkill('wd_1', 'pre-changelog');
 
-    expect(state.thinkingBySession['sess_new']).toBeUndefined();
+    expect(sessionRuntimeStore().thinkingOverride('sess_new')).toBeUndefined();
   });
 
   it('seeds the inherited (non-explicit) draft level into the new session so it matches the composer', async () => {
     const activateSkill = vi.fn().mockResolvedValue(undefined);
     const deps = skillDeps(activateSkill);
     const state = createState();
-    state.thinking = 'max';
-    state.draftThinkingExplicit = false;
+    displayedThinking.value = 'max';
     const ws = createWorkspaceRig(state, deps);
 
     await ws.startSessionAndActivateSkill('wd_1', 'pre-changelog');
 
-    expect(state.thinkingBySession['sess_new']).toBe('max');
+    expect(sessionRuntimeStore().thinkingOverride('sess_new')?.level).toBe('max');
   });
 
   it('captures the draft thinking pick before the creation awaits', async () => {
@@ -1290,17 +1270,17 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
     const activateSkill = vi.fn().mockResolvedValue(undefined);
     const deps = skillDeps(activateSkill);
     const state = createState();
-    state.thinking = 'max';
-    state.draftThinkingExplicit = true;
+    displayedThinking.value = 'max';
+    modelsStore().setDraftThinking('max');
     const ws = createWorkspaceRig(state, deps);
 
     const pending = ws.startSessionAndActivateSkill('wd_1', 'pre-changelog');
     await new Promise((r) => setTimeout(r, 0));
-    state.thinking = 'low';
+    displayedThinking.value = 'low';
     resolveCreate(newSession);
     await pending;
 
-    expect(state.thinkingBySession['sess_new']).toBe('max');
+    expect(sessionRuntimeStore().thinkingOverride('sess_new')?.level).toBe('max');
   });
 
   it('passes through skill args', async () => {
@@ -1324,8 +1304,8 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
     };
     const state = createState();
     permissionsStore().pickInDraft('auto');
-    state.thinking = 'max';
-    state.draftThinkingExplicit = true;
+    displayedThinking.value = 'max';
+    modelsStore().setDraftThinking('max');
     modeStore().draftModes.planMode = true;
     modeStore().draftModes.swarmMode = true;
     const ws = createWorkspaceRig(state, deps);
@@ -1349,14 +1329,14 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
     const activateSkill = vi.fn().mockResolvedValue(undefined);
     const deps = skillDeps(activateSkill);
     const state = createState();
-    state.thinking = 'max';
-    state.draftThinkingExplicit = true;
+    displayedThinking.value = 'max';
+    modelsStore().setDraftThinking('max');
     deps.upsertSessionSorted = vi.fn((s) => {
       state.sessions = [s, ...state.sessions.filter((x) => x.id !== s.id)];
     });
     let seededWhenSelected: string | undefined;
     deps.setActiveSessionId = vi.fn((sessionId: string | undefined) => {
-      if (sessionId !== undefined) seededWhenSelected = state.thinkingBySession[sessionId];
+      if (sessionId !== undefined) seededWhenSelected = sessionRuntimeStore().thinkingOverride(sessionId)?.level;
       sessionsStore().setActiveSessionId(sessionId);
     });
     const ws = createWorkspaceRig(state, deps);
@@ -1375,20 +1355,28 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
     );
     const deps = { ...skillDeps(activateSkill), persistSessionProfile };
     const state = createState();
-    state.thinking = 'max';
-    state.draftThinkingExplicit = true;
+    displayedThinking.value = 'max';
+    modelsStore().setDraftThinking('max');
     const ws = createWorkspaceRig(state, deps);
 
     const pending = ws.startSessionAndActivateSkill('wd_1', 'pre-changelog');
     await new Promise((r) => setTimeout(r, 0));
-    expect(state.pendingThinkingBySession['sess_new']).toBeDefined();
-    foldDaemonThinkingLevel(state, 'sess_new', 'high');
-    expect(state.thinkingBySession['sess_new']).toBe('max');
+    expect(sessionRuntimeStore().thinkingOverride('sess_new')?.token).toBeDefined();
+    agentStatesStore().setState('sess_new', 'main', {
+      status: 'idle',
+      compacting: false,
+      thinking: 'high',
+      planMode: false,
+      swarmMode: false,
+      towerMode: false,
+    });
+    sessionRuntimeStore().settleThinkingOverride('sess_new');
+    expect(sessionRuntimeStore().thinkingOverride('sess_new')?.level).toBe('max');
 
     releasePersist(true);
     await pending;
 
-    expect(state.thinkingBySession['sess_new']).toBe('max');
+    expect(sessionRuntimeStore().thinkingOverride('sess_new')?.level).toBe('max');
     expect(activateSkill).toHaveBeenCalledWith('pre-changelog', undefined, undefined, 'sess_new', {
       snapshot: undefined,
     });
@@ -1438,6 +1426,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
         draftModel: ref(null),
         skillsBySession: ref({}),
         loadSkillsForSession: vi.fn(),
+        thinking: displayedThinking,
         resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
     } as unknown as WorkspaceRigDeps;
@@ -1664,6 +1653,7 @@ describe('useWorkspaceState — startSessionAndOpenSideChat', () => {
         draftModel: ref(null),
         skillsBySession: ref({}),
         loadSkillsForSession: vi.fn(),
+        thinking: displayedThinking,
         resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
     };
@@ -2350,6 +2340,7 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
       ...createDeps(),
       modelProvider: {
         models: ref([]),
+        thinking: displayedThinking,
         resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
       persistSessionProfile: vi.fn((patch: PersistSessionProfilePatch, sessionId?: string) => {
@@ -5095,6 +5086,7 @@ describe('useWorkspaceState — grouped initial session load (view=by_workspace)
         skillsBySession: ref({}),
         loadSkillsForSession: vi.fn(),
         activateSkill: vi.fn().mockResolvedValue(undefined),
+        thinking: displayedThinking,
       },
       upsertSessionSorted: (session: AppSession) => {
         state.sessions = insertSessionByRecency(state.sessions, session);
@@ -5609,6 +5601,7 @@ describe('useWorkspaceState — tower/swarm mutual exclusion', () => {
       activity: computed(() => 'idle' as const),
       modelProvider: {
         models: ref([]),
+        thinking: displayedThinking,
         resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
       persistSessionProfile: vi.fn().mockReturnValue(profileGate),
@@ -5659,6 +5652,7 @@ describe('useWorkspaceState — tower/swarm mutual exclusion', () => {
       activity: computed(() => 'idle' as const),
       modelProvider: {
         models: ref([]),
+        thinking: displayedThinking,
         resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
       whenSessionProfileSettled: vi.fn(async () => false),
@@ -5844,6 +5838,7 @@ describe('useWorkspaceState — tower mode steers sends into the live turn', () 
       ...createDeps(),
       modelProvider: {
         models: ref([]),
+        thinking: displayedThinking,
         resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
     };
@@ -5967,6 +5962,7 @@ describe('useWorkspaceState — draft tower mode persists on session creation', 
         skillsBySession: ref({}),
         loadSkillsForSession: vi.fn(),
         activateSkill: vi.fn(),
+        thinking: displayedThinking,
         resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
       upsertSessionSorted: vi.fn((s) => {
@@ -6000,6 +5996,7 @@ describe('useWorkspaceState — draft tower mode persists on session creation', 
         skillsBySession: ref({}),
         loadSkillsForSession: vi.fn(),
         activateSkill: vi.fn(),
+        thinking: displayedThinking,
         resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
       upsertSessionSorted: vi.fn((s) => {

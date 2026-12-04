@@ -359,10 +359,6 @@ describe('mode store resetMode', () => {
   it('restores the initial state', () => {
     sessionsStore().setActiveSessionId('sess_1');
     const store = modeStore();
-    store.thinking = 'high';
-    store.draftThinkingExplicit = true;
-    store.thinkingBySession = { sess_1: 'high' };
-    store.pendingThinkingBySession = { sess_1: 1 };
     store.planModeBySession = { sess_1: true };
     store.planArmedBySession = { sess_1: true };
     store.pendingPlanBySession = { sess_1: 1 };
@@ -375,10 +371,6 @@ describe('mode store resetMode', () => {
 
     store.resetMode();
 
-    expect(store.thinking).toBeUndefined();
-    expect(store.draftThinkingExplicit).toBe(false);
-    expect(store.thinkingBySession).toEqual({});
-    expect(store.pendingThinkingBySession).toEqual({});
     expect(store.planModeBySession).toEqual({});
     expect(store.planArmedBySession).toEqual({});
     expect(store.pendingPlanBySession).toEqual({});

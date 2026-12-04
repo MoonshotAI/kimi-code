@@ -36,7 +36,6 @@ import {
   type SessionEnvironmentKind,
 } from '@moonshot-ai/app-core/lib';
 import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
-import { ackThinkingPending, foldDaemonThinkingLevel } from '@moonshot-ai/app-core/lib';
 import { permissionModeFromConfig } from '@moonshot-ai/app-core/lib';
 import { clearTurnFileHistorySession } from './turnFileHistory';
 import { ackSwarmPending, foldDaemonSwarmMode } from '@moonshot-ai/app-core/lib';
@@ -292,30 +291,6 @@ const rawState: ExtendedState = reactive({
     return configStore().experimentalFlags;
   },
   workspaceName: 'kimi-code',
-  get thinking() {
-    return modeStore().thinking;
-  },
-  set thinking(next: ThinkingLevel | undefined) {
-    modeStore().thinking = next;
-  },
-  get draftThinkingExplicit() {
-    return modeStore().draftThinkingExplicit;
-  },
-  set draftThinkingExplicit(next: boolean) {
-    modeStore().draftThinkingExplicit = next;
-  },
-  get thinkingBySession() {
-    return modeStore().thinkingBySession;
-  },
-  set thinkingBySession(next: Record<string, ThinkingLevel>) {
-    modeStore().thinkingBySession = next;
-  },
-  get pendingThinkingBySession() {
-    return modeStore().pendingThinkingBySession;
-  },
-  set pendingThinkingBySession(next: Record<string, number>) {
-    modeStore().pendingThinkingBySession = next;
-  },
   get planModeBySession() {
     return modeStore().planModeBySession;
   },
@@ -585,8 +560,6 @@ function forgetSession(sessionId: string): void {
   delete rawState.towerModeBySession[sessionId];
   delete rawState.pendingTowerBySession[sessionId];
   delete rawState.goalModeBySession[sessionId];
-  delete rawState.thinkingBySession[sessionId];
-  delete rawState.pendingThinkingBySession[sessionId];
   permissionsStore().clearSession(sessionId);
   modeStore().savePlanModeToStorage();
   modeStore().saveSwarmModeToStorage();
@@ -632,11 +605,7 @@ function applyMainAgentState(sessionId: string, state: AppAgentState): void {
     const model = state.model ?? '';
     updateSession(sessionId, (s) => (s.model === model ? s : { ...s, model }));
   }
-  if (state.thinking !== undefined) {
-    foldDaemonThinkingLevel(rawState, sessionId, state.thinking as ThinkingLevel);
-  } else if (rawState.pendingThinkingBySession[sessionId] === undefined) {
-    delete rawState.thinkingBySession[sessionId];
-  }
+  sessionRuntimeStore().settleThinkingOverride(sessionId);
   if (state.permissionMode !== undefined) {
     permissionsStore().foldDaemonMode(sessionId, state.permissionMode);
   }
@@ -675,7 +644,7 @@ function persistSessionProfile(
   if (!sid) return Promise.resolve(false);
   const tokens: ProfileWriteTokens = {
     model: patch.model !== undefined ? sessionRuntimeStore().peekRuntime(sid)?.pendingModel : undefined,
-    thinking: patch.thinking !== undefined ? rawState.pendingThinkingBySession[sid] : undefined,
+    thinking: patch.thinking !== undefined ? sessionRuntimeStore().thinkingOverride(sid)?.token : undefined,
     swarm: patch.swarmMode !== undefined ? rawState.pendingSwarmBySession[sid] : undefined,
     tower: patch.towerMode !== undefined ? rawState.pendingTowerBySession[sid] : undefined,
     plan: patch.planMode !== undefined ? rawState.pendingPlanBySession[sid] : undefined,
@@ -715,7 +684,7 @@ async function writeSessionProfile(
     pushOperationFailure('persistSessionProfile', err, { sessionId: sid });
   }
   sessionRuntimeStore().ackModelPending(sid, tokens.model);
-  ackThinkingPending(rawState, sid, tokens.thinking);
+  sessionRuntimeStore().ackThinkingPending(sid, tokens.thinking);
   ackSwarmPending(rawState, sid, tokens.swarm);
   ackTowerPending(rawState, sid, tokens.tower);
   ackPlanPending(rawState, sid, tokens.plan);
@@ -2195,7 +2164,6 @@ function clearDangerousBypassAuth(): void {
 }
 
 const permission = computed<PermissionMode | undefined>(() => permissionsStore().forActive());
-const thinking = computed<ThinkingLevel | undefined>(() => rawState.thinking);
 const planMode = computed<boolean>(() => modeStore().planMode);
 const planArmed = computed<boolean>(() => modeStore().planArmed);
 const swarmMode = computed<boolean>(() => modeStore().swarmMode);
@@ -2288,6 +2256,8 @@ const modelProvider = useModelProviderState(rawState, {
   checkAuth: () => authStore().checkAuth(),
   mapSendAuthFailure,
 });
+
+const thinking = modelProvider.thinking;
 
 const gitInfo = computed<{ branch: string; ahead: number; behind: number } | null>(() => {
   const sid = rawState.activeSessionId;
@@ -2441,7 +2411,7 @@ async function applySelectModel(modelId: string): Promise<void> {
   const switched = await modelProvider.setModel(modelId);
   if (switched && hostId === undefined && modelId !== defaultModel.value) {
     const model = modelsStore().activeModels.find((entry) => entry.id === modelId);
-    const level = rawState.thinking;
+    const level = thinking.value;
     void configStore().updateConfig({
       defaultModel: modelId,
       ...(model === undefined || level === undefined ? {} : { thinking: defaultThinkingConfigFor(level, model) }),
@@ -2593,7 +2563,7 @@ async function setThinking(level: ThinkingLevel): Promise<void> {
   const generation = effortSelectGeneration;
   const triggerSid = rawState.activeSessionId;
   const triggerModelId = effortModelIdForSession(triggerSid);
-  const fromThinking = rawState.thinking;
+  const fromThinking = thinking.value;
   const store = modelsStore();
   const modelEntry = store.activeModels.find((model) => model.id === triggerModelId);
   if (modelEntry?.provider !== MANAGED_KIMI_CODE_PROVIDER_ID) {
@@ -2609,7 +2579,7 @@ async function setThinking(level: ThinkingLevel): Promise<void> {
     generation !== effortSelectGeneration ||
     rawState.activeSessionId !== triggerSid ||
     effortModelIdForSession(triggerSid) !== triggerModelId ||
-    rawState.thinking !== fromThinking;
+    thinking.value !== fromThinking;
   if (effortSwitchStore().needsLoad()) await effortSwitchStore().refresh();
   if (isStale()) return;
   const activeSession = rawState.sessions.find((session) => session.id === triggerSid);

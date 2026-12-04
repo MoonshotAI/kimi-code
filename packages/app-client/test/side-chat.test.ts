@@ -130,8 +130,6 @@ function createState(): ExtendedState {
       },
     ],
     activeSessionId: 'sess_1',
-    thinking: 'high',
-    pendingThinkingBySession: {},
     planModeBySession: { sess_1: true },
     planArmedBySession: {},
     pendingPlanBySession: {},
@@ -160,7 +158,7 @@ function createSideChat(
     conversations,
     pushOperationFailure,
     nextOptimisticMsgId: () => `msg_opt_${++optimisticId}`,
-    resolveThinkingForPrompt: () => state.thinking,
+    resolveThinkingForPrompt: () => 'high',
     ...overrides,
   });
   function deliver(agentId: string, turns: ConversationTurn[], options: { running?: boolean; sessionId?: string } = {}): void {
@@ -235,9 +233,7 @@ describe('useSideChat — sendSideChatPromptOn', () => {
   });
 
   it('resolves thinking from the parent model, not the level of the session the user switched to', async () => {
-    const state = createState();
-    state.thinking = 'max';
-    const { sideChat } = createSideChat(state, {
+    const { sideChat } = createSideChat(createState(), {
       resolveThinkingForPrompt: (_sid, id) => (id === 'kimi-code' ? 'low' : undefined),
     });
 

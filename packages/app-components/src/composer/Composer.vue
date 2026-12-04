@@ -78,10 +78,10 @@ import {
   commitLevel,
   effectiveThinkingLevel,
   effortLabel,
+  initialThinkingLevelFor,
   isThinkingOn,
   levelDeclaredBy,
   resolveEffortDescription,
-  thinkingLevelForModelSwitch,
 } from '@moonshot-ai/app-core/lib';
 import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu } from '@moonshot-ai/app-client/composables';
 import { useMentionMenu, type MentionEntry } from '@moonshot-ai/app-client/composables';
@@ -3024,16 +3024,12 @@ let discardMenuDraftOnClose = false;
 const menuModel = computed(() =>
   models.value?.find((model) => model.id === menuDraftModelId.value) ?? currentModel.value,
 );
-const menuDefaultThinkingLevel = computed(() =>
-  effectiveThinkingLevel(
-    menuModel.value,
-    thinkingLevelForModelSwitch(
-      menuModel.value,
-      menuTargetSessionId === sessionId.value ? thinking.value : undefined,
-      menuTargetSessionId !== sessionId.value || menuModel.value?.id !== currentModel.value?.id,
-    ),
-  ),
-);
+const menuDefaultThinkingLevel = computed(() => {
+  const model = menuModel.value;
+  const isSwitch = menuTargetSessionId !== sessionId.value || model?.id !== currentModel.value?.id;
+  if (isSwitch && model !== undefined) return initialThinkingLevelFor(model);
+  return effectiveThinkingLevel(model, menuTargetSessionId === sessionId.value ? thinking.value : undefined);
+});
 const menuThinkingLevel = computed(() =>
   menuDraftEffortSegment.value === undefined
     ? menuDefaultThinkingLevel.value
