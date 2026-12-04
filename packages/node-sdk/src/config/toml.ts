@@ -85,14 +85,18 @@ export function readConfigFileForUpdate(filePath: string): KimiConfig {
     return readConfigFile(filePath);
   } catch (error) {
     if (error instanceof KimiError && error.code === ErrorCodes.CONFIG_INVALID) {
-      throw new KimiError(
-        ErrorCodes.CONFIG_INVALID,
-        `Cannot change settings while ${filePath} is invalid — fix it first (run \`kimi doctor\` for details).`,
-        { cause: error },
-      );
+      throw invalidConfigForUpdateError(filePath, error);
     }
     throw error;
   }
+}
+
+export function invalidConfigForUpdateError(filePath: string, cause: unknown): KimiError {
+  return new KimiError(
+    ErrorCodes.CONFIG_INVALID,
+    `Cannot change settings while ${filePath} is invalid — fix it first (run \`kimi doctor\` for details).`,
+    { cause },
+  );
 }
 
 export function loadRuntimeConfig(

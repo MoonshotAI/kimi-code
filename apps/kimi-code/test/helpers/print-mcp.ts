@@ -10,21 +10,15 @@ import {
   mergeKimiConfig,
   readMcpStarts,
   TestProcess,
-  TIMEOUTS,
-  until,
   writeKimiConfig,
   type McpServerEntry,
   type TestHome,
 } from '@moonshot-ai/testkit/fixtures';
-import { fakeModelConfig, held, say, type FakeModel } from '@moonshot-ai/testkit/model';
-import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
-import { expect, test as base } from 'vitest';
-
-const test = base.extend<HomeFixtures & ModelFixtures>({ ...homeFixtures(), ...modelFixtures() });
+import { fakeModelConfig, type FakeModel } from '@moonshot-ai/testkit/model';
 
 const CWD_TOOL = { name: 'get_cwd', description: 'Returns the server process cwd', reply: { text: { cwd: true } } } as const;
 
-function cwdServer(name: string, startLog: string): McpServerEntry {
+export function cwdServer(name: string, startLog: string): McpServerEntry {
   return fakeMcpServer(name, { tools: [CWD_TOOL], startLog });
 }
 
@@ -40,9 +34,9 @@ interface PrintSession {
   readonly servers: Checkout;
 }
 
-const PROJECT_SERVERS: Readonly<Record<Checkout, readonly string[]>> = { main: ['home', 'shared'], worktree: ['worktree'] };
+export const PROJECT_SERVERS: Readonly<Record<Checkout, readonly string[]>> = { main: ['home', 'shared'], worktree: ['worktree'] };
 
-const SESSIONS: readonly PrintSession[] = [
+export const SESSIONS: readonly PrintSession[] = [
   { session: 'in the main checkout', cwd: 'main', servers: 'main' },
   { session: 'in a subdirectory', cwd: 'src', servers: 'main' },
   { session: 'in a worktree', cwd: 'worktree', servers: 'worktree' },
@@ -55,7 +49,7 @@ const SESSIONS: readonly PrintSession[] = [
   { session: 'in a worktree, run remotely', cwd: 'worktree', environment: 'loopback', environmentCwd: 'main', servers: 'worktree' },
 ];
 
-async function preparePrint(model: FakeModel, testHome: TestHome) {
+export async function preparePrint(model: FakeModel, testHome: TestHome) {
   await model.listen();
   const root = await realpath(testHome.root);
   const dirs: Readonly<Record<Place, string>> = {
@@ -112,39 +106,3 @@ async function preparePrint(model: FakeModel, testHome: TestHome) {
       }),
   };
 }
-
-test.for(SESSIONS)('kimi -p starts the MCP servers of a session $session once and no others', { timeout: 90_000 }, async (session, { model, testHome }) => {
-  model.script(held('answer', say('done')));
-  const { dirs, started, start } = await preparePrint(model, testHome);
-  const servers = [...PROJECT_SERVERS[session.servers], 'user'];
-
-  const cli = start(session);
-  await model.hold('answer').reached({ timeoutMs: TIMEOUTS.server });
-  await until('every expected MCP server started', async () => {
-    const lines = await started();
-    return servers.every((name) => lines.some((line) => line.startsWith(`${name} `)));
-  }, { timeoutMs: TIMEOUTS.server });
-  model.hold('answer').release();
-  const exit = await cli.closed;
-
-  expect(exit.code, cli.stderrTail()).toBe(0);
-  expect(await started()).toEqual(servers.map((name) => `${name} ${dirs[session.servers]}`).toSorted());
-});
-
-test.for(SESSIONS)('kimi -p names the project MCP servers it skips for a session $session of an untrusted project', { timeout: 90_000 }, async (session, { model, testHome }) => {
-  model.script(say('done'));
-  const { started, start, startLog } = await preparePrint(model, testHome);
-  const skipped = PROJECT_SERVERS[session.servers].map((name) => {
-    const server = cwdServer(name, startLog);
-    return `${name} (stdio: ${[server.command, ...server.args].join(' ')})`;
-  });
-
-  const cli = start(session, { KIMI_CODE_TRUST_WORKSPACE: undefined });
-  const exit = await cli.closed;
-
-  expect(exit.code, cli.stderrTail()).toBe(0);
-  expect(cli.stderrTail()).toContain(
-    `skipped ${skipped.length} project-level MCP ${skipped.length === 1 ? 'server' : 'servers'}: ${skipped.join(', ')}.\n`,
-  );
-  expect((await started()).filter((line) => !line.startsWith('user '))).toEqual([]);
-});
