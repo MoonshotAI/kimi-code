@@ -193,6 +193,8 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
   private readonly participantTargets = new Map<string, ParticipantAttachment[]>();
   private readonly participantAttachments = new Map<string, ParticipantAttachment>();
   private readonly commitListeners = new Map<string, Set<(event: unknown) => void>>();
+  private readonly didDispatchListeners = new Map<string, Set<(event: unknown) => void>>();
+  private dispatchedEvents: Event2<unknown>[] = [];
 
   private readonly spaceHost: AgentSpaceHost = {
     isActiveModelDefinition: (definition) =>
@@ -315,6 +317,25 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     });
   }
 
+  onDidDispatch<P, E extends Event2<P>>(
+    cls: Event2Class<P, E>,
+    listener: (event: E) => void,
+  ): IDisposable {
+    if (!cls.durable) {
+      throw new BugIndicatingError(`Dispatch listener requires a durable event class, received '${cls.type}'`);
+    }
+    const entry = listener as (event: unknown) => void;
+    const listeners = this.didDispatchListeners.get(cls.type) ?? new Set();
+    listeners.add(entry);
+    this.didDispatchListeners.set(cls.type, listeners);
+    return toDisposable(() => {
+      const current = this.didDispatchListeners.get(cls.type);
+      if (current === undefined) return;
+      current.delete(entry);
+      if (current.size === 0) this.didDispatchListeners.delete(cls.type);
+    });
+  }
+
   async attachLate(participant: DurableAgentRuntimeParticipant): Promise<IDisposable> {
     if (this.restorePhase === 'restoring') {
       return new Promise<IDisposable>((resolve, reject) => {
@@ -410,6 +431,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
         this.dispatchingSince = undefined;
         this.queueStuckWarned = false;
         this.drainDepth = 0;
+        this.notifyDidDispatch();
       }
     }
     if (replayFailure !== undefined) throw replayFailure.error;
@@ -616,21 +638,40 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     }
     this.dispatching = true;
     this.dispatchingSince = Date.now();
+    let failure: { readonly error: unknown } | undefined;
     try {
       this.runDispatch(event);
       this.drainQueue();
-      return Promise.resolve();
     } catch (error) {
       for (const entry of this.queue.splice(0)) {
         entry.reject(error);
       }
-      return Promise.reject(error);
+      failure = { error };
     } finally {
       this.queue.length = 0;
       this.dispatching = false;
       this.dispatchingSince = undefined;
       this.queueStuckWarned = false;
       this.drainDepth = 0;
+    }
+    this.notifyDidDispatch();
+    if (failure !== undefined) return Promise.reject(failure.error);
+    return Promise.resolve();
+  }
+
+  private notifyDidDispatch(): void {
+    if (this.dispatchedEvents.length === 0) return;
+    const dispatched = this.dispatchedEvents.splice(0);
+    for (const event of dispatched) {
+      const listeners = this.didDispatchListeners.get(event.type);
+      if (listeners === undefined) continue;
+      for (const listener of listeners) {
+        try {
+          listener(event);
+        } catch (error) {
+          onUnexpectedError(error);
+        }
+      }
     }
   }
 
@@ -763,6 +804,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
         }
       }
     }
+    if (this.didDispatchListeners.has(event.type)) this.dispatchedEvents.push(event);
     const observable = cls.observable ||
       (event instanceof ContextAppendMessage && event.message.origin?.kind === 'task');
     if (observable && !this.disposed) {
@@ -934,6 +976,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
         this.dispatchingSince = undefined;
         this.queueStuckWarned = false;
         this.drainDepth = 0;
+        this.notifyDidDispatch();
       }
     }
   }

@@ -11,6 +11,7 @@ import type {
   SessionActivityState,
 } from '@moonshot-ai/agent-core-v2';
 import {
+  CoreLoopEvent,
   Error2,
   ErrorCodes,
   INTERACTION_TAG_SESSION_ID,
@@ -286,10 +287,12 @@ class FakeLifecycle {
   addAgent(id: string): FakeAgentHandle {
     const handle = new FakeAgentHandle(id);
     const onTurnStarted = handle.bus.subscribe((e) => {
-      if (e.type !== 'turn.started') return;
+      if (e.type !== 'core.loop.event') return;
+      const inner = (e as unknown as CoreLoopEvent).event;
+      if (inner.type !== 'step.started' && inner.type !== 'turn.resumed' && !(inner.type === 'turn.started' && inner.promptOnly === true)) return;
       handle.activity = {
         turn: {
-          turnId: (e as { turnId?: number }).turnId ?? 0,
+          turnId: inner.turnId,
           phase: 'running',
           step: 1,
           ending: false,
@@ -299,7 +302,9 @@ class FakeLifecycle {
       };
     });
     const onTurnEnded = handle.bus.subscribe((e) => {
-      if (e.type !== 'turn.ended') return;
+      if (e.type !== 'core.loop.event') return;
+      const inner = (e as unknown as CoreLoopEvent).event;
+      if (inner.type !== 'turn.ended') return;
       handle.activity = {};
     });
     this.turnCounters.set(id, {
@@ -564,6 +569,15 @@ function makeCore(
 
 function agentEvent(type: string, extra: Record<string, unknown> = {}): FakeBusEvent {
   return { type, ...extra };
+}
+
+function turnBoundaryEvent(agentId: string, kind: 'started' | 'ended', turnId: number): FakeBusEvent {
+  return agentEvent('core.loop.event', {
+    agentId,
+    event: kind === 'started'
+      ? { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` }
+      : { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+  });
 }
 
 function settle(): Promise<void> {
@@ -2492,14 +2506,14 @@ describe('SessionEventBroadcaster', () => {
 
       bc.unsubscribe('s1', view.target, ['main']);
       expect(bc.sessionsOf(view.target)).toEqual(['s1']);
-      main.bus.emit(agentEvent('turn.started', { turnId: 2, origin: { kind: 'user' } }));
-      sub.bus.emit(agentEvent('turn.started', { turnId: 2, origin: { kind: 'user' } }));
+      main.bus.emit(turnBoundaryEvent('main', 'started', 2));
+      sub.bus.emit(turnBoundaryEvent('agent-0', 'started', 2));
       await settle();
       expect(agentFrames()).toEqual(['main', 'agent-0', 'agent-0']);
 
       bc.unsubscribe('s1', view.target, ['agent-0']);
       expect(bc.sessionsOf(view.target)).toEqual([]);
-      sub.bus.emit(agentEvent('turn.ended', { turnId: 2, reason: 'completed' }));
+      sub.bus.emit(turnBoundaryEvent('agent-0', 'ended', 2));
       await settle();
       expect(agentFrames()).toEqual(['main', 'agent-0', 'agent-0']);
 
@@ -2523,13 +2537,38 @@ describe('SessionEventBroadcaster', () => {
       managerEvents.fireDidCreate('s1', sessionHandle(core, 's1'));
       await settle();
 
-      reopenedMain.bus.emit(agentEvent('turn.started', { turnId: 5, origin: { kind: 'user' } }));
+      reopenedMain.bus.emit(turnBoundaryEvent('main', 'started', 5));
       await settle();
 
       const afterEnded = stateFramesOf(view).filter(
         (frame) => frame.type === 'agent' && frame.agent_id === 'main' && frame['status'] === 'running',
       );
       expect(afterEnded.length).toBeGreaterThan(0);
+    });
+
+    it('pushes idle when subscribing mid-turn and the in-flight turn ends', async () => {
+      const lc = new FakeLifecycle();
+      const main = lc.addAgent('main');
+      const state = withAgentState(main);
+      sessions.set('s1', lc);
+      main.bus.emit(turnBoundaryEvent('main', 'started', 1));
+      bc = makeBroadcasterForAgents();
+
+      const view = collectingTarget();
+      await bc.subscribe('s1', view.target, ['main']);
+      const statuses = (): unknown[] =>
+        stateFramesOf(view)
+          .filter((frame) => frame.type === 'agent' && frame.agent_id === 'main')
+          .map((frame) => frame['status']);
+      expect(statuses()).toEqual(['running']);
+      const attached = statuses().length;
+
+      main.bus.emit(turnBoundaryEvent('main', 'ended', 1));
+      await settle();
+      state.setPermission('auto');
+      await settle();
+
+      expect(statuses().slice(attached)).toEqual(['idle', 'idle']);
     });
   });
 });
