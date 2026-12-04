@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk';
+import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { validateOptions } from '#/cli/options';
 import type { CLIOptions } from '#/cli/options';
@@ -57,6 +57,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('@moonshot-ai/kimi-telemetry', () => ({
   installCrashHandlers: mocks.installCrashHandlers,
+  flushTelemetry: vi.fn(async () => {}),
   track: mocks.track,
   setTelemetryContext: mocks.setTelemetryContext,
   withTelemetryContext: mocks.withTelemetryContext,
@@ -66,6 +67,19 @@ vi.mock('@moonshot-ai/kimi-telemetry', () => ({
 vi.mock('@moonshot-ai/kimi-code-sdk', async () => {
   const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-sdk')>(
     '@moonshot-ai/kimi-code-sdk',
+  );
+  return {
+    ...actual,
+    createKimiHarness: (...args: unknown[]) => {
+      mocks.createKimiHarness(...args);
+      return mocks.harness;
+    },
+  };
+});
+
+vi.mock('@moonshot-ai/kimi-code-sdk/lite', async () => {
+  const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-sdk/lite')>(
+    '@moonshot-ai/kimi-code-sdk/lite',
   );
   class MockKimiHarness {
     readonly homeDir = mocks.harness.homeDir;
@@ -80,10 +94,6 @@ vi.mock('@moonshot-ai/kimi-code-sdk', async () => {
   }
   return {
     ...actual,
-    createKimiHarness: (...args: unknown[]) => {
-      mocks.createKimiHarness(...args);
-      return mocks.harness;
-    },
     flushDiagnosticLogs: mocks.flushDiagnosticLogs,
     KimiHarness: MockKimiHarness,
     log: mocks.log,
@@ -490,6 +500,7 @@ describe('main entry command handling', () => {
         track: mocks.track,
         withContext: mocks.withTelemetryContext,
         setContext: mocks.setTelemetryContext,
+        flush: expect.any(Function),
       },
     }));
     expect(mocks.harness.ensureConfigFile).toHaveBeenCalledTimes(1);
@@ -552,8 +563,7 @@ describe('main entry command handling', () => {
   });
 
   it('keeps OSC7577_TOKEN for staged swap, strips it in bootstrap, and forwards it only to the interactive main shell', async () => {
-    const previousToken = process.env['OSC7577_TOKEN'];
-    process.env['OSC7577_TOKEN'] = 'osc-main-token';
+    vi.stubEnv('OSC7577_TOKEN', 'osc-main-token');
     const opts = defaultOpts();
     let swapToken: string | undefined;
     let preflightToken: string | undefined = 'unobserved';
@@ -572,49 +582,40 @@ describe('main entry command handling', () => {
       shellToken = process.env['OSC7577_TOKEN'];
     });
 
-    try {
-      main();
-      const programArgs = await waitForProgramArgs();
-      expect(swapToken).toBe('osc-main-token');
-      expect(process.env['OSC7577_TOKEN']).toBeUndefined();
+    main();
+    const programArgs = await waitForProgramArgs();
+    expect(swapToken).toBe('osc-main-token');
+    expect(process.env['OSC7577_TOKEN']).toBeUndefined();
 
-      const mainAction = programArgs[1] as (options: CLIOptions) => void;
-      mainAction(opts);
-      await waitForAssertion(() => {
-        expect(mocks.runShell).toHaveBeenCalledTimes(1);
-      });
-      expect(preflightToken).toBeUndefined();
-      expect(shellToken).toBeUndefined();
-      expect(mocks.runShell).toHaveBeenCalledWith(opts, '0.0.1-alpha.2', {
-        programResumeToken: 'osc-main-token',
-      });
+    const mainAction = programArgs[1] as (options: CLIOptions) => void;
+    mainAction(opts);
+    await waitForAssertion(() => {
+      expect(mocks.runShell).toHaveBeenCalledTimes(1);
+    });
+    expect(preflightToken).toBeUndefined();
+    expect(shellToken).toBeUndefined();
+    expect(mocks.runShell).toHaveBeenCalledWith(opts, '0.0.1-alpha.2', {
+      programResumeToken: 'osc-main-token',
+    });
 
-      const migrateAction = programArgs[2] as (options: {
-        run?: boolean;
-        configOnly?: boolean;
-      }) => void;
-      migrateAction({ run: false, configOnly: false });
-      await waitForAssertion(() => {
-        expect(mocks.runShell).toHaveBeenCalledTimes(2);
-      });
-      expect(mocks.runShell).toHaveBeenNthCalledWith(
-        2,
-        expect.any(Object),
-        '0.0.1-alpha.2',
-        { migrateOnly: true },
-      );
-    } finally {
-      if (previousToken === undefined) {
-        delete process.env['OSC7577_TOKEN'];
-      } else {
-        process.env['OSC7577_TOKEN'] = previousToken;
-      }
-    }
+    const migrateAction = programArgs[2] as (options: {
+      run?: boolean;
+      configOnly?: boolean;
+    }) => void;
+    migrateAction({ run: false, configOnly: false });
+    await waitForAssertion(() => {
+      expect(mocks.runShell).toHaveBeenCalledTimes(2);
+    });
+    expect(mocks.runShell).toHaveBeenNthCalledWith(
+      2,
+      expect.any(Object),
+      '0.0.1-alpha.2',
+      { migrateOnly: true },
+    );
   });
 
   it('strips OSC7577_TOKEN before runPrompt in print mode', async () => {
-    const previousToken = process.env['OSC7577_TOKEN'];
-    process.env['OSC7577_TOKEN'] = 'osc-print-token';
+    vi.stubEnv('OSC7577_TOKEN', 'osc-print-token');
     const opts: CLIOptions = { ...defaultOpts(), prompt: 'explain the repo' };
     let promptToken: string | undefined = 'unobserved';
 
@@ -624,24 +625,16 @@ describe('main entry command handling', () => {
     });
     mocks.finalizeHeadlessRun.mockResolvedValue(void 0);
 
-    try {
-      main();
-      const programArgs = await waitForProgramArgs();
-      const mainAction = programArgs[1] as (options: CLIOptions) => void;
-      mainAction(opts);
+    main();
+    const programArgs = await waitForProgramArgs();
+    const mainAction = programArgs[1] as (options: CLIOptions) => void;
+    mainAction(opts);
 
-      await waitForAssertion(() => {
-        expect(mocks.runPrompt).toHaveBeenCalledTimes(1);
-      });
-      expect(mocks.runForcedUpgradePreflight).not.toHaveBeenCalled();
-      expect(mocks.runUpdatePreflight).not.toHaveBeenCalled();
-      expect(promptToken).toBeUndefined();
-    } finally {
-      if (previousToken === undefined) {
-        delete process.env['OSC7577_TOKEN'];
-      } else {
-        process.env['OSC7577_TOKEN'] = previousToken;
-      }
-    }
+    await waitForAssertion(() => {
+      expect(mocks.runPrompt).toHaveBeenCalledTimes(1);
+    });
+    expect(mocks.runForcedUpgradePreflight).not.toHaveBeenCalled();
+    expect(mocks.runUpdatePreflight).not.toHaveBeenCalled();
+    expect(promptToken).toBeUndefined();
   });
 });

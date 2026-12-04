@@ -6,6 +6,7 @@ import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/types'
 import { createTaskChannel, startControlledTask } from '../../agent-core-v2/test/agent/task/stubs';
 
 import { TASK_OUTPUT_DEFAULT_TAIL_BYTES, TASK_OUTPUT_MAX_TAIL_BYTES } from '../src/protocol/ws-task';
+import { HOST_BRIDGE_REMOTE_ADDRESS } from '../src/transport/jsonlRpcStream';
 import type { IConnectionRegistry } from '../src/transport/ws/connectionRegistry';
 import type { BroadcastFrame, SessionEventBroadcaster } from '../src/transport/ws/v1/sessionEventBroadcaster';
 import type { TaskSource } from '../src/transport/ws/v1/taskRequests';
@@ -158,6 +159,15 @@ describe('WsConnectionV1 control frames', () => {
     });
     return { broadcaster, calls, unsubscribes, removals };
   }
+
+  it('marks only connections opened through the host bridge as bridged', () => {
+    const bridged = makeConn(new FakeSocket(), { remoteAddress: HOST_BRIDGE_REMOTE_ADDRESS });
+    const direct = makeConn(new FakeSocket(), { remoteAddress: '127.0.0.1' });
+    expect(bridged.viaHostBridge).toBe(true);
+    expect(direct.viaHostBridge).toBe(false);
+    bridged.close();
+    direct.close();
+  });
 
   it('sends nothing until a command arrives and ignores handshake and unknown frames', async () => {
     const socket = new FakeSocket();

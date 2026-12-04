@@ -109,4 +109,21 @@ describe('cutTurnUndo', () => {
     expect(result.cut).toBeUndefined();
     expect(cutTurnUndo(wireLinesOf(records), new Set(), 1).cut?.line).toBe(2);
   });
+
+  it('keeps undo anchors collision-free across retracted turn reuse and legacy steer expansion', () => {
+    const records: WireRecord[] = [
+      { type: 'turn.cancel', turnId: 0, target: 'queued' },
+      { ...prompt('first'), turnId: 0 },
+      { type: 'turn.steer', input: [text('steer one')], origin: { kind: 'user' }, turnId: 0 },
+      { type: 'turn.steer', input: [text('steer two')], origin: { kind: 'user' }, turnId: 0 },
+      { type: 'turn.ended', turnId: 0, reason: 'completed' },
+      { ...prompt('second'), turnId: 1 },
+      { type: 'turn.ended', turnId: 1, reason: 'completed' },
+      { type: 'turn.cancel', turnId: 4, target: 'queued' },
+      { ...prompt('third'), turnId: 4 },
+    ];
+    const result = cutTurnUndo(wireLinesOf(records), new Set(), 1);
+    expect(result.anchors.map((anchor) => anchor.turnId)).toEqual([0, 1, 2, 3, 4]);
+    expect(result.cut).toMatchObject({ index: 8, line: 8 });
+  });
 });

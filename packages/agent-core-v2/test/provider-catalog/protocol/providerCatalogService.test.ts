@@ -1,5 +1,5 @@
 import { APIError as RawOpenAISDKAPIError } from "openai/error";
-import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { contentsOf } from "@moonshot-ai/core/llm/requester";
 import { streamLlmRequest } from "@moonshot-ai/core/llm/stream";
@@ -8,7 +8,6 @@ import type { Model } from "#/provider-catalog/model/catalog";
 import {
   getProviderDefinition,
   getProviderDefinitions,
-  hasProviderDefinition,
   registerProviderDefinition,
   resolveProviderEndpoint,
 } from "#/provider-catalog/provider/provider-definition";
@@ -23,25 +22,8 @@ const ENV_KEYS = [
   "VERTEXAI_API_KEY",
 ] as const;
 
-let envSnapshot: Record<string, string | undefined>;
-
 beforeEach(() => {
-  envSnapshot = {};
-  for (const key of ENV_KEYS) {
-    envSnapshot[key] = process.env[key];
-    delete process.env[key];
-  }
-});
-
-afterEach(() => {
-  for (const key of ENV_KEYS) {
-    const value = envSnapshot[key];
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
+  for (const key of ENV_KEYS) vi.stubEnv(key, undefined);
 });
 
 registerProviderDefinition({
@@ -402,18 +384,14 @@ describe("ProviderCatalogService routes", () => {
         failures.push(error);
       }
     };
-    try {
-      await generate();
-      await generate({ betaApi: true });
-      expect(failures).toEqual([]);
-      expect(urls.map((url) => new URL(url).searchParams.get("beta"))).toEqual([
-        null,
-        "true",
-      ]);
-      expect(terminal).toEqual(["llm.ended", "llm.ended"]);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    await generate();
+    await generate({ betaApi: true });
+    expect(failures).toEqual([]);
+    expect(urls.map((url) => new URL(url).searchParams.get("beta"))).toEqual([
+      null,
+      "true",
+    ]);
+    expect(terminal).toEqual(["llm.ended", "llm.ended"]);
   });
 
   it("carries thinking metadata and model limits onto the resolved LlmModel", () => {
@@ -493,7 +471,7 @@ describe("ProviderCatalogService routes", () => {
 
 describe("resolveProviderEndpoint", () => {
   it("resolves the kimi endpoint chain from process.env", () => {
-    process.env["KIMI_API_KEY"] = "sk-kimi-env";
+    vi.stubEnv("KIMI_API_KEY", "sk-kimi-env");
     expect(resolveProviderEndpoint("kimi")).toEqual({
       apiKey: "sk-kimi-env",
       baseUrl: "https://api.moonshot.ai/v1",
@@ -501,7 +479,7 @@ describe("resolveProviderEndpoint", () => {
   });
 
   it("reads a caller-supplied env bag instead of process.env", () => {
-    process.env["KIMI_API_KEY"] = "sk-kimi-env";
+    vi.stubEnv("KIMI_API_KEY", "sk-kimi-env");
     expect(
       resolveProviderEndpoint("kimi", {
         KIMI_BASE_URL: "https://example.com/v1",
@@ -568,8 +546,6 @@ describe("kimi provider definitions", () => {
   it("answers id-level queries and reports unregistered pairs", () => {
     expect(getProviderDefinition("kimi")?.baseProtocol).toBe("openai");
     expect(getProviderDefinitions("kimi")).toHaveLength(3);
-    expect(hasProviderDefinition("kimi")).toBe(true);
-    expect(hasProviderDefinition("no-such-vendor")).toBe(false);
     expect(getProviderDefinition("kimi", "google-genai")).toBeUndefined();
   });
 

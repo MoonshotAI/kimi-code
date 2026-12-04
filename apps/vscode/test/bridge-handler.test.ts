@@ -152,7 +152,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await bridge.dispose();
   vi.clearAllMocks();
-  vi.unstubAllEnvs();
   await rm(root, { recursive: true, force: true });
 });
 

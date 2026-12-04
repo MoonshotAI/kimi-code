@@ -121,10 +121,6 @@ export function parseRemoteControlEnabled(payload: unknown): boolean | undefined
   return undefined;
 }
 
-export function remoteControlEnabled(payload: unknown): boolean {
-  return parseRemoteControlEnabled(payload) === true;
-}
-
 export function busySessionsUrl(origin: string): string {
   return `${origin}/api/v1/sessions?busy=true&page_size=1&archived=all`;
 }

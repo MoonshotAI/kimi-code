@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createScopedTestHost } from '#/_base/di/test';
 import { isErrorCode } from '#/_base/errors/codes';
@@ -95,17 +95,8 @@ function silentModelWrite(models: IProviderCatalogService, records: Record<strin
   (models as unknown as { modelStore: { records: Record<string, ModelRecord> } }).modelStore.records = records;
 }
 
-let savedCustomHeaders: string | undefined;
-
 beforeEach(() => {
-  savedCustomHeaders = process.env['KIMI_CODE_CUSTOM_HEADERS'];
-  delete process.env['KIMI_CODE_CUSTOM_HEADERS'];
-});
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-  if (savedCustomHeaders === undefined) delete process.env['KIMI_CODE_CUSTOM_HEADERS'];
-  else process.env['KIMI_CODE_CUSTOM_HEADERS'] = savedCustomHeaders;
+  vi.stubEnv('KIMI_CODE_CUSTOM_HEADERS', undefined);
 });
 
 describe('Model assembly (pure data)', () => {

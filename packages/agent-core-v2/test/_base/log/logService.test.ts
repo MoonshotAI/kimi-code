@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LifecycleScope } from '#/app/scopes';
 import {
   ScopeActivation,
@@ -10,10 +10,9 @@ import {
   registerScopedService,
 } from '#/_base/di/scope';
 import { createScopedTestHost } from '#/_base/di/test';
-import { ConsoleLogWriter, MemoryLogWriter } from '#/_base/log/fileLog';
+import { MemoryLogWriter } from '#/_base/log/fileLog';
 import {
   ILogService,
-  type LogEntry,
   levelEnabled,
 } from '#/_base/log/log';
 import {
@@ -119,29 +118,6 @@ describe('levelEnabled', () => {
     expect(levelEnabled('debug', 'info')).toBe(false);
     expect(levelEnabled('info', 'off')).toBe(false);
     expect(levelEnabled('info', 'debug')).toBe(true);
-  });
-});
-
-describe('ConsoleLogWriter', () => {
-  it('redacts secret-shaped ctx through the formatter', () => {
-    const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
-    try {
-      const writer = new ConsoleLogWriter();
-      const entry: LogEntry = {
-        t: 0,
-        level: 'info',
-        msg: 'auth',
-        ctx: { token: 'super-secret', path: '/x' },
-      };
-      writer.write(entry);
-      expect(spy).toHaveBeenCalledTimes(1);
-      const line = spy.mock.calls[0]?.[0] as string;
-      expect(line).toContain('token=[REDACTED]');
-      expect(line).toContain('path=/x');
-      expect(line).not.toContain('super-secret');
-    } finally {
-      spy.mockRestore();
-    }
   });
 });
 

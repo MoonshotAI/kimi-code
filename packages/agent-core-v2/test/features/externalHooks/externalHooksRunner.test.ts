@@ -5,8 +5,12 @@ import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ILogService } from '#/_base/log/log';
-import { Event } from '#/_base/event';
+import { Emitter, Event } from '#/_base/event';
+import type { ConfigSectionChangedEvent, IConfigService } from '#/app/config/config';
 import type { HookExecutionError } from '#/features/externalHooks/app/externalHooksRunner';
+import { HOOKS_SECTION } from '#/features/externalHooks/configSection';
+import type { HookDef } from '#/features/externalHooks/internal/types';
+import type { PluginReloadEvent } from '#/app/plugin/types';
 import {
   EMPTY_MANAGED_POLICY,
   type IManagedPolicyService,
@@ -470,5 +474,163 @@ describe('ExternalHooksRunnerService', () => {
     expect(onlyRunner.summary).toEqual({ PreToolUse: 2 });
     const only = await onlyRunner.trigger('PreToolUse', { matcherValue: 'Read', inputData: {} });
     expect(only.map((result) => result.stdout)).toEqual(['managed', 'managed-plugin']);
+  });
+
+  it('reloads hooks when the hooks config section changes and ignores other sections', async () => {
+    const sectionChanges = new Emitter<ConfigSectionChangedEvent>();
+    let hooks: HookDef[] = [
+      {
+        event: 'PreToolUse',
+        matcher: 'Read',
+        command: nodeCommand('process.stdout.write("v1");'),
+        timeout: 5,
+      },
+    ];
+    const runner = makeHookRunner([], {
+      config: {
+        onDidSectionChange: sectionChanges.event,
+        get: (<T,>(section: string) =>
+          section === HOOKS_SECTION ? hooks : undefined) as IConfigService['get'],
+      },
+    });
+    try {
+      let reloads = 0;
+      runner.onDidReload(() => {
+        reloads += 1;
+      });
+      await runner.ready;
+      expect(reloads).toBe(1);
+
+      sectionChanges.fire({ domain: 'model', source: 'reload', value: 'x', previousValue: 'y' });
+      expect(reloads).toBe(1);
+
+      const first = await runner.trigger('PreToolUse', { matcherValue: 'Read', inputData: {} });
+      expect(first.map((result) => result.stdout)).toEqual(['v1']);
+
+      const previous = hooks;
+      hooks = [
+        {
+          event: 'PreToolUse',
+          matcher: 'Write',
+          command: nodeCommand('process.stdout.write("v2");'),
+          timeout: 5,
+        },
+      ];
+      sectionChanges.fire({
+        domain: HOOKS_SECTION,
+        source: 'reload',
+        value: hooks,
+        previousValue: previous,
+      });
+
+      const removed = await runner.trigger('PreToolUse', { matcherValue: 'Read', inputData: {} });
+      expect(removed).toHaveLength(0);
+      const added = await runner.trigger('PreToolUse', { matcherValue: 'Write', inputData: {} });
+      expect(added.map((result) => result.stdout)).toEqual(['v2']);
+      expect(reloads).toBe(2);
+    } finally {
+      runner.dispose();
+      sectionChanges.dispose();
+    }
+  });
+
+  it('serializes overlapping config reloads and waits for pending reloads before triggering', async () => {
+    const sectionChanges = new Emitter<ConfigSectionChangedEvent>();
+    const pluginReload = new Emitter<PluginReloadEvent>();
+    const gates: Array<() => void> = [];
+    let blockPluginHooks = false;
+    const echo = (label: string): HookDef => ({
+      event: 'PreToolUse',
+      command: nodeCommand(`process.stdout.write(${JSON.stringify(label)});`),
+      timeout: 5,
+    });
+    let hooks: HookDef[] = [echo('v1')];
+    const runner = makeHookRunner([], {
+      config: {
+        onDidSectionChange: sectionChanges.event,
+        get: ((section: string) =>
+          section === HOOKS_SECTION ? hooks : undefined) as IConfigService['get'],
+      },
+      plugins: {
+        onDidReload: pluginReload.event,
+        enabledHooks: async () => {
+          if (!blockPluginHooks) return [];
+          await new Promise<void>((resolve) => gates.push(resolve));
+          return [];
+        },
+      },
+    });
+    try {
+      await runner.ready;
+      blockPluginHooks = true;
+
+      hooks = [echo('v2')];
+      sectionChanges.fire({ domain: HOOKS_SECTION, source: 'reload', value: hooks, previousValue: [] });
+      hooks = [echo('v3')];
+      sectionChanges.fire({ domain: HOOKS_SECTION, source: 'set', value: hooks, previousValue: [] });
+      pluginReload.fire({
+        added: [],
+        removed: [],
+        errors: [],
+        signal: new AbortController().signal,
+        waitUntil: () => {},
+      });
+
+      let settled = false;
+      const pending = runner.trigger('PreToolUse', { inputData: {} }).then((results) => {
+        settled = true;
+        return results;
+      });
+      await vi.waitFor(() => expect(gates).toHaveLength(1));
+      expect(settled).toBe(false);
+
+      gates.shift()!();
+      await vi.waitFor(() => expect(gates).toHaveLength(1));
+      expect(settled).toBe(false);
+
+      gates.shift()!();
+      await vi.waitFor(() => expect(gates).toHaveLength(1));
+      gates.shift()!();
+
+      const results = await pending;
+      expect(results.map((result) => result.stdout)).toEqual(['v3']);
+    } finally {
+      runner.dispose();
+      sectionChanges.dispose();
+      pluginReload.dispose();
+    }
+  });
+
+  it('recovers on the next reload after a reload failure', async () => {
+    const sectionChanges = new Emitter<ConfigSectionChangedEvent>();
+    let policyReady: Promise<void> = Promise.resolve();
+    const hooks: HookDef[] = [
+      { event: 'PreToolUse', command: nodeCommand('process.stdout.write("ok");'), timeout: 5 },
+    ];
+    const runner = makeHookRunner(hooks, {
+      config: { onDidSectionChange: sectionChanges.event },
+      managedPolicy: {
+        _serviceBrand: undefined,
+        get ready() {
+          return policyReady;
+        },
+        onDidReload: Event.None,
+        managedHooks: [],
+      } as unknown as IManagedPolicyService,
+    });
+    try {
+      await runner.ready;
+      policyReady = Promise.reject(new Error('transient policy failure'));
+      sectionChanges.fire({ domain: HOOKS_SECTION, source: 'reload', value: hooks, previousValue: [] });
+      await expect(runner.settled()).rejects.toThrow('transient policy failure');
+
+      policyReady = Promise.resolve();
+      sectionChanges.fire({ domain: HOOKS_SECTION, source: 'reload', value: hooks, previousValue: [] });
+      await expect(runner.settled()).resolves.toBeUndefined();
+      expect(runner.hasHooksFor('PreToolUse')).toBe(true);
+    } finally {
+      runner.dispose();
+      sectionChanges.dispose();
+    }
   });
 });

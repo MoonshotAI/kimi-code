@@ -72,6 +72,10 @@ export interface AppSessionUsage {
   turnCount: number;
 }
 
+export type AppClientKind = 'desktop' | 'desktop/rc' | 'cli' | 'cli/web' | 'cli/rc' | 'vscode' | 'acp';
+
+export type AppVisibilityClientKind = 'desktop' | 'cli' | 'vscode' | 'acp';
+
 export interface AppSession {
   id: string;
   title: string;
@@ -93,6 +97,8 @@ export interface AppSession {
   pullRequest?: { number: number; state: 'open' | 'closed' | 'merged'; url: string } | null;
   hostId?: string;
   worktree?: AppSessionWorktree;
+  clientKind?: AppClientKind;
+  visibility?: readonly AppVisibilityClientKind[];
 }
 
 export interface AppWorktreeBase {
@@ -443,6 +449,8 @@ export interface AppWorkspace {
   additionalDirs: string[];
   lastOpenedAt?: string;
   sessionCount: number;
+  clientKind?: AppClientKind;
+  visibility?: readonly AppVisibilityClientKind[];
 }
 
 export interface FsBrowseEntry {
@@ -1520,7 +1528,7 @@ export interface KimiWebApi {
     errorMessage?: string;
   } | null>;
   cancelOAuthLogin(): Promise<{ cancelled: boolean; status: string }>;
-  logout(): Promise<{ loggedOut: boolean }>;
+  logout(options?: { readonly reason?: 'revoked' }): Promise<{ loggedOut: boolean }>;
   getUsage(): Promise<ManagedQuotaResult>;
   getUserInfo(): Promise<ManagedUserInfoResult>;
   listManagedWorkspaces(): Promise<ManagedWorkspacesResult>;

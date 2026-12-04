@@ -6,7 +6,7 @@ import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps }
 import { resetWorktreeManageDialogs, useWorktreeManageDialogs } from '@moonshot-ai/app-client/composables';
 import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
 import { worktreesStore, type WorktreeRemovalItem } from '@moonshot-ai/app-client/stores';
-import { appWorktree, memoryStorage, sessionRef, worktreeManageApi, worktreeRisk } from '@moonshot-ai/app-client/testing';
+import { createFakeKimiWebApi, appWorktree, memoryStorage, sessionRef, worktreeManageApi, worktreeRisk } from '@moonshot-ai/app-client/testing';
 import WorktreesPanel from '../src/settings/WorktreesPanel.vue';
 import { cleanup, msg, render, screen, settle, textOf, within, type Rendered } from './helpers/dom';
 
@@ -118,7 +118,7 @@ beforeEach(() => {
     items: paths.map((path) => worktreeRisk(path.split('/').at(-1)!)),
     errors: {},
   }));
-  initClientApi(api as never);
+  initClientApi(createFakeKimiWebApi(api as never));
   setKimiClientDeps({ t: (key, params) => msg(key, params) });
   worktreesStore().reset();
   resetWorktreeManageDialogs();
@@ -133,7 +133,6 @@ afterEach(() => {
   resetKimiClientDeps();
   setProductTracker(noopProductTracker);
   document.body.innerHTML = '';
-  vi.unstubAllGlobals();
 });
 
 describe('Worktrees settings page', () => {

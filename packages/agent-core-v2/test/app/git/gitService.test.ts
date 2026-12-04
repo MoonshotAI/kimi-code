@@ -229,12 +229,8 @@ describe('GitService', () => {
       writeFileSync(join(planted, 'git'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
       vi.stubEnv('PATH', planted);
       spawn.mockClear();
-      try {
-        await expect(service.status(repo)).rejects.toMatchObject({ code: ErrorCodes.FS_GIT_UNAVAILABLE });
-        expect(spawn).not.toHaveBeenCalled();
-      } finally {
-        vi.unstubAllEnvs();
-      }
+      await expect(service.status(repo)).rejects.toMatchObject({ code: ErrorCodes.FS_GIT_UNAVAILABLE });
+      expect(spawn).not.toHaveBeenCalled();
     });
 
     it('throws FS_GIT_UNAVAILABLE when not a repo', async () => {
@@ -366,7 +362,6 @@ describe('GitService', () => {
       );
       vi.stubEnv('PATH', `${fakeBin}${delimiter}${process.env['PATH'] ?? ''}`);
       onTestFinished(() => {
-        vi.unstubAllEnvs();
         rmSync(fakeBin, { recursive: true, force: true });
       });
       const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
@@ -431,7 +426,6 @@ describe('GitService', () => {
       writeFileSync(join(fakeBin, 'gh'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
       vi.stubEnv('PATH', `${fakeBin}${delimiter}${process.env['PATH'] ?? ''}`);
       onTestFinished(() => {
-        vi.unstubAllEnvs();
         rmSync(fakeBin, { recursive: true, force: true });
       });
 
@@ -450,7 +444,6 @@ describe('GitService', () => {
       writeFileSync(join(gitDir, 'git'), `#!/bin/sh\nexec '${realGit}' "$@"\n`, { mode: 0o755 });
       vi.stubEnv('PATH', gitDir);
       onTestFinished(() => {
-        vi.unstubAllEnvs();
         rmSync(gitDir, { recursive: true, force: true });
       });
 
@@ -564,9 +557,6 @@ describe('GitService', () => {
       ['diff of a file that was only touched', true, (cwd: string) => service.diff(cwd, 'b.txt', join(cwd, 'b.txt'))],
     ] as const)('%s leaves the index alone, so a git command the user runs at the same time cannot hit index.lock', async (_name, edit, read) => {
       vi.stubEnv('GIT_OPTIONAL_LOCKS', undefined);
-      onTestFinished(() => {
-        vi.unstubAllEnvs();
-      });
       writeFileSync(join(repo, 'a.txt'), 'hello\n');
       writeFileSync(join(repo, 'b.txt'), 'same\n');
       commitAll('init');
@@ -1130,9 +1120,6 @@ describe('locateCheckout', () => {
     const plain = lab.dir('plain');
     vi.stubEnv('GIT_DIR', `${other}/.git`);
     vi.stubEnv('GIT_WORK_TREE', other);
-    onTestFinished(() => {
-      vi.unstubAllEnvs();
-    });
 
     await expect(locate(plain)).resolves.toEqual({ kind: 'own', reason: 'not-a-repo' });
   });

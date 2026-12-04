@@ -17,6 +17,7 @@ import {
   ISessionMetadata,
   IProjectInstanceManager,
   MAX_IMAGE_DECODE_BYTES,
+  CoreLoopEvent,
   Error2,
   ErrorCodes,
   closeSessionById,
@@ -339,7 +340,7 @@ describe('server-v2 /api/v1 prompts', () => {
       const agent = session.accessor.get(IAgentLifecycleService).handleOf('main')!;
       const loop = agent.accessor.get(IAgentLoopService);
       await loop.settled();
-      const quiescence = loop.tryAcquireQuiescence();
+      const quiescence = loop.loop.tryAcquireHold('quiescence');
       expect(quiescence).toBeDefined();
       loop.submit({
         role: 'user',
@@ -447,7 +448,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const ended: { reason?: string; error?: { code?: string; message?: string } }[] = [];
     const completed: { reason?: string }[] = [];
     const subscription = main.accessor.get(IEventBus).subscribe((event) => {
-      if (event.type === 'turn.ended') ended.push(event as (typeof ended)[number]);
+      if (event instanceof CoreLoopEvent && event.committed !== undefined) ended.push(event.committed);
       if (event.type === 'prompt.completed') completed.push(event as (typeof completed)[number]);
     });
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
@@ -478,7 +479,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const ended: { reason?: string; error?: { code?: string; message?: string } }[] = [];
     const completed: { reason?: string }[] = [];
     const subscription = main.accessor.get(IEventBus).subscribe((event) => {
-      if (event.type === 'turn.ended') ended.push(event as (typeof ended)[number]);
+      if (event instanceof CoreLoopEvent && event.committed !== undefined) ended.push(event.committed);
       if (event.type === 'prompt.completed') completed.push(event as (typeof completed)[number]);
     });
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
@@ -802,7 +803,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const session = getLiveSessionById(server!.core.accessor, id)!;
     const agent = session.accessor.get(IAgentLifecycleService).handleOf('main')!;
     const loop = agent.accessor.get(IAgentLoopService);
-    await loop.promptHandle('submission-2')!.launched;
+    await loop.waitPrompt('submission-2', 'launched');
     await agent.accessor.get(IEventDispatcher).flush();
     const turns = await call<{ turns: { items: { type: string }[] }[] }>('GET', `/api/v1/sessions/${id}/agents/main/turns`);
     expect(turns.body.data.turns.flatMap((turn) => turn.items).filter((item) => item.type === 'user_message')).toHaveLength(1);
@@ -2009,7 +2010,7 @@ describe('server-v2 /api/v1 prompts', () => {
       const session = getLiveSessionById(server!.core.accessor, id)!;
       const agent = session.accessor.get(IAgentLifecycleService).handleOf('main')!;
       const loop = agent.accessor.get(IAgentLoopService);
-      await loop.promptHandle(promptId)!.completion;
+      await loop.waitPrompt(promptId, 'settled');
 
       const aborted = await call<{ aborted: boolean }>(
         'POST',

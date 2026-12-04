@@ -35,7 +35,6 @@ vi.mock('node:timers/promises', async (importOriginal) => ({
 }));
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 

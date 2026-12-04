@@ -98,7 +98,7 @@ interface SetThinkingPayload { readonly level: string }
 interface StopTaskPayload { readonly taskId: string; readonly reason?: string }
 interface UndoHistoryPayload { readonly count: number }
 interface UnregisterToolPayload { readonly name: string }
-import { type AgentLLMRequestSource, type UsageStatus } from '#/agent/usage/usage';
+import { type AgentLLMRequestSource, type UsageStatus } from '#/features/usage/agent/usage';
 import { type PromptWithSkillsInput, type PromptWithSkillsResult, type SkillActivationInput } from '#/features/skill/skill';
 import { IAgentSkillService } from '#/features/skill/skillService';
 import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
@@ -211,8 +211,8 @@ import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IWireService } from '#/wire/wire';
 import { WireService } from '#/wire/wireService';
 import { TurnPrompt } from '#/agent/loop/turnOps';
-import { UsageRecord } from '#/agent/usage/usageOps';
-import { TokenCountingMeasured } from '#/agent/tokenCounting/tokenCountingOps';
+import { UsageRecord } from '#/features/usage/agent/usageOps';
+import { TokenCountingMeasured } from '#/features/tokenCounting/agent/tokenCountingOps';
 import { type ModelsSection } from '#/provider-catalog/model/model';
 import {
   DEFAULT_MODEL_SECTION,
@@ -774,6 +774,7 @@ function isRunnerLike(
 const noopHookRunner: IExternalHooksRunnerService = {
   _serviceBrand: undefined,
   ready: Promise.resolve(),
+  settled: async () => {},
   onDidReload: Event.None as Event<void>,
   onDidHookError: Event.None as IExternalHooksRunnerService['onDidHookError'],
   trigger: async () => [],

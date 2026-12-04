@@ -8,7 +8,7 @@ import { describe, expect, it, type TestContext } from 'vitest';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { toolSelectKey } from '#/agent/toolSelect/toolSelectOps';
+import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { IFlagService } from '#/app/flag/flag';
 import { IAgentTowerService, TOWER_FLAG_ID } from '#/features/tower/tower';
 import { _setTowerFeatureAssembledForTests } from '#/features/tower/towerFeature';

@@ -14,7 +14,7 @@ import {
   type ManagedWorkspace,
   type WorktreeListing,
   type WorktreeRemovalCheck,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import { fetchOpenPlatformModels } from '@moonshot-ai/kimi-code-oauth';
 import type { MigrationPlan } from '@moonshot-ai/migration-legacy';
 import type { Component, Focusable, ProgramStatus } from '@moonshot-ai/pi-tui';
@@ -580,8 +580,7 @@ describe('KimiTUI startup', () => {
 
   it('reports the legacy survey setting migration and applies the migrated value', async () => {
     const homeDir = mkdtempSync(join(tmpdir(), 'kimi-tui-survey-home-'));
-    const previousHome = process.env['KIMI_CODE_HOME'];
-    process.env['KIMI_CODE_HOME'] = homeDir;
+    vi.stubEnv('KIMI_CODE_HOME', homeDir);
     try {
       writeFileSync(join(homeDir, 'tui.toml'), 'disable_feedback_survey = true\n');
       const setConfig = vi.fn(async () => ({}));
@@ -615,8 +614,6 @@ describe('KimiTUI startup', () => {
         'disable_feedback_survey',
       );
     } finally {
-      if (previousHome === undefined) delete process.env['KIMI_CODE_HOME'];
-      else process.env['KIMI_CODE_HOME'] = previousHome;
       rmSync(homeDir, { recursive: true, force: true });
     }
   });
@@ -628,8 +625,7 @@ describe('KimiTUI startup', () => {
     'reports $action for the legacy survey setting migration',
     async ({ legacy, configured, action, reportedConfigured }) => {
       const homeDir = mkdtempSync(join(tmpdir(), 'kimi-tui-survey-home-'));
-      const previousHome = process.env['KIMI_CODE_HOME'];
-      process.env['KIMI_CODE_HOME'] = homeDir;
+      vi.stubEnv('KIMI_CODE_HOME', homeDir);
       try {
         writeFileSync(join(homeDir, 'tui.toml'), `disable_feedback_survey = ${String(legacy)}\n`);
         const setConfig = vi.fn(async () => ({}));
@@ -663,8 +659,6 @@ describe('KimiTUI startup', () => {
           'disable_feedback_survey',
         );
       } finally {
-        if (previousHome === undefined) delete process.env['KIMI_CODE_HOME'];
-        else process.env['KIMI_CODE_HOME'] = previousHome;
         rmSync(homeDir, { recursive: true, force: true });
       }
     },
@@ -3098,7 +3092,6 @@ describe('KimiTUI startup', () => {
     vi.stubEnv('TMUX', '');
     tuiModePromptState.settled = false;
     onTestFinished(() => {
-      vi.unstubAllEnvs();
       tuiModePromptState.settled = true;
     });
   }
@@ -4073,7 +4066,6 @@ describe('KimiTUI startup', () => {
       availableModels: {},
       availableProviders: {},
     });
-    expect(harness.track).toHaveBeenCalledWith('logout', { provider: 'managed:kimi-code' });
   });
 
   it('clears the config-derived model when logging out without an active session', async () => {
@@ -4165,7 +4157,7 @@ describe('KimiTUI startup', () => {
       sessionId: 'ses-1',
       model: 'k2',
     });
-    expect(harness.track).toHaveBeenCalledWith('logout', { provider: 'openai' });
+    expect(harness.track).toHaveBeenCalledWith('logout', { provider: 'openai', trigger: 'user' });
   });
 
   it('clears managed workspace state when logging out managed OAuth while another provider is active', async () => {
@@ -4727,9 +4719,8 @@ describe('KimiTUI startup', () => {
   });
 
   it('writes display state after rendering a once banner', async () => {
-    const originalEnv = { ...process.env };
     const dir = mkdtempSync(join(tmpdir(), 'kimi-startup-banner-'));
-    process.env['KIMI_CODE_HOME'] = dir;
+    vi.stubEnv('KIMI_CODE_HOME', dir);
 
     try {
       const banner = {
@@ -4775,15 +4766,13 @@ describe('KimiTUI startup', () => {
 
       loadSpy.mockRestore();
     } finally {
-      process.env = { ...originalEnv };
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
   it('does not write display state for an always banner', async () => {
-    const originalEnv = { ...process.env };
     const dir = mkdtempSync(join(tmpdir(), 'kimi-startup-banner-'));
-    process.env['KIMI_CODE_HOME'] = dir;
+    vi.stubEnv('KIMI_CODE_HOME', dir);
 
     try {
       const banner = {
@@ -4818,7 +4807,6 @@ describe('KimiTUI startup', () => {
 
       loadSpy.mockRestore();
     } finally {
-      process.env = { ...originalEnv };
       rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -5002,23 +4990,15 @@ describe('survey telemetry gate wiring', () => {
 
   it('treats the runtime config opt-out as telemetry-disabled', () => {
     vi.stubEnv('KIMI_DISABLE_TELEMETRY', '');
-    try {
-      expect(
-        surveyGateTelemetryDisabled({ ...makeStartupInput(), telemetryDisabled: true }),
-      ).toBe(true);
-      expect(surveyGateTelemetryDisabled(makeStartupInput())).toBe(false);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    expect(
+      surveyGateTelemetryDisabled({ ...makeStartupInput(), telemetryDisabled: true }),
+    ).toBe(true);
+    expect(surveyGateTelemetryDisabled(makeStartupInput())).toBe(false);
   });
 
   it('treats the env kill switch as telemetry-disabled', () => {
     vi.stubEnv('KIMI_DISABLE_TELEMETRY', '1');
-    try {
-      expect(surveyGateTelemetryDisabled(makeStartupInput())).toBe(true);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    expect(surveyGateTelemetryDisabled(makeStartupInput())).toBe(true);
   });
 });
 
@@ -5422,9 +5402,6 @@ describe('KimiTUI work location', () => {
 
   it('reloads input history when switching working directories', async () => {
     vi.stubEnv('KIMI_CODE_HOME', tempDir('kimi-location-home-'));
-    onTestFinished(() => {
-      vi.unstubAllEnvs();
-    });
     const projectA = tempDir('kimi-location-a-');
     const projectB = tempDir('kimi-location-b-');
     await appendInputHistory(getInputHistoryFile(projectA), { content: 'typed in A' });

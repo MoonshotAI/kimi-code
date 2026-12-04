@@ -72,7 +72,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.doUnmock('electron');
   vi.doUnmock('../../src/main/screenshot-native');
