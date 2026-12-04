@@ -22,6 +22,8 @@ import {
 } from '#/os/backends/node-local/tools/ohosElfCodeSign';
 import { stubRgProbe } from '../../../stubs';
 
+const hostPathsCarryDriveColons = process.platform === 'win32';
+
 const OHOS_FD_ASSET = 'fd-v10.4.2-aarch64-unknown-linux-ohos.tar.gz';
 const OHOS_FD_ENTRY = 'fd-v10.4.2-aarch64-unknown-linux-ohos/fd';
 
@@ -420,7 +422,7 @@ describe('ensureFdPath OpenHarmony branch', () => {
     expect(signed.subarray(64, 64 + payload.length)).toEqual(payload);
   });
 
-  it('self-signs an unsigned fd found on PATH into the share bin without modifying PATH', async () => {
+  it.skipIf(hostPathsCarryDriveColons)('self-signs an unsigned fd found on PATH into the share bin without modifying PATH', async () => {
     const pathDir = join(fakeShare, 'system-bin');
     mkdirSync(pathDir, { recursive: true });
     const systemFd = join(pathDir, 'fd');

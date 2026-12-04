@@ -1,6 +1,8 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { appendContext } from '../contextMemory/stubs';
+import { hostPathClass } from '../../mcpCore/stubs';
 import { tmpdir } from 'node:os';
+import { resolve as nativeResolve } from 'node:path';
 import { join } from 'pathe';
 
 import {
@@ -398,7 +400,7 @@ describe('FullCompaction', () => {
       writeFileSync(join(workDir, 'AGENTS.md'), 'old project instructions', 'utf-8');
       const ctx = testAgent(
         execEnvServices({ hostFs: new HostFileSystem() }),
-        hostEnvironmentServices(homeDir),
+        hostEnvironmentServices(homeDir, hostPathClass),
         { autoConfigure: false, cwd: workDir },
       );
       ctx.configureRuntimeModel(CATALOGUED_PROVIDER, CATALOGUED_MODEL_CAPABILITIES);
@@ -4335,7 +4337,7 @@ function countEvents(events: ReturnType<TestAgentContext['newEvents']>, type: st
 
 function exactCompactionPrompt(workDir: string, agentsMd: string): string {
   return [
-    `cwd:${workDir}`,
+    `cwd:${nativeResolve(workDir)}`,
     'os:Linux',
     'shell:bash:/bin/bash',
     `agents:<!-- From: ${join(workDir, 'AGENTS.md')} -->\n${agentsMd}`,

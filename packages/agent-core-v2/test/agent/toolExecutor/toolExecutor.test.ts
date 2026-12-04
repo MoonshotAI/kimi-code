@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { Jimp } from 'jimp';
 
 import type { ToolCall } from '#human/message';
@@ -97,6 +98,7 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { registerLogServices, stubLog } from '../../_base/log/stubs';
+import { hostPathClass } from '../../mcpCore/stubs';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { registerStateServices } from '../../state/stubs';
@@ -1747,7 +1749,7 @@ describe('truncation pipeline', () => {
     globProcess = new HostProcessService();
     const environment = Object.assign(new FakeEnvironment(
       { environmentId: 'local', generation: 'test' },
-      { capabilities: ['fs', 'process'] },
+      { capabilities: ['fs', 'process'], pathClass: hostPathClass },
     ), { fs: new HostFileSystem(), process: globProcess });
     const binding = stubAgentEnvironment(environment);
     mediaEnvironment = binding;
@@ -1816,7 +1818,7 @@ describe('truncation pipeline', () => {
 
     const outputPath = renderedOutputPath(rendered);
     expect(outputPath).toContain(
-      join(homeDir, 'sessions/workspace/session/agents/main/tool-results/noisy-call_noisy-'),
+      slashPathOf(join(homeDir, 'sessions/workspace/session/agents/main/tool-results/noisy-call_noisy-')),
     );
     expect(readFileSync(outputPath, 'utf8')).toBe(fullOutput);
   });
@@ -1875,7 +1877,7 @@ describe('truncation pipeline', () => {
           const [read] = await execute([toolCall(`read_large_${String(globPages)}_${String(reads++)}`, 'Read', args)]);
           expect(read?.isError).not.toBe(true);
           if (typeof read?.output !== 'string') throw new Error('expected Read output');
-          recovered.push(...read.output.replaceAll(/^\d+\t/gm, '').split('\n').filter((line) => line.startsWith(root + '/')));
+          recovered.push(...read.output.replaceAll(/^\d+\t/gm, '').split('\n').filter((line) => line.startsWith(slashPathOf(root) + '/')));
           const next = /Next Read: (\{[^\n]*\})/.exec(read.note ?? '')?.[1];
           args = next === undefined ? undefined : ReadInputSchema.parse(JSON.parse(next));
         }
@@ -1883,7 +1885,7 @@ describe('truncation pipeline', () => {
       } while (offset > 0 && globPages < 5);
       expect(offset).toBe(0);
       expect(globPages).toBe(2);
-      expect(recovered).toEqual(names.map((name) => `${root}/${name}`));
+      expect(recovered).toEqual(names.map((name) => `${slashPathOf(root)}/${name}`));
     } finally {
       await rm(root, { recursive: true, force: true });
     }

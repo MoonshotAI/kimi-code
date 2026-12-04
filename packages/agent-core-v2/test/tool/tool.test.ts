@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
+import { nodeShellCommand, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { createControlledPromise } from '@antfu/utils';
 import { LifecycleScope } from '#/app/scopes';
 import { type IAgentScopeHandle } from '#/_base/di/scope';
@@ -4625,7 +4626,7 @@ describe('Agent tools', () => {
           {
             event: 'PreToolUse',
             matcher: 'Bash',
-            command: "echo 'blocked by PreToolUse' >&2; exit 2",
+            command: nodeShellCommand("process.stderr.write('blocked by PreToolUse'); process.exit(2)"),
           },
           {
             event: 'PostToolUseFailure',
@@ -5214,7 +5215,7 @@ describe('Agent tools', () => {
 
       const outputPath = renderedOutputPath(toolMessage);
       expect(outputPath).toContain(
-        join(homeDir, 'sessions/test-workspace/test-session/agents/main/tool-results/Lookup-call_lookup-'),
+        slashPathOf(join(homeDir, 'sessions/test-workspace/test-session/agents/main/tool-results/Lookup-call_lookup-')),
       );
       expect(readFileSync(outputPath, 'utf8')).toBe(fullOutput);
     });
@@ -5294,7 +5295,7 @@ function hookErrorMessageAssertCommand(expected: string): string {
     '  process.exit(2);',
     '});',
   ].join('');
-  return `node -e ${JSON.stringify(script)}`;
+  return nodeShellCommand(script);
 }
 
 function hookPayloadAssertCommand(expected: {
@@ -5330,5 +5331,5 @@ function hookPayloadAssertCommand(expected: {
     '});',
     "process.on('uncaughtException', (error) => { console.error(error.message); process.exit(2); });",
   ].filter((line) => line.length > 0).join('');
-  return `node -e ${JSON.stringify(script)}`;
+  return nodeShellCommand(script);
 }

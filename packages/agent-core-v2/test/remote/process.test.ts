@@ -23,6 +23,8 @@ import {
   type SpawnedExecutor,
 } from './helpers/loopback';
 
+const floodScript = 'const chunk = Buffer.from("y\\n".repeat(32768)); function flood() { while (process.stdout.write(chunk)) {} process.stdout.once("drain", flood); } flood();';
+
 function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -85,7 +87,7 @@ describe('process group over a subprocess loopback', () => {
 
   beforeAll(async () => {
     ({ connection, spawned } = await connectSubprocess());
-    processes = new RemoteProcessService(connection, '/tmp', '/bin/bash');
+    processes = new RemoteProcessService(connection, tmpdir(), 'bash');
   }, 60_000);
 
   afterAll(() => {
@@ -94,7 +96,7 @@ describe('process group over a subprocess loopback', () => {
   });
 
   it('runs a process end to end with stdout, stderr and exit code', async () => {
-    const proc = await processes.spawn('bash', ['-c', 'echo hello; echo err >&2; exit 3']);
+    const proc = await processes.spawn(process.execPath, ['-e', 'process.stdout.write("hello\\n"); process.stderr.write("err\\n"); process.exitCode = 3']);
     const [stdout, stderr, code] = await Promise.all([
       collect(proc.stdout),
       collect(proc.stderr),
@@ -111,8 +113,8 @@ describe('process group over a subprocess loopback', () => {
     const envCwd = await realpath(await mkdtemp(join(tmpdir(), 'kimi-remote-default-cwd-')));
     try {
       expect(envCwd).not.toBe(process.cwd());
-      const envProcesses = new RemoteProcessService(connection, envCwd, '/bin/bash');
-      const proc = await envProcesses.spawn('pwd', []);
+      const envProcesses = new RemoteProcessService(connection, envCwd, 'bash');
+      const proc = await envProcesses.spawn(process.execPath, ['-e', 'process.stdout.write(process.cwd())']);
       const [out, code] = await Promise.all([collect(proc.stdout), proc.wait()]);
       expect(code).toBe(0);
       expect(out.toString().trim()).toBe(envCwd);
@@ -124,11 +126,11 @@ describe('process group over a subprocess loopback', () => {
   it('sends only explicit env overrides and never the local process env', async () => {
     const witness = 'REMOTE_EXEC_LOCAL_WITNESS_9F3X';
     vi.stubEnv(witness, 'local-secret');
-    const withoutOverride = await processes.spawn('sh', ['-c', `printf '[%s]' "$${witness}"`]);
+    const withoutOverride = await processes.spawn(process.execPath, ['-e', `process.stdout.write('[' + (process.env[${JSON.stringify(witness)}] ?? '') + ']')`]);
     const [plainOut] = await Promise.all([collect(withoutOverride.stdout), withoutOverride.wait()]);
     expect(plainOut.toString()).toBe('[]');
 
-    const withOverride = await processes.spawn('sh', ['-c', `printf '[%s]' "$${witness}"`], {
+    const withOverride = await processes.spawn(process.execPath, ['-e', `process.stdout.write('[' + (process.env[${JSON.stringify(witness)}] ?? '') + ']')`], {
       env: { [witness]: 'explicit' },
     });
     const [overrideOut] = await Promise.all([collect(withOverride.stdout), withOverride.wait()]);
@@ -136,7 +138,7 @@ describe('process group over a subprocess loopback', () => {
   });
 
   it('delivers tail output emitted after the exit event', async () => {
-    const proc = await processes.spawn('bash', ['-c', 'printf early; sleep 0.4; printf late']);
+    const proc = await processes.spawn(process.execPath, ['-e', 'process.stdout.write("early"); setImmediate(() => process.stdout.write("late"))']);
     const code = await proc.wait();
     expect(code).toBe(0);
     const out = await collect(proc.stdout);
@@ -144,13 +146,13 @@ describe('process group over a subprocess loopback', () => {
   });
 
   it('preserves multi-byte UTF-8 across output packets', async () => {
-    const proc = await processes.spawn('bash', ['-c', 'printf "你好🙂世界"; sleep 0.2; printf "结尾"']);
+    const proc = await processes.spawn(process.execPath, ['-e', 'const bytes = Buffer.from("你好🙂世界结尾"); process.stdout.write(bytes.subarray(0, 1)); setImmediate(() => process.stdout.write(bytes.subarray(1)))']);
     const [out] = await Promise.all([collect(proc.stdout), proc.wait()]);
     expect(out.toString('utf8')).toBe('你好🙂世界结尾');
   });
 
   it('kills the whole process group on signal, including children of the leader', async () => {
-    const proc = await processes.spawn('sh', ['-c', 'sleep 300 & echo $!; wait']);
+    const proc = await processes.spawn(process.execPath, ['-e', `const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }); process.stdout.write(String(child.pid) + '\\n')`]);
     const childPid = await new Promise<number>((resolve, reject) => {
       let buffer = '';
       proc.stdout.on('data', (chunk: Buffer) => {
@@ -170,12 +172,12 @@ describe('process group over a subprocess loopback', () => {
     await waitForDeath(childPid);
   });
 
-  it('escalates to SIGKILL when the process ignores SIGTERM', async () => {
+  it.skipIf(process.platform === 'win32')('escalates to SIGKILL when the process ignores SIGTERM', async () => {
     const processId = randomUUID();
     await connection.call('process/start', {
       processId,
       argv: ['bash', '-c', 'trap "" TERM; sleep 300'],
-      cwd: '/tmp',
+      cwd: tmpdir(),
     });
     const started = Date.now();
     const exited = new Promise<{ exitCode?: number }>((resolve) => {
@@ -201,7 +203,7 @@ describe('process group over a subprocess loopback', () => {
     expect(Date.now() - started).toBeLessThan(8_000);
   });
 
-  it('cleans group residue when the leader has already exited', async () => {
+  it.skipIf(process.platform === 'win32')('cleans group residue when the leader has already exited', async () => {
     const proc = await processes.spawn('sh', ['-c', 'sleep 300 & echo $!; exit 0']);
     const childPid = await new Promise<number>((resolve, reject) => {
       let buffer = '';
@@ -223,7 +225,7 @@ describe('process group over a subprocess loopback', () => {
   });
 
   it('kills all managed processes when the connection drops', async () => {
-    const proc = await processes.spawn('sleep', ['300']);
+    const proc = await processes.spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);
     expect(isAlive(proc.pid)).toBe(true);
     connection.close();
     spawned.bridge.close();
@@ -235,8 +237,8 @@ describe('process group over a subprocess loopback', () => {
 describe('process output backpressure', () => {
   it('bounds an unread flood and resumes losslessly once the consumer catches up', async () => {
     const { connection, loopback } = await connectInProcess();
-    const processes = new RemoteProcessService(connection, '/tmp', '/bin/bash');
-    const proc = await processes.spawn('yes', []);
+    const processes = new RemoteProcessService(connection, tmpdir(), 'bash');
+    const proc = await processes.spawn(process.execPath, ['-e', floodScript]);
 
     await delay(500);
     const first = proc.stdout.readableLength;
@@ -266,8 +268,8 @@ describe('stdin write chain recovery', () => {
     const { connection, loopback } = await connectInProcess({
       connect: { requestCallTimeoutMs: 400 },
     });
-    const processes = new RemoteProcessService(connection, '/tmp', '/bin/bash');
-    const proc = await processes.spawn('sleep', ['300']);
+    const processes = new RemoteProcessService(connection, tmpdir(), 'bash');
+    const proc = await processes.spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
@@ -306,7 +308,7 @@ describe('stdin write chain recovery', () => {
 });
 
 describe('process protocol semantics', () => {
-  it('rejects reusing a finished process id while its group is being terminated', async () => {
+  it.skipIf(process.platform === 'win32')('rejects reusing a finished process id while its group is being terminated', async () => {
     const loopback = createInProcessLoopback();
     const raw = new RawClient(loopback);
     let childPid: number | undefined;
@@ -315,7 +317,7 @@ describe('process protocol semantics', () => {
       await startProcess(raw, 1, {
         processId: 'finished-group',
         argv: ['sh', '-c', 'trap "" TERM; sleep 300 </dev/null >/dev/null 2>&1 & echo $!; exit 0'],
-        cwd: '/tmp',
+        cwd: tmpdir(),
       });
       await vi.waitFor(() => {
         expect(raw.notifications('process/closed')).toHaveLength(1);
@@ -328,7 +330,7 @@ describe('process protocol semantics', () => {
       await signalReply;
       expect((await raw.nextResponse(2))['result']).toEqual({});
       const reuseReply = once(loopback.serverOutput, 'data');
-      raw.send({ id: 3, method: 'process/start', params: { processId: 'finished-group', argv: ['true'], cwd: '/tmp' } });
+      raw.send({ id: 3, method: 'process/start', params: { processId: 'finished-group', argv: ['true'], cwd: tmpdir() } });
       await reuseReply;
       const reused = await raw.nextResponse(3);
       expect(reused['error']).toMatchObject({ code: -32600, message: 'duplicate process id finished-group' });
@@ -350,7 +352,7 @@ describe('process protocol semantics', () => {
     const raw = new RawClient(loopback);
     await raw.handshake();
     raw.sendRaw(
-      `${JSON.stringify({ id: 1, method: 'process/start', params: { processId: 'late', argv: ['sleep', '300'], cwd: '/tmp' } })}\n` +
+      `${JSON.stringify({ id: 1, method: 'process/start', params: { processId: 'late', argv: [process.execPath, '-e', 'setInterval(() => {}, 1000)'], cwd: tmpdir() } })}\n` +
         `${JSON.stringify({ id: 2, method: 'process/signal', params: { processId: 'late', signal: 'terminate' } })}\n`,
     );
     expect((await raw.nextResponse(2))['result']).toEqual({});
@@ -361,14 +363,14 @@ describe('process protocol semantics', () => {
     await loopback.host.done;
   });
 
-  it('keeps streaming descendant output after the leader exits', async () => {
+  it.skipIf(process.platform === 'win32')('keeps streaming descendant output after the leader exits', async () => {
     const loopback = createInProcessLoopback();
     const raw = new RawClient(loopback);
     await raw.handshake();
     await startProcess(raw, 1, {
       processId: 'daemon',
       argv: ['sh', '-c', 'while true; do echo tick; sleep 0.1; done & exit 0'],
-      cwd: '/tmp',
+      cwd: tmpdir(),
     });
     await new Promise((resolve) => {
       setTimeout(resolve, 800);
@@ -392,13 +394,13 @@ describe('process protocol semantics', () => {
     });
     await connection.call('process/start', {
       processId: 'cat',
-      argv: ['cat'],
-      cwd: '/tmp',
+      argv: [process.execPath, '-e', 'process.stdin.pipe(process.stdout)'],
+      cwd: tmpdir(),
     });
     await connection.call('process/start', {
       processId: 'flood',
-      argv: ['yes'],
-      cwd: '/tmp',
+      argv: [process.execPath, '-e', floodScript],
+      cwd: tmpdir(),
     });
     await new Promise((resolve) => {
       setTimeout(resolve, 800);
@@ -451,8 +453,8 @@ describe('process protocol semantics', () => {
     await raw.handshake();
     await startProcess(raw, 1, {
       processId: 'blocker',
-      argv: ['sleep', '300'],
-      cwd: '/tmp',
+      argv: [process.execPath, '-e', 'setInterval(() => {}, 1000)'],
+      cwd: tmpdir(),
     });
 
     const chunk = Buffer.alloc(1024 * 1024, 0x61).toString('base64');
@@ -468,14 +470,14 @@ describe('process protocol semantics', () => {
     await loopback.host.done;
   });
 
-  it.each(['shutdown', 'terminate'] as const)('retains background groups beyond five seconds for %s', async (operation) => {
+  it.skipIf(process.platform === 'win32').each(['shutdown', 'terminate'] as const)('retains background groups beyond five seconds for %s', async (operation) => {
     const loopback = createInProcessLoopback();
     const raw = new RawClient(loopback);
     await raw.handshake();
     await startProcess(raw, 1, {
       processId: 'daemonizer',
       argv: ['sh', '-c', 'sleep 300 </dev/null >/dev/null 2>&1 & echo $!; exit 0'],
-      cwd: '/tmp',
+      cwd: tmpdir(),
     });
     let childPid = -1;
     const started = Date.now();
@@ -567,6 +569,8 @@ describe('shutdown of a process that is still starting', () => {
 
 describe('finished process-group ownership', () => {
   it('does not evict live groups at the former cache limit and reaps missing groups', async () => {
+    const platform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'linux' });
     const clock = useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
     const manager = new ProcessManager(() => {}, new HostProcessService());
@@ -587,7 +591,7 @@ describe('finished process-group ownership', () => {
       kill.mockImplementation(() => { throw Object.assign(new Error('gone'), { code: 'ESRCH' }); });
       clock.tick(5_000);
       expect(internals.exitedGroups.size).toBe(0);
-    } finally { manager.dispose(); kill.mockRestore(); clock.restore(); }
+    } finally { manager.dispose(); kill.mockRestore(); clock.restore(); Object.defineProperty(process, 'platform', { value: platform }); }
   });
 
   it('does not retain POSIX process groups for a Windows executor', async () => {

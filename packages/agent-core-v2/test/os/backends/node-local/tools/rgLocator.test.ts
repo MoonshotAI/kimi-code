@@ -28,6 +28,8 @@ import type { Environment } from '#/environment/environment';
 import * as binaryInstall from '#/os/backends/node-local/tools/binaryInstall';
 import { stubRgProbe } from '../../../stubs';
 
+const hostPathsCarryDriveColons = process.platform === 'win32';
+
 vi.mock('tar', async (importOriginal) => {
   const actual = await importOriginal<typeof import('tar')>();
   return { ...actual, extract: vi.fn() };
@@ -897,7 +899,7 @@ describe('ensureRgPath OpenHarmony branch', () => {
     expect(statSync(cached).mode & 0o777).toBe(expectedInstalledRgMode(savedPlatform));
   });
 
-  it('self-signs an unsigned rg found on PATH into the share bin without modifying PATH', async () => {
+  it.skipIf(hostPathsCarryDriveColons)('self-signs an unsigned rg found on PATH into the share bin without modifying PATH', async () => {
     const pathDir = join(fakeShare, 'system-bin');
     mkdirSync(pathDir, { recursive: true });
     const systemRg = join(pathDir, 'rg');
@@ -984,7 +986,7 @@ describe('ensureRgPath OpenHarmony branch', () => {
     });
   });
 
-  it('reuses the signed share-bin cache on subsequent calls when PATH rg stays unsigned', async () => {
+  it.skipIf(hostPathsCarryDriveColons)('reuses the signed share-bin cache on subsequent calls when PATH rg stays unsigned', async () => {
     const pathDir = join(fakeShare, 'system-bin');
     mkdirSync(pathDir, { recursive: true });
     const systemRg = join(pathDir, 'rg');
@@ -1005,7 +1007,7 @@ describe('ensureRgPath OpenHarmony branch', () => {
     expect(readFileSync(cached)).toEqual(signedOnce);
   });
 
-  it('shares a single self-signing install across concurrent calls for an unsigned PATH rg', async () => {
+  it.skipIf(hostPathsCarryDriveColons)('shares a single self-signing install across concurrent calls for an unsigned PATH rg', async () => {
     const pathDir = join(fakeShare, 'system-bin');
     mkdirSync(pathDir, { recursive: true });
     const systemRg = join(pathDir, 'rg');
@@ -1028,7 +1030,7 @@ describe('ensureRgPath OpenHarmony branch', () => {
     expect(installSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('prefers an already-signed PATH rg over the signed share-bin cache', async () => {
+  it.skipIf(hostPathsCarryDriveColons)('prefers an already-signed PATH rg over the signed share-bin cache', async () => {
     const pathDir = join(fakeShare, 'system-bin');
     mkdirSync(pathDir, { recursive: true });
     const systemRg = join(pathDir, 'rg');

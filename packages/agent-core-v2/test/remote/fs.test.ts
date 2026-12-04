@@ -57,12 +57,16 @@ describe('fs group over a subprocess loopback', () => {
     expect(calls.mock.calls.map(([method]) => method)).toEqual(['fs/readFile']);
   });
 
-  it('returns metadata without bytes for directories and devices', async () => {
-    for (const target of [workDir, '/dev/null']) {
-      const head = await fs.readFileHead(target, 5);
-      expect(head.stat.isFile).toBe(false);
-      expect(head.bytes.byteLength).toBe(0);
-    }
+  it('returns metadata without bytes for directories', async () => {
+    const head = await fs.readFileHead(workDir, 5);
+    expect(head.stat.isFile).toBe(false);
+    expect(head.bytes.byteLength).toBe(0);
+  });
+
+  it.skipIf(process.platform === 'win32')('returns metadata without bytes for devices', async () => {
+    const head = await fs.readFileHead('/dev/null', 5);
+    expect(head.stat.isFile).toBe(false);
+    expect(head.bytes.byteLength).toBe(0);
   });
 
   it('edits a small file with one read and one write RPC', async () => {
