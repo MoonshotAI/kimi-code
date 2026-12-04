@@ -251,6 +251,7 @@ export async function startDesktop({ home, reopen, kimiAccount }: SurfaceLaunch)
         ...windowsHome,
         ELECTRON_RUN_AS_NODE: undefined,
         E2E_ISSUE_110_LOG: STARTUP_PROBE_LOG,
+        E2E_ISSUE_110_RELOCATE_EARLY: process.env['E2E_ISSUE_110_RELOCATE_EARLY'],
         LANG: 'en_US.UTF-8',
         KIMI_DESKTOP_E2E: process.env['E2E_HEADED'] === '1' ? '1' : 'quiet',
         KIMI_DESKTOP_NO_SHELL_ENV: '1',

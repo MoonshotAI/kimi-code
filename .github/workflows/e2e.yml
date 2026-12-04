@@ -11,6 +11,14 @@ on:
         type: string
         default: ''
         description: Reuse the Desktop artifact when only the test-side probes changed
+      attempts:
+        type: number
+        default: 1
+        description: Independent Xvfb sessions per runner
+      early_after_round:
+        type: number
+        default: 100
+        description: Move windows whose first frame stalls in rounds above this value
 
 permissions:
   actions: read
@@ -75,20 +83,26 @@ jobs:
       - name: Run the first three cases of the original Desktop shard
         env:
           SHARD: ${{ matrix.shard }}
-          E2E_ISSUE_110_LOG: ${{ runner.temp }}/issue-110-startup.jsonl
+          ATTEMPTS: ${{ inputs.attempts }}
+          E2E_ISSUE_110_RELOCATE_EARLY: ${{ matrix.round > inputs.early_after_round && '1' || '' }}
         run: |
           pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --shard="$SHARD/4" --list --reporter=list > "$RUNNER_TEMP/issue-110-cases.txt"
           awk '/^  \[desktop\] › / { if (count++ < 3) print } END { if (count < 3) exit 1 }' "$RUNNER_TEMP/issue-110-cases.txt" > "$RUNNER_TEMP/issue-110-selected.txt"
           cat "$RUNNER_TEMP/issue-110-selected.txt"
           grep_filter=$(node --input-type=module -e 'import {readFileSync} from "node:fs"; console.log(readFileSync(process.argv[1], "utf8").trim().split("\n").map(line => RegExp.escape(line.split(" › ").slice(2).join(" ")) + "$").join("|"));' "$RUNNER_TEMP/issue-110-selected.txt")
-          xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --grep="$grep_filter"
+          outcome=0
+          for ((attempt=1; attempt<=ATTEMPTS; attempt++)); do
+            probe_dir="$RUNNER_TEMP/issue-110-trials/attempt-$attempt"
+            mkdir -p "$probe_dir"
+            E2E_ISSUE_110_LOG="$probe_dir/issue-110-startup.jsonl" xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --grep="$grep_filter" --output="$probe_dir/test-results" || outcome=1
+          done
+          exit "$outcome"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: issue-110-startup-${{ matrix.round }}-${{ matrix.shard }}
           path: |
-            ${{ runner.temp }}/issue-110-startup.jsonl
+            ${{ runner.temp }}/issue-110-trials/
             ${{ runner.temp }}/issue-110-selected.txt
-            tests/e2e/test-results/
           if-no-files-found: error
           retention-days: 7
