@@ -222,7 +222,3 @@ export function analyzeWireLine(line: string): WireLineAnalysis {
 
   return { messages: [], turn: NONE, step: STEP_NONE };
 }
-
-export function extractFromWireLine(line: string): ExtractedWireMessage[] {
-  return analyzeWireLine(line).messages;
-}

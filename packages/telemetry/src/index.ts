@@ -1,5 +1,4 @@
 import {
-  flushSync,
   getSink,
   setContext,
   setEnabled,
@@ -29,10 +28,6 @@ export function setTelemetryEnabled(enabled: boolean): void {
 
 export function withTelemetryContext(patch: TelemetryContextIds): TelemetryClient {
   return withContext(patch);
-}
-
-export function flushTelemetrySync(): void {
-  flushSync();
 }
 
 export async function shutdownTelemetry(

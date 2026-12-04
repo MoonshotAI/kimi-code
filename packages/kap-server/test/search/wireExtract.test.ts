@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { analyzeWireLine, extractFromWireLine } from '../../src/search/wireExtract';
+import { analyzeWireLine } from '../../src/search/wireExtract';
 
 const line = (value: unknown): string => JSON.stringify(value);
 
@@ -12,22 +12,22 @@ function userRecord(text: string, time: number, origin?: unknown): string {
   });
 }
 
-describe('extractFromWireLine', () => {
+describe('analyzeWireLine messages', () => {
   it('extracts user text messages', () => {
-    const out = extractFromWireLine(
+    const out = analyzeWireLine(
       userRecord('帮我重构搜索模块', 1_700_000_000_000, { kind: 'user' }),
-    );
+    ).messages;
     expect(out).toEqual([{ role: 'user', text: '帮我重构搜索模块', time: 1_700_000_000_000 }]);
   });
 
   it('keeps user messages without an origin', () => {
-    const out = extractFromWireLine(userRecord('hello world', 1_700_000_000_000));
+    const out = analyzeWireLine(userRecord('hello world', 1_700_000_000_000)).messages;
     expect(out).toHaveLength(1);
     expect(out[0]?.role).toBe('user');
   });
 
   it('joins multiple text parts of one user message', () => {
-    const out = extractFromWireLine(
+    const out = analyzeWireLine(
       line({
         type: 'context.append_message',
         time: 1_700_000_000_000,
@@ -41,7 +41,7 @@ describe('extractFromWireLine', () => {
           origin: { kind: 'user' },
         },
       }),
-    );
+    ).messages;
     expect(out).toEqual([
       { role: 'user', text: 'first part second part', time: 1_700_000_000_000 },
     ]);
@@ -51,29 +51,29 @@ describe('extractFromWireLine', () => {
     'filters out origin kind %s',
     (kind) => {
       expect(
-        extractFromWireLine(userRecord('not user input', 1_700_000_000_000, { kind })),
+        analyzeWireLine(userRecord('not user input', 1_700_000_000_000, { kind })).messages,
       ).toEqual([]);
     },
   );
 
   it('filters out subagent system triggers even though they open transcript turns', () => {
     expect(
-      extractFromWireLine(
+      analyzeWireLine(
         userRecord('scan the repo', 1_700_000_000_000, { kind: 'system_trigger', name: 'subagent' }),
-      ),
+      ).messages,
     ).toEqual([]);
   });
 
   it.each(['skill_activation', 'plugin_command'])(
     'keeps %s messages the user typed as a slash command',
     (kind) => {
-      const out = extractFromWireLine(
+      const out = analyzeWireLine(
         userRecord('/commit 整理提交', 1_700_000_000_000, {
           kind,
           trigger: 'user-slash',
           skillName: 'commit',
         }),
-      );
+      ).messages;
       expect(out).toEqual([{ role: 'user', text: '/commit 整理提交', time: 1_700_000_000_000 }]);
     },
   );
@@ -82,21 +82,21 @@ describe('extractFromWireLine', () => {
     'filters out skill activations triggered by %s',
     (trigger) => {
       expect(
-        extractFromWireLine(
+        analyzeWireLine(
           userRecord('skill body', 1_700_000_000_000, { kind: 'skill_activation', trigger }),
-        ),
+        ).messages,
       ).toEqual([]);
     },
   );
 
   it('ignores non-user append_message roles', () => {
-    const out = extractFromWireLine(
+    const out = analyzeWireLine(
       line({
         type: 'context.append_message',
         time: 1_700_000_000_000,
         message: { role: 'assistant', content: [{ type: 'text', text: 'assistant as message' }] },
       }),
-    );
+    ).messages;
     expect(out).toEqual([]);
   });
 
@@ -112,9 +112,9 @@ describe('extractFromWireLine', () => {
         message: { role: 'user', content, origin: { kind: 'user' } },
       });
 
-    expect(extractFromWireLine(record([uploadRef]))).toEqual([]);
+    expect(analyzeWireLine(record([uploadRef])).messages).toEqual([]);
     expect(
-      extractFromWireLine(record([{ type: 'text', text: 'what is this? ' }, uploadRef])),
+      analyzeWireLine(record([{ type: 'text', text: 'what is this? ' }, uploadRef])).messages,
     ).toEqual([{ role: 'user', text: 'what is this?', time: 1_700_000_000_000 }]);
   });
 
@@ -133,27 +133,27 @@ describe('extractFromWireLine', () => {
         message: { role: 'user', content, origin: { kind: 'user' } },
       });
 
-    expect(extractFromWireLine(record(legacyPair))).toEqual([]);
+    expect(analyzeWireLine(record(legacyPair)).messages).toEqual([]);
     expect(
-      extractFromWireLine(userRecord('<image path="/tmp/shot.png">', 1_700_000_000_000, { kind: 'user' })),
+      analyzeWireLine(userRecord('<image path="/tmp/shot.png">', 1_700_000_000_000, { kind: 'user' })).messages,
     ).toEqual([]);
     expect(
-      extractFromWireLine(
+      analyzeWireLine(
         userRecord('open <image path="/tmp/shot.png"> please', 1_700_000_000_000, { kind: 'user' }),
-      ),
+      ).messages,
     ).toEqual([
       { role: 'user', text: 'open <image path="/tmp/shot.png"> please', time: 1_700_000_000_000 },
     ]);
   });
 
   it('extracts assistant text content parts from loop events', () => {
-    const out = extractFromWireLine(
+    const out = analyzeWireLine(
       line({
         type: 'context.append_loop_event',
         time: 1_700_000_000_000,
         event: { type: 'content.part', part: { type: 'text', text: 'Here is the refactor plan.' } },
       }),
-    );
+    ).messages;
     expect(out).toEqual([
       { role: 'assistant', text: 'Here is the refactor plan.', time: 1_700_000_000_000 },
     ]);
@@ -161,59 +161,59 @@ describe('extractFromWireLine', () => {
 
   it('ignores thinking parts and tool events', () => {
     expect(
-      extractFromWireLine(
+      analyzeWireLine(
         line({
           type: 'context.append_loop_event',
           time: 1,
           event: { type: 'content.part', part: { type: 'thinking', thinking: 'hmm' } },
         }),
-      ),
+      ).messages,
     ).toEqual([]);
     expect(
-      extractFromWireLine(
+      analyzeWireLine(
         line({
           type: 'context.append_loop_event',
           time: 1,
           event: { type: 'tool.call', name: 'Bash', args: { command: 'ls' } },
         }),
-      ),
+      ).messages,
     ).toEqual([]);
     expect(
-      extractFromWireLine(
+      analyzeWireLine(
         line({
           type: 'context.append_loop_event',
           time: 1,
           event: { type: 'tool.result', result: { output: 'file list' } },
         }),
-      ),
+      ).messages,
     ).toEqual([]);
   });
 
   it('ignores other record types, blank lines and unparseable JSON', () => {
-    expect(extractFromWireLine(line({ type: 'metadata', protocol_version: '1.4' }))).toEqual([]);
-    expect(extractFromWireLine(line({ type: 'turn_begin', time: 1 }))).toEqual([]);
-    expect(extractFromWireLine('')).toEqual([]);
-    expect(extractFromWireLine('   ')).toEqual([]);
-    expect(extractFromWireLine('{not json')).toEqual([]);
-    expect(extractFromWireLine('[1,2,3]')).toEqual([]);
+    expect(analyzeWireLine(line({ type: 'metadata', protocol_version: '1.4' })).messages).toEqual([]);
+    expect(analyzeWireLine(line({ type: 'turn_begin', time: 1 })).messages).toEqual([]);
+    expect(analyzeWireLine('').messages).toEqual([]);
+    expect(analyzeWireLine('   ').messages).toEqual([]);
+    expect(analyzeWireLine('{not json').messages).toEqual([]);
+    expect(analyzeWireLine('[1,2,3]').messages).toEqual([]);
   });
 
   it('drops messages whose text is empty after trimming', () => {
-    expect(extractFromWireLine(userRecord('   ', 1_700_000_000_000, { kind: 'user' }))).toEqual([]);
+    expect(analyzeWireLine(userRecord('   ', 1_700_000_000_000, { kind: 'user' })).messages).toEqual([]);
   });
 
   it('normalizes second-based timestamps to epoch ms', () => {
-    const out = extractFromWireLine(userRecord('seconds time', 1_700_000_000, { kind: 'user' }));
+    const out = analyzeWireLine(userRecord('seconds time', 1_700_000_000, { kind: 'user' })).messages;
     expect(out[0]?.time).toBe(1_700_000_000_000);
   });
 
   it('omits time when the record has no usable timestamp', () => {
-    const out = extractFromWireLine(
+    const out = analyzeWireLine(
       line({
         type: 'context.append_message',
         message: { role: 'user', content: [{ type: 'text', text: 'no time' }] },
       }),
-    );
+    ).messages;
     expect(out[0]?.time).toBeUndefined();
   });
 });

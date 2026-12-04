@@ -2,7 +2,7 @@ import { call, say, type ModelRequest } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
 
 import { createUserMessage } from '@moonshot-ai/core/llm/message';
-import { historyFromContext } from '#/agent/loop/history';
+import { historyEntryFromContext } from '#/agent/loop/history';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
@@ -113,7 +113,7 @@ test('keeps the compaction-style operation request prefix-aligned with the turn 
   expect(loop.getActiveToolNames()).not.toContain('Read');
 
   const instruction = createUserMessage('Compact the conversation.');
-  const messages = historyFromContext([...loop.history(), instruction]);
+  const messages = [...loop.history(), instruction].map(historyEntryFromContext);
   const signal = new AbortController().signal;
   await loop.requester.with({
     content: { messages },

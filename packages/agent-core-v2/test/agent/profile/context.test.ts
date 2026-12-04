@@ -8,7 +8,6 @@ import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import {
   extractAgentsMdPathsFromSystemPrompt,
-  loadAgentsMd,
   loadAgentsMdDetailed,
   prepareSystemPromptContext,
 } from '#/agent/profile/context';
@@ -35,7 +34,7 @@ afterEach(async () => {
   await Promise.all(extraDirs.map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-describe('loadAgentsMd user-level discovery', () => {
+describe('loadAgentsMdDetailed user-level discovery', () => {
   it('loads user-level branded and generic files before project-level', async () => {
     await mkdir(join(homeDir, '.kimi-code'), { recursive: true });
     await writeFile(join(homeDir, '.kimi-code', 'AGENTS.md'), 'user branded', 'utf-8');
@@ -43,7 +42,7 @@ describe('loadAgentsMd user-level discovery', () => {
     await writeFile(join(homeDir, '.agents', 'AGENTS.md'), 'user generic', 'utf-8');
     await writeFile(join(workDir, 'AGENTS.md'), 'project instructions', 'utf-8');
 
-    const result = await loadAgentsMd({ fs, homeDir }, workDir);
+    const result = (await loadAgentsMdDetailed({ fs, homeDir }, workDir)).content;
 
     expect(result).toContain('user branded');
     expect(result).toContain('user generic');
@@ -56,7 +55,7 @@ describe('loadAgentsMd user-level discovery', () => {
     await mkdir(join(homeDir, '.agents'), { recursive: true });
     await writeFile(join(homeDir, '.agents', 'AGENTS.md'), 'dot-agents generic', 'utf-8');
 
-    const result = await loadAgentsMd({ fs, homeDir }, workDir);
+    const result = (await loadAgentsMdDetailed({ fs, homeDir }, workDir)).content;
 
     expect(result).toContain('dot-agents generic');
   });
@@ -64,7 +63,7 @@ describe('loadAgentsMd user-level discovery', () => {
   it('falls back to project-level only when no user-level files exist', async () => {
     await writeFile(join(workDir, 'AGENTS.md'), 'project only', 'utf-8');
 
-    const result = await loadAgentsMd({ fs, homeDir }, workDir);
+    const result = (await loadAgentsMdDetailed({ fs, homeDir }, workDir)).content;
 
     expect(result).toContain('project only');
     expect(result).not.toContain(homeDir);
@@ -74,13 +73,13 @@ describe('loadAgentsMd user-level discovery', () => {
     await mkdir(join(homeDir, '.kimi-code'), { recursive: true });
     await writeFile(join(homeDir, '.kimi-code', 'AGENTS.md'), 'home branded', 'utf-8');
 
-    const result = await loadAgentsMd({ fs, homeDir }, homeDir);
+    const result = (await loadAgentsMdDetailed({ fs, homeDir }, homeDir)).content;
 
     expect(result.split('home branded').length - 1).toBe(1);
   });
 });
 
-describe('loadAgentsMd symlinked files', () => {
+describe('loadAgentsMdDetailed symlinked files', () => {
   it('follows symlinks when loading user-level and project-level AGENTS.md', async () => {
     const targetDir = await mkdtemp(join(tmpdir(), 'kimi-agents-target-'));
     extraDirs.push(targetDir);
@@ -93,14 +92,14 @@ describe('loadAgentsMd symlinked files', () => {
     await symlink(brandTarget, join(homeDir, '.kimi-code', 'AGENTS.md'));
     await symlink(projectTarget, join(workDir, 'AGENTS.md'));
 
-    const result = await loadAgentsMd({ fs, homeDir }, workDir);
+    const result = (await loadAgentsMdDetailed({ fs, homeDir }, workDir)).content;
 
     expect(result).toContain('brand via symlink');
     expect(result).toContain('project via symlink');
   });
 });
 
-describe('loadAgentsMd unreadable paths', () => {
+describe('loadAgentsMdDetailed unreadable paths', () => {
   it('warns when an instruction file exists but is a dangling symlink', async () => {
     const brandHome = await mkdtemp(join(tmpdir(), 'kimi-agents-brand-'));
     extraDirs.push(brandHome);
@@ -114,7 +113,7 @@ describe('loadAgentsMd unreadable paths', () => {
   });
 });
 
-describe('loadAgentsMd brand home (KIMI_CODE_HOME)', () => {
+describe('loadAgentsMdDetailed brand home (KIMI_CODE_HOME)', () => {
   let brandHome: string;
 
   beforeEach(async () => {
@@ -130,7 +129,7 @@ describe('loadAgentsMd brand home (KIMI_CODE_HOME)', () => {
     await mkdir(join(homeDir, '.agents'), { recursive: true });
     await writeFile(join(homeDir, '.agents', 'AGENTS.md'), 'real home generic', 'utf-8');
 
-    const result = await loadAgentsMd({ fs, homeDir }, workDir, brandHome);
+    const result = (await loadAgentsMdDetailed({ fs, homeDir }, workDir, brandHome)).content;
 
     expect(result).toContain('brand home instructions');
     expect(result).toContain('real home generic');
@@ -141,7 +140,7 @@ describe('loadAgentsMd brand home (KIMI_CODE_HOME)', () => {
     await mkdir(join(homeDir, '.kimi-code'), { recursive: true });
     await writeFile(join(homeDir, '.kimi-code', 'AGENTS.md'), 'stale real-home brand', 'utf-8');
 
-    const result = await loadAgentsMd({ fs, homeDir }, workDir, brandHome);
+    const result = (await loadAgentsMdDetailed({ fs, homeDir }, workDir, brandHome)).content;
 
     expect(result).toContain('brand wins');
     expect(result).not.toContain('stale real-home brand');
@@ -151,13 +150,13 @@ describe('loadAgentsMd brand home (KIMI_CODE_HOME)', () => {
     await mkdir(join(homeDir, '.kimi-code'), { recursive: true });
     await writeFile(join(homeDir, '.kimi-code', 'AGENTS.md'), 'fallback branded', 'utf-8');
 
-    const result = await loadAgentsMd({ fs, homeDir }, workDir);
+    const result = (await loadAgentsMdDetailed({ fs, homeDir }, workDir)).content;
 
     expect(result).toContain('fallback branded');
   });
 });
 
-describe('loadAgentsMd nested project hierarchy', () => {
+describe('loadAgentsMdDetailed nested project hierarchy', () => {
   it('loads AGENTS.md from the project root down to the cwd in root→leaf order', async () => {
     const projectRoot = await mkdtemp(join(tmpdir(), 'kimi-agents-project-'));
     extraDirs.push(projectRoot);
@@ -168,7 +167,7 @@ describe('loadAgentsMd nested project hierarchy', () => {
     await writeFile(join(projectRoot, 'packages', 'AGENTS.md'), 'packages instructions', 'utf-8');
     await writeFile(join(leaf, 'AGENTS.md'), 'leaf instructions', 'utf-8');
 
-    const result = await loadAgentsMd({ fs, homeDir }, leaf);
+    const result = (await loadAgentsMdDetailed({ fs, homeDir }, leaf)).content;
 
     expect(result).toContain('root instructions');
     expect(result).toContain('packages instructions');
@@ -178,12 +177,12 @@ describe('loadAgentsMd nested project hierarchy', () => {
   });
 });
 
-describe('loadAgentsMd oversized content', () => {
+describe('loadAgentsMdDetailed oversized content', () => {
   it('keeps the full content when AGENTS.md exceeds the recommended size', async () => {
     const largeContent = 'x'.repeat(40 * 1024);
     await writeFile(join(workDir, 'AGENTS.md'), largeContent, 'utf-8');
 
-    const result = await loadAgentsMd({ fs, homeDir }, workDir);
+    const result = (await loadAgentsMdDetailed({ fs, homeDir }, workDir)).content;
 
     expect(result).toContain(largeContent);
     expect(result).not.toContain('truncated or omitted');
