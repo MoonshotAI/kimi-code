@@ -34,14 +34,14 @@
     "apps/desktop/tests/main/e2e-stub-model.test.ts": 1
   },
   "engine-mock-provider": {
-    "packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts": 52,
+    "packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts": 47,
     "packages/agent-core-v2/test/agent/llmRequester/llmRequester.test.ts": 10,
     "packages/agent-core-v2/test/agent/loop/loop.test.ts": 4,
     "packages/agent-core-v2/test/features/goal/goal.test.ts": 6,
     "packages/agent-core-v2/test/session/subagent/forkParity.test.ts": 5
   },
   "engine-mock-response": {
-    "packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts": 44,
+    "packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts": 35,
     "packages/agent-core-v2/test/agent/llmRequester/llmRequester.test.ts": 11,
     "packages/agent-core-v2/test/agent/loop/coreLoopService.test.ts": 33,
     "packages/agent-core-v2/test/agent/loop/loop.test.ts": 100,

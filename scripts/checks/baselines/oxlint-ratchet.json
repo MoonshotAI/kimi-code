@@ -826,7 +826,6 @@
     "packages/agent-core-v2/src/agent/tools/os/bash/bashTool.ts": 1,
     "packages/agent-core-v2/src/app/plugin/archive.ts": 2,
     "packages/agent-core-v2/src/state/eventDispatcherService.ts": 1,
-    "packages/agent-core-v2/test/agent/loop/core/wait.test.ts": 1,
     "packages/agent-core-v2/test/agent/loop/loop.test.ts": 6,
     "packages/agent-core-v2/test/features/goal/goal.test.ts": 2,
     "packages/agent-core-v2/test/features/sessionInit/sessionInit.test.ts": 1,
