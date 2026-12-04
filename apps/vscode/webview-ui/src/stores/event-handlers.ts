@@ -204,31 +204,6 @@ function applyEventToSteps(
     return null;
   };
 
-  const updateToolResult = (
-    toolCallId: string,
-    returnValue: ToolResult["return_value"],
-  ): boolean => {
-    for (const step of steps) {
-      for (const item of step.items) {
-        if (item.type === "tool_use") {
-          if (item.id === toolCallId) {
-            item.result = returnValue;
-            return true;
-          }
-
-          if (
-            item.subagent_steps &&
-            applyToolResult(item.subagent_steps, toolCallId, returnValue)
-          ) {
-            return true;
-          }
-        }
-      }
-    }
-
-    return false;
-  };
-
   const applyToolResult = (
     subSteps: UIStep[],
     toolCallId: string,
@@ -254,6 +229,11 @@ function applyEventToSteps(
 
     return false;
   };
+
+  const updateToolResult = (
+    toolCallId: string,
+    returnValue: ToolResult["return_value"],
+  ): boolean => applyToolResult(steps, toolCallId, returnValue);
 
   switch (event.type) {
     case "StepBegin":
