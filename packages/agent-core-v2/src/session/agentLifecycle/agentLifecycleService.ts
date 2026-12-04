@@ -33,8 +33,8 @@ import {
   makeAgentScopeContext,
 } from '#/agent/scopeContext/scopeContext';
 import { IEnvironmentService } from '#/app/environment/environment';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnEnded } from '#/agent/loop/turnOps';
 import {
   attachInteractionAgent,
   cancelInteractionsForTurn,
@@ -131,8 +131,10 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
   ) {
     super();
     this._register(
-      bus.subscribe(TurnEnded, (event) => {
-        cancelInteractionsForTurn(event.agentId, this.ctx.sessionId, event.turnId);
+      onCoreTurnLifecycle(bus, {
+        onEnded: (event, envelope) => {
+          cancelInteractionsForTurn(envelope.agentId, this.ctx.sessionId, event.turnId);
+        },
       }),
     );
     this._register(

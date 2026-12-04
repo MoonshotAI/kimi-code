@@ -2003,7 +2003,10 @@ describe('server-v2 /api/v1/sessions', () => {
     const rig = await createBlockedGoalRig();
     try {
       rig.eventBus.publish(
-        new TurnStarted({ agentId: 'main', turnId: 999, origin: { kind: 'user' } }),
+        new CoreLoopEvent({
+          agentId: 'main',
+          event: { type: 'step.started', turnId: 999, step: 1, stepId: 'step-999' },
+        }),
       );
       await postJson<SessionWire>(`/api/v1/sessions/${rig.id}/profile`, {
         agent_config: { goal_control: 'resume' },

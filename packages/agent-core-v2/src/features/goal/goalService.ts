@@ -25,8 +25,12 @@ import {
   type BeforeStepContext,
   type Turn,
 } from '#/agent/loop/loop';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import {
+  lastUserMessage,
+  onCoreTurnLifecycle,
+  turnOutcomeResult,
+  type CoreTurnEndResult,
+} from '#/agent/loop/coreLoopEvent';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -241,7 +245,7 @@ function isGoalForkClearedReminder(message: ContextMessage | undefined): boolean
   return origin?.kind === 'system_trigger' && origin.name === GOAL_FORK_CLEARED_REMINDER_NAME;
 }
 
-function isGoalContinuationOrigin(origin: TurnStarted['origin']): boolean {
+function isGoalContinuationOrigin(origin: PromptOrigin): boolean {
   return origin.kind === 'system_trigger' && origin.name === 'goal_continuation';
 }
 
@@ -530,7 +534,7 @@ function incrementGoalTurn(context: GoalOperationContext, goalId?: string): Goal
   return toSnapshot(context, next);
 }
 
-function handleTurnLaunched(context: GoalOperationContext, turnId: number, origin: TurnStarted['origin']): void {
+function handleTurnLaunched(context: GoalOperationContext, turnId: number, origin: PromptOrigin): void {
   context.effects.liveTurnId = turnId;
   context.effects.goalTurnTargets.delete(turnId);
   context.effects.exhaustedTurnBudgetGoals.delete(turnId);
@@ -646,7 +650,7 @@ function stopAfterBudgetReached(context: GoalOperationContext, ctx: AfterStepCon
 
 async function handleTurnEnded(context: GoalOperationContext,
   turnId: number,
-  result: Pick<TurnEnded, 'reason' | 'error'>,
+  result: CoreTurnEndResult,
 ): Promise<void> {
   const { goalId, lifecycleGoalId, starterTurn } = clearTurnTracking(context, turnId);
   const resumeContinuation = context.effects.resumeContinuation;
@@ -707,7 +711,7 @@ function clearTurnTracking(
 }
 
 async function settleAbnormalTurn(context: GoalOperationContext,
-  result: Pick<TurnEnded, 'reason' | 'error'>,
+  result: CoreTurnEndResult,
   goalId: string,
 ): Promise<boolean> {
   if (!isActiveGoal(context, goalId)) return false;
@@ -1102,7 +1106,7 @@ function isTerminalUpdateGoalResult(
   return status === 'complete' || status === 'blocked';
 }
 
-function isMaxStepsTurnFailure(result: Pick<TurnEnded, 'reason' | 'error'>): boolean {
+function isMaxStepsTurnFailure(result: CoreTurnEndResult): boolean {
   return (
     result.reason === 'failed' &&
     normalizeGoalErrorPayload(result.error).code === LoopErrors.codes.LOOP_MAX_STEPS_EXCEEDED
@@ -1160,7 +1164,7 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
       if (state === null || state.status !== 'active') return;
       applyLifecycle(context, state, 'paused', 'Paused after agent closed', 'runtime');
     },
-    turnStarted: (event: TurnStarted) => { handleTurnLaunched(context, event.turnId, event.origin); },
+    turnStarted: (turnId: number, origin: PromptOrigin) => { handleTurnLaunched(context, turnId, origin); },
     usageRecorded: (usage: UsageRecordedContext) => {
       if (usage.agent === runtime.agent) handleUsageRecorded(context, usage);
     },
@@ -1214,9 +1218,9 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
         if (!hasStepBudgetRemaining(maxSteps, step.step)) step.stopTurn = true;
       }
     },
-    turnEnded: (event: TurnEnded) => {
-      const goalId = goalTurnTarget(context, event.turnId);
-      void handleTurnEnded(context, event.turnId, { reason: event.reason, error: event.error }).catch(
+    turnEnded: (turnId: number, result: CoreTurnEndResult) => {
+      const goalId = goalTurnTarget(context, turnId);
+      void handleTurnEnded(context, turnId, result).catch(
         (error) => settleGoalAfterContinuationFailure(context, error, goalId),
       );
     },
@@ -1252,9 +1256,22 @@ const goalEffects = fromCallback(({
       reminderOf(input.runtime),
       input.runtime.get(IAgentLoopService),
     ));
-    disposables.push(input.runtime.get(IEventBus).subscribe(TurnStarted, handlers.turnStarted));
     disposables.push(input.runtime.get(ISessionUsageService).onDidRecord(handlers.usageRecorded));
     const loop = input.runtime.get(IAgentLoopService);
+    disposables.push(
+      onCoreTurnLifecycle(
+        input.runtime.get(IEventBus),
+        {
+          onStarted: (turnId, _envelope, started) => {
+            handlers.turnStarted(turnId, started.origin);
+          },
+          onEnded: (event) => {
+            handlers.turnEnded(event.turnId, turnOutcomeResult(event.outcome));
+          },
+        },
+        { fallbackMessage: () => lastUserMessage(loop.rawHistory()) },
+      ),
+    );
     disposables.push(loop.hooks.onWillBeginStep.register('goal-count-turn', async (context, next) => {
       await handlers.beforeStep(context);
       await next();
@@ -1267,7 +1284,6 @@ const goalEffects = fromCallback(({
     const tools = input.runtime.get(IAgentToolExecutorService);
     disposables.push(registerLegacyStarting(tools, handlers.approval));
     disposables.push(registerLegacyStarting(tools, handlers.veto));
-    disposables.push(input.runtime.get(IEventBus).subscribe(TurnEnded, handlers.turnEnded));
     handlers.normalize();
   }
   input.restore.waitUntil(Promise.resolve());
