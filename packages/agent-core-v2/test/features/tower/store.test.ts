@@ -2796,7 +2796,7 @@ describe('rebaseMission', () => {
     expect(after.rebaseWaivers).toBeUndefined();
   });
 
-  it('reports recovery-required without claiming recovery when rebase abort fails', async () => {
+  it.skipIf(process.platform === 'win32')('reports recovery-required without claiming recovery when rebase abort fails', async () => {
     const mission = await setupMission({
       title: 'feature x',
       scope: 'src/x/shared.ts',
@@ -2804,17 +2804,29 @@ describe('rebaseMission', () => {
       content: 'from branch\n',
     });
     await commitFile(repo, 'src/x/shared.ts', 'from base\n', 'base touches the same file');
-    const originalGit = towerGit.git;
-    const gitSpy = vi.spyOn(towerGit, 'git').mockImplementation(async (cwd, args, options) => {
-      if (args[0] === 'rebase' && args[1] === '--abort') {
-        throw new towerGit.GitError(args, 'fixture abort failure', 97);
-      }
-      return originalGit(cwd, args, options);
-    });
+    const { stdout } = await execFileAsync('which', ['git']);
+    const realGit = stdout.trim();
+    const wrapperDir = await mkdtemp(join(tmpdir(), 'tower-git-wrapper-'));
+    const originalPath = process.env['PATH'];
     try {
+      await writeFile(
+        join(wrapperDir, 'git'),
+        [
+          '#!/bin/sh',
+          'if [ "$1" = "rebase" ] && [ "$2" = "--abort" ]; then',
+          '  exit 97',
+          'fi',
+          `exec '${realGit}' "$@"`,
+          '',
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+      vi.stubEnv('PATH', `${wrapperDir}:${originalPath ?? ''}`);
+
       await expect(store.rebaseMission('tower', mission.id)).rejects.toThrow(/recovery-required/);
     } finally {
-      gitSpy.mockRestore();
+      vi.stubEnv('PATH', originalPath);
+      await rm(wrapperDir, { recursive: true, force: true });
     }
 
     const after = (await store.load()).missions.find((candidate) => candidate.id === mission.id)!;
