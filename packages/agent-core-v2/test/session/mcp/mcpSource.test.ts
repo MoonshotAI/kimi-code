@@ -38,7 +38,7 @@ describe('arbitrateMcpSources', () => {
       source('workspace', MCP_SOURCE_PRIORITY.workspace, partialDisable),
     ]);
 
-    expect(winners.get('user')?.shared).toBeUndefined();
-    expect(winners.get('workspace')?.shared).toBeUndefined();
+    expect(winners.get('user')?.['shared']).toBeUndefined();
+    expect(winners.get('workspace')?.['shared']).toBeUndefined();
   });
 });
