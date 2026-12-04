@@ -7,7 +7,7 @@ import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { IWireService } from '#/wire/wire';
 import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
 import { WireTurnClock } from '#/wire/turnClock';
-import type { PartsTransformer, WireRecord } from '#/wire/record';
+import type { SyncPartsTransformer, WireRecord } from '#/wire/record';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 import type { IEventBus } from '#/app/event/eventBus';
 import type { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
@@ -211,29 +211,29 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
   };
 }
 
-async function transformParts(
+function transformParts(
   value: unknown,
-  transform: PartsTransformer,
-): Promise<unknown> {
+  transform: SyncPartsTransformer,
+): unknown {
   if (!Array.isArray(value)) return value;
-  const parts = await transform(value);
+  const parts = transform(value);
   return parts === value ? value : [...parts];
 }
 
-async function transformMessage(value: unknown, transform: PartsTransformer): Promise<unknown> {
+function transformMessage(value: unknown, transform: SyncPartsTransformer): unknown {
   if (!isObject(value) || !Array.isArray(value['content'])) return value;
   const content = value['content'];
-  const parts = await transform(content);
+  const parts = transform(content);
   return parts === content ? value : { ...value, content: [...parts] };
 }
 
-export async function dehydrateLoopJournalRecord(
+export function dehydrateLoopJournalRecord(
   record: WireRecord,
-  transform: PartsTransformer,
-): Promise<WireRecord> {
+  transform: SyncPartsTransformer,
+): WireRecord {
   switch (record.type) {
     case 'context.append_message': {
-      const message = await transformMessage(record['message'], transform);
+      const message = transformMessage(record['message'], transform);
       return message === record['message'] ? record : { ...record, message };
     }
     case 'context.append_loop_event': {
@@ -241,12 +241,12 @@ export async function dehydrateLoopJournalRecord(
       if (!isObject(event)) return record;
       if (event['type'] === 'content.part') {
         const part = event['part'];
-        const parts = await transformParts([part], transform) as readonly unknown[];
+        const parts = transformParts([part], transform) as readonly unknown[];
         return parts[0] === part ? record : { ...record, event: { ...event, part: parts[0] } };
       }
       if (event['type'] === 'tool.result' && isObject(event['result'])) {
         const result = event['result'];
-        const output = await transformParts(result['output'], transform);
+        const output = transformParts(result['output'], transform);
         return output === result['output']
           ? record
           : { ...record, event: { ...event, result: { ...result, output } } };
@@ -255,7 +255,7 @@ export async function dehydrateLoopJournalRecord(
     }
     case 'turn.prompt':
     case 'turn.steer': {
-      const input = await transformParts(record['input'], transform);
+      const input = transformParts(record['input'], transform);
       return input === record['input'] ? record : { ...record, input };
     }
     default:

@@ -265,10 +265,6 @@ describe('LLMRequester service migration coverage', () => {
         });
         expect((await childLoop.waitPrompt(id, 'settled')).state).toBe('completed');
       };
-      model().expectCacheBreak(
-        'the test harness keeps the wire records of every agent in one log, so the subagent restores the main conversation and sends it under its own system prompt',
-        { at: 'header' },
-      );
       await runChildTurn('child first turn');
       await runChildTurn('child second turn');
 
@@ -295,10 +291,10 @@ describe('LLMRequester service migration coverage', () => {
       });
       expect(events[1]?.properties).toMatchObject({
         agent_id: 'agent-child',
-        turn_id: 4,
+        turn_id: 1,
         step_no: 1,
         trace_id: 'trace-5',
-        prev_turn_id: 3,
+        prev_turn_id: 0,
         prev_step_no: 1,
         prev_trace_id: 'trace-4',
         prev_input_cache_read: 5000,

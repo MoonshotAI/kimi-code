@@ -123,7 +123,7 @@
     "packages/agent-core-v2/test/session/sessionMetadata/sessionMetadata.test.ts": 6,
     "packages/agent-core-v2/test/session/subagent/runAgentTurn.test.ts": 3,
     "packages/agent-core-v2/test/session/subagent/subagentScopeCache.test.ts": 4,
-    "packages/agent-core-v2/test/wire/wireService.test.ts": 3,
+    "packages/agent-core-v2/test/wire/wireService.test.ts": 2,
     "packages/app-client/test/active-session-unread-hidden.test.ts": 2,
     "packages/app-client/test/agentStateFrames.test.ts": 1,
     "packages/app-client/test/apply-event-slices.test.ts": 3,

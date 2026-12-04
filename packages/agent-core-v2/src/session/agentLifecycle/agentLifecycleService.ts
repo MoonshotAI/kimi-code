@@ -258,6 +258,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       wireView = wire;
       stage = 'seal';
       await wire.seal();
+      await wire.open();
       stage = 'scope';
       const handle = createScopedChildHandle(
         this.instantiation,

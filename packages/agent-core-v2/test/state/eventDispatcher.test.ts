@@ -30,7 +30,8 @@ import type { WireRecord } from '#/wire/record';
 
 const noopBlob: IAgentBlobService = {
   _serviceBrand: undefined,
-  offloadParts: async (parts) => parts,
+  dehydrateParts: (parts) => ({ parts, blobs: [] }),
+  writeBlobs: async () => {},
   loadParts: async (parts) => parts,
   isBlobRef: () => false,
 };
@@ -39,6 +40,8 @@ function stubWireJournal(journal: WireRecord[]): IWireService {
   return {
     _serviceBrand: undefined,
     seal: async () => {},
+    open: async () => {},
+    ensureOpened: async () => {},
     appendRecord: (record) => {
       journal.push(record as WireRecord);
     },
@@ -48,10 +51,7 @@ function stubWireJournal(journal: WireRecord[]): IWireService {
     readJournal: async function* () {
       for (const record of journal) yield record;
     },
-    readRestorable: async function* () {
-      for (const record of journal) yield record;
-    },
-    readRestoreChains: async () => ({ restorable: [...journal], journal: [...journal] }),
+    readRestoreChains: () => ({ restorable: [...journal], journal: [...journal] }),
     readTaskRestore: async () => {
       const tasks = journal.filter((record) => record.type.startsWith('task.'));
       return { restorable: tasks, journal: tasks };
@@ -518,16 +518,12 @@ describe('EventDispatcherService', () => {
   });
 
   it('keeps live dispatch immediate and includes it in mutable replay', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
     const replay = new ItemAdd({ item: 'replay' }).serialize();
     const wire = stubWireJournal(journal);
-    wire.readRestoreChains = async () => {
-      await gate;
-      return { restorable: [replay], journal: [replay] };
-    };
+    wire.readRestoreChains = () => ({
+      restorable: [replay, ...journal],
+      journal: [replay, ...journal],
+    });
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.set(IEventBus, new SyncDescriptor(EventBusService));
     ix2.set(IAgentBlobService, noopBlob);
@@ -541,6 +537,9 @@ describe('EventDispatcherService', () => {
     restoringState.contributeState(otherKey);
     restoringState.contributeState(checkpointedKey);
     const restoring = restoringDispatcher.restore();
+    expect(restoringDispatcher.restorePhase).toBe('restoring');
+    await Promise.resolve();
+    expect(restoringDispatcher.restorePhase).toBe('restoring');
     const live = restoringDispatcher.dispatch(new ItemAdd({ item: 'live' }));
     let settled = false;
     void live.then(() => {
@@ -548,11 +547,10 @@ describe('EventDispatcherService', () => {
     });
     await live;
     expect(settled).toBe(true);
-    expect(restoringState.get(mutableKey).items).toEqual(['live']);
+    expect(restoringState.get(mutableKey).items).toEqual(['replay', 'live']);
 
-    release();
     await restoring;
-    expect(restoringState.get(mutableKey).items).toEqual(['live', 'replay']);
+    expect(restoringState.get(mutableKey).items).toEqual(['replay', 'live']);
   });
 
   it('discards mutable replay state when a later fold fails and can restore again', async () => {
@@ -917,14 +915,7 @@ describe('EventDispatcherService', () => {
     const gate = new Promise<void>((resolve) => {
       releaseRead = resolve;
     });
-    wire.readRestorable = async function* () {
-      await gate;
-      yield* [];
-    };
-    wire.readJournal = async function* () {
-      await gate;
-      yield* [];
-    };
+    wire.flush = () => gate;
     const rerun = dispatcher.restore();
     const pending = dispatcher.attachLate({ ...participant, id: 'runtime.test.late-dispose' });
     (dispatcher as EventDispatcherService).dispose();

@@ -206,6 +206,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
   };
 
   restorePhase: RestorePhase = 'new';
+  private didResetInitialReplay = false;
   private dispatching = false;
   private lateAttachmentTail: Promise<void> | undefined;
   private dispatchingSince: number | undefined;
@@ -368,11 +369,9 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     this.dispatchingSince = Date.now();
     let replayFailure: { error: unknown } | undefined;
     try {
-      await this.wire.flush();
-      const stream = participant.undoable
-        ? this.wire.readRestorable()
-        : this.wire.readJournal();
-      for await (const record of stream) {
+      const chains = this.wire.readRestoreChains();
+      const records = participant.undoable ? chains.restorable : chains.journal;
+      for (const record of records) {
         if (record.type === 'metadata') continue;
         const cls = this.folded.events.get(record.type);
         if (cls === undefined) continue;
@@ -783,7 +782,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     for (const p of preparedParticipants) {
       this.commitParticipant(p.attachment, p.ctx, p.next);
     }
-    if (this.restorePhase === 'new' && (event.constructor as Event2Class).durable) {
+    if (!this.didResetInitialReplay && (event.constructor as Event2Class).durable) {
       for (const p of prepared) this.preRestoreProjectedKeys.add(p.key);
       for (const p of preparedParticipants) this.preRestoreProjectedAttachments.add(p.attachment);
     }
@@ -937,11 +936,13 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     }
     let replayed = false;
     try {
+      if (!rerun) await this.wire.ensureOpened();
       if (this.lateAttachmentTail !== undefined) await this.lateAttachmentTail;
       if (rerun) {
         await this.wire.flush();
         this.notifyWillReplay();
       }
+      this.didResetInitialReplay = true;
       this.resetReplayState(!rerun);
       await this.replayRecords();
       this.freezeReplayedStates();
@@ -1038,7 +1039,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     for (const key of this.agentState.replayableKeys()) {
       if (key.replayable.mutableReplay) this.replayMutableStates.set(key, this.agentState.get(key));
     }
-    const chains = await this.wire.readRestoreChains();
+    const chains = this.wire.readRestoreChains();
     const resolved = new Map<WireRecord, ResolvedRecord>();
     this.replayFreshKeys.clear();
     this.replayFreshAttachments.clear();

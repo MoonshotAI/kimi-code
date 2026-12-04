@@ -366,8 +366,8 @@ describe('loop journal restore', () => {
     const restored = fromPersistentWireRecord(persistent);
     expect(restored).toEqual(record);
 
-    const dehydrated = dehydrateLoopJournalRecord(record, async () => [{ type: 'text', text: 'offloaded' }]);
-    return expect(dehydrated).resolves.toMatchObject({
+    const dehydrated = dehydrateLoopJournalRecord(record, () => [{ type: 'text', text: 'offloaded' }]);
+    expect(dehydrated).toMatchObject({
       message: { content: [{ type: 'text', text: 'offloaded' }] },
     });
   });

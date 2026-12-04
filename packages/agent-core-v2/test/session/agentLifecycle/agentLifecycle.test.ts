@@ -704,16 +704,20 @@ describe('AgentLifecycleService', () => {
 
     const svc = ix.get(IAgentLifecycleService);
     const creating = svc.create({ agentId: 'main' });
-    await Promise.resolve();
-    await Promise.resolve();
+    try {
+      await vi.waitFor(() => {
+        expect(svc.handleOf('main')?.accessor.get(IEventDispatcher).restorePhase).toBe('new');
+      });
+      expect(loopStart).not.toHaveBeenCalled();
 
-    expect(svc.handleOf('main')?.accessor.get(IEventDispatcher).restorePhase).toBe('new');
-    expect(loopStart).not.toHaveBeenCalled();
-
-    release();
-    const main = await creating;
-    expect(main.agentId).toBe('main');
-    expect(svc.handleOf('main')?.accessor.get(IEventDispatcher).restorePhase).toBe('ready');
+      release();
+      const main = await creating;
+      expect(main.agentId).toBe('main');
+      expect(svc.handleOf('main')?.accessor.get(IEventDispatcher).restorePhase).toBe('ready');
+    } finally {
+      release();
+      await creating.catch(() => {});
+    }
   });
 
   it('remove flushes the agent wire journal before disposal', async () => {
