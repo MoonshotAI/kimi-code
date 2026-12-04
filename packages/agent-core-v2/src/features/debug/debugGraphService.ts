@@ -1,7 +1,5 @@
 import { IInstantiationService } from '#/_base/di/instantiation';
 import type { InstantiationService } from '#/_base/di/instantiationService';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { LifecycleScope } from '#/app/scopes';
 
 import {
   IDebugGraphService,
@@ -67,10 +65,3 @@ function nodeId(scopePath: string, token: string): string {
   return `${scopePath}::${token}`;
 }
 
-registerScopedService(
-  LifecycleScope.App,
-  IDebugGraphService,
-  DebugGraphService,
-  ScopeActivation.OnDemand,
-  'debug',
-);

@@ -12,10 +12,10 @@ import type { Event2 } from '#/app/event/event2';
 import { EventService } from '#/app/event/eventService';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
-import { DiUnitChanged } from '#/debug/debugCascade';
-import { DebugCascadeService } from '#/debug/debugCascadeService';
-import { DebugGraphService } from '#/debug/debugGraphService';
-import { DebugLedgerService } from '#/debug/debugLedgerService';
+import { DiUnitChanged } from '#/features/debug/debugCascade';
+import { DebugCascadeService } from '#/features/debug/debugCascadeService';
+import { DebugGraphService } from '#/features/debug/debugGraphService';
+import { DebugLedgerService } from '#/features/debug/debugLedgerService';
 import { DebugEventsService } from '#/features/debugEvents/debugEventsService';
 
 

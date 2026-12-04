@@ -274,7 +274,8 @@ import '#/features/featureAssemblyService';
 export * from '#/agent/command/agentCommand';
 export * from '#/agent/command/commandContribution';
 import '#/agent/command/agentCommandService';
-export * from '#/debug/index';
+export * from '#/features/debug/index';
+import '#/features/debug/debugFeature';
 export * from '#/project/projectAgentProfileLoader/pluginAgentProfileLoader';
 export * from '#/project/projectAgentProfileLoader/pluginAgentProfileLoaderService';
 

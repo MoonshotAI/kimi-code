@@ -5,9 +5,7 @@ import {
 } from '#/_base/di/instantiation';
 import type { InstantiationService } from '#/_base/di/instantiationService';
 import { DisposableStore, type IDisposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IEventService } from '#/app/event/event';
-import { LifecycleScope } from '#/app/scopes';
 import { Error2, ErrorCodes } from '#/errors';
 
 import {
@@ -174,10 +172,3 @@ export class DebugCascadeService implements IDebugCascadeService {
   }
 }
 
-registerScopedService(
-  LifecycleScope.App,
-  IDebugCascadeService,
-  DebugCascadeService,
-  ScopeActivation.OnScopeCreated,
-  'debug',
-);

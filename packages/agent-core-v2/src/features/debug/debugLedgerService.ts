@@ -1,7 +1,5 @@
 import { IInstantiationService } from '#/_base/di/instantiation';
 import type { InstantiationService } from '#/_base/di/instantiationService';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { LifecycleScope } from '#/app/scopes';
 
 import { IDebugLedgerService, type DebugLedgerNode, type DebugUnit } from './debugLedger';
 import { scopeContainerLabel } from './scopeTree';
@@ -47,10 +45,3 @@ function joinUnits(container: InstantiationService): DebugUnit[] {
   });
 }
 
-registerScopedService(
-  LifecycleScope.App,
-  IDebugLedgerService,
-  DebugLedgerService,
-  ScopeActivation.OnDemand,
-  'debug',
-);
