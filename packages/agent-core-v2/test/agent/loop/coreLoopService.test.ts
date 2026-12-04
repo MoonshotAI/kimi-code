@@ -34,7 +34,7 @@ import type {
   TurnStepStreamResetPayload,
 } from '#/agent/loop/turnEvents';
 import { TurnCancel, type TurnEndedPayload } from '#/agent/loop/turnOps';
-import { InterruptionCancellationRequested } from '#/agent/interruptionReminder/interruptionReminderOps';
+import { InterruptionCancellationRequested } from '#/features/interruptionReminder/interruptionReminderOps';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { PromptAborted, PromptCompleted, PromptStarted, PromptSubmitted } from '#/agent/prompt/promptEvents';

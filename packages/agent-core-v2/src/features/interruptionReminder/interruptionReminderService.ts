@@ -1,6 +1,4 @@
 import { Disposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { historyEntryFromContext } from '#/agent/loop/history';
 import { isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
@@ -66,10 +64,3 @@ export class AgentInterruptionReminderService
   }
 }
 
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentInterruptionReminderService,
-  AgentInterruptionReminderService,
-  ScopeActivation.OnScopeCreated,
-  'interruptionReminder',
-);
