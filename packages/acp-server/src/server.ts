@@ -302,6 +302,7 @@ export class AcpServer {
     if (signal === undefined) {
       return acpSession.prompt(params.prompt);
     }
+    if (signal.aborted) return { stopReason: 'cancelled' };
     const onAbort = (): void => {
       try {
         acpSession.cancel();
@@ -314,7 +315,7 @@ export class AcpServer {
     };
     signal.addEventListener('abort', onAbort, { once: true });
     try {
-      if (signal.aborted) onAbort();
+      if (signal.aborted) return { stopReason: 'cancelled' };
       return await acpSession.prompt(params.prompt);
     } finally {
       signal.removeEventListener('abort', onAbort);

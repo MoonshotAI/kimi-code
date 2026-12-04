@@ -146,6 +146,11 @@ type EarlyDispatch =
   | { readonly kind: 'turnEvent'; readonly turnId: number; readonly dispatch: () => void }
   | { readonly kind: 'interaction'; readonly dispatch: () => void };
 
+interface ReplayBufferEntry {
+  readonly notification: SessionNotification;
+  readonly assistantStep?: string;
+}
+
 interface TurnDriver {
   resolve(response: PromptResponse): void;
   reject(error: unknown): void;
@@ -180,7 +185,9 @@ export class AcpSession {
   private readonly bashCallsAwaitingTerminal = new Map<string, string>();
   private readonly terminalBackedCalls = new Map<string, string>();
   private readonly terminalsAwaitingCall: AcpTerminalCreatedEvent[] = [];
-  private replayBuffer: SessionNotification[] | undefined;
+  private replayBuffer: ReplayBufferEntry[] | undefined;
+  private readonly replayCommittedAssistantSteps = new Set<string>();
+  private readonly replayToolCallTurnIds = new Map<string, number>();
   private readonly liveOutput = new LiveToolOutput((toolCallId, text) => {
     this.emit(liveToolOutputToSessionUpdate(this.sessionId, toolCallId, text));
   });
@@ -202,6 +209,7 @@ export class AcpSession {
     private readonly resolveMainAgentActiveTurn?: (sessionId: string) => AgentStartedTurnSeed | undefined,
     private muted = false,
   ) {
+    this.liveOutput.setPaused(this.muted);
     this.klient = klient;
     this.session = klient.session(sessionId);
     this.agent = this.session.agent('main');
@@ -304,6 +312,11 @@ export class AcpSession {
       onCoreLoopEvent(bus, 'step.ended', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
           this.streamToolIds.get(event.turnId)?.delete(event.step);
+        });
+      }),
+      onCoreLoopEvent(bus, 'message.appended', (event) => {
+        this.dispatchTurnEvent(event.turnId, () => {
+          this.onMessageAppended(event);
         });
       }),
       onCoreLoopEvent(bus, 'turn.ended', (event) => {
@@ -414,6 +427,7 @@ export class AcpSession {
 
   unmute(): void {
     this.muted = false;
+    this.liveOutput.setPaused(false);
   }
 
   detach(): void {
@@ -430,6 +444,8 @@ export class AcpSession {
     this.streamToolIds.clear();
     this.seededToolCalls.clear();
     this.replayBuffer = undefined;
+    this.replayCommittedAssistantSteps.clear();
+    this.replayToolCallTurnIds.clear();
     for (const subscription of this.subscriptions.splice(0)) {
       subscription.dispose();
     }
@@ -514,21 +530,32 @@ export class AcpSession {
   ): void {
     const buffered = this.replayBuffer?.splice(0) ?? [];
     this.replayBuffer = undefined;
-    for (const key of replayedToolCalls) {
-      this.seededToolCalls.delete(key);
-    }
-    for (const notification of buffered) {
-      const update = notification.update;
-      if (
-        (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') &&
-        replayedToolResults.has(update.toolCallId)
-      ) {
-        continue;
+    try {
+      for (const key of replayedToolCalls) {
+        this.seededToolCalls.delete(key);
       }
-      if (update.sessionUpdate === 'tool_call' && replayedToolCalls.has(update.toolCallId)) {
-        continue;
+      for (const entry of buffered) {
+        if (
+          entry.assistantStep !== undefined &&
+          this.replayCommittedAssistantSteps.has(entry.assistantStep)
+        ) {
+          continue;
+        }
+        const update = entry.notification.update;
+        if (
+          (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') &&
+          replayedToolResults.has(update.toolCallId)
+        ) {
+          continue;
+        }
+        if (update.sessionUpdate === 'tool_call' && replayedToolCalls.has(update.toolCallId)) {
+          continue;
+        }
+        this.emit(entry.notification);
       }
-      this.emit(notification);
+    } finally {
+      this.replayCommittedAssistantSteps.clear();
+      this.replayToolCallTurnIds.clear();
     }
   }
 
@@ -537,6 +564,9 @@ export class AcpSession {
     const name = this.seededToolCalls.get(key);
     if (name === undefined) return false;
     this.seededToolCalls.delete(key);
+    if (!this.toolCallStreamArgs.has(key)) {
+      this.toolCallStreamArgs.set(key, { args: '' });
+    }
     this.emit({
       sessionId: this.sessionId,
       update: {
@@ -552,21 +582,22 @@ export class AcpSession {
   }
 
   private liveAgentStartedToolCallTurnIds(): ReadonlyMap<string, number> | undefined {
+    const ids = new Map<string, number>(this.replayToolCallTurnIds);
     const turnId = this.agentStartedTurnId;
-    if (turnId === undefined) return undefined;
-    const prefix = `${turnId}:`;
-    const ids = new Map<string, number>();
-    for (const id of this.agentStartedToolCallIds) ids.set(id, turnId);
-    const sources: ReadonlyArray<ReadonlyMap<string, unknown>> = [
-      this.toolCallStreamArgs,
-      this.toolStatuses,
-      this.terminalBackedCalls,
-      this.toolLocations,
-      this.bashCallsAwaitingTerminal,
-    ];
-    for (const source of sources) {
-      for (const key of source.keys()) {
-        if (key.startsWith(prefix)) ids.set(key.slice(prefix.length), turnId);
+    if (turnId !== undefined) {
+      const prefix = `${turnId}:`;
+      for (const id of this.agentStartedToolCallIds) ids.set(id, turnId);
+      const sources: ReadonlyArray<ReadonlyMap<string, unknown>> = [
+        this.toolCallStreamArgs,
+        this.toolStatuses,
+        this.terminalBackedCalls,
+        this.toolLocations,
+        this.bashCallsAwaitingTerminal,
+      ];
+      for (const source of sources) {
+        for (const key of source.keys()) {
+          if (key.startsWith(prefix)) ids.set(key.slice(prefix.length), turnId);
+        }
       }
     }
     return ids.size > 0 ? ids : undefined;
@@ -837,14 +868,14 @@ export class AcpSession {
   }
 
   private onStreamPart(event: Extract<LoopEmitted, { type: 'llm.delta.part' }>): void {
-    const { turnId, block, part } = event;
+    const { turnId, step, block, part } = event;
     if (part.type === 'text') {
       this.emit(assistantDeltaToSessionUpdate(this.sessionId, {
         type: 'assistant.delta',
         turnId,
         delta: part.text,
         block,
-      }));
+      }), `${turnId}:${step}`);
       return;
     }
     if (part.type === 'think') {
@@ -854,11 +885,30 @@ export class AcpSession {
         turnId,
         delta: part.think,
         block,
-      }));
+      }), `${turnId}:${step}`);
       return;
     }
     const toolCall = this.streamToolCallDelta(event);
     if (toolCall !== undefined) this.onToolCallDelta(toolCall);
+  }
+
+  private onMessageAppended(event: Extract<LoopEmitted, { type: 'message.appended' }>): void {
+    if (this.replayBuffer === undefined) return;
+    const { message } = event;
+    if (message.role === 'assistant') {
+      this.replayCommittedAssistantSteps.add(`${event.turnId}:${event.step}`);
+      for (const call of message.toolCalls) {
+        this.replayToolCallTurnIds.set(call.id, event.turnId);
+      }
+      return;
+    }
+    if (message.role === 'tool') {
+      this.replayToolCallTurnIds.set(message.toolCallId, event.turnId);
+    }
+  }
+
+  private trackReplayToolCall(turnId: number, toolCallId: string): void {
+    if (this.replayBuffer !== undefined) this.replayToolCallTurnIds.set(toolCallId, turnId);
   }
 
   private streamToolCallDelta(
@@ -896,6 +946,7 @@ export class AcpSession {
   }
 
   private onToolCallStarted(event: AgentEventPayloads['tool.call.started']): void {
+    this.trackReplayToolCall(event.turnId, event.toolCallId);
     const mapped = event as unknown as ToolCallStartedEvent;
     if (event.turnId === this.agentStartedTurnId) {
       this.agentStartedToolCallIds.add(event.toolCallId);
@@ -932,6 +983,7 @@ export class AcpSession {
   }
 
   private onToolCallDelta(event: AgentEventPayloads['tool.call.delta']): void {
+    this.trackReplayToolCall(event.turnId, event.toolCallId);
     const mapped = event as unknown as ToolCallDeltaEvent;
     if (event.turnId === this.agentStartedTurnId) {
       this.agentStartedToolCallIds.add(event.toolCallId);
@@ -948,10 +1000,11 @@ export class AcpSession {
   }
 
   private onToolUpdated(event: AgentEventPayloads['tool.updated']): void {
+    this.trackReplayToolCall(event.turnId, event.toolCallId);
     const key = acpToolCallId(event.turnId, event.toolCallId);
-    this.ensureSeededToolCall(event.turnId, event.toolCallId);
+    const seeded = this.ensureSeededToolCall(event.turnId, event.toolCallId);
     if (event.output !== undefined && this.toolCallStreamArgs.has(key) && !this.terminalBackedCalls.has(key)) {
-      this.liveOutput.append(key, event.output.offset, event.output.text);
+      this.liveOutput.append(key, event.output.offset, event.output.text, seeded);
     }
     const status = event.fields['status'];
     if (typeof status !== 'string' || status.length === 0 || this.toolStatuses.get(key) === status) return;
@@ -961,6 +1014,7 @@ export class AcpSession {
   }
 
   private onToolResult(event: AgentEventPayloads['tool.result']): void {
+    this.trackReplayToolCall(event.turnId, event.toolCallId);
     const key = acpToolCallId(event.turnId, event.toolCallId);
     this.ensureSeededToolCall(event.turnId, event.toolCallId);
     this.liveOutput.end(key);
@@ -1041,6 +1095,11 @@ export class AcpSession {
   private onTurnEnded(event: AgentEventPayloads['turn.ended']): void {
     this.terminalsAwaitingCall.length = 0;
     if (event.turnId === this.agentStartedTurnId) {
+      if (this.replayBuffer !== undefined) {
+        for (const id of this.agentStartedToolCallIds) {
+          this.replayToolCallTurnIds.set(id, event.turnId);
+        }
+      }
       this.agentStartedTurnId = undefined;
       this.agentStartedToolCallIds.clear();
       this.seededToolCalls.clear();
@@ -1106,10 +1165,12 @@ export class AcpSession {
     }
   }
 
-  private emit(notification: SessionNotification | null): void {
+  private emit(notification: SessionNotification | null, assistantStep?: string): void {
     if (notification === null || this.muted) return;
     if (this.replayBuffer !== undefined) {
-      this.replayBuffer.push(notification);
+      this.replayBuffer.push(
+        assistantStep === undefined ? { notification } : { notification, assistantStep },
+      );
       return;
     }
     void this.conn.sessionUpdate(notification).catch((error) => {

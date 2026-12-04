@@ -1295,8 +1295,11 @@ interface HandoffInternals {
   toolCallStreamArgs: Map<string, { args: string }>;
   terminalBackedCalls: Map<string, string>;
   terminalsAwaitingCall: AcpTerminalCreatedEvent[];
+  liveOutput: LiveToolOutput;
   onToolCallStarted(event: unknown): void;
+  onToolUpdated(event: unknown): void;
   onToolResult(event: unknown): void;
+  onTurnEnded(event: unknown): void;
 }
 
 describe('agent-started turn handoff', () => {
@@ -1312,6 +1315,12 @@ describe('agent-started turn handoff', () => {
       conn,
       skills: [],
       hostCommands: [],
+      klient: { global: { kosong: { listModels: async () => [] } } },
+      pendingPromptAborts: new Set(),
+      agentStartedTurnWaiters: new Set(),
+      subscriptions: [],
+      replayCommittedAssistantSteps: new Set(),
+      replayToolCallTurnIds: new Map(),
       agentStartedToolCallIds: new Set(),
       seededToolCalls: new Map(),
       streamToolIds: new Map(),
@@ -1625,5 +1634,248 @@ describe('agent-started turn handoff', () => {
       expect.objectContaining({ sessionUpdate: 'tool_call', status: 'in_progress' }),
       expect.objectContaining({ sessionUpdate: 'tool_call_update', status: 'completed' }),
     ]);
+  });
+
+  test('preserves engine tool IDs when the autonomous turn ends during history read', async () => {
+    const emitted: SessionNotification[] = [];
+    const session = handoffSession() as unknown as HandoffInternals & {
+      agent: { getContext(): Promise<{ history: unknown[]; tokenCount: number }> };
+      conn: { sessionUpdate(update: SessionNotification): Promise<void> };
+      replayHistory(cwd?: string): Promise<void>;
+    };
+    session.agentStartedTurnId = 7;
+    session.agentStartedToolCallIds.add('ended_call');
+    session.toolCallStreamArgs.set('7:ended_call', { args: '{"path":"a.ts"}' });
+    session.conn = {
+      sessionUpdate: async (update) => {
+        emitted.push(update);
+      },
+    };
+    session.agent = {
+      getContext: async () => {
+        session.onToolResult({
+          turnId: 7,
+          toolCallId: 'ended_call',
+          output: [{ type: 'text', text: 'file body' }],
+        });
+        session.onTurnEnded({ turnId: 7, reason: 'completed' });
+        return {
+          tokenCount: 0,
+          history: [
+            {
+              role: 'assistant',
+              content: [],
+              toolCalls: [
+                { type: 'function', id: 'ended_call', name: 'Read', arguments: '{"path":"a.ts"}' },
+              ],
+            },
+            {
+              role: 'tool',
+              toolCallId: 'ended_call',
+              content: [{ type: 'text', text: 'file body' }],
+            },
+          ],
+        };
+      },
+    };
+
+    await session.replayHistory();
+
+    const toolUpdates = emitted
+      .map((notification) => notification.update)
+      .filter(
+        (update) => update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update',
+      );
+    expect(toolUpdates).toEqual([
+      expect.objectContaining({ sessionUpdate: 'tool_call', toolCallId: '7:ended_call', status: 'in_progress' }),
+      expect.objectContaining({ sessionUpdate: 'tool_call_update', toolCallId: '7:ended_call', status: 'completed' }),
+    ]);
+  });
+
+  test('suppresses buffered assistant chunks already committed during history read', async () => {
+    const emitted: SessionNotification[] = [];
+    const session = handoffSession() as unknown as HandoffInternals & {
+      agent: { getContext(): Promise<{ history: unknown[]; tokenCount: number }> };
+      conn: { sessionUpdate(update: SessionNotification): Promise<void> };
+      onStreamPart(event: unknown): void;
+      onMessageAppended(event: unknown): void;
+      replayHistory(cwd?: string): Promise<void>;
+    };
+    session.agentStartedTurnId = 7;
+    session.conn = {
+      sessionUpdate: async (update) => {
+        emitted.push(update);
+      },
+    };
+    session.agent = {
+      getContext: async () => {
+        session.onStreamPart({
+          turnId: 7,
+          step: 0,
+          block: 0,
+          part: { type: 'text', text: 'Committed reply.' },
+        });
+        session.onMessageAppended({
+          turnId: 7,
+          step: 0,
+          source: 'llm',
+          message: {
+            role: 'assistant',
+            content: [{ type: 'text', text: 'Committed reply.' }],
+            toolCalls: [],
+          },
+        });
+        session.onStreamPart({
+          turnId: 7,
+          step: 1,
+          block: 0,
+          part: { type: 'text', text: 'Live tail.' },
+        });
+        return {
+          tokenCount: 0,
+          history: [
+            {
+              role: 'assistant',
+              content: [{ type: 'text', text: 'Committed reply.' }],
+              toolCalls: [],
+            },
+          ],
+        };
+      },
+    };
+
+    await session.replayHistory();
+
+    const texts = emitted
+      .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
+      .map((update) => (update.update as { content: { text: string } }).content.text);
+    expect(texts).toEqual(['Committed reply.', 'Live tail.']);
+  });
+
+  test('forwards live output once a cold-seeded tool card is materialized', () => {
+    vi.useFakeTimers();
+    const emitted: SessionNotification[] = [];
+    const shown: Array<readonly [string, string]> = [];
+    const session = handoffSession() as unknown as HandoffInternals & {
+      conn: { sessionUpdate(update: SessionNotification): Promise<void> };
+    };
+    session.agentStartedTurnId = 7;
+    session.agentStartedToolCallIds.add('seeded_call');
+    session.seededToolCalls.set('7:seeded_call', 'Bash');
+    session.liveOutput = new LiveToolOutput((toolCallId, text) => {
+      shown.push([toolCallId, text]);
+    });
+    session.conn = {
+      sessionUpdate: async (update) => {
+        emitted.push(update);
+      },
+    };
+
+    try {
+      session.onToolUpdated({
+        turnId: 7,
+        toolCallId: 'seeded_call',
+        fields: {},
+        output: { offset: 4, text: 'hello\n' },
+      });
+      expect(emitted.map((notification) => notification.update)).toEqual([
+        expect.objectContaining({
+          sessionUpdate: 'tool_call',
+          toolCallId: '7:seeded_call',
+          title: 'Bash',
+          status: 'in_progress',
+        }),
+      ]);
+      expect(shown).toEqual([['7:seeded_call', 'hello\n']]);
+
+      session.onToolUpdated({
+        turnId: 7,
+        toolCallId: 'seeded_call',
+        fields: {},
+        output: { offset: 10, text: 'world\n' },
+      });
+      vi.advanceTimersByTime(250);
+      expect(shown).toEqual([
+        ['7:seeded_call', 'hello\n'],
+        ['7:seeded_call', 'hello\nworld\n'],
+      ]);
+    } finally {
+      session.liveOutput.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  test('defers transferred throttled live output until the replacement wrapper is unmuted', () => {
+    vi.useFakeTimers();
+    const previous = handoffSession() as unknown as HandoffInternals & { detach(): void };
+    const next = handoffSession() as unknown as HandoffInternals & {
+      muted: boolean;
+      unmute(): void;
+      detach(): void;
+    };
+    const nextShown: Array<readonly [string, string]> = [];
+    try {
+      previous.agentStartedTurnId = 7;
+      next.muted = true;
+      next.liveOutput = new LiveToolOutput((toolCallId, text) => {
+        if (!next.muted) nextShown.push([toolCallId, text]);
+      });
+      next.liveOutput.setPaused(true);
+
+      previous.onToolCallStarted({
+        turnId: 7,
+        toolCallId: 'call',
+        name: 'Read',
+        args: { path: 'a.ts' },
+      });
+      previous.onToolUpdated({
+        turnId: 7,
+        toolCallId: 'call',
+        fields: {},
+        output: { offset: 0, text: 'one\n' },
+      });
+      previous.onToolUpdated({
+        turnId: 7,
+        toolCallId: 'call',
+        fields: {},
+        output: { offset: 4, text: 'two\n' },
+      });
+
+      (previous as unknown as AcpSession).transferAgentStartedTurnTo(next as unknown as AcpSession);
+      previous.detach();
+      vi.advanceTimersByTime(300);
+      expect(nextShown).toEqual([]);
+
+      next.unmute();
+      expect(nextShown).toEqual([['7:call', 'one\ntwo\n']]);
+    } finally {
+      previous.detach();
+      next.detach();
+      vi.useRealTimers();
+    }
+  });
+
+  test('returns cancelled for a pre-aborted prompt without cancelling the autonomous turn or launching', async () => {
+    const promptSpy = vi.fn(async () => ({ stopReason: 'end_turn' as const }));
+    const cancelSpy = vi.fn();
+    const acpSession = { prompt: promptSpy, cancel: cancelSpy } as unknown as AcpSession;
+    const server = new AcpServer(
+      { sessionUpdate: async () => {} } as unknown as AcpClient,
+      {} as Klient,
+      { onTerminalCreated: () => () => {} } as unknown as IAcpConnection,
+      { resolveMainAgentBus: () => undefined },
+    );
+    (server as unknown as { sessions: Map<string, AcpSession> }).sessions.set('session-test', acpSession);
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      server.prompt(
+        { sessionId: 'session-test', prompt: [{ type: 'text', text: 'Hello.' }] },
+        controller.signal,
+      ),
+    ).resolves.toEqual({ stopReason: 'cancelled' });
+    expect(cancelSpy).not.toHaveBeenCalled();
+    expect(promptSpy).not.toHaveBeenCalled();
   });
 });
