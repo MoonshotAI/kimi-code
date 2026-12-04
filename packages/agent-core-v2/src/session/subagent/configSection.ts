@@ -19,7 +19,7 @@ import {
   normalizeRequestedThinkingEffort,
 } from '@moonshot-ai/core/llm/thinking';
 import type { ThinkingConfig } from '#/provider-catalog/model/thinking';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import type { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 export const SUBAGENT_SECTION = 'subagent';
 export const SECONDARY_MODEL_SECTION = 'secondaryModel';

@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { nextTick } from 'vue';
 import type { AppConfig, AppEvent, AppGoal, AppSession, AppSkill, KimiEventHandlers, KimiWebApi, PromptSubmission, PromptSubmitResult, ReadRequestOptions } from '@moonshot-ai/app-core/api';
@@ -40,6 +40,10 @@ function deferred<T>() {
 }
 
 const cleanups: (() => void)[] = [];
+
+beforeAll(async () => {
+  await import('../src/client/useKimiWebClient');
+});
 
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();

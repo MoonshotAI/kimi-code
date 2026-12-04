@@ -184,6 +184,9 @@ import {
   type HostUiCapability,
   IAgentTowerService,
   IBootstrapService,
+  isVisibleToClient,
+  visibilityClientKind,
+  type Page,
   IConfigService,
   IOAuthService,
   IEventService,
@@ -1626,37 +1629,44 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         }
       }),
     );
+    const viewKind = visibilityClientKind(this.engineAccessor.get(IBootstrapService).clientKind);
+    const filterHidden = viewKind !== undefined && input.sessionId === undefined;
     const toSummaries = (items: readonly V2SessionSummary[]): SessionSummary[] =>
-      items.flatMap((item) => this.mapIndexSummary(item, workspacesById) ?? []);
-    if (workDir !== undefined && input.sessionId === undefined) {
-      const projectSessions = this.engineAccessor.get(IProjectSessions);
-      const query = {
-        includeArchived: input.includeArchived,
-        limit: input.limit,
-        before: input.before,
-      };
-      const page =
-        input.scope === 'project'
-          ? await projectSessions.listForProject(workDir, query)
-          : await projectSessions.listForWorkdir(workDir, query);
-      return { items: toSummaries(page.items), nextCursor: page.nextCursor };
-    }
+      items.flatMap((item) =>
+        filterHidden && !isVisibleToClient(item.visibility, viewKind)
+          ? []
+          : (this.mapIndexSummary(item, workspacesById) ?? []),
+      );
+    const fetchPage = (
+      limit: number | undefined,
+      before: string | undefined,
+    ): Promise<Page<V2SessionSummary>> => {
+      const query = { includeArchived: input.includeArchived, limit, before };
+      if (workDir !== undefined && input.sessionId === undefined) {
+        const projectSessions = this.engineAccessor.get(IProjectSessions);
+        return input.scope === 'project'
+          ? projectSessions.listForProject(workDir, query)
+          : projectSessions.listForWorkdir(workDir, query);
+      }
+      return this.klient.global.sessions.list({
+        sessionId: input.sessionId,
+        ...query,
+      });
+    };
     const collected: SessionSummary[] = [];
     let before = input.before;
     for (;;) {
       const remaining = input.limit === undefined ? undefined : input.limit - collected.length;
       if (remaining !== undefined && remaining <= 0) break;
-      const page = await this.klient.global.sessions.list({
-        sessionId: input.sessionId,
-        includeArchived: input.includeArchived,
-        limit: remaining,
-        before,
-      });
+      const page = await fetchPage(remaining, before);
       if (page.items.length === 0) return { items: collected, nextCursor: undefined };
       collected.push(...toSummaries(page.items));
-      if (page.nextCursor === undefined) return { items: collected, nextCursor: undefined };
       before = page.nextCursor;
+      if (before === undefined) return { items: collected, nextCursor: undefined };
       if (input.limit === undefined) return { items: collected, nextCursor: before };
+      if (filterHidden && collected.length >= input.limit) {
+        return { items: collected, nextCursor: collected.at(-1)!.id };
+      }
     }
     return { items: collected, nextCursor: before };
   }

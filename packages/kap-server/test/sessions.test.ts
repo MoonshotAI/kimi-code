@@ -5053,6 +5053,12 @@ kapTest('streams live conversation deltas from core loop events across backoff a
   expect((await kap.waitIdle(id)).last_turn_outcome).toBe('completed');
   await kap.prompt(id, 'trigger recovery');
   expect((await kap.waitIdle(id)).last_turn_outcome).toBe('completed');
+  await socket.waitFor(
+    (frame) =>
+      frame.type === 'turn.ended' &&
+      frame['session_id'] === id &&
+      (frame['turn'] as { ordinal?: number } | undefined)?.ordinal === 1,
+  );
   subscription.dispose();
 
   expect(retryReasons).toEqual(['backoff', 'recovery']);
