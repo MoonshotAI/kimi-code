@@ -1,4 +1,5 @@
 import {
+  getDefaultTelemetryClient,
   getSink,
   setContext,
   setEnabled,
@@ -28,6 +29,16 @@ export function setTelemetryEnabled(enabled: boolean): void {
 
 export function withTelemetryContext(patch: TelemetryContextIds): TelemetryClient {
   return withContext(patch);
+}
+
+export async function flushTelemetry(
+  options: { readonly timeoutMs?: number } = {},
+): Promise<void> {
+  try {
+    await getDefaultTelemetryClient().flush(
+      options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs),
+    );
+  } catch {}
 }
 
 export async function shutdownTelemetry(

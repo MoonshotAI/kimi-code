@@ -1078,10 +1078,6 @@ describe('kimi provider engine routing', () => {
     harnessRouting.harness = makeHarness({ providers: {} } as KimiConfig).harness;
   });
 
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
   function registerWithDefaultHarness(program: Command): void {
     registerProviderCommand(program, {
       stdout: { write: () => true },

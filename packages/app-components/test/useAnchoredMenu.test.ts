@@ -56,7 +56,6 @@ const scopes: EffectScope[] = [];
 
 afterEach(() => {
   for (const scope of scopes.splice(0)) scope.stop();
-  vi.unstubAllGlobals();
 });
 
 function runInScope<T>(factory: () => T): { scope: EffectScope; value: T } {

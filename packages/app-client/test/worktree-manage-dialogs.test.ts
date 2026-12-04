@@ -82,7 +82,6 @@ afterEach(() => {
   resetClientApi();
   resetKimiClientDeps();
   setProductTracker(noopProductTracker);
-  vi.unstubAllGlobals();
 });
 
 describe('worktree deletion from the management page', () => {

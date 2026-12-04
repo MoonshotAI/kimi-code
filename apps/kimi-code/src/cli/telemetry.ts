@@ -14,6 +14,7 @@ import {
 
 import type { PromptHarness } from './prompt-session';
 import {
+  flushTelemetry,
   initializeTelemetry,
   setTelemetryContext,
   track,
@@ -118,6 +119,7 @@ export function initializeServerTelemetry(
     track,
     withContext: withTelemetryContext,
     setContext: setTelemetryContext,
+    flush: () => flushTelemetry(),
   };
 }
 

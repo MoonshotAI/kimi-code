@@ -58,7 +58,6 @@ afterEach(() => {
   resetClientApi();
   resetKimiClientDeps();
   vi.useRealTimers();
-  vi.unstubAllGlobals();
 });
 
 describe('worktree list', () => {

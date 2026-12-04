@@ -191,7 +191,7 @@ export class AuthFlowController {
     if (flight.generation !== this.workspaceRefreshGeneration) return;
     if (typeof this.host.harness.auth?.logout === 'function') {
       try {
-        await this.host.harness.auth.logout(DEFAULT_OAUTH_PROVIDER_NAME);
+        await this.host.harness.auth.logout(DEFAULT_OAUTH_PROVIDER_NAME, { reason: 'revoked' });
       } catch {}
     }
     try {

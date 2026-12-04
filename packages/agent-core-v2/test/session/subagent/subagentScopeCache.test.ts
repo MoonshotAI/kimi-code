@@ -550,7 +550,6 @@ describe('SessionSubagentScopeCacheService', () => {
 
   afterEach(() => {
     disposables.dispose();
-    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
@@ -908,7 +907,6 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
 
   afterEach(() => {
     disposables.dispose();
-    vi.unstubAllEnvs();
   });
 
   function startCache(env: Record<string, string> = {}): void {

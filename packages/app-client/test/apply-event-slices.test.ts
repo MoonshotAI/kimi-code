@@ -148,7 +148,6 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
 
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 
@@ -277,7 +276,6 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
       expect(client.sideChatTurnErrorOf('agent-btw-1')).toBeNull();
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 

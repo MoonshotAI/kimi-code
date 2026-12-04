@@ -71,7 +71,6 @@ function mount(props: Record<string, unknown> = {}) {
 
 afterEach(() => {
   for (const root of roots.splice(0)) renderer.render(null, root);
-  vi.unstubAllGlobals();
   vi.resetAllMocks();
 });
 

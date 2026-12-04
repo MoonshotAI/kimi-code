@@ -48,7 +48,6 @@ function fakeHost(session: Session) {
 
 afterEach(() => {
   vi.useRealTimers();
-  vi.unstubAllGlobals();
 });
 
 describe('compactForModelSwitch', () => {

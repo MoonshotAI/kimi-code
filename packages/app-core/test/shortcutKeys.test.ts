@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   bindingKeyNames,
   formatShortcutKeys,
@@ -7,10 +7,6 @@ import {
 } from '../src/lib/shortcutKeys';
 
 describe('isApplePlatform', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it('reads the platform from navigator.platform', () => {
     vi.stubGlobal('navigator', { platform: 'MacIntel' });
     expect(isApplePlatform()).toBe(true);

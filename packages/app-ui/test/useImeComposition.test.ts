@@ -9,7 +9,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 function keyEvent(init: { isComposing?: boolean; keyCode?: number }): KeyboardEvent {

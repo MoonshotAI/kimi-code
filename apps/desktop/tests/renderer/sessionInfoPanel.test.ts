@@ -304,23 +304,19 @@ describe('SessionInfoFolder', () => {
       unobserve = vi.fn();
       disconnect = vi.fn();
     });
-    try {
-      mount(SessionInfoFolder, { row: readyRow() });
-      await nextTick();
-      const branch = host!.querySelector<HTMLElement>('.sif-branch')!;
-      expect(branch.getAttribute('title')).toBeNull();
-      expect(host!.querySelector('.sif-branch-line .ui-tip')).toBeNull();
+    mount(SessionInfoFolder, { row: readyRow() });
+    await nextTick();
+    const branch = host!.querySelector<HTMLElement>('.sif-branch')!;
+    expect(branch.getAttribute('title')).toBeNull();
+    expect(host!.querySelector('.sif-branch-line .ui-tip')).toBeNull();
 
-      Object.defineProperties(branch, {
-        scrollWidth: { value: 240, configurable: true },
-        clientWidth: { value: 100, configurable: true },
-      });
-      callback([], {} as ResizeObserver);
-      await nextTick();
-      expect(host!.querySelector('.sif-branch-line .ui-tip')).not.toBeNull();
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    Object.defineProperties(branch, {
+      scrollWidth: { value: 240, configurable: true },
+      clientWidth: { value: 100, configurable: true },
+    });
+    callback([], {} as ResizeObserver);
+    await nextTick();
+    expect(host!.querySelector('.sif-branch-line .ui-tip')).not.toBeNull();
   });
 
   it('rechecks the branch tooltip when the branch text changes', async () => {

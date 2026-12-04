@@ -1,10 +1,8 @@
 import { openMenuCount } from '@moonshot-ai/app-ui';
 import type { BrowserOverlayAction, BrowserOverlayClosed, BrowserOverlayMenuRequest } from '../../src/shared/browser-overlay';
 import { effectScope } from 'vue';
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { registerBrowserOverlayMenu } from '../../src/renderer/lib/browserOverlayMenu';
-
-afterEach(() => vi.unstubAllGlobals());
 
 it.each([false, true])('requires an explicit host capability (%s)', supported => {
   const scope = effectScope();
