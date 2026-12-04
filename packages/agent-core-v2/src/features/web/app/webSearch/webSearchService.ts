@@ -4,9 +4,7 @@ import {
   kimiCodeBaseUrl,
   type BearerTokenProvider,
 } from '@moonshot-ai/kimi-code-oauth';
-import { LifecycleScope } from '#/app/scopes';
 import { Error2 } from '#/_base/errors/errors';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IOAuthService } from '#/app/auth/auth';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -21,9 +19,9 @@ import type { ResolvedModelAuthMaterial } from '#/provider-catalog/model/model.t
 import { type ProviderConfig } from '#/provider-catalog/provider/provider';
 import { isOAuthCatalogVendor } from '#/provider-catalog/provider/provider-definition';
 
-import { SERVICES_SECTION, type ServicesConfig } from '../configSection';
+import { SERVICES_SECTION, type ServicesConfig } from '#/app/auth/configSection';
 import { MoonshotWebSearchProvider } from './providers/moonshot-web-search';
-import type { WebSearchProvider } from '#/agent/tools/web-search/web-search';
+import type { WebSearchProvider } from '#/features/web/tools/web-search/web-search';
 import { IWebSearchProviderService } from './webSearch';
 import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
@@ -172,10 +170,3 @@ function nonEmptyString(value: string | undefined): string | undefined {
   return trimmed === undefined || trimmed.length === 0 ? undefined : trimmed;
 }
 
-registerScopedService(
-  LifecycleScope.App,
-  IWebSearchProviderService,
-  WebSearchProviderService,
-  ScopeActivation.OnScopeCreated,
-  'auth',
-);

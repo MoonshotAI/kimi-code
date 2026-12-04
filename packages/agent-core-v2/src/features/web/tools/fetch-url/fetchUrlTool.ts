@@ -8,10 +8,9 @@ import {
   type ToolExecution,
 } from '#/tool/toolContract';
 import { ToolOutputAccumulator } from '#/tool/output-accumulator';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 
-import { IWebFetchService } from '#/app/web/web';
-import { HttpFetchError } from '#/app/web/tools/fetch-url-types';
+import { IWebFetchService } from '#/features/web/app/web';
+import { HttpFetchError } from '#/features/web/app/tools/fetch-url-types';
 import { FetchURLInputSchema, IFetchURLTool, type FetchURLInput } from './fetch-url';
 import DESCRIPTION from './fetch-url.md?raw';
 
@@ -91,4 +90,3 @@ export class FetchURLTool implements IFetchURLTool {
   }
 }
 
-registerAgentToolService(IFetchURLTool, FetchURLTool, { name: 'FetchURL', domain: 'web' });

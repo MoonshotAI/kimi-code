@@ -30,7 +30,7 @@ import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivati
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { WAIT_FOR_FLAG_ID } from '#/agent/tools/task/task-wait/flag';
-import { IWebSearchProviderService } from '#/app/auth/webSearch/webSearch';
+import { IWebSearchProviderService } from '#/features/web/app/webSearch/webSearch';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
 import { ISessionNotify } from '#/features/notify/sessionNotify';

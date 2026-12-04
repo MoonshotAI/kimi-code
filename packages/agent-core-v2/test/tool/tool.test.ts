@@ -71,7 +71,7 @@ import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import type { Event2 } from '#/app/event/event2';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
-import { IWebSearchProviderService } from '#/app/auth/webSearch/webSearch';
+import { IWebSearchProviderService } from '#/features/web/app/webSearch/webSearch';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { normalizeAgentProfile, type AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';

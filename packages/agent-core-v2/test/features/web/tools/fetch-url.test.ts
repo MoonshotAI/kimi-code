@@ -3,10 +3,10 @@ import { lookup } from 'node:dns/promises';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
-import { LocalFetchURLProvider } from '#/app/web/providers/local-fetch-url';
-import { MoonshotFetchURLProvider } from '#/app/web/providers/moonshot-fetch-url';
-import { FetchURLTool } from '#/agent/tools/fetch-url/fetchUrlTool';
-import type { UrlFetcher, UrlFetchResult } from '#/app/web/tools/fetch-url-types';
+import { LocalFetchURLProvider } from '#/features/web/app/providers/local-fetch-url';
+import { MoonshotFetchURLProvider } from '#/features/web/app/providers/moonshot-fetch-url';
+import { FetchURLTool } from '#/features/web/tools/fetch-url/fetchUrlTool';
+import type { UrlFetcher, UrlFetchResult } from '#/features/web/app/tools/fetch-url-types';
 
 vi.mock('node:dns/promises', () => ({ lookup: vi.fn() }));
 

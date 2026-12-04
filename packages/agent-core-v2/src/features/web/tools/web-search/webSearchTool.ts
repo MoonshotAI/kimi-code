@@ -7,9 +7,8 @@ import {
   type ToolExecution,
 } from '#/tool/toolContract';
 import { ToolOutputAccumulator } from '#/tool/output-accumulator';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IWebSearchProviderService } from '#/app/auth/webSearch/webSearch';
+import { IWebSearchProviderService } from '#/features/web/app/webSearch/webSearch';
 
 import {
   IWebSearchTool,
@@ -113,11 +112,3 @@ function classifySearchError(error: unknown): string {
   return `Search failed: ${message}`;
 }
 
-registerAgentToolService(IWebSearchTool, WebSearchTool, {
-  name: 'WebSearch',
-  domain: 'auth',
-  when: (accessor) =>
-    accessor
-      .get(IWebSearchProviderService)
-      .hasWebSearchProvider(accessor.get(IAgentLoopService).getModel()),
-});

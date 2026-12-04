@@ -4,8 +4,8 @@ import { createServer, type AddressInfo } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 
-import { createFetchUrlDispatcher } from '#/app/web/providers/fetch-url-dispatcher';
-import { LocalFetchURLProvider } from '#/app/web/providers/local-fetch-url';
+import { createFetchUrlDispatcher } from '#/features/web/app/providers/fetch-url-dispatcher';
+import { LocalFetchURLProvider } from '#/features/web/app/providers/local-fetch-url';
 
 const require = createRequire(import.meta.url);
 const PROXY_ENV_KEYS = [
@@ -176,7 +176,7 @@ describe('LocalFetchURLProvider connection safety', () => {
   it('survives concurrent HTTPS connects when a losing TLS candidate emits a delayed error', () => {
     const tsxLoader = pathToFileURL(require.resolve('tsx')).href;
     const providerModule = new URL(
-      '../../../../src/app/web/providers/local-fetch-url.ts',
+      '../../../../src/features/web/app/providers/local-fetch-url.ts',
       import.meta.url,
     ).href;
     const script = `

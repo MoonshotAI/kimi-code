@@ -26,8 +26,8 @@ import {
   ServicesConfigSchema,
   type ServicesConfig,
 } from '#/app/auth/configSection';
-import { IWebSearchProviderService } from '#/app/auth/webSearch/webSearch';
-import { WebSearchProviderService } from '#/app/auth/webSearch/webSearchService';
+import { IWebSearchProviderService } from '#/features/web/app/webSearch/webSearch';
+import { WebSearchProviderService } from '#/features/web/app/webSearch/webSearchService';
 import { IAuthLegacyService } from '#/app/authLegacy/authLegacy';
 import { AuthLegacyService } from '#/app/authLegacy/authLegacyService';
 import { ModelOAuthTokenAdapter } from '#/app/kosongConfig/oauthTokenAdapter';

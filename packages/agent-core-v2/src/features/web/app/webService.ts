@@ -2,8 +2,6 @@ import {
   KIMI_CODE_PROVIDER_NAME,
   kimiCodeBaseUrl,
 } from '@moonshot-ai/kimi-code-oauth';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IOAuthService } from '#/app/auth/auth';
 import { SERVICES_SECTION, type ServicesConfig } from '#/app/auth/configSection';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
@@ -90,10 +88,3 @@ function nonEmptyString(value: string | undefined): string | undefined {
   return trimmed === undefined || trimmed.length === 0 ? undefined : trimmed;
 }
 
-registerScopedService(
-  LifecycleScope.App,
-  IWebFetchService,
-  WebFetchService,
-  ScopeActivation.OnScopeCreated,
-  'web',
-);

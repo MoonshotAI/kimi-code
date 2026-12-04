@@ -13,12 +13,12 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { type ProviderConfig } from '#/provider-catalog/provider/provider';
-import { LocalFetchURLProvider } from '#/app/web/providers/local-fetch-url';
-import { MoonshotFetchURLProvider } from '#/app/web/providers/moonshot-fetch-url';
-import { IWebFetchService, type UrlFetcher } from '#/app/web/web';
-import { WebFetchService } from '#/app/web/webService';
+import { LocalFetchURLProvider } from '#/features/web/app/providers/local-fetch-url';
+import { MoonshotFetchURLProvider } from '#/features/web/app/providers/moonshot-fetch-url';
+import { IWebFetchService, type UrlFetcher } from '#/features/web/app/web';
+import { WebFetchService } from '#/features/web/app/webService';
 
-import { stubAgentIdentity } from '../agentIdentity/stubs';
+import { stubAgentIdentity } from '../../app/agentIdentity/stubs';
 import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 const OAUTH_PROVIDER = 'managed:kimi-code';

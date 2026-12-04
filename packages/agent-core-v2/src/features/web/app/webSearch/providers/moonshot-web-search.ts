@@ -1,4 +1,4 @@
-import type { WebSearchProvider, WebSearchResult } from '#/agent/tools/web-search/web-search';
+import type { WebSearchProvider, WebSearchResult } from '#/features/web/tools/web-search/web-search';
 import { Error2, ErrorCodes } from '#/errors';
 
 export interface BearerTokenProvider {
