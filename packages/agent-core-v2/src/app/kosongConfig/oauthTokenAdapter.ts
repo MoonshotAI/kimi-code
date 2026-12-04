@@ -1,5 +1,8 @@
+import { BusinessMembershipRevokedError } from '@moonshot-ai/kimi-code-oauth';
+
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Error2 } from '#/_base/errors/errors';
+import type { ErrorCode } from '#/errors';
 import { IOAuthService } from '#/app/auth/auth';
 import { AuthErrors } from '#/app/auth/errors';
 import { LifecycleScope } from '#/app/scopes';
@@ -28,11 +31,23 @@ export class ModelOAuthTokenAdapter implements IModelOAuthTokens {
   ): Promise<string> {
     const tokenProvider = this.oauth.resolveTokenProvider(provider, oauthRef);
     if (tokenProvider === undefined) throw loginRequired(provider);
-    const token = await tokenProvider.getAccessToken(
-      options?.force === true ? { force: true } : undefined,
-    );
-    if (token.trim().length === 0) throw loginRequired(provider);
-    return token;
+    try {
+      const token = await tokenProvider.getAccessToken(
+        options?.force === true ? { force: true } : undefined,
+      );
+      if (token.trim().length === 0) throw loginRequired(provider);
+      return token;
+    } catch (error) {
+      if (error instanceof BusinessMembershipRevokedError) {
+        throw Object.assign(
+          new Error2('provider.auth_error' as ErrorCode, error.message, {
+            details: { statusCode: 401, providerErrorCode: error.reasonCode },
+          }),
+          { statusCode: 401, retryable: false },
+        );
+      }
+      throw error;
+    }
   }
 }
 
