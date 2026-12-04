@@ -893,6 +893,7 @@ describe('server-v2 /api/v1/workspaces', () => {
     expect(await run('Read', { path: 'b.txt' })).toContain('from-b');
     expect(await run('Read', { path: join(dirC, 'c.txt') })).toContain('from-c');
 
+    await settleSessionIndexReadModel(server as RunningServer);
     await (server as RunningServer).close();
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
