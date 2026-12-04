@@ -53,7 +53,7 @@ class DockSlotContainer extends VStack {
   }
 
   override render(width: number): string[] {
-    if (this.gutter === 0) return super.render(width);
+    if (this.gutter === 0) return [...super.render(width)];
     const inner = Math.max(1, width - this.gutter * 2);
     const lead = ' '.repeat(this.gutter);
     return super.render(inner).map((line) => `${lead}${line}`);

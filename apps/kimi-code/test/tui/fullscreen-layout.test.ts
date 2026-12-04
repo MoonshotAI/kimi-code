@@ -4250,7 +4250,7 @@ describe('runtime TUI mode switching', () => {
       to: 'fullscreen',
     });
     await vt.waitForRender();
-    expect(tui.state.ui.getFocusedComponent()).toBe(tui.state.editor);
+    expect((tui.state.ui as TuiAltScreen).getFocusedComponent()).toBe(tui.state.editor);
 
     resolveRead?.('stale paste');
     await Promise.resolve();
