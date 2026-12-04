@@ -1,6 +1,6 @@
 import { createReadStream, statSync } from 'node:fs';
 import { mkdir, open, readFile, readdir, stat, unlink } from 'node:fs/promises';
-import { dirname, join } from 'pathe';
+import { dirname, isAbsolute, relative, resolve } from 'pathe';
 
 import { atomicWrite, atomicWriteStream, syncDir } from '#/utils/fs';
 
@@ -20,6 +20,13 @@ function isEnoent(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === 'ENOENT';
 }
 
+function withinRoot(root: string, key: string): string | undefined {
+  const filePath = resolve(root, key);
+  const rel = relative(root, filePath);
+  if (rel === '..' || rel.startsWith('../') || isAbsolute(rel)) return undefined;
+  return filePath;
+}
+
 export class FileStorageService implements Storage {
   private readonly syncedDirs = new Set<string>();
 
@@ -32,6 +39,7 @@ export class FileStorageService implements Storage {
 
   async read(scope: string, key: string): Promise<Uint8Array | undefined> {
     const filePath = this.pathFor(scope, key);
+    if (filePath === undefined) return undefined;
     for (let attempt = 0; ; attempt += 1) {
       let bytes: Uint8Array;
       try {
@@ -58,6 +66,7 @@ export class FileStorageService implements Storage {
     range?: StorageReadRange,
   ): AsyncIterable<Uint8Array> {
     const filePath = this.pathFor(scope, key);
+    if (filePath === undefined) return;
     const stream = createReadStream(
       filePath,
       range === undefined ? undefined : { start: range.start, end: range.end },
@@ -78,7 +87,7 @@ export class FileStorageService implements Storage {
     data: Uint8Array,
     options: StorageWriteOptions = {},
   ): Promise<void> {
-    const filePath = this.pathFor(scope, key);
+    const filePath = this.requirePathFor(scope, key);
     try {
       await mkdir(dirname(filePath), { recursive: true, mode: this.dirMode });
       await atomicWrite(filePath, data, undefined, this.fileMode, options.signal);
@@ -95,7 +104,7 @@ export class FileStorageService implements Storage {
     source: AsyncIterable<Uint8Array>,
     options: StorageWriteOptions = {},
   ): Promise<void> {
-    const filePath = this.pathFor(scope, key);
+    const filePath = this.requirePathFor(scope, key);
     try {
       await mkdir(dirname(filePath), { recursive: true, mode: this.dirMode });
       await atomicWriteStream(filePath, source, this.fileMode, options.signal);
@@ -112,7 +121,7 @@ export class FileStorageService implements Storage {
     data: Uint8Array,
     options: StorageAppendOptions = {},
   ): Promise<void> {
-    const filePath = this.pathFor(scope, key);
+    const filePath = this.requirePathFor(scope, key);
     const dir = dirname(filePath);
     try {
       await mkdir(dir, { recursive: true, mode: this.dirMode });
@@ -135,18 +144,21 @@ export class FileStorageService implements Storage {
   }
 
   async list(scope: string, prefix?: string): Promise<readonly string[]> {
+    const scopeDir = this.scopePath(scope);
+    if (scopeDir === undefined) return [];
     let entries: readonly string[];
     try {
-      entries = await readdir(this.scopePath(scope));
+      entries = await readdir(scopeDir);
     } catch (error) {
       if (isEnoent(error)) return [];
-      throw this.mapError(error, { path: this.scopePath(scope), op: 'list' });
+      throw this.mapError(error, { path: scopeDir, op: 'list' });
     }
     return prefix === undefined ? entries : entries.filter((entry) => entry.startsWith(prefix));
   }
 
   async delete(scope: string, key: string): Promise<void> {
     const filePath = this.pathFor(scope, key);
+    if (filePath === undefined) return;
     try {
       await unlink(filePath);
     } catch (error) {
@@ -157,6 +169,7 @@ export class FileStorageService implements Storage {
 
   async size(scope: string, key: string): Promise<number | undefined> {
     const filePath = this.pathFor(scope, key);
+    if (filePath === undefined) return undefined;
     try {
       return (await stat(filePath)).size;
     } catch (error) {
@@ -167,6 +180,7 @@ export class FileStorageService implements Storage {
 
   sizeSync(scope: string, key: string): number | undefined {
     const filePath = this.pathFor(scope, key);
+    if (filePath === undefined) return undefined;
     try {
       return statSync(filePath).size;
     } catch (error) {
@@ -177,6 +191,7 @@ export class FileStorageService implements Storage {
 
   async mtime(scope: string, key: string): Promise<number | undefined> {
     const filePath = this.pathFor(scope, key);
+    if (filePath === undefined) return undefined;
     try {
       return (await stat(filePath)).mtimeMs;
     } catch (error) {
@@ -190,12 +205,19 @@ export class FileStorageService implements Storage {
 
   async close(): Promise<void> {}
 
-  pathFor(scope: string, key: string): string {
-    return join(this.baseDir, scope, key);
+  pathFor(scope: string, key: string): string | undefined {
+    const root = this.scopePath(scope);
+    return root === undefined ? undefined : withinRoot(root, key);
   }
 
-  private scopePath(scope: string): string {
-    return join(this.baseDir, scope);
+  private requirePathFor(scope: string, key: string): string {
+    const filePath = this.pathFor(scope, key);
+    if (filePath === undefined) throw new Error(`storage key escapes scope: ${scope}/${key}`);
+    return filePath;
+  }
+
+  private scopePath(scope: string): string | undefined {
+    return withinRoot(resolve(this.baseDir), scope);
   }
 
   private async syncDirOnce(dir: string): Promise<void> {

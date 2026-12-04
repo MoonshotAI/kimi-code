@@ -1,7 +1,7 @@
 // Historical coverage: issue #451 and #4334; PR #92, #201, #3624, #3734 and #4574.
 import { describe, expect, it } from 'vitest';
 
-import { createMediaDegradeRecovery } from '#/llm/builtin/policy/media-degrade';
+import { createMediaDegradeRecovery, isGenericMediaBadRequest } from '#/llm/builtin/policy/media-degrade';
 import { openAIProtocol } from '#/llm/builtin/protocol/openai/index';
 import type { LlmRecovery } from '#/llm/policy/recovery';
 
@@ -256,6 +256,345 @@ describe('LLM retry boundaries', () => {
     const recoveredBody = JSON.stringify(requests[1]?.body);
     expect(recoveredBody).not.toContain('data:image/png;base64,AAAA');
     expect(recoveredBody).toContain('[image omitted for provider compatibility');
+  });
+
+  it('strips image and video references once when a generic 400 rejects a media request', async () => {
+    const replies = [
+      rawMockResponse('openai-chat', {
+        status: 400,
+        json: { error: { message: 'Invalid request Error', type: 'invalid_request_error' } },
+      }),
+      rawMockResponse('openai-chat', {
+        headers: { 'x-request-id': 'req-success' },
+        sse: { events: [openAIChunk({ content: 'recovered' }, { finishReason: 'stop' })] },
+      }),
+    ];
+    let sends = 0;
+    server().llm.on(
+      { predicate: () => true },
+      () => replies[Math.min(sends++, replies.length - 1)]!,
+    );
+
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule({
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'image_url', imageUrl: { url: 'ms://file_ok_001', id: 'file_ok_001' } },
+            { type: 'video_url', videoUrl: { url: 'data:video/mp4;base64,BBBB' } },
+          ],
+        }],
+      }),
+      endpoint: aimockEndpoint(server().url),
+      policy: {
+        retry: { maxAttemptsPerStep: 1 },
+        recoveries: [createMediaDegradeRecovery()],
+      },
+    });
+
+    expect(doneOutcome(result.outcome).message.content).toEqual([{ type: 'text', text: 'recovered' }]);
+    const requests = server().llm.getRequests();
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests[0]?.body)).toContain('ms://file_ok_001');
+    const recoveredBody = JSON.stringify(requests[1]?.body);
+    expect(recoveredBody).not.toContain('ms://file_ok_001');
+    expect(recoveredBody).not.toContain('data:video/mp4;base64,BBBB');
+    expect(recoveredBody).toContain('[image omitted for provider compatibility');
+    expect(recoveredBody).toContain('[video omitted for provider compatibility');
+  });
+
+  it('does not loop when the media-stripped resend still returns a generic 400', async () => {
+    server().llm.on(
+      { predicate: () => true },
+      () => rawMockResponse('openai-chat', {
+        status: 400,
+        json: { error: { message: 'Invalid request Error', type: 'invalid_request_error' } },
+      }),
+    );
+
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule({
+        messages: [{
+          role: 'user',
+          content: [{ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA' } }],
+        }],
+      }),
+      endpoint: aimockEndpoint(server().url),
+      policy: {
+        retry: { maxAttemptsPerStep: 5 },
+        recoveries: [createMediaDegradeRecovery()],
+      },
+    });
+
+    expect(result.outcome.type).toBe('failed');
+    expect(server().llm.getRequests()).toHaveLength(2);
+  });
+
+  it('does not strip media on a generic 400 when the request carries no media', async () => {
+    server().llm.on(
+      { predicate: () => true },
+      () => rawMockResponse('openai-chat', {
+        status: 400,
+        json: { error: { message: 'Invalid request Error', type: 'invalid_request_error' } },
+      }),
+    );
+
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule(),
+      endpoint: aimockEndpoint(server().url),
+      policy: {
+        retry: { maxAttemptsPerStep: 1 },
+        recoveries: [createMediaDegradeRecovery()],
+      },
+    });
+
+    expect(result.outcome.type).toBe('failed');
+    expect(server().llm.getRequests()).toHaveLength(1);
+  });
+
+  it.each([
+    { status: 401, message: 'Unauthorized', type: 'invalid_authentication_error' },
+    { status: 403, message: 'Forbidden', type: 'permission_error' },
+    { status: 500, message: 'Internal Server Error', type: 'server_error' },
+    { status: 400, message: 'max_tokens must be less than or equal to 8192', type: 'invalid_request_error' },
+    { status: 400, message: 'Invalid request Error', type: 'invalid_request_error', param: 'max_tokens' },
+    { status: 400, message: 'Invalid request Error', type: 'invalid_request_error', param: 'messages[0].role' },
+    { status: 400, message: 'Invalid request Error', type: 'invalid_request_error', param: 'messages[0].tool_calls[0].function.arguments' },
+    { status: 400, message: "Unsupported parameter: 'temperature'", type: 'invalid_request_error' },
+    { status: 400, message: "Unsupported parameter: 'messages[0].role'", type: 'invalid_request_error' },
+    { status: 400, message: "Invalid schema for function 'Bash': additionalProperties is required", type: 'invalid_request_error' },
+    { status: 400, message: 'tools is required', type: 'invalid_request_error' },
+    { status: 400, message: 'missing tools', type: 'invalid_request_error' },
+    { status: 400, message: 'invalid tools', type: 'invalid_request_error' },
+    { status: 400, message: "Missing required parameter: 'tools'", type: 'invalid_request_error' },
+    { status: 400, message: 'invalid functions', type: 'invalid_request_error' },
+    { status: 400, message: 'tools is required for image input', type: 'invalid_request_error' },
+    { status: 400, message: "Unsupported value: 'reasoning_effort' does not support 'max'", type: 'invalid_request_error' },
+    { status: 400, message: "The model 'missing-model' does not exist", type: 'invalid_request_error', code: 'model_not_found' },
+    { status: 400, message: 'Invalid model: missing-model', type: 'invalid_request_error', code: 'invalid_model' },
+    { status: 400, message: "Unsupported model 'missing-model'", type: 'invalid_request_error' },
+    { status: 400, message: 'maximum context length exceeded for this model', type: 'invalid_request_error' },
+    { status: 400, message: 'Invalid API key provided', type: 'invalid_request_error' },
+    { status: 400, message: 'Incorrect API key provided: sk-****', type: 'invalid_request_error' },
+    { status: 400, message: 'authentication failed', type: 'invalid_request_error' },
+    { status: 400, message: 'permission denied', type: 'invalid_request_error' },
+    { status: 400, message: 'insufficient quota', type: 'invalid_request_error' },
+    { status: 400, message: 'You exceeded your current quota, please check your plan and billing details.', type: 'invalid_request_error' },
+    { status: 400, message: 'rate limit exceeded', type: 'invalid_request_error' },
+    { status: 400, message: 'Too many requests, please slow down', type: 'invalid_request_error' },
+    { status: 400, message: 'Invalid request Error', type: 'invalid_request_error', code: 'rate_limit_exceeded' },
+    { status: 400, message: 'rate limit exceeded for image requests', type: 'invalid_request_error' },
+    { status: 400, message: 'Invalid API key for image model', type: 'invalid_request_error' },
+    { status: 400, message: 'insufficient quota for video generation', type: 'invalid_request_error' },
+    { status: 400, message: 'max_tokens is invalid for video input', type: 'invalid_request_error' },
+    { status: 400, message: 'temperature must be between 0 and 1 for image input', type: 'invalid_request_error' },
+    { status: 400, message: 'Unsupported sampling parameter for image input', type: 'invalid_request_error' },
+    { status: 400, message: 'response_format is invalid for image model', type: 'invalid_request_error' },
+    { status: 400, message: "Invalid schema for function 'Bash' used with image input", type: 'invalid_request_error' },
+    { status: 400, message: 'Invalid request Error', type: 'invalid_request_error', code: 'rate_limit_exceeded', param: 'messages[0].content[0].image_url' },
+    { status: 400, message: 'Invalid request Error', type: 'invalid_request_error', code: 'invalid_api_key', param: 'messages[0].content[0].image_url' },
+  ])('keeps media untouched on $status $message', async ({ status, message, type, ...rest }) => {
+    server().llm.on(
+      { predicate: () => true },
+      () => rawMockResponse('openai-chat', {
+        status,
+        json: { error: { message, type, ...rest } },
+      }),
+    );
+
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule({
+        messages: [{
+          role: 'user',
+          content: [{ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA' } }],
+        }],
+      }),
+      endpoint: aimockEndpoint(server().url),
+      policy: {
+        retry: { maxAttemptsPerStep: 1 },
+        recoveries: [createMediaDegradeRecovery()],
+      },
+    });
+
+    expect(result.outcome.type).toBe('failed');
+    const requests = server().llm.getRequests();
+    expect(requests).toHaveLength(1);
+    expect(JSON.stringify(requests[0]?.body)).toContain('data:image/png;base64,AAAA');
+  });
+
+  it.each([
+    { message: 'Unsupported parameter: messages[0].content[0].image_url', type: 'invalid_request_error' },
+    { message: 'Unsupported parameter', type: 'invalid_request_error', param: 'messages[0].content[0].image_url' },
+    { message: 'Tool message field image_url is invalid', type: 'invalid_request_error' },
+    { message: 'Invalid tool message: missing image_url', type: 'invalid_request_error' },
+    { message: 'Tool result contains invalid image data', type: 'invalid_request_error' },
+    { message: 'Model unsupported for image requests', type: 'invalid_request_error' },
+    { message: 'Invalid model for image input', type: 'invalid_request_error' },
+    { message: 'Invalid model for image input', type: 'invalid_request_error', code: 'invalid_model' },
+    { message: 'Unsupported parameter', type: 'invalid_request_error', code: 'invalid_model', param: 'messages[0].content[0].image_url' },
+    { message: "The model 'stub' is not supported for video input", type: 'invalid_request_error' },
+  ])('strips media when a media-qualified 400 names media: $message', async ({ message, type, ...rest }) => {
+    let sends = 0;
+    server().llm.on(
+      { predicate: () => true },
+      () => sends++ === 0
+        ? rawMockResponse('openai-chat', {
+            status: 400,
+            json: { error: { message, type, ...rest } },
+          })
+        : rawMockResponse('openai-chat', {
+            headers: { 'x-request-id': 'req-success' },
+            sse: { events: [openAIChunk({ content: 'recovered' }, { finishReason: 'stop' })] },
+          }),
+    );
+
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule({
+        messages: [{
+          role: 'user',
+          content: [{ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA' } }],
+        }],
+      }),
+      endpoint: aimockEndpoint(server().url),
+      policy: {
+        retry: { maxAttemptsPerStep: 1 },
+        recoveries: [createMediaDegradeRecovery()],
+      },
+    });
+
+    expect(result.outcome.type).toBe('done');
+    const requests = server().llm.getRequests();
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests[0]?.body)).toContain('data:image/png;base64,AAAA');
+    expect(JSON.stringify(requests[1]?.body)).not.toContain('data:image/png;base64,AAAA');
+    expect(JSON.stringify(requests[1]?.body)).toContain('[image omitted for provider compatibility');
+  });
+
+  it('classifies tool-message 400 errors that name a media field as media rejections', () => {
+    const statusInfo = { requestId: null, retryAfterMs: null, headers: null };
+    expect(isGenericMediaBadRequest({
+      kind: 'status',
+      statusCode: 400,
+      message: 'Tool message content contains invalid image_url',
+      retryable: false,
+      ...statusInfo,
+    })).toBe(true);
+    expect(isGenericMediaBadRequest({
+      kind: 'status',
+      statusCode: 400,
+      message: 'Tool message role is invalid',
+      retryable: false,
+      ...statusInfo,
+    })).toBe(false);
+  });
+
+  it('strips tool-result media and keeps only sanitized provider error details on the recovery event', async () => {
+    let sends = 0;
+    server().llm.on(
+      { predicate: () => true },
+      () => sends++ === 0
+        ? rawMockResponse('openai-chat', {
+            status: 400,
+            json: {
+              error: {
+                message: 'Unsupported parameter',
+                type: 'invalid_request_error',
+                param: 'messages[0].content[0].image_url',
+              },
+            },
+          })
+        : rawMockResponse('openai-chat', {
+            sse: { events: [openAIChunk({ content: 'recovered' }, { finishReason: 'stop' })] },
+          }),
+    );
+
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule({
+        messages: [{
+          role: 'tool',
+          toolCallId: 'call_1',
+          content: [{ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA' } }],
+        }],
+      }),
+      endpoint: aimockEndpoint(server().url),
+      policy: {
+        retry: { maxAttemptsPerStep: 1 },
+        recoveries: [createMediaDegradeRecovery()],
+      },
+    });
+
+    expect(result.outcome.type).toBe('done');
+    const requests = server().llm.getRequests();
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests[0]?.body)).toContain('data:image/png;base64,AAAA');
+    expect(JSON.stringify(requests[1]?.body)).not.toContain('data:image/png;base64,AAAA');
+    const recovery = result.events.find(
+      (event) => event.type === 'llm.retry' && event.reason === 'recovery',
+    );
+    if (recovery?.type !== 'llm.retry' || recovery.reason !== 'recovery') {
+      throw new Error('expected a recovery retry event');
+    }
+    expect(recovery).toMatchObject({
+      strategy: 'media-degrade',
+      action: 'stripped',
+      providerError: { param: 'messages[0].content[0].image_url' },
+    });
+    expect('rawError' in recovery).toBe(false);
+    expect(isGenericMediaBadRequest(recovery.error)).toBe(false);
+    expect(isGenericMediaBadRequest(recovery.error, { error: recovery.providerError })).toBe(true);
+    expect(() => JSON.stringify(result.events)).not.toThrow();
+  });
+
+  it.each([
+    'request body too large',
+    'payload too large',
+    'content too large',
+  ])('routes HTTP 400 "%s" through size degradation instead of generic media rejection', async (message) => {
+    let sends = 0;
+    server().llm.on(
+      { predicate: () => true },
+      () => sends++ === 0
+        ? rawMockResponse('openai-chat', {
+            status: 400,
+            json: { error: { message, type: 'invalid_request_error' } },
+          })
+        : rawMockResponse('openai-chat', {
+            sse: { events: [openAIChunk({ content: 'recovered' }, { finishReason: 'stop' })] },
+          }),
+    );
+
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule({
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'image_url', imageUrl: { url: 'data:image/png;base64,OLDER' } },
+            { type: 'image_url', imageUrl: { url: 'data:image/png;base64,RECENT1' } },
+            { type: 'image_url', imageUrl: { url: 'data:image/png;base64,RECENT2' } },
+          ],
+        }],
+      }),
+      endpoint: aimockEndpoint(server().url),
+      policy: {
+        retry: { maxAttemptsPerStep: 1 },
+        recoveries: [createMediaDegradeRecovery()],
+      },
+    });
+
+    expect(result.outcome.type).toBe('done');
+    const requests = server().llm.getRequests();
+    expect(requests).toHaveLength(2);
+    const resent = JSON.stringify(requests[1]?.body);
+    expect(resent).not.toContain('data:image/png;base64,OLDER');
+    expect(resent).toContain('data:image/png;base64,RECENT1');
+    expect(resent).toContain('data:image/png;base64,RECENT2');
+    expect(resent).not.toContain('[image omitted for provider compatibility');
+    const recovery = result.events.find((event) => event.type === 'llm.retry' && event.reason === 'recovery');
+    if (recovery?.type !== 'llm.retry' || recovery.reason !== 'recovery') {
+      throw new Error('expected a recovery retry event');
+    }
+    expect(recovery.action).toBe('degraded');
+    expect(isGenericMediaBadRequest(recovery.error, { error: recovery.providerError })).toBe(false);
   });
 
   it('as a user, I want oversized requests to drop only older media and send the degraded placeholder text', async () => {

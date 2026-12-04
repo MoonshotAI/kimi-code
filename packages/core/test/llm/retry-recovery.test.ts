@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createMediaDegradeRecovery } from '#/llm/builtin/policy/media-degrade';
 import { credentialRecovery, runWithCredentialRecovery } from '#/llm/policy/credentials';
+import type { LlmRecoveryRecord } from '#/llm/policy/recovery';
 import { createUserMessage, type StreamedMessagePart, type ToolCall } from '#/llm/message';
 import type { LlmModule, Protocol } from '#/llm/protocol/protocol';
-import type { LlmCredentialProvider } from '#/llm/request';
+import type { LlmCredentialProvider, LlmRequest } from '#/llm/request';
+import { createRequester } from '#/llm/requester';
 import type { FinishInfo, LlmRemoteErrorMessage } from '#/llm/response';
 
 import { asyncChunks, doneOutcome, failedOutcome, runGenerate, testModule } from './harness';
@@ -267,6 +269,57 @@ describe('LLM media recovery', () => {
     }));
   });
 
+  it('keeps circular or credential-bearing raw errors out of public recovery events', async () => {
+    let attempts = 0;
+    const circular: Record<string, unknown> = {
+      message: 'Unsupported parameter',
+      param: 'messages[0].content[0].image_url',
+      code: 'invalid_request_error',
+      headers: { authorization: 'Bearer super-secret-token' },
+    };
+    circular['self'] = circular;
+    const rawError = Object.assign(new Error('Unsupported parameter'), { error: circular });
+    const protocol = protocolWith({
+      sendStream: async () => {
+        attempts += 1;
+        if (attempts > 1) return { body: asyncChunks(successfulChunks()) };
+        throw rawError;
+      },
+      decodeError: (): LlmRemoteErrorMessage => ({
+        kind: 'status',
+        message: 'Unsupported parameter',
+        statusCode: 400,
+        ...NULL_STATUS,
+        retryable: false,
+      }),
+    });
+
+    const { outcome, events } = await runGenerate(protocol, {
+      module: testModule({
+        messages: [{
+          role: 'user',
+          content: [{ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA' } }],
+        }],
+      }),
+      maxAttemptsPerStep: 1,
+      recoveries: [createMediaDegradeRecovery()],
+    });
+
+    expect(doneOutcome(outcome).message.content).toEqual([{ type: 'text', text: 'recovered' }]);
+    const recovery = events.find((event) => event.type === 'llm.retry' && event.reason === 'recovery');
+    expect(recovery).toMatchObject({
+      strategy: 'media-degrade',
+      action: 'stripped',
+      providerError: {
+        param: 'messages[0].content[0].image_url',
+        code: 'invalid_request_error',
+      },
+    });
+    const serialized = JSON.stringify(events);
+    expect(serialized).not.toContain('super-secret-token');
+    expect(serialized).not.toContain('"rawError"');
+  });
+
   it('degrades then strips media across request_too_large failures before failing', async () => {
     let attempts = 0;
     const protocol = protocolWith({
@@ -322,6 +375,55 @@ describe('LLM media recovery', () => {
     expect(outcome.type).toBe('failed');
     expect(sendStream).toHaveBeenCalledTimes(1);
     expect(events.some((event) => event.type === 'llm.retry')).toBe(false);
+  });
+
+  it('does not reuse an unproven generic-400 media strip across runs', async () => {
+    let fail = true;
+    const attempts: { readonly mediaCount: number; readonly recoveries: readonly string[] }[] = [];
+    const protocol = protocolWith({
+      sendStream: async () => {
+        if (fail) throw new Error('bad request');
+        return { body: asyncChunks(successfulChunks()) };
+      },
+      decodeError: (): LlmRemoteErrorMessage => ({
+        kind: 'status',
+        statusCode: 400,
+        message: 'bad request',
+        ...NULL_STATUS,
+        retryable: false,
+      }),
+    });
+    const requester = createRequester().with({
+      protocol: { base: protocol, stream: true },
+      endpoint: {},
+      model: { spec: { provider: 'test', name: 'test-model' } },
+      content: { messages: [mediaMessage('a')] },
+      policy: { retry: { maxAttemptsPerStep: 5 }, recoveries: [createMediaDegradeRecovery()] },
+    });
+    const control = {
+      signal: new AbortController().signal,
+      onAttempt: (
+        request: LlmRequest,
+        context: { readonly appliedRecoveries: readonly LlmRecoveryRecord[] },
+      ) => {
+        attempts.push({
+          mediaCount: request.content.messages.flatMap((message) => message.content)
+            .filter((part) => part.type === 'image_url' && part.omitted === undefined).length,
+          recoveries: context.appliedRecoveries.map((recovery) => `${recovery.strategy}:${recovery.action}`),
+        });
+      },
+    };
+
+    expect((await requester.generate({}, control)).type).toBe('failed');
+    expect(attempts).toEqual([
+      { mediaCount: 1, recoveries: [] },
+      { mediaCount: 0, recoveries: ['media-degrade:stripped'] },
+    ]);
+
+    attempts.length = 0;
+    fail = false;
+    expect((await requester.generate({}, control)).type).toBe('done');
+    expect(attempts).toEqual([{ mediaCount: 1, recoveries: [] }]);
   });
 });
 

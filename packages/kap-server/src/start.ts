@@ -1,6 +1,7 @@
 import {
   bootstrap,
   drainQueryStoreDisposals,
+  drainMediaMarkerWrites,
   drainSessionMetadataWrites,
   drainSessionIndexMirror,
   drainLogCloses,
@@ -433,6 +434,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     }
     try {
       await drainSessionMetadataWrites();
+      await drainMediaMarkerWrites();
       await sessionIndexMirror.drain();
       await mcpOAuth.shutdown();
       legacyAcpBindingSubscription?.dispose();
@@ -444,6 +446,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       await drainGlobalSearchDisposals();
       await drainQueryStoreDisposals();
       await drainSessionMetadataWrites();
+      await drainMediaMarkerWrites();
       await drainLogCloses();
     } finally {
       try {

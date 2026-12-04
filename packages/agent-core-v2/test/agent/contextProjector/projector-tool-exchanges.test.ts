@@ -5,6 +5,7 @@ import { ILogService, type ILogger } from '#/_base/log/log';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { AgentLoopProjector } from '#/agent/loop/projector';
 import { AgentLoopRequestObserver } from '#/agent/loop/requestObservation';
+import type { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -121,6 +122,7 @@ describe('projector tool-exchange normalization', () => {
       {} as IAgentScopeContext,
       new AgentStateService(),
       new SessionRequestAttributionService(),
+      {} as IAgentMediaResolverService,
     );
     projector = new AgentLoopProjector((anomalies) => observer.reportProjectionRepairs(anomalies));
   });

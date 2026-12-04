@@ -109,6 +109,7 @@ import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import { normalizeSessionDirs, resolveEffectiveWorkspaceRoots } from '#/session/workspaceContext/workspaceRoots';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
+import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import {
   drainSessionMetadataWrites,
   encodeSessionMeta,
@@ -404,6 +405,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         { touchUpdatedAt: false },
       );
       await drainSessionMetadataWrites();
+      await this.drainSessionMediaMarkers(oldHandle);
       await this.appendSessionIndexEntry(sessionId, nextWorkDir, oldMeta.clientKind, oldMeta.visibility);
       await relocateFileHistorySession({
         docs: this.docs,
@@ -615,6 +617,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
   ): Promise<void> {
     await this.announceWillClose({ sessionId, handle, reason });
     this.sessions.delete(sessionId);
+    await this.drainSessionMediaMarkers(handle);
     await this.drainAgents(handle);
     await this.appendLogStore.drainRetirements();
     await drainSessionMetadataWrites();
@@ -1152,6 +1155,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     try {
       const meta = handle.accessor.get(ISessionMetadata);
       await meta.setArchived(true);
+      await this.drainSessionMediaMarkers(handle);
       await this.drainAgents(handle);
       await this.appendLogStore.drainRetirements();
       this.event.publish(
@@ -1234,6 +1238,14 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     }
   }
 
+  private async drainSessionMediaMarkers(handle: ISessionScopeHandle | undefined): Promise<void> {
+    if (handle === undefined) return;
+    const agents = handle.accessor.get(IAgentLifecycleService);
+    for (const agent of agents.list()) {
+      await agents.handleOf(agent.agentId)?.accessor.get(IAgentMediaResolverService).drainMarkerWrites();
+    }
+  }
+
   async fork(opts: ForkSessionOptions): Promise<SessionMeta> {
     const sourceId = opts.sourceSessionId;
 
@@ -1295,6 +1307,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         await this.appendLogStore.flush();
       }
       await drainSessionMetadataWrites();
+      await this.drainSessionMediaMarkers(sourceHandle);
       if (sourceHandle !== undefined) {
         const sourceAgents = sourceHandle.accessor.get(IAgentLifecycleService);
         for (const agent of sourceAgents.list()) {

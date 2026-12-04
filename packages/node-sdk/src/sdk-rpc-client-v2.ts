@@ -132,6 +132,7 @@ import { readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
+import { drainMediaMarkerWrites } from '@moonshot-ai/agent-core-v2/agent/media/mediaResolverService';
 import { buildDaemonFileUrl } from '@moonshot-ai/agent-core-v2/agent/media/mediaRef';
 import { join } from 'node:path';
 
@@ -630,6 +631,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     const appendLogStore = this.app.accessor.get(IAppendLogStore);
     this.app.dispose();
     await this.app.instantiation.disposeAsync();
+    await drainMediaMarkerWrites();
     await appendLogStore.drainRetirements();
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();

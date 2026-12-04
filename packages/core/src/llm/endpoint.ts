@@ -69,11 +69,21 @@ export function headerValue(
 }
 
 export function mergeHeaders(
-  ...sources: readonly (Record<string, string> | undefined)[]
+  ...sources: readonly (Readonly<Record<string, string>> | undefined)[]
 ): Record<string, string> | undefined {
   const merged: Record<string, string> = {};
+  const keyByLower = new Map<string, string>();
   for (const source of sources) {
-    if (source !== undefined) Object.assign(merged, source);
+    if (source === undefined) continue;
+    for (const [rawName, value] of Object.entries(source)) {
+      const name = rawName.trim();
+      if (name.length === 0) continue;
+      const lower = name.toLowerCase();
+      const previous = keyByLower.get(lower);
+      if (previous !== undefined && previous !== name) delete merged[previous];
+      keyByLower.set(lower, name);
+      merged[name] = value;
+    }
   }
   return Object.keys(merged).length > 0 ? merged : undefined;
 }

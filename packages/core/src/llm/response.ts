@@ -202,7 +202,13 @@ export type LlmRetry =
       readonly timing?: LlmTiming;
       readonly strategy: string;
       readonly action: string;
+      readonly providerError?: LlmProviderErrorDetails;
     };
+
+export interface LlmProviderErrorDetails {
+  readonly param?: string;
+  readonly code?: string;
+}
 
 export interface LlmOutput {
   readonly message: AssistantMessage;

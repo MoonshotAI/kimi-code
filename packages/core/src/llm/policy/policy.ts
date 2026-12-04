@@ -7,7 +7,13 @@ import {
 } from '#/llm/message';
 import { isAbortError, toLlmErrorMessage } from '#/llm/protocol/errors';
 import type { LlmRequest } from '#/llm/request';
-import type { LlmOutcome, LlmRunEvent, LlmRunRequested, LlmRunStarted } from '#/llm/response';
+import type {
+  LlmOutcome,
+  LlmProviderErrorDetails,
+  LlmRunEvent,
+  LlmRunRequested,
+  LlmRunStarted,
+} from '#/llm/response';
 import { sha256Hex } from '#/utils/hash';
 import { log } from '#/utils/log';
 
@@ -84,6 +90,18 @@ export function createLlmRequesterExecution(): LlmRequesterExecution {
 function listOf<T>(value: LlmPolicyList<T> | undefined): readonly T[] {
   if (value === undefined) return [];
   return typeof value === 'function' ? value() : value;
+}
+
+function providerErrorDetailsOf(rawError: unknown): LlmProviderErrorDetails | undefined {
+  if (typeof rawError !== 'object' || rawError === null) return undefined;
+  const body = (rawError as { error?: unknown }).error;
+  if (typeof body !== 'object' || body === null) return undefined;
+  const { param, code } = body as { param?: unknown; code?: unknown };
+  const details: { param?: string; code?: string } = {
+    ...(typeof param === 'string' ? { param } : {}),
+    ...(typeof code === 'string' ? { code } : {}),
+  };
+  return details.param !== undefined || details.code !== undefined ? details : undefined;
 }
 
 function delay(ms: number, signal: AbortSignal): Promise<boolean> {
@@ -329,6 +347,16 @@ async function runAttempts(
       toolArgumentCorrectionMessage = undefined;
     }
 
+    const attemptFields = {
+      error: result.error,
+      message: result.message,
+      usage: result.usage,
+      headers: result.headers,
+      finish: result.finish,
+      messageId: result.messageId,
+      requestId: result.requestId,
+      timing: result.timing,
+    };
     const proposal = await proposeFirst(listOf(policy.recoveries), {
       error: result.error,
       request: recoveryRequest,
@@ -343,19 +371,14 @@ async function runAttempts(
       ledger.record(proposal);
       recoveries.record(request, proposal);
       attempt = 1;
+      const providerError = providerErrorDetailsOf(result.rawError);
       const retry: LlmRunEvent = {
+        ...attemptFields,
         type: 'llm.retry',
         reason: 'recovery',
         strategy: proposal.strategy,
         action: proposal.action,
-        error: result.error,
-        message: result.message,
-        usage: result.usage,
-        headers: result.headers,
-        finish: result.finish,
-        messageId: result.messageId,
-        requestId: result.requestId,
-        timing: result.timing,
+        ...(providerError !== undefined ? { providerError } : {}),
       };
       log.info({ ...retry }, 'llm event');
       onEvent?.(retry);
@@ -368,20 +391,13 @@ async function runAttempts(
         ? 0
         : (readRetryAfterMs(result.error) ?? retryBackoffDelay(attempt - 1));
       const retry: LlmRunEvent = {
+        ...attemptFields,
         type: 'llm.retry',
         reason: invalidToolArguments ? 'invalid_tool_arguments' : 'backoff',
         failedAttempt: attempt,
         nextAttempt: attempt + 1,
         maxAttempts,
         delayMs,
-        error: result.error,
-        message: result.message,
-        usage: result.usage,
-        headers: result.headers,
-        finish: result.finish,
-        messageId: result.messageId,
-        requestId: result.requestId,
-        timing: result.timing,
       };
       log.info({ ...retry }, 'llm event');
       onEvent?.(retry);

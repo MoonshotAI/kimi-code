@@ -32,6 +32,7 @@ import { AgentMediaToolsRegistrar } from '#/agent/media/mediaToolsRegistrar';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
 import { AgentMediaResolverService } from '#/agent/media/mediaResolverService';
+import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
 import type { IFileService } from '#/app/file/fileService';
 import type { IBlobStore } from '#/persistence/interface/blobStore';
 import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -788,14 +789,16 @@ describe('ReadMediaFileTool', () => {
       providerName: 'p',
       providerType: 'kimi',
     };
+    const scopeContext = makeAgentScopeContext({ agentId: 'main', agentScope: '' });
+    const blobs = { get: async () => undefined, put: async () => {}, has: async () => false } as unknown as IBlobStore;
     const resolver = new AgentMediaResolverService(
       {} as IFileService,
-      { get: async () => undefined, put: async () => {}, has: async () => false } as unknown as IBlobStore,
+      blobs,
       telemetry,
       new AgentStateService(),
       store,
       { dispatch: async () => {} } as unknown as IEventDispatcher,
-      makeAgentScopeContext({ agentId: 'main', agentScope: '' }),
+      scopeContext,
       {
         _serviceBrand: undefined,
         current: { environmentId: LOCAL_ENVIRONMENT_ID },
@@ -807,6 +810,7 @@ describe('ReadMediaFileTool', () => {
           throw new Error('unused');
         },
       } as IAgentEnvironmentBindingService,
+      new AgentBlobServiceImpl(blobs, scopeContext),
     );
     const resolved = await resolver.resolve(
       [{ role: 'tool', toolCallId: 'call_media', content: outputParts(result) }],

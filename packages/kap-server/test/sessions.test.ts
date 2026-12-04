@@ -46,6 +46,7 @@ import {
   IAgentConversationUndoService,
   IAgentCronService,
   IAgentLifecycleService,
+  IAgentMediaResolverService,
   IAgentEnvironmentBindingService,
   IAgentEnvironmentService,
   IAgentFileHistoryService,
@@ -76,6 +77,7 @@ import {
   type ScopeSeed,
 } from '@moonshot-ai/agent-core-v2';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
+import { IBlobStore } from '@moonshot-ai/agent-core-v2/persistence/interface/blobStore';
 import { IHostProcessService, type IHostProcess } from '@moonshot-ai/agent-core-v2/os/interface/hostProcess';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
@@ -4926,6 +4928,79 @@ kapTest(':wait reports a finished turn only after the session wrote it to disk, 
   const sessionDir = sessionDirOf(kap.server.core.accessor.get(IBootstrapService).homeDir, `sessions/${session.workspace_id}`, session.id);
   const wire = await readFile(join(sessionDir, 'agents', MAIN_AGENT_ID, 'wire.jsonl'), 'utf8');
   expect(wire.split('\n').filter((line) => line !== '').map((line) => (JSON.parse(line) as { type: string }).type)).toContain('turn.ended');
+});
+
+kapTest(':wait drains only the target session media markers when another session write is blocked', { timeout: 30_000 }, async ({ kap, model }) => {
+  const blobs = kap.server.core.accessor.get(IBlobStore);
+  const put = blobs.put.bind(blobs);
+  let releaseWrite!: () => void;
+  let markWriteStarted!: () => void;
+  let writeReleased = false;
+  const writeStarted = new Promise<void>((resolve) => {
+    markWriteStarted = resolve;
+  });
+  const writeGate = new Promise<void>((resolve) => {
+    releaseWrite = () => {
+      writeReleased = true;
+      resolve();
+    };
+  });
+  let guardReleased = false;
+  const deadlockGuard = AbortSignal.timeout(10_000);
+  blobs.put = async (scope, key, data) => {
+    if (scope === 'media-rejected-cache') {
+      markWriteStarted();
+      await Promise.race([
+        writeGate,
+        new Promise<void>((resolve) => {
+          deadlockGuard.addEventListener('abort', () => {
+            guardReleased = true;
+            resolve();
+          }, { once: true });
+        }),
+      ]);
+    }
+    await put(scope, key, data);
+  };
+  onTestFinished(() => {
+    releaseWrite();
+    blobs.put = put;
+    try {
+      model.hold('wait-media-gate').release();
+    } catch {
+    }
+  });
+
+  const first = await kap.createSession();
+  const second = await kap.createSession();
+  const secondLive = getLiveSessionById(kap.server.core.accessor, second.id)!;
+  const secondMain = secondLive.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+  const secondMedia = secondMain.accessor.get(IAgentMediaResolverService);
+  const markerWrite = secondMedia.persistRejectedMedia(
+    [{ role: 'user', content: [{ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA' } }] }],
+    { id: 'test/fake-model', protocol: 'openai', spec: { provider: 'test', name: 'fake-model' }, endpoint: {} },
+  );
+  await writeStarted;
+
+  const idle = await kap.wait(first.id, 5_000);
+  expect(guardReleased).toBe(false);
+  expect(writeReleased).toBe(false);
+  expect(idle.timed_out).toBe(false);
+  expect(idle.session.activity).toBe('idle');
+
+  model.script(held('wait-media-gate', say('finished'), 1));
+  await kap.prompt(first.id, 'hold the turn');
+  const startedAt = Date.now();
+  const timedOut = await kap.wait(first.id, 40);
+  expect(guardReleased).toBe(false);
+  expect(writeReleased).toBe(false);
+  expect(timedOut.timed_out).toBe(true);
+  expect(Date.now() - startedAt).toBeLessThan(5_000);
+  model.hold('wait-media-gate').release();
+  await kap.waitIdle(first.id);
+
+  releaseWrite();
+  await markerWrite;
 });
 
 kapTest('loads a persisted subagent only when the Agent tool resumes it after a restart', { timeout: 30_000 }, async ({ kap, model }) => {

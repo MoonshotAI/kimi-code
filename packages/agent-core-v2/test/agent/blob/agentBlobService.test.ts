@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
@@ -192,6 +192,26 @@ describe('agent blob service (offload/load of inline media)', () => {
     const out = await svc.loadParts([imagePart('blobref:image/png;deadbeef')]);
 
     expect(imageUrl(out[0]!)).toBe(MISSING_MEDIA_PLACEHOLDER);
+  });
+
+  it('load refuses malformed or path-traversing blobref hashes without touching the blob store', async () => {
+    const svc = service();
+    const getSpy = vi.spyOn(blobs, 'get');
+    const streamSpy = vi.spyOn(blobs, 'getStream');
+
+    for (const ref of [
+      'blobref:audio/wav;../../../../etc/passwd',
+      'blobref:image/png;../secret',
+      `blobref:image/png;${'A'.repeat(64)}`,
+      `blobref:image/png;${'g'.repeat(64)}`,
+      'blobref:image/png;short',
+      'blobref:;e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    ]) {
+      const [out] = await svc.loadParts([imagePart(ref)], new AbortController().signal);
+      expect(out !== undefined && imageUrl(out)).toBe(MISSING_MEDIA_PLACEHOLDER);
+    }
+    expect(getSpy).not.toHaveBeenCalled();
+    expect(streamSpy).not.toHaveBeenCalled();
   });
 
   it('isBlobRef recognizes only the blobref protocol', () => {

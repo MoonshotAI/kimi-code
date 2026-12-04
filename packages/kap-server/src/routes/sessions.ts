@@ -4,6 +4,7 @@ import {
   IAgentLoopService,
   IAgentFullCompactionService,
   IAgentLifecycleService,
+  IAgentMediaResolverService,
   IAgentPluginService,
   IAgentTaskService,
   IAuthSummaryService,
@@ -717,7 +718,10 @@ async function persistSessionWrites(live: ISessionScopeHandle | undefined): Prom
   if (live === undefined) return;
   const agents = live.accessor.get(IAgentLifecycleService);
   for (const agent of agents.list()) {
-    await agents.handleOf(agent.agentId)?.accessor.get(IWireService).flush();
+    const handle = agents.handleOf(agent.agentId);
+    if (handle === undefined) continue;
+    await handle.accessor.get(IWireService).flush();
+    await handle.accessor.get(IAgentMediaResolverService).drainMarkerWrites();
   }
   await drainSessionMetadataWrites();
 }
