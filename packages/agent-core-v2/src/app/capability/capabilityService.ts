@@ -7,8 +7,15 @@ import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { Error2, isError2 } from '#/errors';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
+import {
+  blockedErrorMessage,
+  IManagedPolicyService,
+  isPluginAllowedByPolicy,
+} from '#/app/managedPolicy/managedPolicy';
 import { IPluginService } from '#/app/plugin/plugin';
 import { IPluginMarketplaceService } from '#/app/plugin/marketplaceService';
+import { normalizePluginId } from '#/app/plugin/types';
 import { IRegionService } from '#/app/region/region';
 import { IHostProcessService } from '#/os/interface/hostProcess';
 
@@ -41,6 +48,7 @@ export class CapabilityService extends Disposable implements ICapabilityService 
   private readonly entries: ReadonlyMap<CapabilityId, CapabilityEntry>;
   private readonly installProgress = new Map<CapabilityId, CapabilityInstallProgress>();
   private readonly runningInstalls = new Set<CapabilityId>();
+  private readonly runningPermissionRequests = new Map<CapabilityId, Promise<CapabilityStatus>>();
 
   private setInstallProgress(id: CapabilityId, progress: CapabilityInstallProgress): void {
     this.installProgress.set(id, progress);
@@ -54,6 +62,7 @@ export class CapabilityService extends Disposable implements ICapabilityService 
     @IHostProcessService hostProcess: IHostProcessService,
     @ILogService private readonly log: ILogService,
     @IRegionService regions: IRegionService,
+    @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
     entriesOverride?: readonly CapabilityEntry[],
   ) {
     super();
@@ -110,6 +119,21 @@ export class CapabilityService extends Disposable implements ICapabilityService 
         `Capability "${entry.id}" is already being installed`,
         { details: { id: entry.id } });
     }
+    if (entry.pluginId !== undefined && this.managedPolicy !== undefined) {
+      const pluginId = normalizePluginId(entry.pluginId);
+      const isManaged = this.managedPolicy.managedPlugins.some((plugin) => plugin.id === pluginId);
+      if (isManaged || !isPluginAllowedByPolicy(this.managedPolicy.policy.plugins, pluginId, false)) {
+        throw new Error2(
+          ManagedPolicyErrors.codes.MANAGED_POLICY_BLOCKED,
+          blockedErrorMessage(
+            isManaged
+              ? `plugin "${pluginId}" is managed by your organization`
+              : `plugin "${pluginId}" is not allowed`,
+          ),
+          { details: { id: entry.id, pluginId } },
+        );
+      }
+    }
 
     this.runningInstalls.add(entry.id);
     this.setInstallProgress(entry.id, { running: true });
@@ -142,6 +166,31 @@ export class CapabilityService extends Disposable implements ICapabilityService 
       }
     })();
 
+    return this.statusOf(entry);
+  }
+
+  requestCapabilityPermissions(id: string): Promise<CapabilityStatus> {
+    const existing = this.runningPermissionRequests.get(id as CapabilityId);
+    if (existing !== undefined) return existing;
+    const task = this.runPermissionRequest(id).finally(() => {
+      if (this.runningPermissionRequests.get(id as CapabilityId) === task) {
+        this.runningPermissionRequests.delete(id as CapabilityId);
+      }
+    });
+    this.runningPermissionRequests.set(id as CapabilityId, task);
+    return task;
+  }
+
+  private async runPermissionRequest(id: string): Promise<CapabilityStatus> {
+    const entry = this.requireEntry(id);
+    if (!entry.supported || entry.requestPermissions === undefined) {
+      throw new Error2(
+        CapabilityErrors.codes.CAPABILITY_UNSUPPORTED,
+        `Capability "${entry.id}" does not support permission requests on ${process.platform}/${process.arch}`,
+        { details: { id: entry.id } },
+      );
+    }
+    await entry.requestPermissions();
     return this.statusOf(entry);
   }
 

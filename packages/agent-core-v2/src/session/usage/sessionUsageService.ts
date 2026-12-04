@@ -2,8 +2,7 @@ import { Service } from '#/_base/di/service';
 import { Emitter, type Event } from '#/_base/event';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { agentSpaceOf } from '#/agent/agentContext/agentSpace';
-import type { AgentLLMRequestSource } from '#/agent/loop/requesterContract';
-import type { UsageRecordedContext, UsageStatus } from '#/agent/usage/usage';
+import type { AgentLLMRequestSource, UsageRecordedContext, UsageStatus } from '#/agent/usage/usage';
 import { copyUsage } from '#/agent/usage/usageOps';
 import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 
@@ -21,9 +20,10 @@ export class SessionUsageService extends Service implements ISessionUsageService
     model: string,
     usage: TokenUsage | undefined,
     source?: AgentLLMRequestSource,
+    requestStartedAt?: number,
   ): Promise<void> {
     const recordedUsage = usage ?? emptyUsage();
-    const firstRecord = await agentSpaceOf(agent).use(UsageAgentModelDefinition, (m) =>
+    const { firstRecord, previousRecordedAt } = await agentSpaceOf(agent).use(UsageAgentModelDefinition, (m) =>
       m.record({ model, usage: recordedUsage, source }),
     );
     this.onDidRecordEmitter.fire({
@@ -32,7 +32,9 @@ export class SessionUsageService extends Service implements ISessionUsageService
       usage: copyUsage(recordedUsage),
       usageReported: usage !== undefined,
       source,
+      requestStartedAt,
       firstRecord,
+      previousRecordedAt,
     });
   }
 

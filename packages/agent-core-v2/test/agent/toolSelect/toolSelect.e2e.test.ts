@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type TestContext } from 'vitest';
 import { appendContext } from '../contextMemory/stubs';
 import { createControlledPromise } from '@antfu/utils';
+import { call, say } from '@moonshot-ai/testkit/model';
 
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -9,15 +10,16 @@ import type { ExecutableTool, ToolExecution } from '#/tool/toolContract';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { TOOL_SELECT_FLAG_ENV } from '#/agent/toolSelect/flag';
 import { IAgentToolSelectService } from '#/agent/toolSelect/toolSelect';
 import { IAgentToolSelectAnnouncementsService } from '#/agent/toolSelect/toolSelectAnnouncements';
-import { LOADABLE_TOOLS_VARIANT } from '#/agent/toolSelect/dynamicTools';
+import { isToolSelectAnnouncementDisclosure, LOADABLE_TOOLS_VARIANT } from '#/agent/toolSelect/dynamicTools';
 import { toolSelectKey } from '#/agent/toolSelect/toolSelectOps';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { McpOAuthService } from '#/mcpCore/oauth/service';
 import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { IConfigService } from '#/app/config/config';
+import { MCP_SECTION } from '#/app/mcpConfig/configSection';
 import '#/agent/tools/select-tools/selectToolsTool';
 
 import {
@@ -25,10 +27,12 @@ import {
   InMemoryWireRecordPersistence,
   mcpServices,
   sessionService,
+  testkitAgentFixtures,
   wireRecordPersistenceServices,
   type TestAgentContext,
+  type TestkitAgentFixtures,
 } from '../../harness';
-import { createMemoryMcpOAuthStore, startInProcessHttpMcpServer } from '../../mcpCore/stubs';
+import { createMemoryMcpOAuthStore, startEchoHttpMcpServer } from '../../mcpCore/stubs';
 import type { Message } from '@moonshot-ai/core/llm/message';
 
 function toolsOf(message: Message | undefined) {
@@ -93,6 +97,39 @@ function historyText(history: readonly ContextMessage[]): string {
     .join('\n');
 }
 
+function viewText(request: { readonly view: { readonly messages: readonly { readonly text: string }[] } }): string {
+  return request.view.messages.map((message) => message.text).join('\n');
+}
+
+async function withTestkitMcpAgent(
+  context: TestContext,
+  mcp: { readonly ready: Promise<void>; readonly onWait: () => void },
+  body: (agent: TestkitAgentFixtures['agent'], model: TestkitAgentFixtures['model']) => Promise<void>,
+): Promise<void> {
+  const startedAt = Date.now();
+  let settledAt: number | undefined;
+  void mcp.ready.then(
+    () => { settledAt = Date.now(); },
+    () => { settledAt = Date.now(); },
+  );
+  const connectionManager = new McpConnectionManager();
+  vi.spyOn(connectionManager, 'initialLoadDurationMs').mockImplementation(
+    () => Math.max(0, (settledAt ?? Date.now()) - startedAt),
+  );
+  const fixtures = testkitAgentFixtures(sessionService(ISessionMcpHandle, {
+    _serviceBrand: undefined,
+    get ready() {
+      mcp.onWait();
+      return mcp.ready;
+    },
+    connectionManager,
+    isBaselineServer: () => true,
+  }));
+  await fixtures.model(context, async (model) => {
+    await fixtures.agent({ model }, async (agent) => body(agent, model));
+  });
+}
+
 describe('progressive tool disclosure end-to-end', () => {
   let ctx: TestAgentContext;
   let alpha: StubMcpTool;
@@ -101,7 +138,6 @@ describe('progressive tool disclosure end-to-end', () => {
   let onMcpWait: () => void;
 
   beforeEach(async () => {
-    vi.stubEnv(TOOL_SELECT_FLAG_ENV, '1');
     mcpReady = Promise.resolve();
     onMcpWait = () => {};
     ctx = createTestAgent(sessionService(ISessionMcpHandle, {
@@ -131,46 +167,272 @@ describe('progressive tool disclosure end-to-end', () => {
     await ctx.dispose();
   });
 
-  it('announces MCP tools discovered during startup in the first model request', async () => {
-    registration?.dispose();
+  it('announces MCP tools discovered during startup in the first model request', async (context) => {
     const ready = createControlledPromise<void>();
     const waiting = createControlledPromise<void>();
-    mcpReady = ready;
-    onMcpWait = waiting.resolve;
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    await withTestkitMcpAgent(context, { ready, onWait: waiting.resolve }, async (agent, model) => {
+      agent.get(IAgentToolSelectService);
+      agent.get(IAgentToolSelectAnnouncementsService);
+      agent.get(IAgentToolExecutorService);
+      agent.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
 
-    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'use the server tool' }] });
-    await waiting;
-    expect(ctx.llmCalls).toHaveLength(0);
-    registration = ctx.get(IAgentToolRegistryService)
-      .register(alpha, { source: 'mcp', disclosure: 'deferred' });
-    ready.resolve();
-    await ctx.untilTurnEnd();
+      const restored = agent.restorePersisted();
+      await waiting;
+      expect(model.requests('main')).toHaveLength(0);
+      registration = agent.get(IAgentToolRegistryService)
+        .register(alpha, { source: 'mcp', disclosure: 'deferred' });
+      ready.resolve();
+      await restored;
+      await agent.rpc.setPermission({ mode: 'yolo' });
+      model.script(say('done'));
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'use the server tool' }] });
+      await agent.untilTurnEnd();
 
-    const firstWire = ctx.llmCalls[0]!;
-    expect(toolNames(firstWire.tools)).not.toContain(MCP_ALPHA);
-    expect(historyText(firstWire.history)).toContain('<tools_added>');
-    expect(historyText(firstWire.history)).toContain(MCP_ALPHA);
+      const firstWire = model.requests('main')[0]!;
+      expect(firstWire.view.tools.map((tool) => tool.name)).not.toContain(MCP_ALPHA);
+      expect(firstWire.view.tools.map((tool) => tool.name)).toContain('select_tools');
+      expect(agent.get(IAgentStateService).get(toolSelectKey).initial?.map((tool) => tool.name))
+        .toContain(MCP_ALPHA);
+      expect(viewText(firstWire)).toContain(MCP_ALPHA);
+    });
   });
 
-  it('can cancel the first turn while MCP discovery is still pending', async () => {
+  it('announces the current loadable catalog in one delta on the first request after compaction', async (context) => {
+    await withTestkitMcpAgent(context, { ready: Promise.resolve(), onWait: () => {} }, async (agent, model) => {
+      agent.get(IAgentToolSelectService);
+      agent.get(IAgentToolSelectAnnouncementsService);
+      agent.get(IAgentToolExecutorService);
+      agent.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
+      await agent.restorePersisted();
+      const registry = agent.get(IAgentToolRegistryService);
+      const toolSelect = agent.get(IAgentToolSelectService);
+      const initial = registry.register(new StubMcpTool('mcp__srv__initial'), { source: 'mcp', disclosure: 'deferred' });
+      model.script(say('first reply'));
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
+      await agent.untilTurnEnd();
+      const transient = registry.register(new StubMcpTool('mcp__srv__transient'), { source: 'mcp', disclosure: 'deferred' });
+      await toolSelect.prepareForRequest();
+      transient.dispose();
+      await toolSelect.prepareForRequest();
+      registry.register(new StubMcpTool('mcp__srv__kept'), { source: 'mcp', disclosure: 'deferred' });
+      await toolSelect.prepareForRequest();
+      initial.dispose();
+      model.lane('compaction').script(say('Compacted summary.'));
+      const compacted = agent.once('compaction.completed');
+      await agent.rpc.beginCompaction({});
+      await compacted;
+
+      model.script(say('after compaction'));
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'next' }] });
+      await agent.untilTurnEnd();
+
+      const announcements = model.requests('main').at(-1)!.view.messages
+        .map((message) => message.text)
+        .filter((text) => text.includes('<tools_added>') || text.includes('<tools_removed>'));
+      expect(announcements).toHaveLength(1);
+      expect(announcements[0]).toContain('<tools_removed>\nmcp__srv__initial\n</tools_removed>');
+      expect(announcements[0]).toContain('<tools_added>\nmcp__srv__kept\n</tools_added>');
+      expect(announcements[0]).not.toContain('mcp__srv__transient');
+      await agent.expectResumeMatches();
+    });
+  });
+
+  async function expectStartupToolExposed(
+    context: TestContext,
+    disclosure: 'inline' | 'deferred',
+    dynamicallyLoaded: boolean,
+  ): Promise<void> {
+    const ready = createControlledPromise<void>();
     const waiting = createControlledPromise<void>();
-    mcpReady = new Promise(() => {});
-    onMcpWait = waiting.resolve;
-    ctx.mockNextResponse({ type: 'text', text: 'must not be requested' });
+    await withTestkitMcpAgent(context, { ready, onWait: waiting.resolve }, async (agent, model) => {
+      agent.get(IAgentToolSelectService);
+      agent.get(IAgentToolSelectAnnouncementsService);
+      agent.get(IAgentToolExecutorService);
+      agent.configure({
+        modelCapabilities: { ...DISCLOSURE_CAPABILITIES, dynamically_loaded_tools: dynamicallyLoaded },
+      });
 
-    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'use the server tool' }] });
-    await waiting;
-    expect(ctx.get(IAgentLoopService).cancel()).toBe(true);
-    if (!ctx.allEvents.some((entry) => entry.type === '[rpc]' && entry.event === 'turn.ended')) {
-      await ctx.untilTurnEnd();
-    }
+      const restored = agent.restorePersisted();
+      await waiting;
+      expect(model.requests('main')).toHaveLength(0);
+      registration = agent.get(IAgentToolRegistryService)
+        .register(alpha, { source: 'mcp', disclosure });
+      ready.resolve();
+      await restored;
+      await agent.rpc.setPermission({ mode: 'yolo' });
+      model.script(say('done'));
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'use the server tool' }] });
+      await agent.untilTurnEnd();
 
-    const turnEnded = ctx.allEvents.find(
-      (entry) => entry.type === '[rpc]' && entry.event === 'turn.ended',
-    );
-    expect(turnEnded?.args).toMatchObject({ reason: 'cancelled' });
-    expect(ctx.llmCalls).toHaveLength(0);
+      const firstWire = model.requests('main')[0]!;
+      expect(firstWire.view.tools.map((tool) => tool.name)).toContain(MCP_ALPHA);
+      expect(agent.get(IAgentStateService).get(toolSelectKey).initial?.map((tool) => tool.name))
+        .toContain(MCP_ALPHA);
+      const schema = firstWire.view.tools.find((tool) => tool.name === MCP_ALPHA);
+      expect(schema?.parameters).toEqual(alpha.parameters);
+      expect(schema).not.toHaveProperty('deferred', true);
+    });
+  }
+
+  it('exposes inline MCP tools discovered during startup in the first request tools (dynamic: true)', (context) =>
+    expectStartupToolExposed(context, 'inline', true));
+
+  it('exposes inline MCP tools discovered during startup in the first request tools (dynamic: false)', (context) =>
+    expectStartupToolExposed(context, 'inline', false));
+
+  it('exposes deferred MCP tools discovered during startup in the first request tools (dynamic: false)', (context) =>
+    expectStartupToolExposed(context, 'deferred', false));
+
+  it('cancels a prompt queued while startup MCP discovery is pending without sending a request', async (context) => {
+    const ready = createControlledPromise<void>();
+    const waiting = createControlledPromise<void>();
+    await withTestkitMcpAgent(context, { ready, onWait: waiting.resolve }, async (agent, model) => {
+      agent.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
+
+      const loop = agent.get(IAgentLoopService);
+      const { id } = loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'use the server tool' }],
+      });
+      const handle = loop.promptHandle(id)!;
+      await waiting;
+      expect(model.requests('main')).toHaveLength(0);
+      loop.cancel({ promptId: id });
+      ready.resolve();
+      await agent.restorePersisted();
+      await handle.completion;
+
+      expect(handle.state).toBe('cancelled');
+      expect(model.requests('main')).toHaveLength(0);
+    });
+  });
+
+  it('caps the startup MCP wait at 2s without cancelling, then announces and calls late deferred tools', async (context) => {
+    const ready = createControlledPromise<void>();
+    const waiting = createControlledPromise<void>();
+    await withTestkitMcpAgent(context, { ready, onWait: waiting.resolve }, async (agent, model) => {
+      vi.useFakeTimers();
+      try {
+        agent.get(IAgentToolSelectService);
+        agent.get(IAgentToolSelectAnnouncementsService);
+        agent.get(IAgentToolExecutorService);
+        agent.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
+
+        let restoredSettled = false;
+        const restored = agent.restorePersisted().then(() => {
+          restoredSettled = true;
+        });
+        await waiting;
+        await vi.advanceTimersByTimeAsync(1_999);
+        expect(restoredSettled).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(restoredSettled).toBe(true);
+        await restored;
+
+        await agent.rpc.setPermission({ mode: 'yolo' });
+        model.script(say('first reply'));
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'start while the server is still booting' }] });
+        await agent.untilTurnEnd();
+        expect(toolNames(model.requests('main')[0]!.view.tools)).not.toContain(MCP_ALPHA);
+
+        registration = agent.get(IAgentToolRegistryService)
+          .register(alpha, { source: 'mcp', disclosure: 'deferred' });
+        ready.resolve();
+
+        model.script(
+          call('select_tools', { names: [MCP_ALPHA] }, { id: 'call_select_late' }),
+          call(MCP_ALPHA, { query: 'moon' }, { id: 'call_alpha_late', invalid: true }),
+          say('done'),
+        );
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'use the late server tool' }] });
+        await agent.untilTurnEnd();
+
+        const requests = model.requests('main');
+        expect(viewText(requests[1]!)).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
+        expect(viewText(requests[2]!)).toContain(`Loaded: ${MCP_ALPHA}`);
+        const body = requests[2]!.body as {
+          readonly messages?: readonly {
+            readonly tools?: readonly {
+              readonly function?: { readonly name?: string; readonly parameters?: unknown };
+            }[];
+          }[];
+        };
+        const loadedSchema = (body.messages ?? [])
+          .flatMap((message) => message.tools ?? [])
+          .find((tool) => tool.function?.name === MCP_ALPHA);
+        expect(loadedSchema?.function?.parameters).toEqual(alpha.parameters);
+        expect(alpha.calls).toBe(1);
+        expect(agent.get(IAgentLoopService).baselineTools().map((tool) => tool.name)).not.toContain(MCP_ALPHA);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it.for(['deferred', 'inline'] as const)(
+    'keeps late-connected %s MCP tools out of top-level tools when dynamic loading is unsupported',
+    async (disclosure, context) => {
+      const ready = createControlledPromise<void>();
+      const waiting = createControlledPromise<void>();
+      await withTestkitMcpAgent(context, { ready, onWait: waiting.resolve }, async (agent, model) => {
+        vi.useFakeTimers();
+        try {
+          agent.get(IAgentToolSelectService);
+          agent.get(IAgentToolSelectAnnouncementsService);
+          agent.get(IAgentToolExecutorService);
+          agent.configure({ modelCapabilities: { ...DISCLOSURE_CAPABILITIES, dynamically_loaded_tools: false } });
+
+          const restored = agent.restorePersisted();
+          await waiting;
+          await vi.advanceTimersByTimeAsync(2_000);
+          await restored;
+
+          await agent.rpc.setPermission({ mode: 'yolo' });
+          model.script(say('first reply'));
+          await agent.rpc.prompt({ input: [{ type: 'text', text: 'first turn' }] });
+          await agent.untilTurnEnd();
+          const firstTools = model.requests('main')[0]!.view.tools;
+          expect(toolNames(firstTools)).not.toContain(MCP_ALPHA);
+
+          registration = agent.get(IAgentToolRegistryService)
+            .register(alpha, { source: 'mcp', disclosure });
+          ready.resolve();
+
+          model.script(say('done'));
+          await agent.rpc.prompt({ input: [{ type: 'text', text: 'check the late server tool' }] });
+          await agent.untilTurnEnd();
+
+          const secondWire = model.requests('main')[1]!;
+          expect(secondWire.view.tools).toEqual(firstTools);
+          expect(toolNames(secondWire.view.tools)).not.toContain('select_tools');
+          expect(viewText(secondWire)).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
+          expect(viewText(secondWire)).toContain('The available tools changed during this session.');
+          expect(viewText(secondWire)).not.toContain('Use the select_tools tool');
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+    },
+  );
+
+  it('does not wait for pending startup MCP discovery when KIMI_MCP_STARTUP_WAIT_MS is 0', async (context) => {
+    vi.stubEnv('KIMI_MCP_STARTUP_WAIT_MS', '0');
+    const ready = createControlledPromise<void>();
+    const waiting = createControlledPromise<void>();
+    await withTestkitMcpAgent(context, { ready, onWait: waiting.resolve }, async (agent, model) => {
+      agent.get(IAgentToolSelectService);
+      agent.get(IAgentToolSelectAnnouncementsService);
+      agent.get(IAgentToolExecutorService);
+      agent.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
+
+      await agent.restorePersisted();
+      await agent.rpc.setPermission({ mode: 'yolo' });
+      model.script(say('immediate'));
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'go' }] });
+      await agent.untilTurnEnd();
+      expect(model.requests('main')).toHaveLength(1);
+      ready.resolve();
+    });
   });
 
   it('announces, loads, preserves schemas through replacements and restore, and keeps the baseline stable', async () => {
@@ -192,6 +454,16 @@ describe('progressive tool disclosure end-to-end', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'try the srv alpha tool' }] });
     await ctx.untilTurnEnd();
     const initialTools = ctx.get(IAgentStateService).get(toolSelectKey).initial;
+    const initialAnnouncements = ctx.get(IAgentLoopService).history().filter(
+      (message) => message.origin?.kind === 'injection' && message.origin.variant === LOADABLE_TOOLS_VARIANT,
+    );
+    expect(initialAnnouncements).toHaveLength(1);
+    expect(initialAnnouncements[0]).toMatchObject({
+      origin: { disclosure: { kind: 'delta', added: [
+        { name: MCP_ALPHA },
+        { name: inlineName },
+      ] } },
+    });
 
     inlineRegistration.dispose();
     const updatedInlineTool = new StubMcpTool(inlineName);
@@ -280,7 +552,9 @@ describe('progressive tool disclosure end-to-end', () => {
       expect(historical).toHaveLength(1);
       expect(historical[0]?.description).toBe(`${inlineName} desc`);
     }
-    expect(historyText(beforeInlineCall.history)).toContain('not applied in this session');
+    expect(historyText(beforeInlineCall.history)).toContain('has an updated description');
+    expect(historyText(beforeInlineCall.history)).toContain(`${inlineName} updated desc`);
+    expect(historyText(beforeInlineCall.history)).not.toContain('not applied in this session');
     expect(previousRegistry.resolve(inlineName)).toBe(updatedInlineTool);
     const currentInlineSchema = previousToolSelect.shapeTools(previousRegistry.list())
       .find((tool) => tool.name === inlineName);
@@ -306,15 +580,16 @@ describe('progressive tool disclosure end-to-end', () => {
     expect(ctx.get(IAgentLoopService).data().activeToolNames).toBeUndefined();
     expect(ctx.get(IAgentToolSelectService).defaultTools(false).map((tool) => tool.name))
       .toContain(MCP_ALPHA);
-    expect(toolNames(switchWire.tools)).toContain(MCP_ALPHA);
-    expect(toolNames(switchWire.tools)).toContain(inlineName);
-    expect(switchWire.tools.find((tool) => tool.name === inlineName)?.description)
-      .toBe(`${inlineName} desc`);
+    expect(toolNames(switchWire.tools)).not.toContain(MCP_ALPHA);
+    expect(toolNames(switchWire.tools)).not.toContain(inlineName);
     expect(toolNames(switchWire.tools)).not.toContain(runtimeTool);
     expect(toolNames(switchWire.tools)).not.toContain('select_tools');
     expect(historyText(switchWire.history)).toContain(runtimeTool);
     expect(historyText(switchWire.history)).toContain('The available tools changed during this session.');
     expect(historyText(switchWire.history)).not.toContain('Use the select_tools tool');
+    expect(switchWire.history.flatMap((message) => message.content).some(
+      (part) => part.type === 'text' && part.meta?.kind === 'tool_lifecycle',
+    )).toBe(false);
 
     const dynamicAgainWire = priorCalls[8]!;
     expect(toolNames(dynamicAgainWire.tools)).toContain('select_tools');
@@ -337,6 +612,12 @@ describe('progressive tool disclosure end-to-end', () => {
     expect(snapshotHashes.size).toBe(2);
     expect(ctx.get(IAgentLoopService).history().some((message) =>
       message.origin?.kind === 'injection' && message.origin.variant === LOADABLE_TOOLS_VARIANT)).toBe(true);
+    expect(ctx.get(IAgentLoopService).history().flatMap((message) => message.content)).toContainEqual(
+      expect.objectContaining({
+        type: 'text',
+        meta: expect.objectContaining({ kind: 'tool_lifecycle', removed: [runtimeTool] }),
+      }),
+    );
 
     expect(alpha.calls).toBe(1);
     expect(inlineTool.calls).toBe(0);
@@ -403,6 +684,7 @@ describe('progressive tool disclosure end-to-end', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'load alpha' }] });
     await ctx.untilTurnEnd();
 
+    ctx.expectCacheBreak('undo rewrites the history', { at: 'history' });
     await ctx.get(IAgentConversationUndoService).undo(1);
     const afterUndo = ctx.get(IAgentLoopService).history();
     expect(afterUndo.some((message) => toolsOf(message)?.some((tool) => tool.name === MCP_ALPHA))).toBe(
@@ -543,8 +825,7 @@ describe('progressive tool disclosure end-to-end', () => {
 
 describe('same-turn MCP tool replacement', () => {
   it.each([true, false])('authenticates and calls the replacement tool with deferred=%s', async (deferred) => {
-    vi.stubEnv(TOOL_SELECT_FLAG_ENV, '1');
-    const server = await startInProcessHttpMcpServer({ authToken: 'test-token' });
+    const server = await startEchoHttpMcpServer({ bearerToken: 'test-token' });
     const oauthService = new McpOAuthService({ store: createMemoryMcpOAuthStore() });
     const authenticating = createControlledPromise<void>();
     const authorized = createControlledPromise<void>();
@@ -563,6 +844,7 @@ describe('same-turn MCP tool replacement', () => {
     });
     const manager = new McpConnectionManager({ oauthService });
     const ctx = createTestAgent(mcpServices({ manager }));
+    if (deferred) ctx.expectResumeBreak('the authenticate tool result of a deferred MCP server gains a Wall time header only after a resume');
     const authenticate = 'mcp__srv__authenticate';
     const echo = 'mcp__srv__echo';
     try {
@@ -607,7 +889,11 @@ describe('same-turn MCP tool replacement', () => {
         .map((match) => match[1])).toEqual(deferred ? [authenticate, echo] : [echo]);
       expect([...catalog.matchAll(/<tools_removed>\n([\s\S]*?)\n<\/tools_removed>/g)]
         .map((match) => match[1])).toEqual([authenticate]);
-      expect(announcements).toHaveLength(2);
+      expect(announcements).toHaveLength(deferred ? 2 : 1);
+      expect(announcements.every((message) =>
+        message.origin?.kind === 'injection' &&
+        isToolSelectAnnouncementDisclosure(message.origin.disclosure) &&
+        message.origin.disclosure.kind === 'delta')).toBe(true);
       expect(afterAuthentication.history.flatMap((message) => toolsOf(message) ?? [])
         .some((tool) => tool.name === echo)).toBe(false);
       const schema = beforeEcho.history.flatMap((message) => toolsOf(message) ?? [])
@@ -627,4 +913,204 @@ describe('same-turn MCP tool replacement', () => {
       vi.unstubAllEnvs();
     }
   });
+});
+
+const correctionTest = it.extend<TestkitAgentFixtures>(testkitAgentFixtures());
+
+describe('deferred tool argument correction', () => {
+  correctionTest('retries schema-invalid deferred tool arguments with a correction instead of executing', async ({ agent, model }) => {
+    agent.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
+    const weather = new StubMcpTool('deferred_weather');
+    const registration = agent.get(IAgentToolRegistryService).register(weather, {
+      source: 'mcp',
+      disclosure: 'deferred',
+    });
+    try {
+      await agent.restorePersisted();
+      await agent.rpc.setPermission({ mode: 'yolo' });
+      model.script(
+        call('select_tools', { names: ['deferred_weather'] }, { id: 'select-weather', invalid: true }),
+        call('deferred_weather', {}, { id: 'rejected-deferred', rawArguments: '{"query":42}', invalid: true }),
+        call('deferred_weather', { query: 'sf' }, { id: 'valid-deferred', invalid: true }),
+        say('done'),
+      );
+
+      model.expectCacheBreak('the argument correction is dropped once the retry succeeds', { at: 'history' });
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'load and call the deferred weather tool' }] });
+      await agent.untilTurnEnd();
+
+      expect(model.requests('main')).toHaveLength(4);
+      const correction = model.requests('main')[2]!;
+      expect(correction.view.system).toContain('was not executed because its arguments were invalid');
+      expect(JSON.stringify(correction.view.messages)).not.toContain('rejected-deferred');
+      expect(weather.calls).toBe(1);
+    } finally {
+      registration.dispose();
+    }
+  });
+});
+
+const restoreMcpTest = it.extend<TestkitAgentFixtures>(testkitAgentFixtures());
+
+describe('MCP startup reconciliation on session restore', () => {
+  const ECHO = 'mcp__srv__echo';
+
+  async function seedPersistedSession(
+    model: TestkitAgentFixtures['model'],
+    server: { readonly url: string },
+    deferred: boolean,
+  ): Promise<InMemoryWireRecordPersistence> {
+    const manager = new McpConnectionManager();
+    const ctx = createTestAgent(mcpServices({ manager }), { model });
+    try {
+      ctx.get(IAgentToolSelectService);
+      ctx.get(IAgentToolSelectAnnouncementsService);
+      ctx.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
+      await ctx.restorePersisted();
+      await manager.connectAll({ srv: { transport: 'http', url: server.url, deferred } });
+      model.script(say('seed'));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'seed' }] });
+      await ctx.untilTurnEnd();
+      return new InMemoryWireRecordPersistence(await ctx.persistedWireRecords());
+    } finally {
+      await ctx.dispose();
+      await manager.shutdown();
+    }
+  }
+
+  restoreMcpTest.for([false, true] as const)(
+    'waits for initial MCP within the startup budget before the first resumed request (deferred=%s)',
+    async (deferred, { model }) => {
+      let holdInitialize = false;
+      const initializeStarted = createControlledPromise<void>();
+      const releaseInitialize = createControlledPromise<void>();
+      const server = await startEchoHttpMcpServer({
+        intercept: async (request) => {
+          if (!holdInitialize || !request.rpcMethods.includes('initialize')) return undefined;
+          initializeStarted.resolve();
+          await releaseInitialize;
+          return undefined;
+        },
+      });
+      let manager: McpConnectionManager | undefined;
+      let resumed: TestAgentContext | undefined;
+      try {
+        const persistence = await seedPersistedSession(model, server, deferred);
+        expect(model.requests('main')).toHaveLength(1);
+        holdInitialize = true;
+        const nextManager = new McpConnectionManager();
+        manager = nextManager;
+        resumed = createTestAgent(
+          wireRecordPersistenceServices(persistence),
+          sessionService(ISessionMcpHandle, {
+            _serviceBrand: undefined,
+            get ready() {
+              return nextManager.waitForInitialLoad();
+            },
+            connectionManager: nextManager,
+            isBaselineServer: () => true,
+          }),
+          { model },
+        );
+        resumed.get(IAgentToolSelectService);
+        resumed.get(IAgentToolSelectAnnouncementsService);
+        resumed.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
+        const connecting = nextManager.connectAll({ srv: { transport: 'http', url: server.url, deferred } });
+        await initializeStarted;
+        expect(nextManager.get('srv')?.status).toBe('pending');
+
+        model.script(say('resumed'));
+        const prompted = resumed.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
+        expect(nextManager.get('srv')?.status).toBe('pending');
+        expect(model.requests('main')).toHaveLength(1);
+
+        releaseInitialize.resolve();
+        await connecting;
+        await prompted;
+        await resumed.untilTurnEnd();
+
+        expect(model.requests('main')).toHaveLength(2);
+        const state = resumed.get(IAgentStateService).get(toolSelectKey);
+        expect(state.current.some((tool) => tool.name === ECHO)).toBe(true);
+        expect(state.changes.flatMap((change) => change.removed.map((tool) => tool.name))).not.toContain(ECHO);
+      } finally {
+        releaseInitialize.resolve();
+        if (resumed !== undefined) await resumed.dispose();
+        if (manager !== undefined) await manager.shutdown();
+        await server.close();
+      }
+    },
+  );
+
+  restoreMcpTest.for(['connects-without-tool', 'fails'] as const)(
+    'keeps restored MCP tools while their server is pending past the startup wait and removes them once settled (%s)',
+    async (outcome, { model }) => {
+      let holdInitialize = false;
+      let failInitialize = false;
+      const initializeStarted = createControlledPromise<void>();
+      const releaseInitialize = createControlledPromise<void>();
+      const server = await startEchoHttpMcpServer({
+        intercept: async (request) => {
+          if (failInitialize) return { status: 403, json: { error: 'startup rejected' } };
+          if (!holdInitialize || !request.rpcMethods.includes('initialize')) return undefined;
+          initializeStarted.resolve();
+          await releaseInitialize;
+          return failInitialize ? { status: 403, json: { error: 'startup rejected' } } : undefined;
+        },
+      });
+      let manager: McpConnectionManager | undefined;
+      let resumed: TestAgentContext | undefined;
+      try {
+        const persistence = await seedPersistedSession(model, server, true);
+        holdInitialize = true;
+        const nextManager = new McpConnectionManager();
+        manager = nextManager;
+        resumed = createTestAgent(
+          wireRecordPersistenceServices(persistence),
+          sessionService(ISessionMcpHandle, {
+            _serviceBrand: undefined,
+            get ready() {
+              return nextManager.waitForInitialLoad();
+            },
+            connectionManager: nextManager,
+            isBaselineServer: () => true,
+          }),
+          { model },
+        );
+        resumed.get(IAgentToolSelectService);
+        resumed.get(IAgentToolSelectAnnouncementsService);
+        resumed.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
+        await resumed.get(IConfigService).set(MCP_SECTION, { startupWaitMs: 0 });
+        const connecting = nextManager.connectAll({ srv: { transport: 'http', url: server.url, deferred: true } });
+        await initializeStarted;
+        expect(nextManager.get('srv')?.status).toBe('pending');
+
+        model.script(say('while pending'));
+        await resumed.rpc.prompt({ input: [{ type: 'text', text: 'continue while pending' }] });
+        await resumed.untilTurnEnd();
+        expect(nextManager.get('srv')?.status).toBe('pending');
+        const pendingState = resumed.get(IAgentStateService).get(toolSelectKey);
+        expect(pendingState.current.some((tool) => tool.name === ECHO)).toBe(true);
+        expect(pendingState.changes.flatMap((change) => change.removed.map((tool) => tool.name))).not.toContain(ECHO);
+
+        if (outcome === 'connects-without-tool') server.removeTool('echo');
+        else failInitialize = true;
+        releaseInitialize.resolve();
+        await connecting;
+        expect(nextManager.get('srv')?.status).toBe(outcome === 'fails' ? 'failed' : 'connected');
+
+        model.script(say('after settle'));
+        await resumed.rpc.prompt({ input: [{ type: 'text', text: 'continue after settle' }] });
+        await resumed.untilTurnEnd();
+        const settledState = resumed.get(IAgentStateService).get(toolSelectKey);
+        expect(settledState.current.some((tool) => tool.name === ECHO)).toBe(false);
+        expect(settledState.changes.flatMap((change) => change.removed.map((tool) => tool.name))).toContain(ECHO);
+      } finally {
+        releaseInitialize.resolve();
+        if (resumed !== undefined) await resumed.dispose();
+        if (manager !== undefined) await manager.shutdown();
+        await server.close();
+      }
+    },
+  );
 });

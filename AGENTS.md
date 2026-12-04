@@ -44,6 +44,7 @@
 - `packages/pi-tui`：终端 UI 库，从上游 `earendil-works/pi` 的 `packages/tui` 引入的 fork。
 - `packages/testkit`：假模型与 KAP 夹具。
 - `tests/scenarios`：真实 KAP 场景测试。
+- `tests/e2e`：新 E2E，同一个场景在 TUI、Web、Desktop、ACP 四个面上跑，只用 testkit 的假模型和夹具。
 
 ## 结束前的验证
 
@@ -57,13 +58,13 @@
 | minidb | `pnpm --filter @moonshot-ai/minidb test` | 不在根目录的测试里，CI 也不跑 |
 | pi-tui | `pnpm --filter @moonshot-ai/pi-tui test` | 用的是 `node --test` |
 
-- 修 bug 要带修复前会失败的回归测试。选择能稳定复现故障、观察到对应契约的最小边界。模块公开接口能复现时就测该接口。跨层故障从真实入口验证，例如 kap-server、klient 一致性测试（`packages/klient/test/helpers/conformance.ts`）或 TUI 虚拟终端（`packages/pi-tui/test/virtual-terminal.ts`）。覆盖同一 bug 的其他触发方式。
+- 修 bug 和做功能都按 [`tests/AGENTS.md`](tests/AGENTS.md)「测试放哪层」选层，并写进 PR 的 Tests 一节：修 bug 交修复前会失败的回归守卫，做功能交一条走正常路径的验收测试。选跨过实现代码、在依赖方看得到的边界上观察的最低一层；模块公开接口能复现时就测该接口，对引擎来说就是会话 RPC。`tests/e2e` 只放每个面各自实现的部分和宿主的接线，同一行为的其他触发方式放在能复现的最低一层。
 - 常规 PR 测试运行在 Linux。涉及桌面端等特定路径时还跑 Windows 专项测试。改动涉及路径、子进程、shell 或终端输入时，在 PR 里写明在哪些平台核对过、怎么核对的。
 - 只汇报你实际运行过的命令和结果。某项检查没法运行，就写「未验证」和原因；不要把已有的失败写成通过。
 
 ## 环境要求
 
-- **Node.js**：`>=24.15.0`（来自根 `package.json` 的 `engines`；`.nvmrc` 是 `24.15.0`，nvm / fnm / mise 用它选择推荐的最低版本）。
+- **Node.js**：`>=24.16.0`（来自根 `package.json` 的 `engines`；`.nvmrc` 是 `24.16.0`，nvm / fnm / mise 用它选择推荐的最低版本）。
 - **pnpm**：`10.33.0`（来自根 `package.json` 的 `packageManager`）。
 - Node 版本不满足时，`pnpm install` 会失败，因为 `.npmrc` 设置了 `engine-strict=true`。
 
@@ -90,12 +91,12 @@
 
 ## 测试
 
-- 测试加到被改模块已有的测试文件里；只有找不到合适的文件时才新建。
+- 先读[测试指南](tests/AGENTS.md)，模块内无合适测试文件时才新建。
 - 测试失败时，先从 issue、需求规格或已发布的契约确认预期，再定位故障。不要照抄当前输出作为期望值。
   - 需求有意改变行为时，同步更新实现、断言和相关文档，并填入 PR 的行为变化表。
   - 实现违反契约就修实现。夹具、工具或运行环境出错，就修正对应环节再验证。
   - 如果怀疑旧断言本身有误，在 PR 里列出疑点及契约依据。不要为了本次改动通过而改断言。
-- 不许靠削弱断言、删测、用 sleep 或超时同步、重试到通过或不看 diff 就重写快照来让测试通过。在 lint 覆盖的 Vitest 文件中，`.only` 会报错，禁用测试的违规数（含 `.skip`）按文件冻结。pi-tui 和 `.mjs` 的 `node:test` 用例靠评审检查。
+- 不许靠削弱断言、删测、用 sleep 或超时同步、重试到通过或不看 diff 就重写快照来让测试通过。在 lint 覆盖的 Vitest 文件中，`.only` 会报错，禁用测试的违规数（含 `.skip`）按文件冻结，固定等待按文件冻结在 `scripts/checks/fixed-waits.mjs`。pi-tui 和 `.mjs` 的 `node:test` 用例靠评审检查。
 - flaky 测试也一样不许跳过、加 sleep 或重试：先找根因并修掉。找不到根因时可以删掉它，这是唯一允许删除失败测试的情况。
 - 改写、移植或搬家删掉了测试时，把它的断言搬到新的代码路径上，除非是有意去掉这个行为。
 - 删测时在 PR 里写明用例、原有覆盖、删除原因，以及哪个用例继续验证该契约。如果这是最后一处覆盖，明确列出会失去的保障，由维护者决定是否接受。
@@ -105,7 +106,6 @@
 ## 改行为之前
 
 - 移植、改写或搬家，不要和行为改动放在同一个 PR 里。
-- 改动超过 2,000 行（不算生成文件、lockfile 和快照）时，停下来提议拆分。机械改动不受这个限制，例如把发布分支同步回 main、批量重命名和批量删除。实在拆不开的，在 PR 描述里写明原因。
 - 新增状态、名单或映射表之前，先找这件事现有的归属，复用它，不要另抄一份。
 - 新增事件、消息类型或枚举成员时，更新所有按它分支的地方；`default` 分支不能把它静默吞掉。
 - 对照这个仓库里过去的 bug 漏掉过的情形，检查你的改动：
@@ -120,8 +120,11 @@
 
 ## 实验特性
 
-- 还没公开的功能，放在实验开关后面。开关由环境变量驱动，默认关闭：`KIMI_CODE_EXPERIMENTAL_<NAME>` 控制单个开关，`KIMI_CODE_EXPERIMENTAL_FLAG` 打开全部。优先级是：单个开关的环境变量 > 配置里的 `[experimental]` > 总开关环境变量 > 开关的 `default`。正式发布时，把对应条目的 `default` 改成 `true`。
-  - `packages/agent-core-v2` 和 kap-server 的模块：没有集中的开关目录。在所属领域里用 `registerFlagDefinition` 在导入时声明开关，再用 `IFlagService.enabled(id)` 检查。
+- 还没公开的功能放在实验开关后面，未配置时一律默认关闭，注册结构不设 `default` 字段；全量转正时直接移除开关（某端先行转正时可在 `stages` 中将该端设为 `'ga'`，不再出现在该端实验列表中，也不受该档案 `config.toml` 子表里写入的关闭值影响）。
+- 实验开关分 `beta` 与 `experimental` 两档，并在 `config.toml` 中按宿主档案拆为 `[experimental.cli]`（`kimi`、`kimi web`、`kimi rc` 共用）和 `[experimental.desktop]`（桌面端及其 Remote Control Web 共用）两张子表；跨端功能共用单一规范 ID，不拆 `_app` 变体。`KIMI_CODE_EXPERIMENTAL_<NAME>` 控制单个开关（桌面端不从登录 Shell 导入 `KIMI_CODE_EXPERIMENTAL_*`）；`KIMI_CODE_EXPERIMENTAL_FLAG` 与对应子表的 `beta = true` 只开启全部 `beta` 功能，不开启 `experimental` 功能。优先级：`beta` 为单项环境变量 > Beta 总开关（`KIMI_CODE_EXPERIMENTAL_FLAG` 或 `[experimental.<profile>].beta`）> `[experimental.<profile>].<id>` > `false`；`experimental` 为单项环境变量 > `[experimental.<profile>].<id>` > `false`。
+  - `packages/agent-core-v2` 和 kap-server 的模块：没有集中的开关目录。在所属领域里用 `registerFlagDefinition` 声明各端 `stages` 与 `effectTiming`，再用 `IFlagService.enabled(id)` 检查。
+- 新增实验开关在各端默认设为 `'experimental'`；某端升入 `'beta'` 会对该端开启 Beta 总开关的用户默认生效，没有明确要求和可用性验证依据时不要直接设为 `'beta'`。阶段按端独立演进且流转可逆：某端已处于 `'beta'` 的功能若推倒重做该端交互或核心实现，应将该端退回 `'experimental'`（不影响未重做的其他端）。
+- 正式功能不得依赖仍处于 `'experimental'` 或 `'beta'` 阶段的能力；建立在未转正实验能力之上的入口、UI 或子功能，必须直接复用底层实验开关，或使用在对应端阶段不高于底层开关（底层为 `'experimental'` 时上层不得设为 `'beta'`）的独立开关并同时校验底层开关已启用（除非先将底层能力独立转正）。
 
 ## 技能
 
@@ -152,15 +155,15 @@
 
 ## 发布流程
 
-- `main` 上累积 changeset；`release/*` 分支维护 `ci: release packages` PR。合并版本 PR 即授权正式发布，在合并提交的 CI 通过后发布对应版本。普通推送不会发布正式版。
+- `main` 上累积 changeset；`release/*` 分支维护 `ci: release packages` PR。合并版本 PR 即授权正式发布，发版 workflow 在同一 release commit 上运行单元测试，测试通过后发布对应版本。普通推送不会发布正式版。
 - CLI 发布到 npm 和 GitHub，桌面安装包发布到 GitHub Release，VS Code 扩展发布到扩展市场。CDN 上传和路由需另行审批。迁移和回同步见 `.changeset/README.md`。
 
 ## 工作流要求
 
 - 读代码优先用 `rg` / `rg --files`。
 - 设计改动时，先遵循现有的边界和局部写法。
-- lint 报错要在代码里修。不要为了跑通而加禁用指令、修改 `.oxlintrc.json` 或 `.oxlintrc.ratchet.json`、重写 lint 快照，或者调高 `scripts/checks/baselines/` 里的棘轮基线；如果某条规则不适合你的情况，停下来报告。确实需要的禁用指令，要写明规则名，并在 ` -- ` 后面写原因。改 `.oxlintrc.json` 会被 `scripts/checks/guards.mjs` 发现，新增违规会被 `scripts/checks/ratchet.mjs` 拦住；改 `.oxlintrc.ratchet.json` 或基线文件，只能靠评审发现。
-- `.oxlintrc.ratchet.json` 里的规则在现有代码中已有违规，按文件冻结在 `scripts/checks/baselines/oxlint-ratchet.json`。新代码不能增加违规；修掉现有违规后，运行 `node scripts/checks/ratchet.mjs --update` 降低基线。
+- lint 报错要在代码里修。不要为了跑通而加禁用指令、修改 `.oxlintrc.json` 或 `.oxlintrc.ratchet.json`、重写 lint 快照，或者调高 `scripts/checks/baselines/` 里的棘轮基线；如果某条规则不适合你的情况，停下来报告。确实需要的禁用指令，要写明规则名，并在 ` -- ` 后面写原因。改 `.oxlintrc.json` 会被 `scripts/checks/guards.mjs` 发现，新增违规会被 `scripts/checks/ratchet.mjs` 拦住，`.oxlintrc.ratchet.json` 关掉或改动 `.oxlintrc.json` 的规则时它也会报错；`.oxlintrc.ratchet.json` 的其他改动和基线文件的改动，只能靠评审发现。
+- `.oxlintrc.ratchet.json` 里的规则在现有代码中已有违规，按文件冻结在 `scripts/checks/baselines/oxlint-ratchet.json`。新代码不能增加违规；修掉现有违规后，运行 `node scripts/checks/ratchet.mjs --update` 降低基线。`pnpm lint` 只用这份配置跑一遍 oxlint：`.oxlintrc.json` 的规则报 error，必须没有发现；这份配置加的规则一律写 `warn`，发现数与基线对比。
 - 不要运行 `pnpm lint:fix`：oxlint 的有些自动修复会改变行为（例如 `unicorn/no-unnecessary-await` 会删掉一个 `await`，后面代码的执行时机就变了）。
 - 在公开文本和测试数据里，用中性的占位符（例如 `example.com`、`example.test` 和 `YOUR_API_KEY`）替换真实的内部标识。开 PR 之前，请一个只读 agent 审查 diff，看有没有和具体环境相关的内部标识。
 - 创建 PR 时，用 `write-pr` 技能（`.agents/skills/write-pr/SKILL.md`）写 PR 描述。PR 标题必须用 Conventional Commit 格式，例如 `chore: remove legacy format commands`（由 `.github/workflows/pr-title-checker.yml` 检查）。
@@ -202,7 +205,7 @@
 
 ### 契约文件是绊线
 
-以下文件定义跨组件或对外契约：`packages/agent-core-v2/docs/` 下的清单文件（`config-manifest.toml`、`wire-manifest.d.ts`、`state-manifest.d.ts`）、`packages/kap-server/test/__snapshots__/apiSurface.snapshot.test.ts.snap`、`packages/kap-server/docs/kap.md`、`packages/node-sdk/src/index.ts`、`packages/agent-core-v2/src/features/externalHooks/`、`packages/acp-server/` 和 `apps/kimi-code/src/cli/`。使用方包括本仓库的桌面端和 Web 端、通过 KAP 驱动核心会话和对话流程的外部 agent 和机器人、VS Code 扩展、Zed 等 ACP 客户端、SDK 用户、hook 脚本，以及解析无界面输出的程序。这些文件变化时，要求 PR 写明有哪些使用方，以及上一个版本的数据和客户端怎样继续正常工作。
+以下文件定义跨组件或对外契约：`packages/agent-core-v2/docs/` 下的清单文件（`config-manifest.toml`、`wire-manifest.d.ts`、`state-manifest.d.ts`）、`packages/kap-server/schema/contract.txt`、`packages/kap-server/docs/kap.md`、`packages/node-sdk/src/index.ts`、`packages/agent-core-v2/src/features/externalHooks/`、`packages/acp-server/` 和 `apps/kimi-code/src/cli/`。使用方包括本仓库的桌面端和 Web 端、通过 KAP 驱动核心会话和对话流程的外部 agent 和机器人、VS Code 扩展、Zed 等 ACP 客户端、SDK 用户、hook 脚本，以及解析无界面输出的程序。这些文件变化时，要求 PR 写明有哪些使用方，以及上一个版本的数据和客户端怎样继续正常工作。
 
 ### 移植和重构要带上旧路径的功能清单
 

@@ -11,8 +11,8 @@ export default {
   removeWorkspaceConfirmHostOffline:
     '将「{name}」从侧边栏移除\n当前无法连接 {device}，仅从本应用侧边栏隐藏该项目；主机上的文件夹和文件不会被删除。',
   removeAction: '移除',
-  swarmEnableTitle: '启用 swarm 模式？',
-  swarmEnableConfirm: 'Agent 将并行运行多个子 agent。',
+  swarmEnabledMessage: '高消耗：Swarm 适合大规模并行的任务，消耗可能是普通任务的很多倍。建议先从小任务开始，用完记得关闭 swarm。',
+  swarmEnabledTitle: 'Swarm 模式已开启',
   goalStartTitle: '启动 goal？',
   goalStartConfirm: '「{objective}」——Agent 将自主执行。',
   newInGroup: '在此项目新建会话',
@@ -94,6 +94,7 @@ export default {
     importProjectConfigEmpty: '该项目 local.toml 中没有可导入的目录',
     importProjectConfigFailed: '读取项目配置失败',
     pickFailed: '目录选择失败，请重试',
+    subfolderOfRepo: '这是 Git 仓库 {repo} 的子文件夹',
     primaryBadge: '主目录',
     removeDir: '移除',
     setPrimary: '设为主目录',
@@ -129,6 +130,8 @@ export default {
   aborted: '失败',
   abortedTitle: '此会话的上一轮对话因错误中断',
   trust: {
+    checking: '正在检查信任状态…',
+    checkingHint: '正在确认项目信任状态，完成后即可发送',
     title: '信任此项目',
     desc: '信任前，你无法向此项目发送消息，其中的 Agent 说明与 MCP 配置等项目级配置也不会加载。这些文件可以指示 Kimi 执行命令，请仅信任来源可靠的项目。信任后，工具调用仍会按你的权限设置逐个请求批准；信任会被记住，之后的配置变更同样生效。',
     trustAction: '信任此项目',

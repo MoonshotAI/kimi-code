@@ -5,7 +5,7 @@ import {
   IEnvironmentService,
   ISessionIndex,
   ISessionIndexMirror,
-  IWorkspaceAliases,
+  IProjectAliases,
   environmentBindingId,
   LOCAL_ENVIRONMENT_ID,
   setSessionArchivedBatch,
@@ -14,10 +14,12 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import { IGitService, type FsPullRequest } from '@moonshot-ai/agent-core-v2/app/git/git';
 import { GitService } from '@moonshot-ai/agent-core-v2/app/git/gitService';
+import type { SessionWorktreeService } from '../services/worktrees/sessionWorktreeService';
+import { sessionWorkDir } from '@moonshot-ai/agent-core-v2/session/workspaceContext/workspaceRoots';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
-import { defineRoute } from '../middleware/defineRoute';
+import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   batchSessionsRequestSchema,
@@ -40,24 +42,7 @@ import type { HostSources } from '../services/hosts/hostFanout';
 import { resolveSessionFacts, toWireSession, type SessionFacts } from './sessions';
 import { listAllSessionsAcrossHosts, listSessionsAcrossHosts, type SessionsListOutcome } from './sessionsAcrossHosts';
 
-interface SessionListRouteHost {
-  get(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> } | undefined,
-    handler: (
-      req: { id: string; query: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  post(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown; headers: Record<string, unknown> },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
+type SessionListRouteHost = GetRouteHost & PostRouteHost;
 
 const DEFAULT_PAGE_SIZE = 50;
 const DEFAULT_GROUP_PAGE_SIZE = 5;
@@ -314,6 +299,7 @@ async function runBatchArchive(
 
 async function listSessionsHere(
   core: Scope,
+  worktrees: Pick<SessionWorktreeService, 'refreshFacts'>,
   gitResolver: GitDomainResolver,
   raw: Omit<ListSessionsQuery, 'hosts'>,
 ): Promise<SessionsListOutcome> {
@@ -350,7 +336,7 @@ async function listSessionsHere(
 
       let workspaceIds: string[] | undefined;
       if (query.workspaceFilter !== undefined) {
-        const aliases = core.accessor.get(IWorkspaceAliases);
+        const aliases = core.accessor.get(IProjectAliases);
         const sets = await Promise.all(
           query.workspaceFilter.map((id) => aliases.resolveAliasIds(id)),
         );
@@ -376,7 +362,7 @@ async function listSessionsHere(
       };
 
       const cwdOf = (summary: SessionSummary): string | undefined => {
-        const candidate = summary.cwd ?? roots.get(summary.workspaceId);
+        const candidate = sessionWorkDir(summary, roots.get(summary.workspaceId));
         return candidate !== undefined && candidate.length > 0 ? candidate : undefined;
       };
 
@@ -416,13 +402,14 @@ async function listSessionsHere(
       const requiredCwdOf = (summary: SessionSummary): string => cwdOf(summary)!;
 
       const buildItems = async (summaries: readonly SessionSummary[]): Promise<Session[]> => {
+        await worktrees.refreshFacts(summaries);
         let gitBySession: ReadonlyMap<string, SessionGit> | undefined;
         if (query.includeGit) {
           gitBySession = await gitResolver.resolveAll(summaries, requiredCwdOf);
         }
         return summaries.map((summary) =>
           toWireSession(
-            summary,
+            { ...summary, workspaceRoot: roots.get(summary.workspaceId) },
             requiredCwdOf(summary),
             factsOf(summary.id),
             gitBySession === undefined
@@ -441,7 +428,7 @@ async function listSessionsHere(
           readonly rep: SessionSummary;
           readonly items: SessionSummary[];
         }
-        const aliasService = core.accessor.get(IWorkspaceAliases);
+        const aliasService = core.accessor.get(IProjectAliases);
         const canonicalById = new Map<string, string>();
         const canonicalIdOf = async (workspaceId: string): Promise<string> => {
           let canonical = canonicalById.get(workspaceId);
@@ -589,6 +576,7 @@ async function listSessionsHere(
 export function registerSessionListAndBatchRoutes(
   app: SessionListRouteHost,
   core: Scope,
+  worktrees: Pick<SessionWorktreeService, 'refreshFacts'>,
   hosts?: HostSources,
 ): void {
   const gitResolver = new GitDomainResolver(core);
@@ -610,7 +598,7 @@ export function registerSessionListAndBatchRoutes(
     async (req, reply) => {
       const raw = req.query;
       const { hosts: includeHosts, ...query } = raw;
-      const local = (next: Omit<ListSessionsQuery, 'hosts'>) => listSessionsHere(core, gitResolver, next);
+      const local = (next: Omit<ListSessionsQuery, 'hosts'>) => listSessionsHere(core, worktrees, gitResolver, next);
       const outcome = includeHosts === 'include' && hosts !== undefined
         ? raw.view !== 'by_workspace' && raw.page_size === undefined && raw.page_token === undefined && raw.page === undefined && raw.before_id === undefined && raw.after_id === undefined
           ? await listAllSessionsAcrossHosts(query, hosts, local)

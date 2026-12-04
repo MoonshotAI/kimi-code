@@ -15,7 +15,7 @@
   "globals": {},
   "ignorePatterns": [
     "dist/",
-    "dist-web/",
+    "web-dist/",
     "coverage/",
     "node_modules/",
     "apps/*/scripts/",
@@ -24,8 +24,8 @@
     "*.generated.ts"
   ],
   "jsPlugins": [
-    "./scripts/no-crypto-random-uuid-lint-plugin.mjs",
-    "./apps/desktop/scripts/e2e-lint-plugin.mjs"
+    "./apps/desktop/scripts/e2e-lint-plugin.mjs",
+    "./scripts/no-crypto-random-uuid-lint-plugin.mjs"
   ],
   "options": {
     "typeAware": true
@@ -34,7 +34,8 @@
     {
       "env": null,
       "files": [
-        "apps/desktop/e2e/*.spec.ts"
+        "apps/desktop/e2e/*.spec.ts",
+        "apps/desktop/test/e2e/**/*.spec.ts"
       ],
       "globals": null,
       "plugins": null,
@@ -440,6 +441,7 @@
     "typescript/no-unnecessary-type-arguments": "deny",
     "typescript/no-unnecessary-type-assertion": "allow",
     "typescript/no-unnecessary-type-constraint": "deny",
+    "typescript/no-unsafe-class-instance-assignment": "allow",
     "typescript/no-unsafe-declaration-merging": "deny",
     "typescript/no-unsafe-enum-assignment": "deny",
     "typescript/no-unsafe-type-assertion": "allow",

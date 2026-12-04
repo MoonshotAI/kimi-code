@@ -1,19 +1,23 @@
+import { getClientApi } from './api';
 import type { AppSession, ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import { sessionReadScope } from './observationScope';
 import { isDaemonApiError } from '@moonshot-ai/app-core/api';
 import type { SessionUrlMode } from '@moonshot-ai/app-core/lib';
-import { getKimiWebApi } from './deps';
+import { isWorktreeSession } from '@moonshot-ai/app-core/lib';
+import { t } from './deps';
 import { track } from '../contracts';
 import { startSessionOpenTiming } from '../lib/perfTracking';
 import { filesStore } from '../stores/files';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
-import { sessionInfoStore } from '../stores/sessionInfo';
+import { useSessionInfo } from '../composables/useSessionInfo';
+import { useWarningActions } from '../composables/useWarningActions';
+import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
 import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
 import type { UseModelProviderState } from './useModelProviderState';
-import type { SessionCreatedSource } from './deps';
+import type { SessionCreatedSource } from '../contracts';
 
 const SESSION_NOT_FOUND_CODE = 40401;
 
@@ -31,15 +35,18 @@ export interface SessionSelectionDeps {
 }
 
 export function createSessionSelection(deps: SessionSelectionDeps) {
+  const { refresh: refreshSessionInfo } = useSessionInfo();
+  const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
+  const { loadGitStatus } = useWorkspaceFiles();
   let navigationAttempt = 0;
   let selectionGeneration = 0;
 
   function refreshSessionSidecars(sessionId: string, opts?: { skipStatus?: boolean }): void {
     const options = sessionReadScope.options(sessionId);
-    void filesStore().loadGitStatus(sessionId, options);
-    void sessionInfoStore().refresh(sessionId, options);
+    void loadGitStatus(sessionId, options);
+    void refreshSessionInfo(sessionId, options);
     if (opts?.skipStatus === true) deps.markSessionStatusSettled(sessionId);
-    warningsStore().refreshSessionWarnings(sessionId, options);
+    refreshSessionWarnings(sessionId, options);
     if (!Object.prototype.hasOwnProperty.call(deps.modelProvider.skillsBySession.value, sessionId)) {
       void deps.modelProvider.loadSkillsForSession(sessionId, options);
     }
@@ -48,7 +55,7 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
   async function fetchSessionIntoList(sessionId: string, options?: ReadRequestOptions): Promise<'ok' | 'not-found' | 'error'> {
     if (options?.signal?.aborted) return 'error';
     try {
-      const session = await getKimiWebApi().getSession(sessionId, options);
+      const session = await getClientApi().getSession(sessionId, options);
       if (options?.signal?.aborted) return 'error';
       if (sessionListStore().hasDeletedTombstone(sessionId)) return 'not-found';
       if (!session.archived && sessionListStore().hasArchiveTombstone(sessionId)) return 'not-found';
@@ -65,7 +72,7 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
 
   async function backfillPinnedSession(sessionId: string, options?: ReadRequestOptions): Promise<'ok' | 'stale' | 'retry'> {
     try {
-      const session = await getKimiWebApi().getSession(sessionId, { ...options, background: true });
+      const session = await getClientApi().getSession(sessionId, { ...options, background: true });
       if (options?.signal?.aborted) return 'retry';
       if (session.archived) return 'stale';
       if (sessionListStore().hasDeletedTombstone(sessionId)) return 'stale';
@@ -116,7 +123,13 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
       sessionReadScope.activate(sessionId);
       deps.setActiveSessionId(sessionId);
       if (!opts?.skipTrack && isResumedNavigation) {
-        track('session_created', { kind: 'resumed', source: sessionSource });
+        const isWorktree = isWorktreeSession(sessionsStore().sessions.find((s) => s.id === sessionId));
+        track('session_created', {
+          kind: 'resumed',
+          source: sessionSource,
+          is_worktree: isWorktree,
+          ...(isWorktree ? { worktree_origin: 'product' } : {}),
+        });
       }
       if (sessionViewsStore().unreadBySession[sessionId]) {
         sessionViewsStore().clearUnread(sessionId);
@@ -144,7 +157,7 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
         isCurrent: () => generation === selectionGeneration && sessionsStore().activeSessionId === sessionId,
       });
     } catch (err) {
-      warningsStore().pushOperationFailure('selectSession', err, { sessionId });
+      pushOperationFailure('selectSession', err, { sessionId });
     } finally {
       if (!loadingForBaseline && sessionsStore().activeSessionId === sessionId) {
         deps.setSessionLoading(false);
@@ -152,11 +165,28 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
     }
   }
 
+  async function openSessionLink(sessionId: string, source: SessionCreatedSource): Promise<void> {
+    if (!sessionsStore().sessions.some((s) => s.id === sessionId)) {
+      const attempt = ++navigationAttempt;
+      const outcome = await fetchSessionIntoList(sessionId);
+      if (attempt !== navigationAttempt) return;
+      if (outcome !== 'ok') {
+        warningsStore().pushWarning({
+          severity: 'warning',
+          title: t(outcome === 'not-found' ? 'sessions.notFound' : 'sessions.openFailed'),
+        });
+        return;
+      }
+    }
+    await selectSession(sessionId, { source });
+  }
+
   return {
     refreshSessionSidecars,
     fetchSessionIntoList,
     backfillPinnedSession,
     selectSession,
+    openSessionLink,
   };
 }
 

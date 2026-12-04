@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type App } from 'vue';
+import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const clientState = vi.hoisted(() => ({
   activeSessionId: null as null | { value: string | null },
   activity: null as null | { value: string },
   working: null as null | { value: boolean },
+  environment: null as null | { value: string },
   visibleWorkspace: null as null | { value: { hostId?: string } | null },
+  searchFiles: null as null | ((query: string) => Promise<unknown[]>),
 }));
 
 vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
@@ -15,6 +17,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   clientState.activeSessionId = vue.ref<string | null>('sess-1');
   clientState.activity = vue.ref('idle');
   clientState.working = vue.ref(false);
+  clientState.environment = vue.ref('local');
   clientState.visibleWorkspace = vue.ref<{ hostId?: string } | null>(null);
   return {
     ...actual,
@@ -24,9 +27,12 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       visibleWorkspace: clientState.visibleWorkspace!,
       activity: clientState.activity!,
       working: clientState.working!,
+      activeSessionEnvironment: clientState.environment!,
       isStartingFirstPrompt: vue.ref(false),
       queued: vue.ref([]),
-      searchFiles: vi.fn(async () => []),
+      searchFiles: async (query: string) => clientState.searchFiles?.(query) ?? [],
+      sessionMentionCandidates: vue.ref([]),
+      searchSessionMentions: vi.fn(async () => []),
       uploadImage: vi.fn(),
       status: vue.ref({}),
       thinking: vue.ref('high'),
@@ -38,11 +44,15 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       goal: vue.ref(null),
       activationBadges: vue.ref([]),
       models: vue.ref([]),
-      starredModelIds: vue.ref([]),
+      recentModelIds: vue.ref([]),
       skills: vue.ref([]),
       skillsLoaded: vue.ref(true),
       chatGateVerdict: vue.ref(null),
       experimentalFlags: vue.ref({}),
+      promptPrediction: vue.ref(null),
+      acceptPromptPrediction: vi.fn(() => null),
+      handlePromptPredictionInput: vi.fn(),
+      handlePromptPredictionSubmit: vi.fn(),
       notify: vi.fn(),
       toggleGoalMode: vi.fn(),
       togglePlanMode: vi.fn(),
@@ -105,6 +115,8 @@ afterEach(() => {
 });
 
 async function mountFreshComposer(locale: 'zh' | 'en' = 'zh') {
+  const { initClientApi } = await import('@moonshot-ai/app-client/client');
+  initClientApi({} as never);
   const [{ default: Composer }, { useAppDialogs, useRunningSendMode }] = await Promise.all([
     import('../src/composer/Composer.vue'),
     import('@moonshot-ai/app-client/composables'),
@@ -115,12 +127,14 @@ async function mountFreshComposer(locale: 'zh' | 'en' = 'zh') {
   const submits: Array<Record<string, unknown>> = [];
   const steers: Array<Record<string, unknown>> = [];
   const commands: Array<Record<string, unknown>> = [];
+  const interruptArmed = ref(false);
   app = createApp({
     setup() {
       dialogs = useAppDialogs();
       runningMode = useRunningSendMode();
       return () => h(Composer, {
         ref: (value) => { composerRef = value as InstanceType<typeof Composer>; },
+        interruptArmed: interruptArmed.value,
         onSubmit: (payload: Record<string, unknown>) => submits.push(payload),
         onSteer: (payload: Record<string, unknown>) => steers.push(payload),
         onCommand: (payload: Record<string, unknown>) => commands.push(payload),
@@ -134,6 +148,7 @@ async function mountFreshComposer(locale: 'zh' | 'en' = 'zh') {
     setDraft: (value: string) => {
       composerRef.loadForEdit(value, createComposerSnapshot(textToDoc(value), [], []));
     },
+    interruptArmed,
     submits,
     steers,
     commands,
@@ -345,6 +360,33 @@ describe('Composer running send mode and first-time steer tip', () => {
     expect(steers).toHaveLength(0);
   });
 
+  it('offers stop while the session worktree is being set up and still submits new messages', async () => {
+    const { setDraft, submits, steers } = await mountFreshComposer('en');
+    clientState.activity!.value = 'idle';
+    clientState.working!.value = false;
+    clientState.environment!.value = 'local';
+    await nextTick();
+    expect(host.querySelector('button.stop')).toBeNull();
+
+    clientState.environment!.value = 'settingUp';
+    await nextTick();
+    expect(host.querySelector('button.stop')?.getAttribute('aria-label')).toBe('Interrupt');
+
+    const input = host.querySelector('[aria-label="Message input"]')!;
+    setDraft('one more thing');
+    await nextTick();
+    pressKey(input, { key: 'Enter' });
+    await nextTick();
+    expect(steers).toHaveLength(0);
+    expect(submits).toHaveLength(1);
+    expect(submits[0]).toMatchObject({ text: 'one more thing' });
+    expect(submits[0]?.forceQueue).toBeUndefined();
+
+    clientState.environment!.value = 'local';
+    await nextTick();
+    expect(host.querySelector('button.stop')).toBeNull();
+  });
+
   it('shows the host model setup pill and gates submit when the ready SSH host has no models', async () => {
     const { hostsStore } = await import('@moonshot-ai/app-client/stores');
     const { setDraft, submits, dialogs } = await mountFreshComposer('en');
@@ -364,5 +406,54 @@ describe('Composer running send mode and first-time steer tip', () => {
     expect(dialogs.showSettings.value).toBe(true);
     expect(dialogs.settingsInitialTab.value).toBe('hosts');
     expect(hostsStore().focusHostId).toBe('devbox');
+  });
+
+  it('shows the compact ESC stop label when interruptArmed is active', async () => {
+    const { interruptArmed } = await mountFreshComposer('zh');
+    clientState.activity!.value = 'running';
+    clientState.working!.value = true;
+    await nextTick();
+
+    expect(host.querySelector('.stop-esc')).toBeNull();
+
+    interruptArmed.value = true;
+    await nextTick();
+
+    const stopEsc = host.querySelector('.stop-esc');
+    expect(stopEsc?.textContent).toBe('ESC');
+  });
+});
+
+describe('Composer mention menu while file results are pending', () => {
+  afterEach(() => {
+    clientState.searchFiles = null;
+  });
+
+  it('keeps Enter from sending the unfinished token until results arrive', async () => {
+    let resolveSearch!: (files: unknown[]) => void;
+    clientState.searchFiles = () => new Promise((resolve) => {
+      resolveSearch = resolve;
+    });
+    const { setDraft, steers } = await mountFreshComposer('en');
+    clientState.activity!.value = 'running';
+    clientState.working!.value = true;
+    await nextTick();
+    const input = host.querySelector('[aria-label="Message input"]')!;
+
+    setDraft('@read');
+    await nextTick();
+    await nextTick();
+    expect(host.querySelector('.mention-searching')).not.toBeNull();
+    expect(host.querySelectorAll('.mention-item')).toHaveLength(0);
+
+    pressKey(input, { key: 'Enter' });
+    await nextTick();
+    expect(steers).toHaveLength(0);
+
+    resolveSearch([]);
+    await vi.waitFor(() => expect(host.querySelector('.mention-searching')).toBeNull());
+    pressKey(input, { key: 'Enter' });
+    await nextTick();
+    expect(steers).toHaveLength(1);
   });
 });

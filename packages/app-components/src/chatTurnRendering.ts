@@ -191,6 +191,7 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnab
     if (
       block.kind === 'tool' &&
       rendersToolCard(block) &&
+      !block.tool.mcpAuth &&
       !rendersProgressRow(block, options?.notifyUserEnabled) &&
       normalizeToolName(block.tool.name) !== 'task'
     ) {
@@ -348,7 +349,9 @@ export function turnToMarkdown(turn: ChatTurn): string {
 }
 
 export function turnTocTitle(turn: ChatTurn, t: (key: string) => string): string {
-  if (turn.role === 'compaction') return t('conversation.compactedPlain');
+  if (turn.role === 'compaction') {
+    return t(turn.compaction?.error === undefined ? 'conversation.compactedPlain' : 'conversation.compactionFailed');
+  }
   if (turn.role === 'user') {
     if (turn.skillActivation) return `/${turn.skillActivation.name}`;
     if (turn.skillActivations && turn.skillActivations.length > 0)

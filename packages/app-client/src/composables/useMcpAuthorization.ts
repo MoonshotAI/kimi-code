@@ -1,6 +1,10 @@
+import { getClientApi } from '../client/api';
 import { reactive } from 'vue';
-import type { AppMcpAuthState } from '@moonshot-ai/app-core/api';
-import { getKimiWebApi } from '../client/deps';
+import type {
+  AppMcpAuthState,
+  AppMcpAuthStatus,
+  AppPluginCapabilities,
+} from '@moonshot-ai/app-core/api';
 
 export interface McpAuthorizationTarget {
   pluginId: string;
@@ -66,10 +70,53 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function refresh(): Promise<void> {
+interface PluginAuthorizationSnapshot {
+  capabilities: AppPluginCapabilities;
+  statuses: AppMcpAuthStatus[];
+}
+
+async function inspectPluginAuthorization(pluginId: string): Promise<PluginAuthorizationSnapshot> {
+  const [capabilities, offlineStatuses] = await Promise.all([
+    getClientApi().getPluginInfo(pluginId),
+    getClientApi().getMcpAuthStatuses(),
+  ]);
+  const remoteServers = capabilities.mcpServers.filter(
+    (item) => item.enabled && item.transport !== 'stdio',
+  );
+  if (remoteServers.length === 0) return { capabilities, statuses: offlineStatuses };
+  const inspections = await getClientApi().inspectMcpAuthStatuses(
+    remoteServers.map((item) => ({
+      source: 'plugin',
+      pluginId,
+      serverName: item.name,
+    })),
+  );
+  const inspectedByName = new Map(
+    inspections.map((item) => [item.name, item.authStatus]),
+  );
+  const offlineByName = new Map(
+    offlineStatuses.map((item) => [item.name, item.authStatus]),
+  );
+  const statuses = capabilities.mcpServers.map((item) => {
+    const inspected = inspectedByName.get(item.runtimeName);
+    const offline = offlineByName.get(item.runtimeName);
+    if (inspected === 'not-applicable' && offline === 'oauth-required') {
+      return { name: item.runtimeName, authStatus: offline };
+    }
+    const authStatus = inspected === undefined || inspected === 'unavailable'
+      ? offline ?? 'unavailable'
+      : inspected;
+    return { name: item.runtimeName, authStatus };
+  });
+  return { capabilities, statuses };
+}
+
+async function refresh(pluginId?: string): Promise<void> {
   const generation = ++refreshGeneration;
   try {
-    const statuses = await getKimiWebApi().getMcpAuthStatuses();
+    const statuses = pluginId === undefined
+      ? await getClientApi().getMcpAuthStatuses()
+      : (await inspectPluginAuthorization(pluginId)).statuses;
     if (generation !== refreshGeneration) return;
     for (const key of Object.keys(states)) states[key]!.discoveryError = undefined;
     for (const item of statuses) {
@@ -200,7 +247,7 @@ async function performAuthorization(
       openBlocked: undefined,
       cancelled: undefined,
     };
-    const result = await getKimiWebApi().beginMcpAuth({
+    const result = await getClientApi().beginMcpAuth({
       source: 'plugin',
       pluginId: target.pluginId,
       serverName: target.serverName,
@@ -208,7 +255,7 @@ async function performAuthorization(
     if (controller.signal.aborted) {
       popup?.close();
       if (result.status === 'authorization-required') {
-        await getKimiWebApi().cancelMcpAuth(result.flowId).catch(() => undefined);
+        await getClientApi().cancelMcpAuth(result.flowId).catch(() => undefined);
       }
       return;
     }
@@ -253,7 +300,7 @@ async function performAuthorization(
       flowId: flow.flowId,
       authorizationUrl: flow.authorizationUrl,
     };
-    const completion = getKimiWebApi().completeMcpAuth({
+    const completion = getClientApi().completeMcpAuth({
       flowId: flow.flowId,
       timeoutMs: AUTHORIZATION_TIMEOUT_MS,
       signal: controller.signal,
@@ -329,7 +376,7 @@ export function useMcpAuthorization() {
       return;
     }
     try {
-      await getKimiWebApi().cancelMcpAuth(flow.flowId);
+      await getClientApi().cancelMcpAuth(flow.flowId);
     } catch (error) {
       if (activeFlows.get(flow.flowId) === flow) {
         states[runtimeName] = {
@@ -370,7 +417,7 @@ export function useMcpAuthorization() {
         cancelled: undefined,
       };
       try {
-        await getKimiWebApi().resetMcpAuth({
+        await getClientApi().resetMcpAuth({
           source: 'plugin',
           pluginId: target.pluginId,
           serverName: target.serverName,
@@ -386,7 +433,7 @@ export function useMcpAuthorization() {
           openBlocked: undefined,
           cancelled: true,
         };
-        await refresh().catch(() => undefined);
+        await refresh(target.pluginId).catch(() => undefined);
       } catch (error) {
         states[target.runtimeName] = {
           ...states[target.runtimeName],
@@ -406,10 +453,7 @@ export function useMcpAuthorization() {
   async function authorizePlugin(pluginId: string): Promise<void> {
     states[pluginId] = { ...states[pluginId], phase: 'idle', discoveryError: undefined };
     try {
-      const [capabilities, statuses] = await Promise.all([
-        getKimiWebApi().getPluginInfo(pluginId),
-        getKimiWebApi().getMcpAuthStatuses(),
-      ]);
+      const { capabilities, statuses } = await inspectPluginAuthorization(pluginId);
       const required = new Set(
         statuses
           .filter((item) => item.authStatus === 'oauth-required' || item.authStatus === 'oauth-expired')

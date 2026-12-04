@@ -1,4 +1,4 @@
-import { APIProviderRateLimitError, isProviderRateLimitError } from '#/llm-adapter/contract/errors';
+import { APIProviderRateLimitError, isProviderRateLimitError } from '#/provider-catalog/errors';
 
 import { linkAbortSignal, userCancellationReason } from '#/_base/utils/abort';
 import type { IDisposable } from '#/_base/di/lifecycle';
@@ -14,7 +14,7 @@ import {
   type Turn,
   type TurnResult,
 } from '#/agent/loop/loop';
-import { AssistantDelta, TurnStepRetrying, TurnStepStarted } from '#/agent/loop/turnEvents';
+import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { agentContextOf } from '#/agent/scopeContext/scopeContext';
 import { ISessionUsageService } from '#/session/usage/sessionUsage';
 
@@ -99,13 +99,14 @@ async function awaitRunCompletion(
   initialResult: Promise<TurnResult | undefined>,
   options: RunAgentTurnOptions,
 ): Promise<AgentRunCompletion> {
+  const tasks = target.accessor.get(IAgentTaskService);
   const controller = new AbortController();
   const unlink = linkAbortSignal(options.signal, controller);
   let abortCleanup: Promise<void> | undefined;
   const onAbort = (): void => {
     const reason = controller.signal.reason ?? userCancellationReason();
     loop.cancel(undefined, reason);
-    abortCleanup ??= stopChildTasks(target, loop, reason);
+    abortCleanup ??= stopChildTasks(tasks, loop, reason);
   };
   controller.signal.addEventListener('abort', onAbort, { once: true });
   try {
@@ -113,12 +114,12 @@ async function awaitRunCompletion(
     const first = await initialResult;
     if (first === undefined) throw new Error2(ErrorCodes.INTERNAL, 'Agent turn could not be started');
     if (controller.signal.aborted) await abortCleanup;
-    let lastResult = await awaitQuiescent(target, loop);
+    let lastResult = await awaitQuiescent(tasks, loop);
     if (controller.signal.aborted) {
       const reason = controller.signal.reason ?? userCancellationReason();
       await abortCleanup;
-      await stopChildTasks(target, loop, reason);
-      lastResult = await awaitQuiescent(target, loop);
+      await stopChildTasks(tasks, loop, reason);
+      lastResult = await awaitQuiescent(tasks, loop);
       controller.signal.throwIfAborted();
     }
     const initial = classifyTurnResult(first);
@@ -142,10 +143,9 @@ async function awaitRunCompletion(
 }
 
 async function awaitQuiescent(
-  target: IAgentScopeHandle,
+  tasks: IAgentTaskService,
   loop: IAgentLoopService,
 ): Promise<TurnResult | undefined> {
-  const tasks = target.accessor.get(IAgentTaskService);
   for (;;) {
     const result = await loop.settled();
     const active = tasks.list(true);
@@ -155,11 +155,10 @@ async function awaitQuiescent(
 }
 
 async function stopChildTasks(
-  target: IAgentScopeHandle,
+  tasks: IAgentTaskService,
   loop: IAgentLoopService,
   reason: unknown,
 ): Promise<void> {
-  const tasks = target.accessor.get(IAgentTaskService);
   const active = tasks.list(true);
   if (active.length === 0) return;
   loop.suppressTaskNotifications(active.map((task) => task.taskId));
@@ -256,16 +255,18 @@ function collectLoopOutput(bus: IEventBus, onReady?: () => void): LoopOutputColl
   const text = new RunText();
   let ready = false;
   const subscriptions = [
-    bus.subscribe(TurnStepStarted, () => {
+    onCoreLoopEvent(bus, 'step.started', () => {
       text.startStep();
       if (ready) return;
       ready = true;
       onReady?.();
     }),
-    bus.subscribe(AssistantDelta, (event) => {
-      text.append(event.delta);
+    onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
+      if (event.part.type !== 'text') return;
+      text.append(event.part.text);
     }),
-    bus.subscribe(TurnStepRetrying, () => {
+    onCoreLoopEvent(bus, 'llm.retry', (event) => {
+      if (event.reason === 'recovery') return;
       text.discardStep();
     }),
   ];
@@ -291,13 +292,15 @@ function collectRunOutput(bus: IEventBus): RunOutputCollector {
     return text;
   };
   const subscriptions = [
-    bus.subscribe(TurnStepStarted, (event) => {
+    onCoreLoopEvent(bus, 'step.started', (event) => {
       textOf(event.turnId)?.startStep();
     }),
-    bus.subscribe(AssistantDelta, (event) => {
-      textOf(event.turnId)?.append(event.delta);
+    onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
+      if (event.part.type !== 'text') return;
+      textOf(event.turnId)?.append(event.part.text);
     }),
-    bus.subscribe(TurnStepRetrying, (event) => {
+    onCoreLoopEvent(bus, 'llm.retry', (event) => {
+      if (event.reason === 'recovery') return;
       textOf(event.turnId)?.discardStep();
     }),
   ];

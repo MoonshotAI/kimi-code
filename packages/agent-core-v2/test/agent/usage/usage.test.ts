@@ -18,7 +18,7 @@ import type { Event2 } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IModelCatalog, type Model } from '#/llm-adapter/model/catalog';
+import { type Model } from '#/provider-catalog/model/catalog';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
@@ -32,6 +32,7 @@ import {
   restoreTestEventDispatcher,
   testWireScope,
 } from '../../wire/stubs';
+import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 const SCOPE = 'wire';
 const KEY = 'usage-test';
@@ -329,13 +330,13 @@ describe('AgentCacheProbeService', () => {
       _serviceBrand: undefined,
       track2,
     } as unknown as ITelemetryService);
-    ix.stub(IModelCatalog, {
+    ix.stub(IProviderCatalogService, {
       _serviceBrand: undefined,
       get: (alias: string) => {
         if (alias !== 'model-a') throw new Error(`unknown model "${alias}"`);
         return { id: alias, protocol: 'anthropic', providerType: 'kimi' } as unknown as Model;
       },
-    } as unknown as IModelCatalog);
+    } as unknown as IProviderCatalogService);
     ix.stub(
       IAgentScopeContext,
       makeAgentScopeContext({ agentId: 'test-agent', agentScope: '', forkedFrom }),
@@ -428,5 +429,108 @@ describe('AgentCacheProbeService', () => {
       output_tokens: 200,
       cache_hit_rate: 300 / 800,
     });
+  });
+});
+
+describe('AgentCacheProbeService after the agent is loaded from its records', () => {
+  const recordedAt = Date.UTC(2026, 0, 2, 3, 4, 5);
+  const loadedAt = recordedAt + 60_000;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(recordedAt);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const models = {
+    _serviceBrand: undefined,
+    get: (alias: string) => ({ id: alias, protocol: 'anthropic', providerType: 'kimi' }) as unknown as Model,
+  } as unknown as IProviderCatalogService;
+
+  async function loadWithEarlierUsage(
+    logKey: string,
+    options: { readonly forkedFrom?: string; readonly dropRecordTimes?: boolean } = {},
+  ): Promise<{ readonly fresh: ReturnType<typeof createFreshHost>; readonly track2: ReturnType<typeof vi.fn> }> {
+    await svc.record(agent, 'model-a', a1, { type: 'turn', turnId: 1 });
+    const records = (await readRecords()).map((record) => {
+      if (options.dropRecordTimes !== true) return record;
+      const { time: _time, ...rest } = record;
+      return rest as WireRecord;
+    });
+    vi.setSystemTime(loadedAt);
+    const fresh = createFreshHost(logKey);
+    const track2 = vi.fn();
+    disposables.add(
+      new AgentCacheProbeService(
+        fresh.usage,
+        makeAgentScopeContext({ agentId: fresh.agent.agentId, agentScope: '', forkedFrom: options.forkedFrom }),
+        { _serviceBrand: undefined, track2 } as unknown as ITelemetryService,
+        models,
+      ),
+    );
+    await restoreTestEventDispatcher(fresh.dispatcher, fresh.freshLog, testWireScope(SCOPE, logKey), records);
+    return { fresh, track2 };
+  }
+
+  it('probes the first turn request as a resume with the gap since the last loaded request', async () => {
+    const { fresh, track2 } = await loadWithEarlierUsage('probe-resume');
+
+    await fresh.usage.record(fresh.agent, 'model-a', a2, { type: 'turn', turnId: 2 }, loadedAt + 30_000);
+
+    expect(track2).toHaveBeenCalledTimes(1);
+    expect(track2).toHaveBeenCalledWith('prompt_cache_probe', {
+      source: 'resume',
+      gap_ms: 90_000,
+      turn_id: 2,
+      provider_type: 'kimi',
+      protocol: 'anthropic',
+      input_tokens: 80,
+      input_cache_read: 30,
+      input_cache_creation: 40,
+      output_tokens: 20,
+      cache_hit_rate: 30 / 80,
+    });
+  });
+
+  it('probes only the first request after the load', async () => {
+    const { fresh, track2 } = await loadWithEarlierUsage('probe-resume-once');
+
+    await fresh.usage.record(fresh.agent, 'model-a', a2, { type: 'turn', turnId: 2 }, loadedAt);
+    await fresh.usage.record(fresh.agent, 'model-a', a2, { type: 'turn', turnId: 3 }, loadedAt);
+
+    expect(track2).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a compaction', { type: 'operation', turnId: 2, requestKind: 'compaction' }],
+    ['a prompt prediction', { type: 'operation', turnId: 1, requestKind: 'prompt_prediction' }],
+  ] as const)('stays silent when the first request after the load is %s', async (_name, source) => {
+    const { fresh, track2 } = await loadWithEarlierUsage(`probe-resume-${source.requestKind}`);
+
+    await fresh.usage.record(fresh.agent, 'model-a', a2, source, loadedAt);
+    await fresh.usage.record(fresh.agent, 'model-a', a2, { type: 'turn', turnId: 2 }, loadedAt);
+
+    expect(track2).not.toHaveBeenCalled();
+  });
+
+  it('probes a loaded forked agent as a resume rather than a fork', async () => {
+    const { fresh, track2 } = await loadWithEarlierUsage('probe-resume-fork', { forkedFrom: 'main' });
+
+    await fresh.usage.record(fresh.agent, 'model-a', a2, { type: 'turn', turnId: 2 }, loadedAt);
+
+    expect(track2).toHaveBeenCalledTimes(1);
+    expect(track2.mock.calls[0]?.[1]).toMatchObject({ source: 'resume', gap_ms: 60_000 });
+  });
+
+  it('leaves out the gap when the loaded usage records carry no time', async () => {
+    const { fresh, track2 } = await loadWithEarlierUsage('probe-resume-no-time', { dropRecordTimes: true });
+
+    await fresh.usage.record(fresh.agent, 'model-a', a2, { type: 'turn', turnId: 2 }, loadedAt + 30_000);
+
+    expect(track2).toHaveBeenCalledTimes(1);
+    expect(track2.mock.calls[0]?.[1]).toMatchObject({ source: 'resume', gap_ms: undefined });
   });
 });

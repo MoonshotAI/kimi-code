@@ -1,4 +1,4 @@
-import { notifySessionDestroyed, notifyWorkspaceDestroyed } from '../src/client/deps';
+import { notifySessionDestroyed, notifyWorkspaceDestroyed } from '../src/client/sessionLifecycle';
 import { effectScope, nextTick, ref } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -184,6 +184,20 @@ describe('usePanelTabs close / hide', () => {
     expect(panel.panelTabs.value).toHaveLength(2);
     expect(panel.activeTabId.value).toBe(b.id);
     expect(panel.hidePanel()).toBe(false);
+  });
+
+  it('toggleExpanded exits focus mode while keeping the panel visible and the active tab', () => {
+    const panel = createPanel(createClient());
+    panel.openTab('file', { path: '/a.ts' });
+    const b = panel.openTab('file', { path: '/b.ts' });
+    panel.toggleExpanded();
+    expect(panel.panelExpanded.value).toBe(true);
+
+    panel.toggleExpanded();
+    expect(panel.panelExpanded.value).toBe(false);
+    expect(panel.panelVisible.value).toBe(true);
+    expect(panel.activeTabId.value).toBe(b.id);
+    expect(panel.panelTabs.value).toHaveLength(2);
   });
 
   it('showPanel restores a hidden panel with its tab set, and shows even when empty', () => {
@@ -1970,6 +1984,35 @@ it('keeps a missing summary empty in storage until its history is loaded', () =>
   expect((panel.activeTab.value?.payload as { text?: string }).text).toBeUndefined();
   client.turns.value = [{ id: 'summary', role: 'compaction', text: 'Loaded summary' } as ChatTurn];
   expect(panel.compactionPanelTextOf('summary')).toBe('Loaded summary');
+});
+
+it('toggles the sidebar closed when clicking an already active compaction summary and switches otherwise', () => {
+  const client = createClient();
+  client.turns.value = [
+    { id: 'c1', role: 'compaction', text: 'Summary 1' } as ChatTurn,
+    { id: 'c2', role: 'compaction', text: 'Summary 2' } as ChatTurn,
+  ];
+  const panel = createPanel(client);
+
+  expect(panel.isCompactionPanelOpen('c1')).toBe(false);
+  panel.openCompactionPanel({ turnId: 'c1' });
+  expect(panel.panelVisible.value).toBe(true);
+  expect(panel.isCompactionPanelOpen('c1')).toBe(true);
+
+  panel.openCompactionPanel({ turnId: 'c2' });
+  expect(panel.panelVisible.value).toBe(true);
+  expect(panel.isCompactionPanelOpen('c1')).toBe(false);
+  expect(panel.isCompactionPanelOpen('c2')).toBe(true);
+
+  panel.openTab('file', { path: '/a.ts' });
+  expect(panel.isCompactionPanelOpen('c2')).toBe(false);
+  panel.openCompactionPanel({ turnId: 'c2' });
+  expect(panel.panelVisible.value).toBe(true);
+  expect(panel.isCompactionPanelOpen('c2')).toBe(true);
+
+  panel.openCompactionPanel({ turnId: 'c2' });
+  expect(panel.panelVisible.value).toBe(false);
+  expect(panel.isCompactionPanelOpen('c2')).toBe(false);
 });
 
 it('releases active and background context resources once on destruction', async () => {

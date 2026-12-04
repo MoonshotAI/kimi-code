@@ -29,6 +29,7 @@ import {
 } from '#/model/steps';
 import { agent, bash, exitPlanMode, read, taskStop, todoList, updateGoal } from '#/model/tools';
 import type { ModelRequest, ReplyStep, StepContext } from '#/model/types';
+import { historyFeatures } from '#/model/view';
 
 const models: FakeModel[] = [];
 
@@ -98,6 +99,21 @@ describe('replies', () => {
     expect(model.callId(0, 0)).toBe('call_0_0');
   });
 
+  it.each([true, false])('returns the scripted request ID with stream=%s', async (stream) => {
+    const model = fakeModel();
+    model.script({ ...say('done'), headers: { 'x-request-id': 'example-request' } });
+    const response = await clientOf(model).chat.completions.create({
+      model: 'testkit-model',
+      messages: [{ role: 'user', content: 'hello' }],
+      tools: TOOLS,
+      stream,
+    }).asResponse();
+    expect(response.headers.get('x-request-id')).toBe('example-request');
+    expect(response.headers.get('content-type')).toContain(stream ? 'text/event-stream' : 'application/json');
+    expect(await response.text()).toContain('done');
+    model.verify();
+  });
+
   it('emits parallel calls in order, or interleaves their argument pieces', async () => {
     const model = fakeModel();
     const parallel = batch(call('Bash', { command: 'a' }, { argumentChunks: 2 }), call('Bash', { command: 'b' }, { argumentChunks: 2 }));
@@ -131,6 +147,58 @@ describe('replies', () => {
     expect(message).toMatchObject({ content: 'Sure', reasoning_content: 'why' });
     expect(completion.choices[0]?.message.tool_calls?.[0]).toMatchObject({ id: 'call_0_0', function: { name: 'Bash', arguments: '{"command":"pwd"}' } });
     expect(completion.choices[0]?.finish_reason).toBe('tool_calls');
+  });
+});
+
+describe('disconnects', () => {
+  it('can report usage before dropping the connection', async () => {
+    const model = fakeModel();
+    model.script(disconnect(withUsage({ input: 4, output: 2 }, say('partial')), { afterUsage: true }));
+    const chunks: ChatCompletionChunk[] = [];
+    await expect(async () => {
+      for await (const chunk of await clientOf(model).chat.completions.create({ model: 'testkit-model', messages: [{ role: 'user', content: 'hi' }], tools: TOOLS, stream: true })) chunks.push(chunk);
+    }).rejects.toThrow();
+    expect(contentOf(chunks)).toBe('partial');
+    expect(chunks.at(-1)).toMatchObject({ choices: [{ finish_reason: null }], usage: { prompt_tokens: 4, completion_tokens: 2 } });
+    expect(model.request(0).state).toBe('cut');
+  });
+});
+
+describe('file uploads', () => {
+  it('stores an uploaded file, answers with a ready file object and serves it back by ID', async () => {
+    const model = fakeModel();
+    const client = clientOf(model);
+    const uploaded = await client.files.create({
+      file: new File([new Uint8Array([1, 2, 3])], 'clip.mp4', { type: 'video/mp4' }),
+      purpose: 'video' as never,
+    });
+    expect(uploaded).toMatchObject({ id: 'file-0', object: 'file', filename: 'clip.mp4', purpose: 'video', status: 'ok' });
+    expect(model.uploads()).toEqual([
+      expect.objectContaining({ index: 0, id: 'file-0', filename: 'clip.mp4', purpose: 'video', fileContentType: 'video/mp4', state: 'stored' }),
+    ]);
+    expect(model.uploads()[0]?.contentType).toContain('multipart/form-data');
+    expect(await client.files.retrieve('file-0')).toMatchObject({ id: 'file-0', status: 'ok' });
+    model.verify();
+  });
+
+  it('keeps a held upload open until the client gives up, and records it as aborted', async () => {
+    const model = fakeModel();
+    model.holdUploads();
+    const controller = new AbortController();
+    const upload = clientOf(model).files.create(
+      { file: new File([new Uint8Array([1])], 'clip.mp4', { type: 'video/mp4' }), purpose: 'video' as never },
+      { signal: controller.signal },
+    );
+    await expect.poll(() => model.uploads()[0]?.state).toBe('held');
+    controller.abort();
+    await expect(upload).rejects.toThrow();
+    await expect.poll(() => model.uploads()[0]?.state).toBe('aborted');
+  });
+
+  it('reports a request for a file that was never uploaded', async () => {
+    const model = fakeModel();
+    await expect(clientOf(model).files.retrieve('file-7')).rejects.toThrow();
+    expect(() => model.verify()).toThrow(/asked for a file that was never uploaded/);
   });
 });
 
@@ -319,10 +387,10 @@ describe('routing', () => {
     model.script(say('main'));
     model.lane('compaction').script(say('summary'));
     model.lane('subagent').script(say('sub'));
-    expect(contentOf(await collect(clientOf(model, metadata({ agent_role: 'subagent', step_reason: 'turn_start' }))))).toBe('sub');
+    expect(contentOf(await collect(clientOf(model, metadata({ agent_role: 'subagent', step_reason: 'turn_start', session_mode: 'non_interactive' }))))).toBe('sub');
     expect(contentOf(await collect(clientOf(model, metadata({ agent_role: 'main', step_reason: 'compact' }))))).toBe('summary');
     expect(contentOf(await collect(clientOf(model, metadata({ agent_role: 'main', step_reason: 'turn_start' }))))).toBe('main');
-    expect(model.request(0).metadata).toEqual({ agentRole: 'subagent', stepReason: 'turn_start' });
+    expect(model.request(0).metadata).toEqual({ agentRole: 'subagent', stepReason: 'turn_start', sessionMode: 'non_interactive' });
     expect(model.requests().map((request) => request.lane)).toEqual(['subagent', 'compaction', 'main']);
   });
 
@@ -407,6 +475,40 @@ describe('requests', () => {
     expect(request.userTextsSinceReply).toEqual(['next']);
     expect(request.remindersSinceReply).toEqual(['stay focused']);
     expect(request.texts('assistant')).toEqual(['', 'done']);
+    model.verify();
+  });
+
+  it('names the kinds of history items a request carries', async () => {
+    const model = fakeModel();
+    model.script(say('ok'));
+    const twoCalls = [
+      { id: 'c1', type: 'function' as const, function: { name: 'Bash', arguments: '{}' } },
+      { id: 'c2', type: 'function' as const, function: { name: 'Read', arguments: '{}' } },
+    ];
+    await collect(clientOf(model), [
+      { role: 'system', content: 'You are a test.' },
+      { role: 'user', content: 'run it <system-reminder>\nToday is 2030-01-01, stay focused.\n</system-reminder><system-reminder>Context compaction is complete — the summary follows.</system-reminder>' },
+      { role: 'assistant', content: 'Running both.', reasoning_content: 'Both are needed.', tool_calls: twoCalls } as ChatCompletionMessageParam,
+      { role: 'tool', tool_call_id: 'c1', content: [{ type: 'text', text: 'line one' }, { type: 'text', text: 'line two' }] },
+      { role: 'tool', tool_call_id: 'c2', content: '' },
+      { role: 'user', content: [{ type: 'text', text: '<system-reminder>The previous turn was interrupted by the user.</system-reminder>' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] },
+    ]);
+    expect(historyFeatures(model.request(0).view.messages)).toEqual([
+      'assistant: call Bash',
+      'assistant: call Read',
+      'assistant: parallel calls',
+      'assistant: text',
+      'assistant: thinking',
+      'reminder: Context compaction is complete',
+      'reminder: The previous turn was interrupted',
+      'reminder: Today is',
+      'tool result: Bash',
+      'tool result: Bash in several text parts',
+      'tool result: Read',
+      'tool result: Read without text',
+      'user: image',
+      'user: text',
+    ]);
     model.verify();
   });
 

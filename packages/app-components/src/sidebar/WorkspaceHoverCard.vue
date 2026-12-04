@@ -3,7 +3,8 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import { workspaceFolders } from '@moonshot-ai/app-core/client';
-import { Icon } from '@moonshot-ai/app-ui';
+import { nativePath } from '@moonshot-ai/app-core/lib';
+import { Icon, Menu } from '@moonshot-ai/app-ui';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { useHostFailureText } from '../composables/useHostFailureText';
@@ -30,9 +31,9 @@ const hostFailure = computed(() => {
 </script>
 
 <template>
-  <div class="workspace-hover-card" data-workspace-hover-card role="dialog" :aria-label="workspace.name">
+  <Menu class="workspace-hover-card" data-workspace-hover-card role="dialog" :register="false" :aria-label="workspace.name">
     <div class="whc-head">
-      <span class="whc-title">{{ workspace.name }}</span>
+      <span class="hover-card-title">{{ workspace.name }}</span>
     </div>
     <div class="whc-directories">
       <template v-if="remote">
@@ -46,7 +47,7 @@ const hostFailure = computed(() => {
         </div>
         <div v-for="directory in directories" :key="directory.path" class="whc-directory whc-directory--static">
           <Icon name="folder" size="sm" />
-          <span class="whc-path">{{ directory.path }}</span>
+          <span class="whc-path">{{ nativePath(directory.path) }}</span>
         </div>
       </template>
       <template v-else>
@@ -56,17 +57,18 @@ const hostFailure = computed(() => {
           type="button"
           class="whc-directory"
           :disabled="!canOpen"
-          :aria-label="t('sidebar.openDirectoryAria', { path: directory.path })"
+          :aria-label="t('sidebar.openDirectoryAria', { path: nativePath(directory.path) })"
           @click.stop="emit('openDirectory', directory.path)"
         >
           <Icon name="folder" size="sm" />
-          <span class="whc-path">{{ directory.path }}</span>
+          <span class="whc-path">{{ nativePath(directory.path) }}</span>
         </button>
       </template>
     </div>
-  </div>
+  </Menu>
 </template>
 
+<style scoped src="../lib/hover-card.css"></style>
 <style scoped>
 .workspace-hover-card {
   position: fixed;
@@ -74,12 +76,6 @@ const hostFailure = computed(() => {
   z-index: var(--z-dropdown);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: var(--space-1);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-lg);
-  background: var(--color-menu-bg, var(--color-surface-raised));
-  box-shadow: var(--shadow-menu, var(--shadow-sm));
-  backdrop-filter: var(--p-menu-backdrop, blur(20px));
   color: var(--color-text);
   font-family: var(--font-ui);
   user-select: none;
@@ -89,15 +85,6 @@ const hostFailure = computed(() => {
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3) var(--space-1);
-}
-.whc-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text-strong);
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
 }
 .whc-directories { display: grid; gap: 0; }
 .whc-directory {

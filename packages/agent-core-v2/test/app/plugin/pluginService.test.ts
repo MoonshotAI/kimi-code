@@ -15,6 +15,7 @@ import {
 import { createScopedTestHost, stubPair, type ScopedTestHost } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
 import type { MarketplacePluginInstall } from '#/app/plugin/marketplaceService';
 import { IPluginService } from '#/app/plugin/plugin';
@@ -34,12 +35,14 @@ import {
 } from '#/app/telemetry/telemetry';
 import { TelemetryService } from '#/app/telemetry/telemetryService';
 import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
-import { IProviderService, type ProviderConfig } from '#/llm-adapter/provider/provider';
+import { type ProviderConfig } from '#/provider-catalog/provider/provider';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
 
 import { stubLog } from '../../_base/log/stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
+import { stubManagedPolicyService } from '../managedPolicy/stubs';
 import { stubProviderService } from '../provider/stubs';
+import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 vi.mock('#/app/plugin/store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('#/app/plugin/store')>();
@@ -63,7 +66,8 @@ function makeHost(
 ): ScopedTestHost {
   return createScopedTestHost([
     stubPair(IBootstrapService, stubBootstrap(homeDir, env)),
-    stubPair(IProviderService, providers),
+    stubPair(IManagedPolicyService, stubManagedPolicyService()),
+    stubPair(IProviderCatalogService, providers),
     stubPair(IRegionService, {
       _serviceBrand: undefined,
       current: () => ({ region: 'mainland-cn', source: 'default' }),

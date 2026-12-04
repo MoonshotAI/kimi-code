@@ -3,7 +3,7 @@
 
   inputs = {
     # nixos-unstable provides fetchPnpmDeps fetcherVersion 5. The nodejsFor
-    # check below enforces the native SEA build's >= 24.15.0 Node.js floor.
+    # check below enforces the native SEA build's >= 24.16.0 Node.js floor.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   };
 
@@ -28,7 +28,7 @@
           })
         );
 
-      minNodeVersion = "24.15.0";
+      minNodeVersion = "24.16.0";
 
       # Hardcode to Node.js 24.x; fail the evaluation if the pinned nixpkgs
       # does not offer a new enough 24.x.
@@ -93,6 +93,7 @@
         ./apps/vis/web
         ./docs
         ./tests/scenarios
+        ./tests/e2e
       ];
 
       workspaceNames = [
@@ -128,6 +129,7 @@
         "@moonshot-ai/vis-web"
         "kimi-code-docs"
         "@moonshot-ai/scenarios"
+        "@moonshot-ai/e2e"
       ];
     in
     {
@@ -179,7 +181,7 @@
               inherit (finalAttrs) pname version src pnpmWorkspaces;
               inherit pnpm;
               fetcherVersion = 5;
-              hash = "sha256-8yjOJceT3rJWNv+SpHV5gpljMLWcNCcMGoyu3cqhMAk=";
+              hash = "sha256-bwLTDKCVqs1XB0pu8Gs4xRPuyCOPkXgF6yD/EsbEN1M=";
             };
 
             nativeBuildInputs = [
@@ -217,7 +219,7 @@
                     "// runVerifyStep skipped in nix sandbox (sigtool lacks -dv)"
               ''}
               # The SEA blob step (scripts/native/02-sea-blob.mjs) embeds the
-              # Kimi web assets from apps/kimi-code/dist-web. The bundle is not
+              # Kimi web assets from apps/kimi-code/web-dist. The bundle is not
               # committed — build it from the desktop renderer's web variant,
               # then verify it is in place before producing the native
               # executable.

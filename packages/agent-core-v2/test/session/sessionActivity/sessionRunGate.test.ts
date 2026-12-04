@@ -22,6 +22,7 @@ import type { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { SessionLockService } from '#/persistence/backends/node-fs/sessionLockService';
+import { SessionAdmissionService } from '#/app/sessionAdmission/sessionAdmissionService';
 import { SessionRunGateService } from '#/session/sessionActivity/sessionRunGateService';
 import { noopLogger } from '../../wire/stubs';
 
@@ -65,21 +66,25 @@ function activityStub(disposables: DisposableStore) {
 describe('SessionRunGateService', () => {
   let homeDir: string;
   let disposables: DisposableStore;
+  let storage: FileStorageService;
   let log: IAppendLogStore;
   let serviceA: SessionLockService;
   let serviceB: SessionLockService;
   let activity: ReturnType<typeof activityStub>;
+  let admission: SessionAdmissionService;
 
   beforeEach(() => {
     homeDir = mkdtempSync(join(tmpdir(), 'session-run-gate-'));
     disposables = new DisposableStore();
     const ix = disposables.add(new TestInstantiationService());
-    ix.stub(IFileSystemStorageService, new FileStorageService(homeDir));
+    storage = new FileStorageService(homeDir);
+    ix.stub(IFileSystemStorageService, storage);
     ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
     log = ix.get(IAppendLogStore);
     serviceA = new SessionLockService(bootstrapStub(homeDir, 'client_a'), noopLogger);
     serviceB = new SessionLockService(bootstrapStub(homeDir, 'client_b'), noopLogger);
     activity = activityStub(disposables);
+    admission = new SessionAdmissionService();
   });
 
   afterEach(() => {
@@ -105,7 +110,7 @@ describe('SessionRunGateService', () => {
 
   function gate(agents: IAgentLifecycleService = agentsOf('main')): SessionRunGateService {
     return disposables.add(
-      new SessionRunGateService(sessionContextStub, serviceA, log, agents, activity.view),
+      new SessionRunGateService(sessionContextStub, serviceA, log, agents, activity.view, admission),
     );
   }
 
@@ -127,6 +132,26 @@ describe('SessionRunGateService', () => {
       gate().begin();
     }).not.toThrow();
     expect(serviceA.held(SID)).toBe(true);
+    serviceA.release(SID);
+  });
+
+  it('refuses new work while the session is suspended, until the suspension ends', async () => {
+    await readAll();
+    const runGate = gate();
+    const suspension = admission.suspend([SID, SID], 'worktree is being removed');
+    let caught: unknown;
+    try {
+      runGate.begin();
+    } catch (error) {
+      caught = error;
+    }
+    expect(isError2(caught) && caught.code === 'session.busy' && caught.message).toBe('worktree is being removed');
+    expect(serviceA.held(SID)).toBe(false);
+    runGate.acquire().release();
+    suspension.dispose();
+    expect(() => {
+      runGate.begin();
+    }).not.toThrow();
     serviceA.release(SID);
   });
 
@@ -178,6 +203,50 @@ describe('SessionRunGateService', () => {
     expect(serviceA.held(SID)).toBe(false);
   });
 
+  it('throws session.stale while a re-read of externally written bytes is still in progress', async () => {
+    writeExternally(`${JSON.stringify({ type: 'metadata', protocol_version: 1 })}\n`);
+    await readAll();
+    writeExternally(`${JSON.stringify({ type: 'turn.prompt' })}\n`);
+
+    const originalReadStream = storage.readStream.bind(storage);
+    let releaseRead!: () => void;
+    const readGate = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    let markReading!: () => void;
+    const reading = new Promise<void>((resolve) => {
+      markReading = resolve;
+    });
+    storage.readStream = async function* (scope, key, range) {
+      markReading();
+      await readGate;
+      yield* originalReadStream(scope, key, range);
+    };
+
+    try {
+      const rereading = readAll();
+      await reading;
+      let caught: unknown;
+      try {
+        gate().begin();
+      } catch (error) {
+        caught = error;
+      }
+      expect(isError2(caught)).toBe(true);
+      expect((caught as { code: string }).code).toBe('session.stale');
+
+      releaseRead();
+      await rereading;
+      expect(() => {
+        gate().begin();
+      }).not.toThrow();
+      serviceA.release(SID);
+    } finally {
+      storage.readStream = originalReadStream;
+      releaseRead();
+    }
+  });
+
   it('passes after own appends are flushed', async () => {
     await readAll();
     gate().begin();
@@ -213,6 +282,30 @@ describe('SessionRunGateService', () => {
     lease?.release();
     expect(serviceA.held(SID)).toBe(true);
     serviceA.release(SID);
+    expect(serviceA.held(SID)).toBe(false);
+  });
+
+  it('keeps an occupied-opened gate read-only and throws session.stale once the lock frees', async () => {
+    await readAll();
+    serviceB.hold(SID);
+    const runGate = gate();
+
+    expect(runGate.tryAcquire()).toBeUndefined();
+    expect(serviceA.held(SID)).toBe(false);
+    expect(() => runGate.begin()).toThrow(expect.objectContaining({ code: 'session.occupied' }));
+
+    serviceB.release(SID);
+    expect(runGate.tryAcquire()).toBeUndefined();
+    expect(serviceA.held(SID)).toBe(false);
+
+    let caught: unknown;
+    try {
+      runGate.begin();
+    } catch (error) {
+      caught = error;
+    }
+    expect(isError2(caught)).toBe(true);
+    expect((caught as { code: string }).code).toBe('session.stale');
     expect(serviceA.held(SID)).toBe(false);
   });
 

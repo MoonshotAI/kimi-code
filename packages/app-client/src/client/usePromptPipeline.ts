@@ -1,12 +1,31 @@
+import { getClientApi } from './api';
 import { toRaw, type ComputedRef } from 'vue';
-import { isDaemonApiError, isSessionOccupiedError } from '@moonshot-ai/app-core/api';
-import type { AppMessage, AppMessageContent, AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
-import { markSwarmPending, markThinkingPending, markTowerPending, skillIdentity, defaultSkillPath } from '@moonshot-ai/app-core/lib';
+import { isDaemonApiError, isSessionOccupiedError, WORKTREE_UNSUPPORTED_CODE } from '@moonshot-ai/app-core/api';
+import type {
+  AppMessage,
+  AppMessageContent,
+  AppSession,
+  AppWorkspace,
+  AppWorktreeHeldPrompt,
+  SessionWorktreeAction,
+  SessionWorktreeRetryInput,
+} from '@moonshot-ai/app-core/api';
+import {
+  defaultSkillPath,
+  isSessionWorktreeSettingUp,
+  markSwarmPending,
+  markThinkingPending,
+  markTowerPending,
+  sessionWorktreeBlocksSend,
+  sessionWorktreeHoldsPrompts,
+  skillIdentity,
+} from '@moonshot-ai/app-core/lib';
 import type { SessionUrlMode } from '@moonshot-ai/app-core/lib';
 import { offsetAttachmentLinkIndices } from '@moonshot-ai/app-composer/model';
-import { buildPromptContent, buildPromptMetadata } from '../lib/browserReferenceSubmission';
+import { buildPromptContent, buildPromptMetadata, promptFromSentContent } from '../lib/browserReferenceSubmission';
 import { prepareMergedPromptSnapshots } from '../lib/composerMessageSnapshot';
-import { consumeSessionIntent, getKimiWebApi, t, type SessionCreatedSource } from './deps';
+import { hasUnresolvedSessionReferences, resolveSessionReferences } from '../lib/sessionReferences';
+import { t } from './deps';
 import { markDraftPromotion } from './draftPromotion';
 import { newPromptId } from './promptId';
 import { createSendFailureNotifier, PromptFailedError } from './sendFailure';
@@ -14,17 +33,20 @@ import { retryWhileOccupied } from './sessionOccupancy';
 import { sideChatDrafts } from './sideChatDrafts';
 import { submitWithNetworkRetry } from './submitRetry';
 import type { ChatGateVerdict } from '../lib/chatGate';
-import { track } from '../contracts';
+import { consumeSessionIntent, track, type SessionCreatedSource } from '../contracts';
+import { useNewSessionEnvironment } from '../composables/useNewSessionEnvironment';
 import { modeStore } from '../stores/mode';
 import { modelsStore } from '../stores/models';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
 import { permissionsStore } from '../stores/permissions';
 import { chainSteer, isCurrentSteerChain, promptStore } from '../stores/prompt';
 import { sessionListStore } from '../stores/sessionList';
+import { sessionRatingStore } from '../stores/sessionRating';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionsStore } from '../stores/sessions';
 import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
+import { useWarningActions } from '../composables/useWarningActions';
 import type { UseModelProviderState, PersistSessionProfilePatch } from './useModelProviderState';
 import type { UseSideChat, SideChatTarget } from './useSideChat';
 import type { ActivityState } from '@moonshot-ai/app-core/client/types';
@@ -41,6 +63,7 @@ const MAX_QUEUE_FLUSH_FAILURES = 3;
 const COMPACT_RETRY_DELAY_MS = 1000;
 const PROMPT_NOT_FOUND_CODE = 40402;
 const WORKSPACE_NOT_FOUND_CODE = 40410;
+const VALIDATION_FAILED_CODE = 40001;
 
 export interface PromptPipelineDeps {
   sideChat: UseSideChat;
@@ -59,6 +82,7 @@ export interface PromptPipelineDeps {
   isCompacting?: (sessionId: string) => boolean;
   isMainWaitForWaiting?: (sessionId: string) => boolean;
   promptIdToAbort?: (sessionId: string) => string | undefined;
+  lastAgentTurnId?: (sessionId: string) => string | undefined;
   selectSession: (
     sessionId: string,
     opts?: {
@@ -84,14 +108,175 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     isCompacting,
     isMainWaitForWaiting,
     promptIdToAbort,
+    lastAgentTurnId,
     selectSession,
     upsertSessionSorted,
   } = deps;
+  const { pushOperationFailure } = useWarningActions();
   const pushSendFailure = createSendFailureNotifier({
-    pushOperationFailure: warningsStore().pushOperationFailure,
+    pushOperationFailure,
     mapSendAuthFailure,
   });
   const pendingSubmitBySession = new Map<string, { promise: Promise<void>; resolve: () => void }>();
+  const importedHeldFailures = new Set<string>();
+  const sentToWorktreeHold = new Map<string, { promptId: string; prompt: PromptEnvelope }>();
+  const worktreeWaitersBySession = new Map<string, Array<(ready: boolean) => void>>();
+
+  function sessionOf(sid: string): AppSession | undefined {
+    return sessionsStore().sessions.find((session) => session.id === sid);
+  }
+
+  function worktreeHoldsPrompts(sid: string): boolean {
+    return sessionWorktreeHoldsPrompts(sessionOf(sid));
+  }
+
+  function worktreeBlocksSend(sid: string): boolean {
+    return sessionWorktreeBlocksSend(sessionOf(sid));
+  }
+
+  function pendingHeldPrompt(sid: string): AppWorktreeHeldPrompt | undefined {
+    const held = sessionOf(sid)?.worktree?.heldPrompt;
+    return held?.failure === undefined ? held : undefined;
+  }
+
+  function worktreeGated(sid: string): boolean {
+    return worktreeHoldsPrompts(sid) || worktreeBlocksSend(sid) || pendingHeldPrompt(sid) !== undefined;
+  }
+
+  function takeOptimisticMessage(sid: string, promptId: string): AppMessage | undefined {
+    const message = (promptStore().optimisticMessagesBySession[sid] ?? []).find(
+      (candidate) => candidate.metadata?.['kimiWeb.promptId'] === promptId,
+    );
+    if (message !== undefined) promptStore().removeOptimisticMessage(sid, message.id);
+    return message;
+  }
+
+  function heldPromptSnapshot(held: AppWorktreeHeldPrompt): PromptEnvelope['snapshot'] {
+    return held.metadata?.['kimi_code_composer'] as PromptEnvelope['snapshot'];
+  }
+
+  function heldPromptMessage(sid: string, held: AppWorktreeHeldPrompt): AppMessage {
+    const snapshot = heldPromptSnapshot(held);
+    const metadata = {
+      'kimiWeb.promptId': held.promptId,
+      ...(snapshot === undefined ? {} : { 'kimiWeb.composerSnapshot': snapshot }),
+    };
+    if (held.kind === 'prompt') return buildOptimisticUserMessage(sid, nextOptimisticMsgId(), held.content, held.skills ?? [], metadata);
+    const skill = held.skill ?? { name: '' };
+    return buildOptimisticUserMessage(
+      sid,
+      nextOptimisticMsgId(),
+      [{ type: 'text', text: `/${skill.name}${skill.args ? ` ${skill.args}` : ''}` }, ...held.content],
+      [],
+      {
+        ...metadata,
+        origin: { kind: 'skill_activation', trigger: 'user-slash', skillName: skill.name, skillPath: skill.path, skillArgs: skill.args },
+      },
+    );
+  }
+
+  function showHeldPrompt(sid: string, held: AppWorktreeHeldPrompt): void {
+    const shown = promptStore().heldFirstPromptBySession[sid];
+    if (shown?.metadata?.['kimiWeb.promptId'] === held.promptId) return;
+    promptStore().holdFirstPrompt(sid, takeOptimisticMessage(sid, held.promptId) ?? heldPromptMessage(sid, held));
+  }
+
+  function heldPromptEnvelope(sid: string, held: AppWorktreeHeldPrompt): PromptEnvelope {
+    const sent = sentToWorktreeHold.get(sid);
+    if (sent?.promptId === held.promptId) return sent.prompt;
+    const snapshot = heldPromptSnapshot(held);
+    const restored = promptFromSentContent(held.content, sid, snapshot);
+    const attachments = restored.attachments;
+    if (held.kind === 'skill' && held.skill !== undefined) {
+      const { name, path, args } = held.skill;
+      return {
+        text: `/${name}${args ? ` ${args}` : ''}`,
+        snapshot,
+        attachments,
+        skills: [{ name, ...(path === undefined ? {} : { path }), ...(args === undefined ? {} : { args }) }],
+      };
+    }
+    return { text: restored.text, snapshot, attachments, skills: held.skills ?? [] };
+  }
+
+  function importFailedHeldPrompt(sid: string, held: AppWorktreeHeldPrompt): void {
+    const key = `${sid}\n${held.promptId}`;
+    if (importedHeldFailures.has(key)) return;
+    importedHeldFailures.add(key);
+    takeOptimisticMessage(sid, held.promptId);
+    const failure = new Error(held.failure?.msg ?? '');
+    if (!(promptStore().queuedBySession[sid] ?? []).some((entry) => entry.id === held.promptId)) {
+      promptStore().restoreQueueEntry(sid, { ...heldPromptEnvelope(sid, held), enqueuedAt: Date.now(), id: held.promptId });
+      promptStore().noteQueueFlushFailure(sid, held.promptId, MAX_QUEUE_FLUSH_FAILURES);
+    }
+    pushSendFailure('sendPrompt', failure, sid);
+  }
+
+  function settleWorktreeWaiters(sid: string, ready: boolean): void {
+    const waiters = worktreeWaitersBySession.get(sid);
+    worktreeWaitersBySession.delete(sid);
+    for (const resolve of waiters ?? []) resolve(ready);
+  }
+
+  function whenWorktreeSettles(sid: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      worktreeWaitersBySession.set(sid, [...(worktreeWaitersBySession.get(sid) ?? []), resolve]);
+    });
+  }
+
+  function syncWorktreeHold(sid: string): void {
+    const session = sessionOf(sid);
+    if (session === undefined) {
+      sentToWorktreeHold.delete(sid);
+      promptStore().releaseHeldFirstPrompt(sid);
+      settleWorktreeWaiters(sid, false);
+      return;
+    }
+    const held = session.worktree?.heldPrompt;
+    if (held !== undefined && held.failure === undefined) {
+      showHeldPrompt(sid, held);
+      return;
+    }
+    const shown = promptStore().releaseHeldFirstPrompt(sid);
+    if (held !== undefined) importFailedHeldPrompt(sid, held);
+    else if (shown !== undefined && !worktreeHoldsPrompts(sid)) promptStore().addOptimisticMessage(sid, shown);
+    sentToWorktreeHold.delete(sid);
+    if (worktreeHoldsPrompts(sid) || worktreeBlocksSend(sid)) return;
+    if (held === undefined) resumeQueueIfIdle(sid);
+    settleWorktreeWaiters(sid, true);
+  }
+
+  async function activateSkill(
+    ...[skillName, args, attachments, sessionId, opts]: Parameters<UseModelProviderState['activateSkill']>
+  ): Promise<boolean> {
+    const sid = sessionId ?? sessionsStore().activeSessionId;
+    if (sid !== undefined && worktreeBlocksSend(sid)) return false;
+    if (sid !== undefined && worktreeGated(sid) && !(await whenWorktreeSettles(sid))) return false;
+    return modelProvider.activateSkill(skillName, args, attachments, sid, opts);
+  }
+
+  function applyWorktreeSession(session: AppSession): void {
+    sessionsStore().updateSession(session.id, (current) => ({
+      ...current,
+      cwd: session.cwd,
+      worktree: session.worktree,
+    }));
+    syncWorktreeHold(session.id);
+  }
+
+  async function runSessionWorktreeAction(
+    sid: string,
+    action: SessionWorktreeAction,
+    input?: SessionWorktreeRetryInput,
+  ): Promise<boolean> {
+    try {
+      applyWorktreeSession(await getClientApi().sessionWorktreeAction(sid, action, input));
+      return true;
+    } catch (err) {
+      pushOperationFailure('sessionWorktree', err, { sessionId: sid });
+      return false;
+    }
+  }
 
   function createPromptEnvelope(input: PromptEnvelopeContent): PromptEnvelope {
     return {
@@ -119,21 +304,36 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
   async function createSessionInWorkspace(
     ws: AppWorkspace,
     model: string | undefined,
+    opts?: { local?: boolean },
   ): Promise<{ session: AppSession; workspaceId: string | undefined }> {
-    const api = getKimiWebApi();
-    const request = { cwd: ws.root, model };
+    const api = getClientApi();
+    const worktree = opts?.local === true ? undefined : useNewSessionEnvironment().worktreeRequest(ws.id);
+    const request = worktree === undefined ? { cwd: ws.root, model } : { cwd: ws.root, model, worktree };
     const workspaceId = ws.id === ws.root ? undefined : ws.id;
+    const rootIsListed = workspacesStore().workspaces.some((w) => w.id === ws.id);
+    const cwd = workspaceId === undefined || rootIsListed ? ws.root : undefined;
     let session: AppSession;
     try {
-      session = await api.createSession({ ...request, workspaceId });
+      try {
+        session = await api.createSession({ ...request, cwd, workspaceId });
+      } catch (err) {
+        if (!isDaemonApiError(err) || err.code !== WORKSPACE_NOT_FOUND_CODE) throw err;
+        session = await api.createSession({ ...request, workspaceId: undefined });
+      }
     } catch (err) {
-      if (!isDaemonApiError(err) || err.code !== WORKSPACE_NOT_FOUND_CODE) throw err;
-      session = await api.createSession({ ...request, workspaceId: undefined });
+      if (
+        worktree !== undefined &&
+        isDaemonApiError(err) &&
+        (err.code === VALIDATION_FAILED_CODE || err.code === WORKTREE_UNSUPPORTED_CODE)
+      ) {
+        void useNewSessionEnvironment().refreshBranches(ws.id);
+      }
+      throw err;
     }
     return { session, workspaceId: session.workspaceId };
   }
 
-  async function createDraftSession(workspaceId: string): Promise<string | null> {
+  async function createDraftSession(workspaceId: string, opts?: { local?: boolean }): Promise<string | null> {
     const ws = workspacesStore().mergedWorkspaces.find((w) => w.id === workspaceId);
     if (!ws) return null;
     const sessionSource = consumeSessionIntent('sidebar');
@@ -141,12 +341,19 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const draftThinkingExplicit = modeStore().draftThinkingExplicit;
     const draftPermission = permissionsStore().forDraftPrompt();
     const draftPick = modelsStore().resolveSendModel(null, { includeDraft: true }) ?? undefined;
-    const { session, workspaceId: workspaceIdForCreate } =
-      await createSessionInWorkspace(ws, draftPick);
+    const { session: createdSession, workspaceId: workspaceIdForCreate } =
+      await createSessionInWorkspace(ws, draftPick, opts);
+    const known = sessionOf(createdSession.id);
+    const session =
+      known?.worktree !== undefined &&
+      !sessionWorktreeHoldsPrompts(known) &&
+      sessionWorktreeHoldsPrompts(createdSession)
+        ? { ...createdSession, cwd: known.cwd, worktree: known.worktree }
+        : createdSession;
     modelsStore().setDraftModel(null);
     const sid = session.id;
     sessionListStore().notePoolInsert(sid);
-    upsertSessionSorted(session);
+    upsertSessionSorted(session.model === '' && draftPick !== undefined ? { ...session, model: draftPick } : session);
     const draftThinkingWrite = draftThinkingExplicit ? draftThinking : undefined;
     if (draftThinkingWrite !== undefined) {
       modeStore().thinkingBySession = { ...modeStore().thinkingBySession, [sid]: draftThinkingWrite };
@@ -155,7 +362,13 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     markDraftPromotion({ workspaceId, sessionId: sid });
     modeStore().draftThinkingExplicit = false;
     workspacesStore().selectWorkspace(session.workspaceId ?? workspaceIdForCreate ?? workspaceId);
-    track('session_created', { kind: 'new', source: sessionSource });
+    const isWorktree = session.worktree !== undefined && session.worktree.setup.status !== 'local';
+    track('session_created', {
+      kind: 'new',
+      source: sessionSource,
+      is_worktree: isWorktree,
+      ...(isWorktree ? { worktree_origin: 'product' } : {}),
+    });
     await selectSession(session.id, {
       skipTrack: true,
       skipStatusRefresh: true,
@@ -214,10 +427,10 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       const sid = await createDraftSession(workspaceId);
       if (!sid) return { sessionId: null, promptRejected: false };
       createdId = sid;
-      const outcome = await submitPromptInternal(sid, prompt);
+      const outcome = await submitPromptInternal(sid, prompt, { throughWorktreeHold: true });
       return { sessionId: sid, promptRejected: outcome === 'rejected' };
     } catch (err) {
-      warningsStore().pushOperationFailure('startSessionAndSendPrompt', err);
+      pushOperationFailure('startSessionAndSendPrompt', err);
       return { sessionId: createdId, promptRejected: false };
     } finally {
       promptStore().endStartingFirstPrompt(workspaceId);
@@ -242,7 +455,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       const activated = await modelProvider.activateSkill(skillName, args, attachments, sid, { snapshot: savedSnapshot, skillPath });
       return { sessionId: sid, activated };
     } catch (err) {
-      warningsStore().pushOperationFailure('startSessionAndActivateSkill', err);
+      pushOperationFailure('startSessionAndActivateSkill', err);
       return { sessionId: createdId, activated: false };
     } finally {
       promptStore().endStartingFirstPrompt(workspaceId);
@@ -257,7 +470,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     if (!promptStore().tryBeginStartingFirstPrompt(workspaceId)) return null;
     let createdId: string | null = null;
     try {
-      const sid = await createDraftSession(workspaceId);
+      const sid = await createDraftSession(workspaceId, { local: true });
       if (!sid) return null;
       createdId = sid;
       const result = await sideChat.openSideChatOn(sid, prompt);
@@ -266,7 +479,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       }
       return { sessionId: sid, target: result.target, sent: result.sent };
     } catch (err) {
-      warningsStore().pushOperationFailure('startSessionAndOpenSideChat', err);
+      pushOperationFailure('startSessionAndOpenSideChat', err);
       return createdId ? { sessionId: createdId, target: null, sent: false } : null;
     } finally {
       promptStore().endStartingFirstPrompt(workspaceId);
@@ -314,6 +527,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
   function mainBusy(sid: string): boolean {
     return (
       promptStore().inFlightBySession[sid] === true ||
+      promptStore().isContinueTurnStarting(sid) ||
       isMainTurnRunning?.(sid) === true ||
       hasUnechoedPrompt?.(sid) === true
     );
@@ -328,11 +542,22 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     return deps.whenSessionProfileSettled(sid);
   }
 
-  async function submitPromptInternal(
-    sid: string,
-    prompt: PromptEnvelope,
-    opts?: { recoverConflicts?: boolean },
-  ): Promise<'ok' | 'rejected'> {
+  async function commitArmedPlanMode(sid: string): Promise<boolean> {
+    if (!(modeStore().planArmedBySession[sid] ?? false)) return true;
+    modeStore().planArmedBySession = { ...modeStore().planArmedBySession, [sid]: false };
+    modeStore().savePlanModeToStorage();
+    if (modeStore().planModeBySession[sid] ?? false) return true;
+    if (!(await persistSessionProfile({ planMode: true, towerMode: false }, sid))) return false;
+    modeStore().planModeBySession = { ...modeStore().planModeBySession, [sid]: true };
+    modeStore().towerModeBySession = { ...modeStore().towerModeBySession, [sid]: false };
+    modeStore().saveTowerModeToStorage();
+    return true;
+  }
+
+  function beginSubmitFlight(sid: string): {
+    sessionGenAtEntry: number;
+    endFlight: () => void;
+  } {
     let resolveSubmitReady!: () => void;
     const submitReady = {
       promise: new Promise<void>((resolve) => {
@@ -341,15 +566,34 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       resolve: () => resolveSubmitReady(),
     };
     pendingSubmitBySession.set(sid, submitReady);
-    const { text, skills } = prompt;
     const sessionGenAtEntry = permissionsStore().sessionTeardownGenFor(sid);
     permissionsStore().noteSubmitPrepStart(sid);
     promptStore().setInFlight(sid, true);
+    return {
+      sessionGenAtEntry,
+      endFlight: () => {
+        submitReady.resolve();
+        if (pendingSubmitBySession.get(sid) === submitReady) pendingSubmitBySession.delete(sid);
+        promptStore().setInFlight(sid, false);
+        permissionsStore().noteSubmitPrepEnd(sid);
+      },
+    };
+  }
+
+  async function submitPromptInternal(
+    sid: string,
+    prompt: PromptEnvelope,
+    opts?: { recoverConflicts?: boolean; throughWorktreeHold?: boolean },
+  ): Promise<'ok' | 'rejected'> {
+    if (opts?.throughWorktreeHold === true ? worktreeBlocksSend(sid) : worktreeGated(sid)) return 'rejected';
+    const { sessionGenAtEntry, endFlight } = beginSubmitFlight(sid);
+    const { text, skills } = prompt;
     const tempId = nextOptimisticMsgId();
     const promptId = newPromptId();
     let outcome: 'ok' | 'rejected' | null = null;
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
+      if (hasUnresolvedSessionReferences(text)) await resolveSessionReferences(text);
       const content = buildPromptContent(prompt);
       if (content.length === 0) return 'rejected';
 
@@ -358,20 +602,15 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
         ...(prompt.snapshot === undefined ? {} : { 'kimiWeb.composerSnapshot': prompt.snapshot }),
       }));
 
-      if (modeStore().planArmedBySession[sid] ?? false) {
-        modeStore().planArmedBySession = { ...modeStore().planArmedBySession, [sid]: false };
-        modeStore().savePlanModeToStorage();
-        if (!(modeStore().planModeBySession[sid] ?? false)) {
-          if (!(await persistSessionProfile({ planMode: true, towerMode: false }, sid))) return rollBackSubmit(sid, tempId);
-          modeStore().planModeBySession = { ...modeStore().planModeBySession, [sid]: true };
+      if (!(await commitArmedPlanMode(sid))) return rollBackSubmit(sid, tempId);
+
+      if ((modeStore().goalModeBySession[sid] ?? false) && text) {
+        if (!(await persistSessionProfile({ goalObjective: text.trim(), planMode: false, towerMode: false }, sid))) return rollBackSubmit(sid, tempId);
+        modeStore().planModeBySession = { ...modeStore().planModeBySession, [sid]: false };
+        if (modeStore().towerModeBySession[sid]) {
           modeStore().towerModeBySession = { ...modeStore().towerModeBySession, [sid]: false };
           modeStore().saveTowerModeToStorage();
         }
-      }
-
-      if ((modeStore().goalModeBySession[sid] ?? false) && text) {
-        if (!(await persistSessionProfile({ goalObjective: text.trim(), planMode: false }, sid))) return rollBackSubmit(sid, tempId);
-        modeStore().planModeBySession = { ...modeStore().planModeBySession, [sid]: false };
         modeStore().goalModeBySession = { ...modeStore().goalModeBySession, [sid]: false };
         modeStore().saveGoalModeToStorage();
       }
@@ -393,6 +632,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
         : await attempt();
       if (result === null) return rollBackSubmit(sid, tempId);
       if (result.status === 'failed') throw new PromptFailedError(promptId);
+      if (opts?.throughWorktreeHold === true) sentToWorktreeHold.set(sid, { promptId, prompt });
 
       outcome = 'ok';
       return outcome;
@@ -402,16 +642,20 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       if (!dismissedOccupied) pushSendFailure('sendPrompt', err, sid);
       return outcome;
     } finally {
-      submitReady.resolve();
-      if (pendingSubmitBySession.get(sid) === submitReady) pendingSubmitBySession.delete(sid);
-      promptStore().setInFlight(sid, false);
-      permissionsStore().noteSubmitPrepEnd(sid);
+      endFlight();
       if (outcome === 'ok') resumeQueueIfIdle(sid);
     }
   }
 
   function promptBacklog(sid: string): 'busy' | 'lined-up' | 'clear' {
-    if (activity.value !== 'idle' || promptStore().inFlightBySession[sid]) return 'busy';
+    if (
+      activity.value !== 'idle' ||
+      promptStore().inFlightBySession[sid] ||
+      promptStore().isContinueTurnStarting(sid) ||
+      worktreeGated(sid)
+    ) {
+      return 'busy';
+    }
     if (
       promptStore().isCompactFlushHeld(sid) ||
       isCompacting?.(sid) === true ||
@@ -438,7 +682,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
 
   function wouldSteerPrompt(sid?: string): boolean {
     const target = sid ?? sessionsStore().activeSessionId;
-    if (target === undefined) return false;
+    if (target === undefined || worktreeGated(target)) return false;
     return promptBacklog(target) !== 'clear' && steersIntoRunningTurn(target);
   }
 
@@ -449,6 +693,12 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
   ): Promise<'ok' | 'rejected' | 'queued'> {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return 'rejected';
+
+    if (worktreeBlocksSend(sid)) return 'rejected';
+    if (worktreeGated(sid)) {
+      enqueue(prompt, editText);
+      return 'queued';
+    }
 
     const backlog = promptBacklog(sid);
     if (backlog !== 'clear') {
@@ -489,6 +739,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       if (!mainBusy(sid) && isMainWaitForWaiting?.(sid) !== true) {
         return await submitPromptInternal(sid, prompt);
       }
+      if (hasUnresolvedSessionReferences(prompt.text)) await resolveSessionReferences(prompt.text);
 
       const content = buildPromptContent(prompt);
       const tempId = nextOptimisticMsgId();
@@ -505,7 +756,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       permissionsStore().noteSubmitPrepStart(sid);
       let steerOutcome: 'ok' | 'rejected' | null = null;
       try {
-        const api = getKimiWebApi();
+        const api = getClientApi();
         if (
           !(await settleSessionSettings(sid)) ||
           permissionsStore().sessionTeardownGenFor(sid) !== sessionGenAtEntry
@@ -688,13 +939,13 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
 
   async function uploadImage(file: Blob, name?: string, onProgress?: (loaded: number, total: number) => void, signal?: AbortSignal): Promise<{ fileId: string; name: string; mediaType: string } | null> {
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       const hostId = workspacesStore().visibleWorkspace?.hostId;
       const result = await api.uploadFile({ file, name, hostId, onProgress, signal });
       return { fileId: result.id, name: result.name, mediaType: result.mediaType };
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return null;
-      warningsStore().pushOperationFailure('uploadImage', err);
+      pushOperationFailure('uploadImage', err);
       return null;
     }
   }
@@ -709,6 +960,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
   }
 
   function flushQueueHead(sid: string): void {
+    if (worktreeGated(sid)) return;
     if (promptStore().isSteerInFlight(sid)) return;
     if (promptStore().isCompactFlushHeld(sid)) return;
     const next = (promptStore().queuedBySession[sid] ?? [])[0];
@@ -751,16 +1003,18 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     }
     promptStore().dropQueueHead(sid);
     promptStore().holdCompactFlush(sid);
-    void getKimiWebApi()
+    promptStore().beginCompactStart(sid);
+    void getClientApi()
       .compactSession(sid, item.instruction)
       .then(
-        () => undefined,
+        () => promptStore().holdCompactStartGrace(sid),
         (err) => {
+          promptStore().settleCompactStart(sid);
           if (!promptStore().releaseCompactFlush(sid)) return;
           const retries = (item.compactRetries ?? 0) + 1;
           if (retries >= MAX_QUEUE_FLUSH_FAILURES) {
             modelSwitchConfirmStore().noteCompactionSettled(sid, 'request-failed');
-            warningsStore().pushOperationFailure('compact', err, { sessionId: sid });
+            pushOperationFailure('compact', err, { sessionId: sid });
             flushQueueHead(sid);
             return;
           }
@@ -793,8 +1047,9 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
   async function abortCurrentPrompt(): Promise<boolean> {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return false;
+    if (isSessionWorktreeSettingUp(sessionOf(sid))) return runSessionWorktreeAction(sid, 'cancel');
     const promptId = promptIdToAbort?.(sid);
-    const api = getKimiWebApi();
+    const api = getClientApi();
 
     if (promptId !== undefined) {
       try {
@@ -805,7 +1060,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
         return true;
       } catch (err) {
         if (!isDaemonApiError(err) || err.code !== PROMPT_NOT_FOUND_CODE) {
-          warningsStore().pushOperationFailure('abortCurrentPrompt', err, { sessionId: sid });
+          pushOperationFailure('abortCurrentPrompt', err, { sessionId: sid });
         }
         return false;
       }
@@ -816,8 +1071,37 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       const result = await api.cancelSession(sid);
       return result.cancelled === true;
     } catch (err) {
-      warningsStore().pushOperationFailure('abortCurrentPrompt', err, { sessionId: sid });
+      pushOperationFailure('abortCurrentPrompt', err, { sessionId: sid });
       return false;
+    }
+  }
+
+  async function continueSession(targetSid?: string): Promise<'ok' | 'rejected' | 'noop'> {
+    const sid = targetSid ?? sessionsStore().activeSessionId;
+    if (!sid || mainBusy(sid) || promptBacklog(sid) !== 'clear') return 'noop';
+    const { sessionGenAtEntry, endFlight } = beginSubmitFlight(sid);
+    const turnIdBefore = lastAgentTurnId?.(sid);
+    sessionRatingStore().endSession(sid);
+    let outcome: 'ok' | 'rejected' = 'rejected';
+    try {
+      if (!(await commitArmedPlanMode(sid)) || !(await settleSessionSettings(sid))) return 'rejected';
+      const api = getClientApi();
+      const result = await retryWhileOccupied(sid, async () => {
+        if (permissionsStore().sessionTeardownGenFor(sid) !== sessionGenAtEntry) return null;
+        return api.continueSession(sid);
+      });
+      if (result === null) return 'rejected';
+      outcome = 'ok';
+      if (isMainTurnRunning?.(sid) !== true && lastAgentTurnId?.(sid) === turnIdBefore) {
+        promptStore().beginContinueTurnStart(sid);
+      }
+      return 'ok';
+    } catch (err) {
+      if (!isSessionOccupiedError(err)) pushSendFailure('continueSession', err, sid);
+      return 'rejected';
+    } finally {
+      endFlight();
+      if (outcome === 'ok' && !promptStore().isContinueTurnStarting(sid)) resumeQueueIfIdle(sid);
     }
   }
 
@@ -862,8 +1146,12 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     resumeAfterCompaction,
     resumeAfterExhaustedHeadChanged,
     abortCurrentPrompt,
+    continueSession,
     unqueue,
     reorderQueue,
+    syncWorktreeHold,
+    runSessionWorktreeAction,
+    activateSkill,
   };
 }
 

@@ -6,33 +6,24 @@ const specFiles = readdirSync(fileURLToPath(new URL('.', import.meta.url))).filt
 const specsWithPrefix = (...prefixes: string[]) =>
   specFiles.filter(file => prefixes.some(prefix => file.startsWith(prefix)));
 
-const smokeSpecs = ['core-turn.spec.ts'];
-const sessionApiGateSpecs = ['approval-permission-modes.spec.ts'];
+const journeySpecs = ['**/desktop/e2e/*.spec.ts', '**/desktop/test/e2e/**/*.spec.ts'];
 const approvalsStateSpecs = [
   'approval-plan-review.spec.ts',
-  'approval-batch-and-questions.spec.ts',
-  'approval-decisions.spec.ts',
   'agents-tasks-todos.spec.ts',
   'agents-goal.spec.ts',
-  'composer-drafts-models.spec.ts',
-  'lifecycle-quit.spec.ts',
   'lifecycle-connection.spec.ts',
 ];
 const turnEngineGateSpecs = ['lifecycle-model-errors.spec.ts'];
 const turnsTranscriptSpecs = [
   ...specsWithPrefix('transcript-', 'turn-'),
   'bash-background.spec.ts',
-  'bash-tool-card.spec.ts',
   'agents-subagents.spec.ts',
   'agents-side-chat-compaction.spec.ts',
   'composer-writing.spec.ts',
   'files-turn-changes.spec.ts',
-  'selection-comment.spec.ts',
 ];
 
 const tieredSpecs = [
-  ...smokeSpecs,
-  ...sessionApiGateSpecs,
   ...approvalsStateSpecs,
   ...turnEngineGateSpecs,
   ...turnsTranscriptSpecs,
@@ -53,14 +44,12 @@ export default defineConfig({
   timeout: process.platform === 'win32' ? 240_000 : 120_000,
   expect: { timeout: 15_000 },
   reporter: process.env['CI']
-    ? [['list'], ['html', { outputFolder: '../playwright-report', open: 'never' }]]
+    ? [['list'], ['html', { outputFolder: fileURLToPath(new URL('../playwright-report', import.meta.url)), open: 'never' }]]
     : [['list']],
   projects: [
-    { name: 'smoke', testMatch: smokeSpecs, retries: 1 },
-    { name: 'gate-session-api', testMatch: sessionApiGateSpecs, retries: 1, dependencies: ['smoke'] },
-    { name: 'approvals-state', testMatch: approvalsStateSpecs, dependencies: ['gate-session-api'] },
-    { name: 'gate-turn-engine', testMatch: turnEngineGateSpecs, retries: 1, dependencies: ['smoke'] },
-    { name: 'turns-transcript', testMatch: turnsTranscriptSpecs, dependencies: ['gate-turn-engine'] },
-    { name: 'app-shell', testMatch: '*.spec.ts', testIgnore: tieredSpecs, dependencies: ['smoke'] },
+    { name: 'approvals-state', testMatch: approvalsStateSpecs },
+    { name: 'gate-turn-engine', testMatch: turnEngineGateSpecs, retries: 1 },
+    { name: 'turns-transcript', testMatch: turnsTranscriptSpecs },
+    { name: 'app-shell', testDir: '..', testMatch: journeySpecs, testIgnore: tieredSpecs.map(file => `**/desktop/e2e/${file}`) },
   ],
 });

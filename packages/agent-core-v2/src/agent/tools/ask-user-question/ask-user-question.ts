@@ -79,13 +79,13 @@ export const AskUserQuestionInputSchemaWithBackground = AskUserQuestionInputBase
       'Set true to ask in the background and return immediately with a background task_id; you are notified automatically when the user answers — do not poll with TaskOutput while the question is pending.',
     ),
 }).refine((data) => questionUniquenessError(data.questions) === null, {
-  message: QUESTION_UNIQUENESS_MESSAGE,
+  error: QUESTION_UNIQUENESS_MESSAGE,
 });
 
 export const AskUserQuestionInputSchema: z.ZodType<AskUserQuestionInput> =
   AskUserQuestionInputBaseSchema.refine(
     (data) => questionUniquenessError(data.questions) === null,
-    { message: QUESTION_UNIQUENESS_MESSAGE },
+    { error: QUESTION_UNIQUENESS_MESSAGE },
   );
 
 export interface IAskUserQuestionTool extends AgentTool<AskUserQuestionInput> {

@@ -1,6 +1,6 @@
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { ToolDescription } from '@moonshot-ai/core/llm/message';
-import { isMcpToolName, type ToolInfo } from '#/tool/toolContract';
+import { isMcpToolName } from '#/tool/toolContract';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 
 import { SELECT_TOOLS_TOOL_NAME, type ToolSelectAnnouncementDisclosure } from './toolSelect';
@@ -19,6 +19,10 @@ export function isLoadableToolsAnnouncement(message: ContextMessage): boolean {
   const origin = message.origin ?? (message.attributes?.origin as ContextMessage['origin']);
   if (origin?.kind === 'injection') return origin.variant === LOADABLE_TOOLS_VARIANT;
   return origin?.kind === 'system_trigger' && origin.name === LOADABLE_TOOLS_VARIANT;
+}
+
+export function isLoadableToolsSnapshotAnnouncement(message: ContextMessage): boolean {
+  return isLoadableToolsAnnouncement(message) && announcementDisclosure(message)?.kind === 'snapshot';
 }
 
 export function isToolSelectAnnouncementDisclosure(
@@ -75,7 +79,6 @@ export function shapeUnsupportedDynamicToolContext(
       ];
       if (message.role === 'system') {
         const { tools: _tools, ...rest } = message;
-        void _tools;
         out.push({ ...rest, content });
       } else {
         out.push({ ...message, content });
@@ -84,7 +87,6 @@ export function shapeUnsupportedDynamicToolContext(
     }
     if (isDynamicToolSchemaMessage(message)) {
       const { tools: _tools, ...rest } = message;
-      void _tools;
       if (rest.content.length > 0) out.push(rest);
       continue;
     }
@@ -148,30 +150,20 @@ export function collectCurrentDynamicTools(
 
 export function collectPendingSchemaUpdateNames(
   history: readonly ContextMessage[],
-  current: readonly ToolInfo[],
+  current: readonly ToolSelectTool[],
 ): Set<string> {
-  const first = new Map<string, ToolDescription>();
   const latest = new Map<string, ToolDescription>();
   for (const message of history) {
     if (!isDynamicToolSchemaMessage(message)) continue;
-    for (const tool of message.tools ?? []) {
-      if (!first.has(tool.name)) first.set(tool.name, tool);
-      latest.set(tool.name, tool);
-    }
+    for (const tool of message.tools ?? []) latest.set(tool.name, tool);
   }
   const currentByName = new Map(current.map((tool) => [tool.name, tool]));
   const pending = new Set<string>();
-  for (const [name, firstTool] of first) {
-    const latestTool = latest.get(name);
+  for (const [name, latestTool] of latest) {
     const currentTool = currentByName.get(name);
-    if (latestTool === undefined || currentTool === undefined) continue;
-    const currentSchema = { ...currentTool, parameters: currentTool.parameters ?? {} };
-    if (
-      toolSelectSchemaSignature(latestTool) === toolSelectSchemaSignature(currentSchema) &&
-      toolSelectSchemaSignature(firstTool) !== toolSelectSchemaSignature(currentSchema)
-    ) {
-      pending.add(name);
-    }
+    if (currentTool === undefined) continue;
+    if (currentTool.disclosure !== 'deferred' && currentTool.origin !== 'runtime') continue;
+    if (toolSelectSchemaSignature(latestTool) !== toolSelectSchemaSignature(currentTool)) pending.add(name);
   }
   return pending;
 }
@@ -221,11 +213,11 @@ export function renderLoadableToolsAnnouncement(
   hasLoadableTools = true,
 ): string {
   const sections: string[] = [];
-  if (added.length > 0) {
-    sections.push(`<tools_added>\n${added.join('\n')}\n</tools_added>`);
-  }
   if (removed.length > 0) {
     sections.push(`<tools_removed>\n${removed.join('\n')}\n</tools_removed>`);
+  }
+  if (added.length > 0) {
+    sections.push(`<tools_added>\n${added.join('\n')}\n</tools_added>`);
   }
   if (!hasLoadableTools) {
     sections.push(
@@ -240,7 +232,8 @@ export function renderLoadableToolsAnnouncement(
       'announced tools before calling them. ' +
       'Only the announced names are loadable — tools you already have available are called ' +
       'directly, never passed to select_tools; plugin, skill, or category names do not work. ' +
-      'Names listed as removed are no longer loadable — do not select them. ' +
+      'Names listed as removed are no longer loadable until added again. ' +
+      'A name added again is loadable with its updated definition. ' +
       'Fold all announcements in this conversation in order to get the current list.',
   );
   return sections.join('\n\n');

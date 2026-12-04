@@ -41,6 +41,10 @@ function client(workspaces: AppWorkspace[], overrides: Record<string, unknown> =
       listModels: vi.fn(async () => [{ id: 'model' }]),
       readHostFileContent: vi.fn(async () => ({ content: 'file' })),
       uploadFile: vi.fn(async () => ({ id: 'file' })),
+      createFeedback: vi.fn(async () => ({ feedback_id: 1 })),
+      updateFeedback: vi.fn(async () => ({ feedback_id: 1 })),
+      uploadFeedbackAttachment: vi.fn(async () => ({ upload_id: 2 })),
+      uploadFeedbackSession: vi.fn(async () => ({ upload_id: 3 })),
       getFileUrl: vi.fn(() => 'url'),
       putHost: vi.fn(async () => undefined),
       testHost: vi.fn(async () => ({ connected: true })),
@@ -50,6 +54,8 @@ function client(workspaces: AppWorkspace[], overrides: Record<string, unknown> =
       listCapabilities: vi.fn(async () => []),
       getAuth: vi.fn(async () => ({})),
       getUserInfo: vi.fn(async () => ({})),
+      listManagedWorkspaces: vi.fn(async () => ({ kind: 'ok', workspaces: [] })),
+      switchManagedWorkspace: vi.fn(async () => ({ kind: 'ok', provider: 'kimi-code', target: { kind: 'personal' } })),
       getUsage: vi.fn(async () => ({})),
       deleteWorkspace: vi.fn(async () => undefined),
       openInApp: vi.fn(async () => undefined),
@@ -85,6 +91,29 @@ async function setup(records: AppHost[] = [host('dev')], remoteWorkspaces = [wor
 }
 
 describe('HostRouter', () => {
+  it('sends reply feedback and session archives to the owning host while keeping desktop media local', async () => {
+    const { api, local, remote } = await setup();
+    local.api.findSession.mockResolvedValue({ id: 'remote-session', hostId: 'dev' });
+    const global = { kind: 'global', source: 'sidebar', category: 'bug', content: 'Issue', session_id: 'remote-session' } as const;
+    const turn = { kind: 'turn', session_id: 'remote-session', turn_id: 'turn', reply_id: 'reply', rating: 'down' } as const;
+    const media = { kind: 'media', file: new Blob(['image']), fileName: 'image.png' } as const;
+    const signal = new AbortController().signal;
+
+    await api.createFeedback(global);
+    await api.createFeedback(turn);
+    await api.updateFeedback(1, { kind: 'cancel' }, 'remote-session');
+    await api.uploadFeedbackAttachment(1, media);
+    await api.uploadFeedbackSession(1, 'remote-session', signal);
+    await api.uploadFeedbackSession(1, 'remote-session', signal, { hostId: 'dev' });
+
+    expect(local.api.createFeedback).toHaveBeenCalledExactlyOnceWith(global);
+    expect(local.api.uploadFeedbackAttachment).toHaveBeenCalledExactlyOnceWith(1, media);
+    expect(local.api.uploadFeedbackSession).toHaveBeenCalledExactlyOnceWith(1, 'remote-session', signal, { hostId: 'dev' });
+    expect(remote.api.createFeedback).toHaveBeenCalledExactlyOnceWith(turn);
+    expect(remote.api.updateFeedback).toHaveBeenCalledExactlyOnceWith(1, { kind: 'cancel' });
+    expect(remote.api.uploadFeedbackSession).toHaveBeenCalledExactlyOnceWith(1, 'remote-session', signal);
+  });
+
   it('sends plain calls to this machine without waiting for host discovery', async () => {
     const { api, local } = await setup();
     local.api.listHosts.mockReturnValue(new Promise(() => undefined) as never);
@@ -263,15 +292,17 @@ describe('HostRouter', () => {
     expect(local.api.restoreSessions).not.toHaveBeenCalled();
   });
 
-  it('looks up an unknown session before producing its media URL', async () => {
+  it('returns session URLs synchronously and uses the owning host once it is known', async () => {
     const { api, local, remote } = await setup();
     local.api.findSession.mockResolvedValue({ id: 'remote-session', hostId: 'dev' });
     remote.api.getSessionMediaUrl.mockReturnValue('remote-media-url');
+    Object.assign(local.api, { getFileDownloadUrl: vi.fn(() => 'local-download-url') });
 
-    await expect(api.getSessionMediaUrl('remote-session', 'image.png')).resolves.toBe('remote-media-url');
-    expect(local.api.findSession).toHaveBeenCalledWith('remote-session');
+    expect(api.getSessionMediaUrl('remote-session', 'image.png')).toBe('local-media-url');
+    expect(api.getFileDownloadUrl('unknown-session', 'a.md')).toBe('local-download-url');
+
+    await vi.waitFor(() => expect(api.getSessionMediaUrl('remote-session', 'image.png')).toBe('remote-media-url'));
     expect(remote.api.getSessionMediaUrl).toHaveBeenCalledWith('remote-session', 'image.png');
-    expect(local.api.getSessionMediaUrl).not.toHaveBeenCalled();
   });
 
   it('asks this machine which host owns a session it has not seen yet', async () => {
@@ -403,6 +434,22 @@ describe('HostRouter', () => {
     hostHandlers.onConnectionChange(true);
     expect(handlers.onConnectionChange).toHaveBeenCalledTimes(2);
     expect(handlers.onConnectionChange).not.toHaveBeenCalledWith(false);
+  });
+
+  it('names the host whose stream connected and leaves the local stream unnamed', async () => {
+    const { api, local, remote } = await setup();
+    await api.listWorkspaces();
+    const handlers = { onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() } as unknown as KimiEventHandlers;
+
+    api.connectEvents(handlers);
+    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
+    hostHandlers.onConnectionChange(false);
+    hostHandlers.onConnectionChange(true);
+    expect(handlers.onConnectionChange).toHaveBeenLastCalledWith(true, 'dev');
+
+    const localHandlers = (local.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
+    localHandlers.onConnectionChange(true);
+    expect(handlers.onConnectionChange).toHaveBeenLastCalledWith(true, undefined);
   });
 
   it('dispatches conversation subscriptions to the stream of the session host', async () => {

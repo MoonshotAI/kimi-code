@@ -125,6 +125,75 @@ describe('session info layout rules', () => {
     scope.stop();
   });
 
+  it('settles on the closed-panel mode as soon as the right panel starts closing', async () => {
+    const parent = document.createElement('div');
+    const host = document.createElement('div');
+    parent.append(host);
+    Object.defineProperty(host, 'clientWidth', { value: 700, writable: true });
+    host.getBoundingClientRect = () => ({ left: 0, right: 700, width: 700 }) as DOMRect;
+    parent.getBoundingClientRect = () => ({ left: 0, right: 1200, width: 1200 }) as DOMRect;
+    const rightPanelOpen = ref(true);
+    const scope = effectScope();
+    const layout = scope.run(() => useSessionInfoLayout({
+      host: ref(host),
+      activeSessionId: ref('s1'),
+      rightPanelOpen,
+      eligible: ref(true),
+    }))!;
+    await nextTick();
+
+    expect(layout.mode.value).toBe('floating');
+    expect(layout.visible.value).toBe(false);
+    rightPanelOpen.value = false;
+    expect(layout.mode.value).toBe('sidebar');
+    expect(layout.visible.value).toBe(true);
+    rightPanelOpen.value = true;
+    expect(layout.mode.value).toBe('floating');
+    expect(layout.visible.value).toBe(false);
+    scope.stop();
+  });
+
+  it('suppresses transitions during the session switch frame and cancels pending frames on rapid switches and dispose', async () => {
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 0;
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      nextFrameId += 1;
+      frames.set(nextFrameId, cb);
+      return nextFrameId;
+    });
+    const cancelAnimationFrame = vi.fn((id: number) => { frames.delete(id); });
+    vi.stubGlobal('cancelAnimationFrame', cancelAnimationFrame);
+
+    const activeSessionId = ref<string | undefined>('s1');
+    const scope = effectScope();
+    const layout = scope.run(() => useSessionInfoLayout({
+      host: ref(null),
+      activeSessionId,
+      rightPanelOpen: ref(true),
+      eligible: ref(true),
+    }))!;
+    await nextTick();
+
+    expect(layout.switching.value).toBe(false);
+    activeSessionId.value = 's2';
+    expect(layout.switching.value).toBe(true);
+
+    activeSessionId.value = 's3';
+    expect(cancelAnimationFrame).toHaveBeenCalledWith(1);
+    expect([...frames.keys()]).toEqual([2]);
+    frames.get(2)!(0);
+    frames.delete(2);
+    expect(layout.switching.value).toBe(true);
+    frames.get(3)!(0);
+    frames.delete(3);
+    expect(layout.switching.value).toBe(false);
+
+    activeSessionId.value = 's4';
+    expect(layout.switching.value).toBe(true);
+    scope.stop();
+    expect(cancelAnimationFrame).toHaveBeenCalledWith(4);
+  });
+
   it('restores an explicitly hidden preference and allows enabling it for the right panel', () => {
     localStorage.setItem('kimi-web.session-info-panel', 'false');
     const scope = effectScope();

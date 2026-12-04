@@ -1,4 +1,5 @@
 import type { Session } from '@moonshot-ai/kimi-code-sdk';
+import type { Component } from '@moonshot-ai/pi-tui';
 
 import { AgentGroupComponent } from '../components/messages/agent-group';
 import { AssistantMessageComponent } from '../components/messages/assistant-message';
@@ -11,6 +12,7 @@ import { hasDispose } from '../utils/component-capabilities';
 import { appendStreamingArgsPreview, parseStreamingArgs } from '../utils/event-payload';
 import { notifyTerminalOnce } from '../utils/terminal-notification';
 import {
+  getTranscriptComponentEntry,
   getTranscriptComponentTurnId,
   markTranscriptComponent,
   markTranscriptComponentTurnId,
@@ -41,6 +43,7 @@ export interface StreamingUIHost {
   deferUserMessages: boolean;
   shiftQueuedMessage(): QueuedMessage | undefined;
   pushTranscriptEntry(entry: TranscriptEntry): void;
+  removeTranscriptEntries(entries: readonly TranscriptEntry[]): void;
   mergeCurrentTurnSteps(): void;
   mergeCompletedTurnAssistants(): void;
 }
@@ -51,13 +54,14 @@ export class StreamingUIController {
   private pendingAssistantFlush = false;
   private pendingThinkingFlush = false;
   readonly pendingToolCallFlushIds = new Set<string>();
+  readonly backgroundNotificationTurnIds = new Set<string>();
 
   private _currentTurnId: string | undefined = undefined;
   private lastCompletedTurnKey: string | undefined;
-  private drainedGeneration: number | null | undefined;
-  private dispatchedGeneration: number | null | undefined;
-  private idleGeneration: number | null | undefined;
+  private endedTurnId: number | undefined;
+  private heldContinuation: 'background' | 'none' | undefined;
   private _currentStep = 0;
+  private _stepOutput: Component[] = [];
   private _assistantDraft = '';
   private _thinkingDraft = '';
   private _streamingBlock: { component: AssistantMessageComponent; entry: TranscriptEntry } | null = null;
@@ -97,6 +101,7 @@ export class StreamingUIController {
 
   setStep(step: number): void {
     this._currentStep = step;
+    this._stepOutput = [];
   }
 
   hasActiveTurn(): boolean {
@@ -474,6 +479,31 @@ export class StreamingUIController {
     this.disposeActiveThinkingComponent();
   }
 
+  discardStepOutput(): void {
+    const { state } = this.host;
+    this.discardPending();
+    this._assistantDraft = '';
+    this._streamingBlock = null;
+    this._thinkingDraft = '';
+    this.disposeActiveThinkingComponent();
+    this.timeline.forget([...this._activeToolCalls.keys(), ...this._streamingToolCallArguments.keys()]);
+    this.resetToolUi();
+    const entries: TranscriptEntry[] = [];
+    for (const component of this._stepOutput) {
+      const entry = getTranscriptComponentEntry(component);
+      if (entry !== undefined) {
+        entries.push(entry);
+        continue;
+      }
+      if (!state.transcriptContainer.children.includes(component)) continue;
+      state.transcriptContainer.removeChild(component);
+      if (hasDispose(component)) component.dispose();
+    }
+    this._stepOutput = [];
+    this.host.removeTranscriptEntries(entries);
+    this.host.updateActivityPaneForTranscriptGrouping();
+  }
+
   resetToolUi(): void {
     this.pendingToolCallFlushIds.clear();
     this.clearFlushTimerIfIdle();
@@ -495,6 +525,14 @@ export class StreamingUIController {
   }
 
   finalizeTurn(sendQueued: (item: QueuedMessage) => void): void {
+    this.finalizeRequest(sendQueued, this.host.state.appState.loopLifecycleEvents === true);
+  }
+
+  finalizeTurnlessRequest(sendQueued: (item: QueuedMessage) => void): void {
+    this.finalizeRequest(sendQueued, false);
+  }
+
+  private finalizeRequest(sendQueued: (item: QueuedMessage) => void, awaitLoopEnd: boolean): void {
     this.timeline.turnEnded();
     const { state } = this.host;
     if (state.appState.streamingPhase === 'idle') {
@@ -505,15 +543,12 @@ export class StreamingUIController {
     const completedTurnKey =
       this._currentTurnId ?? `local:${String(state.appState.streamingStartTime)}`;
     this.lastCompletedTurnKey = completedTurnKey;
-    this.finalizeLiveTextBuffers(state.appState.loopLifecycleEvents === true ? 'waiting' : 'idle');
+    this.finalizeLiveTextBuffers(awaitLoopEnd ? 'waiting' : 'idle');
     this.host.mergeCompletedTurnAssistants();
     this.resetToolCallState();
     this._currentTurnId = undefined;
 
-    if (state.appState.loopLifecycleEvents === true) {
-      this.drainedGeneration = undefined;
-      this.dispatchedGeneration = undefined;
-      this.idleGeneration = undefined;
+    if (awaitLoopEnd) {
       this.host.setAppState({ streamingPhase: 'waiting' });
       return;
     }
@@ -538,71 +573,86 @@ export class StreamingUIController {
     });
   }
 
-  finalizeDrained(
+  resetContinuation(): void {
+    this.endedTurnId = undefined;
+    this.heldContinuation = undefined;
+  }
+
+  finalizeContinuation(
     sendQueued: (item: QueuedMessage) => void,
-    generation: number | null = this.drainedGeneration ?? null,
+    continuation: 'background' | 'none',
+    turnId: number,
   ): void {
     const { state } = this.host;
     if (state.appState.loopLifecycleEvents !== true) return;
-    this.drainedGeneration = generation;
-    this.dispatchedGeneration = undefined;
-    this.idleGeneration = undefined;
-    if (state.appState.isCompacting) return;
-    const next = this.host.shiftQueuedMessage();
-    if (next !== undefined) {
-      this.dispatchedGeneration = generation;
-      state.queuedMessageDispatchPending = true;
-      this.host.setAppState({ streamingPhase: 'idle' });
-      this.host.resetLivePane();
-      setTimeout(() => {
-        state.queuedMessageDispatchPending = false;
-        if (state.appState.isCompacting) {
-          state.queuedMessages.unshift(next);
-          this.dispatchedGeneration = undefined;
-          this.host.setAppState({ streamingPhase: 'waiting' });
-          this.host.updateQueueDisplay();
-          return;
-        }
-        sendQueued(next);
-      }, 0);
+    if (this.endedTurnId !== undefined && turnId <= this.endedTurnId) return;
+    this.endedTurnId = turnId;
+    if (state.appState.isCompacting) {
+      this.heldContinuation = continuation;
       return;
     }
-    this.host.setAppState({ streamingPhase: 'idle' });
-    this.host.resetLivePane();
+    this.settleContinuation(sendQueued, continuation);
   }
 
-  finalizeIdle(generation?: number | null, fromEvent = true): void {
+  resumeContinuation(sendQueued: (item: QueuedMessage) => void): void {
     const { state } = this.host;
     if (state.appState.loopLifecycleEvents !== true) return;
-    if (fromEvent) {
-      const eventGeneration = generation ?? null;
-      if (eventGeneration !== this.drainedGeneration || eventGeneration === this.dispatchedGeneration) return;
-      this.idleGeneration = eventGeneration;
-    }
-    this.flushIdle();
-  }
-
-  private flushIdle(): void {
-    const { state } = this.host;
-    if (state.appState.loopLifecycleEvents !== true || this.idleGeneration === undefined) return;
-    if (this.idleGeneration !== this.drainedGeneration || this.idleGeneration === this.dispatchedGeneration) {
-      this.idleGeneration = undefined;
+    const held = this.heldContinuation;
+    this.heldContinuation = undefined;
+    if (state.queuedMessageDispatchPending) return;
+    if (held !== undefined) {
+      this.settleContinuation(sendQueued, held);
       return;
     }
-    if (
-      state.appState.isCompacting ||
-      state.queuedMessageDispatchPending ||
-      state.queuedMessages.length > 0
-    ) return;
-    this.idleGeneration = undefined;
+    const next = this.host.shiftQueuedMessage();
+    if (next === undefined) return;
+    this.dispatchQueuedAfterContinuation(sendQueued, next);
+  }
+
+  private settleContinuation(
+    sendQueued: (item: QueuedMessage) => void,
+    continuation: 'background' | 'none',
+  ): void {
+    const { state } = this.host;
+    const next = this.host.shiftQueuedMessage();
+    if (next !== undefined) {
+      this.dispatchQueuedAfterContinuation(sendQueued, next);
+      return;
+    }
     this.host.setAppState({ streamingPhase: 'idle' });
     this.host.resetLivePane();
     const completedTurnKey =
       this.lastCompletedTurnKey ?? `local:${String(state.appState.streamingStartTime)}`;
-    notifyTerminalOnce(state, `turn-complete:${completedTurnKey}`, {
-      title: 'Kimi Code task complete',
-      body: state.appState.sessionTitle ?? undefined,
-    });
+    notifyTerminalOnce(
+      state,
+      `turn-complete:${completedTurnKey}`,
+      continuation === 'background'
+        ? {
+            title: 'Kimi Code background tasks still running',
+            body: state.appState.sessionTitle ?? undefined,
+          }
+        : {
+            title: 'Kimi Code task complete',
+            body: state.appState.sessionTitle ?? undefined,
+          },
+    );
+  }
+
+  private dispatchQueuedAfterContinuation(sendQueued: (item: QueuedMessage) => void, next: QueuedMessage): void {
+    const { state } = this.host;
+    state.queuedMessageDispatchPending = true;
+    this.host.setAppState({ streamingPhase: 'idle' });
+    this.host.resetLivePane();
+    setTimeout(() => {
+      state.queuedMessageDispatchPending = false;
+      if (state.appState.isCompacting) {
+        state.queuedMessages.unshift(next);
+        this.host.setAppState({ streamingPhase: 'waiting' });
+        this.host.updateQueueDisplay();
+        return;
+      }
+      sendQueued(next);
+    }, 0);
   }
 
   onStreamingTextStart(): void {
@@ -621,6 +671,7 @@ export class StreamingUIController {
     this._streamingBlock = { component, entry };
     markTranscriptComponent(component, entry);
     state.transcriptContainer.addChild(component);
+    this.trackStepOutput(component);
     this.host.pushTranscriptEntry(entry);
     state.ui.requestRender();
   }
@@ -657,6 +708,7 @@ export class StreamingUIController {
       if (state.transcriptContainer.toolOutputExpanded) this._activeThinkingComponent.setExpanded(true);
       markTranscriptComponentTurnId(this._activeThinkingComponent, this._currentTurnId);
       state.transcriptContainer.addChild(this._activeThinkingComponent);
+      this.trackStepOutput(this._activeThinkingComponent);
     } else {
       this._activeThinkingComponent.setText(fullText);
     }
@@ -695,6 +747,7 @@ export class StreamingUIController {
       state.transcriptContainer.addChild(tc);
       state.ui.requestRender();
     }
+    this.trackStepOutput(tc, this._pendingAgentGroup?.group, this._pendingReadGroup?.group);
     this.host.updateActivityPaneForTranscriptGrouping();
 
     if (toolCall.name === 'ExitPlanMode' && typeof toolCall.args['plan'] !== 'string') {
@@ -908,6 +961,14 @@ export class StreamingUIController {
     }
     group.attach(solo.toolCallView.id, solo);
     return group;
+  }
+
+  private trackStepOutput(...candidates: (Component | undefined)[]): void {
+    const { children } = this.host.state.transcriptContainer;
+    for (const component of candidates) {
+      if (component === undefined || this._stepOutput.includes(component)) continue;
+      if (children.includes(component)) this._stepOutput.push(component);
+    }
   }
 }
 
