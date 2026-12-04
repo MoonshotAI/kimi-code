@@ -32,7 +32,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 const SYSTEM_LABEL = 'Open in system browser';

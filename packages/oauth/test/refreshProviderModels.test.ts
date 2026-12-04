@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   KIMI_CODE_PROVIDER_NAME,
@@ -51,11 +51,6 @@ function makeRefreshHost(initial: ManagedKimiConfigShape): {
 }
 
 describe('refreshProviderModels', () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
-  });
-
   it('refreshes managed Kimi Code against environment endpoints over persisted config', async () => {
     const configuredBaseUrl = 'https://api.configured.example.test/coding/v1';
     const envBaseUrl = 'https://api.env.example.test/coding/v1';

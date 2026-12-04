@@ -75,7 +75,6 @@ afterEach(() => {
   document.body.querySelectorAll('.rc-dev-menu').forEach((el) => el.remove());
   window.history.replaceState(null, '', '/');
   window.sessionStorage.clear();
-  vi.unstubAllGlobals();
 });
 
 function mount(): HTMLElement {

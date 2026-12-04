@@ -153,10 +153,6 @@ function stubPlatform(platform: string): void {
   vi.stubGlobal('navigator', { platform });
 }
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
-
 describe('native accelerator completeness', () => {
   it('every role the menu installs is in the Electron role table (update both on menu/Electron changes)', () => {
     for (const [surface, template] of [

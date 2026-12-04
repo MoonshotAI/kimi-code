@@ -183,7 +183,7 @@ function thinking(turnId: number, think: string, hidden?: boolean): CoreLoopEven
 
 function retrying(
   turnId: number,
-  reason: 'backoff' | 'invalid_tool_arguments' | 'recovery' = 'backoff',
+  reason: 'backoff' | 'recovery' = 'backoff',
 ): CoreLoopEvent {
   const error = { kind: 'connection', message: 'connection reset', retryable: true } as const;
   const event: Extract<CoreLoopEvent['event'], { type: 'llm.retry' }> = reason === 'recovery'
@@ -787,7 +787,7 @@ describe('runAgentTurn partial output', () => {
     expect(run.partialOutput()).toBe('Checked the parser.\n\nThe report, retried');
   });
 
-  it('discards partial text on backoff and invalid-argument retries but keeps it on recovery retries', async () => {
+  it('discards partial text on backoff retries but keeps it on recovery retries', async () => {
     const events = new EventBusStub();
     const { turn, finish } = pendingTurn(1, events);
     const run = await runAgentTurn(
@@ -799,10 +799,6 @@ describe('runAgentTurn partial output', () => {
     events.emit(stepStarted(1, 'step-1'));
     events.emit(delta(1, 'Dropped on backoff.'));
     events.emit(retrying(1, 'backoff'));
-    expect(run.partialOutput()).toBe('');
-
-    events.emit(delta(1, 'Dropped on invalid arguments.'));
-    events.emit(retrying(1, 'invalid_tool_arguments'));
     expect(run.partialOutput()).toBe('');
 
     events.emit(delta(1, 'Kept before recovery.'));

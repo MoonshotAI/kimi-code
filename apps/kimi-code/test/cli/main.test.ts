@@ -57,6 +57,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('@moonshot-ai/kimi-telemetry', () => ({
   installCrashHandlers: mocks.installCrashHandlers,
+  flushTelemetry: vi.fn(async () => {}),
   track: mocks.track,
   setTelemetryContext: mocks.setTelemetryContext,
   withTelemetryContext: mocks.withTelemetryContext,
@@ -499,6 +500,7 @@ describe('main entry command handling', () => {
         track: mocks.track,
         withContext: mocks.withTelemetryContext,
         setContext: mocks.setTelemetryContext,
+        flush: expect.any(Function),
       },
     }));
     expect(mocks.harness.ensureConfigFile).toHaveBeenCalledTimes(1);

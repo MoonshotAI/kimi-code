@@ -1,13 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import type { DesktopFailureKind } from '../../src/shared/failure-feedback';
 import { desktopFailureNotice, observeDesktopFailureToasts } from '../../src/renderer/lib/desktopFailureToasts';
 
 const url = 'https://example.com/docs?token=secret';
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 describe('desktop failure toasts', () => {
   it('uses the current renderer locale for both failure kinds', () => {

@@ -167,7 +167,6 @@ function outputText(result: { output: unknown }): string {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  vi.unstubAllEnvs();
   vi.mocked(runBrowserAutomation).mockClear();
 });
 

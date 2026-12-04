@@ -98,7 +98,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 describe('ChatPane with the transcript list', () => {
