@@ -501,7 +501,7 @@ describe('testEnv', () => {
   });
 
   it('isolates process.env and restores it exactly', () => {
-    process.env['KIMI_TESTKIT_PROBE'] = 'outer';
+    vi.stubEnv('KIMI_TESTKIT_PROBE', 'outer');
     const before = { ...process.env };
     const restore = isolateProcessEnv({ set: { TESTKIT_ADDED: 'yes' } });
     try {
@@ -512,7 +512,6 @@ describe('testEnv', () => {
       restore();
     }
     expect({ ...process.env }).toEqual(before);
-    delete process.env['KIMI_TESTKIT_PROBE'];
   });
 });
 
@@ -1407,17 +1406,17 @@ describe('expectGolden', () => {
 
   it('writes only when the matching refresh is requested and never in CI', async () => {
     const home = await createTestHome('testkit-golden');
-    const restore = isolateProcessEnv({ set: { [REFRESH_ENV]: 'probe', CI: undefined } });
+    vi.stubEnv(REFRESH_ENV, 'probe');
+    vi.stubEnv('CI', undefined);
     try {
       const path = join(home.root, 'nested', 'golden.json');
       await expectGolden(path, { z: 1, a: 2 }, options);
       await expect(readFile(path, 'utf8')).resolves.toBe('{\n  "a": 2,\n  "z": 1\n}\n');
-      process.env['CI'] = 'true';
+      vi.stubEnv('CI', 'true');
       await expect(expectGolden(path, { z: 3 }, options)).rejects.toThrow(/CI only verifies committed goldens/);
-      process.env[REFRESH_ENV] = 'other';
+      vi.stubEnv(REFRESH_ENV, 'other');
       await expect(expectGolden(path, { z: 1, a: 2 }, options)).resolves.toBeUndefined();
     } finally {
-      restore();
       await home.remove();
     }
   });
