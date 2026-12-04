@@ -1158,6 +1158,8 @@ describe('server-v2 /api/v1/sessions', () => {
       refreshOAuthProviderModels: async () => ({ changed: [], unchanged: [], failed: [] }),
       getManagedUsage: async () => ({ kind: 'error', message: 'unused' }),
       getManagedUserInfo: async () => ({ kind: 'error', message: 'unused' }),
+      listManagedWorkspaces: () => Promise.resolve({ kind: 'ok' as const, workspaces: [] }),
+      switchManagedWorkspace: () => Promise.resolve({ kind: 'error' as const, message: 'unused' }),
       resolveTokenProvider: () => ({ getAccessToken: async () => 'test-token' }),
       getCachedAccessToken: async () => 'test-token',
       getRegion: () => 'mainland-cn',

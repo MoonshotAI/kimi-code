@@ -7,6 +7,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
+
+import { BusinessMembershipRevokedError } from '../src/business-membership';
 import { mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -983,6 +985,44 @@ describe('OAuthManager + FileTokenStorage integration', () => {
     const persisted = await storage.load('kimi-code');
     expect(persisted?.accessToken).toBe('rotated-access');
     expect(persisted?.refreshToken).toBe('rotated-refresh');
+  });
+
+  it('persists business membership revocation reason codes in revoked tombstones across manager restarts', async () => {
+    const storage = new FileTokenStorage(dir);
+    await storage.save(
+      'kimi-code',
+      makeToken({ refreshToken: 'rt-revoked', expiresAt: currentNow + 100 }),
+    );
+    const refreshImpl = mock(() =>
+      Promise.reject(new BusinessMembershipRevokedError('REASON_BUSINESS_MEMBER_REMOVED')),
+    );
+    const mgr = new OAuthManager({
+      config,
+      storage,
+      now,
+      sleep: () => Promise.resolve(),
+      refreshTokenImpl: refreshImpl,
+    });
+
+    const failure = await mgr.ensureFresh().catch((error: unknown) => error);
+    expect(failure).toMatchObject({
+      name: 'BusinessMembershipRevokedError',
+      reasonCode: 'REASON_BUSINESS_MEMBER_REMOVED',
+    });
+
+    const mgrAfterRestart = new OAuthManager({ config, storage, now });
+    const restartFailure = await mgrAfterRestart.ensureFresh().catch((error: unknown) => error);
+    expect(restartFailure).toMatchObject({
+      name: 'BusinessMembershipRevokedError',
+      reasonCode: 'REASON_BUSINESS_MEMBER_REMOVED',
+    });
+    const switchFailure = await mgrAfterRestart
+      .switchWorkspace({ kind: 'personal' })
+      .catch((error: unknown) => error);
+    expect(switchFailure).toMatchObject({
+      name: 'BusinessMembershipRevokedError',
+      reasonCode: 'REASON_BUSINESS_MEMBER_REMOVED',
+    });
   });
 });
 

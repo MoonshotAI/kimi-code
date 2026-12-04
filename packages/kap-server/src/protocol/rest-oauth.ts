@@ -1,3 +1,4 @@
+import { oauthWorkspaceTargetSchema } from '@moonshot-ai/agent-core-v2/app/auth/oauthProtocol';
 import { z } from 'zod';
 
 export const oauthLoginStartRequestSchema = z
@@ -22,3 +23,11 @@ export const oauthLogoutRequestSchema = z
   })
   .strict();
 export type OAuthLogoutRequest = z.infer<typeof oauthLogoutRequestSchema>;
+
+export const oauthWorkspaceSwitchRequestSchema = z
+  .object({
+    provider: z.string().min(1).optional(),
+    target: oauthWorkspaceTargetSchema,
+  })
+  .strict();
+export type OAuthWorkspaceSwitchRequest = z.infer<typeof oauthWorkspaceSwitchRequestSchema>;

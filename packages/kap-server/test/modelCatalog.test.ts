@@ -378,6 +378,8 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
       refreshOAuthProviderModels,
       getManagedUsage: async () => ({ kind: 'error' as const, message: 'unused' }),
       getManagedUserInfo: async () => ({ kind: 'error' as const, message: 'unused' }),
+      listManagedWorkspaces: () => Promise.resolve({ kind: 'ok' as const, workspaces: [] }),
+      switchManagedWorkspace: () => Promise.resolve({ kind: 'error' as const, message: 'unused' }),
       resolveTokenProvider: () => undefined,
       getCachedAccessToken: async () => undefined,
       getRegion: () => 'mainland-cn',

@@ -216,6 +216,8 @@ default_model = "alternate"
       refreshOAuthProviderModels: async () => ({ changed: [], unchanged: [], failed: [] }),
       getManagedUsage: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       getManagedUserInfo: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+      listManagedWorkspaces: () => Promise.resolve({ kind: 'ok' as const, workspaces: [] }),
+      switchManagedWorkspace: () => Promise.resolve({ kind: 'error' as const, message: 'Unavailable in this test.' }),
       resolveTokenProvider: () => ({
         getAccessToken: async () => {
           if (!signedIn) throw new OAuthUnauthorizedError('Not signed in.');

@@ -50,6 +50,16 @@ function client(workspaces: AppWorkspace[], overrides: Record<string, unknown> =
       listCapabilities: vi.fn(async () => []),
       getAuth: vi.fn(async () => ({})),
       getUserInfo: vi.fn(async () => ({})),
+      listManagedWorkspaces: vi.fn<() => Promise<unknown>>(() =>
+        Promise.resolve({ kind: 'ok', workspaces: [] }),
+      ),
+      switchManagedWorkspace: vi.fn<() => Promise<unknown>>(() =>
+        Promise.resolve({
+          kind: 'ok',
+          provider: 'kimi-code',
+          target: { kind: 'personal' },
+        }),
+      ),
       getUsage: vi.fn(async () => ({})),
       deleteWorkspace: vi.fn(async () => undefined),
       openInApp: vi.fn(async () => undefined),

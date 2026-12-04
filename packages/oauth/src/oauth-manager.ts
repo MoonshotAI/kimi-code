@@ -18,6 +18,11 @@ import { dirname } from 'node:path';
 import lockfile from 'proper-lockfile';
 
 import {
+  BusinessMembershipRevokedError,
+  isBusinessMembershipRevokedCode,
+} from './business-membership';
+
+import {
   DeviceCodeTimeoutError,
   OAuthAccessDeniedError,
   OAuthError,
@@ -485,6 +490,15 @@ export class OAuthManager {
     return run;
   }
 
+  private revokedStateError(reasonCode: string | undefined): OAuthUnauthorizedError {
+    if (isBusinessMembershipRevokedCode(reasonCode)) {
+      return new BusinessMembershipRevokedError(reasonCode);
+    }
+    return new OAuthUnauthorizedError(
+      `Stored token for "${this.config.name}" was rejected; re-login required.`,
+    );
+  }
+
   private async doSwitchWorkspace(target: WorkspaceTarget): Promise<TokenInfo> {
     const release = await this.acquireRefreshLock();
     try {
@@ -495,9 +509,7 @@ export class OAuthManager {
             `No token for "${this.config.name}". Run /login to authenticate.`,
           );
         case 'revoked':
-          throw new OAuthUnauthorizedError(
-            `Stored token for "${this.config.name}" was rejected; re-login required.`,
-          );
+          throw this.revokedStateError(state.reasonCode);
         case 'valid':
           break;
       }
@@ -538,9 +550,7 @@ export class OAuthManager {
         // A prior 401 (possibly from another process) tombstoned this token.
         // Surface as unauthorized so callers route into the re-login flow
         // instead of treating it as a transient error.
-        throw new OAuthUnauthorizedError(
-          `Stored token for "${this.config.name}" was rejected; re-login required.`,
-        );
+        throw this.revokedStateError(initial.reasonCode);
       case 'valid':
         break;
     }
@@ -572,9 +582,7 @@ export class OAuthManager {
       switch (afterLock.kind) {
         case 'revoked':
           // Peer process tombstoned the file while we waited for the lock.
-          throw new OAuthUnauthorizedError(
-            `Stored token for "${this.config.name}" was rejected; re-login required.`,
-          );
+          throw this.revokedStateError(afterLock.reasonCode);
         case 'missing':
           // File disappeared (e.g. a logout from another process) while we
           // waited for the lock. Resurrecting the pre-lock snapshot would undo
@@ -635,7 +643,12 @@ export class OAuthManager {
           // a fresh process (with no in-memory state) won't re-attempt the
           // same dead refresh_token. The file stays present so peers see
           // "previously logged in, now rejected" instead of "never logged in".
-          await this.storage.save(this.config.name, revokedTombstone(activeToken));
+          const revokedReason =
+            error instanceof BusinessMembershipRevokedError ? error.reasonCode : undefined;
+          await this.storage.save(
+            this.config.name,
+            revokedTombstone(activeToken, revokedReason),
+          );
           this.notifyRefresh({ success: false, reason: 'unauthorized' });
         } else {
           this.notifyRefresh({ success: false, reason: 'network_or_other' });
