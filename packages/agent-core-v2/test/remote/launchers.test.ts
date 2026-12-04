@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { resolveProgramPath } from '#/environment/programPath';
 
-import { resolveLauncher } from '#/remote/client/launchers';
+import { commandLauncherEnv, resolveLauncher } from '#/remote/client/launchers';
 
 async function writeLauncherCommand(directory: string, name: string): Promise<string> {
   const program = join(directory, process.platform === 'win32' ? `${name}.cmd` : name);
@@ -198,10 +198,10 @@ describe('complete SSH executor commands', () => {
 });
 
 describe('command launcher environment', () => {
-  it.runIf(process.platform === 'win32')('lets the command launcher child find programs on the Windows Path', () => {
+  it.runIf(process.platform === 'win32')('lets the command launcher child find programs when Windows spells the variable Path', () => {
     const findGit = "process.exit(require('node:child_process').spawnSync('where', ['git']).status ?? 1)";
-    const resolved = resolveLauncher({ type: 'command', program: process.execPath, args: ['-e', findGit, 'exec-server'] });
-    const result = spawnSync(resolved.program, resolved.args, { env: resolved.env, encoding: 'utf8' });
+    const windowsEnv = { Path: process.env['PATH']!, PATHEXT: process.env['PATHEXT']!, SystemRoot: process.env['SystemRoot']! };
+    const result = spawnSync(process.execPath, ['-e', findGit], { env: commandLauncherEnv(undefined, windowsEnv), encoding: 'utf8' });
     expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: '' });
   });
 
