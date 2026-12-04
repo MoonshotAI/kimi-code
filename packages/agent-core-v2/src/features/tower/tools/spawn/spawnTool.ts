@@ -186,6 +186,7 @@ export class TowerSpawnTool implements ITowerSpawnTool {
       }
 
       let mission: TowerMission | undefined;
+      let explicitReviewMission: TowerMission | undefined;
       let reviewTarget: string | undefined;
       if (args.kind === 'worker') {
         const missionId = args.mission_id;
@@ -211,8 +212,25 @@ export class TowerSpawnTool implements ITowerSpawnTool {
         if (reviewTarget === undefined) {
           return { output: 'reviewer spawns require review_target', isError: true };
         }
+        if (args.mission_id !== undefined) {
+          explicitReviewMission = state.missions.find((candidate) => candidate.id === args.mission_id);
+          if (explicitReviewMission === undefined) {
+            const known = state.missions.map((candidate) => candidate.id).join(', ');
+            return {
+              output: `unknown mission "${args.mission_id}" — known missions: ${known.length > 0 ? known : '(none planned yet)'}`,
+              isError: true,
+            };
+          }
+          const targetMission = resolveMissionByBranch(state, reviewTarget);
+          if (targetMission !== undefined && targetMission.id !== explicitReviewMission.id) {
+            return {
+              output: `mission_id "${explicitReviewMission.id}" does not match review_target "${reviewTarget}" (belongs to mission ${targetMission.id})`,
+              isError: true,
+            };
+          }
+        }
       }
-      const leaseBranch = mission?.branch ?? reviewTarget;
+      const leaseBranch = mission?.branch ?? explicitReviewMission?.branch ?? reviewTarget;
       if (leaseBranch === undefined) {
         throw new TowerProtocolError('tower spawn could not resolve the branch lease');
       }
@@ -263,7 +281,8 @@ export class TowerSpawnTool implements ITowerSpawnTool {
         }
 
         const reviewMission =
-          reviewTarget !== undefined ? resolveMissionByBranch(state, reviewTarget) : undefined;
+          explicitReviewMission ??
+          (reviewTarget !== undefined ? resolveMissionByBranch(state, reviewTarget) : undefined);
         const prompt = await this.buildPrompt(
           args,
           store,

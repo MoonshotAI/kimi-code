@@ -1294,4 +1294,71 @@ describe('TowerSpawnTool', () => {
     const prompt = (runAgent.mock.calls.at(-1)?.[1] as { prompt: string }).prompt;
     expect(prompt).not.toContain('# Review history on this branch');
   });
+
+  it('records reviewMissionId when a reviewer is spawned with mission_id and a commit SHA review_target and surfaces the SHA review to missionGate', async () => {
+    const worker = await execute(WORKER_ARGS);
+    expect(worker.isError).toBeUndefined();
+
+    const missionBefore = (await store.load()).missions.find((candidate) => candidate.id === 'M1')!;
+    const { stdout } = await promisify(execFile)('git', ['rev-parse', missionBefore.branch], { cwd: repo });
+    const tip = stdout.trim();
+    expect(tip.length).toBeGreaterThanOrEqual(7);
+
+    const result = await execute({
+      name: 'reviewer-sha',
+      kind: 'reviewer',
+      mission_id: 'M1',
+      review_target: tip,
+    });
+
+    expect(result.isError).toBeUndefined();
+    const state = await store.load();
+    const entry = state.roster.agents.find((agent) => agent.name === 'reviewer-sha');
+    expect(entry?.reviewTarget).toBe(tip);
+    expect(entry?.reviewMissionId).toBe('M1');
+
+    await store.submitReview('reviewer-sha', {
+      target: tip,
+      status: 'clean',
+      merge: 'merge',
+      findings: 'no issues found',
+      decision: 'ready to merge',
+    });
+
+    const updated = await store.load();
+    const mission = updated.missions.find((candidate) => candidate.id === 'M1')!;
+    const gate = await store.missionGate(updated, mission, { activeAgentIds: new Set() });
+    expect(gate.selectedReview?.mission).toBe('M1');
+    expect(gate.selectedReview?.target).toBe(tip);
+    expect(gate.blocks.some((b) => b.reason === 'no-review')).toBe(false);
+  });
+
+  it('rejects a reviewer spawn when mission_id disagrees with review_target', async () => {
+    await store.plan([{ title: 'Other mission', scope: ['other/**'] }]);
+    const otherMission = (await store.load()).missions.find((candidate) => candidate.id === 'M2')!;
+
+    const result = await execute({
+      name: 'reviewer-mismatch',
+      kind: 'reviewer',
+      mission_id: 'M1',
+      review_target: otherMission.branch,
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain('does not match review_target');
+    expect(createAgent).not.toHaveBeenCalled();
+  });
+
+  it('rejects a reviewer spawn with an unknown mission_id', async () => {
+    const result = await execute({
+      name: 'reviewer-bad-mission',
+      kind: 'reviewer',
+      mission_id: 'M999',
+      review_target: 'feat/build-gemm',
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain('unknown mission "M999"');
+    expect(createAgent).not.toHaveBeenCalled();
+  });
 });

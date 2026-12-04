@@ -2598,7 +2598,7 @@ export class TowerStore {
     return present;
   }
 
-  async reviewsFor(target: string): Promise<readonly TowerReviewInfo[]> {
+  async reviewsFor(target: string, missionId?: string): Promise<readonly TowerReviewInfo[]> {
     let files: string[];
     try {
       files = await readdir(this.abs(REVIEWS_DIR));
@@ -2606,7 +2606,11 @@ export class TowerStore {
       return [];
     }
     const prefix = `review-${targetSlug(target)}-`;
-    const candidates = files.filter((file) => file.startsWith(prefix) && file.endsWith('.md'));
+    const candidates = files.filter(
+      (file) =>
+        file.endsWith('.md') &&
+        (missionId !== undefined ? file.startsWith('review-') : file.startsWith(prefix)),
+    );
     const loaded = await mapWithConcurrency(
       candidates,
       TOWER_FILE_IO_CONCURRENCY,
@@ -2619,6 +2623,9 @@ export class TowerStore {
           return undefined;
         }
         const { fields } = parseFrontmatter(text);
+        if (!file.startsWith(prefix) && (missionId === undefined || fields['mission'] !== missionId)) {
+          return undefined;
+        }
         const round = Number.parseInt(fields['round'] ?? '', 10);
         if (Number.isNaN(round)) return undefined;
         const seq = Number.parseInt(fields['seq'] ?? '', 10);
@@ -2828,7 +2835,7 @@ export class TowerStore {
     runtime: TowerMissionRuntimeOptions = {},
   ): Promise<TowerMissionGateResult> {
     const [reviews, observations] = await Promise.all([
-      this.reviewsFor(mission.branch),
+      this.reviewsFor(mission.branch, mission.id),
       this.observeMissionGit(state, mission),
     ]);
     const activeAgentIds =
