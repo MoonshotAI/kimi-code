@@ -836,6 +836,25 @@ GET /api/v1/sessions/hidden-cli-sessions response 200.msg: string
 GET /api/v1/sessions/hidden-cli-sessions response 200.request_id: string
 GET /api/v1/sessions/hidden-cli-sessions response 200: object closed
 GET /api/v1/sessions/hidden-cli-sessions: operation
+GET /api/v1/sessions/import-candidates param query:summary_only: boolean
+GET /api/v1/sessions/import-candidates response 200: oneOf
+GET /api/v1/sessions/import-candidates response 200<code=0>.code: enum 0
+GET /api/v1/sessions/import-candidates response 200<code=0>.data.count: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/import-candidates response 200<code=0>.data.items: array
+GET /api/v1/sessions/import-candidates response 200<code=0>.data.items[].archived: boolean
+GET /api/v1/sessions/import-candidates response 200<code=0>.data.items[].cwd: string optional
+GET /api/v1/sessions/import-candidates response 200<code=0>.data.items[].id: string
+GET /api/v1/sessions/import-candidates response 200<code=0>.data.items[].title: string optional
+GET /api/v1/sessions/import-candidates response 200<code=0>.data.items[].updated_at: string
+GET /api/v1/sessions/import-candidates response 200<code=0>.data.items[].workspace_id: string
+GET /api/v1/sessions/import-candidates response 200<code=0>.data.items[]: object closed
+GET /api/v1/sessions/import-candidates response 200<code=0>.data: object closed
+GET /api/v1/sessions/import-candidates response 200<code=0>.details: any optional
+GET /api/v1/sessions/import-candidates response 200<code=0>.msg: string
+GET /api/v1/sessions/import-candidates response 200<code=0>.request_id: string
+GET /api/v1/sessions/import-candidates response 200<code=0>: object closed
+GET /api/v1/sessions/import-candidates response 200<code=40001>: shape d4845858
+GET /api/v1/sessions/import-candidates: operation
 GET /api/v1/sessions/{session_id} param path:session_id: string minLength=1
 GET /api/v1/sessions/{session_id} param query:hosts: enum "include" optional
 GET /api/v1/sessions/{session_id} response 200: oneOf
@@ -3721,42 +3740,21 @@ POST /api/v1/sessions:archive request.ids: array minItems=1
 POST /api/v1/sessions:archive request.ids[]: string minLength=1
 POST /api/v1/sessions:archive request: object
 POST /api/v1/sessions:archive response 200: oneOf
-POST /api/v1/sessions:archive response 200<code=0>.code: enum 0
-POST /api/v1/sessions:archive response 200<code=0>.data.failed: integer minimum=-9007199254740991 maximum=9007199254740991
-POST /api/v1/sessions:archive response 200<code=0>.data.results: array
-POST /api/v1/sessions:archive response 200<code=0>.data.results[].error.code: integer minimum=-9007199254740991 maximum=9007199254740991
-POST /api/v1/sessions:archive response 200<code=0>.data.results[].error.message: string
-POST /api/v1/sessions:archive response 200<code=0>.data.results[].error: object closed optional
-POST /api/v1/sessions:archive response 200<code=0>.data.results[].id: string
-POST /api/v1/sessions:archive response 200<code=0>.data.results[].ok: boolean
-POST /api/v1/sessions:archive response 200<code=0>.data.results[]: object closed
-POST /api/v1/sessions:archive response 200<code=0>.data.succeeded: integer minimum=-9007199254740991 maximum=9007199254740991
-POST /api/v1/sessions:archive response 200<code=0>.data: object closed
-POST /api/v1/sessions:archive response 200<code=0>.details: any optional
-POST /api/v1/sessions:archive response 200<code=0>.msg: string
-POST /api/v1/sessions:archive response 200<code=0>.request_id: string
-POST /api/v1/sessions:archive response 200<code=0>: object closed
+POST /api/v1/sessions:archive response 200<code=0>: shape bcfbd557
 POST /api/v1/sessions:archive response 200<code=40001>: shape d4845858
 POST /api/v1/sessions:archive: operation
+POST /api/v1/sessions:import request.ids: array minItems=1
+POST /api/v1/sessions:import request.ids[]: string minLength=1
+POST /api/v1/sessions:import request: object
+POST /api/v1/sessions:import response 200: oneOf
+POST /api/v1/sessions:import response 200<code=0>: shape bcfbd557
+POST /api/v1/sessions:import response 200<code=40001>: shape d4845858
+POST /api/v1/sessions:import: operation
 POST /api/v1/sessions:restore request.ids: array minItems=1
 POST /api/v1/sessions:restore request.ids[]: string minLength=1
 POST /api/v1/sessions:restore request: object
 POST /api/v1/sessions:restore response 200: oneOf
-POST /api/v1/sessions:restore response 200<code=0>.code: enum 0
-POST /api/v1/sessions:restore response 200<code=0>.data.failed: integer minimum=-9007199254740991 maximum=9007199254740991
-POST /api/v1/sessions:restore response 200<code=0>.data.results: array
-POST /api/v1/sessions:restore response 200<code=0>.data.results[].error.code: integer minimum=-9007199254740991 maximum=9007199254740991
-POST /api/v1/sessions:restore response 200<code=0>.data.results[].error.message: string
-POST /api/v1/sessions:restore response 200<code=0>.data.results[].error: object closed optional
-POST /api/v1/sessions:restore response 200<code=0>.data.results[].id: string
-POST /api/v1/sessions:restore response 200<code=0>.data.results[].ok: boolean
-POST /api/v1/sessions:restore response 200<code=0>.data.results[]: object closed
-POST /api/v1/sessions:restore response 200<code=0>.data.succeeded: integer minimum=-9007199254740991 maximum=9007199254740991
-POST /api/v1/sessions:restore response 200<code=0>.data: object closed
-POST /api/v1/sessions:restore response 200<code=0>.details: any optional
-POST /api/v1/sessions:restore response 200<code=0>.msg: string
-POST /api/v1/sessions:restore response 200<code=0>.request_id: string
-POST /api/v1/sessions:restore response 200<code=0>: object closed
+POST /api/v1/sessions:restore response 200<code=0>: shape bcfbd557
 POST /api/v1/sessions:restore response 200<code=40001>: shape d4845858
 POST /api/v1/sessions:restore: operation
 POST /api/v1/shutdown param query:if_idle: enum "false"|"true" optional
@@ -5163,6 +5161,10 @@ shape 2a2cb87a.input: any
 shape 2a2cb87a.tool_call_id: string minLength=1
 shape 2a2cb87a.tool_name: string minLength=1
 shape 2a2cb87a.type: enum "tool_use"
+shape 2b6dcb24.failed: integer minimum=-9007199254740991 maximum=9007199254740991
+shape 2b6dcb24.results: array
+shape 2b6dcb24.results[]: shape ca4ac3fb
+shape 2b6dcb24.succeeded: integer minimum=-9007199254740991 maximum=9007199254740991
 shape 2bda561c.code: enum 40401
 shape 2bda561c.data: enum null nullable
 shape 2bda561c.details: any optional
@@ -5541,6 +5543,11 @@ shape bbbe4912.visibility[]: enum "acp"|"cli"|"desktop"|"vscode"
 shape bbbe4912.workspace_id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 shape bbbe4912.workspace_root: string optional
 shape bbbe4912.worktree: shape 8f0b0f10 optional
+shape bcfbd557.code: enum 0
+shape bcfbd557.data: shape 2b6dcb24
+shape bcfbd557.details: any optional
+shape bcfbd557.msg: string
+shape bcfbd557.request_id: string
 shape bd9a967a.code: enum 0
 shape bd9a967a.data: enum null nullable
 shape bd9a967a.details: any optional
@@ -5574,6 +5581,11 @@ shape c8fef53e.data: enum null nullable
 shape c8fef53e.details: any optional
 shape c8fef53e.msg: string
 shape c8fef53e.request_id: string
+shape ca4ac3fb.error.code: integer minimum=-9007199254740991 maximum=9007199254740991
+shape ca4ac3fb.error.message: string
+shape ca4ac3fb.error: object closed optional
+shape ca4ac3fb.id: string
+shape ca4ac3fb.ok: boolean
 shape cae788de.args: string optional
 shape cae788de.name: string minLength=1
 shape cae788de.path: string optional

@@ -444,6 +444,20 @@ export interface HiddenCliSessionsStatus {
   hasHiddenCliSessions: boolean;
 }
 
+export interface AppImportableCliSession {
+  id: string;
+  title?: string;
+  workspaceId: string;
+  cwd?: string;
+  updatedAt: string;
+  archived: boolean;
+}
+
+export interface AppImportableCliSessions {
+  count: number;
+  items: AppImportableCliSession[];
+}
+
 export interface AppWorkspace {
   id: string;
   root: string;
@@ -1400,6 +1414,8 @@ export interface KimiWebApi {
   sessionWorktreeAction(sessionId: string, action: SessionWorktreeAction, input?: SessionWorktreeRetryInput): Promise<AppSession>;
   archiveSessions(ids: string[]): Promise<BatchSessionResponse>;
   restoreSessions(ids: string[]): Promise<BatchSessionResponse>;
+  listImportableCliSessions(options?: { summaryOnly?: boolean }): Promise<AppImportableCliSessions>;
+  importCliSessions(ids: string[]): Promise<BatchSessionResponse>;
   getAgentTurns(
     sessionId: string,
     agentId: string,

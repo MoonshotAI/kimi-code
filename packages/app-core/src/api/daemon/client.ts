@@ -51,6 +51,7 @@ import type {
   AppSshConfigHosts,
   AppProviderCopyResult,
   AppWorkspace,
+  AppImportableCliSessions,
   HiddenCliSessionsStatus,
   ApprovalResponse,
   DeleteProviderResult,
@@ -788,6 +789,39 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   async restoreSessions(ids: string[]): Promise<BatchSessionResponse> {
     return this.http.post<WireBatchSessionResponse>('/sessions:restore', { ids });
+  }
+
+  async listImportableCliSessions(options?: { summaryOnly?: boolean }): Promise<AppImportableCliSessions> {
+    const data = await this.http.get<{
+      count: number;
+      items: {
+        id: string;
+        title?: string;
+        workspace_id: string;
+        cwd?: string;
+        updated_at: string;
+        archived: boolean;
+      }[];
+    }>(
+      '/sessions/import-candidates',
+      options?.summaryOnly === true ? { summary_only: 'true' } : undefined,
+      { background: options?.summaryOnly === true },
+    );
+    return {
+      count: data.count,
+      items: data.items.map((item) => ({
+        id: item.id,
+        title: item.title,
+        workspaceId: item.workspace_id,
+        cwd: item.cwd,
+        updatedAt: item.updated_at,
+        archived: item.archived,
+      })),
+    };
+  }
+
+  async importCliSessions(ids: string[]): Promise<BatchSessionResponse> {
+    return this.http.post<WireBatchSessionResponse>('/sessions:import', { ids });
   }
 
   async createFeedback(input: CreateFeedbackInput): Promise<{ feedback_id: number }> {

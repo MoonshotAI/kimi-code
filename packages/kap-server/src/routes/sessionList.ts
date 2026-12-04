@@ -6,6 +6,7 @@ import {
   IBootstrapService,
   IAtomicDocumentStore,
   IEnvironmentService,
+  importCliSessionsBatch,
   visibilityClientKind,
   ISessionIndex,
   ISessionIndexMirror,
@@ -14,6 +15,7 @@ import {
   LOCAL_ENVIRONMENT_ID,
   setSessionArchivedBatch,
   type Scope,
+  type SessionCountQuery,
   type SessionSummary,
   type VisibilityClientKind,
 } from '@moonshot-ai/agent-core-v2';
@@ -31,6 +33,8 @@ import {
   batchSessionsRequestSchema,
   batchSessionsResponseSchema,
   hiddenCliSessionsStatusResponseSchema,
+  importableCliSessionsQuerySchema,
+  importableCliSessionsResponseSchema,
   listSessionsQuerySchema,
   listSessionsResponseSchema,
   parseSessionFields,
@@ -44,6 +48,7 @@ import {
 } from '../protocol/rest-session';
 import type { Session, SessionActivity, SessionGit } from '../protocol/session';
 import { loadWorkspaceVisibility } from '../services/workspaceVisibility';
+import { publishSessionUpdated } from '../services/worktrees/sessionUpdates';
 import { withTimeout } from '../transport/errors';
 import type { HostSources } from '../services/hosts/hostFanout';
 import { resolveSessionFacts, toWireSession, type SessionFacts } from './sessions';
@@ -654,6 +659,116 @@ export function registerSessionListAndBatchRoutes(
     hiddenCliRoute.path,
     hiddenCliRoute.options,
     hiddenCliRoute.handler as Parameters<SessionListRouteHost['get']>[2],
+  );
+
+  const importCandidatesRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/sessions/import-candidates',
+      querystring: importableCliSessionsQuerySchema,
+      success: { data: importableCliSessionsResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+      },
+      description:
+        'List CLI-created sessions (including archived ones) that are not yet visible to Desktop, ordered by recency. Pass summary_only=true for a COUNT-only badge query. Non-desktop callers always receive an empty result.',
+      tags: ['sessions'],
+      operationId: 'listImportableCliSessions',
+    },
+    async (req, reply) => {
+      const isDesktopView = visibilityClientKind(requestClientKind(core, req)) === 'desktop';
+      if (!isDesktopView) {
+        reply.send(okEnvelope({ count: 0, items: [] }, req.id));
+        return;
+      }
+      const index = core.accessor.get(ISessionIndex);
+      const filter = {
+        includeArchived: true,
+        clientKinds: ['cli'],
+        hiddenFrom: 'desktop',
+        excludeChildren: true,
+      } as const satisfies SessionCountQuery;
+      if (req.query.summary_only === true) {
+        const count = await index.count(filter);
+        reply.send(okEnvelope({ count, items: [] }, req.id));
+        return;
+      }
+      const page = await index.listRecent(filter);
+      const { roots } = await loadWorkspaceVisibility(core);
+      const items = page.items.map((summary) => {
+        const cwd = sessionWorkDir(summary, roots.get(summary.workspaceId));
+        return {
+          id: summary.id,
+          title: summary.title,
+          workspace_id: summary.workspaceId,
+          cwd: cwd === undefined || cwd.length === 0 ? undefined : cwd,
+          updated_at: new Date(summary.updatedAt).toISOString(),
+          archived: summary.archived,
+        };
+      });
+      reply.send(okEnvelope({ count: items.length, items }, req.id));
+    },
+  );
+
+  app.get(
+    importCandidatesRoute.path,
+    importCandidatesRoute.options,
+    importCandidatesRoute.handler as Parameters<SessionListRouteHost['get']>[2],
+  );
+
+  const importRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/sessions::import',
+      body: batchSessionsRequestSchema,
+      success: { data: batchSessionsResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+      },
+      description:
+        'Batch-import CLI-created sessions into Desktop by widening their visibility (and their parent project visibility) to include Desktop without materializing cold sessions. Only available to desktop hosts.',
+      tags: ['sessions'],
+    },
+    async (req, reply) => {
+      const isDesktopView = visibilityClientKind(requestClientKind(core, req)) === 'desktop';
+      if (!isDesktopView) {
+        reply.send(
+          errEnvelope(
+            ErrorCode.VALIDATION_FAILED,
+            'CLI session import is only available for desktop hosts',
+            req.id,
+          ),
+        );
+        return;
+      }
+      const ids = [...new Set(req.body.ids)];
+      const outcomes = await importCliSessionsBatch(core.accessor, ids);
+      await core.accessor.get(ISessionIndexMirror).drain();
+      const results: BatchItemResult[] = outcomes.map((outcome) => {
+        if (outcome.ok) {
+          publishSessionUpdated(core, outcome.id);
+          return { id: outcome.id, ok: true };
+        }
+        return {
+          id: outcome.id,
+          ok: false,
+          error: {
+            code: outcome.reason === 'not_found' ? ErrorCode.SESSION_NOT_FOUND : ErrorCode.VALIDATION_FAILED,
+            message: outcome.message,
+          },
+        };
+      });
+      const succeeded = results.filter((result) => result.ok).length;
+      reply.send(
+        okEnvelope({ results, succeeded, failed: results.length - succeeded }, req.id),
+      );
+    },
+  );
+
+  app.post(
+    importRoute.path,
+    importRoute.options,
+    importRoute.handler as Parameters<SessionListRouteHost['post']>[2],
   );
 
   for (const action of ['archive', 'restore'] as const) {
