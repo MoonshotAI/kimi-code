@@ -538,6 +538,87 @@ describe('AgentToolExecutorService', () => {
     });
   });
 
+  it('rejects argumentsError and schema-invalid arguments before hooks, preparation, and execution even when the schema accepts {}', async () => {
+    const tool = new TestTool('list_tasks', {
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+    });
+    registry.register(tool);
+    const validating = vi.fn();
+    const starting = vi.fn();
+    const permitting = vi.fn();
+    const beforeExecute = vi.fn();
+    disposables.add(executor.registerHook({ validating, starting, permitting, beforeExecute }));
+
+    const results = await execute([
+      {
+        type: 'function',
+        id: 'call_non_object',
+        name: 'list_tasks',
+        arguments: '{}',
+        argumentsError: 'Tool arguments must be a JSON object.\n\nReceived arguments:\n42',
+      },
+      toolCall('call_extra_key', 'list_tasks', { unexpected: 1 }),
+    ]);
+
+    expect(results[0]).toEqual(expect.objectContaining({
+      isError: true,
+      output: 'Invalid args for tool "list_tasks": Tool arguments must be a JSON object.\n\nReceived arguments:\n42\n\nUpdate the arguments and call the tool again.',
+    }));
+    expect(results[1]).toEqual(expect.objectContaining({
+      isError: true,
+      output: expect.stringContaining('Invalid args for tool "list_tasks":'),
+    }));
+    expect(tool.calls).toEqual([]);
+    expect(validating).not.toHaveBeenCalled();
+    expect(starting).not.toHaveBeenCalled();
+    expect(permitting).not.toHaveBeenCalled();
+    expect(beforeExecute).not.toHaveBeenCalled();
+  });
+
+  it('includes bounded received arguments and correction guidance in schema validation errors', async () => {
+    const tool = new TestTool('strict', {
+      parameters: {
+        type: 'object',
+        properties: { value: { type: 'number' } },
+        required: ['value'],
+        additionalProperties: false,
+      },
+    });
+    registry.register(tool);
+
+    const results = await execute([
+      toolCall('call_schema_detail', 'strict', { value: 'bad', extra: 'x'.repeat(2100) }),
+    ]);
+
+    const output = results[0]?.output;
+    expect(results[0]?.isError).toBe(true);
+    expect(output).toBeTypeOf('string');
+    if (typeof output !== 'string') return;
+    expect(output).toContain('Invalid args for tool "strict": ');
+    expect(output).toContain('/value must be number');
+    expect(output).toContain("must NOT have additional property 'extra'");
+    expect(output).toContain('Received arguments:\n{\n  "value": "bad",');
+    expect(output).toContain('[truncated ');
+    expect(output).toContain('Update the arguments and call the tool again.');
+    expect(output.length).toBeLessThan(2400);
+    expect(tool.calls).toEqual([]);
+  });
+
+  it('returns an error tool.result instead of throwing when a tool parameter schema cannot compile', async () => {
+    const tool = new TestTool('broken', {
+      parameters: { $ref: '#/definitions/missing' },
+    });
+    registry.register(tool);
+
+    const results = await execute([toolCall('call_broken_schema', 'broken', {})]);
+
+    expect(results).toEqual([expect.objectContaining({
+      isError: true,
+      output: expect.stringMatching(/^Invalid args for tool "broken": .+Update the arguments and call the tool again\.$/s),
+    })]);
+    expect(tool.calls).toEqual([]);
+  });
+
   it('onBeforeExecuteTool veto bypasses execute with synthetic results while hook errors emit no tool events', async () => {
     vi.useFakeTimers();
     const first = new TestTool('first');
