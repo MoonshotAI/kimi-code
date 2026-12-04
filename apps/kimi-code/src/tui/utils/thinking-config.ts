@@ -20,7 +20,8 @@ export function thinkingEffortToConfig(
       declared !== undefined && efforts.includes(declared)
         ? efforts.indexOf(declared)
         : efforts.length - 2;
-    if (efforts.indexOf(effort) > ceiling) return { enabled: true };
+    if (ceiling < 0) return { enabled: true };
+    if (efforts.indexOf(effort) > ceiling) return { enabled: true, effort: efforts[ceiling]! };
   }
   return { enabled: true, effort };
 }

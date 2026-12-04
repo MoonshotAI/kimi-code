@@ -4,7 +4,10 @@ import {
   matchUnknownClaudeProfile,
 } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/legalize';
 
-import type { ModelAlias, ProviderType } from './schema';
+import { resolveDefaultThinkingEffort } from '@moonshot-ai/agent-core-v2/provider-catalog/model/default-thinking-effort';
+import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
+
+import type { KimiConfig, ModelAlias, ProviderType } from './schema';
 
 export function effectiveModelAlias(
   alias: ModelAlias,
@@ -63,5 +66,28 @@ export function effectiveModelAliases(
 ): Record<string, ModelAlias> {
   return Object.fromEntries(
     Object.entries(models).map(([alias, model]) => [alias, effectiveModelAlias(model)]),
+  );
+}
+
+export function initialThinkingEffort(config: KimiConfig, alias: string): ThinkingEffort | undefined {
+  const raw = config.models?.[alias];
+  if (raw === undefined) return undefined;
+  const model = effectiveModelAlias(raw, config.providers?.[raw.provider]?.type ?? raw.protocol);
+  const capabilities = model.capabilities ?? [];
+  const alwaysThinking = capabilities.includes('always_thinking');
+  return resolveDefaultThinkingEffort(
+    config.thinking,
+    {
+      provider: model.provider,
+      name: model.model,
+      capability: { thinking: alwaysThinking || capabilities.includes('thinking') },
+      thinking: {
+        supportEfforts: model.supportEfforts,
+        defaultEffort: model.defaultEffort,
+        alwaysThinking,
+        adaptiveThinking: model.adaptiveThinking,
+      },
+    },
+    alias === config.defaultModel,
   );
 }

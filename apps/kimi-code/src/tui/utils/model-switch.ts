@@ -1,12 +1,13 @@
 import {
   effectiveModelAlias,
+  initialThinkingEffort,
   type KimiConfig,
   type ModelAlias,
   type ThinkingEffort,
 } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import type { SlashCommandHost } from '../commands/dispatch';
-import { defaultThinkingEffortFor, modelDisplayName } from '../components/dialogs/model-selector';
+import { modelDisplayName } from '../components/dialogs/model-selector';
 import type { AppState, ModelSwitchPersistence } from '../types';
 import { formatErrorMessage } from './event-payload';
 import { thinkingEffortFromConfig, thinkingEffortToConfig } from './thinking-config';
@@ -36,15 +37,10 @@ export function lazyModelSelection(
   if (raw?.maxContextSize !== undefined) {
     patch.maxContextTokens = raw.maxContextSize;
   }
-  const effort = thinkingEffortFromConfig(config.thinking);
-  if (effort !== undefined) {
-    patch.thinkingEffort = effort;
-  } else if (raw !== undefined) {
-    const providerType = config.providers?.[raw.provider]?.type;
-    patch.thinkingEffort = defaultThinkingEffortFor(
-      effectiveModelAlias(raw, providerType ?? raw.protocol),
-    );
-  }
+  const effort =
+    (alias === undefined ? undefined : initialThinkingEffort(config, alias)) ??
+    thinkingEffortFromConfig(config.thinking);
+  if (effort !== undefined) patch.thinkingEffort = effort;
   return patch;
 }
 
@@ -187,7 +183,7 @@ async function persistModelSelection(
     effort,
     model === undefined ? undefined : effectiveModelForHost(host, model),
   );
-  const patch = persistEffort ? full : { enabled: full.enabled };
+  const patch = persistEffort || config.defaultModel !== alias ? full : { enabled: full.enabled };
   if (
     config.defaultModel === alias &&
     config.thinking?.enabled === patch.enabled &&

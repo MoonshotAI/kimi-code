@@ -20,7 +20,7 @@ describe('thinkingEffortToConfig', () => {
   it.each([
     ['low', { enabled: true, effort: 'low' }],
     ['high', { enabled: true, effort: 'high' }],
-    ['max', { enabled: true }],
+    ['max', { enabled: true, effort: 'high' }],
     ['ultra', { enabled: true, effort: 'ultra' }],
   ] as const)('maps %s → %o for [low, high, max] without a default', (effort, expected) => {
     expect(thinkingEffortToConfig(effort, { supportEfforts: ['low', 'high', 'max'] })).toEqual(
@@ -35,7 +35,7 @@ describe('thinkingEffortToConfig', () => {
   it.each([
     ['low', { enabled: true, effort: 'low' }],
     ['high', { enabled: true, effort: 'high' }],
-    ['max', { enabled: true }],
+    ['max', { enabled: true, effort: 'high' }],
   ] as const)('maps %s → %o for [low, high, max] with default high', (effort, expected) => {
     expect(
       thinkingEffortToConfig(effort, {
@@ -54,13 +54,13 @@ describe('thinkingEffortToConfig', () => {
     ).toEqual({ enabled: true, effort: 'max' });
   });
 
-  it('keeps a non-top pick above the delivered default session-only', () => {
+  it('saves the delivered default instead of a non-top pick above it', () => {
     expect(
       thinkingEffortToConfig('high', {
         supportEfforts: ['low', 'high', 'max'],
         defaultEffort: 'low',
       }),
-    ).toEqual({ enabled: true });
+    ).toEqual({ enabled: true, effort: 'low' });
   });
 
   it('falls back to the top-tier rule when the declared default is not a listed level', () => {
@@ -69,15 +69,15 @@ describe('thinkingEffortToConfig', () => {
         supportEfforts: ['low', 'high', 'max'],
         defaultEffort: 'ultra',
       }),
-    ).toEqual({ enabled: true });
+    ).toEqual({ enabled: true, effort: 'high' });
   });
 
   it.each([
     ['low', { enabled: true, effort: 'low' }],
     ['medium', { enabled: true, effort: 'medium' }],
     ['high', { enabled: true, effort: 'high' }],
-    ['xhigh', { enabled: true }],
-    ['max', { enabled: true }],
+    ['xhigh', { enabled: true, effort: 'high' }],
+    ['max', { enabled: true, effort: 'high' }],
   ] as const)(
     'maps %s → %o for [low, medium, high, xhigh, max] with default high',
     (effort, expected) => {

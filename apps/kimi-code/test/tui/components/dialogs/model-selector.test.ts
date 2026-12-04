@@ -234,6 +234,33 @@ describe('ModelSelectorComponent', () => {
     expect(onSelect).toHaveBeenCalledWith({ alias: 'other', thinking: 'on' });
   });
 
+  it('pre-selects the initial effort the caller resolved for each non-current model', () => {
+    const onSelect = vi.fn();
+    const picker = new ModelSelectorComponent({
+      models: {
+        current: model('Kimi Current', ['thinking']),
+        fallback: effortModel('Kimi Default', ['low', 'high', 'max'], 'high'),
+        other: effortModel('Kimi Other', ['low', 'high', 'max'], 'high'),
+      },
+      currentValue: 'current',
+      currentThinkingEffort: 'on',
+      initialEfforts: { current: 'off', fallback: 'max', other: 'ultra' },
+      onSelect,
+      onCancel: vi.fn(),
+    });
+
+    picker.handleInput(DOWN);
+    picker.handleInput('\r');
+    expect(onSelect).toHaveBeenLastCalledWith({ alias: 'fallback', thinking: 'max' });
+    picker.handleInput(DOWN);
+    picker.handleInput('\r');
+    expect(onSelect).toHaveBeenLastCalledWith({ alias: 'other', thinking: 'high' });
+    picker.handleInput(UP);
+    picker.handleInput(UP);
+    picker.handleInput('\r');
+    expect(onSelect).toHaveBeenLastCalledWith({ alias: 'current', thinking: 'on' });
+  });
+
   it('fuzzy-filters by typing and reports a match count', () => {
     const onCancel = vi.fn();
     const picker = new ModelSelectorComponent({

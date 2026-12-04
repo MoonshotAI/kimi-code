@@ -80,6 +80,7 @@ export interface ModelSelectorOptions {
   readonly currentValue: string;
   readonly selectedValue?: string;
   readonly currentThinkingEffort: ThinkingEffort;
+  readonly initialEfforts?: Readonly<Record<string, string>>;
   readonly title?: string;
   readonly searchable?: boolean;
   readonly pageSize?: number;
@@ -187,6 +188,8 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
     const override = this.thinkingOverrides.get(choice.alias);
     if (override !== undefined) return override;
     if (choice.alias === this.opts.currentValue) return this.opts.currentThinkingEffort;
+    const initial = this.opts.initialEfforts?.[choice.alias];
+    if (initial !== undefined && segmentsFor(choice.model).includes(initial)) return initial;
     const efforts = effortsOf(choice.model);
     if (efforts.length > 0) {
       const def = choice.model.defaultEffort ?? efforts[Math.floor(efforts.length / 2)];

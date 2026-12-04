@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createKimiConfigRpc, loadRuntimeConfigSafe } from '#/index';
 import {
   configToTomlData,
+  initialThinkingEffort,
   parseConfigString,
   readConfigFileForUpdate,
   writeConfigFile,
@@ -26,6 +27,58 @@ async function makeTempDir(): Promise<string> {
   tempDirs.push(dir);
   return dir;
 }
+
+describe('initialThinkingEffort', () => {
+  const config = parseConfigString(`
+default_model = "default"
+
+[thinking]
+effort = "max"
+
+[providers.example]
+type = "openai"
+api_key = "YOUR_API_KEY"
+base_url = "https://api.example.com/v1"
+
+[models.default]
+provider = "example"
+model = "default-model"
+max_context_size = 100000
+capabilities = ["thinking"]
+support_efforts = ["low", "high", "max"]
+default_effort = "high"
+
+[models.other]
+provider = "example"
+model = "other-model"
+max_context_size = 100000
+capabilities = ["thinking"]
+support_efforts = ["low", "medium", "high"]
+
+[models.plain]
+provider = "example"
+model = "plain-model"
+max_context_size = 100000
+`);
+
+  it('applies the configured effort only to the default model', () => {
+    expect(initialThinkingEffort(config, 'default')).toBe('max');
+    expect(initialThinkingEffort(config, 'other')).toBe('medium');
+    expect(initialThinkingEffort(config, 'plain')).toBe('off');
+  });
+
+  it('falls back to the model default when the default model does not declare the configured effort', () => {
+    expect(initialThinkingEffort({ ...config, defaultModel: 'other' }, 'other')).toBe('medium');
+  });
+
+  it('passes the configured effort through for a default model without effort levels', () => {
+    expect(initialThinkingEffort({ ...config, defaultModel: 'plain' }, 'plain')).toBe('max');
+  });
+
+  it('is undefined for an alias outside the model table', () => {
+    expect(initialThinkingEffort(config, 'missing')).toBeUndefined();
+  });
+});
 
 describe('SDK config TOML', () => {
   it('resolves config paths through the config RPC wrapper', async () => {

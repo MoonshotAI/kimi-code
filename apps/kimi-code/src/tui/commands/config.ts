@@ -1,6 +1,7 @@
 import {
   BETA_MASTER_CONFIG_KEY,
   ErrorCodes,
+  initialThinkingEffort,
   isKimiError,
   type BetaMasterSwitchState,
   type ExperimentalFeatureState,
@@ -459,6 +460,12 @@ export async function showModelPicker(host: SlashCommandHost, selectedValue: str
     );
     return;
   }
+  const config = await host.harness.getConfig();
+  const initialEfforts: Record<string, string> = {};
+  for (const [alias] of entries) {
+    const effort = initialThinkingEffort(config, alias);
+    if (effort !== undefined) initialEfforts[alias] = effort;
+  }
   host.mountEditorReplacement(
     new TabbedModelSelectorComponent({
       models,
@@ -466,6 +473,7 @@ export async function showModelPicker(host: SlashCommandHost, selectedValue: str
       currentValue: host.state.appState.model,
       selectedValue,
       currentThinkingEffort: host.state.appState.thinkingEffort,
+      initialEfforts,
       layout:
         host.state.dockContainer === undefined
           ? undefined

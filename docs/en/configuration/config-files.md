@@ -299,7 +299,9 @@ Configuration errors fail loudly instead of falling back silently. Session creat
 
 `thinking` sets the global default behavior for Thinking mode.
 
-In the desktop app and on the Web, `enabled` and `effort` apply only to `default_model`: a new chat on the default model uses the effort configured here, and switching to another model uses that model's own default level (its declared `default_effort`, otherwise the middle entry of `support_efforts`). When you switch models in a local session and the selection is saved as the default model, the effort is written to this section as well; an effort above the new model's default level is saved as that model's default level, so a higher level never becomes the default for new chats.
+`enabled` and `effort` apply only to `default_model`: a new session on the default model uses the effort configured here, and any other model (including one passed to `kimi -m` or picked in the model selector) uses its own default level (its declared `default_effort`, otherwise the middle entry of `support_efforts`). When the default model declares no `support_efforts`, the effort configured here is used as is.
+
+Saving a model as the default (pressing Enter in `/model`, or switching models in a local session in the desktop app or on the Web) writes `default_model` together with this section. An effort above the model's default level (the second-highest level when the model declares no default) is saved as that ceiling level, and the higher pick applies only to the current session.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |

@@ -650,6 +650,40 @@ describe('KimiTUI message flow', () => {
     expect(harness.track).toHaveBeenCalledWith('shortcut_paste', { kind: 'text' });
   });
 
+  it('starts a non-default startup model on its own default effort, not the configured one', async () => {
+    const session = makeSession({ id: 'ses-lazy' });
+    const startupInput: KimiTUIStartupInput = {
+      ...makeStartupInput(),
+      cliOptions: { ...makeStartupInput().cliOptions, model: 'other' },
+    };
+    const efforts = { capabilities: ['thinking'], supportEfforts: ['low', 'high', 'max'], defaultEffort: 'high' };
+    const { driver, harness } = await makeDriver(
+      session,
+      {
+        getConfig: vi.fn(async () => ({
+          models: {
+            k2: { provider: 'managed:kimi-code', model: 'kimi-k2', maxContextSize: 100, ...efforts },
+            other: { provider: 'managed:kimi-code', model: 'kimi-other', maxContextSize: 100, ...efforts },
+          },
+          defaultModel: 'k2',
+          thinking: { enabled: true, effort: 'max' },
+        })),
+      },
+      startupInput,
+    );
+
+    expect(driver.state.appState.thinkingEffort).toBe('high');
+
+    driver.handleUserInput('hello');
+
+    await vi.waitFor(() => {
+      expect(session.prompt).toHaveBeenCalledWith('hello', { promptId: expect.any(String) });
+    });
+    expect(harness.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ model: 'other', thinking: 'high' }),
+    );
+  });
+
   it('lazily creates the session on the first message (v2 engine)', async () => {
     const session = makeSession({ id: 'ses-lazy' });
     const startupInput: KimiTUIStartupInput = {
@@ -671,7 +705,7 @@ describe('KimiTUI message flow', () => {
     expect(harness.createSession).toHaveBeenCalledWith({
       workDir: '/tmp/proj-a',
       model: 'k2',
-      thinking: undefined,
+      thinking: 'off',
       permission: 'manual',
       planMode: undefined,
     });
@@ -2339,6 +2373,7 @@ describe('KimiTUI message flow', () => {
     const ensure = (driver as unknown as { ensureSession(): Promise<unknown> }).ensureSession;
     const first = ensure.call(driver);
     const second = ensure.call(driver);
+    await vi.waitFor(() => expect(harness.createSession).toHaveBeenCalled());
     resolveCreate(session);
     await Promise.all([first, second]);
 
@@ -14729,7 +14764,7 @@ capabilities = ["image_in", "video_in"]
     expect(session.setThinking).not.toHaveBeenCalled();
   });
 
-  it('persists only the model when a switch keeps the same effort', async () => {
+  it('persists the model together with its effort when a switch keeps the same effort', async () => {
     let switched = false;
     const session = makeSession({
       getStatus: vi.fn(async () => ({
@@ -14784,7 +14819,7 @@ capabilities = ["image_in", "video_in"]
     await vi.waitFor(() => {
       expect(setConfig).toHaveBeenCalledWith({
         defaultModel: 'turbo',
-        thinking: { enabled: true },
+        thinking: { enabled: true, effort: 'high' },
       });
     });
   });
@@ -14880,12 +14915,9 @@ capabilities = ["image_in", "video_in"]
       expect(session.setThinking).toHaveBeenCalledWith('xhigh');
     });
     await vi.waitFor(() => {
-      expect(setConfig).toHaveBeenCalledWith({
-        defaultModel: 'opus',
-        thinking: { enabled: true },
-      });
+      expect(driver.state.appState.thinkingEffort).toBe('xhigh');
     });
-    expect(driver.state.appState.thinkingEffort).toBe('xhigh');
+    expect(setConfig).not.toHaveBeenCalled();
   });
 
   it('refreshes only OAuth provider models before opening /model picker', async () => {
