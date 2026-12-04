@@ -84,7 +84,6 @@ import { ICronDeleteTool } from '#/features/cron/tools/cron-delete/cron-delete';
 import { ICronListTool } from '#/features/cron/tools/cron-list/cron-list';
 import { CRON_SECTION } from '#/features/cron/configSection';
 import { Ledger } from '#/_base/lifecycle/ledger';
-import { BugIndicatingError } from '#/_base/errors/errors';
 import { AgentTodoService, IAgentTodoService } from '#/features/todo/todoService';
 import '#/agent/toolDedupe/toolDedupeService';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -94,7 +93,6 @@ import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
-import '#/agent/loop/turnOps';
 import { IAgentPluginService } from '#/agent/plugin/agentPlugin';
 import { ILogService } from '#/_base/log/log';
 import { IPluginService } from '#/app/plugin/plugin';
@@ -2071,21 +2069,21 @@ describe('AgentLifecycleService', () => {
     expect(svc.handleOf('main')).toBeUndefined();
   });
 
-  it('rejects a durable participant attached after restore started', async () => {
+  it('accepts a durable participant attached after restore completed', async () => {
     const svc = ix.get(IAgentLifecycleService);
     await svc.create({ agentId: 'main' });
     const dispatcher = svc.handleOf('main')!.accessor.get(IEventDispatcher);
 
-    expect(() =>
-      dispatcher.attach({
-        id: 'late-environment',
-        events: [],
-        undoable: false,
-        transition: () => undefined,
-        getState: () => ({}),
-        commit: () => {},
-      }),
-    ).toThrow(BugIndicatingError);
+    const attachment = dispatcher.attach({
+      id: 'late-environment',
+      events: [],
+      undoable: false,
+      transition: () => undefined,
+      getState: () => ({}),
+      commit: () => {},
+    });
+    expect(attachment).toBeDefined();
+    attachment.dispose();
   });
 
   it('de-dupes concurrent create calls for the same agent id', async () => {

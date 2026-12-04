@@ -20,7 +20,7 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import { EventDispatcherService } from '#/state/eventDispatcherService';
 import { defineState } from '#/state/state';
 import { WIRE_PROTOCOL_VERSION } from '#/wire/migration/migration';
-import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
+import { AGENT_WIRE_RECORD_KEY, type RecordDehydrator, type WireRecord } from '#/wire/record';
 import { IWireService } from '#/wire/wire';
 
 import {
@@ -52,6 +52,10 @@ class AttachAdded extends Event2<{ parts: readonly unknown[] }> {
   static override readonly type = 'store-event.attach.added';
   static override readonly durable = true;
   static override readonly observable = true;
+  static override readonly dehydrate = (record: Parameters<RecordDehydrator>[0], transform: Parameters<RecordDehydrator>[1]) => ({
+    ...record,
+    parts: transform(record['parts'] as readonly unknown[]),
+  });
   static override readonly schema = z.object({ parts: z.array(z.unknown()) });
 }
 interface AttachAdded extends z.infer<typeof AttachAdded.schema> {}
@@ -59,13 +63,6 @@ interface AttachAdded extends z.infer<typeof AttachAdded.schema> {}
 const attachKey = defineState('store-event.attach', (): { parts: unknown[] } => ({ parts: [] }))
   .replayable({
     schema: z.object({ parts: z.array(z.unknown()) }),
-    blobs: {
-      dehydrate: (record, transform) => ({
-        ...record,
-        parts: transform(record['parts'] as readonly unknown[]),
-      }),
-      rehydrate: (state) => state,
-    },
   })
   .on(AttachAdded, (s, e) => {
     s.parts.push(...e.parts);
@@ -121,7 +118,7 @@ describe('durable observable events', () => {
     ]);
   });
 
-  it('publishes the in-memory event while the journal record goes through the state blob dehydrate codec', async () => {
+  it('publishes the in-memory event while the journal record goes through the event class dehydrator', async () => {
     const offloadCalls: unknown[][] = [];
     const blob: IAgentBlobService = {
       _serviceBrand: undefined,

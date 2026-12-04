@@ -20,7 +20,6 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import { EventDispatcherService } from '#/state/eventDispatcherService';
 import { AgentTodoService, IAgentTodoService } from '#/features/todo/todoService';
 import { AgentGoalService, IAgentGoalService } from '#/features/goal/goalService';
-import '#/agent/loop/turnOps';
 import {
   IWireService,
   type IWireService as AgentWire,
@@ -192,6 +191,8 @@ export function stubAgentWire(
     appendRecord: () => {},
     readJournal: async function* () {},
     readRestoreChains: () => ({ restorable: [], journal: [] }),
+    readRestorableChain: () => [],
+    readJournalChain: () => [],
     readTaskRestore: async () => ({ restorable: [], journal: [] }),
     readHumanChain: () => [],
     readLoopChain: () => [],
@@ -228,6 +229,8 @@ export function stubWireJournal(journal: WireRecord[]): AgentWire {
       for (const record of journal) yield record;
     },
     readRestoreChains: () => ({ restorable: [...journal], journal: [...journal] }),
+    readRestorableChain: () => [...journal],
+    readJournalChain: () => [...journal],
     readTaskRestore: async () => {
       const tasks = journal.filter((record) => record.type.startsWith('task.'));
       return { restorable: tasks, journal: tasks };

@@ -3,10 +3,10 @@ import { TestInstantiationService } from '#/_base/di/test';
 
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import {
-  dehydrateLoopJournalRecord,
   LoopJournal,
   restoreLoopJournal,
 } from '#/agent/loop/journal';
+import { dehydrateLoopJournalRecord } from '#/wire/dehydrate';
 import {
   createLoop,
   createMaxStepsExceededError,
