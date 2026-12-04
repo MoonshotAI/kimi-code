@@ -10,6 +10,7 @@ const files = {
   'packages/d/test/setup.ts': "import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest';\n\nuseIsolatedTestProcess();\n",
   'packages/e/test/setup.ts': "import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest/preset';\nimport {\n  useKimiServices,\n} from '@moonshot-ai/testkit/vitest';\nimport type { KapFixtures } from '@moonshot-ai/testkit/vitest';\n\nuseIsolatedTestProcess();\nuseKimiServices();\n",
   'packages/c/test/setup.ts': "import { cleanup } from '@testing-library/react';\n",
+  'packages/f/test/setup.ts': "import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest/preset';\nimport type { KapFixtures } from '@moonshot-ai/testkit/vitest';\n\nuseIsolatedTestProcess();\n",
 };
 const readText = (file) => files[file];
 const project = (name, setupFiles) => ({ name, root: `packages/${name}`, setupFiles });
@@ -41,6 +42,10 @@ await test('reports a setup file that imports the full vitest entry, which drags
   const fullEntry = (name) =>
     `${name} (packages/${name}) imports the full @moonshot-ai/testkit/vitest entry in packages/${name}/test/setup.ts; a setup file runs before every test file, so import useIsolatedTestProcess from @moonshot-ai/testkit/vitest/preset (#/vitest/preset inside testkit) and leave the full entry, which also loads the KAP harness, the fake model and their dependencies, to the test files that use them`;
   assert.deepEqual(presetProblems([project('d', ['packages/c/test/setup.ts', 'packages/d/test/setup.ts']), project('e', ['packages/e/test/setup.ts'])], [], readText), [fullEntry('d'), fullEntry('e')]);
+});
+
+await test('accepts a setup file that takes only types from the full vitest entry, because type imports load nothing at run time', () => {
+  assert.deepEqual(presetProblems([project('f', ['packages/f/test/setup.ts'])], [], readText), []);
 });
 
 await test('reports a setup file that does not exist as not loading the preset', () => {
