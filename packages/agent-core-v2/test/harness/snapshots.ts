@@ -217,11 +217,41 @@ expect.addSnapshotSerializer({
     return events
       .map((v) => {
         const prefix = v['type'] === '[rpc]' ? '[emit]' : '[wire]';
-        return `${prefix} ${String(v['event']).padEnd(maxEventLength, ' ')} ${stringifyCompact(v['args'])}`;
+        const event = String(v['event']);
+        return `${prefix} ${event.padEnd(maxEventLength, ' ')} ${stringifyCompact(maskTokenCounts(v['args'], tokenCountKeysOf(event)))}`;
       })
       .join('\n');
   },
 });
+
+const TOKEN_COUNT_KEYS: ReadonlySet<string> = new Set([
+  'inputOther',
+  'output',
+  'inputCacheRead',
+  'inputCacheCreation',
+  'cached_tokens',
+  'prompt_tokens',
+  'completion_tokens',
+  'total_tokens',
+  'contextTokens',
+]);
+
+const TOKEN_COUNTING_KEYS: ReadonlySet<string> = new Set([...TOKEN_COUNT_KEYS, 'tokens']);
+
+function tokenCountKeysOf(event: string): ReadonlySet<string> {
+  return event.startsWith('token_counting.') ? TOKEN_COUNTING_KEYS : TOKEN_COUNT_KEYS;
+}
+
+function maskTokenCounts(value: unknown, keys: ReadonlySet<string>): unknown {
+  if (Array.isArray(value)) return value.map((item) => maskTokenCounts(item, keys));
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, nested]) => [
+      key,
+      keys.has(key) && typeof nested === 'number' ? '<tokens>' : maskTokenCounts(nested, keys),
+    ]),
+  );
+}
 
 expect.addSnapshotSerializer({
   test(val) {
