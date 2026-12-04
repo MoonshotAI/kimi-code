@@ -14,7 +14,7 @@ import { IConfigRegistry } from '#/app/config/config';
 import { ConfigRegistry } from '#/app/config/configService';
 import { IManagedPolicyOptions, IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { ManagedPolicyService } from '#/app/managedPolicy/managedPolicyService';
-import { IManagedPolicyTrustChecker, createPosixTrustChecker } from '#/app/managedPolicy/trust';
+import { IManagedPolicyTrustChecker } from '#/app/managedPolicy/trust';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
@@ -35,7 +35,7 @@ import {
 import { executeLegacyTool } from '../../agent/toolExecutor/execute';
 import { stubLog } from '../../_base/log/stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
-import { stubManagedPolicyService } from './stubs';
+import { hostTrustChecker, stubManagedPolicyService } from './stubs';
 
 const OTHER_MODEL = {
   'other-model': { provider: 'test-provider', model: 'other-model', maxContextSize: 128_000 },
@@ -79,12 +79,11 @@ describe('managed policy enforcement and resume realignment', () => {
     const dir = mkdtempSync(join(tmpdir(), 'kimi-managed-enforce-'));
     tempDirs.push(dir);
     writeTree(dir, files);
-    const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
     const ix = disposables.add(new TestInstantiationService());
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap(join(dir, 'home')));
     ix.stub(IManagedPolicyOptions, { _serviceBrand: undefined, rootDir: dir });
-    ix.stub(IManagedPolicyTrustChecker, createPosixTrustChecker(uid));
+    ix.stub(IManagedPolicyTrustChecker, hostTrustChecker());
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
     ix.set(IManagedPolicyService, new SyncDescriptor(ManagedPolicyService));
     return ix.get(IManagedPolicyService);
