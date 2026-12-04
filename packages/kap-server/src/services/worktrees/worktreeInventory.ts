@@ -91,6 +91,7 @@ interface KnownSnapshot {
   readonly repos: readonly SnapshotRepo[];
   readonly watchedRoots: ReadonlyMap<string, string>;
   readonly registryStamp: string;
+  readonly incomplete: boolean;
 }
 
 interface KnownFlight {
@@ -481,9 +482,13 @@ export class WorktreeInventory {
     const flight = snapshotFlight
       .then((snapshot) => {
         if (this.knownFlights.get(key)?.value === flight) {
-          const now = Date.now();
-          pruneVisibilityCaches(this.knownCaches, now);
-          this.knownCaches.set(key, { expiresAt: now + INVENTORY_CACHE_TTL_MS, ...snapshot });
+          if (snapshot.incomplete) {
+            this.knownCaches.delete(key);
+          } else {
+            const now = Date.now();
+            pruneVisibilityCaches(this.knownCaches, now);
+            this.knownCaches.set(key, { expiresAt: now + INVENTORY_CACHE_TTL_MS, ...snapshot });
+          }
         }
         return snapshot.value;
       })
@@ -506,7 +511,7 @@ export class WorktreeInventory {
       return undefined;
     }
     const snapshot = await inFlight.snapshot.catch(() => undefined);
-    if (snapshot === undefined) return undefined;
+    if (snapshot === undefined || snapshot.incomplete) return undefined;
     const [reposChanged, watchedChanged] = await Promise.all([
       this.cachedReposChanged(snapshot.repos),
       this.watchedRootsChanged(snapshot.watchedRoots),
@@ -533,6 +538,7 @@ export class WorktreeInventory {
       }
     }
     const service = this.core.accessor.get(IWorktreeService);
+    let incomplete = false;
     const [watched, listings] = await Promise.all([
       this.watchedRootStamps(watchedRoots),
       mapConcurrent([...uniqueRepos.values()], REALPATH_CONCURRENCY, async (ref): Promise<SnapshotRepo | undefined> => {
@@ -544,7 +550,10 @@ export class WorktreeInventory {
         for (let attempt = 0; ; attempt += 1) {
           const before = await this.registeredWorktreeMarkers(ref.controlDir);
           const listing = await service.list(ref.listDir).catch(() => undefined);
-          if (listing === undefined) return undefined;
+          if (listing === undefined) {
+            incomplete = true;
+            return undefined;
+          }
           const gitStamps = await this.worktreeGitStamps(listing);
           const omitted = await this.markerStamps([...before.keys()].filter((path) => !gitStamps.has(path)));
           const stable = [...before].every(([path, marker]) => (gitStamps.get(path) ?? omitted.get(path)) === marker);
@@ -594,6 +603,7 @@ export class WorktreeInventory {
       repos: snapshotRepos,
       watchedRoots: watched,
       registryStamp: projectRegistryStamp(projectByRoot),
+      incomplete,
     };
   }
 
@@ -702,35 +712,49 @@ export class WorktreeInventory {
     }
   }
 
+  private runSizeMeasurement(path: string, key: string): Promise<void> {
+    const controller = new AbortController();
+    const signal = AbortSignal.any([this.sizeAbort.signal, controller.signal]);
+    this.sizeAborts.set(key, controller);
+    const run: Promise<void> = directorySize(path, signal)
+      .then(async (bytes) => {
+        if (!signal.aborted && (await isDirectory(path)) && !signal.aborted) {
+          this.sizes.set(key, { status: 'ready', bytes });
+        }
+      })
+      .catch(() => {
+        if (!signal.aborted) this.sizes.set(key, { status: 'failed' });
+      })
+      .finally(() => {
+        this.sizingActive.delete(run);
+        if (this.sizing.get(key) === run) {
+          this.sizing.delete(key);
+          this.sizeAborts.delete(key);
+        }
+      });
+    this.sizingActive.add(run);
+    this.sizing.set(key, run);
+    return run;
+  }
+
+  private measureLegacy(path: string, key: string): void {
+    if (this.closed || this.sizing.has(key) || this.sizes.has(key)) return;
+    if (this.queued.delete(key)) {
+      this.sizeQueue = this.sizeQueue.filter((entry) => entry.key !== key);
+    }
+    void this.runSizeMeasurement(path, key);
+  }
+
   private pumpSizes(): void {
     while (!this.closed && this.activeSizeWorkers < WORKTREE_SIZE_CONCURRENCY && this.sizeQueue.length > 0) {
       const next = this.sizeQueue.shift()!;
       if (!this.queued.delete(next.key)) continue;
       if (this.sizing.has(next.key)) continue;
       this.activeSizeWorkers += 1;
-      const controller = new AbortController();
-      const signal = AbortSignal.any([this.sizeAbort.signal, controller.signal]);
-      this.sizeAborts.set(next.key, controller);
-      const run = directorySize(next.path, signal)
-        .then(async (bytes) => {
-          if (!signal.aborted && (await isDirectory(next.path)) && !signal.aborted) {
-            this.sizes.set(next.key, { status: 'ready', bytes });
-          }
-        })
-        .catch(() => {
-          if (!signal.aborted) this.sizes.set(next.key, { status: 'failed' });
-        })
-        .finally(() => {
-          this.sizingActive.delete(run);
-          if (this.sizing.get(next.key) === run) {
-            this.sizing.delete(next.key);
-            this.sizeAborts.delete(next.key);
-          }
-          this.activeSizeWorkers -= 1;
-          this.pumpSizes();
-        });
-      this.sizingActive.add(run);
-      this.sizing.set(next.key, run);
+      void this.runSizeMeasurement(next.path, next.key).finally(() => {
+        this.activeSizeWorkers -= 1;
+        this.pumpSizes();
+      });
     }
   }
 
@@ -766,11 +790,17 @@ export class WorktreeInventory {
       this.sessionsByDirectory(refreshSizes, filter),
     ]);
     const present = known.filter((worktree) => worktree.exists);
-    for (const worktree of present) {
-      this.enqueueSize(worktree.path, worktree.key, refreshSizes);
-    }
-    if (refreshSizes && !sizeStatus) {
-      await this.waitForSizes(present.map((worktree) => worktree.key));
+    if (!sizeStatus && !refreshSizes) {
+      for (const worktree of present) {
+        this.measureLegacy(worktree.path, worktree.key);
+      }
+    } else {
+      for (const worktree of present) {
+        this.enqueueSize(worktree.path, worktree.key, refreshSizes);
+      }
+      if (refreshSizes && !sizeStatus) {
+        await this.waitForSizes(present.map((worktree) => worktree.key));
+      }
     }
     const items: Worktree[] = present
       .map((worktree) => {

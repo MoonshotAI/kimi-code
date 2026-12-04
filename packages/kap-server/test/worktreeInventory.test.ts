@@ -1207,6 +1207,44 @@ describe('server-v2 worktree inventory', () => {
     expect(callsFor(nested)).toBe(1);
   });
 
+  it('revalidates a resolved repository within the TTL after its listing scan transiently fails', async () => {
+    const root = await createRepo('transient-list-root');
+    const worktree = join(fixture.scratch, 'transient-list-wt');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'transient-list-wt', worktree);
+    const workspace = await post<{ id: string }>('/workspaces', { root });
+    expect(workspace.code).toBe(0);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const originalList = service.list.bind(service);
+    let failList = true;
+    const listSpy = vi.spyOn(service, 'list').mockImplementation(async (cwd) => {
+      if (cwd === root && failList) throw new Error('transient mount outage');
+      return originalList(cwd);
+    });
+    const realNow = Date.now.bind(Date);
+    let offset = 240_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const calls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+    const mine = (page: { items: WorktreeWire[] }) => page.items.filter((item) => item.repo_root === root);
+
+    expect(mine(await listWorktrees())).toEqual([]);
+    expect(calls()).toBe(1);
+
+    offset = 240_500;
+    failList = false;
+    const recovered = mine(await listWorktrees());
+    expect(recovered.map((item) => [item.path, item.workspace_id])).toEqual([[worktree, workspace.data.id]]);
+    expect(calls()).toBe(2);
+
+    offset = 241_000;
+    expect(mine(await listWorktrees())).toHaveLength(1);
+    expect(calls()).toBe(2);
+  });
+
   it('lists worktrees of an independent bare repository from its registered linked checkout', async () => {
     const source = await createRepo('bare-source');
     const bare = join(fixture.scratch, 'bare-source.git');
@@ -1718,6 +1756,78 @@ describe('server-v2 worktree inventory', () => {
     expect(plain.items.filter((item) => item.repo_root === root).every((item) => (item.size_bytes ?? 0) > 0)).toBe(
       true,
     );
+  });
+
+  it('measures missing sizes concurrently on ordinary lists without size_status', async () => {
+    const { root } = await project('size-legacy-cold');
+    const count = WORKTREE_SIZE_CONCURRENCY + 3;
+    const expectedPaths = new Set<string>();
+    for (let i = 0; i < count; i++) {
+      const path = join(fixture.scratch, `size-legacy-cold-${i}`);
+      expectedPaths.add(path);
+      gitOutput(root, 'worktree', 'add', '-q', '-b', `size-legacy-cold-${i}`, path);
+    }
+    const mine = (page: { items: WorktreeWire[] }) => page.items.filter((item) => item.repo_root === root);
+    const realNow = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 305_000);
+    const realSpawn = HostProcessService.prototype.spawn;
+    const allStarted = withResolvers();
+    const waiters: (() => void)[] = [];
+    let holdOpen = true;
+    let active = 0;
+    let peak = 0;
+    let duCalls = 0;
+    const releaseAll = (): void => {
+      holdOpen = false;
+      for (const wake of waiters.splice(0)) wake();
+    };
+    const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+      this: HostProcessService,
+      command,
+      args,
+      options,
+    ) {
+      if (command !== 'du' || options?.cwd === undefined || !expectedPaths.has(options.cwd)) {
+        return realSpawn.call(this, command, args, options);
+      }
+      duCalls += 1;
+      active += 1;
+      peak = Math.max(peak, active);
+      if (active === count) allStarted.resolve();
+      try {
+        const child = await realSpawn.call(this, command, args, options);
+        if (holdOpen) await new Promise<void>((resolve) => waiters.push(resolve));
+        return child;
+      } finally {
+        active -= 1;
+      }
+    });
+    onTestFinished(() => {
+      releaseAll();
+      spawnSpy.mockRestore();
+      clock.mockRestore();
+    });
+
+    const listed = await listWorktrees('');
+    expect(mine(listed)).toHaveLength(count);
+    expect(mine(listed).every((item) => item.size_status === undefined && item.size_bytes === undefined)).toBe(
+      true,
+    );
+    expect(listed.total_size_bytes).toBeUndefined();
+
+    await allStarted.promise;
+    expect(peak).toBe(count);
+    const polled = await listWorktrees('');
+    expect(duCalls).toBe(count);
+    expect(mine(polled).every((item) => item.size_status === undefined)).toBe(true);
+
+    releaseAll();
+    await eventually(async () => {
+      const done = await listWorktrees('');
+      expect(mine(done).every((item) => item.size_status === undefined && (item.size_bytes ?? 0) > 0)).toBe(true);
+      expect(done.total_size_bytes).toBe(done.items.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0));
+    });
+    expect(duCalls).toBe(count);
   });
 
   it('revalidates a cached snapshot when another visibility filter refreshes its repository within the TTL', async () => {
