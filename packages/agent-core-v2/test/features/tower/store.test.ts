@@ -10,6 +10,7 @@ import {
   readFile,
   rm,
   stat,
+  symlink,
   utimes,
   writeFile,
 } from 'node:fs/promises';
@@ -4859,6 +4860,8 @@ describe('state lock reaper guard', () => {
       lockPath: string,
     ): Promise<{ readonly ref: string; readonly token: string } | undefined>;
     reapStaleStateLock(lockPath: string): Promise<boolean>;
+    stateLockReaperRef(lockPath: string): Promise<string>;
+    stateLockHolderIsDead(pid: number): Promise<boolean>;
     tryAcquireStateLock(lockPath: string, token: string): Promise<boolean>;
     releaseStateLock(lockPath: string, token: string): Promise<void>;
     withStateLock<T>(fn: () => Promise<T>): Promise<T>;
@@ -4980,6 +4983,132 @@ describe('state lock reaper guard', () => {
     } finally {
       acquireGuard.mockRestore();
       await rm(lockPath, { force: true });
+    }
+  });
+
+  it('reclaims a dead holder after matching its lock content even at the timeout boundary', async () => {
+    await store.plan([{ title: 'alpha', scope: ['src/alpha/**'] }]);
+    const lockPath = `${store.abs(STATE_FILE)}.lock`;
+    await writeFile(lockPath, 'pid=999999 since=2026-09-26T00:00:00.000Z token=stale');
+
+    await new TowerStore(repo, { stateLockTimeoutMs: 1, stateLockPollMs: 1 }).updateMission(
+      'tower',
+      'M1',
+      { note: 'reclaimed' },
+    );
+
+    expect((await store.load()).missions[0]?.notes).toEqual(['reclaimed']);
+    await expect(stat(lockPath)).rejects.toThrow(/ENOENT/);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'uses one reaper guard across real and symlink checkout aliases',
+    async () => {
+      const alias = `${repo}-alias`;
+      await symlink(repo, alias, 'dir');
+      const lockPath = `${store.abs(STATE_FILE)}.lock`;
+      const realDriver = store as unknown as LockDriver;
+      const aliasStore = new TowerStore(alias);
+      const aliasDriver = aliasStore as unknown as LockDriver;
+      const aliasLockPath = `${aliasStore.abs(STATE_FILE)}.lock`;
+      const originalCheck = realDriver.stateLockHolderIsDead;
+      const paused = deferred();
+      const entered = deferred();
+      let staleChecks = 0;
+      realDriver.stateLockHolderIsDead = async (pid) => {
+        if (pid === 999999 && staleChecks === 0) {
+          staleChecks += 1;
+          entered.resolve();
+          await paused.promise;
+        }
+        return originalCheck(pid);
+      };
+      let first: Promise<boolean> | undefined;
+      let contender: Promise<unknown> | undefined;
+      try {
+        expect(await realDriver.stateLockReaperRef(lockPath)).toBe(
+          await aliasDriver.stateLockReaperRef(aliasLockPath),
+        );
+        await writeFile(lockPath, 'pid=999999 since=2026-09-26T00:00:00.000Z token=stale');
+        first = realDriver.reapStaleStateLock(lockPath);
+        await entered.promise;
+        expect(await aliasDriver.reapStaleStateLock(aliasLockPath)).toBe(false);
+        paused.resolve();
+        expect(await first).toBe(true);
+        expect(await realDriver.tryAcquireStateLock(lockPath, 'replacement')).toBe(true);
+        expect(await aliasDriver.reapStaleStateLock(aliasLockPath)).toBe(false);
+        const replacement = await readFile(lockPath, 'utf8');
+        expect(replacement).toContain('token=replacement');
+
+        let contenderEntered = false;
+        contender = aliasDriver.withStateLock(async () => {
+          contenderEntered = true;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(contenderEntered).toBe(false);
+        expect(await readFile(lockPath, 'utf8')).toBe(replacement);
+        await realDriver.releaseStateLock(lockPath, 'replacement');
+        await contender;
+        expect(contenderEntered).toBe(true);
+      } finally {
+        paused.resolve();
+        realDriver.stateLockHolderIsDead = originalCheck;
+        await realDriver.releaseStateLock(lockPath, 'replacement');
+        if (first !== undefined) await Promise.allSettled([first]);
+        if (contender !== undefined) await Promise.allSettled([contender]);
+        await rm(lockPath, { force: true });
+        await rm(alias, { force: true });
+      }
+    },
+  );
+
+  it('recovers from incomplete legacy claims and a crashed reaper guard', async () => {
+    const logDir = join(repo, '.tower/comms/log');
+    await mkdir(logDir, { recursive: true });
+    const empty = join(logDir, 'state-lock-claim-crashed');
+    const partial = join(logDir, 'state-lock-claim-partial');
+    await writeFile(empty, '');
+    await writeFile(partial, 'pid=');
+    const driver = store as unknown as LockDriver;
+
+    let entered = false;
+    await driver.withStateLock(async () => {
+      entered = true;
+      expect(await readFile(`${store.abs(STATE_FILE)}.lock`, 'utf8')).toContain('token=');
+    });
+
+    expect(entered).toBe(true);
+    expect(await readFile(empty, 'utf8')).toBe('');
+    expect(await readFile(partial, 'utf8')).toBe('pid=');
+    const lockPath = `${store.abs(STATE_FILE)}.lock`;
+    const guardFile = join(repo, 'crashed-reaper.txt');
+    await writeFile(guardFile, 'pid=999999 since=2026-09-26T00:00:00.000Z token=crashed');
+    const guardToken = await git(repo, 'hash-object', '-w', guardFile);
+    const guardRef = await driver.stateLockReaperRef(lockPath);
+    await git(repo, 'update-ref', guardRef, guardToken, '');
+    await writeFile(lockPath, 'pid=999999 since=2026-09-26T00:00:00.000Z token=stale');
+
+    expect(await driver.reapStaleStateLock(lockPath)).toBe(true);
+    await expect(git(repo, 'rev-parse', '--verify', '--quiet', guardRef)).rejects.toThrow();
+    await rm(guardFile, { force: true });
+  });
+
+  it('keeps one deleting reaper and preserves replacements under contention', async () => {
+    const lockPath = `${store.abs(STATE_FILE)}.lock`;
+    const driver = store as unknown as LockDriver;
+    for (let round = 0; round < 8; round += 1) {
+      await writeFile(
+        lockPath,
+        `pid=999999 since=2026-09-26T00:00:00.000Z token=stale-${String(round)}`,
+      );
+      const outcomes = await Promise.all(
+        Array.from({ length: 6 }, () => driver.reapStaleStateLock(lockPath)),
+      );
+      expect(outcomes.filter(Boolean)).toHaveLength(1);
+      const token = `replacement-${String(round)}`;
+      expect(await driver.tryAcquireStateLock(lockPath, token)).toBe(true);
+      expect(await readFile(lockPath, 'utf8')).toContain(`token=${token}`);
+      await driver.releaseStateLock(lockPath, token);
     }
   });
 });
