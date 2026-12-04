@@ -299,7 +299,7 @@ export class McpConnectionManager implements McpConnectionView {
   }
 
   async connect(name: string, config: McpServerConfig): Promise<void> {
-    if (this.initialLoadStartedAt === undefined) this.initialLoadStartedAt = Date.now();
+    this.initialLoadStartedAt ??= Date.now();
     this.initialLoadPending += 1;
     try {
       const entry = this.upsert(name, config);

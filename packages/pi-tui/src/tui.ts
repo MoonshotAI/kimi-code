@@ -455,7 +455,9 @@ export class Container implements Component {
 		if (this.childLines?.width !== event.width) {
 			this.render(event.width);
 		}
-		const result = dispatchMouseToChildLines(this.childLines, event);
+		const childLines = this.childLines;
+		if (childLines === undefined) return undefined;
+		const result = dispatchMouseToChildLines(childLines, event);
 		if (result?.focus && (this as Component).handleInput) return { ...result, focusTarget: this };
 		return result;
 	}
