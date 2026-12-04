@@ -629,8 +629,8 @@ onBeforeUnmount(() => {
   line-height: var(--leading-normal);
   color: var(--color-text-faint);
 }
-.sm-candidates-row {
-  flex-wrap: wrap;
+.sm-candidates-row .hint {
+  overflow-wrap: anywhere;
 }
 .sm-model-list {
   max-height: min(320px, 40vh);
