@@ -43,7 +43,7 @@ import {
 import {
   BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   isBusinessMembershipRevokedCode,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import {
   OAUTH_LOGIN_REQUIRED_CODE,

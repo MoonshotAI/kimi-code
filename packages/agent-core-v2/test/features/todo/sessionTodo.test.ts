@@ -364,7 +364,7 @@ describe('AgentTodoService turn lifecycle (testkit engine)', () => {
         await expect(
           loop.submit({ input: [{ type: 'text', text: 'blocked' }], promptId: 'blocked-todo' }),
         ).resolves.toBeUndefined();
-        await expect(loop.promptHandle('blocked-todo')!.completion).resolves.toMatchObject({ state: 'blocked' });
+        await expect(loop.waitPrompt('blocked-todo', 'settled')).resolves.toMatchObject({ state: 'blocked' });
       } finally {
         gate.dispose();
       }

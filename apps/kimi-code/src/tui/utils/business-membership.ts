@@ -7,7 +7,7 @@ import {
   BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   isBusinessMembershipRevokedCode,
   type ManagedAccountProfile,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import type { ManagedWorkspaceSummary } from '../types';
 

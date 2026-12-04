@@ -12,6 +12,7 @@ beforeEach(() => {
 
 import type { AppApprovalRequest, AppQuestionRequest, AppSession } from '@moonshot-ai/app-core/api';
 import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { approvalsStore } from '../src/stores/approvals';
 import { hostsStore } from '../src/stores/hosts';
 import { pinnedOrderStore } from '../src/stores/pinnedOrder';
@@ -21,6 +22,7 @@ import { formatTime, sessionViewsStore } from '../src/stores/sessionViews';
 import { sessionsStore } from '../src/stores/sessions';
 import { workspacesStore } from '../src/stores/workspaces';
 import { usePinnedOrdering } from '../src/composables/usePinnedOrdering';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { sessionWorktree } from '../src/testing/worktreeFixtures';
 
 const T1 = '2026-01-01T00:00:00.000Z';
@@ -114,11 +116,13 @@ function resetStores(): void {
 
 beforeEach(() => {
   memStorage.clear();
+  initClientApi(createFakeKimiWebApi({ deviceApi: () => createFakeKimiWebApi() }));
   resetStores();
 });
 
 afterEach(() => {
   sessionViewsStore().stopSessionTimeClock();
+  resetClientApi();
   vi.useRealTimers();
 });
 

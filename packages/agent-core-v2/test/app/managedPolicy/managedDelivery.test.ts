@@ -148,7 +148,7 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
           content: [{ type: 'text', text: 'inspect' }],
           attributes: { origin: { kind: 'user' } },
         });
-        await childLoop.promptHandle(id)!.completion;
+        await childLoop.waitPrompt(id, 'completed');
         const childRequest = model.requests('subagent')[0]!;
         expect(childRequest.view.system).toContain(MANAGED_INSTRUCTIONS_HEADER);
         expect(childRequest.view.system).toContain('Org baseline v1.');

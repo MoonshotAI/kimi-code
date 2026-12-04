@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
 import type { PanelTab } from '@moonshot-ai/app-client/composables';
 import { resetKimiClientDeps, setKimiClientDeps, initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
+import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { filesStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
 import { panelTabProps, type PanelAdapterCtx } from '../../src/renderer/components/panel/panelAdapters';
@@ -83,7 +84,7 @@ function treeProps(tab: PanelTab, ctx: PanelAdapterCtx): TreeProps {
 
 beforeEach(() => {
   vi.stubGlobal('WebSocket', undefined);
-  initClientApi({ getWorkspaceTrust: async () => ({ trusted: true }) } as never);
+  initClientApi(createFakeKimiWebApi({ getWorkspaceTrust: async () => ({ trusted: true }) } as never));
   setKimiClientDeps({
     t: (key) => key,
   });

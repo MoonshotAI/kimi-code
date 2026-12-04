@@ -14,6 +14,7 @@ import { useSessionMentions } from '@moonshot-ai/app-core/composables';
 import type { AppSession } from '@moonshot-ai/app-core/api';
 import { serializeMention } from '@moonshot-ai/app-composer/model';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { useKimiWebClient } from '../src/client/useKimiWebClient';
 import { buildPromptContent } from '../src/lib/browserReferenceSubmission';
@@ -145,7 +146,7 @@ describe('session mentions lab switch', () => {
       webTitle: 'Kimi',
       homeDir: '/home/me/.kimi-code',
     }));
-    initClientApi({ listSessions, setConfig, getMeta } as never);
+    initClientApi(createFakeKimiWebApi({ listSessions, setConfig, getMeta } as never));
     setKimiClientDeps({ t: (key) => key });
     configStore().experimentalBeta = {
       profile: 'cli',
@@ -188,7 +189,7 @@ describe('withSessionReferences', () => {
       session('session_9', { workspaceId: API_WORKSPACE }),
       session('remote_loaded', { hostId: 'devbox' }),
     ]);
-    initClientApi({ getSession } as unknown as KimiWebApi);
+    initClientApi(createFakeKimiWebApi({ getSession } as unknown as KimiWebApi));
     setKimiClientDeps({ t: (key) => key });
   });
 

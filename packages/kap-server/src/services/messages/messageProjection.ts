@@ -1,7 +1,7 @@
 import { daemonFileRefFromPart, parseDaemonFileUrl, type ContextMessage } from '@moonshot-ai/agent-core-v2';
 import { isUserPromptSubmitHookPart } from '@moonshot-ai/agent-core-v2/agent/contextMemory/hookParts';
 import { stripBundledSkillBlocks, type SteerMessage } from '@moonshot-ai/core/llm/origin';
-import { fromCorePart } from '@moonshot-ai/agent-core-v2/human/message';
+import { fromCorePart, isCoreMediaPart } from '@moonshot-ai/agent-core-v2/human/message';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 
 import type { Message, MessageContent, MessageRole, ToolUseContent } from '../../protocol/message';
@@ -41,30 +41,6 @@ function mapContentPart(part: ContextMessage['content'][number]): MessageContent
         : { type: 'video', source: { kind: 'url', url: legacy.videoUrl.url, id: legacy.videoUrl.id }, name: legacy.videoUrl.name };
     }
   }
-}
-
-interface CoreMediaPart {
-  readonly type: 'image_url' | 'audio_url' | 'video_url';
-  readonly source:
-    | { readonly kind: 'url'; readonly url: string }
-    | { readonly kind: 'inline' | 'file' | 'store' };
-}
-
-function isCoreMediaPart(part: unknown): part is CoreMediaPart {
-  if (typeof part !== 'object' || part === null || !('type' in part) || !('source' in part)) {
-    return false;
-  }
-  if (part.type !== 'image_url' && part.type !== 'audio_url' && part.type !== 'video_url') {
-    return false;
-  }
-  const source = part.source;
-  if (typeof source !== 'object' || source === null || !('kind' in source)) return false;
-  return (
-    source.kind === 'url' ||
-    source.kind === 'inline' ||
-    source.kind === 'file' ||
-    source.kind === 'store'
-  );
 }
 
 function projectToolResultMediaPart(part: unknown): unknown {

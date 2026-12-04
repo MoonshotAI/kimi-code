@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { effectScope } from 'vue';
 
 import type { RemoteControlStatus } from '@moonshot-ai/app-core/api';
 import type { RcDevice, RcDeviceList } from '@moonshot-ai/app-core/lib';
@@ -280,6 +281,35 @@ describe('useRemoteControl', () => {
       expect(api.getRemoteControlStatus).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it('stops polling once its owner effect scope is disposed', async () => {
+    vi.useFakeTimers();
+    try {
+      const api = apiStub({
+        getRemoteControlStatus: vi.fn(async () => status(false, { state: 'starting' })),
+      });
+      const scope = effectScope();
+      const { loadStatus } = scope.run(() => useRemoteControl(api))!;
+      await loadStatus();
+      expect(api.getRemoteControlStatus).toHaveBeenCalledTimes(1);
+
+      scope.stop();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(api.getRemoteControlStatus).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves disposal to the caller when created outside an effect scope', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      useRemoteControl(apiStub());
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
     }
   });
 

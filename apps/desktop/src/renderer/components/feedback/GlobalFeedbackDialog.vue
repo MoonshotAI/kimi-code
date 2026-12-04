@@ -20,7 +20,7 @@ import { addFeedbackMedia, FEEDBACK_MEDIA_LIMIT, type FeedbackMedia } from './fe
 const props = defineProps<{ target: GlobalFeedbackTarget | null; supportsSessionUpload: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 const { t, locale } = useI18n();
-const feedback = inject(DesktopFeedbackKey);
+const feedback = inject(DesktopFeedbackKey, undefined);
 const descriptionId = useId();
 const categories = ['bug', 'suggestion', 'other'] as const;
 const canIncludeDiagnostics = canCollectFeedbackDiagnostics();
