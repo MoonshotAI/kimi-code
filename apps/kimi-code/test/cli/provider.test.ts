@@ -170,10 +170,12 @@ const REGISTRY_BODY = {
 
 let originalFetch: typeof globalThis.fetch;
 let catalog: ModelCatalog;
+let requestedUrls: string[];
 
 beforeEach(() => {
   originalFetch = globalThis.fetch;
   catalog = createModelCatalog();
+  requestedUrls = [];
 });
 
 const registryHarnesses: KimiHarness[] = [];
@@ -203,10 +205,18 @@ afterEach(async () => {
   catalog.verify();
 });
 
+function routeFetchToCatalog(): void {
+  const recordingFetch: typeof fetch = (input, init) => {
+    requestedUrls.push(input instanceof Request ? input.url : String(input));
+    return catalog.fetch(input, init);
+  };
+  globalThis.fetch = recordingFetch;
+  setModelsDevUpstreamForTest({ fetchImpl: recordingFetch });
+}
+
 function serveCatalog(reply: Readonly<Record<string, unknown>> | ServiceFailure = REGISTRY_BODY): ModelCatalog {
   catalog.providers(reply);
-  globalThis.fetch = catalog.fetch;
-  setModelsDevUpstreamForTest({ fetchImpl: catalog.fetch });
+  routeFetchToCatalog();
   return catalog;
 }
 
@@ -266,6 +276,7 @@ describe('kimi provider add', () => {
 
     expect(exitCodes).toEqual([]);
     expect(stderr.join('')).toBe('');
+    expect(requestedUrls).toEqual([REGISTRY_URL]);
     expect(catalog.requests()).toMatchObject([{ path: REGISTRY_PATH, authorization: 'Bearer sk-test-token' }]);
 
     const finalConfig = (await current());
@@ -340,6 +351,7 @@ describe('kimi provider add', () => {
     await tryRun(() => handleProviderAdd(deps, REGISTRY_URL, {}));
 
     expect(exitCodes).toEqual([]);
+    expect(requestedUrls).toEqual([REGISTRY_URL]);
     expect(catalog.requests()).toMatchObject([{ path: REGISTRY_PATH, authorization: 'Bearer sk-env-token' }]);
   });
 
@@ -400,6 +412,7 @@ describe('kimi provider add', () => {
 
     expect(exitCodes).toEqual([]);
     expect(stderr.join('')).toBe('');
+    expect(requestedUrls).toEqual([REGISTRY_URL]);
     expect(catalog.requests()).toMatchObject([{ path: REGISTRY_PATH, authorization: 'Bearer sk-stored' }]);
   });
 });
@@ -541,6 +554,7 @@ describe('registerProviderCommand', () => {
     );
 
     expect(exitCodes).toEqual([]);
+    expect(requestedUrls).toEqual([REGISTRY_URL]);
     expect(catalog.requests()).toMatchObject([{ path: REGISTRY_PATH, authorization: 'Bearer sk-cli' }]);
     expect(Object.keys((await current()).providers).toSorted()).toEqual(['kohub', 'kohub-responses']);
     expect(stdout.join('')).toContain('Imported 2 providers');
@@ -645,6 +659,7 @@ describe('kimi provider catalog list', () => {
       handleCatalogList(deps, undefined, { json: true, url: 'https://example.test/catalog.json' }),
     );
 
+    expect(requestedUrls).toEqual(['https://example.test/catalog.json']);
     expect(catalog.requests().map((request) => request.path)).toEqual(['/catalog.json']);
   });
 });
@@ -938,8 +953,7 @@ describe('kimi provider catalog add', () => {
   });
 
   it('exits 1 when the api key is missing and skips the network', async () => {
-    globalThis.fetch = catalog.fetch;
-    setModelsDevUpstreamForTest({ fetchImpl: catalog.fetch });
+    routeFetchToCatalog();
     const { harness } = makeHarness({ providers: {} } as KimiConfig);
     const { deps, stderr, exitCodes } = makeDeps(harness);
 
@@ -947,6 +961,7 @@ describe('kimi provider catalog add', () => {
 
     expect(exitCodes).toEqual([1]);
     expect(stderr.join('')).toMatch(/missing api key/i);
+    expect(requestedUrls).toEqual([]);
     expect(catalog.requests()).toEqual([]);
   });
 
