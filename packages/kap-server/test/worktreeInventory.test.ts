@@ -3479,5 +3479,64 @@ describe('server-v2 worktree inventory', () => {
     );
     expect(repoCalls()).toEqual([first, second, first, first, second]);
   });
+
+  it('revalidates a failed primary checkout repointed within the TTL after listing failover', async () => {
+    const sourceA = await createRepo('failover-pointer-a');
+    const sourceB = await createRepo('failover-pointer-b');
+    const worktreeA = join(fixture.scratch, 'failover-pointer-wt-a');
+    const worktreeB = join(fixture.scratch, 'failover-pointer-wt-b');
+    gitOutput(sourceA, 'worktree', 'add', '-q', '-b', 'failover-a', worktreeA);
+    gitOutput(sourceB, 'worktree', 'add', '-q', '-b', 'failover-b', worktreeB);
+    const gitDirA = join(fixture.scratch, 'failover-git-a');
+    const gitDirB = join(fixture.scratch, 'failover-git-b');
+    await rename(join(sourceA, '.git'), gitDirA);
+    await writeFile(join(sourceA, '.git'), `gitdir: ${gitDirA}\n`);
+    await writeFile(join(worktreeA, '.git'), `gitdir: ${join(gitDirA, 'worktrees', 'failover-pointer-wt-a')}\n`);
+    gitOutput(sourceA, 'config', 'core.worktree', sourceA);
+    await rename(join(sourceB, '.git'), gitDirB);
+    await writeFile(join(sourceB, '.git'), `gitdir: ${gitDirB}\n`);
+    await writeFile(join(worktreeB, '.git'), `gitdir: ${join(gitDirB, 'worktrees', 'failover-pointer-wt-b')}\n`);
+    gitOutput(sourceB, 'config', 'core.worktree', sourceB);
+
+    const mainWorkspace = await post<{ id: string }>('/workspaces', { root: sourceA });
+    expect(mainWorkspace.code).toBe(0);
+    const linkedWorkspace = await post<{ id: string }>('/workspaces', { root: worktreeA });
+    expect(linkedWorkspace.code).toBe(0);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const originalList = service.list.bind(service);
+    let failPrimary = true;
+    const listSpy = vi.spyOn(service, 'list').mockImplementation(async (cwd) => {
+      if (cwd === sourceA && failPrimary) throw new Error('primary checkout listing failed');
+      return originalList(cwd);
+    });
+    const realNow = Date.now.bind(Date);
+    let offset = 410_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const repoCalls = () =>
+      listSpy.mock.calls.filter(([cwd]) => cwd === sourceA || cwd === worktreeA).map(([cwd]) => cwd);
+    const mine = async () =>
+      (await listWorktrees()).items
+        .filter((item) => item.repo_root === sourceA)
+        .map((item) => [item.path, item.branch, item.workspace_id]);
+
+    expect(await mine()).toEqual([[worktreeA, 'failover-a', mainWorkspace.data.id]]);
+    expect(repoCalls()).toEqual([sourceA, worktreeA]);
+
+    offset = 410_500;
+    await writeFile(join(sourceA, '.git'), `gitdir: ${gitDirB}\n`);
+    failPrimary = false;
+
+    expect(await mine()).toEqual([[worktreeB, 'failover-b', mainWorkspace.data.id]]);
+    expect(repoCalls()).toEqual([sourceA, worktreeA, sourceA]);
+
+    offset = 411_000;
+    expect(await mine()).toEqual([[worktreeB, 'failover-b', mainWorkspace.data.id]]);
+    expect(repoCalls()).toEqual([sourceA, worktreeA, sourceA]);
+  });
 });
 

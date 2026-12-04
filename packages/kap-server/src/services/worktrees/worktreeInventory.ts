@@ -622,43 +622,61 @@ export class WorktreeInventory {
       }
     }
     const service = this.core.accessor.get(IWorktreeService);
-    const [watched, listings] = await Promise.all([
-      this.watchedRootStamps(watchedRoots),
-      mapConcurrent(
-        [...uniqueRepos.values()],
-        REALPATH_CONCURRENCY,
-        async (candidates): Promise<SnapshotRepo | undefined> => {
-          const primary = candidates[0]!;
-          const cached = this.repoListings.get(primary.key);
-          if (cached !== undefined) {
-            for (const ref of candidates) {
-              const current = await this.revalidatedRepoCache(ref, cached);
-              if (current !== undefined) return { ref, listing: current.listing, cached: current };
-            }
-          }
-          const stamp = await this.repoStamp(primary.controlDir);
+    const watchedFlight = this.watchedRootStamps(watchedRoots);
+    const listings = await mapConcurrent(
+      [...uniqueRepos.values()],
+      REALPATH_CONCURRENCY,
+      async (candidates): Promise<SnapshotRepo | undefined> => {
+        const primary = candidates[0]!;
+        const cached = this.repoListings.get(primary.key);
+        if (cached !== undefined) {
           for (const ref of candidates) {
-            for (let attempt = 0; ; attempt += 1) {
-              const before = await this.registeredWorktreeMarkers(ref.controlDir);
-              const listing = await service.list(ref.listDir).catch(() => undefined);
-              if (listing === undefined) break;
-              const gitStamps = await this.worktreeGitStamps(listing);
-              const omitted = await this.markerStamps([...before.keys()].filter((path) => !gitStamps.has(path)));
-              const stable = [...before].every(
-                ([path, marker]) => (gitStamps.get(path) ?? omitted.get(path)) === marker,
-              );
-              if (stable) {
-                const next: CachedRepo = { stamp, listing, gitStamps: new Map([...gitStamps, ...omitted]) };
-                this.repoListings.set(ref.key, next);
-                return { ref, listing, cached: next };
-              }
-              if (attempt + 1 >= LISTING_MARKER_ATTEMPTS) return { ref, listing };
-            }
+            const current = await this.revalidatedRepoCache(ref, cached);
+            if (current !== undefined) return { ref, listing: current.listing, cached: current };
           }
-          incomplete = true;
-          return undefined;
-        },
-      ),
+        }
+        const stamp = await this.repoStamp(primary.controlDir);
+        for (const ref of candidates) {
+          for (let attempt = 0; ; attempt += 1) {
+            const before = await this.registeredWorktreeMarkers(ref.controlDir);
+            const listing = await service.list(ref.listDir).catch(() => undefined);
+            if (listing === undefined) break;
+            const gitStamps = await this.worktreeGitStamps(listing);
+            const omitted = await this.markerStamps([...before.keys()].filter((path) => !gitStamps.has(path)));
+            const stable = [...before].every(
+              ([path, marker]) => (gitStamps.get(path) ?? omitted.get(path)) === marker,
+            );
+            if (stable) {
+              const next: CachedRepo = { stamp, listing, gitStamps: new Map([...gitStamps, ...omitted]) };
+              this.repoListings.set(ref.key, next);
+              return { ref, listing, cached: next };
+            }
+            if (attempt + 1 >= LISTING_MARKER_ATTEMPTS) return { ref, listing };
+          }
+        }
+        incomplete = true;
+        return undefined;
+      },
+    );
+    const selectedListDirs = new Set<string>();
+    for (const entry of listings) {
+      if (entry !== undefined) selectedListDirs.add(entry.ref.listDir);
+    }
+    const unselectedListDirs: string[] = [];
+    for (const candidates of uniqueRepos.values()) {
+      for (const candidate of candidates) {
+        if (
+          !selectedListDirs.has(candidate.listDir) &&
+          !watchedRoots.some((root) => sameDir(root, candidate.listDir)) &&
+          !unselectedListDirs.some((root) => sameDir(root, candidate.listDir))
+        ) {
+          unselectedListDirs.push(candidate.listDir);
+        }
+      }
+    }
+    const [watched, unselectedWatched] = await Promise.all([
+      watchedFlight,
+      this.watchedRootStamps(unselectedListDirs),
     ]);
 
     const flat: { listing: WorktreeListing; worktree: KimiWorktree; sourceRoots: readonly string[] }[] = [];
@@ -699,7 +717,7 @@ export class WorktreeInventory {
     return {
       value: [...found.values()],
       repos: snapshotRepos,
-      watchedRoots: watched,
+      watchedRoots: new Map([...watched, ...unselectedWatched]),
       registryStamp: projectRegistryStamp(projectByRoot),
       incomplete,
     };
