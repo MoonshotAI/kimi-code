@@ -25,10 +25,13 @@ selfTest('stopServer', {
   negative: {
     'fails when kimi web is already stopped': {
       run: async ({ product, model }) => {
+        model.script(say('Here before the stop.'), say('Back after one stop.'));
+        await product.send('Check in before the stop.');
+        await product.waitIdle();
+        await product.expectReply('Here before the stop.');
         await product.stopServer();
         await expect(product.stopServer()).rejects.toThrow('already stopped');
         await product.startServer();
-        model.script(say('Back after one stop.'));
         await product.send('Are you back?');
         await product.waitIdle();
         await product.expectReply('Back after one stop.');

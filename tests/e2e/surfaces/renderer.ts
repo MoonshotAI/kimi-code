@@ -261,6 +261,21 @@ interface ConversationView {
   readonly earlier: 'none' | 'button' | 'loading';
 }
 
+function attributesOf(rows: Locator, name: string): Promise<(string | null)[]> {
+  return rows.evaluateAll((elements, attribute) => elements.map((element) => element.getAttribute(attribute)), name);
+}
+
+function sightingsOf(rows: Locator): Promise<(RowSighting | null)[]> {
+  return rows.evaluateAll((elements) =>
+    elements.map((element) => {
+      const position = Number(element.getAttribute('aria-posinset'));
+      const size = Number(element.getAttribute('aria-setsize'));
+      if (!Number.isInteger(position) || position < 1 || !Number.isInteger(size) || element.getClientRects().length === 0) return null;
+      return { position, size, top: Math.round(element.getBoundingClientRect().y) };
+    }),
+  );
+}
+
 function missingPositions(read: ReadonlyMap<number, readonly string[]>, size: number): number[] {
   return Array.from({ length: size }, (_, index) => index + 1).filter((position) => !read.has(position));
 }
@@ -1929,9 +1944,9 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async conversationSize(): Promise<number> {
-    const rows = this.conversation().locator(`:scope > ${ROW}`);
-    if ((await rows.count()) === 0) return 0;
-    const size = Number(await rows.last().getAttribute('aria-setsize', { timeout: TIMEOUTS.wait }));
+    const sizes = await attributesOf(this.conversation().locator(`:scope > ${ROW}`), 'aria-setsize');
+    if (sizes.length === 0) return 0;
+    const size = Number(sizes.at(-1));
     if (!Number.isInteger(size) || size < 1) {
       throw new Error(`send() could not tell how many messages the conversation holds.\n${await this.describe()}`);
     }
@@ -1972,22 +1987,15 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     return box;
   }
 
-  private async sighting(row: Locator): Promise<RowSighting | undefined> {
-    const position = Number(await row.getAttribute('aria-posinset', { timeout: TIMEOUTS.wait }).catch(() => null));
-    const size = Number(await row.getAttribute('aria-setsize', { timeout: TIMEOUTS.wait }).catch(() => null));
-    const box = await row.boundingBox({ timeout: TIMEOUTS.wait }).catch(() => null);
-    if (!Number.isInteger(position) || position < 1 || !Number.isInteger(size) || box === null) return undefined;
-    return { position, size, top: Math.round(box.y) };
-  }
-
   private async readView(): Promise<ConversationView | undefined> {
     const rows = this.conversation().locator(`:scope > ${ROW}`);
     const count = await rows.count();
     const earlier = await this.earlierPages();
     if (count === 0) return { count, earlier };
-    const first = await this.sighting(rows.first());
-    const last = await this.sighting(rows.last());
-    if (first === undefined || last === undefined || (await rows.count()) !== count) return undefined;
+    const sightings = await sightingsOf(rows);
+    const first = sightings[0] ?? undefined;
+    const last = sightings.at(-1) ?? undefined;
+    if (first === undefined || last === undefined || sightings.length !== count) return undefined;
     return { count, first, last, earlier };
   }
 
@@ -2027,10 +2035,8 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   private async recordRows(read: Map<number, readonly string[]>, again: boolean): Promise<void> {
-    const rows = this.conversation().locator(`:scope > ${ROW}`);
-    const count = await rows.count();
-    for (let index = 0; index < count; index += 1) {
-      const position = Number(await rows.nth(index).getAttribute('aria-posinset', { timeout: TIMEOUTS.wait }).catch(() => null));
+    const positions = await attributesOf(this.conversation().locator(`:scope > ${ROW}`), 'aria-posinset');
+    for (const position of positions.map(Number)) {
       if (!Number.isInteger(position) || (read.has(position) && !again)) continue;
       const row = this.rowAt(position);
       if ((await row.count()) !== 1) continue;
@@ -2087,9 +2093,9 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   private async latestUserPosition(): Promise<number> {
-    const rows = this.userRows();
-    if ((await rows.count()) === 0) return 0;
-    const position = Number(await rows.last().getAttribute('aria-posinset', { timeout: TIMEOUTS.wait }));
+    const positions = await attributesOf(this.userRows(), 'aria-posinset');
+    if (positions.length === 0) return 0;
+    const position = Number(positions.at(-1));
     if (!Number.isInteger(position) || position < 1) {
       throw new Error(`steer() could not tell where the latest user message sits in the conversation.\n${await this.describe()}`);
     }
@@ -2097,9 +2103,9 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   private async messageAfter(size: number, text: string): Promise<number | undefined> {
-    const message = this.userMessages(size + 1, text).first();
-    if ((await message.count()) === 0) return undefined;
-    const position = Number(await message.getAttribute('aria-posinset', { timeout: TIMEOUTS.wait }));
+    const [found] = await attributesOf(this.userMessages(size + 1, text), 'aria-posinset');
+    if (found === undefined) return undefined;
+    const position = Number(found);
     return Number.isInteger(position) ? position : undefined;
   }
 
