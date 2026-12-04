@@ -11,6 +11,7 @@ export default {
   batchDelete: '批量删除',
   batchDeleteTip: '选择要删除的工作树（可删除 {n} 个）。删除会移除工作树目录，其中未提交的改动将丢失。',
   refresh: '刷新',
+  expandAllDefault: '默认全部展开',
   selectedCount: '已选 {n} 个',
   cancelBatch: '取消',
   deleteSelected: '删除所选',

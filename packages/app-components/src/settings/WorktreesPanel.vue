@@ -2,7 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Checkbox, Icon, IconButton, Spinner, Tooltip } from '@moonshot-ai/app-ui';
-import { WORKTREE_DISK_REMINDER_THRESHOLD_BYTES } from '@moonshot-ai/app-core/lib';
+import {
+  WORKTREE_DISK_REMINDER_THRESHOLD_BYTES,
+  loadWorktreeGroupsExpandAll,
+  saveWorktreeGroupsExpandAll,
+} from '@moonshot-ai/app-core/lib';
 import { useWorktreeManageDialogs } from '@moonshot-ai/app-client/composables';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { formatWorktreeSize, worktreeManageRow, worktreeSizePending, type WorktreeManageRow } from '@moonshot-ai/app-client/lib';
@@ -26,6 +30,8 @@ interface GroupView {
 }
 
 const expanded = reactive(new Set<string>());
+const expandAllDefault = ref(loadWorktreeGroupsExpandAll());
+const initializedGroups = new Set<string>();
 const batchMode = ref(false);
 const selected = reactive(new Set<string>());
 const outputPath = ref<string | null>(null);
@@ -88,6 +94,19 @@ function isExpanded(key: string): boolean {
   return expanded.has(key);
 }
 
+function setExpandAllDefault(value: boolean): void {
+  expandAllDefault.value = value;
+  saveWorktreeGroupsExpandAll(value);
+  if (value) {
+    for (const group of groups.value) {
+      initializedGroups.add(group.key);
+      expanded.add(group.key);
+    }
+  } else {
+    expanded.clear();
+  }
+}
+
 function groupSelected(group: GroupView): boolean {
   return group.deletable.length > 0 && group.deletable.every((path) => selected.has(path));
 }
@@ -140,6 +159,10 @@ watch(
   [groups, expanded],
   ([current]) => {
     for (const group of current) {
+      if (expandAllDefault.value && !initializedGroups.has(group.key)) {
+        initializedGroups.add(group.key);
+        expanded.add(group.key);
+      }
       const open = isExpanded(group.key);
       let hasUnviewedFailure = false;
       for (const row of group.rows) {
@@ -240,6 +263,14 @@ onBeforeUnmount(() => {
           </Button>
         </template>
         <template v-else>
+          <Checkbox
+            class="wtp-expand-all"
+            :model-value="expandAllDefault"
+            :label="t('worktreeManage.expandAllDefault')"
+            @update:model-value="setExpandAllDefault"
+          >
+            {{ t('worktreeManage.expandAllDefault') }}
+          </Checkbox>
           <Tooltip :text="t('worktreeManage.batchDeleteTip', { n: deletablePaths.size })">
             <Button
               class="wtp-batch"
@@ -360,6 +391,11 @@ onBeforeUnmount(() => {
   font-size: var(--text-sm);
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
+}
+.wtp-expand-all :deep(.ui-check__label) {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  white-space: nowrap;
 }
 .wtp-state {
   display: flex;

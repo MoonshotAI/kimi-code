@@ -110,9 +110,7 @@ async function remindDiskUsage(): Promise<void> {
   stopAwaitingDiskUsage?.();
   if (store.preferred !== 'worktree') return;
   const worktrees = worktreesStore();
-  if (worktrees.totalSizeBytes === undefined) {
-    stopAwaitingDiskUsage = worktrees.acquireSizeBackfill();
-  }
+  stopAwaitingDiskUsage = worktrees.acquireSizeBackfill();
   let bytes: number | null = null;
   try {
     bytes = await worktrees.checkDiskUsageReminder();
@@ -130,8 +128,9 @@ async function remindDiskUsage(): Promise<void> {
     return;
   }
   cancelDiskUsageReminder();
+  const key = worktrees.sizesPartial ? 'worktreeCreate.disk.reminderPartial' : 'worktreeCreate.disk.reminder';
   worktrees.markDiskUsageReminded();
-  toastWithManage(t('worktreeCreate.disk.reminder', { size: formatWorktreeSize(bytes) }), { replace: false });
+  toastWithManage(t(key, { size: formatWorktreeSize(bytes) }), { replace: false });
 }
 
 function select(option: EnvironmentOption): void {

@@ -627,10 +627,10 @@ export class WorktreeInventory {
         sessions: sessions.under(worktree.key),
       }))
       .toSorted((a, b) => a.path.localeCompare(b.path));
-    const settled = items.every((item) => item.size_status === 'ready' || item.size_status === 'failed');
+    const exact = items.every((item) => item.size_status === 'ready' && item.size_bytes !== undefined);
     return {
       items,
-      total_size_bytes: settled
+      total_size_bytes: exact
         ? items.reduce((total, item) => total + (item.size_bytes ?? 0), 0)
         : undefined,
     };

@@ -463,6 +463,47 @@ describe('Worktrees settings page', () => {
     await vi.waitFor(() => expect(rowPaths()).toEqual([]), { interval: 1 });
   });
 
+  it('provides a persisted expand-all escape hatch that restores the previous expanded-on-open behavior', async () => {
+    mount();
+    expect(projectToggle('kimi-code-app').getAttribute('aria-expanded')).toBe('false');
+    expect(projectToggle('kimi-worktree-demo').getAttribute('aria-expanded')).toBe('false');
+
+    const escapeHatch = () =>
+      view().getByRole('checkbox', { name: msg('worktreeManage.expandAllDefault') }) as HTMLInputElement;
+    expect(escapeHatch().checked).toBe(false);
+    escapeHatch().click();
+    await nextTick();
+
+    expect(escapeHatch().checked).toBe(true);
+    expect(localStorage.getItem('kimi-web.worktree-groups-expand-all')).toBe('true');
+    expect(projectToggle('kimi-code-app').getAttribute('aria-expanded')).toBe('true');
+    expect(projectToggle('kimi-worktree-demo').getAttribute('aria-expanded')).toBe('true');
+    expect(rowPaths()).toEqual(['/wt/demo', '/wt/badge', '/wt/login', '/wt/retry', '/wt/task-3']);
+
+    rendered.unmount();
+    const { store } = mount();
+    expect(escapeHatch().checked).toBe(true);
+    expect(projectToggle('kimi-code-app').getAttribute('aria-expanded')).toBe('true');
+    expect(projectToggle('kimi-worktree-demo').getAttribute('aria-expanded')).toBe('true');
+
+    projectToggle('kimi-code-app').click();
+    store.items = [...store.items];
+    await nextTick();
+    expect(projectToggle('kimi-code-app').getAttribute('aria-expanded')).toBe('false');
+    expect(projectToggle('kimi-worktree-demo').getAttribute('aria-expanded')).toBe('true');
+
+    escapeHatch().click();
+    await nextTick();
+    expect(localStorage.getItem('kimi-web.worktree-groups-expand-all')).toBe('false');
+    expect(projectToggle('kimi-worktree-demo').getAttribute('aria-expanded')).toBe('false');
+
+    rendered.unmount();
+    mount();
+    expect(escapeHatch().checked).toBe(false);
+    expect(projectToggle('kimi-code-app').getAttribute('aria-expanded')).toBe('false');
+    expect(projectToggle('kimi-worktree-demo').getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('recomputes sizes from the refresh button', () => {
     const { refreshSizes } = mount();
 
@@ -732,7 +773,9 @@ describe('batch mode', () => {
 
     view().getByRole('button', { name: msg('worktreeManage.cancelBatch') }).click();
     await nextTick();
-    expect(view().queryAllByRole('checkbox')).toEqual([]);
+    expect(view().queryAllByRole('checkbox').map((box) => box.getAttribute('aria-label'))).toEqual([
+      msg('worktreeManage.expandAllDefault'),
+    ]);
 
     await enterBatch();
     expect(view().getByText(selectedCount(0))).toBeTruthy();

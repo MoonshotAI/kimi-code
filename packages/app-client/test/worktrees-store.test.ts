@@ -640,20 +640,18 @@ describe('worktree disk reminder', () => {
     release();
   });
 
-  it('preserves the reminded level when failed measurements make the total a partial lower bound', async () => {
+  it('derives a partial lower bound from ready sizes and preserves the reminded level when the server omits an exact total', async () => {
     storage.set(STORAGE_KEYS.worktreeDiskRemindedLevel, '6');
-    api.listWorktrees.mockResolvedValueOnce(
-      list(
-        [
-          item('known', { sizeBytes: 2 * GB, sizeStatus: 'ready' }),
-          item('broken', { sizeBytes: undefined, sizeStatus: 'failed' }),
-        ],
-        2 * GB,
-      ),
-    );
+    api.listWorktrees.mockResolvedValueOnce({
+      items: [
+        item('known', { sizeBytes: 2 * GB, sizeStatus: 'ready' }),
+        item('broken', { sizeBytes: undefined, sizeStatus: 'failed' }),
+      ],
+    });
     const store = await loadedStore();
 
     expect(store.totalSizeBytes).toBe(2 * GB);
+    expect(store.sizesPartial).toBe(true);
     expect(store.lastRemindedLevel).toBe(6);
     store.markDiskUsageReminded();
     expect(store.lastRemindedLevel).toBe(6);
@@ -672,6 +670,27 @@ describe('worktree disk reminder', () => {
     expect(store.totalSizeBytes).toBe(6 * GB);
     expect(store.shouldRemindDiskUsage).toBe(false);
     expect(await store.checkDiskUsageReminder()).toBeNull();
+  });
+
+  it('waits for an in-flight refresh of a settled cache before checking the disk reminder', async () => {
+    const store = await loadedStore();
+    expect(store.totalSizeBytes).toBe(3 * GB);
+    const refresh = Promise.withResolvers<WorktreeList>();
+    api.listWorktrees.mockReturnValueOnce(refresh.promise);
+    const refreshing = store.refreshSizes();
+
+    let settled = false;
+    const reminder = store.checkDiskUsageReminder().then((value) => {
+      settled = true;
+      return value;
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
+
+    refresh.resolve(list([item('a'), item('b'), item('c'), item('d'), item('e'), item('f')], 6 * GB));
+    await refreshing;
+    expect(await reminder).toBe(6 * GB);
   });
 
   it('preserves the reminded level when legacy polling exhausts below the threshold', async () => {

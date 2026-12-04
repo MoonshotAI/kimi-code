@@ -1039,7 +1039,7 @@ describe('server-v2 worktree inventory', () => {
     expect(targetDuCalls).toBe(1);
   });
 
-  it('keeps the ready size total as a lower bound when another worktree size fails', async () => {
+  it('omits total_size_bytes when another worktree size fails so pre-size_status clients never read a partial sum as exact', async () => {
     const { root } = await project('size-partial');
     const readyPath = join(fixture.scratch, 'size-partial-ready');
     const failedPath = join(fixture.scratch, 'size-partial-failed');
@@ -1076,7 +1076,7 @@ describe('server-v2 worktree inventory', () => {
       expect(listed.items.every((item) => item.size_status === 'ready' || item.size_status === 'failed')).toBe(true);
       const readyTotal = listed.items.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0);
       expect(readyTotal).toBeGreaterThanOrEqual(ready!.size_bytes!);
-      expect(listed.total_size_bytes).toBe(readyTotal);
+      expect(listed.total_size_bytes).toBeUndefined();
     });
   });
 

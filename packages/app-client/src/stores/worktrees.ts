@@ -62,6 +62,15 @@ function loadRemindedLevel(): number {
   return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
 }
 
+function knownSizeBytes(list: readonly AppWorktree[]): number | undefined {
+  let sum: number | undefined;
+  for (const item of list) {
+    if (item.sizeBytes === undefined) continue;
+    sum = (sum ?? 0) + item.sizeBytes;
+  }
+  return sum;
+}
+
 export const useWorktreesStore = defineStore('kimi.worktrees', () => {
   const items = ref<AppWorktree[]>([]);
   const totalSizeBytes = ref<number | undefined>(undefined);
@@ -124,10 +133,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
       items.value = items.value.map((item) =>
         item.sizeStatus === undefined && item.sizeBytes === undefined ? { ...item, sizeStatus: 'failed' } : item,
       );
-      const knownBytes = items.value.reduce<number | undefined>(
-        (sum, item) => (item.sizeBytes === undefined ? sum : (sum ?? 0) + item.sizeBytes),
-        undefined,
-      );
+      const knownBytes = knownSizeBytes(items.value);
       if (knownBytes !== undefined) setTotalSize(knownBytes);
       return;
     }
@@ -168,7 +174,9 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
         const list = await getClientApi().listWorktrees(refreshSizes ? { refreshSizes: true } : undefined);
         if (seq !== listSeq) return false;
         items.value = list.items;
-        setTotalSize(list.totalSizeBytes);
+        setTotalSize(
+          list.totalSizeBytes ?? (sizesPending.value ? undefined : knownSizeBytes(list.items)),
+        );
         loaded.value = true;
         loadError.value = null;
         scheduleSizeBackfill(backfill);
@@ -202,6 +210,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
   }
 
   function ensureLoaded(): Promise<boolean> {
+    if (listInFlight !== undefined) return revalidate();
     if (loaded.value && !sizesPending.value) return Promise.resolve(true);
     return revalidate();
   }
@@ -366,6 +375,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
     lastRemindedLevel,
     shouldRemindDiskUsage,
     sizesPending,
+    sizesPartial,
     load,
     revalidate,
     refreshSizes,

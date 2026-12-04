@@ -13,6 +13,7 @@ export default {
   batchDeleteTip:
     'Select Worktrees to delete ({n} can be deleted). Deleting removes the Worktree directory, and uncommitted changes in it are lost.',
   refresh: 'Refresh',
+  expandAllDefault: 'Expand all by default',
   selectedCount: '{n} selected',
   cancelBatch: 'Cancel',
   deleteSelected: 'Delete Selected',

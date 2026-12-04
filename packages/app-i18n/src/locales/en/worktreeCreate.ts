@@ -12,6 +12,7 @@ export default {
   },
   disk: {
     reminder: 'Worktrees are using {size} ·',
+    reminderPartial: 'Worktrees are using at least {size} ·',
   },
   branch: {
     label: 'Source branch',
