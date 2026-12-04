@@ -310,6 +310,9 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     if (page.url() !== before) throw new Error(`reloadPage() came back at ${page.url()} instead of ${before}.\n${await this.window().describe()}`);
     await this.window().awaitConversation(size);
+    if (await page.getByRole('dialog', { name: WELCOME_DIALOG }).isVisible()) {
+      throw new Error(`The welcome dialog came back after reloadPage(); a returning user should not be onboarded again.\n${await this.window().describe()}`);
+    }
   }
 
   protected async startTrace(): Promise<void> {

@@ -12,7 +12,6 @@
     "apps/desktop/e2e/files-turn-changes.spec.ts": 1,
     "apps/desktop/e2e/leave-page.spec.ts": 1,
     "apps/desktop/e2e/lifecycle-connection.spec.ts": 4,
-    "apps/desktop/e2e/lifecycle-onboarding.spec.ts": 2,
     "apps/desktop/e2e/permissions-and-unsupported-requests.spec.ts": 1,
     "apps/desktop/e2e/settings-providers.spec.ts": 2,
     "apps/desktop/e2e/terminal-quote.spec.ts": 1,
