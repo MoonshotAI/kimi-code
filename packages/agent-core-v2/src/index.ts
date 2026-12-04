@@ -332,6 +332,7 @@ import '#/app/flag/flagService';
 export * from '#/app/flag/flagRegistry';
 export * from '#/app/flag/flagRegistryService';
 export * from '#/app/flag/flag';
+export * from '#/app/flag/experimentalConfig';
 export * from '#/app/flag/flagService';
 
 export * from '#/agent/modeMutex/modeMutex';
