@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import type { AppSession, AppSkill, ReadRequestOptions, SessionGroupsPage } from '@moonshot-ai/app-core/api';
 
 function deferred<T>() {
@@ -54,7 +55,7 @@ it('restarts same-session and same-workspace observations after boot', async () 
     listSkills: vi.fn().mockReturnValueOnce(oldSessionSkills.promise).mockReturnValueOnce(newSessionSkills.promise),
     listSkillsForWorkspace: vi.fn().mockReturnValueOnce(oldWorkspaceSkills.promise).mockReturnValueOnce(newWorkspaceSkills.promise),
   };
-  initClientApi(api as never);
+  initClientApi(createFakeKimiWebApi(api as never));
   setKimiClientDeps({ t: key => key });
   cleanups.push(() => {
     sessionsStore().setActiveSessionId(undefined);
@@ -152,7 +153,7 @@ it('loads workspace skills only for a current trusted workspace', async () => {
     listSkillsForWorkspace,
     trustWorkspace,
   };
-  initClientApi(api as never);
+  initClientApi(createFakeKimiWebApi(api as never));
   setKimiClientDeps({ t: key => key });
   vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(() => {});
   const store = workspacesStore();
