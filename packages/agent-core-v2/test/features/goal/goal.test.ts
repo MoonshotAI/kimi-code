@@ -1034,23 +1034,21 @@ describe('AgentGoalService core workflow hooks', () => {
     await ctx?.dispose();
   });
 
-  async function startLiveContinuation(
-    abortResult = true,
-  ): Promise<ReturnType<typeof vi.fn<() => boolean>>> {
-    const abort = vi.fn<() => boolean>(() => abortResult);
-    const turn: StubTurn = { ...makeTurn(41), result: new Promise<never>(() => {}), cancel: () => abort() };
+  async function startLiveContinuation(): Promise<ReturnType<typeof vi.fn<IAgentLoopService['cancel']>>> {
+    const turn: StubTurn = { ...makeTurn(41), result: new Promise<never>(() => {}) };
     vi.spyOn(loopService, 'submit').mockReturnValue({ id: 'p' });
     vi.spyOn(loopService, 'promptHandle').mockReturnValue({
       launched: Promise.resolve(turn),
       completion: new Promise(() => {}),
     } as unknown as PromptHandle);
+    const cancel = vi.spyOn(loopService, 'cancel').mockReturnValue(true);
 
     await goals.createGoal({ objective: 'finish the task' });
     await goals.markBlocked({ reason: 'need credentials' });
     await goals.resumeGoal({ continueIfBlocked: true });
     await Promise.resolve();
     publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
-    return abort;
+    return cancel;
   }
 
   it('starts a continuation when a user resumes an idle blocked goal', async () => {
@@ -1124,27 +1122,36 @@ describe('AgentGoalService core workflow hooks', () => {
   });
 
   it('aborts a live continuation when the user pauses the goal', async () => {
-    const abort = await startLiveContinuation();
+    const cancel = await startLiveContinuation();
 
     await goals.pauseGoal();
 
-    expect(abort).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledWith({ turnId: 41 }, expect.any(Error));
+    expect(isUserCancellation(cancel.mock.calls[0]?.[1])).toBe(false);
   });
 
   it('aborts a live continuation when the user cancels the goal', async () => {
-    const abort = await startLiveContinuation();
+    const cancel = await startLiveContinuation();
 
     await goals.cancelGoal();
 
-    expect(abort).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledTimes(2);
+    for (const [target, reason] of cancel.mock.calls) {
+      expect(target).toEqual({ turnId: 41 });
+      expect(reason).toBeInstanceOf(Error);
+      expect(isUserCancellation(reason)).toBe(false);
+    }
   });
 
   it('aborts a live continuation when the user replaces the goal', async () => {
-    const abort = await startLiveContinuation();
+    const cancel = await startLiveContinuation();
 
     await goals.createGoal({ objective: 'new task', replace: true });
 
-    expect(abort).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledWith({ turnId: 41 }, expect.any(Error));
+    expect(isUserCancellation(cancel.mock.calls[0]?.[1])).toBe(false);
   });
 
   it('queues a continuation for a replacement goal created by its current goal turn', async () => {
@@ -1468,12 +1475,13 @@ describe('AgentGoalService core workflow hooks', () => {
   });
 
   it('cancels a preserved continuation turn after its original receipt settles', async () => {
-    const abort = await startLiveContinuation(false);
-    const cancel = vi.spyOn(loopService, 'cancel').mockReturnValue(true);
+    const cancel = await startLiveContinuation();
     await goals.markBlocked({ reason: 'still need credentials' }, 'model');
+    expect(cancel).not.toHaveBeenCalled();
+
     await goals.cancelGoal();
 
-    expect(abort).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledOnce();
     expect(cancel).toHaveBeenCalledWith({ turnId: 41 }, expect.any(Error));
     expect(isUserCancellation(cancel.mock.calls[0]?.[1])).toBe(false);
   });

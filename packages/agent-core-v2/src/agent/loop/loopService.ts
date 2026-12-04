@@ -87,7 +87,6 @@ import { getProviderDefinition } from '#/provider-catalog/provider/provider-defi
 import { THINKING_SECTION } from '#/app/kosongConfig/configSection';
 import { IProviderDiscoveryService } from '#/app/kosongConfig/discovery';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
-import { IAgentInterruptionReminderService } from '#/agent/interruptionReminder/interruptionReminder';
 import { AgentSpaceImpl } from '#/agent/agentContext/agentSpace';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -263,7 +262,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       prompts: this.prompts,
       hooks: this.hooks,
       errorHandlers: this.errorHandlers,
-      cancel: (turnId, reason) => this.cancelActiveTurn(turnId, reason),
+      cancel: (turnId, reason) => this.cancel({ turnId }, reason),
       recordStreamPart: (turnId, step, block) => this.journal.recordStreamPart(turnId, step, block),
     });
     this.loopHooks.addLoopHook(createMaxStepsHook(
@@ -715,6 +714,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       this.turns.project(enriched, loop);
       this.projectTaskEvent(enriched);
       this.journal.append(enriched);
+      this.prompts.project(enriched);
       if ((event.type === 'tool.async_ended' || (event.type === 'tool.ended' && !event.detached)) && event.taskId !== undefined) {
         this.toolExecutor.release(event.taskId);
       }
@@ -1098,12 +1098,16 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private dropNotification(id: string): void {
     if (this.notifications.isMaterialized(id) || this.notifications.isDropped(id)) return;
+    let parked = false;
     for (let index = this.pendingNotifications.length - 1; index >= 0; index -= 1) {
-      if (this.pendingNotifications[index]!.attributes?.promptId === id) this.pendingNotifications.splice(index, 1);
+      if (this.pendingNotifications[index]!.attributes?.promptId !== id) continue;
+      this.pendingNotifications.splice(index, 1);
+      parked = true;
     }
     this.pendingSendNowNotifications.delete(id);
-    this.loop?.cancel(id);
+    const ack = this.loop?.cancel(id);
     this.notifications.drop(id);
+    if (parked && ack?.canceled !== true) this.prompts.cancel(id);
     this.maybeSettle();
   }
 
@@ -1181,26 +1185,38 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   cancel(target?: LoopCancelTarget, reason?: unknown): boolean {
     const cancellation = reason ?? userCancellationReason();
-    if (target?.promptId !== undefined) {
-      if (this.prompts.activePrompt()?.id === target.promptId) return this.cancelActiveTurn(undefined, cancellation);
-      const handle = this.promptHandle(target.promptId);
-      if (
-        handle === undefined ||
-        handle.state === 'completed' ||
-        handle.state === 'failed' ||
-        handle.state === 'cancelled' ||
-        handle.state === 'blocked'
-      ) {
-        throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${target.promptId} not found`);
-      }
-      for (let index = this.pendingSubmissions.length - 1; index >= 0; index -= 1) {
-        if (this.pendingSubmissions[index]!.attributes?.promptId === target.promptId) this.pendingSubmissions.splice(index, 1);
-      }
-      this.loop?.cancel(target.promptId, { includeStarting: true });
-      this.prompts.cancel(target.promptId);
-      return true;
+    if (target?.promptId === undefined) return this.cancelActiveTurn(target?.turnId, cancellation);
+    const { promptId } = target;
+    if (this.prompts.activePrompt()?.id === promptId) return this.cancelActiveTurn(undefined, cancellation);
+    const handle = this.promptHandle(promptId);
+    if (
+      handle === undefined ||
+      handle.state === 'completed' ||
+      handle.state === 'failed' ||
+      handle.state === 'cancelled' ||
+      handle.state === 'blocked'
+    ) {
+      throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${promptId} not found`);
     }
-    return this.cancelActiveTurn(target?.turnId, cancellation);
+    let parked = false;
+    for (let index = this.pendingSubmissions.length - 1; index >= 0; index -= 1) {
+      if (this.pendingSubmissions[index]!.attributes?.promptId !== promptId) continue;
+      this.pendingSubmissions.splice(index, 1);
+      parked = true;
+    }
+    for (let index = this.pendingNotifications.length - 1; index >= 0; index -= 1) {
+      if (this.pendingNotifications[index]!.attributes?.promptId !== promptId) continue;
+      this.pendingNotifications.splice(index, 1);
+      parked = true;
+    }
+    if (this.pendingSendNowNotifications.delete(promptId)) parked = true;
+    const ack = this.loop?.cancel(promptId, { includeStarting: true });
+    if (ack?.canceled === true) return true;
+    if (!parked) throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${promptId} not found`);
+    this.notifications.drop(promptId);
+    this.prompts.cancel(promptId);
+    this.maybeSettle();
+    return true;
   }
 
   detachTool(task: LoopDetachedTask, text?: string): void {
@@ -1299,12 +1315,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         reason: isUserCancellation(cancellation) ? 'user_cancelled' : 'aborted',
       }));
     }
-    if (isUserCancellation(cancellation)) this.cancelQueuedSkillActivations(cancellation);
-    if (isUserCancellation(cancellation) && !this.disposing) {
-      this.instantiation.invokeFunction((accessor) => {
-        accessor.get(IAgentInterruptionReminderService).notifyUserCancellation(cancellation);
-      });
-    }
     this.turns.abort(activeTurnId, cancellation);
     const hasUserContinuation =
       this.pendingSubmissions.some((entry) => entry.attributes?.origin?.kind === 'user') ||
@@ -1312,15 +1322,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       loop.state.inbox.notify.some((entry) => entry.attributes?.origin?.kind === 'user');
     loop.abort(cancellation, { continue: !isUserCancellation(cancellation) || hasUserContinuation });
     return true;
-  }
-
-  private cancelQueuedSkillActivations(cancellation: unknown): void {
-    const entries = [...(this.loop?.state.inbox.normal ?? []), ...this.pendingSubmissions];
-    for (const entry of entries) {
-      if (entry.attributes?.origin?.kind !== 'skill_activation') continue;
-      const id = entry.attributes.promptId;
-      if (id !== undefined) this.cancel({ promptId: id }, cancellation);
-    }
   }
 
   private hasPendingRequests(): boolean {

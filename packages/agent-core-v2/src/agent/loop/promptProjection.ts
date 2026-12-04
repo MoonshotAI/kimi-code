@@ -274,18 +274,30 @@ export class AgentPromptProjection {
     this.terminalStates.set(waiter.id, state);
   }
 
-  cancel(id: string): void {
+  project(event: LoopEmitted): void {
+    if (event.type !== 'prompt.canceled' || !event.canceled) return;
+    this.cancel(event.promptId);
+  }
+
+  cancel(id: string): boolean {
     const waiter = this.waiters.get(id);
-    if (waiter === undefined || waiter.settled === true) return;
     for (const [turnId, pending] of this.pendingTurns) {
-      if (pending.waiter === waiter) this.pendingTurns.delete(turnId);
+      if (pending.entry.attributes?.promptId === id || (waiter !== undefined && pending.waiter === waiter)) {
+        this.pendingTurns.delete(turnId);
+      }
     }
+    for (const [turnId, entry] of this.entriesByTurn) {
+      if (entry.attributes?.promptId === id) this.entriesByTurn.delete(turnId);
+    }
+    this.materializedTurnIds.delete(id);
+    if (waiter === undefined || waiter.settled === true) return false;
     waiter.settled = true;
     waiter.launched.resolve(undefined);
     waiter.completion.resolve({ promptId: id, result: undefined, state: 'cancelled' });
     this.publishAborted(id);
     this.terminalStates.set(id, 'cancelled');
     this.steered.delete(id);
+    return true;
   }
 
   endActive(prompt: ActivePrompt): void {
@@ -301,6 +313,8 @@ export class AgentPromptProjection {
       this.terminalStates.set(waiter.id, 'cancelled');
     }
     this.pendingTurns.clear();
+    this.entriesByTurn.clear();
+    this.materializedTurnIds.clear();
     this.steered.clear();
     this.active = undefined;
   }
