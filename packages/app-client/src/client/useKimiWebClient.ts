@@ -805,10 +805,8 @@ watchEffect(() => {
   promptPredictionController.refresh();
 });
 
-function isManagedKimiSessionModelLoaded(sessionId: string): boolean {
-  const session = rawState.sessions.find((s) => s.id === sessionId);
+function isManagedKimiModelForSession(session: AppSession | undefined, hostId: string | undefined): boolean {
   if (session === undefined || session.archived) return false;
-  const hostId = chatHostId(sessionId);
   const store = modelsStore();
   if (hostId !== undefined && !store.hasHostCatalog(hostId)) return false;
   const chatModel = store.resolveHostSendModel(session.model, hostId);
@@ -818,7 +816,14 @@ function isManagedKimiSessionModelLoaded(sessionId: string): boolean {
   return entry?.provider === MANAGED_KIMI_CODE_PROVIDER_ID;
 }
 
-async function isManagedKimiSessionOnOwningHost(sessionId: string): Promise<boolean> {
+function isManagedKimiSessionModelLoaded(sessionId: string): boolean {
+  return isManagedKimiModelForSession(rawState.sessions.find((s) => s.id === sessionId), chatHostId(sessionId));
+}
+
+async function isManagedKimiSessionOnOwningHost(
+  sessionId: string,
+  opts: { refresh?: boolean } = {},
+): Promise<boolean> {
   const session = rawState.sessions.find((s) => s.id === sessionId);
   if (session === undefined || session.archived) return false;
   const hostId = chatHostId(sessionId);
@@ -826,7 +831,10 @@ async function isManagedKimiSessionOnOwningHost(sessionId: string): Promise<bool
   if (hostId !== undefined && !store.hasHostCatalog(hostId)) {
     await store.loadHostCatalog(hostId);
   }
-  return isManagedKimiSessionModelLoaded(sessionId);
+  if (!isManagedKimiSessionModelLoaded(sessionId)) return false;
+  if (opts.refresh !== true) return true;
+  const fresh = await getDeviceApi(hostId).getSession(sessionId, { background: true });
+  return isManagedKimiModelForSession(fresh, hostId);
 }
 
 async function getUsageForSession(sessionId: string) {
@@ -969,7 +977,7 @@ async function hasQuotaResumeIdentityChanged(sessionId: string, failedTurnId: st
 async function canAutoResumeSession(sessionId: string, failedTurnId: string, promptId: string): Promise<boolean> {
   if (sessionBusyForAutoResume(sessionId)) return false;
   if (await hasQuotaResumeIdentityChanged(sessionId, failedTurnId)) return false;
-  if (!(await isManagedKimiSessionOnOwningHost(sessionId))) return false;
+  if (!(await isManagedKimiSessionOnOwningHost(sessionId, { refresh: true }))) return false;
   const session = rawState.sessions.find((s) => s.id === sessionId);
   if (session === undefined) return false;
   const trust = await ensureWorkspaceTrust(workspacesStore().workspaceIdForSession(session));
@@ -980,7 +988,7 @@ async function canAutoResumeSession(sessionId: string, failedTurnId: string, pro
     pageSize: QUOTA_RESUME_CONFIRM_PAGE_SIZE,
   });
   if (sessionBusyForAutoResume(sessionId)) return false;
-  if (!(await isManagedKimiSessionOnOwningHost(sessionId))) return false;
+  if (!(await isManagedKimiSessionOnOwningHost(sessionId, { refresh: true }))) return false;
   const latest = page.turns.findLast((turn) => !isBlockedAutoResumeTurn(turn) || turnOpenerHasPrompt(turn, promptId));
   return latest?.turn_id === failedTurnId && latest.status === 'ended' && latest.outcome === 'failed';
 }
@@ -1103,6 +1111,7 @@ async function submitQuotaAutoResume(
     if (!profilePending) break;
     if (attempt === 2) return false;
   }
+  if (!(await isManagedKimiSessionOnOwningHost(sessionId, { refresh: true }))) return false;
   if (options?.isCancelled?.() === true || !quotaAutoResumeEnabled.value || sessionBusyForAutoResume(sessionId)) {
     return false;
   }
@@ -1181,6 +1190,9 @@ async function submitQuotaAutoResume(
 const { quotaAutoResumeEnabled } = useQuotaAutoResume();
 const quotaAutoResumeController = createQuotaAutoResume({
   enabled: () => quotaAutoResumeEnabled.value,
+  onRestoreReservation: (sessionId, failedTurnId) => {
+    pinQuotaResumeIdentity(sessionId, failedTurnId);
+  },
   isManagedKimiSession: isManagedKimiSessionOnOwningHost,
   getUsage: getUsageForSession,
   checkSessionReady: canAutoResumeSession,
@@ -1195,6 +1207,12 @@ const quotaAutoResumeController = createQuotaAutoResume({
   },
 });
 
+function restoreQuotaAutoResumeIfReady(): void {
+  if (quotaAutoResumeEnabled.value && workspaceBoot.initialized.value) {
+    quotaAutoResumeController.restore();
+  }
+}
+
 function subscribeRunningSessionsForQuotaAutoResume(): void {
   if (!quotaAutoResumeEnabled.value) return;
   for (const session of rawState.sessions) {
@@ -1207,6 +1225,7 @@ function subscribeRunningSessionsForQuotaAutoResume(): void {
 watch(quotaAutoResumeEnabled, (on) => {
   if (on) {
     subscribeRunningSessionsForQuotaAutoResume();
+    restoreQuotaAutoResumeIfReady();
     return;
   }
   quotaAutoResumeController.clearAll();
@@ -1232,6 +1251,7 @@ function invalidateQuotaResumePinsForAuthChange(): void {
 watch(
   localManagedAuthIdentity,
   (next, prev) => {
+    if (prev === null && next !== null && !workspaceBoot.initialized.value) return;
     if (hasLocalManagedAuthIdentityChanged(prev, next)) {
       quotaAutoResumeController.clearAll();
       invalidateQuotaResumePinsForAuthChange();
@@ -3692,6 +3712,10 @@ const workspaceBoot = createWorkspaceBoot(rawState, {
     }
     observeWorkspace(activeWorkspaceId.value);
   },
+});
+
+watch(workspaceBoot.initialized, (ready) => {
+  if (ready) restoreQuotaAutoResumeIfReady();
 });
 
 const { confirm } = useConfirmDialog();

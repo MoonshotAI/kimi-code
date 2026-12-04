@@ -947,8 +947,8 @@ describe('createQuotaAutoResume', () => {
   });
 });
 
-function stubStorage(initial: Record<string, string> = {}): Map<string, string> {
-  const map = new Map(Object.entries(initial));
+function stubStorage(initial: Record<string, string> = {}, existing?: Map<string, string>): Map<string, string> {
+  const map = existing ?? new Map(Object.entries(initial));
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => map.get(key) ?? null,
     setItem: (key: string, value: string) => void map.set(key, value),
@@ -996,8 +996,9 @@ async function bootClient(opts: {
   failSubmits?: number;
   sessionCount?: number;
   managedAuth?: boolean;
+  storage?: Map<string, string>;
 }) {
-  stubStorage();
+  const storage = stubStorage({}, opts.storage);
   let labEnabled = opts.enabled;
   let activeWorkspaceKey = 'personal';
   let activeUserId = 'u1';
@@ -1141,6 +1142,7 @@ async function bootClient(opts: {
     getUsage: remoteGetUsage,
     getUserInfo: remoteGetUserInfo,
     listManagedWorkspaces: remoteListManagedWorkspaces,
+    getSession: vi.fn(async (id: string) => sessions.find((s) => s.id === id) ?? clientSession(id)),
   } as unknown as KimiWebApi;
   const routedApi = new Proxy(
     { deviceApi: (hostId: string | undefined) => (hostId === 'ssh-remote' ? remoteApi : clientApiMock) },
@@ -1371,6 +1373,7 @@ async function bootClient(opts: {
     client,
     api,
     sessions,
+    storage,
     connection,
     setExternalWorkspaceKey: (key: string) => {
       activeWorkspaceKey = key;
@@ -1649,6 +1652,122 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
     expect(h.submitPrompt).not.toHaveBeenCalled();
     expect(h.modeStore.goalModeBySession.s1).toBe(true);
+  });
+
+  it('revalidates the session model from the server before submitting when local state is stale', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.modelsStore.setModels([
+      { id: 'k2', provider: MANAGED_KIMI_CODE_PROVIDER_ID, model: 'k2', maxContextSize: 200000 },
+      { id: 'local-custom', provider: 'custom-openai', model: 'local-custom', maxContextSize: 128000 },
+    ]);
+    h.sessionsStore.updateSession('s1', (s) => ({ ...s, model: 'k2' }));
+    h.startLiveTurn('s1', 't-stale');
+    h.failLiveTurn('s1', 't-stale');
+    await flushAsync();
+
+    h.sessions[0] = { ...h.sessions[0]!, model: 'local-custom' };
+    expect(h.sessionsStore.sessions.find((s) => s.id === 's1')?.model).not.toBe('local-custom');
+    expect((await h.api.getSession!('s1')).model).toBe('local-custom');
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.api.getSession).toHaveBeenCalledWith('s1', expect.objectContaining({ background: true }));
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+
+    vi.resetModules();
+    const late = await bootClient({
+      enabled: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    late.modelsStore.setModels([
+      { id: 'k2', provider: MANAGED_KIMI_CODE_PROVIDER_ID, model: 'k2', maxContextSize: 200000 },
+      { id: 'local-custom', provider: 'custom-openai', model: 'local-custom', maxContextSize: 128000 },
+    ]);
+    late.startLiveTurn('s1', 't-late-switch');
+    late.failLiveTurn('s1', 't-late-switch');
+    await flushAsync();
+
+    let releaseProfile!: (value: AppSession) => void;
+    vi.mocked(late.api.updateSession!).mockImplementationOnce(
+      () =>
+        new Promise<AppSession>((resolve) => {
+          releaseProfile = resolve;
+        }),
+    );
+    late.permissionsStore.setPermission('manual');
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(late.api.updateSession).toHaveBeenCalledWith('s1', { permissionMode: 'manual' });
+
+    late.sessions[0] = { ...late.sessions[0]!, model: 'local-custom' };
+    releaseProfile(clientSession('s1'));
+    await flushAsync();
+    expect(late.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it('restores a persisted reservation after a renderer reload and still verifies account identity', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const first = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    first.startLiveTurn('s1', 't0');
+    first.failLiveTurn('s1', 't0');
+    await flushAsync();
+    expect(first.storage.get(STORAGE_KEYS.quotaAutoResumePending)).toContain('t0');
+
+    vi.clearAllTimers();
+    vi.setSystemTime(BASE_MS);
+    const reloaded = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 0.1 } }),
+      storage: first.storage,
+    });
+    await flushAsync();
+    expect(JSON.parse(reloaded.storage.get(STORAGE_KEYS.quotaAutoResumePending)!)).toMatchObject({
+      sessionId: 's1',
+      failedTurnId: 't0',
+      resetAt,
+    });
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(reloaded.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(reloaded.submitPrompt.mock.calls[0]![0]).toBe('s1');
+    expect(reloaded.storage.get(STORAGE_KEYS.quotaAutoResumePending)).toBeUndefined();
+
+    vi.clearAllTimers();
+    vi.setSystemTime(BASE_MS);
+    vi.resetModules();
+    const second = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    second.startLiveTurn('s1', 't0');
+    second.failLiveTurn('s1', 't0');
+    await flushAsync();
+
+    vi.clearAllTimers();
+    vi.setSystemTime(BASE_MS);
+    const switched = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 0.1 } }),
+      storage: second.storage,
+    });
+    await flushAsync();
+    switched.setExternalUserId('u-other');
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(switched.submitPrompt).not.toHaveBeenCalled();
+    expect(switched.storage.get(STORAGE_KEYS.quotaAutoResumePending)).toBeUndefined();
   });
 
   it('skips when the workspace is untrusted or the session became busy before reset', async () => {
@@ -3649,6 +3768,40 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     await flushAsync();
     expect(submitResume).toHaveBeenCalledTimes(1);
     expect(submitResume.mock.calls[0]![0]).toBe('s1');
+  });
+
+  it('restores an unconsumed stored reservation on startup but leaves consumed markers untouched', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    safeSetJson(STORAGE_KEYS.quotaAutoResumePending, {
+      sessionId: 's1',
+      failedTurnId: 't1',
+      resetAt,
+      updatedAt: BASE_MS,
+    });
+    const { makeTab, submitResume } = windowRig(() => quotaOk({ limit5h: { usedRatio: 0.1, resetAt } }));
+    const tab = makeTab('s1', 't1');
+    tab.controller.restore();
+    expect(tab.controller.hasPending()).toBe(true);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitResume).toHaveBeenCalledTimes(1);
+    expect(submitResume.mock.calls[0]![0]).toBe('s1');
+    expect(storedPending()).toBeNull();
+
+    safeSetJson(STORAGE_KEYS.quotaAutoResumePending, {
+      sessionId: 's2',
+      failedTurnId: 't2',
+      resetAt,
+      updatedAt: BASE_MS,
+      consumedAt: new Date(BASE_MS).toISOString(),
+    });
+    const consumedTab = makeTab('s2', 't2');
+    consumedTab.controller.restore();
+    expect(consumedTab.controller.hasPending()).toBe(false);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitResume).toHaveBeenCalledTimes(1);
+    expect(storedPending()).toMatchObject({ sessionId: 's2', consumedAt: new Date(BASE_MS).toISOString() });
   });
 
   it('keeps a near-24h resetAt reservation until the jittered fire past the cutoff', async () => {

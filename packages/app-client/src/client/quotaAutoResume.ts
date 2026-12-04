@@ -30,6 +30,7 @@ export interface QuotaAutoResumeHost {
     options?: { isCancelled?: () => boolean; recheckReady?: () => Promise<boolean> },
   ) => Promise<boolean>;
   onGiveUp?: (sessionId: string, error: unknown) => void;
+  onRestoreReservation?: (sessionId: string, failedTurnId: string) => void;
   withLock?: <T>(fn: () => Promise<T>) => Promise<T>;
   now?: () => number;
   random?: () => number;
@@ -186,6 +187,43 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       return null;
     }
     return record;
+  }
+
+  function restore(): void {
+    const record = readActiveReservation();
+    if (!host.enabled() || pending !== undefined || running !== undefined || record === null) return;
+    if (record.consumedAt !== undefined) return;
+    const resetAtMs = record.resetAt === null ? null : parseResetMs(record.resetAt);
+    if (resetAtMs !== null && isConsumedWindow(resetAtMs)) {
+      safeRemove(STORAGE_KEYS.quotaAutoResumePending);
+      return;
+    }
+    const task: PendingResume = {
+      sessionId: record.sessionId,
+      failedTurnId: record.failedTurnId,
+      promptId: stablePromptId(`kimi-quota-auto-resume:${record.sessionId}:${record.failedTurnId}`),
+      failedAt: record.updatedAt,
+      resetAt: record.resetAt,
+      resetAtMs,
+      recoveredAtMs: record.recoveredAt === undefined ? undefined : (parseResetMs(record.recoveredAt) ?? undefined),
+      dueAtMs: null,
+      pollDueAtMs: null,
+      pollAttempt: 0,
+      retryAttempt: 0,
+      refreshing: false,
+      cancelled: false,
+      hasStoredReservation: true,
+      consumptionSettled: false,
+      timer: undefined,
+    };
+    pending = task;
+    startWatchdog();
+    host.onRestoreReservation?.(task.sessionId, task.failedTurnId);
+    if (resetAtMs !== null) {
+      if (!adoptStoredSchedule(task)) dropPending(task);
+      return;
+    }
+    void refreshSchedule(task);
   }
 
   readActiveReservation();
@@ -831,6 +869,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     markTurnStarted,
     cancelSession,
     clearAll,
+    restore,
     hasPending: () => pending !== undefined || running !== undefined,
   };
 }
