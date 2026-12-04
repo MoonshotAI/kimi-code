@@ -6,8 +6,8 @@ import {
   AskUserQuestionInputSchema,
   IAskUserQuestionTool,
   type AskUserQuestionInput,
-} from '#/agent/tools/ask-user-question/ask-user-question';
-import { AskUserQuestionTool } from '#/agent/tools/ask-user-question/askUserQuestionTool';
+} from '#/features/interaction/tools/ask-user-question/ask-user-question';
+import { AskUserQuestionTool } from '#/features/interaction/tools/ask-user-question/askUserQuestionTool';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -15,14 +15,14 @@ import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type {
   QuestionRequest,
   QuestionResult,
-} from '#/agent/interaction/question';
+} from '#/features/interaction/question';
 import {
   INTERACTION_TAG_AGENT_ID,
   INTERACTION_TAG_TURN_ID,
 } from '#/human/interaction/interaction';
 import { interactions } from '#/human/interaction/facade';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { executeTool } from '../../../tools/fixtures/execute-tool';
+import { executeTool } from '../../tools/fixtures/execute-tool';
 import {
   LegacyExecutableToolAdapter,
   memoryOutputStore,

@@ -522,17 +522,17 @@ export * from '#/app/sessionLegacy/sessionLegacy';
 export * from '#/app/sessionLegacy/sessionLegacyService';
 export * from '#/human/interaction/interaction';
 export * from '#/human/interaction/facade';
-export * from '#/agent/interaction/interactionOps';
+export * from '#/features/interaction/interactionOps';
 export * from '#/session/sessionContext/sessionContext';
 
-export * from '#/agent/interaction/question';
+export * from '#/features/interaction/question';
 export {
   type ApprovalDecision,
   type ApprovalRequest as SessionApprovalRequest,
   type ApprovalResponse as SessionApprovalResponse,
-} from '#/agent/interaction/approval';
-export * from '#/agent/tools/ask-user-question/ask-user-question';
-import '#/agent/tools/ask-user-question/askUserQuestionTool';
+} from '#/features/interaction/approval';
+export * from '#/features/interaction/tools/ask-user-question/ask-user-question';
+import '#/features/interaction/interactionFeature';
 export * from '#/app/gateway/gateway';
 export * from '#/app/gateway/gatewayService';
 

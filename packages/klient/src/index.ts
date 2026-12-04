@@ -130,11 +130,11 @@ export type { SessionSnapshot } from '@moonshot-ai/agent-core-v2/session/session
 export type {
   ApprovalRequest,
   ApprovalResponse,
-} from '@moonshot-ai/agent-core-v2/agent/interaction/approval';
+} from '@moonshot-ai/agent-core-v2/features/interaction/approval';
 export type {
   QuestionRequest,
   QuestionResult,
-} from '@moonshot-ai/agent-core-v2/agent/interaction/question';
+} from '@moonshot-ai/agent-core-v2/features/interaction/question';
 export type {
   Interaction,
   InteractionKind,

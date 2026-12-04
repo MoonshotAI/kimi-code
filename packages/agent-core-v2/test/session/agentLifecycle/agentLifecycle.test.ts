@@ -61,7 +61,7 @@ import { AgentLifecycleService } from '#/session/agentLifecycle/agentLifecycleSe
 import {
   cancelInteractionsForTurn,
   detachInteractionAgent,
-} from '#/agent/interaction/interactionWiring';
+} from '#/features/interaction/interactionWiring';
 import { interactions } from '#/human/interaction/facade';
 import { ensureMainAgent } from '#/session/agentLifecycle/mainAgent';
 import { getOrRestoreAgent } from '#/session/agentLifecycle/getOrRestoreAgent';

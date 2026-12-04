@@ -15,7 +15,6 @@ import type {
   ExecutableToolResult,
   ToolExecution,
 } from '#/tool/toolContract';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 
 import {
   INTERACTION_TAG_AGENT_ID,
@@ -33,7 +32,7 @@ import type {
   QuestionRequest,
   QuestionResponse,
   QuestionResult,
-} from '#/agent/interaction/question';
+} from '#/features/interaction/question';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import {
   AskUserQuestionInputSchema,
@@ -251,10 +250,6 @@ export class AskUserQuestionTool implements IAskUserQuestionTool {
   }
 }
 
-registerAgentToolService(IAskUserQuestionTool, AskUserQuestionTool, {
-  name: 'AskUserQuestion',
-  domain: 'questionTools',
-});
 
 function questionDescription(questions: AskUserQuestionInput['questions']): string {
   const first = questions[0]?.question.trim();

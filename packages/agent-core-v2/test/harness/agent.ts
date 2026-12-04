@@ -225,8 +225,8 @@ import {
   type ProviderConfig,
   type ProvidersSection,
 } from '#/provider-catalog/provider/provider';
-import type { ApprovalRequest, ApprovalResponse } from '#/agent/interaction/approval';
-import type { QuestionRequest, QuestionResult } from '#/agent/interaction/question';
+import type { ApprovalRequest, ApprovalResponse } from '#/features/interaction/approval';
+import type { QuestionRequest, QuestionResult } from '#/features/interaction/question';
 import {
   INTERACTION_TAG_SESSION_ID,
   type Interaction,

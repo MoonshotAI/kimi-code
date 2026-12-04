@@ -31,7 +31,7 @@ import type { ToolCall } from '#human/message';
 import {
   type ApprovalRequest,
   type ApprovalResponse,
-} from '#/agent/interaction/approval';
+} from '#/features/interaction/approval';
 import { INTERACTION_TAG_SESSION_ID } from '#/human/interaction/interaction';
 import { interactions } from '#/human/interaction/facade';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';

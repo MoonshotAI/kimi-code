@@ -39,7 +39,7 @@ import {
   attachInteractionAgent,
   cancelInteractionsForTurn,
   detachInteractionAgent,
-} from '#/agent/interaction/interactionWiring';
+} from '#/features/interaction/interactionWiring';
 import { interactions } from '#/human/interaction/facade';
 import {
   IAgentProfileService,
