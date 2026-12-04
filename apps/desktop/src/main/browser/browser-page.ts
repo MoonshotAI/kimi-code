@@ -71,15 +71,6 @@ export class BrowserPageError extends Error {
   }
 }
 
-export function shouldRedactBrowserElementValue(type: string, autocomplete: string): boolean {
-  if (type.trim().toLowerCase() === 'password') return true;
-  return autocomplete
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .some((token) => SENSITIVE_AUTOCOMPLETE_TOKENS.includes(token));
-}
-
 const visualSnapshots = new Map<string, VisualSnapshotRecord>();
 
 function requirePage(browserId: string) {

@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { filterFontFamilies } from '../src/composables/useLocalFonts';
 
 const ORIGINAL_WINDOW = globalThis.window;
 
@@ -85,27 +84,5 @@ describe('ensureLocalFontsIfPermitted', () => {
     } finally {
       vi.unstubAllGlobals();
     }
-  });
-});
-
-describe('filterFontFamilies', () => {
-  const families = ['Inter', 'Menlo', 'Sarasa Mono SC', 'SF Mono', 'PingFang SC'];
-
-  it('returns the complete list for an empty query', () => {
-    expect(filterFontFamilies(families, '')).toEqual(families);
-    expect(filterFontFamilies(families, '  ')).toEqual(families);
-  });
-
-  it('matches case-insensitive substrings anywhere in the name', () => {
-    expect(filterFontFamilies(families, 'mono')).toEqual(['Sarasa Mono SC', 'SF Mono']);
-    expect(filterFontFamilies(families, 'SC')).toEqual(['Sarasa Mono SC', 'PingFang SC']);
-    expect(filterFontFamilies(families, 'nope')).toEqual([]);
-  });
-
-  it('keeps every match beyond the first menu page', () => {
-    const many = Array.from({ length: 350 }, (_, i) => `Font ${i}`);
-    expect(filterFontFamilies(many, '')).toEqual(many);
-    expect(filterFontFamilies(many, 'font')).toEqual(many);
-    expect(filterFontFamilies(many, '349')).toEqual(['Font 349']);
   });
 });
