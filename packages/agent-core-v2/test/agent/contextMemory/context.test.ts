@@ -9,7 +9,6 @@ import {
   COMPACT_USER_MESSAGE_HEAD_TOKENS,
   COMPACT_USER_MESSAGE_MAX_TOKENS,
   selectCompactionUserMessages,
-  selectRecentUserMessages,
   type TokenEstimate,
 } from '#/agent/contextMemory/compactionHandoff';
 import { type ContextMessage } from '#/agent/contextMemory/types';
@@ -783,7 +782,7 @@ describe('Agent context', () => {
           { type: 'text', text: 'x'.repeat(4000) },
         ],
       };
-      const truncated = selectRecentUserMessages([hooked], 10);
+      const truncated = selectCompactionUserMessages([hooked], 10, 10).head;
       expect(truncated[0]?.content[0]).toMatchObject({
         type: 'text',
         text: '<hook_result hook_event="UserPromptSubmit">\nhook note\n</hook_result>',

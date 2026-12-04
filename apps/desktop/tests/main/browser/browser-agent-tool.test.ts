@@ -27,9 +27,9 @@ import {
   DESKTOP_BROWSER_DIRECT_REMINDER,
   DESKTOP_BROWSER_DISABLED_REMINDER,
   DESKTOP_BROWSER_ENABLED_REMINDER,
-  DESKTOP_BROWSER_REMINDER_VARIANT,
   createDesktopBrowserHost,
 } from '../../../src/main/browser/browser-host';
+import { HOST_BROWSER_REMINDER_VARIANT } from '../../../src/main/browser/browser-agent-service';
 import { HostBrowserFeature } from '../../../src/main/browser/browser-feature';
 import { IHostBrowser } from '../../../src/main/browser/browser-host-contract';
 import { runBrowserAutomation } from '../../../src/main/browser/browser-automation';
@@ -136,7 +136,7 @@ async function runReminderStep(agent: Agent): Promise<void> {
 
 function reminders(agent: Agent): string[] {
   return agent.accessor.get(IAgentLoopService).history()
-    .filter((message) => message.origin?.kind === 'injection' && message.origin.variant === DESKTOP_BROWSER_REMINDER_VARIANT)
+    .filter((message) => message.origin?.kind === 'injection' && message.origin.variant === HOST_BROWSER_REMINDER_VARIANT)
     .map((message) => JSON.stringify(message.content));
 }
 

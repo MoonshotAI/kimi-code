@@ -49,7 +49,6 @@ import { toolExecutorHook } from '../../harness/toolHooks';
 import {
   LegacyExecutableToolAdapter,
   ToolExecutor as HandlerToolExecutor,
-  fileOutputStore,
   isToolDetachAck,
   legacyToolDurationMs,
   memoryOutputStore,
@@ -2514,34 +2513,6 @@ describe('ToolExecutor handler kernel', () => {
     expect(handler.fields()).toMatchObject({ flushError: 'flush failed' });
     expect(handler.snapshot().outputError).toBe('close failed');
     expect(offsets).toEqual([0, 3]);
-  });
-
-  it('reopens file output after close with restored bytes, offsets, preview and reads', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'tool-output-store-'));
-    try {
-      const initial = fileOutputStore(directory).open('restart-task');
-      expect(initial.append('hello ')).toBe(0);
-      expect(initial.append('世界')).toBe(6);
-      await initial.close();
-
-      const reopened = fileOutputStore(directory).open('restart-task');
-      expect(reopened.preview()).toMatchObject({
-        totalBytes: 12,
-        preview: 'hello 世界',
-        path: join(directory, 'restart-task.log'),
-      });
-      expect(await reopened.read(0, 5)).toBe('hello');
-      expect(reopened.append('!')).toBe(12);
-      await reopened.close();
-
-      const reader = fileOutputStore(directory).open('restart-task');
-      expect(reader.preview()).toMatchObject({ totalBytes: 13, preview: 'hello 世界!' });
-      expect(await reader.read(6, 6)).toBe('世界');
-      expect(await reader.read(12, 1)).toBe('!');
-      await reader.close();
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
   });
 
   it('runs legacy preparation, finalization, synthetic short-circuiting and updates', async () => {

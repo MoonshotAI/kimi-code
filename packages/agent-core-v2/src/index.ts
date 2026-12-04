@@ -675,7 +675,6 @@ export * from '#/agent/contextMemory/compactionHandoff';
 export * from '#/agent/contextMemory/conversationUndoParticipants';
 export * from '#/agent/contextMemory/loopEventFold';
 export * from '#/agent/contextMemory/messageId';
-export * from '#/agent/contextMemory/contextTranscript';
 export * from '#/agent/contextMemory/types';
 export * from '#/features/reminder/reminderService';
 export * from '#/features/reminder/systemReminder';
