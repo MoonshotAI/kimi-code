@@ -115,6 +115,7 @@
     "tsdown": "0.23.1",
     "typescript": "6.0.2",
     "typescript-legacy": "npm:typescript@6.0.2",
+    "unplugin-icons": "^23.0.0",
     "vite": "^6.4.3"
   },
   "overrides": {
