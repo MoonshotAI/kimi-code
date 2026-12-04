@@ -41,6 +41,7 @@
 | [`conversation/`](scenarios/conversation/README.md) | 重启、压缩、撤销之后对话接得上，模型收到的上下文对 |
 | [`errors/`](scenarios/errors/README.md) | 模型服务出错时重试或明确失败，失败后能接着用 |
 | [`files/`](scenarios/files/README.md) | 读写文件的内容进了请求、落到了磁盘，卡片重启后还在 |
+| [`flags/`](scenarios/flags/README.md) | 用户启动 TUI 时给的参数在会话里真的生效 |
 | [`layout/`](scenarios/layout/README.md) | 窄窗口里内容不丢、不重复 |
 | [`model/`](scenarios/model/README.md) | 切换的模型和思考强度进了请求 |
 | [`question/`](scenarios/question/README.md) | 模型提问时用户的回答原样交给模型 |
