@@ -1,4 +1,8 @@
-import { EnvironmentsSectionSchema } from '@moonshot-ai/agent-core-v2';
+import {
+  EnvironmentsSectionSchema,
+  ExperimentalBucketSchema as CoreExperimentalBucketSchema,
+  ExperimentalConfigSchema as CoreExperimentalConfigSchema,
+} from '@moonshot-ai/agent-core-v2';
 /**
  * Localized port of the v1 config document schema
  * (`agent-core/src/config/schema.ts`) — the `KimiConfig` TOML document shape
@@ -12,10 +16,6 @@ import { EnvironmentsSectionSchema } from '@moonshot-ai/agent-core-v2';
  * permission-rule matcher.
  */
 import { parsePattern } from '@moonshot-ai/agent-core-v2/agent/permissionRules/matchesRule';
-import {
-  ExperimentalBucketSchema as CoreExperimentalBucketSchema,
-  ExperimentalConfigSchema as CoreExperimentalConfigSchema,
-} from '@moonshot-ai/agent-core-v2/app/flag/flag';
 import { z } from 'zod';
 
 const HOOK_EVENT_TYPES = [

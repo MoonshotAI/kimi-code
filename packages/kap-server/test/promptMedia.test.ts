@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 
 import type { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
-import type { IFileService } from '@moonshot-ai/agent-core-v2/app/file/fileService';
-import { fileNotFoundError } from '@moonshot-ai/agent-core-v2/app/file/fileService';
+import { type IFileService, fileNotFoundError } from '@moonshot-ai/agent-core-v2';
+
+
 
 import { contentToCoreParts, resolvePromptSessionMediaRefs } from '../src/lib/promptMedia';
 

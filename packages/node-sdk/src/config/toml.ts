@@ -16,7 +16,7 @@ import { dirname } from 'node:path';
 import {
   experimentalFromToml,
   experimentalToToml as coreExperimentalToToml,
-} from '@moonshot-ai/agent-core-v2/app/flag/flag';
+} from '@moonshot-ai/agent-core-v2';
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

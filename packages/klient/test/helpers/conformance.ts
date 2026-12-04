@@ -19,10 +19,9 @@ import {
   setModelsDevUpstreamForTest,
 } from '@moonshot-ai/agent-core-v2/app/kosongConfig/modelsDevUpstream';
 import { getLiveSessionById } from '@moonshot-ai/agent-core-v2/app/sessionManager/sessionLookup';
-import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
+
 import { IAgentLifecycleService } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
-import { IEventBus } from '@moonshot-ai/agent-core-v2';
-import { ToolResultEvent } from '@moonshot-ai/agent-core-v2';
+import { IAgentLoopService, IEventBus, ToolResultEvent } from '@moonshot-ai/agent-core-v2';
 import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 

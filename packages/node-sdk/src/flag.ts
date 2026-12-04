@@ -1,27 +1,20 @@
-import type {
-  FlagDefinitionInput,
-  FlagId,
-} from '@moonshot-ai/agent-core-v2/app/flag/flagRegistry';
+import type { FlagDefinitionInput, FlagId } from '@moonshot-ai/agent-core-v2';
 
-export { BETA_MASTER_CONFIG_KEY } from '@moonshot-ai/agent-core-v2/app/flag/flag';
-export { EXPERIMENTAL_PROFILES } from '@moonshot-ai/agent-core-v2/app/flag/flagRegistry';
-export { MASTER_ENV } from '@moonshot-ai/agent-core-v2/app/flag/flagService';
+export { BETA_MASTER_CONFIG_KEY, EXPERIMENTAL_PROFILES, MASTER_ENV } from '@moonshot-ai/agent-core-v2';
 export type {
   BetaMasterSwitchSource,
   BetaMasterSwitchState,
   ExperimentalBucketConfig,
+  ExperimentalEffectTiming,
   ExperimentalFeatureState,
   ExperimentalFlagMap,
   ExperimentalFlagSource,
-} from '@moonshot-ai/agent-core-v2/app/flag/flag';
-export type {
-  ExperimentalEffectTiming,
   ExperimentalProfile,
   ExperimentalStage,
   ExperimentalSurface,
   FlagDefinitionInput,
   FlagId,
   FlagSurface,
-} from '@moonshot-ai/agent-core-v2/app/flag/flagRegistry';
+} from '@moonshot-ai/agent-core-v2';
 
 export type FlagDefinition = FlagDefinitionInput & { readonly id: FlagId };

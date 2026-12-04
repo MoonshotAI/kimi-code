@@ -2010,7 +2010,6 @@
     "packages/klient/src/core/facade/session.ts": 2,
     "packages/klient/src/transports/memory/dispatcher.ts": 3,
     "packages/klient/test/contract-parity.ts": 2,
-    "packages/klient/test/helpers/conformance.ts": 1,
     "packages/minidb/src/generation-builder.ts": 1,
     "packages/minidb/src/mini-db.ts": 2,
     "packages/minidb/test/recovery.test.ts": 1,

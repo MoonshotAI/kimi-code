@@ -871,6 +871,7 @@ export {
   parseDaemonFileUrl,
 } from '#/agent/media/mediaRef';
 export type { DaemonFileRef, MediaKind } from '#/agent/media/mediaRef';
+export { isDaemonFileUrl } from '#/agent/media/mediaRef';
 export * from '#/agent/media/sessionMediaStore';
 import '#/agent/media/sessionMediaStoreService';
 export * from '#/agent/media/kimiFileUrl';

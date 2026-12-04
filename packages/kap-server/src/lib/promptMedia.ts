@@ -3,7 +3,7 @@ import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises
 import { basename, extname, isAbsolute, join } from 'node:path';
 import { Readable } from 'node:stream';
 
-import { FileErrors, isFileError } from '@moonshot-ai/agent-core-v2/app/file/fileService';
+
 import type { SessionMediaFile } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
 import {
   buildDaemonFileUrl,
@@ -14,7 +14,9 @@ import {
   decodeBase64Prefix,
   Error2,
   ErrorCodes,
+  FileErrors,
   fileNotFoundError,
+  isFileError,
   isModelAcceptedImageMime,
   MAX_IMAGE_DECODE_BYTES,
   normalizeImageMime,

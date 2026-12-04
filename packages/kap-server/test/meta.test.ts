@@ -3,10 +3,10 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { IConfigService } from '@moonshot-ai/agent-core-v2';
-import { resolveExperimentalSurface } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
+import { IConfigService, IFlagRegistry, resolveExperimentalSurface } from '@moonshot-ai/agent-core-v2';
+
 import { IFeatureManager } from '@moonshot-ai/agent-core-v2/app/feature/featureManager';
-import { IFlagRegistry } from '@moonshot-ai/agent-core-v2/app/flag/flagRegistry';
+
 import { getFeatureRecipes } from '@moonshot-ai/agent-core-v2/features/featureRegistry';
 
 import { type RunningServer, startServer } from '../src/start';

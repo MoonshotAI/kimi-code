@@ -11,7 +11,8 @@ import {
   type ToolCallLocation,
   type ToolKind,
 } from '@agentclientprotocol/sdk';
-import { isDaemonFileUrl } from '@moonshot-ai/agent-core-v2/agent/media/mediaRef';
+
+import { isDaemonFileUrl } from '@moonshot-ai/agent-core-v2';
 import type {
   ToolCallDeltaEvent,
   ToolCallStartedEvent,

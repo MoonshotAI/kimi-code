@@ -370,3 +370,6 @@ packages/kap-server/src/routes/fs.ts app/project/implicitProject
 packages/remote-control/src/lock.ts _base/utils/processLiveness
 apps/kimi-code/src/cli/update/install-lock.ts _base/utils/processLiveness
 apps/kimi-code/test/cli/update/install-lock.test.ts _base/utils/processLiveness
+
+packages/acp-server/src/replay.ts agent/contextMemory/hookParts
+packages/acp-server/test/replay.test.ts agent/contextMemory/hookParts
