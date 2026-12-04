@@ -8,7 +8,6 @@ import type {
 import { describe, expect, it } from "vitest";
 
 import {
-  replayRecordTurnCount,
   replaySessionToWebviewEvents,
   replayToWebviewEvents,
 } from "../src/runtime/replay-adapter";
@@ -686,34 +685,7 @@ describe("replay adapter (renders the public SDK resume state for the Webview)",
       ),
     ];
 
-    expect(replayRecordTurnCount(records)).toBe(0);
     expect(replay(records).filter((event) => event.type === "TurnBegin")).toEqual([]);
-  });
-
-  it("counts only visible prompts when replay reports the number of turns", () => {
-    const records: AgentReplayRecord[] = [
-      record(message("user", [{ type: "text", text: "First" }], { origin: { kind: "user" } }), 1),
-      record(
-        message("user", [{ type: "text", text: "Hidden" }], {
-          origin: { kind: "injection", variant: "system_reminder" },
-        }),
-        2,
-      ),
-      record(
-        message("user", [{ type: "text", text: "/review" }], {
-          origin: {
-            kind: "plugin_command",
-            activationId: "activation-1",
-            pluginId: "review-plugin",
-            commandName: "review",
-            trigger: "user-slash",
-          },
-        }),
-        3,
-      ),
-    ];
-
-    expect(replayRecordTurnCount(records)).toBe(2);
   });
 
   it("routes repeated runs of one subagent to their corresponding Agent calls", () => {

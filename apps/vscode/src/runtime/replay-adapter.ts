@@ -656,7 +656,3 @@ function isVisiblePrompt(record: AgentReplayRecord): boolean {
     isVisibleUserMessage(record.message.origin)
   );
 }
-
-export function replayRecordTurnCount(records: readonly AgentReplayRecord[]): number {
-  return records.filter(isVisiblePrompt).length;
-}

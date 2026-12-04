@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   getCustomThemesDir,
-  listCustomThemes,
   listCustomThemesSync,
   loadCustomTheme,
   loadCustomThemeMerged,
@@ -36,13 +35,12 @@ function writeTheme(name: string, body: unknown): void {
 }
 
 describe('custom theme loader', () => {
-  it('excludes reserved built-in names from the listing', async () => {
+  it('excludes reserved built-in names from the listing', () => {
     writeTheme('dark', { name: 'dark', colors: {} });
     writeTheme('light', { name: 'light', colors: {} });
     writeTheme('auto', { name: 'auto', colors: {} });
     writeTheme('solarized', { name: 'solarized', colors: { primary: '#268bd2' } });
 
-    expect(await listCustomThemes()).toEqual(['solarized']);
     expect(listCustomThemesSync()).toEqual(['solarized']);
   });
 
