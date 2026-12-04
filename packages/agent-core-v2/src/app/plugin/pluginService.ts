@@ -59,6 +59,14 @@ import { IProviderCatalogService } from '#/provider-catalog/providerCatalogServi
 const KIMI_CODE_BASE_URL_ENV = 'KIMI_CODE_BASE_URL';
 const KIMI_CODE_OAUTH_HOST_ENV = 'KIMI_CODE_OAUTH_HOST';
 const KIMI_OAUTH_HOST_ENV = 'KIMI_OAUTH_HOST';
+const HOST_IDENTITY_ENV_BY_HEADER: Readonly<Record<string, string>> = {
+  'X-Msh-Platform': 'KIMI_MSH_PLATFORM',
+  'X-Msh-Version': 'KIMI_MSH_VERSION',
+  'X-Msh-Device-Name': 'KIMI_MSH_DEVICE_NAME',
+  'X-Msh-Device-Model': 'KIMI_MSH_DEVICE_MODEL',
+  'X-Msh-Os-Version': 'KIMI_MSH_OS_VERSION',
+  'X-Msh-Device-Id': 'KIMI_MSH_DEVICE_ID',
+};
 const NO_ABORT = new AbortController().signal;
 
 interface PluginReloadNotification {
@@ -82,6 +90,7 @@ export class PluginService extends Service implements IPluginService {
   private readonly homeDir: string;
   private readonly envBaseUrl: string | undefined;
   private readonly envOAuthHost: string | undefined;
+  private readonly hostIdentityEnv: Readonly<Record<string, string>>;
   private readonly manager: PluginManager;
   private readonly marketplace: PluginMarketplaceService;
   private readonly availability: PluginAvailabilityStore;
@@ -114,6 +123,7 @@ export class PluginService extends Service implements IPluginService {
     this.envBaseUrl = bootstrap.getEnv(KIMI_CODE_BASE_URL_ENV);
     this.envOAuthHost =
       bootstrap.getEnv(KIMI_CODE_OAUTH_HOST_ENV) ?? bootstrap.getEnv(KIMI_OAUTH_HOST_ENV);
+    this.hostIdentityEnv = hostIdentityEnvForPlugins(bootstrap);
     this.availability = new PluginAvailabilityStore(this.homeDir);
     this.client = pluginClientForIdentity(bootstrap.clientIdentity.platform);
     this.platform = bootstrap.platform;
@@ -538,7 +548,7 @@ export class PluginService extends Service implements IPluginService {
     const hasEnvOverride = envBaseUrl !== undefined || envOAuthHost !== undefined;
     const baseUrl = envBaseUrl !== undefined ? envBaseUrl.replace(/\/+$/, '') : provider?.baseUrl;
     const oauthHost = hasEnvOverride ? envOAuthHost : provider?.oauth?.oauthHost;
-    const env: Record<string, string> = {};
+    const env: Record<string, string> = { ...this.hostIdentityEnv };
     if (baseUrl !== undefined) env[KIMI_CODE_BASE_URL_ENV] = baseUrl;
     if (oauthHost !== undefined) env[KIMI_CODE_OAUTH_HOST_ENV] = oauthHost;
     return env;
@@ -558,6 +568,15 @@ export function installResolvedMarketplacePlugin(
     ): Promise<PluginSummary>;
   };
   return service.installPlugin(input, { resolved, requiredSkill });
+}
+
+function hostIdentityEnvForPlugins(bootstrap: IBootstrapService): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [header, name] of Object.entries(HOST_IDENTITY_ENV_BY_HEADER)) {
+    const value = bootstrap.getEnv(name) ?? bootstrap.args.requestHeaders[header];
+    if (value !== undefined) env[name] = value;
+  }
+  return env;
 }
 
 function withManagedKimiPluginEnv(
