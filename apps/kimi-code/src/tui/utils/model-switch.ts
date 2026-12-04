@@ -1,4 +1,5 @@
 import {
+  defaultThinkingConfigFor,
   effectiveModelAlias,
   initialThinkingEffort,
   type KimiConfig,
@@ -10,7 +11,7 @@ import type { SlashCommandHost } from '../commands/dispatch';
 import { modelDisplayName } from '../components/dialogs/model-selector';
 import type { AppState, ModelSwitchPersistence } from '../types';
 import { formatErrorMessage } from './event-payload';
-import { thinkingEffortFromConfig, thinkingEffortToConfig } from './thinking-config';
+import { thinkingEffortFromConfig } from './thinking-config';
 
 export const MODEL_SWITCH_CACHE_WARNING =
   'Note: Switching models invalidates the existing prompt cache. Use /new to avoid extra token costs.';
@@ -179,7 +180,7 @@ async function persistModelSelection(
 ): Promise<boolean> {
   const config = await host.harness.getConfig({ reload: true });
   const model = host.state.appState.availableModels[alias];
-  const full = thinkingEffortToConfig(
+  const full = defaultThinkingConfigFor(
     effort,
     model === undefined ? undefined : effectiveModelForHost(host, model),
   );
