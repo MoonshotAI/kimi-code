@@ -31,6 +31,7 @@ function mount(options?: {
   followDisabled?: boolean;
   selected?: string[];
   allProviders?: string[];
+  withEmptyProvider?: boolean;
 }): void {
   app = createApp({
     render: () =>
@@ -48,6 +49,7 @@ function mount(options?: {
               { id: 'b', label: 'Beta' },
             ],
           },
+          ...(options?.withEmptyProvider ? [{ provider: 'empty', options: [] }] : []),
         ],
         onToggleFollow: () => {
           followToggles += 1;
@@ -60,10 +62,11 @@ function mount(options?: {
   app.mount(host);
 }
 
-function option(label: string): HTMLButtonElement {
-  const match = [...document.querySelectorAll<HTMLButtonElement>('.sm-picker__option')].find(
+function option(label: string, index = 0): HTMLButtonElement {
+  const matches = [...document.querySelectorAll<HTMLButtonElement>('.sm-picker__option')].filter(
     (element) => element.textContent?.includes(label),
   );
+  const match = matches[index];
   if (!match) throw new Error(`Missing option ${label}`);
   return match;
 }
@@ -157,5 +160,29 @@ describe('SecondaryModelPicker multi-select', () => {
     expect(option('跟随主模型').classList.contains('is-active')).toBe(true);
     await key('End');
     expect(all.classList.contains('is-active')).toBe(true);
+  });
+
+  it('disables an unselected empty provider but lets a selected empty provider be unchecked', async () => {
+    mount({ followMain: false, selected: ['a'], withEmptyProvider: true });
+    await openMenu();
+
+    const emptyAll = option('全部模型', 1);
+    expect(emptyAll.disabled).toBe(true);
+    expect(document.querySelector('.sm-picker__empty')?.textContent).toContain('暂无可用模型');
+    emptyAll.click();
+    await nextTick();
+    expect(providerToggles).toEqual([]);
+
+    await key('End');
+    expect(option('Beta').classList.contains('is-active')).toBe(true);
+
+    mount({ followMain: true, selected: [], allProviders: ['empty'], withEmptyProvider: true });
+    await openMenu();
+    const selectedEmptyAll = option('全部模型', 1);
+    expect(selectedEmptyAll.disabled).toBe(false);
+    expect(selectedEmptyAll.getAttribute('aria-selected')).toBe('true');
+    selectedEmptyAll.click();
+    await nextTick();
+    expect(providerToggles).toEqual(['empty']);
   });
 });

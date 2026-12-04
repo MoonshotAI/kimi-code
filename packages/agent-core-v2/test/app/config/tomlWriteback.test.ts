@@ -119,6 +119,37 @@ describe('planConfigWriteback', () => {
     );
   });
 
+  it('replaces a scalar entry with an inline table in place and keeps sibling order and comments', () => {
+    const text = [
+      '[secondary_model.models]',
+      '"acme/fast"   =   "first" # keep',
+      '"acme/smart" = "second"',
+      '"acme/mid" = "third"',
+      '',
+    ].join('\n');
+    const next = {
+      'acme/fast': { description: 'first', effort: 'low' },
+      'acme/smart': 'second',
+      'acme/mid': 'third',
+    };
+    const result = edit(
+      text,
+      'secondary_model',
+      { models: { 'acme/fast': 'first', 'acme/smart': 'second', 'acme/mid': 'third' } },
+      { models: next },
+      { secondary_model: { models: next } },
+    );
+    expect(result).toBe(
+      [
+        '[secondary_model.models]',
+        '"acme/fast"   =   { description = "first", effort = "low" } # keep',
+        '"acme/smart" = "second"',
+        '"acme/mid" = "third"',
+        '',
+      ].join('\n'),
+    );
+  });
+
   it('edits nested sub-tables without touching sibling lines', () => {
     const text = [
       '[providers.acme.limits]',

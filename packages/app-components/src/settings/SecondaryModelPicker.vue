@@ -51,6 +51,13 @@ const providerByOptionId = computed(() => {
   }
   return map;
 });
+const emptyProviderSet = computed(() => {
+  const set = new Set<string>();
+  for (const group of props.groups) {
+    if (group.options.length === 0) set.add(group.provider);
+  }
+  return set;
+});
 const optionIds = computed(() => [
   FOLLOW_ID,
   ...props.groups.flatMap((group) => [
@@ -67,7 +74,10 @@ function isSelected(id: string): boolean {
 
 function isDisabled(id: string): boolean {
   if (id === FOLLOW_ID) return props.followDisabled;
-  if (id.startsWith(PROVIDER_PREFIX)) return false;
+  if (id.startsWith(PROVIDER_PREFIX)) {
+    const provider = id.slice(PROVIDER_PREFIX.length);
+    return emptyProviderSet.value.has(provider) && !allProviderSet.value.has(provider);
+  }
   const provider = providerByOptionId.value.get(id);
   return provider !== undefined && allProviderSet.value.has(provider);
 }
@@ -255,17 +265,26 @@ onUnmounted(() => {
               class="sm-picker__option sm-picker__option--all"
               :class="{
                 'is-selected': allProviderSet.has(group.provider),
-                'is-active': activeIndex === optionIds.indexOf(`${PROVIDER_PREFIX}${group.provider}`),
+                'is-active':
+                  !isDisabled(`${PROVIDER_PREFIX}${group.provider}`) &&
+                  activeIndex === optionIds.indexOf(`${PROVIDER_PREFIX}${group.provider}`),
               }"
               type="button"
               role="option"
               :aria-selected="allProviderSet.has(group.provider)"
-              @mouseenter="activeIndex = optionIds.indexOf(`${PROVIDER_PREFIX}${group.provider}`)"
+              :disabled="isDisabled(`${PROVIDER_PREFIX}${group.provider}`)"
+              @mouseenter="
+                !isDisabled(`${PROVIDER_PREFIX}${group.provider}`) &&
+                  (activeIndex = optionIds.indexOf(`${PROVIDER_PREFIX}${group.provider}`))
+              "
               @click="activate(`${PROVIDER_PREFIX}${group.provider}`)"
             >
               <Checkbox :model-value="allProviderSet.has(group.provider)" decorative />
               <span class="sm-picker__option-label">{{ t('settings.secondaryModelAllProviderModels') }}</span>
             </button>
+            <div v-if="group.options.length === 0" class="sm-picker__empty">
+              {{ t('settings.secondaryModelProviderEmpty') }}
+            </div>
             <button
               v-for="option in group.options"
               :key="option.id"
@@ -396,5 +415,10 @@ onUnmounted(() => {
 }
 .sm-picker__option--all .sm-picker__option-label {
   font-weight: var(--weight-medium);
+}
+.sm-picker__empty {
+  padding: 2px var(--space-2) 6px;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
 }
 </style>

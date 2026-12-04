@@ -9,6 +9,7 @@ import type { ContextInjectionContext, ContextInjectionResult } from '#/features
 import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 import {
   resolveSubagentModelPool,
+  subagentModelCandidates,
   type NormalizedSubagentModelEntry,
   type SubagentModelPool,
 } from '#/session/subagent/configSection';
@@ -50,14 +51,15 @@ export class AgentSubagentModelsReminderService
     if (this.profile.data().profileName === undefined) return undefined;
     if (!this.hasActiveSubagentTool()) return undefined;
     const pool = resolveSubagentModelPool(this.config, this.modelCatalog);
-    const current = currentDisclosure(pool, this.profile.data().modelAlias);
+    const callerModel = this.profile.data().modelAlias;
+    const current = currentDisclosure(pool, callerModel);
     const unchanged =
       lastDisclosure === undefined
         ? !offersModels(current)
         : sameDisclosure(lastDisclosure, current);
     if (unchanged) return undefined;
     return {
-      content: renderSubagentModelsReminder(current, pool !== undefined, lastDisclosure !== undefined),
+      content: renderSubagentModelsReminder(current, pool, callerModel, lastDisclosure !== undefined),
       disclosure: current,
     };
   }
@@ -135,16 +137,19 @@ function formatModelLine(label: string, description: string): string {
 
 function renderSubagentModelsReminder(
   disclosure: SubagentModelsDisclosure,
-  hasPool: boolean,
+  pool: SubagentModelPool | undefined,
+  callerModel: string | undefined,
   changed: boolean,
 ): string {
   if (!offersModels(disclosure)) {
-    if (hasPool) {
+    if (pool !== undefined && subagentModelCandidates(pool, callerModel).length === 0) {
+      return 'The subagent model list was withdrawn: no subagent models are currently available from [secondary_model]. Spawning subagents will fail until a candidate model is added or follow_main is enabled.';
+    }
+    if (pool !== undefined) {
       return 'The subagent model list was withdrawn: only one subagent model is configured now, and subagents bind it automatically. Omit the model parameter.';
     }
     return 'The subagent model list was withdrawn: no [secondary_model] pool is configured now. Omit the model parameter; subagents inherit your model.';
   }
-  const { callerModel } = disclosure;
   const lines = ['Available subagent models (pass one via model for every new subagent):'];
   for (const [alias, entry] of Object.entries(disclosure.models)) {
     const callerMarker = alias === callerModel ? ' (your current model)' : '';

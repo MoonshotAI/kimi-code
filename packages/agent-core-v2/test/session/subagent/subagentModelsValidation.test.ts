@@ -389,4 +389,25 @@ describe('SessionSubagentModelsValidationService', () => {
       '[secondary_model].providers entry "typo-provider" is not a configured provider.',
     );
   });
+
+  it('rejects providers that expand to zero candidates without follow_main instead of silently inheriting', () => {
+    configuredProviders.add('empty');
+    setup({ [SECONDARY_MODEL_SECTION]: { providers: ['empty'] } });
+    const error = resolve();
+    expect(isError2(error)).toBe(true);
+    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
+    expect((error as Error2).message).toContain(
+      '[secondary_model].providers (empty) currently expand to no models in [models], and follow_main is not enabled',
+    );
+
+    setup({ [SECONDARY_MODEL_SECTION]: { providers: ['empty'], followMain: true } });
+    expect(resolve()).toBeUndefined();
+
+    modelIds.add('other/fast');
+    modelProviders.set('other/fast', 'other');
+    setup({
+      [SECONDARY_MODEL_SECTION]: { providers: ['empty'], models: { 'other/fast': '' } },
+    });
+    expect(resolve()).toBeUndefined();
+  });
 });

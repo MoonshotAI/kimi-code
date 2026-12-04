@@ -221,7 +221,7 @@ subagent 默认继承 main agent 正在运行的模型。`[secondary_model]` 节
 
 - 候选集合是 `models` 的 key、`providers` 下配置的全部模型（若旧配置设置了 `default_model`，也会并入候选）；开启 `follow_main` 时再加上调用方当前的模型。
 - `models`：字符串 value 等价于只写 `description`，中英文均可，空字符串表示只列出别名、不给提示。未设置 `effort` 时保存配置仍写成纯字符串，只有显式设置 `effort` 时才写成 `{ description = "...", effort = "..." }`。
-- `providers`：按供应商 ID 动态展开 `[models]` 里的条目，供应商刷新新增或下架模型时，可选模型列表在下一回合自动更新；某个供应商暂时没有已配置模型时，它贡献 0 个候选。在 `models` 里为其中某个模型单独写描述或 `effort` 会覆盖默认值，无需把整组模型抄进 `models`。
+- `providers`：按供应商 ID 动态展开 `[models]` 里的条目，供应商刷新新增或下架模型时，可选模型列表在下一回合自动更新；某个供应商暂时没有已配置模型时，它贡献 0 个候选。如果全部来源展开后没有任何候选且未开启 `follow_main`，建会话与派生会报配置错误，不会静默回退到主模型。在 `models` 里为其中某个模型单独写描述或 `effort` 会覆盖默认值，无需把整组模型抄进 `models`。
 - `follow_main`：只在已有池条目（`models`、`providers` 或遗留的 `default_model`）时生效；单独写 `follow_main = true` 等同于未配置本节。
 - `rule`：候选只有 1 个时不注入，因为 main agent 没有可挑选的余地；规则会保留在配置里，候选重新变为 2 个及以上时恢复生效。
 - 条目 `effort`：候选中的每个模型都必须支持自己条目上写的档位；未写 `effort` 的模型使用自己的默认档位。
@@ -312,6 +312,7 @@ k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
 配置错误一律直接报错，不做静默回退。出现以下情况时，会话的创建、恢复（resume）与 fork 都会在启动时失败：
 
 - `default_model` 或 `models` 中的 key 无法解析到已配置的 [`[models]`](#models) 条目，或 `providers` 中包含未配置的供应商 ID。
+- 未开启 `follow_main`，且 `models`、`providers`、`default_model` 展开后没有任何可用候选（例如所选供应商当前都没有配置模型）。
 - `models` 中点名的模型、`providers` 展开的模型或 `default_model` 不支持其条目上写的 `effort`。
 
 派生绑定模型时也会做同样的检查，因此会话运行中改出的不兼容配置会让该次派生报错，而不会把不支持的档位继续传下去。

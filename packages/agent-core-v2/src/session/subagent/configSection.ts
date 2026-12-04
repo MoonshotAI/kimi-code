@@ -233,13 +233,19 @@ function expandSectionModels(
   return models;
 }
 
+function emptySecondaryPoolMessage(providers: readonly string[] | undefined): string {
+  return `[secondary_model].providers (${(providers ?? []).join(', ')}) currently expand to no models in [models], and follow_main is not enabled; add a model under the provider, enable follow_main, or remove it from [secondary_model].`;
+}
+
 function poolFromSection(
   section: SecondaryModelConfig | null | undefined,
   modelCatalog: IProviderCatalogService,
 ): SubagentModelPool | undefined {
   if (!section) return undefined;
   const models = expandSectionModels(section, modelCatalog);
-  if (Object.keys(models).length === 0) return undefined;
+  if (Object.keys(models).length === 0 && (section.providers?.length ?? 0) === 0) {
+    return undefined;
+  }
   const rule = normalizedRule(section.rule);
   return {
     models,
@@ -304,6 +310,16 @@ export function assertValidSubagentModelConfig(
   }
   const defaultModel = sectionDefaultModel(section);
   const models = expandSectionModels(section, modelCatalog);
+  if (
+    Object.keys(models).length === 0 &&
+    section.providers !== undefined &&
+    section.providers.length > 0 &&
+    section.followMain !== true
+  ) {
+    throw new Error2(ErrorCodes.CONFIG_INVALID, emptySecondaryPoolMessage(section.providers), {
+      details: { section: SECONDARY_MODEL_SECTION, field: 'providers' },
+    });
+  }
   const resolved = new Map<string, Model>();
   for (const alias of Object.keys(models)) {
     try {
@@ -382,6 +398,11 @@ export function resolveSubagentBinding(
     return inherited;
   }
   const available = subagentModelCandidates(pool, own.modelAlias);
+  if (available.length === 0) {
+    throw new Error2(ErrorCodes.CONFIG_INVALID, emptySecondaryPoolMessage(section?.providers), {
+      details: { section: SECONDARY_MODEL_SECTION, field: 'providers' },
+    });
+  }
   const choice = requested ?? (available.length === 1 ? available[0] : undefined);
   if (choice === undefined) {
     throw new Error2(

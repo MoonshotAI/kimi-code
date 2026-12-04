@@ -2491,6 +2491,42 @@ describe('subagent config section', () => {
     disposables.dispose();
   });
 
+  it('keeps secondary_model candidate order across effort edits and reloads', async () => {
+    const { config, storage, disposables } = await createConfig(
+      {},
+      '[secondary_model]\nfollow_main = true\n\n[secondary_model.models]\n"provider/fast" = "fast and cheap"\n"provider/smart" = "hard tasks"\n"provider/mid" = "balanced"\n',
+    );
+    const readToml = async () => new TextDecoder().decode(await storage.read('', 'config.toml'));
+    const candidateOrder = () =>
+      Object.keys(resolveSubagentModelPool(config, EMPTY_CATALOG)?.models ?? {});
+
+    await config.set(SECONDARY_MODEL_SECTION, {
+      models: { 'provider/fast': { description: 'fast and cheap', effort: 'low' } },
+    });
+    expect(await readToml()).toContain(
+      '"provider/fast" = { description = "fast and cheap", effort = "low" }\n"provider/smart" = "hard tasks"\n"provider/mid" = "balanced"',
+    );
+    await config.reload();
+    expect(candidateOrder()).toEqual(['provider/fast', 'provider/smart', 'provider/mid']);
+
+    await config.set(SECONDARY_MODEL_SECTION, {
+      models: { 'provider/fast': { description: 'fast and cheap', effort: 'medium' } },
+    });
+    await config.reload();
+    expect(candidateOrder()).toEqual(['provider/fast', 'provider/smart', 'provider/mid']);
+
+    await config.set(SECONDARY_MODEL_SECTION, {
+      models: {
+        'provider/fast': 'fast and cheap',
+        'provider/smart': { description: 'hard tasks', effort: 'high' },
+      },
+    });
+    await config.reload();
+    expect(candidateOrder()).toEqual(['provider/fast', 'provider/smart', 'provider/mid']);
+
+    disposables.dispose();
+  });
+
   it('resolves follow_main candidates, same-alias overrides, and a legacy default_model outside models', async () => {
     const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
     const following = await createConfig(
@@ -2637,6 +2673,32 @@ describe('subagent config section', () => {
     );
 
     disposables.dispose();
+  });
+
+  it('fails binding when providers expand to zero models without follow_main, and binds the caller when follow_main is set', async () => {
+    const own = { modelAlias: 'acme/main', thinkingLevel: 'medium' };
+    const empty = await createConfig({}, '[secondary_model]\nproviders = ["acme"]\n');
+    const catalog = catalogOf();
+
+    expect(resolveSubagentModelPool(empty.config, catalog)).toEqual({ models: {} });
+    expect(() => resolveSubagentBinding(empty.config, catalog, own)).toThrow(
+      '[secondary_model].providers (acme) currently expand to no models in [models], and follow_main is not enabled',
+    );
+    expect(() => resolveSubagentBinding(empty.config, catalog, own, 'acme/main')).toThrow(
+      '[secondary_model].providers (acme) currently expand to no models in [models], and follow_main is not enabled',
+    );
+    empty.disposables.dispose();
+
+    const following = await createConfig(
+      {},
+      '[secondary_model]\nfollow_main = true\nproviders = ["acme"]\n',
+    );
+    expect(resolveSubagentBinding(following.config, catalog, own)).toEqual({
+      model: 'acme/main',
+      thinking: 'medium',
+      modelSource: 'inherited',
+    });
+    following.disposables.dispose();
   });
 
   it('reconciles secondary_model on provider removal, rename, and model drop while keeping hand-written typos intact', () => {

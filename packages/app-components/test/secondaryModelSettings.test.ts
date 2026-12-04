@@ -516,6 +516,25 @@ describe('SecondaryModelSettings', () => {
     });
   });
 
+  it('shows a selected provider with zero models and lets the user uncheck it back to follow-main', async () => {
+    const { groups } = mount({ providers: ['acme'] });
+    groups.value = [groups.value[0]!, { provider: 'acme', options: [] }];
+    await nextTick();
+
+    expect(trigger().textContent?.trim()).toBe('acme · 全部模型（暂无可用模型）');
+    expect(host.textContent).toContain('所选供应商暂无可用模型，请先添加模型或勾选「跟随主模型」');
+    expect(host.textContent).not.toContain('仅选择 1 个模型时，无需设置模型选择规则');
+    expect(host.textContent).toContain('选择多个模型后，可按任务类型指定子智能体使用的模型');
+
+    await openDropdown();
+    const emptyAll = menuOption('全部模型', 1);
+    expect(emptyAll.disabled).toBe(false);
+    emptyAll.click();
+    await nextTick();
+    expect(updates.at(-1)).toBeNull();
+    expect(trigger().textContent?.trim()).toBe('跟随主模型');
+  });
+
   it('re-expands locked rows when the provider group gains a model without emitting config', async () => {
     const { groups } = mount({ followMain: true, providers: ['managed:kimi-code'] });
     expect(host.querySelectorAll('.sm-model-row .sm-name')).toHaveLength(3);

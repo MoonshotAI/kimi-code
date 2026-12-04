@@ -39,6 +39,9 @@ export function groupModelsByProvider<T extends { id: string; label: string; pro
   providers?: readonly Pick<AppProvider, 'id' | 'displayName'>[],
 ): Array<{ provider: string; options: T[] }> {
   const map = new Map<string, T[]>();
+  for (const provider of providers ?? []) {
+    if (provider.id.length > 0 && !map.has(provider.id)) map.set(provider.id, []);
+  }
   for (const option of options) {
     const list = map.get(option.provider) ?? [];
     list.push(option);

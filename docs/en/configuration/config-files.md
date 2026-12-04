@@ -221,7 +221,7 @@ Constraints between the fields:
 
 - The candidates are the `models` keys and every configured model under `providers` (plus `default_model` when present in legacy configurations); with `follow_main`, the caller's current model joins them.
 - `models`: a string value is shorthand for `description` and may be Chinese or English; an empty string lists the alias with no hint. Entries without `effort` are still written as plain strings on save; only entries with an explicit `effort` are written as `{ description = "...", effort = "..." }`.
-- `providers`: expands dynamically to the `[models]` entries under each listed provider ID; when a provider refresh adds or retires models, the available model list updates on the next turn. A provider with no configured models contributes no candidates. Listing one of its models in `models` overrides that model's description or `effort` without copying the whole group.
+- `providers`: expands dynamically to the `[models]` entries under each listed provider ID; when a provider refresh adds or retires models, the available model list updates on the next turn. A provider with no configured models contributes no candidates; if every source expands to zero candidates and `follow_main` is not enabled, session creation and spawning fail with a configuration error instead of silently inheriting the main model. Listing one of its models in `models` overrides that model's description or `effort` without copying the whole group.
 - `follow_main`: takes effect only alongside pool entries (`models`, `providers`, or legacy `default_model`); `follow_main = true` on its own is the same as leaving the section unset.
 - `rule`: not injected while there is only one candidate, because the main agent has nothing to choose between; the rule stays in the configuration and applies again once there are two or more candidates.
 - Per-entry `effort`: every candidate model must support the effort written on its own entry; a model without an entry `effort` uses its own default effort.
@@ -313,6 +313,7 @@ Note the asymmetry between the main agent and pool-bound subagents: for the main
 Configuration errors fail loudly instead of falling back silently. Session creation, resume, and fork all fail at startup when:
 
 - `default_model` or a `models` key does not resolve to a configured [`[models]`](#models) entry, or `providers` lists an unconfigured provider ID.
+- `follow_main` is not enabled and `models`, `providers`, and `default_model` expand to zero candidates (for example, every selected provider currently has no configured models).
 - A model named in `models`, expanded from `providers`, or set as `default_model` does not support the `effort` written on its entry.
 
 The same checks run when a spawn binds a model, so a configuration changed mid-session fails that spawn instead of passing an unsupported effort through.

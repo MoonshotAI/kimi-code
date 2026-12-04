@@ -293,13 +293,7 @@ class TomlWritebackPlanner {
           const checkpoint = this.editCount;
           if (this.planInlineTableEntries(directKv.value, prev, nextValue)) continue;
           this.rollbackTo(checkpoint);
-          const inlineText = serializeInlineTableText(nextValue, this.eol);
-          if (inlineText === undefined) return false;
-          this.edits.push({
-            start: directKv.value.range[0],
-            end: directKv.value.range[1],
-            text: inlineText,
-          });
+          if (!this.replaceValue(directKv, nextValue)) return false;
           continue;
         }
         if (this.tablesUnder(childPath).some((table) => table.kind === 'array')) {
@@ -311,8 +305,7 @@ class TomlWritebackPlanner {
         continue;
       }
       const leaf = this.findLeafKv(childPath);
-      if (leaf !== undefined && !isTableRecord(nextValue) && !isArrayOfTablesValue(nextValue)) {
-        if (!this.replaceValue(leaf, nextValue)) return false;
+      if (leaf !== undefined && !isArrayOfTablesValue(nextValue) && this.replaceValue(leaf, nextValue)) {
         continue;
       }
       this.removePath(childPath);
@@ -345,7 +338,9 @@ class TomlWritebackPlanner {
   }
 
   private replaceValue(kv: AST.TOMLKeyValue, value: unknown): boolean {
-    const valueText = serializeValueText(value, this.eol);
+    const valueText = isTableRecord(value)
+      ? serializeInlineTableText(value, this.eol)
+      : serializeValueText(value, this.eol);
     if (valueText === undefined) return false;
     this.edits.push({ start: kv.value.range[0], end: kv.value.range[1], text: valueText });
     return true;

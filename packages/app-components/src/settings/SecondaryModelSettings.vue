@@ -92,11 +92,20 @@ const summaryText = computed(() => {
     return t('settings.secondaryModelFollowPlusCount', { count: items.value.length });
   }
   if (items.value.length === 1) return optionLabel(items.value[0]!.alias);
+  if (items.value.length === 0 && allProviders.value.length > 0) {
+    if (allProviders.value.length === 1) {
+      return t('settings.secondaryModelEmptyProviderSummary', {
+        provider: providerDisplayName(allProviders.value[0]!, t, providerCatalog.providers),
+      });
+    }
+    return t('settings.secondaryModelEmptyProvidersSummary', { count: allProviders.value.length });
+  }
   return t('settings.secondaryModelSelectedCount', { count: items.value.length });
 });
 
 const candidatesHint = computed(() => {
   if (effectiveFollowOnly.value) return t('settings.secondaryModelHintFollowOnly');
+  if (candidateCount.value === 0) return t('settings.secondaryModelHintEmptyProvider');
   if (!followMain.value && items.value.length === 1 && allProviders.value.length === 0) {
     return t('settings.secondaryModelHintFixedSingle', { model: optionLabel(items.value[0]!.alias) });
   }
@@ -555,7 +564,7 @@ onBeforeUnmount(() => {
         <span class="rlabel">
           {{ t('settings.secondaryModelRuleLabel') }}
           <span v-if="!ruleApplicable" class="hint">
-            {{ followOnly ? t('settings.secondaryModelRuleHintFollowOnly') : t('settings.secondaryModelRuleHintSingle') }}
+            {{ !followOnly && candidateCount === 1 ? t('settings.secondaryModelRuleHintSingle') : t('settings.secondaryModelRuleHintFollowOnly') }}
           </span>
           <span v-else-if="ruleEditing || !rule" class="hint">{{ t('settings.secondaryModelRuleHint') }}</span>
         </span>

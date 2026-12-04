@@ -1590,6 +1590,28 @@ describe('subagent models reminder', () => {
       '<system-reminder>\nThe subagent model list was withdrawn: only one subagent model is configured now, and subagents bind it automatically. Omit the model parameter.\n</system-reminder>',
     );
   });
+
+  it('announces spawn failure when a multi-candidate pool is replaced by providers with no models', async () => {
+    ctx = createTestAgent(modelProviderServices(modelCatalogResolving('mock-model')), {
+      initialConfig: {
+        secondaryModel: {
+          models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
+        },
+        models: POOL_MODEL_ENTRIES,
+      },
+    });
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+
+    await runTurn('turn 1');
+    expect(subagentModelReminders()).toHaveLength(1);
+
+    const config = ctx.get(IConfigService) as StubConfigService;
+    await config.replace(SECONDARY_MODEL_SECTION, { providers: ['empty-provider'] });
+    await runTurn('turn 2');
+    expect(subagentModelReminders()[1]).toBe(
+      '<system-reminder>\nThe subagent model list was withdrawn: no subagent models are currently available from [secondary_model]. Spawning subagents will fail until a candidate model is added or follow_main is enabled.\n</system-reminder>',
+    );
+  });
 });
 
 describe('tool parameter schemas', () => {

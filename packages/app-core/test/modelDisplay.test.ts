@@ -121,4 +121,21 @@ describe('groupModelsByProvider', () => {
       'zeta',
     ]);
   });
+
+  it('keeps configured providers with no models as empty groups in display-name order', () => {
+    const withEmpty = [
+      ...providers,
+      { id: 'managed:kimi-code', displayName: '' },
+      { id: 'a-empty', displayName: 'A Empty Gateway' },
+    ];
+    const groups = groupModelsByProvider(options, t, withEmpty);
+    expect(groups.map((group) => group.provider)).toEqual([
+      'managed:kimi-code',
+      'beta',
+      'a-empty',
+      'alpha',
+      'zeta',
+    ]);
+    expect(groups[2]?.options).toEqual([]);
+  });
 });
