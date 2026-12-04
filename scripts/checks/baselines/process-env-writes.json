@@ -2,11 +2,7 @@
   "process-env-write": {
     "apps/kimi-code/test/cli/acp.test.ts": 5,
     "apps/kimi-code/test/cli/doctor.test.ts": 5,
-    "apps/kimi-code/test/cli/main.test.ts": 6,
     "apps/kimi-code/test/cli/run-shell.test.ts": 4,
-    "apps/kimi-code/test/cli/update/cache.test.ts": 2,
-    "apps/kimi-code/test/cli/update/install-lock.test.ts": 2,
-    "apps/kimi-code/test/cli/update/rollout.test.ts": 2,
     "apps/kimi-code/test/cli/web/web.test.ts": 3,
     "apps/kimi-code/test/tui/commands/reload.test.ts": 3,
     "apps/kimi-code/test/tui/kimi-tui-message-flow.test.ts": 54,
