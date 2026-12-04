@@ -426,14 +426,26 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     );
   }
 
-  function releaseStoredReservation(task: PendingResume): void {
+  function releaseMatchingStoredReservation(
+    matches: (record: QuotaAutoResumePendingRecord) => boolean,
+  ): void {
     const currentNow = now();
     const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
-    if (stored === null || !isSameReservation(stored, task.sessionId, task.failedTurnId)) return;
+    if (stored === null || !matches(stored)) return;
     if (stored.consumedAt !== undefined && !isExpiredReservation(stored, currentNow)) return;
     if (keepsUnverifiedReservation(stored, currentNow)) return;
     if (retainsDispatchedCleanup(stored, currentNow)) return;
+    if (host.cleanupResume !== undefined) {
+      const fresh = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
+      if (fresh === null || !matches(fresh)) return;
+      if (fresh.consumedAt !== undefined && !isExpiredReservation(fresh, currentNow)) return;
+      if (retainsDispatchedCleanup(fresh, now())) return;
+    }
     safeRemove(STORAGE_KEYS.quotaAutoResumePending);
+  }
+
+  function releaseStoredReservation(task: PendingResume): void {
+    releaseMatchingStoredReservation((record) => isSameReservation(record, task.sessionId, task.failedTurnId));
   }
 
   function claimReservation(task: PendingResume): Promise<boolean> {
@@ -1264,11 +1276,14 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
         lookupFailed = true;
       }
       let identity: string | undefined;
+      let identityCaptureFailed = false;
       if (host.captureIdentity !== undefined) {
         try {
           identity = await host.captureIdentity(sessionId, failedTurnId);
+          identityCaptureFailed = identity === undefined;
         } catch {
           identity = undefined;
+          identityCaptureFailed = true;
         }
       }
       if (checkingSessions.get(sessionId) !== token) {
@@ -1278,6 +1293,11 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       checkingSessions.delete(sessionId);
       if ((!managed && !lookupFailed) || !host.enabled() || pending !== undefined || running !== undefined) {
         settleAdmission(false);
+        return;
+      }
+      if (identityCaptureFailed) {
+        settleAdmission(false);
+        host.onGiveUp?.(sessionId, new Error('Failed to capture account identity for quota auto-resume'));
         return;
       }
       const task: PendingResume = {
@@ -1345,17 +1365,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       running.cancelled = true;
       releaseStoredReservation(running);
     }
-    const currentNow = now();
-    const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
-    if (
-      stored !== null &&
-      stored.sessionId === sessionId &&
-      (stored.consumedAt === undefined || isExpiredReservation(stored, currentNow)) &&
-      !keepsUnverifiedReservation(stored, currentNow) &&
-      !retainsDispatchedCleanup(stored, currentNow)
-    ) {
-      safeRemove(STORAGE_KEYS.quotaAutoResumePending);
-    }
+    releaseMatchingStoredReservation((record) => record.sessionId === sessionId);
   }
 
   function clearAll(shouldClear: (sessionId: string) => boolean = () => true): void {
@@ -1368,17 +1378,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       releaseStoredReservation(running);
     }
     if (!host.enabled()) {
-      const currentNow = now();
-      const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
-      if (
-        stored !== null &&
-        shouldClear(stored.sessionId) &&
-        (stored.consumedAt === undefined || isExpiredReservation(stored, currentNow)) &&
-        !keepsUnverifiedReservation(stored, currentNow) &&
-        !retainsDispatchedCleanup(stored, currentNow)
-      ) {
-        safeRemove(STORAGE_KEYS.quotaAutoResumePending);
-      }
+      releaseMatchingStoredReservation((record) => shouldClear(record.sessionId));
     }
     maybeStopWatchdog();
   }

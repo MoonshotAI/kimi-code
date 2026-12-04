@@ -2814,12 +2814,21 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     h.startLiveTurn('s1', 't-admission-model-fail');
     h.failLiveTurn('s1', 't-admission-model-fail');
     await flushAsync();
-    admissionProfileUnavailable = false;
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(h.getUsage).not.toHaveBeenCalled();
 
-    h.sessions[0] = { ...h.sessions[0]!, model: 'k2-thinking' };
+    admissionProfileUnavailable = false;
+    h.startLiveTurn('s1', 't-admission-model-recovered');
+    h.failLiveTurn('s1', 't-admission-model-recovered');
+    await flushAsync();
+    expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)!)).toMatchObject({
+      sessionId: 's1',
+      failedTurnId: 't-admission-model-recovered',
+    });
+
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
     await flushAsync();
-    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
   });
 
@@ -5603,6 +5612,46 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     expect(tabB.controller.hasPending()).toBe(false);
   });
 
+  it('rejects admission before claiming the shared slot when identity capture returns undefined', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    let identity: string | undefined = undefined;
+    const getUsage = vi.fn(async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }));
+    const submitResume = vi.fn(async () => true);
+    const onAdmissionSettled = vi.fn();
+    const onGiveUp = vi.fn();
+    const controller = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      captureIdentity: async () => identity,
+      getUsage,
+      checkSessionReady: async () => true,
+      submitResume,
+      onAdmissionSettled,
+      onGiveUp,
+      random: () => 0,
+    });
+
+    expect(controller.handleTurnFailed('s1', 't1', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(onAdmissionSettled).toHaveBeenCalledWith('s1', 't1', false);
+    expect(onGiveUp).toHaveBeenCalledTimes(1);
+    expect(controller.hasPending()).toBe(false);
+    expect(storedPending()).toBeNull();
+    expect(getUsage).not.toHaveBeenCalled();
+
+    identity = JSON.stringify(['user-a', 'personal', 'k2']);
+    expect(controller.handleTurnFailed('s2', 't2', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(onAdmissionSettled).toHaveBeenCalledWith('s2', 't2', true);
+    expect(controller.hasPending()).toBe(true);
+    expect(storedPending()).toMatchObject({ sessionId: 's2', failedTurnId: 't2', identity });
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitResume).toHaveBeenCalledTimes(1);
+    expect(submitResume.mock.calls[0]![0]).toBe('s2');
+  });
+
   it('records consumption when cancellation or opt-out happens before an accepted submit response arrives', async () => {
     for (const mode of ['disable', 'cancel'] as const) {
       stubStorage();
@@ -6550,6 +6599,78 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     await flushAsync();
     expect(cleanupResume).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId });
     expect(storedPending()).toBeNull();
+  });
+
+  it('revalidates the shared dispatch marker before removing a cancelled reservation', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const promptId = stablePromptId('kimi-quota-auto-resume:s1:t1');
+    let releaseSubmit!: () => void;
+    let submitStarted!: () => void;
+    const submitPending = new Promise<void>((resolve) => {
+      submitStarted = resolve;
+    });
+    let markerPresentAtCleanup = false;
+    const cleanupResume = vi.fn(async () => {
+      markerPresentAtCleanup = storedPending()?.dispatchedAt !== undefined;
+      return false;
+    });
+    const tabBRef: { current?: { cancelSession: (sessionId: string) => void } } = {};
+    const makeTab = () =>
+      createQuotaAutoResume({
+        enabled: () => true,
+        isManagedKimiSession: () => true,
+        getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+        checkSessionReady: async () => true,
+        confirmSessionResumed: async () => false,
+        submitResume: async (
+          _sid: string,
+          _input: { promptId: string },
+          options?: { onBeforeSubmit?: () => void },
+        ) => {
+          let writeMarker!: () => void;
+          const markerWritten = new Promise<void>((resolve) => {
+            writeMarker = () => {
+              options?.onBeforeSubmit?.();
+              resolve();
+            };
+          });
+          const baseGetItem = globalThis.localStorage.getItem.bind(globalThis.localStorage);
+          let cancellationReadStale = false;
+          const getItemSpy = vi.spyOn(globalThis.localStorage, 'getItem').mockImplementation((key: string) => {
+            const raw = baseGetItem(key);
+            if (!cancellationReadStale && key === STORAGE_KEYS.quotaAutoResumePending) {
+              cancellationReadStale = true;
+              writeMarker();
+            }
+            return raw;
+          });
+          tabBRef.current!.cancelSession('s1');
+          getItemSpy.mockRestore();
+          if (!cancellationReadStale) writeMarker();
+          await markerWritten;
+          submitStarted();
+          await new Promise<void>((resolve) => {
+            releaseSubmit = resolve;
+          });
+          return false;
+        },
+        cleanupResume,
+        random: () => 0,
+      });
+    const tabA = makeTab();
+    tabBRef.current = makeTab();
+    tabA.handleTurnFailed('s1', 't1', QUOTA_403);
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await submitPending;
+    expect(cleanupResume).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId });
+    expect(markerPresentAtCleanup).toBe(true);
+
+    releaseSubmit();
+    await flushAsync();
+    expect(storedPending()).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('surfaces pre-submit dispatch persistence failures instead of silently dropping the reservation', async () => {
