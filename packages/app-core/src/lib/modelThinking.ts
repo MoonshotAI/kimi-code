@@ -4,7 +4,7 @@ export type ThinkingAvailability = 'toggle' | 'always-on' | 'unsupported';
 
 export type ModelThinkingInfo = Pick<
   AppModel,
-  'capabilities' | 'supportEfforts' | 'defaultEffort'
+  'capabilities' | 'supportEfforts' | 'defaultEffort' | 'initialEffort'
 > & {
   readonly adaptiveThinking?: boolean;
 };
@@ -98,14 +98,31 @@ export function thinkingLevelFromConfig(
   return undefined;
 }
 
+export function initialThinkingLevelFor(model: ModelThinkingInfo | undefined): ThinkingLevel {
+  const initial = model?.initialEffort;
+  return initial !== undefined && levelDeclaredBy(model, initial) ? initial : defaultThinkingLevelFor(model);
+}
+
+export function defaultThinkingConfigFor(
+  level: ThinkingLevel,
+  model: ModelThinkingInfo | undefined,
+): { enabled: boolean; effort?: string } {
+  if (level === 'off') return { enabled: false };
+  const efforts = effortsOf(model);
+  if (efforts.length === 0) return { enabled: true };
+  const fallback = defaultThinkingLevelFor(model);
+  const ceiling = efforts.indexOf(fallback);
+  const index = efforts.indexOf(level);
+  return { enabled: true, effort: index < 0 || (ceiling >= 0 && index > ceiling) ? fallback : level };
+}
+
 export function thinkingLevelForModelSwitch(
   model: ModelThinkingInfo | undefined,
   currentLevel: ThinkingLevel | undefined,
   isSwitch: boolean,
-  configThinking?: unknown,
 ): ThinkingLevel | undefined {
   if (!isSwitch || model === undefined) return currentLevel;
-  return thinkingLevelFromConfig(configThinking, model) ?? defaultThinkingLevelFor(model);
+  return initialThinkingLevelFor(model);
 }
 
 let thinkingWriteSeq = 0;

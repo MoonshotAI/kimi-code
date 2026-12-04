@@ -31,6 +31,7 @@ import {
   modelThinkingAvailability,
   segmentsFor,
   thinkingLevelForModelSwitch,
+  defaultThinkingConfigFor,
   thinkingLevelFromConfig,
   thinkingLevelToConfig,
 } from '@moonshot-ai/app-core/lib';
@@ -192,16 +193,35 @@ describe('modelThinking', () => {
       expect(thinkingLevelForModelSwitch(undefined, undefined, true)).toBeUndefined();
     });
 
-    it('prefers the daemon-wide config default over the catalog default on a switch', () => {
-      expect(
-        thinkingLevelForModelSwitch(effortModel, 'off', true, { enabled: true, effort: 'low' }),
-      ).toBe('low');
+    it('uses the engine-reported initial effort of the target model on a switch', () => {
+      expect(thinkingLevelForModelSwitch({ ...effortModel, initialEffort: 'low' }, 'off', true)).toBe('low');
     });
 
-    it('falls back to the catalog default when the target model does not declare the config level', () => {
-      expect(
-        thinkingLevelForModelSwitch(booleanModel, 'off', true, { enabled: true, effort: 'low' }),
-      ).toBe('on');
+    it('falls back to the catalog default when the target model does not declare the initial effort', () => {
+      expect(thinkingLevelForModelSwitch({ ...booleanModel, initialEffort: 'low' }, 'off', true)).toBe('on');
+    });
+  });
+
+  describe('defaultThinkingConfigFor', () => {
+    it('saves the chosen effort as the default when it does not exceed the model default', () => {
+      expect(defaultThinkingConfigFor('low', effortModel)).toEqual({ enabled: true, effort: 'low' });
+      expect(defaultThinkingConfigFor('high', effortModel)).toEqual({ enabled: true, effort: 'high' });
+    });
+
+    it('caps an effort above the model default at the model default', () => {
+      expect(defaultThinkingConfigFor('max', effortModel)).toEqual({ enabled: true, effort: 'high' });
+      expect(defaultThinkingConfigFor('max', maxOnlyModel)).toEqual({ enabled: true, effort: 'max' });
+    });
+
+    it('saves the model default for an effort the model does not declare', () => {
+      expect(defaultThinkingConfigFor('on', effortModel)).toEqual({ enabled: true, effort: 'high' });
+      expect(defaultThinkingConfigFor('xhigh', effortModel)).toEqual({ enabled: true, effort: 'high' });
+    });
+
+    it('saves only the switch for models without effort levels', () => {
+      expect(defaultThinkingConfigFor('off', effortModel)).toEqual({ enabled: false });
+      expect(defaultThinkingConfigFor('on', booleanModel)).toEqual({ enabled: true });
+      expect(defaultThinkingConfigFor('off', unsupportedModel)).toEqual({ enabled: false });
     });
   });
 
@@ -455,7 +475,17 @@ describe('useModelProviderState thinking on model selection', () => {
     expect(state.thinking).toBe('high');
   });
 
-  it('prefers the daemon-wide config default over the catalog default when switching the draft model', async () => {
+  it('uses the engine-reported initial effort when switching the draft model', async () => {
+    const state = createState({ defaultModel: booleanAppModel.id });
+    const provider = createModelProvider(state);
+    modelsStore().setModels([{ ...effortAppModel, initialEffort: 'low' }, booleanAppModel, maxOnlyAppModel]);
+
+    await provider.setModel(effortAppModel.id);
+
+    expect(state.thinking).toBe('low');
+  });
+
+  it('ignores the config default when switching the draft model to a model other than the default', async () => {
     const state = createState({
       defaultModel: booleanAppModel.id,
       configThinking: { enabled: true, effort: 'low' },
@@ -464,7 +494,7 @@ describe('useModelProviderState thinking on model selection', () => {
 
     await provider.setModel(effortAppModel.id);
 
-    expect(state.thinking).toBe('low');
+    expect(state.thinking).toBe('high');
   });
 
   it('uses the target model catalog default, not the config default, when switching models in an active session', async () => {
@@ -693,26 +723,23 @@ describe('useModelProviderState thinking on model selection', () => {
     expect(state.thinking).toBe('high');
   });
 
-  it('re-resolves the config default once config lands after loadModels() during boot', async () => {
+  it('uses the engine-reported initial effort during boot without waiting for config', async () => {
     const state = reactive(createState({ defaultModel: effortAppModel.id })) as ExtendedState;
     const provider = createModelProvider(state);
+    apiMock.listModels.mockResolvedValue([{ ...effortAppModel, initialEffort: 'low' }, booleanAppModel, maxOnlyAppModel]);
 
     await provider.loadModels();
-    expect(state.thinking).toBe('high');
-
-    state.config = { thinking: { enabled: true, effort: 'low' } } as ExtendedState['config'];
-    await nextTick();
 
     expect(state.thinking).toBe('low');
   });
 
-  it('applies the daemon-wide config default for a session with no level of its own', async () => {
+  it('applies the engine-reported initial effort for a session with no level of its own', async () => {
     const state = createState({
       activeSession: { id: 'session-1', model: effortAppModel.id },
       defaultModel: effortAppModel.id,
-      configThinking: { enabled: true, effort: 'low' },
     });
     const provider = createModelProvider(state);
+    apiMock.listModels.mockResolvedValue([{ ...effortAppModel, initialEffort: 'low' }, booleanAppModel, maxOnlyAppModel]);
 
     await provider.loadModels();
 
@@ -881,18 +908,36 @@ describe('useModelProviderState thinking on model selection', () => {
   });
 
   it('updates an INHERITED new-session-draft level when the Settings default changes', async () => {
-    const state = reactive(createState({ defaultModel: effortAppModel.id })) as ExtendedState;
+    const state = reactive(
+      createState({ defaultModel: effortAppModel.id, configThinking: { enabled: true } }),
+    ) as ExtendedState;
     const provider = createModelProvider(state);
     await provider.loadModels();
     expect(state.thinking).toBe('high');
 
+    apiMock.listModels.mockResolvedValue([{ ...effortAppModel, initialEffort: 'low' }, booleanAppModel, maxOnlyAppModel]);
     state.config = { thinking: { enabled: true, effort: 'low' } } as ExtendedState['config'];
-    await nextTick();
-    expect(state.thinking).toBe('low');
+    await vi.waitFor(() => expect(state.thinking).toBe('low'));
 
+    apiMock.listModels.mockResolvedValue([{ ...effortAppModel, initialEffort: 'off' }, booleanAppModel, maxOnlyAppModel]);
     state.config = { thinking: { enabled: false } } as ExtendedState['config'];
+    await vi.waitFor(() => expect(state.thinking).toBe('off'));
+  });
+
+  it('reloads the model list only when the default model or the default thinking changes', async () => {
+    const state = reactive(
+      createState({ defaultModel: effortAppModel.id, configThinking: { enabled: true } }),
+    ) as ExtendedState;
+    createModelProvider(state);
+    apiMock.listModels.mockClear();
+
+    state.config = { thinking: { enabled: true }, telemetry: false } as ExtendedState['config'];
     await nextTick();
-    expect(state.thinking).toBe('off');
+    expect(apiMock.listModels).not.toHaveBeenCalled();
+
+    state.config = { thinking: { enabled: true }, defaultModel: booleanAppModel.id } as ExtendedState['config'];
+    await nextTick();
+    expect(apiMock.listModels).toHaveBeenCalledTimes(1);
   });
 
   it('clears an explicit draft pick after visiting an existing session and back', async () => {

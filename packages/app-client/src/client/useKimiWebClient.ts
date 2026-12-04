@@ -21,6 +21,7 @@ import {
   type SessionWorktreeRetryInput,
 } from '@moonshot-ai/app-core/api';
 import {
+  defaultThinkingConfigFor,
   type WorkspaceSortMode,
 } from '@moonshot-ai/app-core/lib';
 import type { ConnectIssue } from '@moonshot-ai/app-core/lib';
@@ -2439,7 +2440,12 @@ async function applySelectModel(modelId: string): Promise<void> {
   const hostId = chatHostId();
   const switched = await modelProvider.setModel(modelId);
   if (switched && hostId === undefined && modelId !== defaultModel.value) {
-    void configStore().updateConfig({ defaultModel: modelId });
+    const model = modelsStore().activeModels.find((entry) => entry.id === modelId);
+    const level = rawState.thinking;
+    void configStore().updateConfig({
+      defaultModel: modelId,
+      ...(model === undefined || level === undefined ? {} : { thinking: defaultThinkingConfigFor(level, model) }),
+    });
   }
 }
 

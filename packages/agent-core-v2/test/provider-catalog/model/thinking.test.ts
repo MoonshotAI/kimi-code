@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   drivesThinkingThroughTraits,
   requiresStrictThinkingValidation,
+  resolveDefaultThinkingEffort,
 } from '#/provider-catalog/model/thinking';
 import {
   declaredDefaultEffortForModel,
@@ -59,6 +60,41 @@ describe('registry-driven vendor verdicts', () => {
     expect(requiresStrictThinkingValidation(registry, 'openai', 'openai')).toBe(false);
     expect(requiresStrictThinkingValidation(registry, 'openai', undefined)).toBe(false);
     expect(requiresStrictThinkingValidation(registry, 'anthropic', 'anthropic')).toBe(false);
+  });
+});
+
+describe('resolveDefaultThinkingEffort', () => {
+  const declared = spec({ capabilities: ['thinking'], supportEfforts: ['low', 'medium', 'high', 'max'], defaultEffort: 'high' });
+  const undeclared = spec({ capabilities: ['thinking'], supportEfforts: ['low', 'medium', 'high'] });
+  const always = spec({ capabilities: ['always_thinking'], alwaysThinking: true, supportEfforts: ['low', 'high'], defaultEffort: 'high' });
+
+  it('uses the configured effort only for the default model', () => {
+    expect(resolveDefaultThinkingEffort({ effort: 'max' }, declared, true)).toBe('max');
+    expect(resolveDefaultThinkingEffort({ effort: ' Low ' }, declared, true)).toBe('low');
+    expect(resolveDefaultThinkingEffort({ effort: 'max' }, declared, false)).toBe('high');
+    expect(resolveDefaultThinkingEffort({ effort: 'max' }, undeclared, false)).toBe('medium');
+  });
+
+  it('falls back to the model default when the default model does not declare the configured effort', () => {
+    expect(resolveDefaultThinkingEffort({ effort: 'max' }, undeclared, true)).toBe('medium');
+    expect(resolveDefaultThinkingEffort({ effort: 'on' }, declared, true)).toBe('high');
+    expect(resolveDefaultThinkingEffort({ effort: 'high' }, spec({ capabilities: ['thinking'] }), true)).toBe('on');
+    expect(resolveDefaultThinkingEffort({ effort: 'high' }, spec({}), true)).toBe('off');
+    expect(resolveDefaultThinkingEffort({ effort: 'high' }, undefined, true)).toBe('off');
+  });
+
+  it('uses the model default when nothing is configured', () => {
+    expect(resolveDefaultThinkingEffort(undefined, declared, true)).toBe('high');
+    expect(resolveDefaultThinkingEffort({ enabled: true }, undeclared, true)).toBe('medium');
+  });
+
+  it('turns thinking off only for the default model and never for an always-thinking model', () => {
+    expect(resolveDefaultThinkingEffort({ enabled: false, effort: 'max' }, declared, true)).toBe('off');
+    expect(resolveDefaultThinkingEffort({ effort: 'off' }, declared, true)).toBe('off');
+    expect(resolveDefaultThinkingEffort({ enabled: false }, declared, false)).toBe('high');
+    expect(resolveDefaultThinkingEffort({ enabled: false, effort: 'low' }, always, true)).toBe('low');
+    expect(resolveDefaultThinkingEffort({ enabled: false }, always, true)).toBe('high');
+    expect(resolveDefaultThinkingEffort({ effort: 'off' }, always, true)).toBe('high');
   });
 });
 

@@ -576,6 +576,7 @@ export interface WireModel {
   capabilities?: string[];
   support_efforts?: string[];
   default_effort?: string;
+  initial_effort?: string;
 }
 
 export interface WireProvider {

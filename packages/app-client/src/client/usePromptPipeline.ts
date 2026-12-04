@@ -338,7 +338,6 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     if (!ws) return null;
     const sessionSource = consumeSessionIntent('sidebar');
     const draftThinking = modeStore().thinking;
-    const draftThinkingExplicit = modeStore().draftThinkingExplicit;
     const draftPermission = permissionsStore().forDraftPrompt();
     const draftPick = modelsStore().resolveSendModel(null, { includeDraft: true }) ?? undefined;
     const { session: createdSession, workspaceId: workspaceIdForCreate } =
@@ -354,7 +353,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const sid = session.id;
     sessionListStore().notePoolInsert(sid);
     upsertSessionSorted(session.model === '' && draftPick !== undefined ? { ...session, model: draftPick } : session);
-    const draftThinkingWrite = draftThinkingExplicit ? draftThinking : undefined;
+    const draftThinkingWrite = draftThinking;
     if (draftThinkingWrite !== undefined) {
       modeStore().thinkingBySession = { ...modeStore().thinkingBySession, [sid]: draftThinkingWrite };
       markThinkingPending(rawState, sid);

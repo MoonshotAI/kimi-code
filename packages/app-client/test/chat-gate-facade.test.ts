@@ -607,7 +607,10 @@ describe('remote chat isolation', () => {
     models.setDefaultModel(null);
     await nextTick();
     await client.selectModel('openai/gpt-4o');
-    expect(clientApiMock.setConfig).toHaveBeenCalledWith({ defaultModel: 'openai/gpt-4o' });
+    expect(clientApiMock.setConfig).toHaveBeenCalledWith({
+      defaultModel: 'openai/gpt-4o',
+      thinking: { enabled: false },
+    });
   });
 });
 

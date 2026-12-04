@@ -20,7 +20,9 @@ import {
   DEFAULT_PROVIDER_SECTION,
   MODELS_SECTION,
   PROVIDERS_SECTION,
+  THINKING_SECTION,
 } from '@moonshot-ai/agent-core-v2/app/kosongConfig/configSection';
+import type { ThinkingConfig } from '@moonshot-ai/agent-core-v2/provider-catalog/model/thinking';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
@@ -144,7 +146,9 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
       tags: ['models'],
     },
     async (req, reply) => {
-      const items = await (await loadCatalog(core)).listModels();
+      const catalog = await loadCatalog(core);
+      const thinking = core.accessor.get(IConfigService).get<ThinkingConfig>(THINKING_SECTION);
+      const items = await catalog.listModels(thinking);
       reply.send(okEnvelope({ items }, req.id));
     },
   );

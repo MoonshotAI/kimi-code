@@ -959,6 +959,7 @@ export function toAppModel(wire: WireModel): AppModel {
     capabilities: wire.capabilities,
     supportEfforts: wire.support_efforts,
     defaultEffort: wire.default_effort,
+    initialEffort: wire.initial_effort,
   };
 }
 

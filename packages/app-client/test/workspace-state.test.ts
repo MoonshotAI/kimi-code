@@ -1243,7 +1243,7 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
     expect(state.thinkingBySession['sess_new']).toBe('max');
   });
 
-  it('does NOT seed an inherited (non-explicit) draft level into the new session', async () => {
+  it('seeds the inherited (non-explicit) draft level into the new session so it matches the composer', async () => {
     const activateSkill = vi.fn().mockResolvedValue(undefined);
     const deps = skillDeps(activateSkill);
     const state = createState();
@@ -1253,7 +1253,7 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
 
     await ws.startSessionAndActivateSkill('wd_1', 'pre-changelog');
 
-    expect(state.thinkingBySession['sess_new']).toBeUndefined();
+    expect(state.thinkingBySession['sess_new']).toBe('max');
   });
 
   it('captures the draft thinking pick before the creation awaits', async () => {
@@ -5956,7 +5956,7 @@ describe('useWorkspaceState — draft tower mode persists on session creation', 
     const sid = await ws.startSessionAndSendPrompt('wd_1', ws.createPromptEnvelope({ text: 'hello' }));
 
     expect(sid).toEqual({ sessionId: 'sess_new', promptRejected: false });
-    expect(persistSessionProfile).toHaveBeenCalledWith({ towerMode: true }, 'sess_new');
+    expect(persistSessionProfile).toHaveBeenCalledWith({ thinking: 'high', towerMode: true }, 'sess_new', true);
     expect(persistSessionProfile.mock.invocationCallOrder[0]).toBeLessThan(
       apiMock.submitPrompt.mock.invocationCallOrder[0]!,
     );

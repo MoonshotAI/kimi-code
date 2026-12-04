@@ -381,6 +381,7 @@ GET /api/v1/models response 200.data.items[].capabilities: array optional
 GET /api/v1/models response 200.data.items[].capabilities[]: string
 GET /api/v1/models response 200.data.items[].default_effort: string optional
 GET /api/v1/models response 200.data.items[].display_name: string minLength=1 optional
+GET /api/v1/models response 200.data.items[].initial_effort: string optional
 GET /api/v1/models response 200.data.items[].max_context_size: integer minimum=1 maximum=9007199254740991
 GET /api/v1/models response 200.data.items[].model: string minLength=1
 GET /api/v1/models response 200.data.items[].provider: string minLength=1
@@ -2220,6 +2221,7 @@ POST /api/v1/models/{tail} response 200<code=0>.data.model.capabilities: array o
 POST /api/v1/models/{tail} response 200<code=0>.data.model.capabilities[]: string
 POST /api/v1/models/{tail} response 200<code=0>.data.model.default_effort: string optional
 POST /api/v1/models/{tail} response 200<code=0>.data.model.display_name: string minLength=1 optional
+POST /api/v1/models/{tail} response 200<code=0>.data.model.initial_effort: string optional
 POST /api/v1/models/{tail} response 200<code=0>.data.model.max_context_size: integer minimum=1 maximum=9007199254740991
 POST /api/v1/models/{tail} response 200<code=0>.data.model.model: string minLength=1
 POST /api/v1/models/{tail} response 200<code=0>.data.model.provider: string minLength=1

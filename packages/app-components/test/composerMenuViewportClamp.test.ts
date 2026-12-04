@@ -707,6 +707,36 @@ describe('Composer recent model menu', () => {
     expect(clientState.setThinking).toHaveBeenCalledWith('low');
   });
 
+  it.each([
+    ['a new chat without a session', ''],
+    ['an existing session', 'sess-1'],
+  ])('previews the engine-reported initial effort when switching models on %s and leaves the commit to the same default', async (_label, activeSessionId) => {
+    clientState.activeSessionId!.value = activeSessionId;
+    clientState.models!.value = defaultModels().map((m) =>
+      m.id === 'gpt-6-astra' ? { ...m, initialEffort: 'low' } : m,
+    );
+    const nativeMenu = await mountComposerWithNativeMenu();
+    mockUncrushedToolbar();
+
+    const modelPill = host.querySelector<HTMLButtonElement>('.model-pill')!;
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+
+    nativeMenu.dispatchModelAction({ type: 'select-model', modelId: 'gpt-6-astra' });
+    await nextTick();
+    await nextTick();
+
+    expect(modelPill.querySelector('.mp-name')?.textContent).toBe('GPT-6 Astra');
+    expect(modelPill.querySelector('.think-suffix')?.textContent).toBe(' · Low');
+
+    nativeMenu.closeMenu('dismiss');
+    await nextTick();
+
+    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'));
+    expect(clientState.setThinking).not.toHaveBeenCalled();
+  });
+
   it('reverts the outer pill preview without applying when the native menu is dismissed with Escape', async () => {
     const nativeMenu = await mountComposerWithNativeMenu();
     mockUncrushedToolbar();

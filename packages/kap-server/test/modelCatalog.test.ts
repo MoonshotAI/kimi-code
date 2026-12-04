@@ -153,20 +153,40 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
         display_name: 'Kimi K2',
         max_context_size: 131072,
         capabilities: ['thinking'],
+        initial_effort: 'on',
       },
       {
         provider: 'kimi',
         model: 'turbo',
         display_name: 'Kimi Turbo',
         max_context_size: 32768,
+        initial_effort: 'off',
       },
       {
         provider: 'openai',
         model: 'gpt4o',
         display_name: 'gpt-4o',
         max_context_size: 128000,
+        initial_effort: 'off',
       },
     ]);
+  });
+
+  it('reports the configured thinking effort as the initial effort of the default model only', async () => {
+    const effortModels = CATALOG_TOML.replace(
+      'capabilities = ["thinking"]',
+      'capabilities = ["thinking"]\nsupport_efforts = ["low", "high", "max"]\ndefault_effort = "high"',
+    ).replace(
+      'display_name = "Kimi Turbo"',
+      'display_name = "Kimi Turbo"\ncapabilities = ["thinking"]\nsupport_efforts = ["low", "high", "max"]\ndefault_effort = "high"',
+    );
+    await boot(`${effortModels}\n[thinking]\neffort = "max"\n`);
+    const { body } = await getJson<{ items: { model: string; initial_effort?: string }[] }>('/api/v1/models');
+    expect(Object.fromEntries(body.data.items.map((item) => [item.model, item.initial_effort]))).toEqual({
+      k2: 'max',
+      turbo: 'high',
+      gpt4o: 'off',
+    });
   });
 
   it('returns model upgrade metadata from config', async () => {

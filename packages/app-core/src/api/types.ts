@@ -881,6 +881,7 @@ export interface AppModel {
   capabilities?: string[];
   supportEfforts?: readonly string[];
   defaultEffort?: string;
+  initialEffort?: string;
 }
 
 export interface AppProvider {

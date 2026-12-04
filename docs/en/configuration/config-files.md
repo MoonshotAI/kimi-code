@@ -299,6 +299,8 @@ Configuration errors fail loudly instead of falling back silently. Session creat
 
 `thinking` sets the global default behavior for Thinking mode.
 
+In the desktop app and on the Web, `enabled` and `effort` apply only to `default_model`: a new chat on the default model uses the effort configured here, and switching to another model uses that model's own default level (its declared `default_effort`, otherwise the middle entry of `support_efforts`). When you switch models in a local session and the selection is saved as the default model, the effort is written to this section as well; an effort above the new model's default level is saved as that model's default level, so a higher level never becomes the default for new chats.
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `enabled` | `boolean` | `true` | Whether Thinking is enabled by default for new sessions; set to `false` to force Thinking off |

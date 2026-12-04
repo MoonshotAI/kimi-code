@@ -864,9 +864,22 @@ describe('ProviderCatalogService enumeration', () => {
           display_name: 'Kimi K2',
           max_context_size: 131072,
           capabilities: ['thinking'],
+          initial_effort: 'on',
         },
-        { provider: 'kimi', model: 'turbo', display_name: 'Kimi Turbo', max_context_size: 32768 },
-        { provider: 'openai', model: 'gpt4o', display_name: 'gpt-4o', max_context_size: 128000 },
+        {
+          provider: 'kimi',
+          model: 'turbo',
+          display_name: 'Kimi Turbo',
+          max_context_size: 32768,
+          initial_effort: 'off',
+        },
+        {
+          provider: 'openai',
+          model: 'gpt4o',
+          display_name: 'gpt-4o',
+          max_context_size: 128000,
+          initial_effort: 'off',
+        },
       ]);
     } finally {
       host.dispose();
@@ -888,6 +901,29 @@ describe('ProviderCatalogService enumeration', () => {
         support_efforts: ['low', 'high', 'max'],
         default_effort: 'max',
       });
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('applies the configured thinking effort to the initial effort of the default model only', async () => {
+    const sections = structuredClone(catalogSections);
+    const models = sections['models'] as Record<string, ModelRecord>;
+    models['k2'] = { ...models['k2'], supportEfforts: ['low', 'high', 'max'], defaultEffort: 'high' };
+    models['turbo'] = {
+      ...models['turbo'],
+      capabilities: ['thinking'],
+      supportEfforts: ['low', 'medium', 'high', 'max'],
+      defaultEffort: 'high',
+    };
+    const { host, catalog } = createHost(sections);
+    try {
+      const efforts = async (thinking?: { enabled?: boolean; effort?: string }) =>
+        Object.fromEntries((await catalog.listModels(thinking)).map((item) => [item.model, item.initial_effort]));
+      await expect(efforts({ effort: 'max' })).resolves.toMatchObject({ k2: 'max', turbo: 'high' });
+      await expect(efforts({ effort: 'medium' })).resolves.toMatchObject({ k2: 'high', turbo: 'high' });
+      await expect(efforts({ enabled: false })).resolves.toMatchObject({ k2: 'off', turbo: 'high' });
+      await expect(efforts()).resolves.toMatchObject({ k2: 'high', turbo: 'high' });
     } finally {
       host.dispose();
     }

@@ -2948,6 +2948,9 @@
             "minLength": 1,
             "type": "string"
           },
+          "initial_effort": {
+            "type": "string"
+          },
           "max_context_size": {
             "maximum": 9007199254740991,
             "minimum": 1,

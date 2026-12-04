@@ -88,6 +88,7 @@ import {
   toProtocolProvider,
 } from './model/catalog';
 import { ModelCatalogErrors } from './model/errors';
+import { resolveDefaultThinkingEffort, type ThinkingConfig } from './model/thinking';
 import { IHostRequestHeaders } from './model/host-request-headers';
 import type {
   DefaultModelChangedEvent,
@@ -144,7 +145,7 @@ export interface IProviderCatalogService {
 
   get(id: string): Model;
   findByName(name: string): readonly string[];
-  listModels(): Promise<readonly ModelCatalogItem[]>;
+  listModels(thinking?: ThinkingConfig): Promise<readonly ModelCatalogItem[]>;
   listProviders(): Promise<readonly ProviderCatalogItem[]>;
   getProvider(providerId: string): Promise<ProviderCatalogItem>;
   setDefaultModel(modelId: string): Promise<SetDefaultModelResponse>;
@@ -437,15 +438,20 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
     return model;
   }
 
-  async listModels(): Promise<readonly ModelCatalogItem[]> {
+  async listModels(thinking?: ThinkingConfig): Promise<readonly ModelCatalogItem[]> {
     const out: ModelCatalogItem[] = [];
+    const defaultModelId = this.getDefaultModelId();
     for (const modelId of this.aliases()) {
       const definition = this.lookup(modelId);
       if (definition === undefined) continue;
       const record = rawRecordOf(definition);
       const providerType = this.providerTypeOf(record);
       try {
-        out.push(toProtocolModel(this.get(modelId), record, providerType));
+        const model = this.get(modelId);
+        out.push({
+          ...toProtocolModel(model, record, providerType),
+          initial_effort: resolveDefaultThinkingEffort(thinking, model.spec, modelId === defaultModelId),
+        });
       } catch {
         out.push(toProtocolModelFallback(modelId, record, providerType));
       }

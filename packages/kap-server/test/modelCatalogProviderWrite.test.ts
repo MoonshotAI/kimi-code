@@ -249,12 +249,14 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
         display_name: 'GPT-4.1',
         max_context_size: 1047576,
         capabilities: ['vision'],
+        initial_effort: 'off',
       },
       {
         provider: 'my-openai',
         model: 'my-openai/gpt-4o-mini',
         display_name: 'gpt-4o-mini',
         max_context_size: 128000,
+        initial_effort: 'off',
       },
     ]);
   });
