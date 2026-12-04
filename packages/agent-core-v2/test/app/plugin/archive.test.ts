@@ -1,8 +1,8 @@
-import { execFileSync } from 'node:child_process';
-import { readFile, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { readFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { zipArchive } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { extractZip } from '#/app/plugin/archive';
@@ -19,12 +19,11 @@ describe('plugin archive extraction', () => {
   });
 
   it('extracts a zip and detects a nested plugin root', async () => {
-    const source = join(dir, 'source');
-    const nested = join(source, 'plugin');
-    await mkdir(nested, { recursive: true });
-    await writeFile(join(nested, 'kimi.plugin.json'), JSON.stringify({ name: 'zip-demo' }), 'utf8');
     const zipPath = join(dir, 'plugin.zip');
-    execFileSync('zip', ['-qr', zipPath, '.'], { cwd: source });
+    await writeFile(zipPath, zipArchive({
+      'plugin/': '',
+      'plugin/kimi.plugin.json': JSON.stringify({ name: 'zip-demo' }),
+    }));
 
     const outDir = join(dir, 'out');
     const detectedRoot = await extractZip(await readFile(zipPath), outDir);

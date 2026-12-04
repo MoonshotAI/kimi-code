@@ -5,7 +5,7 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join, parse, relative } from 'node:path';
 
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
 import type { IHostFileSystem } from '@moonshot-ai/agent-core-v2/os/interface/hostFileSystem';
@@ -150,9 +150,10 @@ describe('server-v2 /api/v1 fs folder picker', () => {
   });
 
   it('returns parent=null for the filesystem root', async () => {
-    const { body } = await getJson<BrowseWire>('/api/v1/fs:browse?path=%2F');
+    const root = parse(process.cwd()).root;
+    const { body } = await getJson<BrowseWire>(`/api/v1/fs:browse?path=${encodeURIComponent(root)}`);
     expect(body.code).toBe(0);
-    expect(body.data.path).toBe('/');
+    expect(body.data.path).toBe(slashPathOf(root));
     expect(body.data.parent).toBeNull();
   });
 
@@ -463,7 +464,7 @@ describe('server-v2 /api/v1 fs:content', () => {
           ),
           {
             fs: {
-              ...mappingHostFs(dir as string),
+              ...mappingHostFs(dir as string, dir as string),
               realpath: async () => {
                 throw new Error('remote I/O failed');
               },
@@ -494,15 +495,10 @@ describe('server-v2 /api/v1 fs:content', () => {
   });
 });
 
-function mappingHostFs(remoteRoot: string): IHostFileSystem {
+function mappingHostFs(localRoot: string, remoteRoot: string): IHostFileSystem {
   const inner = new HostFileSystem();
-  const map = (path: string): string => join(remoteRoot, path);
-  const unmap = (path: string): string =>
-    path === remoteRoot
-      ? '/'
-      : path.startsWith(`${remoteRoot}/`)
-        ? path.slice(remoteRoot.length)
-        : path;
+  const map = (path: string): string => join(remoteRoot, relative(localRoot, path));
+  const unmap = (path: string): string => join(localRoot, relative(remoteRoot, path));
   return {
     _serviceBrand: undefined,
     readText: (path, options) => inner.readText(map(path), options),
@@ -555,9 +551,9 @@ describe('server-v2 /api/v1 fs:content and fs:mkdir with environment_id', () => 
         const environment = Object.assign(
           new FakeEnvironment(
             { environmentId: 'remote-test', generation: 'remote-generation' },
-            { capabilities: ['fs'] },
+            { capabilities: ['fs'], pathClass: process.platform === 'win32' ? 'win32' : 'posix' },
           ),
-          { fs: mappingHostFs(remoteRoot as string) },
+          { fs: mappingHostFs(localRoot as string, remoteRoot as string) },
         );
         const registration = host.registerEnvironment(environment);
         return { dispose: () => registration.remove() };
@@ -606,8 +602,7 @@ describe('server-v2 /api/v1 fs:content and fs:mkdir with environment_id', () => 
 
   it('reads stat, sample, and body from the environment fs when the path exists on both filesystems', async () => {
     const requestPath = join(localRoot as string, 'shared.txt');
-    const remoteFile = join(remoteRoot as string, requestPath);
-    await mkdir(dirname(remoteFile), { recursive: true });
+    const remoteFile = join(remoteRoot as string, 'shared.txt');
     await writeFile(remoteFile, 'remote-bytes');
     await writeFile(requestPath, 'local-decoy');
 
@@ -620,14 +615,13 @@ describe('server-v2 /api/v1 fs:content and fs:mkdir with environment_id', () => 
   });
 
   it('creates directories on the environment fs, never on the server-local disk', async () => {
-    const requestPath = join(localRoot as string, 'made-remote');
-    await mkdir(join(remoteRoot as string, localRoot as string), { recursive: true });
+    const requestPath = slashPathOf(join(localRoot as string, 'made-remote'));
 
     const body = await postMkdir({ path: requestPath, environment_id: 'remote-test' });
     expect(body.code).toBe(0);
     expect(body.data?.path).toBe(requestPath);
 
-    const remoteStat = await stat(join(remoteRoot as string, requestPath));
+    const remoteStat = await stat(join(remoteRoot as string, 'made-remote'));
     expect(remoteStat.isDirectory()).toBe(true);
     await expect(stat(requestPath)).rejects.toThrow();
   });

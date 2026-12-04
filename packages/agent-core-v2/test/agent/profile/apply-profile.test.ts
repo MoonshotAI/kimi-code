@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'pathe';
+import { join as nativeJoin, resolve } from 'node:path';
+import { join, normalize } from 'pathe';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,6 +13,7 @@ import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifi
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import type { Environment, EnvironmentCapability, EnvironmentStatus } from '#/environment/environment';
+import { ENVIRONMENT_PATHS } from '#/environment/environmentDefaults';
 import { stubAgentEnvironment } from '../../environment/stubs';
 import { normalizeAgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IPluginService } from '#/app/plugin/plugin';
@@ -29,6 +31,7 @@ import { IProjectInstanceManager } from '#/project/projectInstance/projectInstan
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 
 import { stubAgentIdentity } from '../../app/agentIdentity/stubs';
+import { hostPathClass } from '../../mcpCore/stubs';
 
 import {
   agentService,
@@ -90,8 +93,8 @@ describe('AgentLoopService.applyProfile', () => {
   let workDir: string;
 
   beforeEach(async () => {
-    homeDir = await mkdtemp(join(tmpdir(), 'kimi-apply-home-'));
-    workDir = await mkdtemp(join(tmpdir(), 'kimi-apply-work-'));
+    homeDir = await mkdtemp(nativeJoin(tmpdir(), 'kimi-apply-home-'));
+    workDir = await mkdtemp(nativeJoin(tmpdir(), 'kimi-apply-work-'));
   });
 
   afterEach(async () => {
@@ -106,7 +109,7 @@ describe('AgentLoopService.applyProfile', () => {
     const fs = new HostFileSystem();
     ctx = createTestAgent(
       execEnvServices({ hostFs: fs }),
-      hostEnvironmentServices(homeDir),
+      hostEnvironmentServices(homeDir, hostPathClass),
       { cwd: workDir },
       ...extra,
     );
@@ -208,9 +211,9 @@ describe('AgentLoopService.applyProfile', () => {
   });
 
   it('maps prompt context roots through the bound environment workspace view', async () => {
-    const mappedDir = await mkdtemp(join(tmpdir(), 'kimi-apply-mapped-'));
-    const localExtra = await mkdtemp(join(tmpdir(), 'kimi-apply-extra-local-'));
-    const mappedExtra = await mkdtemp(join(tmpdir(), 'kimi-apply-extra-mapped-'));
+    const mappedDir = await mkdtemp(nativeJoin(tmpdir(), 'kimi-apply-mapped-'));
+    const localExtra = await mkdtemp(nativeJoin(tmpdir(), 'kimi-apply-extra-local-'));
+    const mappedExtra = await mkdtemp(nativeJoin(tmpdir(), 'kimi-apply-extra-mapped-'));
     try {
       await writeFile(join(workDir, 'local-only.txt'), 'x', 'utf-8');
       await writeFile(join(mappedDir, 'mapped-only.txt'), 'x', 'utf-8');
@@ -245,7 +248,7 @@ describe('AgentLoopService.applyProfile', () => {
   });
 
   it('renders the binding-derived workspace workDir instead of the host session cwd', async () => {
-    const bindingDir = await mkdtemp(join(tmpdir(), 'kimi-apply-binding-'));
+    const bindingDir = await mkdtemp(nativeJoin(tmpdir(), 'kimi-apply-binding-'));
     try {
       await writeFile(join(bindingDir, 'binding-only.txt'), 'x', 'utf-8');
       await writeFile(join(workDir, 'host-only.txt'), 'x', 'utf-8');
@@ -595,19 +598,10 @@ function mappedEnvironmentService(
       osVersion: 'test',
       shellName: 'bash',
       shellPath: '/bin/bash',
-      pathClass: 'posix',
+      pathClass: hostPathClass,
       homeDir,
     },
-    path: {
-      separator: '/',
-      delimiter: ':',
-      isAbsolute: (path) => isAbsolute(path),
-      join: (...paths) => join(...paths),
-      relative: (from, to) => relative(from, to),
-      resolve: (...paths) => resolve(...paths),
-      basename: (path) => basename(path),
-      dirname: (path) => dirname(path),
-    },
+    path: ENVIRONMENT_PATHS[hostPathClass],
     workspace: {
       mapRoots: (roots) => ({
         workDir: map(roots.workDir),

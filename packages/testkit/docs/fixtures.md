@@ -94,6 +94,8 @@ KAP 场景把配置交给 `scenarioFixtures({ mcpServers: { docs: fakeMcpServer(
 
 构造图片输入时，`dataUrl('image/png', solidPng(2, 2))` 可以生成完整的 PNG。需要区分损坏的 Base64 和无法解码的图片时，从 `BROKEN_DATA_URLS` 选择对应样本。`mp4Header()` 只构造 MP4 的文件类型头，适合格式识别测试。[媒体样本](../src/fixtures/media.ts)
 
+需要 zip 文件（例如插件包）时，不要调用系统的 `zip` 命令，Windows runner 上没有它。`zipArchive({ 'kimi.plugin.json': manifest })` 按给出的条目直接生成；已经在磁盘上搭好了目录时，用 `await zipDirectory(root)` 把整个目录打进去，效果同 `zip -r`：条目名是相对 `root` 的路径并统一用 `/` 分隔，每个子目录也有一条，按名字排序，所以同样的目录总得到同样的字节。两者都不压缩。[zip 夹具](../src/fixtures/zip.ts)
+
 ## 启动被测程序的子进程
 
 需要真正的进程边界时（冷启动、强杀、终端读屏），用 `TestProcess.start({ label, command, cwd, env, logDir })` 启动 Node 子进程。入口文件不存在时直接失败。它一直读空 stdout，保留 stdout 和 stderr 的尾部，可以用 `waitForLine(predicate)` 等结构化的就绪行，用 `onOutput(listener)` 把输出交给虚拟终端。子进程提前退出时，等待会立刻失败，并附上退出码和 stderr。[进程夹具](../src/fixtures/process.ts) · [用例](../test/fixtures.test.ts)

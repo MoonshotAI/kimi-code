@@ -41,7 +41,7 @@ import { killProcessTree, readNetworkViolations, TestProcess, type StartTestProc
 import { repoPath } from '#/fixtures/repo';
 import { contentDigest, directoryChanges, snapshotDirectory } from '#/fixtures/snapshot';
 import { deferred, gate, until, waitForEvent } from '#/fixtures/wait';
-import { zipArchive } from '#/fixtures/zip';
+import { zipArchive, zipDirectory } from '#/fixtures/zip';
 import { fakeModelConfig } from '#/model/provider-config';
 import { useKimiServices } from '#/vitest/index';
 import { holdTimeout, nextTimeout } from '#/vitest/timers';
@@ -959,6 +959,20 @@ describe('zipArchive', () => {
     const central = archive.readUInt32LE(end + 16);
     expect(archive.readUInt32LE(central)).toBe(0x02014b50);
     expect(archive.includes(Buffer.from('skills/demo/SKILL.md'))).toBe(true);
+  });
+
+  it('zips a directory under slash-separated names in sorted order, with an entry per folder', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'zip-directory-'));
+    await mkdir(join(root, 'skills', 'demo'), { recursive: true });
+    await writeFile(join(root, 'skills', 'demo', 'SKILL.md'), 'hi');
+    await writeFile(join(root, 'kimi.plugin.json'), '{"name":"demo"}');
+
+    expect(Buffer.from(await zipDirectory(root))).toEqual(Buffer.from(zipArchive({
+      'kimi.plugin.json': '{"name":"demo"}',
+      'skills/': '',
+      'skills/demo/': '',
+      'skills/demo/SKILL.md': 'hi',
+    })));
   });
 });
 

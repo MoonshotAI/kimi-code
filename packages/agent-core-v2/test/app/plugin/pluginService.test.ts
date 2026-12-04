@@ -1,10 +1,10 @@
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-oauth';
+import { zipDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -332,9 +332,7 @@ describe('PluginService (plugin boundary)', () => {
       JSON.stringify({ name: 'resolved-demo', version: '2.0.0' }),
       'utf8',
     );
-    const zipPath = path.join(fixtureDir, 'plugin.zip');
-    execFileSync('zip', ['-qr', zipPath, '.'], { cwd: sourceRoot });
-    const buffer = await readFile(zipPath);
+    const buffer = Buffer.from(await zipDirectory(sourceRoot));
     const artifactFetch = vi.fn(async () => new Response(buffer)) as unknown as typeof fetch;
     const catalogFetch = vi.fn();
     vi.stubGlobal('fetch', catalogFetch);

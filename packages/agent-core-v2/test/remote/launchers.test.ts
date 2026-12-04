@@ -1,13 +1,21 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir, userInfo } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
+import { bashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { resolveProgramPath } from '#/environment/programPath';
 
 import { resolveLauncher } from '#/remote/client/launchers';
+
+async function writeLauncherCommand(directory: string, name: string): Promise<string> {
+  const program = join(directory, process.platform === 'win32' ? `${name}.cmd` : name);
+  await writeFile(program, process.platform === 'win32' ? '@echo off\r\nexit /b 0\r\n' : '#!/bin/sh\nexit 0\n');
+  await chmod(program, 0o755);
+  return program;
+}
 
 describe('launcher lowering', () => {
   it('lowers ssh to the fixed argv shape', () => {
@@ -124,13 +132,14 @@ describe('ssh remote command tilde expansion through a local shell', () => {
 
   it('expands the default remoteBin via $HOME', () => {
     const command = resolveLauncher({ type: 'ssh', host: 'dev-box' }).args.at(-1)!;
-    expect(expandBinWord(command)).toBe(`${process.env['HOME']}/.kimi-code/bin/kimi`);
+    expect(expandBinWord(command)).toBe(`${bashPathOf(process.env['HOME']!)}/.kimi-code/bin/kimi`);
   });
 
   it('expands a ~user remoteBin via tilde expansion', () => {
     const username = userInfo().username;
     const command = resolveLauncher({ type: 'ssh', host: 'dev-box', remoteBin: `~${username}/bin/kimi` }).args.at(-1)!;
-    expect(expandBinWord(command)).toBe(`${userInfo().homedir}/bin/kimi`);
+    const home = process.platform === 'win32' ? bashPathOf(process.env['HOME']!) : userInfo().homedir;
+    expect(expandBinWord(command)).toBe(`${home}/bin/kimi`);
   });
 });
 
@@ -142,8 +151,8 @@ describe('complete SSH executor commands', () => {
       const calls = join(dir, 'calls');
       await writeFile(bin, `#!/bin/sh\nprintf 'called\\n' >> "$CALLS"\n${exit}\n`);
       await chmod(bin, 0o700);
-      const command = resolveLauncher({ type: 'ssh', host: 'example.test', remoteBin: bin }).args.at(-1)!;
-      const result = spawnSync('sh', ['-c', command], { env: { ...process.env, CALLS: calls }, encoding: 'utf8' });
+      const command = resolveLauncher({ type: 'ssh', host: 'example.test', remoteBin: bashPathOf(bin) }).args.at(-1)!;
+      const result = spawnSync('sh', ['-c', command], { env: { ...process.env, CALLS: bashPathOf(calls) }, encoding: 'utf8' });
       expect(result.status).toBe(Number(exit.slice(5)));
       expect(result.stderr).toBe('');
       expect(await readFile(calls, 'utf8')).toBe('called\n');
@@ -152,21 +161,29 @@ describe('complete SSH executor commands', () => {
     }
   });
 
-  it.each(['$(printf INJECTED >&2)', '`printf INJECTED >&2`', 'a"b', "it's", 'a b'])('executes the literal path containing %s', async (name) => {
-    const dir = await mkdtemp(join(tmpdir(), 'kimi-executor-literal-'));
-    try {
-      const bin = join(dir, name);
-      await writeFile(bin, '#!/bin/sh\nprintf "%s\\n" "$@"\n');
-      await chmod(bin, 0o700);
-      const command = resolveLauncher({ type: 'ssh', host: 'example.test', remoteBin: bin }).args.at(-1)!;
-      const result = spawnSync('sh', ['-c', command], { encoding: 'utf8' });
-      expect(result.status).toBe(0);
-      expect(result.stderr).toBe('');
-      expect(result.stdout).toBe('exec-server\n--listen\nstdio\n');
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
+  for (const name of [
+    process.platform === 'win32' ? '$(printf INJECTED)' : '$(printf INJECTED >&2)',
+    process.platform === 'win32' ? '`printf INJECTED`' : '`printf INJECTED >&2`',
+    'a"b',
+    "it's",
+    'a b',
+  ]) {
+    it.skipIf(process.platform === 'win32' && name.includes('"'))(`executes the literal path containing ${name}`, async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'kimi-executor-literal-'));
+      try {
+        const bin = join(dir, name);
+        await writeFile(bin, '#!/bin/sh\nprintf "%s\\n" "$@"\n');
+        await chmod(bin, 0o700);
+        const command = resolveLauncher({ type: 'ssh', host: 'example.test', remoteBin: bashPathOf(bin) }).args.at(-1)!;
+        const result = spawnSync('sh', ['-c', command], { encoding: 'utf8' });
+        expect(result.status).toBe(0);
+        expect(result.stderr).toBe('');
+        expect(result.stdout).toBe('exec-server\n--listen\nstdio\n');
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+  }
 
   it.each([
     [undefined, "($env:USERPROFILE + '/.kimi-code/bin/kimi.exe')"],
@@ -184,14 +201,13 @@ describe('command launcher environment', () => {
   it('resolves a bare command against the configured PATH', async () => {
     const sandbox = await mkdtemp(join(tmpdir(), 'remote-exec-configured-path-'));
     try {
-      await writeFile(join(sandbox, 'sandbox'), '#!/bin/sh\nexit 0\n');
-      await chmod(join(sandbox, 'sandbox'), 0o755);
+      const program = await writeLauncherCommand(sandbox, 'sandbox');
       const resolved = resolveLauncher({
         type: 'command',
         program: 'sandbox',
         env: { PATH: sandbox },
       });
-      expect(resolved.program).toBe(join(sandbox, 'sandbox'));
+      expect(resolved.program).toBe(program);
     } finally {
       await rm(sandbox, { recursive: true, force: true });
     }
@@ -254,6 +270,8 @@ describe('command program PATH resolution', () => {
   let sandbox: string;
   let pathDir: string;
   let cwdDir: string;
+  let sandboxBin: string;
+  let smuggledBin: string;
 
   beforeAll(async () => {
     sandbox = await mkdtemp(join(tmpdir(), 'remote-exec-path-'));
@@ -261,28 +279,26 @@ describe('command program PATH resolution', () => {
     cwdDir = join(sandbox, 'cwd-dir');
     await mkdir(pathDir);
     await mkdir(cwdDir);
-    await writeFile(join(pathDir, 'sandbox'), '#!/bin/sh\nexit 0\n');
-    await chmod(join(pathDir, 'sandbox'), 0o755);
+    sandboxBin = await writeLauncherCommand(pathDir, 'sandbox');
     await writeFile(join(pathDir, 'not-executable'), 'x');
     await chmod(join(pathDir, 'not-executable'), 0o644);
-    await writeFile(join(cwdDir, 'smuggled'), '#!/bin/sh\nexit 0\n');
-    await chmod(join(cwdDir, 'smuggled'), 0o755);
+    smuggledBin = await writeLauncherCommand(cwdDir, 'smuggled');
   });
 
   afterAll(async () => {
     await rm(sandbox, { recursive: true, force: true });
   });
 
-  it.each(['sandbox', 'sandbox.exe', 'sandbox.EXE'])('resolves Windows launcher %s without doubling its extension', async (program) => {
+  it.each(['windows-launcher', 'windows-launcher.exe', 'windows-launcher.EXE'])('resolves Windows launcher %s without doubling its extension', async (program) => {
     const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
-    await writeFile(join(pathDir, 'sandbox.exe'), 'executable');
-    await chmod(join(pathDir, 'sandbox.exe'), 0o755);
-    await writeFile(join(pathDir, 'sandbox.EXE'), 'executable');
-    await chmod(join(pathDir, 'sandbox.EXE'), 0o755);
+    await writeFile(join(pathDir, 'windows-launcher.exe'), 'executable');
+    await chmod(join(pathDir, 'windows-launcher.exe'), 0o755);
+    await writeFile(join(pathDir, 'windows-launcher.EXE'), 'executable');
+    await chmod(join(pathDir, 'windows-launcher.EXE'), 0o755);
     vi.stubEnv('PATHEXT', '.EXE;.CMD');
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
     try {
-      expect(resolveProgramPath(program, { cwd: cwdDir, pathEnv: pathDir }).toLowerCase()).toBe(join(pathDir, 'sandbox.exe').toLowerCase());
+      expect(resolveProgramPath(program, { cwd: cwdDir, pathEnv: pathDir }).toLowerCase()).toBe(join(pathDir, 'windows-launcher.exe').toLowerCase());
       expect(() => resolveProgramPath(program, { cwd: pathDir, pathEnv: pathDir })).toThrow(/refusing cwd match/);
       expect(() => resolveProgramPath(program, { cwd: sandbox.toUpperCase(), pathEnv: pathDir })).toThrow(/refusing cwd match/);
     } finally {
@@ -291,8 +307,8 @@ describe('command program PATH resolution', () => {
   });
 
   it('skips relative PATH entries', () => {
-    expect(resolveProgramPath('sandbox', { cwd: cwdDir, pathEnv: `relative:${pathDir}` })).toBe(
-      join(pathDir, 'sandbox'),
+    expect(resolveProgramPath('sandbox', { cwd: cwdDir, pathEnv: `relative${delimiter}${pathDir}` })).toBe(
+      sandboxBin,
     );
   });
 
@@ -304,7 +320,7 @@ describe('command program PATH resolution', () => {
       /must be an absolute path/,
     );
     expect(() =>
-      resolveProgramPath(join(cwdDir, 'smuggled'), { cwd: cwdDir, pathEnv: pathDir }),
+      resolveProgramPath(smuggledBin, { cwd: cwdDir, pathEnv: pathDir }),
     ).toThrow(/refusing cwd match/);
   });
 });

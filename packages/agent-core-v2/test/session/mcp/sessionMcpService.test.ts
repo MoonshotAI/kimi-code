@@ -688,7 +688,7 @@ describe('SessionMcpService pre-connect arbitration', () => {
     managers = [];
     oauthService = new McpOAuthService({ store: createMemoryMcpOAuthStore() });
     const environment = Object.assign(
-      new FakeEnvironment({ environmentId: 'local', generation: 'test' }, { capabilities: ['process'] }),
+      new FakeEnvironment({ environmentId: 'local', generation: 'test' }, { capabilities: ['process'], pathClass: hostPathClass }),
       { process: new HostProcessService() },
     );
     environmentServices = {
