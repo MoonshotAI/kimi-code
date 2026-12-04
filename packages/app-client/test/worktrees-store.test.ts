@@ -700,6 +700,98 @@ describe('worktree disk reminder', () => {
     release();
   });
 
+  it('excludes superseded sizes of re-measuring worktrees from the partial lower bound when a backfill poll rejects', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees
+      .mockResolvedValueOnce(
+        list(
+          [
+            item('shrank', { sizeBytes: 8 * GB, sizeStatus: 'ready' }),
+            item('known', { sizeBytes: 2 * GB, sizeStatus: 'ready' }),
+          ],
+          10 * GB,
+        ),
+      )
+      .mockResolvedValueOnce({
+        items: [
+          item('shrank', { sizeBytes: 8 * GB, sizeStatus: 'measuring' }),
+          item('known', { sizeBytes: 2 * GB, sizeStatus: 'ready' }),
+        ],
+      })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(
+        list(
+          [
+            item('shrank', { sizeBytes: GB, sizeStatus: 'ready' }),
+            item('known', { sizeBytes: 6 * GB, sizeStatus: 'ready' }),
+          ],
+          7 * GB,
+        ),
+      );
+    const store = await loadedStore();
+    const release = store.acquireSizeBackfill();
+
+    await store.refreshSizes();
+    expect(store.sizesPending).toBe(true);
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+
+    expect(store.loadError).toBe('offline');
+    expect(store.totalSizeBytes).toBe(2 * GB);
+    expect(store.shouldRemindDiskUsage).toBe(false);
+    store.markDiskUsageReminded();
+    expect(store.lastRemindedLevel).toBe(0);
+
+    expect(await store.checkDiskUsageReminder()).toBe(7 * GB);
+    expect(store.totalSizeBytes).toBe(7 * GB);
+    expect(store.shouldRemindDiskUsage).toBe(true);
+    release();
+  });
+
+  it('keeps the partial total undefined when only superseded measuring sizes remain after a poll failure', async () => {
+    vi.useFakeTimers();
+    api.listWorktrees
+      .mockResolvedValueOnce({
+        items: [item('shrank', { sizeBytes: 8 * GB, sizeStatus: 'measuring' })],
+      })
+      .mockRejectedValueOnce(new Error('offline'));
+    const store = await loadedStore();
+    const release = store.acquireSizeBackfill();
+
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+
+    expect(store.loadError).toBe('offline');
+    expect(store.totalSizeBytes).toBeUndefined();
+    expect(store.shouldRemindDiskUsage).toBe(false);
+    store.markDiskUsageReminded();
+    expect(store.lastRemindedLevel).toBe(0);
+    release();
+  });
+
+  it('does not subtract superseded measuring bytes from a partial total when removing a worktree', async () => {
+    vi.useFakeTimers();
+    const postRemoval = Promise.withResolvers<WorktreeList>();
+    api.listWorktrees
+      .mockResolvedValueOnce({
+        items: [
+          item('known', { sizeBytes: 6 * GB, sizeStatus: 'ready' }),
+          item('shrank', { sizeBytes: 8 * GB, sizeStatus: 'measuring' }),
+        ],
+      })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockReturnValueOnce(postRemoval.promise);
+    const store = await loadedStore();
+    const release = store.acquireSizeBackfill();
+    await vi.advanceTimersByTimeAsync(WORKTREE_SIZE_BACKFILL_DELAY_MS);
+    expect(store.totalSizeBytes).toBe(6 * GB);
+
+    store.enqueueRemovals([{ path: '/wt/shrank', deleteBranch: false }]);
+    await settled(store);
+
+    expect(store.totalSizeBytes).toBe(6 * GB);
+    postRemoval.resolve(list([item('known', { sizeBytes: 6 * GB, sizeStatus: 'ready' })], 6 * GB));
+    release();
+  });
+
   it('preserves the reminded level when a failed backfill poll leaves a partial sum below the threshold', async () => {
     vi.useFakeTimers();
     storage.set(STORAGE_KEYS.worktreeDiskRemindedLevel, '6');

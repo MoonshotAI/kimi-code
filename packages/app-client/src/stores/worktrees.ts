@@ -62,10 +62,14 @@ function loadRemindedLevel(): number {
   return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
 }
 
+function hasReadySizeBytes(item: AppWorktree): item is AppWorktree & { sizeBytes: number } {
+  return item.sizeBytes !== undefined && (item.sizeStatus === undefined || item.sizeStatus === 'ready');
+}
+
 function knownSizeBytes(list: readonly AppWorktree[]): number | undefined {
   let sum: number | undefined;
   for (const item of list) {
-    if (item.sizeBytes === undefined) continue;
+    if (!hasReadySizeBytes(item)) continue;
     sum = (sum ?? 0) + item.sizeBytes;
   }
   return sum;
@@ -243,7 +247,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
     const removed = items.value.find((item) => item.path === path);
     if (removed === undefined) return;
     items.value = items.value.filter((item) => item.path !== path);
-    if (removed.sizeBytes !== undefined && totalSizeBytes.value !== undefined) {
+    if (hasReadySizeBytes(removed) && totalSizeBytes.value !== undefined) {
       setTotalSize(Math.max(0, totalSizeBytes.value - removed.sizeBytes));
     }
     if (deletedSessionTitles.value[path] !== undefined) {
