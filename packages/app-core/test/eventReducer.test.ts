@@ -177,14 +177,14 @@ describe('turn liveness and session recency', () => {
       { type: 'sessionWorkChanged', sessionId: SID, busy: false, externalOwner: owner },
       { sessionId: SID },
     );
-    expect(owned.sessions[0]!.externalOwner).toEqual(owner);
+    expect(owned.sessions[0]?.externalOwner).toEqual(owner);
 
     const released = reduceAppEvent(
       owned,
       { type: 'sessionWorkChanged', sessionId: SID, busy: false, externalOwner: null },
       { sessionId: SID },
     );
-    expect(released.sessions[0]!.externalOwner).toBeUndefined();
+    expect(released.sessions[0]?.externalOwner).toBeUndefined();
   });
 
   it('preserves live model, usage, messageCount, and pullRequest when compact session snapshot arrives', () => {

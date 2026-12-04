@@ -26,8 +26,9 @@ describe('ensureWorktreeDependencies', () => {
     await mkdir(join(dir, 'node_modules'));
     let runs = 0;
     const status = await ensureWorktreeDependencies(dir, {
-      run: async () => {
+      run: () => {
         runs += 1;
+        return Promise.resolve();
       },
     });
     expect(status).toEqual({ kind: 'present' });
@@ -39,8 +40,9 @@ describe('ensureWorktreeDependencies', () => {
     await writeFile(join(dir, 'bun.lock'), '');
     const calls: string[] = [];
     const status = await ensureWorktreeDependencies(dir, {
-      run: async (cwd) => {
+      run: (cwd) => {
         calls.push(cwd);
+        return Promise.resolve();
       },
     });
     expect(status).toEqual({ kind: 'installed' });
@@ -51,8 +53,9 @@ describe('ensureWorktreeDependencies', () => {
     const dir = await tempDir();
     let runs = 0;
     const status = await ensureWorktreeDependencies(dir, {
-      run: async () => {
+      run: () => {
         runs += 1;
+        return Promise.resolve();
       },
     });
     expect(status).toEqual({ kind: 'skipped' });
@@ -63,9 +66,7 @@ describe('ensureWorktreeDependencies', () => {
     const dir = await tempDir();
     await writeFile(join(dir, 'bun.lock'), '');
     const status = await ensureWorktreeDependencies(dir, {
-      run: async () => {
-        throw new Error('network unavailable\nretry later');
-      },
+      run: () => Promise.reject(new Error('network unavailable\nretry later')),
     });
     expect(status).toEqual({ kind: 'failed', reason: 'network unavailable' });
   });

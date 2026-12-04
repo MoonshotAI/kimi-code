@@ -57,5 +57,5 @@ function firstLine(error: unknown): string {
     .split(/\r?\n/u)
     .map((part) => part.trim())
     .find((part) => part.length > 0);
-  return line === undefined ? 'bun install failed' : line;
+  return line ?? 'bun install failed';
 }

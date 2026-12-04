@@ -148,7 +148,7 @@ export function reduceAppEvent(
           lastTurnReason: event.lastTurnReason,
           ...(event.externalOwner === undefined
             ? {}
-            : { externalOwner: event.externalOwner === null ? undefined : event.externalOwner }),
+            : { externalOwner: event.externalOwner ?? undefined }),
         };
       });
       if (pendingInteraction === 'none') {

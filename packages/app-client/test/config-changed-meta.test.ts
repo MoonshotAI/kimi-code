@@ -48,19 +48,19 @@ describe('useKimiWebClient config changes', () => {
 
     let handlers: KimiEventHandlers | undefined;
     const connection: KimiEventConnection = {
-      subscribeConversation: vi.fn(),
-      unsubscribeConversation: vi.fn(),
+      subscribeConversation: vi.fn<KimiEventConnection['subscribeConversation']>(),
+      unsubscribeConversation: vi.fn<KimiEventConnection['unsubscribeConversation']>(),
       health: () => ({ connected: true, open: true, stale: false }),
-      reconnect: vi.fn(),
-      close: vi.fn(),
+      reconnect: vi.fn<KimiEventConnection['reconnect']>(),
+      close: vi.fn<KimiEventConnection['close']>(),
     };
     let metaCalls = 0;
     const api: Partial<KimiWebApi> = {
-      getAuth: vi.fn(async () => ({ modelsReady: true, providersCount: 1, managedProvider: null })),
-      getHealth: vi.fn(async () => ({ status: 'ok', uptimeSec: 1 })),
-      getMeta: vi.fn(async () => {
+      getAuth: vi.fn<KimiWebApi['getAuth']>(() => Promise.resolve({ modelsReady: true, providersCount: 1, managedProvider: null })),
+      getHealth: vi.fn<KimiWebApi['getHealth']>(() => Promise.resolve({ status: 'ok', uptimeSec: 1 })),
+      getMeta: vi.fn<KimiWebApi['getMeta']>(() => {
         metaCalls += 1;
-        return {
+        return Promise.resolve({
           serverVersion: '0.0.0',
           serverId: 'server-1',
           startedAt: '2026-01-01T00:00:00.000Z',
@@ -69,25 +69,25 @@ describe('useKimiWebClient config changes', () => {
           dangerousBypassAuth: false,
           backend: 'v2',
           experimentalFlags: { stale_flag: metaCalls > 1 },
-        };
+        });
       }),
-      getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'model-1' })),
-      listModels: vi.fn(async () => []),
-      listProviders: vi.fn(async () => []),
-      listWorkspaces: vi.fn(async () => [
+      getConfig: vi.fn<KimiWebApi['getConfig']>(() => Promise.resolve({ providers: {}, defaultModel: 'model-1' })),
+      listModels: vi.fn<KimiWebApi['listModels']>(() => Promise.resolve([])),
+      listProviders: vi.fn<KimiWebApi['listProviders']>(() => Promise.resolve([])),
+      listWorkspaces: vi.fn<KimiWebApi['listWorkspaces']>(() => Promise.resolve([
         { id: 'workspace-1', root: '/workspace', name: 'Workspace', sessionCount: 1 },
-      ]),
-      getFsHome: vi.fn(async () => ({ home: '/home/test', recentRoots: [] })),
-      listSessions: vi.fn(async () => ({ items: [session], hasMore: false, nextPageToken: null, total: 1 })),
-      listSessionGroups: vi.fn(async () => ({
+      ])),
+      getFsHome: vi.fn<KimiWebApi['getFsHome']>(() => Promise.resolve({ home: '/home/test', recentRoots: [] })),
+      listSessions: vi.fn<KimiWebApi['listSessions']>(() => Promise.resolve({ items: [session], hasMore: false, nextPageToken: null, total: 1 })),
+      listSessionGroups: vi.fn<KimiWebApi['listSessionGroups']>(() => Promise.resolve({
         groups: [{ workspaceId: 'workspace-1', sessions: [session], total: 1 }],
         hasMore: false,
         nextPageToken: null,
         total: 1,
       })),
-      getSessionGoal: vi.fn(async () => null),
-      getSessionWarnings: vi.fn(async () => []),
-      getGitStatus: vi.fn(async () => ({
+      getSessionGoal: vi.fn<KimiWebApi['getSessionGoal']>(() => Promise.resolve(null)),
+      getSessionWarnings: vi.fn<KimiWebApi['getSessionWarnings']>(() => Promise.resolve([])),
+      getGitStatus: vi.fn<KimiWebApi['getGitStatus']>(() => Promise.resolve({
         branch: '',
         ahead: 0,
         behind: 0,
@@ -96,10 +96,10 @@ describe('useKimiWebClient config changes', () => {
         deletions: 0,
         pullRequest: null,
       })),
-      listSkills: vi.fn(async () => []),
-      listSkillsForWorkspace: vi.fn(async () => []),
+      listSkills: vi.fn<KimiWebApi['listSkills']>(() => Promise.resolve([])),
+      listSkillsForWorkspace: vi.fn<KimiWebApi['listSkillsForWorkspace']>(() => Promise.resolve([])),
       getFileUrl: (fileId) => `file:${fileId}`,
-      connectEvents: vi.fn((nextHandlers) => {
+      connectEvents: vi.fn<KimiWebApi['connectEvents']>((nextHandlers) => {
         handlers = nextHandlers;
         return connection;
       }),
