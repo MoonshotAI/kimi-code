@@ -13,10 +13,13 @@ import {
   RetryableRefreshError,
   resolveKimiCodeOAuthKey,
   resolveKimiTokenStorageName,
+  type DeviceAuthorization,
   type TokenInfo,
 } from '@moonshot-ai/kimi-code-oauth';
 
+import { KimiAuthFacade } from '#/auth';
 import { createKimiHarness, ErrorCodes, type KimiHarness } from '#/index';
+import type { TelemetryClient } from '#/telemetry';
 
 import { setEnv, setGlobal, restoreEnvs, restoreGlobals } from './stubs';
 import { TEST_IDENTITY } from './test-identity';
@@ -966,4 +969,204 @@ oauth = { storage = "file", key = "${configuredOauthKey}", oauth_host = "https:/
     }
   });
 
+});
+
+describe('KimiAuthFacade telemetry', () => {
+  const deviceAuth: DeviceAuthorization = {
+    userCode: 'ABCD-EFGH',
+    deviceCode: 'device-code',
+    verificationUri: 'https://example.com/device',
+    verificationUriComplete: 'https://example.com/device?code=ABCD-EFGH',
+    expiresIn: 900,
+    interval: 5,
+  };
+  let facade: KimiAuthFacade;
+  let telemetry: { track: ReturnType<typeof mock>; flush: ReturnType<typeof mock> };
+  let configPath: string;
+
+  function loginResult() {
+    return {
+      providerName: KIMI_CODE_PROVIDER_NAME,
+      ok: true as const,
+      provision: {
+        providerName: KIMI_CODE_PROVIDER_NAME as 'managed:kimi-code',
+        defaultModel: 'model',
+        defaultThinking: false,
+        configPath,
+        models: [],
+      },
+    };
+  }
+
+  beforeEach(async () => {
+    configPath = join(homeDir, 'config.toml');
+    await writeFile(configPath, '', 'utf8');
+    telemetry = {
+      track: mock(),
+      flush: mock(() => Promise.resolve()),
+    };
+    facade = new KimiAuthFacade({
+      homeDir,
+      configPath,
+      telemetry: telemetry as unknown as TelemetryClient,
+    });
+  });
+
+  afterEach(() => {
+    mock.restore();
+  });
+
+  it('derives oauth_login_finished already_logged_in from actual device authorization', async () => {
+    const onDeviceCode = mock();
+    const loginSpy = spyOn(KimiOAuthToolkit.prototype, 'login');
+    loginSpy.mockImplementationOnce((_provider, options) => {
+      (options as { onDeviceCode?: (auth: DeviceAuthorization) => void }).onDeviceCode?.(deviceAuth);
+      return Promise.resolve(loginResult());
+    });
+
+    await facade.login(KIMI_CODE_PROVIDER_NAME, { onDeviceCode });
+
+    expect(onDeviceCode).toHaveBeenCalledWith(deviceAuth);
+    expect(telemetry.track).toHaveBeenCalledWith('oauth_login_finished', {
+      provider: KIMI_CODE_PROVIDER_NAME,
+      status: 'authenticated',
+      duration_ms: expect.any(Number),
+      already_logged_in: false,
+    });
+
+    loginSpy.mockResolvedValueOnce(loginResult());
+    await facade.login();
+    expect(telemetry.track).toHaveBeenLastCalledWith('oauth_login_finished', {
+      provider: KIMI_CODE_PROVIDER_NAME,
+      status: 'authenticated',
+      duration_ms: expect.any(Number),
+      already_logged_in: true,
+    });
+  });
+
+  it('awaits asynchronous onDeviceCode callbacks and propagates their rejections', async () => {
+    let finishCallback!: () => void;
+    let callbackFinished = false;
+    let releaseLogin!: () => void;
+    const onDeviceCode = mock(async () => {
+      await new Promise<void>((resolve) => {
+        finishCallback = () => {
+          callbackFinished = true;
+          resolve();
+        };
+      });
+    });
+    const loginSpy = spyOn(KimiOAuthToolkit.prototype, 'login');
+    loginSpy.mockImplementationOnce(async (_provider, options) => {
+      await (options as { onDeviceCode?: (auth: DeviceAuthorization) => void | Promise<void> })
+        .onDeviceCode?.(deviceAuth);
+      expect(callbackFinished).toBe(true);
+      await new Promise<void>((resolve) => {
+        releaseLogin = resolve;
+      });
+      return loginResult();
+    });
+
+    const pending = facade.login(KIMI_CODE_PROVIDER_NAME, { onDeviceCode });
+    await Promise.resolve();
+    expect(onDeviceCode).toHaveBeenCalledWith(deviceAuth);
+    let settled = false;
+    void pending.then(() => {
+      settled = true;
+      return undefined;
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    finishCallback();
+    for (let index = 0; index < 10; index += 1) await Promise.resolve();
+    expect(releaseLogin).toBeDefined();
+    releaseLogin();
+    await pending;
+    expect(telemetry.track).toHaveBeenCalledWith(
+      'oauth_login_finished',
+      expect.objectContaining({ status: 'authenticated', already_logged_in: false }),
+    );
+
+    loginSpy.mockImplementationOnce(async (_provider, options) => {
+      await (options as { onDeviceCode?: (auth: DeviceAuthorization) => void | Promise<void> })
+        .onDeviceCode?.(deviceAuth);
+      return loginResult();
+    });
+    const callbackRejection = facade
+      .login(KIMI_CODE_PROVIDER_NAME, {
+        onDeviceCode: () => {
+          throw new Error('callback failed');
+        },
+      })
+      .catch((error: unknown) => error);
+    expect(await callbackRejection).toMatchObject({ message: 'callback failed' });
+  });
+
+  it('reports login failure error_type and omits it when cancelled', async () => {
+    const loginSpy = spyOn(KimiOAuthToolkit.prototype, 'login');
+    loginSpy.mockRejectedValueOnce(new Error('REASON_BUSINESS_MEMBER_REMOVED'));
+    const failure = facade.login().catch((error: unknown) => error);
+    expect(await failure).toMatchObject({ message: 'REASON_BUSINESS_MEMBER_REMOVED' });
+    expect(telemetry.track).toHaveBeenLastCalledWith('oauth_login_finished', {
+      provider: KIMI_CODE_PROVIDER_NAME,
+      status: 'denied',
+      duration_ms: expect.any(Number),
+      already_logged_in: false,
+      error_type: 'Error',
+    });
+
+    const controller = new AbortController();
+    loginSpy.mockImplementationOnce(() => {
+      controller.abort();
+      throw new Error('aborted');
+    });
+    const cancelled = facade
+      .login(KIMI_CODE_PROVIDER_NAME, { signal: controller.signal })
+      .catch((error: unknown) => error);
+    expect(await cancelled).toMatchObject({ message: 'aborted' });
+    expect(telemetry.track).toHaveBeenLastCalledWith('oauth_login_finished', {
+      provider: KIMI_CODE_PROVIDER_NAME,
+      status: 'cancelled',
+      duration_ms: expect.any(Number),
+      already_logged_in: false,
+    });
+  });
+
+  it('tracks and flushes logout before removing managed credentials', async () => {
+    const logoutSpy = spyOn(KimiOAuthToolkit.prototype, 'logout').mockResolvedValue({
+      providerName: KIMI_CODE_PROVIDER_NAME,
+      ok: true,
+    });
+    const tokenSpy = spyOn(KimiOAuthToolkit.prototype, 'getCachedAccessToken').mockResolvedValue(
+      'cached-token',
+    );
+    telemetry.flush.mockImplementation(() => {
+      expect(logoutSpy).not.toHaveBeenCalled();
+      return Promise.resolve();
+    });
+
+    await facade.logout();
+
+    expect(telemetry.track).toHaveBeenCalledWith('logout', {
+      provider: KIMI_CODE_PROVIDER_NAME,
+      trigger: 'user',
+    });
+    expect(telemetry.flush).toHaveBeenCalledTimes(1);
+    expect(logoutSpy).toHaveBeenCalledTimes(1);
+
+    await facade.logout(undefined, { reason: 'revoked' });
+    expect(telemetry.track).toHaveBeenLastCalledWith('logout', {
+      provider: KIMI_CODE_PROVIDER_NAME,
+      trigger: 'revoked',
+    });
+
+    telemetry.track.mockClear();
+    telemetry.flush.mockClear();
+    tokenSpy.mockResolvedValue(undefined);
+    await facade.logout();
+    expect(telemetry.track).not.toHaveBeenCalled();
+    expect(telemetry.flush).not.toHaveBeenCalled();
+    expect(logoutSpy).toHaveBeenCalledTimes(3);
+  });
 });
