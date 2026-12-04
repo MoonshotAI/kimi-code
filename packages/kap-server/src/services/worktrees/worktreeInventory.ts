@@ -455,17 +455,27 @@ export class WorktreeInventory {
     return before.some((stamp, index) => current[index] !== stamp);
   }
 
+  private async revalidatedRepoCache(ref: RepoRef, cached: CachedRepo): Promise<CachedRepo | undefined> {
+    const [stamp, sourceStamp] = await Promise.all([
+      this.repoStamp(ref.controlDir),
+      this.sourceMarkerStamp(ref.listDir),
+    ]);
+    if (cached.stamp !== stamp || ref.sourceStamp !== sourceStamp) return undefined;
+    if (await this.worktreeMarkersChanged(cached)) return undefined;
+    const current = this.repoListings.get(ref.key);
+    if (current === undefined) return undefined;
+    const [afterStamp, afterSourceStamp] = await Promise.all([
+      this.repoStamp(ref.controlDir),
+      this.sourceMarkerStamp(ref.listDir),
+    ]);
+    return afterStamp === current.stamp && afterSourceStamp === sourceStamp ? current : undefined;
+  }
+
   private async cachedReposChanged(repos: readonly SnapshotRepo[]): Promise<boolean> {
     const changed = await mapConcurrent(repos, REALPATH_CONCURRENCY, async ({ ref, cached }) => {
       if (cached === undefined || this.repoListings.get(ref.key) !== cached) return true;
-      const [stamp, sourceStamp] = await Promise.all([
-        this.repoStamp(ref.controlDir),
-        this.sourceMarkerStamp(ref.listDir),
-      ]);
-      if (cached.stamp !== stamp || ref.sourceStamp !== sourceStamp) return true;
-      if (await this.worktreeMarkersChanged(cached)) return true;
-      if (this.repoListings.get(ref.key) !== cached) return true;
-      return (await this.repoStamp(ref.controlDir)) !== cached.stamp;
+      if ((await this.revalidatedRepoCache(ref, cached)) === undefined) return true;
+      return this.repoListings.get(ref.key) !== cached;
     });
     return changed.some(Boolean);
   }
@@ -605,13 +615,8 @@ export class WorktreeInventory {
       mapConcurrent([...uniqueRepos.values()], REALPATH_CONCURRENCY, async (ref): Promise<SnapshotRepo | undefined> => {
         const cached = this.repoListings.get(ref.key);
         if (cached !== undefined) {
-          const stamp = await this.repoStamp(ref.controlDir);
-          if (cached.stamp === stamp && !(await this.worktreeMarkersChanged(cached))) {
-            const current = this.repoListings.get(ref.key);
-            if (current !== undefined && (await this.repoStamp(ref.controlDir)) === current.stamp) {
-              return { ref, listing: current.listing, cached: current };
-            }
-          }
+          const current = await this.revalidatedRepoCache(ref, cached);
+          if (current !== undefined) return { ref, listing: current.listing, cached: current };
         }
         const stamp = await this.repoStamp(ref.controlDir);
         for (let attempt = 0; ; attempt += 1) {

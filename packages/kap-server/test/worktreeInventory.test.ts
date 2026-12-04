@@ -3030,4 +3030,151 @@ describe('server-v2 worktree inventory', () => {
     expect((await mine()).map((item) => item.path)).toEqual([worktree]);
     expect(calls()).toBe(1);
   });
+
+  it('rechecks source pointer after marker awaits before serving the short inventory TTL cache', async () => {
+    const sourceA = await createRepo('ttl-source-await-a');
+    const sourceB = await createRepo('ttl-source-await-b');
+    const worktreeA = join(fixture.scratch, 'ttl-source-await-wt-a');
+    const worktreeB = join(fixture.scratch, 'ttl-source-await-wt-b');
+    gitOutput(sourceA, 'worktree', 'add', '-q', '-b', 'ttl-source-a', worktreeA);
+    gitOutput(sourceB, 'worktree', 'add', '-q', '-b', 'ttl-source-b', worktreeB);
+    const gitDirA = join(fixture.scratch, 'ttl-source-await-git-a');
+    const gitDirB = join(fixture.scratch, 'ttl-source-await-git-b');
+    await rename(join(sourceA, '.git'), gitDirA);
+    await writeFile(join(sourceA, '.git'), `gitdir: ${gitDirA}\n`);
+    await writeFile(join(worktreeA, '.git'), `gitdir: ${join(gitDirA, 'worktrees', 'ttl-source-await-wt-a')}\n`);
+    gitOutput(sourceA, 'config', 'core.worktree', sourceA);
+    await rename(join(sourceB, '.git'), gitDirB);
+    await writeFile(join(sourceB, '.git'), `gitdir: ${gitDirB}\n`);
+    await writeFile(join(worktreeB, '.git'), `gitdir: ${join(gitDirB, 'worktrees', 'ttl-source-await-wt-b')}\n`);
+    gitOutput(sourceB, 'config', 'core.worktree', sourceB);
+    const workspace = await post<{ id: string }>('/workspaces', { root: sourceA });
+    expect(workspace.code).toBe(0);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 350_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === sourceA).length;
+    const mine = async () => (await listWorktrees()).items.filter((item) => item.repo_root === sourceA);
+
+    expect((await mine()).map((item) => [item.path, item.branch])).toEqual([[worktreeA, 'ttl-source-a']]);
+    expect(repoCalls()).toBe(1);
+    await eventually(async () => {
+      expect((await listedAt(worktreeA))?.size_status).toBe('ready');
+    });
+
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    const markerHeld = withResolvers();
+    const releaseMarker = withResolvers();
+    let holdMarker = true;
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      if (holdMarker && resolve(path) === worktreeA) {
+        holdMarker = false;
+        markerHeld.resolve();
+        await releaseMarker.promise;
+      }
+      return originalLstat(path);
+    });
+    onTestFinished(() => {
+      releaseMarker.resolve();
+      lstatSpy.mockRestore();
+    });
+
+    offset = 350_500;
+    const pending = mine();
+    pending.catch(() => undefined);
+    await markerHeld.promise;
+
+    await writeFile(join(sourceA, '.git'), `gitdir: ${gitDirB}\n`);
+    releaseMarker.resolve();
+    expect((await pending).map((item) => [item.path, item.branch])).toEqual([[worktreeB, 'ttl-source-b']]);
+    expect(repoCalls()).toBe(2);
+
+    offset = 351_000;
+    expect((await mine()).map((item) => [item.path, item.branch])).toEqual([[worktreeB, 'ttl-source-b']]);
+    expect(repoCalls()).toBe(2);
+  });
+
+  it('rechecks source pointer after marker awaits in an expired scan', async () => {
+    const sourceA = await createRepo('expired-source-await-a');
+    const sourceB = await createRepo('expired-source-await-b');
+    const worktreeA = join(fixture.scratch, 'expired-source-await-wt-a');
+    const worktreeB = join(fixture.scratch, 'expired-source-await-wt-b');
+    gitOutput(sourceA, 'worktree', 'add', '-q', '-b', 'expired-source-a', worktreeA);
+    gitOutput(sourceB, 'worktree', 'add', '-q', '-b', 'expired-source-b', worktreeB);
+    const gitDirA = join(fixture.scratch, 'expired-source-await-git-a');
+    const gitDirB = join(fixture.scratch, 'expired-source-await-git-b');
+    await rename(join(sourceA, '.git'), gitDirA);
+    await writeFile(join(sourceA, '.git'), `gitdir: ${gitDirA}\n`);
+    await writeFile(
+      join(worktreeA, '.git'),
+      `gitdir: ${join(gitDirA, 'worktrees', 'expired-source-await-wt-a')}\n`,
+    );
+    gitOutput(sourceA, 'config', 'core.worktree', sourceA);
+    await rename(join(sourceB, '.git'), gitDirB);
+    await writeFile(join(sourceB, '.git'), `gitdir: ${gitDirB}\n`);
+    await writeFile(
+      join(worktreeB, '.git'),
+      `gitdir: ${join(gitDirB, 'worktrees', 'expired-source-await-wt-b')}\n`,
+    );
+    gitOutput(sourceB, 'config', 'core.worktree', sourceB);
+    const workspace = await post<{ id: string }>('/workspaces', { root: sourceA });
+    expect(workspace.code).toBe(0);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 355_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === sourceA).length;
+    const mine = async () => (await listWorktrees()).items.filter((item) => item.repo_root === sourceA);
+
+    expect((await mine()).map((item) => [item.path, item.branch])).toEqual([[worktreeA, 'expired-source-a']]);
+    expect(repoCalls()).toBe(1);
+    await eventually(async () => {
+      expect((await listedAt(worktreeA))?.size_status).toBe('ready');
+    });
+
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    const markerHeld = withResolvers();
+    const releaseMarker = withResolvers();
+    let holdMarker = true;
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      if (holdMarker && resolve(path) === worktreeA) {
+        holdMarker = false;
+        markerHeld.resolve();
+        await releaseMarker.promise;
+      }
+      return originalLstat(path);
+    });
+    onTestFinished(() => {
+      releaseMarker.resolve();
+      lstatSpy.mockRestore();
+    });
+
+    offset = 357_500;
+    const pending = mine();
+    pending.catch(() => undefined);
+    await markerHeld.promise;
+
+    await writeFile(join(sourceA, '.git'), `gitdir: ${gitDirB}\n`);
+    releaseMarker.resolve();
+    expect((await pending).map((item) => [item.path, item.branch])).toEqual([[worktreeB, 'expired-source-b']]);
+    expect(repoCalls()).toBe(2);
+
+    offset = 358_000;
+    expect((await mine()).map((item) => [item.path, item.branch])).toEqual([[worktreeB, 'expired-source-b']]);
+  });
 });
