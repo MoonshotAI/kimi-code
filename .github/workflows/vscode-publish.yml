@@ -1,6 +1,13 @@
 name: Publish VS Code extension
 
 on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 'Exact release commit on this release branch; defaults to the selected branch head'
+        required: false
+        type: string
+        default: ''
   workflow_call:
     inputs:
       sha:
@@ -33,6 +40,36 @@ jobs:
         with:
           ref: ${{ inputs.sha || github.sha }}
           fetch-depth: 0
+
+      - name: Resolve release commit
+        id: commit
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          REQUESTED_SHA: ${{ inputs.sha }}
+          EVENT_SHA: ${{ github.sha }}
+          RELEASE_BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          sha="${REQUESTED_SHA:-$EVENT_SHA}"
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Release SHA must be a full commit SHA' >&2
+            exit 1
+          fi
+          if [[ ! "$RELEASE_BRANCH" =~ ^release/[A-Za-z0-9._/-]+$ ]]; then
+            echo 'Manual VS Code publish requires a release/* branch' >&2
+            exit 1
+          fi
+          git fetch --no-tags origin "+refs/heads/${RELEASE_BRANCH}:refs/remotes/origin/${RELEASE_BRANCH}"
+          if ! git merge-base --is-ancestor "$sha" "refs/remotes/origin/${RELEASE_BRANCH}"; then
+            echo "Commit $sha is not on release branch ${RELEASE_BRANCH}" >&2
+            exit 1
+          fi
+          if [ "$(git rev-parse HEAD)" != "$sha" ]; then
+            echo "Checked-out commit $(git rev-parse HEAD) does not match $sha" >&2
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
