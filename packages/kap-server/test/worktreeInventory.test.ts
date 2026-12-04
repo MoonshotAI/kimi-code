@@ -3412,5 +3412,72 @@ describe('server-v2 worktree inventory', () => {
     expect(failed.size).toBe(2);
     expect(repoCalls()).toBe(2);
   });
+
+  it('falls back to another registered checkout when a deduplicated listing scan fails', async () => {
+    const root = await createRepo('failover-root');
+    const first = join(fixture.scratch, 'failover-first');
+    const second = join(fixture.scratch, 'failover-second');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'failover-first', first);
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'failover-second', second);
+    const firstWorkspace = await post<{ id: string }>('/workspaces', { root: first });
+    expect(firstWorkspace.code).toBe(0);
+    const secondWorkspace = await post<{ id: string }>('/workspaces', { root: second });
+    expect(secondWorkspace.code).toBe(0);
+    const rootWorkspace = await post<{ id: string }>('/workspaces', { root });
+    expect(rootWorkspace.code).toBe(0);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const originalList = service.list.bind(service);
+    let vanishFirst = true;
+    const listSpy = vi.spyOn(service, 'list').mockImplementation(async (cwd) => {
+      if (cwd === first && vanishFirst) {
+        await rm(first, { recursive: true, force: true });
+        throw new Error('first checkout vanished after resolveRepo');
+      }
+      return originalList(cwd);
+    });
+    const realNow = Date.now.bind(Date);
+    let offset = 395_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const repoCalls = () =>
+      listSpy.mock.calls.filter(([cwd]) => cwd === first || cwd === second || cwd === root).map(([cwd]) => cwd);
+    const mine = async () =>
+      (await listWorktrees()).items
+        .filter((item) => item.repo_root === root)
+        .map((item) => [item.path, item.workspace_id]);
+
+    expect(await mine()).toEqual([[second, rootWorkspace.data.id]]);
+    expect(repoCalls()).toEqual([first, second]);
+
+    offset = 395_500;
+    expect(await mine()).toEqual([[second, rootWorkspace.data.id]]);
+    expect(repoCalls()).toEqual([first, second]);
+
+    offset = 400_000;
+    expect(await mine()).toEqual([[second, rootWorkspace.data.id]]);
+    expect(repoCalls()).toEqual([first, second]);
+
+    vanishFirst = false;
+    gitOutput(root, 'worktree', 'prune');
+    gitOutput(root, 'worktree', 'add', '-q', first, 'failover-first');
+    expect((await mine()).map(([path]) => path)).toEqual([first, second].toSorted());
+    expect(repoCalls()).toEqual([first, second, first]);
+
+    vanishFirst = true;
+    const third = join(fixture.scratch, 'failover-third');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'failover-third', third);
+    offset = 405_000;
+    expect(await mine()).toEqual(
+      [
+        [second, rootWorkspace.data.id],
+        [third, rootWorkspace.data.id],
+      ].toSorted(([a], [b]) => a!.localeCompare(b!)),
+    );
+    expect(repoCalls()).toEqual([first, second, first, first, second]);
+  });
 });
 
