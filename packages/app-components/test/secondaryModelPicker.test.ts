@@ -224,4 +224,70 @@ describe('SecondaryModelPicker multi-select', () => {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight });
     }
   });
+
+  it('keeps arrow navigation working after clicking an option and consumes Escape before document listeners', async () => {
+    let outerEscapes = 0;
+    const onDocumentKeydown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && !event.defaultPrevented) outerEscapes += 1;
+    };
+    document.addEventListener('keydown', onDocumentKeydown);
+    try {
+      mount({ followMain: false, selected: [] });
+      const trigger = host.querySelector<HTMLButtonElement>('.sm-picker__trigger')!;
+      trigger.focus();
+      await openMenu();
+
+      const alpha = option('Alpha');
+      alpha.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
+      const mousedown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      alpha.dispatchEvent(mousedown);
+      if (!mousedown.defaultPrevented) alpha.focus();
+      alpha.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, cancelable: true }));
+      alpha.click();
+      await nextTick();
+
+      expect(modelToggles).toEqual(['a']);
+      expect(document.querySelector('.sm-picker__menu')).not.toBeNull();
+
+      (document.activeElement ?? document.body).dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      );
+      await nextTick();
+      expect(option('Beta').classList.contains('is-active')).toBe(true);
+
+      (document.activeElement ?? document.body).dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+      await nextTick();
+      expect(document.querySelector('.sm-picker__menu')).toBeNull();
+      expect(outerEscapes).toBe(0);
+      expect(document.activeElement).toBe(trigger);
+
+      await openMenu();
+      const modelsList = document.querySelector<HTMLElement>('.sm-picker__models')!;
+      modelsList.tabIndex = -1;
+      modelsList.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
+      modelsList.focus();
+      expect(document.activeElement).toBe(modelsList);
+      document.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, cancelable: true }));
+      expect(document.activeElement).toBe(trigger);
+
+      option('Alpha').focus();
+      (document.activeElement ?? document.body).dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      );
+      await nextTick();
+      expect(option('Beta').classList.contains('is-active')).toBe(true);
+
+      (document.activeElement ?? document.body).dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+      await nextTick();
+      expect(document.querySelector('.sm-picker__menu')).toBeNull();
+      expect(outerEscapes).toBe(0);
+      expect(document.activeElement).toBe(trigger);
+    } finally {
+      document.removeEventListener('keydown', onDocumentKeydown);
+    }
+  });
 });

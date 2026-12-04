@@ -132,6 +132,8 @@ defineExpose({ close: closeMenu });
 
 function activate(id: string): void {
   if (isDisabled(id)) return;
+  const index = optionIds.value.indexOf(id);
+  if (index >= 0) activeIndex.value = index;
   if (id === FOLLOW_ID) emit('toggleFollow');
   else if (id.startsWith(PROVIDER_PREFIX)) emit('toggleProvider', id.slice(PROVIDER_PREFIX.length));
   else emit('toggleModel', id);
@@ -180,6 +182,7 @@ function onKeydown(event: KeyboardEvent): void {
     if (id !== undefined) activate(id);
   } else if (event.key === 'Escape') {
     event.preventDefault();
+    event.stopPropagation();
     closeMenu({ restoreFocus: true });
   } else if (event.key === 'Tab') {
     closeMenu();
@@ -197,7 +200,9 @@ function onMenuPointerDown(): void {
 }
 
 function onPointerSettled(): void {
+  const wasInMenu = gestureInMenu;
   gestureInMenu = false;
+  if (wasInMenu && open.value) triggerRef.value?.focus();
 }
 
 function onFocusOut(event: FocusEvent): void {
@@ -205,7 +210,7 @@ function onFocusOut(event: FocusEvent): void {
   const to = event.relatedTarget;
   if (to instanceof Node && (rootRef.value?.contains(to) || menuRef.value?.contains(to))) return;
   requestAnimationFrame(() => {
-    if (!open.value) return;
+    if (!open.value || gestureInMenu) return;
     const active = document.activeElement;
     if (active && (rootRef.value?.contains(active) || menuRef.value?.contains(active))) return;
     closeMenu();
@@ -279,6 +284,7 @@ onUnmounted(() => {
         :aria-multiselectable="true"
         :aria-label="t('settings.secondaryModelCandidates')"
         @pointerdown="onMenuPointerDown"
+        @keydown="onKeydown"
         @focusout="onFocusOut"
       >
         <div class="sm-picker__models">
@@ -292,7 +298,9 @@ onUnmounted(() => {
             role="option"
             :aria-selected="followMain"
             :disabled="followDisabled"
+            @mousedown.prevent
             @mouseenter="!followDisabled && (activeIndex = 0)"
+            @focus="!followDisabled && (activeIndex = 0)"
             @click="activate(FOLLOW_ID)"
           >
             <Checkbox :model-value="followMain" decorative />
@@ -314,7 +322,12 @@ onUnmounted(() => {
               role="option"
               :aria-selected="allProviderSet.has(group.provider)"
               :disabled="isDisabled(`${PROVIDER_PREFIX}${group.provider}`)"
+              @mousedown.prevent
               @mouseenter="
+                !isDisabled(`${PROVIDER_PREFIX}${group.provider}`) &&
+                  (activeIndex = optionIds.indexOf(`${PROVIDER_PREFIX}${group.provider}`))
+              "
+              @focus="
                 !isDisabled(`${PROVIDER_PREFIX}${group.provider}`) &&
                   (activeIndex = optionIds.indexOf(`${PROVIDER_PREFIX}${group.provider}`))
               "
@@ -338,7 +351,9 @@ onUnmounted(() => {
               role="option"
               :aria-selected="isSelected(option.id)"
               :disabled="isDisabled(option.id)"
+              @mousedown.prevent
               @mouseenter="!isDisabled(option.id) && (activeIndex = optionIds.indexOf(option.id))"
+              @focus="!isDisabled(option.id) && (activeIndex = optionIds.indexOf(option.id))"
               @click="activate(option.id)"
             >
               <Checkbox :model-value="isSelected(option.id)" decorative />
