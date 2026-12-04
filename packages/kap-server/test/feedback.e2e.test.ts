@@ -22,7 +22,7 @@ import {
 import { installNetworkGuard } from '@moonshot-ai/testkit/fixtures';
 import { agent, createFakeModel, held, say, type ReplyStep } from '@moonshot-ai/testkit/model';
 import { createKimiServices, startKimiServices } from '@moonshot-ai/testkit/services';
-import { afterAll, afterEach, assert, beforeAll, describe, expect, it, onTestFinished, type TestContext, vi } from 'vitest';
+import { afterAll, afterEach, assert, beforeAll, beforeEach, describe, expect, it, onTestFinished, type TestContext, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import type { ConversationService } from '../src/services/conversation/conversationService';
@@ -500,6 +500,11 @@ default_model = "alternate"
         }
       },
     });
+  });
+
+  beforeEach(() => {
+    vi.stubEnv('KIMI_CODE_BASE_URL', `${model.origin}/managed/v1`);
+    vi.stubEnv('KIMI_CODE_FEEDBACK_BASE_URL', `${kimi.baseUrl}/`);
   });
 
   afterEach(() => {

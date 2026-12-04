@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, afterEach, aroundEach, beforeAll, type TestContext } from 'vitest';
+import { afterAll, afterEach, aroundEach, beforeAll, beforeEach, type TestContext, vi } from 'vitest';
 
 import { isolateProcessEnv } from '#/fixtures/env';
 import { createTestHome, osHomeEnv, type TestHome } from '#/fixtures/home';
@@ -166,6 +166,8 @@ export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {})
     for (const dir of [temp, root]) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   useNetworkGuard(options.network);
+  beforeEach(restoreStubs);
+  afterEach(restoreStubs);
   afterEach(failPassingRetry);
 }
 
@@ -191,6 +193,11 @@ export function useKimiServices(options: KimiServicesOptions = {}): () => KimiSe
     if (services === undefined) throw new Error('useKimiServices() is only ready inside tests, after its beforeAll hook started the fake services.');
     return services;
   };
+}
+
+function restoreStubs(): void {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 }
 
 function failPassingRetry({ task }: TestContext): void {

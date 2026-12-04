@@ -13,7 +13,9 @@ import { workspacesStore } from '../src/stores/workspaces';
 import { memoryStorage } from '../src/testing/worktreeFixtures';
 
 const memStorage = new Map<string, string>();
-vi.stubGlobal('localStorage', memoryStorage(memStorage));
+beforeEach(() => {
+  vi.stubGlobal('localStorage', memoryStorage(memStorage));
+});
 
 const i18n = createKimiI18n({ locale: 'en' });
 

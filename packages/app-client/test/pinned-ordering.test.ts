@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const memStorage = new Map<string, string>();
 const setItemSpy = vi.fn((key: string, value: string) => void memStorage.set(key, value));
-vi.stubGlobal('localStorage', {
-  getItem: (key: string) => memStorage.get(key) ?? null,
-  setItem: setItemSpy,
-  removeItem: (key: string) => void memStorage.delete(key),
-  clear: () => memStorage.clear(),
+beforeEach(() => {
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => memStorage.get(key) ?? null,
+    setItem: setItemSpy,
+    removeItem: (key: string) => void memStorage.delete(key),
+    clear: () => memStorage.clear(),
+  });
 });
 
 import type { AppSession, AppWorkspace, KimiEventConnection, KimiEventHandlers } from '@moonshot-ai/app-core/api';

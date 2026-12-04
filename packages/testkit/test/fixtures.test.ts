@@ -15,7 +15,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { WaitTimeoutError } from '#/errors';
 import { CLI_BUILD_ENV, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliEnv, kimiServiceStubs } from '#/fixtures/cli';
@@ -580,6 +580,46 @@ describe('useIsolatedTestProcess', () => {
     expect(process.env['KIMI_CODE_HOME']).toBeUndefined();
     expect(process.env['GIT_CONFIG_NOSYSTEM']).toBe('1');
     for (const [key, value] of Object.entries(TEST_ENV_DEFAULTS)) expect(process.env[key]).toBe(value);
+  });
+});
+
+describe('useIsolatedTestProcess stubs', () => {
+  const isolatedHome = process.env['HOME'];
+  const nativeFetch = globalThis.fetch;
+  const seen: { byOwnAfterEach?: string; byLaterBeforeAll?: string } = {};
+
+  describe('a test that stubs', () => {
+    afterEach(() => {
+      seen.byOwnAfterEach = process.env['TESTKIT_STUB_PROBE'];
+    });
+
+    it('stubs environment variables and globals for itself', () => {
+      vi.stubEnv('TESTKIT_STUB_PROBE', 'stubbed');
+      vi.stubEnv('HOME', join(isolatedHome ?? '', 'stubbed'));
+      vi.stubGlobal('testkitStubProbe', 'stubbed');
+      vi.stubGlobal('fetch', () => Promise.reject(new Error('stubbed fetch')));
+      expect(process.env['TESTKIT_STUB_PROBE']).toBe('stubbed');
+    });
+  });
+
+  describe('what runs after it', () => {
+    beforeAll(() => {
+      seen.byLaterBeforeAll = process.env['TESTKIT_STUB_PROBE'];
+      vi.stubEnv('TESTKIT_STUB_FROM_BEFORE_ALL', 'stubbed');
+    });
+
+    it('restores a stub made in beforeAll before the first test starts', () => {
+      expect(process.env['TESTKIT_STUB_FROM_BEFORE_ALL']).toBeUndefined();
+    });
+
+    it('keeps a test\'s stubs through its own afterEach and restores them before anything else runs', () => {
+      expect(seen.byOwnAfterEach).toBe('stubbed');
+      expect(seen.byLaterBeforeAll).toBeUndefined();
+      expect(process.env['TESTKIT_STUB_PROBE']).toBeUndefined();
+      expect(process.env['HOME']).toBe(isolatedHome);
+      expect('testkitStubProbe' in globalThis).toBe(false);
+      expect(globalThis.fetch).toBe(nativeFetch);
+    });
   });
 });
 
