@@ -5785,6 +5785,7 @@ describe('SDKRpcClientV2 engine telemetry', () => {
           client_version: '0.0.0-test',
           ui_mode: 'shell',
           resumed: false,
+          source: 'startup',
           is_worktree: false,
         },
       });
@@ -5794,13 +5795,18 @@ describe('SDKRpcClientV2 engine telemetry', () => {
         expect(flags).toContain('wait_for');
         expect(flags).not.toContain('notify_user');
       }
+      const forked = await harness.forkSession({ id: session.id });
+      expect(records.filter((record) => record.event === 'session_started')[1]).toMatchObject({
+        sessionId: forked.id,
+        properties: { resumed: false, source: 'fork' },
+      });
       await session.close();
       await harness.resumeSession({ id: session.id });
       const afterResume = records.filter((record) => record.event === 'session_started');
-      expect(afterResume).toHaveLength(2);
-      expect(afterResume[1]).toMatchObject({
+      expect(afterResume).toHaveLength(3);
+      expect(afterResume[2]).toMatchObject({
         sessionId: session.id,
-        properties: { resumed: true },
+        properties: { resumed: true, source: 'resume' },
       });
       const distinct = new Set(afterResume.map((record) => record.properties?.['experimental_flags']));
       expect(distinct.size).toBe(1);
@@ -5859,12 +5865,25 @@ describe('SDKRpcClientV2 engine telemetry', () => {
       const summary = await client.createSession({ workDir });
       const started = records.filter((record) => record.event === 'session_started');
       expect(started).toHaveLength(1);
-      expect(started[0]).toMatchObject({ properties: { resumed: false } });
+      expect(started[0]).toMatchObject({ properties: { resumed: false, source: 'startup' } });
+      const forked = await client.forkSession({ id: summary.id });
+      const afterFork = records.filter((record) => record.event === 'session_started');
+      expect(afterFork).toHaveLength(2);
+      expect(afterFork[1]).toMatchObject({
+        properties: { sessionId: forked.id, resumed: false, source: 'fork' },
+      });
+      await client.closeSession({ sessionId: forked.id });
+      await client.resumeSession({ id: forked.id });
       await client.closeSession({ sessionId: summary.id });
       await client.resumeSession({ id: summary.id });
       const afterResume = records.filter((record) => record.event === 'session_started');
-      expect(afterResume).toHaveLength(2);
-      expect(afterResume[1]).toMatchObject({ properties: { resumed: true } });
+      expect(afterResume).toHaveLength(4);
+      expect(afterResume[2]).toMatchObject({
+        properties: { sessionId: forked.id, resumed: true, source: 'resume' },
+      });
+      expect(afterResume[3]).toMatchObject({
+        properties: { sessionId: summary.id, resumed: true, source: 'resume' },
+      });
     } finally {
       await client.close();
     }

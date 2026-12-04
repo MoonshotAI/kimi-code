@@ -67,6 +67,7 @@ const mocks = vi.hoisted(() => {
     createKimiDeviceId: vi.fn<CreateKimiDeviceId>(() => 'device-1'),
     initializeTelemetry: vi.fn(),
     setCrashPhase: vi.fn(),
+    flushTelemetry: vi.fn(async () => {}),
     shutdownTelemetry: vi.fn(),
     telemetryTrack: vi.fn(),
     setTelemetryContext: vi.fn(),
@@ -140,6 +141,7 @@ vi.mock('@moonshot-ai/kimi-code-oauth', async () => {
 vi.mock('@moonshot-ai/kimi-telemetry', () => ({
   initializeTelemetry: mocks.initializeTelemetry,
   setCrashPhase: mocks.setCrashPhase,
+  flushTelemetry: mocks.flushTelemetry,
   shutdownTelemetry: mocks.shutdownTelemetry,
   track: mocks.telemetryTrack,
   setTelemetryContext: mocks.setTelemetryContext,
@@ -590,6 +592,16 @@ describe('runShell', () => {
 
     const [, , startupInput] = mocks.kimiTuiConstructor.mock.calls[0]!;
     expect(startupInput).toMatchObject({ telemetryDisabled: true });
+  });
+
+  it('wires flushTelemetry into the harness telemetry client', async () => {
+    stubTuiStartup();
+
+    await runShell(minimalCliOptions, '1.2.3-test');
+
+    const [harnessOptions] = mocks.kimiHarnessConstructor.mock.calls[0]!;
+    await harnessOptions.telemetry.flush();
+    expect(mocks.flushTelemetry).toHaveBeenCalledOnce();
   });
 
   it('forwards skillsDirs from CLI options to the harness', async () => {

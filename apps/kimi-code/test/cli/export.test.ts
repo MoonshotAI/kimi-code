@@ -91,6 +91,7 @@ vi.mock('@moonshot-ai/kimi-code-oauth', async () => {
 
 vi.mock('@moonshot-ai/kimi-telemetry', () => ({
   initializeTelemetry: mocks.initializeTelemetry,
+  flushTelemetry: vi.fn(async () => {}),
   shutdownTelemetry: mocks.shutdownTelemetry,
   track: mocks.telemetryTrack,
   setTelemetryContext: mocks.setTelemetryContext,
@@ -404,6 +405,7 @@ describe('kimi export', () => {
           track: mocks.telemetryTrack,
           setContext: mocks.setTelemetryContext,
           withContext: mocks.withTelemetryContext,
+          flush: expect.any(Function),
         },
       }),
     );
