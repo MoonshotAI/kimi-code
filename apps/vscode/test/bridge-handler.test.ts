@@ -92,7 +92,10 @@ const host = vi.hoisted(() => {
 
 vi.mock("vscode", () => ({
   Uri: host.Uri,
-  env: { remoteName: undefined },
+  env: {
+    remoteName: undefined,
+    clipboard: { writeText: (text: string) => host.writeClipboardText(text) },
+  },
   commands: { executeCommand: host.executeCommand },
   workspace: {
     get workspaceFolders() {
@@ -105,9 +108,6 @@ vi.mock("vscode", () => ({
     textDocuments: [],
   },
   window: { showWarningMessage: host.showWarningMessage },
-  env: {
-    clipboard: { writeText: (text: string) => host.writeClipboardText(text) },
-  },
 }));
 
 vi.mock("@moonshot-ai/kimi-telemetry", async (importOriginal) => {

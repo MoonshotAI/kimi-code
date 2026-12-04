@@ -13,9 +13,7 @@ export async function copyToClipboard(text: string): Promise<boolean> {
     try {
       await navigator.clipboard.writeText(text);
       return true;
-    } catch {
-      // Document may not be focused in VS Code iframe; continue to fallback
-    }
+    } catch {}
   }
 
   try {
@@ -23,9 +21,7 @@ export async function copyToClipboard(text: string): Promise<boolean> {
     if (result?.ok) {
       return true;
     }
-  } catch {
-    // Continue to fallback
-  }
+  } catch {}
 
   if (typeof document !== "undefined") {
     let textarea: HTMLTextAreaElement | undefined;
@@ -44,7 +40,6 @@ export async function copyToClipboard(text: string): Promise<boolean> {
       const success = document.execCommand("copy");
       if (success) return true;
     } catch {
-      // Ignore
     } finally {
       if (textarea) {
         textarea.remove();
