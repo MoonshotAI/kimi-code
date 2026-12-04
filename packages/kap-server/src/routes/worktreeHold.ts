@@ -1,4 +1,4 @@
-import { IFileService, ISessionIndex, type Scope } from '@moonshot-ai/agent-core-v2';
+import { IFileService, ISessionIndex, type ClientKind, type Scope } from '@moonshot-ai/agent-core-v2';
 
 import { assertPromptFileRefs, assertPromptPathRefs } from '../lib/promptMedia';
 import type { PromptItem, PromptSubmission } from '../protocol/rest-prompt';
@@ -17,6 +17,7 @@ export async function holdSubmissionForWorktree(
   sessionId: string,
   promptId: string,
   body: PromptSubmission,
+  clientKind?: ClientKind,
 ): Promise<PromptItem | undefined> {
   if (!(await mayHold(core, sessionId))) return undefined;
   await assertPromptFileRefs(body.content, core.accessor.get(IFileService));
@@ -33,7 +34,7 @@ export async function holdSubmissionForWorktree(
       skills: body.skills,
       metadata: body.metadata,
     },
-    { route: 'prompts', body: { ...body, prompt_id: promptId } },
+    { route: 'prompts', body: { ...body, prompt_id: promptId }, client_kind: clientKind },
   );
   if (!held) return undefined;
   return {

@@ -25,7 +25,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import type { ConnectIssue } from '@moonshot-ai/app-core/lib';
 import { notifyPluginsShelfEvent, openArchivedSettings, openModelPicker, track } from '../contracts';
-import { basename, isDesktop, logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
+import { basename, filterListedSessions, isDesktop, logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import { insertSessionByRecency, sessionDisplayStatus } from '@moonshot-ai/app-core/lib';
 import {
   classifySessionEnvironment,
@@ -88,7 +88,7 @@ import {
   type ConversationTurn,
   type ConversationTurnHeader,
 } from '@moonshot-ai/app-core/conversation';
-import { useAppearance, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
+import { useAppearance, useHostProfile, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import type { AppNoticeDetail } from '@moonshot-ai/app-core/contracts';
 import { shouldNotifyCompletion } from '../composables/useNotification';
 import { notificationsStore } from '../stores/notifications';
@@ -2775,7 +2775,7 @@ const sessionMentionsAvailable = computed(
 const sessionMentionCandidates = computed<SessionMentionCandidate[]>(() => {
   if (!sessionMentionsAvailable.value) return [];
   const _trackedClock = sessionViewsStore().sessionTimeClock;
-  return mentionCandidatesFrom(rawState.sessions);
+  return mentionCandidatesFrom(filterListedSessions(rawState.sessions, useHostProfile().visibilityKind.value));
 });
 
 function sessionLinkTitle(sessionId: string): string | undefined {

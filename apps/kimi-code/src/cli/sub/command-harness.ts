@@ -1,4 +1,5 @@
 import {
+  flushTelemetry,
   setTelemetryContext,
   shutdownTelemetry,
   track,
@@ -47,6 +48,7 @@ export function createCliCommandHarness(): CliCommandHarness {
     track,
     withContext: withTelemetryContext,
     setContext: setTelemetryContext,
+    flush: () => flushTelemetry(),
   };
   const getTelemetryBootstrap = (): ReturnType<typeof createCliTelemetryBootstrap> => {
     telemetryBootstrap ??= createCliTelemetryBootstrap();

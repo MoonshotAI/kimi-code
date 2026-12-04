@@ -21,6 +21,10 @@ const DESKTOP_STUB_DSL_IMPORT = /from\s*['"][^'"]*fixtures\/model['"]/g;
 const KIMI_SERVICE_PROTOCOL = /chat_title|\/coding\/v1\/(?:tools|feedback)\b|upload_url|upload_complete|(?<!\/api\/v1)\/(?:client|resource)_configs\b|KIMI_CODE_BASE_URL['"]?\s*[:,=]\s*`https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\$\{/g;
 const REMOTE_CONTROL_RELAY_PROTOCOL = /register_(?:ack|nak)|\/v1\/remote\/(?:create|http)\b|\bbody_base64\b|set-cookie['"]?\s*:\s*['"`]rc_session=/gi;
 const MCP_SERVER_CONSTRUCTION = /\bnew (?:McpServer|StdioServerTransport|StreamableHTTPServerTransport|SSEServerTransport)\(/g;
+const PLUGIN_MARKETPLACE_REPLY = /(?:new Response\(\s*JSON\.stringify\(|Response\.json\(|\.end\(\s*JSON\.stringify\()\s*(?:\{\s*plugins\b|(?:catalog|marketplace)\w*\b)/g;
+const PROXY_TUNNEL_REPLY = /\b200 Connection Established\b/gi;
+const MODELS_DEV_UPSTREAM_HOOK = /\bsetModelsDevUpstreamForTest\(/;
+const HAND_BUILT_RESPONSE = /\bnew Response\(|\bResponse\.json\(/g;
 
 export const ENGINE_HARNESS_IMPORTERS = new Map([
   [
@@ -39,6 +43,19 @@ export const KIMI_CLIENT_PROTOCOL_TESTS = new Map([
 
 export const REMOTE_CONTROL_CLIENT_PROTOCOL_TESTS = new Map([
   ['packages/remote-control/test/', 'the tunnel and device clients test their own relay protocol, including the frames and failures the fake relay does not model'],
+]);
+
+export const PLUGIN_MARKETPLACE_CLIENT_PROTOCOL_TESTS = new Map([
+  ['packages/agent-core-v2/test/app/plugin/', 'the marketplace, archive and plugin manager clients test their own requests, redirects and download failures'],
+  ['apps/kimi-code/test/utils/plugin-marketplace.test.ts', 'the CLI marketplace loader tests the token and headers it adds to its own requests'],
+]);
+
+export const PROXY_CLIENT_PROTOCOL_TESTS = new Map([
+  ['packages/agent-core-v2/test/_base/utils/proxy.test.ts', 'the proxy dispatcher tests its own CONNECT and PAC handling against proxies that misbehave on purpose'],
+]);
+
+export const MODEL_CATALOG_CLIENT_PROTOCOL_TESTS = new Map([
+  ['packages/agent-core-v2/test/app/kosongConfig/', 'the models.dev upstream and registry import clients test their own fetching, caching and parsing'],
 ]);
 
 const isListed = (listed, file) => [...listed.keys()].some((prefix) => file.startsWith(prefix));
@@ -90,6 +107,24 @@ export const LEGACY_DOUBLES = [
     count: (text) => occurrences(text, MCP_SERVER_CONSTRUCTION),
   },
   {
+    id: 'plugin-marketplace-stub',
+    instead: 'script the catalog and plugin archives with the testkit fake Kimi services (@moonshot-ai/testkit/services): pluginMarketplace() answers /plugins/marketplace, pluginArchive() hosts a zip built with zipArchive() from @moonshot-ai/testkit/fixtures, and verify() checks both were requested. Only the clients\' own protocol tests listed in PLUGIN_MARKETPLACE_CLIENT_PROTOCOL_TESTS answer the catalog by hand',
+    applies: (file) => !isListed(PLUGIN_MARKETPLACE_CLIENT_PROTOCOL_TESTS, file),
+    count: (text) => occurrences(text, PLUGIN_MARKETPLACE_REPLY),
+  },
+  {
+    id: 'http-proxy-stub',
+    instead: 'start the testkit fake HTTP proxy (@moonshot-ai/testkit/services): startHttpProxy() tunnels CONNECT to the local port the client asked for, targets() lists the hosts and verify() fails on anything else. Only the proxy dispatcher\'s own tests listed in PROXY_CLIENT_PROTOCOL_TESTS write a CONNECT reply by hand',
+    applies: (file) => !isListed(PROXY_CLIENT_PROTOCOL_TESTS, file),
+    count: (text) => occurrences(text, PROXY_TUNNEL_REPLY),
+  },
+  {
+    id: 'model-catalog-stub',
+    instead: 'serve models.dev or custom registry catalogs with the testkit fake model catalog (@moonshot-ai/testkit/services): createModelCatalog() answers through catalog.fetch, which you hand to setModelsDevUpstreamForTest, startModelCatalog() over HTTP, and verify() checks it was requested. In a test that feeds the models.dev upstream, every hand-built Response counts; a fetchImpl that only throws to simulate an unreachable catalog does not. Only the clients\' own tests listed in MODEL_CATALOG_CLIENT_PROTOCOL_TESTS answer the catalog by hand',
+    applies: (file) => !isListed(MODEL_CATALOG_CLIENT_PROTOCOL_TESTS, file),
+    count: (text) => (MODELS_DEV_UPSTREAM_HOOK.test(text) ? occurrences(text, HAND_BUILT_RESPONSE) : 0),
+  },
+  {
     id: 'engine-harness-import',
     instead: 'use @moonshot-ai/testkit; the agent-core-v2 test harness is internal to that package. A test that must drive the harness agent directly is listed in ENGINE_HARNESS_IMPORTERS with its reason',
     applies: (file) => !file.startsWith('packages/agent-core-v2/') && !ENGINE_HARNESS_IMPORTERS.has(file),
@@ -124,7 +159,7 @@ export function formatReport(changes) {
         `  ${change.rule} in ${change.file}: ${change.from} → ${change.to}`,
         `    instead: ${LEGACY_DOUBLES.find((candidate) => candidate.id === change.rule)?.instead ?? 'use @moonshot-ai/testkit'}`,
       ]),
-      '  Why: every layer shares one scripted model, one set of fake Kimi services, one fake Remote Control relay and one fake MCP server, so new tests get the same scripts, holds and strict verify(). The legacy doubles stay only for existing tests until they migrate.',
+      '  Why: every layer shares one scripted model, one set of fake Kimi services (plugin marketplace included), one fake Remote Control relay, one fake MCP server, one fake HTTP proxy and one fake model catalog, so new tests get the same scripts, holds and strict verify(). The legacy doubles stay only for existing tests until they migrate.',
       `  What to do: write the new case with the testkit. If you only moved an existing case between files, run \`node ${CHECK_FILE} --update --allow-increase\` and say so in the PR.`,
     ],
     removed: (removed) => [

@@ -11,7 +11,7 @@ import {
 } from '@moonshot-ai/kimi-code-oauth';
 import { createGitRepository, createGitWorktree, fakeMcpServer, slashPathOf, type GitWorktreeLayout } from '@moonshot-ai/testkit/fixtures';
 import { createFakeModel, say } from '@moonshot-ai/testkit/model';
-import { createKimiServices } from '@moonshot-ai/testkit/services';
+import { createKimiServices, createModelCatalog, startModelCatalog } from '@moonshot-ai/testkit/services';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -310,6 +310,72 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       }
     });
 
+    it('filters listSessionsPage by host visibility with lossless pagination while keeping sessionId lookup open', async () => {
+      const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-visibility-home-'));
+      const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-visibility-work-'));
+      tempDirs.push(homeDir, workDir);
+
+      const createdByKind = new Map<ClientKind | 'legacy', string>();
+      for (const kind of ['cli', 'vscode', 'acp', 'desktop', 'cli/web', 'cli/rc', 'desktop/rc', 'legacy'] as const) {
+        const writer = new SDKRpcClientV2({
+          homeDir,
+          identity: TEST_IDENTITY,
+          ...(kind === 'legacy' ? {} : { clientKind: kind }),
+        });
+        try {
+          const session = await writer.createSession({ workDir });
+          createdByKind.set(kind, session.id);
+        } finally {
+          await writer.close();
+        }
+      }
+
+      const cliReader = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY, clientKind: 'cli' });
+      try {
+        const seen: string[] = [];
+        let before: string | undefined;
+        for (;;) {
+          const page = await cliReader.listSessionsPage({ limit: 2, before });
+          expect(page.items.length).toBeLessThanOrEqual(2);
+          seen.push(...page.items.map((s) => s.id));
+          if (page.nextCursor === undefined) break;
+          before = page.nextCursor;
+        }
+        const expectedCli = ['cli', 'desktop', 'cli/web', 'cli/rc', 'desktop/rc', 'legacy'].map(
+          (k) => createdByKind.get(k as ClientKind | 'legacy')!,
+        );
+        expect(seen.toSorted()).toEqual(expectedCli.toSorted());
+        expect(new Set(seen).size).toBe(seen.length);
+
+        const workdirScoped = await cliReader.listSessions({ workDir });
+        expect(workdirScoped.map((s) => s.id).toSorted()).toEqual(expectedCli.toSorted());
+
+        const direct = await cliReader.listSessionsPage({ sessionId: createdByKind.get('vscode')! });
+        expect(direct.items.map((s) => s.id)).toEqual([createdByKind.get('vscode')!]);
+      } finally {
+        await cliReader.close();
+      }
+
+      const vscodeReader = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY, clientKind: 'vscode' });
+      try {
+        const listed = await vscodeReader.listSessions();
+        expect(listed.map((s) => s.id).toSorted()).toEqual(
+          [createdByKind.get('vscode')!, createdByKind.get('legacy')!].toSorted(),
+        );
+      } finally {
+        await vscodeReader.close();
+      }
+
+      const sdkReader = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+      try {
+        expect((await sdkReader.listSessions()).map((s) => s.id).toSorted()).toEqual(
+          [...createdByKind.values()].toSorted(),
+        );
+      } finally {
+        await sdkReader.close();
+      }
+    });
+
     it('widens a restricted implicit project to unrestricted when an uninstrumented SDK creates or forks in it', async () => {
       const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-unrestricted-home-'));
       const createDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-unrestricted-create-'));
@@ -596,7 +662,6 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       );
     } finally {
       await harness.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -617,7 +682,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       })).toEqual({ environmentId: 'local', cwd: slashPathOf(workDir) });
       expect(client.engineAccessor.get(ISessionManager).list()).toHaveLength(0);
     } finally {
-      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+      await provider.dispose(); await harness.close();
     }
   });
 
@@ -639,7 +704,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       expect(await restored.getEnvironment()).toMatchObject({ environmentId: 'fake-box', cwd: remoteDir });
       expect(getLiveSessionById(client.engineAccessor, session.id)!.accessor.get(ISessionContext).cwd).toBe(workDir);
     } finally {
-      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+      await provider.dispose(); await harness.close();
     }
   });
 
@@ -684,7 +749,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       expect(message).not.toContain(join(workDir, 'AGENTS.md'));
       expect(message).not.toContain(remotePersonalAgentsMd);
     } finally {
-      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+      await provider.dispose(); await harness.close();
     }
   });
 
@@ -718,7 +783,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       expect(await loaded(created.id)).toEqual(['worktree-server']);
       expect(await loaded(resumed.id)).toEqual(['worktree-server']);
     } finally {
-      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+      await provider.dispose(); await harness.close();
     }
   });
 
@@ -744,7 +809,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         worktree_origin: 'external',
       });
     } finally {
-      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+      await provider.dispose(); await harness.close();
     }
   });
 
@@ -764,7 +829,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
 
       expect(getLiveSessionById(client.engineAccessor, id)).toBe(live);
     } finally {
-      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+      await provider.dispose(); await harness.close();
     }
   });
 
@@ -794,7 +859,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       expect(profileNames(remote.id)).not.toContain('launch-project');
       expect(profileNames(remote.id)).not.toContain('remote-project');
     } finally {
-      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+      await provider.dispose(); await harness.close();
     }
   });
 
@@ -821,7 +886,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       });
       expect(getLiveSessionById(client.engineAccessor, session.id)).toBeUndefined();
     } finally {
-      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+      await provider.dispose(); await harness.close();
     }
   });
 
@@ -912,7 +977,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         message: expect.stringContaining(remoteDir),
       });
     } finally {
-      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+      await provider.dispose(); await harness.close();
     }
   });
 
@@ -947,7 +1012,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const restoredFork = await harness.resumeSession({ id: fork.id });
       expect(getLiveSessionById(client.engineAccessor, restoredFork.id)!.accessor.get(ISessionContext).cwd).toBe(slashPathOf(workDir));
     } finally {
-      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+      await provider.dispose(); await harness.close();
     }
   });
 
@@ -1015,7 +1080,6 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     } finally {
       gated.restore();
       await freshClient.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -2510,7 +2574,6 @@ key = "${titleOAuthRef.key}"
     } finally {
       await provider.dispose();
       await harness.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -2544,7 +2607,6 @@ key = "${titleOAuthRef.key}"
       expect(reread.environments?.['fake-box']).toMatchObject({ type: 'ssh', host: 'fake-box' });
     } finally {
       await harness.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -2723,17 +2785,17 @@ key = "${titleOAuthRef.key}"
   });
 
   it('imports a registry through the harness without selecting a default when the caller defers selection', async () => {
-    setModelsDevUpstreamForTest({
-      fetchImpl: async () => Response.json({
-        example: {
-          id: 'example',
-          name: 'Example',
-          type: 'openai',
-          api: 'https://api.example.test/v1',
-          models: { m1: { id: 'm1' } },
-        },
-      }),
+    const registry = createModelCatalog();
+    registry.providers({
+      example: {
+        id: 'example',
+        name: 'Example',
+        type: 'openai',
+        api: 'https://api.example.test/v1',
+        models: { m1: { id: 'm1' } },
+      },
     });
+    setModelsDevUpstreamForTest({ fetchImpl: registry.fetch });
     const { harness } = await makeHarness();
     try {
       const result = await harness.importCustomRegistry({
@@ -2745,23 +2807,24 @@ key = "${titleOAuthRef.key}"
       expect(config.providers['example']).toMatchObject({ type: 'openai', apiKey: '' });
       expect(config.models?.['example/m1']).toMatchObject({ provider: 'example', model: 'm1' });
       expect(config.defaultModel).toBeUndefined();
+      expect(registry.requests('catalog').map((request) => request.path)).toEqual(['/api.json']);
+      expect(() => registry.verify()).not.toThrow();
     } finally {
       await harness.close();
     }
   });
 
   it('refreshes provider models through the harness and moves sessions off a retired default', async () => {
-    vi.stubGlobal('fetch', async () =>
-      Response.json({
-        acme: {
-          id: 'acme',
-          name: 'Acme',
-          type: 'openai',
-          api: 'https://acme.example.test/v1',
-          models: { next: { id: 'next', default_effort: 'high' } },
-        },
-      }),
-    );
+    const catalog = await startModelCatalog({ apiKey: 'sk-registry' });
+    catalog.providers({
+      acme: {
+        id: 'acme',
+        name: 'Acme',
+        type: 'openai',
+        api: 'https://acme.example.test/v1',
+        models: { next: { id: 'next', default_effort: 'high' } },
+      },
+    });
     const { harness } = await makeHarness();
     try {
       await harness.setConfig({
@@ -2769,7 +2832,7 @@ key = "${titleOAuthRef.key}"
           acme: {
             type: 'openai',
             apiKey: 'sk-acme',
-            source: { kind: 'apiJson', url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' },
+            source: { kind: 'apiJson', url: catalog.url, apiKey: 'sk-registry' },
           },
         },
         models: {
@@ -2812,9 +2875,10 @@ key = "${titleOAuthRef.key}"
       const config = await harness.getConfig({ reload: true });
       expect(config.defaultModel).toBe('acme/next');
       expect((await session.getStatus()).model).toBe('acme/next');
+      catalog.verify();
     } finally {
-      vi.unstubAllGlobals();
       await harness.close();
+      await catalog.close();
     }
   });
 
@@ -3133,7 +3197,6 @@ key = "${titleOAuthRef.key}"
         expect(migrated.accessor.get(IAgentToolRegistryService).list()).toEqual(originalTools);
       } finally {
         await client.close();
-        vi.unstubAllEnvs();
       }
     },
     30_000,
@@ -3202,7 +3265,6 @@ key = "${titleOAuthRef.key}"
       ).toBe(false);
     } finally {
       await desktopClient.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -3575,7 +3637,6 @@ describe('SDKRpcClientV2 explicit MCP upserts', () => {
       expect(workspace.map((entry) => [entry.name, entry.status])).toEqual([['project', 'disabled']]);
     } finally {
       await client.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -3933,7 +3994,6 @@ describe('SDKRpcClientV2 workspace trust', () => {
     } finally {
       await provider.dispose();
       await harness.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -4419,7 +4479,6 @@ describe('SDKRpcClientV2 workspace MCP servers', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    vi.unstubAllEnvs();
   });
 
   it('stop once listed while the project stays open', async () => {
@@ -5717,6 +5776,7 @@ describe('SDKRpcClientV2 engine telemetry', () => {
           client_version: '0.0.0-test',
           ui_mode: 'shell',
           resumed: false,
+          source: 'startup',
           is_worktree: false,
         },
       });
@@ -5726,13 +5786,18 @@ describe('SDKRpcClientV2 engine telemetry', () => {
         expect(flags).toContain('wait_for');
         expect(flags).not.toContain('notify_user');
       }
+      const forked = await harness.forkSession({ id: session.id });
+      expect(records.filter((record) => record.event === 'session_started')[1]).toMatchObject({
+        sessionId: forked.id,
+        properties: { resumed: false, source: 'fork' },
+      });
       await session.close();
       await harness.resumeSession({ id: session.id });
       const afterResume = records.filter((record) => record.event === 'session_started');
-      expect(afterResume).toHaveLength(2);
-      expect(afterResume[1]).toMatchObject({
+      expect(afterResume).toHaveLength(3);
+      expect(afterResume[2]).toMatchObject({
         sessionId: session.id,
-        properties: { resumed: true },
+        properties: { resumed: true, source: 'resume' },
       });
       const distinct = new Set(afterResume.map((record) => record.properties?.['experimental_flags']));
       expect(distinct.size).toBe(1);
@@ -5791,12 +5856,25 @@ describe('SDKRpcClientV2 engine telemetry', () => {
       const summary = await client.createSession({ workDir });
       const started = records.filter((record) => record.event === 'session_started');
       expect(started).toHaveLength(1);
-      expect(started[0]).toMatchObject({ properties: { resumed: false } });
+      expect(started[0]).toMatchObject({ properties: { resumed: false, source: 'startup' } });
+      const forked = await client.forkSession({ id: summary.id });
+      const afterFork = records.filter((record) => record.event === 'session_started');
+      expect(afterFork).toHaveLength(2);
+      expect(afterFork[1]).toMatchObject({
+        properties: { sessionId: forked.id, resumed: false, source: 'fork' },
+      });
+      await client.closeSession({ sessionId: forked.id });
+      await client.resumeSession({ id: forked.id });
       await client.closeSession({ sessionId: summary.id });
       await client.resumeSession({ id: summary.id });
       const afterResume = records.filter((record) => record.event === 'session_started');
-      expect(afterResume).toHaveLength(2);
-      expect(afterResume[1]).toMatchObject({ properties: { resumed: true } });
+      expect(afterResume).toHaveLength(4);
+      expect(afterResume[2]).toMatchObject({
+        properties: { sessionId: forked.id, resumed: true, source: 'resume' },
+      });
+      expect(afterResume[3]).toMatchObject({
+        properties: { sessionId: summary.id, resumed: true, source: 'resume' },
+      });
     } finally {
       await client.close();
     }
@@ -5840,10 +5918,6 @@ describe('KimiHarness worktrees', () => {
     });
     return { harness, homeDir, repo };
   }
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
 
   it('registers every worktree engine error code in the SDK', () => {
     for (const code of Object.values(WorktreeErrors.codes)) {
@@ -6121,7 +6195,6 @@ describe('KimiHarness worktrees', () => {
       await expect(readdir(created.worktree.path)).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
       await remover.close();
-      vi.unstubAllEnvs();
     }
   });
 });

@@ -1,5 +1,5 @@
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
-import { createServer, type Server } from 'node:net';
+import { connect, createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
@@ -34,8 +34,10 @@ import { authedFetch } from './helpers/auth';
 describe('server-v2 boot', () => {
   let server: RunningServer | undefined;
   let home: string | undefined;
+  const clients: Socket[] = [];
 
   afterEach(async () => {
+    for (const client of clients.splice(0)) client.destroy();
     if (server !== undefined) {
       await server.close();
       server = undefined;
@@ -261,6 +263,163 @@ describe('server-v2 boot', () => {
     }
     await closing;
     expect(events).toEqual(['dispose started', 'dispose finished', 'close resolved']);
+  });
+
+  it('closes a connection on which the client has sent no request and finishes closing without waiting for the client', async () => {
+    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-unused-connection-close-'));
+    server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+    });
+    const accepted = new Promise<void>((resolve) => {
+      server!.app.server.once('connection', () => resolve());
+    });
+    const client = connect(server.port, '127.0.0.1');
+    clients.push(client);
+    const disconnected = new Promise<boolean>((resolve) => {
+      client.once('close', resolve);
+    });
+    await accepted;
+
+    await server.close();
+    server = undefined;
+
+    expect(await disconnected).toBe(false);
+  });
+
+  it('answers a request that was in flight when closing began, closes its connection and finishes closing', async () => {
+    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-in-flight-close-'));
+    let requestArrived!: () => void;
+    const arrived = new Promise<void>((resolve) => {
+      requestArrived = resolve;
+    });
+    let releaseRequest!: () => void;
+    const released = new Promise<void>((resolve) => {
+      releaseRequest = resolve;
+    });
+    let holdNextRequest = false;
+    server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+      authTokenService: {
+        _serviceBrand: undefined,
+        getToken: () => 'in-flight-token',
+        isValid: async (candidate) => {
+          if (holdNextRequest) {
+            holdNextRequest = false;
+            requestArrived();
+            await released;
+          }
+          return candidate === 'in-flight-token';
+        },
+      },
+    });
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/api/v1/ws`, {
+      headers: { authorization: 'Bearer in-flight-token' },
+    });
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', reject);
+    });
+    const closingBegan = new Promise<void>((resolve) => {
+      ws.once('close', () => resolve());
+    });
+    holdNextRequest = true;
+    const client = connect(server.port, '127.0.0.1');
+    clients.push(client);
+    client.setEncoding('utf8');
+    let response = '';
+    client.on('data', (chunk: string) => {
+      response += chunk;
+    });
+    const disconnected = new Promise<boolean>((resolve) => {
+      client.once('close', (hadError) => resolve(hadError));
+    });
+    client.write(
+      `GET /api/v1/meta HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nAuthorization: Bearer in-flight-token\r\n\r\n`,
+    );
+    await arrived;
+
+    const closing = server.close();
+    server = undefined;
+    await closingBegan;
+    releaseRequest();
+    await closing;
+
+    expect(await disconnected).toBe(false);
+    expect(response).toMatch(/^HTTP\/1\.1 200 /);
+  });
+
+  it('answers every request pipelined on a connection before closing began, then closes the connection', async () => {
+    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-pipelined-close-'));
+    let heldRequests = 0;
+    let bothArrived!: () => void;
+    const arrived = new Promise<void>((resolve) => {
+      bothArrived = resolve;
+    });
+    let releaseRequests!: () => void;
+    const released = new Promise<void>((resolve) => {
+      releaseRequests = resolve;
+    });
+    let holdRequests = false;
+    server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+      authTokenService: {
+        _serviceBrand: undefined,
+        getToken: () => 'pipelined-token',
+        isValid: async (candidate) => {
+          if (holdRequests) {
+            heldRequests += 1;
+            if (heldRequests === 2) bothArrived();
+            await released;
+          }
+          return candidate === 'pipelined-token';
+        },
+      },
+    });
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/api/v1/ws`, {
+      headers: { authorization: 'Bearer pipelined-token' },
+    });
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', reject);
+    });
+    const closingBegan = new Promise<void>((resolve) => {
+      ws.once('close', () => resolve());
+    });
+    holdRequests = true;
+    const client = connect(server.port, '127.0.0.1');
+    clients.push(client);
+    client.setEncoding('utf8');
+    let responses = '';
+    client.on('data', (chunk: string) => {
+      responses += chunk;
+    });
+    const disconnected = new Promise<boolean>((resolve) => {
+      client.once('close', resolve);
+    });
+    const request = `GET /api/v1/meta HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nAuthorization: Bearer pipelined-token\r\n\r\n`;
+    client.write(request + request);
+    await arrived;
+
+    const closing = server.close();
+    server = undefined;
+    await closingBegan;
+    releaseRequests();
+    await closing;
+
+    expect(await disconnected).toBe(false);
+    expect(responses.match(/HTTP\/1\.1 200 /g)).toHaveLength(2);
   });
 
   it('disconnects open WebSocket clients and finishes closing without waiting for them to leave', async () => {

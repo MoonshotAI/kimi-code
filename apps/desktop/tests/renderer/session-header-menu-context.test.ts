@@ -32,7 +32,7 @@ const renderer = createRenderer<HostNode, HostNode>({
   parentNode: (node) => node.parent ?? null, nextSibling: () => null,
   setScopeId: () => {},
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { vi.clearAllMocks(); });
 
 
 it('rejects old session menu actions after switching and reopening another context', async () => {

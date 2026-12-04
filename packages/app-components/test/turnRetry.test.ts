@@ -25,7 +25,6 @@ vi.mock('@moonshot-ai/app-composer/transcript', async () => {
     }),
     copyComposerSnapshot: vi.fn(),
     copyTextWithFlavor: vi.fn(),
-    isBubbleInternalScroll: () => false,
   };
 });
 
@@ -125,7 +124,6 @@ afterEach(() => {
   mountedProps = null;
   host.remove();
   vi.useRealTimers();
-  vi.unstubAllGlobals();
 });
 
 describe('ChatPane retry indicator', () => {

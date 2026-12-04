@@ -8,7 +8,6 @@ import type { Model } from '#/provider-catalog/model/catalog';
 import {
   getProviderDefinition,
   getProviderDefinitions,
-  hasProviderDefinition,
   registerProviderDefinition,
   resolveProviderEndpoint,
 } from '#/provider-catalog/provider/provider-definition';
@@ -303,15 +302,11 @@ describe('ProviderCatalogService routes', () => {
         failures.push(error);
       }
     };
-    try {
-      await generate();
-      await generate({ betaApi: true });
-      expect(failures).toEqual([]);
-      expect(urls.map((url) => new URL(url).searchParams.get('beta'))).toEqual([null, 'true']);
-      expect(terminal).toEqual(['llm.ended', 'llm.ended']);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    await generate();
+    await generate({ betaApi: true });
+    expect(failures).toEqual([]);
+    expect(urls.map((url) => new URL(url).searchParams.get('beta'))).toEqual([null, 'true']);
+    expect(terminal).toEqual(['llm.ended', 'llm.ended']);
   });
 
   it('carries thinking metadata and model limits onto the resolved LlmModel', () => {
@@ -399,8 +394,6 @@ describe('kimi provider definitions', () => {
   it('answers id-level queries and reports unregistered pairs', () => {
     expect(getProviderDefinition('kimi')?.baseProtocol).toBe('openai');
     expect(getProviderDefinitions('kimi')).toHaveLength(3);
-    expect(hasProviderDefinition('kimi')).toBe(true);
-    expect(hasProviderDefinition('no-such-vendor')).toBe(false);
     expect(getProviderDefinition('kimi', 'google-genai')).toBeUndefined();
   });
 

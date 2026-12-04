@@ -15,6 +15,7 @@ import { CoreLoopEvent, lastUserMessage, onCoreLoopEvent } from '#/agent/loop/co
 import { LoopJournal, restoreLoopJournal } from '#/agent/loop/journal';
 import { IConfigService } from '#/app/config/config';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
+import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -129,83 +130,79 @@ describe('core LoopService integration', () => {
       .register(deferredTool, { source: 'mcp', disclosure: 'deferred' });
     await ctx.restorePersisted();
     const loop = ctx.get(IAgentLoopService);
-    try {
-      const assistant = (content: ContentPart[], id: string, name: string): Message => ({
-        role: 'assistant',
-        content,
-        toolCalls: [{ type: 'function', id, name, arguments: '{}' }],
-        attributes: { usage: emptyUsage() },
-      });
-      loop.replaceHistory([
-        { role: 'user', content: [{ type: 'text', text: 'run it' }] },
-        assistant([{ type: 'text', text: 'Running.' }, { type: 'text', text: ' ' }], 'call_bash', 'Bash'),
-        { role: 'user', content: [{ type: 'text', text: 'sent while the tool ran' }] },
-        {
-          role: 'tool',
-          toolCallId: 'call_bash',
-          content: [{ type: 'text', text: 'ok' }],
-          attributes: { durationMs: 1500, note: 'Output truncated.' },
-        },
-        assistant([{ type: 'text', text: 'Reading.' }], 'call_read', 'Read'),
-        {
-          role: 'tool',
-          toolCallId: 'call_read',
-          content: [{ type: 'text', text: 'missing file' }],
-          attributes: { isError: true },
-        },
-        assistant([{ type: 'text', text: 'Looking.' }], 'call_media', 'ReadMediaFile'),
-        { role: 'tool', toolCallId: 'call_media', content: [{ type: 'text', text: '<image path="/tmp/shot.png"></image>' }] },
-        assistant([{ type: 'text', text: 'Trying again.' }], 'call_lost', 'Bash'),
-        { role: 'user', content: [{ type: 'text', text: 'continue' }] },
-      ], 'fork');
-      const preview = loop.previewRequestContent();
-
-      expect(preview.systemPrompt).toBe(loop.getSystemPrompt());
-      expect(preview.tools).toBe(loop.baselineTools());
-      expect(preview.tools.find((tool) => tool.name === 'DeferredPreview')?.deferred).toBe(true);
-      expect(preview.tools.some((tool) => tool.name === 'ReadMediaFile')).toBe(true);
-      expect(preview.messages[0]).toMatchObject({
-        role: 'user',
-        content: [{ type: 'text', text: 'run it' }],
-      });
-      const previewBash = preview.messages[1];
-      expect(previewBash?.role === 'assistant' ? previewBash.toolCalls.map((call) => call.id) : []).toEqual([
-        'call_bash',
-      ]);
-      expect(preview.messages[3]).toMatchObject({
+    const assistant = (content: ContentPart[], id: string, name: string): Message => ({
+      role: 'assistant',
+      content,
+      toolCalls: [{ type: 'function', id, name, arguments: '{}' }],
+      attributes: { usage: emptyUsage() },
+    });
+    loop.replaceHistory([
+      { role: 'user', content: [{ type: 'text', text: 'run it' }] },
+      assistant([{ type: 'text', text: 'Running.' }, { type: 'text', text: ' ' }], 'call_bash', 'Bash'),
+      { role: 'user', content: [{ type: 'text', text: 'sent while the tool ran' }] },
+      {
         role: 'tool',
         toolCallId: 'call_bash',
+        content: [{ type: 'text', text: 'ok' }],
         attributes: { durationMs: 1500, note: 'Output truncated.' },
-      });
-      expect(preview.messages[8]).toBe(loop.rawHistory()[8]);
-      const replacedOpen = loop.history()[8];
-      expect(replacedOpen?.role === 'assistant' ? replacedOpen.toolCalls.map((call: ToolCall) => call.id) : []).toEqual([
-        'call_lost',
-      ]);
+      },
+      assistant([{ type: 'text', text: 'Reading.' }], 'call_read', 'Read'),
+      {
+        role: 'tool',
+        toolCallId: 'call_read',
+        content: [{ type: 'text', text: 'missing file' }],
+        attributes: { isError: true },
+      },
+      assistant([{ type: 'text', text: 'Looking.' }], 'call_media', 'ReadMediaFile'),
+      { role: 'tool', toolCallId: 'call_media', content: [{ type: 'text', text: '<image path="/tmp/shot.png"></image>' }] },
+      assistant([{ type: 'text', text: 'Trying again.' }], 'call_lost', 'Bash'),
+      { role: 'user', content: [{ type: 'text', text: 'continue' }] },
+    ], 'fork');
+    const preview = loop.previewRequestContent();
 
-      ctx.mockNextResponse({ type: 'text', text: 'done' });
-      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'next' }] });
-      await ctx.untilTurnEnd();
+    expect(preview.systemPrompt).toBe(loop.getSystemPrompt());
+    expect(preview.tools).toBe(loop.baselineTools());
+    expect(preview.tools.find((tool) => tool.name === 'DeferredPreview')?.deferred).toBe(true);
+    expect(preview.tools.some((tool) => tool.name === 'ReadMediaFile')).toBe(true);
+    expect(preview.messages[0]).toMatchObject({
+      role: 'user',
+      content: [{ type: 'text', text: 'run it' }],
+    });
+    const previewBash = preview.messages[1];
+    expect(previewBash?.role === 'assistant' ? previewBash.toolCalls.map((call) => call.id) : []).toEqual([
+      'call_bash',
+    ]);
+    expect(preview.messages[3]).toMatchObject({
+      role: 'tool',
+      toolCallId: 'call_bash',
+      attributes: { durationMs: 1500, note: 'Output truncated.' },
+    });
+    expect(preview.messages[8]).toBe(loop.rawHistory()[8]);
+    const replacedOpen = loop.history()[8];
+    expect(replacedOpen?.role === 'assistant' ? replacedOpen.toolCalls.map((call: ToolCall) => call.id) : []).toEqual([
+      'call_lost',
+    ]);
 
-      const sent = ctx.llmCalls.at(-1)!;
-      const sentOpen = sent.history[8];
-      expect(sentOpen?.role === 'assistant' ? sentOpen.toolCalls : []).toEqual([]);
-      const rawOpen = loop.rawHistory()[8];
-      expect(rawOpen?.role === 'assistant' ? rawOpen.toolCalls.map((call) => call.id) : []).toEqual([
-        'call_lost',
-      ]);
-      const sentToolNames = sent.tools.map((tool) => tool.name);
-      expect(sentToolNames).not.toContain('DeferredPreview');
-      expect(sentToolNames).not.toContain('ReadMediaFile');
-      expect(sent.history[0]?.content).toContainEqual({
-        type: 'text',
-        text: expect.stringContaining('<tools_added>\nDeferredPreview\n</tools_added>'),
-        meta: { kind: 'tool_lifecycle', added: ['DeferredPreview'], removed: [] },
-      });
-      expect(sent.history.length).toBeGreaterThan(preview.messages.length);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'next' }] });
+    await ctx.untilTurnEnd();
+
+    const sent = ctx.llmCalls.at(-1)!;
+    const sentOpen = sent.history[8];
+    expect(sentOpen?.role === 'assistant' ? sentOpen.toolCalls : []).toEqual([]);
+    const rawOpen = loop.rawHistory()[8];
+    expect(rawOpen?.role === 'assistant' ? rawOpen.toolCalls.map((call) => call.id) : []).toEqual([
+      'call_lost',
+    ]);
+    const sentToolNames = sent.tools.map((tool) => tool.name);
+    expect(sentToolNames).not.toContain('DeferredPreview');
+    expect(sentToolNames).not.toContain('ReadMediaFile');
+    expect(sent.history[0]?.content).toContainEqual({
+      type: 'text',
+      text: expect.stringContaining('<tools_added>\nDeferredPreview\n</tools_added>'),
+      meta: { kind: 'tool_lifecycle', added: ['DeferredPreview'], removed: [] },
+    });
+    expect(sent.history.length).toBeGreaterThan(preview.messages.length);
   });
 
   it('executes a tool batch and continues with a second core step', async () => {
@@ -684,7 +681,7 @@ describe('core LoopService integration', () => {
 
   it('holds admissions during quiescence and drains them on release', async () => {
     const loop = ctx.get(IAgentLoopService);
-    const lease = loop.tryAcquireQuiescence();
+    const lease = loop.loop.tryAcquireHold('quiescence');
     expect(lease).toBeDefined();
     const held = submitPromptTurn(loop, {
       role: 'user',
@@ -826,7 +823,7 @@ describe('core LoopService integration', () => {
     await subject.restorePersisted();
     try {
       const loop = subject.get(IAgentLoopService);
-      const lease = loop.tryAcquireQuiescence();
+      const lease = loop.loop.tryAcquireHold('quiescence');
       const parked = loop.submit({
         role: 'user',
         content: [{ type: 'text', text: 'parked' }],
@@ -2352,6 +2349,349 @@ testkitTest(
     } finally {
       gate.dispose();
     }
+  },
+);
+testkitTest(
+  'keeps parked reminders passive on an unstarted held loop until the first prompt',
+  async ({ agent, model }) => {
+    const loop = agent.get(IAgentLoopService);
+    loop.remind({ role: 'user', content: [{ type: 'text', text: '<system-reminder>unstarted-note</system-reminder>' }] });
+    expect(loop.snapshot().state).toBe('idle');
+    expect(loop.snapshot().hasPendingRequests).toBe(false);
+    const hold = loop.loop.tryAcquireHold('quiescence');
+    expect(hold).toBeDefined();
+    hold!.dispose();
+    expect(loop.rawHistory()).toHaveLength(0);
+
+    await agent.restorePersisted();
+    model.script(say('first answer'));
+    loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'first question' }],
+      attributes: { promptId: 'p_first', origin: { kind: 'user' } },
+    });
+    await expect(loop.waitPrompt('p_first', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    await loop.settled();
+    expect(model.requests('main')).toHaveLength(1);
+    expect(model.requests('main')[0]!.texts('user').join('\n')).toContain('unstarted-note');
+    await agent.expectResumeMatches();
+  },
+);
+
+testkitTest(
+  'allows continueTurn after cancellation with a parked reminder and delivers it on the continued turn',
+  async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const loop = agent.get(IAgentLoopService);
+    model.script(held('cancel-stream', say(['partial ', 'tail']), 1), say('resumed after cancel'));
+    loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'stream until cancelled' }],
+      attributes: { promptId: 'p_cancel', origin: { kind: 'user' } },
+    });
+    await model.hold('cancel-stream').reached();
+    expect(loop.cancel()).toBe(true);
+    await expect(loop.waitPrompt('p_cancel', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+    model.hold('cancel-stream').release();
+
+    loop.remind({ role: 'user', content: [{ type: 'text', text: '<system-reminder>after-cancel-note</system-reminder>' }] });
+    expect(loop.snapshot().hasPendingRequests).toBe(false);
+    const hold = loop.loop.tryAcquireHold('quiescence');
+    expect(hold).toBeDefined();
+    hold!.dispose();
+    expect(() => loop.continueTurn()).not.toThrow();
+    await loop.settled();
+    expect(model.requests('main')).toHaveLength(2);
+    expect(model.requests('main')[1]!.texts('user').join('\n')).toContain('after-cancel-note');
+    await agent.expectResumeMatches();
+  },
+);
+
+testkitTest(
+  'grants quiescence after a gate-blocked prompt with a parked reminder and delivers it on the next prompt',
+  async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const loop = agent.get(IAgentLoopService);
+    const gate = loop.hooks.onBeforeSubmitPrompt.register('block-gate', async (hookCtx, next) => {
+      if (hookCtx.promptMessage.content.some((part) => part.type === 'text' && part.text.includes('BLOCK_ME'))) {
+        hookCtx.block = true;
+        return;
+      }
+      await next();
+    });
+    try {
+      loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'BLOCK_ME' }],
+        attributes: { promptId: 'p_blocked', origin: { kind: 'user' } },
+      });
+      await expect(loop.waitPrompt('p_blocked', 'settled')).resolves.toMatchObject({ state: 'blocked' });
+      await loop.settled();
+      expect(model.requests('main')).toHaveLength(0);
+
+      loop.remind({ role: 'user', content: [{ type: 'text', text: '<system-reminder>after-block-note</system-reminder>' }] });
+      expect(loop.snapshot().hasPendingRequests).toBe(false);
+      const hold = loop.loop.tryAcquireHold('quiescence');
+      expect(hold).toBeDefined();
+      hold!.dispose();
+
+      model.script(say('after gate'));
+      loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'normal question' }],
+        attributes: { promptId: 'p_after', origin: { kind: 'user' } },
+      });
+      await expect(loop.waitPrompt('p_after', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      expect(model.requests('main')).toHaveLength(1);
+      expect(model.requests('main')[0]!.texts('user').join('\n')).toContain('after-block-note');
+      await agent.expectResumeMatches();
+    } finally {
+      gate.dispose();
+    }
+  },
+);
+
+testkitTest(
+  'rejects quiescence while a normal or notify trigger is parked on a held idle loop',
+  async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const loop = agent.get(IAgentLoopService);
+    await loop.start();
+    model.script(say('queued reply'), say('after parked notify'));
+
+    const hold = loop.loop.tryAcquireHold('quiescence');
+    expect(hold).toBeDefined();
+    loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'queued while held' }],
+      attributes: { promptId: 'p_held', origin: { kind: 'user' } },
+    });
+    expect(loop.snapshot().state).toBe('idle');
+    expect(loop.snapshot().hasPendingRequests).toBe(true);
+    expect(loop.loop.tryAcquireHold('quiescence')).toBeUndefined();
+    hold!.dispose();
+    await expect(loop.waitPrompt('p_held', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    expect(model.requests('main')).toHaveLength(1);
+
+    loop.loop.recordNotification({
+      role: 'user',
+      content: [{ type: 'text', text: 'parked notify trigger' }],
+      attributes: { promptId: 'n_parked' },
+    });
+    await loop.loop.waitForIdle();
+    expect(loop.loop.state.held).toBe(true);
+    expect(loop.snapshot().hasPendingRequests).toBe(true);
+    expect(loop.loop.tryAcquireHold('quiescence')).toBeUndefined();
+
+    loop.notify({
+      role: 'user',
+      content: [{ type: 'text', text: 'wake after parked notify' }],
+      attributes: { promptId: 'n_wake' },
+    });
+    await expect(loop.waitPrompt('n_wake', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    await loop.settled();
+    expect(model.requests('main')).toHaveLength(2);
+    await agent.expectResumeMatches();
+  },
+);
+
+testkitTest(
+  'persists non-held reminders to wire before settled resolves',
+  async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const loop = agent.get(IAgentLoopService);
+    model.script(say('turn one'), say('turn two'));
+    loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'first turn' }],
+      attributes: { promptId: 'p_one', origin: { kind: 'user' } },
+    });
+    await expect(loop.waitPrompt('p_one', 'settled')).resolves.toMatchObject({ state: 'completed' });
+
+    loop.remind({ role: 'user', content: [{ type: 'text', text: '<system-reminder>unheld-flush-note</system-reminder>' }] });
+    await loop.settled();
+    expect(JSON.stringify(loop.rawHistory())).toContain('unheld-flush-note');
+    const wireBeforeNext = await agent.persistedWireRecords();
+    expect(wireBeforeNext.some((record) =>
+      record.type === 'context.append_message' && JSON.stringify(record).includes('unheld-flush-note')
+    )).toBe(true);
+
+    loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'second turn' }],
+      attributes: { promptId: 'p_two', origin: { kind: 'user' } },
+    });
+    await expect(loop.waitPrompt('p_two', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    expect(model.requests('main')[1]!.texts('user').join('\n')).toContain('unheld-flush-note');
+    await agent.expectResumeMatches();
+  },
+);
+
+testkitTest(
+  'publishes streaming and committed turn.ended events while wire appends are held, then persists in order on release',
+  async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const loop = agent.get(IAgentLoopService);
+    const wire = agent.get(IWireService);
+    const bus = agent.get(IEventBus);
+
+    const published: string[] = [];
+    let notifyTurnEnded: (() => void) | undefined;
+    const committedTurnEnded = new Promise<void>((resolve) => {
+      notifyTurnEnded = resolve;
+    });
+    bus.subscribe(CoreLoopEvent, (envelope) => {
+      published.push(envelope.event.type);
+      if (envelope.event.type === 'turn.ended') notifyTurnEnded?.();
+    });
+
+    const heldWrites: Array<() => void> = [];
+    const originalAppendRecord = wire.appendRecord.bind(wire);
+    let gating = true;
+    wire.appendRecord = (record, dehydrate) => {
+      if (!gating) {
+        originalAppendRecord(record, dehydrate);
+        return;
+      }
+      heldWrites.push(() => originalAppendRecord(record, dehydrate));
+    };
+
+    try {
+      model.script(withUsage({ input: 48, output: 10 }, say(['immediate ', 'passthrough reply'])));
+      loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'check passthrough under held wire' }],
+        attributes: { promptId: 'p_delay', origin: { kind: 'user' } },
+      });
+      await committedTurnEnded;
+
+      expect(published).toContain('llm.delta.part');
+      expect(published.filter((type) => type === 'turn.ended')).toHaveLength(1);
+      expect(published.indexOf('llm.delta.part')).toBeLessThan(published.indexOf('turn.ended'));
+      expect(heldWrites.length).toBeGreaterThan(0);
+      const persistedDuringHold = await agent.persistedWireRecords();
+      expect(persistedDuringHold.some((record) => record.type === 'turn.ended')).toBe(false);
+    } finally {
+      gating = false;
+      wire.appendRecord = originalAppendRecord;
+      for (const write of heldWrites.splice(0)) write();
+    }
+
+    await expect(loop.waitPrompt('p_delay', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    await loop.settled();
+    await agent.wire.flush();
+    const persisted = await agent.persistedWireRecords();
+    const types = persisted.map((record) => record.type);
+    expect(types).toContain('turn.ended');
+    expect(types.indexOf('turn.ended')).toBeLessThan(types.indexOf('prompt.completed'));
+    expect(published.filter((type) => type === 'turn.ended')).toHaveLength(1);
+    await agent.expectResumeMatches();
+  },
+);
+
+testkitTest(
+  'quiesceAndClose cancels queued and active turns and converges hung turns without negative timeouts',
+  async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const loop = agent.get(IAgentLoopService);
+    const bus = agent.get(IEventBus);
+    const aborted: string[] = [];
+    bus.subscribe(PromptAborted, (event) => aborted.push(event.promptId));
+    const delays: number[] = [];
+    const originalSetTimeout = globalThis.setTimeout;
+    const timerSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: (...args: never[]) => void, timeout?: number, ...args: never[]) => {
+      if (typeof timeout === 'number') delays.push(timeout);
+      return originalSetTimeout(handler, timeout, ...args);
+    }) as unknown as typeof setTimeout);
+    try {
+      model.script(held('close-active', say('partial')));
+      loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'active' }],
+        attributes: { promptId: 'p_active', origin: { kind: 'user' } },
+      });
+      await model.hold('close-active').reached();
+      loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'queued' }],
+        attributes: { promptId: 'p_queued', origin: { kind: 'user' } },
+      });
+      await loop.quiesceAndClose({ reason: abortError('Agent removed'), timeoutMs: 1_000 });
+      await expect(loop.waitPrompt('p_active', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      await expect(loop.waitPrompt('p_queued', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      expect(aborted).toEqual(['p_queued', 'p_active']);
+      expect(await agent.persistedWireRecords()).toContainEqual(
+        expect.objectContaining({ type: 'turn.cancel', target: 'active', turnId: 0 }),
+      );
+      expect(() => loop.submit({ role: 'user', content: [{ type: 'text', text: 'late' }] })).toThrow();
+      expect(delays.every((delay) => delay >= 0)).toBe(true);
+      model.hold('close-active').release();
+
+      const hung = createTestAgent();
+      try {
+        await hung.restorePersisted();
+        const hungLoop = hung.get(IAgentLoopService);
+        hungLoop.hooks.onWillBeginStep.register('hang-forever', () => new Promise(() => {}));
+        hungLoop.submit({
+          role: 'user',
+          content: [{ type: 'text', text: 'hung' }],
+          attributes: { promptId: 'p_hung', origin: { kind: 'user' } },
+        });
+        await vi.waitFor(() => {
+          expect(hungLoop.snapshot().state).toBe('running');
+        });
+        const started = Date.now();
+        await hungLoop.quiesceAndClose({ reason: abortError('Agent removed'), timeoutMs: 20 });
+        expect(Date.now() - started).toBeLessThan(1_500);
+        expect(delays.every((delay) => delay >= 0)).toBe(true);
+      } finally {
+        await hung.dispose();
+      }
+    } finally {
+      timerSpy.mockRestore();
+    }
+  },
+);
+
+testkitTest(
+  'allows a second undo after a parked reminder and flushes reminders into manual compaction',
+  async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const loop = agent.get(IAgentLoopService);
+    const undo = agent.get(IAgentConversationUndoService);
+    model.script(say('answer one'), say('answer two'), say('answer three'));
+    model.lane('compaction').script(say('compaction summary'));
+    const ask = async (promptId: string, text: string) => {
+      loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text }],
+        attributes: { promptId, origin: { kind: 'user' } },
+      });
+      await expect(loop.waitPrompt(promptId, 'settled')).resolves.toMatchObject({ state: 'completed' });
+    };
+    await ask('p_u1', 'question one');
+    await ask('p_u2', 'question two');
+    model.expectCacheBreak('first undo rewrites the history', { at: 'history' });
+    await undo.undo(1);
+
+    loop.remind({ role: 'user', content: [{ type: 'text', text: '<system-reminder>after-first-undo</system-reminder>' }] });
+    expect(loop.snapshot().hasPendingRequests).toBe(false);
+    await expect(undo.undo(1)).resolves.toBe(1);
+    expect(JSON.stringify(loop.history())).toContain('after-first-undo');
+
+    await ask('p_u3', 'question three');
+    expect(model.requests('main')[2]!.texts('user').join('\n')).toContain('after-first-undo');
+
+    loop.remind({ role: 'user', content: [{ type: 'text', text: '<system-reminder>before-compact</system-reminder>' }] });
+    const compaction = agent.get(IAgentFullCompactionService);
+    expect(compaction.begin({ source: 'manual' })).toBe(true);
+    await compaction.compacting?.promise;
+    await loop.settled();
+    expect(model.requests('compaction')).toHaveLength(1);
+    expect(model.requests('compaction')[0]!.texts('user').join('\n')).toContain('before-compact');
+    const records = await agent.persistedWireRecords();
+    expect(records.some((record) => record.type === 'context.apply_compaction')).toBe(true);
+    await agent.expectResumeMatches();
   },
 );
 

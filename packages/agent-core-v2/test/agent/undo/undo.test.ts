@@ -1,3 +1,4 @@
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { providerHttpError } from '../../harness/index';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { appendContext, compactContext } from '../contextMemory/stubs';
@@ -23,6 +24,7 @@ import { turnKey, type TurnPrompt } from '#/agent/loop/turnOps';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { planKey } from '#/features/plan/planOps';
 import { IAgentTaskService } from '#/agent/task/task';
+import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { installControlledTask, startControlledTaskInLoop } from '../task/stubs';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import { ContextUndone } from '#/agent/undo/undoService';
@@ -31,6 +33,8 @@ import { IEventBus } from '#/app/event/eventBus';
 import { ErrorCodes } from '#/errors';
 import { APIRequestTooLargeError, APIStatusError } from '#/provider-catalog/errors';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { ToolsUpdateStore } from '#/features/todo/todoOps';
 import type { TodoItem } from '#/features/todo/todoItem';
 import { IAgentTodoService } from '#/features/todo/todoService';
@@ -46,6 +50,7 @@ import {
   telemetryServices,
   InMemoryWireRecordPersistence,
   createMockProvider,
+  sessionService,
   type TestAgentOptions,
   type TestAgentContext,
 } from '../../harness';
@@ -914,17 +919,41 @@ describe('AgentConversationUndoService', () => {
     const taskA = controlledA.handler.taskId;
     const taskB = controlledB.handler.taskId;
     const taskC = controlledC.handler.taskId;
-    ctx.mockNextResponse({ type: 'text', text: 'completion ack' });
-    controlledA.resolve('a\n');
-    controlledB.resolve('b\n');
-    await tasks.wait(taskA, 1000);
-    await tasks.wait(taskB, 1000);
-    await vi.waitFor(() => {
-      const delivered = ctx.context.history().filter((message) => message.origin?.kind === 'task');
-      expect(delivered.map((message) => message.origin?.kind === 'task' ? message.origin.taskId : undefined).toSorted()).toEqual(
-        [taskA, taskB].toSorted(),
-      );
+
+    const taskOutputs = ctx.get(IAgentTaskOutputService);
+    const createCompletion = taskOutputs.createCompletion.bind(taskOutputs);
+    const pair = new Set([taskA, taskB]);
+    const prepared = new Set<string>();
+    let releasePair!: () => void;
+    const pairReady = new Promise<void>((resolve) => {
+      releasePair = resolve;
     });
+    const completionSpy = vi.spyOn(taskOutputs, 'createCompletion').mockImplementation(async (info, toolCallId, snapshot) => {
+      const message = await createCompletion(info, toolCallId, snapshot);
+      if (!pair.has(info.taskId)) return message;
+      prepared.add(info.taskId);
+      await pairReady;
+      return message;
+    });
+
+    ctx.mockNextResponse({ type: 'text', text: 'completion ack' });
+    try {
+      controlledA.resolve('a\n');
+      controlledB.resolve('b\n');
+      await tasks.wait(taskA, 1000);
+      await tasks.wait(taskB, 1000);
+      await vi.waitFor(() => {
+        expect(prepared.size).toBe(2);
+      });
+    } finally {
+      releasePair();
+      completionSpy.mockRestore();
+    }
+    await ctx.get(IAgentLoopService).settled();
+    const deliveredBeforeUndo = ctx.context.history().filter((message) => message.origin?.kind === 'task');
+    expect(deliveredBeforeUndo.map((message) => message.origin?.kind === 'task' ? message.origin.taskId : undefined).toSorted()).toEqual(
+      [taskA, taskB].toSorted(),
+    );
 
     ctx.mockNextResponse({ type: 'text', text: 'task C ack' });
     ctx.expectCacheBreak('undo rewrites the history', { at: 'history' });
@@ -1260,3 +1289,33 @@ function legacyWireFold(records: readonly WireRecord[]): {
     skippedUnknownTypes,
   };
 }
+
+describe('AgentLoopService disposing hold guard', () => {
+  it('rejects undo and manual compaction once loop close begins during startup', async () => {
+    const mcpReady = deferred();
+    const ctx = createTestAgent(
+      sessionService(ISessionMcpHandle, {
+        _serviceBrand: undefined,
+        ready: mcpReady.promise,
+        connectionManager: new McpConnectionManager(),
+        isBaselineServer: () => true,
+      }),
+    );
+    const loop = ctx.get(IAgentLoopService);
+    await ctx.restorePersisted();
+    ctx.appendTurnExchange('kept', 'answer');
+    const starting = loop.start();
+    const closing = loop.close();
+    try {
+      expect(() => loop.tryAcquireHold('quiescence')).toThrow(/disposed/i);
+      await expect(ctx.get(IAgentConversationUndoService).undo(1)).rejects.toThrow(/disposed/i);
+      expect(() => ctx.get(IAgentFullCompactionService).begin({ source: 'manual' })).toThrow(/disposed/i);
+      expect(ctx.llmCalls).toHaveLength(0);
+    } finally {
+      mcpReady.resolve();
+      await starting;
+      await closing;
+      await ctx.dispose();
+    }
+  });
+});

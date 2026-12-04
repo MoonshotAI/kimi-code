@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   JUMP_PILL_HIDE_DISTANCE,
   nestedScrollerTakesUpwardScroll,
@@ -77,8 +77,6 @@ describe('nestedScrollerTakesUpwardScroll', () => {
       overscrollBehaviorY: element.overscrollBehaviorY,
     }));
   };
-
-  afterEach(() => vi.unstubAllGlobals());
 
   it('lets the scroll reach the pane when nothing on the path scrolls', () => {
     stubDom();

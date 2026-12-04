@@ -65,7 +65,6 @@ beforeEach(() => {
 afterEach(() => {
   scrollbars.destroy();
   root.remove();
-  vi.unstubAllGlobals();
 });
 
 describe('table scroll edge fades', () => {

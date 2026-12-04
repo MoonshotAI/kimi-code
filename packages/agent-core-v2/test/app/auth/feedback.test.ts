@@ -63,8 +63,6 @@ describe('FeedbackService', () => {
   });
 
   afterEach(async () => {
-    vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
     await services.close();
     services.verify();
   });

@@ -23,6 +23,8 @@ import { LoopErrors } from './errors';
 import type { ToolCompletionFactory } from '@moonshot-ai/core/loop/tool/outcome';
 import type { ToolCallOutcome } from '@moonshot-ai/core/loop/contract/outcome';
 import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
+import type { LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from '@moonshot-ai/core/loop/contract/hold';
+import type { Loop } from '@moonshot-ai/core/loop/create-loop';
 export interface AgentActivityRetrySnapshot {
   readonly failedAttempt: number;
   readonly nextAttempt: number;
@@ -226,6 +228,11 @@ export interface PromptPayload {
   readonly rejectIfBusy?: boolean;
 }
 
+export interface PromptAdmission {
+  readonly cancellation?: unknown;
+  dispose(): void;
+}
+
 export interface PromptLaunchResult {
   readonly turn_id: number;
 }
@@ -277,6 +284,8 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   readonly _serviceBrand: undefined;
 
   readonly requester: FullLoopLlmRequester;
+
+  readonly loop: Loop;
 
   resolveMaxOutputTokens(maxOutputSize?: number): LlmRequestModel['maxOutputTokens'];
 
@@ -349,9 +358,11 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   close(): Promise<void>;
 
-  tryAcquireQuiescence(): IDisposable | undefined;
+  tryAcquireHold(kind: LoopHoldKind): LoopHold | undefined;
 
-  tryAcquireHistorySnapshot(): IDisposable | undefined;
+  beginPromptAdmission(promptId?: string): PromptAdmission;
+
+  quiesceAndClose(options?: QuiesceAndCloseOptions): Promise<void>;
 
   notifyClient(input: LoopNotifyMessage): Promise<SteerResult>;
   notify(input: LoopNotifyMessage): LoopSubmitResult;
