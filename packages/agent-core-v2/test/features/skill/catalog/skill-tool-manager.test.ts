@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
-import type { ToolCall } from '#human/message';
+import { call, reply, say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -16,6 +16,7 @@ import {
   createTestAgent,
   skillServices,
   telemetryServices,
+  useTestkitModel,
   wireRecordPersistenceServices,
   type TestAgentContext,
   type TestAgentOptions,
@@ -252,6 +253,8 @@ describe('SkillTool nested variants', () => {
 });
 
 describe('ToolManager SkillTool wire behavior', () => {
+  const model = useTestkitModel();
+  const repeatedLoadModel = useTestkitModel({ checkMessages: false });
   let ctx: TestAgentContext;
   let context: IAgentLoopService;
   let profile: IAgentLoopService;
@@ -263,6 +266,7 @@ describe('ToolManager SkillTool wire behavior', () => {
     skills.register(makeSkill('review'));
     persistence = new InMemoryWireRecordPersistence();
     ctx = createTestAgent(
+      { model: model() },
       options,
       skillServices(skills),
       wireRecordPersistenceServices(persistence),
@@ -285,14 +289,9 @@ describe('ToolManager SkillTool wire behavior', () => {
   });
 
   it('persists model-invoked inline skill reminders through agent wire', async () => {
-    const skillCall: ToolCall = {
-      type: 'function',
-      id: 'call_skill',
-      name: 'Skill',
-      arguments: '{"skill":"review"}',
-    };
-    ctx.mockNextResponse({ type: 'text', text: 'I will load the review skill.' }, skillCall);
-    ctx.mockNextResponse({ type: 'text', text: 'Review skill loaded.' });
+    const skillCall = call('Skill', { skill: 'review' }, { id: 'call_skill' });
+    model().script(reply(say('I will load the review skill.'), skillCall));
+    model().script(say('Review skill loaded.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Review this change' }] });
     await ctx.untilTurnEnd();
 
@@ -345,21 +344,11 @@ describe('ToolManager SkillTool wire behavior', () => {
       { ...makeSkill('child'), path: '/work/A/child/SKILL.md', dir: '/work/A/child', content: 'child from A', workspaceDir: '/work/A' },
       { ...makeSkill('child'), path: '/work/B/child/SKILL.md', dir: '/work/B/child', content: 'child from B', workspaceDir: '/work/B' },
     ], { replace: true });
-    const parentCall: ToolCall = {
-      type: 'function',
-      id: 'call_parent',
-      name: 'Skill',
-      arguments: '{"skill":"parent","path":"/work/B/parent/SKILL.md"}',
-    };
-    const childCall: ToolCall = {
-      type: 'function',
-      id: 'call_child',
-      name: 'Skill',
-      arguments: '{"skill":"child"}',
-    };
-    ctx.mockNextResponse({ type: 'text', text: 'Load parent from B.' }, parentCall);
-    ctx.mockNextResponse({ type: 'text', text: 'Load its child.' }, childCall);
-    ctx.mockNextResponse({ type: 'text', text: 'Done.' });
+    const parentCall = call('Skill', { skill: 'parent', path: '/work/B/parent/SKILL.md' }, { id: 'call_parent' });
+    const childCall = call('Skill', { skill: 'child' }, { id: 'call_child' });
+    model().script(reply(say('Load parent from B.'), parentCall));
+    model().script(reply(say('Load its child.'), childCall));
+    model().script(say('Done.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Use the parent skill' }] });
     await ctx.untilTurnEnd();
 
@@ -379,34 +368,14 @@ describe('ToolManager SkillTool wire behavior', () => {
       { ...makeSkill(name), path: `/work/A/${name}/SKILL.md`, dir: `/work/A/${name}`, content: `${name} from A`, workspaceDir: '/work/A' },
       { ...makeSkill(name), path: `/work/B/${name}/SKILL.md`, dir: `/work/B/${name}`, content: `${name} from B`, workspaceDir: '/work/B' },
     ]), { replace: true });
-    const parentCall: ToolCall = {
-      type: 'function',
-      id: 'call_depth_parent',
-      name: 'Skill',
-      arguments: '{"skill":"parent","path":"/work/B/parent/SKILL.md"}',
-    };
-    const firstCall: ToolCall = {
-      type: 'function',
-      id: 'call_depth_first',
-      name: 'Skill',
-      arguments: '{"skill":"first"}',
-    };
-    const secondCall: ToolCall = {
-      type: 'function',
-      id: 'call_depth_second',
-      name: 'Skill',
-      arguments: '{"skill":"second"}',
-    };
-    const thirdCall: ToolCall = {
-      type: 'function',
-      id: 'call_depth_third',
-      name: 'Skill',
-      arguments: '{"skill":"third"}',
-    };
-    ctx.mockNextResponse({ type: 'text', text: 'Load the parent.' }, parentCall);
-    ctx.mockNextResponse({ type: 'text', text: 'Load siblings.' }, firstCall, secondCall);
-    ctx.mockNextResponse({ type: 'text', text: 'Load the next child.' }, thirdCall);
-    ctx.mockNextResponse({ type: 'text', text: 'Done.' });
+    const parentCall = call('Skill', { skill: 'parent', path: '/work/B/parent/SKILL.md' }, { id: 'call_depth_parent' });
+    const firstCall = call('Skill', { skill: 'first' }, { id: 'call_depth_first' });
+    const secondCall = call('Skill', { skill: 'second' }, { id: 'call_depth_second' });
+    const thirdCall = call('Skill', { skill: 'third' }, { id: 'call_depth_third' });
+    model().script(reply(say('Load the parent.'), parentCall));
+    model().script(reply(say('Load siblings.'), firstCall, secondCall));
+    model().script(reply(say('Load the next child.'), thirdCall));
+    model().script(say('Done.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Use nested skills' }] });
     await ctx.untilTurnEnd();
 
@@ -427,14 +396,9 @@ describe('ToolManager SkillTool wire behavior', () => {
       { ...makeSkill('child'), path: '/work/A/child/SKILL.md', dir: '/work/A/child', content: 'child from A', workspaceDir: '/work/A' },
       { ...makeSkill('child'), path: '/work/B/child/SKILL.md', dir: '/work/B/child', content: 'child from B', workspaceDir: '/work/B' },
     ], { replace: true });
-    const childCall: ToolCall = {
-      type: 'function',
-      id: 'call_child',
-      name: 'Skill',
-      arguments: '{"skill":"child"}',
-    };
-    ctx.mockNextResponse({ type: 'text', text: 'Load its child.' }, childCall);
-    ctx.mockNextResponse({ type: 'text', text: 'Done.' });
+    const childCall = call('Skill', { skill: 'child' }, { id: 'call_child' });
+    model().script(reply(say('Load its child.'), childCall));
+    model().script(say('Done.'));
     await ctx.rpc.promptWithSkills({
       input: [{ type: 'text', text: 'Use the parent skill' }],
       skills: [{ name: 'parent', path: '/work/B/parent/SKILL.md' }],
@@ -457,20 +421,10 @@ describe('ToolManager SkillTool wire behavior', () => {
       { ...makeSkill('child'), path: '/work/A/child/SKILL.md', dir: '/work/A/child', content: 'child from A', workspaceDir: '/work/A' },
       { ...makeSkill('child'), path: '/work/B/child/SKILL.md', dir: '/work/B/child', content: 'child from B', workspaceDir: '/work/B' },
     ], { replace: true });
-    const parentCall: ToolCall = {
-      type: 'function',
-      id: 'call_batch_parent',
-      name: 'Skill',
-      arguments: '{"skill":"parent","path":"/work/B/parent/SKILL.md"}',
-    };
-    const childCall: ToolCall = {
-      type: 'function',
-      id: 'call_batch_child',
-      name: 'Skill',
-      arguments: '{"skill":"child"}',
-    };
-    ctx.mockNextResponse({ type: 'text', text: 'Load siblings.' }, parentCall, childCall);
-    ctx.mockNextResponse({ type: 'text', text: 'Done.' });
+    const parentCall = call('Skill', { skill: 'parent', path: '/work/B/parent/SKILL.md' }, { id: 'call_batch_parent' });
+    const childCall = call('Skill', { skill: 'child' }, { id: 'call_batch_child' });
+    model().script(reply(say('Load siblings.'), parentCall, childCall));
+    model().script(say('Done.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Use both skills' }] });
     await ctx.untilTurnEnd();
 
@@ -487,21 +441,11 @@ describe('ToolManager SkillTool wire behavior', () => {
     for (const name of names) {
       skills.register({ ...makeSkill(name), path: `/work/A/${name}/SKILL.md`, dir: `/work/A/${name}`, content: `${name} from A`, workspaceDir: '/work/A' });
     }
-    const calls: ToolCall[] = names.map((name) => ({
-      type: 'function',
-      id: `call_${name}`,
-      name: 'Skill',
-      arguments: JSON.stringify({ skill: name }),
-    }));
-    const nextCall: ToolCall = {
-      type: 'function',
-      id: 'call_next',
-      name: 'Skill',
-      arguments: '{"skill":"first"}',
-    };
-    ctx.mockNextResponse({ type: 'text', text: 'Load siblings.' }, ...calls);
-    ctx.mockNextResponse({ type: 'text', text: 'Load another sibling.' }, nextCall);
-    ctx.mockNextResponse({ type: 'text', text: 'Done.' });
+    const calls = names.map((name) => call('Skill', { skill: name }, { id: `call_${name}` }));
+    const nextCall = call('Skill', { skill: 'first' }, { id: 'call_next' });
+    model().script(reply(say('Load siblings.'), ...calls));
+    model().script(reply(say('Load another sibling.'), nextCall));
+    model().script(say('Done.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Use sibling skills' }] });
     await ctx.untilTurnEnd();
 
@@ -513,7 +457,7 @@ describe('ToolManager SkillTool wire behavior', () => {
   });
   it('clears the parent workspace after a cross-workspace root batch', async () => {
     await ctx.dispose();
-    setup({ scriptedModelChecks: { checkMessages: false } });
+    setup({ model: repeatedLoadModel() });
     skills.register({ ...makeSkill('child'), path: '/work/A/child/SKILL.md', dir: '/work/A/child', content: 'child from A', workspaceDir: '/work/A' });
     skills.registerVariants([
       { ...makeSkill('parent'), path: '/work/A/parent/SKILL.md', dir: '/work/A/parent', content: 'parent from A', workspaceDir: '/work/A' },
@@ -521,33 +465,13 @@ describe('ToolManager SkillTool wire behavior', () => {
       { ...makeSkill('child'), path: '/work/A/child/SKILL.md', dir: '/work/A/child', content: 'child from A', workspaceDir: '/work/A' },
       { ...makeSkill('child'), path: '/work/B/child/SKILL.md', dir: '/work/B/child', content: 'child from B', workspaceDir: '/work/B' },
     ], { replace: true });
-    const parentA: ToolCall = {
-      type: 'function',
-      id: 'call_parent_a',
-      name: 'Skill',
-      arguments: '{"skill":"parent","path":"/work/A/parent/SKILL.md"}',
-    };
-    const parentB: ToolCall = {
-      type: 'function',
-      id: 'call_parent_b',
-      name: 'Skill',
-      arguments: '{"skill":"parent","path":"/work/B/parent/SKILL.md"}',
-    };
-    const parentBAgain: ToolCall = {
-      type: 'function',
-      id: 'call_parent_b_again',
-      name: 'Skill',
-      arguments: '{"skill":"parent","path":"/work/B/parent/SKILL.md"}',
-    };
-    const childCall: ToolCall = {
-      type: 'function',
-      id: 'call_child_after_batch',
-      name: 'Skill',
-      arguments: '{"skill":"child"}',
-    };
-    ctx.mockNextResponse({ type: 'text', text: 'Load both parents.' }, parentA, parentB, parentBAgain);
-    ctx.mockNextResponse({ type: 'text', text: 'Load the child.' }, childCall);
-    ctx.mockNextResponse({ type: 'text', text: 'Done.' });
+    const parentA = call('Skill', { skill: 'parent', path: '/work/A/parent/SKILL.md' }, { id: 'call_parent_a' });
+    const parentB = call('Skill', { skill: 'parent', path: '/work/B/parent/SKILL.md' }, { id: 'call_parent_b' });
+    const parentBAgain = call('Skill', { skill: 'parent', path: '/work/B/parent/SKILL.md' }, { id: 'call_parent_b_again' });
+    const childCall = call('Skill', { skill: 'child' }, { id: 'call_child_after_batch' });
+    repeatedLoadModel().script(reply(say('Load both parents.'), parentA, parentB, parentBAgain));
+    repeatedLoadModel().script(reply(say('Load the child.'), childCall));
+    repeatedLoadModel().script(say('Done.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Use both parents' }] });
     await ctx.untilTurnEnd();
 
