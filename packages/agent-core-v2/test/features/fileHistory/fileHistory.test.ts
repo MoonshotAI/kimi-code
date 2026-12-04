@@ -767,9 +767,9 @@ describe('file history through real scripted turns', () => {
       expect(endOfTurn0?.entries[slashPathOf(file)]?.version).toBe(2);
       expect(startOfTurn1?.entries[slashPathOf(file)]).toBeUndefined();
 
-      expect((await service.contentAt(0, file))?.content).toBe('alpha\nbeta\n');
-      expect((await service.contentAt(0, file, 'end'))?.content).toBe('alpha\ndelta\n');
-      expect(await service.contentAt(1, file)).toBeUndefined();
+      expect((await service.contentAt(0, slashPathOf(file)))?.content).toBe('alpha\nbeta\n');
+      expect((await service.contentAt(0, slashPathOf(file), 'end'))?.content).toBe('alpha\ndelta\n');
+      expect(await service.contentAt(1, slashPathOf(file))).toBeUndefined();
 
       expect(await service.changes(0)).toEqual([
         { path: slashPathOf(file), status: 'modified', additions: 1, deletions: 1 },
@@ -884,8 +884,8 @@ describe('AgentFileHistoryService turn lifecycle (testkit engine)', () => {
         expect(await service.changes(2)).toEqual([
           { path: slashPathOf(created), status: 'added', additions: 1, deletions: 0 },
         ]);
-        expect((await service.contentAt(0, notes))?.content).toBe('alpha\nbeta\n');
-        expect((await service.contentAt(0, notes, 'end'))?.content).toBe('alpha\ngamma\n');
+        expect((await service.contentAt(0, slashPathOf(notes)))?.content).toBe('alpha\nbeta\n');
+        expect((await service.contentAt(0, slashPathOf(notes), 'end'))?.content).toBe('alpha\ngamma\n');
         expect(await service.turnRecorded(0)).toBe(true);
         expect(await service.turnRecorded(1)).toBe(false);
         expect(await service.turnRecorded(2)).toBe(true);
