@@ -1420,13 +1420,13 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   }
 }
 
-export async function startAcp({ home, reopen, variant, editorMcpServers }: SurfaceLaunch): Promise<SurfaceDriver<'acp'>> {
+export async function startAcp({ home, reopen, variant, editorMcpServers, kimiAccount }: SurfaceLaunch): Promise<SurfaceDriver<'acp'>> {
   const proc = TestProcess.start({
     label: 'kimi acp',
     command: kimiCliCommand(),
     args: ['acp'],
     cwd: home.workspace,
-    env: productEnv(home),
+    env: productEnv(home, kimiAccount),
     logDir: home.root,
     stdin: true,
     fetchStubs: offlineStubs(),

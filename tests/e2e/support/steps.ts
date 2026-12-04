@@ -115,6 +115,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   stopServer: () => '用户在终端里按 Ctrl+C 停掉 kimi web，页面开着不关',
   startServer: () => '用户在终端里用同一个端口重新启动 kimi web，页面不刷新，自己连回来',
   sendWithoutServer: (text) => `用户发送${quote(text)}，提示连不上服务，消息没有发出、文字回到输入框`,
+  signIn: () => '用户从账号菜单登录 Kimi 账号，在产品打开的授权页里同意',
+  sendFeedback: (text, options) => `用户用 /feedback 提交反馈${quote(text)}，${options?.conversation === true ? '勾选附上这段对话' : '不附对话'}`,
 };
 
 export const DISK_TITLES = {

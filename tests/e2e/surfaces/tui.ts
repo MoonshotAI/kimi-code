@@ -2884,7 +2884,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 }
 
-export async function startTui({ home, reopen, variant, workspaceTrust }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
+export async function startTui({ home, reopen, variant, workspaceTrust, kimiAccount }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
   const command = kimiCliCommand();
   if (!existsSync(command.entry)) {
     throw new Error(`The CLI entry ${command.entry} does not exist; build the CLI before running against its bundle.`);
@@ -2896,7 +2896,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust }: Surfac
   const args = [...preloads, command.entry, ...(reopen === undefined ? [] : ['--continue'])];
   const { spawn } = await loadNodePty();
   const size = reopen?.state.size ?? 'normal';
-  const env = productEnv(home, {
+  const env = productEnv(home, kimiAccount, {
     TERM: TERMINAL_NAME,
     TERM_PROGRAM: undefined,
     LC_TERMINAL: undefined,

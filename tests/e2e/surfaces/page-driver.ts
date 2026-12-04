@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, Frame, GoalAction, GoalState, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, ToolExpectation } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GoalAction, GoalState, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, ToolExpectation } from '../support/verbs';
 import { RendererSurface, type MenuPage } from './renderer';
 
 export const WELCOME_DIALOG = 'Welcome to Kimi Code';
@@ -299,6 +299,24 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   protected sendUnanswered(text: string): Promise<void> {
     return this.window().sendWithoutServer(text);
+  }
+
+  protected submitFeedback(text: string, options: FeedbackOptions): Promise<void> {
+    return this.window().sendFeedback(text, options);
+  }
+
+  protected async signInThroughTab(): Promise<void> {
+    const opened = this.context.waitForEvent('page', { timeout: TIMEOUTS.wait }).then(
+      (tab) => tab,
+      (cause: unknown) => (cause instanceof Error ? cause : new Error(String(cause))),
+    );
+    await this.window().startSignIn();
+    const tab = await opened;
+    if (tab instanceof Error) {
+      throw new Error(`signIn() chose to sign in, but the product opened no browser tab for the sign-in page: ${tab.message}\n${await this.window().describe()}`, { cause: tab });
+    }
+    await this.window().finishSignIn();
+    await tab.close();
   }
 
   protected watchReconnect(): () => boolean {

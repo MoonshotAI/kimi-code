@@ -90,6 +90,16 @@ const SERVER_STOPS_APART_ONLY_ON_THE_WEB = {
   acp: 'An ACP editor starts the agent over stdio; stopping the agent closes the connection the editor sends prompts over.',
   desktop: 'Desktop runs its server inside the app, so the server stops only when the app quits; restart() covers that.',
 };
+const SIGN_IN_OPENS_THE_SYSTEM_BROWSER = {
+  tui: 'The terminal UI opens the sign-in page with the system browser (open, xdg-open or Start-Process), outside anything the driver can see or answer.',
+  acp: 'An ACP editor signs in through the terminal login it starts for the agent, which also opens the system browser.',
+  desktop: 'Desktop opens the sign-in page with the system browser through shell.openExternal, which the driver cannot catch yet.',
+};
+const FEEDBACK_NEEDS_A_SIGN_IN = {
+  tui: 'The terminal UI sends /feedback only for a signed-in Kimi account, and it signs in through the system browser, which the driver cannot see or answer.',
+  acp: 'ACP has no request that sends feedback; an editor leaves feedback to the agent it starts.',
+  desktop: 'Desktop sends feedback only for a signed-in Kimi account, and it signs in through shell.openExternal, which the driver cannot catch yet.',
+};
 const PROVIDERS_IN_SETTINGS = {
   tui: 'The terminal UI adds a provider only from a catalog, its built-in list of known providers or an api.json registry; it has no form where the user types the address and the models of a provider.',
   acp: 'An ACP editor only picks among the models the agent offers; ACP has no request that adds or deletes a provider.',
@@ -173,6 +183,8 @@ export const VERBS = {
   stopServer: { on: ['web'], absentBecause: SERVER_STOPS_APART_ONLY_ON_THE_WEB, checksInterface: false },
   startServer: { on: ['web'], absentBecause: SERVER_STOPS_APART_ONLY_ON_THE_WEB, checksInterface: false },
   sendWithoutServer: { on: ['web'], absentBecause: SERVER_STOPS_APART_ONLY_ON_THE_WEB, checksInterface: true },
+  signIn: { on: ['web'], absentBecause: SIGN_IN_OPENS_THE_SYSTEM_BROWSER, checksInterface: false },
+  sendFeedback: { on: ['web'], absentBecause: FEEDBACK_NEEDS_A_SIGN_IN, checksInterface: true },
 } as const satisfies Readonly<Record<string, VerbSpec>>;
 
 export type Verb = keyof typeof VERBS;
@@ -451,6 +463,8 @@ interface VerbSignatures {
   stopServer(): Promise<void>;
   startServer(): Promise<void>;
   sendWithoutServer(text: string): Promise<void>;
+  signIn(): Promise<void>;
+  sendFeedback(text: string, options?: FeedbackOptions): Promise<void>;
 }
 
 export type Actions = { readonly [Name in Verb]: VerbSignatures[Name] };
@@ -507,9 +521,19 @@ export interface EditorMcpServer {
   readonly url: string;
 }
 
+export interface FeedbackOptions {
+  readonly conversation?: boolean;
+}
+
+export interface KimiAccount {
+  readonly baseUrl: string;
+  readonly oauthHost: string;
+}
+
 export interface SurfaceLaunch {
   readonly home: TestHome;
   readonly model: FakeModel;
+  readonly kimiAccount?: KimiAccount;
   readonly workspaceTrust?: 'trust' | 'exit';
   readonly reopen?: Reopen;
   readonly variant?: Variant;

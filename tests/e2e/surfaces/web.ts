@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import { kimiCliCommand, repoPath, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { chromium, test, type BrowserContext, type Page } from '@playwright/test';
 
-import { StartupFailure, type Diagnostic, type ReopenState, type SurfaceDriver, type SurfaceLaunch, type WindowSize } from '../support/verbs';
+import { StartupFailure, type Diagnostic, type FeedbackOptions, type KimiAccount, type ReopenState, type SurfaceDriver, type SurfaceLaunch, type WindowSize } from '../support/verbs';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 import { OFFLINE_NAMES, PageDriver, reasonOf, WELCOME_DIALOG } from './page-driver';
@@ -21,6 +21,7 @@ const VIEWPORTS: Readonly<Record<WindowSize, { readonly width: number; readonly 
 interface WebLaunch {
   readonly size: WindowSize;
   readonly home: TestHome;
+  readonly account: KimiAccount | undefined;
   readonly port: string;
   readonly launch: number;
   readonly lastPrompt: string | undefined;
@@ -31,13 +32,13 @@ interface ServerAddress {
   readonly port: string;
 }
 
-function startServerProcess(home: TestHome, port: string): Promise<TerminalProcess> {
+function startServerProcess(home: TestHome, account: KimiAccount | undefined, port: string): Promise<TerminalProcess> {
   return TerminalProcess.start({
     label: 'kimi web',
     command: kimiCliCommand(),
     args: ['web', '--port', port, '--no-open'],
     cwd: home.workspace,
-    env: productEnv(home, { FORCE_COLOR: '0' }),
+    env: productEnv(home, account, { FORCE_COLOR: '0' }),
     logDir: home.root,
     fetchStubs: offlineStubs(),
     ...SERVER_TERMINAL,
@@ -56,17 +57,19 @@ class WebDriver extends PageDriver {
   private readonly stoppedServers: TerminalProcess[] = [];
   private stopped = false;
   private readonly home: TestHome;
+  private readonly account: KimiAccount | undefined;
   private readonly port: string;
   private readonly reopening: boolean;
   private readonly lastPrompt: string | undefined;
   private open = true;
   private size: WindowSize;
 
-  constructor(server: TerminalProcess, context: BrowserContext, { size, home, port, launch, lastPrompt }: WebLaunch) {
+  constructor(server: TerminalProcess, context: BrowserContext, { size, home, account, port, launch, lastPrompt }: WebLaunch) {
     super(context, home.root, 'web', launch);
     this.size = size;
     this.server = server;
     this.home = home;
+    this.account = account;
     this.port = port;
     this.reopening = launch > 1;
     this.lastPrompt = lastPrompt;
@@ -87,7 +90,7 @@ class WebDriver extends PageDriver {
     if (!this.stopped) throw new Error(`startServer() found kimi web still running on port ${this.port}; stop it first with stopServer().\n${this.describe()}`);
     const reconnected = this.watchReconnect();
     this.stoppedServers.push(this.server);
-    this.server = await startServerProcess(this.home, this.port);
+    this.server = await startServerProcess(this.home, this.account, this.port);
     this.stopped = false;
     const { port } = await addressOf(this.server);
     if (port !== this.port) {
@@ -106,6 +109,14 @@ class WebDriver extends PageDriver {
 
   sendWithoutServer(text: string): Promise<void> {
     return this.sendUnanswered(text);
+  }
+
+  signIn(): Promise<void> {
+    return this.signInThroughTab();
+  }
+
+  sendFeedback(text: string, options: FeedbackOptions = {}): Promise<void> {
+    return this.submitFeedback(text, options);
   }
 
   reopenState(): ReopenState {
@@ -262,12 +273,12 @@ function launchPort(reopen: SurfaceLaunch['reopen'], ownPorts: PortRange): strin
   return String(ownPorts.low + ((Number(previous) - ownPorts.low + 1) % count));
 }
 
-export async function startWeb({ home, reopen }: SurfaceLaunch): Promise<SurfaceDriver<'web'>> {
+export async function startWeb({ home, reopen, kimiAccount }: SurfaceLaunch): Promise<SurfaceDriver<'web'>> {
   const assets = repoPath('apps', 'kimi-code', 'web-dist', 'index.html');
   if (!existsSync(assets)) throw new Error(`${assets} does not exist; build the web assets first with "pnpm sync:web".`);
   const ownPorts = workerWebPorts(test.info().parallelIndex);
   const wanted = reopen === undefined ? undefined : launchPort(reopen, ownPorts);
-  const server = await startServerProcess(home, wanted ?? String(ownPorts.low));
+  const server = await startServerProcess(home, kimiAccount, wanted ?? String(ownPorts.low));
   let context: BrowserContext | undefined;
   let driver: WebDriver | undefined;
   try {
@@ -292,7 +303,7 @@ export async function startWeb({ home, reopen }: SurfaceLaunch): Promise<Surface
       locale: 'en-US',
       viewport: VIEWPORTS[size],
     });
-    driver = new WebDriver(server, context, { size, home, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt });
+    driver = new WebDriver(server, context, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt });
     await driver.ready(address);
     return driver;
   } catch (error) {

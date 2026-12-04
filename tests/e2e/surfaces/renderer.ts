@@ -34,6 +34,7 @@ import {
   type ToolName,
   type ToolStatus,
   type CustomProvider,
+  type FeedbackOptions,
 } from '../support/verbs';
 
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
@@ -185,6 +186,17 @@ const DELETE_PROVIDER_YES = 'Delete';
 const PICK_MODEL_DIALOG = 'Choose a model';
 const CANNOT_CONNECT = 'Cannot connect';
 const NO_SERVICE = 'No response from the Kimi Code service.';
+const NOT_SIGNED_IN = 'Not signed in';
+const SIGN_IN = 'Sign in';
+const SIGN_IN_DIALOG = 'Sign in to Kimi Code';
+const SIGN_IN_CHOICE = /Sign in with /;
+const FEEDBACK_COMMAND = '/feedback';
+const FEEDBACK_LABEL = 'feedback';
+const FEEDBACK_DIALOG = 'Send feedback';
+const FEEDBACK_DESCRIPTION = 'Description';
+const FEEDBACK_CONVERSATION = 'Submit this conversation';
+const SUBMIT_FEEDBACK = 'Submit';
+const FEEDBACK_RECEIPT = /Feedback submitted · ID \d+/;
 const CANCEL = 'Cancel';
 
 export type MenuPage = () => Promise<Page>;
@@ -1468,6 +1480,68 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const after = await this.conversationSize();
     if (after !== before) {
       throw new Error(`sendWithoutModel() saw the conversation grow from ${before} to ${after} entries although the product asked for a model.\n${await this.describe()}`);
+    }
+  }
+
+  async startSignIn(): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`signIn() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    const account = this.page.getByRole('button', { name: NOT_SIGNED_IN, exact: true });
+    if ((await account.count()) === 0) throw new Error(`signIn() found no ${JSON.stringify(NOT_SIGNED_IN)} account button; the user is signed in already.\n${await this.describe()}`);
+    await this.press('signIn()', `the ${JSON.stringify(NOT_SIGNED_IN)} account button`, account);
+    await this.press('signIn()', `the ${JSON.stringify(SIGN_IN)} menu item`, this.page.getByRole('menuitem', { name: SIGN_IN, exact: true }));
+    const dialog = this.page.getByRole('dialog', { name: SIGN_IN_DIALOG, exact: true });
+    await this.press('signIn()', 'the sign-in choice', dialog.getByRole('button', { name: SIGN_IN_CHOICE }).first());
+  }
+
+  async finishSignIn(): Promise<void> {
+    const dialog = this.page.getByRole('dialog', { name: SIGN_IN_DIALOG, exact: true });
+    const account = this.page.getByRole('button', { name: NOT_SIGNED_IN, exact: true });
+    await this.wait('the sign-in dialog to close and the account button to show the signed-in user', async () =>
+      !(await dialog.isVisible()) && (await account.count()) === 0 ? true : undefined,
+    );
+  }
+
+  async sendFeedback(text: string, options: FeedbackOptions): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`sendFeedback() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('sendFeedback()');
+    const receipts = this.notices(FEEDBACK_RECEIPT);
+    const earlier = await receipts.count();
+    await this.pickCommand('sendFeedback()', FEEDBACK_COMMAND, FEEDBACK_LABEL);
+    const dialog = this.page.getByRole('dialog', { name: FEEDBACK_DIALOG, exact: true });
+    const signIn = this.page.getByRole('dialog', { name: SIGN_IN_DIALOG, exact: true });
+    const opened = await this.wait(`the ${JSON.stringify(FEEDBACK_DIALOG)} dialog to open`, async () => {
+      if (await signIn.isVisible()) return 'sign-in' as const;
+      return (await dialog.isVisible()) ? ('feedback' as const) : undefined;
+    });
+    if (opened === 'sign-in') throw new Error(`sendFeedback() opened ${FEEDBACK_COMMAND}, but the product asked the user to sign in first; call signIn() before.\n${await this.describe()}`);
+    const description = dialog.getByRole('textbox', { name: FEEDBACK_DESCRIPTION, exact: true });
+    try {
+      await description.fill(text, { timeout: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`sendFeedback() could not type into the ${JSON.stringify(FEEDBACK_DESCRIPTION)} box: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
+    const conversation = dialog.getByRole('checkbox', { name: FEEDBACK_CONVERSATION, exact: true });
+    const offered = (await conversation.count()) > 0;
+    if (offered && (await conversation.isChecked())) {
+      throw new Error(`sendFeedback() found ${JSON.stringify(FEEDBACK_CONVERSATION)} ticked before the user chose it; the conversation must only go out when the user opts in.\n${await this.describe()}`);
+    }
+    if (options.conversation === true) {
+      if (!offered) throw new Error(`sendFeedback() was asked to submit the conversation, but the dialog offers no ${JSON.stringify(FEEDBACK_CONVERSATION)} option.\n${await this.describe()}`);
+      await this.press('sendFeedback()', `the ${JSON.stringify(FEEDBACK_CONVERSATION)} option`, dialog.getByText(FEEDBACK_CONVERSATION, { exact: true }));
+      await this.wait(`${JSON.stringify(FEEDBACK_CONVERSATION)} to be ticked`, async () => ((await conversation.isChecked()) ? true : undefined));
+    }
+    await this.press('sendFeedback()', `the ${JSON.stringify(SUBMIT_FEEDBACK)} button`, dialog.getByRole('button', { name: SUBMIT_FEEDBACK, exact: true }));
+    const failure = dialog.getByRole('alert');
+    const outcome = await this.wait('the feedback dialog to close and a receipt with the feedback ID to show', async () => {
+      if ((await failure.count()) > 0) return 'failed' as const;
+      return !(await dialog.isVisible()) && (await receipts.count()) > earlier ? ('submitted' as const) : undefined;
+    });
+    if (outcome === 'failed') {
+      throw new Error(`sendFeedback() submitted the feedback, but the dialog says it failed: ${JSON.stringify((await failure.allTextContents()).join(' '))}\n${await this.describe()}`);
     }
   }
 
