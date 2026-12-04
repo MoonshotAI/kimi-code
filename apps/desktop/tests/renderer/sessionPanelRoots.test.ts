@@ -9,6 +9,8 @@ import type { PanelTab } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { filesStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { initClientApi, resetClientApi } from '../../../../packages/app-client/src/client/api';
+import { createFakeKimiWebApi } from '../../../../packages/app-client/src/testing/fakeKimiWebApi';
 import ChatHeader from '../../src/renderer/components/chat/ChatHeader.vue';
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
 import { panelTabProps, type PanelAdapterCtx } from '../../src/renderer/components/panel/panelAdapters';
@@ -251,6 +253,7 @@ afterAll(() => {
 });
 
 beforeEach(() => {
+  initClientApi(createFakeKimiWebApi());
   setProductTracker(noopProductTracker);
   mocks.terminalToggle = vi.fn();
   host = document.createElement('div');
@@ -272,6 +275,7 @@ afterEach(() => {
   workspacesStore().workspaces = [];
   workspacesStore().storedActiveWorkspaceId = null;
   filesStore().fileTreeRootByWorkspace = {};
+  resetClientApi();
 });
 
 describe('session panel roots', () => {

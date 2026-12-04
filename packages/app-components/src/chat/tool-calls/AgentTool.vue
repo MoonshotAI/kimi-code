@@ -16,7 +16,7 @@ const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), 
 
 const emit = defineEmits<{ detach: [toolCallId: string] }>();
 
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 
 interface AgentInput {
   description?: string;
@@ -44,13 +44,13 @@ const status = computed<'running' | 'ok' | 'error'>(() => props.tool.status as '
 const task = computed(() => input.value.description || input.value.subagentType || toolLabel(t, props.tool.name));
 const agentType = computed(() => (input.value.description ? input.value.subagentType : ''));
 
-const resolveAgentTaskId = inject(ResolveAgentTaskIdKey);
-const resolveAgentModel = inject(ResolveAgentModelKey);
+const resolveAgentTaskId = inject(ResolveAgentTaskIdKey, undefined);
+const resolveAgentModel = inject(ResolveAgentModelKey, undefined);
 const agentTarget = computed(
   () => props.tool.agentId ?? resolveAgentTaskId?.(props.tool.id),
 );
 const canOpenAgent = computed(() => agentTarget.value !== undefined);
-const resolveAgentTaskState = inject(ResolveAgentTaskStateKey);
+const resolveAgentTaskState = inject(ResolveAgentTaskStateKey, undefined);
 const taskState = computed(() =>
   input.value.runInBackground
     ? resolveAgentTaskState?.(props.tool.id, agentTarget.value)

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
@@ -55,7 +56,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     useSessionCronPanel().setSessionCronPanel(false);
     useContextInspector().setContextInspectorEnabled(false);
 
-    initClientApi({ setConfig, getMeta } as never);
+    initClientApi(createFakeKimiWebApi({ setConfig, getMeta } as never));
     setKimiClientDeps({
       t: (key: string) => key,
     });
