@@ -31,6 +31,7 @@ import { sameDir, toAbsoluteDir } from '@moonshot-ai/agent-core-v2/_base/utils/w
 import { findGitWorkTree, findNearestGitMarker, locateCheckout } from '@moonshot-ai/agent-core-v2/app/git/workTree';
 import type { Project } from '@moonshot-ai/agent-core-v2/app/project/project';
 import type { KimiWorktree, WorktreeListing } from '@moonshot-ai/agent-core-v2/features/worktree/app/worktree';
+import { isHostFsNotDirectory, isHostFsNotFound } from '@moonshot-ai/agent-core-v2/os/interface/hostFsErrors';
 import { SessionMetaUpdated } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetaEvents';
 
 import { ErrorCode } from '../../protocol/error-codes';
@@ -175,6 +176,48 @@ async function isDirectory(path: string): Promise<boolean> {
   );
 }
 
+function isProbeFailure(error: unknown): boolean {
+  return !isHostFsNotFound(error) && !isHostFsNotDirectory(error);
+}
+
+async function probeDirectory(path: string): Promise<boolean | undefined> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch (error) {
+    return isProbeFailure(error) ? undefined : false;
+  }
+}
+
+function trackProbeErrors(fs: IHostFileSystem, onFailure: () => void): IHostFileSystem {
+  const run = async <T>(call: () => Promise<T>): Promise<T> => {
+    try {
+      return await call();
+    } catch (error) {
+      if (isProbeFailure(error)) onFailure();
+      throw error;
+    }
+  };
+  return {
+    _serviceBrand: undefined,
+    readText: (path, options) => run(() => fs.readText(path, options)),
+    writeText: fs.writeText.bind(fs),
+    appendText: fs.appendText.bind(fs),
+    readBytes: fs.readBytes.bind(fs),
+    readFileHead: fs.readFileHead.bind(fs),
+    writeBytes: fs.writeBytes.bind(fs),
+    readLines: fs.readLines.bind(fs),
+    createExclusive: fs.createExclusive.bind(fs),
+    stat: (path) => run(() => fs.stat(path)),
+    lstat: (path) => run(() => fs.lstat(path)),
+    readdir: fs.readdir.bind(fs),
+    walk: fs.walk.bind(fs),
+    mkdir: fs.mkdir.bind(fs),
+    remove: fs.remove.bind(fs),
+    rename: fs.rename?.bind(fs),
+    realpath: (path) => run(() => fs.realpath(path)),
+  };
+}
+
 function projectRegistryStamp(roots: ReadonlyMap<string, Project>): string {
   const entries = [...roots].map(([root, project]) => [project.id, project.name, root] as const);
   return JSON.stringify(entries.toSorted((a, b) => a[0].localeCompare(b[0]) || a[2].localeCompare(b[2])));
@@ -295,21 +338,34 @@ export class WorktreeInventory {
     return this.removing.has(await canonical(path));
   }
 
-  private async resolveRepo(root: string): Promise<RepoRef | undefined> {
+  private async resolveRepo(root: string): Promise<{ readonly ref?: RepoRef; readonly incomplete: boolean }> {
     const absolute = toAbsoluteDir(root);
-    if (absolute === undefined) return undefined;
-    const located = await locateCheckout(this.fs, absolute).catch(() => undefined);
-    if (located?.kind !== 'grouped') return undefined;
-    const git = await findGitWorkTree(this.fs, located.mainDir).catch(() => null);
+    if (absolute === undefined) return { incomplete: false };
+    let incomplete = false;
+    const fs = trackProbeErrors(this.fs, () => {
+      incomplete = true;
+    });
+    const located = await locateCheckout(fs, absolute).catch(() => {
+      incomplete = true;
+      return undefined;
+    });
+    if (located?.kind !== 'grouped') return { incomplete };
+    const git = await findGitWorkTree(fs, located.mainDir).catch(() => {
+      incomplete = true;
+      return null;
+    });
     const controlDir =
       git !== null && sameDir(git.root, located.mainDir)
         ? git.controlDirPath
         : (await this.statStamp(join(located.mainDir, 'HEAD'))) !== '-'
           ? located.mainDir
           : undefined;
-    if (controlDir === undefined) return undefined;
+    if (controlDir === undefined) return { incomplete: true };
     const sourceStamp = await this.sourceMarkerStamp(located.checkoutRoot);
-    return { key: located.canonicalMainDir, listDir: located.checkoutRoot, controlDir, sourceStamp };
+    return {
+      ref: { key: located.canonicalMainDir, listDir: located.checkoutRoot, controlDir, sourceStamp },
+      incomplete,
+    };
   }
 
   private async sourceMarkerStamp(checkoutRoot: string): Promise<string> {
@@ -519,12 +575,14 @@ export class WorktreeInventory {
 
   private async scanKnown(projectByRoot: ReadonlyMap<string, Project>): Promise<KnownSnapshot> {
     const roots = [...projectByRoot.keys()];
-    const refs = await mapConcurrent(roots, REALPATH_CONCURRENCY, (root) => this.resolveRepo(root));
+    const resolved = await mapConcurrent(roots, REALPATH_CONCURRENCY, (root) => this.resolveRepo(root));
+    let incomplete = false;
     const uniqueRepos = new Map<string, RepoRef>();
     const repoSourceRoots = new Map<string, string[]>();
     const watchedRoots: string[] = [];
-    for (const [index, ref] of refs.entries()) {
+    for (const [index, { ref, incomplete: probeIncomplete }] of resolved.entries()) {
       const root = roots[index]!;
+      if (probeIncomplete) incomplete = true;
       if (ref === undefined) {
         watchedRoots.push(root);
       } else {
@@ -541,15 +599,20 @@ export class WorktreeInventory {
       }
     }
     const service = this.core.accessor.get(IWorktreeService);
-    let incomplete = false;
     const [watched, listings] = await Promise.all([
       this.watchedRootStamps(watchedRoots),
       mapConcurrent([...uniqueRepos.values()], REALPATH_CONCURRENCY, async (ref): Promise<SnapshotRepo | undefined> => {
-        const stamp = await this.repoStamp(ref.controlDir);
         const cached = this.repoListings.get(ref.key);
-        if (cached !== undefined && cached.stamp === stamp && !(await this.worktreeMarkersChanged(cached))) {
-          return { ref, listing: cached.listing, cached };
+        if (cached !== undefined) {
+          const stamp = await this.repoStamp(ref.controlDir);
+          if (cached.stamp === stamp && !(await this.worktreeMarkersChanged(cached))) {
+            const current = this.repoListings.get(ref.key);
+            if (current !== undefined && (await this.repoStamp(ref.controlDir)) === current.stamp) {
+              return { ref, listing: current.listing, cached: current };
+            }
+          }
         }
+        const stamp = await this.repoStamp(ref.controlDir);
         for (let attempt = 0; ; attempt += 1) {
           const before = await this.registeredWorktreeMarkers(ref.controlDir);
           const listing = await service.list(ref.listDir).catch(() => undefined);
@@ -583,11 +646,13 @@ export class WorktreeInventory {
     }
     const keys = await mapConcurrent(flat, REALPATH_CONCURRENCY, ({ worktree }) => canonical(worktree.path));
     const present = await mapConcurrent(flat, REALPATH_CONCURRENCY, ({ worktree }) =>
-      worktree.missing ? Promise.resolve(false) : isDirectory(worktree.path),
+      worktree.missing ? Promise.resolve(false) : probeDirectory(worktree.path),
     );
     const found = new Map<string, KnownWorktree>();
     for (const [index, { listing, worktree, sourceRoots }] of flat.entries()) {
       const key = keys[index]!;
+      const exists = present[index];
+      if (exists === undefined) incomplete = true;
       const workspace =
         projectByRoot.get(listing.repoRoot) ??
         sourceRoots.map((root) => projectByRoot.get(root)).find((project) => project !== undefined);
@@ -598,7 +663,7 @@ export class WorktreeInventory {
         branch: worktree.branch,
         origin: worktree.managed ? 'product' : 'external',
         workspace,
-        exists: present[index]!,
+        exists: exists === true,
       });
     }
     return {

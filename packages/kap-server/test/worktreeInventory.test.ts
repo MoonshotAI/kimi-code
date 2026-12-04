@@ -38,6 +38,21 @@ interface Deletion {
   worktree?: { outcome: string; output?: string };
 }
 
+const fsStatHook = vi.hoisted(() => ({
+  beforeStat: undefined as ((path: string) => void) | undefined,
+}));
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return {
+    ...actual,
+    stat: async (...args: Parameters<typeof actual.stat>) => {
+      fsStatHook.beforeStat?.(String(args[0]));
+      return actual.stat(...args);
+    },
+  };
+});
+
 describe('server-v2 worktree inventory', () => {
   const fixture = useWorktreeServer('worktree-inventory');
   const { post, get, createRepo, addRemote, project, settledWorktree, forceRunning, stored, sessionEvents } =
@@ -2719,5 +2734,243 @@ describe('server-v2 worktree inventory', () => {
 
     expect((await mineA()).map((item) => [item.path, item.branch])).toEqual([[worktreeB, 'dedupe-b']]);
     expect(repoACalls()).toEqual([[worktreeA], [sourceA]]);
+  });
+
+  it('rechecks repository generation after marker awaits in an expired scan when another filter refreshes', async () => {
+    const root = await createRepo('expired-scan-await');
+    const projects = fixture.server.core.accessor.get(IProjectService);
+    await projects.create({ root, name: 'expired-await-cli-hidden', clientKind: 'cli' });
+    const linked = join(fixture.scratch, 'expired-await-linked');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'expired-await-initial', linked);
+    await projects.create({ root: linked, name: 'expired-await-desktop-visible', clientKind: 'desktop' });
+    const added = join(fixture.scratch, 'expired-await-added');
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 330_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root || cwd === linked).length;
+
+    const base = `http://127.0.0.1:${fixture.server.port}`;
+    const desktopHeaders = { 'x-kimi-caller-client-kind': 'desktop' };
+    const desktopPaths = async (): Promise<string[]> => {
+      const page = (await (
+        await authedFetch(fixture.server, base, '/api/v1/worktrees?size_status=1', { headers: desktopHeaders })
+      ).json()) as Envelope<{ items: WorktreeWire[] }>;
+      expect(page.code).toBe(0);
+      return page.data.items.filter((item) => item.repo_root === root).map((item) => item.path).toSorted();
+    };
+
+    expect(await desktopPaths()).toEqual([linked]);
+
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    const markerHeld = withResolvers();
+    const releaseMarker = withResolvers();
+    let holdMarker = true;
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      if (holdMarker && resolve(path) === linked) {
+        holdMarker = false;
+        markerHeld.resolve();
+        await releaseMarker.promise;
+      }
+      return originalLstat(path);
+    });
+    onTestFinished(() => {
+      releaseMarker.resolve();
+      lstatSpy.mockRestore();
+    });
+
+    offset = 332_500;
+    const pendingDesktop = desktopPaths();
+    pendingDesktop.catch(() => undefined);
+    await markerHeld.promise;
+
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'expired-await-added', added);
+    const unfiltered = await listWorktrees('?refresh=sizes&size_status=1');
+    expect(unfiltered.items.filter((item) => item.repo_root === root).map((item) => item.path).toSorted()).toEqual(
+      [added, linked].toSorted(),
+    );
+
+    releaseMarker.resolve();
+    expect(await pendingDesktop).toEqual([added, linked].toSorted());
+    expect(repoCalls()).toBe(2);
+
+    offset = 333_000;
+    expect(await desktopPaths()).toEqual([added, linked].toSorted());
+    expect(repoCalls()).toBe(2);
+  });
+
+  it('rechecks repository stamp after marker awaits in an expired scan when a worktree is added mid-scan', async () => {
+    const root = await createRepo('expired-stamp-await');
+    const projects = fixture.server.core.accessor.get(IProjectService);
+    await projects.create({ root, name: 'expired-stamp-cli-hidden', clientKind: 'cli' });
+    const linked = join(fixture.scratch, 'expired-stamp-linked');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'expired-stamp-initial', linked);
+    await projects.create({ root: linked, name: 'expired-stamp-desktop-visible', clientKind: 'desktop' });
+    const added = join(fixture.scratch, 'expired-stamp-added');
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 335_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root || cwd === linked).length;
+
+    const base = `http://127.0.0.1:${fixture.server.port}`;
+    const desktopHeaders = { 'x-kimi-caller-client-kind': 'desktop' };
+    const desktopPaths = async (): Promise<string[]> => {
+      const page = (await (
+        await authedFetch(fixture.server, base, '/api/v1/worktrees?size_status=1', { headers: desktopHeaders })
+      ).json()) as Envelope<{ items: WorktreeWire[] }>;
+      expect(page.code).toBe(0);
+      return page.data.items.filter((item) => item.repo_root === root).map((item) => item.path).toSorted();
+    };
+
+    expect(await desktopPaths()).toEqual([linked]);
+    expect(repoCalls()).toBe(1);
+
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    const markerHeld = withResolvers();
+    const releaseMarker = withResolvers();
+    let holdMarker = true;
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      if (holdMarker && resolve(path) === linked) {
+        holdMarker = false;
+        markerHeld.resolve();
+        await releaseMarker.promise;
+      }
+      return originalLstat(path);
+    });
+    onTestFinished(() => {
+      releaseMarker.resolve();
+      lstatSpy.mockRestore();
+    });
+
+    offset = 337_500;
+    const pendingDesktop = desktopPaths();
+    pendingDesktop.catch(() => undefined);
+    await markerHeld.promise;
+
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'expired-stamp-added', added);
+    releaseMarker.resolve();
+    expect(await pendingDesktop).toEqual([added, linked].toSorted());
+    expect(repoCalls()).toBe(2);
+
+    offset = 338_000;
+    expect(await desktopPaths()).toEqual([added, linked].toSorted());
+    expect(repoCalls()).toBe(2);
+  });
+
+  it('does not cache a one-off project root probe error as an absent repository within the TTL', async () => {
+    const root = await createRepo('transient-root-io');
+    const worktree = join(fixture.scratch, 'transient-root-io-wt');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'transient-root-io-wt', worktree);
+    const workspace = await post<{ id: string }>('/workspaces', { root });
+    expect(workspace.code).toBe(0);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 340_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const calls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+    const mine = async () => (await listWorktrees()).items.filter((item) => item.repo_root === root);
+
+    expect((await mine()).map((item) => [item.path, item.workspace_id])).toEqual([[worktree, workspace.data.id]]);
+    expect(calls()).toBe(1);
+    await eventually(async () => {
+      expect((await listedAt(worktree))?.size_status).toBe('ready');
+    });
+
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    let failOnce = true;
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      if (failOnce && resolve(path) === join(root, '.git')) {
+        failOnce = false;
+        throw Object.assign(new Error('transient root probe failure'), { code: 'EIO' });
+      }
+      return originalLstat(path);
+    });
+    onTestFinished(() => {
+      lstatSpy.mockRestore();
+    });
+
+    offset = 342_500;
+    expect(await mine()).toEqual([]);
+    expect(failOnce).toBe(false);
+    expect(calls()).toBe(1);
+
+    offset = 342_800;
+    expect((await mine()).map((item) => [item.path, item.workspace_id])).toEqual([[worktree, workspace.data.id]]);
+    expect(calls()).toBe(1);
+
+    offset = 343_200;
+    expect((await mine()).map((item) => item.path)).toEqual([worktree]);
+    expect(calls()).toBe(1);
+  });
+
+  it('does not cache a one-off worktree stat error as an absent row within the TTL', async () => {
+    const root = await createRepo('transient-wt-stat');
+    const worktree = join(fixture.scratch, 'transient-wt-stat-row');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'transient-wt-stat-row', worktree);
+    const workspace = await post<{ id: string }>('/workspaces', { root });
+    expect(workspace.code).toBe(0);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 345_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const calls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+    const mine = async () => (await listWorktrees()).items.filter((item) => item.repo_root === root);
+
+    expect((await mine()).map((item) => [item.path, item.workspace_id])).toEqual([[worktree, workspace.data.id]]);
+    expect(calls()).toBe(1);
+    await eventually(async () => {
+      expect((await listedAt(worktree))?.size_status).toBe('ready');
+    });
+
+    let failOnce = true;
+    fsStatHook.beforeStat = (path) => {
+      if (failOnce && resolve(path) === worktree) {
+        failOnce = false;
+        throw Object.assign(new Error('transient worktree stat failure'), { code: 'EIO' });
+      }
+    };
+    onTestFinished(() => {
+      fsStatHook.beforeStat = undefined;
+    });
+
+    offset = 347_500;
+    expect(await mine()).toEqual([]);
+    expect(failOnce).toBe(false);
+
+    offset = 347_800;
+    expect((await mine()).map((item) => [item.path, item.workspace_id])).toEqual([[worktree, workspace.data.id]]);
+    expect(calls()).toBe(1);
+
+    offset = 348_200;
+    expect((await mine()).map((item) => item.path)).toEqual([worktree]);
+    expect(calls()).toBe(1);
   });
 });
