@@ -10,8 +10,26 @@ import { RequestLog, unusedReplies } from '#/services/request-log';
 
 const VIRTUAL_ORIGIN = 'http://kimi-services.testkit.invalid';
 const PLUGIN_ARCHIVE_PREFIX = '/kimi-code/plugins/';
+const DEVICE_AUTHORIZATION_PATH = '/api/oauth/device_authorization';
+const TOKEN_PATH = '/api/oauth/token';
+const SIGN_IN_PAGE_PATH = '/device';
+const DEVICE_CODE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
+const DEVICE_CODE_LIFETIME_SECONDS = 600;
+const TOKEN_LIFETIME_SECONDS = 3600;
+const SIGNED_IN_ACCESS_TOKEN = 'testkit-access-token';
+const SIGNED_IN_REFRESH_TOKEN = 'testkit-refresh-token';
+const ACCOUNT_MODELS = [{ id: 'kimi-testkit', display_name: 'Kimi testkit', limit: { context: 131072 } }];
+const ACCOUNT_NICKNAME = 'Testkit User';
+const ACCOUNT_PROFILE = { user_id: 'testkit-user', nickname: ACCOUNT_NICKNAME, status: 'active', user_level: 20, user_level_name: 'Member' };
+const ACCOUNT_WORKSPACES = { workspaces: [{ type: 'personal', current: true, user: { nickname: ACCOUNT_NICKNAME }, roles: [] }] };
 
 export type KimiEndpoint =
+  | 'device-authorization'
+  | 'sign-in-page'
+  | 'token'
+  | 'models'
+  | 'user-info'
+  | 'workspaces'
   | 'title'
   | 'feedback'
   | 'feedback-update'
@@ -154,6 +172,13 @@ interface MutableFeedback {
   readonly updates: Record<string, unknown>[];
 }
 
+interface DeviceGrant {
+  readonly userCode: string;
+  readonly deviceCode: string;
+  approved: boolean;
+  redeemed: boolean;
+}
+
 class KimiServicesImpl implements KimiServices {
   readonly fetch: typeof fetch;
   private endpoint: HttpEndpoint | undefined;
@@ -165,10 +190,12 @@ class KimiServicesImpl implements KimiServices {
   private readonly configs: ScriptedConfig[] = [];
   private readonly marketplaces: ScriptedMarketplace[] = [];
   private readonly archives = new Map<string, HostedArchive>();
+  private readonly deviceGrants: DeviceGrant[] = [];
   private readonly heldRequests = new Set<Promise<void>>();
   private nextUploadMethod = 'PUT';
   private issuedFeedbacks = 0;
   private issuedUploads = 0;
+  private issuedDeviceCodes = 0;
 
   constructor(private readonly options: KimiServicesOptions) {
     this.fetch = createFetchTransport((incoming, sink) => this.handle(incoming, sink));
@@ -280,6 +307,7 @@ class KimiServicesImpl implements KimiServices {
     this.configs.length = 0;
     this.marketplaces.length = 0;
     this.archives.clear();
+    this.deviceGrants.length = 0;
     this.nextUploadMethod = 'PUT';
   }
 
@@ -316,7 +344,11 @@ class KimiServicesImpl implements KimiServices {
     }
     if (request.endpoint === 'storage') return (sink) => this.store(request, path, sink);
     if (request.endpoint === 'plugin-archive') return (sink) => this.serveArchive(request, path, sink);
-    if (this.options.accessToken !== undefined && request.authorization !== `Bearer ${this.options.accessToken}`) {
+    if (request.endpoint === 'device-authorization') return (sink) => this.authorizeDevice(request, path, sink);
+    if (request.endpoint === 'sign-in-page') return (sink) => this.approveDevice(request, sink);
+    if (request.endpoint === 'token') return (sink) => this.grantToken(request, sink);
+    const anonymous = request.authorization === undefined && (request.endpoint === 'client-configs' || request.endpoint === 'resource-configs');
+    if (this.options.accessToken !== undefined && !anonymous && request.authorization !== `Bearer ${this.options.accessToken}`) {
       this.log.problem(`request #${String(request.index)} to ${path} used the wrong access token`);
       return (sink) => respond(sink, 401, { message: 'invalid access token' });
     }
@@ -359,7 +391,80 @@ class KimiServicesImpl implements KimiServices {
         return this.answerConfig(request, body);
       case 'plugin-marketplace':
         return this.answerMarketplace();
+      case 'models':
+        return (sink) => respond(sink, 200, { data: ACCOUNT_MODELS });
+      case 'user-info':
+        return (sink) => respond(sink, 200, ACCOUNT_PROFILE);
+      case 'workspaces':
+        return (sink) => respond(sink, 200, ACCOUNT_WORKSPACES);
     }
+  }
+
+  private authorizeDevice(request: ServiceRequest, path: string, sink: PlaybackSink): void {
+    if ((new URLSearchParams(request.body).get('client_id') ?? '') === '') {
+      this.log.problem(`request #${String(request.index)} to device_authorization sent no client_id`);
+      respond(sink, 400, { error: 'invalid_client', error_description: 'expected a client_id' });
+      return;
+    }
+    this.issuedDeviceCodes += 1;
+    const grant: DeviceGrant = {
+      userCode: `TESTKIT-${String(this.issuedDeviceCodes)}`,
+      deviceCode: `testkit-device-${String(this.issuedDeviceCodes)}`,
+      approved: false,
+      redeemed: false,
+    };
+    this.deviceGrants.push(grant);
+    const page = `${this.origin}${path.slice(0, -DEVICE_AUTHORIZATION_PATH.length)}${SIGN_IN_PAGE_PATH}`;
+    respond(sink, 200, {
+      user_code: grant.userCode,
+      device_code: grant.deviceCode,
+      verification_uri: page,
+      verification_uri_complete: `${page}?user_code=${encodeURIComponent(grant.userCode)}`,
+      expires_in: DEVICE_CODE_LIFETIME_SECONDS,
+      interval: 1,
+    });
+  }
+
+  private approveDevice(request: ServiceRequest, sink: PlaybackSink): void {
+    const userCode = new URL(request.path, this.origin).searchParams.get('user_code');
+    const grant = this.deviceGrants.find((candidate) => candidate.userCode === userCode);
+    if (grant === undefined) {
+      this.log.problem(`the sign-in page was opened for user code ${JSON.stringify(userCode)}, which no device authorization handed out`);
+      respondPage(sink, 404, 'Unknown sign-in code');
+      return;
+    }
+    grant.approved = true;
+    respondPage(sink, 200, 'Signed in to Kimi Code');
+  }
+
+  private grantToken(request: ServiceRequest, sink: PlaybackSink): void {
+    const form = new URLSearchParams(request.body);
+    const grantType = form.get('grant_type');
+    if (grantType !== DEVICE_CODE_GRANT) {
+      this.log.problem(`request #${String(request.index)} to the token endpoint asked for grant ${JSON.stringify(grantType)}; the fake Kimi services only sign in with a device code`);
+      respond(sink, 400, { error: 'unsupported_grant_type' });
+      return;
+    }
+    const deviceCode = form.get('device_code');
+    const grant = this.deviceGrants.find((candidate) => candidate.deviceCode === deviceCode);
+    if (grant === undefined || grant.redeemed) {
+      const why = grant === undefined ? 'no device authorization handed out' : 'was already exchanged for a token';
+      this.log.problem(`request #${String(request.index)} polled for device code ${JSON.stringify(deviceCode)}, which ${why}`);
+      respond(sink, 400, { error: 'invalid_grant' });
+      return;
+    }
+    if (!grant.approved) {
+      respond(sink, 400, { error: 'authorization_pending', error_description: 'the sign-in page has not been opened yet' });
+      return;
+    }
+    grant.redeemed = true;
+    respond(sink, 200, {
+      access_token: this.options.accessToken ?? SIGNED_IN_ACCESS_TOKEN,
+      refresh_token: SIGNED_IN_REFRESH_TOKEN,
+      expires_in: TOKEN_LIFETIME_SECONDS,
+      scope: 'kimi-code',
+      token_type: 'Bearer',
+    });
   }
 
   private answerMarketplace(): (sink: PlaybackSink) => void {
@@ -495,7 +600,13 @@ class KimiServicesImpl implements KimiServices {
     if (/\/storage\/\d+$/.test(path)) return 'storage';
     if (method === 'GET' && path.startsWith(PLUGIN_ARCHIVE_PREFIX)) return 'plugin-archive';
     if (method === 'GET' && path.endsWith('/plugins/marketplace')) return 'plugin-marketplace';
+    if (method === 'GET' && path.endsWith(SIGN_IN_PAGE_PATH)) return 'sign-in-page';
+    if (method === 'GET' && path.endsWith('/models')) return 'models';
+    if (method === 'GET' && path.endsWith('/me')) return 'user-info';
+    if (method === 'GET' && path.endsWith('/workspaces')) return 'workspaces';
     if (method !== 'POST') return 'unknown';
+    if (path.endsWith(DEVICE_AUTHORIZATION_PATH)) return 'device-authorization';
+    if (path.endsWith(TOKEN_PATH)) return 'token';
     if (path.endsWith('/tools')) return 'title';
     if (path.endsWith('/feedback')) return 'feedback';
     if (path.endsWith('/feedback/update')) return 'feedback-update';
@@ -511,6 +622,12 @@ function etagOf(upload: MutableUpload): string {
   return `"testkit-etag-${String(upload.id)}"`;
 }
 
+
+function respondPage(sink: PlaybackSink, status: number, title: string): void {
+  sink.head(status, { 'content-type': 'text/html; charset=utf-8' });
+  sink.write(`<!doctype html><title>${title}</title><h1>${title}</h1>`);
+  sink.end();
+}
 
 export function respond(sink: PlaybackSink, status: number, body: unknown): void {
   sink.head(status, { 'content-type': 'application/json' });

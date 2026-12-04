@@ -962,8 +962,6 @@
     "packages/app-core/src/client/toolCalls.ts": 1
   },
   "unicorn/no-array-sort": {
-    "apps/desktop/e2e/lifecycle-connection.spec.ts": 1,
-    "apps/desktop/e2e/transcript-failures.spec.ts": 1,
     "apps/desktop/src/main/browser/browser-automation.ts": 1,
     "apps/desktop/src/main/browser/browser-dialogs.ts": 2,
     "apps/desktop/src/main/diagnostics/diagnostics-export.ts": 1,
