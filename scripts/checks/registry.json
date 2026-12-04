@@ -73,7 +73,7 @@
     {
       "run": "node scripts/checks/test-preset.mjs",
       "in": "package.json#scripts.lint",
-      "why": "Every Vitest project must load useIsolatedTestProcess() from testkit, which gives each test file an empty home, strips the developer's KIMI_*, GIT_*, credential and proxy variables, blocks connections that leave the machine and fails tests that only pass on retry; this check asks Vitest for every project, including packages without a config of their own, and fails on one whose setup files skip the preset unless test-preset.json lists it with a reason."
+      "why": "Every Vitest project must load useIsolatedTestProcess() from @moonshot-ai/testkit/vitest/preset, which gives each test file an empty home, strips the developer's KIMI_*, GIT_*, credential and proxy variables, blocks connections that leave the machine and fails tests that only pass on retry; this check asks Vitest for every project, including packages without a config of their own, and fails on one whose setup files skip the preset unless test-preset.json lists it with a reason, or whose setup files import the full @moonshot-ai/testkit/vitest entry, which would load the KAP harness and the fake model into every test file."
     },
     {
       "run": "pnpm run lint",

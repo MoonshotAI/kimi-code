@@ -18,6 +18,25 @@ it('depends on no product package, so every package can use it', async () => {
   expect(offending).toEqual([]);
 });
 
+it('keeps the setup preset to process isolation, because every test file in the repository loads it', async () => {
+  const modules = new Set<string>();
+  const externals = new Set<string>();
+  const queue = ['vitest/preset'];
+  for (let module = queue.pop(); module !== undefined; module = queue.pop()) {
+    if (modules.has(module)) continue;
+    modules.add(module);
+    const source = await readFile(join(PACKAGE_ROOT, 'src', `${module}.ts`), 'utf8');
+    for (const match of source.matchAll(/^(?:import|export)\s+(type\s+)?(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]|\bimport\s*\(\s*()['"]([^'"]+)['"]/gm)) {
+      if (match[1] !== undefined) continue;
+      const specifier = match[2] ?? match[4] ?? '';
+      if (specifier.startsWith('#/')) queue.push(specifier.slice(2));
+      else externals.add(specifier);
+    }
+  }
+  expect([...modules].toSorted()).toEqual(['errors', 'fixtures/env', 'fixtures/home', 'fixtures/network', 'vitest/preset']);
+  expect([...externals].filter((name) => !name.startsWith('node:'))).toEqual(['vitest']);
+});
+
 it('keeps every other module off the Vitest preset, so the E2E suite never loads it', async () => {
   const preset = join(PACKAGE_ROOT, 'src', 'vitest') + sep;
   const offending: string[] = [];
