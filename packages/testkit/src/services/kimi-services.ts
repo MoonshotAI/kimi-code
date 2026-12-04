@@ -97,7 +97,7 @@ export interface KimiServices {
   requests(endpoint?: KimiEndpoint): readonly ServiceRequest[];
   problems(): readonly string[];
   verify(): void;
-  reset(): void;
+  reset(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -165,6 +165,7 @@ class KimiServicesImpl implements KimiServices {
   private readonly configs: ScriptedConfig[] = [];
   private readonly marketplaces: ScriptedMarketplace[] = [];
   private readonly archives = new Map<string, HostedArchive>();
+  private readonly heldRequests = new Set<Promise<void>>();
   private nextUploadMethod = 'PUT';
   private issuedFeedbacks = 0;
   private issuedUploads = 0;
@@ -268,8 +269,9 @@ class KimiServicesImpl implements KimiServices {
     this.log.verify('The fake Kimi services', problems);
   }
 
-  reset(): void {
+  async reset(): Promise<void> {
     for (const state of this.holds) state.gate.release();
+    await Promise.all(this.heldRequests);
     this.log.clear();
     this.titles.length = 0;
     this.holds.length = 0;
@@ -291,12 +293,20 @@ class KimiServicesImpl implements KimiServices {
     const request = this.record(incoming, path);
     const hold = this.holds.find((state) => state.endpoint === request.endpoint && state.gate.value === undefined);
     const answer = this.answer(request, path);
-    if (hold !== undefined) {
-      hold.gate.reach(request);
-      await hold.gate.waitForRelease(sink.goneSignal);
-      if (sink.gone) return;
+    if (hold === undefined) {
+      answer(sink);
+      return;
     }
-    answer(sink);
+    hold.gate.reach(request);
+    const answered = hold.gate.waitForRelease(sink.goneSignal).then(() => {
+      if (!sink.gone) answer(sink);
+    });
+    this.heldRequests.add(answered);
+    try {
+      await answered;
+    } finally {
+      this.heldRequests.delete(answered);
+    }
   }
 
   private answer(request: ServiceRequest, path: string): (sink: PlaybackSink) => void {

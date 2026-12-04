@@ -527,7 +527,7 @@ describe('fake Kimi services: reset', () => {
     const pending = askTitle(services, 'user: hello');
     await hold.reached();
 
-    services.reset();
+    await services.reset();
 
     expect(await (await pending).json()).toEqual({ title: 'Held title' });
     await expect(hold.settled()).resolves.toBe('released');
@@ -542,6 +542,29 @@ describe('fake Kimi services: reset', () => {
     const { upload } = (await uploadUrl.json()) as { upload: { id: number; parts: Array<{ url: string; method: string }> } };
     expect(upload).toMatchObject({ id: 2, parts: [{ url: `${services.origin}/storage/2`, method: 'PUT' }] });
     expect(services.requests().map((request) => request.endpoint)).toEqual(['plugin-marketplace', 'client-configs', 'feedback', 'upload-url']);
+    expect(() => services.verify()).not.toThrow();
+  });
+
+  it('finishes held requests against the test that made them before forgetting their effects', async () => {
+    const services = track(createKimiServices());
+    const bytes = new Uint8Array([1, 2, 3]);
+    const archive = services.pluginArchive('demo.zip', bytes);
+    const feedbackHold = services.holdNext('feedback');
+    const archiveHold = services.holdNext('plugin-archive');
+    const submitted = postJson(services, '/feedback', { content: 'earlier test' });
+    const downloaded = services.fetch(archive.url);
+    await feedbackHold.reached();
+    await archiveHold.reached();
+
+    await services.reset();
+
+    expect(await (await submitted).json()).toEqual({ feedback_id: 1 });
+    const download = await downloaded;
+    expect(download.status).toBe(200);
+    expect(new Uint8Array(await download.arrayBuffer())).toEqual(bytes);
+    expect(services.feedback()).toEqual([]);
+    expect(services.requests()).toEqual([]);
+    expect(services.problems()).toEqual([]);
     expect(() => services.verify()).not.toThrow();
   });
 });
