@@ -110,7 +110,7 @@
 //     tower.owner                                     src/features/tower/towerOps.ts
 //     turn                                            src/agent/loop/turnOps.ts
 //     userTool                                        src/agent/userTool/userToolOps.ts
-//     workdirMove                                     src/agent/workdirMove/workdirMoveOps.ts
+//     workdirMove                                     src/features/worktree/agent/workdirMoveOps.ts
 
 /** App-scope keys registered into IAppStateService. */
 export interface AppStateSnapshot {
@@ -1217,20 +1217,6 @@ export interface AgentStateSnapshot {
     readonly parameters: Record<string, unknown>;
     readonly disclosure?: 'deferred' | 'inline';
   }>;
-  // src/agent/workdirMove/workdirMoveOps.ts
-  // replayable · durable — folds: EnvironmentSetBinding
-  'workdirMove': /* WorkdirMoveState — packages/agent-core-v2/src/agent/workdirMove/workdirMoveOps.ts */ {
-    readonly originCwd?: string;
-    readonly pendingBaseline?: /* WorkdirMoveBaseline — packages/agent-core-v2/src/agent/environmentBinding/environmentBindingOps.ts */ {
-      readonly cwd: string;
-      readonly checkoutRoot: string;
-      readonly projectAgentsMd: readonly /* ProjectAgentsMdBelief — packages/agent-core-v2/src/agent/environmentBinding/environmentBindingOps.ts */ {
-        readonly relativePath: string;
-        readonly path: string;
-        readonly hash: string;
-      }[];
-    };
-  };
   // src/features/fileHistory/fileHistoryOps.ts
   // replayable · durable — folds: FileHistoryCheckpointed, FileHistoryTracked
   'fileHistory': /* FileHistoryState — packages/agent-core-v2/src/features/fileHistory/fileHistory.ts */ {
@@ -1266,6 +1252,20 @@ export interface AgentStateSnapshot {
   'tower': boolean;
   // replayable · durable — folds: TowerModeEnter, TowerModeExit
   'tower.owner': string | undefined;
+  // src/features/worktree/agent/workdirMoveOps.ts
+  // replayable · durable — folds: EnvironmentSetBinding
+  'workdirMove': /* WorkdirMoveState — packages/agent-core-v2/src/features/worktree/agent/workdirMoveOps.ts */ {
+    readonly originCwd?: string;
+    readonly pendingBaseline?: /* WorkdirMoveBaseline — packages/agent-core-v2/src/agent/environmentBinding/environmentBindingOps.ts */ {
+      readonly cwd: string;
+      readonly checkoutRoot: string;
+      readonly projectAgentsMd: readonly /* ProjectAgentsMdBelief — packages/agent-core-v2/src/agent/environmentBinding/environmentBindingOps.ts */ {
+        readonly relativePath: string;
+        readonly path: string;
+        readonly hash: string;
+      }[];
+    };
+  };
 }
 
 export type AgentStateKey = keyof AgentStateSnapshot;

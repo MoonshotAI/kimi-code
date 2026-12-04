@@ -9,8 +9,8 @@ import {
   overlaySnapshotHashes,
   selectWorkdirMoveBaseline,
   sha256Hex,
-} from '#/agent/workdirMove/workdirMoveReminder';
-import { workdirMoveStateKey } from '#/agent/workdirMove/workdirMoveOps';
+} from '#/features/worktree/agent/workdirMoveReminder';
+import { workdirMoveStateKey } from '#/features/worktree/agent/workdirMoveOps';
 import { EnvironmentSetBinding } from '#/agent/environmentBinding/environmentBindingOps';
 
 describe('workdirMoveReminder', () => {

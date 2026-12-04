@@ -32,7 +32,7 @@ import { UsageErrors } from '#/agent/usage/errors';
 import { WebErrors } from '#/app/web/errors';
 import { WireErrors } from '#/wire/errors';
 import { ProjectErrors } from '#/app/project/errors';
-import { WorktreeErrors } from '#/app/worktree/errors';
+import { WorktreeErrors } from '#/features/worktree/app/errors';
 
 export * from '#/_base/errors/codes';
 export * from '#/_base/errors/errorMessage';
@@ -69,7 +69,7 @@ export { UsageErrors } from '#/agent/usage/errors';
 export { WebErrors } from '#/app/web/errors';
 export { WireErrors } from '#/wire/errors';
 export { ProjectErrors } from '#/app/project/errors';
-export { WorktreeErrors } from '#/app/worktree/errors';
+export { WorktreeErrors } from '#/features/worktree/app/errors';
 export { EventErrors } from '#/app/event/errors';
 export { StateErrors } from '#/state/errors';
 

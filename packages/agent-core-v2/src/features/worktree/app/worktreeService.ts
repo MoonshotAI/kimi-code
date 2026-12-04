@@ -2,12 +2,10 @@ import { readlink } from 'node:fs/promises';
 
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'pathe';
 
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { sameDir } from '#/_base/utils/workdir-slug';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEnvironmentService } from '#/app/environment/environment';
 import { IProjectService } from '#/app/project/project';
-import { LifecycleScope } from '#/app/scopes';
 import { ISessionPresence } from '#/app/sessionPresence/sessionPresence';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { WorktreeSetupFinishedEvent } from '#/app/telemetry/events';
@@ -978,4 +976,3 @@ function includeFailed(detail: string, cause?: unknown): Error2 {
   });
 }
 
-registerScopedService(LifecycleScope.App, IWorktreeService, WorktreeService, ScopeActivation.OnDemand, 'worktree');

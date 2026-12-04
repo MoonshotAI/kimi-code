@@ -40,9 +40,9 @@ import {
   type CreatedWorktree,
   type RemoveWorktreeInput,
   type WorktreeCreateEvent,
-} from '#/app/worktree/worktree';
-import { generateWorktreeName, normalizeWorktreeName } from '#/app/worktree/worktreeName';
-import { WorktreeService } from '#/app/worktree/worktreeService';
+} from '#/features/worktree/app/worktree';
+import { generateWorktreeName, normalizeWorktreeName } from '#/features/worktree/app/worktreeName';
+import { WorktreeService } from '#/features/worktree/app/worktreeService';
 import type { Environment } from '#/environment/environment';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';

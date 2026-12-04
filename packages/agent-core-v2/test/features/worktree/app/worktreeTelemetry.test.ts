@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { Error2 } from '#/_base/errors/errors';
-import type { WorktreeCheckout } from '#/app/worktree/worktree';
+import type { WorktreeCheckout } from '#/features/worktree/app/worktree';
 import {
   coreWorktreeErrorCode,
   isDiskFullErrorText,
   unpushedCommitsBucket,
   worktreeOriginOf,
   worktreeSessionProperties,
-} from '#/app/worktree/worktreeTelemetry';
+} from '#/features/worktree/app/worktreeTelemetry';
 import { ErrorCodes } from '#/errors';
 
 function checkout(kind: WorktreeCheckout['kind']): WorktreeCheckout {

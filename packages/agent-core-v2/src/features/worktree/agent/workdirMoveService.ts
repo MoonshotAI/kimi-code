@@ -1,7 +1,6 @@
 import { normalize } from 'pathe';
 
 import { Disposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { sameDir } from '#/_base/utils/workdir-slug';
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
 import { changeNotifierSnapshotKey } from '#/agent/changeNotifier/changeNotifierOps';
@@ -20,7 +19,6 @@ import type { ProfileData } from '#/agent/profile/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { LifecycleScope } from '#/app/scopes';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type {
@@ -263,10 +261,3 @@ function nonEmptyCwd(cwd: string | undefined): string | undefined {
   return cwd !== undefined && cwd !== '' ? normalize(cwd) : undefined;
 }
 
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentWorkdirMoveService,
-  AgentWorkdirMoveService,
-  ScopeActivation.OnScopeCreated,
-  'workdirMove',
-);

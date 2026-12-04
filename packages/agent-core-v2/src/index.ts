@@ -560,15 +560,15 @@ import '#/app/projectAliases/projectAliasesService';
 export * from '#/app/projectSessions/projectSessions';
 import '#/app/projectSessions/projectSessionsService';
 import '#/app/git/gitService';
-export * from '#/app/worktree/worktree';
+export * from '#/features/worktree/app/worktree';
 export {
   sessionWorktreeProperties,
   unpushedCommitsBucket,
   worktreeOriginOf,
   type UnpushedCommitsBucket,
   type WorktreeOrigin,
-} from '#/app/worktree/worktreeTelemetry';
-import '#/app/worktree/worktreeService';
+} from '#/features/worktree/app/worktreeTelemetry';
+import '#/features/worktree/worktreeFeature';
 export * from '#/app/sessionAdmission/sessionAdmission';
 import '#/app/sessionAdmission/sessionAdmissionService';
 export * from '#/app/sessionPresence/sessionPresence';
@@ -698,10 +698,10 @@ export * from '#/agent/plugin/agentPluginService';
 export * from '#/agent/changeNotifier/changeNotifier';
 export * from '#/agent/changeNotifier/changeNotifierOps';
 export * from '#/agent/changeNotifier/changeNotifierService';
-export * from '#/agent/workdirMove/workdirMove';
-export * from '#/agent/workdirMove/workdirMoveOps';
-export * from '#/agent/workdirMove/workdirMoveReminder';
-export * from '#/agent/workdirMove/workdirMoveService';
+export * from '#/features/worktree/agent/workdirMove';
+export * from '#/features/worktree/agent/workdirMoveOps';
+export * from '#/features/worktree/agent/workdirMoveReminder';
+export * from '#/features/worktree/agent/workdirMoveService';
 export * from '#/agent/fullCompaction/strategy';
 export * from '#/agent/fullCompaction/fullCompaction';
 export * from '#/agent/fullCompaction/fullCompactionService';
