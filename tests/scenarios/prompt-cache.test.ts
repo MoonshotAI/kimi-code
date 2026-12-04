@@ -218,7 +218,14 @@ const CHANGES: readonly Change[] = [
     name: 'turning tower mode on',
     options: { env: { KIMI_CODE_EXPERIMENTAL_TOWER: '1' } },
     apply: agentConfig({ tower_mode: true }),
-    takesEffect: (_applied, next) => expect(next.remindersSinceReply.join('\n')).toMatch(/<tools_added>[\s\S]*TowerInit/),
+    takesEffect: (_applied, next, first) => {
+      expect(next.remindersSinceReply.join('\n')).toContain('Tower mode is active');
+      expect(next.remindersSinceReply.join('\n')).not.toContain('<tools_added>');
+      expect(next.view.tools.map((tool) => tool.name)).toContain('TowerExec');
+      expect(next.view.tools.map((tool) => tool.name)).toEqual(
+        first.view.tools.map((tool) => tool.name),
+      );
+    },
   },
   {
     name: 'switching to manual approvals',

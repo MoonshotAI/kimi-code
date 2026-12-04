@@ -566,6 +566,7 @@ function makeCore(
             visibility: sessions.get(sessionId)?.visibility,
           }),
           listRecent: async () => ({ items: [] }),
+          count: async () => 3,
         };
       }
       if (token === IProjectAliases) {

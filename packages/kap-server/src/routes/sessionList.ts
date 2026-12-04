@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import {
   EnvironmentError,
   IEnvironmentService,
-  isVisibleToClient,
   visibilityClientKind,
   ISessionIndex,
   ISessionIndexMirror,
@@ -352,8 +351,12 @@ async function listSessionsHere(
         await loadWorkspaceVisibility(core, clientKind);
       const index = core.accessor.get(ISessionIndex);
       const page = await index.listRecent({
-        workspaceIds,
+        workspaceIds:
+          workspaceIds === undefined
+            ? [...visibleWorkspaceIds]
+            : workspaceIds.filter((id) => visibleWorkspaceIds.has(id)),
         includeArchived: query.archived !== 'false',
+        visibility: clientKind,
       });
 
       const factsById = new Map<string, SessionFacts>();
@@ -372,8 +375,6 @@ async function listSessionsHere(
       };
 
       const filtered = page.items.filter((summary) => {
-        if (!isVisibleToClient(summary.visibility, clientKind)) return false;
-        if (!visibleWorkspaceIds.has(summary.workspaceId)) return false;
         if (cwdOf(summary) === undefined) return false;
         if (query.archived === 'true' && !summary.archived) return false;
         if (

@@ -312,9 +312,6 @@ importers:
       '@moonshot-ai/migration-legacy':
         specifier: workspace:^
         version: link:../../packages/migration-legacy
-      '@moonshot-ai/minidb':
-        specifier: workspace:^
-        version: link:../../packages/minidb
       '@moonshot-ai/pi-tui':
         specifier: workspace:^
         version: link:../../packages/pi-tui
@@ -726,9 +723,6 @@ importers:
       '@moonshot-ai/kimi-code-oauth':
         specifier: workspace:^
         version: link:../oauth
-      '@moonshot-ai/minidb':
-        specifier: workspace:^
-        version: link:../minidb
       '@moonshot-ai/tree-sitter-bash':
         specifier: workspace:^
         version: link:../tree-sitter-bash
@@ -1251,9 +1245,6 @@ importers:
       '@moonshot-ai/kimi-code-product':
         specifier: workspace:^
         version: link:../product
-      '@moonshot-ai/minidb':
-        specifier: workspace:*
-        version: link:../minidb
       '@moonshot-ai/remote-control':
         specifier: workspace:^
         version: link:../remote-control
@@ -1346,12 +1337,6 @@ importers:
       zod:
         specifier: 4.3.6
         version: 4.3.6
-    devDependencies:
-      '@moonshot-ai/testkit':
-        specifier: workspace:^
-        version: link:../testkit
-
-  packages/minidb:
     devDependencies:
       '@moonshot-ai/testkit':
         specifier: workspace:^

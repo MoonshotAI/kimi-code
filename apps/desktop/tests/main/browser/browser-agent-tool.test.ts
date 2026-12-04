@@ -77,7 +77,6 @@ function createControl(initial = true): Control {
 
 async function startBrowserTestServer(prefix: string, control: Control, subagentControl?: Control) {
   vi.stubEnv('KIMI_CODE_PERSISTENCE_MINIDB_READMODEL', 'false');
-  vi.stubEnv('KIMI_CODE_SEARCH_WORKER', 'false');
   const home = await mkdtemp(join(tmpdir(), prefix));
   const access = createDesktopBrowserHost(control, subagentControl);
   const server = await startServer({

@@ -504,8 +504,8 @@ describe('SDKRpcClientV2.listSessionsPage', () => {
   });
 });
 
-describe('SDKRpcClientV2 search-index separation', () => {
-  it('listSessions / resumeSession never open the global search index (read model off)', async () => {
+describe('SDKRpcClientV2 session index read model', () => {
+  it('listSessions / resumeSession never open the search index or SQLite store (read model off)', async () => {
     vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '0');
     vi.stubEnv('KIMI_CODE_PERSISTENCE_MINIDB_READMODEL', '0');
     const homeDir = await makeTempDir();
@@ -523,12 +523,13 @@ describe('SDKRpcClientV2 search-index separation', () => {
 
       expect(existsSync(join(homeDir, 'search-index'))).toBe(false);
       expect(existsSync(join(homeDir, 'cache', 'query-store'))).toBe(false);
+      expect(existsSync(join(homeDir, 'cache', 'session-index-v1.sqlite'))).toBe(false);
     } finally {
       await client.close();
     }
   });
 
-  it('listSessions / resumeSession never open the global search index (read model on)', async () => {
+  it('listSessions / resumeSession use node:sqlite without opening legacy stores (read model on)', async () => {
     vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '0');
     vi.stubEnv('KIMI_CODE_PERSISTENCE_MINIDB_READMODEL', '1');
     const homeDir = await makeTempDir();
@@ -548,7 +549,9 @@ describe('SDKRpcClientV2 search-index separation', () => {
 
       const status = await client.engineAccessor.get(ISessionIndex).prepare();
       expect(status.state).toBe('ready');
-      expect(existsSync(join(homeDir, 'cache', 'query-store'))).toBe(true);
+      expect(existsSync(join(homeDir, 'cache', 'session-index-v1.sqlite'))).toBe(true);
+      expect(existsSync(join(homeDir, 'cache', 'query-store'))).toBe(false);
+      expect(existsSync(join(homeDir, 'cache', 'query-store.sqlite'))).toBe(false);
       expect(existsSync(join(homeDir, 'search-index'))).toBe(false);
     } finally {
       await client.close();

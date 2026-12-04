@@ -3,7 +3,6 @@ import {
   IBootstrapService,
   IHostFileSystem,
   IProjectService,
-  IProjectSessions,
   IProjectTrust,
   IProjectTrustStore,
   IProjectAliases,
@@ -486,14 +485,12 @@ export async function toWireWorkspace(
   ws: Project,
   clientKind: VisibilityClientKind | undefined = visibilityClientKind(core.accessor.get(IBootstrapService).clientKind),
 ): Promise<WorkspaceWire> {
-  let sessionCount: number;
-  if (clientKind === undefined) {
-    sessionCount = await core.accessor.get(IProjectSessions).count(ws.id);
-  } else {
-    const workspaceIds = await core.accessor.get(IProjectAliases).resolveAliasIds(ws.id);
-    const page = await core.accessor.get(ISessionIndex).listRecent({ workspaceIds, includeArchived: true });
-    sessionCount = page.items.filter((summary) => isVisibleToClient(summary.visibility, clientKind)).length;
-  }
+  const workspaceIds = await core.accessor.get(IProjectAliases).resolveAliasIds(ws.id);
+  const sessionCount = await core.accessor.get(ISessionIndex).count({
+    workspaceIds,
+    includeArchived: true,
+    visibility: clientKind,
+  });
   return {
     id: ws.id,
     root: ws.root,
