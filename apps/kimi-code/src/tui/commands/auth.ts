@@ -1,8 +1,5 @@
 import {
   applyOpenPlatformConfig,
-  describeManagedOAuthFailure,
-  DeviceCodeExpiredError,
-  DeviceCodeTimeoutError,
   fetchOpenPlatformModels,
   filterModelsByPrefix,
   getOpenPlatformById,
@@ -14,14 +11,9 @@ import {
   type OpenPlatformDefinition,
 } from '@moonshot-ai/kimi-code-oauth';
 import { log, type ManagedAccountProfile } from '@moonshot-ai/kimi-code-sdk';
-import { flushTelemetry } from '@moonshot-ai/kimi-telemetry';
 
 import type { ChoiceOption } from '../components/dialogs/choice-picker';
-import {
-  DEFAULT_OAUTH_PROVIDER_NAME,
-  LOGOUT_TELEMETRY_FLUSH_TIMEOUT_MS,
-  PRODUCT_NAME,
-} from '../constant/kimi-tui';
+import { DEFAULT_OAUTH_PROVIDER_NAME, PRODUCT_NAME } from '../constant/kimi-tui';
 import { formatErrorMessage } from '../utils/event-payload';
 import { formatManagedLoginSuccessLabel } from '#/utils/login-workspace-label';
 import {
@@ -68,7 +60,6 @@ async function handleKimiCodeOAuthLogin(
   );
 
   let spinner: LoginProgressSpinnerHandle | undefined;
-  const startedAt = Date.now();
   const controller = new AbortController();
   const cancelLogin = (): void => {
     controller.abort();
@@ -116,33 +107,12 @@ async function handleKimiCodeOAuthLogin(
       method: 'oauth',
       already_logged_in: alreadyLoggedIn,
     });
-    host.track('oauth_login_finished', {
-      provider: DEFAULT_OAUTH_PROVIDER_NAME,
-      status: 'authenticated',
-      duration_ms: Date.now() - startedAt,
-      already_logged_in: alreadyLoggedIn,
-    });
     if (alreadyLoggedIn) {
       host.showStatus('Already logged in. Model configuration refreshed.', 'success');
     }
   } catch (error) {
     const cancelled = controller.signal.aborted;
     const denied = error instanceof OAuthAccessDeniedError;
-    const expired =
-      error instanceof DeviceCodeExpiredError || error instanceof DeviceCodeTimeoutError;
-    const failure = describeManagedOAuthFailure(error);
-    host.track('oauth_login_finished', {
-      provider: DEFAULT_OAUTH_PROVIDER_NAME,
-      status: cancelled ? 'cancelled' : expired ? 'expired' : 'denied',
-      duration_ms: Date.now() - startedAt,
-      already_logged_in: false,
-      ...(cancelled
-        ? {}
-        : {
-            error_type:
-              failure.errorCode ?? (error instanceof Error ? error.name : 'unknown'),
-          }),
-    });
     spinner?.stop({
       ok: false,
       label: cancelled || denied ? 'Login cancelled.' : 'Login failed.',
@@ -288,12 +258,10 @@ export async function handleLogoutCommand(host: SlashCommandHost): Promise<void>
   const target = await promptLogoutProviderSelection(host, options, currentProvider);
   if (target === undefined) return;
 
-  host.track('logout', { provider: target, trigger: 'user' });
-  await flushTelemetry({ timeoutMs: LOGOUT_TELEMETRY_FLUSH_TIMEOUT_MS });
-
   if (target === DEFAULT_OAUTH_PROVIDER_NAME) {
     await host.harness.auth.logout(DEFAULT_OAUTH_PROVIDER_NAME);
   } else {
+    host.track('logout', { provider: target, trigger: 'user' });
     await host.harness.removeProvider(target);
   }
 

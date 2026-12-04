@@ -427,13 +427,6 @@ describe('managed workspace state sync', () => {
       planLabel: 'Premium',
     });
     expect(getAccountProfile).not.toHaveBeenCalled();
-    expect(host.harness.track).toHaveBeenCalledWith('oauth_workspace_switch_finished', {
-      provider: 'managed:kimi-code',
-      target_type: 'business',
-      business_id: 'biz-1',
-      outcome: 'ok',
-      duration_ms: expect.any(Number),
-    });
   });
 
   it('clears stale workspace badge when switchWorkspace commits without profile and background fetch fails', async () => {
@@ -935,14 +928,7 @@ describe('managed workspace state sync', () => {
 
     expect(authFlow.lastBusinessWorkspaceName()).toBe('Beta Studio');
     expect(logout).toHaveBeenCalledTimes(1);
-    expect(logout).toHaveBeenCalledWith('managed:kimi-code');
-    expect(host.harness.track).toHaveBeenCalledWith('logout', {
-      provider: 'managed:kimi-code',
-      trigger: 'revoked',
-    });
-    expect(host.harness.track.mock.invocationCallOrder[0]).toBeLessThan(
-      logout.mock.invocationCallOrder[0]!,
-    );
+    expect(logout).toHaveBeenCalledWith('managed:kimi-code', { reason: 'revoked' });
     expect(host.harness.getConfig).toHaveBeenCalledWith({ reload: true });
     expect(host.setAuthRequired).toHaveBeenCalledWith(true);
     expect(appState.managedWorkspace).toBeNull();

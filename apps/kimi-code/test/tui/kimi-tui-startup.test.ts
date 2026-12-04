@@ -4073,10 +4073,6 @@ describe('KimiTUI startup', () => {
       availableModels: {},
       availableProviders: {},
     });
-    expect(harness.track).toHaveBeenCalledWith('logout', {
-      provider: 'managed:kimi-code',
-      trigger: 'user',
-    });
   });
 
   it('clears the config-derived model when logging out without an active session', async () => {

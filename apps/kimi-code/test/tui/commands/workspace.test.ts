@@ -864,7 +864,7 @@ describe('handleWorkspaceCommand', () => {
     await commandPromise;
 
     expect(commandSettled).toBe(true);
-    expect(logout).toHaveBeenCalledWith('managed:kimi-code');
+    expect(logout).toHaveBeenCalledWith('managed:kimi-code', { reason: 'revoked' });
     expect(getConfig).toHaveBeenCalledWith({ reload: true });
     expect(setAuthRequired).toHaveBeenCalledWith(true);
     expect(authFlow.lastBusinessWorkspaceName()).toBe('Beta Studio');

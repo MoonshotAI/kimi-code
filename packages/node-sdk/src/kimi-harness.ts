@@ -223,18 +223,17 @@ export class KimiHarness {
 
   private registerActiveSession(
     summary: SessionSummary,
-    source: 'resume' | 'reload' | 'move',
     sessionStartedProperties?: ResumeSessionInput['sessionStartedProperties'],
   ): Session {
     const session = this.bindSessionInstance(summary);
-    this.trackSessionStarted(summary.id, true, { ...sessionStartedProperties, source });
+    this.trackSessionStarted(summary.id, true, { ...sessionStartedProperties, source: 'resume' });
     return session;
   }
 
   private async doResumeSession(input: ResumeSessionInput, id: string): Promise<Session> {
     const { sessionStartedProperties, ...resumeInput } = stripLegacyKaosOptions(input);
     const summary = await this.rpc.resumeSession({ ...resumeInput, id });
-    const session = this.registerActiveSession(summary, 'resume', sessionStartedProperties);
+    const session = this.registerActiveSession(summary, sessionStartedProperties);
     this.trackSessionEvent(session.id, 'session_resume');
     return session;
   }
@@ -254,7 +253,7 @@ export class KimiHarness {
       sessionId: id,
       forcePluginSessionStartReminder: input.forcePluginSessionStartReminder,
     });
-    const session = this.registerActiveSession(summary, 'reload');
+    const session = this.registerActiveSession(summary);
     this.trackSessionEvent(session.id, 'session_reload');
     return session;
   }
@@ -270,7 +269,7 @@ export class KimiHarness {
       sessionId: id,
       workDir: input.workDir,
     });
-    return this.registerActiveSession(summary, 'move');
+    return this.registerActiveSession(summary);
   }
 
   async forkSession(input: ForkSessionInput): Promise<Session> {

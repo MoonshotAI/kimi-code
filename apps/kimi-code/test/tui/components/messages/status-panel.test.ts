@@ -641,7 +641,7 @@ describe('status panel report lines', () => {
     await reportPromise;
 
     expect(settled).toBe(true);
-    expect(logout).toHaveBeenCalledWith('managed:kimi-code');
+    expect(logout).toHaveBeenCalledWith('managed:kimi-code', { reason: 'revoked' });
   });
 
   it('ignores stale getManagedUsage revocation after workspace generation advances and preserves the newly switched workspace', async () => {
