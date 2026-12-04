@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -10,9 +11,13 @@ import { createKlient, serveKlientIpc, type KlientIpcHost } from '../src/transpo
 import { IpcChannel } from '../src/transports/ipc/channel.js';
 import { makeEngine, type TestEngine } from './helpers/engine.js';
 
+function socketPathOf(path: string): string {
+  return process.platform === 'win32' ? `\\\\.\\pipe\\klient-${randomUUID()}` : path;
+}
+
 defineKlientConformance('ipc', async () => {
   const { homeDir, app } = await makeEngine();
-  const socketPath = join(homeDir, 'klient.sock');
+  const socketPath = socketPathOf(join(homeDir, 'klient.sock'));
   const host = await serveKlientIpc({ scope: app, socketPath });
   const klient = createKlient({ socketPath });
   const raw = new IpcChannel({ socketPath });
@@ -38,7 +43,7 @@ describe('ipc transport specifics', () => {
 
   async function setup(opts: { token?: string } = {}): Promise<string> {
     ({ homeDir, app } = await makeEngine());
-    const socketPath = join(homeDir, 'klient.sock');
+    const socketPath = socketPathOf(join(homeDir, 'klient.sock'));
     host = await serveKlientIpc({ scope: app, socketPath, token: opts.token });
     return socketPath;
   }
@@ -51,7 +56,7 @@ describe('ipc transport specifics', () => {
   }
 
   it('rejects calls when the socket path does not exist', async () => {
-    const klient = createKlient({ socketPath: join(tmpdir(), 'klient-no-such.sock') });
+    const klient = createKlient({ socketPath: socketPathOf(join(tmpdir(), 'klient-no-such.sock')) });
     await expect(klient.global.env()).rejects.toThrow();
     await klient.close();
   });

@@ -313,7 +313,7 @@ describe('server-v2 /api/v1 fs routes', () => {
         const environment = Object.assign(
           new FakeEnvironment(
             { environmentId: 'remote-session', generation: 'remote-generation' },
-            { capabilities: ['fs', 'process'] },
+            { capabilities: ['fs', 'process'], pathClass: process.platform === 'win32' ? 'win32' : 'posix' },
           ),
           { fs: new HostFileSystem(), process: new HostProcessService() },
         );
@@ -350,7 +350,7 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(body.code).toBe(ErrorCode.FS_IS_DIRECTORY);
   });
 
-  it('fs:read maps a permission-denied host error to FS_PERMISSION_DENIED', async () => {
+  it.skipIf(process.platform === 'win32')('fs:read maps a permission-denied host error to FS_PERMISSION_DENIED', async () => {
     if (process.getuid?.() === 0) return;
     const file = join(work!, 'locked.txt');
     await writeFile(file, 'secret');
@@ -734,7 +734,11 @@ describe('server-v2 /api/v1 fs routes', () => {
 
   it('fs:git_status reports the head, untracked additions and the pull request lookup outcome', async () => {
     const fakeBin = await mkdtemp(join(tmpdir(), 'kimi-server-v2-fake-gh-'));
-    await writeFile(join(fakeBin, 'gh'), `#!/bin/sh\necho 'no pull requests found for branch "main"' >&2\nexit 1\n`, {
+    const filename = process.platform === 'win32' ? 'gh.cmd' : 'gh';
+    const script = process.platform === 'win32'
+      ? '@echo off\r\necho no pull requests found for branch "main" >&2\r\nexit /b 1\r\n'
+      : `#!/bin/sh\necho 'no pull requests found for branch "main"' >&2\nexit 1\n`;
+    await writeFile(join(fakeBin, filename), script, {
       mode: 0o755,
     });
     vi.stubEnv('PATH', `${fakeBin}${delimiter}${process.env['PATH'] ?? ''}`);
@@ -1028,7 +1032,7 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(missing.code).toBe(ErrorCode.FS_PATH_NOT_FOUND);
   });
 
-  it('workspace fs:list maps permission errors to FS_PERMISSION_DENIED', async () => {
+  it.skipIf(process.platform === 'win32')('workspace fs:list maps permission errors to FS_PERMISSION_DENIED', async () => {
     if (process.getuid?.() === 0) return;
     const blocked = join(work!, 'blocked');
     await mkdir(blocked);
