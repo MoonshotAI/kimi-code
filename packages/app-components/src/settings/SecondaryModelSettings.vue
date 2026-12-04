@@ -718,7 +718,7 @@ onBeforeUnmount(() => {
   color: var(--color-text-muted);
 }
 .sm-second {
-  width: 100%;
+  align-self: flex-start;
   min-width: 0;
   font-family: var(--font-ui);
   font-size: var(--text-xs);
