@@ -278,6 +278,21 @@ export function withConversationRetry(
   return { ...state, turns };
 }
 
+export function clearConversationRetry(
+  state: ConversationState,
+  turnNumber: number,
+): ConversationState {
+  const index = state.turns.findLastIndex(
+    (candidate) => candidate.turn_number === turnNumber && candidate.status === 'running',
+  );
+  if (index === -1) return state;
+  const turn = state.turns[index]!;
+  if (turn.retry === undefined) return state;
+  const turns = [...state.turns];
+  turns[index] = { ...turn, retry: undefined };
+  return { ...state, turns };
+}
+
 export function settleOrphanTurns(state: ConversationState, running: RunningWork = {}): ConversationState {
   const orphaned = (turn: ConversationTurn): boolean =>
     turn.status === 'running' && (turn.turn_number === undefined || turn.turn_number !== running.turnNumber);

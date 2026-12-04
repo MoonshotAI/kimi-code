@@ -178,12 +178,16 @@ describe('loop journal restore', () => {
     expect(historical.at(-1)).toMatchObject({ turnId: 2 });
   });
 
-  it('reuses step.started stepId for the first attempt and allocates a fresh wire uuid on retry', () => {
+  it('persists a single step.begin/end pair with the step.started id across retries', () => {
     const records: WireRecord[] = [];
     const journal = new LoopJournal(memoryWire(records), 'main');
     journal.append({ type: 'turn.started', turnId: 0, trigger: 'normal', message: prompt('p1') });
     journal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'logical-step-1' });
     journal.append({ type: 'llm.started', turnId: 0, step: 1, provider: 'test', model: 'm', messageCount: 1 });
+    expect(records.at(-1)).toMatchObject({
+      type: 'context.append_loop_event',
+      event: { type: 'step.begin', uuid: 'logical-step-1', turnId: '0', step: 1 },
+    });
     journal.append({
       type: 'llm.requested',
       turnId: 0,
@@ -235,15 +239,112 @@ describe('loop journal restore', () => {
     const ends = loopEvents.filter((event) => event.type === 'step.end');
     const parts = loopEvents.filter((event) => event.type === 'content.part');
 
-    expect(begins).toHaveLength(2);
-    expect(begins[0]).toMatchObject({ uuid: 'logical-step-1', turnId: '0', step: 1 });
-    expect(begins[1]?.uuid).toEqual(expect.any(String));
-    expect(begins[1]?.uuid).not.toBe('logical-step-1');
-    expect(ends).toMatchObject([
-      { uuid: 'logical-step-1', finishReason: 'error' },
-      { uuid: begins[1]!.uuid, finishReason: 'end_turn' },
+    expect(begins).toMatchObject([{ uuid: 'logical-step-1', turnId: '0', step: 1 }]);
+    expect(ends).toMatchObject([{ uuid: 'logical-step-1', finishReason: 'end_turn' }]);
+    expect(parts).toMatchObject([{ stepUuid: 'logical-step-1' }]);
+  });
+
+  it('writes step-setup reminders before step.begin so wire 1.5 readers keep reminder order', () => {
+    const records: WireRecord[] = [];
+    const journal = new LoopJournal(memoryWire(records), 'main');
+    journal.append({ type: 'turn.started', turnId: 0, trigger: 'normal', message: prompt('p1') });
+    journal.append({ type: 'message.appended', turnId: 0, step: 0, source: 'normal', message: prompt('p1') });
+    journal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'logical-step-1' });
+    journal.append({
+      type: 'message.appended',
+      turnId: 0,
+      step: 1,
+      source: 'remind',
+      message: createUserMessage('<setup-reminder>'),
+    });
+    expect(records.at(-1)).toMatchObject({
+      type: 'context.append_message',
+      message: { role: 'user', content: [{ type: 'text', text: '<setup-reminder>' }] },
+    });
+    journal.append({ type: 'llm.started', turnId: 0, step: 1, provider: 'test', model: 'm', messageCount: 2 });
+    expect(records.at(-1)).toMatchObject({
+      type: 'context.append_loop_event',
+      event: { type: 'step.begin', uuid: 'logical-step-1', turnId: '0', step: 1 },
+    });
+    journal.append({ type: 'message.appended', turnId: 0, step: 1, source: 'llm', message: assistant('answer') });
+    journal.append({ type: 'step.ended', turnId: 0, step: 1, outcome: { type: 'done' } });
+    journal.append({ type: 'turn.ended', turnId: 0, outcome: { type: 'done' }, continuation: 'none' });
+
+    const summary = records.map((record) => {
+      if (record.type === 'context.append_message') {
+        return `message:${(record['message'] as { content: Array<{ text: string }> }).content[0]!.text}`;
+      }
+      if (record.type === 'context.append_loop_event') {
+        return `loop:${(record['event'] as LoopRecordedEvent).type}`;
+      }
+      return record.type;
+    });
+    expect(summary).toEqual([
+      'turn.prompt',
+      'message:p1',
+      'message:<setup-reminder>',
+      'loop:step.begin',
+      'loop:content.part',
+      'loop:step.end',
+      'turn.ended',
     ]);
-    expect(parts).toMatchObject([{ stepUuid: begins[1]!.uuid }]);
+  });
+
+  it('closes a step that never reached llm.started with a paired step.begin/end after reminders', () => {
+    const records: WireRecord[] = [];
+    const journal = new LoopJournal(memoryWire(records), 'main');
+    journal.append({ type: 'turn.started', turnId: 0, trigger: 'normal', message: prompt('p1') });
+    journal.append({ type: 'message.appended', turnId: 0, step: 0, source: 'normal', message: prompt('p1') });
+    journal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'blocked-step' });
+    journal.append({
+      type: 'message.appended',
+      turnId: 0,
+      step: 1,
+      source: 'remind',
+      message: createUserMessage('<setup-reminder>'),
+    });
+    journal.append({
+      type: 'step.ended',
+      turnId: 0,
+      step: 1,
+      outcome: {
+        type: 'blocked',
+        at: 'step.starting',
+        cause: { by: 'step', reason: 'step_hook_failed', message: 'blocked by hook' },
+      },
+    });
+
+    const reminderIndex = records.findIndex(
+      (record) => record.type === 'context.append_message' && JSON.stringify(record['message']).includes('<setup-reminder>'),
+    );
+    const loopEvents = records
+      .filter((record) => record.type === 'context.append_loop_event')
+      .map((record) => record['event'] as LoopRecordedEvent);
+    expect(reminderIndex).toBeGreaterThan(-1);
+    expect(reminderIndex).toBeLessThan(records.findIndex((record) => record.type === 'context.append_loop_event'));
+    expect(loopEvents).toMatchObject([
+      { type: 'step.begin', uuid: 'blocked-step' },
+      { type: 'step.end', uuid: 'blocked-step' },
+    ]);
+  });
+
+  it('restores legacy wire logs that contain empty per-attempt step.end(error) pairs', () => {
+    const snapshot = restoreLoopJournal([
+      { type: 'turn.prompt', input: [], trigger: 'normal', origin: { kind: 'user' }, turnId: 0 },
+      { type: 'context.append_message', message: contextFromHistoryEntry(prompt('retry legacy')) },
+      { type: 'context.append_loop_event', event: { type: 'step.begin', uuid: 'attempt-1', turnId: '0', step: 1 } },
+      { type: 'context.append_loop_event', event: { type: 'step.end', uuid: 'attempt-1', turnId: '0', step: 1, finishReason: 'error' } },
+      { type: 'context.append_loop_event', event: { type: 'step.begin', uuid: 'attempt-2', turnId: '0', step: 1 } },
+      { type: 'context.append_loop_event', event: { type: 'content.part', uuid: 'c1', stepUuid: 'attempt-2', turnId: '0', step: 1, block: 0, part: { type: 'text', text: 'recovered' } } },
+      { type: 'context.append_loop_event', event: { type: 'step.end', uuid: 'attempt-2', turnId: '0', step: 1, finishReason: 'end_turn' } },
+      { type: 'turn.ended', turnId: 0, reason: 'completed' },
+    ]);
+
+    expect(snapshot.input.messages!.map((entry) => entry.role)).toEqual(['user', 'assistant']);
+    expect(snapshot.input.messages![1]).toMatchObject({
+      role: 'assistant',
+      content: [{ type: 'text', text: 'recovered' }],
+    });
   });
 
   it('round-trips public message media and rich metadata through persistent Wire encoding', () => {
