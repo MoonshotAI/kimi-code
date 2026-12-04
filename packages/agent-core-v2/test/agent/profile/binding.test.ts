@@ -1299,7 +1299,7 @@ describe('AgentToolPolicyService executor enforcement', () => {
     const result = await executeDirectToolCall(ctx, SELECT_TOOLS_TOOL_NAME);
 
     expect(result).toMatchObject({
-      output: 'Invalid args for tool "select_tools": must have required property \'names\'',
+      output: 'Invalid args for tool "select_tools": must have required property \'names\'\n\nReceived arguments:\n{}\n\nUpdate the arguments and call the tool again.',
     });
     expect(result.output).not.toContain('disabled by the active tool policy');
   });

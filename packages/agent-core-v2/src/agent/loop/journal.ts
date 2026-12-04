@@ -296,13 +296,18 @@ function stepFinishReason(outcome: StepOutcome, assistant: AssistantMessage | un
   }
 }
 
-function toolArguments(entry: AssistantMessage, toolCallId: string): { args: unknown; argsRaw?: string } {
-  const args = entry.toolCalls.find((call) => call.id === toolCallId)?.arguments;
-  if (args === undefined || args === null) return { args: undefined };
+function toolArguments(
+  entry: AssistantMessage,
+  toolCallId: string,
+): { args: unknown; argsRaw?: string; argumentsError?: string } {
+  const call = entry.toolCalls.find((candidate) => candidate.id === toolCallId);
+  const args = call?.arguments;
+  const errorPart = call?.argumentsError === undefined ? {} : { argumentsError: call.argumentsError };
+  if (args === undefined || args === null) return { args: undefined, ...errorPart };
   try {
-    return { args: JSON.parse(args) as unknown, argsRaw: args };
+    return { args: JSON.parse(args) as unknown, argsRaw: args, ...errorPart };
   } catch {
-    return { args, argsRaw: args };
+    return { args, argsRaw: args, ...errorPart };
   }
 }
 

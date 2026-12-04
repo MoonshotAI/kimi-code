@@ -916,8 +916,8 @@ describe('same-turn MCP tool replacement', () => {
 
 const correctionTest = it.extend<TestkitAgentFixtures>(testkitAgentFixtures());
 
-describe('deferred tool argument correction', () => {
-  correctionTest('retries schema-invalid deferred tool arguments with a correction instead of executing', async ({ agent, model }) => {
+describe('deferred tool argument validation', () => {
+  correctionTest('returns schema-invalid deferred tool arguments as a tool result without executing', async ({ agent, model }) => {
     agent.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
     const weather = new StubMcpTool('deferred_weather');
     const registration = agent.get(IAgentToolRegistryService).register(weather, {
@@ -934,14 +934,15 @@ describe('deferred tool argument correction', () => {
         say('done'),
       );
 
-      model.expectCacheBreak('the argument correction is dropped once the retry succeeds', { at: 'history' });
       await agent.rpc.prompt({ input: [{ type: 'text', text: 'load and call the deferred weather tool' }] });
       await agent.untilTurnEnd();
 
       expect(model.requests('main')).toHaveLength(4);
-      const correction = model.requests('main')[2]!;
-      expect(correction.view.system).toContain('was not executed because its arguments were invalid');
-      expect(JSON.stringify(correction.view.messages)).not.toContain('rejected-deferred');
+      const followUp = model.requests('main')[2]!;
+      expect(followUp.view.system).not.toContain('was not executed because its arguments were invalid');
+      const serialized = JSON.stringify(followUp.view.messages);
+      expect(serialized).toContain('rejected-deferred');
+      expect(serialized).toContain('Invalid args for tool');
       expect(weather.calls).toBe(1);
     } finally {
       registration.dispose();

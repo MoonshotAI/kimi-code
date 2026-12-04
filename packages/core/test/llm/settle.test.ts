@@ -71,7 +71,7 @@ function fakeProtocol(options: {
 }
 
 describe('tool argument settlement', () => {
-  it('validates deferred tools and retries with a clean correction request', async () => {
+  it('normalizes malformed deferred tool arguments without retrying or injecting corrections', async () => {
     const encoded: (readonly Message[])[] = [];
     let attempts = 0;
     const protocol = fakeProtocol({
@@ -85,7 +85,7 @@ describe('tool argument settlement', () => {
           type: 'function',
           id: 'call-deferred',
           name: 'weather',
-          arguments: attempts === 1 ? '{"city":' : '{"city":"sf"}',
+          arguments: '{"city":',
         };
         return {
           body: asyncChunks([
@@ -96,6 +96,7 @@ describe('tool argument settlement', () => {
       },
     });
     const module = testModule({
+      messages: [createUserMessage('weather?')],
       profile: {
         tools: [{
           name: 'weather',
@@ -114,39 +115,43 @@ describe('tool argument settlement', () => {
       maxAttemptsPerStep: 2,
     });
 
-    expect(attempts).toBe(2);
-    expect(generated.events.filter((event) => event.type === 'llm.delta.tool_call_end')).toHaveLength(1);
-    expect(doneOutcome(generated.outcome).message.toolCalls).toMatchObject([
-      { name: 'weather', arguments: '{"city":"sf"}' },
-    ]);
-    expect(generated.events.find((event) => event.type === 'llm.retry')).toMatchObject({
-      reason: 'invalid_tool_arguments',
-      failedAttempt: 1,
-      nextAttempt: 2,
-      delayMs: 0,
-      error: { kind: 'invalid_tool_arguments', retryable: true },
+    expect(attempts).toBe(1);
+    const [call] = doneOutcome(generated.outcome).message.toolCalls;
+    expect(call).toMatchObject({
+      name: 'weather',
+      arguments: '{}',
+      argumentsError: expect.stringContaining('Tool arguments are not valid JSON:'),
     });
-    expect(encoded).toHaveLength(2);
-    expect(encoded[1]?.at(-1)).toMatchObject({ role: 'system' });
-    expect(JSON.stringify(encoded[1]?.at(-1))).toContain('not executed');
+    expect(call?.argumentsError).toContain('Received arguments:\n{"city":');
+    expect(generated.events.filter((event) => event.type === 'llm.delta.tool_call_end')).toMatchObject([
+      { toolCall: call },
+    ]);
+    expect(generated.events.some((event) => event.type === 'llm.retry')).toBe(false);
+    expect(encoded).toEqual([[createUserMessage('weather?')]]);
 
     attempts = 0;
     const infinite = await runGenerate(protocol, { module, infiniteRetry: true });
-    expect(doneOutcome(infinite.outcome).message.toolCalls).toMatchObject([
-      { name: 'weather', arguments: '{"city":"sf"}' },
-    ]);
-    const infiniteDelays = infinite.events.flatMap((event) =>
-      event.type === 'llm.retry' && event.reason === 'invalid_tool_arguments'
-        ? [event.delayMs]
-        : []
-    );
-    expect(infiniteDelays).toHaveLength(1);
-    expect(infiniteDelays[0]).toBeGreaterThan(0);
+    expect(attempts).toBe(1);
+    expect(doneOutcome(infinite.outcome).message.toolCalls).toEqual([call]);
+    expect(infinite.events.some((event) => event.type === 'llm.retry')).toBe(false);
   });
 
-  it('validates schemas disclosed through system messages and retries with a clean correction request', async () => {
+  it('passes schema-invalid object arguments for disclosed tools through unchanged without retrying', async () => {
     const encoded: (readonly Message[])[] = [];
     let attempts = 0;
+    const messages = [
+      createUserMessage('weather?'),
+      createSystemMessage('Loaded: weather', undefined, [{
+        name: 'weather',
+        description: 'Get weather',
+        parameters: {
+          type: 'object',
+          properties: { city: { type: 'string' } },
+          required: ['city'],
+          additionalProperties: false,
+        },
+      }]),
+    ];
     const protocol = fakeProtocol({
       encode: (module) => {
         encoded.push(module.content.messages);
@@ -158,7 +163,7 @@ describe('tool argument settlement', () => {
           type: 'function',
           id: 'call-disclosed',
           name: 'weather',
-          arguments: attempts === 1 ? '{"city":42}' : '{"city":"sf"}',
+          arguments: '{"city":42}',
         };
         return {
           body: asyncChunks([
@@ -168,38 +173,20 @@ describe('tool argument settlement', () => {
         };
       },
     });
-    const module = testModule({
-      messages: [
-        createUserMessage('weather?'),
-        createSystemMessage('Loaded: weather', undefined, [{
-          name: 'weather',
-          description: 'Get weather',
-          parameters: {
-            type: 'object',
-            properties: { city: { type: 'string' } },
-            required: ['city'],
-            additionalProperties: false,
-          },
-        }]),
-      ],
-    });
     const generated = await runGenerate(protocol, {
-      module,
+      module: testModule({ messages }),
       maxAttemptsPerStep: 2,
     });
 
-    expect(attempts).toBe(2);
-    expect(doneOutcome(generated.outcome).message.toolCalls).toMatchObject([
-      { name: 'weather', arguments: '{"city":"sf"}' },
-    ]);
-    expect(generated.events.find((event) => event.type === 'llm.retry')).toMatchObject({
-      reason: 'invalid_tool_arguments',
-      failedAttempt: 1,
-      nextAttempt: 2,
-    });
-    expect(encoded).toHaveLength(2);
-    expect(encoded[1]?.at(-1)).toMatchObject({ role: 'system' });
-    expect(JSON.stringify(encoded[1]?.at(-1))).toContain('not executed');
+    expect(attempts).toBe(1);
+    expect(doneOutcome(generated.outcome).message.toolCalls).toEqual([{
+      type: 'function',
+      id: 'call-disclosed',
+      name: 'weather',
+      arguments: '{"city":42}',
+    }]);
+    expect(generated.events.some((event) => event.type === 'llm.retry')).toBe(false);
+    expect(encoded).toEqual([messages]);
   });
 
   it('passes calls to tools missing from the visible declarations through to execution', async () => {
@@ -226,13 +213,15 @@ describe('tool argument settlement', () => {
       module: testModule(),
       maxAttemptsPerStep: 1,
     });
-    expect(failedOutcome(empty.outcome).error).toMatchObject({
-      kind: 'invalid_tool_arguments',
-      retryable: true,
-    });
+    expect(doneOutcome(empty.outcome).message.toolCalls).toEqual([{
+      type: 'function',
+      id: 'call-ghost-empty',
+      name: 'ghost',
+      arguments: null,
+    }]);
   });
 
-  it('validates against the newest disclosed schema across unload boundaries', async () => {
+  it('passes object arguments through unchanged across unload and reload boundaries', async () => {
     const weatherV1 = {
       name: 'weather',
       description: 'Get weather v1',
@@ -266,36 +255,32 @@ describe('tool argument settlement', () => {
       maxAttemptsPerStep: 1,
     });
 
-    const unloaded = doneOutcome((await run([
-      createUserMessage('hi'),
-      createSystemMessage('Loaded: weather', undefined, [weatherV1]),
-      unload,
-    ], '{"city":42}')).outcome);
-    expect(unloaded.message.toolCalls).toMatchObject([
-      { name: 'weather', arguments: '{"city":42}' },
-    ]);
-
-    const reloaded = failedOutcome((await run([
-      createUserMessage('hi'),
-      createSystemMessage('Loaded: weather', undefined, [weatherV1]),
-      unload,
-      createSystemMessage('Loaded: weather', undefined, [weatherV2]),
-    ], '{"city":"sf"}')).outcome);
-    expect(reloaded.error).toMatchObject({ kind: 'invalid_tool_arguments', retryable: true });
-    expect(reloaded.error.message).toContain('zip');
-
-    const valid = doneOutcome((await run([
-      createUserMessage('hi'),
-      createSystemMessage('Loaded: weather', undefined, [weatherV1]),
-      unload,
-      createSystemMessage('Loaded: weather', undefined, [weatherV2]),
-    ], '{"zip":94107}')).outcome);
-    expect(valid.message.toolCalls).toMatchObject([
-      { name: 'weather', arguments: '{"zip":94107}' },
-    ]);
+    for (const [messages, args] of [
+      [[createUserMessage('hi'), createSystemMessage('Loaded: weather', undefined, [weatherV1]), unload], '{"city":42}'],
+      [[
+        createUserMessage('hi'),
+        createSystemMessage('Loaded: weather', undefined, [weatherV1]),
+        unload,
+        createSystemMessage('Loaded: weather', undefined, [weatherV2]),
+      ], '{"city":"sf"}'],
+      [[
+        createUserMessage('hi'),
+        createSystemMessage('Loaded: weather', undefined, [weatherV1]),
+        unload,
+        createSystemMessage('Loaded: weather', undefined, [weatherV2]),
+      ], '{"zip":94107}'],
+    ] as const) {
+      const outcome = doneOutcome((await run(messages, args)).outcome);
+      expect(outcome.message.toolCalls).toEqual([{
+        type: 'function',
+        id: 'call-boundary',
+        name: 'weather',
+        arguments: args,
+      }]);
+    }
   });
 
-  it('validates against the last declaration when one message discloses a tool twice', async () => {
+  it('passes object arguments through unchanged when one message discloses a tool twice', async () => {
     const weatherV1 = {
       name: 'weather',
       description: 'Get weather v1',
@@ -329,51 +314,58 @@ describe('tool argument settlement', () => {
       maxAttemptsPerStep: 1,
     });
 
-    const stale = failedOutcome((await run('{"city":"sf"}')).outcome);
-    expect(stale.error).toMatchObject({ kind: 'invalid_tool_arguments', retryable: true });
-    expect(stale.error.message).toContain('zip');
-
-    const current = doneOutcome((await run('{"zip":94107}')).outcome);
-    expect(current.message.toolCalls).toMatchObject([
-      { name: 'weather', arguments: '{"zip":94107}' },
-    ]);
-  });
-
-  it('accepts empty arguments for disclosed tools whose schema permits them', async () => {
-    const generated = await runGenerate(fakeProtocol({
-      chunks: [
-        { tool: { type: 'function', id: 'call-noop', name: 'noop', arguments: null } },
-        { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
-      ],
-    }), {
-      module: testModule({
-        messages: [
-          createUserMessage('hi'),
-          createSystemMessage('Loaded: noop', undefined, [{
-            name: 'noop',
-            description: 'No-op',
-            parameters: { type: 'object', properties: {} },
-          }]),
-        ],
-      }),
-    });
-
-    expect(doneOutcome(generated.outcome).message.toolCalls).toMatchObject([
-      { name: 'noop', arguments: null },
-    ]);
-  });
-
-  it('rejects non-object and unapproved empty arguments without executing or normalizing them', async () => {
-    const run = (args: string | null, required = true, stream = true) => {
-      const tool: ToolCall = {
+    for (const args of ['{"city":"sf"}', '{"zip":94107}']) {
+      expect(doneOutcome((await run(args)).outcome).message.toolCalls).toEqual([{
         type: 'function',
-        id: 'call-arguments',
+        id: 'call-duplicate',
         name: 'weather',
         arguments: args,
-      };
-      return runGenerate(fakeProtocol({
+      }]);
+    }
+  });
+
+  it('keeps empty and omitted arguments as emitted without argumentsError', async () => {
+    for (const args of [null, '']) {
+      const generated = await runGenerate(fakeProtocol({
         chunks: [
-          { tool },
+          { tool: { type: 'function', id: 'call-noop', name: 'noop', arguments: args } },
+          { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
+        ],
+      }), {
+        module: testModule({
+          messages: [
+            createUserMessage('hi'),
+            createSystemMessage('Loaded: noop', undefined, [{
+              name: 'noop',
+              description: 'No-op',
+              parameters: { type: 'object', properties: {} },
+            }]),
+          ],
+        }),
+      });
+
+      expect(doneOutcome(generated.outcome).message.toolCalls).toEqual([{
+        type: 'function',
+        id: 'call-noop',
+        name: 'noop',
+        arguments: args,
+      }]);
+    }
+  });
+
+  it.each([
+    ['null', 'Tool arguments must be a JSON object.'],
+    ['[]', 'Tool arguments must be a JSON object.'],
+    ['42', 'Tool arguments must be a JSON object.'],
+    ['"text"', 'Tool arguments must be a JSON object.'],
+    ['true', 'Tool arguments must be a JSON object.'],
+    ['   ', 'Tool arguments are not valid JSON:'],
+    ['{"city":', 'Tool arguments are not valid JSON:'],
+  ])('normalizes non-object arguments %s into an empty object with argumentsError', async (args, reason) => {
+    for (const stream of [true, false]) {
+      const generated = await runGenerate(fakeProtocol({
+        chunks: [
+          { tool: { type: 'function', id: 'call-arguments', name: 'weather', arguments: args } },
           { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
         ],
       }), {
@@ -382,34 +374,30 @@ describe('tool argument settlement', () => {
             tools: [{
               name: 'weather',
               description: 'Get weather',
-              parameters: {
-                type: 'object',
-                properties: { city: { type: 'string' } },
-                required: required ? ['city'] : [],
-              },
+              parameters: { type: 'object', properties: {} },
             }],
           },
         }),
         stream,
       });
-    };
 
-    for (const args of [null, '', 'null', '[]', '42', '"text"', '{"city":']) {
-      const generated = await run(args);
-      const failed = failedOutcome(generated.outcome);
-      expect(failed.error).toMatchObject({ kind: 'invalid_tool_arguments', retryable: true });
-      expect(failed.message).toBeUndefined();
-      expect(generated.events.some((event) => event.type === 'llm.delta.tool_call_end')).toBe(false);
+      const [call] = doneOutcome(generated.outcome).message.toolCalls;
+      expect(call).toMatchObject({
+        type: 'function',
+        id: 'call-arguments',
+        name: 'weather',
+        arguments: '{}',
+        argumentsError: expect.stringContaining(reason),
+      });
+      expect(call?.argumentsError).toContain(`\n\nReceived arguments:\n${args}`);
+      expect(generated.events.filter((event) => event.type === 'llm.delta.tool_call_end')).toMatchObject([
+        { toolCall: call },
+      ]);
+      expect(generated.events.some((event) => event.type === 'llm.retry')).toBe(false);
     }
-
-    const replayed = failedOutcome((await run('null', true, false)).outcome);
-    expect(replayed.error.kind).toBe('invalid_tool_arguments');
-
-    const empty = doneOutcome((await run('', false)).outcome);
-    expect(empty.message.toolCalls[0]?.arguments).toBe('');
   });
 
-  it('preserves correction feedback across transient retries', async () => {
+  it('retries transient failures with backoff and salvages assistant text on terminal failure', async () => {
     const encoded: (readonly Message[])[] = [];
     let attempts = 0;
     const profile = {
@@ -431,17 +419,17 @@ describe('tool argument settlement', () => {
       },
       sendStream: async () => {
         attempts += 1;
-        if (attempts === 2) throw new Error('temporary 429');
+        if (attempts === 1) throw new Error('temporary 429');
         const tool: ToolCall = {
           type: 'function',
           id: 'call-weather',
           name: 'weather',
-          arguments: attempts === 1 ? '{"city":' : '{"city":"sf"}',
+          arguments: '{"city":"sf"}',
         };
         return {
           body: asyncChunks([
             { tool },
-            { usage: attempts === 1 ? { inputOther: 2, output: 1 } : { inputOther: 4, output: 3 } },
+            { usage: { inputOther: 4, output: 3 } },
             { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
           ]),
         };
@@ -452,31 +440,33 @@ describe('tool argument settlement', () => {
       maxAttemptsPerStep: 3,
     });
 
-    expect(attempts).toBe(3);
+    expect(attempts).toBe(2);
     expect(doneOutcome(generated.outcome).usage).toMatchObject({ inputOther: 4, output: 3 });
-    expect(doneOutcome(generated.outcome).message.attributes?.usage).toMatchObject({ inputOther: 4, output: 3 });
     expect(generated.events.filter((event) => event.type === 'llm.retry').map((event) => event.reason)).toEqual([
-      'invalid_tool_arguments',
       'backoff',
     ]);
-    expect(encoded[2]?.at(-1)).toMatchObject({ role: 'system' });
-    expect(JSON.stringify(encoded[2]?.at(-1))).toContain('not executed');
+    expect(encoded).toHaveLength(2);
+    expect(encoded[1]).toEqual(encoded[0]);
 
-    const rejected = failedOutcome((await runGenerate(fakeProtocol({
-      chunks: [
-        { part: { type: 'text', text: 'I will call weather' } },
-        { tool: { type: 'function', id: 'call-rejected', name: 'weather', arguments: '{"city":' } },
-        { usage: { inputOther: 2, output: 1 } },
-        { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
-      ],
-    }), {
+    const interrupted = fakeProtocol({
+      retryable: false,
+      sendStream: async () => ({
+        headers: {},
+        body: (async function* () {
+          yield { part: { type: 'text', text: 'I will call weather' } } satisfies FakeChunk;
+          throw new Error('stream reset');
+        })(),
+      }),
+    });
+    const rejected = failedOutcome((await runGenerate(interrupted, {
       module: testModule({ profile }),
       maxAttemptsPerStep: 1,
     })).outcome);
-    expect(rejected.message).toBeUndefined();
+    expect(rejected.message?.content).toEqual([{ type: 'text', text: 'I will call weather' }]);
+    expect(rejected.message?.toolCalls).toEqual([]);
   });
 
-  it('validates finalized calls when tool-call-end is missing or arrives before later deltas', async () => {
+  it('normalizes finalized calls when tool-call-end is missing or arrives before later deltas', async () => {
     const profile = {
       tools: [{
         name: 'weather',
@@ -488,14 +478,22 @@ describe('tool argument settlement', () => {
         },
       }],
     };
-    const missingBoundary = failedOutcome((await runGenerate(fakeProtocol({
+    const missingBoundary = await runGenerate(fakeProtocol({
       emitToolCallEnd: false,
       chunks: [
         { tool: { type: 'function', id: 'call-missing', name: 'weather', arguments: 'null' } },
         { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
       ],
-    }), { module: testModule({ profile }) })).outcome);
-    expect(missingBoundary.error.kind).toBe('invalid_tool_arguments');
+    }), { module: testModule({ profile }) });
+    const [missingCall] = doneOutcome(missingBoundary.outcome).message.toolCalls;
+    expect(missingCall).toMatchObject({
+      id: 'call-missing',
+      arguments: '{}',
+      argumentsError: expect.stringContaining('Tool arguments must be a JSON object.'),
+    });
+    expect(missingBoundary.events.filter((event) => event.type === 'llm.delta.tool_call_end')).toMatchObject([
+      { toolCall: missingCall },
+    ]);
 
     const completed = await runGenerate(fakeProtocol({
       chunks: [
@@ -504,9 +502,12 @@ describe('tool argument settlement', () => {
         { finish: { finishReason: 'tool_calls', rawFinishReason: 'stop' } },
       ],
     }), { module: testModule({ profile }) });
-    expect(doneOutcome(completed.outcome).message.toolCalls).toMatchObject([
-      { id: 'call-interleaved', arguments: '{"city":"sf"}' },
-    ]);
+    expect(doneOutcome(completed.outcome).message.toolCalls).toEqual([{
+      type: 'function',
+      id: 'call-interleaved',
+      name: 'weather',
+      arguments: '{"city":"sf"}',
+    }]);
     expect(completed.events.filter((event) => event.type === 'llm.delta.tool_call_end')).toMatchObject([
       { index: 0, toolCall: { id: 'call-interleaved' } },
     ]);
@@ -526,7 +527,7 @@ describe('tool argument settlement', () => {
     ]);
   });
 
-  it('treats schema compilation failures as deterministic configuration errors', async () => {
+  it('passes calls through when a tool parameter schema cannot compile', async () => {
     const generated = await runGenerate(fakeProtocol({
       chunks: [
         { tool: { type: 'function', id: 'call-broken', name: 'broken', arguments: '{}' } },
@@ -545,10 +546,9 @@ describe('tool argument settlement', () => {
       maxAttemptsPerStep: 2,
     });
 
-    expect(failedOutcome(generated.outcome).error).toMatchObject({
-      kind: 'syntax',
-      code: 'request_format',
-    });
+    expect(doneOutcome(generated.outcome).message.toolCalls).toMatchObject([
+      { id: 'call-broken', name: 'broken', arguments: '{}' },
+    ]);
     expect(generated.events.some((event) => event.type === 'llm.retry')).toBe(false);
   });
 });
