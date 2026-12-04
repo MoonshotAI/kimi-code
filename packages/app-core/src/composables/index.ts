@@ -3,6 +3,7 @@ export * from './useContextInspector';
 export * from './defaultFontFamilies';
 export * from './loadBundledFonts';
 export * from './useFontPrefs';
+export * from './useHostProfile';
 export * from './useIsDark';
 export * from './useLocalFonts';
 export * from './useSidebarTabs';

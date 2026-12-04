@@ -24,6 +24,7 @@ import {
   loadWorkspaceSort,
   STORAGE_KEYS,
 } from '@moonshot-ai/app-core/lib';
+import { setServerHostProfile } from '@moonshot-ai/app-core/composables';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
@@ -86,6 +87,7 @@ function resetStore(): void {
   store.sessionsCursorByWorkspace = {};
   store.sessionsInitialCountByWorkspace = {};
   sessionsStore().setSessions([]);
+  setServerHostProfile(null);
 }
 
 beforeEach(() => {
@@ -99,6 +101,49 @@ afterEach(() => {
 });
 
 describe('workspacesView ordering', () => {
+  it('filters non-desktop workspaces on a desktop host profile and keeps all on cli', () => {
+    setServerHostProfile('desktop');
+    const store = workspacesStore();
+    store.workspaces = [
+      makeWorkspace('wd_cli', '/cli', { clientKind: 'cli', visibility: ['cli', 'vscode', 'acp'] }),
+      makeWorkspace('wd_desktop', '/desktop', { clientKind: 'desktop' }),
+      makeWorkspace('wd_legacy', '/legacy'),
+      makeWorkspace('wd_vscode', '/vscode', { clientKind: 'vscode', visibility: ['vscode'] }),
+      makeWorkspace('wd_widened', '/widened', {
+        clientKind: 'cli',
+        visibility: ['cli', 'vscode', 'acp', 'desktop'],
+      }),
+    ];
+    expect(store.workspacesView.map((w) => w.id)).toEqual(['wd_desktop', 'wd_legacy', 'wd_widened']);
+    expect(store.visibleWorkspaceIds.has('wd_cli')).toBe(false);
+
+    setServerHostProfile('cli');
+    expect(store.workspacesView.map((w) => w.id)).toEqual(['wd_cli', 'wd_desktop', 'wd_legacy', 'wd_widened']);
+    expect(store.visibleWorkspaceIds.has('wd_cli')).toBe(true);
+    expect(store.visibleWorkspaceIds.has('wd_vscode')).toBe(false);
+  });
+
+  it('does not synthesize a ghost workspace from a hidden session opened directly by id', () => {
+    setServerHostProfile('desktop');
+    const store = workspacesStore();
+    store.workspaces = [];
+    sessionsStore().setSessions([
+      {
+        id: 's-hidden',
+        title: 'hidden cli session',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        busy: false,
+        archived: false,
+        cwd: '/cli-only',
+        clientKind: 'cli',
+        visibility: ['cli'],
+      },
+    ]);
+    expect(store.workspacesView).toEqual([]);
+    expect(store.visibleWorkspaceIds.size).toBe(0);
+  });
+
   it('manual mode follows the persisted order, unplaced workspaces first', () => {
     const store = workspacesStore();
     store.workspaces = [
