@@ -1077,7 +1077,6 @@
     "packages/app-client/src/lib/dockPills.ts": 1,
     "packages/app-client/src/panel/panelPersistence.ts": 1,
     "packages/app-client/src/stores/sessionList.ts": 3,
-    "packages/app-client/src/stores/sessionViews.ts": 1,
     "packages/app-client/test/files-store.test.ts": 1,
     "packages/app-client/test/panel-registry.test.ts": 2,
     "packages/app-client/test/startSessionAndActivateSkill.test.ts": 1,

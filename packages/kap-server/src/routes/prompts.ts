@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import {
   IBootstrapService,
+  visibilityClientKind,
   getOrRestoreAgent,
   IAgentLoopService,
   IAgentPermissionModeService,
@@ -35,6 +36,7 @@ import {
   ErrorCodes,
   sessionMediaOriginalsDir,
   type ISessionScopeHandle,
+  type ClientKind,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 import { ErrorCode } from '../protocol/error-codes';
@@ -66,6 +68,7 @@ import {
   environmentMediaTargets,
   type PromptMediaPreparation,
 } from '../lib/promptMedia';
+import { callerClientKind } from '../lib/requestClientKind';
 import { requestLog } from '../lib/requestLog';
 import { defineRoute, type RouteDefinition } from '../middleware/defineRoute';
 import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
@@ -204,14 +207,15 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope): void {
         sendMappedError(reply, req, error);
         return;
       }
+      const clientKind = callerClientKind(core, req.headers);
       try {
-        const held = directSteer ? undefined : await holdSubmissionForWorktree(core, session_id, attempt.id, req.body);
+        const held = directSteer ? undefined : await holdSubmissionForWorktree(core, session_id, attempt.id, req.body, clientKind);
         if (held !== undefined) attempt.enqueued();
         const response =
           held ??
           (await runPromptSubmission(core, session_id, req.body, attempt.id, directSteer, () => {
             attempt.enqueued();
-          }));
+          }, clientKind));
         attempt.succeed(response);
         reply.send(okEnvelope(response, req.id));
       } catch (error) {
@@ -405,6 +409,7 @@ export async function runPromptSubmission(
   promptId: string,
   directSteer: boolean,
   onEnqueued: () => void = () => {},
+  clientKind?: ClientKind,
 ): Promise<unknown> {
   const skills = await skillsForCheckout(core, session_id, submission.skills);
   const body: PromptSubmission = skills === undefined ? submission : { ...submission, skills };
@@ -534,6 +539,10 @@ export async function runPromptSubmission(
         metadata: session.accessor.get(ISessionMetadata),
         eventService: core.accessor.get(IEventService),
         sessionId: session_id,
+        clientKind:
+          body.agent_id === undefined || body.agent_id === MAIN_AGENT_ID
+            ? visibilityClientKind(clientKind ?? core.accessor.get(IBootstrapService).clientKind)
+            : undefined,
       }, promptMetadataTextFromContentParts(parts, clientMetadata));
       const status = resolved.prompt.snapshot();
       const entry = {

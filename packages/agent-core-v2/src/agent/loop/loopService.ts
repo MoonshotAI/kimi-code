@@ -29,6 +29,7 @@ import { IAgentToolSelectService } from '#/agent/toolSelect/toolSelect';
 
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { visibilityClientKind } from '#/app/clientKind/clientKind';
 import {
   IManagedPolicyService,
   withManagedInstructions,
@@ -1011,6 +1012,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       metadata: this.metadata,
       eventService: this.eventService,
       sessionId: this.sessionContext.sessionId,
+      clientKind: visibilityClientKind(this.bootstrap.clientKind),
     }, text);
   }
 
