@@ -406,11 +406,9 @@ export class WorktreeInventory {
         this.repoStamp(ref.controlDir),
         this.sourceMarkerStamp(ref.listDir),
       ]);
-      return (
-        cached.stamp !== stamp ||
-        ref.sourceStamp !== sourceStamp ||
-        (await this.worktreeMarkersChanged(cached))
-      );
+      if (cached.stamp !== stamp || ref.sourceStamp !== sourceStamp) return true;
+      if (await this.worktreeMarkersChanged(cached)) return true;
+      return this.repoListings.get(ref.key) !== cached;
     });
     return changed.some(Boolean);
   }
@@ -742,8 +740,8 @@ export class WorktreeInventory {
     return run;
   }
 
-  private measureLegacy(path: string, key: string): void {
-    if (this.closed || this.sizing.has(key) || this.sizes.get(key)?.status === 'ready') return;
+  private measureLegacy(path: string, key: string, force = false): void {
+    if (this.closed || this.sizing.has(key) || (!force && this.sizes.get(key)?.status === 'ready')) return;
     if (this.queued.delete(key)) {
       this.sizeQueue = this.sizeQueue.filter((entry) => entry.key !== key);
     }
@@ -796,16 +794,16 @@ export class WorktreeInventory {
     ]);
     const present = known.filter((worktree) => worktree.exists);
     const legacyWarmRead = !sizeStatus && !refreshSizes;
-    if (legacyWarmRead) {
+    if (!sizeStatus) {
       for (const worktree of present) {
-        this.measureLegacy(worktree.path, worktree.key);
+        this.measureLegacy(worktree.path, worktree.key, refreshSizes);
+      }
+      if (refreshSizes) {
+        await this.waitForSizes(present.map((worktree) => worktree.key));
       }
     } else {
       for (const worktree of present) {
         this.enqueueSize(worktree.path, worktree.key, refreshSizes);
-      }
-      if (refreshSizes && !sizeStatus) {
-        await this.waitForSizes(present.map((worktree) => worktree.key));
       }
     }
     const items: Worktree[] = present

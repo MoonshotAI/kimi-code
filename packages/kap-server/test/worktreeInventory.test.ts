@@ -1686,7 +1686,7 @@ describe('server-v2 worktree inventory', () => {
     });
   });
 
-  it('waits for bounded size refresh to settle when the caller does not opt into size_status', async () => {
+  it('starts legacy size refreshes concurrently and waits for them to settle within the request budget', async () => {
     const { root } = await project('size-legacy-refresh');
     const count = WORKTREE_SIZE_CONCURRENCY + 2;
     const expectedPaths = new Set<string>();
@@ -1695,14 +1695,17 @@ describe('server-v2 worktree inventory', () => {
       expectedPaths.add(path);
       gitOutput(root, 'worktree', 'add', '-q', '-b', `size-legacy-${i}`, path);
     }
+    const mine = (page: { items: WorktreeWire[] }) => page.items.filter((item) => item.repo_root === root);
     const realNow = Date.now.bind(Date);
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 300_000);
     const realSpawn = HostProcessService.prototype.spawn;
     const firstWaveStarted = withResolvers();
+    const allStarted = withResolvers();
     const waiters: (() => void)[] = [];
     let holdOpen = true;
     let active = 0;
     let peak = 0;
+    let duCalls = 0;
     const releaseAll = (): void => {
       holdOpen = false;
       for (const wake of waiters.splice(0)) wake();
@@ -1716,9 +1719,11 @@ describe('server-v2 worktree inventory', () => {
       if (command !== 'du' || options?.cwd === undefined || !expectedPaths.has(options.cwd)) {
         return realSpawn.call(this, command, args, options);
       }
+      duCalls += 1;
       active += 1;
       peak = Math.max(peak, active);
       if (active === WORKTREE_SIZE_CONCURRENCY) firstWaveStarted.resolve();
+      if (active === count) allStarted.resolve();
       try {
         const child = await realSpawn.call(this, command, args, options);
         if (holdOpen) await new Promise<void>((resolve) => waiters.push(resolve));
@@ -1733,29 +1738,41 @@ describe('server-v2 worktree inventory', () => {
       clock.mockRestore();
     });
 
+    const initial = await listWorktrees();
+    expect(mine(initial).filter((item) => item.size_status === 'measuring')).toHaveLength(
+      WORKTREE_SIZE_CONCURRENCY,
+    );
+    expect(mine(initial).filter((item) => item.size_status === 'pending')).toHaveLength(
+      count - WORKTREE_SIZE_CONCURRENCY,
+    );
+    await firstWaveStarted.promise;
+
     let settled = false;
     const refreshing = listWorktrees('?refresh=sizes').then((page) => {
       settled = true;
       return page;
     });
-    await firstWaveStarted.promise;
+    await allStarted.promise;
     expect(settled).toBe(false);
+    expect(peak).toBe(count);
+    expect(duCalls).toBe(count);
 
     releaseAll();
     const refreshed = await refreshing;
-    const mine = refreshed.items.filter((item) => item.repo_root === root);
-    expect(mine).toHaveLength(count);
-    expect(mine.every((item) => item.size_status === undefined && (item.size_bytes ?? 0) > 0)).toBe(true);
-    expect(peak).toBe(WORKTREE_SIZE_CONCURRENCY);
+    expect(mine(refreshed)).toHaveLength(count);
+    expect(mine(refreshed).every((item) => item.size_status === undefined && (item.size_bytes ?? 0) > 0)).toBe(
+      true,
+    );
     expect(refreshed.total_size_bytes).toBe(
       refreshed.items.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0),
     );
 
     const plain = await listWorktrees('');
     expect(plain.items.every((item) => item.size_status === undefined)).toBe(true);
-    expect(plain.items.filter((item) => item.repo_root === root).every((item) => (item.size_bytes ?? 0) > 0)).toBe(
-      true,
-    );
+    expect(mine(plain).every((item) => (item.size_bytes ?? 0) > 0)).toBe(true);
+    const aware = await listWorktrees();
+    expect(mine(aware).every((item) => item.size_status === 'ready' && (item.size_bytes ?? 0) > 0)).toBe(true);
+    expect(duCalls).toBe(count);
   });
 
   it('measures missing sizes concurrently on ordinary lists without size_status', async () => {
@@ -1866,6 +1883,78 @@ describe('server-v2 worktree inventory', () => {
 
     offset = 310_400;
     expect(await desktopPaths()).toEqual([added, linked].toSorted());
+  });
+
+  it('rechecks repository generation after marker awaits when another visibility filter refreshes within the TTL', async () => {
+    const root = await createRepo('ttl-cross-await');
+    const projects = fixture.server.core.accessor.get(IProjectService);
+    await projects.create({ root, name: 'ttl-await-cli-hidden', clientKind: 'cli' });
+    const linked = join(fixture.scratch, 'ttl-await-linked');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'ttl-await-initial', linked);
+    await projects.create({ root: linked, name: 'ttl-await-desktop-visible', clientKind: 'desktop' });
+    const added = join(fixture.scratch, 'ttl-await-added');
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 312_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+
+    const base = `http://127.0.0.1:${fixture.server.port}`;
+    const desktopHeaders = { 'x-kimi-caller-client-kind': 'desktop' };
+    const desktopPaths = async (): Promise<string[]> => {
+      const page = (await (
+        await authedFetch(fixture.server, base, '/api/v1/worktrees?size_status=1', { headers: desktopHeaders })
+      ).json()) as Envelope<{ items: WorktreeWire[] }>;
+      expect(page.code).toBe(0);
+      return page.data.items.filter((item) => item.repo_root === root).map((item) => item.path).toSorted();
+    };
+
+    expect(await desktopPaths()).toEqual([linked]);
+    const initialCalls = repoCalls();
+
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    const markerHeld = withResolvers();
+    const releaseMarker = withResolvers();
+    let holdMarker = true;
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      if (holdMarker && resolve(path) === linked) {
+        holdMarker = false;
+        markerHeld.resolve();
+        await releaseMarker.promise;
+      }
+      return originalLstat(path);
+    });
+    onTestFinished(() => {
+      releaseMarker.resolve();
+      lstatSpy.mockRestore();
+    });
+
+    offset = 312_200;
+    const pendingDesktop = desktopPaths();
+    pendingDesktop.catch(() => undefined);
+    await markerHeld.promise;
+
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'ttl-await-added', added);
+    const unfiltered = await listWorktrees();
+    expect(unfiltered.items.filter((item) => item.repo_root === root).map((item) => item.path).toSorted()).toEqual(
+      [added, linked].toSorted(),
+    );
+    expect(repoCalls()).toBe(initialCalls + 1);
+
+    releaseMarker.resolve();
+    expect(await pendingDesktop).toEqual([added, linked].toSorted());
+    expect(repoCalls()).toBe(initialCalls + 1);
+
+    offset = 312_400;
+    expect(await desktopPaths()).toEqual([added, linked].toSorted());
+    expect(repoCalls()).toBe(initialCalls + 1);
   });
 
   it('matches sessions by directory boundary rather than string prefix', async () => {
