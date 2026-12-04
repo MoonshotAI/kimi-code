@@ -2115,8 +2115,11 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { cancelled: data.cancelled, status: data.status };
   }
 
-  async logout(): Promise<{ loggedOut: boolean }> {
-    const data = await this.http.post<WireLogoutResult>('/oauth/logout', {});
+  async logout(options?: { readonly reason?: 'revoked' }): Promise<{ loggedOut: boolean }> {
+    const data = await this.http.post<WireLogoutResult>(
+      '/oauth/logout',
+      options?.reason === 'revoked' ? { reason: 'revoked' } : {},
+    );
     return { loggedOut: data.logged_out };
   }
 

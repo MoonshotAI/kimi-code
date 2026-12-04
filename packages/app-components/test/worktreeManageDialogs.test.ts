@@ -6,6 +6,7 @@ import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps }
 import { resetWorktreeManageDialogs, useWorktreeManageDialogs } from '@moonshot-ai/app-client/composables';
 import { worktreesStore } from '@moonshot-ai/app-client/stores';
 import {
+  createFakeKimiWebApi,
   appWorktree,
   sessionRef,
   whenRemovalsSettled,
@@ -78,7 +79,7 @@ beforeEach(() => {
     errors: {},
   }));
   api.removeWorktree.mockResolvedValue({ removed: true, branchDeleted: false });
-  initClientApi(api as never);
+  initClientApi(createFakeKimiWebApi(api as never));
   setKimiClientDeps({ t: (key, params) => msg(key, params) });
   worktreesStore().reset();
   resetWorktreeManageDialogs();

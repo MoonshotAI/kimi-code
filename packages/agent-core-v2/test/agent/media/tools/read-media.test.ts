@@ -15,6 +15,7 @@ import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { LOCAL_ENVIRONMENT_ID, type Environment } from '#/environment/environment';
 import type { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
+import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
 import { stubAgentEnvironment } from '../../../environment/stubs';
 import type { ITelemetryService, TelemetryProperties } from '#/app/telemetry/telemetry';
 import {
@@ -47,7 +48,7 @@ import {
   type ToolExecution,
 } from '#/tool/toolContract';
 import { EventBusService } from '#/app/event/eventBusService';
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import type { Model } from '#/provider-catalog/model/catalog';
 import type { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import type { WorkspaceConfig } from '#/tool/path-access';
@@ -807,6 +808,10 @@ describe('ReadMediaFileTool', () => {
           throw new Error('unused');
         },
       } as IAgentEnvironmentBindingService,
+      new AgentBlobServiceImpl(
+        { get: async () => undefined, put: async () => {}, has: async () => false } as unknown as IBlobStore,
+        makeAgentScopeContext({ agentId: 'main', agentScope: '' }),
+      ),
     );
     const resolved = await resolver.resolve(
       [{ role: 'tool', toolCallId: 'call_media', content: outputParts(result) }],

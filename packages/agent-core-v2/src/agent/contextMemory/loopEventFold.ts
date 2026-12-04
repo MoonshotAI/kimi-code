@@ -62,6 +62,7 @@ export type LoopRecordedEvent =
       readonly name: string;
       readonly args?: unknown;
       readonly argsRaw?: string;
+      readonly argumentsError?: string;
       readonly extras?: Record<string, unknown>;
       readonly display?: ToolInputDisplay;
       readonly uuid?: string;
@@ -240,6 +241,7 @@ function createLoopEventFoldWithState(
             name: event.name,
             arguments:
               event.argsRaw ?? (event.args === undefined ? null : JSON.stringify(event.args)),
+            ...(event.argumentsError === undefined ? {} : { argumentsError: event.argumentsError }),
             extras: event.extras,
             rawId: event.rawId,
           };

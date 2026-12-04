@@ -39,7 +39,7 @@
     "packages/agent-core-v2/test/agent/loop/loop.test.ts": 4,
     "packages/agent-core-v2/test/agent/profile/config-state.test.ts": 4,
     "packages/agent-core-v2/test/agent/prompt/promptService.test.ts": 2,
-    "packages/agent-core-v2/test/agent/tokenCounting/tokenCounting.test.ts": 1,
+    "packages/agent-core-v2/test/features/tokenCounting/agent/tokenCounting.test.ts": 1,
     "packages/agent-core-v2/test/agent/undo/undo.test.ts": 1,
     "packages/agent-core-v2/test/features/goal/goal.test.ts": 6,
     "packages/agent-core-v2/test/features/skill/skill.test.ts": 2,
@@ -62,9 +62,8 @@
     "packages/agent-core-v2/test/agent/task/rpc-events.test.ts": 18,
     "packages/agent-core-v2/test/agent/task/stubs.ts": 4,
     "packages/agent-core-v2/test/agent/task/tools/task-tools.test.ts": 12,
-    "packages/agent-core-v2/test/agent/tokenCounting/tokenCounting.test.ts": 4,
+    "packages/agent-core-v2/test/features/tokenCounting/agent/tokenCounting.test.ts": 4,
     "packages/agent-core-v2/test/agent/toolDedupe/toolDedupe.test.ts": 6,
-    "packages/agent-core-v2/test/agent/toolSelect/toolSelect.e2e.test.ts": 42,
     "packages/agent-core-v2/test/agent/undo/undo.test.ts": 6,
     "packages/agent-core-v2/test/app/config/config.test.ts": 3,
     "packages/agent-core-v2/test/features/cron/cron-fire-steer.e2e.test.ts": 3,
@@ -77,6 +76,7 @@
     "packages/agent-core-v2/test/features/skill/activateSkill.test.ts": 16,
     "packages/agent-core-v2/test/features/skill/catalog/skill-tool-manager.test.ts": 19,
     "packages/agent-core-v2/test/features/skill/skill.test.ts": 2,
+    "packages/agent-core-v2/test/features/toolSelect/toolSelect.e2e.test.ts": 42,
     "packages/agent-core-v2/test/features/tower/towerService.test.ts": 3,
     "packages/agent-core-v2/test/integration/conversation/first-turn.test.ts": 2,
     "packages/agent-core-v2/test/integration/conversation/testkit-model.test.ts": 1,
@@ -86,5 +86,11 @@
   },
   "kimi-service-stub": {
     "packages/kap-server/test/clientConfigs.test.ts": 1
+  },
+  "model-catalog-stub": {
+    "packages/klient/test/helpers/conformance.ts": 1
+  },
+  "plugin-marketplace-stub": {
+    "packages/kap-server/test/plugins.test.ts": 1
   }
 }

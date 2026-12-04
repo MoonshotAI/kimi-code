@@ -15,7 +15,7 @@ import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { RequestMetadataTracker, createRequestMetadataResolver } from '#/agent/loop/requestMetadata';
 import { TurnEnded, TurnPrompt } from '#/agent/loop/turnOps';
 import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import type { AgentLLMRequestSource } from '#/agent/usage/usage';
+import type { AgentLLMRequestSource } from '#/features/usage/agent/usage';
 import type {
   DurableAgentRuntimeParticipant,
   IEventDispatcher,
@@ -89,6 +89,10 @@ class DispatcherStub implements IEventDispatcher {
   }
 
   onDidCommit(): IDisposable {
+    return { dispose: () => {} };
+  }
+
+  onDidDispatch(): IDisposable {
     return { dispose: () => {} };
   }
 

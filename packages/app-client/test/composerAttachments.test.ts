@@ -16,7 +16,6 @@ import {
   seedEntriesForTurnAttachments,
   snapshotAttachmentEntries,
   unreferencedSeedFiles,
-  unreferencedSeedMedia,
 } from '../src/lib/composerAttachments';
 
 describe('attachmentKind', () => {
@@ -500,36 +499,6 @@ describe('seedEntriesForTurnAttachments', () => {
       { kind: 'video', url: 'https://x/other', name: 'two.mp4' },
     ])[0]?.key;
     expect(firstSourceKey).not.toBe(otherSourceKey);
-  });
-});
-
-describe('unreferencedSeedMedia', () => {
-  const media: TurnAttachment[] = [
-    { kind: 'file', url: 'https://x/a', fileId: 'f_a', name: 'a.pdf' },
-    { kind: 'image', url: 'https://x/i1', fileId: 'f_i1', name: 'one.png' },
-    { kind: 'video', url: 'https://x/v', fileId: 'f_v', name: 'clip.mp4' },
-    { kind: 'image', url: 'data:image/png;base64,AA', name: 'no-id.png' },
-  ];
-
-  it('returns every media part when the revived doc references nothing (chip-era message, fileId-less included)', () => {
-    expect(unreferencedSeedMedia(media, new Set())).toEqual([
-      { att: media[1], ordinal: 1 },
-      { att: media[2], ordinal: 2 },
-      { att: media[3], ordinal: 3 },
-    ]);
-  });
-
-  it('skips the m-ordinals the doc references, counting every media part toward the ordinal', () => {
-    expect(unreferencedSeedMedia(media, new Set(['m1']))).toEqual([
-      { att: media[2], ordinal: 2 },
-      { att: media[3], ordinal: 3 },
-    ]);
-    expect(unreferencedSeedMedia(media, new Set(['m1', 'm2']))).toEqual([{ att: media[3], ordinal: 3 }]);
-    expect(unreferencedSeedMedia(media, new Set(['m3']))).toEqual([
-      { att: media[1], ordinal: 1 },
-      { att: media[2], ordinal: 2 },
-    ]);
-    expect(unreferencedSeedMedia(media, new Set(['m1', 'm2', 'm3']))).toEqual([]);
   });
 });
 

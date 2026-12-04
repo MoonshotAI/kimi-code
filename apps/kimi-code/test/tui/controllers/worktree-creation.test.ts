@@ -8,9 +8,9 @@ import {
   KimiError,
   type CreatedWorktree,
   type WorktreeCreateEvent,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import type { Component, Focusable } from '@moonshot-ai/pi-tui';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   WorktreeCreationController,
@@ -107,10 +107,6 @@ function makeHost() {
 describe('WorktreeCreationController', () => {
   beforeEach(() => {
     vi.stubEnv('HOME', '/home/me');
-  });
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
   });
 
   it('creates and enters the worktree', async () => {

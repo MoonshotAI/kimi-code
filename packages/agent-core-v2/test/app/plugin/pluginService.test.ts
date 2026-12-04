@@ -188,7 +188,6 @@ describe('PluginService (plugin boundary)', () => {
   });
 
   afterEach(async () => {
-    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     while (createdDirs.length > 0) {
       const dir = createdDirs.pop();

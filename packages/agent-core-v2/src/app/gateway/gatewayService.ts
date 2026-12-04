@@ -53,7 +53,7 @@ export class RestGateway implements IRestGateway {
       content: [{ type: 'text', text: input }],
       attributes: { origin: { kind: 'user' } },
     });
-    const turn = await loop.promptHandle(id)?.launched;
+    const turn = await loop.waitPrompt(id, 'launched');
     if (turn === undefined) return undefined;
     await turn.ready.catch(() => undefined);
     return turn.id === undefined ? undefined : { turn_id: turn.id };

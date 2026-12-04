@@ -58,23 +58,6 @@ export function matchFramesToDisplays<T extends FrameSourceLike, D extends Displ
   return { matched, skipped };
 }
 
-export function cropRegionPixels(
-  rect: RegionRect,
-  source: Pick<FrameSourceLike, 'thumbnailSize'>,
-  display: DisplayLike,
-): RegionRect {
-  const ratioX = source.thumbnailSize.width / display.bounds.width;
-  const ratioY = source.thumbnailSize.height / display.bounds.height;
-  const x = Math.max(0, Math.min(Math.round(rect.x * ratioX), source.thumbnailSize.width - 1));
-  const y = Math.max(0, Math.min(Math.round(rect.y * ratioY), source.thumbnailSize.height - 1));
-  return {
-    x,
-    y,
-    width: Math.max(1, Math.min(Math.round(rect.width * ratioX), source.thumbnailSize.width - x)),
-    height: Math.max(1, Math.min(Math.round(rect.height * ratioY), source.thumbnailSize.height - y)),
-  };
-}
-
 type Locale = 'en' | 'zh';
 
 interface OverlayContext {

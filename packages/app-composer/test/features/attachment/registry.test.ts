@@ -15,7 +15,7 @@ import {
   orderedDocAttachments,
   type AttachmentRegistryCommand,
 } from '../../../src/features/attachment/registry';
-import { mergePastedEntries, remintAttachmentLinkIds } from '../../../src/features/attachment/clipboard';
+import { mergePastedEntries } from '../../../src/features/attachment/clipboard';
 import {
   attachmentKeyFor,
   newAttId,
@@ -359,45 +359,6 @@ describe('mergePastedEntries', () => {
     expect(entries).toHaveLength(2);
     expect(attIdRemap['aaaaaaaa']).toMatch(/^[0-9a-z]{8}$/);
     expect(entries[0]).toBe(cur[0]);
-  });
-});
-
-describe('remintAttachmentLinkIds — bubble-copy re-minting', () => {
-  it('returns the input and an empty remap when there are no attachment links', () => {
-    expect(remintAttachmentLinkIds('plain [a.ts](src/a.ts)')).toEqual({ text: 'plain [a.ts](src/a.ts)', attIdRemap: {} });
-  });
-
-  it('mints ONE fresh id per distinct attId and rewrites every occurrence', () => {
-    const text = `[a.ts](${ATTACHMENT_LINK_BASE}1) 又 [a.ts](${ATTACHMENT_LINK_BASE}1) 加 [b/](${ATTACHMENT_LINK_BASE}2)`;
-    const { text: out, attIdRemap } = remintAttachmentLinkIds(text);
-    expect(Object.keys(attIdRemap).sort()).toEqual(['1', '2']);
-    expect(attIdRemap['1']).toMatch(/^[0-9a-z]{8}$/);
-    expect(attIdRemap['2']).toMatch(/^[0-9a-z]{8}$/);
-    expect(attIdRemap['1']).not.toBe(attIdRemap['2']);
-    expect(out).toBe(
-      `[a.ts](${ATTACHMENT_LINK_BASE}${attIdRemap['1']}) 又 [a.ts](${ATTACHMENT_LINK_BASE}${attIdRemap['1']}) 加 [b/](${ATTACHMENT_LINK_BASE}${attIdRemap['2']})`,
-    );
-  });
-
-  it('two bubbles with the same index attId but different files no longer collide', () => {
-    const first = remintAttachmentLinkIds(`[a.pdf](${ATTACHMENT_LINK_BASE}1)`);
-    const second = remintAttachmentLinkIds(`[b.pdf](${ATTACHMENT_LINK_BASE}1)`);
-    const firstId = first.attIdRemap['1']!;
-    const secondId = second.attIdRemap['1']!;
-    expect(firstId).not.toBe(secondId);
-    const entries = [
-      entry({ attId: firstId, key: `blob:${firstId}`, name: 'a.pdf' }),
-      entry({ attId: secondId, key: `blob:${secondId}`, name: 'b.pdf' }),
-    ];
-    const merged = mergePastedEntries([entries[0]!], [entries[1]!]);
-    expect(merged.entries).toHaveLength(2);
-    expect(merged.attIdRemap).toEqual({});
-  });
-
-  it('never touches mention links', () => {
-    const text = `[a.ts](src/a.ts) [x](${ATTACHMENT_LINK_BASE}9)`;
-    const { text: out, attIdRemap } = remintAttachmentLinkIds(text);
-    expect(out).toBe(`[a.ts](src/a.ts) [x](${ATTACHMENT_LINK_BASE}${attIdRemap['9']})`);
   });
 });
 

@@ -134,7 +134,6 @@ describe('McpRegistryService', () => {
 
   afterEach(async () => {
     disposables.dispose();
-    vi.unstubAllEnvs();
     await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
   });
 

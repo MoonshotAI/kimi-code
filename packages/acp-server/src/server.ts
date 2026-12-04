@@ -47,6 +47,7 @@ import {
   ErrorCodes,
   isError2,
   type IEventBus,
+  type VisibilityClientKind,
 } from "@moonshot-ai/agent-core-v2";
 import { sameDir } from "@moonshot-ai/agent-core-v2/_base/utils/workdir-slug";
 import { RPCError } from "@moonshot-ai/klient";
@@ -61,6 +62,7 @@ import { AcpSession } from "./session";
 import { negotiateVersion } from "./version";
 
 const SESSION_NOT_FOUND_CODE = 40404;
+const ACP_VISIBILITY_KIND = "acp" satisfies VisibilityClientKind;
 
 function isSessionNotFound(error: unknown): boolean {
   return (
@@ -277,7 +279,9 @@ export class AcpServer {
     params: ListSessionsRequest,
   ): Promise<ListSessionsResponse> {
     const cwd = params.cwd ?? undefined;
-    const page = await this.klient.global.sessions.list({});
+    const page = await this.klient.global.sessions.list({
+      visibility: ACP_VISIBILITY_KIND,
+    });
     const sessions: SessionInfo[] = filterSessionSummariesByCwd(
       page.items,
       cwd,

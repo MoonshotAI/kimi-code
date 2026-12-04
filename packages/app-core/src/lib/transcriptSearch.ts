@@ -31,11 +31,6 @@ export function isFindKeyEvent(
   );
 }
 
-export interface TextMatch {
-  start: number;
-  end: number;
-}
-
 const CASEFOLD_SUPPLEMENT = new Map<string, string>([
   ['ς', 'σ'],
   ['ß', 'ss'],
@@ -107,13 +102,6 @@ export function foldCaseWithMap(text: string): {
   return { folded, map };
 }
 
-export function findOccurrences(text: string, query: string): TextMatch[] {
-  return findMatchesInSegments([{ text, gapBefore: true }], query).map((m) => ({
-    start: m.startOffset,
-    end: m.endOffset,
-  }));
-}
-
 export interface SegmentText {
   text: string;
   gapBefore: boolean;
@@ -124,10 +112,6 @@ export interface SegmentMatch {
   startOffset: number;
   endSeg: number;
   endOffset: number;
-}
-
-export function findMatchesInSegments(segments: SegmentText[], query: string): SegmentMatch[] {
-  return [...matchSegmentsLazy(segments, query)];
 }
 
 export function* matchSegmentsLazy(

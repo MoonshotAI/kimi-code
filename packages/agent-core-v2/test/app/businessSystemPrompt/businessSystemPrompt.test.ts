@@ -102,6 +102,11 @@ describe('business system prompt response', () => {
 
   it('fails after the five second timeout', async () => {
     vi.useFakeTimers();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), ms);
+      return controller.signal;
+    });
     const fetchImpl = vi.fn<typeof fetch>().mockImplementation((_input, init) =>
       new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
@@ -116,6 +121,7 @@ describe('business system prompt response', () => {
       await vi.advanceTimersByTimeAsync(5_000);
       await expect(pending).resolves.toEqual({ kind: 'failure' });
     } finally {
+      timeout.mockRestore();
       vi.useRealTimers();
     }
   });
@@ -187,7 +193,6 @@ describe('BusinessSystemPromptService', () => {
 
   afterEach(() => {
     disposables.dispose();
-    vi.unstubAllGlobals();
   });
 
   function createService(): BusinessSystemPromptService {
@@ -251,6 +256,11 @@ describe('BusinessSystemPromptService', () => {
 
   it('bounds a hanging token lookup by the five second refresh timeout', async () => {
     vi.useFakeTimers();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), ms);
+      return controller.signal;
+    });
     try {
       getAccessToken.mockReturnValue(new Promise<string>(() => {}));
       const service = createService();
@@ -267,6 +277,7 @@ describe('BusinessSystemPromptService', () => {
       expect(fetchImpl).not.toHaveBeenCalled();
       expect(warn).toHaveBeenCalledTimes(1);
     } finally {
+      timeout.mockRestore();
       vi.useRealTimers();
     }
   });

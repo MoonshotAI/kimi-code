@@ -107,7 +107,6 @@ describe('MCP authorization card', () => {
       expect(host.textContent).not.toContain(request.authorizationUrl);
       expect(host.textContent).toContain('已过期');
     } finally {
-      vi.unstubAllGlobals();
       open.mockRestore();
       vi.useRealTimers();
     }
@@ -191,7 +190,6 @@ describe('GenericTool computer use row', () => {
     expect([...host.querySelectorAll('.tl-name')].map((n) => n.textContent)).toEqual(realCalls.map((c) => c.label));
     expect([...host.querySelectorAll('.tl-dim')].map((n) => n.textContent)).toEqual(['com.anysphere.sand']);
     expect(host.textContent).not.toMatch(/[{}"]/);
-    vi.unstubAllGlobals();
   });
 
   it('keeps the activity run open between steps and folds when the run settles', async () => {
@@ -226,7 +224,6 @@ describe('GenericTool computer use row', () => {
     state.streaming = false;
     await nextTick();
     expect(host.querySelector('.ar-head')?.getAttribute('aria-expanded')).toBe('false');
-    vi.unstubAllGlobals();
   });
 
   it('renders other MCP tools with the raw name and args', () => {
