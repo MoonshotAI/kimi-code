@@ -425,7 +425,7 @@ export function dispatchMouseToChildLines(
  */
 export class Container implements Component {
 	children: Component[] = [];
-	private childLines?: ChildLines;
+	protected childLines?: ChildLines;
 
 	addChild(component: Component): void {
 		this.children.push(component);
@@ -453,7 +453,7 @@ export class Container implements Component {
 		// Keep the layout the pointer measured, so a motion event at an unpainted width
 		// renders the subtree once instead of on every event.
 		if (this.childLines?.width !== event.width) {
-			this.childLines = renderChildLines(this.children, event.width, undefined);
+			this.render(event.width);
 		}
 		const result = dispatchMouseToChildLines(this.childLines, event);
 		if (result?.focus && (this as Component).handleInput) return { ...result, focusTarget: this };

@@ -17,15 +17,23 @@ export class VStack extends Stack {
 			undefined,
 			this.gap,
 		);
+		const parts: string[][] = [];
 		const lines: string[] = [];
 		for (let index = 0; index < entries.length; index++) {
-			if (index > 0) {
-				for (let gap = 0; gap < this.gap; gap++) lines.push("");
+			const part = rendered[index]!.slice(0, sizes[index]);
+			for (let padding = part.length; padding < sizes[index]!; padding++) part.push("");
+			if (index < entries.length - 1) {
+				for (let gap = 0; gap < this.gap; gap++) part.push("");
 			}
-			const childLines = rendered[index]!.slice(0, sizes[index]);
-			lines.push(...childLines);
-			for (let padding = childLines.length; padding < sizes[index]!; padding++) lines.push("");
+			parts.push(part);
+			lines.push(...part);
 		}
+		this.childLines = {
+			width: viewport.width,
+			children: entries.map((entry) => entry.component),
+			parts,
+			lines,
+		};
 		return lines;
 	}
 }
