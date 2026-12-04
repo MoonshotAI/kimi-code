@@ -208,7 +208,8 @@ describe('TowerSpawnTool', () => {
               : undefined) as IConfigService['get'],
     });
     ix.stub(IProviderCatalogService, {
-      get: (alias: string) => ({ id: alias, ...modelMeta[alias] }) as Model,
+      get: (alias: string) =>
+        ({ id: alias, spec: { provider: 'test', name: alias }, ...modelMeta[alias] }) as Model,
     } as unknown as IProviderCatalogService);
     ix.set(ITowerSpawnTool, new SyncDescriptor(TowerSpawnTool));
     executor = new HandlerToolExecutor<LegacyToolAgentContext>([]);
@@ -562,6 +563,14 @@ describe('TowerSpawnTool', () => {
         defaultEffort: 'low',
         models: { 'cheap/fast': 'fast and cheap', 'smart/slow': 'careful and thorough' },
       };
+      modelMeta['smart/slow'] = {
+        spec: {
+          provider: 'test',
+          name: 'smart/slow',
+          capability: { thinking: true },
+          thinking: { supportEfforts: ['low', 'high'] },
+        },
+      };
 
       const result = await execute(argsFor(kind, 'smart/slow'));
 
@@ -614,7 +623,7 @@ describe('TowerSpawnTool', () => {
     expect(result.isError).toBeUndefined();
     expect(result.output).toContain('model: cheap/fast');
     expect(createAgent).toHaveBeenCalledWith({
-      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: undefined },
+      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: 'off' },
       labels: { parentAgentId: 'main' },
     });
     const activityLog = await readFile(join(repo, '.tower/comms/log/activity.log'), 'utf8');
@@ -623,6 +632,14 @@ describe('TowerSpawnTool', () => {
 
   it('passes [secondary_model].default_effort to the spawned worker', async () => {
     secondaryModel = { model: 'cheap/fast', defaultEffort: 'low' };
+    modelMeta['cheap/fast'] = {
+      spec: {
+        provider: 'test',
+        name: 'cheap/fast',
+        capability: { thinking: true },
+        thinking: { supportEfforts: ['low', 'high'] },
+      },
+    };
 
     const result = await execute(WORKER_ARGS);
 
@@ -653,7 +670,7 @@ describe('TowerSpawnTool', () => {
     });
   });
 
-  it('leaves thinking unset for global resolution when thinking is disabled', async () => {
+  it('keeps a pool worker on its model default when thinking is disabled globally', async () => {
     secondaryModel = { model: 'cheap/fast' };
     thinkingEnabled = false;
     modelMeta['cheap/fast'] = {
@@ -669,7 +686,7 @@ describe('TowerSpawnTool', () => {
 
     expect(result.isError).toBeUndefined();
     expect(createAgent).toHaveBeenCalledWith({
-      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: undefined },
+      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: 'max' },
       labels: { parentAgentId: 'main' },
     });
   });
@@ -735,7 +752,7 @@ describe('TowerSpawnTool', () => {
     expect(result.isError).toBeUndefined();
     expect(result.output).toContain('model: cheap/fast');
     expect(createAgent).toHaveBeenCalledWith({
-      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: undefined },
+      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: 'off' },
       labels: { parentAgentId: 'main' },
     });
   });
@@ -752,6 +769,26 @@ describe('TowerSpawnTool', () => {
     expect(result.isError).toBe(true);
     expect(result.output).toContain(
       'Invalid model "other/valid". Available models: cheap/fast, smart/slow.',
+    );
+    await expectNoWorkerSpawnSideEffects();
+  });
+
+  it('rejects an unsupported [secondary_model].default_effort before any spawn side effect', async () => {
+    secondaryModel = { model: 'cheap/fast', defaultEffort: 'max' };
+    modelMeta['cheap/fast'] = {
+      spec: {
+        provider: 'test',
+        name: 'cheap/fast',
+        capability: { thinking: true },
+        thinking: { supportEfforts: ['low', 'high'] },
+      },
+    };
+
+    const result = await execute(WORKER_ARGS);
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain(
+      '[secondary_model].default_effort "max" is not supported by model "cheap/fast". Supported efforts: low, high.',
     );
     await expectNoWorkerSpawnSideEffects();
   });
