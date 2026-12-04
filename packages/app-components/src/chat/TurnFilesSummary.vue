@@ -21,7 +21,7 @@ const props = withDefaults(
   { interactive: true },
 );
 
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 
 const { t } = useI18n();
 const interactive = computed(() => props.interactive !== false);
