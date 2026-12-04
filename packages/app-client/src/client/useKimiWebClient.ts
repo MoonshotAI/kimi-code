@@ -160,6 +160,7 @@ import { formatTime, sessionViewsStore } from '../stores/sessionViews';
 
 const MAIN_AGENT_ID = 'main';
 const SESSION_NOT_FOUND_CODE = 40401;
+const PROMPT_NOT_FOUND_CODE = 40402;
 
 const appearance = useAppearance();
 import type {
@@ -832,17 +833,14 @@ async function isManagedKimiSessionOnOwningHost(
   }
   if (!isManagedKimiSessionModelLoaded(sessionId)) return false;
   if (opts.refresh !== true) return true;
-  const fresh = await getDeviceApi(hostId).getSession(sessionId, { background: true });
-  if (
-    fresh !== undefined &&
-    fresh.model !== undefined &&
-    fresh.model !== '' &&
-    store.findHostModel(fresh.model, hostId) === undefined
-  ) {
+  const { session: fresh, agent } = await getDeviceApi(hostId).getSessionProfile(sessionId, { background: true });
+  if (fresh.archived || agent.status === 'ended') return false;
+  const serverModel = agent.missingModel ?? agent.model ?? '';
+  if (serverModel !== '' && store.findHostModel(serverModel, hostId) === undefined) {
     if (hostId !== undefined) await store.loadHostCatalog(hostId);
     else store.setModels(await getClientApi().listModels());
   }
-  return isManagedKimiModelForSession(fresh, hostId);
+  return isManagedKimiModelForSession({ ...fresh, model: serverModel }, hostId);
 }
 
 async function getUsageForSession(sessionId: string) {
@@ -913,6 +911,7 @@ const QUOTA_RESUME_PIN_LIMIT = 8;
 const QUOTA_RESUME_INVALIDATED_LIMIT = 32;
 const quotaResumeIdentityPins = new Map<string, Promise<QuotaResumeIdentity | null>>();
 const invalidatedQuotaResumePinKeys = new Set<string>();
+const admittingQuotaResumePinKeys = new Set<string>();
 let activeQuotaResumePinKey: string | undefined;
 
 async function fetchQuotaResumeIdentity(hostId: string | undefined): Promise<QuotaResumeIdentity> {
@@ -951,7 +950,7 @@ function pinQuotaResumeIdentity(sessionId: string, failedTurnId: string): void {
   quotaResumeIdentityPins.set(key, fetchQuotaResumeIdentity(hostId));
   if (quotaResumeIdentityPins.size > QUOTA_RESUME_PIN_LIMIT) {
     for (const pinnedKey of quotaResumeIdentityPins.keys()) {
-      if (pinnedKey === activeQuotaResumePinKey) continue;
+      if (pinnedKey === activeQuotaResumePinKey || admittingQuotaResumePinKeys.has(pinnedKey)) continue;
       const separator = pinnedKey.lastIndexOf(':');
       const pinnedTurnId = pinnedKey.slice(separator + 1);
       const stillRunning = mainTurnsOf(pinnedKey.slice(0, separator)).some(
@@ -962,6 +961,12 @@ function pinQuotaResumeIdentity(sessionId: string, failedTurnId: string): void {
       break;
     }
   }
+}
+
+function markQuotaResumePinAdmission(sessionId: string, failedTurnId: string, checking: boolean): void {
+  const key = quotaResumePinKey(sessionId, failedTurnId);
+  if (checking) admittingQuotaResumePinKeys.add(key);
+  else admittingQuotaResumePinKeys.delete(key);
 }
 
 function pinQuotaResumeIdentityAtTurnStart(sessionId: string, turnId: string): void {
@@ -1120,6 +1125,26 @@ async function confirmQuotaAutoResumeStarted(
   return turn !== undefined && !isBlockedAutoResumeTurn(turn);
 }
 
+async function withdrawQueuedQuotaAutoResume(sessionId: string, promptId: string): Promise<boolean> {
+  try {
+    return (await getClientApi().abortPrompt(sessionId, promptId)).aborted;
+  } catch (err) {
+    if (isDaemonApiError(err) && err.code === PROMPT_NOT_FOUND_CODE) return true;
+    return false;
+  }
+}
+
+async function cleanupQuotaAutoResume(
+  sessionId: string,
+  input: { turnId: string; promptId: string },
+): Promise<boolean> {
+  if (await confirmQuotaAutoResumeStarted(sessionId, input.turnId, input.promptId)) return true;
+  if (!(await withdrawQueuedQuotaAutoResume(sessionId, input.promptId))) {
+    throw new Error('Failed to withdraw queued quota auto-resume prompt');
+  }
+  return confirmQuotaAutoResumeStarted(sessionId, input.turnId, input.promptId);
+}
+
 type AutoResumeSubmitState = {
   readonly promptId: string;
   withdrawing: boolean;
@@ -1217,10 +1242,7 @@ async function submitQuotaAutoResume(
       if (submitState.launchedTurnId !== undefined) return settleLaunchedTurn();
       if (await confirmAndSettle()) return true;
       submitState.withdrawing = true;
-      const withdrawn = await getClientApi()
-        .abortPrompt(sessionId, input.promptId)
-        .then((res) => res.aborted)
-        .catch(() => false);
+      const withdrawn = await withdrawQueuedQuotaAutoResume(sessionId, input.promptId);
       if (submitState.launchedTurnId !== undefined) {
         if (settleLaunchedTurn()) return true;
         if (withdrawn || submitState.settledLaunch !== undefined) return false;
@@ -1265,6 +1287,8 @@ const quotaAutoResumeController = createQuotaAutoResume({
   captureIdentity: captureQuotaResumeIdentityKey,
   validateRestoredIdentity: restoreQuotaResumeIdentityPin,
   onAdmissionSettled: settleQuotaResumePinAdmission,
+  onAdmissionChecking: markQuotaResumePinAdmission,
+  cleanupResume: cleanupQuotaAutoResume,
   isManagedKimiSession: isManagedKimiSessionOnOwningHost,
   getUsage: getUsageForSession,
   checkSessionReady: canAutoResumeSession,
@@ -1302,11 +1326,13 @@ watch(quotaAutoResumeEnabled, (on) => {
   }
   quotaAutoResumeController.clearAll();
   quotaResumeIdentityPins.clear();
+  admittingQuotaResumePinKeys.clear();
   activeQuotaResumePinKey = undefined;
   mainConversations.trim();
 });
 
 function invalidateQuotaResumePinsForAuthChange(): void {
+  admittingQuotaResumePinKeys.clear();
   for (const key of quotaResumeIdentityPins.keys()) {
     if (key === activeQuotaResumePinKey) continue;
     invalidatedQuotaResumePinKeys.add(key);
@@ -2567,6 +2593,8 @@ function onMainTurnStarted(entry: ConversationEntry, turn: ConversationTurn): vo
   pinQuotaResumeIdentityAtTurnStart(entry.sessionId, turn.turn_id);
   if (autoResumeSubmitStates.has(entry.sessionId)) {
     observeAutoResumeTurn(entry, turn);
+  } else if (hasQuotaAutoResumeMetadata(turn)) {
+    quotaAutoResumeController.markTurnStarted(entry.sessionId);
   } else {
     quotaAutoResumeController.cancelSession(entry.sessionId);
   }

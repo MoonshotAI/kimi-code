@@ -677,6 +677,7 @@ export interface AppAgentState {
   status: 'idle' | 'running' | 'ended';
   compacting: boolean;
   model?: string;
+  missingModel?: string;
   thinking?: string;
   permissionMode?: 'manual' | 'yolo' | 'auto';
   planMode: boolean;
@@ -702,6 +703,11 @@ export interface UpdateSessionInput {
   goalObjective?: string;
   goalControl?: 'pause' | 'resume' | 'cancel' | 'edit';
   thinking?: string;
+}
+
+export interface AppSessionProfile {
+  session: AppSession;
+  agent: AppAgentState;
 }
 
 export interface AppAgentUsage {
@@ -1361,6 +1367,7 @@ export interface KimiWebApi {
   listSessionGroups(input?: ListSessionGroupsInput, options?: ReadRequestOptions): Promise<SessionGroupsPage>;
   createSession(input: { title?: string; cwd?: string; model?: string; workspaceId?: string; planMode?: boolean; worktree?: AppWorktreeSetupRequest }): Promise<AppSession>;
   getSession(sessionId: string, options?: ReadRequestOptions): Promise<AppSession>;
+  getSessionProfile(sessionId: string, options?: ReadRequestOptions): Promise<AppSessionProfile>;
   updateSession(sessionId: string, input: UpdateSessionInput): Promise<AppSessionProfileUpdate>;
   evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null>;
   reportSessionRating(sessionId: string, report: AppSessionRatingReport): Promise<void>;

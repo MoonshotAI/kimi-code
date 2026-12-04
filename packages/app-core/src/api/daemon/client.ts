@@ -37,6 +37,7 @@ import type {
   AppPluginMarketplaceEntry,
   AppPluginSummary,
   AppSession,
+  AppSessionProfile,
   AppSessionProfileUpdate,
   UpdateSessionInput,
   AppSessionRatingReport,
@@ -643,6 +644,15 @@ export class DaemonKimiWebApi implements KimiWebApi {
       options,
     );
     return toAppSession(data);
+  }
+
+  async getSessionProfile(sessionId: string, options?: ReadRequestOptions): Promise<AppSessionProfile> {
+    const data = await this.http.post<{ session: WireSession; agent: WireAgentState }>(
+      `/sessions/${encodeURIComponent(sessionId)}/profile`,
+      {},
+      { background: true, ...options },
+    );
+    return { session: toAppSession(data.session), agent: toAppAgentState(data.agent) };
   }
 
   async findSession(sessionId: string): Promise<AppSession> {

@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   AppAgentState,
   AppSession,
+  AppSessionProfile,
+  AppSessionProfileUpdate,
   KimiEventConnection,
   KimiEventHandlers,
   KimiWebApi,
@@ -30,6 +32,24 @@ import { agentState } from './agentFrames';
 import { heldPromptFixture, sessionWorktree } from '../src/testing/worktreeFixtures';
 
 const BASE_MS = Date.parse('2026-11-27T10:00:00.000Z');
+
+function wireSessionOf(session: AppSession): AppSession {
+  return { ...session, model: '' };
+}
+
+function sessionProfileOf(session: AppSession): AppSessionProfile {
+  return {
+    session: wireSessionOf(session),
+    agent: {
+      status: 'idle',
+      compacting: false,
+      model: session.model,
+      planMode: false,
+      swarmMode: false,
+      towerMode: false,
+    },
+  };
+}
 const QUOTA_403: ConversationError = {
   code: 'provider.auth_error',
   status_code: 403,
@@ -786,6 +806,78 @@ describe('createQuotaAutoResume', () => {
     expect(rig.submitResume).toHaveBeenCalledTimes(1);
   });
 
+  it('retains an ambiguous dispatched reservation after opt-out and settles consumption once confirmation recovers', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    let enabled = true;
+    let confirmCalls = 0;
+    const cleanupResume = vi.fn(async () => true);
+    const controller = createQuotaAutoResume({
+      enabled: () => enabled,
+      isManagedKimiSession: async () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      confirmSessionResumed: async () => {
+        confirmCalls += 1;
+        throw new Error('history lookup offline');
+      },
+      submitResume: async () => {
+        enabled = false;
+        controller.clearAll();
+        throw new Error('submit response lost');
+      },
+      cleanupResume,
+      random: () => 0,
+    });
+    controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(confirmCalls).toBe(1);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).not.toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+    expect(cleanupResume).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]);
+    await flushAsync();
+    expect(cleanupResume).toHaveBeenCalledWith('s1', {
+      turnId: 't1',
+      resetAt,
+      promptId: stablePromptId('kimi-quota-auto-resume:s1:t1'),
+    });
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('gives up on a terminal rotation when the rotated prompt id cannot be persisted', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const rig = controllerRig({
+      usages: [quotaOk({ limit5h: { usedRatio: 1, resetAt } })],
+      submit: async () => {
+        throw new QuotaAutoResumeTerminalError('blocked');
+      },
+    });
+    rig.controller.handleTurnFailed('s1', 't1', QUOTA_403);
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).not.toBeNull();
+    const storage = globalThis.localStorage;
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.getItem(key),
+      setItem: () => {
+        throw new Error('storage full');
+      },
+      removeItem: (key: string) => storage.removeItem(key),
+    });
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(rig.submitResume).toHaveBeenCalledTimes(1);
+    expect(rig.onGiveUp).toHaveBeenCalledTimes(1);
+    expect(rig.controller.hasPending()).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    expect(rig.submitResume).toHaveBeenCalledTimes(1);
+  });
+
   it('confirms an ambiguous launch on retry before the readiness gate releases the reservation', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     let confirmCalls = 0;
@@ -1145,7 +1237,10 @@ async function bootClient(opts: {
     getUsage: remoteGetUsage,
     getUserInfo: remoteGetUserInfo,
     listManagedWorkspaces: remoteListManagedWorkspaces,
-    getSession: vi.fn(async (id: string) => sessions.find((s) => s.id === id) ?? clientSession(id)),
+    getSession: vi.fn(async (id: string) => wireSessionOf(sessions.find((s) => s.id === id) ?? clientSession(id))),
+    getSessionProfile: vi.fn(async (id: string) =>
+      sessionProfileOf(sessions.find((s) => s.id === id) ?? clientSession(id)),
+    ),
   } as unknown as KimiWebApi;
   const routedApi = new Proxy(
     { deviceApi: (hostId: string | undefined) => (hostId === 'ssh-remote' ? remoteApi : clientApiMock) },
@@ -1285,9 +1380,12 @@ async function bootClient(opts: {
     updateSession: vi.fn(async (id: string, patch: { model?: string }) => {
       const target = sessions.find((s) => s.id === id);
       if (target !== undefined && patch.model !== undefined) target.model = patch.model;
-      return target ?? clientSession(id);
+      return sessionProfileOf(target ?? clientSession(id));
     }),
-    getSession: vi.fn(async (id: string) => sessions.find((s) => s.id === id) ?? clientSession(id)),
+    getSession: vi.fn(async (id: string) => wireSessionOf(sessions.find((s) => s.id === id) ?? clientSession(id))),
+    getSessionProfile: vi.fn(async (id: string) =>
+      sessionProfileOf(sessions.find((s) => s.id === id) ?? clientSession(id)),
+    ),
     getSessionGoal: vi.fn(async () => null),
     getSessionWarnings: vi.fn(async () => []),
     getGitStatus: vi.fn(async () => ({ branch: '', ahead: 0, behind: 0, entries: {}, additions: 0, deletions: 0, pullRequest: null })),
@@ -1327,7 +1425,12 @@ async function bootClient(opts: {
   await client.selectSession('s1');
   await vi.waitFor(() => expect(client.sessionLoading.value).toBe(false));
 
-  const startLiveTurn = (sid: string, turnId: string, promptId?: string) => {
+  const startLiveTurn = (
+    sid: string,
+    turnId: string,
+    promptId?: string,
+    metadata?: Record<string, unknown>,
+  ) => {
     latestTurnBySession.set(sid, turnId);
     if (promptId === undefined) openerPromptBySession.delete(sid);
     else openerPromptBySession.set(sid, promptId);
@@ -1340,7 +1443,7 @@ async function bootClient(opts: {
       handlers!.onConversation?.(sid, 'main', {
         type: 'item.started',
         turn_id: turnId,
-        item: openerItem(promptId),
+        item: openerItem(promptId, metadata),
       });
     }
   };
@@ -1675,9 +1778,9 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
 
     h.sessions[0] = { ...h.sessions[0]!, model: 'local-custom' };
     expect(h.sessionsStore.sessions.find((s) => s.id === 's1')?.model).not.toBe('local-custom');
-    expect((await h.api.getSession!('s1')).model).toBe('local-custom');
+    expect((await h.api.getSessionProfile!('s1')).agent.model).toBe('local-custom');
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
-    expect(h.api.getSession).toHaveBeenCalledWith('s1', expect.objectContaining({ background: true }));
+    expect(h.api.getSessionProfile).toHaveBeenCalledWith('s1', expect.objectContaining({ background: true }));
     expect(h.submitPrompt).not.toHaveBeenCalled();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
 
@@ -1694,10 +1797,10 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
     late.failLiveTurn('s1', 't-late-switch');
     await flushAsync();
 
-    let releaseProfile!: (value: AppSession) => void;
+    let releaseProfile!: (value: AppSessionProfileUpdate) => void;
     vi.mocked(late.api.updateSession!).mockImplementationOnce(
       () =>
-        new Promise<AppSession>((resolve) => {
+        new Promise<AppSessionProfileUpdate>((resolve) => {
           releaseProfile = resolve;
         }),
     );
@@ -1707,7 +1810,7 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
     expect(late.api.updateSession).toHaveBeenCalledWith('s1', { permissionMode: 'manual' });
 
     late.sessions[0] = { ...late.sessions[0]!, model: 'local-custom' };
-    releaseProfile(clientSession('s1'));
+    releaseProfile(sessionProfileOf(clientSession('s1')));
     await flushAsync();
     expect(late.submitPrompt).not.toHaveBeenCalled();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
@@ -1832,24 +1935,24 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
     h.failLiveTurn('s1', 't-final-refresh');
     await flushAsync();
 
-    let getSessionCalls = 0;
-    let releaseRefresh!: (value: AppSession) => void;
+    let getProfileCalls = 0;
+    let releaseRefresh!: (value: AppSessionProfile) => void;
     const finalRefresh = vi.fn(
       () =>
-        new Promise<AppSession>((resolve) => {
+        new Promise<AppSessionProfile>((resolve) => {
           releaseRefresh = resolve;
         }),
     );
-    vi.mocked(h.api.getSession!).mockImplementation(async (id: string) => {
-      getSessionCalls += 1;
-      if (getSessionCalls === 5) return finalRefresh();
-      return h.sessions.find((s) => s.id === id) ?? clientSession(id);
+    vi.mocked(h.api.getSessionProfile!).mockImplementation(async (id: string) => {
+      getProfileCalls += 1;
+      if (getProfileCalls === 5) return finalRefresh();
+      return sessionProfileOf(h.sessions.find((s) => s.id === id) ?? clientSession(id));
     });
-    let releaseProfile!: (value: AppSession) => void;
+    let releaseProfile!: (value: AppSessionProfileUpdate) => void;
     let profileStarted = false;
     vi.mocked(h.api.updateSession!).mockImplementationOnce(
       () =>
-        new Promise<AppSession>((resolve) => {
+        new Promise<AppSessionProfileUpdate>((resolve) => {
           profileStarted = true;
           releaseProfile = resolve;
         }),
@@ -1859,11 +1962,11 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
     await vi.waitFor(() => expect(finalRefresh).toHaveBeenCalledTimes(1));
     h.permissionsStore.setPermission('manual');
     await vi.waitFor(() => expect(profileStarted).toBe(true));
-    releaseRefresh(clientSession('s1'));
+    releaseRefresh(sessionProfileOf(clientSession('s1')));
     await flushAsync();
     expect(h.submitPrompt).not.toHaveBeenCalled();
 
-    releaseProfile(clientSession('s1'));
+    releaseProfile(sessionProfileOf(clientSession('s1')));
     await advance;
     await flushAsync();
     expect(h.api.updateSession).toHaveBeenCalledWith('s1', { permissionMode: 'manual' });
@@ -1881,24 +1984,24 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
     h.failLiveTurn('s1', 't-ssh-final');
     await flushAsync();
 
-    let getSessionCalls = 0;
-    let releaseRefresh!: (value: AppSession) => void;
+    let getProfileCalls = 0;
+    let releaseRefresh!: (value: AppSessionProfile) => void;
     const finalRefresh = vi.fn(
       () =>
-        new Promise<AppSession>((resolve) => {
+        new Promise<AppSessionProfile>((resolve) => {
           releaseRefresh = resolve;
         }),
     );
-    vi.mocked(h.remoteApi.getSession!).mockImplementation(async (id: string) => {
-      getSessionCalls += 1;
-      if (getSessionCalls === 5) return finalRefresh();
-      return h.sessions.find((s) => s.id === id) ?? clientSession(id);
+    vi.mocked(h.remoteApi.getSessionProfile!).mockImplementation(async (id: string) => {
+      getProfileCalls += 1;
+      if (getProfileCalls === 5) return finalRefresh();
+      return sessionProfileOf(h.sessions.find((s) => s.id === id) ?? clientSession(id));
     });
 
     const advance = vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
     await vi.waitFor(() => expect(finalRefresh).toHaveBeenCalledTimes(1));
     h.setRemoteUserId('ssh-u2');
-    releaseRefresh(h.sessions[0]!);
+    releaseRefresh(sessionProfileOf(h.sessions[0]!));
     await advance;
     await flushAsync();
     expect(h.submitPrompt).not.toHaveBeenCalled();
@@ -2208,10 +2311,10 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     h.failLiveTurn('s1', 't-profile');
     await flushAsync();
 
-    let releaseProfile!: (value: AppSession) => void;
+    let releaseProfile!: (value: AppSessionProfileUpdate) => void;
     vi.mocked(h.api.updateSession!).mockImplementationOnce(
       () =>
-        new Promise<AppSession>((resolve) => {
+        new Promise<AppSessionProfileUpdate>((resolve) => {
           releaseProfile = resolve;
         }),
     );
@@ -2222,7 +2325,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(h.submitPrompt).not.toHaveBeenCalled();
 
     globalThis.localStorage.removeItem(STORAGE_KEYS.quotaAutoResumePending);
-    releaseProfile(clientSession('s1'));
+    releaseProfile(sessionProfileOf(clientSession('s1')));
     await flushAsync();
     expect(h.getAgentTurns).toHaveBeenCalledTimes(1);
     expect(h.submitPrompt).not.toHaveBeenCalled();
@@ -2239,10 +2342,10 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     h.failLiveTurn('s1', 't-profile');
     await flushAsync();
 
-    let releaseProfile!: (value: AppSession) => void;
+    let releaseProfile!: (value: AppSessionProfileUpdate) => void;
     vi.mocked(h.api.updateSession!).mockImplementationOnce(
       () =>
-        new Promise<AppSession>((resolve) => {
+        new Promise<AppSessionProfileUpdate>((resolve) => {
           releaseProfile = resolve;
         }),
     );
@@ -2252,7 +2355,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(h.submitPrompt).not.toHaveBeenCalled();
 
     h.setRemoteUserId('ssh-u2');
-    releaseProfile(clientSession('s1'));
+    releaseProfile(sessionProfileOf(clientSession('s1')));
     await flushAsync();
     expect(h.submitPrompt).not.toHaveBeenCalled();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
@@ -2431,10 +2534,10 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     h.failLiveTurn('s1', 't-profile');
     await flushAsync();
 
-    let releaseProfile!: (value: AppSession) => void;
+    let releaseProfile!: (value: AppSessionProfileUpdate) => void;
     vi.mocked(h.api.updateSession!).mockImplementationOnce(
       () =>
-        new Promise<AppSession>((resolve) => {
+        new Promise<AppSessionProfileUpdate>((resolve) => {
           releaseProfile = resolve;
         }),
     );
@@ -2444,7 +2547,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(h.api.updateSession).toHaveBeenCalledWith('s1', { permissionMode: 'manual' });
     expect(h.submitPrompt).not.toHaveBeenCalled();
 
-    releaseProfile(clientSession('s1'));
+    releaseProfile(sessionProfileOf(clientSession('s1')));
     await flushAsync();
     expect(h.submitPrompt).toHaveBeenCalledTimes(1);
     expect(h.submitPrompt.mock.calls[0]![0]).toBe('s1');
@@ -2457,10 +2560,10 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     h.failLiveTurn('s1', 't-profile');
     await flushAsync();
 
-    let releaseProfile!: (value: AppSession) => void;
+    let releaseProfile!: (value: AppSessionProfileUpdate) => void;
     vi.mocked(h.api.updateSession!).mockImplementationOnce(
       () =>
-        new Promise<AppSession>((resolve) => {
+        new Promise<AppSessionProfileUpdate>((resolve) => {
           releaseProfile = resolve;
         }),
     );
@@ -2472,7 +2575,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
 
     expect(await h.configStore.setExperimentalFlag('quota_auto_resume', false)).toBe(true);
     await flushAsync();
-    releaseProfile(clientSession('s1'));
+    releaseProfile(sessionProfileOf(clientSession('s1')));
     await flushAsync();
     expect(h.submitPrompt).not.toHaveBeenCalled();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
@@ -2485,10 +2588,10 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     h.failLiveTurn('s1', 't-final');
     await flushAsync();
 
-    let releaseFirstProfile!: (value: AppSession) => void;
+    let releaseFirstProfile!: (value: AppSessionProfileUpdate) => void;
     vi.mocked(h.api.updateSession!).mockImplementationOnce(
       () =>
-        new Promise<AppSession>((resolve) => {
+        new Promise<AppSessionProfileUpdate>((resolve) => {
           releaseFirstProfile = resolve;
         }),
     );
@@ -2506,14 +2609,14 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
       });
       return originalGetAgentTurns(sid);
     });
-    releaseFirstProfile(clientSession('s1'));
+    releaseFirstProfile(sessionProfileOf(clientSession('s1')));
     await flushAsync();
     expect(h.getAgentTurns).toHaveBeenCalledTimes(2);
 
-    let releaseSecondProfile!: (value: AppSession) => void;
+    let releaseSecondProfile!: (value: AppSessionProfileUpdate) => void;
     vi.mocked(h.api.updateSession!).mockImplementationOnce(
       () =>
-        new Promise<AppSession>((resolve) => {
+        new Promise<AppSessionProfileUpdate>((resolve) => {
           releaseSecondProfile = resolve;
         }),
     );
@@ -2523,7 +2626,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(h.api.updateSession).toHaveBeenCalledWith('s1', { permissionMode: 'auto' });
     expect(h.submitPrompt).not.toHaveBeenCalled();
 
-    releaseSecondProfile(clientSession('s1'));
+    releaseSecondProfile(sessionProfileOf(clientSession('s1')));
     await flushAsync();
     expect(h.submitPrompt).toHaveBeenCalledTimes(1);
     expect(h.submitPrompt.mock.calls[0]![0]).toBe('s1');
@@ -2536,10 +2639,10 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     h.failLiveTurn('s1', 't-final');
     await flushAsync();
 
-    let releaseFirstProfile!: (value: AppSession) => void;
+    let releaseFirstProfile!: (value: AppSessionProfileUpdate) => void;
     vi.mocked(h.api.updateSession!).mockImplementationOnce(
       () =>
-        new Promise<AppSession>((resolve) => {
+        new Promise<AppSessionProfileUpdate>((resolve) => {
           releaseFirstProfile = resolve;
         }),
     );
@@ -2556,7 +2659,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
       });
       return originalGetAgentTurns(sid);
     });
-    releaseFirstProfile(clientSession('s1'));
+    releaseFirstProfile(sessionProfileOf(clientSession('s1')));
     await flushAsync();
     expect(h.getAgentTurns).toHaveBeenCalledTimes(2);
 
@@ -3503,14 +3606,14 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
       return baseGetUserInfo();
     });
 
-    let releaseProfile!: (value: AppSession) => void;
+    let releaseProfile!: (value: AppSessionProfileUpdate) => void;
     let profileStarted!: () => void;
     const profilePending = new Promise<void>((resolve) => {
       profileStarted = resolve;
     });
     vi.mocked(h.api.updateSession!).mockImplementationOnce(
       () =>
-        new Promise<AppSession>((resolve) => {
+        new Promise<AppSessionProfileUpdate>((resolve) => {
           releaseProfile = resolve;
           profileStarted();
         }),
@@ -3526,7 +3629,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(h.api.updateSession).toHaveBeenCalledTimes(1);
     expect(h.submitPrompt).not.toHaveBeenCalled();
 
-    releaseProfile(clientSession('s1'));
+    releaseProfile(sessionProfileOf(clientSession('s1')));
     await flushAsync();
     expect(h.submitPrompt).toHaveBeenCalledTimes(1);
   });
@@ -3567,14 +3670,14 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
       return baseGetUserInfo();
     });
 
-    let releaseProfile!: (value: AppSession) => void;
+    let releaseProfile!: (value: AppSessionProfileUpdate) => void;
     let profileStarted!: () => void;
     const profilePending = new Promise<void>((resolve) => {
       profileStarted = resolve;
     });
     vi.mocked(h.api.updateSession!).mockImplementationOnce(
       () =>
-        new Promise<AppSession>((resolve) => {
+        new Promise<AppSessionProfileUpdate>((resolve) => {
           releaseProfile = resolve;
           profileStarted();
         }),
@@ -3589,7 +3692,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(h.submitPrompt).not.toHaveBeenCalled();
 
     h.setRemoteUserId('ssh-u2');
-    releaseProfile(clientSession('s1'));
+    releaseProfile(sessionProfileOf(clientSession('s1')));
     await flushAsync();
 
     expect(h.submitPrompt).not.toHaveBeenCalled();
@@ -3897,7 +4000,9 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     h.failLiveTurn('s1', 't-stale-catalog');
     await flushAsync();
 
-    vi.mocked(h.api.getSession!).mockResolvedValue({ ...clientSession('s1'), model: 'custom-new-model' });
+    vi.mocked(h.api.getSessionProfile!).mockResolvedValue(
+      sessionProfileOf({ ...clientSession('s1'), model: 'custom-new-model' }),
+    );
     vi.mocked(h.api.listModels!).mockResolvedValue([
       { id: 'k2', provider: MANAGED_KIMI_CODE_PROVIDER_ID, model: 'k2', maxContextSize: 200000 },
       { id: 'custom-new-model', provider: 'custom-openai', model: 'custom-new-model', maxContextSize: 128000 },
@@ -3916,7 +4021,9 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     stillUnknown.startLiveTurn('s1', 't-stale-catalog-2');
     stillUnknown.failLiveTurn('s1', 't-stale-catalog-2');
     await flushAsync();
-    vi.mocked(stillUnknown.api.getSession!).mockResolvedValue({ ...clientSession('s1'), model: 'custom-new-model' });
+    vi.mocked(stillUnknown.api.getSessionProfile!).mockResolvedValue(
+      sessionProfileOf({ ...clientSession('s1'), model: 'custom-new-model' }),
+    );
 
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
     await flushAsync();
@@ -3935,10 +4042,10 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     h.failLiveTurn('s1', 't-post-settle');
     await flushAsync();
 
-    const profileResolvers: Array<(value: AppSession) => void> = [];
+    const profileResolvers: Array<(value: AppSessionProfileUpdate) => void> = [];
     vi.mocked(h.api.updateSession!).mockImplementation(
       () =>
-        new Promise<AppSession>((resolve) => {
+        new Promise<AppSessionProfileUpdate>((resolve) => {
           profileResolvers.push(resolve);
         }),
     );
@@ -3963,7 +4070,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     await flushAsync();
     expect(h.submitPrompt).not.toHaveBeenCalled();
 
-    profileResolvers[0]!(clientSession('s1'));
+    profileResolvers[0]!(sessionProfileOf(clientSession('s1')));
     await vi.waitFor(() => expect(turnLookupResolvers.length).toBe(2));
     h.permissionsStore.setPermission('auto');
     await vi.waitFor(() => expect(profileResolvers.length).toBe(2));
@@ -3972,7 +4079,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(h.submitPrompt).not.toHaveBeenCalled();
 
     h.setExternalUserId('u2');
-    profileResolvers[1]!(clientSession('s1'));
+    profileResolvers[1]!(sessionProfileOf(clientSession('s1')));
     await flushAsync();
     expect(h.submitPrompt).not.toHaveBeenCalled();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
@@ -4049,6 +4156,165 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
       stablePromptId('kimi-quota-auto-resume:s1:t-transient-final-id'),
     );
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+  });
+
+  it('rejects a custom server main-agent model even when the wire session omits the model and the host default is managed', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.modelsStore.setModels([
+      { id: 'k2', provider: MANAGED_KIMI_CODE_PROVIDER_ID, model: 'k2', maxContextSize: 200000 },
+      { id: 'custom-remote', provider: 'custom-openai', model: 'custom-remote', maxContextSize: 128000 },
+    ]);
+    h.startLiveTurn('s1', 't-wire-model');
+    h.failLiveTurn('s1', 't-wire-model');
+    await flushAsync();
+
+    vi.mocked(h.api.getSessionProfile!).mockResolvedValue({
+      session: wireSessionOf(clientSession('s1', 'k2')),
+      agent: {
+        status: 'idle',
+        compacting: false,
+        model: 'custom-remote',
+        planMode: false,
+        swarmMode: false,
+        towerMode: false,
+      },
+    });
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.api.getSessionProfile).toHaveBeenCalled();
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it('still withdraws a queued auto-resume prompt after opt-out when the first abort fails transiently', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    let releaseAbort!: () => void;
+    h.submitPrompt.mockImplementationOnce(async (_sid, input) => ({
+      promptId: input.promptId!,
+      userMessageId: input.promptId!,
+      status: 'queued',
+    }));
+    h.abortPrompt
+      .mockImplementationOnce(
+        () =>
+          new Promise<{ aborted: boolean }>((_resolve, reject) => {
+            releaseAbort = () => reject(new Error('abort transport lost'));
+          }),
+      )
+      .mockResolvedValueOnce({ aborted: true });
+    h.startLiveTurn('s1', 't-queued-optout');
+    h.failLiveTurn('s1', 't-queued-optout');
+    await flushAsync();
+
+    const advance = vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await vi.waitFor(() => expect(h.abortPrompt).toHaveBeenCalledTimes(1));
+    expect(await h.configStore.setExperimentalFlag('quota_auto_resume', false)).toBe(true);
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    releaseAbort();
+    await advance;
+    await flushAsync();
+
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).not.toBeNull();
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]);
+    await flushAsync();
+    expect(h.abortPrompt).toHaveBeenCalledTimes(2);
+    expect(h.abortPrompt.mock.calls[1]).toEqual(h.abortPrompt.mock.calls[0]);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+  });
+
+  it('records consumption from a live auto-resume turn event after the submit response was lost on opt-out', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    const resumePromptId = stablePromptId('kimi-quota-auto-resume:s1:t-lost-live');
+    h.submitPrompt.mockImplementationOnce(async () => {
+      expect(await h.configStore.setExperimentalFlag('quota_auto_resume', false)).toBe(true);
+      throw new Error('submit response lost');
+    });
+    h.startLiveTurn('s1', 't-lost-live');
+    h.failLiveTurn('s1', 't-lost-live');
+    await flushAsync();
+
+    const advance = vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await vi.waitFor(() => expect(h.submitPrompt).toHaveBeenCalledTimes(1));
+    h.getAgentTurns.mockRejectedValueOnce(new Error('history offline'));
+    await advance;
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).not.toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+
+    h.startLiveTurn('s1', 't-resumed-live', resumePromptId, {
+      kimi_quota_auto_resume: { turnId: 't-lost-live', resetAt },
+    });
+    await flushAsync();
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]);
+    await flushAsync();
+    expect(h.abortPrompt).not.toHaveBeenCalled();
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it('protects an admission-in-flight identity pin from the pin cap while reservation claiming is pending', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    let releaseLock!: () => void;
+    let lockRequested = false;
+    const request = vi.fn((_name: string, _opts: unknown, fn: () => Promise<unknown>) => {
+      if (!lockRequested) {
+        lockRequested = true;
+        return new Promise((resolve) => {
+          releaseLock = () => resolve(fn());
+        });
+      }
+      return fn();
+    });
+    vi.stubGlobal('navigator', { locks: { request } });
+
+    h.startLiveTurn('s1', 't-admit-slow');
+    await flushAsync();
+    h.failLiveTurn('s1', 't-admit-slow');
+    await vi.waitFor(() => expect(lockRequested).toBe(true));
+
+    await h.client.selectSession('s2');
+    await flushAsync();
+    for (let index = 0; index < 10; index += 1) {
+      h.startLiveTurn('s2', `t-running-${index}`);
+    }
+    await flushAsync();
+    releaseLock();
+    await flushAsync();
+
+    expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)!)).toMatchObject({
+      sessionId: 's1',
+      failedTurnId: 't-admit-slow',
+    });
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(h.submitPrompt.mock.calls[0]![0]).toBe('s1');
   });
 });
 

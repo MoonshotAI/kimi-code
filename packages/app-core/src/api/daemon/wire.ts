@@ -506,6 +506,7 @@ export interface WireAgentState {
   status: 'idle' | 'running' | 'ended';
   compacting: boolean;
   model?: string;
+  missing_model?: string;
   thinking?: string;
   permission_mode?: 'manual' | 'yolo' | 'auto';
   plan_mode: boolean;
