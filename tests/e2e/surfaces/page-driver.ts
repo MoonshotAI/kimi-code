@@ -363,8 +363,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     }
   }
 
-  protected async startTrace(): Promise<void> {
-    await this.context.tracing.start({ screenshots: true, snapshots: true });
+  protected async startTrace(screenshots = true): Promise<void> {
+    await this.context.tracing.start({ screenshots, snapshots: true });
     this.tracing = true;
   }
 

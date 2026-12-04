@@ -46,7 +46,7 @@ class DesktopDriver extends PageDriver {
   }
 
   async ready(): Promise<void> {
-    await this.startTrace();
+    await this.startTrace(process.env['E2E_ISSUE_110_CONTROL'] !== 'no-screencast');
     const page = await this.wait('the main window to open', () =>
       this.app.windows().find((candidate) => candidate.url().startsWith(MAIN_PAGE) && !AUXILIARY_PAGES.test(candidate.url())),
     );
@@ -251,6 +251,7 @@ export async function startDesktop({ home, reopen, kimiAccount }: SurfaceLaunch)
         ...windowsHome,
         ELECTRON_RUN_AS_NODE: undefined,
         E2E_ISSUE_110_LOG: STARTUP_PROBE_LOG,
+        E2E_ISSUE_110_CONTROL: process.env['E2E_ISSUE_110_CONTROL'],
         E2E_ISSUE_110_RELOCATE_EARLY: process.env['E2E_ISSUE_110_RELOCATE_EARLY'],
         LANG: 'en_US.UTF-8',
         KIMI_DESKTOP_E2E: process.env['E2E_HEADED'] === '1' ? '1' : 'quiet',

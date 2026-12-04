@@ -1,7 +1,7 @@
-import { appendFileSync, watch, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, watch, writeFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 
-import { app, BaseWindow, screen } from 'electron';
+import { app, BaseWindow, contentTracing, screen } from 'electron';
 
 const log = process.env.E2E_ISSUE_110_LOG;
 const prefix = '[issue-110-probe] ';
@@ -9,9 +9,40 @@ const mainUrl = 'app://renderer/index.html';
 const relocateFile = `${log}.${process.pid}.relocate`;
 const recoveredFile = `${log}.${process.pid}.recovered`;
 const relocateEarly = process.env.E2E_ISSUE_110_RELOCATE_EARLY === '1';
+const control = process.env.E2E_ISSUE_110_CONTROL ?? 'original';
+const traceFlag = `${log}.viz-tracing`;
+let tracing;
+
+if (control === 'no-frame-limit') app.commandLine.appendSwitch('disable-frame-rate-limit');
+if (control !== 'original' && !existsSync(traceFlag)) {
+  writeFileSync(traceFlag, '');
+  tracing = recordCompositor();
+}
 
 function record(event, data) {
   appendFileSync(log, `${JSON.stringify({ event, time: Date.now(), pid: process.pid, ...data })}\n`);
+}
+
+async function recordCompositor() {
+  try {
+    await app.whenReady();
+    await contentTracing.startRecording({ categoryFilter: 'cc,viz,benchmark,devtools.timeline,disabled-by-default-cc.debug', traceOptions: 'record-until-full' });
+    record('compositor-trace-start', { control });
+    return true;
+  } catch (error) {
+    record('compositor-trace-error', { error: String(error) });
+    return false;
+  }
+}
+
+async function stopCompositorTrace(recording) {
+  if (!(await recording)) return;
+  try {
+    await contentTracing.stopRecording(`${log}.${process.pid}.viz.json`);
+    record('compositor-trace-stop', { control });
+  } catch (error) {
+    record('compositor-trace-error', { error: String(error) });
+  }
 }
 
 function measureRenderer(prefix) {
@@ -56,7 +87,7 @@ async function startProbe(contents) {
   record('native-window', {
     id: contents.id, bounds: win?.getBounds(), display: screen.getPrimaryDisplay().bounds,
     visible: win?.isVisible(), minimized: win?.isMinimized(), opacity: win?.getOpacity(),
-    focused: win?.isFocused(), backgroundThrottling: contents.getBackgroundThrottling(),
+    focused: win?.isFocused(), backgroundThrottling: contents.getBackgroundThrottling(), control,
   });
   const relocate = (trigger) => {
     if (moved || win === undefined || win.isDestroyed()) return;
@@ -82,6 +113,10 @@ async function startProbe(contents) {
       framesAtMove = undefined;
     }
     if (relocateEarly && sample.frames === 0 && sample.heartbeat >= 6) relocate('no-initial-frame');
+    if (tracing !== undefined && (sample.frames >= 2 || sample.heartbeat >= 42)) {
+      void stopCompositorTrace(tracing);
+      tracing = undefined;
+    }
   });
   contents.once('destroyed', () => watcher.close());
   try {
