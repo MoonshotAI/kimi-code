@@ -24,6 +24,11 @@ const LOCALE_SOURCES = [
     zh: 'packages/i18n/src/locales/zh.ts',
   },
   {
+    name: 'app-i18n',
+    en: 'packages/app-i18n/src/locales/en.ts',
+    zh: 'packages/app-i18n/src/locales/zh.ts',
+  },
+  {
     name: 'kimi-code',
     en: 'apps/kimi-code/src/i18n/locales/en.ts',
     zh: 'apps/kimi-code/src/i18n/locales/zh.ts',
