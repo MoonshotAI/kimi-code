@@ -935,7 +935,7 @@ describe('AgentToolDedupeService', () => {
       ctx.mockNextResponse({ type: 'text', text: 'Handoff: the bash call keeps failing validation.' });
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Repeat the bad call' }], promptId: 'repeat-breaker' });
-      const turn = await ctx.get(IAgentLoopService).promptHandle('repeat-breaker')!.launched;
+      const turn = await ctx.get(IAgentLoopService).waitPrompt('repeat-breaker', 'launched');
       await ctx.untilTurnEnd();
 
       expect(exec).not.toHaveBeenCalled();
@@ -962,7 +962,7 @@ describe('AgentToolDedupeService', () => {
       }
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Repeat the bad call' }], promptId: 'repeat-breaker' });
-      const turn = await ctx.get(IAgentLoopService).promptHandle('repeat-breaker')!.launched;
+      const turn = await ctx.get(IAgentLoopService).waitPrompt('repeat-breaker', 'launched');
       await ctx.untilTurnEnd();
 
       expect(exec).not.toHaveBeenCalled();
@@ -982,7 +982,7 @@ describe('AgentToolDedupeService', () => {
       }
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Repeat the bad call' }], promptId: 'repeat-breaker' });
-      const turn = await ctx.get(IAgentLoopService).promptHandle('repeat-breaker')!.launched;
+      const turn = await ctx.get(IAgentLoopService).waitPrompt('repeat-breaker', 'launched');
       await ctx.untilTurnEnd();
 
       expect(exec).not.toHaveBeenCalled();

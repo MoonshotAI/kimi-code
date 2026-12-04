@@ -34,7 +34,7 @@ import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { executeLegacyTool } from '../toolExecutor/execute';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
+import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import { IAtomicDocumentStore, type IAtomicDocumentStore as AtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -1377,7 +1377,7 @@ describe('AgentToolPolicyService executor enforcement', () => {
     const result = await executeDirectToolCall(ctx, SELECT_TOOLS_TOOL_NAME);
 
     expect(result).toMatchObject({
-      output: 'Invalid args for tool "select_tools": must have required property \'names\'',
+      output: 'Invalid args for tool "select_tools": must have required property \'names\'\n\nReceived arguments:\n{}\n\nUpdate the arguments and call the tool again.',
     });
     expect(result.output).not.toContain('disabled by the active tool policy');
   });
@@ -1496,6 +1496,30 @@ describe('AgentProfileService tool-pattern warnings', () => {
   it('stays silent for the default profile and an empty [tools] config', async () => {
     ctx = createTestAgent(hostEnvironmentServices(homeDir));
     await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+
+    expect(toolPatternWarnings()).toEqual([]);
+  });
+
+  it('stays silent when a feature-contributed tool is disabled in global [tools] config', async () => {
+    ctx = createTestAgent(
+      { initialConfig: { tools: { disabled: [SELECT_TOOLS_TOOL_NAME] } } },
+      hostEnvironmentServices(homeDir),
+    );
+    await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+
+    expect(toolPatternWarnings()).toEqual([]);
+  });
+
+  it('stays silent when an inactive feature-contributed tool is listed in profile disallowedTools', async () => {
+    ctx = createTestAgent(hostEnvironmentServices(homeDir));
+    ctx.get(IAgentToolRegistryService).unregister(SELECT_TOOLS_TOOL_NAME);
+    await ctx.get(IAgentLoopService).applyProfile(
+      normalizeAgentProfile({
+        name: 'no-dynamic-tools',
+        disallowedTools: [SELECT_TOOLS_TOOL_NAME],
+        systemPrompt: () => 'static profile',
+      }),
+    );
 
     expect(toolPatternWarnings()).toEqual([]);
   });

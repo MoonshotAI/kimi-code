@@ -9,7 +9,6 @@ import {
   composerSchema,
   parseAttachmentLinks,
   reviveQuoteBlockLinks,
-  serializeAttachment,
   serializeClipboardSlice,
   splitQuoteBlocks,
   textToDoc,
@@ -333,30 +332,6 @@ export function resolveComposerClipboardMime(content: string): string | undefine
 
 export function clearComposerFlavorVault(): void {
   flavorVault.clear();
-}
-
-export function remintAttachmentLinkIds(text: string): { text: string; attIdRemap: Record<string, string> } {
-  const matches = parseAttachmentLinks(text);
-  if (matches.length === 0) return { text, attIdRemap: {} };
-  const remap = new Map<string, string>();
-  const taken = new Set<string>();
-  let out = '';
-  let cursor = 0;
-  for (const match of matches) {
-    out += text.slice(cursor, match.start);
-    cursor = match.end;
-    let minted = remap.get(match.attrs.attId);
-    if (minted === undefined) {
-      do {
-        minted = newAttId();
-      } while (taken.has(minted));
-      taken.add(minted);
-      remap.set(match.attrs.attId, minted);
-    }
-    out += serializeAttachment({ ...match.attrs, attId: minted });
-  }
-  out += text.slice(cursor);
-  return { text: out, attIdRemap: Object.fromEntries(remap) };
 }
 
 export function messageCopyEntryFor<T extends { kind: string; name?: string; fileId?: string; sessionId?: string; size?: number; mediaType?: string; mediaOrdinal?: number }>(

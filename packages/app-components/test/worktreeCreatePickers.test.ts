@@ -7,7 +7,7 @@ import { initClientApi, onToast, resetClientApi, resetKimiClientDeps, setKimiCli
 import { registerWorktreeSettingsOpener, useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
 import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
 import { workspacesStore, worktreesStore } from '@moonshot-ai/app-client/stores';
-import { memoryStorage } from '@moonshot-ai/app-client/testing';
+import { createFakeKimiWebApi, memoryStorage } from '@moonshot-ai/app-client/testing';
 import CreateEnvironmentPicker from '../src/worktree/CreateEnvironmentPicker.vue';
 import CreateSourceBranchPicker from '../src/worktree/CreateSourceBranchPicker.vue';
 import { accessibleName, cleanup, containing, msg, pointerDown, press, render, screen, settle, textOf, typeInto, within, type Rendered } from './helpers/dom';
@@ -85,7 +85,7 @@ beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset();
   api.getWorkspaceGitBranches.mockResolvedValue(repo);
   api.listWorktrees.mockResolvedValue({ items: [], totalSizeBytes: 0 });
-  initClientApi(api as never);
+  initClientApi(createFakeKimiWebApi(api as never));
   setKimiClientDeps({ t: (key, params) => msg(key, params ?? {}) });
   workspacesStore().workspaces = [workspace('ws1'), workspace('ws2'), workspace('remote', { hostId: 'h1' })];
   environment().reset();
@@ -105,7 +105,6 @@ afterEach(() => {
   resetClientApi();
   resetKimiClientDeps();
   setProductTracker(noopProductTracker);
-  vi.unstubAllGlobals();
 });
 
 describe('CreateEnvironmentPicker', () => {

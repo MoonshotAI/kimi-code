@@ -15,7 +15,6 @@ import {
   closeSessionById,
   getLiveSessionById,
 } from '@moonshot-ai/agent-core-v2';
-import { toProtocolMessage } from '../src/services/messages/messageProjection';
 import {
   activateSkillResultSchema,
   listSkillsResponseSchema,
@@ -100,23 +99,16 @@ describe('server-v2 /api/v1 skills', () => {
     if (agents.handleOf('main') === undefined) await agents.create({ agentId: 'main' });
   }
 
-  function readMainMessages(id: string): Array<{
+  function readMainMessages(id: string): ReadonlyArray<{
     role: string;
-    content: Array<{ type: string; text?: string }>;
-    metadata?: { origin?: { clientMetadata?: unknown } };
+    content: ReadonlyArray<{ type: string; text?: string }>;
+    origin?: { kind: string; clientMetadata?: unknown };
   }> {
     const session = getLiveSessionById((server as RunningServer).core.accessor, id);
     if (session === undefined) throw new Error(`expected live session ${id}`);
     const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
     if (main === undefined) throw new Error(`expected main agent on session ${id}`);
-    return main.accessor
-      .get(IAgentLoopService)
-      .history()
-      .map((message, index) => toProtocolMessage(id, index, message, 0)) as Array<{
-      role: string;
-      content: Array<{ type: string; text?: string }>;
-      metadata?: { origin?: { clientMetadata?: unknown } };
-    }>;
+    return main.accessor.get(IAgentLoopService).history();
   }
 
   async function registerWorkspace(
@@ -320,7 +312,7 @@ describe('server-v2 /api/v1 skills', () => {
       const modelText = input?.content.map((part) => part.text ?? '').join('\n') ?? '';
       expect(modelText).toContain('Captured page evidence');
       expect(modelText.indexOf('Image association')).toBeGreaterThan(modelText.indexOf('Captured page evidence'));
-      expect(input?.metadata?.origin?.clientMetadata).toEqual([metadata]);
+      expect(input?.origin?.clientMetadata).toEqual([metadata]);
       expect(JSON.stringify(input?.content)).not.toContain('client-only literal');
       await closeSessionById(server!.core.accessor, id);
       const page = await getJson<{ turns: { items: { type: string; metadata?: unknown }[] }[] }>(`/api/v1/sessions/${id}/agents/main/turns`);

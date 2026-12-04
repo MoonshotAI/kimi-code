@@ -7,7 +7,6 @@ import { join } from 'node:path';
 import {
   createKimiDeviceId,
   FileTokenStorage,
-  KIMI_CODE_PLATFORM,
   KIMI_CODE_PROVIDER_NAME,
   resolveKimiTokenStorageName,
   type TokenInfo,
@@ -25,7 +24,7 @@ import {
   startRemoteControlRelay,
   type RelayDevice,
 } from '@moonshot-ai/testkit/services';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import { registerOAuthRoutes } from '../src/routes/oauth';
@@ -125,10 +124,6 @@ describe('server-v2 /api/v1/remote-control', () => {
   afterAll(async () => {
     if (server !== undefined) await server.close();
     if (home !== undefined) await rm(home, { recursive: true, force: true });
-  });
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
   });
 
   async function postRemoteControl(enabled: boolean): Promise<Envelope<RemoteControlStatusWire>> {
@@ -839,7 +834,7 @@ describe('remote-control registration identity', () => {
         hostIdentity: {
           productName: 'kimi-code-cli',
           version: '9.9.9',
-          platform: KIMI_CODE_PLATFORM,
+          platform: 'kimi_code_cli',
         },
         serverVersion: '9.9.9',
         host: '127.0.0.1',
@@ -867,7 +862,6 @@ describe('remote-control registration identity', () => {
       if (cliServer !== undefined) await cliServer.close();
       await relay.close();
       await rm(cliHome, { recursive: true, force: true });
-      vi.unstubAllEnvs();
     }
   });
 });

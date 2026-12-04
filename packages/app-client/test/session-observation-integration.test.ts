@@ -1,4 +1,5 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { nextTick } from 'vue';
 import type { AppConfig, AppEvent, AppGoal, AppSession, AppSkill, KimiEventHandlers, KimiWebApi, PromptSubmission, PromptSubmitResult, ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import type { CompactionItem, ConversationFrame, ConversationTurn, ToolCallItem } from '@moonshot-ai/app-core/conversation';
@@ -40,10 +41,13 @@ function deferred<T>() {
 
 const cleanups: (() => void)[] = [];
 
+beforeAll(async () => {
+  await import('../src/client/useKimiWebClient');
+});
+
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 async function setup() {
@@ -79,9 +83,9 @@ async function setup() {
     getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'remote-model' })),
     listProviders: vi.fn(async () => []),
   };
+  const hostDeviceApi = createFakeKimiWebApi(hostApi as never);
   const api = {
-    deviceApi: (hostId: string | undefined) => (hostId === 'dev' ? hostApi : api),
-    getMeta: vi.fn(async () => null),
+    deviceApi: (hostId: string | undefined) => (hostId === 'dev' ? hostDeviceApi : clientApi),
     connectEvents: vi.fn((next: KimiEventHandlers) => {
       handlers = next;
       return {
@@ -108,7 +112,8 @@ async function setup() {
     generateSessionTitle: vi.fn<KimiWebApi['generateSessionTitle']>().mockResolvedValue(null),
     getFileUrl: (id: string) => `file:${id}`,
   };
-  initClientApi(api as never);
+  const clientApi = createFakeKimiWebApi(api as never);
+  initClientApi(clientApi);
   setKimiClientDeps({ t: key => key });
   sessionsStore().setSessions(sessions);
   workspacesStore().workspaces = [{ id: 'ws1', root: '/workspace', name: 'workspace', sessionCount: 3 }];

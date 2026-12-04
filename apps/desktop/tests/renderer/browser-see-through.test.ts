@@ -1,5 +1,5 @@
 import { createRenderer, defineComponent, nextTick, reactive, ssrContextKey } from 'vue';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { asBrowserBounds, EMPTY_BROWSER_STATE, type BrowserState } from '../../src/shared/browser';
 import { browserDeviceViewBounds } from '../../src/shared/browser-device';
 
@@ -47,10 +47,6 @@ beforeEach(() => {
   vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }));
   vi.stubGlobal('requestAnimationFrame', (callback: () => void) => frames.push(callback));
   vi.stubGlobal('cancelAnimationFrame', () => {});
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
 });
 
 async function settle(): Promise<void> {

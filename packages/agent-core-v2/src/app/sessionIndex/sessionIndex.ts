@@ -35,11 +35,13 @@ export interface SessionListQuery {
   readonly childOf?: string;
   readonly before?: string;
   readonly after?: string;
+  readonly visibility?: VisibilityClientKind;
 }
 
 export interface SessionCountQuery {
   readonly workspaceIds?: readonly string[];
   readonly includeArchived?: boolean;
+  readonly visibility?: VisibilityClientKind;
 }
 
 export type SessionIndexState = 'uninitialized' | 'preparing' | 'ready' | 'degraded';

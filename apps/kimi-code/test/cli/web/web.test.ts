@@ -326,7 +326,6 @@ describe('ready banner reflects the bind class', () => {
 
 describe('`kimi web` opens the browser', () => {
   afterEach(() => {
-    vi.unstubAllEnvs();
     resetCapabilitiesCache();
   });
 
@@ -549,10 +548,6 @@ describe('`kimi web` opens the browser', () => {
 });
 
 describe('kimi rc', () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
   it('registers `rc` with the `remote` alias and the web server options, without a --remote-control flag', () => {
     const program = makeProgram();
     const rc = program.commands.find((c) => c.name() === 'rc');
@@ -1266,21 +1261,14 @@ describe('`kimi server ensure-daemon`', () => {
 
 describe('`kimi web rotate-token`', () => {
   let dir: string;
-  let prevHome: string | undefined;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'kimi-rotate-'));
-    prevHome = process.env['KIMI_CODE_HOME'];
-    process.env['KIMI_CODE_HOME'] = dir;
+    vi.stubEnv('KIMI_CODE_HOME', dir);
     vi.resetModules();
   });
 
   afterEach(() => {
-    if (prevHome === undefined) {
-      delete process.env['KIMI_CODE_HOME'];
-    } else {
-      process.env['KIMI_CODE_HOME'] = prevHome;
-    }
     rmSync(dir, { recursive: true, force: true });
   });
 

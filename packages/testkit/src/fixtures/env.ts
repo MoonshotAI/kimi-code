@@ -34,7 +34,6 @@ const STRIPPED_KEYS = new Set([
 ]);
 
 export const UNIT_TEST_SWITCHES: Readonly<Record<string, string>> = {
-  KIMI_CODE_SEARCH_WORKER: 'false',
   KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: 'false',
 };
 

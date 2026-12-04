@@ -183,7 +183,6 @@ beforeEach(() => {
 afterEach(() => {
   URL.createObjectURL = realCreateObjectURL;
   URL.revokeObjectURL = realRevokeObjectURL;
-  vi.unstubAllGlobals();
 });
 
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));

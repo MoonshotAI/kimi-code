@@ -1,7 +1,8 @@
-import { IProjectService, IWorktreeService, type Scope } from '@moonshot-ai/agent-core-v2';
+import { IProjectService, IWorktreeService, visibilityClientKind, type Scope } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
+import { callerClientKind } from '../lib/requestClientKind';
 import { requestLog } from '../lib/requestLog';
 import { defineRoute } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
@@ -22,6 +23,7 @@ import {
   type SessionWorktreeAction,
 } from '../protocol/rest-worktree';
 import { sessionSchema } from '../protocol/session';
+import { loadWorkspaceVisibility } from '../services/workspaceVisibility';
 import { isDirty, listLocalBranches } from '../services/worktrees/gitRefs';
 import type { SessionWorktreeService } from '../services/worktrees/sessionWorktreeService';
 import { sendMappedError, sessionConflictErrors } from './sessionErrors';
@@ -173,7 +175,14 @@ export function registerWorktreeRoutes(
       tags: ['worktrees'],
     },
     async (req, reply) => {
-      reply.send(okEnvelope(await worktrees.inventory.list(req.query.refresh === 'sizes'), req.id));
+      const clientKind = visibilityClientKind(callerClientKind(core, req.headers));
+      const { visibleWorkspaceIds } = await loadWorkspaceVisibility(core, clientKind);
+      reply.send(
+        okEnvelope(
+          await worktrees.inventory.list(req.query.refresh === 'sizes', { clientKind, visibleWorkspaceIds }),
+          req.id,
+        ),
+      );
     },
   );
   app.get(
@@ -196,7 +205,14 @@ export function registerWorktreeRoutes(
       tags: ['worktrees'],
     },
     async (req, reply) => {
-      reply.send(okEnvelope(await worktrees.inventory.inspect(req.body.paths), req.id));
+      const clientKind = visibilityClientKind(callerClientKind(core, req.headers));
+      const { visibleWorkspaceIds } = await loadWorkspaceVisibility(core, clientKind);
+      reply.send(
+        okEnvelope(
+          await worktrees.inventory.inspect(req.body.paths, { clientKind, visibleWorkspaceIds }),
+          req.id,
+        ),
+      );
     },
   );
   app.post(

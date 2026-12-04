@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { describe, it, expect, vi } from 'vitest';
 
-import { parseDaemonFileUrl, type PromptPart, type Session } from '@moonshot-ai/kimi-code-sdk';
+import { parseDaemonFileUrl, type PromptPart, type Session } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { KIMI_CODE_HOME_ENV } from '#/constant/app';
 import { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
@@ -34,12 +34,9 @@ function storeWith(
 
 function setupTempCache(): { cleanup: () => void } {
   const home = mkdtempSync(join(tmpdir(), 'kimi-home-'));
-  const prev = process.env[KIMI_CODE_HOME_ENV];
-  process.env[KIMI_CODE_HOME_ENV] = home;
+  vi.stubEnv(KIMI_CODE_HOME_ENV, home);
   return {
     cleanup: () => {
-      if (prev === undefined) delete process.env[KIMI_CODE_HOME_ENV];
-      else process.env[KIMI_CODE_HOME_ENV] = prev;
       rmSync(home, { recursive: true, force: true });
     },
   };

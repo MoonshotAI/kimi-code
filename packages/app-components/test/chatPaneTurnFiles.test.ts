@@ -90,7 +90,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 it('reserves the turn diff card while changes load and fills it in place', async () => {

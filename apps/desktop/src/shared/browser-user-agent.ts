@@ -248,15 +248,6 @@ export function browserUserAgentOverride(userAgent: string, hostArchitecture: Br
   };
 }
 
-export function browserTabUserAgentOverride(
-  customUserAgent: string | null,
-  deviceOverride: BrowserUserAgentOverride | null,
-  hostArchitecture: BrowserHostArchitecture = 'x86',
-): BrowserUserAgentOverride | null {
-  if (deviceOverride !== null) return deviceOverride;
-  return customUserAgent === null ? null : browserUserAgentOverride(customUserAgent, hostArchitecture);
-}
-
 function quoted(value: string): string {
   return `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
 }

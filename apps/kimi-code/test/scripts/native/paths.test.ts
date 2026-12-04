@@ -10,7 +10,6 @@ import {
   nativeBinPath,
   nativeBlobPath,
   nativeJsBundlePath,
-  nativeManifestKey,
   nativeSeaConfigPath,
   targetTriple,
   nativeDistRoot,
@@ -75,10 +74,6 @@ describe('path helpers', () => {
     expect(nativeSeaConfigPath()).toBe(
       p('dist-native/intermediates/sea-config.json'),
     );
-  });
-
-  it('returns manifest key for target', () => {
-    expect(nativeManifestKey('darwin-arm64')).toBe('native/darwin-arm64/manifest.json');
   });
 
   it('returns native dist root', () => {

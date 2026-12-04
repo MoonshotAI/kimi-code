@@ -41,6 +41,7 @@ import type {
 
 import { Disposable } from '#/_base/di/lifecycle';
 import { Emitter } from '#/_base/event';
+import { timeoutOutcome } from '#/_base/utils/promise';
 import { LifecycleScope } from '#/app/scopes';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Error2, ErrorCodes } from '#/errors';
@@ -71,6 +72,10 @@ import {
 } from '#/provider-catalog/provider/provider';
 import { isOAuthCatalogVendor } from '#/provider-catalog/provider/provider-definition';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
+import type {
+  OauthLoginFinishedEvent,
+  OauthWorkspaceSwitchFinishedEvent,
+} from '#/app/telemetry/events';
 import { IRegionService } from '#/app/region/region';
 import { kimiRegionEnv } from '#/app/region/regionService';
 
@@ -92,6 +97,7 @@ import { readUserManagedConfigShape } from './managedConfigShape';
 
 const TERMINAL_RETENTION_MS = 5 * 60 * 1000;
 const DEFAULT_DEVICE_EXPIRES_IN_SEC = 15 * 60;
+const LOGOUT_TELEMETRY_FLUSH_TIMEOUT_MS = 1_500;
 const SERVICES_SECTION = 'services';
 
 type TerminalOAuthFlowStatus = Exclude<OAuthFlowStatus, 'pending'>;
@@ -264,11 +270,26 @@ export class OAuthService extends Disposable implements IOAuthService {
     return Promise.resolve({ cancelled: true, status: 'cancelled' });
   }
 
-  async logout(provider = KIMI_CODE_PROVIDER_NAME): Promise<OAuthLogoutResponse> {
+  async logout(
+    provider = KIMI_CODE_PROVIDER_NAME,
+    options?: { readonly reason?: 'revoked' },
+  ): Promise<OAuthLogoutResponse> {
     const oauthRef =
       provider === KIMI_CODE_PROVIDER_NAME
         ? this.resolveRuntimeOAuthRef(provider)
         : this.readOAuthRefOptional(provider);
+    if ((await this.toolkit.getCachedAccessToken(provider, oauthRef)) !== undefined) {
+      this.telemetry.track2('logout', {
+        provider,
+        trigger: options?.reason === 'revoked' ? 'revoked' : 'user',
+      });
+      const deadline = timeoutOutcome(LOGOUT_TELEMETRY_FLUSH_TIMEOUT_MS, undefined);
+      try {
+        await Promise.race([this.telemetry.flush(), deadline]);
+      } finally {
+        deadline.clear();
+      }
+    }
     const result = await this.toolkit.logout(provider, oauthRef);
     this.abortExisting(provider);
     this.notifyIdentityChanged({ provider, kind: 'logged_out' });
@@ -354,6 +375,18 @@ export class OAuthService extends Disposable implements IOAuthService {
     target: OAuthWorkspaceTarget,
     provider = KIMI_CODE_PROVIDER_NAME,
   ): Promise<OAuthWorkspaceSwitchResponse> {
+    const startedAt = Date.now();
+    const trackSwitch = (outcome: 'ok' | 'error', errorType?: string): void => {
+      const event: OauthWorkspaceSwitchFinishedEvent = {
+        provider,
+        target_type: target.kind,
+        business_id: target.kind === 'business' ? target.business_id : '',
+        outcome,
+        duration_ms: Date.now() - startedAt,
+      };
+      if (errorType !== undefined) event.error_type = errorType;
+      this.telemetry.track2('oauth_workspace_switch_finished', event);
+    };
     const configured = this.providerService.getProviderConfig(provider);
     const auth = resolveKimiCodeRuntimeAuth({
       configuredBaseUrl: configured?.baseUrl,
@@ -370,6 +403,7 @@ export class OAuthService extends Disposable implements IOAuthService {
         provisionConfig: false,
       });
       if ((await this.getCachedAccessToken(provider, auth.oauthRef)) === undefined) {
+        trackSwitch('error', 'not_logged_in');
         return {
           kind: 'error',
           status: 401,
@@ -414,6 +448,7 @@ export class OAuthService extends Disposable implements IOAuthService {
         );
       }
       const warning = warnings.length > 0 ? warnings.join(' ') : undefined;
+      trackSwitch('ok');
       return {
         kind: 'ok',
         provider: switched.providerName,
@@ -422,6 +457,7 @@ export class OAuthService extends Disposable implements IOAuthService {
       };
     } catch (error) {
       const failure = describeManagedOAuthFailure(error);
+      trackSwitch('error', oauthErrorType(error));
       return {
         kind: 'error',
         message: failure.message,
@@ -729,17 +765,24 @@ export class OAuthService extends Disposable implements IOAuthService {
   private handleFailure(state: FlowState, err: unknown): void {
     if (state.status !== 'pending') return;
     state.errorMessage = err instanceof Error ? err.message : String(err);
-    this.setTerminal(state, classifyFailure(err));
+    this.setTerminal(state, classifyFailure(err), oauthErrorType(err));
   }
 
-  private setTerminal(state: FlowState, status: TerminalOAuthFlowStatus): void {
+  private setTerminal(
+    state: FlowState,
+    status: TerminalOAuthFlowStatus,
+    errorType?: string,
+  ): void {
     state.status = status;
     state.resolvedAt = new Date().toISOString();
-    this.telemetry.track2('oauth_login_finished', {
+    const event: OauthLoginFinishedEvent = {
       provider: state.provider,
       status,
       duration_ms: Date.now() - state.startedAt,
-    });
+      already_logged_in: status === 'authenticated' && state.device === undefined,
+    };
+    if (errorType !== undefined) event.error_type = errorType;
+    this.telemetry.track2('oauth_login_finished', event);
     const timer = setTimeout(() => {
       if (this.flows.get(state.provider) === state) {
         this.flows.delete(state.provider);
@@ -915,6 +958,10 @@ function classifyFailure(err: unknown): TerminalOAuthFlowStatus {
     return err.message.toLowerCase().includes('aborted') ? 'cancelled' : 'denied';
   }
   return 'denied';
+}
+
+function oauthErrorType(err: unknown): string {
+  return describeManagedOAuthFailure(err).errorCode ?? (err instanceof Error ? err.name : 'unknown');
 }
 
 function isProviderlessModel(model: ModelRecord | undefined): boolean {

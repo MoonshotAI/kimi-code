@@ -8,9 +8,13 @@ import { defineState } from '#/state/state';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { buildSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { initialVisibility, parseClientKind, parseVisibility } from '#/app/clientKind/clientKind';
+import { initialVisibility, parseClientKind, parseVisibility, type VisibilityClientKind } from '#/app/clientKind/clientKind';
+import { IProjectService } from '#/app/project/project';
+import { sessionIndexLine } from '#/app/project/projectAlias';
+import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionStateService } from '#/session/state/sessionState';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
@@ -75,6 +79,9 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     @ISessionLockService private readonly sessionLocks: ISessionLockService,
     @ISessionProjectInfo private readonly projectInfo: ISessionProjectInfo,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
+    @ITelemetryService private readonly telemetry: ITelemetryService,
+    @IProjectService private readonly projects: IProjectService,
+    @IAppendLogStore private readonly appendLogStore: IAppendLogStore,
   ) {
     super();
     this._register({
@@ -168,7 +175,15 @@ export class SessionMetadata extends Service implements ISessionMetadata {
   }
 
   async setTitle(title: string): Promise<void> {
-    await this.update({ title, titleKind: 'custom' }, { touchUpdatedAt: false });
+    await this.enqueueUpdate(async () => {
+      if (!(await this.prepareWrite())) return;
+      const renamed = title.trim().length > 0 && title !== this.data.title;
+      const applied = await this.applyUpdate(
+        { title, titleKind: 'custom' },
+        { touchUpdatedAt: false },
+      );
+      if (applied && renamed) this.telemetry.track2('session_renamed');
+    });
   }
 
   async setGeneratedTitleIfUncustomized(
@@ -190,6 +205,46 @@ export class SessionMetadata extends Service implements ISessionMetadata {
         ? { lastPrompt, title, titleKind: 'replaceable' }
         : { lastPrompt };
       return (await this.applyUpdate(patch)) && applyTitle;
+    });
+  }
+
+  async addVisibleClients(clientKinds: readonly VisibilityClientKind[]): Promise<readonly VisibilityClientKind[] | undefined> {
+    return this.enqueueUpdate(async () => {
+      if (clientKinds.length === 0) return undefined;
+      if (!(await this.prepareWrite())) return undefined;
+      await this.projects.addVisibleClients(this.ctx.workspaceId, clientKinds);
+      const current = this.data.visibility;
+      if (current === undefined) return undefined;
+      const merged = [...new Set([...current, ...clientKinds])];
+      if (merged.length === current.length) return undefined;
+      const lease = this.sessionLocks.lease(this.ctx.sessionId);
+      try {
+        this.data = { ...this.data, visibility: merged };
+        await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));
+        if (this.disposed) return undefined;
+        this.mirrorToReadModel();
+        const workDir = this.data.cwd ?? this.ctx.cwd;
+        const projectRoot = (await this.projects.get(this.ctx.workspaceId))?.root ?? workDir;
+        this.appendLogStore.append(
+          '',
+          'session_index.jsonl',
+          sessionIndexLine(
+            {
+              sessionId: this.ctx.sessionId,
+              sessionDir: this.ctx.sessionDir,
+              workDir,
+              clientKind: this.data.clientKind,
+              visibility: merged,
+            },
+            projectRoot,
+          ),
+        );
+        await this.appendLogStore.flush();
+        this._onDidChangeMetadata.fire({ changed: ['visibility'] });
+        return merged;
+      } finally {
+        lease.release();
+      }
     });
   }
 

@@ -11,9 +11,6 @@ vi.mock('electron', () => ({
   app: { getVersion: () => '1.2.3' },
   session: { defaultSession: { resolveProxy: async () => 'DIRECT' } },
 }));
-vi.mock('@moonshot-ai/kap-server/search-worker-runtime', () => ({
-  configureSearchWorkerRuntime: () => undefined,
-}));
 vi.mock('../../../src/main/diagnostics/log', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));

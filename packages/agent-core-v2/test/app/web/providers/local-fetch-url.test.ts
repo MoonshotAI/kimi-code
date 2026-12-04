@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { createServer, type AddressInfo } from 'node:net';
 import { pathToFileURL } from 'node:url';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createFetchUrlDispatcher } from '#/app/web/providers/fetch-url-dispatcher';
 import { LocalFetchURLProvider } from '#/app/web/providers/local-fetch-url';
@@ -27,11 +27,6 @@ function htmlResponse(body: string, contentType: string): Response {
 function clearProxyEnv(): void {
   for (const key of PROXY_ENV_KEYS) vi.stubEnv(key, '');
 }
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
-});
 
 describe('LocalFetchURLProvider requests', () => {
   it('fetches a loopback IPv4 literal', async () => {

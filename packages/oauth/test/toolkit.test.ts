@@ -59,7 +59,6 @@ const TEST_IDENTITY = {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 function managedModelsResponse(): Response {

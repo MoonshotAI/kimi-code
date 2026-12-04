@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DaemonApiError, DaemonNetworkError } from '@moonshot-ai/app-core/api';
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { traceKeyEvent } from '../src/lib/trace';
 import { useWarningActions } from '../src/composables/useWarningActions';
@@ -77,7 +78,7 @@ describe('warningsStore config warnings', () => {
       defaultModel: 'org-final-model',
       warnings: [{ message: 'Ignoring unknown keys in managed policy file /etc/kimi/code/policy.toml: models.allowd_models' }],
     });
-    initClientApi({ getConfig } as never);
+    initClientApi(createFakeKimiWebApi({ getConfig } as never));
     setConfigHooks({
       pushOperationFailure: warningsStore().pushOperationFailure,
       pushConfigWarnings: warningsStore().pushConfigWarnings,
@@ -104,7 +105,7 @@ describe('useWarningActions refreshSessionWarnings', () => {
     getSessionWarnings.mockReset();
     warningsStore().forgetSessionWarnings('s1');
     sessionsStore().setSessions([{ id: 's1', cwd: '/repo' } as never]);
-    initClientApi({ getSessionWarnings } as never);
+    initClientApi(createFakeKimiWebApi({ getSessionWarnings } as never));
     setKimiClientDeps({
       t: (key) => key,
     });
