@@ -530,13 +530,17 @@ export class WorktreeInventory {
     const key = workspaceFilterKey(filter);
     const cached = this.knownCaches.get(key);
     if (!force && cached !== undefined && cached.expiresAt > Date.now()) {
-      const [registryChanged, reposChanged, watchedChanged] = await Promise.all([
-        this.projectRoots(filter).then((roots) => projectRegistryStamp(roots) !== cached.registryStamp),
-        this.cachedReposChanged(cached.repos),
-        this.watchedRootsChanged(cached.watchedRoots),
-      ]);
-      if (!registryChanged && !reposChanged && !watchedChanged && this.knownCaches.get(key) === cached) {
-        return cached.value;
+      const registryChanged = await this.projectRoots(filter).then(
+        (roots) => projectRegistryStamp(roots) !== cached.registryStamp,
+      );
+      if (!registryChanged) {
+        const [reposChanged, watchedChanged] = await Promise.all([
+          this.cachedReposChanged(cached.repos),
+          this.watchedRootsChanged(cached.watchedRoots),
+        ]);
+        if (!reposChanged && !watchedChanged && this.knownCaches.get(key) === cached) {
+          return cached.value;
+        }
       }
     }
     const pending = this.knownFlights.get(key);
@@ -560,6 +564,7 @@ export class WorktreeInventory {
             const now = Date.now();
             pruneVisibilityCaches(this.knownCaches, now);
             this.knownCaches.set(key, { expiresAt: now + INVENTORY_CACHE_TTL_MS, ...snapshot });
+            this.pruneRepoListings();
           }
         }
         return snapshot.value;
@@ -569,6 +574,16 @@ export class WorktreeInventory {
       });
     this.knownFlights.set(key, { roots: rootsFlight, snapshot: snapshotFlight, value: flight });
     return flight;
+  }
+
+  private pruneRepoListings(): void {
+    const referenced = new Set<string>();
+    for (const cached of this.knownCaches.values()) {
+      for (const { ref } of cached.repos) referenced.add(ref.key);
+    }
+    for (const key of this.repoListings.keys()) {
+      if (!referenced.has(key)) this.repoListings.delete(key);
+    }
   }
 
   private async reusableFlightSnapshot(

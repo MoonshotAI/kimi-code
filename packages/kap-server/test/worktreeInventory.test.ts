@@ -3828,5 +3828,156 @@ describe('server-v2 worktree inventory', () => {
     expect(await mine()).toEqual([[worktreeB, 'fallback-b', fallbackWorkspace.data.id]]);
     expect(repoCalls()).toEqual([primaryA, repoA, repoA]);
   });
+
+  it('skips stale checkout probes when a workspace primary changes within the TTL', async () => {
+    const first = await createRepo('ttl-primary-swap-first');
+    const second = await createRepo('ttl-primary-swap-second');
+    const firstWorktree = join(fixture.scratch, 'ttl-primary-swap-first-wt');
+    const secondWorktree = join(fixture.scratch, 'ttl-primary-swap-second-wt');
+    gitOutput(first, 'worktree', 'add', '-q', '-b', 'ttl-swap-first', firstWorktree);
+    gitOutput(second, 'worktree', 'add', '-q', '-b', 'ttl-swap-second', secondWorktree);
+    const workspace = await post<{ id: string }>('/workspaces', {
+      root: first,
+      name: 'ttl-primary-swap',
+      additional_dirs: [second],
+    });
+    expect(workspace.code).toBe(0);
+
+    const realNow = Date.now.bind(Date);
+    let offset = 440_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+    });
+    const mine = (page: { items: WorktreeWire[] }, root: string) =>
+      page.items.filter((item) => item.repo_root === root).map((item) => item.path);
+
+    await listWorktrees();
+    await eventually(async () => {
+      expect((await listedAt(firstWorktree))?.size_status).toBe('ready');
+    });
+
+    const inventoryProto = WorktreeInventory.prototype as unknown as {
+      cachedReposChanged(repos: readonly unknown[]): Promise<boolean>;
+      watchedRootsChanged(roots: ReadonlyMap<string, string>): Promise<boolean>;
+    };
+    const reposSpy = vi.spyOn(inventoryProto, 'cachedReposChanged');
+    const watchedSpy = vi.spyOn(inventoryProto, 'watchedRootsChanged');
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    const originalReaddir = hostFs.readdir.bind(hostFs);
+    const staleProbes: string[] = [];
+    const isStale = (path: string) => {
+      const resolvedPath = resolve(path);
+      return resolvedPath === first || resolvedPath.startsWith(`${first}/`);
+    };
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      if (isStale(path)) staleProbes.push(path);
+      return originalLstat(path);
+    });
+    const readdirSpy = vi.spyOn(hostFs, 'readdir').mockImplementation(async (path) => {
+      if (isStale(path)) staleProbes.push(path);
+      return originalReaddir(path);
+    });
+    onTestFinished(() => {
+      reposSpy.mockRestore();
+      watchedSpy.mockRestore();
+      lstatSpy.mockRestore();
+      readdirSpy.mockRestore();
+    });
+
+    offset = 440_500;
+    const promoted = await post<{ root: string }>(`/workspaces/${workspace.data.id}/primary`, { path: second });
+    expect(promoted.code).toBe(0);
+    const afterSwap = await listWorktrees();
+    expect(mine(afterSwap, second)).toEqual([secondWorktree]);
+    expect(mine(afterSwap, first)).toEqual([]);
+    expect(reposSpy).not.toHaveBeenCalled();
+    expect(watchedSpy).not.toHaveBeenCalled();
+    expect(staleProbes).toEqual([]);
+  });
+
+  it('evicts cached repository listings after primary swaps and workspace removal', async () => {
+    const kept = await createRepo('churn-kept-repo');
+    const first = await createRepo('churn-first-repo');
+    const second = await createRepo('churn-second-repo');
+    const keptWorktree = join(fixture.scratch, 'churn-kept-wt');
+    const firstWorktree = join(fixture.scratch, 'churn-first-wt');
+    const secondWorktree = join(fixture.scratch, 'churn-second-wt');
+    gitOutput(kept, 'worktree', 'add', '-q', '-b', 'churn-kept', keptWorktree);
+    gitOutput(first, 'worktree', 'add', '-q', '-b', 'churn-first', firstWorktree);
+    gitOutput(second, 'worktree', 'add', '-q', '-b', 'churn-second', secondWorktree);
+    const keptWorkspace = await post<{ id: string }>('/workspaces', { root: kept, name: 'churn-kept' });
+    expect(keptWorkspace.code).toBe(0);
+    const workspace = await post<{ id: string }>('/workspaces', {
+      root: first,
+      name: 'churn-swap',
+      additional_dirs: [second],
+    });
+    expect(workspace.code).toBe(0);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 445_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const callsFor = (root: string) => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+    const mine = (page: { items: WorktreeWire[] }, root: string) =>
+      page.items.filter((item) => item.repo_root === root).map((item) => item.path);
+    const swapPrimary = async (path: string) => {
+      const promoted = await post<{ root: string }>(`/workspaces/${workspace.data.id}/primary`, { path });
+      expect(promoted.code).toBe(0);
+    };
+
+    await listWorktrees();
+    await eventually(async () => {
+      expect((await listedAt(firstWorktree))?.size_status).toBe('ready');
+      expect((await listedAt(keptWorktree))?.size_status).toBe('ready');
+    });
+    const keptCalls = callsFor(kept);
+    expect(callsFor(first)).toBe(1);
+    expect(callsFor(second)).toBe(0);
+
+    offset = 445_500;
+    await swapPrimary(second);
+    expect(mine(await listWorktrees(), second)).toEqual([secondWorktree]);
+    expect(callsFor(kept)).toBe(keptCalls);
+    expect(callsFor(first)).toBe(1);
+    expect(callsFor(second)).toBe(1);
+
+    offset = 446_000;
+    await swapPrimary(first);
+    expect(mine(await listWorktrees(), first)).toEqual([firstWorktree]);
+    expect(callsFor(kept)).toBe(keptCalls);
+    expect(callsFor(first)).toBe(2);
+    expect(callsFor(second)).toBe(1);
+
+    offset = 446_500;
+    await swapPrimary(second);
+    expect(mine(await listWorktrees(), second)).toEqual([secondWorktree]);
+    expect(callsFor(kept)).toBe(keptCalls);
+    expect(callsFor(first)).toBe(2);
+    expect(callsFor(second)).toBe(2);
+
+    offset = 449_000;
+    const deleted = await fixture.request<{ deleted: boolean }>('DELETE', `/workspaces/${workspace.data.id}`);
+    expect(deleted.code).toBe(0);
+    const keptOnly = await listWorktrees();
+    expect(mine(keptOnly, kept)).toEqual([keptWorktree]);
+    expect(mine(keptOnly, second)).toEqual([]);
+    expect(callsFor(kept)).toBe(keptCalls);
+    expect(callsFor(second)).toBe(2);
+
+    offset = 449_500;
+    const recreated = await post<{ id: string }>('/workspaces', { root: second, name: 'churn-recreated' });
+    expect(recreated.code).toBe(0);
+    expect(mine(await listWorktrees(), second)).toEqual([secondWorktree]);
+    expect(callsFor(kept)).toBe(keptCalls);
+    expect(callsFor(second)).toBe(3);
+  });
 });
 
