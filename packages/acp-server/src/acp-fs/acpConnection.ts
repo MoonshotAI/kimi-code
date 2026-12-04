@@ -44,6 +44,7 @@ export interface AcpTerminalCreatedEvent {
   readonly sessionId: string;
   readonly shellCommand: string;
   readonly terminalId: string;
+  readonly exited?: boolean;
 }
 
 export type AcpTerminalCreatedListener = (event: AcpTerminalCreatedEvent) => void;
@@ -61,6 +62,7 @@ export interface IAcpConnection {
   notifyTerminalCreated(event: AcpTerminalCreatedEvent): void;
   unattachedTerminals(sessionId: string): readonly AcpTerminalCreatedEvent[];
   releaseTerminal(terminalId: string): void;
+  retireTerminal(terminalId: string): void;
   onTerminalCreated(listener: AcpTerminalCreatedListener): () => void;
 }
 
@@ -131,11 +133,25 @@ export class AcpConnection implements IAcpConnection {
   }
 
   unattachedTerminals(sessionId: string): readonly AcpTerminalCreatedEvent[] {
-    return [...this.unattached.values()].filter((event) => event.sessionId === sessionId);
+    const running: AcpTerminalCreatedEvent[] = [];
+    const exited: AcpTerminalCreatedEvent[] = [];
+    for (const event of this.unattached.values()) {
+      if (event.sessionId !== sessionId) continue;
+      if (event.exited === true) exited.unshift(event);
+      else running.push(event);
+    }
+    return [...running, ...exited];
   }
 
   releaseTerminal(terminalId: string): void {
     this.unattached.delete(terminalId);
+  }
+
+  retireTerminal(terminalId: string): void {
+    const existing = this.unattached.get(terminalId);
+    if (existing !== undefined && existing.exited !== true) {
+      this.unattached.set(terminalId, { ...existing, exited: true });
+    }
   }
 
   onTerminalCreated(listener: AcpTerminalCreatedListener): () => void {

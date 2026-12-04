@@ -387,7 +387,8 @@ export class AcpSession {
           }
         }
         for (const terminal of this.acpConnection.unattachedTerminals?.(this.sessionId) ?? []) {
-          this.onTerminalCreated(terminal);
+          if (terminal.exited === true) this.attachAwaitingBashCall(terminal);
+          else this.onTerminalCreated(terminal);
         }
       }
     }
@@ -725,6 +726,7 @@ export class AcpSession {
   }
 
   async prompt(blocks: readonly ContentBlock[]): Promise<PromptResponse> {
+    this.assertNoActiveTurn();
     const text = leadingText(blocks);
     if (text !== undefined) {
       const commands = this.resolveCommands();
@@ -847,7 +849,7 @@ export class AcpSession {
   }
 
   private assertNoActiveTurn(): void {
-    if (this.driver !== undefined && !this.driver.settled) {
+    if ((this.driver !== undefined && !this.driver.settled) || this.pendingPromptAborts.size > 0) {
       throw RequestError.invalidRequest(
         { code: TURN_AGENT_BUSY_CODE },
         'another turn is already in progress',
@@ -1161,13 +1163,18 @@ export class AcpSession {
     );
   }
 
-  private onTerminalCreated(event: AcpTerminalCreatedEvent): void {
-    if (event.sessionId !== this.sessionId) return;
+  private attachAwaitingBashCall(event: AcpTerminalCreatedEvent): boolean {
     for (const [key, command] of this.bashCallsAwaitingTerminal) {
       if (command.length === 0 || !event.shellCommand.endsWith(command)) continue;
       this.attachTerminal(key, event.terminalId);
-      return;
+      return true;
     }
+    return false;
+  }
+
+  private onTerminalCreated(event: AcpTerminalCreatedEvent): void {
+    if (event.sessionId !== this.sessionId) return;
+    if (this.attachAwaitingBashCall(event)) return;
     if (!this.terminalsAwaitingCall.some((terminal) => terminal.terminalId === event.terminalId)) {
       this.terminalsAwaitingCall.push(event);
     }

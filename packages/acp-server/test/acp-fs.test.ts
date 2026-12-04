@@ -35,6 +35,7 @@ function makeConnection(
     notifyTerminalCreated: () => {},
     unattachedTerminals: () => [],
     releaseTerminal: () => {},
+    retireTerminal: () => {},
     onTerminalCreated: () => () => {},
   };
 }

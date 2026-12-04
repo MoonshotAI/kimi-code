@@ -67,7 +67,7 @@ class AcpProcessService implements IHostProcessService {
       terminalId: handle.id,
     });
     return new AcpTerminalProcess(handle, () => {
-      this.connection.releaseTerminal(handle.id);
+      this.connection.retireTerminal(handle.id);
     });
   }
 }

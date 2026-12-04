@@ -812,6 +812,51 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     await observed;
   });
 
+  test('rejects a second prompt while a local command is pending during an agent-started turn', async () => {
+    const editor = cancellableSession();
+    editor.startTaskNotification(7);
+    let releaseStatus!: () => void;
+    const statusGate = new Promise<{ cwd: string }>((resolve) => {
+      releaseStatus = () => resolve({ cwd: '/workspace' });
+    });
+    (editor.session as unknown as { session: { get(): Promise<{ cwd: string }> } }).session = {
+      get: () => statusGate,
+    };
+
+    const local = editor.session.prompt([{ type: 'text', text: '/status' }]);
+    await expect(editor.session.prompt([{ type: 'text', text: 'Second.' }])).rejects.toMatchObject({
+      data: { code: 'turn.agent_busy' },
+    });
+    expect(editor.cancels).toEqual([]);
+    expect(editor.promptSent()).toBe(false);
+
+    releaseStatus();
+    await expect(local).resolves.toEqual({ stopReason: 'end_turn' });
+    expect(editor.emitted.some((notification) =>
+      notification.update.sessionUpdate === 'agent_message_chunk' &&
+      notification.update.content.type === 'text' &&
+      notification.update.content.text.includes('Session: session-test'),
+    )).toBe(true);
+    expect(editor.cancels).toEqual([]);
+  });
+
+  test('rejects a second prompt while image preparation is pending during an agent-started turn', async () => {
+    const editor = cancellableSession();
+    editor.startTaskNotification(7);
+    const preparing = editor.session.prompt([
+      { type: 'image', data: solidPngBase64(3600, 1800), mimeType: 'image/png' },
+    ]);
+    await expect(editor.session.prompt([{ type: 'text', text: 'Second.' }])).rejects.toMatchObject({
+      data: { code: 'turn.agent_busy' },
+    });
+    expect(editor.cancels).toEqual([]);
+    expect(editor.promptSent()).toBe(false);
+
+    editor.session.cancel();
+    await expect(preparing).resolves.toEqual({ stopReason: 'cancelled' });
+    expect(editor.cancels).toEqual([]);
+  });
+
   test('re-enters preemption when a busy launch coincides with a new agent-started turn', async () => {
     const editor = cancellableSession();
     const answer = editor.session.prompt([{ type: 'text', text: 'Hello.' }]);
@@ -1466,6 +1511,66 @@ describe('AcpServer reattachment', () => {
     }
   });
 
+  test('retains an exited terminal until the autonomous Bash result is dispatched on cold resume', { timeout: 30_000 }, async ({ model, testHome }) => {
+    const command = "printf 'seeded\\n'";
+    model.script(
+      call('Bash', { command }, { id: 'resume_exited_terminal' }),
+      held('after_exited_bash', say('Cron terminal finished.'), 0),
+    );
+    await model.listen();
+    const config = fakeModelConfig(model);
+    await writeKimiConfig(testHome.dataDir, mergeKimiConfig(config, { defaultPermissionMode: 'auto' }));
+    const client = await createTestClient({ homeDir: testHome.dataDir });
+    let allowRelease!: () => void;
+    let markReleaseEntered!: () => void;
+    const releaseGate = new Promise<void>((resolve) => { allowRelease = resolve; });
+    const releaseEntered = new Promise<void>((resolve) => { markReleaseEntered = resolve; });
+    client.onRequest('terminal/create', () => ({ terminalId: 'term-exited-1' }));
+    client.onRequest('terminal/output', () => ({ output: 'seeded\n', truncated: false }));
+    client.onRequest('terminal/wait_for_exit', async () => ({ exitCode: 0, signal: null }));
+    client.onRequest('terminal/kill', () => ({}));
+    client.onRequest('terminal/release', async () => {
+      markReleaseEntered();
+      await releaseGate;
+      return {};
+    });
+    try {
+      await client.send('initialize', { protocolVersion: 1, clientCapabilities: { terminal: true } });
+      const meta = await client.server.klient.global.sessions.create({
+        workDir: testHome.workspace,
+        environmentId: 'local',
+      });
+      const sessionId = meta.id;
+      await client.server.klient.session(sessionId).restore();
+      await client.server.klient.session(sessionId).agent('main').setModel(config.defaultModel!);
+      await startCronTurn(client, sessionId, 'job-resume-exited', 'Run the terminal command.');
+      await releaseEntered;
+
+      await client.send('session/resume', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+      allowRelease();
+      await model.hold('after_exited_bash').reached();
+      model.hold('after_exited_bash').release();
+
+      await expect.poll(() => agentText(client, sessionId)).toContain('Cron terminal finished.');
+      type ToolUpdate = Extract<SessionNotification['update'], { sessionUpdate: 'tool_call' | 'tool_call_update' }>;
+      const toolUpdates = client.sessionUpdates()
+        .map(({ params }) => (params as SessionNotification).update)
+        .filter((update): update is ToolUpdate =>
+          (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') &&
+          update.toolCallId.endsWith(':resume_exited_terminal'),
+        );
+      expect(toolUpdates.at(-1)).toMatchObject({
+        sessionUpdate: 'tool_call_update',
+        status: 'completed',
+        content: [{ type: 'terminal', terminalId: 'term-exited-1' }],
+      });
+    } finally {
+      allowRelease();
+      model.hold('after_exited_bash').release();
+      await client.close();
+    }
+  });
+
   test('mutes the replacement wrapper until handoff when an autonomous turn streams during session/resume', { timeout: 30_000 }, async ({ model, testHome }) => {
     model.script(held('reattach_cron', say('Cron streamed once.'), 1));
     await model.listen();
@@ -1989,6 +2094,138 @@ describe('AcpServer reattachment', () => {
       expect(texts).toEqual(['Committed during setup.', 'Live tail.']);
     } finally {
       releaseSetup();
+      server.getSession('session-test')?.dispose();
+    }
+  });
+
+  test('buffers previous wrapper output while a replacement session/load awaits restore', async () => {
+    const disposable = { dispose: () => {} };
+    const events = { on: () => disposable };
+    const emitted: SessionNotification[] = [];
+    const history = [
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Committed during restore.' }],
+        toolCalls: [],
+      },
+    ];
+    const agentHandle = {
+      events,
+      getModel: async () => 'test-model',
+      getThinking: async () => 'off',
+      getContext: async () => ({ tokenCount: 0, history }),
+      cancel: async () => {},
+    };
+    let blockRestore = false;
+    let failRestore = false;
+    let restoreEntered = false;
+    let releaseRestore = (): void => {};
+    const sessionHandle = {
+      events,
+      agent: () => agentHandle,
+      interactions: { list: async () => [], respond: async () => {} },
+      skills: { list: async () => [] },
+      restore: async () => {
+        if (blockRestore) {
+          restoreEntered = true;
+          await new Promise<void>((resolve) => {
+            releaseRestore = resolve;
+          });
+        }
+        if (failRestore) throw new Error('restore failed');
+        return { id: 'session-test' };
+      },
+    };
+    const klient = {
+      session: () => sessionHandle,
+      global: {
+        auth: { ensureReady: async () => {} },
+        config: { inspect: async () => ({ value: undefined }) },
+        kosong: { listModels: async () => [] },
+        sessions: { get: async () => ({ cwd: '/workspace' }) },
+      },
+    } as unknown as Klient;
+    const acpConnection = { onTerminalCreated: () => () => {} } as unknown as IAcpConnection;
+    const bus = { subscribe: () => disposable } as unknown as IEventBus;
+    const conn = {
+      sessionUpdate: async (update: SessionNotification) => {
+        emitted.push(update);
+      },
+    } as unknown as AcpClient;
+    const server = new AcpServer(conn, klient, acpConnection, {
+      resolveMainAgentBus: () => bus,
+      slashCommands: async () => [],
+    });
+    const params = { sessionId: 'session-test', cwd: '/workspace', mcpServers: [] };
+    const chunkTexts = () => emitted
+      .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
+      .map((update) => (update.update as { content: { text: string } }).content.text);
+    try {
+      await server.resumeSession(params);
+      const previous = server.getSession('session-test')! as unknown as HandoffInternals & {
+        onStreamPart(event: unknown): void;
+        onMessageAppended(event: unknown): void;
+      };
+      previous.agentStartedTurnId = 7;
+
+      blockRestore = true;
+      const loading = server.loadSession(params);
+      await vi.waitFor(() => {
+        expect(restoreEntered).toBe(true);
+      });
+      previous.onStreamPart({
+        turnId: 7,
+        step: 1,
+        block: 0,
+        part: { type: 'text', text: 'Committed during restore.' },
+      });
+      previous.onMessageAppended({
+        turnId: 7,
+        step: 1,
+        source: 'llm',
+        message: {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'Committed during restore.' }],
+          toolCalls: [],
+        },
+      });
+      previous.onStreamPart({
+        turnId: 7,
+        step: 2,
+        block: 0,
+        part: { type: 'text', text: 'Live tail.' },
+      });
+      expect(chunkTexts()).toEqual([]);
+
+      releaseRestore();
+      await loading;
+      expect(chunkTexts()).toEqual(['Committed during restore.', 'Live tail.']);
+
+      emitted.length = 0;
+      restoreEntered = false;
+      failRestore = true;
+      const failing = server.loadSession(params);
+      const observedFailure = failing.catch((error: unknown) => error);
+      await vi.waitFor(() => {
+        expect(restoreEntered).toBe(true);
+      });
+      const current = server.getSession('session-test')! as unknown as HandoffInternals & {
+        onStreamPart(event: unknown): void;
+      };
+      current.onStreamPart({
+        turnId: 7,
+        step: 3,
+        block: 0,
+        part: { type: 'text', text: 'Before restore failure.' },
+      });
+      expect(chunkTexts()).toEqual([]);
+      releaseRestore();
+      await expect(observedFailure).resolves.toBeInstanceOf(Error);
+      await expect(failing).rejects.toThrow('restore failed');
+      expect(chunkTexts()).toEqual(['Before restore failure.']);
+      expect(server.getSession('session-test')).toBe(current);
+    } finally {
+      releaseRestore();
       server.getSession('session-test')?.dispose();
     }
   });

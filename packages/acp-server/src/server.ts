@@ -439,14 +439,14 @@ export class AcpServer {
     mcpServers?: SessionRestoreOptions['mcpServers'],
     bufferReplay = false,
   ): Promise<AcpSession> {
-    const restored = await this.klient.session(sessionId).restore({ mcpServers });
-    if (!restored) {
-      throw RequestError.invalidParams({ sessionId }, `Unknown sessionId: ${sessionId}`);
-    }
     const previous = this.sessions.get(sessionId);
     if (bufferReplay) previous?.beginReplay();
     let acpSession: AcpSession;
     try {
+      const restored = await this.klient.session(sessionId).restore({ mcpServers });
+      if (!restored) {
+        throw RequestError.invalidParams({ sessionId }, `Unknown sessionId: ${sessionId}`);
+      }
       acpSession = await this.wireSession(sessionId, previous, false, bufferReplay);
     } catch (error) {
       if (bufferReplay) previous?.abortReplay();
