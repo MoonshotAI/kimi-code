@@ -20,8 +20,6 @@ import type { BrowserControlTrigger } from '../diagnostics/telemetry-events';
 import type { BrowserDialogReminder } from './browser-automation';
 import { formatBrowserDialogReminder } from './browser-dialog-reminder';
 
-export const DESKTOP_BROWSER_REMINDER_VARIANT = 'desktop_browser';
-
 const DESKTOP_BROWSER_ROUTING_GUIDANCE = `- Follow the user's requested browser, profile, or tool. If it is unavailable, explain why and wait for the user to choose. If the user rejects an approval or explicitly says not to operate a browser, stop and ask; do not switch to Kimi Web Extension (formerly known as Kimi WebBridge), CU, shell, or another path.
 - For a one-off lookup of public information, prefer WebSearch or FetchURL. Use a browser when the task requires opening a page, inspecting the current tab, taking a screenshot, or verifying rendering. Use Computer Use (if available) for native desktop apps, system UI, and cross-app tasks.
 - For web tasks, keep using the browser already in use for the current task when it remains suitable. Default to the built-in browser when neither option has a clear advantage.
