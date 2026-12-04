@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { mkdtemp, writeFile, rm, appendFile, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { zstdCompressSync } from 'node:zlib';
 import { expect, test, vi, type TestContext } from 'vitest';
 import * as jsonl from '#/jsonl';
@@ -347,16 +348,16 @@ test('embedded images become byte-exact files in their original message and tool
   const digest = createHash('sha256').update(bytes).digest('hex');
   expect(filenames[0]!.includes(digest)).toBeTruthy();
   const user = actual.turns[0]!.user;
-  expect(user.indexOf('Before image') < user.indexOf(imagePath)).toBeTruthy();
-  expect(user.indexOf(imagePath) < user.indexOf('After image')).toBeTruthy();
+  expect(user.indexOf('Before image') < user.indexOf(JSON.stringify(imagePath))).toBeTruthy();
+  expect(user.indexOf(JSON.stringify(imagePath)) < user.indexOf('After image')).toBeTruthy();
   const output = actual.turns[0]!.steps.find((step) => step.kind === 'tool_result')!.text;
-  expect(output.indexOf('Tool before') < output.indexOf(imagePath)).toBeTruthy();
-  expect(output.indexOf(imagePath) < output.indexOf('Tool after')).toBeTruthy();
+  expect(output.indexOf('Tool before') < output.indexOf(JSON.stringify(imagePath))).toBeTruthy();
+  expect(output.indexOf(JSON.stringify(imagePath)) < output.indexOf('Tool after')).toBeTruthy();
   expect((actual.stats['imageReferences'] as Record<string, number>)['contentReferences']).toBe(2);
   expect((actual.stats['imageReferences'] as Record<string, number>)['savedFiles']).toBe(1);
   expect(actual.stats['binaryPayloadsOmitted']).toBe(0);
   expect(!JSON.stringify(actual).includes(PNG_BASE64)).toBeTruthy();
-  expect((await readFile(actual.imageReferenceIndexPath!, 'utf8')).includes(imagePath)).toBeTruthy();
+  expect((await readFile(actual.imageReferenceIndexPath!, 'utf8')).includes(JSON.stringify(imagePath))).toBeTruthy();
 });
 
 test('relative image paths use their source turn cwd and remote references remain URLs', async (t) => {
@@ -365,8 +366,8 @@ test('relative image paths use their source turn cwd and remote references remai
     { type: 'turn_context', payload: { turn_id: 'next', cwd: '/example/next-project' } },
     response(message('user', '', { content: [{ type: 'local_image', path: './assets/second.png' }, { type: 'input_image', image_url: 'https://example.test/image.png' }] })),
   ]));
-  expect(actual.turns[0]!.user.includes('/example/project/assets/first.png')).toBeTruthy();
-  expect(actual.turns[1]!.user.includes('/example/next-project/assets/second.png')).toBeTruthy();
+  expect(actual.turns[0]!.user.includes(JSON.stringify(resolve('/example/project/assets/first.png')))).toBeTruthy();
+  expect(actual.turns[1]!.user.includes(JSON.stringify(resolve('/example/next-project/assets/second.png')))).toBeTruthy();
   expect(actual.turns[1]!.user.includes('https://example.test/image.png')).toBeTruthy();
   expect((actual.stats['imageReferences'] as Record<string, number>)['pathReferences']).toBe(2);
   expect((actual.stats['imageReferences'] as Record<string, number>)['urlReferences']).toBe(1);
@@ -401,8 +402,8 @@ test('legacy event-only image arrays preserve both saved images and local path r
   const actual = await readSession(await fixture(t, [meta(), event('user_message', { message: 'Legacy request', images: [PNG_URL], local_images: ['assets/legacy.png'] })]));
   expect(actual.turns.length).toBe(1);
   expect(actual.turns[0]!.user.startsWith('Legacy request\n')).toBeTruthy();
-  expect(actual.turns[0]!.user.includes('/example/project/assets/legacy.png')).toBeTruthy();
-  expect(actual.turns[0]!.user.includes(join('images', createHash('sha256').update(Buffer.from(PNG_BASE64, 'base64')).digest('hex')))).toBeTruthy();
+  expect(actual.turns[0]!.user.includes(JSON.stringify(resolve('/example/project/assets/legacy.png')))).toBeTruthy();
+  expect(actual.turns[0]!.user.includes(JSON.stringify(join('images', createHash('sha256').update(Buffer.from(PNG_BASE64, 'base64')).digest('hex'))).slice(1, -1))).toBeTruthy();
   expect((actual.stats['imageReferences'] as Record<string, number>)['contentReferences']).toBe(2);
   expect(!JSON.stringify(actual).includes(PNG_BASE64)).toBeTruthy();
 });
@@ -456,7 +457,7 @@ test('legacy media mirrors preserve additional local references without duplicat
   expect(actual.turns.length).toBe(1);
   expect((actual.stats['imageReferences'] as Record<string, number>)['embeddedReferences']).toBe(1);
   expect((actual.stats['imageReferences'] as Record<string, number>)['pathReferences']).toBe(1);
-  expect(text(actual).includes('/example/project/source/original.png')).toBeTruthy();
+  expect(text(actual).includes(JSON.stringify(resolve('/example/project/source/original.png')))).toBeTruthy();
   expect(!JSON.stringify(actual).includes(PNG_BASE64)).toBeTruthy();
 });
 
@@ -475,7 +476,7 @@ test('a media projection preceding the next response attaches to the next turn',
 test('equivalent base64 padding and file URL paths do not duplicate mirrored images', async (t) => {
   for (const [inputImage, eventImage] of [
     [{ type: 'input_image', image_url: PNG_URL }, { type: 'input_image', image_url: PNG_URL.replace(/=+$/, '') }],
-    [{ type: 'input_image', image_url: 'file:///example/project/assets/same.png' }, { type: 'local_image', path: 'assets/same.png' }],
+    [{ type: 'input_image', image_url: pathToFileURL(resolve('/example/project/assets/same.png')).href }, { type: 'local_image', path: 'assets/same.png' }],
   ]) {
     const actual = await readSession(await fixture(t, [meta(), event('task_started', { turn_id: 'one' }),
       response(message('user', '', { content: [{ type: 'input_text', text: 'Same image request' }, inputImage] })),

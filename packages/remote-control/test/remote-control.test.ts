@@ -1,8 +1,8 @@
 import { createServer, type IncomingMessage } from 'node:http';
 import { spawn } from 'node:child_process';
 import type { Duplex } from 'node:stream';
-import { existsSync, chmodSync, mkdtempSync, rmSync } from 'node:fs';
-import { mkdir, chmod, readFile, writeFile } from 'node:fs/promises';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -38,6 +38,11 @@ import { createRemoteControlManager } from '../src/manager';
 vi.mock('node:timers/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:timers/promises')>();
   return { ...actual, setTimeout: vi.fn(actual.setTimeout) };
+});
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...fs, unlink: vi.fn(fs.unlink) };
 });
 
 const CLIENT_VERSION = 'kimi-code/test';
@@ -2021,13 +2026,15 @@ describe('Remote Control manager', () => {
     );
     await waitFor(() => existsSync(remoteControlLockPath(homeDir)));
 
-    const serverDir = join(homeDir, 'server');
-    await chmod(serverDir, 0o555);
-    await expect(manager.disable()).rejects.toThrow(/could not release the machine lock/);
-    expect(existsSync(remoteControlLockPath(homeDir))).toBe(true);
-    await enablingSettled;
+    vi.mocked(unlink).mockRejectedValue(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
+    try {
+      await expect(manager.disable()).rejects.toThrow(/could not release the machine lock/);
+      expect(existsSync(remoteControlLockPath(homeDir))).toBe(true);
+      await enablingSettled;
+    } finally {
+      vi.mocked(unlink).mockReset();
+    }
 
-    await chmod(serverDir, 0o755);
     const status = await manager.disable();
     expect(status.state).toBe('off');
     expect(existsSync(remoteControlLockPath(homeDir))).toBe(false);
@@ -2100,7 +2107,7 @@ describe('Remote Control manager', () => {
     await manager.enable();
 
     const lockPath = remoteControlLockPath(homeDir);
-    chmodSync(join(homeDir, 'server'), 0o555);
+    vi.mocked(unlink).mockRejectedValue(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
     let error: unknown;
     try {
       error = await manager.disable().then(
@@ -2108,7 +2115,7 @@ describe('Remote Control manager', () => {
         (disableError: unknown) => disableError,
       );
     } finally {
-      chmodSync(join(homeDir, 'server'), 0o755);
+      vi.mocked(unlink).mockReset();
     }
 
     expect(error).toBeInstanceOf(Error);

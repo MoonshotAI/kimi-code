@@ -55,6 +55,7 @@ import {
 import { stubLog } from '../../_base/log/stubs';
 import {
   createMemoryMcpOAuthStore,
+  hostPathClass,
   startEchoHttpMcpServer,
   mockStdioServer,
 } from '../../mcpCore/stubs';
@@ -110,7 +111,7 @@ describe('McpManagementService', () => {
     const environment = Object.assign(
       new FakeEnvironment(
         { environmentId: 'local', generation: 'test-generation' },
-        { capabilities: ['process'], host: { homeDir: home } },
+        { capabilities: ['process'], pathClass: hostPathClass, host: { homeDir: home } },
       ),
       { process: hostProcess },
     );
@@ -136,7 +137,7 @@ describe('McpManagementService', () => {
           osVersion: 'test',
           shellName: 'bash',
           shellPath: '/bin/bash',
-          pathClass: 'posix',
+          pathClass: hostPathClass,
           homeDir: home,
           ready: Promise.resolve(),
         });

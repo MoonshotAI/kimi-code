@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { link, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, expect, test, vi } from 'vitest';
 import { createImageStore, writeAttachmentFile } from '#/images';
 
@@ -34,11 +35,19 @@ test('extracts exact image bytes in place and leaves the source object untouched
     input.content[2],
   ] });
   expect(await readFile(path)).toEqual(png);
-  expect((await stat(directory)).mode & 0o777).toBe(0o700);
-  expect((await stat(path)).mode & 0o777).toBe(0o600);
   expect(input.content[1]).toEqual(embedded());
   expect(JSON.stringify(actual)).not.toContain(encoded);
   expect(store.report().savedFiles).toBe(1);
+});
+
+test.skipIf(process.platform === 'win32')('creates private image directories, image files and manifest indexes', async () => {
+  const { directory, store } = await fixture();
+  await store.rewrite(embedded());
+  const index = await store.saveManifest();
+  expect(index).toBeDefined();
+  expect((await stat(directory)).mode & 0o777).toBe(0o700);
+  expect((await stat(join(directory, `${digest}.png`))).mode & 0o777).toBe(0o600);
+  expect((await stat(index!)).mode & 0o777).toBe(0o600);
 });
 
 test('deduplicates content data URLs and tool metadata while preserving metadata', async () => {
@@ -74,13 +83,13 @@ test('preserves path and URL references without opening or fetching them', async
     { type: 'local_image', path: './pictures/missing image.png' },
     { type: 'image', source: { type: 'url', url: 'https://example.test/image.png?token=example' } },
     { type: 'input_image', image_url: { url: '/example/missing.png' } },
-    { type: 'local_image', path: 'file:///example/missing%20image.png' },
+    { type: 'local_image', path: pathToFileURL(resolve('/example/missing image.png')).href },
   ]);
   expect(store.manifest()).toMatchObject([
-    { path: '/example/source/pictures/missing image.png' },
+    { path: resolve('/example/source/pictures/missing image.png') },
     { url: 'https://example.test/image.png?token=example' },
     { path: '/example/missing.png' },
-    { path: '/example/missing image.png' },
+    { path: resolve('/example/missing image.png') },
   ]);
   expect(store.report()).toMatchObject({ pathReferences: 3, urlReferences: 1 });
   await expect(stat(directory)).rejects.toMatchObject({ code: 'ENOENT' });
@@ -91,7 +100,7 @@ test('uses record cwd, preserves Windows paths and marks relative paths without 
   await store.rewrite({ type: 'local_image', path: '../image.png' }, { cwd: '/example/record' });
   await store.rewrite({ type: 'local_image', path: 'image.png' }, { cwd: 'C:\\example' });
   await store.rewrite({ type: 'local_image', path: 'C:\\example\\image.png' });
-  expect(store.manifest()).toMatchObject([{ path: '/example/image.png' }, { path: 'C:\\example\\image.png' }, { path: 'C:\\example\\image.png' }]);
+  expect(store.manifest()).toMatchObject([{ path: resolve('/example/image.png') }, { path: 'C:\\example\\image.png' }, { path: 'C:\\example\\image.png' }]);
   const isolated = await createImageStore({ directory });
   expect(await isolated.rewrite({ type: 'local_image', path: 'relative/image.png' })).toMatchObject({
     importedImage: { path: 'relative/image.png', unresolved: true },
@@ -110,7 +119,9 @@ test('keeps unsupported references explicit rather than expanding home or using 
   expect(store.manifest()).toMatchObject([
     { path: '~/example.png', unresolved: true },
     { url: 'custom://example/image.png', unresolved: true },
-    { path: 'file://example.test/image.png', unresolved: true },
+    process.platform === 'win32'
+      ? { path: '\\\\example.test\\image.png', unresolved: undefined }
+      : { path: 'file://example.test/image.png', unresolved: true },
   ]);
 });
 
@@ -219,7 +230,6 @@ test('manifest index is stable, private, complete and refuses modified same-name
   expect(await store.saveManifest()).toBe(first);
   expect(JSON.parse(await readFile(first, 'utf8'))).toEqual(JSON.parse(JSON.stringify(store.manifest())));
   expect(store.manifest()).toMatchObject([{ sourceLine: 7, location: '$.message.content[0]', metadataOnly: false }]);
-  expect((await stat(first)).mode & 0o777).toBe(0o600);
   expect(store.report().savedFiles).toBe(1);
   await writeFile(first, 'changed');
   await expect(store.saveManifest()).rejects.toMatchObject({ code: 'IMAGE_FILE_MISMATCH' });
@@ -229,7 +239,7 @@ test('manifest index is stable, private, complete and refuses modified same-name
 test('legacy image arrays retain field order and textual references', async () => {
   const { store } = await fixture('/example/source');
   const actual = await store.rewrite({ type: 'user_message', message: 'Original text', images: [`data:image/png;base64,${encoded}`, 'https://example.test/image.png'], local_images: ['relative.png', { path: '/example/other.png' }] });
-  expect(actual).toMatchObject({ message: 'Original text', images: [{ type: 'input_text' }, { importedImage: { url: 'https://example.test/image.png' } }], local_images: [{ importedImage: { path: '/example/source/relative.png' } }, { type: 'text' }] });
+  expect(actual).toMatchObject({ message: 'Original text', images: [{ type: 'input_text' }, { importedImage: { url: 'https://example.test/image.png' } }], local_images: [{ importedImage: { path: resolve('/example/source/relative.png') } }, { type: 'text' }] });
   expect(store.manifest()[0]?.location).toBe('$.images[0]');
   expect(store.manifest()[2]?.location).toBe('$.local_images[0]');
   expect(store.report().contentReferences).toBe(4);
