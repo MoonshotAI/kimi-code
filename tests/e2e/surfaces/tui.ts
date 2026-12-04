@@ -122,6 +122,7 @@ const KEYS = {
   queue: '\x11',
   steer: '\x13',
   background: '\x02',
+  complete: '\t',
   stopTask: 's',
   confirmStop: 'y',
   deleteSession: '\x18',
@@ -145,6 +146,7 @@ const ACTIVITY = /^[\u{1F311}-\u{1F318}\u2800-\u28FF]/u;
 const READ_GROUP = /^Read(?:ing)? \d+ files?…?(?: · .*)?$/;
 const TOOL_CARD =
   /^(?:(?:Used|Using|Truncated) [A-Za-z][\w.-]*(?: \(.*\))?|Ran a command|Running a command|Read(?:ing)? \d+ files?…?|Collected your answers|Waiting for your input|Could not collect your input|Start(?:ed|ing) background question|(?:Waiting for (?:any )?background task|Waited for (?:a )?background task|Wait interrupted by new input|Wait timed out)(?: \([^)]*\))?|No background tasks running)(?: · .*)?$/;
+const MENTION_CHOICE = /^(?:│\s*)?(→ )?(\S+)\s{2,}(\S+)\s*│?$/;
 const READ_GROUP_FILE = /^[├└]─ (.+?)(?: · (.+))?$/;
 const READ_GROUP_PENDING = 'reading…';
 const READ_GROUP_FAILED = 'failed';
@@ -466,6 +468,26 @@ function composerText(screen: Screen): string | undefined {
     )
     .join('\n')
     .trimEnd();
+}
+
+interface MentionChoice {
+  readonly label: string;
+  readonly path: string;
+  readonly selected: boolean;
+}
+
+function mentionChoices(screen: Screen): readonly MentionChoice[] {
+  const lines = screen.viewport.map((row) => row.trim());
+  const top = lines.findLastIndex((line, index) => EDITOR_TOP.test(line) && lines[index + 1]?.startsWith(EDITOR_PROMPT) === true);
+  const bottom = lines.findIndex((line, index) => index > top && EDITOR_BOTTOM.test(line));
+  if (top < 0 || bottom < 0) return [];
+  const choices: MentionChoice[] = [];
+  for (const line of lines.slice(bottom + 1)) {
+    const choice = MENTION_CHOICE.exec(line);
+    if (choice?.[2] === undefined || choice[3] === undefined) break;
+    choices.push({ label: choice[2], path: choice[3], selected: choice[1] !== undefined });
+  }
+  return choices;
 }
 
 function showsAddDirChoice(screen: Screen, path: string): boolean {
@@ -1177,6 +1199,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   private turn: Turn | undefined;
   private queued: QueuedMessage[] = [];
   private steered: string[] = [];
+  private prompted = false;
 
   constructor(
     pty: IPty,
@@ -1522,6 +1545,47 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     await this.enter(command, screen);
   }
 
+  async mention(path: string, text: string): Promise<void> {
+    const screen = await this.readPainted();
+    if (!this.turnOver(screen)) {
+      throw this.failure('mention() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
+    }
+    this.assertEmptyInput('mention()', screen);
+    if (!this.prompted) {
+      throw this.failure(
+        'mention() needs a message sent since the CLI started: when the CLI finishes loading skills and plugin commands after start-up it replaces its completion provider and closes an @ menu that is already open, and the menu stays closed until the user types again. Send a message first.',
+        screen,
+      );
+    }
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    const names = (choice: MentionChoice): boolean => choice.label === name && (choice.path === path || choice.path.endsWith(`/${path}`));
+    for (const key of `@${name}`) this.write(key);
+    const offered = await this.wait(`the @ menu to offer ${JSON.stringify(path)}`, (current) => {
+      const choices = mentionChoices(current);
+      return choices.some(names) ? choices : undefined;
+    });
+    const target = offered.findIndex(names);
+    if (offered.findLastIndex(names) !== target) {
+      throw this.failure(`mention() found ${JSON.stringify(path)} more than once in the @ menu.`, await this.read());
+    }
+    const selected = offered.findIndex((choice) => choice.selected);
+    const step = target > selected ? KEYS.down : KEYS.up;
+    for (let moves = Math.abs(target - selected); moves > 0; moves -= 1) this.write(step);
+    await this.wait(`${JSON.stringify(name)} to be selected in the @ menu`, (current) => (mentionChoices(current)[target]?.selected === true ? true : undefined));
+    this.write(KEYS.complete);
+    let held: string | undefined;
+    const picked = await this.wait(`the input box to hold the mention of ${JSON.stringify(path)}`, (current) => {
+      held = composerText(current);
+      return held?.startsWith('@') === true && !mentionChoices(current).some(names) ? held : undefined;
+    });
+    if (picked !== `@${path}`) {
+      throw this.failure(`mention() picked ${JSON.stringify(name)} in the @ menu, but the input box holds ${JSON.stringify(held)} instead of ${JSON.stringify(`@${path}`)}.`, await this.read());
+    }
+    this.write(paste(text));
+    await this.enter(`@${path} ${text}`, screen);
+    this.steered = [];
+  }
+
   async addDir(path: string): Promise<void> {
     const before = await this.read();
     if (!this.turnOver(before)) throw this.failure('addDir() needs an idle product: a turn is running, a message is queued or an approval is pending.', before);
@@ -1682,6 +1746,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   private async enter(text: string, screen: Screen): Promise<void> {
+    this.prompted = true;
     this.turn = { since: screen };
     this.queued = [];
     this.recalled = undefined;

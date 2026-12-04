@@ -88,7 +88,7 @@ export interface ScenarioGit {
 }
 
 export interface ScenarioOptions {
-  readonly workspace?: Readonly<Record<string, string>>;
+  readonly workspace?: Readonly<Record<string, string | Uint8Array>>;
   readonly homeFiles?: Readonly<Record<string, string>>;
   readonly git?: ScenarioGit;
   readonly clock?: string;
@@ -194,7 +194,7 @@ function workspaceKey(path: string): string {
   return normalized.split(sep).join('/');
 }
 
-async function seedFiles(root: string, files: Readonly<Record<string, string>>): Promise<void> {
+async function seedFiles(root: string, files: Readonly<Record<string, string | Uint8Array>>): Promise<void> {
   for (const [path, content] of Object.entries(files)) {
     const target = join(root, workspaceKey(path));
     await mkdir(dirname(target), { recursive: true });
@@ -211,7 +211,7 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-function promptCheck(verb: 'send' | 'queue' | 'steer' | 'openSession' | 'btw'): (text: string) => void {
+function promptCheck(verb: 'send' | 'mention' | 'attach' | 'queue' | 'steer' | 'openSession' | 'btw'): (text: string) => void {
   return (text) => {
     const lines = text.split('\n');
     if (verb === 'send' && lines.length > 1) {
@@ -296,6 +296,14 @@ function assertApprovalExpectation(expectation: ApprovalExpectation): void {
   }
 }
 
+function workspaceFileCheck(verb: 'mention' | 'attach'): (path: string) => void {
+  return (path) => {
+    if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
+      throw new Error(`${verb}() takes a file as a normalized path relative to the workspace, without spaces, like "src/app.ts", got ${JSON.stringify(path)}`);
+    }
+  };
+}
+
 function assertWorkspaceDirectory(path: string): void {
   if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path) {
     throw new Error(`addDir() takes a directory as a normalized path relative to the workspace, without spaces, like "docs", got ${JSON.stringify(path)}`);
@@ -307,6 +315,14 @@ function assertWorkspaceDirectory(path: string): void {
 
 const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => void } = {
   send: promptCheck('send'),
+  mention: (path, text) => {
+    workspaceFileCheck('mention')(path);
+    promptCheck('mention')(text);
+  },
+  attach: (path, text) => {
+    workspaceFileCheck('attach')(path);
+    promptCheck('attach')(text);
+  },
   queue: promptCheck('queue'),
   steer: promptCheck('steer'),
   expectTool: assertToolExpectation,

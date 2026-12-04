@@ -253,6 +253,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().useSkill(name);
   }
 
+  mention(path: string, text: string): Promise<void> {
+    return this.window().mention(path, text);
+  }
+
+  attach(path: string, text: string): Promise<void> {
+    return this.window().attach(path, text);
+  }
+
   setPlanMode(state: PlanModeState): Promise<void> {
     return this.window().setPlanMode(state);
   }

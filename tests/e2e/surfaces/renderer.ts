@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
 
@@ -42,7 +45,12 @@ const OUTPUT_PANEL = 'Output';
 const PANEL_BODY = 'xpath=ancestor::*[2]/following-sibling::*[1]';
 const INTERRUPT = /^(?:Interrupt|Press Esc again to interrupt)$/;
 const SHOWN = ':not([inert], [inert] *)';
+const MENTION_NAME = '.mention-name';
+const MENTION_FOLDER = '.mention-meta';
+const MENTION_SEARCHING = '.mention-searching';
 const LIST = '[role="list"]';
+const MEDIA_RAIL = 'Media rail';
+const REPLY_LIST = `${LIST}:not([aria-label="${MEDIA_RAIL}"])`;
 const LOAD_EARLIER = 'Load earlier messages';
 const LOADING_EARLIER = 'Loading earlier messages…';
 const LATEST_MESSAGES = 'Jump to latest message';
@@ -128,6 +136,7 @@ const AGENT_BROWSER_CONTROL = 'Let agents control the built-in browser';
 const PLAN_PLACEHOLDER = 'What should the agent plan for?';
 const ADD_MENU = 'Add';
 const PLAN_ITEM = /^Plan/;
+const ADD_FILES = /^Files\b/;
 const PLAN_PILL = 'Plan';
 const EXIT_MODE = 'Exit mode';
 const CLOSE_DOCK_PANEL = 'Close panel';
@@ -887,6 +896,64 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.enter(name, before);
   }
 
+  async mention(path: string, text: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`mention() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('mention()');
+    const before = await this.conversationSize();
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : undefined;
+    await this.press('mention()', 'the message input', this.composer());
+    await this.page.keyboard.type(`@${name}`);
+    const named = this.page.getByRole('option').and(this.page.locator(SHOWN)).filter({ has: this.page.locator(MENTION_NAME).getByText(name, { exact: true }) });
+    const option = folder === undefined ? named.filter({ hasNot: this.page.locator(MENTION_FOLDER) }) : named.filter({ has: this.page.locator(MENTION_FOLDER).getByText(folder, { exact: true }) });
+    const menu = this.page.getByRole('listbox').and(this.page.locator(SHOWN));
+    const offered = await this.settle(
+      `the @ menu to offer ${JSON.stringify(path)}`,
+      async () => (await option.count()) === 1,
+      [menu],
+      async () => (await this.idle()) && (await this.page.locator(`${MENTION_SEARCHING}${SHOWN}`).count()) === 0,
+    );
+    if (offered === 'over') {
+      const shown = await this.page.getByRole('option').and(this.page.locator(SHOWN)).allTextContents();
+      throw new Error(`mention() typed @${name}, but the @ menu does not offer ${JSON.stringify(path)} once. It offers: ${JSON.stringify(shown)}.\n${await this.describe()}`);
+    }
+    await this.press('mention()', `${path} in the @ menu`, option);
+    await this.wait(`the message input to hold the mention of ${JSON.stringify(path)}`, async () => ((await this.composerText()) === name ? true : undefined));
+    await this.page.keyboard.type(text);
+    await this.enter(`${name} ${text}`, before);
+    this.steered = [];
+  }
+
+  async attach(path: string, text: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`attach() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('attach()');
+    const file = join(this.workspace, path);
+    if (!existsSync(file)) throw new Error(`attach() found no file ${JSON.stringify(path)} in the workspace to pick.\n${await this.describe()}`);
+    const before = await this.conversationSize();
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    const add = this.page.getByRole('button', { name: ADD_MENU, exact: true });
+    const composerArea = this.composer().locator('xpath=ancestor::*').filter({ has: add }).last();
+    await this.press('attach()', ADD_MENU, composerArea.getByRole('button', { name: ADD_MENU, exact: true }));
+    const chooser = this.page.waitForEvent('filechooser', { timeout: TIMEOUTS.wait });
+    await this.press('attach()', 'Files in the Add menu', composerArea.getByRole('menuitem', { name: ADD_FILES }));
+    await (await chooser).setFiles(file);
+    const railed = composerArea.getByRole('list', { name: MEDIA_RAIL, exact: true }).getByRole('button', { name, exact: true });
+    const inline = this.composer().locator(`[data-attachment-name=${quoted(name)}]`);
+    const shown = await this.wait(`the message input to show the attachment ${JSON.stringify(name)}`, async () => {
+      if ((await railed.count()) > 0) return 'rail';
+      if ((await inline.count()) > 0 && (await this.composerText()) === name) return 'inline';
+      return undefined;
+    });
+    await this.focusComposer('attach()');
+    await this.page.keyboard.type(text);
+    await this.enter(shown === 'inline' ? `${name} ${text}` : text, before);
+    this.steered = [];
+  }
+
   async setPlanMode(state: PlanModeState): Promise<void> {
     if (!(await this.idle())) {
       throw new Error(`setPlanMode() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
@@ -1598,7 +1665,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       if (!Number.isInteger(position) || (read.has(position) && !again)) continue;
       const row = this.rowAt(position);
       if ((await row.count()) !== 1) continue;
-      const texts = (await row.locator(LIST).count()) > 0 ? await row.locator(`${BLOCK}${REPLY}`).allTextContents() : await row.allTextContents();
+      const texts = (await row.locator(REPLY_LIST).count()) > 0 ? await row.locator(`${BLOCK}${REPLY}`).allTextContents() : await row.allTextContents();
       if ((await row.count()) === 1) read.set(position, texts);
     }
   }
@@ -1640,13 +1707,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   private userRows(): Locator {
     return this.conversation()
       .locator(`:scope > ${ROW}`)
-      .filter({ hasNot: this.page.locator(LIST) });
+      .filter({ hasNot: this.page.locator(REPLY_LIST) });
   }
 
   private userMessages(from: number, text: string): Locator {
     return this.conversation()
       .locator(`xpath=./*[@role="listitem" and number(@aria-posinset) >= ${from}]`)
-      .filter({ hasNot: this.page.locator(LIST) })
+      .filter({ hasNot: this.page.locator(REPLY_LIST) })
       .filter({ has: this.page.getByText(text, { exact: true }) });
   }
 

@@ -65,6 +65,8 @@ const ONLY_THE_TERMINAL_UI_INITS = {
 };
 const NO_SIDE_QUESTION_OVER_ACP =
   'ACP has no side question: an editor can only send /btw as a prompt, and the agent answers it with "Unknown ACP command: /btw" without asking the model.';
+const NO_FILE_PICKER_IN_THE_TERMINAL =
+  'The terminal UI has no file picker: it attaches only an image pasted from the clipboard, and the E2E leaves the clipboard to the product\'s own copy buttons.';
 const NO_SESSION_LIST = 'The terminal UI and an ACP editor show one conversation and have no session list to pin it in.';
 const ONLY_THE_WEB_UI_HAS_AN_ADDRESS = {
   tui: 'The terminal UI runs in the terminal; there is no address a user opens it at.',
@@ -85,6 +87,8 @@ const ONLY_DESKTOP_HAS_A_BROWSER = 'Only the Desktop app has a built-in browser 
 
 export const VERBS = {
   send: { on: SURFACES, checksInterface: false },
+  mention: { on: SURFACES, checksInterface: false },
+  attach: { on: ['acp', 'desktop', 'web'], absentBecause: { tui: NO_FILE_PICKER_IN_THE_TERMINAL }, checksInterface: false },
   queue: { on: ['tui', 'desktop', 'web'], absentBecause: ONE_PROMPT_AT_A_TIME_OVER_ACP, checksInterface: false },
   steer: { on: ['tui', 'desktop', 'web'], absentBecause: ONE_PROMPT_AT_A_TIME_OVER_ACP, checksInterface: false },
   steerQueued: { on: ['tui', 'desktop', 'web'], absentBecause: ONE_PROMPT_AT_A_TIME_OVER_ACP, checksInterface: false },
@@ -344,6 +348,8 @@ export const PERMISSION_MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
 
 interface VerbSignatures {
   send(text: string): Promise<void>;
+  mention(path: string, text: string): Promise<void>;
+  attach(path: string, text: string): Promise<void>;
   queue(text: string): Promise<void>;
   steer(text: string): Promise<void>;
   steerQueued(): Promise<void>;

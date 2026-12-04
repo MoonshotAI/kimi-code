@@ -8,7 +8,6 @@
     "apps/desktop/e2e/async-alert-and-user-answer.spec.ts": 1,
     "apps/desktop/e2e/bash-background.spec.ts": 2,
     "apps/desktop/e2e/browser-agent-control.spec.ts": 1,
-    "apps/desktop/e2e/composer-attachments.spec.ts": 2,
     "apps/desktop/e2e/composer-commands.spec.ts": 2,
     "apps/desktop/e2e/downloads-and-print.spec.ts": 2,
     "apps/desktop/e2e/files-git-changes.spec.ts": 1,
