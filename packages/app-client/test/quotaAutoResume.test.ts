@@ -1310,6 +1310,7 @@ async function bootClient(opts: {
   const { useQuotaAutoResume } = await import('@moonshot-ai/app-core/composables');
   const { configStore } = await import('../src/stores/config');
   const { modelsStore } = await import('../src/stores/models');
+  const { modeStore } = await import('../src/stores/mode');
   const { permissionsStore } = await import('../src/stores/permissions');
   const { promptStore } = await import('../src/stores/prompt');
   const { sessionsStore } = await import('../src/stores/sessions');
@@ -1405,6 +1406,7 @@ async function bootClient(opts: {
     useQuotaAutoResume,
     configStore: configStore(),
     modelsStore: modelsStore(),
+    modeStore: modeStore(),
     permissionsStore: permissionsStore(),
     promptStore: promptStore(),
     sessionsStore: sessionsStore(),
@@ -1600,6 +1602,53 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
     await flushAsync();
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
     expect(deleted.submitPrompt).not.toHaveBeenCalled();
+  });
+
+  it('skips auto-resume when Plan mode is armed before or during the resume check', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.startLiveTurn('s1', 't-plan-armed');
+    h.failLiveTurn('s1', 't-plan-armed');
+    await flushAsync();
+    h.modeStore.setPlanMode(true);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(h.modeStore.planArmedBySession.s1).toBe(true);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+
+    vi.resetModules();
+    const deferred = await bootClient({
+      enabled: true,
+      deferTurns: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    deferred.startLiveTurn('s1', 't-plan-late');
+    deferred.failLiveTurn('s1', 't-plan-late');
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(deferred.getAgentTurns).toHaveBeenCalled();
+    deferred.modeStore.setPlanMode(true);
+    deferred.releaseTurnLookups();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(deferred.submitPrompt).not.toHaveBeenCalled();
+    expect(deferred.modeStore.planArmedBySession.s1).toBe(true);
+  });
+
+  it('skips auto-resume when Goal mode is armed during the quota wait', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.startLiveTurn('s1', 't-goal-armed');
+    h.failLiveTurn('s1', 't-goal-armed');
+    await flushAsync();
+    h.modeStore.setGoalMode(true);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(h.modeStore.goalModeBySession.s1).toBe(true);
   });
 
   it('skips when the workspace is untrusted or the session became busy before reset', async () => {

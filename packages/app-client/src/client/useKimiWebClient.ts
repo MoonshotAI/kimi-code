@@ -860,7 +860,9 @@ function sessionBusyForAutoResume(sessionId: string): boolean {
     (promptStore().queuedBySession[sessionId]?.length ?? 0) > 0 ||
     (promptStore().optimisticMessagesBySession[sessionId]?.length ?? 0) > 0 ||
     (rawState.approvalsBySession[sessionId] ?? []).length > 0 ||
-    (rawState.questionsBySession[sessionId] ?? []).length > 0
+    (rawState.questionsBySession[sessionId] ?? []).length > 0 ||
+    rawState.planArmedBySession[sessionId] === true ||
+    rawState.goalModeBySession[sessionId] === true
   );
 }
 
