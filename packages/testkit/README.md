@@ -5,9 +5,9 @@ Shared test infrastructure for this repository: a protocol-level fake model, fak
 | Import | What it provides |
 |---|---|
 | `@moonshot-ai/testkit/model` | the fake model, the step DSL, tool-call builders, and the provider config that points the product at the fake model |
-| `@moonshot-ai/testkit/services` | fake Kimi managed services: session titles and feedback with signed uploads, scripted and recorded like the fake model |
+| `@moonshot-ai/testkit/services` | fake Kimi managed services: session titles, feedback with signed uploads, client configs and the plugin marketplace with its archives, scripted and recorded like the fake model; a fake HTTP CONNECT proxy and a fake models.dev-format model catalog |
 | `@moonshot-ai/testkit/kap` | `startKap`: an in-process KAP server backed by the fake model; `KapProcess`: the CLI's `web --json` server in a child process; `KapClient`: the session operations both of them share, with REST and WebSocket clients and a turn reducer |
-| `@moonshot-ai/testkit/fixtures` | temporary homes, a `config.toml` writer, git repositories with a linked worktree, environment isolation, the network guard, child processes that stay offline, the CLI command and environment, repository paths, directory snapshots, waits, timeouts, media samples, normalizers, and fake MCP servers over stdio, streamable HTTP and SSE |
+| `@moonshot-ai/testkit/fixtures` | temporary homes, a `config.toml` writer, git repositories with a linked worktree, environment isolation, the network guard, child processes that stay offline, the CLI command and environment, repository paths, directory snapshots, waits, timeouts, media samples, normalizers, zip archives, and fake MCP servers over stdio, streamable HTTP and SSE |
 | `@moonshot-ai/testkit/contract` | a field-per-line summary of OpenAPI and AsyncAPI documents, a check that lists contract changes as breaking, non-breaking or unclassified, and a digest that ignores wording, for pinning an API level |
 | `@moonshot-ai/testkit/vitest` | fixture definitions for `test.extend` and the network guard hooks |
 
@@ -18,7 +18,9 @@ This is a private workspace package. When adopting it in another package, add `"
 | What you want to test | Guide |
 |---|---|
 | What a provider client sends and how it parses the reply | [假模型与 SDK 测试](docs/model.md) |
-| How the product uses the session title or feedback service | [The fake Kimi services](#the-fake-kimi-services) |
+| How the product uses the session title or feedback service, or installs from the plugin marketplace | [The fake Kimi services](#the-fake-kimi-services) |
+| What the product sends through `HTTP_PROXY` or `HTTPS_PROXY` | [The fake HTTP proxy](#the-fake-http-proxy) |
+| How the product reads models.dev or a custom model registry | [The fake model catalog](#the-fake-model-catalog) |
 | What a KAP client sees during tool use, approval, cancellation or restart | [编写 KAP 场景测试](docs/kap-scenarios.md) |
 | Code that reads configuration, uses a workspace or produces snapshots | [夹具、隔离与快照](docs/fixtures.md) |
 | A Playwright test that drives Kimi Code Desktop against a scripted provider | [在桌面端接入假模型](docs/model.md#在桌面端接入假模型) |
@@ -185,10 +187,12 @@ For OpenAI chat completions, `request.texts('system')` returns the individual sy
 - Session titles: `services.title('A title', serviceError(503, 'unavailable'))` queues replies for `POST …/tools` `chat_title` calls, in order.
 - Feedback: `POST …/feedback` returns ids from 1, `…/feedback/update` and `…/feedback/upload_url` answer 409 for an id the services did not hand out, and the upload URL points at `services.origin`. Storage rejects an `Authorization` header or a method other than the signed one (`services.uploadMethod('POST')` changes it). `services.feedback()` lists each submission with its updates, uploads, stored bytes and completion.
 - Client and resource configs: `services.clientConfig('survey_popup', config)` and `services.resourceConfig(name, config)` answer `POST …/client_configs` and `POST …/resource_configs` for the `name` in the request body with `{ name, config }`, on every request until a later call replaces the reply. `serviceError(500)` in place of the config answers with that status. A name with no reply gets 404, the same answer `kimiServiceStubs()` gives the CLI.
+- Plugin marketplace: `services.pluginMarketplace(catalog)` answers `GET …/plugins/marketplace` with that catalog on every request; the latest call wins, and `serviceError(503)` in its place answers with that status. With nothing scripted the catalog answers 404, so a product that loads it in the background stays offline. `services.pluginArchive('demo-1.0.0.zip', zipArchive({ 'kimi.plugin.json': manifest }))` hosts a plugin archive and returns its `url`, `sha256` and `size` to put in a catalog entry. `{ requireToken: true }` answers 401 to a download without an `Authorization` header. `zipArchive` comes from `@moonshot-ai/testkit/fixtures`.
 - `services.holdNext('title' | 'storage' | …)` holds the next request to that endpoint; `hold.reached()` resolves with the request and `hold.release()` lets it answer. A request whose client gives up while held is dropped. `hold.settled()` resolves with `'released'` or `'abandoned'` once the hold ends either way.
 - `services.requests(endpoint?)` lists every request with its path, headers, `authorization` and parsed JSON. With `accessToken` set, a wrong bearer token gets 401 and fails `verify()`.
+- `await services.reset()` releases held requests and waits until each one is answered as the earlier test scripted it. Then it forgets every scripted reply, hosted archive, hold, recorded request and feedback submission, so the next test starts from a blank service at the same address. Feedback and upload ids keep counting, so a late request from before the reset cannot reach a newer record. `useKimiServices()` calls `verify()` and then `reset()` after every test.
 
-`services.verify()` fails on an unexpected request, a title request with no scripted reply, a scripted title nobody asked for, a config request without a name, a scripted config nobody asked for (including one replaced before anyone asked for it), a hold never reached or never released, an upload completed before its bytes reached storage, with the wrong etag or for an unknown upload, and a storage request that carried a token or used the wrong method. `packages/oauth/test/kimi-services-contract.test.ts` drives the real managed clients against these services, and `packages/product/test/kimi-services-contract.test.ts` drives the real `ClientConfigClient` through both transports.
+`services.verify()` fails on an unexpected request, a title request with no scripted reply, a scripted title nobody asked for, a config request without a name, a scripted config nobody asked for (including one replaced before anyone asked for it), a scripted marketplace catalog nobody asked for, a published archive nobody downloaded, a request for an archive the test did not publish, a hold never reached or never released, an upload completed before its bytes reached storage, with the wrong etag or for an unknown upload, and a storage request that carried a token or used the wrong method. `packages/oauth/test/kimi-services-contract.test.ts` drives the real managed clients against these services, `packages/product/test/kimi-services-contract.test.ts` drives the real `ClientConfigClient` through both transports, and `packages/agent-core-v2/test/app/plugin/fake-marketplace-contract.test.ts` reads the catalog with the real marketplace client and installs an archive with the real plugin manager.
 
 ## The fake Remote Control relay
 
@@ -200,6 +204,26 @@ For OpenAI chat completions, `request.texts('system')` returns the individual sy
 - `relay.requests(endpoint?)` lists every HTTP request with its endpoint, path, cookie, device id and parsed JSON.
 
 `relay.verify()` fails on an unexpected HTTP request or WebSocket path, a wrong token, a tunnel without a registration, a registration without `device_id` and `client_version`, a rename without an alias, scripted exchange or registration replies nobody used, and a hold never reached or reached and never released. `packages/remote-control/test/fake-relay-contract.test.ts` drives the real tunnel and device clients against it; that package's own `remote-control.test.ts` keeps hand-written relays for the frames and failures this fake does not model.
+
+## The fake HTTP proxy
+
+`await startHttpProxy()` serves an HTTP proxy on `127.0.0.1`. Point the product at `proxy.url` through `HTTP_PROXY` or `HTTPS_PROXY`. The proxy tunnels each `CONNECT host:port` to `127.0.0.1:port`, so the client can ask for any host name, such as `api.example.test`, while the traffic reaches a local server listening on that port.
+
+- `proxy.targets()` lists the `host:port` each tunnel asked for, in order; `proxy.requests()` adds the method, headers and `Proxy-Authorization`.
+- A plain HTTP request is answered with 501, and a `CONNECT` without a port with 400; both fail `verify()`.
+- `await proxy.close()` closes the server and every open tunnel, so a test can take the proxy away while the client still uses it.
+
+`packages/agent-core-v2/test/_base/utils/fake-proxy-contract.test.ts` sends requests through the product's own proxy dispatcher, including a host that `NO_PROXY` keeps off the proxy. That package's `proxy.test.ts` keeps its own proxies for the PAC chains and the refusing, hanging and SOCKS proxies this one does not model.
+
+## The fake model catalog
+
+`createModelCatalog({ apiKey })` answers a models.dev-format catalog (`api.json`). `catalog.fetch` serves it in process, for example through `setModelsDevUpstreamForTest({ fetchImpl: catalog.fetch })` in agent-core-v2; `await catalog.listen()` (or `startModelCatalog()`) also serves it on `127.0.0.1`, and `catalog.url` is `<origin>/api.json`. Every `GET` gets the catalog whatever its path, so a test can use the registry path the product is configured with under `catalog.origin`.
+
+- `catalog.providers({ acme: { id: 'acme', models: { … } } })` sets the providers on every request; the latest call wins, and `serviceError(503, 'down')` in its place answers with that status and `{ error: { message } }`.
+- With `apiKey` set, a request whose bearer token differs gets 401.
+- `catalog.requests()` lists each request with its path, headers and `authorization`.
+
+`catalog.verify()` fails on a request that is not a `GET`, a request with the wrong key, a request when no catalog was scripted, and a scripted catalog nobody asked for. A test that needs the fetch itself to fail, as if the catalog were unreachable, still hands the product a `fetchImpl` that throws. `packages/oauth/test/fake-model-catalog-contract.test.ts` drives the real custom registry client against it.
 
 ## The KAP harness
 

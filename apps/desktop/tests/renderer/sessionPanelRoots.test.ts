@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { computed, createApp, h, nextTick, ref, type App } from 'vue';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
@@ -243,16 +243,12 @@ function sameRootEverywhere(root: string, roots: readonly string[]): RootsSeen {
 }
 
 beforeAll(() => {
-  vi.stubGlobal('WebSocket', undefined);
-  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
   useSidebarTabs().setSidebarTabs(true);
 });
 
-afterAll(() => {
-  vi.unstubAllGlobals();
-});
-
 beforeEach(() => {
+  vi.stubGlobal('WebSocket', undefined);
+  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
   initClientApi(createFakeKimiWebApi());
   setProductTracker(noopProductTracker);
   mocks.terminalToggle = vi.fn();

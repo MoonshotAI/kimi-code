@@ -151,9 +151,13 @@ export class AgentPromptProjection {
   }
 
   private stateOf(id: string): PromptState {
-    if (this.active?.id === id || this.active?.steeredPromptIds.has(id) === true) return 'running';
+    if (this.isActive(id)) return 'running';
     if (this.steered.has(id)) return 'steered';
     return this.terminalStates.get(id)?.state ?? 'pending';
+  }
+
+  isActive(id: string): boolean {
+    return this.active?.id === id || this.active?.steeredPromptIds.has(id) === true;
   }
 
   activePrompt(): ActivePrompt | undefined {

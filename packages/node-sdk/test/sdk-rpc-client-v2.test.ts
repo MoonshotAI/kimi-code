@@ -11,7 +11,7 @@ import {
 } from '@moonshot-ai/kimi-code-oauth';
 import { createGitRepository, createGitWorktree, fakeMcpServer, slashPathOf, type GitWorktreeLayout } from '@moonshot-ai/testkit/fixtures';
 import { createFakeModel, say } from '@moonshot-ai/testkit/model';
-import { createKimiServices } from '@moonshot-ai/testkit/services';
+import { createKimiServices, createModelCatalog, startModelCatalog } from '@moonshot-ai/testkit/services';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -307,6 +307,72 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         });
       } finally {
         await cliAgain.close();
+      }
+    });
+
+    it('filters listSessionsPage by host visibility with lossless pagination while keeping sessionId lookup open', async () => {
+      const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-visibility-home-'));
+      const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-visibility-work-'));
+      tempDirs.push(homeDir, workDir);
+
+      const createdByKind = new Map<ClientKind | 'legacy', string>();
+      for (const kind of ['cli', 'vscode', 'acp', 'desktop', 'cli/web', 'cli/rc', 'desktop/rc', 'legacy'] as const) {
+        const writer = new SDKRpcClientV2({
+          homeDir,
+          identity: TEST_IDENTITY,
+          ...(kind === 'legacy' ? {} : { clientKind: kind }),
+        });
+        try {
+          const session = await writer.createSession({ workDir });
+          createdByKind.set(kind, session.id);
+        } finally {
+          await writer.close();
+        }
+      }
+
+      const cliReader = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY, clientKind: 'cli' });
+      try {
+        const seen: string[] = [];
+        let before: string | undefined;
+        for (;;) {
+          const page = await cliReader.listSessionsPage({ limit: 2, before });
+          expect(page.items.length).toBeLessThanOrEqual(2);
+          seen.push(...page.items.map((s) => s.id));
+          if (page.nextCursor === undefined) break;
+          before = page.nextCursor;
+        }
+        const expectedCli = ['cli', 'desktop', 'cli/web', 'cli/rc', 'desktop/rc', 'legacy'].map(
+          (k) => createdByKind.get(k as ClientKind | 'legacy')!,
+        );
+        expect(seen.toSorted()).toEqual(expectedCli.toSorted());
+        expect(new Set(seen).size).toBe(seen.length);
+
+        const workdirScoped = await cliReader.listSessions({ workDir });
+        expect(workdirScoped.map((s) => s.id).toSorted()).toEqual(expectedCli.toSorted());
+
+        const direct = await cliReader.listSessionsPage({ sessionId: createdByKind.get('vscode')! });
+        expect(direct.items.map((s) => s.id)).toEqual([createdByKind.get('vscode')!]);
+      } finally {
+        await cliReader.close();
+      }
+
+      const vscodeReader = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY, clientKind: 'vscode' });
+      try {
+        const listed = await vscodeReader.listSessions();
+        expect(listed.map((s) => s.id).toSorted()).toEqual(
+          [createdByKind.get('vscode')!, createdByKind.get('legacy')!].toSorted(),
+        );
+      } finally {
+        await vscodeReader.close();
+      }
+
+      const sdkReader = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+      try {
+        expect((await sdkReader.listSessions()).map((s) => s.id).toSorted()).toEqual(
+          [...createdByKind.values()].toSorted(),
+        );
+      } finally {
+        await sdkReader.close();
       }
     });
 
@@ -2723,17 +2789,17 @@ key = "${titleOAuthRef.key}"
   });
 
   it('imports a registry through the harness without selecting a default when the caller defers selection', async () => {
-    setModelsDevUpstreamForTest({
-      fetchImpl: async () => Response.json({
-        example: {
-          id: 'example',
-          name: 'Example',
-          type: 'openai',
-          api: 'https://api.example.test/v1',
-          models: { m1: { id: 'm1' } },
-        },
-      }),
+    const registry = createModelCatalog();
+    registry.providers({
+      example: {
+        id: 'example',
+        name: 'Example',
+        type: 'openai',
+        api: 'https://api.example.test/v1',
+        models: { m1: { id: 'm1' } },
+      },
     });
+    setModelsDevUpstreamForTest({ fetchImpl: registry.fetch });
     const { harness } = await makeHarness();
     try {
       const result = await harness.importCustomRegistry({
@@ -2745,23 +2811,24 @@ key = "${titleOAuthRef.key}"
       expect(config.providers['example']).toMatchObject({ type: 'openai', apiKey: '' });
       expect(config.models?.['example/m1']).toMatchObject({ provider: 'example', model: 'm1' });
       expect(config.defaultModel).toBeUndefined();
+      expect(registry.requests('catalog').map((request) => request.path)).toEqual(['/api.json']);
+      expect(() => registry.verify()).not.toThrow();
     } finally {
       await harness.close();
     }
   });
 
   it('refreshes provider models through the harness and moves sessions off a retired default', async () => {
-    vi.stubGlobal('fetch', async () =>
-      Response.json({
-        acme: {
-          id: 'acme',
-          name: 'Acme',
-          type: 'openai',
-          api: 'https://acme.example.test/v1',
-          models: { next: { id: 'next', default_effort: 'high' } },
-        },
-      }),
-    );
+    const catalog = await startModelCatalog({ apiKey: 'sk-registry' });
+    catalog.providers({
+      acme: {
+        id: 'acme',
+        name: 'Acme',
+        type: 'openai',
+        api: 'https://acme.example.test/v1',
+        models: { next: { id: 'next', default_effort: 'high' } },
+      },
+    });
     const { harness } = await makeHarness();
     try {
       await harness.setConfig({
@@ -2769,7 +2836,7 @@ key = "${titleOAuthRef.key}"
           acme: {
             type: 'openai',
             apiKey: 'sk-acme',
-            source: { kind: 'apiJson', url: 'https://registry.example.test/api.json', apiKey: 'sk-registry' },
+            source: { kind: 'apiJson', url: catalog.url, apiKey: 'sk-registry' },
           },
         },
         models: {
@@ -2812,9 +2879,10 @@ key = "${titleOAuthRef.key}"
       const config = await harness.getConfig({ reload: true });
       expect(config.defaultModel).toBe('acme/next');
       expect((await session.getStatus()).model).toBe('acme/next');
+      catalog.verify();
     } finally {
-      vi.unstubAllGlobals();
       await harness.close();
+      await catalog.close();
     }
   });
 

@@ -56,11 +56,6 @@ describe('useImeComposition', () => {
     expect(isComposingKeyEvent(keyEvent({ isComposing: false, keyCode: 13 }))).toBe(false);
   });
 
-  it('does not guard keys without a recent composition', () => {
-    const { isComposingKeyEvent } = useImeComposition();
-    expect(isComposingKeyEvent(keyEvent({ isComposing: false, keyCode: 13 }))).toBe(false);
-  });
-
   it('treats legacy keyCode 229 as composing without any composition events', () => {
     const { isComposingKeyEvent } = useImeComposition();
     expect(isComposingKeyEvent(keyEvent({ isComposing: false, keyCode: 229 }))).toBe(true);

@@ -13,8 +13,10 @@ import {
   IWorktreeService,
   getLiveSessionById,
   isError2,
+  isVisibleToClient,
   unpushedCommitsBucket,
   type Scope,
+  type VisibilityClientKind,
   type WorktreeRemoveFinishedEvent,
   type WorktreeRemovalCheck,
 } from '@moonshot-ai/agent-core-v2';
@@ -34,6 +36,11 @@ import { headBranch } from './gitRefs';
 import { publishSessionUpdated } from './sessionUpdates';
 import { forgetWorktreeFacts, storedSessionWorktree } from './sessionWorktreeState';
 import { WorktreeError } from './worktreeError';
+
+export interface WorktreeVisibilityFilter {
+  readonly clientKind?: VisibilityClientKind;
+  readonly visibleWorkspaceIds?: ReadonlySet<string>;
+}
 
 interface KnownWorktree {
   readonly path: string;
@@ -113,10 +120,11 @@ export class WorktreeInventory {
     return this.removing.has(await canonical(path));
   }
 
-  private async known(): Promise<readonly KnownWorktree[]> {
+  private async known(filter?: WorktreeVisibilityFilter): Promise<readonly KnownWorktree[]> {
     const projects = await this.core.accessor.get(IProjectService).list();
     const projectByRoot = new Map<string, Project>();
     for (const project of projects) {
+      if (filter?.visibleWorkspaceIds !== undefined && !filter.visibleWorkspaceIds.has(project.id)) continue;
       const key = await canonical(project.root);
       if (!projectByRoot.has(key)) projectByRoot.set(key, project);
     }
@@ -154,12 +162,19 @@ export class WorktreeInventory {
     return found;
   }
 
-  private async sessionsByDirectory(): Promise<SessionsByDirectory> {
+  private async sessionsByDirectory(filter?: WorktreeVisibilityFilter): Promise<SessionsByDirectory> {
     const page = await this.core.accessor.get(ISessionIndex).listRecent({ includeArchived: true });
     const entries: { readonly key: string; readonly ref: WorktreeSessionRef }[] = [];
     const canonicalByCwd = new Map<string, string>();
     for (const summary of page.items) {
       if (summary.cwd === undefined) continue;
+      if (
+        filter !== undefined &&
+        (!isVisibleToClient(summary.visibility, filter.clientKind) ||
+          (filter.visibleWorkspaceIds !== undefined && !filter.visibleWorkspaceIds.has(summary.workspaceId)))
+      ) {
+        continue;
+      }
       let key = canonicalByCwd.get(summary.cwd);
       if (key === undefined) {
         key = await canonical(summary.cwd);
@@ -199,8 +214,8 @@ export class WorktreeInventory {
     return pending;
   }
 
-  async list(refreshSizes: boolean): Promise<ListWorktreesResponse> {
-    const [known, sessions] = await Promise.all([this.known(), this.sessionsByDirectory()]);
+  async list(refreshSizes: boolean, filter?: WorktreeVisibilityFilter): Promise<ListWorktreesResponse> {
+    const [known, sessions] = await Promise.all([this.known(filter), this.sessionsByDirectory(filter)]);
     const present = known.filter((worktree) => worktree.exists);
     if (refreshSizes) {
       await Promise.all(present.map((worktree) => this.measure(worktree)));
@@ -231,8 +246,8 @@ export class WorktreeInventory {
     };
   }
 
-  async inspect(paths: readonly string[]): Promise<InspectWorktreesResponse> {
-    const [known, sessions] = await Promise.all([this.known(), this.sessionsByDirectory()]);
+  async inspect(paths: readonly string[], filter?: WorktreeVisibilityFilter): Promise<InspectWorktreesResponse> {
+    const [known, sessions] = await Promise.all([this.known(), this.sessionsByDirectory(filter)]);
     const items: InspectWorktreesResponse['items'] = [];
     const errors: InspectWorktreesResponse['errors'] = {};
     const requested: { path: string; worktree: (typeof known)[number] }[] = [];

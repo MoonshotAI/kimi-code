@@ -1352,6 +1352,8 @@ export function toWireSession(
     metadata: buildWireMetadata(fields.custom),
     git,
     worktree: sessionWorktreeWire(fields.custom),
+    client_kind: fields.clientKind,
+    visibility: fields.visibility === undefined ? undefined : [...fields.visibility],
   };
 }
 

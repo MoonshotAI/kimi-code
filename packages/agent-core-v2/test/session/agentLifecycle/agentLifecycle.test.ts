@@ -502,7 +502,14 @@ describe('AgentLifecycleService', () => {
       }),
       cancel: loopCancel,
       settled: loopSettled,
-      tryAcquireQuiescence: vi.fn(() => ({ dispose: vi.fn() })),
+      loop: { tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })) },
+      tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })),
+      quiesceAndClose: vi.fn(async (options) => {
+        for (const promptId of [...loopPendingPromptIds]) loopCancel({ promptId }, options?.reason);
+        loopCancel(undefined, options?.reason);
+        await loopSettled();
+        await loopStub.close();
+      }),
       close: vi.fn(() => closePromise ??= (async () => {
         for (const handler of ix.get(IAgentToolExecutorService).handlers()) {
           await handler.stop('Session closed');
@@ -948,19 +955,54 @@ describe('AgentLifecycleService', () => {
     expect(disposed).toEqual(['main']);
   });
 
-  it('remove finishes once the quiesce deadline passes even if the agent loop never settles', async () => {
+  it('remove delegates the quiesce deadline to quiesceAndClose even if the agent loop never settles', async () => {
     const svc = ix.get(IAgentLifecycleService);
     const main = await svc.create({ agentId: 'main' });
     const disposed: string[] = [];
     disposables.add(svc.onDidClose((agent) => disposed.push(agent.agentId)));
+    const loop = svc.handleOf('main')!.accessor.get(IAgentLoopService);
+    let releaseClose!: () => void;
+    const closing = new Promise<void>((resolve) => {
+      releaseClose = resolve;
+    });
+    vi.mocked(loop.quiesceAndClose).mockImplementation(async () => closing);
     loopSettled.mockImplementation(() => new Promise<undefined>(() => {}));
+
+    const removal = svc.remove(main);
+    await vi.waitFor(() => {
+      expect(loop.quiesceAndClose).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: 3_000 }));
+    });
+    expect(disposed).toEqual([]);
+
+    releaseClose();
+    await removal;
+    expect(disposed).toEqual(['main']);
+  });
+
+  it('remove waits for forced loop cleanup after the quiesce deadline before disposing the agent scope', async () => {
+    const svc = ix.get(IAgentLifecycleService);
+    const main = await svc.create({ agentId: 'main' });
+    const order: string[] = [];
+    disposables.add(svc.onDidClose(() => order.push('scope disposed')));
+    const loop = svc.handleOf('main')!.accessor.get(IAgentLoopService);
+    let finishForcedCleanup!: () => void;
+    const forcedCleanup = new Promise<void>((resolve) => {
+      finishForcedCleanup = resolve;
+    });
+    vi.mocked(loop.quiesceAndClose).mockImplementation(async () => {
+      await forcedCleanup;
+      order.push('quiesceAndClose finished');
+    });
     vi.useFakeTimers();
     try {
       const removal = svc.remove(main);
-      await vi.advanceTimersByTimeAsync(3_000);
+      await vi.advanceTimersByTimeAsync(3_100);
 
-      expect(disposed).toEqual(['main']);
+      expect(order).toEqual([]);
+
+      finishForcedCleanup();
       await removal;
+      expect(order).toEqual(['quiesceAndClose finished', 'scope disposed']);
     } finally {
       vi.useRealTimers();
     }

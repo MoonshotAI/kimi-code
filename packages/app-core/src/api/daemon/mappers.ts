@@ -149,6 +149,8 @@ export function toAppSession(wire: WireSession): AppSession {
     pullRequest: wire.git === undefined ? undefined : (wire.git.pull_request ?? null),
     hostId: wire.host_id,
     ...(wire.worktree === undefined ? {} : { worktree: toAppSessionWorktree(wire.worktree) }),
+    clientKind: wire.client_kind,
+    visibility: wire.visibility,
   };
 }
 
@@ -359,6 +361,8 @@ export function toAppWorkspace(wire: WireWorkspace): AppWorkspace {
     additionalDirs: wire.additional_dirs,
     lastOpenedAt: wire.last_opened_at,
     sessionCount: wire.session_count,
+    clientKind: wire.client_kind,
+    visibility: wire.visibility,
     ...(wire.host_id === undefined ? {} : { hostId: wire.host_id }),
   };
 }
