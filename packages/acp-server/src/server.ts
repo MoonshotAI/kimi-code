@@ -333,33 +333,13 @@ export class AcpServer {
       try {
         await existing.promise;
         return;
-      } catch {}
-    }
-    const acpSession = this.sessions.get(params.sessionId);
-    if (acpSession !== undefined) {
-      acpSession.dispose();
-      this.sessions.delete(params.sessionId);
-    }
-    let resolveTeardown!: () => void;
-    let rejectTeardown!: (error: unknown) => void;
-    const promise = new Promise<void>((res, rej) => {
-      resolveTeardown = res;
-      rejectTeardown = rej;
-    });
-    promise.catch(() => {});
-    this.inFlightTeardowns.set(params.sessionId, { kind: "close", promise });
-    try {
-      await this.klient.session(params.sessionId).close();
-      resolveTeardown();
-    } catch (error) {
-      rejectTeardown(error);
-      throw error;
-    } finally {
-      const current = this.inFlightTeardowns.get(params.sessionId);
-      if (current?.promise === promise) {
-        this.inFlightTeardowns.delete(params.sessionId);
+      } catch (err) {
+        void err;
       }
     }
+    await this.runSessionTeardown(params.sessionId, "close", undefined, () =>
+      this.klient.session(params.sessionId).close(),
+    );
   }
 
   async deleteSession(
@@ -370,11 +350,37 @@ export class AcpServer {
       await existing.promise;
       return {};
     }
-    const previousTeardown = existing?.promise;
-    const acpSession = this.sessions.get(params.sessionId);
+    await this.runSessionTeardown(
+      params.sessionId,
+      "delete",
+      existing?.promise,
+      async () => {
+        try {
+          await this.klient.session(params.sessionId).delete();
+        } catch (error) {
+          if (isSessionNotFound(error)) {
+            throw RequestError.invalidParams(
+              { sessionId: params.sessionId },
+              `Unknown sessionId: ${params.sessionId}`,
+            );
+          }
+          throw error;
+        }
+      },
+    );
+    return {};
+  }
+
+  private async runSessionTeardown(
+    sessionId: string,
+    kind: "close" | "delete",
+    previousTeardown: Promise<void> | undefined,
+    run: () => Promise<void>,
+  ): Promise<void> {
+    const acpSession = this.sessions.get(sessionId);
     if (acpSession !== undefined) {
       acpSession.dispose();
-      this.sessions.delete(params.sessionId);
+      this.sessions.delete(sessionId);
     }
     let resolveTeardown!: () => void;
     let rejectTeardown!: (error: unknown) => void;
@@ -383,35 +389,26 @@ export class AcpServer {
       rejectTeardown = rej;
     });
     promise.catch(() => {});
-    this.inFlightTeardowns.set(params.sessionId, { kind: "delete", promise });
+    this.inFlightTeardowns.set(sessionId, { kind, promise });
     try {
       if (previousTeardown !== undefined) {
         try {
           await previousTeardown;
-        } catch {}
-      }
-      try {
-        await this.klient.session(params.sessionId).delete();
-      } catch (error) {
-        if (isSessionNotFound(error)) {
-          throw RequestError.invalidParams(
-            { sessionId: params.sessionId },
-            `Unknown sessionId: ${params.sessionId}`,
-          );
+        } catch (err) {
+          void err;
         }
-        throw error;
       }
+      await run();
       resolveTeardown();
     } catch (error) {
       rejectTeardown(error);
       throw error;
     } finally {
-      const current = this.inFlightTeardowns.get(params.sessionId);
+      const current = this.inFlightTeardowns.get(sessionId);
       if (current?.promise === promise) {
-        this.inFlightTeardowns.delete(params.sessionId);
+        this.inFlightTeardowns.delete(sessionId);
       }
     }
-    return {};
   }
 
   async authenticate(
