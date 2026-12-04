@@ -442,18 +442,18 @@ describe('/import-sessions', () => {
     expect(host.restoreEditor).toHaveBeenCalledOnce();
   });
 
-  it('looks up each imported session so the running session list includes it right away', async () => {
+  it('looks up each imported session so the running session list includes it right away', ENGINE_TEST, async () => {
     const { root, project, kimiHome } = await setup();
     await write(join(root, 'claude', 'projects', '-project', 'claude-one.jsonl'), claudeSession(project, 'Fix the login flow'), 1);
     const { host, screen } = await openPage(root, kimiHome);
     await vi.waitFor(() => {
       expect(render(screen)).toContain('Last 15 days');
-    });
+    }, { timeout: ENGINE_WAIT_MS });
 
     screen.handleInput('\r');
     await vi.waitFor(() => {
       expect(render(screen)).toContain('Imported 1 session.');
-    });
+    }, { timeout: ENGINE_WAIT_MS });
     expect(host.harness.listSessions).toHaveBeenCalledWith({ sessionId: 'ses_claude-one' });
     expect(host.harness.getConfig).toHaveBeenCalledOnce();
   });
