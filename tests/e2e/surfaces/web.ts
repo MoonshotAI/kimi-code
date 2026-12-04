@@ -7,7 +7,7 @@ import { chromium, test, type BrowserContext, type Page } from '@playwright/test
 import { StartupFailure, type Diagnostic, type ReopenState, type SurfaceDriver, type SurfaceLaunch, type WindowSize } from '../support/verbs';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
-import { OFFLINE_NAMES, PageDriver, reasonOf, WELCOME_DIALOG } from './page-driver';
+import { OFFLINE_NAMES, PageDriver, reasonOf } from './page-driver';
 import { TerminalProcess } from './terminal-process';
 import { dynamicPorts, workerWebPorts, type PortRange } from './web-port';
 
@@ -148,10 +148,7 @@ class WebDriver extends PageDriver {
       await this.awaitResumed(this.lastPrompt);
       return;
     }
-    const welcome = page.getByRole('dialog', { name: WELCOME_DIALOG });
-    await welcome.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
-    await welcome.getByRole('button', { name: 'Skip', exact: true }).click({ timeout: TIMEOUTS.wait });
-    await welcome.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+    await this.skipWelcome(page);
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
     await this.addProject(page);
     await page.getByRole('button', { name: basename(this.workspace), exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });

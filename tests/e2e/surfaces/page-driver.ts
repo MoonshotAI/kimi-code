@@ -7,7 +7,7 @@ import type { BrowserContext, Page } from '@playwright/test';
 import type { ApprovalExpectation, ApproveOptions, Diagnostic, Frame, PermissionMode, PlanModeState, ReopenState, SessionBadge, SurfaceDriver, TaskExpectation, ToolExpectation } from '../support/verbs';
 import { RendererSurface, type MenuPage } from './renderer';
 
-export const WELCOME_DIALOG = 'Welcome to Kimi Code';
+const WELCOME_DIALOG = 'Welcome to Kimi Code';
 
 const TRUST_DIALOG = 'Trust this project';
 
@@ -273,6 +273,13 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   protected switchBrowserControl(enabled: boolean): Promise<void> {
     return this.window().setBrowserControl(enabled);
+  }
+
+  protected async skipWelcome(page: Page): Promise<void> {
+    const welcome = page.getByRole('dialog', { name: WELCOME_DIALOG });
+    await welcome.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    await welcome.getByRole('button', { name: 'Skip', exact: true }).click({ timeout: TIMEOUTS.wait });
+    await welcome.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
   }
 
   protected async trustWorkspace(page: Page): Promise<void> {

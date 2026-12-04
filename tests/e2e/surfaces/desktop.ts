@@ -9,7 +9,7 @@ import { _electron, type ElectronApplication } from '@playwright/test';
 import { StartupFailure, type BrowserControl, type Diagnostic, type ReopenState, type SurfaceDriver, type SurfaceLaunch } from '../support/verbs';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
-import { OFFLINE_NAMES, PageDriver, reasonOf, WELCOME_DIALOG } from './page-driver';
+import { OFFLINE_NAMES, PageDriver, reasonOf } from './page-driver';
 
 const MAIN_PAGE = 'app://renderer/';
 const MENU_OVERLAY = 'app://renderer/browser-overlay.html';
@@ -60,12 +60,9 @@ class DesktopDriver extends PageDriver {
     this.show(page, this.workspace, () => this.wait('the window that shows menus', () => this.app.windows().find((candidate) => candidate.url().startsWith(MENU_OVERLAY))));
     await page.waitForLoadState('domcontentloaded', { timeout: TIMEOUTS.server });
     if (!this.reopening) {
-      const welcome = page.getByRole('dialog', { name: WELCOME_DIALOG });
-      await welcome.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
-      await welcome.getByRole('button', { name: 'Skip', exact: true }).click({ timeout: TIMEOUTS.wait });
-      await welcome.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
-      await page.getByRole('button', { name: basename(this.workspace), exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
       if (this.workspaceTrust === 'trust') await this.trustWorkspace(page);
+      await this.skipWelcome(page);
+      await page.getByRole('button', { name: basename(this.workspace), exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     }
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
     await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
