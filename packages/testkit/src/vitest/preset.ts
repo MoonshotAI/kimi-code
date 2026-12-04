@@ -16,8 +16,9 @@ export interface IsolatedTestProcessOptions {
 
 export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {}): void {
   const systemTemp = tmpdir();
-  const root = mkdtempSync(join(realpathSync(systemTemp), 'testkit-process-'));
-  const temp = mkdtempSync(join(systemTemp, 'tk-'));
+  const resolvedTemp = realpathSync.native(systemTemp);
+  const root = mkdtempSync(join(resolvedTemp, 'testkit-process-'));
+  const temp = mkdtempSync(join(process.platform === 'win32' ? resolvedTemp : systemTemp, 'tk-'));
   const homeEnv = osHomeEnv(root);
   for (const appData of [homeEnv.APPDATA, homeEnv.LOCALAPPDATA]) mkdirSync(appData, { recursive: true });
   const tempEnv = { TMPDIR: temp, TMP: temp, TEMP: temp };

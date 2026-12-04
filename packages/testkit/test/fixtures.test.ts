@@ -573,6 +573,16 @@ describe('useIsolatedTestProcess', () => {
     for (const key of ['TMPDIR', 'TMP', 'TEMP']) expect(process.env[key]).toBe(temp);
   });
 
+  it('names the home folder the way native realpath does', () => {
+    const home = process.env['HOME'] ?? '';
+    expect(realpathSync.native(home)).toBe(home);
+  });
+
+  it.runIf(process.platform === 'win32')('expands 8.3 short names in the temp folder, as native realpath does on Windows', () => {
+    const temp = tmpdir();
+    expect(realpathSync.native(temp)).toBe(temp);
+  });
+
   it('removes what the test file and its child processes leave in the temp folder', async () => {
     const systemTemp = await mkdtemp(join(tmpdir(), 'system-temp-'));
     try {
