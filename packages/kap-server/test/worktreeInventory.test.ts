@@ -347,6 +347,70 @@ describe('server-v2 worktree inventory', () => {
     expect(callsFor(second)).toBe(1);
   });
 
+  it('does not share or cache an in-flight scan captured before a workspace primary swap', async () => {
+    const first = await createRepo('primary-flight-first');
+    const second = await createRepo('primary-flight-second');
+    const firstWorktree = join(fixture.scratch, 'primary-flight-first-wt');
+    const secondWorktree = join(fixture.scratch, 'primary-flight-second-wt');
+    gitOutput(first, 'worktree', 'add', '-q', '-b', 'primary-first', firstWorktree);
+    gitOutput(second, 'worktree', 'add', '-q', '-b', 'primary-second', secondWorktree);
+    const workspace = await post<{ id: string }>('/workspaces', {
+      root: first,
+      name: 'primary-flight',
+      additional_dirs: [second],
+    });
+    expect(workspace.code).toBe(0);
+
+    const realNow = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 37_000);
+    onTestFinished(() => {
+      clock.mockRestore();
+    });
+    const mine = (page: { items: WorktreeWire[] }, root: string) =>
+      page.items.filter((item) => item.repo_root === root).map((item) => item.path);
+
+    await listWorktrees('?refresh=sizes');
+    await eventually(async () => {
+      expect((await listedAt(firstWorktree))?.size_status).toBe('ready');
+    });
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const originalList = service.list.bind(service);
+    const firstCaptured = withResolvers();
+    const releaseFirst = withResolvers();
+    let holdFirst = true;
+    const listSpy = vi.spyOn(service, 'list').mockImplementation(async (cwd) => {
+      const listing = await originalList(cwd);
+      if (holdFirst && cwd === first) {
+        holdFirst = false;
+        firstCaptured.resolve();
+        await releaseFirst.promise;
+      }
+      return listing;
+    });
+    onTestFinished(() => {
+      releaseFirst.resolve();
+      listSpy.mockRestore();
+    });
+
+    gitOutput(first, 'branch', 'stamp-bump');
+    const staleList = listWorktrees();
+    staleList.catch(() => undefined);
+    await firstCaptured.promise;
+
+    const promoted = await post<{ root: string }>(`/workspaces/${workspace.data.id}/primary`, { path: second });
+    expect(promoted.code).toBe(0);
+    const afterSwap = await listWorktrees();
+    expect(mine(afterSwap, second)).toEqual([secondWorktree]);
+    expect(mine(afterSwap, first)).toEqual([]);
+
+    releaseFirst.resolve();
+    expect(mine(await staleList, first)).toEqual([firstWorktree]);
+    const settled = await listWorktrees();
+    expect(mine(settled, second)).toEqual([secondWorktree]);
+    expect(mine(settled, first)).toEqual([]);
+  });
+
   it('rechecks cache currency when invalidated during asynchronous TTL validation', async () => {
     const { root } = await project('ttl-invalidate');
     const external = join(fixture.scratch, 'ttl-invalidate-wt');

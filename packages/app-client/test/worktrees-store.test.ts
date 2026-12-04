@@ -817,6 +817,29 @@ describe('worktree disk reminder', () => {
     expect(storage.get(STORAGE_KEYS.worktreeDiskRemindedLevel)).toBe('0');
   });
 
+  it('recomputes the ready-byte total when deleting the last pending row leaves a settled list', async () => {
+    api.listWorktrees
+      .mockResolvedValueOnce({
+        items: [
+          item('known', { sizeBytes: 6 * GB, sizeStatus: 'ready' }),
+          item('pending', { sizeBytes: undefined, sizeStatus: 'pending' }),
+        ],
+      })
+      .mockRejectedValueOnce(new Error('offline'));
+    const store = await loadedStore();
+    expect(store.totalSizeBytes).toBeUndefined();
+    expect(store.sizesPending).toBe(true);
+
+    store.enqueueRemovals([{ path: '/wt/pending', deleteBranch: false }]);
+    await settled(store);
+    await waitFor(() => expect(store.loadError).toBe('offline'));
+
+    expect(store.items.map((worktree) => worktree.path)).toEqual(['/wt/known']);
+    expect(store.sizesPending).toBe(false);
+    expect(store.totalSizeBytes).toBe(6 * GB);
+    await expect(store.checkDiskUsageReminder()).resolves.toBe(6 * GB);
+  });
+
   it('resets the persisted reminder level when deleting the only failed size leaves an empty list', async () => {
     storage.set(STORAGE_KEYS.worktreeDiskRemindedLevel, '6');
     api.listWorktrees

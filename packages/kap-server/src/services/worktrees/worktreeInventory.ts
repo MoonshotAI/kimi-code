@@ -88,6 +88,11 @@ interface KnownSnapshot {
   readonly registryStamp: string;
 }
 
+interface KnownFlight {
+  readonly roots: Promise<ReadonlyMap<string, Project>>;
+  readonly value: Promise<readonly KnownWorktree[]>;
+}
+
 interface SizeRecord {
   readonly status: 'ready' | 'failed';
   readonly bytes?: number;
@@ -247,7 +252,7 @@ export class WorktreeInventory {
   private readonly removing = new Set<string>();
   private readonly repoListings = new Map<string, CachedRepo>();
   private readonly knownCaches = new Map<string, KnownSnapshot & { readonly expiresAt: number }>();
-  private readonly knownFlights = new Map<string, Promise<readonly KnownWorktree[]>>();
+  private readonly knownFlights = new Map<string, KnownFlight>();
   private readonly sessionCaches = new Map<
     string,
     { readonly expiresAt: number; readonly value: SessionIndexSnapshot }
@@ -469,14 +474,24 @@ export class WorktreeInventory {
     }
     const pending = this.knownFlights.get(key);
     if (force && pending !== undefined) {
-      await pending.catch(() => undefined);
+      await pending.value.catch(() => undefined);
     }
     const inFlight = this.knownFlights.get(key);
-    if (inFlight !== undefined) return inFlight;
-    const flight = this.projectRoots(filter)
+    if (inFlight !== undefined) {
+      const [currentRoots, flightRoots] = await Promise.all([
+        this.projectRoots(filter),
+        inFlight.roots.catch(() => undefined),
+      ]);
+      if (flightRoots !== undefined && projectRegistryStamp(currentRoots) === projectRegistryStamp(flightRoots)) {
+        return inFlight.value;
+      }
+      if (this.knownFlights.get(key) === inFlight) this.knownFlights.delete(key);
+    }
+    const rootsFlight = this.projectRoots(filter);
+    const flight = rootsFlight
       .then((roots) => this.scanKnown(roots))
       .then((snapshot) => {
-        if (this.knownFlights.get(key) === flight) {
+        if (this.knownFlights.get(key)?.value === flight) {
           const now = Date.now();
           pruneVisibilityCaches(this.knownCaches, now);
           this.knownCaches.set(key, { expiresAt: now + INVENTORY_CACHE_TTL_MS, ...snapshot });
@@ -484,9 +499,9 @@ export class WorktreeInventory {
         return snapshot.value;
       })
       .finally(() => {
-        if (this.knownFlights.get(key) === flight) this.knownFlights.delete(key);
+        if (this.knownFlights.get(key)?.value === flight) this.knownFlights.delete(key);
       });
-    this.knownFlights.set(key, flight);
+    this.knownFlights.set(key, { roots: rootsFlight, value: flight });
     return flight;
   }
 

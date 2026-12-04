@@ -252,6 +252,8 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
     } else if (totalSizeBytes.value !== undefined) {
       const removedBytes = hasReadySizeBytes(removed) ? removed.sizeBytes : 0;
       setTotalSize(Math.max(0, totalSizeBytes.value - removedBytes));
+    } else if (!sizesPending.value) {
+      setTotalSize(knownSizeBytes(items.value));
     }
     if (deletedSessionTitles.value[path] !== undefined) {
       const next = { ...deletedSessionTitles.value };
