@@ -120,6 +120,8 @@ export class QuotaAutoResumeTerminalError extends Error {
   }
 }
 
+class QuotaAutoResumeUnsentDispatchError extends Error {}
+
 async function withSchedulerLock<T>(fn: () => Promise<T>): Promise<T> {
   const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
   if (locks?.request === undefined) return fn();
@@ -388,7 +390,10 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
 
   function rotatePromptId(task: PendingResume): boolean {
     task.promptId = newPromptId();
-    return !task.hasStoredReservation || refreshStoredReservation(task);
+    if (!task.hasStoredReservation) return true;
+    const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
+    if (stored === null || !isSameReservation(stored, task.sessionId, task.failedTurnId)) return false;
+    return writeStoredReservation(task, { clearDispatch: true });
   }
 
   function keepsUnverifiedReservation(record: QuotaAutoResumePendingRecord, currentNow: number): boolean {
@@ -409,12 +414,10 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     ) {
       return false;
     }
-    if (
-      running !== undefined &&
-      running.dispatchedAtMs !== undefined &&
-      isSameReservation(record, running.sessionId, running.failedTurnId)
-    ) {
-      return true;
+    if (running !== undefined && isSameReservation(record, running.sessionId, running.failedTurnId)) {
+      running.dispatchedAtMs ??= parseResetMs(record.dispatchedAt) ?? undefined;
+      syncStoredPromptId(running, record);
+      if (running.dispatchedAtMs !== undefined) return true;
     }
     restore();
     return (
@@ -1058,6 +1061,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
           return;
         }
         let resumed = false;
+        const submitRetryAttempt = task.retryAttempt;
         try {
           resumed = await host.submitResume(
             task.sessionId,
@@ -1075,12 +1079,25 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
               },
               onBeforeSubmit: () => {
                 if (!persistAmbiguousDispatch(task)) {
-                  throw new Error('Failed to persist quota auto-resume dispatch intent');
+                  throw new QuotaAutoResumeUnsentDispatchError('Failed to persist quota auto-resume dispatch intent');
                 }
               },
             },
           );
         } catch (err) {
+          if (err instanceof QuotaAutoResumeUnsentDispatchError) {
+            stopUnsettledCleanup(task);
+            task.dispatchedAtMs = undefined;
+            task.retryAttempt = submitRetryAttempt;
+            if (task.cancelled || !host.enabled()) {
+              releaseAndStop();
+              return;
+            }
+            const restoredReservation = writeStoredReservation(task, { clearDispatch: true });
+            if (!restoredReservation) releaseStoredReservation(task);
+            failure = { error: err, giveUp: !restoredReservation };
+            return;
+          }
           if (err instanceof QuotaAutoResumeTerminalError) {
             clearDispatchIntent(task);
             if (!stillEligible()) return;
@@ -1113,6 +1130,30 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
             if (!stillEligible()) {
               retainUnsettledDispatch(task);
               return;
+            }
+            if (isPromptIdConflict(err) && host.cleanupResume !== undefined) {
+              if (!persistAmbiguousDispatch(task)) return;
+              let conflictingLaunched = false;
+              try {
+                conflictingLaunched = await host.cleanupResume(task.sessionId, {
+                  turnId: task.failedTurnId,
+                  resetAt: task.resetAt,
+                  promptId: task.promptId,
+                });
+              } catch (cleanupErr) {
+                if (!stillEligible()) {
+                  retainUnsettledDispatch(task);
+                  return;
+                }
+                failure = { error: cleanupErr };
+                return;
+              }
+              if (conflictingLaunched) {
+                settleConsumption(task);
+                return;
+              }
+              if (!stillEligible()) return;
+              clearDispatchIntent(task);
             }
             const rotated = !isPromptIdConflict(err) || rotatePromptId(task);
             failure = { error: err, giveUp: !rotated };

@@ -924,42 +924,63 @@ const invalidatedQuotaResumePinKeys = new Set<string>();
 const admittingQuotaResumePinKeys = new Set<string>();
 let activeQuotaResumePinKey: string | undefined;
 
+function managedAuthFailureIdentity(
+  status: number | undefined,
+): { readonly kind: 'unauthorized' } | { readonly kind: 'unknown' } {
+  return status === 401 || status === 403 ? { kind: 'unauthorized' } : { kind: 'unknown' };
+}
+
+type QuotaResumeIdentitySample =
+  | {
+      readonly kind: 'ok';
+      readonly userId: string;
+      readonly workspaceKey: string | null;
+      readonly workspaceName: string;
+      readonly expectedWorkspaceName: string | undefined;
+    }
+  | { readonly kind: 'unauthorized' }
+  | { readonly kind: 'unknown' };
+
+async function readQuotaResumeIdentitySample(
+  api: ReturnType<typeof getDeviceApi>,
+): Promise<QuotaResumeIdentitySample> {
+  const [workspaces, info] = await Promise.all([
+    api.listManagedWorkspaces().catch((): null => null),
+    api.getUserInfo().catch((): null => null),
+  ]);
+  if (workspaces === null || info === null) return { kind: 'unknown' };
+  if (workspaces.kind !== 'ok') return managedAuthFailureIdentity(workspaces.status);
+  if (info.kind !== 'ok') return managedAuthFailureIdentity(info.status);
+  const current = workspaces.workspaces.find((workspace) => workspace.current);
+  return {
+    kind: 'ok',
+    userId: info.userInfo.userId,
+    workspaceKey: current?.key ?? null,
+    workspaceName: info.userInfo.workspaceName ?? '',
+    expectedWorkspaceName:
+      current === undefined ? undefined : current.kind === 'business' ? current.name : '',
+  };
+}
+
 async function fetchQuotaResumeIdentity(hostId: string | undefined): Promise<QuotaResumeIdentity> {
   try {
     const api = getDeviceApi(hostId);
-    const [before, info] = await Promise.all([
-      api.listManagedWorkspaces().catch((): null => null),
-      api.getUserInfo(),
-    ]);
-    if (before === null) return { kind: 'unknown' };
-    if (before.kind !== 'ok') {
-      return before.status === 401 || before.status === 403
-        ? { kind: 'unauthorized' }
-        : { kind: 'unknown' };
-    }
-    if (info.kind !== 'ok') {
-      return info.status === 401 || info.status === 403 ? { kind: 'unauthorized' } : { kind: 'unknown' };
-    }
-    const beforeWorkspaceKey = before.workspaces.find((workspace) => workspace.current)?.key ?? null;
-    const workspaces = await api.listManagedWorkspaces().catch((): null => null);
-    if (workspaces === null) return { kind: 'unknown' };
-    if (workspaces.kind !== 'ok') {
-      return workspaces.status === 401 || workspaces.status === 403
-        ? { kind: 'unauthorized' }
-        : { kind: 'unknown' };
-    }
-    const currentWorkspace = workspaces.workspaces.find((workspace) => workspace.current);
-    if ((currentWorkspace?.key ?? null) !== beforeWorkspaceKey) return { kind: 'unknown' };
-    if (currentWorkspace !== undefined) {
-      const workspaceName = info.userInfo.workspaceName ?? '';
-      const consistent =
-        currentWorkspace.kind === 'business' ? workspaceName === currentWorkspace.name : workspaceName === '';
-      if (!consistent) return { kind: 'unknown' };
+    const before = await readQuotaResumeIdentitySample(api);
+    if (before.kind !== 'ok') return before;
+    const after = await readQuotaResumeIdentitySample(api);
+    if (after.kind !== 'ok') return after;
+    if (
+      after.userId !== before.userId ||
+      after.workspaceKey !== before.workspaceKey ||
+      after.workspaceName !== before.workspaceName ||
+      (after.expectedWorkspaceName !== undefined && after.workspaceName !== after.expectedWorkspaceName)
+    ) {
+      return { kind: 'unknown' };
     }
     return {
       kind: 'ok',
-      userId: info.userInfo.userId,
-      workspaceKey: currentWorkspace?.key ?? info.userInfo.workspaceName ?? '',
+      userId: after.userId,
+      workspaceKey: after.workspaceKey ?? after.workspaceName,
     };
   } catch {
     return { kind: 'unknown' };
