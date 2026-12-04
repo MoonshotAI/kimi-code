@@ -15,6 +15,7 @@ import {
   TowerProtocolError,
   TowerStore,
   WORKTREES_DIR,
+  ensureWorktreeDependencies,
   isReservedTowerAgentName,
   missionFileName,
   parseFrontmatter,
@@ -22,6 +23,7 @@ import {
   type TowerInboxItem,
   type TowerMission,
   type TowerState,
+  type WorktreeDependencyStatus,
 } from '#/features/tower/protocol/index';
 import { IAgentTowerService, TOWER_WORKER_PROFILE } from '#/features/tower/tower';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
@@ -231,6 +233,7 @@ export class TowerSpawnTool implements ITowerSpawnTool {
 
       return await this.tower.withBranchLease(leaseBranch, async () => {
         const notes: string[] = [];
+        let dependencyStatus: WorktreeDependencyStatus | undefined;
         if (mission !== undefined) {
           try {
             const added = await store.addWorktree(mission.worktree, mission.branch, state.base);
@@ -245,6 +248,14 @@ export class TowerSpawnTool implements ITowerSpawnTool {
               notes.push(
                 `base snapshot: ${added.spawnBase.slice(0, 7)} — the base checkout had uncommitted changes; they are committed as the branch's first commit (the checkout itself was left untouched)`,
               );
+            }
+            dependencyStatus = await ensureWorktreeDependencies(store.abs(added.rel));
+            if (dependencyStatus.kind === 'installed') {
+              notes.push(
+                'dependencies: installed with bun install --frozen-lockfile --ignore-scripts',
+              );
+            } else if (dependencyStatus.kind === 'failed') {
+              notes.push(`dependencies: install failed — ${dependencyStatus.reason}`);
             }
           } catch (error) {
             if (error instanceof TowerProtocolError) throw error;
@@ -263,6 +274,7 @@ export class TowerSpawnTool implements ITowerSpawnTool {
           mission,
           reviewTarget,
           reviewMission,
+          dependencyStatus,
         );
         const description =
           mission !== undefined
@@ -460,6 +472,7 @@ export class TowerSpawnTool implements ITowerSpawnTool {
     mission: TowerMission | undefined,
     reviewTarget: string | undefined,
     targetMission: TowerMission | undefined,
+    dependencyStatus: WorktreeDependencyStatus | undefined,
   ): Promise<string> {
     const extra =
       args.instructions !== undefined && args.instructions.trim().length > 0
@@ -470,6 +483,10 @@ export class TowerSpawnTool implements ITowerSpawnTool {
         store.abs(join(MISSIONS_DIR, missionFileName(mission.id, mission.slug))),
       ).text();
       const worktreeAbs = store.abs(join(WORKTREES_DIR, mission.worktree));
+      const dependencyWarning =
+        dependencyStatus?.kind === 'failed'
+          ? `- Dependency setup warning: the worktree dependency install failed (${dependencyStatus.reason}). Type-aware lint and tests may report unresolved-type errors; run \`bun install --frozen-lockfile\` in your worktree before trusting them.\n`
+          : '';
       const workplace =
         `# Your workplace\n` +
         `- Your private git worktree: ${worktreeAbs}\n` +
@@ -480,7 +497,8 @@ export class TowerSpawnTool implements ITowerSpawnTool {
         `- Your working directory is the main checkout, NOT your worktree — address the worktree explicitly: every Read/Write/Edit/Grep/Glob path must be absolute and under ${worktreeAbs}, and every Bash command must \`cd ${worktreeAbs}\` first. A permission guard hard-denies any Write/Edit outside it; reads are unrestricted — you may read the main checkout (${store.repoRoot}) or another agent's worktree when coordination calls for it.\n` +
         (mission.kind === 'survey'
           ? `- Scope — what you investigate (read-only; reserves nothing): ${mission.scope.join(', ')}\n\n`
-          : `- Scope — the only files you may change: ${mission.scope.join(', ')}\n\n`);
+          : `- Scope — the only files you may change: ${mission.scope.join(', ')}\n\n`) +
+        dependencyWarning;
       if (mission.kind === 'survey') {
         return (
           `You are "${args.name}", a tower worker agent in a multi-agent workspace, assigned a READ-ONLY survey mission.\n\n` +

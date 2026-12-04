@@ -7,3 +7,4 @@ export * from './paths';
 export * from './repoRoot';
 export * from './store';
 export * from './types';
+export * from './worktreeDependencies';
