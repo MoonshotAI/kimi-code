@@ -9,10 +9,6 @@ export function trackHttpConnections(server: Server): HttpConnections {
   const pendingResponses = new Map<Socket, Set<ServerResponse>>();
   let closing = false;
 
-  const endResponseWithoutKeepAlive = (response: ServerResponse): void => {
-    if (!response.headersSent) response.shouldKeepAlive = false;
-  };
-
   server.on('connection', (socket: Socket) => {
     pendingResponses.set(socket, new Set());
     socket.once('close', () => pendingResponses.delete(socket));
@@ -25,7 +21,6 @@ export function trackHttpConnections(server: Server): HttpConnections {
     const pending = pendingResponses.get(socket);
     if (pending === undefined) return;
     pending.add(response);
-    if (closing) endResponseWithoutKeepAlive(response);
     response.once('close', () => {
       pending.delete(response);
       if (closing && pending.size === 0) socket.destroySoon();
@@ -36,11 +31,7 @@ export function trackHttpConnections(server: Server): HttpConnections {
     closeWhenIdle: () => {
       closing = true;
       for (const [socket, pending] of pendingResponses) {
-        if (pending.size === 0) {
-          socket.destroySoon();
-          continue;
-        }
-        for (const response of pending) endResponseWithoutKeepAlive(response);
+        if (pending.size === 0) socket.destroySoon();
       }
     },
   };

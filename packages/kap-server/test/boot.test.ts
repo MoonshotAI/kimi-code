@@ -338,8 +338,8 @@ describe('server-v2 boot', () => {
     client.on('data', (chunk: string) => {
       response += chunk;
     });
-    const disconnected = new Promise<void>((resolve) => {
-      client.once('close', () => resolve());
+    const disconnected = new Promise<boolean>((resolve) => {
+      client.once('close', (hadError) => resolve(hadError));
     });
     client.write(
       `GET /api/v1/meta HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nAuthorization: Bearer in-flight-token\r\n\r\n`,
@@ -351,10 +351,75 @@ describe('server-v2 boot', () => {
     await closingBegan;
     releaseRequest();
     await closing;
-    await disconnected;
 
+    expect(await disconnected).toBe(false);
     expect(response).toMatch(/^HTTP\/1\.1 200 /);
-    expect(response).toMatch(/\r\nconnection: close\r\n/i);
+  });
+
+  it('answers every request pipelined on a connection before closing began, then closes the connection', async () => {
+    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-pipelined-close-'));
+    let heldRequests = 0;
+    let bothArrived!: () => void;
+    const arrived = new Promise<void>((resolve) => {
+      bothArrived = resolve;
+    });
+    let releaseRequests!: () => void;
+    const released = new Promise<void>((resolve) => {
+      releaseRequests = resolve;
+    });
+    let holdRequests = false;
+    server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+      authTokenService: {
+        _serviceBrand: undefined,
+        getToken: () => 'pipelined-token',
+        isValid: async (candidate) => {
+          if (holdRequests) {
+            heldRequests += 1;
+            if (heldRequests === 2) bothArrived();
+            await released;
+          }
+          return candidate === 'pipelined-token';
+        },
+      },
+    });
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/api/v1/ws`, {
+      headers: { authorization: 'Bearer pipelined-token' },
+    });
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', reject);
+    });
+    const closingBegan = new Promise<void>((resolve) => {
+      ws.once('close', () => resolve());
+    });
+    holdRequests = true;
+    const client = connect(server.port, '127.0.0.1');
+    clients.push(client);
+    client.setEncoding('utf8');
+    let responses = '';
+    client.on('data', (chunk: string) => {
+      responses += chunk;
+    });
+    const disconnected = new Promise<boolean>((resolve) => {
+      client.once('close', resolve);
+    });
+    const request = `GET /api/v1/meta HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nAuthorization: Bearer pipelined-token\r\n\r\n`;
+    client.write(request + request);
+    await arrived;
+
+    const closing = server.close();
+    server = undefined;
+    await closingBegan;
+    releaseRequests();
+    await closing;
+
+    expect(await disconnected).toBe(false);
+    expect(responses.match(/HTTP\/1\.1 200 /g)).toHaveLength(2);
   });
 
   it('disconnects open WebSocket clients and finishes closing without waiting for them to leave', async () => {
