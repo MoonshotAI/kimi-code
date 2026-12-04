@@ -1,0 +1,69 @@
+import { visibleWidth } from '@moonshot-ai/pi-tui';
+import { describe, expect, it } from 'vitest';
+
+import { CronMessageComponent } from '#/tui/components/messages/cron-message';
+import {
+  NoticeMessageComponent,
+  StatusMessageComponent,
+} from '#/tui/components/messages/status-message';
+
+function strip(text: string): string {
+  return text.replaceAll(/\u001B\[[0-9;]*m/g, '');
+}
+
+describe('NoticeComponent', () => {
+  it('renders top and bottom spacing around the notice copy', () => {
+    const component = new NoticeMessageComponent(
+      'Plan mode: ON',
+      'Plan will be created here: /tmp/plans/test-plan.md',
+    );
+
+    const lines = component.render(120).map((line) => strip(line));
+    expect(lines[0]).toBe('');
+    expect(lines[1]).toContain('Plan mode: ON');
+    expect(lines[2]).toContain('Plan will be created here: /tmp/plans/test-plan.md');
+  });
+
+  it('indents every line of a multi-line detail, not just the first', () => {
+    const component = new NoticeMessageComponent('Title', 'First line.\nSecond line.');
+
+    const lines = component.render(120).map((line) => strip(line));
+    const titleColumn = lines.find((line) => line.includes('Title'))?.indexOf('Title');
+    const firstColumn = lines.find((line) => line.includes('First line.'))?.indexOf('First line.');
+    const secondColumn = lines.find((line) => line.includes('Second line.'))?.indexOf('Second line.');
+    expect(titleColumn).toBeDefined();
+    expect(firstColumn).toBe(titleColumn);
+    expect(secondColumn).toBe(titleColumn);
+  });
+});
+
+describe('CronMessageComponent', () => {
+  it('keeps title, detail, and prompt within narrow widths', () => {
+    const component = new CronMessageComponent('Please investigate the reminder payload and report back.', {
+      cron: '*/15 * * * *',
+      jobId: 'job-with-a-very-long-identifier-for-width-testing',
+      recurring: true,
+      missedCount: 3,
+      stale: true,
+    });
+
+    for (const width of [39, 20, 10, 4]) {
+      for (const line of component.render(width)) {
+        expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+      }
+    }
+  });
+});
+
+describe('StatusMessageComponent', () => {
+  it('strips carriage returns so a CRLF line does not render blank', () => {
+    const component = new StatusMessageComponent('Error: boom\r\nmore\r', 'error');
+    const text = component
+      .render(120)
+      .map((line) => strip(line))
+      .join('\n');
+    expect(text).toContain('Error: boom');
+    expect(text).toContain('more');
+    expect(text).not.toContain('\r');
+  });
+});

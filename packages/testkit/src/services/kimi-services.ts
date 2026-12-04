@@ -1,0 +1,527 @@
+import { createHash } from 'node:crypto';
+
+import { TestkitError } from '#/errors';
+import { createFetchTransport } from '#/model/fetch-transport';
+import { serveHttp, type HttpEndpoint } from '#/model/http-transport';
+import type { PlaybackSink } from '#/model/playback';
+import type { IncomingRequest } from '#/model/transport';
+import { HoldGate, type HoldHandle } from '#/services/hold';
+import { RequestLog, unusedReplies } from '#/services/request-log';
+
+const VIRTUAL_ORIGIN = 'http://kimi-services.testkit.invalid';
+const PLUGIN_ARCHIVE_PREFIX = '/kimi-code/plugins/';
+
+export type KimiEndpoint =
+  | 'title'
+  | 'feedback'
+  | 'feedback-update'
+  | 'upload-url'
+  | 'upload-complete'
+  | 'storage'
+  | 'client-configs'
+  | 'resource-configs'
+  | 'plugin-marketplace'
+  | 'plugin-archive'
+  | 'unknown';
+
+export type ConfigEndpoint = Extract<KimiEndpoint, 'client-configs' | 'resource-configs'>;
+
+export type HoldableEndpoint = Exclude<KimiEndpoint, 'unknown'>;
+
+export interface ServiceRequest {
+  readonly index: number;
+  readonly endpoint: KimiEndpoint;
+  readonly method: string;
+  readonly path: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly authorization?: string;
+  readonly body: string;
+  readonly bytes: Uint8Array;
+  readonly json: unknown;
+}
+
+export interface ServiceFailure {
+  readonly kind: 'failure';
+  readonly status: number;
+  readonly message: string;
+}
+
+export type TitleReply = string | ServiceFailure;
+
+export interface UploadRecord {
+  readonly id: number;
+  readonly method: string;
+  readonly request: Readonly<Record<string, unknown>>;
+  readonly bytes?: Uint8Array;
+  readonly completion?: Readonly<Record<string, unknown>>;
+}
+
+export interface FeedbackRecord {
+  readonly id: number;
+  readonly body: Readonly<Record<string, unknown>>;
+  readonly updates: readonly Readonly<Record<string, unknown>>[];
+  readonly uploads: readonly UploadRecord[];
+}
+
+export interface PluginArchiveOptions {
+  readonly requireToken?: boolean;
+}
+
+export interface PublishedPluginArchive {
+  readonly url: string;
+  readonly sha256: string;
+  readonly size: number;
+}
+
+export interface ServiceHold extends HoldHandle<ServiceRequest> {
+  readonly endpoint: HoldableEndpoint;
+}
+
+export interface KimiServicesOptions {
+  readonly accessToken?: string;
+}
+
+export interface KimiServices {
+  readonly fetch: typeof fetch;
+  readonly origin: string;
+  readonly baseUrl: string;
+  listen(): Promise<string>;
+  title(...replies: readonly TitleReply[]): void;
+  uploadMethod(method: string): void;
+  clientConfig(name: string, reply: unknown): void;
+  resourceConfig(name: string, reply: unknown): void;
+  pluginMarketplace(reply: unknown): void;
+  pluginArchive(name: string, bytes: Uint8Array, options?: PluginArchiveOptions): PublishedPluginArchive;
+  holdNext(endpoint: HoldableEndpoint): ServiceHold;
+  feedback(): readonly FeedbackRecord[];
+  requests(endpoint?: KimiEndpoint): readonly ServiceRequest[];
+  problems(): readonly string[];
+  verify(): void;
+  reset(): Promise<void>;
+  close(): Promise<void>;
+}
+
+export function serviceError(status: number, message = `testkit Kimi service error ${String(status)}`): ServiceFailure {
+  return { kind: 'failure', status, message };
+}
+
+export function createKimiServices(options: KimiServicesOptions = {}): KimiServices {
+  return new KimiServicesImpl(options);
+}
+
+export async function startKimiServices(options: KimiServicesOptions = {}): Promise<KimiServices> {
+  const services = createKimiServices(options);
+  await services.listen();
+  return services;
+}
+
+interface HoldState {
+  readonly endpoint: HoldableEndpoint;
+  readonly gate: HoldGate<ServiceRequest>;
+}
+
+interface MutableUpload {
+  readonly id: number;
+  readonly feedbackId: number;
+  readonly method: string;
+  readonly request: Record<string, unknown>;
+  bytes?: Uint8Array;
+  completion?: Record<string, unknown>;
+}
+
+interface ScriptedConfig {
+  readonly endpoint: ConfigEndpoint;
+  readonly name: string;
+  readonly reply: unknown;
+  requested: number;
+}
+
+interface ScriptedMarketplace {
+  readonly reply: unknown;
+  requested: number;
+}
+
+interface HostedArchive {
+  readonly name: string;
+  readonly bytes: Uint8Array;
+  readonly requireToken: boolean;
+  downloaded: number;
+}
+
+interface MutableFeedback {
+  readonly id: number;
+  readonly body: Record<string, unknown>;
+  readonly updates: Record<string, unknown>[];
+}
+
+class KimiServicesImpl implements KimiServices {
+  readonly fetch: typeof fetch;
+  private endpoint: HttpEndpoint | undefined;
+  private readonly log = new RequestLog<KimiEndpoint, ServiceRequest>();
+  private readonly titles: TitleReply[] = [];
+  private readonly holds: HoldState[] = [];
+  private readonly feedbacks: MutableFeedback[] = [];
+  private readonly uploads: MutableUpload[] = [];
+  private readonly configs: ScriptedConfig[] = [];
+  private readonly marketplaces: ScriptedMarketplace[] = [];
+  private readonly archives = new Map<string, HostedArchive>();
+  private readonly heldRequests = new Set<Promise<void>>();
+  private nextUploadMethod = 'PUT';
+  private issuedFeedbacks = 0;
+  private issuedUploads = 0;
+
+  constructor(private readonly options: KimiServicesOptions) {
+    this.fetch = createFetchTransport((incoming, sink) => this.handle(incoming, sink));
+  }
+
+  get origin(): string {
+    return this.endpoint?.origin ?? VIRTUAL_ORIGIN;
+  }
+
+  get baseUrl(): string {
+    return `${this.origin}/coding/v1`;
+  }
+
+  async listen(): Promise<string> {
+    this.endpoint ??= await serveHttp((incoming, sink) => this.handle(incoming, sink));
+    return this.baseUrl;
+  }
+
+  title(...replies: readonly TitleReply[]): void {
+    this.titles.push(...replies);
+  }
+
+  uploadMethod(method: string): void {
+    this.nextUploadMethod = method;
+  }
+
+  clientConfig(name: string, reply: unknown): void {
+    this.configs.push({ endpoint: 'client-configs', name, reply, requested: 0 });
+  }
+
+  resourceConfig(name: string, reply: unknown): void {
+    this.configs.push({ endpoint: 'resource-configs', name, reply, requested: 0 });
+  }
+
+  pluginMarketplace(reply: unknown): void {
+    this.marketplaces.push({ reply, requested: 0 });
+  }
+
+  pluginArchive(name: string, bytes: Uint8Array, options: PluginArchiveOptions = {}): PublishedPluginArchive {
+    if (name.length === 0 || name.includes('/') || name.includes('\\')) {
+      throw new TestkitError(`pluginArchive() takes a plain file name, got ${JSON.stringify(name)}`);
+    }
+    const path = `${PLUGIN_ARCHIVE_PREFIX}${encodeURIComponent(name)}`;
+    this.archives.set(path, { name, bytes, requireToken: options.requireToken === true, downloaded: 0 });
+    return { url: `${this.origin}${path}`, sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length };
+  }
+
+  holdNext(endpoint: HoldableEndpoint): ServiceHold {
+    const gate = new HoldGate<ServiceRequest>();
+    this.holds.push({ endpoint, gate });
+    const handle = gate.handle();
+    return {
+      endpoint,
+      get isReached() {
+        return handle.isReached;
+      },
+      reached: () => handle.reached(),
+      release: () => handle.release(),
+      settled: () => handle.settled(),
+    };
+  }
+
+  feedback(): readonly FeedbackRecord[] {
+    return this.feedbacks.map((feedback) => ({
+      id: feedback.id,
+      body: feedback.body,
+      updates: [...feedback.updates],
+      uploads: this.uploads
+        .filter((upload) => upload.feedbackId === feedback.id)
+        .map((upload) => ({ id: upload.id, method: upload.method, request: upload.request, bytes: upload.bytes, completion: upload.completion })),
+    }));
+  }
+
+  requests(endpoint?: KimiEndpoint): readonly ServiceRequest[] {
+    return this.log.requests(endpoint);
+  }
+
+  problems(): readonly string[] {
+    return this.log.problems();
+  }
+
+  verify(): void {
+    const problems = [...unusedReplies(this.titles.length, 'title')];
+    for (const config of this.configs) {
+      if (config.requested === 0) problems.push(`the scripted ${config.endpoint} reply for ${JSON.stringify(config.name)} was never requested`);
+    }
+    for (const marketplace of this.marketplaces) {
+      if (marketplace.requested === 0) problems.push('a scripted plugin marketplace catalog was never requested');
+    }
+    for (const archive of this.archives.values()) {
+      if (archive.downloaded === 0) problems.push(`the plugin archive ${JSON.stringify(archive.name)} was never downloaded`);
+    }
+    for (const state of this.holds) {
+      const request = state.gate.value;
+      if (request === undefined) problems.push(`a hold on the next ${state.endpoint} request was never reached`);
+      else if (state.gate.pending) problems.push(`a hold on ${state.endpoint} request #${String(request.index)} was reached but never released`);
+    }
+    this.log.verify('The fake Kimi services', problems);
+  }
+
+  async reset(): Promise<void> {
+    for (const state of this.holds) state.gate.release();
+    await Promise.all(this.heldRequests);
+    this.log.clear();
+    this.titles.length = 0;
+    this.holds.length = 0;
+    this.feedbacks.length = 0;
+    this.uploads.length = 0;
+    this.configs.length = 0;
+    this.marketplaces.length = 0;
+    this.archives.clear();
+    this.nextUploadMethod = 'PUT';
+  }
+
+  async close(): Promise<void> {
+    for (const state of this.holds) state.gate.release();
+    await this.endpoint?.close();
+  }
+
+  private async handle(incoming: IncomingRequest, sink: PlaybackSink): Promise<void> {
+    const path = incoming.path.split('?')[0] ?? incoming.path;
+    const request = this.record(incoming, path);
+    const hold = this.holds.find((state) => state.endpoint === request.endpoint && state.gate.value === undefined);
+    const answer = this.answer(request, path);
+    if (hold === undefined) {
+      answer(sink);
+      return;
+    }
+    hold.gate.reach(request);
+    const answered = hold.gate.waitForRelease(sink.goneSignal).then(() => {
+      if (!sink.gone) answer(sink);
+    });
+    this.heldRequests.add(answered);
+    try {
+      await answered;
+    } finally {
+      this.heldRequests.delete(answered);
+    }
+  }
+
+  private answer(request: ServiceRequest, path: string): (sink: PlaybackSink) => void {
+    if (request.endpoint === 'unknown') {
+      this.log.problem(`unexpected request ${request.method} ${request.path}`);
+      return (sink) => respond(sink, 404, { message: `the fake Kimi services have no endpoint ${request.method} ${path}` });
+    }
+    if (request.endpoint === 'storage') return (sink) => this.store(request, path, sink);
+    if (request.endpoint === 'plugin-archive') return (sink) => this.serveArchive(request, path, sink);
+    if (this.options.accessToken !== undefined && request.authorization !== `Bearer ${this.options.accessToken}`) {
+      this.log.problem(`request #${String(request.index)} to ${path} used the wrong access token`);
+      return (sink) => respond(sink, 401, { message: 'invalid access token' });
+    }
+    const body = isRecord(request.json) ? request.json : {};
+    switch (request.endpoint) {
+      case 'title':
+        return this.answerTitle(request, body);
+      case 'feedback':
+        return (sink) => {
+          this.issuedFeedbacks += 1;
+          const feedback = { id: this.issuedFeedbacks, body, updates: [] };
+          this.feedbacks.push(feedback);
+          respond(sink, 200, { feedback_id: feedback.id });
+        };
+      case 'feedback-update':
+        return (sink) => {
+          const feedback = this.ownedFeedback(body, sink);
+          if (feedback === undefined) return;
+          feedback.updates.push(body);
+          respond(sink, 200, {});
+        };
+      case 'upload-url':
+        return (sink) => {
+          const feedback = this.ownedFeedback(body, sink);
+          if (feedback === undefined) return;
+          this.issuedUploads += 1;
+          const upload: MutableUpload = { id: this.issuedUploads, feedbackId: feedback.id, method: this.nextUploadMethod, request: body };
+          this.uploads.push(upload);
+          respond(sink, 200, {
+            upload: {
+              id: upload.id,
+              parts: [{ part_number: 1, url: `${this.origin}/storage/${String(upload.id)}`, size: body['file_size'], method: upload.method }],
+            },
+          });
+        };
+      case 'upload-complete':
+        return (sink) => this.completeUpload(body, sink);
+      case 'client-configs':
+      case 'resource-configs':
+        return this.answerConfig(request, body);
+      case 'plugin-marketplace':
+        return this.answerMarketplace();
+    }
+  }
+
+  private answerMarketplace(): (sink: PlaybackSink) => void {
+    const marketplace = this.marketplaces.at(-1);
+    if (marketplace === undefined) return (sink) => respond(sink, 404, { message: 'the fake Kimi services publish no plugin marketplace catalog' });
+    marketplace.requested += 1;
+    const reply = marketplace.reply;
+    return isServiceFailure(reply)
+      ? (sink) => respond(sink, reply.status, { message: reply.message })
+      : (sink) => respond(sink, 200, reply);
+  }
+
+  private serveArchive(request: ServiceRequest, path: string, sink: PlaybackSink): void {
+    const archive = this.archives.get(path);
+    if (archive === undefined) {
+      this.log.problem(`plugin archive request ${request.method} ${path} names no archive the test published`);
+      respond(sink, 404, { message: 'unknown plugin archive' });
+      return;
+    }
+    const expected = this.options.accessToken === undefined ? undefined : `Bearer ${this.options.accessToken}`;
+    if (request.authorization !== undefined && expected !== undefined && request.authorization !== expected) {
+      this.log.problem(`request #${String(request.index)} to ${path} used the wrong access token`);
+      respond(sink, 401, { message: 'invalid access token' });
+      return;
+    }
+    if (archive.requireToken && request.authorization === undefined) {
+      respond(sink, 401, { message: 'sign in to download this plugin' });
+      return;
+    }
+    archive.downloaded += 1;
+    sink.head(200, { 'content-type': 'application/zip', 'content-length': String(archive.bytes.length) });
+    sink.write(archive.bytes);
+    sink.end();
+  }
+
+  private answerConfig(request: ServiceRequest, body: Record<string, unknown>): (sink: PlaybackSink) => void {
+    const name = body['name'];
+    if (typeof name !== 'string') {
+      this.log.problem(`request #${String(request.index)} to ${request.endpoint} did not name a config`);
+      return (sink) => respond(sink, 400, { message: 'expected a config name' });
+    }
+    const config = this.configs.findLast((candidate) => candidate.endpoint === request.endpoint && candidate.name === name);
+    if (config === undefined) return (sink) => respond(sink, 404, { message: `no config named ${name}` });
+    config.requested += 1;
+    const reply = config.reply;
+    return isServiceFailure(reply)
+      ? (sink) => respond(sink, reply.status, { message: reply.message })
+      : (sink) => respond(sink, 200, { name, config: reply });
+  }
+
+  private answerTitle(request: ServiceRequest, body: Record<string, unknown>): (sink: PlaybackSink) => void {
+    const params = isRecord(body['params']) ? body['params'] : {};
+    if (body['method'] !== 'chat_title' || typeof params['chat_content'] !== 'string') {
+      this.log.problem(`request #${String(request.index)} to the tools endpoint is not a chat_title call with chat_content`);
+      return (sink) => respond(sink, 400, { message: 'expected method chat_title with params.chat_content' });
+    }
+    const reply = this.titles.shift();
+    if (reply === undefined) {
+      this.log.problem(`request #${String(request.index)} asked for a session title, but no title was scripted`);
+      return (sink) => respond(sink, 500, { message: 'no scripted title' });
+    }
+    return typeof reply === 'string'
+      ? (sink) => respond(sink, 200, { title: reply })
+      : (sink) => respond(sink, reply.status, { message: reply.message });
+  }
+
+  private completeUpload(body: Record<string, unknown>, sink: PlaybackSink): void {
+    const upload = this.uploads.find((candidate) => candidate.id === body['upload_id']);
+    if (upload === undefined) {
+      this.log.problem(`upload_complete names upload ${String(body['upload_id'])}, which no upload_url request created`);
+      respond(sink, 409, { message: 'unknown upload' });
+      return;
+    }
+    const etags = Array.isArray(body['parts']) ? body['parts'].map((part: unknown) => (isRecord(part) ? part['etag'] : undefined)) : [];
+    if (upload.bytes === undefined) this.log.problem(`upload ${String(upload.id)} was completed before its bytes reached storage`);
+    else if (etags.length !== 1 || etags[0] !== etagOf(upload)) this.log.problem(`upload_complete for upload ${String(upload.id)} sent etags ${JSON.stringify(etags)}, expected [${JSON.stringify(etagOf(upload))}]`);
+    upload.completion = body;
+    respond(sink, 200, {});
+  }
+
+  private store(request: ServiceRequest, path: string, sink: PlaybackSink): void {
+    const upload = this.uploads.find((candidate) => `/storage/${String(candidate.id)}` === path);
+    if (upload === undefined) {
+      this.log.problem(`storage request ${request.method} ${path} does not match an upload URL`);
+      respond(sink, 404, { message: 'unknown upload' });
+      return;
+    }
+    if (request.authorization !== undefined) {
+      this.log.problem(`storage request for upload ${String(upload.id)} carried an Authorization header; signed URLs take none`);
+      respond(sink, 403, { message: 'signed URLs take no Authorization header' });
+      return;
+    }
+    if (request.method !== upload.method) {
+      this.log.problem(`storage request for upload ${String(upload.id)} used ${request.method}, but the upload URL was signed for ${upload.method}`);
+      respond(sink, 405, { message: `expected ${upload.method}` });
+      return;
+    }
+    upload.bytes = request.bytes;
+    sink.head(200, { etag: etagOf(upload) });
+    sink.end();
+  }
+
+  private ownedFeedback(body: Record<string, unknown>, sink: PlaybackSink): MutableFeedback | undefined {
+    const feedback = this.feedbacks.find((candidate) => candidate.id === Number(body['feedback_id']));
+    if (feedback === undefined) respond(sink, 409, { message: 'not owned or expired' });
+    return feedback;
+  }
+
+  private record(incoming: IncomingRequest, path: string): ServiceRequest {
+    let json: unknown;
+    try {
+      json = incoming.body === '' ? undefined : JSON.parse(incoming.body);
+    } catch {
+      json = undefined;
+    }
+    const authorization = incoming.headers['authorization'];
+    const request: ServiceRequest = {
+      index: this.log.size,
+      endpoint: this.endpointOf(incoming.method, path),
+      method: incoming.method,
+      path: incoming.path,
+      headers: incoming.headers,
+      ...(authorization === undefined ? {} : { authorization }),
+      body: incoming.body,
+      bytes: incoming.bytes,
+      json,
+    };
+    this.log.add(request);
+    return request;
+  }
+
+  private endpointOf(method: string, path: string): KimiEndpoint {
+    if (/\/storage\/\d+$/.test(path)) return 'storage';
+    if (method === 'GET' && path.startsWith(PLUGIN_ARCHIVE_PREFIX)) return 'plugin-archive';
+    if (method === 'GET' && path.endsWith('/plugins/marketplace')) return 'plugin-marketplace';
+    if (method !== 'POST') return 'unknown';
+    if (path.endsWith('/tools')) return 'title';
+    if (path.endsWith('/feedback')) return 'feedback';
+    if (path.endsWith('/feedback/update')) return 'feedback-update';
+    if (path.endsWith('/feedback/upload_url')) return 'upload-url';
+    if (path.endsWith('/feedback/upload_complete')) return 'upload-complete';
+    if (path.endsWith('/client_configs')) return 'client-configs';
+    if (path.endsWith('/resource_configs')) return 'resource-configs';
+    return 'unknown';
+  }
+}
+
+function etagOf(upload: MutableUpload): string {
+  return `"testkit-etag-${String(upload.id)}"`;
+}
+
+
+export function respond(sink: PlaybackSink, status: number, body: unknown): void {
+  sink.head(status, { 'content-type': 'application/json' });
+  sink.write(JSON.stringify(body));
+  sink.end();
+}
+
+export function isServiceFailure(value: unknown): value is ServiceFailure {
+  return isRecord(value) && value['kind'] === 'failure' && typeof value['status'] === 'number' && typeof value['message'] === 'string';
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}

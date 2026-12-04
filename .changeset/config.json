@@ -1,0 +1,31 @@
+{
+  "changelog": [
+    "@changesets/changelog-github",
+    {
+      "repo": "MoonshotAI/kimi-code"
+    }
+  ],
+  "commit": false,
+  "fixed": [],
+  "linked": [],
+  "access": "public",
+  "baseBranch": "main",
+  "updateInternalDependencies": "patch",
+  "ignore": [
+    "@moonshot-ai/vis",
+    "@moonshot-ai/vis-server",
+    "@moonshot-ai/vis-web",
+    "@moonshot-ai/vite-preset",
+    "@moonshot-ai/app-core",
+    "@moonshot-ai/app-i18n",
+    "@moonshot-ai/app-markdown",
+    "@moonshot-ai/app-ui",
+    "@moonshot-ai/app-client",
+    "@moonshot-ai/app-components",
+    "@moonshot-ai/app-composer"
+  ],
+  "snapshot": {
+    "useCalculatedVersion": true,
+    "prereleaseTemplate": "{tag}-{commit}"
+  }
+}

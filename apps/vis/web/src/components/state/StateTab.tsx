@@ -1,0 +1,215 @@
+import { useMemo } from 'react';
+
+import type { ImportInfo } from '../../types';
+import { formatAbsoluteTime, formatRelativeTime, parseTimestamp } from '../../util/time';
+import { CopyButton } from '../shared/CopyButton';
+import { JsonViewer } from '../shared/JsonViewer';
+import { Pill } from '../shared/Pill';
+
+interface StateTabProps {
+  state: unknown;
+  importMeta?: ImportInfo | null;
+}
+
+interface StateJsonShape {
+  title?: string;
+  isCustomTitle?: boolean;
+  lastPrompt?: string;
+  forkedFrom?: string;
+  createdAt?: string | number;
+  updatedAt?: string | number;
+  agents?: Record<string, unknown>;
+  custom?: Record<string, unknown> & { imported_from_kimi_cli?: boolean };
+}
+
+export function StateTab({ state, importMeta }: StateTabProps) {
+  const s = useMemo<StateJsonShape>(() => {
+    return (state ?? {}) as StateJsonShape;
+  }, [state]);
+
+  const createdMs = parseTimestamp(s.createdAt);
+  const updatedMs = parseTimestamp(s.updatedAt);
+  const agentIds = s.agents !== undefined ? Object.keys(s.agents) : [];
+  const importedFromKimiCli = s.custom?.imported_from_kimi_cli === true;
+
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto p-4">
+      {importMeta ? <ManifestCard meta={importMeta} /> : null}
+
+      <div className="flex items-center justify-between">
+        <div className="font-mono text-[11px] uppercase tracking-[0.12em] text-fg-3">
+          state.json
+        </div>
+        <CopyButton value={JSON.stringify(s, null, 2)} label="copy json" />
+      </div>
+
+      {importedFromKimiCli ? (
+        <div className="mt-3 border border-[var(--color-sev-warning)] bg-[color-mix(in_oklab,var(--color-sev-warning)_10%,transparent)] px-3 py-2 font-mono text-[11px] text-[var(--color-sev-warning)]">
+          warning · this session is marked
+          <code className="mx-1 px-1 bg-surface-0">imported_from_kimi_cli</code>
+          and would normally be filtered out of the list.
+        </div>
+      ) : null}
+
+      <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2">
+        <Card label="title">
+          {s.title !== undefined && s.title !== '' ? (
+            <span className="font-mono text-[12px] text-fg-0">"{s.title}"</span>
+          ) : (
+            <span className="font-mono text-[12px] text-fg-3">(none)</span>
+          )}
+          {s.isCustomTitle === true ? (
+            <Pill tone="config" variant="outline">
+              custom
+            </Pill>
+          ) : null}
+        </Card>
+
+        <Card label="forkedFrom">
+          {s.forkedFrom !== undefined && s.forkedFrom !== '' ? (
+            <span className="font-mono text-[12px] text-fg-0 break-all">
+              {s.forkedFrom}
+            </span>
+          ) : (
+            <span className="font-mono text-[12px] text-fg-3">(none)</span>
+          )}
+        </Card>
+
+        <Card label="createdAt">
+          <TsValue ms={createdMs} raw={s.createdAt} />
+        </Card>
+
+        <Card label="updatedAt">
+          <TsValue ms={updatedMs} raw={s.updatedAt} />
+        </Card>
+
+        <Card label="lastPrompt">
+          {s.lastPrompt !== undefined && s.lastPrompt !== '' ? (
+            <span
+              className="font-mono text-[12px] text-fg-0 line-clamp-3"
+              title={s.lastPrompt}
+            >
+              {s.lastPrompt}
+            </span>
+          ) : (
+            <span className="font-mono text-[12px] text-fg-3">(none)</span>
+          )}
+        </Card>
+
+        <Card label={`agents (${agentIds.length})`}>
+          {agentIds.length === 0 ? (
+            <span className="font-mono text-[12px] text-fg-3">(none)</span>
+          ) : (
+            <span className="flex flex-wrap items-center gap-1">
+              {agentIds.map((id) => (
+                <span
+                  key={id}
+                  className="border border-border bg-surface-1 px-1.5 py-0.5 font-mono text-[11px] text-fg-1"
+                >
+                  {id}
+                </span>
+              ))}
+            </span>
+          )}
+        </Card>
+      </div>
+
+      <section className="mt-6">
+        <h3 className="font-mono text-[11px] uppercase tracking-[0.12em] text-fg-3">
+          custom
+        </h3>
+        <div className="mt-2 border border-border bg-surface-0 p-3">
+          {s.custom === undefined || Object.keys(s.custom).length === 0 ? (
+            <span className="font-mono text-[11px] text-fg-3">(empty)</span>
+          ) : (
+            <JsonViewer value={s.custom} defaultOpenDepth={2} />
+          )}
+        </div>
+      </section>
+
+      <section className="mt-6">
+        <h3 className="font-mono text-[11px] uppercase tracking-[0.12em] text-fg-3">
+          raw state.json
+        </h3>
+        <div className="mt-2 border border-border bg-surface-0 p-3">
+          <JsonViewer value={s} defaultOpenDepth={2} />
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function Card({ label, children }: { label: string; children: import('react').ReactNode }) {
+  return (
+    <div className="border border-border bg-surface-0 px-3 py-2">
+      <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-fg-3">
+        {label}
+      </div>
+      <div className="mt-1 flex flex-wrap items-center gap-2">{children}</div>
+    </div>
+  );
+}
+
+function ManifestCard({ meta }: { meta: ImportInfo }) {
+  const m = meta.manifest;
+  const candidates: [string, string | undefined][] = [
+    ['original session', m?.sessionId],
+    ['kimi-code version', m?.kimiCodeVersion],
+    ['wire protocol', m?.wireProtocolVersion],
+    ['os', m?.os],
+    ['node', m?.nodejsVersion],
+    ['install source', m?.installSource],
+    ['workspace', m?.workspaceDir],
+    ['exported at', m?.exportedAt ? `${formatAbsoluteTime(Date.parse(m.exportedAt))} (${formatRelativeTime(Date.parse(m.exportedAt))})` : undefined],
+    ['first activity', m?.sessionFirstActivity ? formatAbsoluteTime(Date.parse(m.sessionFirstActivity)) : undefined],
+    ['last activity', m?.sessionLastActivity ? formatAbsoluteTime(Date.parse(m.sessionLastActivity)) : undefined],
+    ['imported at', `${formatAbsoluteTime(Date.parse(meta.importedAt))} (${formatRelativeTime(Date.parse(meta.importedAt))})`],
+    ['original file', meta.originalName ?? undefined],
+  ];
+  const rows = candidates
+    .filter((r): r is [string, string] => typeof r[1] === 'string' && r[1].length > 0)
+    .map(([label, value]) => ({ label, value }));
+
+  return (
+    <section className="mb-5 border border-[var(--color-cat-subagent)] bg-[color-mix(in_oklab,var(--color-cat-subagent)_8%,transparent)] p-3">
+      <div className="flex items-center gap-2">
+        <Pill tone="subagent" variant="outline">imported bundle</Pill>
+        <span className="font-mono text-[11px] uppercase tracking-[0.12em] text-fg-3">manifest</span>
+        <span className="ml-auto"><CopyButton value={JSON.stringify(meta, null, 2)} label="copy manifest" /></span>
+      </div>
+      <div className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 md:grid-cols-2">
+        {rows.map((r) => (
+          <div key={r.label} className="flex items-baseline gap-2 font-mono text-[11px]">
+            <span className="w-32 shrink-0 text-[10px] uppercase tracking-[0.1em] text-fg-3">{r.label}</span>
+            <span className="min-w-0 break-all text-fg-1">{r.value}</span>
+          </div>
+        ))}
+      </div>
+      {m === null ? (
+        <div className="mt-2 font-mono text-[11px] text-[var(--color-sev-warning)]">
+          manifest.json was missing or unreadable in this bundle
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function TsValue({ ms, raw }: { ms: number | null; raw: string | number | undefined }) {
+  if (ms === null) {
+    return raw !== undefined && raw !== '' ? (
+      <span className="font-mono text-[12px] text-fg-3 break-all">{raw}</span>
+    ) : (
+      <span className="font-mono text-[12px] text-fg-3">(none)</span>
+    );
+  }
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      <span className="font-mono text-[12px] text-fg-0 tabular">
+        {formatAbsoluteTime(ms)}
+      </span>
+      <span className="font-mono text-[11px] text-fg-3">
+        ({formatRelativeTime(ms)})
+      </span>
+    </span>
+  );
+}

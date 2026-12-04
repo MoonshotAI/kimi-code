@@ -1,0 +1,55 @@
+import type { ServiceRegistration } from '#/_base/di/test';
+import {
+  IBootstrapService,
+  resolveHostArgs,
+  type HostArgsInput,
+  type PersistenceScopeName,
+} from '#/app/bootstrap/bootstrap';
+
+export const stubClientIdentity = {
+  productName: 'test-product',
+  version: '0.0.0-test',
+  platform: 'test_platform',
+} as const;
+
+export function stubBootstrap(
+  homeDir = '/tmp/kimi-home',
+  env: NodeJS.ProcessEnv = {},
+  args: HostArgsInput = {},
+  osHomeDir = '/nonexistent',
+): IBootstrapService {
+  const scopes: Record<PersistenceScopeName, string> = {
+    config: '',
+    sessions: 'sessions',
+    blobs: 'blobs',
+    store: 'store',
+    logs: 'logs',
+    cache: 'cache',
+    credentials: 'credentials',
+  };
+  return {
+    _serviceBrand: undefined,
+    platform: 'linux',
+    arch: 'x64',
+    cwd: '/tmp',
+    osHomeDir,
+    homeDir,
+    configPath: `${homeDir}/config.toml`,
+    configKey: 'config.toml',
+    clientIdentity: stubClientIdentity,
+    args: resolveHostArgs(args),
+    clientKind: args.clientKind,
+    sessionsDir: `${homeDir}/sessions`,
+    blobsDir: `${homeDir}/blobs`,
+    storeDir: `${homeDir}/store`,
+    cacheDir: `${homeDir}/cache`,
+    logsDir: `${homeDir}/logs`,
+    getEnv: (name) => env[name],
+    scope: (name) => scopes[name],
+  };
+}
+
+export function registerBootstrapServices(reg: ServiceRegistration): void {
+  const homeDir = `/tmp/kimi-code-agent-core-v2-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  reg.defineInstance(IBootstrapService, stubBootstrap(homeDir));
+}

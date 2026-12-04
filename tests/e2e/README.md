@@ -1,0 +1,61 @@
+# 新 E2E
+
+一端是模拟的用户输入，另一端是真实的产品进程，中间只有 testkit 的假模型是假的。同一个场景在 TUI、Web、Desktop、ACP 四个面上各跑一遍，每个场景查三样：模型收到了什么、界面显示了什么、磁盘变成了什么样。
+
+这份 README 给人看：这些场景保障什么、从哪来、红了能不能改。写场景、写驱动的规则在 [`AGENTS.md`](AGENTS.md)，怎么跑也在那里。
+
+## 怎么读一个场景
+
+- **标题就是行为。** `scenario()` 的第一个参数用英文写一个用户行为，文件名是它的缩写。
+- **本体里的断言只是一部分。** 收尾时还有几项每个场景都查、不写在本体里的检查：工作区快照（没声明的磁盘改动算失败）、`model.verify()`（剧本用完、没有多出的请求）、缓存账本（请求要延续前一个，见 [`scenarios/cache/README.md`](scenarios/cache/README.md)）、产品空闲且能正常退出、除了假模型不连别的地址。驱动的动作本身也带检查，例如 Desktop 和 Web 的 `steer()` 会查输入框附近的像素间距（见 [`scenarios/layout/README.md`](scenarios/layout/README.md)）。
+- **哪些面不跑写在代码里。** `except`、`onlyOn`、`exceptVariants`、`exceptPlatforms` 都带理由，README 只在理由属于「现状」时提一句。
+
+## 三类断言：什么时候能改
+
+每个目录的 README 在「改动须知」一列里，把不显而易见的断言归到这三类：
+
+| 类 | 是什么 | 能不能改 |
+|---|---|---|
+| 契约 | 来自修过的 bug、负责人的决定、已发布的行为，或者发给模型的文字（工具结果、提醒的原文就是提示词） | 改了就是改产品行为。PR 里写明为什么改、谁同意的，由 CODEOWNERS 确认；不能为了让自己的改动通过而改 |
+| 现状 | 产品目前的做法或已登记的缺口，例如 `except` 理由以 `Product gap` 开头的、某个面暂时没有的功能、界面上的措辞和间距 | 产品有意改变这项行为时，在同一个 PR 里同步改断言，并写进 PR 的行为变化表 |
+| 造景 | 只为把场景造出来的取值：重试次数上限、退避秒数、文件内容、示例文案 | 随便改，只要场景仍然在测同一件事 |
+
+一条断言没写在「改动须知」里，就按契约对待。拿不准时先问，不要先改。
+
+## 场景从哪来
+
+「来源」一列写加入这个场景的 PR，分三种：
+
+- **修 bug 时加的回归场景**：写「修 bug #xxxx」，括号里是当时的问题。这类断言一般是契约，红了先当产品回归查。
+- **守过去的严重 bug**：写「守 #xxxx」，是事后专门补的，防止那个 bug 复发。
+- **迁移和铺底**：从旧 Desktop E2E 迁来的（#5623、#5423）、第一期铺的基础场景（#5304、#5327、#5373 等），以及 prompt 缓存专题（见 `scenarios/cache/`）。
+
+## 目录
+
+| 目录 | 保障什么 |
+|---|---|
+| [`agents/`](scenarios/agents/README.md) | 后台子 agent 并行、等审批、各自交回结果 |
+| [`approval/`](scenarios/approval/README.md) | 审批前看得到要做什么，批准、拒绝、停止的结果和用户选的一样，权限模式生效且保留 |
+| [`cache/`](scenarios/cache/README.md) | 用户操作之后，请求仍然延续 prompt 缓存前缀 |
+| [`config/`](scenarios/config/README.md) | 用户配置在四个面上都生效，写错时不挡会话、看得到哪里错 |
+| [`conversation/`](scenarios/conversation/README.md) | 重启、压缩、撤销之后对话接得上，模型收到的上下文对 |
+| [`errors/`](scenarios/errors/README.md) | 模型服务出错时重试或明确失败，失败后能接着用 |
+| [`files/`](scenarios/files/README.md) | 读写文件的内容进了请求、落到了磁盘，卡片重启后还在 |
+| [`layout/`](scenarios/layout/README.md) | 窄窗口里内容不丢、不重复 |
+| [`model/`](scenarios/model/README.md) | 切换的模型和思考强度进了请求 |
+| [`question/`](scenarios/question/README.md) | 模型提问时用户的回答原样交给模型 |
+| [`sessions/`](scenarios/sessions/README.md) | 对一个会话的操作不影响其他会话 |
+| [`shell/`](scenarios/shell/README.md) | 命令只跑一次、输出和退出码交给模型，后台命令跑完会报告 |
+| [`sidebar/`](scenarios/sidebar/README.md) | 侧栏整理换了 Web 地址也还在 |
+| [`terminal/`](scenarios/terminal/README.md) | TUI 退出后用户的终端正常 |
+| [`turn/`](scenarios/turn/README.md) | 回合进行中的停止、排队、插话，以及产品自己开的回合 |
+| [`workspace/`](scenarios/workspace/README.md) | 信任文件夹之后才读它的项目指令 |
+
+`self-test/`（驱动自测）、`surfaces/`（各个面的驱动）、`support/` 是基建，不写 README，规则见 [`AGENTS.md`](AGENTS.md)。
+
+## 维护
+
+- 新增、删除场景，或者改了它的断言、来源、排除的面，在同一个改动里更新所在目录的 README：用例表的第一列是去掉 `.spec.ts` 的文件名。
+- 新开业务目录时建一份 README，并在上面的目录表里加一行。
+- 「来源」只写 GitHub 上的 PR 或 issue 编号。
+- `pnpm lint` 里的 `scripts/checks/e2e-readme.mjs` 守住结构：每个场景目录都有 README，用例表和场景文件一一对应，每行都有来源编号，上面的目录表链接了每个目录。说明写得对不对，靠评审。

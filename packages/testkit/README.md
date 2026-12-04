@@ -1,0 +1,261 @@
+# @moonshot-ai/testkit
+
+Shared test infrastructure for this repository: a protocol-level fake model, fake Kimi managed services, a driver for the Kimi Agent Protocol (KAP), and the fixtures around them. The package depends on no `@moonshot-ai/*` package, so the tests of any package can use it. Code that needs a product package, such as the server, is passed in by the caller.
+
+| Import | What it provides |
+|---|---|
+| `@moonshot-ai/testkit/model` | the fake model, the step DSL, tool-call builders, and the provider config that points the product at the fake model |
+| `@moonshot-ai/testkit/services` | fake Kimi managed services: session titles, feedback with signed uploads, client configs and the plugin marketplace with its archives, scripted and recorded like the fake model; a fake HTTP CONNECT proxy and a fake models.dev-format model catalog |
+| `@moonshot-ai/testkit/kap` | `startKap`: an in-process KAP server backed by the fake model; `KapProcess`: the CLI's `web --json` server in a child process; `KapClient`: the session operations both of them share, with REST and WebSocket clients and a turn reducer |
+| `@moonshot-ai/testkit/fixtures` | temporary homes, a `config.toml` writer, git repositories with a linked worktree, environment isolation, the network guard, child processes that stay offline, the CLI command and environment, repository paths, directory snapshots, waits, timeouts, media samples, normalizers, zip archives, and fake MCP servers over stdio, streamable HTTP and SSE |
+| `@moonshot-ai/testkit/contract` | a field-per-line summary of OpenAPI and AsyncAPI documents, a check that lists contract changes as breaking, non-breaking or unclassified, and a digest that ignores wording, for pinning an API level |
+| `@moonshot-ai/testkit/vitest` | fixture definitions for `test.extend` and the network guard hooks |
+| `@moonshot-ai/testkit/vitest/preset` | `useIsolatedTestProcess` and `useNetworkGuard` alone, for setup files: every test file runs its setup, so this entry leaves out the KAP harness and the fake model |
+
+## Writing a test
+
+This is a private workspace package. When adopting it in another package, add `"@moonshot-ai/testkit": "workspace:^"` to that package's `devDependencies` and run `pnpm install` at the repository root. Choose a guide by what the test needs to observe.
+
+| What you want to test | Guide |
+|---|---|
+| What a provider client sends and how it parses the reply | [假模型与 SDK 测试](docs/model.md) |
+| How the product uses the session title or feedback service, or installs from the plugin marketplace | [The fake Kimi services](#the-fake-kimi-services) |
+| What the product sends through `HTTP_PROXY` or `HTTPS_PROXY` | [The fake HTTP proxy](#the-fake-http-proxy) |
+| How the product reads models.dev or a custom model registry | [The fake model catalog](#the-fake-model-catalog) |
+| What a KAP client sees during tool use, approval, cancellation or restart | [编写 KAP 场景测试](docs/kap-scenarios.md) |
+| Code that reads configuration, uses a workspace or produces snapshots | [夹具、隔离与快照](docs/fixtures.md) |
+| A Playwright test that drives Kimi Code Desktop against a scripted provider | [在桌面端接入假模型](docs/model.md#在桌面端接入假模型) |
+
+To try the tool-call example or run both suites, use these commands from the repository root.
+
+```sh
+pnpm exec vitest run --reporter=agent tests/scenarios/conversation.test.ts -t 'runs a tool call'
+pnpm exec vitest run --reporter=agent packages/testkit tests/scenarios
+```
+
+## A scenario test
+
+```ts
+import { createServerLogger, startServer, type RunningServer } from '@moonshot-ai/kap-server';
+import { bash, say } from '@moonshot-ai/testkit/model';
+import { kapFixtures, type KapFixtures } from '@moonshot-ai/testkit/vitest';
+import { test as base, expect } from 'vitest';
+
+const test = base.extend<KapFixtures<RunningServer>>(kapFixtures({ startServer, createServerLogger, config: { defaultPermissionMode: 'yolo' } }));
+
+test('runs a tool and answers', async ({ kap, model }) => {
+  model.script(bash('echo hi'), say('done'));
+  const session = await kap.createSession();
+
+  await kap.prompt(session.id, 'run it');
+  await kap.waitIdle(session.id);
+
+  expect(model.request(1).view.messages.at(-1)).toMatchObject({ role: 'tool', text: 'hi\n' });
+});
+```
+
+Define `test` in the test file itself with `base.extend(...)`. The repository's `vitest/no-standalone-expect` lint rule recognizes only `extend` chains of vitest's own `test` in the same file, so a `test` imported from a helper module fails lint.
+
+The `model` fixture calls `model.verify()` after the test and prints a request summary on failure. The `kap` fixture runs verification before shutdown so an unreleased hold stays visible. It then stops the server and removes the temporary home. A fixture that owns another driver of the model, such as the engine harness's `testkitAgentFixtures()`, calls `verifyModelOnce(model)` before tearing that driver down; the `model` fixture then skips its own verification.
+
+With `verifyInvariants: true`, the `kap` fixture also calls `verifyKapInvariants(kap)` after a test that passed, then verifies the model again so a request sent while the sessions settle is checked too. It looks at every session the test created with `kap.createSession()` or `kap.fork()` or saw on a WebSocket, and fails the test when:
+
+- the session is not idle, without a pending interaction and with an empty prompt queue, by the deadline (`TIMEOUTS.wait` for the whole check, `timeoutMs` to change it); background work counts;
+- once it is idle, a turn or item of its main agent, of an agent a client subscribed to, or of a subagent a tool call refers to in `agent_refs` is still `running`;
+- a client's frames for an agent it subscribed to, including one whose stream ended when that agent finished, fold into other turns than REST returns; after a paged snapshot (`has_more`), the turns before that page are left out unless they started after it, as after an undo;
+- a client's latest `session` frame disagrees with REST on `activity`, `pending_interaction`, `last_turn_outcome` or `archived`; a frame without `pending_interaction`, like an `archived` frame, counts as `none`;
+- a client got a `session` frame saying nothing is pending while an `interaction` frame it was sent was still pending; that ends once the client stops receiving the session, because it unsubscribed or the last subagent it subscribed to ended, and on an `archived` or `deleted` frame.
+
+Sessions and agents REST no longer knows (HTTP 404 or a `404xx` code), such as a deleted session or a closed side agent, are skipped. `tests/scenarios` turns this on for every scenario.
+
+The fixture then calls `verifyKapSchemas(kap)`. It reads the contract the server under test publishes at `/openapi.json` and `/asyncapi.json` and checks with Ajv every JSON response of an `/api/` route the test or the invariant check requested through `kap.rest`, and every WebSocket frame a client of `kap` received. A response fails when its route, method or HTTP status is not declared or its body does not match the declared schema; a frame fails when its `type` is not a server message or it does not match that message's payload. Frames that are not JSON objects fail too. Each kind of problem is listed once, with how often it happened and the first offending value. The published schemas come from the server's zod schemas, so a check zod expresses as a refinement, such as the ISO date format, is not checked.
+
+Last, the fixture verifies the model and calls `verifyKapRestart(kap, model)`, which checks that every session still answers after a server restart. It takes the sessions the invariant check looked at that REST still knows, that are not archived and that have a turn. It sends each of them one message, restarts the server and sends each of them one more message; the fake model answers these messages with a plain reply, whatever the test scripted. The request before the restart only sets the baseline, so a session the test left right after a rewrite, such as an undo, needs no declaration. The main request after the restart must stay under the same cache key, model and protocol and extend it, so a product that rebuilds a resumed session's request differently, or sends it under a new cache key, fails every scenario that touched such a session, not only the tests that restart. Afterwards the invariant check runs again and the model is verified. The check fails when a message does not end in a completed turn with a main request, and when several sessions send their main requests to the same model over the same protocol under the same cache key or without one, because the ledger could not tell their conversations apart; give each session its own model.
+
+A test whose sessions cannot take another message, for example because it removed the provider from the configuration, calls `kap.skipRestartCheck(reason)`. A test whose product rewrites the request on purpose when a session resumes calls `kap.expectRestartBreak(reason, { at, keepsBefore })`. It takes the options of `model.expectCacheBreak()`, and the check declares the break on the model right after the restart, so it explains only a break in a request sent after the restart. Both need a reason. The check fails when breaks are declared but no session is resumed, and the model check fails when no request after the restart makes a declared break.
+
+Call `verifyKapInvariants(kap)`, `verifyKapSchemas(kap)`, `model.verify()` and `verifyKapRestart(kap, model)` yourself when you start KAP with `startKap()`. A test that calls the `kap` fixture function directly passes its test context with the model: `fixtures.kap({ ...context, model }, run)`.
+
+The network guard allows local TCP connections. It checks both numeric ports and port strings accepted by Node, and passes Unix socket paths and Windows named pipes through to Node. For IPv4, use a valid address in the loopback range (`127.0.0.0/8`). When guards overlap, their `allowHosts` lists combine. Uninstalling one guard removes its list.
+
+Failed KAP tests also print summaries of the most recent 32 WebSocket frames and 32 server log entries. Pass the server package’s `createServerLogger` to collect info-level logs in memory for that test. The scenario suite does this by default. Frames show their type, IDs and error code. Logs show their level, message and request ID. The fixture respects an explicit `serverOptions.logger` or `serverOptions.logLevel` and reports when the diagnostic log stream is unavailable.
+
+## The fake model
+
+`createFakeModel(options)` returns a model that answers like a provider:
+
+- `model.fetch` serves requests in process. `await model.listen()` also serves them on `127.0.0.1` with a random port; then `model.baseUrl` is `http://127.0.0.1:<port>/v1` and `model.origin` has no path.
+- The request path picks the protocol: OpenAI chat completions (`kimi` and `openai` providers), OpenAI Responses (`…/responses`, the `openai_responses` provider and Kimi's Responses protocol), Anthropic messages, or Google GenAI. `GET …/models` lists `options.models`.
+- `fakeModelConfig(model, { type })` produces the provider and model entries for `config.toml`. `startKap` adds them for you. New tests should use the default `kimi` type, because only that type sends the request metadata that routes subagent and compaction requests (see Lanes).
+- `alias` names the configured model, `providerAlias` names its provider (defaults to `alias`), and `modelName` is sent to the provider. For example, the desktop fixture registers `e2e/stub` under provider `e2e` and sends `stub` on the wire.
+
+### Scripts and steps
+
+`model.script(...steps)` queues replies for the main lane. Each request takes the next step. A step can also be an async function `(request, { lane, call, signal }) => step`. Its `AbortSignal` fires when the client cancels the request or the model closes while a reply is pending. Pass it to work the script should cancel. The model records the request as aborted and discards a reply that arrives after cancellation. With `model.fetch`, the signal carries the caller's cancellation reason. Over HTTP it signals the disconnect.
+
+| Step | Reply |
+|---|---|
+| `say(text \| chunks)` | text, one chunk per array entry |
+| `{ ...say('ok'), headers: { 'x-request-id': 'example-request' } }` | response headers on a streamed or JSON reply |
+| `think(text, then?)`, `thinkSigned(text, signature, then?)` | reasoning before the next step. For OpenAI chat completions, signed reasoning includes the signature in `reasoning_details` in both streaming and non-streaming replies |
+| `call(name, args, { text, id, rawArguments, argumentChunks, invalid, extras })` | one tool call. OpenAI and streaming Anthropic can preserve raw argument text. Google and non-streaming Anthropic require a JSON object. `extras` rides on the OpenAI tool call as `extras`; its `thought_signature_b64` becomes a Google `thoughtSignature` |
+| `reply(...)`, `batch(...)` | several parts in one reply; `batch` reads as parallel calls |
+| `interleave(step)` | interleaves argument pieces of parallel calls in an OpenAI stream |
+| `finishWith(reason, step)`, `withUsage(usage, step)` | finish reason and token usage, including cache reads and writes |
+| `withResponseId(id, step)` | the reply's ID: OpenAI and OpenAI Responses `id`, Anthropic message `id`, Google `responseId`. Unscripted replies get `testkit-<requestIndex>` |
+| `paced(ms, step)`, `after(ms, step)` | delay between chunks, or before the reply |
+| `held(name, step, beforeUnit?)` | pauses before a chunk until the test releases it |
+| `httpError(status, options)` | an HTTP error with body, headers, `retry-after`, request and trace ids |
+| `streamError(step, options)`, `disconnect(step, { afterUsage })` | fails or drops the stream after the step's chunks; `afterUsage` sends the usage chunk before the drop |
+| `networkError()`, `rawResponse({ status, headers, chunks })` | a connection reset, or a custom response body built from UTF-8 string chunks |
+
+Tool calls get deterministic ids, `call_<requestIndex>_<callIndex>`; `model.callId(r, c)` returns them.
+
+The model also answers the Kimi files API: `POST …/files` stores the upload and returns a ready file object with ID `file-<uploadIndex>`, and `GET …/files/<id>` returns it again. `model.uploads()` lists each upload's filename, purpose, content types and raw body. After `model.holdUploads()`, uploads stay open until the client gives up, and are then recorded as `aborted`.
+
+When inspecting Google request history, use the IDs in `request.view.messages` to match results to calls. The view preserves explicit wire IDs. Each call with an omitted ID gets its own ID, and results with omitted IDs match pending calls of the same name in order.
+
+A Google user content may open with ordinary parts and carry its function responses after them. The engine builds this when it merges a user message, such as the compaction instruction after a mid-turn tool call, into the tool results it follows, and Gemini accepts that order. The view lists those opening parts as a user message right after the results that follow them, so the sequence check passes. User parts anywhere else in the content, such as between two results, keep their wire position and are still checked.
+
+The tool builders write calls in the wire shape of the engine's tools: `bash`, `read`, `write`, `edit`, `glob`, `grep`, `agent`, `waitFor`, `taskOutput`, `taskStop`, `todoList`, `askUserQuestion`, `exitPlanMode`, `createGoal`, `updateGoal` and `skill`. Their argument types mirror the engine's schemas, and `tests/scenarios/tool-builders.test.ts` checks every argument against the schemas a real engine offers.
+
+### Lanes
+
+Requests are sorted into lanes, and each lane has its own script:
+
+- With the `kimi` provider type, the `X-Msh-Client-Metadata` header gives the role: `main`, `subagent` or `compaction`. `model.lane('subagent').script(...)` scripts a subagent.
+- Other provider types send no metadata: requests with tools go to `main`, requests without tools go to `side`.
+- `model.route(name, match)` and `model.scriptFor(firstUserTextIncludes, ...)` take requests before the built-in lanes.
+
+### Strict by default
+
+An unscripted request on `main`, `subagent` or `compaction` gets HTTP 400, which the engine does not retry, and the test fails. `lane.unscripted('hang')` holds such requests instead, and `lane.unscripted({ reply })` answers them. Unscripted `side` requests get `options.sideReply`, `OK` by default.
+
+`model.verify()` fails the test when any of these happened:
+
+- a lane with the `fail` policy received a request with no scripted step;
+- a step was never used, or a request is still paused at a named hold;
+- a message was empty, two adjacent user messages had the same nonempty text, or a tool result was missing, unknown or out of order;
+- two tool calls used the same ID while the first call was still awaiting a result;
+- a request used the wrong API key or an unknown endpoint;
+- a scripted call names a tool the request did not offer, or its arguments break the offered schema: a missing required argument, an unknown argument, or a top-level type or enum mismatch. Pass `{ invalid: true }` to send such a call on purpose. Calls with unparseable `rawArguments` are not checked;
+- a main or compaction request does not extend the prompt cache prefix of the previous main request, and the test did not declare the break (see Prompt cache).
+
+`checkMessages: false` disables message sequence checks. `checkCalls: false` disables checks on scripted tool calls. `checkPromptCache: false` disables the prompt cache check. These options apply to the whole model.
+
+When the testkit itself cannot answer (a step function or a route matcher throws, or a step asks for a status or header the transport cannot send), the request gets HTTP 400, which the engine does not retry, and `verify()` reports why.
+
+### Prompt cache
+
+The model keeps a ledger that imitates a provider's prefix cache. `model.promptCache()` returns one entry per request with:
+
+- `lane`, and `role`: the built-in lane that the request's metadata or tools point to, even when a custom route took the request. The one difference is a subagent's compaction: it is scripted on the `compaction` lane, but its role is `subagent`, because it compacts the subagent's own history and is not checked against the main agent;
+- `cacheKey`: `prompt_cache_key` for OpenAI chat completions and Responses, `metadata.user_id` for Anthropic, none for Google; and `model`, the model name the request was sent to. Requests without a key carry nothing that tells conversations apart, so all of them to one model count as one conversation: a test that runs several Google sessions gives each its own model;
+- `rejected`: whether the request ended with an HTTP or network error, including a hold that failed before the response headers or reset the connection. The provider caches nothing for such a request, so it is never checked or a baseline. Baselines and breaks are worked out when you read them, so a request that arrived while an earlier one was still waiting for its step is compared as if that earlier request had never been sent once it is rejected;
+- `totalTokens` and `reusedTokens`, estimated at four characters per token, and `reusedFrom`, the earlier request under the same key and model that shares the longest prefix. These are fixed when the request arrives, because the reused tokens go into its usage;
+- for main and compaction requests, `baseline`, the latest main request under the same key and model, and `break`, the first difference from it. A request to another model starts its own baseline, because every model has its own cache. A subagent request that continues a run after tool results (`step_reason: tool_results`) takes as `baseline` that subagent's previous request. The candidates are the earlier subagent requests under the same key and model with the same agent role and parent request that nothing has continued yet, because a run is a chain and each step is continued once. Among them it takes the latest one it extends in full, and otherwise the one whose history shares the most leading segments with it, the latest one on a tie. A request that starts a turn continues the latest candidate it extends strictly, as a `/btw` follow-up does with the previous answer. A step therefore cannot fall back to an older step of its own run and hide a rewrite of the one before it, while two subagents that a parent starts with the same task each continue one of the identical opening requests. The request metadata carries no subagent id, the main agent and its subagents share one key, and forks such as `/btw` open with the main agent's history, so a run's next step is matched by its history rather than by its opening message;
+- for a subagent request that starts a turn, such as a fork like `/btw` or a resumed subagent's next turn, `baseline` is the request that produced the last reply in its history. That reply is the last run of model output in the history: assistant messages, Google `model` contents, and Responses reasoning items and items whose type ends in `_call`. The request that produced it is the latest main or subagent request under the same key and model, compactions aside, whose history is exactly the history before that reply, so a fork is compared with the main request that produced the answer it opens with, and a resumed subagent with its own step that answered last. When that request went to another model under the same key, the turn has no `baseline`, because the model it goes to now never cached that prefix. When no request sent that history, as after the product rebuilt it, `baseline` is the main or subagent request under the same key and model whose history shares the most leading segments with it, and when none shares even the first one, the latest such request with the same model settings, system and tools, so a rebuild that changed the first message, such as a subagent's task, still fails. A subagent's first request, whose history holds no reply, and a subagent's compaction have no `baseline`.
+
+Each request is split into segments in the order the provider caches them. The first segment holds the model, the thinking settings and the structured output schema (`response_format`, the Responses `text` settings, Anthropic `output_config`, Google `responseMimeType` and its response schema), which providers put ahead of the prompt. Then come system, tools and messages for OpenAI and Google, and tools, system and messages for Anthropic. An Anthropic message or a Google content is one segment for its role and one per content block or part, because those providers merge consecutive user messages by appending blocks: an appended block extends the prefix, while a changed block or one put in front still breaks it. Segments are compared as the JSON text that was sent, so a schema whose keys changed order counts as changed. Anthropic `cache_control` markers are ignored, and string content equals a single text block. Reuse stops at the first segment that differs, so the estimate is conservative: everything after a difference counts as uncached.
+
+`verify()` fails when a request does not extend its `baseline`, unless the test declared the break. One break is allowed without a declaration: after a compaction the history may start anew, but the model settings, system and tools must stay the same. This applies to the first main request after a compaction request under the same key, and to a subagent's new turn compared by shared history when that conversation was compacted after that `baseline`: a compaction request under the same key and model whose history starts with all of the baseline's history, such as the subagent's own compaction or the main agent's compaction of the conversation a side question forks from. A compaction by another agent under the same key does not count. Only the `kimi` provider type sends the metadata that marks compaction and subagent requests. With other types, every request with tools counts as a main request, so declare the break after a compaction, and prefer the `kimi` type for tests whose agents start subagents. `model.promptCacheProblems()` returns what the check would report now, for harnesses that report problems without `verify()`. `checkPromptCache: false` turns the check off for the whole model.
+
+Declare every intended break with `model.expectCacheBreak(reason, { at, keepsBefore })` before the request that makes it, for example undo, clearing the context or media recovery rewriting the history. A declaration explains only a break in a request that arrives after it, so a declaration written after the break, or one that sits next to an earlier unintended break, does not hide that break. `at` is `header` (model settings, system or tools) or `history` (messages), and leaving it out accepts either. `keepsBefore` names text from a history message of the baseline, such as the prompt that undo withdraws: the last history message whose JSON contains the text is where the break may start at the earliest, so a product that also rewrites an earlier message fails. Breaks consume declarations in request order, and `verify()` also fails on a declaration that no later break used. With `checkPromptCache: false`, `expectCacheBreak` throws.
+
+`requirePromptCacheKey: true` also fails on a main request without a cache key, except on Google, which has no key. Providers that cache per key cannot reuse the prefix of such a request. It is off by default; the E2E scenarios turn it on.
+
+`reportCachedTokens: true` also reports the reused tokens as cache reads in the usage of steps that do not script their own usage (`cached_tokens`, `cache_read_input_tokens` or `cachedContentTokenCount`). The prompt token total stays the same. It is off by default.
+
+The check leaves some cases to the test: side requests, a subagent's first request, a subagent's compaction and a subagent's new turn whose last reply came from another model are recorded but not checked, and a main request under a new cache key starts a new baseline without failing.
+
+### Holds and requests
+
+```ts
+model.script(held('slow', say('late answer')));
+await kap.prompt(session.id, 'go');
+const request = await model.hold('slow').reached();
+model.hold('slow').release();
+```
+
+A hold can also `fail(status)` before the headers or `cut()` the connection. `model.releaseHeld()` releases every hold a request is waiting at, and leaves holds that no request has reached yet. After parsing and routing, `model.requests(lane?)` and `model.request(index)` expose the raw body, parsed body, headers, metadata, state (`pending`, `streaming`, `held`, `finished`, `aborted`, `cut`, `failed`) and a normalized `view` of system text, tools and messages. Earlier failures such as invalid JSON or a wrong API key appear in `model.problems()`. Helpers include `firstUserText`, `userTextsSinceReply`, `remindersSinceReply` and `texts(role)`. `model.waitForRequest(index | predicate)` waits for a matching record.
+
+For OpenAI chat completions, `request.texts('system')` returns the individual system and developer messages in request order, including empty entries. Use `request.view.system` for the combined prompt across providers.
+
+## The fake Kimi services
+
+`createKimiServices({ accessToken })` answers the Kimi managed services that are not model calls. `services.fetch` serves them in process; `await services.listen()` (or `startKimiServices()`) also serves them on `127.0.0.1`. Point the product at `services.baseUrl`, which ends in `/coding/v1`, through its provider `base_url`, `KIMI_CODE_BASE_URL` or `KIMI_CODE_FEEDBACK_BASE_URL`. Endpoints are matched by the end of the path, so a test can tell two configured deployments apart by giving each its own path prefix under `services.origin`.
+
+- Session titles: `services.title('A title', serviceError(503, 'unavailable'))` queues replies for `POST …/tools` `chat_title` calls, in order.
+- Feedback: `POST …/feedback` returns ids from 1, `…/feedback/update` and `…/feedback/upload_url` answer 409 for an id the services did not hand out, and the upload URL points at `services.origin`. Storage rejects an `Authorization` header or a method other than the signed one (`services.uploadMethod('POST')` changes it). `services.feedback()` lists each submission with its updates, uploads, stored bytes and completion.
+- Client and resource configs: `services.clientConfig('survey_popup', config)` and `services.resourceConfig(name, config)` answer `POST …/client_configs` and `POST …/resource_configs` for the `name` in the request body with `{ name, config }`, on every request until a later call replaces the reply. `serviceError(500)` in place of the config answers with that status. A name with no reply gets 404, the same answer `kimiServiceStubs()` gives the CLI.
+- Plugin marketplace: `services.pluginMarketplace(catalog)` answers `GET …/plugins/marketplace` with that catalog on every request; the latest call wins, and `serviceError(503)` in its place answers with that status. With nothing scripted the catalog answers 404, so a product that loads it in the background stays offline. `services.pluginArchive('demo-1.0.0.zip', zipArchive({ 'kimi.plugin.json': manifest }))` hosts a plugin archive and returns its `url`, `sha256` and `size` to put in a catalog entry. `{ requireToken: true }` answers 401 to a download without an `Authorization` header. `zipArchive` comes from `@moonshot-ai/testkit/fixtures`.
+- `services.holdNext('title' | 'storage' | …)` holds the next request to that endpoint; `hold.reached()` resolves with the request and `hold.release()` lets it answer. A request whose client gives up while held is dropped. `hold.settled()` resolves with `'released'` or `'abandoned'` once the hold ends either way.
+- `services.requests(endpoint?)` lists every request with its path, headers, `authorization` and parsed JSON. With `accessToken` set, a wrong bearer token gets 401 and fails `verify()`.
+- `await services.reset()` releases held requests and waits until each one is answered as the earlier test scripted it. Then it forgets every scripted reply, hosted archive, hold, recorded request and feedback submission, so the next test starts from a blank service at the same address. Feedback and upload ids keep counting, so a late request from before the reset cannot reach a newer record. `useKimiServices()` calls `verify()` and then `reset()` after every test.
+
+`services.verify()` fails on an unexpected request, a title request with no scripted reply, a scripted title nobody asked for, a config request without a name, a scripted config nobody asked for (including one replaced before anyone asked for it), a scripted marketplace catalog nobody asked for, a published archive nobody downloaded, a request for an archive the test did not publish, a hold never reached or never released, an upload completed before its bytes reached storage, with the wrong etag or for an unknown upload, and a storage request that carried a token or used the wrong method. `packages/oauth/test/kimi-services-contract.test.ts` drives the real managed clients against these services, `packages/product/test/kimi-services-contract.test.ts` drives the real `ClientConfigClient` through both transports, and `packages/agent-core-v2/test/app/plugin/fake-marketplace-contract.test.ts` reads the catalog with the real marketplace client and installs an archive with the real plugin manager.
+
+## The fake Remote Control relay
+
+`await startRemoteControlRelay({ refreshToken })` serves the Remote Control relay on `127.0.0.1`. Point the product at `relay.origin` (or a path prefix under it) through `KIMI_CODE_REMOTE_CONTROL_RELAY_URL` or the client's `relayOrigin`. Paths are matched by their end, like the Kimi services. With `refreshToken` set, a WebSocket or session exchange with another token is refused and fails `verify()`.
+
+- Registration: a WebSocket to `…/v1/remote/create` sending `{ type: 'register' }` gets `register_ack`. `relay.register(registrationRejected('DEVICE_LIMIT_REACHED', 'too many devices'))` queues a `register_nak` for the next registration instead. `relay.holdNextRegistration()` holds the next registration until `release()`; when the client closes the socket while held, the hold is dropped without an answer, and `hold.settled()` resolves with `'abandoned'`. `relay.registrations()` lists each registration with its device id, payload, bearer token and reply.
+- HTTP tunnel: `…/v1/remote/http?device_id=…` opens only for a device whose registration was acknowledged on a connection that is still open. `relay.tunnels()` lists the device of each tunnel, `await relay.forward('GET /api/v1/healthz HTTP/1.1\r\n…')` sends one raw request down the newest tunnel and returns the raw response, and `relay.disconnect('user_requested')` sends `disconnect` on the newest registered connection.
+- Devices: `POST …/auth/exchange` sets a `rc_session=session-N` cookie (`relay.exchange(serviceError(401, 'expired'))` queues a failure). `GET …/v1/remote/devices` returns the list from `relay.devices([device], { maxDevices })`, and `PATCH`, `DELETE` and `POST …/deactivate` on `…/v1/remote/devices/:id` answer 204. Without a session cookie these answer 401, as the real relay does, so the client exchanges again.
+- `relay.requests(endpoint?)` lists every HTTP request with its endpoint, path, cookie, device id and parsed JSON.
+
+`relay.verify()` fails on an unexpected HTTP request or WebSocket path, a wrong token, a tunnel without a registration, a registration without `device_id` and `client_version`, a rename without an alias, scripted exchange or registration replies nobody used, and a hold never reached or reached and never released. `packages/remote-control/test/fake-relay-contract.test.ts` drives the real tunnel and device clients against it; that package's own `remote-control.test.ts` keeps hand-written relays for the frames and failures this fake does not model.
+
+## The fake HTTP proxy
+
+`await startHttpProxy()` serves an HTTP proxy on `127.0.0.1`. Point the product at `proxy.url` through `HTTP_PROXY` or `HTTPS_PROXY`. The proxy tunnels each `CONNECT host:port` to `127.0.0.1:port`, so the client can ask for any host name, such as `api.example.test`, while the traffic reaches a local server listening on that port.
+
+- `proxy.targets()` lists the `host:port` each tunnel asked for, in order; `proxy.requests()` adds the method, headers and `Proxy-Authorization`.
+- A plain HTTP request is answered with 501, and a `CONNECT` without a port with 400; both fail `verify()`.
+- `await proxy.close()` closes the server and every open tunnel, so a test can take the proxy away while the client still uses it.
+
+`packages/agent-core-v2/test/_base/utils/fake-proxy-contract.test.ts` sends requests through the product's own proxy dispatcher, including a host that `NO_PROXY` keeps off the proxy. That package's `proxy.test.ts` keeps its own proxies for the PAC chains and the refusing, hanging and SOCKS proxies this one does not model.
+
+## The fake model catalog
+
+`createModelCatalog({ apiKey })` answers a models.dev-format catalog (`api.json`). `catalog.fetch` serves it in process, for example through `setModelsDevUpstreamForTest({ fetchImpl: catalog.fetch })` in agent-core-v2; `await catalog.listen()` (or `startModelCatalog()`) also serves it on `127.0.0.1`, and `catalog.url` is `<origin>/api.json`. Every `GET` gets the catalog whatever its path, so a test can use the registry path the product is configured with under `catalog.origin`.
+
+- `catalog.providers({ acme: { id: 'acme', models: { … } } })` sets the providers on every request; the latest call wins, and `serviceError(503, 'down')` in its place answers with that status and `{ error: { message } }`.
+- With `apiKey` set, a request whose bearer token differs gets 401.
+- `catalog.requests()` lists each request with its path, headers and `authorization`.
+
+`catalog.verify()` fails on a request that is not a `GET`, a request with the wrong key, a request when no catalog was scripted, and a scripted catalog nobody asked for. A test that needs the fetch itself to fail, as if the catalog were unreachable, still hands the product a `fetchImpl` that throws. `packages/oauth/test/fake-model-catalog-contract.test.ts` drives the real custom registry client against it.
+
+## The KAP harness
+
+`startKap({ startServer, model, provider, config, mcpServers, env, serverOptions, home, token })` writes `config.toml` into a temporary home with the fake model as the default model and model-catalog refresh turned off, writes `mcpServers` (from `fakeMcpServer`) into `mcp.json`, points `HOME` at that home, and starts the server on `127.0.0.1` with a random port, silent logs and no instance registry.
+
+| Method | What it does |
+|---|---|
+| `createSession`, `session`, `prompt`, `steer`, `prompts`, `cancel`, `undo`, `fork`, `compact` | the REST calls of the same names |
+| `turns(sessionId, agentId?)` | every persisted turn, across pages |
+| `interactions`, `answer`, `waitForInteraction` | pending approvals and questions |
+| `wait(sessionId, ms)` | returns one long-poll result, including pending interactions and whether the poll timed out |
+| `waitIdle(sessionId, { onInteraction })` | waits for the active prompt and queue to clear. A pending interaction requires an answer or an `onInteraction` handler |
+| `connect()` | a `KapSocket` that answers server pings, with `subscribe`, `command`, `waitFor`, `conversation` and `turns` |
+| `restart()` | restarts the server on the same home and token |
+| `rest` | a `KapRest` client for routes without a helper |
+| `server` | the running server returned by `startServer`, including `core` and `app` for white-box tests that need its internals |
+
+`socket.subscribe(sessionId, { agentIds })` waits for each agent's initial snapshot. Repeating a subscription reuses snapshots on that connection. A `turns.failed` snapshot raises a `KapCommandError` carrying the server’s code, message, session and agent. Set `waitForSnapshot: false` to wait for the command acknowledgement alone.
+
+`socket.turns(sessionId)` rebuilds turns from the live frames. After `turn.ended` has arrived it equals `kap.turns(sessionId)`, which is how a test checks that streaming and persistence agree.
+
+## Engine behaviors worth knowing
+
+- The engine retries 408, 409, 429, 500, 502, 503, 504 and 529 with a backoff that starts at 0.5 s, up to 10 attempts per step. Use a 400 to fail a turn fast.
+- For OpenAI and Anthropic, use `httpError(status, { retryAfterSeconds })` to supply a `retry-after` header in seconds. For Google the fake also encodes this delay in the error body's `google.rpc.RetryInfo`.
+- A reply with no finish reason, or with reasoning only, is retried.
+- A new tool-call index ends the previous call, so `interleave` exercises client robustness, not an engine happy path.
+- Google clients detect a mid-stream error only when its JSON arrives as a chunk of its own. The fake model lets the client drain earlier chunks before it sends one.
+
+## Known limitations
+
+- Request indexes and the default tool-call ids follow arrival order. When subagents run concurrently, find their requests by lane and content (`waitForRequest(predicate)`) and take ids from `model.callId(request.index, k)`, or give the calls fixed ids with `call(name, args, { id })`.
+- `startKap` points `process.env.HOME` at the test home while the server runs, because user-level skills are read from the OS home. Do not run KAP tests concurrently in one worker.
+- Not built yet: the OpenAI responses API, general model recording/replay, and an ACP driver in this package. The terminal session driver lives in the CLI tests and starts the CLI through `TestProcess`. See the [testing guide](../../tests/AGENTS.md).

@@ -1,0 +1,83 @@
+import { z } from 'zod';
+
+import { noResult, clientKindSchema, visibilityClientKindSchema } from '../helpers.js';
+import type { ServiceContract } from '../types.js';
+
+export const agentMetaSchema = z.object({
+  homedir: z.string().optional(),
+  type: z.enum(['main', 'sub', 'independent']).optional(),
+  parentAgentId: z.union([z.string(), z.null()]).optional(),
+  forkedFrom: z.string().optional(),
+  labels: z.record(z.string(), z.string()).optional(),
+  swarmItem: z.string().optional(),
+});
+
+export const sessionSnapshotSchema = z.object({
+  organizationInstructions: z.union([z.string(), z.null()]).optional(),
+});
+
+const sessionMetaFields = {
+  version: z.number().optional(),
+  title: z.string().optional(),
+  titleKind: z.enum(['replaceable', 'generated', 'custom']).optional(),
+  lastPrompt: z.string().optional(),
+  updatedAt: z.number(),
+  archived: z.boolean(),
+  archivedAt: z.number().optional(),
+  cwd: z.string().optional(),
+  environmentId: z.string().optional(),
+  environmentCwd: z.string().optional(),
+  forkedFrom: z.string().optional(),
+  agents: z.record(z.string(), agentMetaSchema).optional(),
+  custom: z.record(z.string(), z.unknown()).optional(),
+  lastTurnReason: z.enum(['completed', 'cancelled', 'failed']).optional(),
+};
+
+export const sessionMetaSchema = z.object({
+  id: z.string(),
+  ...sessionMetaFields,
+  createdAt: z.number(),
+  snapshot: sessionSnapshotSchema.optional(),
+  clientKind: clientKindSchema.optional(),
+  visibility: z.array(visibilityClientKindSchema).optional(),
+});
+
+export const sessionMetaPatchSchema = z.object({
+  ...sessionMetaFields,
+  updatedAt: z.number().optional(),
+  archived: z.boolean().optional(),
+});
+
+export const sessionMetaKeySchema = z.enum([
+  'id',
+  'version',
+  'title',
+  'titleKind',
+  'lastPrompt',
+  'createdAt',
+  'updatedAt',
+  'archived',
+  'archivedAt',
+  'cwd',
+  'environmentId',
+  'environmentCwd',
+  'forkedFrom',
+  'agents',
+  'custom',
+  'snapshot',
+  'lastTurnReason',
+  'clientKind',
+  'visibility',
+]);
+
+export const sessionMetadataChangedEventSchema = z.object({
+  changed: z.array(sessionMetaKeySchema),
+});
+
+export const sessionMetadataContract = {
+  read: { input: z.tuple([]), output: sessionMetaSchema },
+  update: { input: z.tuple([sessionMetaPatchSchema]), output: noResult },
+  setTitle: { input: z.tuple([z.string()]), output: noResult },
+  setArchived: { input: z.tuple([z.boolean()]), output: noResult },
+  registerAgent: { input: z.tuple([z.string(), agentMetaSchema]), output: noResult },
+} satisfies ServiceContract;

@@ -1,0 +1,121 @@
+import chalk from 'chalk';
+import { describe, it, expect, beforeAll } from 'vitest';
+
+import { highlightFirstSlashToken, highlightInlineSkillTokens } from '#/tui/components/editor/custom-editor';
+
+beforeAll(() => {
+  chalk.level = 3;
+});
+
+function strip(s: string): string {
+  return s.replaceAll(/\u001B\[[0-9;]*m/g, '');
+}
+
+function expectHighlighted(out: string, token: string): void {
+  expect(out).toMatch(new RegExp(`\\u001B\\[[0-9;]*m${token}\\u001B\\[`));
+}
+
+describe('highlightFirstSlashToken', () => {
+  it('colours /cmd when line starts with a slash', () => {
+    const out = highlightFirstSlashToken('  /help rest of input', 'primary');
+    expect(out).toBeDefined();
+    expect(strip(out!)).toBe('  /help rest of input');
+    expectHighlighted(out!, '/help');
+  });
+
+  it('colours next in /goal next', () => {
+    const out = highlightFirstSlashToken('/goal next Ship feature X', 'primary');
+    expect(out).toBeDefined();
+    expect(strip(out!)).toBe('/goal next Ship feature X');
+    expectHighlighted(out!, '/goal');
+    expectHighlighted(out!, 'next');
+    expect(out!).toContain(' Ship feature X');
+  });
+
+  it('colours manage in /goal next manage', () => {
+    const out = highlightFirstSlashToken('/goal next manage', 'primary');
+    expect(out).toBeDefined();
+    expect(strip(out!)).toBe('/goal next manage');
+    expectHighlighted(out!, '/goal');
+    expectHighlighted(out!, 'next');
+    expectHighlighted(out!, 'manage');
+  });
+
+  it('returns undefined when the line has no slash', () => {
+    expect(highlightFirstSlashToken('hello world', 'primary')).toBeUndefined();
+  });
+
+  it('returns undefined when slash is not at the leading position', () => {
+    expect(highlightFirstSlashToken('  hello /not-cmd', 'primary')).toBeUndefined();
+  });
+
+  it('returns undefined for path-like slash tokens', () => {
+    expect(highlightFirstSlashToken('/user/desktop/ foo', 'primary')).toBeUndefined();
+  });
+
+  it('handles /token at end of line (no trailing whitespace)', () => {
+    const out = highlightFirstSlashToken('/exit', 'primary');
+    expect(out).toBeDefined();
+    expect(strip(out!)).toBe('/exit');
+  });
+
+  it('passes through pre-existing ANSI (e.g. cursor inverse) in the tail', () => {
+    const line = '/help x\u001B[7m \u001B[0m';
+    const out = highlightFirstSlashToken(line, 'primary');
+    expect(out).toBeDefined();
+    expect(strip(out!)).toBe(strip(line));
+    expect(out!.includes('\u001B[7m')).toBe(true);
+  });
+
+  it('only paints the first token, not other slashes further along', () => {
+    const out = highlightFirstSlashToken('/a /b', 'primary');
+    expect(out).toBeDefined();
+    const opens = (out!.match(/\u001B\[[0-9;]+m/g) ?? []).length;
+    expect(opens).toBeGreaterThanOrEqual(2);
+    expect(out!).toContain(' /b');
+  });
+});
+
+describe('highlightInlineSkillTokens', () => {
+  const SKILLS = new Set(['skill:review', 'skill:security', 'commit']);
+
+  it('colours known skill tokens anywhere in the line', () => {
+    const out = highlightInlineSkillTokens('please /skill:review this', SKILLS, null, 'primary');
+    expect(out).toBeDefined();
+    expect(strip(out!)).toBe('please /skill:review this');
+    expectHighlighted(out!, '/skill:review');
+  });
+
+  it('colours multiple skill tokens in one line', () => {
+    const out = highlightInlineSkillTokens(
+      '/skill:review then /skill:security',
+      SKILLS,
+      null,
+      'primary',
+    );
+    expect(out).toBeDefined();
+    expectHighlighted(out!, '/skill:review');
+    expectHighlighted(out!, '/skill:security');
+  });
+
+  it('skips the excluded leading command range', () => {
+    const visible = '/skill:review args';
+    const out = highlightInlineSkillTokens(
+      visible,
+      SKILLS,
+      { start: 0, end: 13 },
+      'primary',
+    );
+    expect(out).toBeUndefined();
+  });
+
+  it('ignores unknown tokens and plain slashes', () => {
+    expect(highlightInlineSkillTokens('and /not-a-skill or /tmp', SKILLS, null, 'primary')).toBeUndefined();
+  });
+
+  it('supports the skill: prefix fallback for bare names', () => {
+    const out = highlightInlineSkillTokens('please /review this', SKILLS, null, 'primary');
+    expect(out).toBeDefined();
+    expectHighlighted(out!, '/review');
+  });
+});
