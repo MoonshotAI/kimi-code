@@ -1,5 +1,6 @@
-const { appendFileSync } = require('node:fs');
-const { app, BaseWindow, screen } = require('electron');
+import { appendFileSync } from 'node:fs';
+
+import { app, BaseWindow, screen } from 'electron';
 
 const log = process.env.E2E_ISSUE_110_LOG;
 const prefix = '[issue-110-probe] ';
@@ -43,21 +44,26 @@ function measureRenderer(prefix) {
   }, sampleInterval);
 }
 
+async function startProbe(contents) {
+  const win = BaseWindow.getAllWindows().find((window) => window.contentView.children.some((view) => view.webContents === contents));
+  record('native-window', {
+    id: contents.id, bounds: win?.getBounds(), display: screen.getPrimaryDisplay().bounds,
+    visible: win?.isVisible(), minimized: win?.isMinimized(), opacity: win?.getOpacity(),
+    focused: win?.isFocused(), backgroundThrottling: contents.getBackgroundThrottling(),
+  });
+  try {
+    await contents.executeJavaScript(`(${measureRenderer.toString()})(${JSON.stringify(prefix)})`);
+  } catch (error) {
+    record('injection-error', { message: String(error) });
+  }
+}
+
 app.on('web-contents-created', (_event, contents) => {
   contents.on('console-message', (event) => {
     if (!event.message.startsWith(prefix)) return;
     record('renderer-sample', JSON.parse(event.message.slice(prefix.length)));
   });
   contents.on('dom-ready', () => {
-    if (contents.getURL() !== mainUrl) return;
-    const win = BaseWindow.getAllWindows().find((window) => window.contentView.children.some((view) => view.webContents === contents));
-    record('native-window', {
-      id: contents.id, bounds: win?.getBounds(), display: screen.getPrimaryDisplay().bounds,
-      visible: win?.isVisible(), minimized: win?.isMinimized(), opacity: win?.getOpacity(),
-      focused: win?.isFocused(), backgroundThrottling: contents.getBackgroundThrottling(),
-    });
-    void contents.executeJavaScript(`(${measureRenderer.toString()})(${JSON.stringify(prefix)})`).catch((error) => {
-      record('injection-error', { message: String(error) });
-    });
+    if (contents.getURL() === mainUrl) void startProbe(contents);
   });
 });

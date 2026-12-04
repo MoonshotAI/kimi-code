@@ -227,7 +227,7 @@ export async function startDesktop({ home, reopen, kimiAccount }: SurfaceLaunch)
   const networkLog = join(home.root, `desktop-network-${launch}.log`);
   const workspace = reopen === undefined ? [`--workspace=${home.workspace}`] : [];
   const windowsHome = process.platform === 'win32' ? { HOME: undefined, HOMEDRIVE: '', HOMEPATH: '' } : {};
-  const probe = STARTUP_PROBE_LOG === undefined ? [] : ['-r', repoPath('scripts', 'e2e-desktop-startup-probe.cjs')];
+  const probe = STARTUP_PROBE_LOG === undefined ? [] : ['-r', repoPath('scripts', 'e2e-desktop-startup-probe.mjs')];
   const app = await _electron.launch({
     args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), ...probe, desktop, `--user-data-dir=${join(home.root, 'user-data')}`, '--lang=en-US', ...workspace, OFFLINE_NAMES],
     cwd: home.workspace,

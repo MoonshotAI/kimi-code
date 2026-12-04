@@ -71,7 +71,8 @@ jobs:
           pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --shard="$SHARD/4" --list --reporter=list > "$RUNNER_TEMP/issue-110-cases.txt"
           awk '/^  \[desktop\] › / { if (count++ < 3) print } END { if (count < 3) exit 1 }' "$RUNNER_TEMP/issue-110-cases.txt" > "$RUNNER_TEMP/issue-110-selected.txt"
           cat "$RUNNER_TEMP/issue-110-selected.txt"
-          xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --test-list="$RUNNER_TEMP/issue-110-selected.txt"
+          grep_filter=$(node --input-type=module -e 'import {readFileSync} from "node:fs"; console.log(readFileSync(process.argv[1], "utf8").trim().split("\n").map(line => RegExp.escape(line.split(" › ").slice(2).join(" ")) + "$").join("|"));' "$RUNNER_TEMP/issue-110-selected.txt")
+          xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --grep="$grep_filter"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
