@@ -70,10 +70,11 @@ export function useFilePicker(activeToken: ActiveToken | null, onInsertFile: (pa
 
   const showMediaOption = canAddMedia && query === "";
   const fileMenuHeaderCount = showMediaOption ? 1 : 0;
+  const maxSelectedIndex = Math.max(0, fileMenuHeaderCount + fileItems.length - 1);
 
-  useEffect(() => {
-    setSelectedIndex((i) => Math.min(i, Math.max(0, fileMenuHeaderCount + fileItems.length - 1)));
-  }, [fileMenuHeaderCount, fileItems.length]);
+  if (selectedIndex > maxSelectedIndex) {
+    setSelectedIndex(maxSelectedIndex);
+  }
 
   const resetFilePicker = useCallback(() => {
     setSelectedIndex(0);
@@ -103,12 +104,10 @@ export function useFilePicker(activeToken: ActiveToken | null, onInsertFile: (pa
     (e: React.KeyboardEvent): boolean => {
       if (!showFileMenu) return false;
 
-      const maxIdx = Math.max(0, fileMenuHeaderCount + fileItems.length - 1);
-
       switch (e.key) {
         case "ArrowDown":
           e.preventDefault();
-          setSelectedIndex((i) => Math.min(i + 1, maxIdx));
+          setSelectedIndex((i) => Math.min(i + 1, maxSelectedIndex));
           return true;
         case "ArrowUp":
           e.preventDefault();
@@ -128,7 +127,7 @@ export function useFilePicker(activeToken: ActiveToken | null, onInsertFile: (pa
           return false;
       }
     },
-    [showFileMenu, fileMenuHeaderCount, fileItems, handleFileMenuConfirm, onCancel],
+    [showFileMenu, maxSelectedIndex, fileMenuHeaderCount, fileItems, handleFileMenuConfirm, onCancel],
   );
 
   return {
