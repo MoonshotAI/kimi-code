@@ -1767,6 +1767,310 @@ describe('AcpServer reattachment', () => {
     server.getSession('session-test')?.dispose();
   });
 
+  test('buffers autonomous output while a cold session/load awaits session setup', async () => {
+    const disposable = { dispose: () => {} };
+    const events = { on: () => disposable };
+    const emitted: SessionNotification[] = [];
+    const history = [
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Committed during setup.' }],
+        toolCalls: [],
+      },
+    ];
+    const agentHandle = {
+      events,
+      getModel: async () => 'test-model',
+      getThinking: async () => 'off',
+      getContext: async () => ({ tokenCount: 0, history }),
+      cancel: async () => {},
+    };
+    const sessionHandle = {
+      events,
+      agent: () => agentHandle,
+      interactions: { list: async () => [], respond: async () => {} },
+      skills: { list: async () => [] },
+      restore: async () => ({ id: 'session-test' }),
+    };
+    let setupEntered = false;
+    let releaseSetup!: () => void;
+    const setupGate = new Promise<void>((resolve) => {
+      releaseSetup = resolve;
+    });
+    const klient = {
+      session: () => sessionHandle,
+      global: {
+        auth: { ensureReady: async () => {} },
+        config: { inspect: async () => ({ value: undefined }) },
+        kosong: { listModels: async () => [] },
+        sessions: { get: async () => ({ cwd: '/workspace' }) },
+      },
+    } as unknown as Klient;
+    const acpConnection = { onTerminalCreated: () => () => {} } as unknown as IAcpConnection;
+    const bus = { subscribe: () => disposable } as unknown as IEventBus;
+    const conn = {
+      sessionUpdate: async (update: SessionNotification) => {
+        emitted.push(update);
+      },
+    } as unknown as AcpClient;
+    const server = new AcpServer(conn, klient, acpConnection, {
+      resolveMainAgentBus: () => bus,
+      resolveMainAgentActiveTurn: () => ({ turnId: 7 }),
+      slashCommands: async () => {
+        setupEntered = true;
+        await setupGate;
+        return [];
+      },
+    });
+    const initSpy = vi.spyOn(AcpSession.prototype, 'init');
+    try {
+      const loading = server.loadSession({ sessionId: 'session-test', cwd: '/workspace', mcpServers: [] });
+      await vi.waitFor(() => {
+        expect(setupEntered).toBe(true);
+      });
+      const initializing = initSpy.mock.contexts[0]! as unknown as HandoffInternals & {
+        onStreamPart(event: unknown): void;
+        onMessageAppended(event: unknown): void;
+      };
+      initializing.onStreamPart({
+        turnId: 7,
+        step: 1,
+        block: 0,
+        part: { type: 'text', text: 'Committed during setup.' },
+      });
+      initializing.onMessageAppended({
+        turnId: 7,
+        step: 1,
+        source: 'llm',
+        message: {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'Committed during setup.' }],
+          toolCalls: [],
+        },
+      });
+      initializing.onStreamPart({
+        turnId: 7,
+        step: 2,
+        block: 0,
+        part: { type: 'text', text: 'Live tail.' },
+      });
+      expect(emitted.filter((update) => update.update.sessionUpdate === 'agent_message_chunk')).toEqual(
+        [],
+      );
+
+      releaseSetup();
+      await loading;
+
+      const texts = emitted
+        .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
+        .map((update) => (update.update as { content: { text: string } }).content.text);
+      expect(texts).toEqual(['Committed during setup.', 'Live tail.']);
+    } finally {
+      releaseSetup();
+      initSpy.mockRestore();
+      server.getSession('session-test')?.dispose();
+    }
+  });
+
+  test('buffers previous wrapper output while a replacement session/load awaits session setup', async () => {
+    const disposable = { dispose: () => {} };
+    const events = { on: () => disposable };
+    const emitted: SessionNotification[] = [];
+    const history = [
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Committed during setup.' }],
+        toolCalls: [],
+      },
+    ];
+    const agentHandle = {
+      events,
+      getModel: async () => 'test-model',
+      getThinking: async () => 'off',
+      getContext: async () => ({ tokenCount: 0, history }),
+      cancel: async () => {},
+    };
+    const sessionHandle = {
+      events,
+      agent: () => agentHandle,
+      interactions: { list: async () => [], respond: async () => {} },
+      skills: { list: async () => [] },
+      restore: async () => ({ id: 'session-test' }),
+    };
+    let blockSetup = false;
+    let setupEntered = false;
+    let releaseSetup!: () => void;
+    const setupGate = new Promise<void>((resolve) => {
+      releaseSetup = resolve;
+    });
+    const klient = {
+      session: () => sessionHandle,
+      global: {
+        auth: { ensureReady: async () => {} },
+        config: { inspect: async () => ({ value: undefined }) },
+        kosong: { listModels: async () => [] },
+        sessions: { get: async () => ({ cwd: '/workspace' }) },
+      },
+    } as unknown as Klient;
+    const acpConnection = { onTerminalCreated: () => () => {} } as unknown as IAcpConnection;
+    const bus = { subscribe: () => disposable } as unknown as IEventBus;
+    const conn = {
+      sessionUpdate: async (update: SessionNotification) => {
+        emitted.push(update);
+      },
+    } as unknown as AcpClient;
+    const server = new AcpServer(conn, klient, acpConnection, {
+      resolveMainAgentBus: () => bus,
+      slashCommands: async () => {
+        if (blockSetup) {
+          setupEntered = true;
+          await setupGate;
+        }
+        return [];
+      },
+    });
+    const params = { sessionId: 'session-test', cwd: '/workspace', mcpServers: [] };
+    try {
+      await server.resumeSession(params);
+      const previous = server.getSession('session-test')! as unknown as HandoffInternals & {
+        onStreamPart(event: unknown): void;
+        onMessageAppended(event: unknown): void;
+      };
+      previous.agentStartedTurnId = 7;
+
+      blockSetup = true;
+      const loading = server.loadSession(params);
+      await vi.waitFor(() => {
+        expect(setupEntered).toBe(true);
+      });
+      previous.onStreamPart({
+        turnId: 7,
+        step: 1,
+        block: 0,
+        part: { type: 'text', text: 'Committed during setup.' },
+      });
+      previous.onMessageAppended({
+        turnId: 7,
+        step: 1,
+        source: 'llm',
+        message: {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'Committed during setup.' }],
+          toolCalls: [],
+        },
+      });
+      previous.onStreamPart({
+        turnId: 7,
+        step: 2,
+        block: 0,
+        part: { type: 'text', text: 'Live tail.' },
+      });
+      expect(emitted.filter((update) => update.update.sessionUpdate === 'agent_message_chunk')).toEqual(
+        [],
+      );
+
+      releaseSetup();
+      await loading;
+
+      const texts = emitted
+        .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
+        .map((update) => (update.update as { content: { text: string } }).content.text);
+      expect(texts).toEqual(['Committed during setup.', 'Live tail.']);
+    } finally {
+      releaseSetup();
+      server.getSession('session-test')?.dispose();
+    }
+  });
+
+  test('flushes previous wrapper buffered output when replacement session/load setup fails', async () => {
+    const disposable = { dispose: () => {} };
+    const events = { on: () => disposable };
+    const emitted: SessionNotification[] = [];
+    const agentHandle = {
+      events,
+      getModel: async () => 'test-model',
+      getThinking: async () => 'off',
+      getContext: async () => ({ tokenCount: 0, history: [] }),
+      cancel: async () => {},
+    };
+    const sessionHandle = {
+      events,
+      agent: () => agentHandle,
+      interactions: { list: async () => [], respond: async () => {} },
+      skills: { list: async () => [] },
+      restore: async () => ({ id: 'session-test' }),
+    };
+    let blockSetup = false;
+    let setupEntered = false;
+    let releaseSetup!: () => void;
+    const setupGate = new Promise<void>((resolve) => {
+      releaseSetup = resolve;
+    });
+    const klient = {
+      session: () => sessionHandle,
+      global: {
+        auth: { ensureReady: async () => {} },
+        config: { inspect: async () => ({ value: undefined }) },
+        kosong: { listModels: async () => [] },
+        sessions: { get: async () => ({ cwd: '/workspace' }) },
+      },
+    } as unknown as Klient;
+    const acpConnection = { onTerminalCreated: () => () => {} } as unknown as IAcpConnection;
+    const bus = { subscribe: () => disposable } as unknown as IEventBus;
+    const conn = {
+      sessionUpdate: async (update: SessionNotification) => {
+        emitted.push(update);
+      },
+    } as unknown as AcpClient;
+    const server = new AcpServer(conn, klient, acpConnection, {
+      resolveMainAgentBus: () => bus,
+      slashCommands: async () => {
+        if (blockSetup) {
+          setupEntered = true;
+          await setupGate;
+          throw new Error('setup failed');
+        }
+        return [];
+      },
+    });
+    const params = { sessionId: 'session-test', cwd: '/workspace', mcpServers: [] };
+    try {
+      await server.resumeSession(params);
+      const initial = server.getSession('session-test')!;
+      const previous = initial as unknown as HandoffInternals & {
+        onStreamPart(event: unknown): void;
+      };
+      previous.agentStartedTurnId = 7;
+
+      blockSetup = true;
+      const loading = server.loadSession(params);
+      await vi.waitFor(() => {
+        expect(setupEntered).toBe(true);
+      });
+      previous.onStreamPart({
+        turnId: 7,
+        step: 1,
+        block: 0,
+        part: { type: 'text', text: 'Kept live on failure.' },
+      });
+      expect(emitted.filter((update) => update.update.sessionUpdate === 'agent_message_chunk')).toEqual(
+        [],
+      );
+
+      releaseSetup();
+      await expect(loading).rejects.toThrow('setup failed');
+
+      expect(server.getSession('session-test')).toBe(initial);
+      const texts = emitted
+        .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
+        .map((update) => (update.update as { content: { text: string } }).content.text);
+      expect(texts).toEqual(['Kept live on failure.']);
+    } finally {
+      releaseSetup();
+      server.getSession('session-test')?.dispose();
+    }
+  });
+
   test('serializes history replay with reattachment so an overlapping resume keeps buffered live output', async () => {
     const disposable = { dispose: () => {} };
     const events = { on: () => disposable };
@@ -2744,6 +3048,76 @@ describe('agent-started turn handoff', () => {
       expect(shown).toEqual([
         ['7:status_first', 'late status\n'],
         ['7:delta_first', 'late delta\n'],
+      ]);
+    } finally {
+      session.liveOutput.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  test('preserves live stream state when history replay consumes an active tool seed', async () => {
+    vi.useFakeTimers();
+    const emitted: SessionNotification[] = [];
+    const shown: Array<readonly [string, string]> = [];
+    const session = handoffSession() as unknown as HandoffInternals & {
+      agent: { getContext(): Promise<{ history: unknown[]; tokenCount: number }> };
+      conn: { sessionUpdate(update: SessionNotification): Promise<void> };
+      replayHistory(cwd?: string): Promise<void>;
+    };
+    session.agentStartedTurnId = 7;
+    session.agentStartedToolCallIds.add('running_call');
+    session.seededToolCalls.set('7:running_call', 'Read');
+    session.liveOutput = new LiveToolOutput((toolCallId, text) => {
+      shown.push([toolCallId, text]);
+    });
+    session.conn = {
+      sessionUpdate: async (update) => {
+        emitted.push(update);
+      },
+    };
+    session.agent = {
+      getContext: async () => ({
+        tokenCount: 0,
+        history: [
+          {
+            role: 'assistant',
+            content: [],
+            toolCalls: [
+              { type: 'function', id: 'running_call', name: 'Read', arguments: '{"path":"a.ts"}' },
+            ],
+          },
+        ],
+      }),
+    };
+
+    try {
+      await session.replayHistory();
+      session.onToolUpdated({
+        turnId: 7,
+        toolCallId: 'running_call',
+        fields: {},
+        output: { offset: 6, text: 'after replay\n' },
+      });
+      session.onToolCallStarted({
+        turnId: 7,
+        toolCallId: 'running_call',
+        name: 'Read',
+        args: { path: 'a.ts' },
+      });
+
+      expect(shown).toEqual([['7:running_call', 'after replay\n']]);
+      expect(emitted.map((notification) => notification.update)).toEqual([
+        expect.objectContaining({
+          sessionUpdate: 'tool_call',
+          toolCallId: '7:running_call',
+          status: 'in_progress',
+        }),
+        expect.objectContaining({
+          sessionUpdate: 'tool_call_update',
+          toolCallId: '7:running_call',
+          status: 'in_progress',
+          rawInput: { path: 'a.ts' },
+        }),
       ]);
     } finally {
       session.liveOutput.dispose();

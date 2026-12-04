@@ -239,8 +239,10 @@ export class AcpSession {
     priorDispatchedInteractionIds?: ReadonlySet<string>,
     private readonly resolveMainAgentActiveTurn?: (sessionId: string) => AgentStartedTurnSeed | undefined,
     private muted = false,
+    bufferReplay = false,
   ) {
     this.liveOutput.setPaused(this.muted);
+    if (bufferReplay) this.replayBuffer = [];
     this.klient = klient;
     this.session = klient.session(sessionId);
     this.agent = this.session.agent('main');
@@ -425,6 +427,14 @@ export class AcpSession {
 
   transferAgentStartedTurnTo(next: AcpSession): void {
     this.interactionBridge.handoffTo(next.interactionBridge);
+    if (next.replayBuffer !== undefined && this.replayBuffer !== undefined) {
+      next.replayBuffer.unshift(...this.replayBuffer.splice(0));
+      next.replayAppendedMessages.unshift(...this.replayAppendedMessages.splice(0));
+      for (const [id, turnId] of this.replayToolCallTurnIds) {
+        if (!next.replayToolCallTurnIds.has(id)) next.replayToolCallTurnIds.set(id, turnId);
+      }
+      this.replayBuffer = undefined;
+    }
     const driver = this.driver;
     if (driver === undefined || driver.settled) {
       if (this.agentStartedTurnId !== undefined) {
@@ -502,8 +512,17 @@ export class AcpSession {
     this.detach();
   }
 
-  async replayHistory(cwd?: string | (() => Promise<string | undefined>)): Promise<void> {
+  beginReplay(): void {
     this.replayBuffer ??= [];
+  }
+
+  abortReplay(): void {
+    if (this.replayBuffer === undefined) return;
+    this.flushReplayBuffer(new Set(), new Set(), new Set());
+  }
+
+  async replayHistory(cwd?: string | (() => Promise<string | undefined>)): Promise<void> {
+    this.beginReplay();
     const replayedToolCalls = new Set<string>();
     const replayedToolResults = new Set<string>();
     const replayedAssistantSteps = new Set<string>();
@@ -589,7 +608,11 @@ export class AcpSession {
     this.replayBuffer = undefined;
     try {
       for (const key of replayedToolCalls) {
-        this.seededToolCalls.delete(key);
+        if (!this.seededToolCalls.delete(key)) continue;
+        this.seededOutputOffsets.add(key);
+        if (!this.toolCallStreamArgs.has(key)) {
+          this.toolCallStreamArgs.set(key, { args: '' });
+        }
       }
       for (const entry of buffered) {
         if (

@@ -417,7 +417,7 @@ export class AcpServer {
   ): Promise<AcpSession> {
     const prior = this.sessionReattachments.get(sessionId) ?? Promise.resolve();
     const next = prior.then(async () => {
-      const session = await this.reattachSession(sessionId, mcpServers);
+      const session = await this.reattachSession(sessionId, mcpServers, beforeRelease !== undefined);
       await beforeRelease?.(session);
       return session;
     });
@@ -437,13 +437,21 @@ export class AcpServer {
   private async reattachSession(
     sessionId: string,
     mcpServers?: SessionRestoreOptions['mcpServers'],
+    bufferReplay = false,
   ): Promise<AcpSession> {
     const restored = await this.klient.session(sessionId).restore({ mcpServers });
     if (!restored) {
       throw RequestError.invalidParams({ sessionId }, `Unknown sessionId: ${sessionId}`);
     }
     const previous = this.sessions.get(sessionId);
-    const acpSession = await this.wireSession(sessionId, previous, false);
+    if (bufferReplay) previous?.beginReplay();
+    let acpSession: AcpSession;
+    try {
+      acpSession = await this.wireSession(sessionId, previous, false, bufferReplay);
+    } catch (error) {
+      if (bufferReplay) previous?.abortReplay();
+      throw error;
+    }
     if (previous !== undefined) {
       previous.transferAgentStartedTurnTo(acpSession);
       previous.dispose();
@@ -457,6 +465,7 @@ export class AcpServer {
     sessionId: string,
     previous?: AcpSession,
     cancelOnFailure = true,
+    bufferReplay = false,
   ): Promise<AcpSession> {
     const session = this.klient.session(sessionId);
     const acpSession = new AcpSession(
@@ -472,6 +481,7 @@ export class AcpServer {
       previous?.dispatchedInteractionIds,
       this.resolveMainAgentActiveTurn,
       previous !== undefined,
+      bufferReplay,
     );
     try {
       await acpSession.init(
