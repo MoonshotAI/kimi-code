@@ -302,15 +302,11 @@ describe('ProviderCatalogService routes', () => {
         failures.push(error);
       }
     };
-    try {
-      await generate();
-      await generate({ betaApi: true });
-      expect(failures).toEqual([]);
-      expect(urls.map((url) => new URL(url).searchParams.get('beta'))).toEqual([null, 'true']);
-      expect(terminal).toEqual(['llm.ended', 'llm.ended']);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    await generate();
+    await generate({ betaApi: true });
+    expect(failures).toEqual([]);
+    expect(urls.map((url) => new URL(url).searchParams.get('beta'))).toEqual([null, 'true']);
+    expect(terminal).toEqual(['llm.ended', 'llm.ended']);
   });
 
   it('carries thinking metadata and model limits onto the resolved LlmModel', () => {

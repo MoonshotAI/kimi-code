@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  flushTelemetry,
   flushTelemetrySync,
   initializeTelemetry,
   setTelemetryEnabled,
@@ -354,6 +355,23 @@ describe('TelemetryClient', () => {
     await client.flush();
 
     expect(transport.sent.flat().map((event) => event.event)).toEqual(['after']);
+  });
+
+  it('flushTelemetry flushes the default client without stopping periodic flush and swallows errors', async () => {
+    const client = getDefaultTelemetryClient();
+    const transport = new RecordingTransport();
+    const sink = makeSink(transport);
+    const stopSpy = vi.spyOn(sink, 'stopPeriodicFlush');
+    client.attachSink(sink);
+
+    track('before_logout');
+    await flushTelemetry({ timeoutMs: 100 });
+
+    expect(transport.sent.flat().map((event) => event.event)).toEqual(['before_logout']);
+    expect(stopSpy).not.toHaveBeenCalled();
+
+    vi.spyOn(client, 'flush').mockRejectedValueOnce(new Error('network down'));
+    await expect(flushTelemetry({ timeoutMs: 100 })).resolves.toBeUndefined();
   });
 });
 

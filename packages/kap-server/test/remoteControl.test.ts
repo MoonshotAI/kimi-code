@@ -25,7 +25,7 @@ import {
   startRemoteControlRelay,
   type RelayDevice,
 } from '@moonshot-ai/testkit/services';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import { registerOAuthRoutes } from '../src/routes/oauth';
@@ -125,10 +125,6 @@ describe('server-v2 /api/v1/remote-control', () => {
   afterAll(async () => {
     if (server !== undefined) await server.close();
     if (home !== undefined) await rm(home, { recursive: true, force: true });
-  });
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
   });
 
   async function postRemoteControl(enabled: boolean): Promise<Envelope<RemoteControlStatusWire>> {
@@ -867,7 +863,6 @@ describe('remote-control registration identity', () => {
       if (cliServer !== undefined) await cliServer.close();
       await relay.close();
       await rm(cliHome, { recursive: true, force: true });
-      vi.unstubAllEnvs();
     }
   });
 });

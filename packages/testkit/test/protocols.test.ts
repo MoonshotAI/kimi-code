@@ -9,7 +9,6 @@ import { call, finishWith, httpError, reply, say, streamError, think, thinkSigne
 const models: FakeModel[] = [];
 
 afterEach(async () => {
-  vi.unstubAllGlobals();
   await Promise.all(models.splice(0).map((model) => model.close()));
 });
 
@@ -566,7 +565,6 @@ describe('google genai', () => {
     expect(JSON.parse((rejected as Error).message.replace(/^[^{]*/, ''))).toMatchObject({
       error: { code: 429, status: 'RESOURCE_EXHAUSTED', details: [{ retryDelay: '2s' }] },
     });
-    vi.unstubAllGlobals();
     model.verify();
   });
 

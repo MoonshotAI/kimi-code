@@ -43,7 +43,6 @@ function scrubConfigEnv(): () => void {
 
 afterEach(async () => {
   await removeTempDirs(tempDirs);
-  vi.unstubAllEnvs();
 });
 
 describe('Session skills', () => {

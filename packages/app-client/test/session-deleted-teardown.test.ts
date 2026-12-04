@@ -268,7 +268,6 @@ describe('useKimiWebClient — remote sessionDeleted teardown', () => {
       expect(client.auxiliaryConversations.getEntry(sessionId, 'agent-btw-1')).toBeUndefined();
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 });

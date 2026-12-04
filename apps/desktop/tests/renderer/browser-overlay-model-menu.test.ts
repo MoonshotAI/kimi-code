@@ -95,7 +95,6 @@ describe('browser overlay model menu anchoring', () => {
     host?.remove();
     host = undefined;
     delete (window as { kimiBrowserOverlay?: unknown }).kimiBrowserOverlay;
-    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 

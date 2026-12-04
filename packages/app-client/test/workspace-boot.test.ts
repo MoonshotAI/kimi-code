@@ -166,7 +166,6 @@ afterEach(() => {
   resetClientApi();
   resetKimiClientDeps();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 describe('workspace boot foreground and follow-up reads', () => {

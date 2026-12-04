@@ -193,7 +193,6 @@ describe('BusinessSystemPromptService', () => {
 
   afterEach(() => {
     disposables.dispose();
-    vi.unstubAllGlobals();
   });
 
   function createService(): BusinessSystemPromptService {

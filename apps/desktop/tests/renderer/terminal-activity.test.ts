@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { useTerminalActivity } from '../../src/renderer/composables/useTerminalActivity';
 import type { TerminalActivity } from '../../src/shared/terminal-activity';
 
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); });
 
 it('checks only visible terminals, uses the configured Windows interval, and pauses while hidden', async () => {
   vi.useFakeTimers();

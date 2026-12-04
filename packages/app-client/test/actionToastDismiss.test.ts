@@ -28,7 +28,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   resetClientApi();
   resetKimiClientDeps();
   setSessionLifecycleHandlers(null);

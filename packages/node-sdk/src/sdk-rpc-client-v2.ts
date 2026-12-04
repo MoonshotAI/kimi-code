@@ -540,6 +540,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       identity: this.identity,
       onRefresh: options.onOAuthRefresh,
       onIdentityChanged: (change) => notifyIdentityChanged(change),
+      telemetry: this.telemetry,
     });
 
     const identity = assertKimiHostIdentity(this.identity);
