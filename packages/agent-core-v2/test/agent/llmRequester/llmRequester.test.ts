@@ -1,4 +1,4 @@
-import { providerHttpError } from '../../harness/index';
+import { call, httpError, networkError, say, withResponseId, withUsage, type ViewMessage } from '@moonshot-ai/testkit/model';
 import type {
   Message,
   StreamedMessagePart,
@@ -8,7 +8,7 @@ import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentLLMRequestSource } from '#/features/usage/agent/usage';
-import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
+import type { LlmOutcome, LlmRunEvent } from '@moonshot-ai/core/llm/response';
 import { errorFromLlmMessage } from '#/provider-catalog/errors';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { subscribeLegacyTurnEvents } from '#/agent/loop/legacyTurnEventProjector';
@@ -18,11 +18,9 @@ import type { ILogger as Logger, LogPayload } from '#/_base/log/log';
 import {
   configServices,
   createTestAgent,
-  findGenerateCallPrefixBreak,
-  llmGenerateServices,
   logServices,
-  createMockProvider,
   telemetryServices,
+  useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
@@ -50,6 +48,8 @@ function captureLogs(): { logger: Logger; entries: CapturedLogEntry[] } {
 }
 
 describe('LLMRequester service migration coverage', () => {
+  const model = useTestkitModel();
+
   describe('wire observability records', () => {
     let ctx: TestAgentContext;
     let llmRequester: IAgentLoopService;
@@ -89,7 +89,7 @@ describe('LLMRequester service migration coverage', () => {
 
     beforeEach(() => {
       shouldVerifyResume = true;
-      ctx = createTestAgent();
+      ctx = createTestAgent({ model: model() });
       llmRequester = ctx.get(IAgentLoopService);
     });
 
@@ -113,7 +113,7 @@ describe('LLMRequester service migration coverage', () => {
           dynamically_loaded_tools: true,
         },
       });
-      ctx.mockNextResponse({ type: 'text', text: 'first response' });
+      model().script(say('first response'));
       await requestCore(llmRequester, {
         messages: [userMessage('first direct request')],
         systemPrompt: 'request-specific system',
@@ -124,8 +124,8 @@ describe('LLMRequester service migration coverage', () => {
           logFields: { turnStep: '7.2', droppedCount: 3 },
         },
       });
-      ctx.expectCacheBreak('the test sends two unrelated requests through the requester', { at: 'history' });
-      ctx.mockNextResponse({ type: 'text', text: 'second response' });
+      model().expectCacheBreak('the test sends two unrelated requests through the requester', { at: 'history' });
+      model().script(say('second response'));
       await requestCore(llmRequester, {
         messages: [userMessage('second direct request')],
         systemPrompt: 'request-specific system',
@@ -151,16 +151,17 @@ describe('LLMRequester service migration coverage', () => {
       });
       expect(JSON.stringify(snapshots[0]?.args)).not.toContain('DeferredLookup');
       expect(JSON.stringify(snapshots[0]?.args)).not.toContain('ReadMediaFile');
-      expect(ctx.llmCalls).toHaveLength(2);
-      expect(ctx.llmCalls.map((call) => call.tools.map((tool) => tool.name))).toEqual([
+      const requests = model().requests();
+      expect(requests).toHaveLength(2);
+      expect(requests.map((request) => request.view.tools.map((tool) => tool.name))).toEqual([
         ['Lookup'],
         ['Lookup'],
       ]);
-      expect(ctx.llmCalls.map((call) => call.systemPrompt)).toEqual([
+      expect(requests.map((request) => request.view.system)).toEqual([
         'request-specific system',
         'request-specific system',
       ]);
-      expect(ctx.llmCalls.map((call) => call.history.map((message) => message.role))).toEqual([
+      expect(requests.map((request) => request.view.messages.filter((message) => message.role !== 'system').map((message) => message.role))).toEqual([
         ['user'],
         ['user'],
       ]);
@@ -168,28 +169,8 @@ describe('LLMRequester service migration coverage', () => {
 
     it('sends the resolved Kimi thinking keep default to the provider when thinking is enabled', async () => {
       await ctx.dispose();
-      let thinking: unknown;
-      ctx = createTestAgent(
-        llmGenerateServices(createMockProvider(async (request, signal) => {
-          const options = {
-        signal,
-        cacheKey: request.model.cacheKey,
-        sampling: request.model.sampling,
-        thinking: request.model.thinking,
-        maxOutputTokens: request.model.maxOutputTokens,
-        maxContextSize: request.model.spec.maxContextSize,
-        usedTokens: request.content.usedTokens,
-      };
-          thinking = options?.thinking;
-          return {
-            id: 'thinking-response',
-            message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }], toolCalls: [] },
-            usage: emptyUsage(),
-            finishReason: 'completed',
-            rawFinishReason: 'stop',
-          };
-        })),
-      );
+      ctx = createTestAgent({ model: model() });
+      model().script(say('ok'));
       llmRequester = ctx.get(IAgentLoopService);
       ctx.configure({
         modelCapabilities: {
@@ -205,34 +186,14 @@ describe('LLMRequester service migration coverage', () => {
 
       await requestCore(llmRequester);
 
-      expect(thinking).toMatchObject({ effort: 'on', keep: 'all' });
+      expect((model().request(0).body as { thinking: unknown }).thinking).toEqual({ type: 'enabled', keep: 'all' });
     });
 
     it('sends the env-forced Kimi effort to the provider', async () => {
       await ctx.dispose();
       vi.stubEnv('KIMI_MODEL_THINKING_EFFORT', 'max');
-      let thinking: unknown;
-      ctx = createTestAgent(
-        llmGenerateServices(createMockProvider(async (request, signal) => {
-          const options = {
-        signal,
-        cacheKey: request.model.cacheKey,
-        sampling: request.model.sampling,
-        thinking: request.model.thinking,
-        maxOutputTokens: request.model.maxOutputTokens,
-        maxContextSize: request.model.spec.maxContextSize,
-        usedTokens: request.content.usedTokens,
-      };
-          thinking = options?.thinking;
-          return {
-            id: 'forced-thinking-response',
-            message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }], toolCalls: [] },
-            usage: emptyUsage(),
-            finishReason: 'completed',
-            rawFinishReason: 'stop',
-          };
-        })),
-      );
+      ctx = createTestAgent({ model: model() });
+      model().script(say('ok'));
       llmRequester = ctx.get(IAgentLoopService);
       ctx.configure({
         modelCapabilities: {
@@ -251,36 +212,18 @@ describe('LLMRequester service migration coverage', () => {
 
       await requestCore(llmRequester);
 
-      expect(thinking).toMatchObject({ effort: 'max' });
+      expect((model().request(0).body as { thinking: unknown }).thinking).toEqual({ type: 'enabled', effort: 'max', keep: 'all' });
     });
 
     it('records strict projection resends as separate outbound requests', async () => {
       await ctx.dispose();
-      let calls = 0;
-      ctx = createTestAgent(
-        llmGenerateServices(createMockProvider(async () => {
-          calls += 1;
-          if (calls === 1) {
-            return providerHttpError(400, 'tool_use ids must be unique')
-          }
-          return {
-            id: 'strict-response',
-            message: {
-              role: 'assistant',
-              content: [{ type: 'text', text: 'strict ok' }],
-              toolCalls: [],
-            },
-            usage: emptyUsage(),
-            finishReason: 'completed',
-            rawFinishReason: 'stop',
-          };
-        })),
-      );
+      ctx = createTestAgent({ model: model() });
+      model().script(httpError(400, { message: 'tool_use ids must be unique' }), say('strict ok'));
       llmRequester = ctx.get(IAgentLoopService);
 
       await requestCore(llmRequester);
 
-      expect(calls).toBe(2);
+      expect(model().requests()).toHaveLength(2);
     });
 
     it('emits cache break with loop-assigned identifiers and per-agent baselines', async () => {
@@ -288,29 +231,14 @@ describe('LLMRequester service migration coverage', () => {
       await ctx.dispose();
       const records: TelemetryRecord[] = [];
       const cacheReads = [10000, 5000, 10000, 5000, 1000, 5000] as const;
-      let calls = 0;
-      const provider = createMockProvider(async () => {
-        const index = calls++;
-        return {
-          id: `response-${index + 1}`,
-          message: {
-            role: 'assistant',
-            content: [{ type: 'text', text: `response-${index + 1}` }],
-            toolCalls: [],
-          },
-          usage: {
-            inputOther: 100,
-            output: 50,
-            inputCacheRead: cacheReads[index]!,
-            inputCacheCreation: 0,
-          },
-          finishReason: 'completed',
-          rawFinishReason: 'stop',
-          requestId: `trace-${index + 1}`,
-        };
+      const usageReply = (index: number) => ({
+        ...withUsage({ input: cacheReads[index]! + 100, output: 50, cacheRead: cacheReads[index]!, cacheWrite: 0 }, say(`response-${index + 1}`)),
+        headers: { 'x-trace-id': `trace-${index + 1}` },
       });
+      model().script(...[0, 1, 2, 5].map(usageReply));
+      model().lane('subagent').script(...[3, 4].map(usageReply));
       ctx = createTestAgent(
-        llmGenerateServices(provider),
+        { model: model() },
         telemetryServices(recordingTelemetry(records)),
       );
 
@@ -337,7 +265,7 @@ describe('LLMRequester service migration coverage', () => {
         });
         expect((await childLoop.waitPrompt(id, 'settled')).state).toBe('completed');
       };
-      provider.expectCacheBreak(
+      model().expectCacheBreak(
         'the test harness keeps the wire records of every agent in one log, so the subagent restores the main conversation and sends it under its own system prompt',
         { at: 'header' },
       );
@@ -396,7 +324,7 @@ describe('LLMRequester service migration coverage', () => {
     let profile: IAgentLoopService;
 
     beforeEach(() => {
-      ctx = createTestAgent();
+      ctx = createTestAgent({ model: model() });
       profile = ctx.get(IAgentLoopService);
       profile.update({ activeToolNames: ['Lookup'] });
     });
@@ -433,20 +361,7 @@ describe('LLMRequester service migration coverage', () => {
         },
       });
 
-      ctx.mockNextProviderResponse({
-        parts: [
-          { type: 'tool_call_part', argumentsPart: '{"query"', index: 0 },
-          {
-            type: 'function',
-            id: 'call_lookup',
-            name: 'Lookup',
-            arguments: null,
-            _streamIndex: 0,
-          },
-          { type: 'tool_call_part', argumentsPart: ':"moon"}', index: 0 },
-        ],
-        finishReason: 'tool_calls',
-      });
+      model().script(call('Lookup', { query: 'moon' }, { id: 'call_lookup', rawArguments: '{"query":"moon"}', argumentChunks: 2, invalid: true }));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Look up moon' }] });
 
       await ctx.untilToolCall({
@@ -454,6 +369,7 @@ describe('LLMRequester service migration coverage', () => {
         output: 'moon-result',
       });
 
+      expect(model().request(0).tools).not.toContain('Lookup');
       expect(deltas[0]).toEqual({ time: expect.any(Number), agentId: 'main', turnId: 0, toolCallId: 'call_lookup', name: 'Lookup', argumentsPart: '' });
       const pieces = deltas.slice(1);
       expect(pieces.length).toBeGreaterThan(1);
@@ -467,7 +383,7 @@ describe('LLMRequester service migration coverage', () => {
         args: { query: 'moon' },
       });
 
-      ctx.mockNextResponse({ type: 'text', text: 'The lookup result is moon-result.' });
+      model().script(say('The lookup result is moon-result.'));
       await ctx.untilTurnEnd();
     });
 
@@ -496,12 +412,11 @@ describe('LLMRequester service migration coverage', () => {
         child: () => logger,
       };
       ctx = createTestAgent(
-        llmGenerateServices(createMockProvider(async () => {
-          throw new Error('temporary provider failure');
-        })),
+        { model: model() },
         logServices(logger),
       );
       const llmRequester = ctx.get(IAgentLoopService);
+      model().script(networkError());
 
       await expect(
         requestCore(llmRequester, {
@@ -511,15 +426,15 @@ describe('LLMRequester service migration coverage', () => {
             logFields: { turnStep: '0.1' },
           },
         }),
-      ).rejects.toMatchObject({ message: 'temporary provider failure' });
+      ).rejects.toMatchObject({ message: 'fetch failed' });
 
       expect(entries).toEqual([
         expect.objectContaining({
           requestKind: 'direct_test',
           turnStep: '0.1',
           model: expect.any(String),
-          errorName: 'Error',
-          errorMessage: 'temporary provider failure',
+          errorName: 'TypeError',
+          errorMessage: 'fetch failed',
         }),
       ]);
       expect(JSON.stringify(entries)).not.toContain('messages');
@@ -527,27 +442,21 @@ describe('LLMRequester service migration coverage', () => {
     });
 
     it('fails a retryable provider error on the first attempt — retries are the loop\u2019s concern', async () => {
-      let calls = 0;
-      ctx = createTestAgent(
-        llmGenerateServices(createMockProvider(async () => {
-          calls += 1;
-          throw new Error('terminated');
-        })),
-      );
+      ctx = createTestAgent({ model: model() });
+      model().script(networkError());
       const llmRequester = ctx.get(IAgentLoopService);
 
       await expect(requestCore(llmRequester)).rejects.toMatchObject({
         name: 'APIConnectionError',
       });
-      expect(calls).toBe(1);
+      expect(model().requests()).toHaveLength(1);
     });
 
     it('tracks api_error with the v1 wire shape (model id, alias, protocol, status code)', async () => {
       const records: TelemetryRecord[] = [];
+      model().script(httpError(429, { message: 'rate limited' }));
       ctx = createTestAgent(
-        llmGenerateServices(createMockProvider(async () => {
-          return providerHttpError(429, 'rate limited')
-        })),
+        { model: model() },
         telemetryServices(recordingTelemetry(records)),
       );
       const llmRequester = ctx.get(IAgentLoopService);
@@ -575,13 +484,13 @@ describe('LLMRequester service migration coverage', () => {
     it('tags api_error with turn_id and request_kind from the request source', async () => {
       const records: TelemetryRecord[] = [];
       ctx = createTestAgent(
-        llmGenerateServices(createMockProvider(async () => {
-          throw new Error('terminated');
-        })),
+        { model: model() },
         telemetryServices(recordingTelemetry(records)),
       );
       const llmRequester = ctx.get(IAgentLoopService);
 
+      model().script(networkError());
+      model().lane('compaction').script(networkError());
       await expect(
         requestCore(llmRequester, { source: { type: 'turn', turnId: 3, step: 1 } }),
       ).rejects.toMatchObject({ name: 'APIConnectionError' });
@@ -614,38 +523,13 @@ describe('LLMRequester service migration coverage', () => {
     let ctx: TestAgentContext;
     let llmRequester: IAgentLoopService;
     let profile: IAgentLoopService;
-    let requestMaxTokens: unknown;
     let logEntries: CapturedLogEntry[];
 
     beforeEach(() => {
-      requestMaxTokens = undefined;
       const { logger, entries } = captureLogs();
       logEntries = entries;
       ctx = createTestAgent(
-        llmGenerateServices(createMockProvider(async (request, signal) => {
-          const options = {
-        signal,
-        cacheKey: request.model.cacheKey,
-        sampling: request.model.sampling,
-        thinking: request.model.thinking,
-        maxOutputTokens: request.model.maxOutputTokens,
-        maxContextSize: request.model.spec.maxContextSize,
-        usedTokens: request.content.usedTokens,
-      };
-          requestMaxTokens = options?.maxOutputTokens;
-          
-          return {
-            id: 'response-1',
-            message: {
-              role: 'assistant',
-              content: [{ type: 'text', text: 'timed' }],
-              toolCalls: [],
-            },
-            usage: emptyUsage(),
-            finishReason: 'completed',
-            rawFinishReason: 'stop',
-          };
-        })),
+        { model: model() },
         configServices(() => ({
           defaultModel: 'deepseek/deepseek-v4-flash',
           providers: {
@@ -667,6 +551,7 @@ describe('LLMRequester service migration coverage', () => {
         })),
         logServices(logger),
       );
+      model().script(withResponseId('response-1', withUsage({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, say('timed'))));
       llmRequester = ctx.get(IAgentLoopService);
       profile = ctx.get(IAgentLoopService);
       profile.update({
@@ -685,11 +570,13 @@ describe('LLMRequester service migration coverage', () => {
     });
 
     it('emits stream timing and applies the model output budget through IAgentLoopService', async () => {
+      const events: LlmRunEvent[] = [];
       const { parts, finish } = await collectLLMRequest((onPart) =>
-        requestCore(llmRequester, undefined, onPart),
+        requestCore(llmRequester, { onEvent: (event) => events.push(event) }, onPart),
       );
 
-      expect(requestMaxTokens).toBe(384_000);
+      expect(events.find((event) => event.type === 'llm.requested')).toHaveProperty('maxTokens', 384_000);
+      expect((model().request(0).body as { max_tokens: number }).max_tokens).toBe(131_072);
       expect(parts).toContainEqual({ type: 'text', text: 'timed' });
       expect(finish).toMatchObject({
         usage: emptyUsage(),
@@ -737,7 +624,7 @@ describe('LLMRequester service migration coverage', () => {
     it('applies a per-request output budget override', async () => {
       await requestCore(llmRequester, { maxOutputSize: 123_000 });
 
-      expect(requestMaxTokens).toBe(123_000);
+      expect((model().request(0).body as { max_tokens: number }).max_tokens).toBe(123_000);
     });
 
     it('carries kosong decode accounting and reports the TTFT split with a dispatch boundary', async () => {
@@ -757,35 +644,10 @@ describe('LLMRequester service migration coverage', () => {
   describe('per-turn intent handoff', () => {
     let ctx: TestAgentContext;
     let llmRequester: IAgentLoopService;
-    let capturedCacheKey: unknown;
 
     beforeEach(() => {
-      capturedCacheKey = undefined;
-      ctx = createTestAgent(
-        llmGenerateServices(createMockProvider(async (request, signal) => {
-          const options = {
-        signal,
-        cacheKey: request.model.cacheKey,
-        sampling: request.model.sampling,
-        thinking: request.model.thinking,
-        maxOutputTokens: request.model.maxOutputTokens,
-        maxContextSize: request.model.spec.maxContextSize,
-        usedTokens: request.content.usedTokens,
-      };
-          capturedCacheKey = options?.cacheKey;
-          return {
-            id: 'response-1',
-            message: {
-              role: 'assistant',
-              content: [{ type: 'text', text: 'intent' }],
-              toolCalls: [],
-            },
-            usage: emptyUsage(),
-            finishReason: 'completed',
-            rawFinishReason: 'stop',
-          };
-        })),
-      );
+      ctx = createTestAgent({ model: model() });
+      model().script(say('intent'));
       llmRequester = ctx.get(IAgentLoopService);
     });
 
@@ -800,32 +662,32 @@ describe('LLMRequester service migration coverage', () => {
     it('forwards the session id as the per-turn cache-key intent', async () => {
       await requestCore(llmRequester);
 
-      expect(capturedCacheKey).toBe('test-session');
+      expect((model().request(0).body as { prompt_cache_key: string }).prompt_cache_key).toBe('test-session');
     });
   });
 
   describe('media recovery across turns', () => {
-    function countMedia(history: readonly Message[]): number {
-      return history
-        .flatMap((message) => message.content)
-        .filter((part) => part.type === 'image_url' || part.type === 'video_url').length;
+    function countMedia(messages: readonly ViewMessage[]): number {
+      return messages
+        .flatMap((message) => message.parts)
+        .filter((part) => part.type === 'image' || part.type === 'video').length;
     }
 
     it.each([
       {
         recovery: 'media-degraded',
-        response: providerHttpError(413, 'Request Entity Too Large'),
+        response: httpError(413, { message: 'Request Entity Too Large' }),
         keptMedia: 2,
       },
       {
         recovery: 'media-stripped',
-        response: providerHttpError(400, 'unsupported image format: image/avif is not supported'),
+        response: httpError(400, { message: 'unsupported image format: image/avif is not supported' }),
         keptMedia: 0,
       },
     ])(
       'starts the next turn as a prefix extension of the $recovery request the previous turn settled on',
       async ({ response, keptMedia }) => {
-        const ctx = createTestAgent();
+        const ctx = createTestAgent({ model: model() });
         try {
           ctx.configure({
             provider: {
@@ -845,20 +707,22 @@ describe('LLMRequester service migration coverage', () => {
           });
           ctx.appendRichToolExchange();
           ctx.appendRichToolExchange();
-          ctx.mockNextProviderResponse(response);
-          ctx.mockNextResponse({ type: 'text', text: 'First answer.' });
+          model().script(response);
+          model().script(say('First answer.'));
           await ctx.rpc.prompt({ input: [{ type: 'text', text: 'describe the media' }] });
           await ctx.untilTurnEnd();
-          ctx.mockNextResponse({ type: 'text', text: 'Second answer.' });
+          model().script(say('Second answer.'));
           await ctx.rpc.prompt({ input: [{ type: 'text', text: 'and now?' }] });
           await ctx.untilTurnEnd();
 
-          const [rejected, settled, nextTurn] = ctx.llmCalls;
-          expect(countMedia(rejected!.history)).toBeGreaterThan(2);
-          expect(countMedia(settled!.history)).toBe(keptMedia);
-          expect(findGenerateCallPrefixBreak(settled!, nextTurn!)).toBeUndefined();
-          expect(ctx.llmCalls).toHaveLength(3);
-          expect(ctx.promptCache().slice(0, 3)).toMatchObject([
+          const [rejected, settled, nextTurn] = model().requests();
+          expect(countMedia(rejected!.view.messages)).toBeGreaterThan(2);
+          expect(countMedia(settled!.view.messages)).toBe(keptMedia);
+          expect(nextTurn!.view.system).toBe(settled!.view.system);
+          expect(nextTurn!.view.tools).toEqual(settled!.view.tools);
+          expect(nextTurn!.view.messages.slice(0, settled!.view.messages.length)).toEqual(settled!.view.messages);
+          expect(model().requests()).toHaveLength(3);
+          expect(model().promptCache().slice(0, 3)).toMatchObject([
             { rejected: true },
             { rejected: false, break: undefined },
             { rejected: false, baseline: 1, break: undefined },
@@ -868,30 +732,28 @@ describe('LLMRequester service migration coverage', () => {
             role: 'user',
             content: [{ type: 'image_url', imageUrl: { url: `data:image/png;base64,${value}` } }],
           });
-          ctx.mockNextProviderResponse(providerHttpError(413, 'Request Entity Too Large'));
-          ctx.mockNextResponse({ type: 'text', text: 'Independent request.' });
-          ctx.mockNextResponse({ type: 'text', text: 'Recovered request.' });
-          ctx.expectCacheBreak('the test sends its own media requests through the requester', { at: 'history' });
-          ctx.expectCacheBreak('media recovery replaces the image the next request sent', { at: 'history' });
+          model().script(httpError(413, { message: 'Request Entity Too Large' }), say('Independent request.'), say('Recovered request.'));
+          model().expectCacheBreak('the test sends its own media requests through the requester', { at: 'history' });
+          model().expectCacheBreak('media recovery replaces the image the next request sent', { at: 'history' });
           await Promise.all([
             requestCore(ctx.get(IAgentLoopService), { messages: [mediaMessage('AAAA')] }),
             requestCore(ctx.get(IAgentLoopService), { messages: [mediaMessage('BBBB')] }),
           ]);
-          const sideCalls = ctx.llmCalls.slice(3);
-          expect(sideCalls.map((call) => countMedia(call.history)).toSorted()).toEqual([0, 1, 1]);
-          expect(ctx.llmCalls).toHaveLength(6);
+          const sideCalls = model().requests().slice(3);
+          expect(sideCalls.map((request) => countMedia(request.view.messages)).toSorted()).toEqual([0, 1, 1]);
+          expect(model().requests()).toHaveLength(6);
 
           const loop = ctx.get(IAgentLoopService) as IAgentLoopService & {
             resetLoop(): Promise<void>;
           };
           await loop.resetLoop();
-          ctx.expectCacheBreak('resetLoop clears reusable media recovery entries', { at: 'history' });
-          ctx.mockNextResponse({ type: 'text', text: 'After reset.' });
+          model().expectCacheBreak('resetLoop clears reusable media recovery entries', { at: 'history' });
+          model().script(say('After reset.'));
           await ctx.rpc.prompt({ input: [{ type: 'text', text: 'fresh recovery memory' }] });
           await ctx.untilTurnEnd();
 
-          expect(countMedia(ctx.llmCalls.at(-1)!.history)).toBeGreaterThan(2);
-          expect(ctx.llmCalls).toHaveLength(7);
+          expect(countMedia(model().requests().at(-1)!.view.messages)).toBeGreaterThan(2);
+          expect(model().requests()).toHaveLength(7);
         } finally {
           await ctx.dispose();
         }
@@ -939,6 +801,7 @@ interface RequestOverrides {
   readonly systemPrompt?: string;
   readonly source?: AgentLLMRequestSource;
   readonly maxOutputSize?: number;
+  readonly onEvent?: (event: LlmRunEvent) => void;
 }
 
 async function requestCore(
@@ -972,6 +835,7 @@ async function requestCore(
     {
       signal,
       onEvent: (event) => {
+        overrides.onEvent?.(event);
         if (event.type === 'llm.delta.part') onPart(event.part);
       },
     },
