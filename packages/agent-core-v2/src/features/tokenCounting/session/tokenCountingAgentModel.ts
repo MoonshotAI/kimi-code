@@ -14,7 +14,7 @@ import {
   type TokenAnchor,
   type TokenCountingState,
 } from '../agent/tokenCountingOps';
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import type { ContentPart, Message, ToolMessage } from '@moonshot-ai/core/llm/message';
 import { estimateTokensForMessages } from './tokens';
 import { grandTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';

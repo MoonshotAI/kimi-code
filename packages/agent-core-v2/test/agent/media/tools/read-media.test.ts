@@ -47,7 +47,7 @@ import {
   type ToolExecution,
 } from '#/tool/toolContract';
 import { EventBusService } from '#/app/event/eventBusService';
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import type { Model } from '#/provider-catalog/model/catalog';
 import type { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import type { WorkspaceConfig } from '#/tool/path-access';

@@ -1,10 +1,8 @@
 import { Service } from '#/_base/di/service';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { LifecycleScope } from '#/app/scopes';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { PromptCacheProbeEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { ISessionUsageService } from '#/session/usage/sessionUsage';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 
 import { cacheProbeUsage, IAgentCacheProbeService } from './cacheProbe';
 import { type UsageRecordedContext } from './usage';
@@ -67,11 +65,3 @@ export class AgentCacheProbeService extends Service implements IAgentCacheProbeS
     this.telemetry.track2('prompt_cache_probe', properties);
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentCacheProbeService,
-  AgentCacheProbeService,
-  ScopeActivation.OnScopeCreated,
-  'cacheProbe',
-);

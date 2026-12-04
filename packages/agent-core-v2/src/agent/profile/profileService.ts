@@ -100,7 +100,7 @@ import {
   type ConfigUpdatePayload,
 } from './profileOps';
 
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 export type { WarningEvent } from '#/errors';

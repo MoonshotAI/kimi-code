@@ -2,8 +2,8 @@ import { Service } from '#/_base/di/service';
 import { Emitter, type Event } from '#/_base/event';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { agentSpaceOf } from '#/agent/agentContext/agentSpace';
-import type { AgentLLMRequestSource, UsageRecordedContext, UsageStatus } from '#/agent/usage/usage';
-import { copyUsage } from '#/agent/usage/usageOps';
+import type { AgentLLMRequestSource, UsageRecordedContext, UsageStatus } from '#/features/usage/agent/usage';
+import { copyUsage } from '#/features/usage/agent/usageOps';
 import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 import { ISessionUsageService } from './sessionUsage';

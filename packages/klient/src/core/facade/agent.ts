@@ -8,7 +8,7 @@ import type { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/lo
 import type { IAgentShellCommandService } from '@moonshot-ai/agent-core-v2/agent/shellCommand/shellCommand';
 import type { IAgentSkillService } from '@moonshot-ai/agent-core-v2/features/skill/skillService';
 import type { IAgentTaskService } from '@moonshot-ai/agent-core-v2/agent/task/task';
-import type { ISessionUsageService } from '@moonshot-ai/agent-core-v2/session/usage/sessionUsage';
+import type { ISessionUsageService } from '@moonshot-ai/agent-core-v2/features/usage/session/sessionUsage';
 import {
   fromCoreMessage,
   type ContentPart,

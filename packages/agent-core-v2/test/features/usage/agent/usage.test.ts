@@ -7,13 +7,13 @@ import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
-import { AgentCacheProbeService } from '#/agent/usage/cacheProbeService';
+import { AgentCacheProbeService } from '#/features/usage/agent/cacheProbeService';
 import {
   type UsageRecordedContext,
   type UsageStatus,
-} from '#/agent/usage/usage';
-import { ISessionUsageService } from '#/session/usage/sessionUsage';
-import { SessionUsageService } from '#/session/usage/sessionUsageService';
+} from '#/features/usage/agent/usage';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
+import { SessionUsageService } from '#/features/usage/session/sessionUsageService';
 import type { Event2 } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
@@ -31,7 +31,7 @@ import {
   registerTestEventDispatcher,
   restoreTestEventDispatcher,
   testWireScope,
-} from '../../wire/stubs';
+} from '../../../wire/stubs';
 import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 const SCOPE = 'wire';

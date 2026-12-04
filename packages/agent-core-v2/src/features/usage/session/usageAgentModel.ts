@@ -1,13 +1,13 @@
 import { z } from 'zod';
 
-import type { AgentLLMRequestSource, UsageStatus } from '#/agent/usage/usage';
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
+import type { AgentLLMRequestSource, UsageStatus } from '#/features/usage/agent/usage';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import {
   copyUsage,
   UsageRecord,
   type UsageModelState,
   type UsageRecordScope,
-} from '#/agent/usage/usageOps';
+} from '#/features/usage/agent/usageOps';
 import { addUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { AgentModel, defineAgentModel, type AgentModelContext } from '#/state/agentModel';
 
