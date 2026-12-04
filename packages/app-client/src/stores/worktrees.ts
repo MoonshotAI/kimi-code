@@ -247,8 +247,11 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
     const removed = items.value.find((item) => item.path === path);
     if (removed === undefined) return;
     items.value = items.value.filter((item) => item.path !== path);
-    if (hasReadySizeBytes(removed) && totalSizeBytes.value !== undefined) {
-      setTotalSize(Math.max(0, totalSizeBytes.value - removed.sizeBytes));
+    if (items.value.length === 0) {
+      setTotalSize(0);
+    } else if (totalSizeBytes.value !== undefined) {
+      const removedBytes = hasReadySizeBytes(removed) ? removed.sizeBytes : 0;
+      setTotalSize(Math.max(0, totalSizeBytes.value - removedBytes));
     }
     if (deletedSessionTitles.value[path] !== undefined) {
       const next = { ...deletedSessionTitles.value };

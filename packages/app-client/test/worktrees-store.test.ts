@@ -791,6 +791,53 @@ describe('worktree disk reminder', () => {
     release();
   });
 
+  it('resets the persisted reminder level when deleting the last failed size leaves an exact list below the threshold', async () => {
+    storage.set(STORAGE_KEYS.worktreeDiskRemindedLevel, '6');
+    api.listWorktrees
+      .mockResolvedValueOnce({
+        items: [
+          item('known', { sizeBytes: 2 * GB, sizeStatus: 'ready' }),
+          item('broken', { sizeBytes: undefined, sizeStatus: 'failed' }),
+        ],
+      })
+      .mockRejectedValueOnce(new Error('offline'));
+    const store = await loadedStore();
+    expect(store.totalSizeBytes).toBe(2 * GB);
+    expect(store.sizesPartial).toBe(true);
+    expect(store.lastRemindedLevel).toBe(6);
+
+    store.enqueueRemovals([{ path: '/wt/broken', deleteBranch: false }]);
+    await settled(store);
+
+    expect(store.items.map((worktree) => worktree.path)).toEqual(['/wt/known']);
+    expect(store.sizesPartial).toBe(false);
+    expect(store.loadError).toBe('offline');
+    expect(store.totalSizeBytes).toBe(2 * GB);
+    expect(store.lastRemindedLevel).toBe(0);
+    expect(storage.get(STORAGE_KEYS.worktreeDiskRemindedLevel)).toBe('0');
+  });
+
+  it('resets the persisted reminder level when deleting the only failed size leaves an empty list', async () => {
+    storage.set(STORAGE_KEYS.worktreeDiskRemindedLevel, '6');
+    api.listWorktrees
+      .mockResolvedValueOnce({
+        items: [item('broken', { sizeBytes: undefined, sizeStatus: 'failed' })],
+      })
+      .mockRejectedValueOnce(new Error('offline'));
+    const store = await loadedStore();
+    expect(store.totalSizeBytes).toBeUndefined();
+    expect(store.lastRemindedLevel).toBe(6);
+
+    store.enqueueRemovals([{ path: '/wt/broken', deleteBranch: false }]);
+    await settled(store);
+
+    expect(store.items).toEqual([]);
+    expect(store.loadError).toBe('offline');
+    expect(store.totalSizeBytes).toBe(0);
+    expect(store.lastRemindedLevel).toBe(0);
+    expect(storage.get(STORAGE_KEYS.worktreeDiskRemindedLevel)).toBe('0');
+  });
+
   it('preserves the reminded level when a failed backfill poll leaves a partial sum below the threshold', async () => {
     vi.useFakeTimers();
     storage.set(STORAGE_KEYS.worktreeDiskRemindedLevel, '6');

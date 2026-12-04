@@ -73,6 +73,7 @@ interface RepoRef {
   readonly key: string;
   readonly listDir: string;
   readonly controlDir: string;
+  readonly sourceStamp: string;
 }
 
 interface CachedRepo {
@@ -275,7 +276,14 @@ export class WorktreeInventory {
           ? located.mainDir
           : undefined;
     if (controlDir === undefined) return undefined;
-    return { key: located.canonicalMainDir, listDir: located.checkoutRoot, controlDir };
+    const sourceStamp = await this.sourceMarkerStamp(located.checkoutRoot);
+    return { key: located.canonicalMainDir, listDir: located.checkoutRoot, controlDir, sourceStamp };
+  }
+
+  private async sourceMarkerStamp(checkoutRoot: string): Promise<string> {
+    const dotGit = join(checkoutRoot, '.git');
+    const [marker, pointer] = await Promise.all([this.statStamp(dotGit), this.pointerStamp(dotGit)]);
+    return `${marker}:${pointer}`;
   }
 
   private async statStamp(path: string): Promise<string> {
@@ -313,7 +321,7 @@ export class WorktreeInventory {
       this.worktreeEntryStamp(worktreesDir, name),
     );
     const worktrees = names.map((name, index) => `${name}=${stamps[index]}`).join(',');
-    return [self, refs, packed, `${worktreesDirStamp}:${worktrees}`].join('|');
+    return [controlDir, self, refs, packed, `${worktreesDirStamp}:${worktrees}`].join('|');
   }
 
   private async worktreeMarkerStamp(path: string): Promise<string> {
@@ -363,8 +371,15 @@ export class WorktreeInventory {
     const changed = await mapConcurrent(repos, REALPATH_CONCURRENCY, async (ref) => {
       const cached = this.repoListings.get(ref.key);
       if (cached === undefined) return true;
-      const stamp = await this.repoStamp(ref.controlDir);
-      return cached.stamp !== stamp || (await this.worktreeMarkersChanged(cached));
+      const [stamp, sourceStamp] = await Promise.all([
+        this.repoStamp(ref.controlDir),
+        this.sourceMarkerStamp(ref.listDir),
+      ]);
+      return (
+        cached.stamp !== stamp ||
+        ref.sourceStamp !== sourceStamp ||
+        (await this.worktreeMarkersChanged(cached))
+      );
     });
     return changed.some(Boolean);
   }

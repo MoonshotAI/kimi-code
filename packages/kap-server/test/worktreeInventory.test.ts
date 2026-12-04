@@ -194,6 +194,48 @@ describe('server-v2 worktree inventory', () => {
     expect(repoCalls()).toBe(2);
   });
 
+  it('revalidates a repointed separate-git-dir checkout before serving the short inventory TTL cache', async () => {
+    const sourceA = await createRepo('pointer-source-a');
+    const sourceB = await createRepo('pointer-source-b');
+    const worktreeA = join(fixture.scratch, 'pointer-wt-a');
+    const worktreeB = join(fixture.scratch, 'pointer-wt-b');
+    gitOutput(sourceA, 'worktree', 'add', '-q', '-b', 'pointer-a', worktreeA);
+    gitOutput(sourceB, 'worktree', 'add', '-q', '-b', 'pointer-b', worktreeB);
+    const gitDirA = join(fixture.scratch, 'pointer-git-a');
+    const gitDirB = join(fixture.scratch, 'pointer-git-b');
+    await rename(join(sourceA, '.git'), gitDirA);
+    await writeFile(join(sourceA, '.git'), `gitdir: ${gitDirA}\n`);
+    await rename(join(sourceB, '.git'), gitDirB);
+    await writeFile(join(sourceB, '.git'), `gitdir: ${gitDirB}\n`);
+    const workspace = await post<{ id: string }>('/workspaces', { root: sourceA });
+    expect(workspace.code).toBe(0);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 27_200;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === sourceA).length;
+    const mine = async () => (await listWorktrees()).items.filter((item) => item.repo_root === sourceA);
+
+    expect((await mine()).map((item) => [item.path, item.branch, item.workspace_id])).toEqual([
+      [worktreeA, 'pointer-a', workspace.data.id],
+    ]);
+    expect(repoCalls()).toBe(1);
+
+    offset = 27_600;
+    await writeFile(join(sourceA, '.git'), `gitdir: ${gitDirB}\n`);
+
+    expect((await mine()).map((item) => [item.path, item.branch, item.workspace_id])).toEqual([
+      [worktreeB, 'pointer-b', workspace.data.id],
+    ]);
+    expect(repoCalls()).toBe(2);
+  });
+
   it('revalidates repository stamps before serving the short inventory TTL cache', async () => {
     const settledRepo = await project('ttl-settled-repo');
     const emptyRepo = await project('ttl-empty-repo');
