@@ -2753,7 +2753,7 @@ function resumeStateSnapshot(ctx: AgentTestContext): ResumeStateSnapshot {
       ctx
         .get(IAgentStateService)
         .replayableKeys()
-        .filter((key) => key.replayable.undoable !== undefined)
+        .filter((key) => key.replayable.undoable)
         .map((key) => [key.name, ctx.get(IAgentStateService).get(key)]),
     ),
     todos: ctx.get(IAgentTodoService).get(),

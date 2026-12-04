@@ -1,4 +1,4 @@
-import { freeze, Immer, produce } from 'immer';
+import { current, freeze, Immer, isDraft, isDraftable, nothing, produce, type Objectish } from 'immer';
 
 import { BugIndicatingError } from '#/_base/errors/errors';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
@@ -9,9 +9,9 @@ import { type CollectionView } from '#/_base/di/collection';
 import { LifecycleScope } from '#/app/scopes';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { AgentSpaceImpl, type AgentSpaceHost } from '#/agent/agentContext/agentSpace';
-import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
+import { withLegacyUndoCheckpoints } from '#/agent/undo/turnUndo';
 import {
   event2FromRecord,
   type AgentDomainTrait,
@@ -19,14 +19,13 @@ import {
   type Event2Class,
 } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
-import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { OrderedHookSlot } from '#/hooks';
 import { IWireService } from '#/wire/wire';
 import { WireError, WireErrors } from '#/wire/errors';
 import { ContextAppendMessage } from '#/agent/contextMemory/contextEvents';
 import { isHumanRecordType } from '#/wire/human';
 import { AGENT_SWITCHED_TYPE } from '#/wire/tree/index';
-import type { PartsTransformer, WireRecord } from '#/wire/record';
+import type { WireRecord } from '#/wire/record';
 
 import {
   AgentModelContribution,
@@ -42,18 +41,14 @@ import {
 } from './eventDispatcher';
 import { StateError, StateErrors } from './errors';
 import {
-  expandedModelAppliers,
-  expandedRuntimeFolds,
-  type EventApplier,
   type StateFold,
   type FoldContext,
   type ReplayableStateKey,
 } from './state';
 import {
   EventStateContribution,
-  foldEventStateContributions,
+  collectEventClasses,
   type EventStateContributionRecord,
-  type FoldedEventStateRegistry,
 } from './stateContribution';
 
 const MAX_DRAIN = 100;
@@ -89,35 +84,27 @@ interface QueuedEvent {
   readonly reject: (error: unknown) => void;
 }
 
-interface PreparedFold {
-  readonly key: ReplayableStateKey<any>;
-  readonly meta: StateMeta;
-  readonly ctx: FoldContextImpl;
-  readonly next: any;
-}
-
-type ParticipantApplier = (
+type AttachmentApplier = (
   state: any,
   event: Event2<any>,
   ctx: FoldContextImpl,
 ) => unknown;
 
-interface ParticipantAttachment {
+interface Attachment {
   readonly id: string;
-  readonly appliers: ReadonlyMap<Event2Class<any, any>, ParticipantApplier>;
+  readonly appliers: ReadonlyMap<Event2Class<any, any>, AttachmentApplier>;
   readonly meta: StateMeta;
   readonly undoable: boolean;
-  readonly mutableReplay: boolean;
   readonly initial: unknown;
   readonly getState: () => any;
   readonly commit: (state: any) => void;
+  readonly key?: ReplayableStateKey<any>;
   readonly participant?: DurableAgentRuntimeParticipant;
 }
 
-interface PreparedParticipant {
-  readonly attachment: ParticipantAttachment;
-  readonly ctx: FoldContextImpl;
-  readonly next: any;
+interface PreparedAttachment {
+  readonly attachment: Attachment;
+  readonly next: unknown;
 }
 
 interface ResolvedRecord {
@@ -127,17 +114,20 @@ interface ResolvedRecord {
 
 class FoldContextImpl implements FoldContext {
   pendingCheckpoint = false;
+  checkpointSnapshot: unknown;
   pendingClear = false;
   pendingUndo: number | undefined;
 
   constructor(
     private readonly owner: EventDispatcherService,
     readonly silent: boolean,
+    private readonly readCurrent: () => unknown,
   ) {}
 
   checkpoint(): void {
     if (!this.silent) return;
     this.pendingCheckpoint = true;
+    this.checkpointSnapshot = this.readCurrent();
   }
 
   clearCheckpoints(): void {
@@ -167,6 +157,86 @@ function sanitizePendingUndo(ctx: FoldContextImpl, meta: StateMeta): void {
   }
 }
 
+interface ReplaySlot {
+  readonly attachment: Attachment;
+  readonly base: unknown;
+  draft: unknown;
+}
+
+class ReplayBatch {
+  private readonly slots = new Map<Attachment, ReplaySlot>();
+
+  constructor(private readonly owner: EventDispatcherService) {}
+
+  apply(attachment: Attachment, applier: AttachmentApplier, event: Event2<any>): void {
+    let slot = this.slots.get(attachment);
+    if (slot === undefined) {
+      const base: unknown = attachment.getState();
+      slot = {
+        attachment,
+        base,
+        draft: isDraftable(base) ? replayImmer.createDraft(base as Objectish) : base,
+      };
+      this.slots.set(attachment, slot);
+    }
+    const active = slot;
+    const ctx = new FoldContextImpl(this.owner, true, (): unknown =>
+      isDraft(active.draft) ? current(active.draft) : active.draft,
+    );
+    const result = applier(slot.draft, event, ctx);
+    const replaced = result === nothing ? undefined : result;
+    sanitizePendingUndo(ctx, attachment.meta);
+    if (ctx.pendingUndo !== undefined) {
+      if (replaced !== undefined && replaced !== slot.draft) {
+        throw new BugIndicatingError(
+          `Fold of event '${event.type}' on '${attachment.id}' both replaces state and undoes to a checkpoint`,
+        );
+      }
+      const meta = attachment.meta;
+      const targetIndex = meta.checkpoints.length - ctx.pendingUndo;
+      const snapshot = meta.checkpoints[targetIndex]!;
+      meta.checkpoints.length = targetIndex;
+      this.resetDraft(slot, snapshot);
+      return;
+    }
+    if (replaced !== undefined && replaced !== slot.draft) {
+      this.replaceDraft(slot, replaced);
+    }
+    if (ctx.pendingClear) {
+      attachment.meta.checkpoints.length = 0;
+    }
+    if (ctx.pendingCheckpoint) {
+      attachment.meta.checkpoints.push(ctx.checkpointSnapshot);
+    }
+  }
+
+  private resetDraft(slot: ReplaySlot, next: unknown): void {
+    if (isDraft(slot.draft)) replayImmer.finishDraft(slot.draft);
+    slot.draft = isDraftable(next) ? replayImmer.createDraft(next as Objectish) : next;
+  }
+
+  private replaceDraft(slot: ReplaySlot, replacement: unknown): void {
+    if (isDraft(slot.draft) && isDraftable(replacement)) {
+      const box = replayImmer.createDraft<[unknown]>([undefined]);
+      box[0] = replacement;
+      replacement = current(box)[0];
+      replayImmer.finishDraft(box);
+    }
+    this.resetDraft(slot, replacement);
+  }
+
+  commit(): void {
+    for (const slot of this.slots.values()) {
+      const next: unknown = isDraft(slot.draft) ? replayImmer.finishDraft(slot.draft) : slot.draft;
+      slot.draft = next;
+      if (next !== slot.base) {
+        slot.attachment.commit(isDraftable(next) ? freeze(next as Objectish, true) : next);
+      }
+    }
+    this.slots.clear();
+  }
+}
+
 export class EventDispatcherService extends Service implements IEventDispatcher {
   declare readonly _serviceBrand: undefined;
 
@@ -174,24 +244,21 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     onDidRestore: new OrderedHookSlot(),
   };
 
-  private readonly metas = new Map<ReplayableStateKey<any>, StateMeta>();
-  private readonly replayFreshKeys = new Set<ReplayableStateKey<any>>();
-  private readonly replayFreshAttachments = new Set<ParticipantAttachment>();
-  private readonly replayMutableStates = new Map<ReplayableStateKey<any>, any>();
-  private readonly replayMutableParticipants = new Map<ParticipantAttachment, any>();
+  private eventClasses: ReadonlyMap<string, Event2Class<any, any>>;
+  private readonly stateAttachments = new Map<ReplayableStateKey<any>, Attachment>();
+  private readonly stateTargets = new Map<string, Attachment[]>();
   private readonly preRestoreProjectedKeys = new Set<ReplayableStateKey<any>>();
-  private readonly preRestoreProjectedAttachments = new Set<ParticipantAttachment>();
-  private folded: FoldedEventStateRegistry;
+  private readonly preRestoreProjectedAttachments = new Set<Attachment>();
 
   private activeModelDefs = new Map<string, AgentModelDefinition<any, any>>();
   private readonly withdrawnModelIds = new Set<string>();
   private modelTargets = new Map<string, readonly AgentModelDefinition<any, any>[]>();
   private readonly modelAttachments = new Map<
     AgentModelDefinition<any, any>,
-    ParticipantAttachment
+    Attachment
   >();
-  private readonly participantTargets = new Map<string, ParticipantAttachment[]>();
-  private readonly participantAttachments = new Map<string, ParticipantAttachment>();
+  private readonly participantTargets = new Map<string, Attachment[]>();
+  private readonly participantAttachments = new Map<string, Attachment>();
   private readonly commitListeners = new Map<string, Set<(event: unknown) => void>>();
   private readonly didDispatchListeners = new Map<string, Set<(event: unknown) => void>>();
   private dispatchedEvents: Event2<unknown>[] = [];
@@ -208,50 +275,45 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
   restorePhase: RestorePhase = 'new';
   private didResetInitialReplay = false;
   private dispatching = false;
-  private lateAttachmentTail: Promise<void> | undefined;
   private dispatchingSince: number | undefined;
   private queueStuckWarned = false;
   private disposed = false;
   private queue: QueuedEvent[] = [];
   private drainDepth = 0;
   private didRunRestoreHooks = false;
-  private lateAttachments: Array<{
-    readonly participant: DurableAgentRuntimeParticipant;
-    readonly resolve: (disposable: IDisposable) => void;
-    readonly reject: (error: unknown) => void;
-  }> = [];
 
   constructor(
     @IWireService private readonly wire: IWireService,
     @IEventBus private readonly eventBus: IEventBus,
     @IAgentScopeContext private readonly agentScope: IAgentScopeContext | undefined,
-    @IAgentBlobService private readonly blobService: IAgentBlobService,
     @IAgentStateService private readonly agentState: IAgentStateService,
     @ILogService private readonly logger: ILogService,
     @EventStateContribution view: CollectionView<EventStateContributionRecord>,
     @AgentModelContribution modelView: CollectionView<AgentModelDefinition<any, any>>,
   ) {
     super();
-    this.folded = this.foldContributions(view);
+    this.eventClasses = collectEventClasses(view.items);
     this._register(
       view.onDidChange(() => {
-        this.folded = this.foldContributions(view);
+        this.eventClasses = collectEventClasses(view.items);
       }),
     );
+    for (const key of this.agentState.replayableKeys()) {
+      this.registerStateAttachment(key, false);
+    }
     this._register(
       this.agentState.onDidContributeReplayable((key) => {
-        if (this.restorePhase !== 'new') {
-          throw new BugIndicatingError(
-            `Replayable state '${key.name}' contributed while the event dispatcher is in phase '${this.restorePhase}'; replayable state owners must contribute before restore`,
-          );
-        }
-        this.folded = this.foldContributions(view);
+        this.eventClasses = collectEventClasses(view.items);
+        this.registerStateAttachment(key, this.restorePhase === 'ready');
       }),
     );
     this._register(
       this.agentState.onDidWithdrawReplayable((key) => {
-        this.metas.delete(key);
-        this.folded = this.foldContributions(view);
+        const attachment = this.stateAttachments.get(key);
+        if (attachment === undefined) return;
+        this.stateAttachments.delete(key);
+        this.preRestoreProjectedKeys.delete(key);
+        this.removeTargets(this.stateTargets, attachment);
       }),
     );
     this.refoldModels(modelView.items);
@@ -282,21 +344,90 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     return space instanceof AgentSpaceImpl ? space : undefined;
   }
 
-  private foldContributions(
-    view: CollectionView<EventStateContributionRecord>,
-  ): FoldedEventStateRegistry {
-    return foldEventStateContributions(view.items, this.agentState.replayableKeys());
+  private registerStateAttachment(key: ReplayableStateKey<any>, catchUp: boolean): void {
+    if (this.restorePhase === 'failed') {
+      throw new BugIndicatingError(
+        `Replayable state '${key.name}' contributed while the event dispatcher is in phase 'failed'`,
+      );
+    }
+    const attachment: Attachment = {
+      id: key.name,
+      appliers: withLegacyUndoCheckpoints(key.replayable.undoable, key.replayable.folds),
+      meta: { checkpoints: [] },
+      undoable: key.replayable.undoable,
+      initial: key.initial(),
+      getState: () => this.agentState.get(key),
+      commit: (state) => { this.agentState.set(key, state); },
+      key,
+    };
+    if (catchUp) {
+      this.replayAttachments([attachment]);
+    }
+    this.stateAttachments.set(key, attachment);
+    this.addTargets(this.stateTargets, attachment);
   }
 
   attach(participant: DurableAgentRuntimeParticipant): IDisposable {
-    if (this.restorePhase !== 'new') {
+    if (this.disposed) {
+      throw new Error(`Agent runtime participant '${participant.id}' attached to a disposed event dispatcher`);
+    }
+    if (this.restorePhase === 'failed') {
       throw new BugIndicatingError(
-        `Agent runtime participant '${participant.id}' attached while the event dispatcher is in phase '${this.restorePhase}'; durable runtime owners must attach before restore`,
+        `Agent runtime participant '${participant.id}' attached while the event dispatcher is in phase 'failed'`,
       );
     }
-    const attachment = this.buildParticipantAttachment(participant);
-    this.attachParticipant(attachment);
+    const base = new Map<Event2Class<any, any>, StateFold<any, any>>();
+    for (const cls of participant.events) base.set(cls, participant.transition);
+    const attachment: Attachment = {
+      id: participant.id,
+      appliers: withLegacyUndoCheckpoints(participant.undoable, base),
+      meta: { checkpoints: [] },
+      undoable: participant.undoable,
+      initial: participant.getState(),
+      getState: () => participant.getState(),
+      commit: (state) => { participant.commit(state); },
+      participant,
+    };
+    if (this.participantAttachments.has(attachment.id)) {
+      throw new BugIndicatingError(`Durable participant '${attachment.id}' is already attached`);
+    }
+    if (this.restorePhase === 'ready') {
+      try {
+        this.replayAttachments([attachment]);
+      } catch (error) {
+        this.notifyDidReplay([attachment], { ok: false });
+        throw error;
+      }
+      this.notifyDidReplay([attachment], { ok: true });
+    }
+    this.participantAttachments.set(attachment.id, attachment);
+    this.addTargets(this.participantTargets, attachment);
     return toDisposable(() => { this.detachParticipant(attachment); });
+  }
+
+  private addTargets(index: Map<string, Attachment[]>, attachment: Attachment): void {
+    for (const cls of attachment.appliers.keys()) {
+      const list = index.get(cls.type) ?? [];
+      list.push(attachment);
+      index.set(cls.type, list);
+    }
+  }
+
+  private removeTargets(index: Map<string, Attachment[]>, attachment: Attachment): void {
+    for (const cls of attachment.appliers.keys()) {
+      const list = index.get(cls.type);
+      if (list === undefined) continue;
+      const next = list.filter((candidate) => candidate !== attachment);
+      if (next.length === 0) index.delete(cls.type);
+      else index.set(cls.type, next);
+    }
+  }
+
+  private detachParticipant(attachment: Attachment): void {
+    if (this.participantAttachments.get(attachment.id) !== attachment) return;
+    this.participantAttachments.delete(attachment.id);
+    this.preRestoreProjectedAttachments.delete(attachment);
+    this.removeTargets(this.participantTargets, attachment);
   }
 
   onDidCommit<P, E extends Event2<P>>(
@@ -335,167 +466,6 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
       current.delete(entry);
       if (current.size === 0) this.didDispatchListeners.delete(cls.type);
     });
-  }
-
-  async attachLate(participant: DurableAgentRuntimeParticipant): Promise<IDisposable> {
-    if (this.restorePhase === 'restoring') {
-      return new Promise<IDisposable>((resolve, reject) => {
-        this.lateAttachments.push({ participant, resolve, reject });
-      });
-    }
-    if (this.restorePhase !== 'ready') {
-      throw new BugIndicatingError(
-        `Agent runtime participant '${participant.id}' late-attached while the event dispatcher is in phase '${this.restorePhase}'; late attach requires a restored dispatcher`,
-      );
-    }
-    const previous = this.lateAttachmentTail;
-    const pending = previous === undefined
-      ? this.attachLateNow(participant)
-      : previous.then(() => this.attachLateNow(participant));
-    const settled = pending.then(() => {}, () => {});
-    this.lateAttachmentTail = settled;
-    void settled.then(() => {
-      if (this.lateAttachmentTail === settled) this.lateAttachmentTail = undefined;
-    });
-    return pending;
-  }
-
-  private async attachLateNow(participant: DurableAgentRuntimeParticipant): Promise<IDisposable> {
-    if (this.disposed) {
-      throw new Error(`Agent runtime participant '${participant.id}' late-attached to a disposed event dispatcher`);
-    }
-    const attachment = this.buildParticipantAttachment(participant);
-    this.dispatching = true;
-    this.dispatchingSince = Date.now();
-    let replayFailure: { error: unknown } | undefined;
-    try {
-      const chains = this.wire.readRestoreChains();
-      const records = participant.undoable ? chains.restorable : chains.journal;
-      for (const record of records) {
-        if (record.type === 'metadata') continue;
-        const cls = this.folded.events.get(record.type);
-        if (cls === undefined) continue;
-        let eventRecord = record;
-        if (cls.agentDomain) {
-          if (this.agentScope === undefined) continue;
-          const recordAgentId = record['agentId'];
-          if (recordAgentId === undefined) eventRecord = { ...record, agentId: this.agentScope.agentId };
-          else if (recordAgentId !== this.agentScope.agentId) continue;
-        }
-        const event = event2FromRecord(cls, eventRecord);
-        if (event === undefined) continue;
-        const applier = attachment.appliers.get(event.constructor as Event2Class);
-        if (applier === undefined) continue;
-        if (attachment.mutableReplay) {
-          const prepared = this.prepareMutableParticipantEvent(attachment, applier, event);
-          this.commitParticipant(attachment, prepared.ctx, prepared.next);
-          continue;
-        }
-        const ctx = new FoldContextImpl(this, true);
-        const next = produce(
-          structuredClone(attachment.getState()),
-          (draft: any) => applier(draft, event, ctx),
-        );
-        if (ctx.pendingUndo !== undefined && next !== attachment.getState()) {
-          throw new BugIndicatingError(
-            `Fold of event '${event.type}' on durable participant '${attachment.id}' both mutates and undoes to a checkpoint`,
-          );
-        }
-        sanitizePendingUndo(ctx, attachment.meta);
-        this.commitParticipant(attachment, ctx, next);
-      }
-      if (attachment.mutableReplay) {
-        if (this.replayFreshAttachments.delete(attachment)) {
-          this.freezeMutableParticipant(attachment);
-        } else {
-          this.replayMutableParticipants.delete(attachment);
-        }
-      }
-      this.attachParticipant(attachment);
-    } catch (error) {
-      this.replayFreshAttachments.delete(attachment);
-      this.replayMutableParticipants.delete(attachment);
-      replayFailure = { error };
-    }
-    this.notifyDidReplay([attachment], { ok: replayFailure === undefined });
-    try {
-      if (this.restorePhase !== 'restoring') this.drainQueue();
-    } catch (error) {
-      for (const entry of this.queue.splice(0)) entry.reject(error);
-      throw error;
-    } finally {
-      if (this.restorePhase !== 'restoring') {
-        this.queue.length = 0;
-        this.dispatching = false;
-        this.dispatchingSince = undefined;
-        this.queueStuckWarned = false;
-        this.drainDepth = 0;
-        this.notifyDidDispatch();
-      }
-    }
-    if (replayFailure !== undefined) throw replayFailure.error;
-    return toDisposable(() => { this.detachParticipant(attachment); });
-  }
-
-  private buildParticipantAttachment(
-    participant: DurableAgentRuntimeParticipant,
-  ): ParticipantAttachment {
-    const mutableReplay = participant.mutableReplay === true;
-    if (mutableReplay && participant.undoable && participant.onUndo === undefined) {
-      throw new BugIndicatingError(
-        `Durable participant '${participant.id}' requires custom onUndo for mutable replay`,
-      );
-    }
-    const base = new Map<Event2Class<any, any>, StateFold<any, any>>();
-    for (const cls of participant.events) base.set(cls, participant.transition);
-    const folds = expandedRuntimeFolds(
-      participant.id,
-      participant.undoable,
-      base,
-      participant.onUndo,
-    );
-    const appliers = new Map<Event2Class<any, any>, ParticipantApplier>();
-    for (const [cls, fold] of folds) {
-      appliers.set(cls, (state, event, ctx) => fold(state, event, ctx));
-    }
-    return {
-      id: participant.id,
-      appliers,
-      meta: { checkpoints: [] },
-      undoable: participant.undoable,
-      mutableReplay,
-      initial: participant.getState(),
-      getState: () => participant.getState(),
-      commit: (state) => { participant.commit(state); },
-      participant,
-    };
-  }
-
-  private attachParticipant(attachment: ParticipantAttachment): void {
-    if (this.participantAttachments.has(attachment.id)) {
-      throw new BugIndicatingError(`Durable participant '${attachment.id}' is already attached`);
-    }
-    this.participantAttachments.set(attachment.id, attachment);
-    for (const cls of attachment.appliers.keys()) {
-      const list = this.participantTargets.get(cls.type) ?? [];
-      list.push(attachment);
-      this.participantTargets.set(cls.type, list);
-    }
-  }
-
-  private detachParticipant(attachment: ParticipantAttachment): void {
-    if (this.participantAttachments.get(attachment.id) !== attachment) return;
-    this.participantAttachments.delete(attachment.id);
-    this.replayMutableParticipants.delete(attachment);
-    this.replayFreshAttachments.delete(attachment);
-    this.preRestoreProjectedAttachments.delete(attachment);
-    for (const cls of attachment.appliers.keys()) {
-      const list = this.participantTargets.get(cls.type);
-      if (list === undefined) continue;
-      const next = list.filter((candidate) => candidate !== attachment);
-      if (next.length === 0) this.participantTargets.delete(cls.type);
-      else this.participantTargets.set(cls.type, next);
-    }
   }
 
   private refoldModels(records: readonly AgentModelDefinition<any, any>[]): void {
@@ -552,47 +522,39 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     model: AgentModel<any>,
   ): void {
     if (this.modelAttachments.has(definition)) return;
-    const domainAppliers = new Map<Event2Class<any, any>, EventApplier>();
+    const base = new Map<Event2Class<any, any>, StateFold<any, any>>();
     for (const [cls, applier] of model._appliersTable()) {
-      domainAppliers.set(cls, (event) => applier.call(model, event));
-    }
-    const customUndo =
-      model.onUndo === undefined ? undefined : (count: number): void => model.onUndo!(count);
-    const expanded = expandedModelAppliers(
-      definition.id,
-      definition.undoable,
-      domainAppliers,
-      customUndo,
-    );
-    const appliers = new Map<Event2Class<any, any>, ParticipantApplier>();
-    for (const [cls, applier] of expanded) {
-      appliers.set(cls, (state, event, ctx) => {
+      base.set(cls, (state, event, ctx) => {
         model._enterWindow(state, ctx);
         let windowResult: ReturnType<AgentModel<any>['_exitWindow']>;
         try {
-          applier(event, ctx);
+          applier.call(model, event);
         } finally {
           windowResult = model._exitWindow();
         }
         return windowResult.replaced ? windowResult.replacement : undefined;
       });
     }
-    const attachment: ParticipantAttachment = {
+    const appliers = withLegacyUndoCheckpoints(definition.undoable, base);
+    const attachment: Attachment = {
       id: definition.id,
       appliers,
       meta: { checkpoints: [] },
       undoable: definition.undoable,
-      mutableReplay: false,
       initial: model._state(),
       getState: () => model._state(),
       commit: (state) => { model._commitState(state); },
     };
-    this.attachParticipant(attachment);
+    if (this.restorePhase === 'ready') {
+      this.replayAttachments([attachment]);
+    }
     this.modelAttachments.set(definition, attachment);
+    this.participantAttachments.set(attachment.id, attachment);
+    this.addTargets(this.participantTargets, attachment);
     this.rebuildModelTargets();
   }
 
-  private materializeModel(definition: AgentModelDefinition<any, any>): ParticipantAttachment {
+  private materializeModel(definition: AgentModelDefinition<any, any>): Attachment {
     const space = this.space();
     if (space === undefined) {
       throw new BugIndicatingError(
@@ -639,7 +601,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     this.dispatchingSince = Date.now();
     let failure: { readonly error: unknown } | undefined;
     try {
-      this.runDispatch(event);
+      this.executeEvent(event);
       this.drainQueue();
     } catch (error) {
       for (const entry of this.queue.splice(0)) {
@@ -684,7 +646,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
       }
       const entry = this.queue.shift()!;
       try {
-        this.runDispatch(entry.event);
+        this.executeEvent(entry.event);
         entry.resolve();
       } catch (error) {
         entry.reject(error);
@@ -701,97 +663,81 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     });
   }
 
-  private runDispatch(event: Event2<any>): void {
-    this.executeEvent(event, false);
+  private prepareAttachment(
+    attachment: Attachment,
+    applier: AttachmentApplier,
+    event: Event2<any>,
+  ): PreparedAttachment {
+    const ctx = new FoldContextImpl(this, false, () => attachment.getState());
+    const next: unknown = produce(
+      attachment.getState(),
+      (draft: any) => applier(draft, event, ctx),
+    );
+    return { attachment, next };
   }
 
-  private executeEvent(event: Event2<any>, silent: boolean, replayUndoable?: boolean): void {
-    const produceFor = silent ? replayImmer.produce : produce;
-    const folds = this.folded.folds.get(event.type);
-    const prepared: PreparedFold[] = [];
-    if (folds !== undefined) {
-      for (const { key, fold } of folds) {
-        if (
-          replayUndoable !== undefined &&
-          (key.replayable.undoable !== undefined) !== replayUndoable
-        ) {
-          continue;
+  private executeEvent(event: Event2<any>, replayUndoable?: boolean, batch?: ReplayBatch): void {
+    const cls = event.constructor as Event2Class;
+    if (batch !== undefined) {
+      const stateTargets = this.stateTargets.get(event.type);
+      if (stateTargets !== undefined) {
+        for (const attachment of stateTargets) {
+          if (attachment.undoable !== replayUndoable) continue;
+          const applier = attachment.appliers.get(cls);
+          if (applier !== undefined) batch.apply(attachment, applier, event);
         }
-        const meta = this.ensureMeta(key);
-        const ctx = new FoldContextImpl(this, silent);
-        const staged = this.replayMutableStates.has(key);
-        if (!silent && staged) this.agentState.set(key, this.replayMutableStates.get(key));
-        const current = staged ? this.replayMutableStates.get(key) : this.agentState.get(key);
-        const mutableReplay = silent && staged && !Object.isFrozen(current);
-        const produced = mutableReplay
-          ? fold(current, event, ctx)
-          : produceFor(current, (draft: any) => fold(draft, event, ctx));
-        const next = mutableReplay && produced === undefined ? current : produced;
-        if (ctx.pendingUndo !== undefined && next !== current) {
-          throw new BugIndicatingError(
-            `Fold of event '${event.type}' on state '${key.name}' both mutates and undoes to a checkpoint`,
-          );
+      }
+      const modelTargets = this.modelTargets.get(event.type);
+      if (modelTargets !== undefined) {
+        for (const definition of modelTargets) {
+          if (definition.undoable !== replayUndoable) continue;
+          if (!this.modelAttachments.has(definition)) this.materializeModel(definition);
         }
-        sanitizePendingUndo(ctx, meta);
-        if (silent && staged && (ctx.pendingCheckpoint || ctx.pendingUndo !== undefined)) {
-          throw new BugIndicatingError(
-            `State key '${key.name}' cannot use checkpoints during mutable replay`,
-          );
+      }
+      const participantTargets = this.participantTargets.get(event.type);
+      if (participantTargets !== undefined) {
+        for (const attachment of participantTargets) {
+          if (attachment.undoable !== replayUndoable) continue;
+          const applier = attachment.appliers.get(cls);
+          if (applier !== undefined) batch.apply(attachment, applier, event);
         }
-        prepared.push({ key, meta, ctx, next });
+      }
+      return;
+    }
+    const preparedStates: PreparedAttachment[] = [];
+    const stateTargets = this.stateTargets.get(event.type);
+    if (stateTargets !== undefined) {
+      for (const attachment of stateTargets) {
+        const applier = attachment.appliers.get(cls);
+        if (applier === undefined) continue;
+        preparedStates.push(this.prepareAttachment(attachment, applier, event));
       }
     }
     const modelTargets = this.modelTargets.get(event.type);
     if (modelTargets !== undefined) {
       for (const definition of modelTargets) {
-        if (replayUndoable !== undefined && definition.undoable !== replayUndoable) continue;
         if (!this.modelAttachments.has(definition)) this.materializeModel(definition);
       }
     }
+    const preparedParticipants: PreparedAttachment[] = [];
     const participantTargets = this.participantTargets.get(event.type);
-    const preparedParticipants: PreparedParticipant[] = [];
     if (participantTargets !== undefined) {
       for (const attachment of participantTargets) {
-        if (replayUndoable !== undefined && attachment.undoable !== replayUndoable) continue;
-        const applier = attachment.appliers.get(event.constructor as Event2Class);
+        const applier = attachment.appliers.get(cls);
         if (applier === undefined) continue;
-        if (!silent && this.replayMutableParticipants.has(attachment)) {
-          this.freezeMutableParticipant(attachment);
-        }
-        if (silent && attachment.mutableReplay) {
-          preparedParticipants.push(this.prepareMutableParticipantEvent(attachment, applier, event));
-          continue;
-        }
-        const ctx = new FoldContextImpl(this, silent);
-        const next = produceFor(
-          attachment.getState(),
-          (draft: any) => applier(draft, event, ctx),
-        );
-        if (ctx.pendingUndo !== undefined && next !== attachment.getState()) {
-          throw new BugIndicatingError(
-            `Fold of event '${event.type}' on durable participant '${attachment.id}' both mutates and undoes to a checkpoint`,
-          );
-        }
-        sanitizePendingUndo(ctx, attachment.meta);
-        preparedParticipants.push({ attachment, ctx, next });
+        preparedParticipants.push(this.prepareAttachment(attachment, applier, event));
       }
     }
-    for (const p of prepared) {
-      this.commit(p.key, p.meta, p.ctx, p.next);
-    }
-    for (const p of preparedParticipants) {
-      this.commitParticipant(p.attachment, p.ctx, p.next);
-    }
-    if (!this.didResetInitialReplay && (event.constructor as Event2Class).durable) {
-      for (const p of prepared) this.preRestoreProjectedKeys.add(p.key);
+    for (const p of preparedStates) p.attachment.commit(p.next);
+    for (const p of preparedParticipants) p.attachment.commit(p.next);
+    if (!this.didResetInitialReplay && cls.durable) {
+      for (const p of preparedStates) {
+        if (p.attachment.key !== undefined) this.preRestoreProjectedKeys.add(p.attachment.key);
+      }
       for (const p of preparedParticipants) this.preRestoreProjectedAttachments.add(p.attachment);
     }
-    if (silent) return;
-    const cls = event.constructor as Event2Class;
     if (cls.durable) {
-      const dehydrator = folds?.find(({ key }) => key.replayable.blobs !== undefined)?.key
-        .replayable.blobs?.dehydrate;
-      this.wire.appendRecord(event.serialize(), dehydrator);
+      this.wire.appendRecord(event.serialize(), cls.dehydrate);
       const listeners = this.commitListeners.get(event.type);
       if (listeners !== undefined) {
         for (const listener of listeners) {
@@ -811,115 +757,48 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     }
   }
 
+  private replayAttachments(attachments: readonly Attachment[]): void {
+    if (attachments.length === 0) return;
+    const undoable = attachments[0]!.undoable;
+    const records = undoable ? this.wire.readRestorableChain() : this.wire.readJournalChain();
+    const interested = new Map<string, Attachment[]>();
+    for (const attachment of attachments) {
+      for (const cls of attachment.appliers.keys()) {
+        const list = interested.get(cls.type) ?? [];
+        list.push(attachment);
+        interested.set(cls.type, list);
+      }
+    }
+    const batch = new ReplayBatch(this);
+    try {
+      for (const record of records) {
+        if (record.type === 'metadata') continue;
+        const targets = interested.get(record.type);
+        if (targets === undefined) continue;
+        const resolved = this.resolveRecord(record);
+        if (resolved.event === undefined) {
+          if (resolved.cls !== undefined) this.reportSkippedRecord(record.type, 0, true);
+          continue;
+        }
+        for (const attachment of targets) {
+          const applier = attachment.appliers.get(resolved.event.constructor as Event2Class);
+          if (applier === undefined) continue;
+          batch.apply(attachment, applier, resolved.event);
+        }
+      }
+    } finally {
+      batch.commit();
+    }
+    for (const attachment of attachments) {
+      const current: unknown = attachment.getState();
+      if (!Object.isFrozen(current)) attachment.commit(freeze(current as Objectish, true));
+    }
+  }
+
   override dispose(): void {
     this.disposed = true;
-    const pending = this.lateAttachments.splice(0);
-    if (pending.length > 0) {
-      const error = new Error('Event dispatcher disposed while a late attach was pending');
-      for (const entry of pending) entry.reject(error);
-    }
     this.space()?._detachHost(this.spaceHost);
     super.dispose();
-  }
-
-  private commit(
-    key: ReplayableStateKey<any>,
-    meta: StateMeta,
-    ctx: FoldContextImpl,
-    next: any,
-  ): void {
-    if (ctx.pendingUndo !== undefined) {
-      const targetIndex = meta.checkpoints.length - ctx.pendingUndo;
-      const snapshot = meta.checkpoints[targetIndex]!;
-      this.agentState.set(key, freeze(snapshot, true));
-      meta.checkpoints.length = targetIndex;
-      return;
-    }
-    const staged = this.replayMutableStates.has(key);
-    if (ctx.silent && (staged || next !== this.agentState.get(key))) {
-      this.replayFreshKeys.add(key);
-    }
-    if (staged) {
-      if (!ctx.silent) this.agentState.set(key, next);
-      this.replayMutableStates.set(key, next);
-    } else {
-      this.agentState.set(key, next);
-    }
-    if (ctx.pendingClear) {
-      meta.checkpoints.length = 0;
-    }
-    if (ctx.pendingCheckpoint) {
-      meta.checkpoints.push(next);
-    }
-  }
-
-  private prepareMutableParticipantEvent(
-    attachment: ParticipantAttachment,
-    applier: ParticipantApplier,
-    event: Event2<any>,
-  ): PreparedParticipant {
-    const ctx = new FoldContextImpl(this, true);
-    if (!this.replayMutableParticipants.has(attachment)) {
-      this.replayMutableParticipants.set(attachment, structuredClone(attachment.getState()));
-    }
-    const current = this.replayMutableParticipants.get(attachment);
-    const produced = applier(current, event, ctx);
-    let next = produced === undefined ? current : produced;
-    if (ctx.pendingCheckpoint || ctx.pendingUndo !== undefined) {
-      throw new BugIndicatingError(
-        `Durable participant '${attachment.id}' cannot use checkpoints during mutable replay`,
-      );
-    }
-    if (next !== current && typeof next === 'object' && next !== null) {
-      next = structuredClone(next);
-    }
-    return { attachment, ctx, next };
-  }
-
-  private commitParticipant(
-    attachment: ParticipantAttachment,
-    ctx: FoldContextImpl,
-    next: any,
-  ): void {
-    const meta = attachment.meta;
-    if (ctx.pendingUndo !== undefined) {
-      const targetIndex = meta.checkpoints.length - ctx.pendingUndo;
-      const snapshot = meta.checkpoints[targetIndex]!;
-      attachment.commit(freeze(snapshot, true));
-      meta.checkpoints.length = targetIndex;
-      return;
-    }
-    const staged = this.replayMutableParticipants.has(attachment);
-    if (ctx.silent && (staged || next !== attachment.getState())) {
-      this.replayFreshAttachments.add(attachment);
-    }
-    if (staged) {
-      if (!ctx.silent) attachment.commit(next);
-      this.replayMutableParticipants.set(attachment, next);
-    } else {
-      attachment.commit(next);
-    }
-    if (ctx.pendingClear) {
-      meta.checkpoints.length = 0;
-    }
-    if (ctx.pendingCheckpoint) {
-      meta.checkpoints.push(next);
-    }
-  }
-
-  private freezeMutableParticipant(attachment: ParticipantAttachment): void {
-    const staged = this.replayMutableParticipants.get(attachment);
-    this.replayMutableParticipants.delete(attachment);
-    attachment.commit(freeze(staged, true));
-  }
-
-  private ensureMeta(key: ReplayableStateKey<any>): StateMeta {
-    let meta = this.metas.get(key);
-    if (meta === undefined) {
-      meta = { checkpoints: [] };
-      this.metas.set(key, meta);
-    }
-    return meta;
   }
 
   async restore(): Promise<void> {
@@ -937,16 +816,13 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     let replayed = false;
     try {
       if (!rerun) await this.wire.ensureOpened();
-      if (this.lateAttachmentTail !== undefined) await this.lateAttachmentTail;
       if (rerun) {
         await this.wire.flush();
         this.notifyWillReplay();
       }
       this.didResetInitialReplay = true;
       this.resetReplayState(!rerun);
-      await this.replayRecords();
-      this.freezeReplayedStates();
-      await this.rehydrateStates();
+      this.replayRecords();
       this.restorePhase = 'ready';
       if (!this.didRunRestoreHooks) {
         await this.hooks.onDidRestore.run({});
@@ -957,14 +833,8 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
       if (rerun) {
         this.drainQueue();
       }
-      await this.drainLateAttachments();
     } catch (error) {
-      this.replayFreshKeys.clear();
-      this.replayFreshAttachments.clear();
-      this.replayMutableStates.clear();
-      this.replayMutableParticipants.clear();
       this.restorePhase = 'failed';
-      for (const pending of this.lateAttachments.splice(0)) pending.reject(error);
       if (rerun) {
         for (const entry of this.queue.splice(0)) entry.reject(error);
       }
@@ -982,16 +852,6 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     }
   }
 
-  private async drainLateAttachments(): Promise<void> {
-    for (const pending of this.lateAttachments.splice(0)) {
-      try {
-        pending.resolve(await this.attachLate(pending.participant));
-      } catch (error) {
-        pending.reject(error);
-      }
-    }
-  }
-
   private notifyWillReplay(): void {
     for (const attachment of this.participantAttachments.values()) {
       try {
@@ -1002,7 +862,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     }
   }
 
-  private notifyDidReplay(attachments: Iterable<ParticipantAttachment>, outcome: ReplayOutcome): void {
+  private notifyDidReplay(attachments: Iterable<Attachment>, outcome: ReplayOutcome): void {
     for (const attachment of attachments) {
       const participant = attachment.participant;
       if (participant?.onDidReplay === undefined) continue;
@@ -1015,10 +875,11 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
   }
 
   private resetReplayState(initial: boolean): void {
-    this.replayMutableStates.clear();
-    this.replayMutableParticipants.clear();
-    for (const key of this.agentState.replayableKeys()) {
-      if (!initial || this.preRestoreProjectedKeys.has(key)) this.agentState.set(key, key.initial());
+    for (const [key, attachment] of this.stateAttachments) {
+      if (!initial || this.preRestoreProjectedKeys.has(key)) {
+        attachment.commit(attachment.initial);
+        attachment.meta.checkpoints.length = 0;
+      }
     }
     for (const attachment of this.participantAttachments.values()) {
       if (initial && !this.preRestoreProjectedAttachments.has(attachment)) continue;
@@ -1026,32 +887,32 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
       attachment.meta.checkpoints.length = 0;
     }
     if (!initial) {
-      this.metas.clear();
+      for (const attachment of this.stateAttachments.values()) {
+        attachment.meta.checkpoints.length = 0;
+      }
       return;
     }
-    for (const key of this.preRestoreProjectedKeys) this.metas.delete(key);
     this.preRestoreProjectedKeys.clear();
     this.preRestoreProjectedAttachments.clear();
   }
 
-  private async replayRecords(): Promise<void> {
-    this.replayMutableStates.clear();
-    for (const key of this.agentState.replayableKeys()) {
-      if (key.replayable.mutableReplay) this.replayMutableStates.set(key, this.agentState.get(key));
-    }
+  private replayRecords(): void {
     const chains = this.wire.readRestoreChains();
     const resolved = new Map<WireRecord, ResolvedRecord>();
-    this.replayFreshKeys.clear();
-    this.replayFreshAttachments.clear();
-    this.replayMutableParticipants.clear();
-    this.replayPass(chains.restorable, true, resolved);
-    this.replayPass(chains.journal, false, resolved);
+    const batch = new ReplayBatch(this);
+    try {
+      this.replayPass(chains.restorable, true, resolved, batch);
+      this.replayPass(chains.journal, false, resolved, batch);
+    } finally {
+      batch.commit();
+    }
   }
 
   private replayPass(
     records: readonly WireRecord[],
     undoable: boolean,
     resolved: Map<WireRecord, ResolvedRecord>,
+    batch: ReplayBatch,
   ): void {
     let recordIndex = 0;
     for (const record of records) {
@@ -1077,13 +938,13 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
         recordIndex++;
         continue;
       }
-      this.executeEvent(entry.event, true, undoable);
+      this.executeEvent(entry.event, undoable, batch);
       recordIndex++;
     }
   }
 
   private resolveRecord(record: WireRecord): ResolvedRecord {
-    const cls = this.folded.events.get(record.type);
+    const cls = this.eventClasses.get(record.type);
     if (cls === undefined) {
       return { cls: undefined, event: undefined };
     }
@@ -1102,28 +963,6 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     return { cls, event: event2FromRecord(cls, eventRecord) };
   }
 
-  private freezeReplayedStates(): void {
-    for (const key of this.replayFreshKeys) {
-      if (this.replayMutableStates.has(key)) {
-        this.agentState.set(key, freeze(this.replayMutableStates.get(key), true));
-        this.replayMutableStates.delete(key);
-      } else {
-        this.agentState.set(key, freeze(this.agentState.get(key), true));
-      }
-    }
-    this.replayFreshKeys.clear();
-    for (const attachment of this.replayFreshAttachments) {
-      if (this.replayMutableParticipants.has(attachment)) {
-        this.freezeMutableParticipant(attachment);
-      } else {
-        attachment.commit(freeze(structuredClone(attachment.getState()), true));
-      }
-    }
-    this.replayFreshAttachments.clear();
-    this.replayMutableParticipants.clear();
-    this.replayMutableStates.clear();
-  }
-
   private reportSkippedRecord(type: string, index: number, malformed: boolean): void {
     const message = malformed
       ? `Malformed wire record type '${type}' skipped during restore`
@@ -1135,16 +974,6 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
       return;
     }
     this.logger.warn(message, { code: WireErrors.codes.WIRE_UNKNOWN_RECORD, type, index });
-  }
-
-  private async rehydrateStates(): Promise<void> {
-    const transform: PartsTransformer = (parts) =>
-      this.blobService.loadParts(parts as readonly ContentPart[]) as Promise<readonly unknown[]>;
-    for (const key of this.folded.states) {
-      const codec = key.replayable.blobs;
-      if (codec?.rehydrate === undefined) continue;
-      this.agentState.set(key, Object.freeze(await codec.rehydrate(this.agentState.get(key), transform)));
-    }
   }
 
   async flush(): Promise<void> {

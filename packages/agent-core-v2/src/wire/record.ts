@@ -23,8 +23,6 @@ export type PersistentContextMessage = Message & {
 
 export const AGENT_WIRE_RECORD_KEY = 'wire.jsonl';
 
-export type PartsTransformer = (parts: readonly unknown[]) => Promise<readonly unknown[]>;
-
 export type SyncPartsTransformer = (parts: readonly unknown[]) => readonly unknown[];
 
 export type RecordDehydrator = (

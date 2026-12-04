@@ -8,7 +8,7 @@ import { isUserPromptSubmitHookPart } from '@moonshot-ai/agent-core-v2/agent/con
 import type { LoopRecordedEvent } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
 import { LoopErrors } from '@moonshot-ai/agent-core-v2/agent/loop/errors';
 import { turnModelStepSchema, type TurnModelStep, type TurnReplyModel } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
-import { isUndoAnchorOrigin } from '@moonshot-ai/agent-core-v2/agent/undo/turnUndo';
+import { isUndoAnchorOrigin, isValidUndoCount } from '@moonshot-ai/agent-core-v2/agent/undo/undoAnchor';
 import { stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
@@ -255,6 +255,11 @@ export function applyConversationRecord(state: ConversationState, record: WireRe
     case 'context.clear':
       clearConversation(state);
       return;
+    case 'context.undo': {
+      const count = record['count'];
+      if (typeof count === 'number' && isValidUndoCount(count)) undoConversationTurns(state, count);
+      return;
+    }
   }
 }
 
@@ -976,7 +981,8 @@ function findTurnByNumber(state: ConversationState, turnNumber: number | undefin
   return state.turns.findLast((turn) => turn.turn_number === turnNumber);
 }
 
-function findStep(state: ConversationState, stepId: string): { turn: ConversationTurn; step: StepTrack } | undefined {
+function findStep(state: ConversationState, stepId: string | undefined): { turn: ConversationTurn; step: StepTrack } | undefined {
+  if (stepId === undefined) return undefined;
   for (let index = state.turns.length - 1; index >= 0; index--) {
     const turn = state.turns[index]!;
     const step = state.steps[turn.turn_id]?.findLast((candidate) => candidate.id === stepId);

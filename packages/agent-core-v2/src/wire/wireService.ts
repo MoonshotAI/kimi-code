@@ -109,6 +109,12 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   private restoreChainsCache:
     | { readonly revision: number; readonly chains: WireRestoreChains }
     | undefined;
+  private restorableChainCache:
+    | { readonly revision: number; readonly records: readonly WireRecord[] }
+    | undefined;
+  private journalChainCache:
+    | { readonly revision: number; readonly records: readonly WireRecord[] }
+    | undefined;
   private opened = false;
   private openPromise: Promise<void> | undefined;
   private appendsDuringScan: PreparedAppend[] | undefined;
@@ -322,20 +328,41 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   }
 
   readRestoreChains(): WireRestoreChains {
-    if (!this.opened) {
-      throw new BugIndicatingError('WireService.readRestoreChains() requires open() first');
-    }
     if (this.restoreChainsCache?.revision === this.replicaRevision) {
       return this.restoreChainsCache.chains;
     }
-    const entries = this.runtimeLines();
-    const tree = this.updateTreeSnapshot(entries, entries.at(-1)?.line ?? 0);
     const chains: WireRestoreChains = {
-      restorable: normalizeLegacyTurnSteerRecords(restorableChain(entries, tree).map(({ record }) => record)),
-      journal: entries.map(({ record }) => record),
+      restorable: this.readRestorableChain(),
+      journal: this.readJournalChain(),
     };
     this.restoreChainsCache = { revision: this.replicaRevision, chains };
     return chains;
+  }
+
+  readRestorableChain(): readonly WireRecord[] {
+    if (!this.opened) {
+      throw new BugIndicatingError('WireService.readRestorableChain() requires open() first');
+    }
+    if (this.restorableChainCache?.revision === this.replicaRevision) {
+      return this.restorableChainCache.records;
+    }
+    const entries = this.runtimeLines();
+    const tree = this.updateTreeSnapshot(entries, entries.at(-1)?.line ?? 0);
+    const records = normalizeLegacyTurnSteerRecords(restorableChain(entries, tree).map(({ record }) => record));
+    this.restorableChainCache = { revision: this.replicaRevision, records };
+    return records;
+  }
+
+  readJournalChain(): readonly WireRecord[] {
+    if (!this.opened) {
+      throw new BugIndicatingError('WireService.readJournalChain() requires open() first');
+    }
+    if (this.journalChainCache?.revision === this.replicaRevision) {
+      return this.journalChainCache.records;
+    }
+    const records = this.runtimeLines().map(({ record }) => record);
+    this.journalChainCache = { revision: this.replicaRevision, records };
+    return records;
   }
 
   async readTaskRestore(): Promise<WireTaskRestore> {

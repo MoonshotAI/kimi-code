@@ -25,6 +25,8 @@ export interface IWireService extends IAgentJournal {
   appendRecord(record: WireRecord, dehydrate?: RecordDehydrator): void;
   readJournal(): AsyncIterable<WireRecord>;
   readRestoreChains(): WireRestoreChains;
+  readRestorableChain(): readonly WireRecord[];
+  readJournalChain(): readonly WireRecord[];
   readTaskRestore(): Promise<WireTaskRestore>;
   readHumanChain(): readonly WireLine[];
   readLoopChain(): readonly WireLine[];
