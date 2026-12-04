@@ -148,7 +148,7 @@
     "packages/agent-core-v2/test/features/goal/tools/goal-tools.test.ts": 3,
     "packages/agent-core-v2/test/features/plan/plan.test.ts": 1,
     "packages/agent-core-v2/test/features/plan/tools/plan-tools-telemetry.test.ts": 1,
-    "packages/agent-core-v2/test/features/skill/skill.test.ts": 2,
+    "packages/agent-core-v2/test/features/skill/skill.test.ts": 1,
     "packages/agent-core-v2/test/features/swarm/sessionSwarm.test.ts": 1,
     "packages/agent-core-v2/test/features/swarm/swarm.test.ts": 3,
     "packages/agent-core-v2/test/features/tower/store.test.ts": 1,
