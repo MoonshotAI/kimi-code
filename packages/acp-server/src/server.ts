@@ -224,9 +224,10 @@ export class AcpServer {
     const acpSession = await this.resumeAcpSession(
       params.sessionId,
       acpMcpServersToConfigRecord(params.mcpServers),
-    );
-    await acpSession.replayHistory(
-      async () => (await this.klient.global.sessions.get(params.sessionId))?.cwd ?? params.cwd,
+      (session) =>
+        session.replayHistory(
+          async () => (await this.klient.global.sessions.get(params.sessionId))?.cwd ?? params.cwd,
+        ),
     );
     this.scheduleAvailableCommandsUpdate(acpSession);
     return { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
@@ -412,9 +413,14 @@ export class AcpServer {
   private resumeAcpSession(
     sessionId: string,
     mcpServers?: SessionRestoreOptions['mcpServers'],
+    beforeRelease?: (session: AcpSession) => Promise<void>,
   ): Promise<AcpSession> {
     const prior = this.sessionReattachments.get(sessionId) ?? Promise.resolve();
-    const next = prior.then(() => this.reattachSession(sessionId, mcpServers));
+    const next = prior.then(async () => {
+      const session = await this.reattachSession(sessionId, mcpServers);
+      await beforeRelease?.(session);
+      return session;
+    });
     const tail = next.then(
       () => {},
       () => {},

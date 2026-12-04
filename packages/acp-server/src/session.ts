@@ -151,10 +151,12 @@ interface ReplayBufferEntry {
   readonly assistantStep?: string;
 }
 
-type AppendedAssistantMessage = Extract<
-  Extract<LoopEmitted, { type: 'message.appended' }>['message'],
-  { role: 'assistant' }
->;
+type AppendedMessage = Extract<LoopEmitted, { type: 'message.appended' }>['message'];
+
+interface ReplayAppendedEntry {
+  readonly step?: string;
+  readonly message: AppendedMessage;
+}
 
 interface ReplaySnapshotMessage {
   readonly role: string;
@@ -164,6 +166,7 @@ interface ReplaySnapshotMessage {
     readonly think?: string;
     readonly hidden?: boolean;
   }>;
+  readonly id?: string;
   readonly toolCalls?: ReadonlyArray<{ readonly id: string }>;
   readonly providerMessageId?: string;
 }
@@ -203,7 +206,7 @@ export class AcpSession {
   private readonly terminalBackedCalls = new Map<string, string>();
   private readonly terminalsAwaitingCall: AcpTerminalCreatedEvent[] = [];
   private replayBuffer: ReplayBufferEntry[] | undefined;
-  private readonly replayAppendedAssistantMessages = new Map<string, AppendedAssistantMessage>();
+  private readonly replayAppendedMessages: ReplayAppendedEntry[] = [];
   private readonly replayToolCallTurnIds = new Map<string, number>();
   private readonly liveOutput = new LiveToolOutput((toolCallId, text) => {
     this.emit(liveToolOutputToSessionUpdate(this.sessionId, toolCallId, text));
@@ -464,7 +467,7 @@ export class AcpSession {
     this.streamToolIds.clear();
     this.seededToolCalls.clear();
     this.replayBuffer = undefined;
-    this.replayAppendedAssistantMessages.clear();
+    this.replayAppendedMessages.length = 0;
     this.replayToolCallTurnIds.clear();
     for (const subscription of this.subscriptions.splice(0)) {
       subscription.dispose();
@@ -533,12 +536,8 @@ export class AcpSession {
       });
       return [];
     }
-    for (const [step, message] of this.replayAppendedAssistantMessages) {
-      if (snapshotContainsAssistantMessage(messages, message)) {
-        replayedAssistantSteps.add(step);
-      }
-    }
-    this.replayAppendedAssistantMessages.clear();
+    markReplayedAssistantSteps(messages, this.replayAppendedMessages, replayedAssistantSteps);
+    this.replayAppendedMessages.length = 0;
     const liveToolCallTurnIds = this.liveAgentStartedToolCallTurnIds();
     const updates = projectHistoryToSessionUpdates(this.sessionId, messages, {
       cwd,
@@ -589,7 +588,7 @@ export class AcpSession {
         this.emit(entry.notification);
       }
     } finally {
-      this.replayAppendedAssistantMessages.clear();
+      this.replayAppendedMessages.length = 0;
       this.replayToolCallTurnIds.clear();
     }
   }
@@ -948,10 +947,14 @@ export class AcpSession {
     if (this.replayBuffer === undefined) return;
     const { message } = event;
     if (message.role === 'assistant') {
-      this.replayAppendedAssistantMessages.set(`${event.turnId}:${event.step}`, message);
+      this.replayAppendedMessages.push({ step: `${event.turnId}:${event.step}`, message });
       for (const call of message.toolCalls) {
         this.replayToolCallTurnIds.set(call.id, event.turnId);
       }
+      return;
+    }
+    if (message.role === 'user') {
+      this.replayAppendedMessages.push({ message });
       return;
     }
     if (message.role === 'tool') {
@@ -1386,31 +1389,101 @@ function visibleAssistantContentKey(parts: ReplaySnapshotMessage['content']): st
   );
 }
 
-function snapshotContainsAssistantMessage(
-  messages: readonly ReplaySnapshotMessage[],
-  message: AppendedAssistantMessage,
+function nonEmptyId(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined;
+}
+
+function hasSnapshotIdentity(entry: ReplayAppendedEntry): boolean {
+  const { message } = entry;
+  if (message.role === 'assistant') {
+    return (
+      nonEmptyId((message.attributes as { readonly messageId?: unknown } | undefined)?.messageId) !==
+        undefined || message.toolCalls.length > 0
+    );
+  }
+  if (message.role === 'user') {
+    return (
+      nonEmptyId((message.attributes as { readonly promptId?: unknown } | undefined)?.promptId) !==
+      undefined
+    );
+  }
+  return false;
+}
+
+function sameSnapshotIdentity(
+  candidate: ReplaySnapshotMessage,
+  entry: ReplayAppendedEntry,
 ): boolean {
-  const providerMessageId = (message.attributes as { readonly messageId?: unknown } | undefined)
-    ?.messageId;
-  const contentKey = visibleAssistantContentKey(message.content);
-  return messages.some((candidate) => {
-    if (candidate.role !== 'assistant') return false;
-    if (
-      typeof providerMessageId === 'string' &&
-      providerMessageId !== '' &&
-      candidate.providerMessageId === providerMessageId
-    ) {
-      return true;
-    }
-    if (
+  const { message } = entry;
+  if (candidate.role !== message.role) return false;
+  if (message.role === 'assistant') {
+    const providerMessageId = nonEmptyId(
+      (message.attributes as { readonly messageId?: unknown } | undefined)?.messageId,
+    );
+    if (providerMessageId !== undefined) return candidate.providerMessageId === providerMessageId;
+    if (nonEmptyId(candidate.providerMessageId) !== undefined) return false;
+    return (
       message.toolCalls.length > 0 &&
       message.toolCalls.every((call) => candidate.toolCalls?.some((item) => item.id === call.id))
-    ) {
-      return true;
+    );
+  }
+  if (message.role === 'user') {
+    const promptId = nonEmptyId(
+      (message.attributes as { readonly promptId?: unknown } | undefined)?.promptId,
+    );
+    return promptId !== undefined && candidate.id === promptId;
+  }
+  return false;
+}
+
+function markReplayedAssistantSteps(
+  messages: readonly ReplaySnapshotMessage[],
+  appended: readonly ReplayAppendedEntry[],
+  replayedSteps: Set<string>,
+): void {
+  const conversation = messages.filter(
+    (message) => message.role === 'assistant' || message.role === 'user',
+  );
+  let cursor = conversation.length - 1;
+  let tentativeSteps: string[] = [];
+  for (let index = appended.length - 1; index >= 0; index--) {
+    const entry = appended[index]!;
+    const { message } = entry;
+    if (message.role !== 'assistant' && message.role !== 'user') continue;
+    if (hasSnapshotIdentity(entry)) {
+      let matched = -1;
+      for (let i = cursor; i >= 0; i--) {
+        if (sameSnapshotIdentity(conversation[i]!, entry)) {
+          matched = i;
+          break;
+        }
+      }
+      if (matched >= 0) {
+        if (entry.step !== undefined) replayedSteps.add(entry.step);
+        for (const step of tentativeSteps) replayedSteps.add(step);
+        cursor = matched - 1;
+      }
+      tentativeSteps = [];
+      continue;
     }
-    const candidateKey = visibleAssistantContentKey(candidate.content);
-    return candidateKey !== '[]' && candidateKey === contentKey;
-  });
+    const candidate = conversation[cursor];
+    const contentKey = visibleAssistantContentKey(message.content);
+    if (
+      candidate !== undefined &&
+      candidate.role === message.role &&
+      nonEmptyId(candidate.providerMessageId) === undefined &&
+      nonEmptyId(candidate.id) === undefined &&
+      (candidate.toolCalls?.length ?? 0) === 0 &&
+      contentKey !== '[]' &&
+      visibleAssistantContentKey(candidate.content) === contentKey
+    ) {
+      if (entry.step !== undefined) tentativeSteps.push(entry.step);
+      cursor -= 1;
+    } else {
+      tentativeSteps = [];
+    }
+  }
+  for (const step of tentativeSteps) replayedSteps.add(step);
 }
 
 function formatCompactionCompleted(result: {

@@ -1478,6 +1478,101 @@ describe('AcpServer reattachment', () => {
     expect(texts).toEqual(['Committed during summary lookup.']);
     server.getSession('session-test')?.dispose();
   });
+
+  test('serializes history replay with reattachment so an overlapping resume keeps buffered live output', async () => {
+    const disposable = { dispose: () => {} };
+    const events = { on: () => disposable };
+    const emitted: SessionNotification[] = [];
+    let restoreCalls = 0;
+    const agentHandle = {
+      events,
+      getModel: async () => 'test-model',
+      getThinking: async () => 'off',
+      getContext: async () => ({
+        tokenCount: 0,
+        history: [
+          { role: 'assistant', content: [{ type: 'text', text: 'Earlier reply.' }], toolCalls: [] },
+        ],
+      }),
+      cancel: async () => {},
+    };
+    const sessionHandle = {
+      events,
+      agent: () => agentHandle,
+      interactions: { list: async () => [], respond: async () => {} },
+      skills: { list: async () => [] },
+      restore: async () => {
+        restoreCalls += 1;
+        return { id: 'session-test' };
+      },
+    };
+    let resolveSummary!: (value: { cwd: string }) => void;
+    let summaryRequested = false;
+    const summaryGate = new Promise<{ cwd: string }>((resolve) => {
+      resolveSummary = resolve;
+    });
+    const klient = {
+      session: () => sessionHandle,
+      global: {
+        auth: { ensureReady: async () => {} },
+        config: { inspect: async () => ({ value: undefined }) },
+        kosong: { listModels: async () => [] },
+        sessions: {
+          get: async () => {
+            summaryRequested = true;
+            return summaryGate;
+          },
+        },
+      },
+    } as unknown as Klient;
+    const acpConnection = { onTerminalCreated: () => () => {} } as unknown as IAcpConnection;
+    const bus = { subscribe: () => disposable } as unknown as IEventBus;
+    const conn = {
+      sessionUpdate: async (update: SessionNotification) => {
+        emitted.push(update);
+      },
+    } as unknown as AcpClient;
+    const server = new AcpServer(conn, klient, acpConnection, {
+      resolveMainAgentBus: () => bus,
+    });
+    const params = { sessionId: 'session-test', cwd: '/workspace', mcpServers: [] };
+    await server.resumeSession(params);
+    expect(restoreCalls).toBe(1);
+
+    const loading = server.loadSession(params);
+    await vi.waitFor(() => {
+      expect(summaryRequested).toBe(true);
+    });
+    expect(restoreCalls).toBe(2);
+    const replaying = server.getSession('session-test')! as unknown as HandoffInternals & {
+      onStreamPart(event: unknown): void;
+    };
+    replaying.agentStartedTurnId = 7;
+
+    const resumed = server.resumeSession(params);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(restoreCalls).toBe(2);
+
+    replaying.onStreamPart({
+      turnId: 7,
+      step: 1,
+      block: 0,
+      part: { type: 'text', text: 'Buffered live tail.' },
+    });
+    resolveSummary({ cwd: '/workspace' });
+    await Promise.all([loading, resumed]);
+
+    expect(restoreCalls).toBe(3);
+    const texts = emitted
+      .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
+      .map((update) => (update.update as { content: { text: string } }).content.text);
+    expect(texts).toEqual(['Earlier reply.', 'Buffered live tail.']);
+    const active = server.getSession('session-test')! as unknown as HandoffInternals;
+    expect(active).not.toBe(replaying);
+    expect(active.agentStartedTurnId).toBe(7);
+    server.getSession('session-test')?.dispose();
+  });
 });
 
 interface HandoffInternals {
@@ -1511,7 +1606,7 @@ describe('agent-started turn handoff', () => {
       pendingPromptAborts: new Set(),
       agentStartedTurnWaiters: new Set(),
       subscriptions: [],
-      replayAppendedAssistantMessages: new Map(),
+      replayAppendedMessages: [],
       replayToolCallTurnIds: new Map(),
       agentStartedToolCallIds: new Set(),
       seededToolCalls: new Map(),
@@ -2041,6 +2136,187 @@ describe('agent-started turn handoff', () => {
       .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
       .map((update) => (update.update as { content: { text: string } }).content.text);
     expect(texts).toEqual(['Before snapshot.', 'Answer after snapshot.']);
+  });
+
+  test('retains a post-snapshot step that repeats older text under a different provider message ID', async () => {
+    const emitted: SessionNotification[] = [];
+    const session = handoffSession() as unknown as HandoffInternals & {
+      agent: { getContext(): Promise<{ history: unknown[]; tokenCount: number }> };
+      conn: { sessionUpdate(update: SessionNotification): Promise<void> };
+      onStreamPart(event: unknown): void;
+      onMessageAppended(event: unknown): void;
+      replayHistory(cwd?: string): Promise<void>;
+    };
+    session.agentStartedTurnId = 7;
+    session.conn = {
+      sessionUpdate: async (update) => {
+        emitted.push(update);
+      },
+    };
+    session.agent = {
+      getContext: async () => {
+        const history = [
+          { role: 'user', content: [{ type: 'text', text: 'Run the check.' }], id: 'prompt-1' },
+          {
+            role: 'assistant',
+            content: [{ type: 'text', text: 'Done.' }],
+            toolCalls: [],
+            providerMessageId: 'msg-old',
+          },
+        ];
+        session.onStreamPart({
+          turnId: 7,
+          step: 1,
+          block: 0,
+          part: { type: 'text', text: 'Done.' },
+        });
+        session.onMessageAppended({
+          turnId: 7,
+          step: 1,
+          source: 'llm',
+          message: {
+            role: 'assistant',
+            content: [{ type: 'text', text: 'Done.' }],
+            toolCalls: [],
+            attributes: { messageId: 'msg-new' },
+          },
+        });
+        return { tokenCount: 0, history };
+      },
+    };
+
+    await session.replayHistory();
+
+    const texts = emitted
+      .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
+      .map((update) => (update.update as { content: { text: string } }).content.text);
+    expect(texts).toEqual(['Done.', 'Done.']);
+  });
+
+  test('retains a post-snapshot text-only step that follows a newer live user prompt', async () => {
+    const emitted: SessionNotification[] = [];
+    const session = handoffSession() as unknown as HandoffInternals & {
+      agent: { getContext(): Promise<{ history: unknown[]; tokenCount: number }> };
+      conn: { sessionUpdate(update: SessionNotification): Promise<void> };
+      onStreamPart(event: unknown): void;
+      onMessageAppended(event: unknown): void;
+      replayHistory(cwd?: string): Promise<void>;
+    };
+    session.agentStartedTurnId = 7;
+    session.conn = {
+      sessionUpdate: async (update) => {
+        emitted.push(update);
+      },
+    };
+    session.agent = {
+      getContext: async () => {
+        const history = [
+          { role: 'user', content: [{ type: 'text', text: 'Earlier task.' }], id: 'prompt-1' },
+          { role: 'assistant', content: [{ type: 'text', text: 'Done.' }], toolCalls: [] },
+        ];
+        session.onMessageAppended({
+          turnId: 7,
+          step: 0,
+          source: 'normal',
+          message: {
+            role: 'user',
+            content: [{ type: 'text', text: 'Follow-up task.' }],
+            attributes: { promptId: 'prompt-2' },
+          },
+        });
+        session.onStreamPart({
+          turnId: 7,
+          step: 1,
+          block: 0,
+          part: { type: 'text', text: 'Done.' },
+        });
+        session.onMessageAppended({
+          turnId: 7,
+          step: 1,
+          source: 'llm',
+          message: {
+            role: 'assistant',
+            content: [{ type: 'text', text: 'Done.' }],
+            toolCalls: [],
+          },
+        });
+        return { tokenCount: 0, history };
+      },
+    };
+
+    await session.replayHistory();
+
+    const texts = emitted
+      .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
+      .map((update) => (update.update as { content: { text: string } }).content.text);
+    expect(texts).toEqual(['Done.', 'Done.']);
+  });
+
+  test('suppresses a text-only step captured after its live user prompt in the snapshot', async () => {
+    const emitted: SessionNotification[] = [];
+    const session = handoffSession() as unknown as HandoffInternals & {
+      agent: { getContext(): Promise<{ history: unknown[]; tokenCount: number }> };
+      conn: { sessionUpdate(update: SessionNotification): Promise<void> };
+      onStreamPart(event: unknown): void;
+      onMessageAppended(event: unknown): void;
+      replayHistory(cwd?: string): Promise<void>;
+    };
+    session.agentStartedTurnId = 7;
+    session.conn = {
+      sessionUpdate: async (update) => {
+        emitted.push(update);
+      },
+    };
+    session.agent = {
+      getContext: async () => {
+        session.onMessageAppended({
+          turnId: 7,
+          step: 0,
+          source: 'normal',
+          message: {
+            role: 'user',
+            content: [{ type: 'text', text: 'Follow-up task.' }],
+            attributes: { promptId: 'prompt-2' },
+          },
+        });
+        session.onStreamPart({
+          turnId: 7,
+          step: 1,
+          block: 0,
+          part: { type: 'text', text: 'Done.' },
+        });
+        session.onMessageAppended({
+          turnId: 7,
+          step: 1,
+          source: 'llm',
+          message: {
+            role: 'assistant',
+            content: [{ type: 'text', text: 'Done.' }],
+            toolCalls: [],
+          },
+        });
+        return {
+          tokenCount: 0,
+          history: [
+            { role: 'user', content: [{ type: 'text', text: 'Earlier task.' }], id: 'prompt-1' },
+            { role: 'assistant', content: [{ type: 'text', text: 'Done.' }], toolCalls: [] },
+            { role: 'user', content: [{ type: 'text', text: 'Follow-up task.' }], id: 'prompt-2' },
+            { role: 'assistant', content: [{ type: 'text', text: 'Done.' }], toolCalls: [] },
+          ],
+        };
+      },
+    };
+
+    await session.replayHistory();
+
+    const texts = emitted
+      .filter((update) => update.update.sessionUpdate === 'agent_message_chunk')
+      .map((update) => (update.update as { content: { text: string } }).content.text);
+    expect(texts).toEqual(['Done.', 'Done.']);
+    const userTexts = emitted
+      .filter((update) => update.update.sessionUpdate === 'user_message_chunk')
+      .map((update) => (update.update as { content: { text: string } }).content.text);
+    expect(userTexts).toEqual(['Earlier task.', 'Follow-up task.']);
   });
 
   test('flushes buffered live updates when the pre-replay lookup rejects', async () => {
