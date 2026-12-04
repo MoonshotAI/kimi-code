@@ -28,6 +28,7 @@ import {
   type ScopeSeed,
   sessionMediaOriginalsDir,
 } from '@moonshot-ai/agent-core-v2';
+import type { Message } from '@moonshot-ai/core/llm/message';
 import type { Klient } from '@moonshot-ai/klient';
 import { createKlient } from '@moonshot-ai/klient/memory';
 
@@ -36,7 +37,7 @@ import { IAcpConnection } from './acp-fs';
 import './acp-terminal';
 import { DEFAULT_MODE_ID } from './modes';
 import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
-import { isAgentStartedOrigin } from './session';
+import { type AgentStartedTurnSeed, isAgentStartedOrigin } from './session';
 
 const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
 
@@ -141,13 +142,14 @@ export async function runAcpServerWithStream(
       const snapshot = loop?.snapshot();
       const turnId = snapshot?.activeTurnId;
       if (loop === undefined || snapshot === undefined || turnId === undefined) return undefined;
-      const origin = snapshot.activePromptId !== undefined
-        ? loop.promptHandle(snapshot.activePromptId)?.message.origin
-        : snapshot.queue[0]?.attributes?.origin;
+      const promptId = snapshot.activePromptId ?? snapshot.pendingPromptId;
+      const origin = promptId !== undefined
+        ? loop.promptHandle(promptId)?.message.origin
+        : undefined;
       if (!isAgentStartedOrigin(origin)) return undefined;
       return {
         turnId,
-        toolCalls: snapshot.turn?.activeToolCalls ?? [],
+        toolCalls: seedActiveToolCalls(loop, snapshot.turn?.activeToolCalls ?? []),
       };
     },
   });
@@ -190,6 +192,42 @@ export async function runAcpServer(opts: RunAcpServerOptions = {}): Promise<void
   const server = await runAcpServerWithStream(stream, opts);
   await Promise.race([server.conn.closed, abortedPromise(opts.signal)]);
   await server.close();
+}
+
+function seedActiveToolCalls(
+  loop: IAgentLoopService,
+  toolCalls: NonNullable<AgentStartedTurnSeed['toolCalls']>,
+): NonNullable<AgentStartedTurnSeed['toolCalls']> {
+  const unresolved = new Set(
+    toolCalls.filter((call) => call.name === 'Bash').map((call) => call.toolCallId),
+  );
+  if (unresolved.size === 0) return toolCalls;
+  const commands = new Map<string, string>();
+  const messages = loop.rawHistory();
+  for (let index = messages.length - 1; index >= 0 && unresolved.size > 0; index -= 1) {
+    const message: Message = messages[index]!;
+    if (message.role !== 'assistant') continue;
+    for (const toolCall of message.toolCalls) {
+      if (!unresolved.delete(toolCall.id)) continue;
+      const command = bashCommandFromArguments(toolCall.arguments);
+      if (command !== undefined) commands.set(toolCall.id, command);
+    }
+  }
+  return toolCalls.map((call) => {
+    const command = commands.get(call.toolCallId);
+    return command === undefined ? call : { ...call, command };
+  });
+}
+
+function bashCommandFromArguments(rawArguments: string | null): string | undefined {
+  if (rawArguments === null || rawArguments.length === 0) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(rawArguments);
+    if (typeof parsed !== 'object' || parsed === null || !('command' in parsed)) return undefined;
+    return typeof parsed.command === 'string' ? parsed.command : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function abortedPromise(signal: AbortSignal | undefined): Promise<void> {

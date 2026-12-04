@@ -59,11 +59,15 @@ export interface IAcpConnection {
   bindTerminalCapability(terminal: boolean | undefined): void;
   readonly terminalEnabled: boolean;
   notifyTerminalCreated(event: AcpTerminalCreatedEvent): void;
+  unattachedTerminals(sessionId: string): readonly AcpTerminalCreatedEvent[];
+  releaseTerminal(terminalId: string): void;
   onTerminalCreated(listener: AcpTerminalCreatedListener): () => void;
 }
 
 export const IAcpConnection: ServiceIdentifier<IAcpConnection> =
   createDecorator<IAcpConnection>('acpConnection');
+
+const MAX_UNATTACHED_TERMINALS = 64;
 
 export class AcpConnection implements IAcpConnection {
   declare readonly _serviceBrand: undefined;
@@ -73,6 +77,7 @@ export class AcpConnection implements IAcpConnection {
   private _fsWriteTextFile = false;
   private _terminalEnabled = false;
   private readonly terminalCreatedListeners = new Set<AcpTerminalCreatedListener>();
+  private readonly unattached = new Map<string, AcpTerminalCreatedEvent>();
 
   bind(client: IAcpFsClient & IAcpTerminalClient): void {
     this.client = client;
@@ -113,11 +118,24 @@ export class AcpConnection implements IAcpConnection {
   }
 
   notifyTerminalCreated(event: AcpTerminalCreatedEvent): void {
+    if (this.unattached.size >= MAX_UNATTACHED_TERMINALS && !this.unattached.has(event.terminalId)) {
+      const oldest = this.unattached.keys().next().value;
+      if (oldest !== undefined) this.unattached.delete(oldest);
+    }
+    this.unattached.set(event.terminalId, event);
     for (const listener of this.terminalCreatedListeners) {
       try {
         listener(event);
       } catch {}
     }
+  }
+
+  unattachedTerminals(sessionId: string): readonly AcpTerminalCreatedEvent[] {
+    return [...this.unattached.values()].filter((event) => event.sessionId === sessionId);
+  }
+
+  releaseTerminal(terminalId: string): void {
+    this.unattached.delete(terminalId);
   }
 
   onTerminalCreated(listener: AcpTerminalCreatedListener): () => void {

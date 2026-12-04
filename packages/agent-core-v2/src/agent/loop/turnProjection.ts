@@ -234,10 +234,14 @@ export class AgentTurnProjection {
     const active = this.active;
     const current = active?.current;
     const retry = active?.retry;
+    const turnId = loop?.state.turn?.id ?? active?.id;
     return {
       state: loop?.state.status === 'running' || active !== undefined ? 'running' : 'idle',
-      activeTurnId: loop?.state.turn?.id ?? active?.id,
+      activeTurnId: turnId,
       activePromptId: this.options.prompts.activePrompt()?.id,
+      pendingPromptId: turnId === undefined || active !== undefined
+        ? undefined
+        : (this.options.prompts.pending(turnId)?.entry ?? this.options.prompts.entryForTurn(turnId))?.attributes?.promptId,
       queue,
       notificationCount,
       paused,

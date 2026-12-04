@@ -145,7 +145,11 @@ interface ResolvedCommands {
 
 export interface AgentStartedTurnSeed {
   readonly turnId: number;
-  readonly toolCalls?: ReadonlyArray<{ readonly toolCallId: string; readonly name?: string }>;
+  readonly toolCalls?: ReadonlyArray<{
+    readonly toolCallId: string;
+    readonly name?: string;
+    readonly command?: string;
+  }>;
 }
 
 type EarlyDispatch =
@@ -373,9 +377,15 @@ export class AcpSession {
         for (const call of active.toolCalls ?? []) {
           this.agentStartedToolCallIds.add(call.toolCallId);
           const key = acpToolCallId(active.turnId, call.toolCallId);
+          if (call.name === 'Bash' && typeof call.command === 'string') {
+            this.bashCallsAwaitingTerminal.set(key, call.command);
+          }
           if (!this.toolCallStreamArgs.has(key)) {
             this.seededToolCalls.set(key, call.name ?? 'tool');
           }
+        }
+        for (const terminal of this.acpConnection.unattachedTerminals?.(this.sessionId) ?? []) {
+          this.onTerminalCreated(terminal);
         }
       }
     }
@@ -432,7 +442,10 @@ export class AcpSession {
         for (const [key, command] of this.bashCallsAwaitingTerminal) {
           next.bashCallsAwaitingTerminal.set(key, command);
         }
-        const transferredTerminalIds = new Set(this.terminalBackedCalls.values());
+        const transferredTerminalIds = new Set([
+          ...this.terminalBackedCalls.values(),
+          ...next.terminalBackedCalls.values(),
+        ]);
         for (const [key, terminalId] of this.terminalBackedCalls) {
           next.terminalBackedCalls.set(key, terminalId);
         }
@@ -1137,6 +1150,7 @@ export class AcpSession {
   }
 
   private attachTerminal(key: string, terminalId: string): void {
+    this.acpConnection?.releaseTerminal?.(terminalId);
     this.liveOutput.end(key);
     this.seededOutputOffsets.delete(key);
     this.bashCallsAwaitingTerminal.delete(key);

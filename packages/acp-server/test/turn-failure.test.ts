@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import type { ClientCapabilities, SessionNotification } from '@agentclientprotocol/sdk';
 import { getLiveSessionById, IAgentGoalService, IAgentLifecycleService, IAgentLoopService, type IEventBus } from '@moonshot-ai/agent-core-v2';
+import type { PromptOrigin } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
 import type { Klient, SessionHandle } from '@moonshot-ai/klient';
 import { mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { agent, call, fakeModelConfig, finishWith, held, httpError, read, say } from '@moonshot-ai/testkit/model';
@@ -1245,6 +1246,211 @@ describe('AcpServer reattachment', () => {
       });
       expect(toolUpdates.filter((update) => update.sessionUpdate === 'tool_call')).toHaveLength(1);
     } finally {
+      await client.close();
+    }
+  });
+
+  test('seeds an autonomous turn in its pre-step gate instead of a queued user prompt', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(say('Restored cron finished.'), say('Queued user finished.'));
+    await model.listen();
+    const config = fakeModelConfig(model);
+    await writeKimiConfig(testHome.dataDir, config);
+    const client = await createTestClient({ homeDir: testHome.dataDir });
+    let enterGate!: () => void;
+    const gateEntered = new Promise<void>((resolve) => { enterGate = resolve; });
+    let openGate!: () => void;
+    const gateReleased = new Promise<void>((resolve) => { openGate = resolve; });
+    try {
+      await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+      const meta = await client.server.klient.global.sessions.create({
+        workDir: testHome.workspace,
+        environmentId: 'local',
+      });
+      const sessionId = meta.id;
+      await client.server.klient.session(sessionId).restore();
+      await client.server.klient.session(sessionId).agent('main').setModel(config.defaultModel!);
+      const loop = getLiveSessionById(client.server.core.accessor, sessionId)
+        ?.accessor.get(IAgentLifecycleService)
+        .handleOf('main')
+        ?.accessor.get(IAgentLoopService);
+      expect(loop).toBeDefined();
+      await loop!.start();
+      const cancelSpy = vi.spyOn(loop!, 'cancel');
+      const goalContinuationOrigin: PromptOrigin = { kind: 'system_trigger', name: 'goal_continuation' };
+      let heldOnce = false;
+      const hook = loop!.hooks.onBeforeSubmitPrompt.register('hold-cron-gate', async (ctx, next) => {
+        if (!heldOnce && ctx.promptMessage.origin?.kind === 'system_trigger') {
+          heldOnce = true;
+          enterGate();
+          await gateReleased;
+        }
+        await next();
+      });
+      try {
+        loop!.submit({
+          role: 'user',
+          content: [{ type: 'text', text: 'Run the gated cron turn.' }],
+          attributes: { origin: goalContinuationOrigin },
+        });
+        await gateEntered;
+        const cronTurnId = loop!.snapshot().activeTurnId!;
+        loop!.submit({
+          role: 'user',
+          content: [{ type: 'text', text: 'Queued user prompt.' }],
+          attributes: { origin: { kind: 'user' } },
+        });
+        expect(loop!.snapshot().activePromptId).toBeUndefined();
+        expect(loop!.snapshot().queue[0]?.attributes?.origin).toMatchObject({ kind: 'user' });
+
+        await client.send('session/load', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+        client.notify('session/cancel', { sessionId });
+        await expect.poll(() => cancelSpy.mock.calls.some(([target]) => target?.turnId === cronTurnId)).toBe(true);
+        openGate();
+        await loop!.settled();
+
+        expect(model.requests('main').map((request) => request.state)).toEqual(['finished', 'finished']);
+      } finally {
+        openGate();
+        hook.dispose();
+      }
+    } finally {
+      await client.close();
+    }
+  });
+
+  test('does not seed a gated user turn when an autonomous prompt is queued behind it', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(held('gated_user', say('User turn finished.')), say('Cron finished.'));
+    await model.listen();
+    const config = fakeModelConfig(model);
+    await writeKimiConfig(testHome.dataDir, config);
+    const client = await createTestClient({ homeDir: testHome.dataDir });
+    let enterGate!: () => void;
+    const gateEntered = new Promise<void>((resolve) => { enterGate = resolve; });
+    let openGate!: () => void;
+    const gateReleased = new Promise<void>((resolve) => { openGate = resolve; });
+    try {
+      await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+      const meta = await client.server.klient.global.sessions.create({
+        workDir: testHome.workspace,
+        environmentId: 'local',
+      });
+      const sessionId = meta.id;
+      await client.server.klient.session(sessionId).restore();
+      const agentHandle = client.server.klient.session(sessionId).agent('main');
+      await agentHandle.setModel(config.defaultModel!);
+      const loop = getLiveSessionById(client.server.core.accessor, sessionId)
+        ?.accessor.get(IAgentLifecycleService)
+        .handleOf('main')
+        ?.accessor.get(IAgentLoopService);
+      expect(loop).toBeDefined();
+      await loop!.start();
+      const goalContinuationOrigin: PromptOrigin = { kind: 'system_trigger', name: 'goal_continuation' };
+      const hook = loop!.hooks.onBeforeSubmitPrompt.register('hold-user-gate', async (ctx, next) => {
+        if (ctx.promptMessage.content.some((part) => part.type === 'text' && part.text === 'Gated user turn.')) {
+          enterGate();
+          await gateReleased;
+        }
+        await next();
+      });
+      try {
+        const userTurn = agentHandle.prompt({ input: [{ type: 'text', text: 'Gated user turn.' }] });
+        await gateEntered;
+        loop!.submit({
+          role: 'user',
+          content: [{ type: 'text', text: 'Queued cron prompt.' }],
+          attributes: { origin: goalContinuationOrigin },
+        });
+        expect(loop!.snapshot().activePromptId).toBeUndefined();
+        expect(loop!.snapshot().queue[0]?.attributes?.origin).toMatchObject({ kind: 'system_trigger' });
+
+        await client.send('session/load', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+        openGate();
+        await model.hold('gated_user').reached();
+
+        expect(await promptAnswer(client, sessionId, 'Try to interrupt.')).toMatchObject({
+          error: { data: { code: 'turn.agent_busy' } },
+        });
+        expect(model.requests('main')[0]?.state).toBe('held');
+
+        model.hold('gated_user').release();
+        await userTurn;
+        await loop!.settled();
+        expect(model.requests('main')[0]?.state).toBe('finished');
+      } finally {
+        openGate();
+        model.hold('gated_user').release();
+        hook.dispose();
+      }
+    } finally {
+      await client.close();
+    }
+  });
+
+  test('attaches a pre-subscription terminal to a cold-seeded autonomous Bash call', { timeout: 30_000 }, async ({ model, testHome }) => {
+    const command = "printf 'seeded\\n'";
+    model.script(
+      call('Bash', { command }, { id: 'resume_cron_terminal' }),
+      say('Cron terminal finished.'),
+    );
+    await model.listen();
+    const config = fakeModelConfig(model);
+    await writeKimiConfig(testHome.dataDir, mergeKimiConfig(config, { defaultPermissionMode: 'auto' }));
+    const client = await createTestClient({ homeDir: testHome.dataDir });
+    let created = 0;
+    let releaseExit!: () => void;
+    const exitGate = new Promise<void>((resolve) => { releaseExit = resolve; });
+    client.onRequest('terminal/create', () => {
+      created += 1;
+      return { terminalId: 'term-seeded-1' };
+    });
+    client.onRequest('terminal/output', () => ({ output: 'seeded\n', truncated: false }));
+    client.onRequest('terminal/wait_for_exit', async () => {
+      await exitGate;
+      return { exitCode: 0, signal: null };
+    });
+    client.onRequest('terminal/kill', () => ({}));
+    client.onRequest('terminal/release', () => ({}));
+    try {
+      await client.send('initialize', { protocolVersion: 1, clientCapabilities: { terminal: true } });
+      const meta = await client.server.klient.global.sessions.create({
+        workDir: testHome.workspace,
+        environmentId: 'local',
+      });
+      const sessionId = meta.id;
+      await client.server.klient.session(sessionId).restore();
+      await client.server.klient.session(sessionId).agent('main').setModel(config.defaultModel!);
+      await startCronTurn(client, sessionId, 'job-resume-terminal', 'Run the terminal command.');
+      await expect.poll(() => {
+        const snapshot = getLiveSessionById(client.server.core.accessor, sessionId)
+          ?.accessor.get(IAgentLifecycleService)
+          .handleOf('main')
+          ?.accessor.get(IAgentLoopService)
+          .snapshot();
+        return created === 1 && (snapshot?.turn?.activeToolCalls.some((tool) => tool.toolCallId === 'resume_cron_terminal') ?? false);
+      }).toBe(true);
+
+      await client.send('session/resume', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+      releaseExit();
+
+      await expect.poll(() => agentText(client, sessionId)).toContain('Cron terminal finished.');
+      type ToolUpdate = Extract<SessionNotification['update'], { sessionUpdate: 'tool_call' | 'tool_call_update' }>;
+      const toolUpdates = client.sessionUpdates()
+        .map(({ params }) => (params as SessionNotification).update)
+        .filter((update): update is ToolUpdate =>
+          (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') &&
+          update.toolCallId.endsWith(':resume_cron_terminal'),
+        );
+      expect(toolUpdates.some((update) =>
+        update.sessionUpdate === 'tool_call_update' &&
+        JSON.stringify(update.content ?? []).includes('"terminalId":"term-seeded-1"'),
+      )).toBe(true);
+      expect(toolUpdates.at(-1)).toMatchObject({
+        sessionUpdate: 'tool_call_update',
+        status: 'completed',
+        content: [{ type: 'terminal', terminalId: 'term-seeded-1' }],
+      });
+    } finally {
+      releaseExit();
       await client.close();
     }
   });
