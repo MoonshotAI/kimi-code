@@ -10,7 +10,7 @@ import { FeedbackService } from '#/app/auth/feedbackService';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IConfigService } from '#/app/config/config';
 import type { IOAuthService } from '#/app/auth/auth';
-import type { ISessionExportService } from '#/app/sessionExport/sessionExport';
+import type { ISessionExportService } from '#/features/sessionExport/sessionExport';
 import type { ModelRecord } from '#/provider-catalog/model/model';
 import type { ProviderConfig } from '#/provider-catalog/provider/provider';
 import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
@@ -63,8 +63,6 @@ describe('FeedbackService', () => {
   });
 
   afterEach(async () => {
-    vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
     await services.close();
     services.verify();
   });

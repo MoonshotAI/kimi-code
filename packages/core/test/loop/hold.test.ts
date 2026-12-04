@@ -1,0 +1,338 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { createAssistantMessage, createUserMessage, extractText, type Message } from '#/llm/message';
+import type { LlmRunControl } from '#/llm/policy/policy';
+import type { LlmRequest } from '#/llm/request';
+import { contentsOf, mergeFields, requesterContents, type LlmDimension, type LlmRequestPart, type LlmRequester } from '#/llm/requester';
+import type { LlmOutcome } from '#/llm/response';
+import type { LoopToolExecutor } from '#/loop/create-loop';
+import type { LoopEmitted } from '#/loop/contract/emitted';
+import { createLoop, type FullLoopLlmRequester } from '#/loop/index';
+
+type Fields = Readonly<Record<string, unknown>>;
+type Generate = (request: LlmRequest, control: LlmRunControl) => LlmOutcome | Promise<LlmOutcome>;
+
+function fullRequester(generate: Generate, filled: LlmRequestPart = {}): FullLoopLlmRequester {
+  const complete = (rest: LlmRequestPart): LlmRequest =>
+    mergeFields(filled as Fields, rest as Fields) as unknown as LlmRequest;
+  return {
+    [requesterContents]: filled,
+    with: ((next: LlmRequestPart | LlmRequester<LlmDimension>) =>
+      fullRequester(generate, mergeFields(filled as Fields, contentsOf(next) as Fields) as LlmRequestPart)) as FullLoopLlmRequester['with'],
+    request: complete,
+    generate: async (rest, control) => generate(complete(rest), control),
+  };
+}
+
+function done(text: string): LlmOutcome {
+  return { type: 'done', message: createAssistantMessage([{ type: 'text', text }]) };
+}
+
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((yes) => {
+    resolve = yes;
+  });
+  return { promise, resolve };
+}
+
+const executor: LoopToolExecutor = {
+  execute: () => {
+    throw new Error('unexpected tool call');
+  },
+};
+
+const reminder = (text: string): Message => createUserMessage(`<system-reminder>${text}</system-reminder>`);
+
+describe('loop holds and quiesceAndClose', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('grants quiescence on a held loop with only parked reminders without flushing them early', async () => {
+    const seen: string[][] = [];
+    const loop = createLoop({
+      requester: fullRequester((request) => {
+        seen.push(request.content.messages.map((message) => extractText(message)));
+        return done('first reply');
+      }),
+      executor,
+    });
+    try {
+      loop.remind(reminder('parked-note'));
+      expect(loop.state.held).toBe(true);
+      expect(loop.state.hasPendingWork).toBe(false);
+      const hold = loop.tryAcquireHold('quiescence');
+      expect(hold).toBeDefined();
+      expect(loop.state.inbox.remind).toHaveLength(1);
+      expect(loop.state.messages).toHaveLength(0);
+      expect(loop.tryAcquireHold('quiescence')).toBeUndefined();
+      expect(loop.tryAcquireHold('history')).toBeUndefined();
+
+      hold!.dispose();
+      expect(loop.state.messages).toHaveLength(0);
+      loop.submit(createUserMessage('first question', { promptId: 'p1' }));
+      await loop.waitForIdle();
+      expect(seen).toEqual([['first question', '<system-reminder>parked-note</system-reminder>']]);
+    } finally {
+      await loop.close();
+    }
+  });
+
+  it('flushes unheld reminders into history before granting quiescence and before idle', async () => {
+    const loop = createLoop({ requester: fullRequester(() => done('ok')), executor });
+    try {
+      loop.start();
+      loop.remind(reminder('direct-flush'));
+      expect(loop.state.inbox.remind).toHaveLength(0);
+      expect(loop.state.messages.map((message) => extractText(message))).toEqual([
+        '<system-reminder>direct-flush</system-reminder>',
+      ]);
+      await loop.waitForIdle();
+
+      const entered = deferred();
+      const active = loop.runTurn(createUserMessage('hold turn'));
+      const stop = loop.subscribe((event) => {
+        if (event.type !== 'step.started') return;
+        entered.resolve();
+      });
+      await entered.promise;
+      loop.remind(reminder('during-turn'));
+      expect(loop.state.inbox.remind).toHaveLength(1);
+      expect(loop.tryAcquireHold('quiescence')).toBeUndefined();
+      stop();
+      await active;
+      await loop.waitForIdle();
+      expect(loop.state.inbox.remind).toHaveLength(0);
+      expect(loop.state.messages.some((message) => extractText(message).includes('during-turn'))).toBe(true);
+
+      let reentrantHold: ReturnType<typeof loop.tryAcquireHold>;
+      const duringDispatch = loop.subscribe((event) => {
+        if (event.type !== 'message.appended' || event.source !== 'remind') return;
+        if (!extractText(event.message).includes('seed-flush')) return;
+        loop.remind(reminder('reentrant-flush'));
+        reentrantHold = loop.tryAcquireHold('quiescence');
+      });
+      loop.remind(reminder('seed-flush'));
+      duringDispatch();
+      expect(reentrantHold!).toBeDefined();
+      expect(loop.state.inbox.remind).toHaveLength(0);
+      expect(loop.state.messages.some((message) => extractText(message).includes('reentrant-flush'))).toBe(true);
+      reentrantHold!.dispose();
+      await loop.waitForIdle();
+    } finally {
+      await loop.close();
+    }
+  });
+
+  it('rejects quiescence when normal or notify triggers are parked even while held and actor-idle', async () => {
+    const seen: string[] = [];
+    const loop = createLoop({
+      requester: fullRequester((request) => {
+        seen.push(extractText(request.content.messages.at(-1)!));
+        return done('reply');
+      }),
+      executor,
+      input: { inbox: { normal: [createUserMessage('queued-normal', { promptId: 'p_normal' })] } },
+    });
+    try {
+      await loop.waitForIdle();
+      expect(loop.state.held).toBe(true);
+      expect(loop.state.hasPendingWork).toBe(true);
+      expect(loop.tryAcquireHold('quiescence')).toBeUndefined();
+      loop.start();
+      await loop.waitForIdle();
+      expect(seen).toEqual(['queued-normal']);
+
+      loop.recordNotification(createUserMessage('parked-notify', { promptId: 'n_parked' }));
+      await loop.waitForIdle();
+      expect(loop.state.held).toBe(true);
+      expect(loop.state.inbox.notify).toHaveLength(1);
+      expect(loop.state.hasPendingWork).toBe(true);
+      expect(loop.tryAcquireHold('quiescence')).toBeUndefined();
+
+      loop.notify(createUserMessage('wake-notify', { promptId: 'n_wake' }));
+      await loop.waitForIdle();
+      expect(seen).toEqual(['queued-normal', 'wake-notify']);
+      expect(loop.state.hasPendingWork).toBe(false);
+    } finally {
+      await loop.close();
+    }
+  });
+
+  it('preserves a preexisting intake hold when releasing a history hold with a parked prompt-only notification', async () => {
+    const seen: string[] = [];
+    const loop = createLoop({
+      requester: fullRequester((request) => {
+        seen.push(extractText(request.content.messages.at(-1)!));
+        return done('reply');
+      }),
+      executor,
+    });
+    try {
+      loop.recordNotification(createUserMessage('restored task completion', { promptId: 'n_restored' }));
+      await loop.waitForIdle();
+      expect(loop.state.held).toBe(true);
+      expect(loop.state.hasPendingWork).toBe(true);
+
+      const historyHold = loop.tryAcquireHold('history');
+      expect(historyHold).toBeDefined();
+      historyHold!.dispose();
+      await loop.waitForIdle();
+
+      expect(loop.state.held).toBe(true);
+      expect(seen).toEqual([]);
+      expect(loop.state.inbox.notify).toHaveLength(1);
+    } finally {
+      await loop.close();
+    }
+  });
+
+  it('suppresses scheduling across gate release while a hold is active and drains normal before notify', async () => {
+    const requests: { readonly last: string; readonly count: number }[] = [];
+    const loop = createLoop({
+      requester: fullRequester((request) => {
+        requests.push({
+          last: extractText(request.content.messages.at(-1)!),
+          count: request.content.messages.length,
+        });
+        return done('reply');
+      }),
+      executor,
+    });
+    try {
+      const gate = loop.acquireGate()!;
+      const hold = loop.tryAcquireHold('quiescence');
+      expect(hold).toBeDefined();
+      loop.submit(createUserMessage('first normal', { promptId: 'p1' }));
+      loop.submit(createUserMessage('second normal', { promptId: 'p2' }));
+      loop.notify(createUserMessage('parked notify', { promptId: 'n1' }));
+      loop.start();
+      gate.dispose();
+      await loop.waitForIdle();
+      expect(requests).toHaveLength(0);
+      expect(loop.state.status).toBe('idle');
+      expect(loop.state.hasPendingWork).toBe(true);
+      expect(loop.tryAcquireHold('quiescence')).toBeUndefined();
+
+      hold!.dispose();
+      await loop.waitForIdle();
+      expect(requests).toEqual([
+        { last: 'first normal', count: 1 },
+        { last: 'parked notify', count: 4 },
+      ]);
+      const ended: number[] = [];
+      loop.subscribe((event) => {
+        if (event.type === 'turn.ended') ended.push(event.turnId);
+      });
+      expect(loop.state.nextTurnId).toBe(3);
+      expect(ended).toEqual([]);
+    } finally {
+      await loop.close();
+    }
+  });
+
+  it('lets an active turn finish and runs queued turns under a history hold while keeping holds mutually exclusive', async () => {
+    const entered = deferred();
+    const release = deferred();
+    const seen: string[] = [];
+    const loop = createLoop({
+      requester: fullRequester(async (request) => {
+        seen.push(extractText(request.content.messages.at(-1)!));
+        entered.resolve();
+        await release.promise;
+        return done('done');
+      }),
+      executor,
+    });
+    try {
+      loop.submit(createUserMessage('active', { promptId: 'p1' }));
+      await entered.promise;
+      expect(loop.tryAcquireHold('quiescence')).toBeUndefined();
+      const snapshot = loop.tryAcquireHold('history');
+      expect(snapshot).toBeDefined();
+      expect(loop.tryAcquireHold('history')).toBeUndefined();
+      loop.submit(createUserMessage('queued behind snapshot', { promptId: 'p2' }));
+      release.resolve();
+      await loop.waitForIdle();
+      expect(seen).toEqual(['active', 'queued behind snapshot']);
+      expect(loop.state.status).toBe('idle');
+      expect(loop.state.hasPendingWork).toBe(false);
+      expect(loop.tryAcquireHold('quiescence')).toBeUndefined();
+      expect(loop.tryAcquireHold('history')).toBeUndefined();
+
+      snapshot!.dispose();
+      const quiescence = loop.tryAcquireHold('quiescence');
+      expect(quiescence).toBeDefined();
+      quiescence!.dispose();
+    } finally {
+      await loop.close();
+    }
+  });
+
+  it('quiesceAndClose cancels queued and starting-window work and flushes parked reminders', async () => {
+    const loop = createLoop({
+      requester: fullRequester(() => done('unused')),
+      executor,
+      hook: {
+        'turn.starting': () => new Promise(() => {}),
+      },
+    });
+    const events: LoopEmitted[] = [];
+    loop.subscribe((event) => events.push(event));
+    loop.remind(reminder('close-note'));
+    loop.submit(createUserMessage('starting prompt', { promptId: 'p_start' }));
+    loop.submit(createUserMessage('queued prompt', { promptId: 'p_queued' }));
+    loop.notify(createUserMessage('queued notify', { promptId: 'n_queued' }));
+    expect(loop.state.status).toBe('running');
+
+    await loop.quiesceAndClose({ reason: 'removed', timeoutMs: 1_000 });
+    const canceled = events.filter((event): event is Extract<LoopEmitted, { type: 'prompt.canceled' }> => event.type === 'prompt.canceled');
+    expect(canceled).toEqual([
+      { type: 'prompt.canceled', promptId: 'p_start', canceled: true, startingTurnId: 0 },
+      { type: 'prompt.canceled', promptId: 'p_queued', canceled: true },
+      { type: 'prompt.canceled', promptId: 'n_queued', canceled: true },
+    ]);
+    expect(events.some((event) => event.type === 'turn.ended')).toBe(false);
+    expect(loop.state.nextTurnId).toBe(0);
+    expect(loop.state.messages.map((message) => extractText(message))).toEqual([
+      '<system-reminder>close-note</system-reminder>',
+    ]);
+    expect(loop.state.inbox.normal).toHaveLength(0);
+    expect(loop.state.inbox.notify).toHaveLength(0);
+    expect(loop.submit(createUserMessage('after close'))).toBeUndefined();
+  });
+
+  it('closes a held loop with only a parked reminder immediately under quiesceAndClose', async () => {
+    const loop = createLoop({ requester: fullRequester(() => done('unused')), executor });
+    loop.remind(reminder('btw-note'));
+    const started = Date.now();
+    await loop.quiesceAndClose({ timeoutMs: 3_000 });
+    expect(Date.now() - started).toBeLessThan(1_500);
+    expect(loop.state.quiescing).toBe(true);
+    expect(loop.state.messages.map((message) => extractText(message))).toEqual([
+      '<system-reminder>btw-note</system-reminder>',
+    ]);
+  });
+
+  it('clamps negative quiesceAndClose fallback delays and force-closes hung turns', async () => {
+    const delays: number[] = [];
+    const originalSetTimeout = globalThis.setTimeout;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: (...args: unknown[]) => void, timeout?: number, ...args: unknown[]) => {
+      if (typeof timeout === 'number') delays.push(timeout);
+      return originalSetTimeout(handler, timeout, ...args);
+    }) as unknown as typeof setTimeout);
+    const loop = createLoop({
+      requester: fullRequester(() => done('unused')),
+      executor,
+      hook: {
+        'turn.starting': () => new Promise(() => {}),
+      },
+    });
+    loop.submit(createUserMessage('hung', { promptId: 'p_hung' }));
+    await loop.quiesceAndClose({ timeoutMs: -50 });
+    expect(delays.length).toBeGreaterThan(0);
+    expect(delays.every((delay) => delay >= 0)).toBe(true);
+    expect(delays).toContain(0);
+  });
+});

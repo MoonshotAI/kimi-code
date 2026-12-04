@@ -25,6 +25,11 @@ import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStor
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
+import { IProjectService, type Project } from '#/app/project/project';
+import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
+import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
+import { readSessionIndexEntries } from '#/app/project/projectAlias';
 
 import { stubSessionIndexMirror } from '../../app/sessionIndex/stubs';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
@@ -72,11 +77,14 @@ describe('SessionMetadata', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
   let mirror: ReturnType<typeof stubSessionIndexMirror>;
+  let track2: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
     mirror = stubSessionIndexMirror();
+    track2 = vi.fn();
+    ix.stub(ITelemetryService, { ...noopTelemetryService, track2 } as ITelemetryService);
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap());
     ix.stub(ISessionContext, makeContext());
@@ -172,6 +180,150 @@ describe('SessionMetadata', () => {
     expect(read.visibility).toBeUndefined();
     expect(mirror.recorded.at(-1)?.clientKind).toBeUndefined();
     expect(mirror.recorded.at(-1)?.visibility).toBeUndefined();
+  });
+
+  function stubProjects(initialVisibility?: readonly ('cli' | 'vscode' | 'acp' | 'desktop')[]) {
+    const calls: { id: string; clientKinds: readonly string[] }[] = [];
+    let project: Project = {
+      id: 'wd_test',
+      root: '/tmp/project',
+      name: 'project',
+      kind: 'implicit',
+      additionalDirs: [],
+      createdAt: 1,
+      lastOpenedAt: 1,
+      clientKind: 'cli',
+      visibility: initialVisibility,
+    };
+    ix.stub(IProjectService, {
+      _serviceBrand: undefined,
+      get: async (id: string) => (id === project.id ? project : undefined),
+      addVisibleClients: async (id: string, clientKinds: readonly ('cli' | 'vscode' | 'acp' | 'desktop')[]) => {
+        if (project.visibility !== undefined) {
+          const merged = [...new Set([...project.visibility, ...clientKinds])];
+          if (merged.length !== project.visibility.length) {
+            calls.push({ id, clientKinds });
+            project = { ...project, visibility: merged };
+          }
+        }
+        return project;
+      },
+    });
+    return { calls, current: () => project };
+  }
+
+  it('addVisibleClients widens state.json, mirror, session_index.jsonl, and parent project without touching updatedAt', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'cli' }));
+    const projects = stubProjects(['cli']);
+    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    const meta = ix.get(ISessionMetadata);
+    const before = await meta.read();
+    expect(before.visibility).toEqual(['cli']);
+
+    const widened = await meta.addVisibleClients(['desktop']);
+    expect(widened).toEqual(['cli', 'desktop']);
+
+    const after = await meta.read();
+    expect(after.visibility).toEqual(['cli', 'desktop']);
+    expect(after.updatedAt).toBe(before.updatedAt);
+    expect(mirror.recorded.at(-1)?.visibility).toEqual(['cli', 'desktop']);
+
+    const onDisk = await ix.get(IAtomicDocumentStore).get<SessionMeta>(META_SCOPE, 'state.json');
+    expect(onDisk?.visibility).toEqual(['cli', 'desktop']);
+
+    const entries = await readSessionIndexEntries(ix.get(IFileSystemStorageService));
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      sessionId: 's1',
+      workDir: makeContext().cwd,
+      projectRoot: '/tmp/project',
+      clientKind: 'cli',
+      visibility: ['cli', 'desktop'],
+    });
+    expect(projects.calls).toEqual([{ id: 'wd_test', clientKinds: ['desktop'] }]);
+    expect(projects.current().visibility).toEqual(['cli', 'desktop']);
+
+    expect(await meta.addVisibleClients(['desktop', 'cli'])).toBeUndefined();
+    expect(await readSessionIndexEntries(ix.get(IFileSystemStorageService))).toHaveLength(1);
+    expect(projects.calls).toHaveLength(1);
+  });
+
+  it('addVisibleClients repairs the parent project even when the session already contains the target visibility', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'cli' }));
+    let failProjectWrite = true;
+    let project: Project = {
+      id: 'wd_test',
+      root: '/tmp/project',
+      name: 'project',
+      kind: 'implicit',
+      additionalDirs: [],
+      createdAt: 1,
+      lastOpenedAt: 1,
+      clientKind: 'cli',
+      visibility: ['cli'],
+    };
+    ix.stub(IProjectService, {
+      _serviceBrand: undefined,
+      get: async () => project,
+      addVisibleClients: async (_id: string, clientKinds: readonly ('cli' | 'vscode' | 'acp' | 'desktop')[]) => {
+        if (failProjectWrite) throw new Error('projects.json write failed');
+        project = { ...project, visibility: [...new Set([...(project.visibility ?? []), ...clientKinds])] };
+        return project;
+      },
+    });
+    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+
+    await expect(meta.addVisibleClients(['desktop'])).rejects.toThrow('projects.json write failed');
+    expect((await meta.read()).visibility).toEqual(['cli']);
+
+    failProjectWrite = false;
+    expect(await meta.addVisibleClients(['desktop'])).toEqual(['cli', 'desktop']);
+    expect(project.visibility).toEqual(['cli', 'desktop']);
+
+    project = { ...project, visibility: ['cli'] };
+    expect(await meta.addVisibleClients(['desktop'])).toBeUndefined();
+    expect(project.visibility).toEqual(['cli', 'desktop']);
+    expect(await readSessionIndexEntries(ix.get(IFileSystemStorageService))).toHaveLength(1);
+  });
+
+  it('addVisibleClients leaves unrestricted legacy sessions and already-visible desktop sessions untouched', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'desktop' }));
+    const projects = stubProjects();
+    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+
+    expect(await meta.addVisibleClients(['cli'])).toBeUndefined();
+    expect((await meta.read()).visibility).toEqual(['desktop', 'cli']);
+    expect(await readSessionIndexEntries(ix.get(IFileSystemStorageService))).toHaveLength(0);
+    expect(projects.calls).toHaveLength(0);
+  });
+
+  it('applyPromptMetadataUpdate widens visibility for the prompting client including attachment-only prompts', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'cli' }));
+    stubProjects(['cli']);
+    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+    const { eventService, published } = recordSessionMetaUpdates();
+
+    await applyPromptMetadataUpdate(
+      { metadata: meta, eventService, sessionId: 's1', clientKind: 'desktop' },
+      undefined,
+    );
+    expect((await meta.read()).visibility).toEqual(['cli', 'desktop']);
+    expect(published.at(-1)?.payload.patch.visibility).toEqual(['cli', 'desktop']);
+
+    await applyPromptMetadataUpdate(
+      { metadata: meta, eventService, sessionId: 's1', clientKind: 'desktop' },
+      'follow up',
+    );
+    expect(published.at(-1)?.payload.patch).toMatchObject({
+      lastPrompt: 'follow up',
+      visibility: undefined,
+    });
   });
 
   it('loads the local directories of a document written with Windows backslashes in forward-slash form', async () => {
@@ -296,6 +448,22 @@ describe('SessionMetadata', () => {
     await meta.setTitle('t');
     await meta.setArchived(true);
     expect(await meta.read()).toMatchObject({ title: 't', titleKind: 'custom', archived: true });
+  });
+
+  it('tracks session_renamed only when setTitle changes to a different non-empty title', async () => {
+    const meta = ix.get(ISessionMetadata);
+    await meta.setGeneratedTitleIfUncustomized('generated');
+    await meta.setTitle('');
+    await meta.setTitle('   ');
+    expect(track2).not.toHaveBeenCalled();
+
+    await meta.setTitle('first custom');
+    await meta.setTitle('first custom');
+    await meta.setTitle('second custom');
+    expect(track2.mock.calls.filter(([event]) => event === 'session_renamed')).toEqual([
+      ['session_renamed'],
+      ['session_renamed'],
+    ]);
   });
 
   it('sets a generated title while the metadata remains uncustomized', async () => {

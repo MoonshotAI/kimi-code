@@ -3976,6 +3976,30 @@
         ],
         "type": "object"
       },
+      "GetWorkspacesResponseItemClientKind": {
+        "enum": [
+          "desktop",
+          "desktop/rc",
+          "cli",
+          "cli/web",
+          "cli/rc",
+          "vscode",
+          "acp"
+        ],
+        "type": "string"
+      },
+      "GetWorkspacesResponseItemVisibility": {
+        "items": {
+          "enum": [
+            "desktop",
+            "cli",
+            "vscode",
+            "acp"
+          ],
+          "type": "string"
+        },
+        "type": "array"
+      },
       "GetWorkspacesTrustResponse": {
         "oneOf": [
           {
@@ -6330,6 +6354,9 @@
             },
             "type": "array"
           },
+          "client_kind": {
+            "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
+          },
           "created_at": {},
           "id": {
             "pattern": "^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
@@ -6356,6 +6383,9 @@
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/GetWorkspacesResponseItemVisibility"
           }
         },
         "required": [
@@ -6438,6 +6468,9 @@
             "type": "boolean"
           },
           "archived_at": {},
+          "client_kind": {
+            "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
+          },
           "created_at": {},
           "cwd": {
             "deprecated": true,
@@ -6519,6 +6552,9 @@
             "type": "string"
           },
           "updated_at": {},
+          "visibility": {
+            "$ref": "#/components/schemas/GetWorkspacesResponseItemVisibility"
+          },
           "workspace_id": {
             "pattern": "^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
             "type": "string"
@@ -11305,6 +11341,12 @@
                   "provider": {
                     "minLength": 1,
                     "type": "string"
+                  },
+                  "reason": {
+                    "enum": [
+                      "revoked"
+                    ],
+                    "type": "string"
                   }
                 },
                 "type": "object"
@@ -13869,252 +13911,6 @@
         },
         "tags": [
           "remote-control"
-        ]
-      }
-    },
-    "/api/v1/search": {
-      "post": {
-        "description": "Global full-text search over user messages, assistant replies and session titles across all sessions",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "container": {
-                    "properties": {
-                      "agent_id": {
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "session_id": {
-                        "minLength": 1,
-                        "type": "string"
-                      }
-                    },
-                    "type": "object"
-                  },
-                  "end_time": {
-                    "maximum": 9007199254740991,
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "mode": {
-                    "enum": [
-                      "terms",
-                      "literal"
-                    ],
-                    "type": "string"
-                  },
-                  "op": {
-                    "enum": [
-                      "AND",
-                      "OR"
-                    ],
-                    "type": "string"
-                  },
-                  "page_size": {
-                    "maximum": 50,
-                    "minimum": 1,
-                    "type": "integer"
-                  },
-                  "page_token": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "query": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "role": {
-                    "enum": [
-                      "user",
-                      "assistant",
-                      "title"
-                    ],
-                    "type": "string"
-                  },
-                  "sort": {
-                    "enum": [
-                      "score",
-                      "time_desc",
-                      "time_asc"
-                    ],
-                    "type": "string"
-                  },
-                  "start_time": {
-                    "maximum": 9007199254740991,
-                    "minimum": 0,
-                    "type": "integer"
-                  }
-                },
-                "required": [
-                  "query"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            0
-                          ],
-                          "type": "number"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "has_more": {
-                              "type": "boolean"
-                            },
-                            "incomplete": {
-                              "enum": [
-                                "candidate_cap",
-                                "postings_budget",
-                                "deadline"
-                              ],
-                              "type": "string"
-                            },
-                            "index_state": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "degraded": {
-                                  "type": "string"
-                                },
-                                "documents": {
-                                  "type": "number"
-                                },
-                                "indexed_sessions": {
-                                  "type": "number"
-                                },
-                                "stale": {
-                                  "type": "boolean"
-                                },
-                                "state": {
-                                  "enum": [
-                                    "building",
-                                    "ready",
-                                    "readonly"
-                                  ],
-                                  "type": "string"
-                                },
-                                "total_sessions": {
-                                  "type": "number"
-                                }
-                              },
-                              "required": [
-                                "state",
-                                "indexed_sessions",
-                                "total_sessions",
-                                "documents"
-                              ],
-                              "type": "object"
-                            },
-                            "items": {
-                              "items": {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "agent_id": {
-                                    "type": "string"
-                                  },
-                                  "role": {
-                                    "enum": [
-                                      "user",
-                                      "assistant",
-                                      "title"
-                                    ],
-                                    "type": "string"
-                                  },
-                                  "score": {
-                                    "type": "number"
-                                  },
-                                  "session_id": {
-                                    "type": "string"
-                                  },
-                                  "session_title": {
-                                    "type": "string"
-                                  },
-                                  "snippet": {
-                                    "type": "string"
-                                  },
-                                  "step_id": {
-                                    "type": "string"
-                                  },
-                                  "time": {
-                                    "type": "number"
-                                  },
-                                  "turn": {
-                                    "maximum": 9007199254740991,
-                                    "minimum": 0,
-                                    "type": "integer"
-                                  },
-                                  "workspace_id": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "session_id",
-                                  "workspace_id",
-                                  "session_title",
-                                  "agent_id",
-                                  "role",
-                                  "snippet",
-                                  "time",
-                                  "score"
-                                ],
-                                "type": "object"
-                              },
-                              "type": "array"
-                            },
-                            "page_token": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "items",
-                            "has_more",
-                            "index_state"
-                          ],
-                          "type": "object"
-                        },
-                        "details": {},
-                        "msg": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "msg",
-                        "data",
-                        "request_id"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "Default Response"
-          }
-        },
-        "tags": [
-          "search"
         ]
       }
     },
@@ -22356,6 +22152,9 @@
                                 },
                                 "type": "array"
                               },
+                              "client_kind": {
+                                "$ref": "#/components/schemas/GetWorkspacesResponseItemClientKind"
+                              },
                               "created_at": {},
                               "host_id": {
                                 "type": "string"
@@ -22385,6 +22184,9 @@
                                 "maximum": 9007199254740991,
                                 "minimum": 0,
                                 "type": "integer"
+                              },
+                              "visibility": {
+                                "$ref": "#/components/schemas/GetWorkspacesResponseItemVisibility"
                               }
                             },
                             "required": [
@@ -23538,10 +23340,6 @@
     {
       "description": "Message history",
       "name": "messages"
-    },
-    {
-      "description": "Global message search",
-      "name": "search"
     },
     {
       "description": "Prompt submission & abort",

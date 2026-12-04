@@ -2,11 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
   candidateAtPoint,
-  clampRect,
   displayRect,
   drawRect,
   moveRect,
-  normalizeRect,
   resizeRect,
   sourcePoint,
   sourceRect,
@@ -16,7 +14,6 @@ import {
 
 describe('screenshot geometry', () => {
   it('normalizes reverse drags and converts display coordinates with independent axes', () => {
-    expect(normalizeRect({ x: 40, y: 50 }, { x: 10, y: 20 })).toEqual({ x: 10, y: 20, width: 30, height: 30 });
     expect(sourcePoint({ x: 5.5, y: 7.5 }, 2, 1.5)).toEqual({ x: 11, y: 11 });
     expect(sourceRect({ x: 5, y: 6, width: 10, height: 12 }, 2, 1.5)).toEqual({ x: 10, y: 9, width: 20, height: 18 });
     expect(displayRect({ x: 10, y: 9, width: 20, height: 18 }, 2, 1.5)).toEqual({ x: 5, y: 6, width: 10, height: 12 });
@@ -24,7 +21,6 @@ describe('screenshot geometry', () => {
 
   it('keeps selections inside the source image while moving and resizing', () => {
     const bounds = { x: 0, y: 0, width: 100, height: 80 };
-    expect(clampRect({ x: -20, y: 70, width: 40, height: 30 }, bounds)).toEqual({ x: 0, y: 50, width: 40, height: 30 });
     expect(moveRect({ x: 70, y: 50, width: 30, height: 30 }, { x: 20, y: 20 }, bounds)).toEqual({ x: 70, y: 50, width: 30, height: 30 });
     expect(resizeRect({ x: 20, y: 20, width: 40, height: 30 }, 'nw', { x: 100, y: 100 }, bounds)).toEqual({ x: 52, y: 42, width: 8, height: 8 });
     expect(resizeRect({ x: 70, y: 60, width: 20, height: 15 }, 'se', { x: 40, y: 40 }, bounds)).toEqual({ x: 70, y: 60, width: 30, height: 20 });

@@ -388,8 +388,8 @@ function resolveAgentTaskId(toolCallId: string): string | undefined {
   return undefined;
 }
 provide(ResolveAgentTaskIdKey, resolveAgentTaskId);
-const modelDisplay = inject(ModelDisplayKey);
-const subagentEffort = inject(SubagentEffortKey);
+const modelDisplay = inject(ModelDisplayKey, undefined);
+const subagentEffort = inject(SubagentEffortKey, undefined);
 function resolveAgentModel(
   toolCallId: string,
   agentId?: string,

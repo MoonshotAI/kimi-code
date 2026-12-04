@@ -238,26 +238,3 @@ export function toLlmStatusErrorMessage(input: LlmStatusErrorInput): LlmRemoteEr
   }
   return { kind: 'status', message: input.message, ...info };
 }
-
-const THINKING_EFFORT_CONFIG_DOCS_URL =
-  'https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#thinking';
-
-const THINKING_EFFORT_STATUS_MESSAGE_PATTERNS = [
-  /reasoning[_ .-]?effort/,
-  /thinking[_ .-]?effort/,
-  /output_config[\s\S]*effort/,
-  /unsupported[\s\S]*effort/,
-  /invalid[\s\S]*effort/,
-] as const;
-
-export function appendThinkingEffortConfigHint(statusCode: number, message: string): string {
-  if (statusCode !== 400 && statusCode !== 422) return message;
-  const lowerMessage = message.toLowerCase();
-  if (!THINKING_EFFORT_STATUS_MESSAGE_PATTERNS.some((pattern) => pattern.test(lowerMessage))) {
-    return message;
-  }
-  if (message.includes(THINKING_EFFORT_CONFIG_DOCS_URL)) return message;
-  return `${message}
-
-The provider rejected the configured thinking effort. Non-Kimi providers receive effort strings without client-side mapping; choose an effort supported by the selected model. For Kimi models, check support_efforts and default_effort. See ${THINKING_EFFORT_CONFIG_DOCS_URL}`;
-}

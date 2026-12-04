@@ -12,7 +12,7 @@ import {
 } from '#/tui/controllers/editor-keyboard';
 import { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
 import { parseImageMeta } from '#/utils/image/image-mime';
-import { ImageLimits, type KimiHarness } from '@moonshot-ai/kimi-code-sdk';
+import { ImageLimits, type KimiHarness } from '@moonshot-ai/kimi-code-sdk/lite';
 
 const { readClipboardMedia } = vi.hoisted(() => ({ readClipboardMedia: vi.fn() }));
 

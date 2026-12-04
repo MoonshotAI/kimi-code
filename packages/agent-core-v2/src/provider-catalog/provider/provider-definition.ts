@@ -83,10 +83,6 @@ export function getProviderDefinitions(id: string): readonly ProviderDefinition[
   return byProtocol === undefined ? [] : [...byProtocol.values()];
 }
 
-export function hasProviderDefinition(id: string): boolean {
-  return providerDefinitions.has(id);
-}
-
 export function isOAuthCatalogVendor(id: string | undefined): boolean {
   if (id === undefined) return false;
   return getProviderDefinitions(id).some(

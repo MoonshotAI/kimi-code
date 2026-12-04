@@ -1,7 +1,7 @@
 import type { LlmRequestAttributes } from '@moonshot-ai/core/llm/request';
 import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
 import type { ProfileModelContext } from '#/agent/profile/profile';
-import type { AgentLLMRequestLogFields, AgentLLMRequestSource } from '#/agent/usage/usage';
+import type { AgentLLMRequestLogFields, AgentLLMRequestSource } from '#/features/usage/agent/usage';
 
 export interface RequestConfigSnapshot {
   readonly resolved: ProfileModelContext;

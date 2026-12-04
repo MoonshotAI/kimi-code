@@ -2,7 +2,7 @@ import {
   loadRuntimeConfigSafe,
   resolveConfigPath,
   resolveKimiHome,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import {
   createKimiRegionResolver,
   KIMI_CODE_OAUTH_KEY,

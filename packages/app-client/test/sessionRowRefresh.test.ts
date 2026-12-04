@@ -7,6 +7,7 @@ import type {
   KimiWebApi,
 } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 
 const usage = {
@@ -55,7 +56,7 @@ function makeConnection(): KimiEventConnection {
 const clientApiMock: Record<string, unknown> = {};
 
 beforeEach(() => {
-  initClientApi(clientApiMock as never);
+  initClientApi(createFakeKimiWebApi(clientApiMock as never));
   setKimiClientDeps({ t: (key) => key });
 });
 
@@ -135,7 +136,7 @@ describe('sessionRowRefresh on activity moments', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as never);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
 
     const initial = [session('other'), session('s_1')];
     const connection = makeConnection();
@@ -174,7 +175,7 @@ describe('sessionRowRefresh on activity moments', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as never);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
 
     const target = { ...session('live-x'), busy: true, mainTurnActive: true };
     const other = session('other', '2026-06-01T00:00:00.000Z');
@@ -220,7 +221,7 @@ describe('sessionRowRefresh on activity moments', () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as never);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
 
     const target = session('live-start');
     const other = session('other', '2026-06-01T00:00:00.000Z');

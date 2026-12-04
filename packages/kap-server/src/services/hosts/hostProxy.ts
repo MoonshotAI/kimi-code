@@ -4,7 +4,13 @@ import type { Duplex } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { WebSocketServer, type RawData } from 'ws';
 
-import type { ClientKind } from '@moonshot-ai/agent-core-v2';
+import {
+  isVisibleToClient,
+  parseVisibility,
+  visibilityClientKind,
+  type ClientKind,
+  type VisibilityClientKind,
+} from '@moonshot-ai/agent-core-v2';
 
 import { errEnvelope } from '../../envelope';
 import { CALLER_CLIENT_KIND_HEADER } from '../../lib/requestClientKind';
@@ -192,6 +198,36 @@ function rawDataToString(data: RawData): string {
   return Buffer.from(data).toString('utf8');
 }
 
+function parseFrame(raw: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function shouldForwardHostEvent(
+  frame: Record<string, unknown>,
+  view: VisibilityClientKind | undefined,
+  subscribedSessions: ReadonlySet<string>,
+): boolean {
+  if (frame['type'] === 'session') {
+    const session = frame['session'] as { id?: unknown; visibility?: unknown } | undefined;
+    if (isVisibleToClient(parseVisibility(session?.visibility), view)) return true;
+    return (
+      frame['change'] === 'deleted' &&
+      typeof session?.id === 'string' &&
+      subscribedSessions.has(session.id)
+    );
+  }
+  if (frame['type'] === 'workspace') {
+    const workspace = frame['workspace'] as { visibility?: unknown } | undefined;
+    return isVisibleToClient(parseVisibility(workspace?.visibility), view);
+  }
+  return true;
+}
+
 const proxyWss = new WebSocketServer({
   noServer: true,
   handleProtocols: selectWsBearerProtocol,
@@ -204,6 +240,7 @@ export async function proxyHostWebSocket(
   req: IncomingMessage,
   socket: Duplex,
   head: Buffer,
+  clientKind?: ClientKind,
 ): Promise<void> {
   let session: HostSession;
   try {
@@ -215,9 +252,14 @@ export async function proxyHostWebSocket(
   }
   proxyWss.handleUpgrade(req, socket, head, (ws) => {
     let closed = false;
+    const view = visibilityClientKind(clientKind);
+    const subscribedSessions = new Set<string>();
     const upstream = session.openWebSocket(target.path, {
       onMessage: (data) => {
-        if (!closed && ws.readyState === ws.OPEN) ws.send(data);
+        if (closed || ws.readyState !== ws.OPEN) return;
+        const frame = parseFrame(data);
+        if (frame !== undefined && !shouldForwardHostEvent(frame, view, subscribedSessions)) return;
+        ws.send(data);
       },
       onClose: (code, reason) => {
         if (closed) return;
@@ -236,7 +278,16 @@ export async function proxyHostWebSocket(
       },
     });
     ws.on('message', (data: RawData) => {
-      upstream.send(rawDataToString(data));
+      const raw = rawDataToString(data);
+      const frame = parseFrame(raw);
+      const sessionId = frame?.['session_id'];
+      if (typeof sessionId === 'string') {
+        if (frame?.['type'] === 'subscribe') subscribedSessions.add(sessionId);
+        else if (frame?.['type'] === 'unsubscribe' && frame['agent_ids'] === undefined) {
+          subscribedSessions.delete(sessionId);
+        }
+      }
+      upstream.send(raw);
     });
     ws.on('close', (code, reason) => {
       if (closed) return;

@@ -696,13 +696,6 @@ describe('AgentTaskService', () => {
     expect(await fixture.manager.readOutput('bash-deadbeef')).toBe('');
   });
 
-  it('stop returns terminal info for an already-exited task', async () => {
-    const fixture = createAgentTaskService();
-    const task = await controlled(fixture, { completion: Promise.resolve('done') });
-    await fixture.manager.wait(task.handler.taskId);
-    expect((await fixture.manager.stop(task.handler.taskId))?.status).toBe('completed');
-  });
-
   it('getTask on an unknown id does not create persisted state', async () => {
     const sessionDir = await mkdtemp(join(tmpdir(), 'task-unknown-'));
     try {

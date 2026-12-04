@@ -24,7 +24,7 @@ import { IConfigService } from '#/app/config/config';
 import {
   ISessionExportService,
   type ExportSessionPreview,
-} from '#/app/sessionExport/sessionExport';
+} from '#/features/sessionExport/sessionExport';
 import { type ModelRecord } from '#/provider-catalog/model/model';
 import {
   nonEmpty,

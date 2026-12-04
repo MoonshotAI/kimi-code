@@ -318,32 +318,24 @@ describe('fetchProviderModels', () => {
     vi.stubGlobal('window', {
       kimiDesktop: { fetchProviderModels: async () => ({ ok: false, kind: 'timeout' }) },
     });
-    try {
-      const result = await fetchProviderModels(input);
-      expect(result).toEqual({
-        ok: false,
-        kind: 'timeout',
-        detail: 'desktop bridge fetch timed out',
-      });
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const result = await fetchProviderModels(input);
+    expect(result).toEqual({
+      ok: false,
+      kind: 'timeout',
+      detail: 'desktop bridge fetch timed out',
+    });
   });
 
   it('maps desktop bridge network and null results to the network kind', async () => {
     vi.stubGlobal('window', {
       kimiDesktop: { fetchProviderModels: async () => ({ ok: false, kind: 'network' }) },
     });
-    try {
-      const result = await fetchProviderModels(input);
-      expect(result).toEqual({
-        ok: false,
-        kind: 'network',
-        detail: 'desktop bridge fetch failed',
-      });
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const result = await fetchProviderModels(input);
+    expect(result).toEqual({
+      ok: false,
+      kind: 'network',
+      detail: 'desktop bridge fetch failed',
+    });
   });
 
   it('returns parsed models through the desktop bridge', async () => {
@@ -356,11 +348,7 @@ describe('fetchProviderModels', () => {
         }),
       },
     });
-    try {
-      const result = await fetchProviderModels(input);
-      expect(result).toEqual({ ok: true, models: [{ id: 'm-1' }] });
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const result = await fetchProviderModels(input);
+    expect(result).toEqual({ ok: true, models: [{ id: 'm-1' }] });
   });
 });

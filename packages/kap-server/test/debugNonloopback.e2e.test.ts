@@ -2,18 +2,13 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
-let prevPassword: string | undefined;
 const createdDirs: string[] = [];
 const running: RunningServer[] = [];
-
-beforeEach(() => {
-  prevPassword = process.env['KIMI_CODE_PASSWORD'];
-});
 
 afterEach(async () => {
   for (const r of running.splice(0)) {
@@ -24,11 +19,6 @@ afterEach(async () => {
   }
   for (const dir of createdDirs.splice(0)) {
     await rm(dir, { recursive: true, force: true });
-  }
-  if (prevPassword === undefined) {
-    delete process.env['KIMI_CODE_PASSWORD'];
-  } else {
-    process.env['KIMI_CODE_PASSWORD'] = prevPassword;
   }
 });
 
@@ -48,7 +38,7 @@ async function probeDebug(server: RunningServer): Promise<number> {
 
 describe('debug endpoints are not exposed on a non-loopback bind', () => {
   it('returns 404 for /api/v1/debug/* on a 0.0.0.0 bind even when requested', async () => {
-    process.env['KIMI_CODE_PASSWORD'] = 'test-pw';
+    vi.stubEnv('KIMI_CODE_PASSWORD', 'test-pw');
     const home = await tmpHome();
     const server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,

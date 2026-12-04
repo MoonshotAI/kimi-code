@@ -117,6 +117,7 @@ export interface ToolExecutionSnapshot<TFields extends object = object, TPrepare
   readonly detached: boolean;
   readonly fields: Readonly<Partial<TFields>>;
   readonly prepared?: TPrepared;
+  readonly result?: ToolResult;
   readonly error?: ToolError;
   readonly stopReason?: string;
   readonly outputError?: string;

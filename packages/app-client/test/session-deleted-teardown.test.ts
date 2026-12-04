@@ -8,6 +8,7 @@ import type {
   KimiWebApi,
 } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 
 function listedOf(s: AppSession): AppSession {
@@ -17,7 +18,7 @@ function listedOf(s: AppSession): AppSession {
 const clientApiMock: Record<string, unknown> = {};
 
 beforeEach(() => {
-  initClientApi(clientApiMock as never);
+  initClientApi(createFakeKimiWebApi(clientApiMock as never));
   setKimiClientDeps({ t: (key) => key });
 });
 
@@ -75,7 +76,7 @@ describe('useKimiWebClient — remote sessionDeleted teardown', () => {
   it('cleans session state and lists after a sessionDeleted event', async () => {
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
-    initFreshClientApi(clientApiMock as never);
+    initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
     vi.stubGlobal('WebSocket', class {});
 
     let handlers: KimiEventHandlers | undefined;
@@ -267,7 +268,6 @@ describe('useKimiWebClient — remote sessionDeleted teardown', () => {
       expect(client.auxiliaryConversations.getEntry(sessionId, 'agent-btw-1')).toBeUndefined();
     } finally {
       connection.close();
-      vi.unstubAllGlobals();
     }
   });
 });

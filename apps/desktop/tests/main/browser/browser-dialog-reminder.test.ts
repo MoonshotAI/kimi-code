@@ -45,7 +45,6 @@ afterEach(() => {
   configureBrowserDialogs({ isAgentControlled: () => false });
   resetBrowserDialogsForTest();
   vi.restoreAllMocks();
-  vi.unstubAllEnvs();
 });
 
 it('encodes page-controlled paths and URLs so they cannot add reminder lines', () => {

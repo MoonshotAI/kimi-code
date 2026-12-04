@@ -54,7 +54,10 @@ export interface IOAuthService {
   startLogin(provider?: string, options?: OAuthLoginOptions): Promise<OAuthFlowStart>;
   getFlow(provider?: string): OAuthFlowSnapshot | undefined;
   cancelLogin(provider?: string): Promise<OAuthLoginCancelResponse>;
-  logout(provider?: string): Promise<OAuthLogoutResponse>;
+  logout(
+    provider?: string,
+    options?: { readonly reason?: 'revoked' },
+  ): Promise<OAuthLogoutResponse>;
   status(provider?: string): Promise<AuthStatus>;
   refreshOAuthProviderModels(): Promise<RefreshOAuthProviderModelsResponse>;
   getManagedUsage(provider?: string): Promise<AuthManagedUsageResult>;

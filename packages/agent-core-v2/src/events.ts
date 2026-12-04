@@ -16,7 +16,7 @@ import type {
   ToolUpdatedEvent,
   ToolResultEventPayload,
 } from '#/agent/toolExecutor/toolExecutorEvents';
-import type { AgentStatusUpdatedEvent } from '#/agent/usage/usageEvents';
+import type { AgentStatusUpdatedEvent } from '#/features/usage/agent/usageEvents';
 import type { CapabilityChangedEvent } from '#/app/capability/capabilityEvents';
 import type { ConfigChangedEvent, ConfigWarningEvent } from '#/app/config/configEvents';
 import type { ModelCatalogChangedEvent } from '#/app/kosongConfig/discovery';

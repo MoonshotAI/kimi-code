@@ -3,11 +3,12 @@ import { LifecycleScope } from '#/app/scopes';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { historyEntryFromContext } from '#/agent/loop/history';
-import { isUserCancellation } from '#/_base/utils/abort';
+import { isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
+import { TurnCancel } from '#/agent/loop/turnOps';
 
 import { IAgentInterruptionReminderService } from './interruptionReminder';
 import { InterruptionCancellationRequested, InterruptionReminderRecorded, INTERRUPTION_REMINDER_VARIANT, interruptionReminderKey } from './interruptionReminderOps';
@@ -34,6 +35,10 @@ export class AgentInterruptionReminderService
   ) {
     super();
     states.contributeState(interruptionReminderKey);
+    this._register(this.dispatcher.onDidDispatch(TurnCancel, (event) => {
+      if (event.target !== 'active' || event.reason !== 'user_cancelled') return;
+      this.notifyUserCancellation(userCancellationReason());
+    }));
   }
 
   notifyUserCancellation(reason: unknown): void {

@@ -416,7 +416,7 @@ entries:
     promise: keeps
     coverage:
       - kind: engine
-        test: packages/agent-core-v2/test/agent/workdirMove/workdirMove.test.ts
+        test: packages/agent-core-v2/test/features/worktree/agent/workdirMove.test.ts
       - kind: engine
         test: packages/node-sdk/test/worktree-session-move.test.ts
     gap: Needs a workspace.git setup and a worktree action on TUI.

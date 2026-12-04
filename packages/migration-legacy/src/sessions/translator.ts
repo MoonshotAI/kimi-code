@@ -42,10 +42,6 @@ export function analyzeContextContent(lines: readonly string[]): ContextContent 
   return 'empty';
 }
 
-export function containsUsableMessage(lines: readonly string[]): boolean {
-  return analyzeContextContent(lines) === 'real';
-}
-
 export function extractLastUsageTokenCount(lines: readonly string[]): number | undefined {
   let last: number | undefined;
   for (const rawLine of lines) {

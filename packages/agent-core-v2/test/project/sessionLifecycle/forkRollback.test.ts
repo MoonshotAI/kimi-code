@@ -6,10 +6,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '#/index';
 import type { Scope } from '#/_base/di/scope';
 import { logSeed } from '#/_base/log/logConfig';
+import { drainLogCloses } from '#/_base/log/logService';
 import { bootstrap } from '#/app/bootstrap/bootstrap';
+import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
 import { IProjectService } from '#/app/project/project';
 import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
+import { drainAppendLogRetirements } from '#/persistence/backends/node-fs/appendLogStore';
+import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
+import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';
 
@@ -24,10 +29,18 @@ describe('session fork rollback', () => {
   });
 
   afterEach(async () => {
-    app?.dispose();
-    app = undefined;
-    await rm(homeDir, { recursive: true, force: true });
-    await rm(workDir, { recursive: true, force: true });
+    if (app !== undefined) {
+      app.dispose();
+      await app.instantiation.disposeAsync();
+      app = undefined;
+      await drainAppendLogRetirements();
+      await drainSessionIndexMirror();
+      await drainQueryStoreDisposals();
+      await drainSessionMetadataWrites();
+      await drainLogCloses();
+    }
+    await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await rm(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it('leaves no session index entry when widening the project visibility fails', async () => {
