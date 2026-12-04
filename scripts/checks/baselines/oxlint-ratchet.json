@@ -209,7 +209,6 @@
     "apps/desktop/tests/renderer/browser-live-view.test.ts": 2,
     "apps/desktop/tests/renderer/latest-frame.test.ts": 1,
     "apps/desktop/tests/renderer/panelAdapters.test.ts": 1,
-    "apps/desktop/tests/web/panelAdapters.test.ts": 1,
     "apps/kimi-code/src/cli/run-shell.ts": 1,
     "apps/kimi-code/src/cli/sub/web/run.ts": 1,
     "apps/kimi-code/src/cli/v2/run-v2-print.ts": 1,
@@ -486,7 +485,6 @@
     "packages/app-components/test/actionToastReplace.test.ts": 1,
     "packages/app-components/test/useAnchoredMenu.test.ts": 1,
     "packages/app-composer/test/features/mention/selection-sync.test.ts": 1,
-    "packages/app-composer/test/transcript/mention-tooltip.test.ts": 1,
     "packages/app-markdown/src/lib/markdownWorkers.test.ts": 3
   },
   "typescript/no-floating-promises": {
@@ -1097,7 +1095,6 @@
     "packages/app-components/src/settings/ProvidersPanel.vue": 1,
     "packages/app-composer/src/model/wireCodec.ts": 1,
     "packages/app-composer/test/features/attachment/clipboard.test.ts": 1,
-    "packages/app-composer/test/features/attachment/registry.test.ts": 1,
     "packages/app-core/src/client/conversationToTurns.ts": 1,
     "packages/app-core/src/composables/useLocalFonts.ts": 1,
     "packages/app-core/src/lib/fontMetadata.ts": 1,

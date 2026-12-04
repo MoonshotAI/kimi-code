@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { browserValidators, isBrowserDataSnapshot, isBrowserPreferencesPatch } from '../../../src/shared/browser-data';
 import {
-  browserTabUserAgentOverride,
   browserUserAgentOverride,
   BROWSER_USER_AGENT_SAVED_PRESETS_MAX,
   browserUserAgentPresetNameError,
@@ -112,15 +111,6 @@ describe('browser user agent resolution', () => {
     expect(override.userAgent).toBe('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36');
     expect(override.userAgentMetadata?.brands).toContainEqual({ brand: 'Google Chrome', version: '144' });
     expect(override.userAgentMetadata?.fullVersion).toBe('144.0.7559.60');
-  });
-
-  it('gives device mode precedence over custom and default values', () => {
-    const device = { userAgent: 'Device', platform: 'iPhone' };
-    expect(browserTabUserAgentOverride(CHROME, device)).toBe(device);
-    expect(browserTabUserAgentOverride(null, device)).toBe(device);
-    expect(browserTabUserAgentOverride(null, null)).toBeNull();
-    expect(browserTabUserAgentOverride(SAFARI, null)).toEqual({ userAgent: SAFARI });
-    expect(browserTabUserAgentOverride(CHROME, null)?.userAgentMetadata?.brands).toBeDefined();
   });
 
   it('derives Chrome client hints from a Chrome user agent', () => {
