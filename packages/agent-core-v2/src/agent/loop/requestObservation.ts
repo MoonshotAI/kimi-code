@@ -25,7 +25,7 @@ import {
   isRetryableGenerateError,
 } from '#/provider-catalog/errors';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { ISessionUsageService } from '#/session/usage/sessionUsage';
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { defineState } from '#/state/state';

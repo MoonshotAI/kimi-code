@@ -76,10 +76,10 @@
 //   swarm_mode.exit                    swarm                                                      src/features/swarm/swarmOps.ts
 //   task.started                       task                                                       src/agent/task/taskOps.ts
 //   task.terminated                    task                                                       src/agent/task/taskOps.ts
-//   token_counting.measured            (none)                                                     src/agent/tokenCounting/tokenCountingOps.ts
-//   token_counting.rebased             (none)                                                     src/agent/tokenCounting/tokenCountingOps.ts
-//   token_counting.truncated           (none)                                                     src/agent/tokenCounting/tokenCountingOps.ts
-//   token_counting.turn_recorded       (none)                                                     src/agent/tokenCounting/tokenCountingOps.ts
+//   token_counting.measured            (none)                                                     src/features/tokenCounting/agent/tokenCountingOps.ts
+//   token_counting.rebased             (none)                                                     src/features/tokenCounting/agent/tokenCountingOps.ts
+//   token_counting.truncated           (none)                                                     src/features/tokenCounting/agent/tokenCountingOps.ts
+//   token_counting.turn_recorded       (none)                                                     src/features/tokenCounting/agent/tokenCountingOps.ts
 //   tool_select.initialized            toolSelect                                                 src/agent/toolSelect/toolSelectOps.ts
 //   tool_select.tools_changed          toolSelect                                                 src/agent/toolSelect/toolSelectOps.ts
 //   tools.register_user_tool           userTool                                                   src/agent/userTool/userToolOps.ts
@@ -790,7 +790,7 @@ interface TaskTerminatedPayload {
 
 /**
  * states: (none)
- * owner: src/agent/tokenCounting/tokenCountingOps.ts
+ * owner: src/features/tokenCounting/agent/tokenCountingOps.ts
  */
 interface TokenCountingMeasuredPayload {
   _name: 'token_counting.measured';
@@ -801,7 +801,7 @@ interface TokenCountingMeasuredPayload {
 
 /**
  * states: (none)
- * owner: src/agent/tokenCounting/tokenCountingOps.ts
+ * owner: src/features/tokenCounting/agent/tokenCountingOps.ts
  */
 interface TokenCountingRebasedPayload {
   _name: 'token_counting.rebased';
@@ -813,7 +813,7 @@ interface TokenCountingRebasedPayload {
 
 /**
  * states: (none)
- * owner: src/agent/tokenCounting/tokenCountingOps.ts
+ * owner: src/features/tokenCounting/agent/tokenCountingOps.ts
  */
 interface TokenCountingTruncatedPayload {
   _name: 'token_counting.truncated';
@@ -824,7 +824,7 @@ interface TokenCountingTruncatedPayload {
 
 /**
  * states: (none)
- * owner: src/agent/tokenCounting/tokenCountingOps.ts
+ * owner: src/features/tokenCounting/agent/tokenCountingOps.ts
  */
 interface TokenCountingTurnRecordedPayload {
   _name: 'token_counting.turn_recorded';

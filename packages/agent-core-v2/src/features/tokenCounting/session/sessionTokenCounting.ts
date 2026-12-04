@@ -4,7 +4,7 @@ import type {
   ContextSize,
   TokenCountingRequest,
   TokenCountingStrategy,
-} from '#/agent/tokenCounting/tokenCounting';
+} from '../agent/tokenCounting';
 import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 

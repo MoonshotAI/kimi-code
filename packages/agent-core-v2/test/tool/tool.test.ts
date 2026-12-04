@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { applyPrintModeConfigDefaults } from '#/agent/task/printDefaults';
 import { IAgentTaskService } from '#/agent/task/task';
-import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { makeHookRunner } from '../features/externalHooks/runner-stub';
 import { stubLoopWithHooks } from '../agent/loop/stubs';
 import type { ProfileData } from '#/agent/profile/profile';

@@ -212,7 +212,7 @@ import { IWireService } from '#/wire/wire';
 import { WireService } from '#/wire/wireService';
 import { TurnPrompt } from '#/agent/loop/turnOps';
 import { UsageRecord } from '#/agent/usage/usageOps';
-import { TokenCountingMeasured } from '#/agent/tokenCounting/tokenCountingOps';
+import { TokenCountingMeasured } from '#/features/tokenCounting/agent/tokenCountingOps';
 import { type ModelsSection } from '#/provider-catalog/model/model';
 import {
   DEFAULT_MODEL_SECTION,

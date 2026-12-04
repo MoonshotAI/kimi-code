@@ -7,7 +7,7 @@ import {
 } from '#/index';
 import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
 
-import { appendContext, compactContext } from '../contextMemory/stubs';
+import { appendContext, compactContext } from '../../../agent/contextMemory/stubs';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { project } from '#/agent/loop/projection';
 import { IEventBus } from '#/app/event/eventBus';
@@ -20,9 +20,9 @@ import {
   TokenCountingTurnRecorded,
   type TokenAnchor,
   type TokenCountingState,
-} from '#/agent/tokenCounting/tokenCountingOps';
-import { TokenCountingAgentModelDefinition } from '#/session/tokenCounting/tokenCountingAgentModel';
-import { estimateTokensForMessages } from '#/session/tokenCounting/tokens';
+} from '#/features/tokenCounting/agent/tokenCountingOps';
+import { TokenCountingAgentModelDefinition } from '#/features/tokenCounting/session/tokenCountingAgentModel';
+import { estimateTokensForMessages } from '#/features/tokenCounting/session/tokens';
 import { grandTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { IWireService } from '#/wire/wire';
 
@@ -32,7 +32,7 @@ import {
   InMemoryWireRecordPersistence,
   llmGenerateServices,
   type TestAgentContext,
-} from '../../harness';
+} from '../../../harness';
 
 function totalOf(usage: TokenUsage | undefined): number {
   return usage === undefined ? 0 : (grandTotal(usage) ?? 0);

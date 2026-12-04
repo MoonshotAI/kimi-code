@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ContextClear } from '#/agent/contextMemory/contextEvents';
 import { renderToolResultForModel, shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import type { ContextSize, TokenCountingStrategy } from '#/agent/tokenCounting/tokenCounting';
+import type { ContextSize, TokenCountingStrategy } from '../agent/tokenCounting';
 import {
   anchorsEqual,
   normalizeAnchorLength,
@@ -13,10 +13,10 @@ import {
   TokenCountingTurnRecorded,
   type TokenAnchor,
   type TokenCountingState,
-} from '#/agent/tokenCounting/tokenCountingOps';
+} from '../agent/tokenCountingOps';
 import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
 import type { ContentPart, Message, ToolMessage } from '@moonshot-ai/core/llm/message';
-import { estimateTokensForMessages } from '#/session/tokenCounting/tokens';
+import { estimateTokensForMessages } from './tokens';
 import { grandTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { AgentModel, defineAgentModel, type AgentModelContext } from '#/state/agentModel';
 

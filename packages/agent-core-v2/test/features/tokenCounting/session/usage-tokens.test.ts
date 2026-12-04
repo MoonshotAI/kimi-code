@@ -8,7 +8,7 @@ import {
   estimateTokensForMessages,
   estimateTokensForTools,
   MEDIA_TOKEN_ESTIMATE,
-} from '#/session/tokenCounting/tokens';
+} from '#/features/tokenCounting/session/tokens';
 import { addUsage, emptyUsage, grandTotal, inputTotal } from '@moonshot-ai/core/llm/usage';
 
 describe('TokenUsage aggregation', () => {

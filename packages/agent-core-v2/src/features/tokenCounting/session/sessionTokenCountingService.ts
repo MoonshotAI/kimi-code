@@ -7,19 +7,19 @@ import { ISessionEventBus } from '#/app/event/eventBus';
 import {
   TOKEN_COUNTING_SECTION,
   type TokenCountingConfig,
-} from '#/agent/tokenCounting/configSection';
+} from '../agent/configSection';
 import type {
   ContextSize,
   TokenCountingRequest,
   TokenCountingStrategy,
-} from '#/agent/tokenCounting/tokenCounting';
+} from '../agent/tokenCounting';
 import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
 import {
   estimateTokens,
   estimateTokensForMessage,
   estimateTokensForMessages,
   estimateTokensForTools,
-} from '#/session/tokenCounting/tokens';
+} from './tokens';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 
