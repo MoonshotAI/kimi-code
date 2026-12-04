@@ -138,6 +138,7 @@ function mountPane(component: unknown) {
   app = createApp({
     render: () =>
       h(component as never, {
+        supportsReplyFeedback: false,
         status: { cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } },
         working: false,
         onSelectWorkspace,
