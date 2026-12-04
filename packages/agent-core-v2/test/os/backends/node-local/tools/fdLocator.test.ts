@@ -204,7 +204,6 @@ describe('fd asset mapping', () => {
 describe('ensureFdPath probing and platform downloads', () => {
   let fakeShare: string;
   let savedFetch: typeof globalThis.fetch | undefined;
-  let savedPath: string | undefined;
   let savedArch: string;
   let savedPlatform: string;
 
@@ -215,8 +214,7 @@ describe('ensureFdPath probing and platform downloads', () => {
     );
     mkdirSync(join(fakeShare, 'bin'), { recursive: true });
     savedFetch = globalThis.fetch;
-    savedPath = process.env['PATH'];
-    process.env['PATH'] = '';
+    vi.stubEnv('PATH', '');
     savedArch = process.arch;
     savedPlatform = process.platform;
     Object.defineProperty(process, 'arch', { value: 'x64' });
@@ -230,11 +228,6 @@ describe('ensureFdPath probing and platform downloads', () => {
       delete (globalThis as unknown as { fetch?: typeof fetch }).fetch;
     } else {
       globalThis.fetch = savedFetch;
-    }
-    if (savedPath === undefined) {
-      delete process.env['PATH'];
-    } else {
-      process.env['PATH'] = savedPath;
     }
     Object.defineProperty(process, 'arch', { value: savedArch });
     Object.defineProperty(process, 'platform', { value: savedPlatform });
@@ -327,7 +320,6 @@ describe('ensureFdPath probing and platform downloads', () => {
 describe('ensureFdPath OpenHarmony branch', () => {
   let fakeShare: string;
   let savedFetch: typeof globalThis.fetch | undefined;
-  let savedPath: string | undefined;
   let savedArch: string;
   let savedPlatform: string;
 
@@ -338,8 +330,7 @@ describe('ensureFdPath OpenHarmony branch', () => {
     );
     mkdirSync(join(fakeShare, 'bin'), { recursive: true });
     savedFetch = globalThis.fetch;
-    savedPath = process.env['PATH'];
-    process.env['PATH'] = '';
+    vi.stubEnv('PATH', '');
     savedArch = process.arch;
     savedPlatform = process.platform;
     Object.defineProperty(process, 'arch', { value: 'arm64' });
@@ -353,11 +344,6 @@ describe('ensureFdPath OpenHarmony branch', () => {
       delete (globalThis as unknown as { fetch?: typeof fetch }).fetch;
     } else {
       globalThis.fetch = savedFetch;
-    }
-    if (savedPath === undefined) {
-      delete process.env['PATH'];
-    } else {
-      process.env['PATH'] = savedPath;
     }
     Object.defineProperty(process, 'arch', { value: savedArch });
     Object.defineProperty(process, 'platform', { value: savedPlatform });
@@ -440,7 +426,7 @@ describe('ensureFdPath OpenHarmony branch', () => {
     const systemFd = join(pathDir, 'fd');
     const unsigned = buildUnsignedElf64(Buffer.from('unsigned fd on PATH'));
     writeFileSync(systemFd, unsigned, { mode: 0o755 });
-    process.env['PATH'] = pathDir;
+    vi.stubEnv('PATH', pathDir);
     const cached = join(fakeShare, 'bin', 'fd');
 
     const resolution = await ensureFdPath(probeForRunnableBinary(cached, 'openharmony'), {
@@ -460,7 +446,7 @@ describe('ensureFdPath OpenHarmony branch', () => {
       mode: 0o755,
     });
     const cached = join(fakeShare, 'bin', 'fd');
-    process.env['PATH'] = relative(process.cwd(), workspaceDir);
+    vi.stubEnv('PATH', relative(process.cwd(), workspaceDir));
 
     await expect(
       ensureFdPath(probeForRunnableBinary(cached, 'openharmony'), { shareDir: fakeShare }),
