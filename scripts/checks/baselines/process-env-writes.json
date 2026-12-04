@@ -1,17 +1,1 @@
-{
-  "process-env-write": {
-    "apps/kimi-code/test/cli/acp.test.ts": 5,
-    "apps/kimi-code/test/cli/doctor.test.ts": 5,
-    "apps/kimi-code/test/cli/run-shell.test.ts": 4,
-    "apps/kimi-code/test/cli/web/web.test.ts": 3,
-    "apps/kimi-code/test/tui/commands/reload.test.ts": 3,
-    "apps/kimi-code/test/tui/kimi-tui-message-flow.test.ts": 54,
-    "apps/kimi-code/test/tui/kimi-tui-startup.test.ts": 10,
-    "apps/kimi-code/test/utils/process/fd-detect.test.ts": 3,
-    "packages/agent-core-v2/test/provider-catalog/model/catalog.test.ts": 3,
-    "packages/agent-core-v2/test/provider-catalog/protocol/providerCatalogService.test.ts": 5,
-    "packages/kap-server/test/fs.test.ts": 3,
-    "packages/kap-server/test/sessions.test.ts": 2,
-    "packages/node-sdk/test/session-skills.test.ts": 2
-  }
-}
+{}

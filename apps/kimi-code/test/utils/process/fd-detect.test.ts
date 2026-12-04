@@ -32,7 +32,6 @@ vi.mock(
 );
 vi.mock('node:child_process', () => ({ execFile: mocks.execFile, spawnSync: mocks.spawnSync }));
 
-const originalEnv = { ...process.env };
 let tempHome: string | undefined;
 
 afterEach(() => {
@@ -40,7 +39,6 @@ afterEach(() => {
     rmSync(tempHome, { recursive: true, force: true });
     tempHome = undefined;
   }
-  process.env = { ...originalEnv };
   vi.clearAllMocks();
 });
 
@@ -82,7 +80,7 @@ describe('getFdAssetName', () => {
 describe('detectFdPath', () => {
   it('returns the absolute resolved path for a system fd binary', () => {
     tempHome = mkdtempSync(join(tmpdir(), 'kimi-fd-home-'));
-    process.env['KIMI_CODE_HOME'] = tempHome;
+    vi.stubEnv('KIMI_CODE_HOME', tempHome);
     mocks.resolveCommandPath.mockImplementation((name: string) =>
       name === 'fd' ? '/usr/local/bin/fd' : undefined,
     );
@@ -96,7 +94,7 @@ describe('detectFdPath', () => {
 
   it('prefers the managed fd binary under KIMI_CODE_HOME', () => {
     tempHome = mkdtempSync(join(tmpdir(), 'kimi-fd-home-'));
-    process.env['KIMI_CODE_HOME'] = tempHome;
+    vi.stubEnv('KIMI_CODE_HOME', tempHome);
     mkdirSync(getBinDir(), { recursive: true });
 
     const binaryPath = join(getBinDir(), process.platform === 'win32' ? 'fd.exe' : 'fd');
