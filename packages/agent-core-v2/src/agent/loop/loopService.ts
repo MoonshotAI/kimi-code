@@ -113,6 +113,7 @@ import { LOOP_CONTROL_SECTION } from './configSection';
 import type { LoopControl } from './loopControlConfig';
 import {
   IAgentLoopService,
+  type LoopCancelOptions,
   type LoopCancelTarget,
   type LoopDetachedTask,
   type LoopErrorHandler,
@@ -1265,11 +1266,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return undefined;
   }
 
-  cancel(target?: LoopCancelTarget, reason?: unknown): boolean {
+  cancel(target?: LoopCancelTarget, reason?: unknown, options?: LoopCancelOptions): boolean {
     const cancellation = reason ?? userCancellationReason();
-    if (target?.promptId === undefined) return this.cancelActiveTurn(target?.turnId, cancellation);
+    if (target?.promptId === undefined) return this.cancelActiveTurn(target?.turnId, cancellation, options);
     const { promptId } = target;
-    if (this.prompts.activePrompt()?.id === promptId) return this.cancelActiveTurn(undefined, cancellation);
+    if (this.prompts.activePrompt()?.id === promptId) return this.cancelActiveTurn(undefined, cancellation, options);
     const promptSnapshot = this.promptSnapshot(promptId);
     if (
       promptSnapshot === undefined ||
@@ -1384,7 +1385,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     if (loop.state.inbox.normal.length > 0 || loop.state.inbox.notify.length > 0) loop.start();
   }
 
-  private cancelActiveTurn(turnId: number | undefined, cancellation: unknown): boolean {
+  private cancelActiveTurn(turnId: number | undefined, cancellation: unknown, options?: LoopCancelOptions): boolean {
     const loop = this.loop;
     const activeTurnId = loop?.state.turn?.id;
     if (loop === undefined || activeTurnId === undefined || (turnId !== undefined && activeTurnId !== turnId)) return false;
@@ -1402,7 +1403,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       this.pendingSubmissions.some((entry) => entry.attributes?.origin?.kind === 'user') ||
       loop.state.inbox.normal.some((entry) => entry.attributes?.origin?.kind === 'user') ||
       loop.state.inbox.notify.some((entry) => entry.attributes?.origin?.kind === 'user');
-    loop.abort(cancellation, { continue: !isUserCancellation(cancellation) || hasUserContinuation });
+    loop.abort(cancellation, {
+      continue: options?.continue ?? (!isUserCancellation(cancellation) || hasUserContinuation),
+    });
     return true;
   }
 
