@@ -9,6 +9,7 @@ import { createKimiConfigRpc, loadRuntimeConfigSafe } from '#/index';
 import {
   configToTomlData,
   initialThinkingEffort,
+  modelDefaultThinkingEffort,
   parseConfigString,
   saveDefaultModel,
   type KimiConfig,
@@ -79,6 +80,19 @@ describe('initialThinkingEffort', () => {
 
   it('is undefined for an alias outside the model table', () => {
     expect(initialThinkingEffort(modelConfig, 'missing')).toBeUndefined();
+  });
+});
+
+describe('modelDefaultThinkingEffort', () => {
+  it('uses the declared default effort, else the middle level, of the given model', () => {
+    expect(modelDefaultThinkingEffort(modelConfig.models!['default']!)).toBe('high');
+    expect(modelDefaultThinkingEffort(modelConfig.models!['other']!)).toBe('medium');
+    expect(modelDefaultThinkingEffort({ ...modelConfig.models!['default']!, defaultEffort: 'ultra' })).toBe('high');
+  });
+
+  it('is on for a thinking model without effort levels and off for a model without thinking', () => {
+    expect(modelDefaultThinkingEffort({ ...modelConfig.models!['plain']!, capabilities: ['thinking'] })).toBe('on');
+    expect(modelDefaultThinkingEffort(modelConfig.models!['plain']!)).toBe('off');
   });
 });
 

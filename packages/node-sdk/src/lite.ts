@@ -73,6 +73,7 @@ export {
   effectiveModelAlias,
   initialThinkingEffort,
   loadRuntimeConfigSafe,
+  modelDefaultThinkingEffort,
   saveDefaultModel,
 } from '#/config/index';
 export { limitAgentReplayByTurns } from '#/replay';

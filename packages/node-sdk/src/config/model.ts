@@ -9,6 +9,7 @@ import {
   resolveDefaultThinkingEffort,
 } from '@moonshot-ai/agent-core-v2/provider-catalog/model/default-thinking-effort';
 import type { LlmModelSpec, ThinkingEffort } from '@moonshot-ai/core/llm/request';
+import { defaultThinkingEffortForModel } from '@moonshot-ai/core/llm/thinking';
 
 import type { KimiConfig, KimiConfigPatch, ModelAlias, ProviderType } from './schema';
 
@@ -75,7 +76,10 @@ export function effectiveModelAliases(
 function modelSpecFor(config: KimiConfig, alias: string): LlmModelSpec | undefined {
   const raw = config.models?.[alias];
   if (raw === undefined) return undefined;
-  const model = effectiveModelAlias(raw, config.providers?.[raw.provider]?.type ?? raw.protocol);
+  return modelSpecOf(effectiveModelAlias(raw, config.providers?.[raw.provider]?.type ?? raw.protocol));
+}
+
+function modelSpecOf(model: ModelAlias): LlmModelSpec {
   const capabilities = model.capabilities ?? [];
   const alwaysThinking = capabilities.includes('always_thinking');
   return {
@@ -89,6 +93,10 @@ function modelSpecFor(config: KimiConfig, alias: string): LlmModelSpec | undefin
       adaptiveThinking: model.adaptiveThinking,
     },
   };
+}
+
+export function modelDefaultThinkingEffort(model: ModelAlias): ThinkingEffort {
+  return defaultThinkingEffortForModel(modelSpecOf(model));
 }
 
 export function initialThinkingEffort(config: KimiConfig, alias: string): ThinkingEffort | undefined {
