@@ -13,7 +13,7 @@ Windows 桌面 Bash 的[专项检查](../.github/workflows/desktop-windows-bash.
 | 要观察的行为 | 现有入口 |
 |---|---|
 | 一个模块的公开接口、边界输入 | 随模块放在所属包的测试目录，如 [core 的 LLM 测试](../packages/core/test/llm/)。桌面主进程和渲染端分别有 [main](../apps/desktop/tests/main/) 和 [renderer](../apps/desktop/tests/renderer/) 测试。 |
-| 真实引擎如何调度工具、压缩历史、结束回合 | 从会话 RPC 发起操作，检查回合结果或下一次模型请求。新用例用 `testkitAgentFixtures()` 取得由 testkit 模型驱动的 `agent`，用 `model.script(...)` 编排回复，旧的 `mockNextResponse` 只留给存量用例。[testkit 驱动的引擎用例](../packages/agent-core-v2/test/integration/conversation/testkit-model.test.ts) · [首轮对话与追问](../packages/agent-core-v2/test/integration/conversation/first-turn.test.ts) · [agent-core-v2 测试](../packages/agent-core-v2/test/) |
+| 真实引擎如何调度工具、压缩历史、结束回合 | 从会话 RPC 发起操作，检查回合结果或下一次模型请求。新用例用 `testkitAgentFixtures()` 取得由 testkit 模型驱动的 `agent`，用 `model.script(...)` 编排回复，旧的 `mockNextResponse` 只留给存量用例。[testkit 驱动的引擎用例](../packages/agent-core-v2/test/integration/conversation/testkit-model.test.ts) · [agent-core-v2 测试](../packages/agent-core-v2/test/) |
 | KAP 客户端能调用哪些接口，运行时能读到什么 | 接口形状看 [KAP 契约测试](../packages/kap-server/test/apiSurface.test.ts)。跨服务端和引擎的行为在 [KAP 场景](scenarios/AGENTS.md)里经 REST、WebSocket 驱动。 |
 | 用户在 TUI、Web、Desktop 或 ACP 编辑器里看到了什么、还能做什么 | [E2E 场景](e2e/AGENTS.md)驱动真实产品入口。终端行为可用 [TUI 专属场景](e2e/scenarios/terminal/restores-terminal-modes-on-exit.spec.ts)验证。 |
 | 无界面 CLI 的输出和退出码 | [CLI 测试](../apps/kimi-code/test/cli/)验证命令行入口。 |
