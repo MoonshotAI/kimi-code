@@ -1,23 +1,71 @@
-import {
-  type KimiHarness,
-  type RefreshProviderModelsOptions,
-  type RefreshProviderModelsResponse,
-  type Session,
-  type ThinkingEffort,
+import type {
+  KimiHarness,
+  ManagedAccountProfile,
+  ManagedAccountProfileResult,
+  ManagedWorkspace,
+  RefreshProviderModelsOptions,
+  RefreshProviderModelsResponse,
+  Session,
+  ThinkingEffort,
+  WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-sdk';
 
+import { t } from '#/i18n';
+import { refreshEffortSwitchConfig } from '#/utils/effort-switch-config';
+import { refreshModelSwitchConfirmConfig } from '#/utils/model-switch-confirm-config';
+import { refreshKimiRegion } from '#/utils/region';
 import { confirmThenPerformModelSwitch, matchedModelSwitchRule } from '../commands/config';
 import type { SlashCommandHost } from '../commands/dispatch';
-import { getOauthLoginRequiredStartupNotice } from '../constant/kimi-tui';
-import type { AppState, KimiTUIOptions } from '../types';
+import { DEFAULT_OAUTH_PROVIDER_NAME, getOauthLoginRequiredStartupNotice } from '../constant/kimi-tui';
+import type { AppState, KimiTUIOptions, ManagedWorkspaceSummary } from '../types';
+import {
+  firstNonEmptyWorkspaceName,
+  isBusinessMembershipRevokedResult,
+  toManagedWorkspaceSummary,
+} from '../utils/business-membership';
 import { thinkingEffortFromConfig } from '../utils/thinking-config';
+
+export interface WorkspaceSwitchSummary {
+  readonly displayName: string;
+  readonly warning?: string;
+}
+
+function switchedWorkspaceDisplayName(
+  target: WorkspaceTarget,
+  chosen: ManagedWorkspace,
+  profile: ManagedAccountProfile | undefined,
+): string {
+  if (target.kind === 'business') {
+    return profile?.workspaceName ?? chosen.name;
+  }
+  const nickname =
+    profile?.nickname !== undefined && profile.nickname.length > 0
+      ? profile.nickname
+      : chosen.name;
+  return nickname.length > 0 && nickname !== 'Personal'
+    ? t('tui.commands.workspace.personalWorkspaceSuffix', { name: nickname })
+    : t('tui.commands.workspace.personalWorkspace');
+}
+
+function resolvePreferredModel(
+  startupModel: string | undefined,
+  defaultModel: string | undefined,
+  availableModels: Readonly<Record<string, unknown>>,
+): string | undefined {
+  if (startupModel !== undefined && availableModels[startupModel] !== undefined) {
+    return startupModel;
+  }
+  return defaultModel;
+}
 
 export interface AuthFlowHost {
   session: Session | undefined;
   readonly harness: KimiHarness;
   readonly options: KimiTUIOptions;
+  readonly state?: { readonly appState: AppState };
 
   setAppState(patch: Partial<AppState>): void;
+  setAuthRequired?(required: boolean): void;
   setStartupReady(): void;
   resetSessionRuntime(): void;
   appendStartupNotice(extra: string): void;
@@ -25,7 +73,19 @@ export interface AuthFlowHost {
 }
 
 export class AuthFlowController {
+  private workspaceRefreshGeneration = 0;
+  private lastKnownBusinessWorkspaceName: string | undefined;
+  private revokingLogoutFlight: { generation: number; promise: Promise<void> } | undefined;
+
   constructor(private readonly host: AuthFlowHost) {}
+
+  lastBusinessWorkspaceName(): string | undefined {
+    return this.lastKnownBusinessWorkspaceName;
+  }
+
+  waitForRevocationLogout(): Promise<void> {
+    return this.revokingLogoutFlight?.promise ?? Promise.resolve();
+  }
 
   async refreshAvailableModels(): Promise<void> {
     const config = await this.host.harness.getConfig({ reload: true });
@@ -36,6 +96,8 @@ export class AuthFlowController {
   }
 
   enterLoginRequiredStartupState(): void {
+    this.workspaceRefreshGeneration += 1;
+    this.lastKnownBusinessWorkspaceName = undefined;
     this.host.resetSessionRuntime();
     this.host.setAppState({
       sessionId: '',
@@ -45,9 +107,229 @@ export class AuthFlowController {
       maxContextTokens: 0,
       contextUsage: 0,
       sessionTitle: null,
+      managedWorkspace: null,
     });
     this.host.appendStartupNotice(getOauthLoginRequiredStartupNotice());
     this.host.setStartupReady();
+  }
+
+  captureWorkspaceGeneration(): number {
+    return this.workspaceRefreshGeneration;
+  }
+
+  applyAccountProfile(
+    profile: ManagedAccountProfile,
+    expectedGeneration?: number,
+  ): ManagedWorkspaceSummary {
+    const summary = toManagedWorkspaceSummary(profile);
+    if (
+      expectedGeneration !== undefined &&
+      expectedGeneration !== this.workspaceRefreshGeneration
+    ) {
+      return summary;
+    }
+    this.workspaceRefreshGeneration += 1;
+    this.lastKnownBusinessWorkspaceName = summary.workspaceName;
+    this.host.setAppState({ managedWorkspace: summary });
+    return summary;
+  }
+
+  clearManagedWorkspace(): void {
+    this.workspaceRefreshGeneration += 1;
+    this.lastKnownBusinessWorkspaceName = undefined;
+    this.host.setAppState({ managedWorkspace: null });
+  }
+
+  handleBusinessMembershipRevoked(
+    workspaceNameFallback?: string,
+    options?: { readonly useFallbackOnly?: boolean },
+  ): Promise<void> {
+    const workspaceName =
+      options?.useFallbackOnly === true
+        ? firstNonEmptyWorkspaceName(workspaceNameFallback)
+        : firstNonEmptyWorkspaceName(
+            this.host.state?.appState.managedWorkspace?.workspaceName,
+            this.lastKnownBusinessWorkspaceName,
+            workspaceNameFallback,
+          );
+    this.lastKnownBusinessWorkspaceName = workspaceName;
+    const generation = ++this.workspaceRefreshGeneration;
+    this.host.setAppState({ managedWorkspace: null });
+    if (this.activeModelUsesManagedOAuth()) {
+      this.host.setAuthRequired?.(true);
+    }
+
+    const existing = this.revokingLogoutFlight;
+    if (existing !== undefined && existing.generation === generation - 1) {
+      existing.generation = generation;
+      return existing.promise;
+    }
+
+    const flight: { generation: number; promise: Promise<void> } = {
+      generation,
+      promise: Promise.resolve(),
+    };
+    const priorPromise = existing?.promise;
+    flight.promise = (
+      priorPromise === undefined
+        ? this.performRevocationLogout(flight)
+        : priorPromise.catch(() => null).then(() => this.performRevocationLogout(flight))
+    ).finally(() => {
+      if (this.revokingLogoutFlight === flight) {
+        this.revokingLogoutFlight = undefined;
+      }
+    });
+    this.revokingLogoutFlight = flight;
+    return flight.promise;
+  }
+
+  private async performRevocationLogout(flight: { readonly generation: number }): Promise<void> {
+    if (flight.generation !== this.workspaceRefreshGeneration) return;
+    if (typeof this.host.harness.auth?.logout === 'function') {
+      try {
+        await this.host.harness.auth.logout(DEFAULT_OAUTH_PROVIDER_NAME);
+      } catch {}
+    }
+    try {
+      refreshKimiRegion();
+    } catch {}
+    if (flight.generation !== this.workspaceRefreshGeneration) return;
+    if (typeof this.host.harness.getConfig === 'function') {
+      try {
+        const config = await this.host.harness.getConfig({ reload: true });
+        if (flight.generation !== this.workspaceRefreshGeneration) return;
+        this.host.setAppState({
+          availableModels: config.models ?? {},
+          availableProviders: config.providers ?? {},
+          managedWorkspace: null,
+        });
+      } catch {}
+    }
+  }
+
+  private activeModelUsesManagedOAuth(): boolean {
+    const appState = this.host.state?.appState;
+    if (appState === undefined) return true;
+    const model = appState.model.trim();
+    if (model.length === 0) return true;
+    const alias = (appState.availableModels as AppState['availableModels'] | undefined)?.[model];
+    return alias === undefined || alias.provider === DEFAULT_OAUTH_PROVIDER_NAME;
+  }
+
+  async refreshManagedWorkspaceInBackground(): Promise<void> {
+    if (typeof this.host.harness.auth.getAccountProfile !== 'function') return;
+    const generation = ++this.workspaceRefreshGeneration;
+    let status: Awaited<ReturnType<KimiHarness['auth']['status']>>;
+    try {
+      status = await this.host.harness.auth.status(DEFAULT_OAUTH_PROVIDER_NAME);
+    } catch {
+      return;
+    }
+    if (generation !== this.workspaceRefreshGeneration) return;
+    const hasToken = status.providers.some(
+      (provider) => provider.providerName === DEFAULT_OAUTH_PROVIDER_NAME && provider.hasToken,
+    );
+    if (!hasToken) {
+      this.lastKnownBusinessWorkspaceName = undefined;
+      this.host.setAppState({ managedWorkspace: null });
+      return;
+    }
+    let res: ManagedAccountProfileResult;
+    try {
+      res = await this.host.harness.auth.getAccountProfile(DEFAULT_OAUTH_PROVIDER_NAME);
+    } catch {
+      return;
+    }
+    if (generation !== this.workspaceRefreshGeneration) return;
+    if (res.kind === 'error') {
+      if (isBusinessMembershipRevokedResult(res)) {
+        await this.handleBusinessMembershipRevoked();
+      }
+      return;
+    }
+    const summary = toManagedWorkspaceSummary(res.profile);
+    this.lastKnownBusinessWorkspaceName = summary.workspaceName;
+    this.host.setAppState({ managedWorkspace: summary });
+  }
+
+  async switchWorkspace(
+    target: WorkspaceTarget,
+    chosen: ManagedWorkspace,
+  ): Promise<WorkspaceSwitchSummary> {
+    const result = await this.host.harness.auth.switchWorkspace(
+      target,
+      DEFAULT_OAUTH_PROVIDER_NAME,
+    );
+    if (result.profile !== undefined) {
+      this.applyAccountProfile(result.profile);
+    } else {
+      this.clearManagedWorkspace();
+      this.lastKnownBusinessWorkspaceName =
+        target.kind === 'business' ? firstNonEmptyWorkspaceName(chosen.name) : undefined;
+      void this.refreshManagedWorkspaceInBackground();
+    }
+
+    const isStreaming =
+      this.host.state !== undefined && this.host.state.appState.streamingPhase !== 'idle';
+    const warnings: string[] = [];
+    if (result.warning !== undefined) warnings.push(result.warning);
+
+    try {
+      const config = await this.host.harness.getConfig({ reload: true });
+      const availableModels = config.models ?? {};
+      const availableProviders = config.providers ?? {};
+      const currentModel = this.host.state?.appState.model.trim() ?? '';
+      const retainedModel =
+        currentModel.length > 0 ? availableModels[currentModel] : undefined;
+      if (retainedModel !== undefined) {
+        try {
+          const accessToken = await this.host.harness.auth.getCachedAccessToken();
+          await Promise.all([
+            refreshModelSwitchConfirmConfig({ accessToken }),
+            refreshEffortSwitchConfig({ accessToken }),
+          ]);
+        } catch {}
+        this.host.setAppState({
+          availableModels,
+          availableProviders,
+          maxContextTokens: retainedModel.maxContextSize,
+        });
+        this.host.setAuthRequired?.(false);
+      } else if (isStreaming) {
+        const defaultModel = resolvePreferredModel(
+          this.host.options.startup.model,
+          config.defaultModel,
+          availableModels,
+        );
+        const fallback = defaultModel !== undefined ? availableModels[defaultModel] : undefined;
+        if (currentModel.length > 0 && defaultModel !== undefined && fallback !== undefined) {
+          await this.activateModelAfterLogin(
+            defaultModel,
+            thinkingEffortFromConfig(config.thinking),
+          );
+          this.host.setAppState({
+            availableModels,
+            availableProviders,
+            model: defaultModel,
+            maxContextTokens: fallback.maxContextSize,
+          });
+        } else {
+          this.host.setAppState({ availableModels, availableProviders });
+        }
+      } else {
+        await this.refreshConfigAfterLogin(undefined, {
+          skipWorkspaceRefresh: result.profile !== undefined,
+        });
+      }
+    } catch (error) {
+      warnings.push(error instanceof Error ? error.message : String(error));
+    }
+
+    const warning = warnings.length > 0 ? warnings.join(' ') : undefined;
+    return {
+      displayName: switchedWorkspaceDisplayName(target, chosen, result.profile),
+      ...(warning !== undefined ? { warning } : {}),
+    };
   }
 
   /**
@@ -93,13 +375,23 @@ export class AuthFlowController {
    * activateModelAfterLogin}), 'gated' when a cloud rule handed the switch to
    * the confirmation dialog instead, and `false` when no activation ran.
    */
-  async refreshConfigAfterLogin(effortOverride?: ThinkingEffort): Promise<boolean | 'gated'> {
+  async refreshConfigAfterLogin(
+    effortOverride?: ThinkingEffort,
+    options?: { readonly skipWorkspaceRefresh?: boolean },
+  ): Promise<boolean | 'gated'> {
     const { host } = this;
     const config = await host.harness.getConfig({ reload: true });
     const availableModels = config.models ?? {};
     const availableProviders = config.providers ?? {};
-    const defaultModel = host.options.startup.model ?? config.defaultModel;
+    const defaultModel = resolvePreferredModel(
+      host.options.startup.model,
+      config.defaultModel,
+      availableModels,
+    );
     const selected = defaultModel !== undefined ? availableModels[defaultModel] : undefined;
+    if (options?.skipWorkspaceRefresh !== true) {
+      void this.refreshManagedWorkspaceInBackground();
+    }
 
     if (defaultModel === undefined || selected === undefined) {
       if (host.session === undefined) {
@@ -149,12 +441,14 @@ export class AuthFlowController {
   }
 
   async refreshConfigAfterLogout(): Promise<void> {
+    this.workspaceRefreshGeneration += 1;
+    this.lastKnownBusinessWorkspaceName = undefined;
     const config = await this.host.harness.getConfig({ reload: true });
     const availableModels = config.models ?? {};
     const availableProviders = config.providers ?? {};
 
     if (this.host.session !== undefined) {
-      this.host.setAppState({ availableModels, availableProviders });
+      this.host.setAppState({ availableModels, availableProviders, managedWorkspace: null });
       return;
     }
 
@@ -166,6 +460,7 @@ export class AuthFlowController {
       maxContextTokens: 0,
       contextUsage: 0,
       contextTokens: 0,
+      managedWorkspace: null,
     });
   }
 

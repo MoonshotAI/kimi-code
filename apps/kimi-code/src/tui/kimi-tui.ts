@@ -4,7 +4,13 @@ import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-oauth';
-import { ErrorCodes, isKimiError, log, sameDir } from '@moonshot-ai/kimi-code-sdk';
+import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+  ErrorCodes,
+  isKimiError,
+  log,
+  sameDir,
+} from '@moonshot-ai/kimi-code-sdk';
 import type {
   ApprovalRequest,
   ApprovalResponse,
@@ -132,6 +138,7 @@ import { type ActivityPaneMode } from './components/panes/activity-pane';
 import { QueuePaneComponent } from './components/panes/queue-pane';
 import { removeLegacySurveySetting, transcriptGroupingActive, type FollowUpDelivery, type TuiConfig, type TuiMode } from './config';
 import {
+  DEFAULT_OAUTH_PROVIDER_NAME,
   getLlmNotSetMessage,
   getNoActiveSessionMessage,
   getSessionlessStartupNotice,
@@ -184,6 +191,7 @@ import { WorktreeCreationController } from './controllers/worktree-creation';
 import { WorktreeExitController } from './controllers/worktree-exit';
 import { WorktreePanelController } from './controllers/worktree-panel';
 import { installRainbowDance } from './easter-eggs/dance';
+import { revokeCliBusinessMembership } from './utils/business-membership';
 import { ApprovalController } from './reverse-rpc/approval/controller';
 import { createApprovalRequestHandler } from './reverse-rpc/approval/handler';
 import { registerReverseRPCHandlers } from './reverse-rpc/index';
@@ -1195,6 +1203,7 @@ export class KimiTUI {
     this.mountFooter();
     this.renderWelcome();
     void this.loadBanner();
+    void this.authFlow.refreshManagedWorkspaceInBackground();
     this.setupAutocomplete();
     void this.loadPersistedInputHistory();
     setEditorSlot(this.state, this.state.editor);
@@ -1284,11 +1293,24 @@ export class KimiTUI {
         if (c.added <= 0) continue;
         this.showStatus(`${c.provider_name} · +${String(c.added)} model${c.added > 1 ? 's' : ''}.`);
       }
+      let membershipRevoked = false;
       for (const f of result.failed) {
+        if (
+          f.provider === DEFAULT_OAUTH_PROVIDER_NAME &&
+          f.reason === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
+        ) {
+          const message = revokeCliBusinessMembership(this);
+          this.showError(message);
+          membershipRevoked = true;
+          continue;
+        }
         this.showStatus(
           t('tui.statusMessages.skippedRefreshing', { provider: f.provider, reason: f.reason }),
           'warning',
         );
+      }
+      if (membershipRevoked) {
+        await this.authFlow.waitForRevocationLogout();
       }
       if (result.retired_default !== undefined) {
         await this.modelMigration.retire(result.retired_default);

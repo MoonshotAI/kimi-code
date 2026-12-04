@@ -5,6 +5,7 @@
  * MUST treat the returned promise as `Promise<never>`.
  */
 
+import type { ManagedAccountProfile } from '@moonshot-ai/kimi-code-sdk';
 import type {
   DeviceAuthorization,
   KimiRegion,
@@ -14,6 +15,7 @@ import type {
 import { createKimiCodeHostIdentity } from '#/cli/version';
 import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_USER_AGENT_PRODUCT } from '#/constant/app';
 import { t } from '#/i18n';
+import { formatManagedLoginSuccessLabel } from '#/utils/login-workspace-label';
 import { openUrl } from '#/utils/open-url';
 
 // The OAuth toolkit and the SDK harness pull the zod/engine stack; both load
@@ -137,9 +139,20 @@ export async function runLoginFlow(
         }
       },
     });
-    process.stderr.write(
-      t('tui.statusMessages.loginSuccess', { provider: result.providerName }) + '\n',
+    let profile: ManagedAccountProfile | undefined;
+    if (typeof harness.auth.getAccountProfile === 'function') {
+      try {
+        const profileRes = await harness.auth.getAccountProfile(result.providerName);
+        if (profileRes.kind === 'ok') {
+          profile = profileRes.profile;
+        }
+      } catch {}
+    }
+    const loginLabel = formatManagedLoginSuccessLabel(
+      profile,
+      t('tui.statusMessages.loginSuccess', { provider: result.providerName }),
     );
+    process.stderr.write(`${loginLabel}\n`);
     await flushTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
     process.exit(0);
   } catch (error) {

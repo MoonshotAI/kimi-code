@@ -1,5 +1,7 @@
 import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   ErrorCodes,
+  isBusinessMembershipRevokedCode,
   type AgentReplayRecord,
   type ContextMessage,
   type GoalChange,
@@ -34,6 +36,7 @@ import type {
 import { formatBackgroundAgentTranscript } from '../utils/background-agent-status';
 import { formatBackgroundTaskTranscript } from '../utils/background-task-status';
 import { formatLocalizedError } from '../utils/error-display';
+import { formatCliBusinessMembershipRevokedMessage } from '../utils/business-membership';
 import { formatErrorMessage } from '../utils/event-payload';
 import { buildGoalCompletionMessage } from '../utils/goal-completion';
 import {
@@ -340,6 +343,18 @@ export class SessionReplayRenderer {
     if (reason !== 'failed' || error === undefined) return;
     if (error.code === ErrorCodes.PROVIDER_FILTERED) {
       show(t('tui.statusMessages.turnStoppedFiltered'), 'error');
+    }
+    if (
+      isBusinessMembershipRevokedCode(error.details?.['providerErrorCode']) ||
+      error.message === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
+    ) {
+      show(
+        t('tui.statusMessages.errorPrefix', {
+          message: formatCliBusinessMembershipRevokedMessage(),
+        }),
+        'error',
+      );
+      return;
     }
     if (error.code === OAUTH_LOGIN_REQUIRED_CODE) {
       show(

@@ -549,6 +549,12 @@ export const BUILTIN_SLASH_COMMANDS = [
     availability: 'always',
   },
   {
+    name: 'workspace',
+    aliases: [],
+    description: t('tui.commands.workspace.description'),
+    priority: 60,
+  },
+  {
     name: 'feedback',
     aliases: ['bug'],
     get description() {

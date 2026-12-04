@@ -164,6 +164,7 @@ Prompt 模式在目标完成时以退出码 `0` 退出，在目标阻塞时以 `
 | `/mcp` | — | 列出当前会话中的 MCP server 及连接状态 | 是 |
 | `/plugins` | — | 打开交互式 plugin 管理器 | 是 |
 | `/version` | — | 显示 Kimi Code CLI 版本号 | 是 |
+| `/workspace` | — | 在 Kimi Code 账号的个人空间与企业空间之间切换 | 否 |
 | `/feedback` | `/bug` | 提交反馈，附带会话诊断日志并可选附加代码库上下文 | 是 |
 
 ## 退出

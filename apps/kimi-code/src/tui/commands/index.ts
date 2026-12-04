@@ -52,6 +52,7 @@ export { handleForkCommand, handleInitCommand, handleTitleCommand } from './sess
 export { handleUndoCommand } from './undo';
 export { handleOperationCommand } from './operation';
 export { handleRemoteControlCommand, handleWebCommand } from './web';
+export { handleWorkspaceCommand } from './workspace';
 export {
   promptApiKey,
   promptCatalogProviderSelection,

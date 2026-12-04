@@ -2331,7 +2331,7 @@ describe('KimiTUI startup', () => {
     }
   });
 
-  it('tracks logout while preserving the active session model', async () => {
+  it('keeps the active session model when logging out the managed provider', async () => {
     let loggedOut = false;
     const session = makeSession();
     const logout = mock(async () => {
@@ -2398,7 +2398,9 @@ describe('KimiTUI startup', () => {
       availableModels: {},
       availableProviders: {},
     });
-    expect(harness.track).toHaveBeenCalledWith('logout', { provider: 'managed:kimi-code' });
+    expect(harness.track).not.toHaveBeenCalledWith('logout', {
+      provider: 'managed:kimi-code',
+    });
   });
 
   it('clears the config-derived model when logging out without an active session', async () => {
@@ -2495,7 +2497,10 @@ describe('KimiTUI startup', () => {
       sessionId: 'ses-1',
       model: 'k2',
     });
-    expect(harness.track).toHaveBeenCalledWith('logout', { provider: 'openai' });
+    expect(harness.track).toHaveBeenCalledWith('logout', {
+      provider: 'openai',
+      trigger: 'user',
+    });
   });
 
   it('can log out a stale managed entry even after the OAuth token is gone', async () => {

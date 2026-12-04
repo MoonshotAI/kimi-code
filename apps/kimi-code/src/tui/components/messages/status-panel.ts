@@ -17,6 +17,7 @@ import { visibleWidth } from '@moonshot-ai/pi-tui';
 import { PRODUCT_NAME } from '#/constant/app';
 import { t } from '#/i18n';
 import { currentTheme } from '#/tui/theme';
+import type { ManagedWorkspaceSummary } from '#/tui/types';
 import { permissionModeDisplayName } from '#/tui/utils/permission-mode';
 import {
   formatTokenCount,
@@ -68,6 +69,8 @@ export interface StatusReportOptions {
   readonly statusError?: string;
   readonly managedUsage?: ManagedUsageReport;
   readonly managedUsageError?: string;
+  readonly managedWorkspace?: ManagedWorkspaceSummary | null;
+  readonly managedWorkspaceError?: string;
 }
 
 type Colorize = (text: string) => string;
@@ -141,6 +144,34 @@ export function buildStatusReportLines(options: StatusReportOptions): string[] {
   const rows: FieldRow[] = [
     { label: t('tui.messages.statusPanel.modelLabel'), value: formatModelStatus(options) },
     { label: t('tui.messages.statusPanel.directoryLabel'), value: options.workDir },
+  ];
+  if (options.managedWorkspaceError !== undefined) {
+    rows.push({
+      label: t('tui.messages.statusPanel.workspaceLabel'),
+      value: options.managedWorkspaceError,
+      severity: 'error',
+    });
+  } else if (options.managedWorkspace?.hasBusinessWorkspace === true) {
+    if (
+      options.managedWorkspace.statusWorkspaceLine !== undefined &&
+      options.managedWorkspace.statusWorkspaceLine.length > 0
+    ) {
+      rows.push({
+        label: t('tui.messages.statusPanel.workspaceLabel'),
+        value: options.managedWorkspace.statusWorkspaceLine,
+      });
+    }
+    if (
+      options.managedWorkspace.planLabel !== undefined &&
+      options.managedWorkspace.planLabel.length > 0
+    ) {
+      rows.push({
+        label: t('tui.messages.statusPanel.planLabel'),
+        value: options.managedWorkspace.planLabel,
+      });
+    }
+  }
+  rows.push(
     {
       label: t('tui.messages.statusPanel.permissionsLabel'),
       value: permissionModeDisplayName(permission),
@@ -152,7 +183,7 @@ export function buildStatusReportLines(options: StatusReportOptions): string[] {
       label: t('tui.messages.statusPanel.helloWorldModeLabel'),
       value: helloWorldStatusValue(helloWorldMode, options.status?.helloWorldRun?.stage),
     },
-  ];
+  );
   if (options.towerAvailable) {
     rows.push({
       label: t('tui.dialogs.experimentsSelector.features.tower.title'),

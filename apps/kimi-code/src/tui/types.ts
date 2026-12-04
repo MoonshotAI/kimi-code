@@ -48,6 +48,13 @@ export interface EnvironmentSlotState {
   readonly connectError?: string;
 }
 
+export interface ManagedWorkspaceSummary {
+  readonly hasBusinessWorkspace: boolean;
+  readonly workspaceName?: string;
+  readonly statusWorkspaceLine?: string;
+  readonly planLabel?: string;
+}
+
 export interface AppState {
   model: string;
   workDir: string;
@@ -158,6 +165,7 @@ export interface AppState {
    * unsynced — every consumer must treat that as the plain local session.
    */
   environment?: EnvironmentSlotState;
+  managedWorkspace?: ManagedWorkspaceSummary | null;
 }
 
 /**

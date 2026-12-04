@@ -10,7 +10,7 @@ import {
   type ManagedKimiConfigShape,
   type OpenPlatformDefinition,
 } from '@moonshot-ai/kimi-code-oauth';
-import { log } from '@moonshot-ai/kimi-code-sdk';
+import { log, type ManagedAccountProfile } from '@moonshot-ai/kimi-code-sdk';
 
 import { t } from '#/i18n';
 import { KIMI_CODE_GLOBAL_PLATFORM_VALUE, refreshKimiRegion } from '#/utils/region';
@@ -19,6 +19,7 @@ import type { ChoiceOption } from '../components/dialogs/choice-picker';
 import { DEFAULT_OAUTH_PROVIDER_NAME, PRODUCT_NAME } from '../constant/kimi-tui';
 import type { LoginProgressSpinnerHandle } from '../types';
 import { formatErrorMessage } from '../utils/event-payload';
+import { formatManagedLoginSuccessLabel } from '#/utils/login-workspace-label';
 import type { SlashCommandHost } from './dispatch';
 import {
   promptApiKey,
@@ -48,6 +49,7 @@ export async function handleLoginCommand(host: SlashCommandHost): Promise<void> 
 }
 
 async function handleKimiCodeOAuthLogin(host: SlashCommandHost, region: KimiRegion): Promise<void> {
+  await host.authFlow?.waitForRevocationLogout?.();
   const status = await host.harness.auth.status(DEFAULT_OAUTH_PROVIDER_NAME);
   const alreadyLoggedIn = status.providers.some(
     (provider) => provider.providerName === DEFAULT_OAUTH_PROVIDER_NAME && provider.hasToken,
@@ -71,10 +73,31 @@ async function handleKimiCodeOAuthLogin(host: SlashCommandHost, region: KimiRegi
       },
     });
     refreshKimiRegion();
-    spinner?.stop({ ok: true, label: t('tui.commands.auth.loggedIn') });
+    host.authFlow.clearManagedWorkspace();
+    let appliedProfile: ManagedAccountProfile | undefined;
+    if (typeof host.harness.auth.getAccountProfile === 'function') {
+      const profileGen = host.authFlow.captureWorkspaceGeneration();
+      try {
+        const profileRes = await host.harness.auth.getAccountProfile(DEFAULT_OAUTH_PROVIDER_NAME);
+        if (
+          profileRes.kind === 'ok' &&
+          host.authFlow.captureWorkspaceGeneration() === profileGen
+        ) {
+          host.authFlow.applyAccountProfile(profileRes.profile, profileGen);
+          appliedProfile = profileRes.profile;
+        }
+      } catch {}
+    }
+    const loginLabel = formatManagedLoginSuccessLabel(
+      appliedProfile,
+      t('tui.commands.auth.loggedIn'),
+    );
+    spinner?.stop({ ok: true, label: loginLabel });
     spinner = undefined;
     try {
-      await host.authFlow.refreshConfigAfterLogin();
+      await host.authFlow.refreshConfigAfterLogin(undefined, {
+        skipWorkspaceRefresh: appliedProfile !== undefined,
+      });
     } catch (refreshError) {
       const message = formatErrorMessage(refreshError);
       host.showError(t('tui.commands.auth.refreshConfigFailed', { error: message }));
@@ -247,6 +270,9 @@ export async function handleLogoutCommand(host: SlashCommandHost): Promise<void>
   if (target === currentProvider) {
     await host.authFlow.refreshConfigAfterLogout();
   } else {
+    if (target === DEFAULT_OAUTH_PROVIDER_NAME) {
+      host.authFlow.clearManagedWorkspace();
+    }
     const updated = await host.harness.getConfig({ reload: true });
     host.setAppState({
       availableModels: updated.models ?? {},

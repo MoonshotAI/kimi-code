@@ -6,8 +6,14 @@ import type {
   SessionMetaUpdatedEvent,
   TokenUsage,
 } from '@moonshot-ai/kimi-code-sdk';
-import { log } from '@moonshot-ai/kimi-code-sdk';
+import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+  isBusinessMembershipRevokedCode,
+  log,
+} from '@moonshot-ai/kimi-code-sdk';
 import type { Component, Focusable } from '@moonshot-ai/pi-tui';
+
+import { revokeCliBusinessMembership } from '../utils/business-membership';
 
 import type { BackgroundTasksMiniController } from './background-tasks-mini';
 
@@ -120,9 +126,17 @@ export interface SessionEventHost {
   state: TUIState;
   session: Session | undefined;
   aborted: boolean;
+  authFlow?: {
+    handleBusinessMembershipRevoked(
+      workspaceNameFallback?: string,
+      options?: { readonly useFallbackOnly?: boolean },
+    ): Promise<void> | void;
+    lastBusinessWorkspaceName?(): string | undefined;
+  };
   sessionEventUnsubscribe: (() => void) | undefined;
   readonly streamingUI: StreamingUIController;
   readonly surveyController: SurveyController;
+  readonly programStatus?: { setAuthRequired(required: boolean): void };
 
   requireSession(): Session;
   setAppState(patch: Partial<AppState>): void;
@@ -1317,6 +1331,19 @@ export class SessionEventHandler {
     this.host.streamingUI.flushNow();
     this.host.streamingUI.resetToolUi();
     this.host.streamingUI.finalizeLiveTextBuffers('idle');
+    if (
+      isBusinessMembershipRevokedCode(event.details?.['providerErrorCode']) ||
+      event.message === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
+    ) {
+      const message = revokeCliBusinessMembership(this.host, {
+        clearFallback: () => {
+          this.host.setAppState({ managedWorkspace: null });
+          this.host.programStatus?.setAuthRequired(true);
+        },
+      });
+      this.host.showError(message);
+      return;
+    }
     if (event.code === OAUTH_LOGIN_REQUIRED_CODE) {
       this.host.showError(getOauthLoginRequiredStartupNotice());
       return;

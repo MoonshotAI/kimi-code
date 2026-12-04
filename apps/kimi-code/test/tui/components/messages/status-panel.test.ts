@@ -35,6 +35,10 @@ function statusOptions(overrides: Partial<StatusReportOptions> = {}): StatusRepo
   };
 }
 
+function hasFieldRow(lines: readonly string[], ...needles: readonly string[]): boolean {
+  return lines.some((line) => needles.every((needle) => line.includes(needle)));
+}
+
 describe('status panel report lines', () => {
   it('formats runtime status, context, and managed usage without account or AGENTS.md rows', () => {
     const lines = buildStatusReportLines({
@@ -390,5 +394,29 @@ describe('status panel report lines', () => {
     const warning = lines.find((line) => line.includes('Warning'))!;
     expect(warning).toContain('No active session retry later');
     for (const line of lines) expect(line).not.toContain('\n');
+  });
+
+  it('shows the managed workspace and plan rows for business accounts', () => {
+    const lines = buildStatusReportLines(
+      statusOptions({
+        managedWorkspace: {
+          hasBusinessWorkspace: true,
+          workspaceName: 'Acme Corp',
+          statusWorkspaceLine: 'Alice · Acme Corp',
+          planLabel: 'Premium',
+        },
+      }),
+    ).map(strip);
+
+    expect(hasFieldRow(lines, 'Workspace', 'Alice · Acme Corp')).toBe(true);
+    expect(hasFieldRow(lines, 'Plan', 'Premium')).toBe(true);
+  });
+
+  it('shows a managed workspace load error as an error row', () => {
+    const lines = buildStatusReportLines(
+      statusOptions({ managedWorkspaceError: 'workspace unavailable' }),
+    ).map(strip);
+
+    expect(hasFieldRow(lines, 'Workspace', 'workspace unavailable')).toBe(true);
   });
 });

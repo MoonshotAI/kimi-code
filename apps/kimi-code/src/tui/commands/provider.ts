@@ -1,5 +1,6 @@
 import {
   applyCatalogProvider,
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   catalogProviderModels,
   CatalogFetchError,
   RegistryImportError,
@@ -15,6 +16,8 @@ import {
 
 import { createKimiCodeUserAgent } from '#/cli/version';
 import { t } from '#/i18n';
+import { DEFAULT_OAUTH_PROVIDER_NAME } from '../constant/kimi-tui';
+import { revokeCliBusinessMembership } from '../utils/business-membership';
 import { fetchCatalogOrBuiltIn } from '#/utils/catalog-fetch';
 import {
   buildAddPatch,
@@ -97,16 +100,16 @@ async function handleProviderRefresh(
     return;
   }
   spinner.stop({ ok: true, label: t('tui.messages.providerRefreshFinished') });
-  reportProviderRefresh(host, result);
+  await reportProviderRefresh(host, result);
   if (result.retired_default !== undefined) {
     await host.modelMigration?.retire(result.retired_default);
   }
 }
 
-function reportProviderRefresh(
+async function reportProviderRefresh(
   host: SlashCommandHost,
   result: RefreshProviderModelsResponse,
-): void {
+): Promise<void> {
   for (const change of result.changed) {
     if (change.added === 0 && change.removed === 0) {
       // Metadata-only refresh: display name, capabilities, or upgrade info changed.
@@ -124,7 +127,17 @@ function reportProviderRefresh(
       change.removed > 0 ? 'warning' : undefined,
     );
   }
+  let membershipRevoked = false;
   for (const failure of result.failed) {
+    if (
+      failure.provider === DEFAULT_OAUTH_PROVIDER_NAME &&
+      failure.reason === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
+    ) {
+      const message = revokeCliBusinessMembership(host);
+      host.showError(message);
+      membershipRevoked = true;
+      continue;
+    }
     host.showStatus(
       t('tui.messages.providerRefreshSkipped', {
         provider: failure.provider,
@@ -132,6 +145,9 @@ function reportProviderRefresh(
       }),
       'warning',
     );
+  }
+  if (membershipRevoked) {
+    await host.authFlow.waitForRevocationLogout?.();
   }
   if (result.changed.length === 0 && result.failed.length === 0) {
     const count = result.unchanged.length;
