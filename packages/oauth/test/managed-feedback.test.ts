@@ -8,8 +8,6 @@ import {
 } from '../src/managed-feedback';
 
 afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 

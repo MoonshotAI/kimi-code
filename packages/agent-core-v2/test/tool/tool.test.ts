@@ -678,7 +678,6 @@ describe('Agent tool description', () => {
 
   afterEach(async () => {
     await ctx.dispose();
-    vi.unstubAllEnvs();
   });
 
   function agentDescription(): string {
@@ -704,48 +703,44 @@ describe('Agent tool description', () => {
       }),
     });
     vi.stubGlobal('fetch', fetchMock);
-    try {
-      ctx = createTestAgent({
-        initialConfig: {
-          defaultModel: 'registry-kimi/k3',
-          providers: {
-            'registry-kimi': {
-              type: 'kimi',
-              baseUrl: 'https://registry.example.test/v1',
-              apiKey: 'YOUR_API_KEY',
-              searchUrl: 'https://registry.example.test/v1/search',
-            },
-          },
-          models: {
-            'registry-kimi/k3': {
-              provider: 'registry-kimi',
-              model: 'k3',
-              maxContextSize: 131_072,
-              capabilities: ['tool_use'],
-            },
+    ctx = createTestAgent({
+      initialConfig: {
+        defaultModel: 'registry-kimi/k3',
+        providers: {
+          'registry-kimi': {
+            type: 'kimi',
+            baseUrl: 'https://registry.example.test/v1',
+            apiKey: 'YOUR_API_KEY',
+            searchUrl: 'https://registry.example.test/v1/search',
           },
         },
-      });
-      ctx.get(IAgentLoopService).update({ modelAlias: 'registry-kimi/k3' });
-      await ctx.get(IAgentToolActivationService).activate();
+        models: {
+          'registry-kimi/k3': {
+            provider: 'registry-kimi',
+            model: 'k3',
+            maxContextSize: 131_072,
+            capabilities: ['tool_use'],
+          },
+        },
+      },
+    });
+    ctx.get(IAgentLoopService).update({ modelAlias: 'registry-kimi/k3' });
+    await ctx.get(IAgentToolActivationService).activate();
 
-      const webSearch = ctx.get(IAgentToolRegistryService).resolve('WebSearch');
-      expect(webSearch).toBeDefined();
-      expect(agentDescription()).toContain('WebSearch');
+    const webSearch = ctx.get(IAgentToolRegistryService).resolve('WebSearch');
+    expect(webSearch).toBeDefined();
+    expect(agentDescription()).toContain('WebSearch');
 
-      const execution = await webSearch!.resolveExecution({ query: 'internal docs' });
-      if (!('execute' in execution)) throw new Error('expected runnable execution');
-      const result = await execution.execute({
-        turnId: 1,
-        toolCallId: 'tc-1',
-        signal: new AbortController().signal,
-      });
-      expect(result.isError).toBeFalsy();
-      expect(result.output).toContain('https://example.test/doc');
-      expect(fetchMock.mock.calls[0]?.[0]).toBe('https://registry.example.test/v1/search');
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const execution = await webSearch!.resolveExecution({ query: 'internal docs' });
+    if (!('execute' in execution)) throw new Error('expected runnable execution');
+    const result = await execution.execute({
+      turnId: 1,
+      toolCallId: 'tc-1',
+      signal: new AbortController().signal,
+    });
+    expect(result.isError).toBeFalsy();
+    expect(result.output).toContain('https://example.test/doc');
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://registry.example.test/v1/search');
   });
 
   it('keeps an unavailable contribution registered but omits it from descriptions', async () => {
@@ -1544,7 +1539,6 @@ describe('Agent tool execution contract', () => {
   afterEach(async () => {
     vi.useRealTimers();
     await ctx?.dispose();
-    vi.unstubAllEnvs();
     ctx = undefined;
   });
 
@@ -2621,35 +2615,31 @@ describe('Agent tool execution contract', () => {
 
   it('stops rebuilding an evicted resume target once the caller aborts', async () => {
     vi.stubEnv(SUBAGENT_SCOPE_EVICT_TIMEOUT_ENV, '1000');
-    try {
-      const lifecycle = createAgentLifecycleStub({
-        createError: new Error2(ErrorCodes.AGENT_ALREADY_EXISTS, 'still closing'),
-      });
-      const context = createAgentToolContext(
-        lifecycle,
-        sessionService(ISessionMetadata, sessionMetadataStub({ 'agent-existing': subagentMeta() })),
-      );
-      const controller = new AbortController();
+    const lifecycle = createAgentLifecycleStub({
+      createError: new Error2(ErrorCodes.AGENT_ALREADY_EXISTS, 'still closing'),
+    });
+    const context = createAgentToolContext(
+      lifecycle,
+      sessionService(ISessionMetadata, sessionMetadataStub({ 'agent-existing': subagentMeta() })),
+    );
+    const controller = new AbortController();
 
-      const resultPromise = executeAgentTool(
-        context,
-        { prompt: 'Continue', description: 'Continue work', resume: 'agent-existing' },
-        controller.signal,
-      );
-      await vi.waitFor(() => {
-        expect(lifecycle.create).toHaveBeenCalled();
-      });
-      controller.abort(userCancellationReason());
-      const createCallsAtAbort = lifecycle.create.mock.calls.length;
-      const abortedAt = Date.now();
-      const result = await resultPromise;
+    const resultPromise = executeAgentTool(
+      context,
+      { prompt: 'Continue', description: 'Continue work', resume: 'agent-existing' },
+      controller.signal,
+    );
+    await vi.waitFor(() => {
+      expect(lifecycle.create).toHaveBeenCalled();
+    });
+    controller.abort(userCancellationReason());
+    const createCallsAtAbort = lifecycle.create.mock.calls.length;
+    const abortedAt = Date.now();
+    const result = await resultPromise;
 
-      expect(result.isError).toBe(true);
-      expect(Date.now() - abortedAt).toBeLessThan(500);
-      expect(lifecycle.create.mock.calls.length).toBe(createCallsAtAbort);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    expect(result.isError).toBe(true);
+    expect(Date.now() - abortedAt).toBeLessThan(500);
+    expect(lifecycle.create.mock.calls.length).toBe(createCallsAtAbort);
   });
 
   it('keeps rejecting resume of an agent id that was never persisted', async () => {

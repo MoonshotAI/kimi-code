@@ -62,7 +62,6 @@ describe('bounded Web trace', () => {
   afterEach(() => {
     setTraceEnabled(false);
     clearTrace();
-    vi.unstubAllGlobals();
   });
 
   it('copies only allowlisted key-path metadata into the independent export ring', () => {

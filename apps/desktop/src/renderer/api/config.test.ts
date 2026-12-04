@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { EMBEDDED_UI_PREFERENCES_KEY, readKimiApiConfig, serverEndpointLabel, uiPreferencesServerKey } from './config';
 
@@ -20,11 +20,6 @@ function setWindowLocationWithSession(search: string, session: Record<string, st
     },
   });
 }
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
 
 describe('kimi_origin query injection (desktop app:// renderer)', () => {
   it('readKimiApiConfig prefers the injected origin over env', () => {

@@ -103,7 +103,6 @@ beforeEach(() => {
 afterEach(() => {
   resetClientApi();
   resetKimiClientDeps();
-  vi.unstubAllGlobals();
 });
 
 type Gate = Awaited<ReturnType<typeof freshGate>>;

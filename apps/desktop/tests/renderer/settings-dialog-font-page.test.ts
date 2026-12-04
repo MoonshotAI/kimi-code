@@ -15,7 +15,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   document.body.innerHTML = '';
-  vi.unstubAllGlobals();
   resetClientApi();
   resetKimiClientDeps();
 });

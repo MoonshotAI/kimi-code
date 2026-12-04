@@ -26,7 +26,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 function mount(render: () => ReturnType<typeof h>, state?: Map<string, unknown>, pin?: (el: HTMLElement, ms?: number) => void): void {

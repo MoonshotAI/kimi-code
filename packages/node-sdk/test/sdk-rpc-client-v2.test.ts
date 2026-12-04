@@ -662,7 +662,6 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       );
     } finally {
       await harness.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -683,7 +682,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       })).toEqual({ environmentId: 'local', cwd: slashPathOf(workDir) });
       expect(client.engineAccessor.get(ISessionManager).list()).toHaveLength(0);
     } finally {
-      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+      await provider.dispose(); await harness.close();
     }
   });
 
@@ -705,7 +704,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       expect(await restored.getEnvironment()).toMatchObject({ environmentId: 'fake-box', cwd: remoteDir });
       expect(getLiveSessionById(client.engineAccessor, session.id)!.accessor.get(ISessionContext).cwd).toBe(workDir);
     } finally {
-      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+      await provider.dispose(); await harness.close();
     }
   });
 
@@ -750,7 +749,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       expect(message).not.toContain(join(workDir, 'AGENTS.md'));
       expect(message).not.toContain(remotePersonalAgentsMd);
     } finally {
-      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+      await provider.dispose(); await harness.close();
     }
   });
 
@@ -784,7 +783,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       expect(await loaded(created.id)).toEqual(['worktree-server']);
       expect(await loaded(resumed.id)).toEqual(['worktree-server']);
     } finally {
-      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+      await provider.dispose(); await harness.close();
     }
   });
 
@@ -810,7 +809,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         worktree_origin: 'external',
       });
     } finally {
-      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+      await provider.dispose(); await harness.close();
     }
   });
 
@@ -830,7 +829,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
 
       expect(getLiveSessionById(client.engineAccessor, id)).toBe(live);
     } finally {
-      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+      await provider.dispose(); await harness.close();
     }
   });
 
@@ -860,7 +859,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       expect(profileNames(remote.id)).not.toContain('launch-project');
       expect(profileNames(remote.id)).not.toContain('remote-project');
     } finally {
-      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+      await provider.dispose(); await harness.close();
     }
   });
 
@@ -887,7 +886,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       });
       expect(getLiveSessionById(client.engineAccessor, session.id)).toBeUndefined();
     } finally {
-      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+      await provider.dispose(); await harness.close();
     }
   });
 
@@ -978,7 +977,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         message: expect.stringContaining(remoteDir),
       });
     } finally {
-      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+      await provider.dispose(); await harness.close();
     }
   });
 
@@ -1013,7 +1012,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const restoredFork = await harness.resumeSession({ id: fork.id });
       expect(getLiveSessionById(client.engineAccessor, restoredFork.id)!.accessor.get(ISessionContext).cwd).toBe(slashPathOf(workDir));
     } finally {
-      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+      await provider.dispose(); await harness.close();
     }
   });
 
@@ -1081,7 +1080,6 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     } finally {
       gated.restore();
       await freshClient.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -2576,7 +2574,6 @@ key = "${titleOAuthRef.key}"
     } finally {
       await provider.dispose();
       await harness.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -2610,7 +2607,6 @@ key = "${titleOAuthRef.key}"
       expect(reread.environments?.['fake-box']).toMatchObject({ type: 'ssh', host: 'fake-box' });
     } finally {
       await harness.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -3201,7 +3197,6 @@ key = "${titleOAuthRef.key}"
         expect(migrated.accessor.get(IAgentToolRegistryService).list()).toEqual(originalTools);
       } finally {
         await client.close();
-        vi.unstubAllEnvs();
       }
     },
     30_000,
@@ -3270,7 +3265,6 @@ key = "${titleOAuthRef.key}"
       ).toBe(false);
     } finally {
       await desktopClient.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -3643,7 +3637,6 @@ describe('SDKRpcClientV2 explicit MCP upserts', () => {
       expect(workspace.map((entry) => [entry.name, entry.status])).toEqual([['project', 'disabled']]);
     } finally {
       await client.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -4001,7 +3994,6 @@ describe('SDKRpcClientV2 workspace trust', () => {
     } finally {
       await provider.dispose();
       await harness.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -4487,7 +4479,6 @@ describe('SDKRpcClientV2 workspace MCP servers', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    vi.unstubAllEnvs();
   });
 
   it('stop once listed while the project stays open', async () => {
@@ -5928,10 +5919,6 @@ describe('KimiHarness worktrees', () => {
     return { harness, homeDir, repo };
   }
 
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
   it('registers every worktree engine error code in the SDK', () => {
     for (const code of Object.values(WorktreeErrors.codes)) {
       expect(Object.hasOwn(KIMI_ERROR_INFO, code)).toBe(true);
@@ -6208,7 +6195,6 @@ describe('KimiHarness worktrees', () => {
       await expect(readdir(created.worktree.path)).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
       await remover.close();
-      vi.unstubAllEnvs();
     }
   });
 });

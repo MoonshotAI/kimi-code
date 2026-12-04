@@ -471,7 +471,6 @@ describe('KimiAuthFacade inside the harness', () => {
   });
 
   afterEach(async () => {
-    vi.unstubAllGlobals();
     await rm(homeDir, { recursive: true, force: true });
   });
 

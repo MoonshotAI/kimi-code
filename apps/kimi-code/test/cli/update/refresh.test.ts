@@ -121,7 +121,6 @@ describe('refreshUpdateCache', () => {
       expect(rejected).toBe(true);
     } finally {
       vi.useRealTimers();
-      vi.unstubAllGlobals();
     }
   });
 });

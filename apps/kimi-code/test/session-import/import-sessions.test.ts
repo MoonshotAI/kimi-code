@@ -426,10 +426,6 @@ describe('/import-sessions', () => {
     return { ...layout, main, worktree, subdir, start, roots, sessionsIn, pinnedDir };
   }
 
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
   it('replaces the editor with the import page while idle and restores it on close', async () => {
     const { root, kimiHome } = await setup();
     expect(resolveSlashCommandAvailability(findBuiltInSlashCommand('import-sessions')!, '')).toBe('idle-only');

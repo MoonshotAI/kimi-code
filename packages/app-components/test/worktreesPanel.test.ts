@@ -133,7 +133,6 @@ afterEach(() => {
   resetKimiClientDeps();
   setProductTracker(noopProductTracker);
   document.body.innerHTML = '';
-  vi.unstubAllGlobals();
 });
 
 describe('Worktrees settings page', () => {

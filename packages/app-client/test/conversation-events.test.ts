@@ -72,7 +72,6 @@ afterEach(() => {
   vi.useRealTimers();
   resetClientApi();
   resetKimiClientDeps();
-  vi.unstubAllGlobals();
 });
 
 function session(id: string): AppSession {

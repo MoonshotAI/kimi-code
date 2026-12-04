@@ -226,8 +226,6 @@ describe('OAuthService', () => {
   });
   afterEach(() => {
     disposables.dispose();
-    vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
   });
 
   function createService(): IOAuthService {
@@ -1614,7 +1612,6 @@ describe('WebSearchProviderService', () => {
   });
   afterEach(() => {
     disposables.dispose();
-    vi.unstubAllGlobals();
   });
 
   function createService(): IWebSearchProviderService {

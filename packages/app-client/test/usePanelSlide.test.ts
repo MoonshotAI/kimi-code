@@ -13,7 +13,6 @@ beforeEach(() => {
 
 afterEach(() => {
   scope.stop();
-  vi.unstubAllGlobals();
 });
 
 function setup() {

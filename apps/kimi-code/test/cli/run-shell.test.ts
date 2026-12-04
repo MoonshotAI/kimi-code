@@ -206,7 +206,6 @@ describe('runShell', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
-    vi.unstubAllEnvs();
     resetKimiRegionCache();
     mocks.harnessGetConfig.mockResolvedValue({
       providers: {},

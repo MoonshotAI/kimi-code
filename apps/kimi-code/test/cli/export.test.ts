@@ -105,7 +105,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.unstubAllEnvs();
   resetKimiRegionCache();
   rmSync(tmp, { recursive: true, force: true });
   vi.clearAllMocks();

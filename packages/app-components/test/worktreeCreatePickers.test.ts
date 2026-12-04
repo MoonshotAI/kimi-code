@@ -105,7 +105,6 @@ afterEach(() => {
   resetClientApi();
   resetKimiClientDeps();
   setProductTracker(noopProductTracker);
-  vi.unstubAllGlobals();
 });
 
 describe('CreateEnvironmentPicker', () => {

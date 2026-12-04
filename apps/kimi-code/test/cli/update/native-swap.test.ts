@@ -187,7 +187,6 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
   });
 
   afterEach(async () => {
-    vi.unstubAllEnvs();
     await rm(workDir, { recursive: true, force: true });
   });
 

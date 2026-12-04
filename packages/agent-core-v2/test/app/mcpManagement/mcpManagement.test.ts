@@ -183,7 +183,6 @@ describe('McpManagementService', () => {
   afterEach(async () => {
     disposables.dispose();
     await oauth.dispose();
-    vi.unstubAllEnvs();
     await Promise.all(httpServers.map((server) => server.close()));
     await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
   });

@@ -298,7 +298,6 @@ describe("Model catalog refresh", () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    vi.unstubAllEnvs();
   });
 
   it("refreshes on start and every six hours, then broadcasts changes until disposal", async () => {

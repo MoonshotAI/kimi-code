@@ -196,7 +196,6 @@ describe('feedback upload telemetry classification', () => {
       }
       return Promise.resolve(new Response('', { status: 200 }));
     });
-    onTestFinished(() => { vi.unstubAllGlobals(); });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     onTestFinished(() => { vi.useRealTimers(); });
 

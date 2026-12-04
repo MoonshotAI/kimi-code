@@ -237,17 +237,13 @@ describe('server-v2 /api/v1/config', () => {
 
   it('GET reports has_api_key for an api_key_env provider only while the variable is set', async () => {
     await boot('[providers.acme]\ntype = "openai"\napi_key_env = "KIMI_TEST_CONFIG_ROUTE_KEY"\n');
-    try {
-      vi.stubEnv('KIMI_TEST_CONFIG_ROUTE_KEY', 'sk-live');
-      const live = await getConfig();
-      expect(live.providers['acme']).toMatchObject({ has_api_key: true });
+    vi.stubEnv('KIMI_TEST_CONFIG_ROUTE_KEY', 'sk-live');
+    const live = await getConfig();
+    expect(live.providers['acme']).toMatchObject({ has_api_key: true });
 
-      vi.stubEnv('KIMI_TEST_CONFIG_ROUTE_KEY', '');
-      const empty = await getConfig();
-      expect(empty.providers['acme']).toMatchObject({ has_api_key: false });
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    vi.stubEnv('KIMI_TEST_CONFIG_ROUTE_KEY', '');
+    const empty = await getConfig();
+    expect(empty.providers['acme']).toMatchObject({ has_api_key: false });
   });
 
   it('session create with a broken subagent model pool still succeeds', async () => {
