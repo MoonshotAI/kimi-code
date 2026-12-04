@@ -18,6 +18,7 @@ import {
   normalizeRequestedThinkingEffort,
 } from '@moonshot-ai/core/llm/thinking';
 import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { drivesThinkingThroughTraits } from '#/provider-catalog/model/thinking';
 
 import {
   mergeSecondaryModelPatch,
@@ -347,12 +348,29 @@ function assertModelSupportsEntryEffort(configured: string, alias: string, model
   if (effort === undefined) return;
   const key = `[secondary_model.models]."${alias}".effort`;
   const details = { section: SECONDARY_MODEL_SECTION, field: 'models', model: alias, effort };
-  if (effort === 'off' && model.spec.thinking?.alwaysThinking === true) {
-    throw new Error2(
-      ErrorCodes.CONFIG_INVALID,
-      `${key} "off" cannot disable thinking for model "${alias}", which always reasons. Choose a concrete thinking effort instead of "off".`,
-      { details },
-    );
+  if (effort === 'off') {
+    if (model.spec.thinking?.alwaysThinking === true) {
+      throw new Error2(
+        ErrorCodes.CONFIG_INVALID,
+        `${key} "off" cannot disable thinking for model "${alias}", which always reasons. Choose a concrete thinking effort instead of "off".`,
+        { details },
+      );
+    }
+    const usesReasoningEffort =
+      model.protocol === 'openai_responses' ||
+      (model.protocol === 'openai' && !drivesThinkingThroughTraits(model.providerType));
+    if (
+      usesReasoningEffort &&
+      model.spec.thinking?.supportEfforts !== undefined &&
+      model.spec.thinking.offEffort === undefined
+    ) {
+      throw new Error2(
+        ErrorCodes.CONFIG_INVALID,
+        `${key} "off" requires model "${alias}" to declare off_effort (for example "none") because it reasons by default and its protocol has no thinking toggle.`,
+        { details },
+      );
+    }
+    return;
   }
   if (modelSupportsThinkingEffort(effort, model.spec, true)) return;
   if (!modelSupportsThinking(model.spec)) {
@@ -544,15 +562,22 @@ export function reconcileSecondaryModelCatalogChange(
     if (Object.hasOwn(afterModels, alias)) return alias;
     if (!Object.hasOwn(prevModels, alias)) return alias;
     const prevRecord = prevModels[alias];
+    if (!isPlainObject(prevRecord)) return null;
     if (
       renamed !== undefined &&
-      isPlainObject(prevRecord) &&
       prevRecord['provider'] === renamed.from &&
       typeof prevRecord['model'] === 'string' &&
       prevRecord['model'].length > 0
     ) {
       const candidate = `${renamed.to}/${prevRecord['model']}`;
       if (Object.hasOwn(afterModels, candidate)) return candidate;
+    }
+    const upgrade = prevRecord['upgrade'];
+    if (isPlainObject(upgrade)) {
+      const target = upgrade['model'];
+      if (typeof target === 'string' && target.length > 0 && Object.hasOwn(afterModels, target)) {
+        return target;
+      }
     }
     return null;
   }

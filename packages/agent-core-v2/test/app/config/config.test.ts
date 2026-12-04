@@ -2780,6 +2780,67 @@ describe('subagent config section', () => {
     });
   });
 
+  it('migrates dropped secondary_model entries to their declared upgrade target', () => {
+    const previous = {
+      providers: { acme: {} },
+      models: {
+        'acme/legacy': {
+          provider: 'acme',
+          model: 'legacy',
+          upgrade: { model: 'acme/next', migration_markdown: 'Use next' },
+        },
+        'acme/next': { provider: 'acme', model: 'next' },
+        'acme/gone': {
+          provider: 'acme',
+          model: 'gone',
+          upgrade: { model: 'acme/also-gone', migration_markdown: 'Use also-gone' },
+        },
+      },
+    };
+    const next = {
+      providers: { acme: {} },
+      models: { 'acme/next': { provider: 'acme', model: 'next' } },
+    };
+
+    expect(
+      reconcileSecondaryModelCatalogChange(
+        {
+          defaultModel: 'acme/legacy',
+          rule: 'Prefer next',
+          models: {
+            'acme/legacy': { description: 'migrated', effort: 'high' },
+            'acme/gone': 'dropped',
+          },
+        },
+        { previous, next },
+      ),
+    ).toEqual({
+      changed: true,
+      value: {
+        defaultModel: 'acme/next',
+        rule: 'Prefer next',
+        models: { 'acme/next': { description: 'migrated', effort: 'high' } },
+      },
+    });
+
+    expect(
+      reconcileSecondaryModelCatalogChange(
+        {
+          models: {
+            'acme/legacy': { description: 'from legacy', effort: 'low' },
+            'acme/next': { description: 'explicit next', effort: 'high' },
+          },
+        },
+        { previous, next },
+      ),
+    ).toEqual({
+      changed: true,
+      value: {
+        models: { 'acme/next': { description: 'explicit next', effort: 'high' } },
+      },
+    });
+  });
+
   it('rejects a stray model choice when no pool is configured', async () => {
     const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
     const { config, disposables } = await createConfig({});

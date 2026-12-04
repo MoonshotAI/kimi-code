@@ -372,6 +372,65 @@ describe('SessionSubagentModelsValidationService', () => {
     expect((error as Error2).message).toContain('"provider/always"');
   });
 
+  it('requires off_effort for entry effort off only when the wire protocol encodes reasoning effort', () => {
+    modelIds
+      .add('openai/reasoner')
+      .add('openai/with-off')
+      .add('responses/reasoner')
+      .add('anthropic/reasoner')
+      .add('kimi/reasoner');
+    modelMeta.set('openai/reasoner', {
+      protocol: 'openai',
+      providerType: 'openai',
+      capabilities: { thinking: true },
+      supportEfforts: ['low', 'high'],
+    });
+    modelMeta.set('openai/with-off', {
+      protocol: 'openai',
+      providerType: 'openai',
+      capabilities: { thinking: true },
+      supportEfforts: ['low', 'high'],
+      offEffort: 'none',
+    });
+    modelMeta.set('responses/reasoner', {
+      protocol: 'openai_responses',
+      capabilities: { thinking: true },
+      supportEfforts: ['low', 'high'],
+    });
+    modelMeta.set('anthropic/reasoner', {
+      protocol: 'anthropic',
+      capabilities: { thinking: true },
+      supportEfforts: ['low', 'high'],
+    });
+    modelMeta.set('kimi/reasoner', {
+      protocol: 'openai',
+      providerType: 'kimi',
+      capabilities: { thinking: true },
+      supportEfforts: ['low', 'high'],
+    });
+    const poolWith = (alias: string) => ({
+      [SECONDARY_MODEL_SECTION]: {
+        models: { [alias]: { effort: 'off' } },
+      },
+    });
+
+    for (const allowed of ['openai/with-off', 'anthropic/reasoner', 'kimi/reasoner']) {
+      setup(poolWith(allowed));
+      expect(resolve()).toBeUndefined();
+    }
+
+    for (const rejected of ['openai/reasoner', 'responses/reasoner']) {
+      setup(poolWith(rejected));
+      const error = resolve();
+      expect(isError2(error)).toBe(true);
+      expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
+      expect((error as Error2).message).toContain(
+        `[secondary_model.models]."${rejected}".effort "off"`,
+      );
+      expect((error as Error2).message).toContain('off_effort');
+    }
+  });
+
   it('accepts configured, empty, and model-implied providers but rejects unknown providers', () => {
     configuredProviders.add('acme').add('empty');
     modelIds.add('acme/fast').add('solo');

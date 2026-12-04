@@ -185,4 +185,43 @@ describe('SecondaryModelPicker multi-select', () => {
     await nextTick();
     expect(providerToggles).toEqual(['empty']);
   });
+
+  it('clamps the menu to the available viewport space and blocks scroll behind it', async () => {
+    mount({ followMain: false, selected: [] });
+    const trigger = host.querySelector<HTMLButtonElement>('.sm-picker__trigger')!;
+    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({
+      top: 220,
+      bottom: 258,
+      left: 100,
+      width: 260,
+      right: 360,
+      x: 100,
+      y: 220,
+      toJSON: () => ({}),
+    } as DOMRect);
+    const originalHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 480 });
+    try {
+      await openMenu();
+      const menu = document.querySelector<HTMLElement>('.sm-picker__menu')!;
+      Object.defineProperty(menu, 'offsetHeight', { configurable: true, value: 280 });
+      document.dispatchEvent(new Event('scroll'));
+      await nextTick();
+
+      expect(menu.style.top).toBe('262px');
+      expect(menu.style.left).toBe('100px');
+      expect(menu.style.width).toBe('260px');
+      expect(menu.style.maxHeight).toBe('210px');
+
+      const outsideWheel = new WheelEvent('wheel', { bubbles: true, cancelable: true });
+      document.body.dispatchEvent(outsideWheel);
+      expect(outsideWheel.defaultPrevented).toBe(true);
+
+      const insideWheel = new WheelEvent('wheel', { bubbles: true, cancelable: true });
+      menu.querySelector('.sm-picker__models')!.dispatchEvent(insideWheel);
+      expect(insideWheel.defaultPrevented).toBe(false);
+    } finally {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight });
+    }
+  });
 });

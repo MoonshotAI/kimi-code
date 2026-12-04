@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Checkbox, Icon, Menu } from '@moonshot-ai/app-ui';
+import { Checkbox, computeSelectMenuLayout, Icon, Menu, shouldBlockBehindScroll } from '@moonshot-ai/app-ui';
 import { providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { modelsStore } from '@moonshot-ai/app-client/stores';
 
@@ -27,6 +27,7 @@ const emit = defineEmits<{
 
 const FOLLOW_ID = '__follow_main__';
 const PROVIDER_PREFIX = '__provider_all__:';
+const MENU_GAP = 4;
 const VIEWPORT_MARGIN = 8;
 
 const { t } = useI18n();
@@ -41,6 +42,7 @@ const flipUp = ref(false);
 const menuStyle = ref<Record<string, string>>({});
 const activeIndex = ref(0);
 const menuId = `sm-picker-${Math.random().toString(36).slice(2, 9)}`;
+let gestureInMenu = false;
 
 const selectedSet = computed(() => new Set(props.selected));
 const allProviderSet = computed(() => new Set(props.allProviders));
@@ -86,14 +88,17 @@ function positionMenu(): void {
   const trigger = triggerRef.value;
   const menu = menuRef.value;
   if (!trigger || !menu) return;
-  const rect = trigger.getBoundingClientRect();
-  const menuHeight = menu.offsetHeight;
-  const spaceBelow = window.innerHeight - rect.bottom;
-  flipUp.value = spaceBelow < menuHeight + VIEWPORT_MARGIN && rect.top > menuHeight;
-  const right = Math.max(VIEWPORT_MARGIN, window.innerWidth - rect.right);
-  menuStyle.value = flipUp.value
-    ? { right: `${right}px`, bottom: `${window.innerHeight - rect.top + 4}px`, top: 'auto' }
-    : { right: `${right}px`, top: `${rect.bottom + 4}px`, bottom: 'auto' };
+  menu.style.maxHeight = '';
+  const layout = computeSelectMenuLayout({
+    anchor: trigger.getBoundingClientRect(),
+    menuHeight: menu.offsetHeight,
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+    gap: MENU_GAP,
+    margin: VIEWPORT_MARGIN,
+  });
+  flipUp.value = layout.flipUp;
+  menuStyle.value = layout.style;
 }
 
 function scrollActiveIntoView(): void {
@@ -187,23 +192,56 @@ function onDocumentPointerDown(event: PointerEvent): void {
   closeMenu();
 }
 
+function onMenuPointerDown(): void {
+  gestureInMenu = true;
+}
+
+function onPointerSettled(): void {
+  gestureInMenu = false;
+}
+
+function onFocusOut(event: FocusEvent): void {
+  if (gestureInMenu) return;
+  const to = event.relatedTarget;
+  if (to instanceof Node && (rootRef.value?.contains(to) || menuRef.value?.contains(to))) return;
+  requestAnimationFrame(() => {
+    if (!open.value) return;
+    const active = document.activeElement;
+    if (active && (rootRef.value?.contains(active) || menuRef.value?.contains(active))) return;
+    closeMenu();
+  });
+}
+
 function onDocumentScroll(event: Event): void {
   if (!open.value || menuRef.value?.contains(event.target as Node)) return;
   positionMenu();
 }
 
 function onWindowResize(): void {
-  closeMenu();
+  if (open.value) positionMenu();
+}
+
+function onWheelOrTouch(event: Event): void {
+  if (!open.value) return;
+  if (shouldBlockBehindScroll(event.target, menuRef.value)) event.preventDefault();
 }
 
 onMounted(() => {
   document.addEventListener('pointerdown', onDocumentPointerDown);
+  document.addEventListener('pointerup', onPointerSettled);
+  document.addEventListener('pointercancel', onPointerSettled);
   document.addEventListener('scroll', onDocumentScroll, true);
+  document.addEventListener('wheel', onWheelOrTouch, { capture: true, passive: false });
+  document.addEventListener('touchmove', onWheelOrTouch, { capture: true, passive: false });
   window.addEventListener('resize', onWindowResize);
 });
 onUnmounted(() => {
   document.removeEventListener('pointerdown', onDocumentPointerDown);
+  document.removeEventListener('pointerup', onPointerSettled);
+  document.removeEventListener('pointercancel', onPointerSettled);
   document.removeEventListener('scroll', onDocumentScroll, true);
+  document.removeEventListener('wheel', onWheelOrTouch, { capture: true });
+  document.removeEventListener('touchmove', onWheelOrTouch, { capture: true });
   window.removeEventListener('resize', onWindowResize);
 });
 </script>
@@ -221,6 +259,7 @@ onUnmounted(() => {
       :aria-label="t('settings.secondaryModelCandidates')"
       @click="toggleMenu"
       @keydown="onKeydown"
+      @focusout="onFocusOut"
     >
       <span class="sm-picker__value">
         <span class="sm-picker__value-text">{{ summary }}</span>
@@ -239,6 +278,8 @@ onUnmounted(() => {
         role="listbox"
         :aria-multiselectable="true"
         :aria-label="t('settings.secondaryModelCandidates')"
+        @pointerdown="onMenuPointerDown"
+        @focusout="onFocusOut"
       >
         <div class="sm-picker__models">
           <button
@@ -366,11 +407,10 @@ onUnmounted(() => {
 .sm-picker__menu {
   position: fixed;
   z-index: var(--z-modal-dropdown);
-  width: 252px;
-  max-width: calc(100vw - 64px);
 }
 .sm-picker__menu.ui-menu { padding: 0; }
 .sm-picker__models {
+  min-height: 0;
   max-height: 280px;
   overflow-y: auto;
   padding: var(--menu-pad);
