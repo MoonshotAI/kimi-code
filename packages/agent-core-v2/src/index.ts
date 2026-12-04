@@ -366,6 +366,7 @@ import '#/features/externalHooks/externalHooksFeature';
 export * from '#/features/debugEvents/debugEvents';
 export * from '#/features/debugEvents/debugEventsService';
 import '#/features/debugEvents/debugEventsFeature';
+import '#/features/cacheBreak/cacheBreakFeature';
 export * from '#/features/swarm/configSection';
 export * from '#/features/swarm/agent/swarm';
 export * from '#/features/swarm/agent/swarmService';

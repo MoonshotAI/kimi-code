@@ -34,6 +34,10 @@ export function requestSourceOf(attributes: LlmRequestAttributes | undefined): A
   };
 }
 
+export function requestKindForTelemetry(source: AgentLLMRequestSource): string {
+  return source.type === 'turn' ? 'turn' : source.requestKind ?? 'operation';
+}
+
 export function agentLLMRequestLogFields(source: AgentLLMRequestSource | undefined): AgentLLMRequestLogFields {
   switch (source?.type) {
     case 'turn':

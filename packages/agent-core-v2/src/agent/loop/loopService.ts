@@ -15,7 +15,11 @@ import {
 import { toErrorMessage } from '#/_base/errors/errorMessage';
 import { parseBooleanEnv } from '#/_base/utils/env';
 import { timeoutOutcome } from '#/_base/utils/promise';
-import { AgentLoopRequestObserver } from './requestObservation';
+import {
+  AgentLoopRequestObserver,
+  createLoopLlmObserverFanOut,
+  type LoopLlmObserverFanOut,
+} from './requestObservation';
 import { registerAgentMediaPolicy, registerAgentMediaTools } from './mediaPolicy';
 import type { RequestConfigSnapshot } from './requesterContract';
 import { AgentLoopProjector } from './projector';
@@ -152,6 +156,7 @@ import {
   type LoopHoldKind,
   type FullLoopLlmRequester,
   type LoopHooks,
+  type LoopLlmRunObserver,
   type MessageAppendingEvent,
   type QuiesceAndCloseOptions,
   type TurnStartingEvent,
@@ -188,6 +193,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private readonly requesterExecution = createLlmRequesterExecution();
   private readonly observer: AgentLoopRequestObserver;
+  private readonly llmObservers: LoopLlmObserverFanOut;
   private readonly projector: AgentLoopProjector;
   private readonly requestMetadata: RequestMetadataTracker;
   readonly hooks: IAgentLoopService['hooks'] = {
@@ -247,10 +253,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const space = this.scopeContext.agentContext.space;
     if (space instanceof AgentSpaceImpl) this._register(space._setHistoryProvider(() => this.history()));
     this.observer = instantiation.createInstance(AgentLoopRequestObserver);
-    this.observer.bindLoop(() => ({
-      historyRevision: this.historyRevision(),
-      infiniteRetry: this.infiniteRetryEnabled,
-    }));
+    this.observer.bindLoop(() => this.infiniteRetryEnabled);
+    this.llmObservers = createLoopLlmObserverFanOut(this.observer);
     this.projector = new AgentLoopProjector((anomalies) => this.observer.reportProjectionRepairs(anomalies));
     this.requestMetadata = new RequestMetadataTracker(
       scopeContext,
@@ -318,7 +322,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       () => this.syncRequester(),
     );
     const loop = createLoop({
-      llmObserver: this.observer,
+      llmObserver: this.llmObservers.observer,
       shouldQueueTaskNotification: (taskId) => !this.suppressedTaskNotifications.has(taskId),
       completionMessage: (input: ToolCompletionInput) => {
         const handler = this.toolExecutor.handlerForCall(input.toolCall.id);
@@ -1348,6 +1352,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       this.suppressedTaskNotifications.add(taskId);
       this.dropTaskNotification(taskId);
     }
+  }
+
+  registerLlmObserver(observer: LoopLlmRunObserver): IDisposable {
+    return this.llmObservers.register(observer);
   }
 
   registerToolBatchStarting(hook: LoopHooks['tool.batch-starting']): IDisposable {

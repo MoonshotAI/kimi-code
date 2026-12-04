@@ -10,9 +10,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentLLMRequestSource } from '#/agent/usage/usage';
 import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
 import { errorFromLlmMessage } from '#/provider-catalog/errors';
+import { llmRequesterLastMeasuredRequestKey } from '#/features/cacheBreak/cacheBreakObservation';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { subscribeLegacyTurnEvents } from '#/agent/loop/legacyTurnEventProjector';
+import { IAgentStateService } from '#/agent/state/agentState';
 import { IEventBus } from '#/app/event/eventBus';
+import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import type { ILogger as Logger, LogPayload } from '#/_base/log/log';
 import {
@@ -287,10 +290,11 @@ describe('LLMRequester service migration coverage', () => {
       shouldVerifyResume = false;
       await ctx.dispose();
       const records: TelemetryRecord[] = [];
-      const cacheReads = [10000, 5000, 10000, 5000, 1000, 5000] as const;
+      const cacheReads = [10000, 5000, 10000, 5000, 1000, 5000, 0, 0, 100, 10000, 1000] as const;
       let calls = 0;
       const provider = createMockProvider(async () => {
         const index = calls++;
+        if (index === 6) throw new Error('forced side failure');
         return {
           id: `response-${index + 1}`,
           message: {
@@ -298,12 +302,14 @@ describe('LLMRequester service migration coverage', () => {
             content: [{ type: 'text', text: `response-${index + 1}` }],
             toolCalls: [],
           },
-          usage: {
-            inputOther: 100,
-            output: 50,
-            inputCacheRead: cacheReads[index]!,
-            inputCacheCreation: 0,
-          },
+          usage: index === 7
+            ? emptyUsage()
+            : {
+                inputOther: 100,
+                output: 50,
+                inputCacheRead: cacheReads[index]!,
+                inputCacheCreation: 0,
+              },
           finishReason: 'completed',
           rawFinishReason: 'stop',
           requestId: `trace-${index + 1}`,
@@ -347,28 +353,60 @@ describe('LLMRequester service migration coverage', () => {
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'fourth main turn' }] });
       await ctx.untilTurnEnd();
 
+      const mainLoop = ctx.get(IAgentLoopService);
+      const measuredBaseline = () => ctx.get(IAgentStateService).get(llmRequesterLastMeasuredRequestKey);
+      expect(measuredBaseline()?.traceId).toBe('trace-6');
+      await expect(
+        requestCore(mainLoop, { source: { type: 'operation', requestKind: 'direct_test' } }),
+      ).rejects.toMatchObject({ name: 'APIConnectionError' });
+      expect(measuredBaseline()?.traceId).toBe('trace-6');
+      const aborted = new AbortController();
+      aborted.abort();
+      await expect(requestCore(mainLoop, {}, undefined, aborted.signal)).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      expect(measuredBaseline()?.traceId).toBe('trace-6');
+      await requestCore(mainLoop, { source: { type: 'operation', requestKind: 'direct_test' } });
+      expect(measuredBaseline()?.traceId).toBe('trace-6');
+
+      provider.expectCacheBreak('clearing history resets the conversation before the fifth main turn', { at: 'history' });
+      expect(mainLoop.replaceHistory([], 'clear')).toBe(true);
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'fifth main turn' }] });
+      await ctx.untilTurnEnd();
+      expect(measuredBaseline()).toMatchObject({ traceId: 'trace-9', contextRevision: 1 });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'sixth main turn' }] });
+      await ctx.untilTurnEnd();
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'seventh main turn' }] });
+      await ctx.untilTurnEnd();
+
       const events = records.filter((record) => record.event === 'cache_break_detected');
-      expect(events).toHaveLength(3);
+      expect(events).toHaveLength(4);
       expect(events.map((record) => record.properties?.['agent_id'])).toEqual([
         'main',
         'agent-child',
+        'main',
         'main',
       ]);
       expect(events[0]?.properties).toMatchObject({
         agent_id: 'main',
         turn_id: 1,
         step_no: 1,
+        request_id: 'trace-2',
         trace_id: 'trace-2',
         prev_turn_id: 0,
         prev_step_no: 1,
         prev_trace_id: 'trace-1',
         prev_input_cache_read: 10000,
         curr_input_cache_read: 5000,
+        tools_match: true,
+        system_prompt_match: true,
+        history_prefix_match: true,
       });
       expect(events[1]?.properties).toMatchObject({
         agent_id: 'agent-child',
         turn_id: 4,
         step_no: 1,
+        request_id: 'trace-5',
         trace_id: 'trace-5',
         prev_turn_id: 3,
         prev_step_no: 1,
@@ -380,12 +418,24 @@ describe('LLMRequester service migration coverage', () => {
         agent_id: 'main',
         turn_id: 3,
         step_no: 1,
+        request_id: 'trace-6',
         trace_id: 'trace-6',
         prev_turn_id: 2,
         prev_step_no: 1,
         prev_trace_id: 'trace-3',
         prev_input_cache_read: 10000,
         curr_input_cache_read: 5000,
+      });
+      expect(events[3]?.properties).toMatchObject({
+        agent_id: 'main',
+        request_id: 'trace-11',
+        trace_id: 'trace-11',
+        prev_trace_id: 'trace-10',
+        prev_input_cache_read: 10000,
+        curr_input_cache_read: 1000,
+        tools_match: true,
+        system_prompt_match: true,
+        history_prefix_match: true,
       });
     });
 
@@ -845,10 +895,18 @@ describe('LLMRequester service migration coverage', () => {
           });
           ctx.appendRichToolExchange();
           ctx.appendRichToolExchange();
+          const measuredMediaCounts: number[] = [];
+          const tokenCounting = ctx.get(ISessionTokenCountingService);
+          const measured = tokenCounting.measured.bind(tokenCounting);
+          vi.spyOn(tokenCounting, 'measured').mockImplementation((agent, input, output, usage) => {
+            measuredMediaCounts.push(countMedia(input));
+            measured(agent, input, output, usage);
+          });
           ctx.mockNextProviderResponse(response);
           ctx.mockNextResponse({ type: 'text', text: 'First answer.' });
           await ctx.rpc.prompt({ input: [{ type: 'text', text: 'describe the media' }] });
           await ctx.untilTurnEnd();
+          expect(measuredMediaCounts[0]).toBe(keptMedia);
           ctx.mockNextResponse({ type: 'text', text: 'Second answer.' });
           await ctx.rpc.prompt({ input: [{ type: 'text', text: 'and now?' }] });
           await ctx.untilTurnEnd();

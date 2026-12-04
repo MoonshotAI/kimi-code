@@ -145,6 +145,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
         if (index >= 0) batchStartingHooks.splice(index, 1);
       });
     },
+    registerLlmObserver: () => toDisposable(() => {}),
     start: async () => {},
     started: false,
     hasPersistedState: false,
