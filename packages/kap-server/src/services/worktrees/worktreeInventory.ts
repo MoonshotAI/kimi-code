@@ -292,9 +292,12 @@ export class WorktreeInventory {
   private sizeQueue: { path: string; key: string }[] = [];
   private activeSizeWorkers = 0;
   private readonly sizeAbort = new AbortController();
+  private readonly sizeJobs = new Map<string, { readonly workspaceId?: string; readonly scanSeq: number }>();
+  private scanSeq = 0;
   private closed = false;
   private readonly removing = new Set<string>();
   private readonly repoListings = new Map<string, CachedRepo>();
+  private readonly repoSourceRoots = new Map<string, ReadonlySet<string>>();
   private readonly knownCaches = new Map<string, KnownSnapshot & { readonly expiresAt: number }>();
   private readonly knownFlights = new Map<string, KnownFlight>();
   private readonly sessionCaches = new Map<
@@ -326,6 +329,7 @@ export class WorktreeInventory {
     this.knownCaches.clear();
     this.knownFlights.clear();
     this.repoListings.clear();
+    this.repoSourceRoots.clear();
     this.invalidateSessions();
   }
 
@@ -335,6 +339,7 @@ export class WorktreeInventory {
     this.sessionSubscription.dispose();
     this.sizeQueue.length = 0;
     this.queued.clear();
+    this.sizeJobs.clear();
     this.sizeAbort.abort();
     await Promise.allSettled(this.sizingActive);
   }
@@ -513,10 +518,13 @@ export class WorktreeInventory {
     return before.some((stamp, index) => current[index] !== stamp);
   }
 
-  private async projectRoots(filter?: WorktreeVisibilityFilter): Promise<ReadonlyMap<string, Project>> {
-    const projects = await this.core.accessor.get(IProjectService).list();
+  private async projectRoots(
+    filter?: WorktreeVisibilityFilter,
+    projects?: readonly Project[],
+  ): Promise<ReadonlyMap<string, Project>> {
+    const all = projects ?? (await this.core.accessor.get(IProjectService).list());
     const visibleIds = filter?.visibleWorkspaceIds;
-    const visible = visibleIds === undefined ? projects : projects.filter((project) => visibleIds.has(project.id));
+    const visible = visibleIds === undefined ? all : all.filter((project) => visibleIds.has(project.id));
     const projectByRoot = new Map<string, Project>();
     const roots = await mapConcurrent(visible, REALPATH_CONCURRENCY, (project) => canonical(project.root));
     for (const [index, project] of visible.entries()) {
@@ -553,18 +561,28 @@ export class WorktreeInventory {
       if (snapshot !== undefined) return snapshot.value;
       if (this.knownFlights.get(key) === inFlight) this.knownFlights.delete(key);
     }
-    const rootsFlight = this.projectRoots(filter);
+    const scanSeq = ++this.scanSeq;
+    const projectsFlight = this.core.accessor.get(IProjectService).list();
+    const rootsFlight = projectsFlight.then((projects) => this.projectRoots(filter, projects));
     const snapshotFlight = rootsFlight.then((roots) => this.scanKnown(roots));
-    const flight = snapshotFlight
-      .then((snapshot) => {
+    const flight = Promise.all([snapshotFlight, rootsFlight, projectsFlight])
+      .then(async ([snapshot, roots, projects]) => {
         if (this.knownFlights.get(key)?.value === flight) {
           if (snapshot.incomplete) {
             this.knownCaches.delete(key);
+            const registeredRoots = new Set((await this.projectRoots(undefined, projects)).keys());
+            this.pruneRepoListings(snapshot.repos, registeredRoots);
           } else {
             const now = Date.now();
             pruneVisibilityCaches(this.knownCaches, now);
             this.knownCaches.set(key, { expiresAt: now + INVENTORY_CACHE_TTL_MS, ...snapshot });
-            this.pruneRepoListings();
+            this.reconcileSizes(
+              snapshot.value,
+              new Set([...roots.values()].map((project) => project.id)),
+              new Set(projects.map((project) => project.id)),
+              scanSeq,
+            );
+            this.pruneRepoListings(snapshot.repos);
           }
         }
         return snapshot.value;
@@ -576,13 +594,39 @@ export class WorktreeInventory {
     return flight;
   }
 
-  private pruneRepoListings(): void {
-    const referenced = new Set<string>();
+  private pruneRepoListings(current: readonly SnapshotRepo[], registeredRoots?: ReadonlySet<string>): void {
+    const referenced = new Set<string>(current.map(({ ref }) => ref.key));
     for (const cached of this.knownCaches.values()) {
       for (const { ref } of cached.repos) referenced.add(ref.key);
     }
     for (const key of this.repoListings.keys()) {
-      if (!referenced.has(key)) this.repoListings.delete(key);
+      if (referenced.has(key)) continue;
+      const sources = this.repoSourceRoots.get(key);
+      const stillRegistered =
+        registeredRoots !== undefined &&
+        sources !== undefined &&
+        [...sources].some((root) => registeredRoots.has(root));
+      if (!stillRegistered) {
+        this.repoListings.delete(key);
+        this.repoSourceRoots.delete(key);
+      }
+    }
+  }
+
+  private reconcileSizes(
+    known: readonly KnownWorktree[],
+    scannedWorkspaceIds: ReadonlySet<string>,
+    registeredWorkspaceIds: ReadonlySet<string>,
+    scanSeq: number,
+  ): void {
+    const live = new Set(known.filter((worktree) => worktree.exists).map((worktree) => worktree.key));
+    for (const key of [...this.queued, ...this.sizeAborts.keys()]) {
+      if (live.has(key)) continue;
+      const job = this.sizeJobs.get(key);
+      if (job === undefined || job.scanSeq >= scanSeq || job.workspaceId === undefined) continue;
+      if (scannedWorkspaceIds.has(job.workspaceId) || !registeredWorkspaceIds.has(job.workspaceId)) {
+        this.dropSize(key);
+      }
     }
   }
 
@@ -741,10 +785,11 @@ export class WorktreeInventory {
     const snapshotRepos: SnapshotRepo[] = [];
     for (const entry of listings) {
       if (entry === undefined) continue;
+      const sourceRoots = repoSourceRoots.get(entry.ref.key) ?? [];
+      this.repoSourceRoots.set(entry.ref.key, new Set(sourceRoots));
       snapshotRepos.push(entry);
       if (scanned.has(entry.listing.repoRoot)) continue;
       scanned.add(entry.listing.repoRoot);
-      const sourceRoots = repoSourceRoots.get(entry.ref.key) ?? [];
       for (const worktree of entry.listing.worktrees) flat.push({ listing: entry.listing, worktree, sourceRoots });
     }
     const keys = await mapConcurrent(flat, REALPATH_CONCURRENCY, ({ worktree }) => canonical(worktree.path));
@@ -863,16 +908,29 @@ export class WorktreeInventory {
     };
   }
 
-  private enqueueSize(path: string, key: string, force: boolean): void {
+  private enqueueSize(path: string, key: string, force: boolean, workspaceId?: string): void {
     if (this.closed || this.queued.has(key) || this.sizing.has(key)) return;
     const settled = this.sizes.get(key)?.status;
     if (!force && (settled === 'ready' || settled === 'failed')) return;
+    this.sizeJobs.set(key, { workspaceId, scanSeq: this.scanSeq });
     this.queued.add(key);
     this.sizeQueue.push({ path, key });
     this.pumpSizes();
   }
 
+  private prioritizeSizes(keys: readonly string[]): void {
+    if (this.sizeQueue.length < 2) return;
+    const wanted = new Set(keys);
+    const first: { path: string; key: string }[] = [];
+    const rest: { path: string; key: string }[] = [];
+    for (const entry of this.sizeQueue) {
+      (wanted.has(entry.key) ? first : rest).push(entry);
+    }
+    this.sizeQueue = [...first, ...rest];
+  }
+
   private dropSize(key: string): void {
+    this.sizeJobs.delete(key);
     this.sizes.delete(key);
     if (this.queued.delete(key)) {
       this.sizeQueue = this.sizeQueue.filter((entry) => entry.key !== key);
@@ -905,6 +963,7 @@ export class WorktreeInventory {
         if (this.sizing.get(key) === run) {
           this.sizing.delete(key);
           this.sizeAborts.delete(key);
+          this.sizeJobs.delete(key);
         }
       });
     this.sizingActive.add(run);
@@ -912,11 +971,12 @@ export class WorktreeInventory {
     return run;
   }
 
-  private measureLegacy(path: string, key: string, force = false): void {
+  private measureLegacy(path: string, key: string, force = false, workspaceId?: string): void {
     if (this.closed || this.sizing.has(key) || (!force && this.sizes.get(key)?.status === 'ready')) return;
     if (this.queued.delete(key)) {
       this.sizeQueue = this.sizeQueue.filter((entry) => entry.key !== key);
     }
+    this.sizeJobs.set(key, { workspaceId, scanSeq: this.scanSeq });
     void this.runSizeMeasurement(path, key);
   }
 
@@ -968,15 +1028,16 @@ export class WorktreeInventory {
     const legacyWarmRead = !sizeStatus && !refreshSizes;
     if (!sizeStatus) {
       for (const worktree of present) {
-        this.measureLegacy(worktree.path, worktree.key, refreshSizes);
+        this.measureLegacy(worktree.path, worktree.key, refreshSizes, worktree.workspace?.id);
       }
       if (refreshSizes) {
         await this.waitForSizes(present.map((worktree) => worktree.key));
       }
     } else {
       for (const worktree of present) {
-        this.enqueueSize(worktree.path, worktree.key, refreshSizes);
+        this.enqueueSize(worktree.path, worktree.key, refreshSizes, worktree.workspace?.id);
       }
+      this.prioritizeSizes(present.map((worktree) => worktree.key));
     }
     const items: Worktree[] = present
       .map((worktree) => {

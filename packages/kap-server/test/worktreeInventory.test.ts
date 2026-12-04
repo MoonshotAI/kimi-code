@@ -3979,5 +3979,222 @@ describe('server-v2 worktree inventory', () => {
     expect(callsFor(kept)).toBe(keptCalls);
     expect(callsFor(second)).toBe(3);
   });
+
+  it('discards queued and in-flight size jobs when a workspace is unregistered', async () => {
+    const stale = await createRepo('size-churn-stale');
+    const live = await createRepo('size-churn-live');
+    const count = WORKTREE_SIZE_CONCURRENCY + 2;
+    const stalePaths: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const path = join(fixture.scratch, `size-churn-stale-${i}`);
+      stalePaths.push(path);
+      gitOutput(stale, 'worktree', 'add', '-q', '-b', `size-churn-stale-${i}`, path);
+    }
+    const livePath = join(fixture.scratch, 'size-churn-live-wt');
+    gitOutput(live, 'worktree', 'add', '-q', '-b', 'size-churn-live', livePath);
+    const staleWorkspace = await post<{ id: string }>('/workspaces', { root: stale, name: 'size-churn-stale' });
+    expect(staleWorkspace.code).toBe(0);
+
+    const realNow = Date.now.bind(Date);
+    let offset = 455_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    const realSpawn = HostProcessService.prototype.spawn;
+    const staleSet = new Set(stalePaths);
+    const firstWaveStarted = withResolvers();
+    const waiters: (() => void)[] = [];
+    const startedStale: string[] = [];
+    const staleDuCwds: string[] = [];
+    let holdStale = true;
+    const releaseStale = (): void => {
+      holdStale = false;
+      for (const wake of waiters.splice(0)) wake();
+    };
+    const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+      this: HostProcessService,
+      command,
+      args,
+      options,
+    ) {
+      if (command !== 'du' || options?.cwd === undefined || !staleSet.has(options.cwd)) {
+        return realSpawn.call(this, command, args, options);
+      }
+      staleDuCwds.push(options.cwd);
+      if (!holdStale) return realSpawn.call(this, command, args, options);
+      startedStale.push(options.cwd);
+      if (startedStale.length === WORKTREE_SIZE_CONCURRENCY) firstWaveStarted.resolve();
+      await new Promise<void>((resolve) => waiters.push(resolve));
+      return realSpawn.call(this, command, args, options);
+    });
+    onTestFinished(() => {
+      releaseStale();
+      spawnSpy.mockRestore();
+      clock.mockRestore();
+    });
+    const mine = (page: { items: WorktreeWire[] }, root: string) =>
+      page.items.filter((item) => item.repo_root === root);
+
+    const initial = await listWorktrees();
+    await firstWaveStarted.promise;
+    expect(mine(initial, stale).filter((item) => item.size_status === 'measuring')).toHaveLength(
+      WORKTREE_SIZE_CONCURRENCY,
+    );
+    expect(mine(initial, stale).filter((item) => item.size_status === 'pending')).toHaveLength(2);
+
+    const liveWorkspace = await post<{ id: string }>('/workspaces', { root: live, name: 'size-churn-live' });
+    expect(liveWorkspace.code).toBe(0);
+    const deleted = await fixture.request<{ deleted: boolean }>('DELETE', `/workspaces/${staleWorkspace.data.id}`);
+    expect(deleted.code).toBe(0);
+
+    const afterDelete = await listWorktrees();
+    expect(mine(afterDelete, stale)).toEqual([]);
+    expect(mine(afterDelete, live).map((item) => item.path)).toEqual([livePath]);
+
+    releaseStale();
+    offset = 458_000;
+    await eventually(async () => {
+      expect((await listedAt(livePath))?.size_status).toBe('ready');
+    });
+    expect(staleDuCwds).toHaveLength(WORKTREE_SIZE_CONCURRENCY);
+  });
+
+  it('prioritizes requested sizes ahead of queued rows hidden from the caller', async () => {
+    const first = await createRepo('size-priority-first');
+    const second = await createRepo('size-priority-second');
+    const count = WORKTREE_SIZE_CONCURRENCY + 2;
+    const firstPaths: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const path = join(fixture.scratch, `size-priority-first-${i}`);
+      firstPaths.push(path);
+      gitOutput(first, 'worktree', 'add', '-q', '-b', `size-priority-first-${i}`, path);
+    }
+    const secondPath = join(fixture.scratch, 'size-priority-second-wt');
+    gitOutput(second, 'worktree', 'add', '-q', '-b', 'size-priority-second', secondPath);
+    await fixture.server.core.accessor
+      .get(IProjectService)
+      .create({ root: first, name: 'size-priority-first', clientKind: 'cli' });
+    const secondWorkspace = await post<{ id: string }>('/workspaces', { root: second, name: 'size-priority-second' });
+    expect(secondWorkspace.code).toBe(0);
+
+    const realNow = Date.now.bind(Date);
+    let offset = 460_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    const realSpawn = HostProcessService.prototype.spawn;
+    const watchedPaths = new Set([...firstPaths, secondPath]);
+    const firstWaveStarted = withResolvers();
+    const waiters: (() => void)[] = [];
+    const startedFirst: string[] = [];
+    const duOrder: string[] = [];
+    let holdFirst = true;
+    const releaseFirst = (): void => {
+      holdFirst = false;
+      for (const wake of waiters.splice(0)) wake();
+    };
+    const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+      this: HostProcessService,
+      command,
+      args,
+      options,
+    ) {
+      if (command !== 'du' || options?.cwd === undefined || !watchedPaths.has(options.cwd)) {
+        return realSpawn.call(this, command, args, options);
+      }
+      duOrder.push(options.cwd);
+      if (!holdFirst || options.cwd === secondPath) return realSpawn.call(this, command, args, options);
+      startedFirst.push(options.cwd);
+      if (startedFirst.length === WORKTREE_SIZE_CONCURRENCY) firstWaveStarted.resolve();
+      await new Promise<void>((resolve) => waiters.push(resolve));
+      return realSpawn.call(this, command, args, options);
+    });
+    onTestFinished(() => {
+      releaseFirst();
+      spawnSpy.mockRestore();
+      clock.mockRestore();
+    });
+    const base = `http://127.0.0.1:${fixture.server.port}`;
+    const listFor = async (clientKind: 'cli' | 'desktop') => {
+      const response = (await (
+        await authedFetch(fixture.server, base, '/api/v1/worktrees?size_status=1', {
+          headers: { 'x-kimi-caller-client-kind': clientKind },
+        })
+      ).json()) as Envelope<{ items: WorktreeWire[] }>;
+      expect(response.code).toBe(0);
+      return response.data.items;
+    };
+
+    await listFor('cli');
+    await firstWaveStarted.promise;
+    const desktopItems = await listFor('desktop');
+    expect(desktopItems.some((item) => item.repo_root === first)).toBe(false);
+    expect(desktopItems.find((item) => item.path === secondPath)?.size_status).toBe('pending');
+
+    releaseFirst();
+    offset = 463_000;
+    await eventually(async () => {
+      const items = await listFor('cli');
+      for (const path of [...firstPaths, secondPath]) {
+        expect(items.find((item) => item.path === path)?.size_status).toBe('ready');
+      }
+    });
+    expect(duOrder).toHaveLength(count + 1);
+    expect(duOrder[WORKTREE_SIZE_CONCURRENCY]).toBe(secondPath);
+  });
+
+  it('evicts unreferenced repository listings after incomplete scans while keeping scanned repos cached', async () => {
+    const kept = await createRepo('churn-incomplete-kept');
+    const churn = await createRepo('churn-incomplete-repo');
+    const bad = join(fixture.scratch, 'churn-incomplete-bad');
+    await mkdir(bad);
+    const keptWorktree = join(fixture.scratch, 'churn-incomplete-kept-wt');
+    const churnWorktree = join(fixture.scratch, 'churn-incomplete-wt');
+    gitOutput(kept, 'worktree', 'add', '-q', '-b', 'churn-incomplete-kept', keptWorktree);
+    gitOutput(churn, 'worktree', 'add', '-q', '-b', 'churn-incomplete', churnWorktree);
+    const keptWorkspace = await post<{ id: string }>('/workspaces', { root: kept, name: 'churn-incomplete-kept' });
+    expect(keptWorkspace.code).toBe(0);
+    const badWorkspace = await post<{ id: string }>('/workspaces', { root: bad, name: 'churn-incomplete-bad' });
+    expect(badWorkspace.code).toBe(0);
+
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      if (resolve(path) === join(bad, '.git')) {
+        throw Object.assign(new Error('offline workspace root'), { code: 'EIO' });
+      }
+      return originalLstat(path);
+    });
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 465_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+      lstatSpy.mockRestore();
+    });
+    const callsFor = (root: string) => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+
+    expect((await listedAt(keptWorktree))?.path).toBe(keptWorktree);
+    expect(callsFor(kept)).toBe(1);
+
+    offset = 466_000;
+    const firstChurn = await post<{ id: string }>('/workspaces', { root: churn, name: 'churn-incomplete-1' });
+    expect(firstChurn.code).toBe(0);
+    expect((await listedAt(churnWorktree))?.path).toBe(churnWorktree);
+    expect(callsFor(churn)).toBe(1);
+    expect(callsFor(kept)).toBe(1);
+
+    offset = 467_000;
+    const deleted = await fixture.request<{ deleted: boolean }>('DELETE', `/workspaces/${firstChurn.data.id}`);
+    expect(deleted.code).toBe(0);
+    expect((await listWorktrees()).items.some((item) => item.repo_root === churn)).toBe(false);
+    expect(callsFor(kept)).toBe(1);
+
+    offset = 468_000;
+    const secondChurn = await post<{ id: string }>('/workspaces', { root: churn, name: 'churn-incomplete-2' });
+    expect(secondChurn.code).toBe(0);
+    expect((await listedAt(churnWorktree))?.path).toBe(churnWorktree);
+    expect(callsFor(churn)).toBe(2);
+    expect(callsFor(kept)).toBe(1);
+  });
 });
 
