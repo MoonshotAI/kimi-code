@@ -96,5 +96,9 @@ test('取消正在准备的回复后，同一会话仍能继续', async ({ kap, 
 
   随后夹具调用 `verifyKapSchemas(kap)`，用 Ajv 按被测服务自己发布的 `/openapi.json` 和 `/asyncapi.json` 校验：用例和不变量检查通过 `kap.rest` 请求到的每个 `/api/` 路由的 JSON 响应，以及 `kap` 的客户端收到的每一帧。响应的路由、方法或 HTTP 状态码没有声明，或者响应体不合声明的 schema，就算违规；帧的 `type` 不是服务端消息、帧不合该消息的 payload，或者帧不是 JSON 对象，也算违规。同一类问题只列一次，附上出现次数和第一个违规值。发布的 schema 由服务端的 zod schema 生成，zod 用 refine 表达的约束（例如 ISO 时间格式）不在检查范围内。[帧与响应的 schema 检查](../src/kap/schemas.ts)
 
-  自己用 `startKap()` 时可以直接调用这两个检查。直接调用 `kap` 夹具函数的测试，要把测试上下文和模型一起传进去：`fixtures.kap({ ...context, model }, run)`。[协议不变量](../src/kap/invariants.ts) · [接线自测](../../../tests/scenarios/verification.test.ts)
+  最后夹具验证模型，再调用 `verifyKapRestart(kap, model)`，检查每个会话在服务重启之后还能接着用。它挑出不变量检查看过、REST 还认识、没有归档、至少有一个回合的会话，先给每个会话各发一条消息，然后重启服务，再给每个会话各发一条。不管用例排了什么剧本，假模型都用一句普通回复答这些消息。重启前的那次请求只当基线、本身不判，所以用例停在撤销这类改写之后的会话，不用为它写声明；重启后的主请求必须用同一个缓存键、模型和协议，并完整延续它。产品恢复会话时把请求重建得和之前不一样，或者换了缓存键，碰过这类会话的每个场景都会失败，不只是自己做了重启的那些。之后再跑一遍不变量检查、验证一次模型。某条消息没有以完成的回合收尾、或者没有主请求，检查失败；几个会话的主请求发给同一个模型、走同一种协议、用同一个缓存键（或者都没有键）时也失败，因为账本分不清它们的对话，这时给每个会话各配一个模型。
+
+  会话没法再接消息的用例（例如用例把 provider 从配置里删了）调用 `kap.skipRestartCheck(理由)`。产品恢复会话时有意改写请求的用例调用 `kap.expectRestartBreak(理由, { at, keepsBefore })`，选项和 `model.expectCacheBreak()` 一样；检查在重启之后才把它声明到模型上，所以它只解释重启之后发出的请求里的断点。两者都必须写理由。声明了断点却没有会话可以恢复，检查失败；重启之后没有请求断开声明的位置，模型验证失败。
+
+  自己用 `startKap()` 时，可以直接依次调用 `verifyKapInvariants(kap)`、`verifyKapSchemas(kap)`、`model.verify()` 和 `verifyKapRestart(kap, model)`。直接调用 `kap` 夹具函数的测试，要把测试上下文和模型一起传进去：`fixtures.kap({ ...context, model }, run)`。[协议不变量](../src/kap/invariants.ts) · [重启检查](../src/kap/restart-check.ts) · [接线自测](../../../tests/scenarios/verification.test.ts)
 - **定位失败时**，先看失败输出里的请求编号、通道、状态和步骤。若模型已响应但客户端卡住，再结合最近的 WebSocket 帧和服务日志判断停在哪个回合。夹具各保留最近 32 条帧与日志摘要，客户端连接后才有帧可看。`scenarioFixtures()` 默认采集服务日志，自定义 logger 或 logLevel 时，夹具会提示其诊断日志不可用。[失败诊断与快照错误示例](../../../tests/scenarios/verification.test.ts)

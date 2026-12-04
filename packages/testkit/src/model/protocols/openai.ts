@@ -159,7 +159,9 @@ function promptPrefix(body: unknown): PromptPrefix {
       ...asArray(record['tools']).map((tool, index) =>
         promptSegment('tools', `tools[${index}] ${stringOf(asRecord(asRecord(tool)['function'])['name'])}`, tool),
       ),
-      ...messages.slice(systemCount).map((message, offset) => promptSegment('messages', labelOf(message, systemCount + offset), message)),
+      ...messages
+        .slice(systemCount)
+        .map((message, offset) => promptSegment('messages', labelOf(message, systemCount + offset), message, asRecord(message)['role'] === 'assistant')),
     ],
   };
 }

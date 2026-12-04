@@ -10,7 +10,7 @@ const CHECK_FILE = 'scripts/checks/cache-check-optouts.mjs';
 const BASELINE_FILE = 'scripts/checks/baselines/cache-check-optouts.json';
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?)$/;
 const TEST_FILE = /(?:^|\/)(?:test|tests|e2e|__tests__)\/|\.(?:test|spec|e2e)\.[cm]?[jt]sx?$/;
-const EXCLUDED_PREFIXES = ['scripts/checks/', 'packages/agent-core-v2/test/harness/'];
+const EXCLUDED_PREFIXES = ['scripts/checks/', 'packages/agent-core-v2/test/harness/', 'packages/testkit/'];
 
 export const OPTOUTS = [
   {
@@ -22,6 +22,16 @@ export const OPTOUTS = [
     call: 'expectResumeBreak',
     what: 'an engine test that expects the resumed agent to break the prompt cache',
     instead: 'declare only a product bug you reproduced and recorded; the declaration fails as soon as the bug is fixed, so the fix removes it',
+  },
+  {
+    call: 'skipRestartCheck',
+    what: 'a KAP test that turns off the check restarting the server after the test and sending every session one more message',
+    instead: 'leave every session able to take one more message when the test ends, for example by keeping the provider it uses in the configuration',
+  },
+  {
+    call: 'expectRestartBreak',
+    what: 'a KAP test that expects the request after the server restart to break the prompt cache',
+    instead: 'declare only a rewrite the product makes on purpose when a session resumes, or a product bug you reproduced and recorded; the model check fails as soon as no request makes the break, so the fix removes it',
   },
 ];
 

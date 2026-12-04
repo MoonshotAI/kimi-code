@@ -9,6 +9,7 @@ import { createTestHome, osHomeEnv, type TestHome } from '#/fixtures/home';
 import { installNetworkGuard, type NetworkGuardOptions } from '#/fixtures/network';
 import { startKap, type KapHarness, type KapLaunchOptions, type KapRunningServer, type StartKapOptions } from '#/kap/harness';
 import { verifyKapInvariants } from '#/kap/invariants';
+import { verifyKapRestart } from '#/kap/restart-check';
 import { verifyKapSchemas } from '#/kap/schemas';
 import { createFakeModel, type FakeModel, type FakeModelOptions } from '#/model/fake-model';
 import { startKimiServices, type KimiServices, type KimiServicesOptions } from '#/services/kimi-services';
@@ -122,6 +123,7 @@ export function kapFixtures<O extends KapLaunchOptions, S extends KapRunningServ
           await verifyKapInvariants(kap);
           await verifyKapSchemas(kap);
           model.verify();
+          await verifyKapRestart(kap, model);
         }
       } finally {
         modelBeforeShutdown = describeModel(model);
@@ -152,13 +154,16 @@ export interface IsolatedTestProcessOptions {
 }
 
 export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {}): void {
-  const root = mkdtempSync(join(realpathSync(tmpdir()), 'testkit-process-'));
+  const systemTemp = tmpdir();
+  const root = mkdtempSync(join(realpathSync(systemTemp), 'testkit-process-'));
+  const temp = mkdtempSync(join(systemTemp, 'tk-'));
   const homeEnv = osHomeEnv(root);
   for (const appData of [homeEnv.APPDATA, homeEnv.LOCALAPPDATA]) mkdirSync(appData, { recursive: true });
-  const restoreEnv = isolateProcessEnv({ keep: options.keep, set: { ...homeEnv, ...options.set } });
+  const tempEnv = { TMPDIR: temp, TMP: temp, TEMP: temp };
+  const restoreEnv = isolateProcessEnv({ keep: options.keep, set: { ...homeEnv, ...tempEnv, ...options.set } });
   afterAll(() => {
     restoreEnv();
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    for (const dir of [temp, root]) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   useNetworkGuard(options.network);
   afterEach(failPassingRetry);
