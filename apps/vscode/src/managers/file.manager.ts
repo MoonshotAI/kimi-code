@@ -65,7 +65,9 @@ export class FileManager {
     const watcher = vscode.workspace.createFileSystemWatcher("**/*");
 
     const refresh = (uri: vscode.Uri) => {
-      void this.onFileChange(uri).catch(this.reportRefreshError);
+      void this.onFileChange(uri).catch((error) =>
+        this.reportRefreshError(error),
+      );
     };
     watcher.onDidChange(refresh);
     watcher.onDidCreate(refresh);
