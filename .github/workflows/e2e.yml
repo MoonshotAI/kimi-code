@@ -19,6 +19,10 @@ on:
         type: number
         default: 100
         description: Move windows whose first frame stalls in rounds above this value
+      headed_after_round:
+        type: number
+        default: 100
+        description: Use visible windows from startup in rounds above this value
 
 permissions:
   actions: read
@@ -85,6 +89,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
           ATTEMPTS: ${{ inputs.attempts }}
           E2E_ISSUE_110_RELOCATE_EARLY: ${{ matrix.round > inputs.early_after_round && '1' || '' }}
+          E2E_HEADED: ${{ matrix.round > inputs.headed_after_round && '1' || '' }}
         run: |
           pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --shard="$SHARD/4" --list --reporter=list > "$RUNNER_TEMP/issue-110-cases.txt"
           awk '/^  \[desktop\] › / { if (count++ < 3) print } END { if (count < 3) exit 1 }' "$RUNNER_TEMP/issue-110-cases.txt" > "$RUNNER_TEMP/issue-110-selected.txt"
