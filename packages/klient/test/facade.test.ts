@@ -65,11 +65,11 @@ describe('facade routing', () => {
     const klient = createKlientFromChannel(channel);
 
     channel.result = { id: 'w1', root: '/x', name: 'n', kind: 'implicit', additionalDirs: [], createdAt: 1, lastOpenedAt: 2 };
-    await klient.global.workspaces.createOrTouch({ root: '/x', name: 'n' });
+    await klient.global.workspaces.resolveImplicit('/x');
     expect(channel.calls[0]).toMatchObject({
       service: 'workspaceService',
-      method: 'createOrTouch',
-      args: ['/x', 'n'],
+      method: 'resolveImplicit',
+      args: ['/x', undefined],
     });
 
     channel.result = undefined;
@@ -837,8 +837,8 @@ describe('event hub', () => {
       blocked: [] as unknown[],
       cancelled: [] as unknown[],
       completed: [] as unknown[],
-      drained: [] as unknown[],
-      idle: [] as unknown[],
+      turnEnded: [] as unknown[],
+      retrying: [] as unknown[],
     };
     const errors: Error[] = [];
     agent.events.onError((error) => {
@@ -851,8 +851,8 @@ describe('event hub', () => {
     agent.events.on('compaction.blocked', (event) => seen.blocked.push(event));
     agent.events.on('compaction.cancelled', (event) => seen.cancelled.push(event));
     agent.events.on('compaction.completed', (event) => seen.completed.push(event));
-    agent.events.on('loop.drained', (event) => seen.drained.push(event));
-    agent.events.on('loop.idle', (event) => seen.idle.push(event));
+    agent.events.on('turn.ended', (event) => seen.turnEnded.push(event));
+    agent.events.on('turn.step.retrying', (event) => seen.retrying.push(event));
 
     expect(channel.subscriptions).toHaveLength(1);
     expect(channel.subscriptions[0]?.scope).toEqual({ sessionId: 's1', agentId: 'main' });
@@ -876,14 +876,28 @@ describe('event hub', () => {
       type: 'compaction.completed',
       result: { summary: 's', compactedCount: 3, tokensBefore: 100, tokensAfter: 40 },
     };
+    const retrying = {
+      type: 'turn.step.retrying',
+      turnId: 1,
+      step: 1,
+      failedAttempt: 1,
+      nextAttempt: 2,
+      maxAttempts: 10,
+      delayMs: 500,
+      errorName: 'rate_limit',
+      errorMessage: 'Try again.',
+      statusCode: 429,
+    };
     channel.emit(0, delta);
     channel.emit(0, progress);
     channel.emit(0, started);
     channel.emit(0, blocked);
     channel.emit(0, cancelled);
     channel.emit(0, completed);
-    channel.emit(0, { type: 'loop.drained', generation: 1, time: 1 });
-    channel.emit(0, { type: 'loop.idle', generation: 2, time: 2 });
+    channel.emit(0, { type: 'turn.ended', turnId: 1, reason: 'completed', time: 1 });
+    channel.emit(0, { type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'background', time: 2 });
+    channel.emit(0, { type: 'turn.ended', turnId: 2, reason: 'completed', continuation: 'none', time: 3 });
+    channel.emit(0, retrying);
     channel.emit(0, { type: 'tool.updated', turnId: 1, toolCallId: 'tc1', taskId: 'task-1', status: 'running', detached: false }); // missing fields
     channel.emit(0, { type: 'unregistered.type', turnId: 1 });
     await tick();
@@ -894,8 +908,12 @@ describe('event hub', () => {
     expect(seen.blocked).toEqual([blocked]);
     expect(seen.cancelled).toEqual([cancelled]);
     expect(seen.completed).toEqual([completed]);
-    expect(seen.drained).toEqual([{ type: 'loop.drained', generation: 1, time: 1 }]);
-    expect(seen.idle).toEqual([{ type: 'loop.idle', generation: 2, time: 2 }]);
+    expect(seen.retrying).toEqual([retrying]);
+    expect(seen.turnEnded).toEqual([
+      { type: 'turn.ended', turnId: 1, reason: 'completed', time: 1 },
+      { type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'background', time: 2 },
+      { type: 'turn.ended', turnId: 2, reason: 'completed', continuation: 'none', time: 3 },
+    ]);
     expect(errors).toHaveLength(1);
     expect(errors[0]).toBeInstanceOf(KlientValidationError);
   });

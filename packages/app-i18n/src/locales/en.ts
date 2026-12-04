@@ -1,4 +1,5 @@
 import common from './en/common';
+import feedback from './en/feedback';
 import app from './en/app';
 import sidebar from './en/sidebar';
 import admin from './en/admin';
@@ -39,10 +40,14 @@ import browser from './en/browser';
 import browserReference from './en/browserReference';
 import serverAuth from './en/serverAuth';
 import remoteControl from './en/remoteControl';
+import worktreeCreate from './en/worktreeCreate';
+import worktreeSession from './en/worktreeSession';
+import worktreeManage from './en/worktreeManage';
 import inspector from './en/inspector';
 
 export default {
   common,
+  feedback,
   app,
   sidebar,
   admin,
@@ -83,5 +88,8 @@ export default {
   browserReference,
   serverAuth,
   remoteControl,
+  worktreeCreate,
+  worktreeSession,
+  worktreeManage,
   inspector,
 };

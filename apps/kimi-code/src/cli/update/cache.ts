@@ -9,7 +9,7 @@ import { emptyUpdateCache, UPDATE_CHANNELS, type UpdateCache } from './types';
 const UpdateCacheSchema = z
   .object({
     source: z.literal('cdn'),
-    channel: z.enum(UPDATE_CHANNELS).default('stable'),
+    channel: z.enum(UPDATE_CHANNELS).default('latest'),
     checkedAt: z.string().min(1).nullable(),
     latest: z.string().min(1).nullable(),
     manifest: z.preprocess((value) => {

@@ -11,6 +11,9 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { IHostProcessService } from '#/os/interface/hostProcess';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentLoopService, type AfterStepContext } from '#/agent/loop/loop';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { EventBusService } from '#/app/event/eventBusService';
+import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import type { ExecutableTool, ExecutableToolContext, ExecutableToolResult, ToolExecution, ToolResult } from '#/tool/toolContract';
@@ -35,7 +38,7 @@ import { stubToolExecutorEvents } from '../toolExecutor/stubs';
 import { executeLegacyTool, type LegacyExecutionResult } from '../toolExecutor/execute';
 import { registerToolResultTruncationServices } from '../toolResultTruncation/stubs';
 import { registerTestAgentWireServices } from '../../wire/stubs';
-import { createTestAgent, execEnvServices, telemetryServices } from '../../harness';
+import { createTestAgent, execEnvServices, permissionRulesServices, telemetryServices } from '../../harness';
 import { createFakeProcessRunner } from '../../tools/fixtures/fake-exec';
 import { stubAgentContext } from '../agentContext/stubs';
 
@@ -44,12 +47,6 @@ const ZERO_USAGE = emptyUsage();
 
 let disposables: DisposableStore;
 let telemetryEvents: TelemetryRecord[];
-
-const noopEventBus: IEventBus = {
-  _serviceBrand: undefined,
-  publish: () => {},
-  subscribe: () => ({ dispose: () => {} }),
-};
 
 beforeEach(() => {
   disposables = new DisposableStore();
@@ -64,6 +61,8 @@ interface Harness {
   readonly executor: IAgentToolExecutorService;
   readonly registry: IAgentToolRegistryService;
   readonly steps: AfterStepContext[];
+  readonly bus: EventBusService;
+  readonly agent: AgentContext;
 }
 
 function createHarness(
@@ -72,11 +71,14 @@ function createHarness(
 ): Harness {
   const loop = stubLoopWithHooks();
   const steps: AfterStepContext[] = [];
+  const agent = stubAgentContext('main', 0);
+  const bus = disposables.add(new EventBusService());
+  bus.activateAgent(agent);
   const ix = createServices(disposables, {
     additionalServices: (reg) => {
       registerTestAgentWireServices(reg, 'wire/tool-dedupe');
       reg.defineInstance(ITelemetryService, telemetry);
-      reg.defineInstance(IEventBus, noopEventBus);
+      reg.defineInstance(IEventBus, bus);
       const homedir = '/tmp/tool-dedupe-homedir';
       reg.defineInstance(ISessionContext, {
         _serviceBrand: undefined,
@@ -91,7 +93,7 @@ function createHarness(
       reg.defineInstance(IAgentScopeContext, {
         _serviceBrand: undefined,
         agentId: 'main',
-        agentContext: stubAgentContext('main', 0),
+        agentContext: agent,
         scope: (sub?: string): string => (sub ? `agents/main/${sub}` : 'agents/main'),
       } satisfies IAgentScopeContext);
       reg.defineInstance(IBootstrapService, stubBootstrap(homedir, options.env));
@@ -109,7 +111,7 @@ function createHarness(
   ix.get(IAgentToolDedupeService);
   const executor = ix.get(IAgentToolExecutorService);
   const registry = ix.get(IAgentToolRegistryService);
-  return { ix, loop, executor, registry, steps };
+  return { ix, loop, executor, registry, steps, bus, agent };
 }
 
 function okResult(text: string): ToolDedupeResult {
@@ -614,6 +616,67 @@ describe('AgentToolDedupeService', () => {
       expect(telemetryEvents.filter((e) => e.event === 'tool_call_turn_repeat')).toHaveLength(0);
     });
 
+    it('clears turn repeat records on core turn.ended for an active turn', async () => {
+      const h = createHarness();
+      h.registry.register(new EchoTool('Read'));
+      h.bus.publish(
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 7, step: 1, stepId: 's1' } }),
+        h.agent,
+      );
+
+      await runStep(h, 7, 1, [toolCall('c1', 'Read', { path: '/a' })]);
+      await runStep(h, 7, 2, [toolCall('c2', 'Read', { path: '/b' })]);
+      telemetryEvents.length = 0;
+
+      await runStep(h, 7, 3, [toolCall('c3', 'Read', { path: '/a' })]);
+      expect(telemetryEvents.filter((e) => e.event === 'tool_call_turn_repeat')).toHaveLength(1);
+      telemetryEvents.length = 0;
+
+      h.bus.publish(
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 7, outcome: { type: 'done' } } }),
+        h.agent,
+      );
+      await runStep(h, 7, 4, [toolCall('c4', 'Read', { path: '/b' })]);
+
+      expect(telemetryEvents.filter((e) => e.event === 'tool_call_turn_repeat')).toHaveLength(0);
+    });
+
+    it('keeps turn repeat records when gate-blocked or unannounced-cancelled turns end', async () => {
+      const h = createHarness();
+      h.registry.register(new EchoTool('Read'));
+      h.bus.publish(
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 7, step: 1, stepId: 's1' } }),
+        h.agent,
+      );
+
+      await runStep(h, 7, 1, [toolCall('c1', 'Read', { path: '/a' })]);
+      await runStep(h, 7, 2, [toolCall('c2', 'Read', { path: '/b' })]);
+      telemetryEvents.length = 0;
+
+      h.bus.publish(
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 8, trigger: 'normal' } }),
+        h.agent,
+      );
+      h.bus.publish(
+        new CoreLoopEvent({
+          agentId: 'main',
+          event: {
+            type: 'turn.ended',
+            turnId: 8,
+            outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } },
+          },
+        }),
+        h.agent,
+      );
+      h.bus.publish(
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 9, outcome: { type: 'aborted' } } }),
+        h.agent,
+      );
+      await runStep(h, 7, 3, [toolCall('c3', 'Read', { path: '/a' })]);
+
+      expect(telemetryEvents.filter((e) => e.event === 'tool_call_turn_repeat')).toHaveLength(1);
+    });
+
     it('merges the request trace id into dedupe and repeat telemetry', async () => {
       const h = createHarness();
       h.registry.register(new EchoTool('Read'));
@@ -825,12 +888,22 @@ describe('AgentToolDedupeService', () => {
   });
 
   describe('turn-level repeat breaker for rejected calls', () => {
-    function invalidBashCallWithId(id: string): ToolCall {
-      return { type: 'function', id, name: 'Bash', arguments: JSON.stringify({ timeout: 60 }) };
+    function rejectedBashCallWithId(id: string): ToolCall {
+      return {
+        type: 'function',
+        id,
+        name: 'Bash',
+        arguments: JSON.stringify({ command: "printf 'should-not-run'", timeout: 60 }),
+      };
     }
 
-    function malformedBashCallWithId(id: string, variant: number): ToolCall {
-      return { type: 'function', id, name: 'Bash', arguments: `{"command_${String(variant)}: "ls"` };
+    function varyingBashCallWithId(id: string, variant: number): ToolCall {
+      return {
+        type: 'function',
+        id,
+        name: 'Bash',
+        arguments: JSON.stringify({ command: `printf 'variant-${String(variant)}'`, timeout: 60 }),
+      };
     }
 
     function rejectedBashAgent(
@@ -843,6 +916,7 @@ describe('AgentToolDedupeService', () => {
       const exec = vi.fn<IHostProcessService['spawn']>().mockRejectedValue(new Error('Bash should not execute'));
       const ctx = createTestAgent(
         telemetryServices(recordingTelemetry(records)),
+        permissionRulesServices([{ decision: 'deny', scope: 'user', pattern: 'Bash' }]),
         execEnvServices({ processRunner: createFakeProcessRunner({ spawn: exec as unknown as IHostProcessService['spawn'] }) }),
         { initialConfig: { providers: {}, loopControl: { maxStepsPerTurn } } },
       );
@@ -856,7 +930,7 @@ describe('AgentToolDedupeService', () => {
       const { ctx, exec } = rejectedBashAgent(records);
 
       for (let i = 0; i < 12; i += 1) {
-        ctx.mockNextResponse(invalidBashCallWithId(`call_bad_${String(i)}`));
+        ctx.mockNextResponse(rejectedBashCallWithId(`call_bad_${String(i)}`));
       }
       ctx.mockNextResponse({ type: 'text', text: 'Handoff: the bash call keeps failing validation.' });
 
@@ -884,9 +958,8 @@ describe('AgentToolDedupeService', () => {
       const { ctx, exec } = rejectedBashAgent(records, 12);
 
       for (let i = 0; i < 12; i += 1) {
-        ctx.mockNextResponse(invalidBashCallWithId(`call_bad_${String(i)}`));
+        ctx.mockNextResponse(rejectedBashCallWithId(`call_bad_${String(i)}`));
       }
-      ctx.mockNextResponse({ type: 'text', text: 'must never be generated' });
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Repeat the bad call' }], promptId: 'repeat-breaker' });
       const turn = await ctx.get(IAgentLoopService).promptHandle('repeat-breaker')!.launched;
@@ -905,9 +978,8 @@ describe('AgentToolDedupeService', () => {
       const { ctx, exec } = rejectedBashAgent(records);
 
       for (let i = 0; i < 13; i += 1) {
-        ctx.mockNextResponse(invalidBashCallWithId(`call_bad_${String(i)}`));
+        ctx.mockNextResponse(rejectedBashCallWithId(`call_bad_${String(i)}`));
       }
-      ctx.mockNextResponse({ type: 'text', text: 'must never be generated' });
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Repeat the bad call' }], promptId: 'repeat-breaker' });
       const turn = await ctx.get(IAgentLoopService).promptHandle('repeat-breaker')!.launched;
@@ -926,12 +998,12 @@ describe('AgentToolDedupeService', () => {
       });
     });
 
-    it('does not force-stop when the malformed argument text keeps changing', async () => {
+    it('does not force-stop when the rejected argument text keeps changing', async () => {
       const records: TelemetryRecord[] = [];
       const { ctx, exec } = rejectedBashAgent(records);
 
       for (let i = 0; i < 12; i += 1) {
-        ctx.mockNextResponse(malformedBashCallWithId(`call_mal_${String(i)}`, i));
+        ctx.mockNextResponse(varyingBashCallWithId(`call_mal_${String(i)}`, i));
       }
       ctx.mockNextResponse({ type: 'text', text: 'recovered' });
 

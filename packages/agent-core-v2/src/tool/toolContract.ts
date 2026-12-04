@@ -1,5 +1,5 @@
 import type { ContentPart, SystemMessage, ToolDescription as Tool, UserMessage } from '@moonshot-ai/core/llm/message';
-import type { LLMRequestTrace } from '#/llm-adapter/contract/request-trace';
+import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
 export type ExecutableToolOutput = string | ContentPart[];
@@ -123,8 +123,11 @@ export function toolDefinitionSchemaSignature(
   return JSON.stringify([tool.name, tool.description, canonicalToolValue(parameters)]);
 }
 
-export function toolDefinitionVersionSignature(tool: ToolInfo): string {
-  return JSON.stringify([toolDefinitionSchemaSignature(tool), tool.source, tool.disclosure]);
+export function toolDefinitionParametersSignature(
+  tool: Pick<ToolDefinition, 'parameters'>,
+): string {
+  const parameters = tool.parameters ?? { type: 'object', properties: {} };
+  return JSON.stringify(canonicalToolValue(parameters));
 }
 
 export interface AgentTool<Input = unknown> extends ExecutableTool<Input> {

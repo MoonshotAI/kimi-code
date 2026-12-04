@@ -23,7 +23,6 @@ import {
 import { IAgentTowerService, TOWER_WORKER_PROFILE } from '#/features/tower/tower';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
 import { IConfigService } from '#/app/config/config';
-import { IModelCatalog } from '#/llm-adapter/model/catalog';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import {
   type ExecutableToolContext,
@@ -34,12 +33,9 @@ import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/
 import { subagentLabels } from '#/session/agentLifecycle/subagentMetadata';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import {
-  buildSubagentPoolModelDescriptions,
   resolveSubagentBinding,
-  resolveSubagentModelPool,
   resolveSubagentThinking,
   resolveSubagentTimeoutMs,
-  stripSubagentModelParameter,
   wrapSubagentModelError,
 } from '#/session/subagent/configSection';
 import { emitAgentRunSpawned, mirrorAgentRun } from '#/session/subagent/mirrorAgentRun';
@@ -50,11 +46,11 @@ import type { SubagentHandle } from '#/agent/tools/agent/agentTool';
 import { newTowerStore, TOWER_MAIN_AGENT_ONLY, TOWER_MODE_USER_ENABLED_ONLY } from '../support';
 import { ITowerSpawnTool, TowerSpawnToolInputSchema, type TowerSpawnToolInput } from './spawn';
 import DESCRIPTION from './spawn.md?raw';
+import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 type SubagentBinding = ReturnType<typeof resolveSubagentBinding>;
 
 const TOWER_SPAWN_PARAMETERS = toInputJsonSchema(TowerSpawnToolInputSchema);
-const TOWER_SPAWN_PARAMETERS_NO_MODEL = stripSubagentModelParameter(TOWER_SPAWN_PARAMETERS);
 const REVIEW_REQUEST_SCAN_LIMIT = 50;
 const REVIEW_HISTORY_ROUNDS = 5;
 const REVIEW_EXCERPT_MAX_CHARS = 8000;
@@ -95,14 +91,11 @@ export class TowerSpawnTool implements ITowerSpawnTool {
   readonly name = 'TowerSpawn' as const;
 
   get description(): string {
-    const modelLines = buildSubagentPoolModelDescriptions(this.config);
-    return modelLines === undefined ? DESCRIPTION : `${DESCRIPTION}\n\n${modelLines}`;
+    return DESCRIPTION;
   }
 
   get parameters(): Record<string, unknown> {
-    return resolveSubagentModelPool(this.config) === undefined
-      ? TOWER_SPAWN_PARAMETERS_NO_MODEL
-      : TOWER_SPAWN_PARAMETERS;
+    return TOWER_SPAWN_PARAMETERS;
   }
 
   private readonly callerAgentId: string;
@@ -116,7 +109,7 @@ export class TowerSpawnTool implements ITowerSpawnTool {
     @ISessionSubagentService private readonly subagents: ISessionSubagentService,
     @IAgentLoopService private readonly profile: IAgentLoopService,
     @IConfigService private readonly config: IConfigService,
-    @IModelCatalog private readonly modelCatalog: IModelCatalog,
+    @IProviderCatalogService private readonly modelCatalog: IProviderCatalogService,
   ) {
     this.callerAgentId = scopeContext.agentId;
   }

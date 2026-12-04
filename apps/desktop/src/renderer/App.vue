@@ -27,15 +27,18 @@ import { SessionAdminView, useSessionAdminBatch } from '@moonshot-ai/app-compone
 import { SelectionActionBubble } from '@moonshot-ai/app-components';
 import { MediaLightbox } from '@moonshot-ai/app-components';
 import { FileContextMenuHost } from '@moonshot-ai/app-components';
-import { ModelPicker } from '@moonshot-ai/app-components';
 import { ModelSwitchConfirmDialog } from '@moonshot-ai/app-components';
 import LoginDialog from './components/dialogs/LoginDialog.vue';
+import GlobalFeedbackDialog from './components/feedback/GlobalFeedbackDialog.vue';
+import { DesktopFeedbackKey, useDesktopFeedback, type GlobalFeedbackTarget } from './composables/useDesktopFeedback';
 import ScreenshotGuidanceDialog from './components/dialogs/ScreenshotGuidanceDialog.vue';
 import ForcedUpgradeDialog from './components/ForcedUpgradeDialog.vue';
+import BusinessMembershipRevokedDialog from './components/BusinessMembershipRevokedDialog.vue';
 import { ErrorBoundary } from '@moonshot-ai/app-components';
 import SettingsDialog from './components/settings/SettingsDialog.vue';
+import UpdateDialog from './components/UpdateDialog.vue';
 import { AddWorkspaceDialog, WorkspaceEditDialog } from '@moonshot-ai/app-components';
-import { ConfirmDialogHost, PastedTextDialog, openPastedTextDialog, usePastedTextStats } from '@moonshot-ai/app-components';
+import { ConfirmDialogHost, PastedTextDialog, WorktreeManageDialogHost, openPastedTextDialog, usePastedTextStats } from '@moonshot-ai/app-components';
 import BrowserOverlayConfirmHost from './components/browser-overlay/BrowserOverlayConfirmHost.vue';
 import { StatusPanel } from '@moonshot-ai/app-components';
 import { MobileTopBar } from '@moonshot-ai/app-components';
@@ -43,12 +46,12 @@ import MobileSwitcherSheet from './components/mobile/MobileSwitcherSheet.vue';
 import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from '@moonshot-ai/app-components';
-import { useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from '@moonshot-ai/app-client/client';
-import { sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, hostsStore } from '@moonshot-ai/app-client/stores';
+import { getDeviceApi, useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from '@moonshot-ai/app-client/client';
+import { sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore } from '@moonshot-ai/app-client/stores';
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
-import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
+import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { getKimiWebApi } from './api';
-import { useConfirmDialog, useSelectionQuoteBubble } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, useSelectionQuoteBubble, useUpdateStatus } from '@moonshot-ai/app-client/composables';
 import { runComposerMenuEdit } from '@moonshot-ai/app-composer/runtime';
 import { startMentionTooltip } from '@moonshot-ai/app-composer/transcript';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
@@ -62,7 +65,7 @@ import { usePanelTabs } from '@moonshot-ai/app-client/composables';
 import { panelApiKey, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type TermTabPayload, type TurnDiffTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from '@moonshot-ai/app-client/panel';
 import { panelLauncherItems } from './lib/panelLauncher';
 import { useIsMobile } from '@moonshot-ai/app-client/composables';
-import { createAppViewportVarsWriter, installImeCompositionLatch, openFileAttachment, restoreSendDraftAtOrigin } from '@moonshot-ai/app-client/lib';
+import { createAppViewportVarsWriter, openFileAttachment, restoreSendDraftAtOrigin } from '@moonshot-ai/app-client/lib';
 import type { FilePreviewRequest, SwarmMember } from '@moonshot-ai/app-core/client';
 import { collectTurnAttachmentImages } from '@moonshot-ai/app-core/client';
 import ServerAuthDialog from './components/ServerAuthDialog.vue';
@@ -74,9 +77,9 @@ import { effectiveThinkingLevel } from '@moonshot-ai/app-core/lib';
 import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from '@moonshot-ai/app-core/lib';
 import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
-import { useContextInspector } from '@moonshot-ai/app-core';
+import { useContextInspector, useSessionMentions } from '@moonshot-ai/app-core/composables';
 import { sessionDisplayStatus, type SessionDisplayStatus } from '@moonshot-ai/app-core/lib';
-import { Icon, IconButton, StatusDot } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, installImeCompositionLatch, StatusDot } from '@moonshot-ai/app-ui';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
 import CustomTitleBar from './components/window/CustomTitleBar.vue';
 import TerminalDropZone from './components/terminal/TerminalDropZone.vue';
@@ -84,7 +87,9 @@ import TerminalPanel from './components/terminal/TerminalPanel.vue';
 import TerminalResizeHandle from './components/terminal/TerminalResizeHandle.vue';
 import { selectContentsOf } from '@moonshot-ai/app-core/lib';
 import { useFullscreen } from './composables/useFullscreen';
+import { usePanelExpandedEscape } from './composables/usePanelExpandedEscape';
 import { useNativeTerminal, nativeTerminalDraftKey } from './composables/useNativeTerminal';
+import { selectAllTerminalIn } from './composables/terminalInstances';
 import { runWhenInitialized, useTrayAttention } from './composables/useTrayAttention';
 import { useJumpList } from './composables/useJumpList';
 import { useVibrancy } from './composables/useVibrancy';
@@ -102,7 +107,7 @@ import { canUseBrowserOverlayDialog } from './lib/browserOverlayDialog';
 import { matchShortcutAction, shortcutTooltip, terminalPassesChordToPty } from './composables/useShortcuts';
 import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
 import type { ShortcutActionId } from '../shared/action-ids';
-import { useAppDialogs, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
+import { useAppDialogs, useContextSwitchFrame, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
 import { useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
 import { shortcutActionById } from './lib/keymap';
 import {
@@ -138,7 +143,9 @@ let offAuthRequired: (() => void) | null = null;
 
 useMenuDragRegions();
 const client = useKimiWebClient();
+const updateTracker = useUpdateStatus();
 const desktopBridge = hasDesktopBridge();
+const { sessionMentions } = useSessionMentions();
 const sessionViews = sessionViewsStore();
 provide(ComposerNativeMenuHostKey, { register: registerBrowserOverlayMenu });
 const browserAnnotationHost = createBrowserAnnotationHost({
@@ -202,14 +209,15 @@ provide(FetchTurnFileContentKey, turnFileContentFetcher(() => client.activeSessi
 provide(SubagentEffortKey, (effort: string | undefined): string | undefined =>
   subagentEffortSuffix(effort),
 );
-const { confirm, isConfirmOpen, settle: settleConfirm, busy: confirmBusy } = useConfirmDialog();
+const { confirm, confirmWithCheckbox, isConfirmOpen, settle: settleConfirm, busy: confirmBusy } = useConfirmDialog();
 
 const workspaces = workspacesStore();
 const { visibleWorkspace, activeWorkspaceId } = storeToRefs(workspaces);
 const { mobileWorkspaceGroups, pinnedSessions, attentionBySession, attentionByWorkspace } =
   storeToRefs(sessionViews);
-const { models, activeModels, starredModelIds, defaultModel } = storeToRefs(modelsStore());
+const { models, activeModels } = storeToRefs(modelsStore());
 const { pending: modelSwitchConfirmPending } = storeToRefs(modelSwitchConfirmStore());
+const { pending: effortSwitchConfirmPending } = storeToRefs(effortSwitchStore());
 const { notifyEnabled, notifySound, notifyPermission } = storeToRefs(notificationsStore());
 const { setNotifyEnabled, setNotifySound } = notificationsStore();
 const { signedIn, managedProviderStatus, managedUserInfo } = storeToRefs(authStore());
@@ -245,7 +253,6 @@ const {
   toggleGoalMode,
   toggleSwarmMode,
   setPermission,
-  toggleStarModel,
   renameSession,
   regenerateSessionTitle,
   archiveSessionWithToast,
@@ -272,9 +279,7 @@ const terminalEverOpened = ref(terminalOpen.value);
 watch(terminalOpen, (isOpen) => {
   if (isOpen) terminalEverOpened.value = true;
 });
-const terminalCwd = computed(
-  () => client.visibleWorkspace.value?.root ?? client.status.value.cwd ?? null,
-);
+const terminalCwd = computed(() => workspaces.activePanelRoot);
 function terminalBucketKey(sessionId: string, workspaceId: string | null): string {
   return sessionId === '' ? nativeTerminalDraftKey(workspaceId) : sessionId;
 }
@@ -303,6 +308,8 @@ useJumpList(client, (payload) => {
     if (payload.action === 'new-chat') {
       setSessionIntent('jump_list');
       handleCreateSession();
+    } else if (payload.action === 'open-session') {
+      void client.openSessionLink(payload.sessionId, 'deep_link');
     } else {
       void openWorkspaceByRoot(payload.root, payload.newChat);
     }
@@ -374,6 +381,10 @@ onMounted(() => {
   offMenuAction =
     (window as { kimiDesktop?: { onMenuAction?: (cb: (id: string) => void) => () => void } })
       .kimiDesktop?.onMenuAction?.((menuId) => {
+      if (menuId === 'open-update-dialog') {
+        updateTracker.openDialog();
+        return;
+      }
       if (menuId === 'close-panel-tab') {
         if (anyOverlayOpen.value) return;
         if (panel.panelVisible.value && panel.activeTabId.value) {
@@ -403,6 +414,21 @@ onMounted(() => {
       }
       if (menuId === 'retry-connection') {
         track('action_invoked', { action: 'retry-connection', source: 'menu' });
+        return;
+      }
+      if (menuId === 'open-feedback') {
+        if (cancelPendingFeedbackMenu !== null) return;
+        const openFromMenu = (): void => {
+          cancelPendingFeedbackMenu = null;
+          if (anyOverlayOpen.value) return;
+          track('action_invoked', { action: 'open-feedback', source: 'menu' });
+          openGlobalFeedback('menu');
+        };
+        if (initialized.value) {
+          openFromMenu();
+        } else {
+          cancelPendingFeedbackMenu = runWhenInitialized(initialized, openFromMenu);
+        }
         return;
       }
       const actionId = MENU_ACTION_TO_SHORTCUT[menuId];
@@ -445,6 +471,10 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onShortcutKeydown);
+  if (cancelPendingFeedbackMenu !== null) {
+    cancelPendingFeedbackMenu();
+    cancelPendingFeedbackMenu = null;
+  }
   if (offMenuAction !== null) {
     offMenuAction();
     offMenuAction = null;
@@ -478,6 +508,7 @@ onUnmounted(() => {
 });
 
 let offMenuAction: (() => void) | null = null;
+let cancelPendingFeedbackMenu: (() => void) | null = null;
 let offBrowserAutomationUiRequest: (() => void) | null = null;
 let offScreenshotHotkey: (() => void) | null = null;
 let offScreenshotHotkeyResult: (() => void) | null = null;
@@ -492,6 +523,7 @@ const MENU_ACTION_TO_SHORTCUT: Record<string, AppActionId> = {
 };
 
 const sidebarRef = ref<InstanceType<typeof Sidebar> | null>(null);
+const settingsDialogRef = ref<InstanceType<typeof SettingsDialog> | null>(null);
 
 const OPEN_IN_FILE_EXCLUDED_IDS: ReadonlySet<string> = new Set([
   'terminal',
@@ -515,7 +547,7 @@ const openInService: OpenInService = {
 provide(OpenInServiceKey, openInService);
 
 async function openWorkspaceInDefaultApp(): Promise<void> {
-  const root = client.visibleWorkspace.value?.root ?? client.status.value.cwd;
+  const root = workspaces.activePanelRoot;
   if (!root) return;
   const apps = await openInService.catalog();
   const target = resolveOpenInTarget(
@@ -538,8 +570,12 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
     case 'openSettings':
       if (isMobile.value) {
         showMobileSettings.value = !showMobileSettings.value;
+      } else if (showSettings.value) {
+        void Promise.resolve(settingsDialogRef.value?.confirmDiscard()).then((discard) => {
+          if (discard) showSettings.value = false;
+        });
       } else {
-        showSettings.value = !showSettings.value;
+        showSettings.value = true;
       }
       break;
     case 'toggleSidebar':
@@ -646,6 +682,9 @@ function hideWindowFromShortcut(): void {
 
 function selectAllFromMenu(): void {
   const active = document.activeElement;
+  if (active instanceof Element && active.closest('.terminal-host') !== null && selectAllTerminalIn(active)) {
+    return;
+  }
   if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
     active.select();
     return;
@@ -701,7 +740,7 @@ function onShortcutKeydown(e: KeyboardEvent): void {
 }
 
 const filePreview = useFilePreview({
-  client,
+  client: { ...client, getFsHome: () => client.getFsHome(client.visibleWorkspace.value?.hostId) },
   t: (key, params) => (params === undefined ? t(key) : t(key, params)),
 });
 
@@ -717,6 +756,8 @@ const {
   sidebarOccupiedWidth,
   toggleSidebarCollapse,
 } = useSidebarLayout({ previewOpen: () => panel.panelVisible.value });
+
+const panelContextSwitching = useContextSwitchFrame(() => client.activeSessionId.value ?? client.activeWorkspaceId.value);
 
 const browserPersistenceBridge = getNativeBrowserBridge();
 const panel = usePanelTabs({
@@ -1168,6 +1209,7 @@ provide(panelApiKey, {
     closeDockWorkPanel();
     panel.openCompactionPanel(target);
   },
+  isCompactionOpen: (turnId) => panel.isCompactionPanelOpen(turnId),
   openDiff: () => {
     closeDockWorkPanel();
     panel.openDiffDetail();
@@ -1356,7 +1398,6 @@ const {
   showOnboarding,
   showMobileSwitcher,
   showMobileSettings,
-  showModelPicker,
   showLogin,
   showAddWorkspace,
   showStatusPanel,
@@ -1366,9 +1407,6 @@ const {
   settingsInitialTab,
   mobileSettingsInitialTab,
   settingsHighlightKey,
-  modelPickerTargetSid,
-  modelsLoading,
-  modelsUnavailable,
   configSaving,
   addWorkspaceError,
   pendingWorkspaceSubmit,
@@ -1402,10 +1440,12 @@ const {
     track('workspace_added', { workspace_count: client.workspacesView.value.length });
     terminalStore.destroySession(terminalBucketKey('', null));
   },
+  openQuickModelMenu: (targetSid?: string) => conversationPaneRef.value?.openModelMenu(targetSid),
 });
 
 const offQuitConfirm = useQuitConfirm({
   confirm,
+  confirmWithCheckbox,
   cancelCurrent: () => settleConfirm(false),
   isBusy: () => confirmBusy.value,
   isOverlayOpen: () => interruptiveOverlayOpen.value,
@@ -1438,9 +1478,63 @@ type SubmitPayload = {
   forceQueue?: boolean;
 };
 const forcedUpgradeVisible = ref(false);
+const globalFeedbackTarget = ref<GlobalFeedbackTarget | null>(null);
+function feedbackSessionHost(sessionId: string): string | undefined {
+  const session = sessionsStore().sessions.find(entry => entry.id === sessionId);
+  if (session !== undefined) return session.hostId;
+  return sessionId === activeSessionId.value ? client.visibleWorkspace.value?.hostId : undefined;
+}
+
+function supportsSessionFeedback(sessionId: string | null | undefined): boolean {
+  if (!sessionId) return false;
+  return hostsStore().supportsFeedback(feedbackSessionHost(sessionId));
+}
+
+const supportsReplyFeedback = computed(() => supportsSessionFeedback(activeSessionId.value));
+const supportsSessionUpload = computed(() => supportsSessionFeedback(globalFeedbackTarget.value?.sessionId));
+
+const desktopFeedback = useDesktopFeedback({
+  signedIn: () => signedIn.value,
+  accountId: () => managedUserInfo.value?.userId,
+  openLogin,
+  sessionHost: feedbackSessionHost,
+  hostAccounts: () => hostsStore().accounts,
+  hostUserId: async (hostId) => {
+    const account = await getDeviceApi(hostId).getUserInfo();
+    return account.kind === 'ok' ? account.userInfo.userId : undefined;
+  },
+  openHostLogin: (hostId) => hostsStore().openLogin(hostId),
+});
+provide(DesktopFeedbackKey, desktopFeedback);
+watch(desktopFeedback.accountEpoch, () => { globalFeedbackTarget.value = null; }, { flush: 'sync' });
+
+function openGlobalFeedback(source: GlobalFeedbackTarget['source']): void {
+  if (globalFeedbackTarget.value !== null) return;
+  if (!desktopFeedback.requireLogin()) {
+    track('global_feedback_dialog', { action: 'blocked', source, host_kind: 'none' });
+    return;
+  }
+  desktopFeedback.closePopover(undefined, 'opened_dialog');
+  const hasConversation = mainView.value === 'chat' && client.turns.value.some((turn) => turn.role === 'user');
+  globalFeedbackTarget.value = {
+    source,
+    sessionId: hasConversation ? activeSessionId.value ?? undefined : undefined,
+  };
+}
+
 const anyOverlayOpen = computed<boolean>(
-  () => interruptiveOverlayOpen.value || isConfirmOpen.value || forcedUpgradeVisible.value,
+  () => interruptiveOverlayOpen.value || isConfirmOpen.value || forcedUpgradeVisible.value || globalFeedbackTarget.value !== null,
 );
+usePanelExpandedEscape({
+  isMobile,
+  anyOverlayOpen,
+  composerPopupOpen: () => conversationPaneRef.value?.composerPopupOpen() === true,
+  panel,
+});
+watch([activeSessionId, mainView, signedIn, anyOverlayOpen], () => {
+  if (!signedIn.value) return;
+  desktopFeedback.closePopover(undefined, anyOverlayOpen.value ? 'opened_dialog' : mainView.value !== 'chat' ? 'left_chat' : 'switched_session');
+});
 const selectionContextMenuBridge = (window as { kimiDesktop?: { showSelectionContextMenu?: (selectionText: string) => void } }).kimiDesktop;
 if (selectionContextMenuBridge?.showSelectionContextMenu !== undefined) {
   provide(SelectionContextMenuKey, (selectionText) => selectionContextMenuBridge.showSelectionContextMenu?.(selectionText));
@@ -1461,7 +1555,7 @@ const browserConfirmUsesNativeSurface = computed(
     panel.panelVisible.value &&
     panel.activeTab.value?.type === 'browser',
 );
-const browserOccluded = computed(() => interruptiveOverlayOpen.value);
+const browserOccluded = computed(() => interruptiveOverlayOpen.value || globalFeedbackTarget.value !== null);
 
 
 async function confirmLogout(): Promise<void> {
@@ -1492,6 +1586,10 @@ async function openBrowserUrlFromSettings(url: string): Promise<void> {
 }
 
 provide(OpenFileLinkKey, (target, open) => openFileOrLocalHtml(target, localHtmlOpener, client.status.value.cwd, open));
+const openSessionFromMention = (sessionId: string): void => {
+  void client.openSessionLink(sessionId, 'mention');
+};
+provide(OpenSessionLinkKey, () => (sessionMentions.value ? openSessionFromMention : undefined));
 provide(OpenLocalHtmlFileKey, localHtmlLinkHandler(localHtmlOpener, (target) => panel.openFilePreview(target), closeDockWorkPanel));
 provide(OpenHtmlFileInPanelKey, () => {
   if (!canOpenBrowserTab.value) return undefined;
@@ -1511,20 +1609,6 @@ provide(OpenSidebarBrowserUrlKey, () => {
     void panelTabsRef.value?.openBrowserUrl(url);
   };
 });
-
-async function handleSelectModel(modelId: string): Promise<void> {
-  showModelPicker.value = false;
-  const targetSid = modelPickerTargetSid.value;
-  modelPickerTargetSid.value = undefined;
-  if (targetSid !== undefined && targetSid !== (client.activeSessionId.value ?? undefined)) {
-    const switched = await client.setSessionModel(targetSid, modelId);
-    if (switched && modelId !== defaultModel.value) {
-      void client.updateConfig({ defaultModel: modelId });
-    }
-    return;
-  }
-  await client.selectModel(modelId);
-}
 
 function onAttachmentOpen(target: { url: string; fileId?: string; name: string; mediaType?: string; kind?: string; sessionId?: string }): void {
   if (target.kind === 'image' || target.kind === 'video') {
@@ -1605,6 +1689,10 @@ async function handleGetOAuthRegion() {
 }
 
 const hostLoginId = computed(() => hostsStore().loginHostId);
+function finishHostLogin(hostId: string): void {
+  desktopFeedback.clearHostAccount(hostId);
+  hostsStore().finishLogin();
+}
 const hostLoginTitle = computed(() => {
   const hostId = hostLoginId.value;
   return hostId === null ? undefined : t('login.hostTitle', { name: hostsStore().hostLabel(hostId, t) });
@@ -1632,6 +1720,19 @@ async function handleEditMessage(payload: {
 
 async function handleInterrupt(): Promise<void> {
   await client.abortCurrentPrompt();
+}
+
+async function handleContinue(): Promise<void> {
+  const gateSid = client.activeSessionId.value;
+  if (!gateSid) return;
+  const verdict = await client.ensureChatReady();
+  if (verdict !== 'ok') {
+    if (verdict !== 'server-auth-required') await actOnGateVerdict(verdict);
+    return;
+  }
+  if (client.activeSessionId.value !== gateSid) return;
+  ++sendGeneration;
+  await client.continueSession(gateSid);
 }
 
 const pendingQuoteInserts = ref<Array<{ quote: string; comment?: string; source?: string; sessionId: string | undefined }>>([]);
@@ -1811,21 +1912,22 @@ watch([client.sendFailureVerdict, isConfirmOpen], ([payload, confirmOpen]) => {
   void actOnGateVerdict(payload.verdict, undefined, payload.sessionId);
 });
 
-async function passAuthGate(text: string, attachments: PromptAttachment[], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot): Promise<boolean> {
+async function passAuthGate(text: string, attachments: PromptAttachment[], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot, preserveDraft = false): Promise<boolean> {
   const originSid = client.activeSessionId.value ?? undefined;
   const verdict = await client.ensureChatReady();
   if (verdict === 'ok') return true;
   if (verdict === 'server-auth-required') {
-    restoreDraftAtOrigin(originSid, text, attachments, restoreText, restoreEntries, snapshot);
+    if (!preserveDraft) restoreDraftAtOrigin(originSid, text, attachments, restoreText, restoreEntries, snapshot);
     return false;
   }
-  await actOnGateVerdict(verdict, () =>
-    restoreDraftAtOrigin(originSid, text, attachments, restoreText, restoreEntries, snapshot),
+  await actOnGateVerdict(
+    verdict,
+    preserveDraft ? undefined : () => restoreDraftAtOrigin(originSid, text, attachments, restoreText, restoreEntries, snapshot),
   );
   return false;
 }
 
-async function passWorkspaceGateForCommand(text: string, attachments: PromptAttachment[] = [], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot): Promise<boolean> {
+async function passWorkspaceGateForCommand(text: string, attachments: PromptAttachment[] = [], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot, preserveDraft = false): Promise<boolean> {
   if (client.activeSessionId.value || client.activeWorkspaceId.value) return true;
   const pick = await confirm({
     title: t('workspace.requiredTitle'),
@@ -1833,22 +1935,24 @@ async function passWorkspaceGateForCommand(text: string, attachments: PromptAtta
     confirmLabel: t('conversation.addWorkspace'),
     variant: 'primary',
   });
-  conversationPaneRef.value?.loadComposerForEdit(restoreText ?? text, toEditableAttachments(attachments), restoreEntries, snapshot);
+  if (!preserveDraft) {
+    conversationPaneRef.value?.loadComposerForEdit(restoreText ?? text, toEditableAttachments(attachments), restoreEntries, snapshot);
+  }
   if (pick) requestWorkspaceDialog();
   return false;
 }
 
-async function passCommandGates(text: string, attachments: PromptAttachment[] = [], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot): Promise<boolean> {
+async function passCommandGates(text: string, attachments: PromptAttachment[] = [], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot, preserveDraft = false): Promise<boolean> {
   const originSid = client.activeSessionId.value;
   const originWsId = client.activeWorkspaceId.value;
-  if (!(await passAuthGate(text, attachments, restoreText, restoreEntries, snapshot))) return false;
-  if (!(await passWorkspaceGateForCommand(text, attachments, restoreText, restoreEntries, snapshot))) return false;
+  if (!(await passAuthGate(text, attachments, restoreText, restoreEntries, snapshot, preserveDraft))) return false;
+  if (!(await passWorkspaceGateForCommand(text, attachments, restoreText, restoreEntries, snapshot, preserveDraft))) return false;
   if (client.activeSessionId.value !== originSid || client.activeWorkspaceId.value !== originWsId) {
-    restoreDraftAtOrigin(originSid ?? undefined, text, attachments, restoreText, restoreEntries, snapshot);
+    if (!preserveDraft) restoreDraftAtOrigin(originSid ?? undefined, text, attachments, restoreText, restoreEntries, snapshot);
     return false;
   }
   if (!useWorkspaceTrust().gateSubmitForTrust()) {
-    restoreDraftAtOrigin(originSid ?? undefined, text, attachments, restoreText, restoreEntries, snapshot);
+    if (!preserveDraft) restoreDraftAtOrigin(originSid ?? undefined, text, attachments, restoreText, restoreEntries, snapshot);
     return false;
   }
   return true;
@@ -1869,20 +1973,30 @@ function onToggleTower(): void {
   void client.toggleTowerMode();
 }
 
-async function handleCommand(payload: { cmd: string; attachments: PromptAttachment[]; restoreText?: string; skillName?: string; skillPath?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; editText?: string; delivery?: 'steer' | 'queue' }): Promise<void> {
-  const { cmd, attachments, restoreText, restoreEntries, snapshot } = payload;
+function enableSwarmMode(): void {
+  if (!client.swarmMode.value) client.toggleSwarmMode();
+}
+
+async function handleCommand(payload: { cmd: string; attachments: PromptAttachment[]; restoreText?: string; skillName?: string; skillPath?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; editText?: string; delivery?: 'steer' | 'queue'; preserveDraft?: boolean }): Promise<void> {
+  const { cmd, attachments, restoreText, restoreEntries, snapshot, preserveDraft } = payload;
+  if (cmd === '/feedback' && payload.skillName === undefined) {
+    openGlobalFeedback('command');
+    return;
+  }
   if (cmd === '/compact' || cmd.startsWith('/compact ')) {
-    if (!(await passCommandGates(cmd, [], restoreText, restoreEntries, snapshot))) return;
+    if (!(await passCommandGates(cmd, [], restoreText, restoreEntries, snapshot, preserveDraft))) return;
     const result = client.compact(commandArgumentText(cmd, snapshot) || undefined);
     if (result === undefined) {
-      conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
+      if (!preserveDraft) {
+        conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
+      }
       client.notify({ severity: 'warning', title: t('commands.compact.requiresSession') });
       return;
     }
-    if (result === 'queued') {
-      client.notify({ severity: 'info', title: t('commands.compactQueue.queued') });
-    } else if (result === 'duplicate' || result === 'compacting') {
-      conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
+    if (result === 'duplicate' || result === 'compacting') {
+      if (!preserveDraft) {
+        conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
+      }
       client.notify({
         severity: 'warning',
         title: t(result === 'duplicate' ? 'commands.compactQueue.alreadyQueued' : 'commands.compactQueue.compacting'),
@@ -1892,12 +2006,12 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
   }
   if (cmd === '/swarm' || cmd.startsWith('/swarm ')) {
     const arg = cmd.slice('/swarm'.length).trim();
-    if (arg === 'on') client.setSwarmMode(true);
+    if (arg === 'on') enableSwarmMode();
     else if (arg === 'off') client.setSwarmMode(false);
     else if (arg) {
       const originSid = client.activeSessionId.value;
       if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot))) return;
-      client.setSwarmMode(true);
+      enableSwarmMode();
       const prompt = client.createPromptEnvelope(commandPromptContent(cmd, attachments, snapshot));
       if (payload.delivery === 'steer') {
         const generation = ++sendGeneration;
@@ -2193,7 +2307,7 @@ async function handleSubmitDispatch(payload: SubmitPayload, owner: number): Prom
 
 type WorkspaceDialogState =
   | { mode: 'create'; dirs: string[]; hostId?: string }
-  | { mode: 'edit'; id: string; name: string; dirs: string[]; hostId?: string };
+  | { mode: 'edit'; id: string; name: string; dirs: string[]; hostId?: string; primaryImmutable: boolean };
 
 const workspaceDialog = ref<WorkspaceDialogState | null>(null);
 const workspaceDialogBusy = ref(false);
@@ -2218,6 +2332,7 @@ function openWorkspaceEditor(ws: WorkspaceView): void {
     name: full?.name ?? ws.name,
     dirs: [ws.root, ...(full?.additionalDirs ?? [])],
     hostId: ws.hostId,
+    primaryImmutable: full?.kind !== 'managed',
   };
 }
 
@@ -2380,6 +2495,7 @@ function openPr(url: string): void {
         fullscreen: isFullscreen,
         'panel-expanded': panel.panelExpanded.value,
         'right-panel-open': panel.panelVisible.value,
+        'panel-context-switching': panelContextSwitching,
       }"
       :inert="showOnboarding"
     >
@@ -2404,6 +2520,7 @@ function openPr(url: string): void {
         @generate-title="(id, done) => void regenerateSessionTitle(id).then(done)"
         @delete-workspace="confirmDeleteWorkspace($event)"
         @open-settings="openSettingsFromButton"
+        @open-feedback="openGlobalFeedback('user_menu')"
         @login="openLogin"
         @collapse="runShortcutAction('toggleSidebar', 'button')"
       />
@@ -2436,6 +2553,7 @@ function openPr(url: string): void {
       :right-panel-open="panel.panelVisible.value"
       :main-view="mainView"
       :session-id="activeSessionId"
+      :supports-reply-feedback="supportsReplyFeedback"
       :status="status"
       :plan-mode="planMode"
       :pending-question-actions="pendingQuestionActions"
@@ -2457,9 +2575,9 @@ function openPr(url: string): void {
       @login="openLogin()"
       @command="handleCommand"
       @interrupt="handleInterrupt"
+      @continue="handleContinue"
       @steer-queued="handleSteerQueued"
       @toggle-pin="togglePinFromHeader"
-      @pick-model="openModelPicker()"
       @configure-model="openProviderSettings()"
       @open-media="onOpenMedia"
       @edit-message="handleEditMessage"
@@ -2583,30 +2701,32 @@ function openPr(url: string): void {
 
     <TerminalDropZone v-if="terminalStore.available && !isMobile" />
 
-    <!-- Model Picker overlay -->
-    <ModelPicker
-      v-if="showModelPicker"
-      :models="activeModels"
-      :current="status.modelId"
-      :starred-ids="starredModelIds"
-      :loading="modelsLoading"
-      :unavailable="modelsUnavailable"
-      @select="handleSelectModel($event)"
-      @toggle-star="toggleStarModel($event)"
-      @close="showModelPicker = false"
-    />
-
     <ModelSwitchConfirmDialog
       v-if="modelSwitchConfirmPending !== null"
       :open="true"
+      :session-type="modelSwitchConfirmPending.sessionType"
+      :to-model="modelSwitchConfirmPending.toModel"
       :hint="modelSwitchConfirmPending.hint"
+      :warning="modelSwitchConfirmPending.warning"
       @select="modelSwitchConfirmStore().settle($event)"
+    />
+    <ModelSwitchConfirmDialog
+      v-if="effortSwitchConfirmPending !== null"
+      :open="true"
+      kind="effort"
+      :session-type="effortSwitchConfirmPending.sessionType"
+      :from-effort="effortSwitchConfirmPending.fromEffort"
+      :to-effort="effortSwitchConfirmPending.toEffort"
+      :hint="effortSwitchConfirmPending.hint"
+      :warning="effortSwitchConfirmPending.warning"
+      @select="action => { if (action !== 'compact') effortSwitchStore().settle(action) }"
     />
 
     <!-- Settings page (modal) -->
     <ErrorBoundary closable @close="showSettings = false">
     <SettingsDialog
       v-if="showSettings"
+      ref="settingsDialogRef"
       :color-scheme="colorScheme"
       :font-scale="fontScale"
       :managed-provider-status="managedProviderStatus"
@@ -2663,7 +2783,9 @@ function openPr(url: string): void {
       :hosts="remoteHosts"
       :manage-hosts="() => openHostSettings(undefined, { addIfEmpty: true })"
       :import-project-config="importProjectConfigDirs"
+      :enclosing-repo-root="(dir) => getKimiWebApi().enclosingRepoRoot(dir)"
       :busy="workspaceDialogBusy"
+      :primary-immutable="workspaceDialog.mode === 'edit' && workspaceDialog.primaryImmutable"
       @submit="onWorkspaceDialogSubmit"
       @cancel="closeWorkspaceDialog"
     />
@@ -2707,6 +2829,7 @@ function openPr(url: string): void {
     <!-- Global modal-confirmation host (driven by useConfirmDialog) -->
     <BrowserOverlayConfirmHost :active="browserConfirmUsesNativeSurface" />
     <ConfirmDialogHost v-if="!browserConfirmUsesNativeSurface" />
+    <WorktreeManageDialogHost />
     <PastedTextDialog />
 
     <!-- Mobile switcher bottom-sheet: workspace groups + sessions (mirrors the
@@ -2756,7 +2879,7 @@ function openPr(url: string): void {
       :managed-provider-status="managedProviderStatus"
       :managed-user-info="managedUserInfo"
       :server-version="serverVersion"
-      @pick-model="openModelPicker()"
+      @pick-model="showMobileSettings = false; void nextTick(() => conversationPaneRef?.openModelMenu())"
       @set-thinking="setThinking($event)"
       @toggle-plan="togglePlanMode()"
       @toggle-goal="toggleGoalMode()"
@@ -2770,6 +2893,7 @@ function openPr(url: string): void {
       @logout="confirmLogout"
     />
     </div>
+    <UpdateDialog v-if="updateTracker.dialogOpen.value" />
     <!-- First-run onboarding wizard (language → appearance → notifications →
          Kimi login). Held back until the first load settled so it can't cover
          the connecting splash. Outside `.app` like LoginDialog — `.app` goes
@@ -2787,6 +2911,12 @@ function openPr(url: string): void {
     />
     <!-- Login Dialog overlay. It is outside `.app` so `/login` can open it too. -->
     <ScreenshotGuidanceDialog />
+    <GlobalFeedbackDialog
+      :key="desktopFeedback.accountEpoch.value"
+      :target="globalFeedbackTarget"
+      :supports-session-upload="supportsSessionUpload"
+      @close="globalFeedbackTarget = null"
+    />
     <LoginDialog
       v-if="showLogin || hostLoginId !== null"
       :key="hostLoginId ?? 'local'"
@@ -2796,7 +2926,7 @@ function openPr(url: string): void {
       :on-poll-o-auth-login="hostLoginId !== null ? () => hostsStore().pollLogin() : handlePollOAuthLogin"
       :on-cancel-o-auth-login="hostLoginId !== null ? () => hostsStore().cancelLogin() : handleCancelOAuthLogin"
       :on-get-o-auth-region="hostLoginId !== null ? () => hostsStore().loginRegion() : handleGetOAuthRegion"
-      @success="hostLoginId !== null ? hostsStore().finishLogin() : handleLoginSuccess()"
+      @success="hostLoginId !== null ? finishHostLogin(hostLoginId) : handleLoginSuccess()"
       @close="hostLoginId !== null ? hostsStore().closeLogin() : (showLogin = false)"
     />
     <!-- Floating preview for tool-card media (image/video). The component
@@ -2816,6 +2946,7 @@ function openPr(url: string): void {
     />
     <FileContextMenuHost />
     <ForcedUpgradeDialog @update:visible="forcedUpgradeVisible = $event" />
+    <BusinessMembershipRevokedDialog @relogin="openLogin()" />
   </div>
 </template>
 
@@ -2843,7 +2974,7 @@ function openPr(url: string): void {
   display: grid;
   grid-template-columns: auto 0 minmax(0, 1fr) auto;
   grid-template-rows: minmax(0, 1fr) auto;
-  background: var(--bg);
+  background: var(--color-bg);
   color: var(--color-text);
   overflow: clip;
   box-sizing: border-box;
@@ -2900,6 +3031,12 @@ function openPr(url: string): void {
 }
 .app:not(.mobile) :deep(.session-admin .sa-head) {
   transition: padding-right var(--duration-slow) var(--ease-in-out);
+}
+.app:not(.mobile).panel-context-switching :deep(.chat-header) {
+  transition: padding-left 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.app:not(.mobile).panel-context-switching :deep(.session-admin .sa-head) {
+  transition: none;
 }
 .app:not(.mobile):not(.right-panel-open) :deep(.chat-header),
 .app:not(.mobile):not(.right-panel-open) :deep(.session-admin .sa-head) {

@@ -24,6 +24,15 @@ export function inlineRunStartOffset(doc: PMNode, $pos: ResolvedPos): number {
   return posToTextOffset(doc, $pos.pos);
 }
 
+export function inlineRunEndOffset(doc: PMNode, $pos: ResolvedPos): number {
+  if (!$pos.parent.isTextblock) return posToTextOffset(doc, $pos.pos);
+  const after = $pos.nodeAfter;
+  if (after?.isText) {
+    return posToTextOffset(doc, $pos.pos + after.nodeSize);
+  }
+  return posToTextOffset(doc, $pos.pos);
+}
+
 export function textOffsetToPos(doc: PMNode, offset: number): number {
   let remaining = Math.max(0, offset);
   let result = -1;

@@ -16,15 +16,17 @@ import {
   useLocalFonts,
   type FontMode,
   type FontTarget,
-} from '@moonshot-ai/app-core';
+} from '@moonshot-ai/app-core/composables';
 import { bundledFontsOfKind, getBundledFont, isDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
-import { installImeCompositionLatch, isImeKeyEvent, movedOrder } from '@moonshot-ai/app-client/lib';
+import { movedOrder } from '@moonshot-ai/app-client/lib';
 import { useFontMetadata, useWrapReorderDrag } from '@moonshot-ai/app-client/composables';
 import { track } from '@moonshot-ai/app-client/contracts';
 import {
   Badge,
   Icon,
   IconButton,
+  installImeCompositionLatch,
+  isImeKeyEvent,
   Menu,
   MenuItem,
   NumberInput,
@@ -513,7 +515,7 @@ function onSize(value: number | null): void {
                   ref="menuRef"
                   :id="listboxId"
                   role="listbox"
-                  class="fs-menu"
+                  class="ui-menu-floating fs-menu"
                   :style="menuStyle"
                   :aria-busy="fontsLoading"
                   @scroll="onMenuScroll"
@@ -752,7 +754,6 @@ function onSize(value: number | null): void {
 .fs-token-input::placeholder { color: var(--color-text-faint); }
 
 .fs-menu {
-  position: fixed;
   z-index: var(--z-modal-dropdown);
   max-height: 240px;
   overflow-y: auto;

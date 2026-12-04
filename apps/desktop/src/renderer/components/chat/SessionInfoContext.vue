@@ -2,7 +2,7 @@
 import { computed, inject, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
-import { ContextSummaryBody } from '@moonshot-ai/app-components/support';
+import { ContextSummaryBody, type CompactPhase } from '@moonshot-ai/app-components/support';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import type { SessionContextInfoState } from '@moonshot-ai/app-client/stores';
 import { formatTokens } from '@moonshot-ai/app-core/lib';
@@ -12,8 +12,10 @@ const props = withDefaults(defineProps<{
   ctxUsed?: number;
   ctxMax?: number;
   canCompact?: boolean;
+  compactPhase?: CompactPhase;
 }>(), {
   canCompact: false,
+  compactPhase: 'idle',
 });
 
 const emit = defineEmits<{
@@ -45,7 +47,7 @@ const usageLabel = computed(() => {
 
 <template>
   <section class="si-context" :class="{ 'is-collapsed': !expanded }">
-    <button class="sic-heading" type="button" :aria-expanded="expanded" @click="expanded = !expanded">
+    <button class="sic-heading si-heading" type="button" :aria-expanded="expanded" @click="expanded = !expanded">
       <span class="sic-title">{{ t('inspector.title') }}</span>
       <span v-if="usageLabel && !expanded" class="sic-usage">{{ usageLabel }}</span>
       <Icon class="sic-chevron" :class="{ collapsed: !expanded }" name="chevron-down" size="sm" />
@@ -60,6 +62,7 @@ const usageLabel = computed(() => {
       :loading="loading"
       :error="error"
       :can-compact="canCompact"
+      :compact-phase="compactPhase"
       :can-open-detail="canOpenDetail"
       @compact="emit('compact')"
       @open-detail="panelApi?.openContext?.()"
@@ -67,6 +70,7 @@ const usageLabel = computed(() => {
   </section>
 </template>
 
+<style scoped src="./session-info-heading.css"></style>
 <style scoped>
 .si-context {
   position: relative;
@@ -76,21 +80,7 @@ const usageLabel = computed(() => {
 .si-context.is-collapsed {
   padding-bottom: var(--space-3);
 }
-.sic-heading {
-  width: 100%;
-  min-width: 0;
-  min-height: 32px;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--color-text);
-  text-align: left;
-  cursor: pointer;
-}
-.sic-heading:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
+.sic-heading { width: 100%; }
 .sic-title {
   flex: 1;
   min-width: 0;

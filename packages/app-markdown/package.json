@@ -11,7 +11,6 @@
     "./lib/tableWide": "./src/lib/tableWide.ts"
   },
   "dependencies": {
-    "@moonshot-ai/app-client": "workspace:*",
     "@moonshot-ai/app-composer": "workspace:^",
     "@moonshot-ai/app-core": "workspace:*",
     "@moonshot-ai/app-i18n": "workspace:*",
@@ -26,6 +25,7 @@
     "vue-i18n": "^11.4.5"
   },
   "devDependencies": {
+    "@moonshot-ai/testkit": "workspace:^",
     "@moonshot-ai/vite-preset": "workspace:*",
     "stream-markdown-parser": "~1.2.20",
     "typescript": "6.0.2",

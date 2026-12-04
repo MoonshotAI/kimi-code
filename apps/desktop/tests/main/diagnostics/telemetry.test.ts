@@ -117,6 +117,7 @@ describe('isTelemetryConsentEnabled', () => {
 
 describe('wireDesktopTelemetry', () => {
   beforeEach(() => {
+    vi.stubEnv('KIMI_DISABLE_TELEMETRY', undefined);
     createCloudAppenderMock.mockReset();
     logMock.info.mockClear();
     logMock.error.mockClear();
@@ -283,6 +284,7 @@ describe('super properties injection', () => {
   let homeDir: string;
 
   beforeEach(async () => {
+    vi.stubEnv('KIMI_DISABLE_TELEMETRY', undefined);
     createCloudAppenderMock.mockReset();
     nativeThemeMock.shouldUseDarkColors = false;
     setRuntimeLocale(undefined);

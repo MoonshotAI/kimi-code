@@ -8,6 +8,7 @@ import type {
   AssistantDeltaEvent,
   ThinkingDeltaEvent,
   TurnStartedEvent,
+  TurnStepRetryingPayload,
 } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
 import type { SessionActivityState } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionActivity';
 import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permissionPolicy/types';
@@ -50,7 +51,7 @@ import type {
   CreateSessionOptions,
   ForkSessionOptions,
   ResumeSessionOptions,
-} from '@moonshot-ai/agent-core-v2/workspace/sessionLifecycle/sessionLifecycle';
+} from '@moonshot-ai/agent-core-v2/project/sessionLifecycle/sessionLifecycle';
 import type {
   ApprovalRequest,
   ApprovalResponse,
@@ -73,6 +74,7 @@ import type {
   SessionMetadataChangedEvent,
   SessionMetaPatch,
 } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadata';
+import type { SessionSnapshot } from '@moonshot-ai/agent-core-v2/session/sessionSnapshot/sessionSnapshot';
 import type { ISessionPromptPredictionService } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
 import type { ISessionTitleService } from '@moonshot-ai/agent-core-v2/session/sessionTitle/sessionTitle';
 import type {
@@ -99,8 +101,7 @@ import type {
   FsBrowseResponse,
   FsHomeResponse,
 } from '@moonshot-ai/agent-core-v2/app/hostFolderBrowser/hostFolderBrowser';
-import type { ModelRecord } from '@moonshot-ai/agent-core-v2/llm-adapter/model/model';
-import type { IModelCatalog } from '@moonshot-ai/agent-core-v2/llm-adapter/model/catalog';
+import type { ModelRecord } from '@moonshot-ai/agent-core-v2/provider-catalog/model/model';
 import type { IProviderDiscoveryService } from '@moonshot-ai/agent-core-v2/app/kosongConfig/discovery';
 import type {
   ImportCustomRegistryOptions,
@@ -128,15 +129,15 @@ import type {
   PluginUpdateStatus,
   ReloadSummary,
 } from '@moonshot-ai/agent-core-v2/app/plugin/types';
-import type { ProviderConfig } from '@moonshot-ai/agent-core-v2/llm-adapter/provider/provider';
+import type { ProviderConfig } from '@moonshot-ai/agent-core-v2/provider-catalog/provider/provider';
 import type {
   SessionListQuery,
   SessionSummary,
 } from '@moonshot-ai/agent-core-v2/app/sessionIndex/sessionIndex';
 import type {
-  Workspace,
-  WorkspaceUpdate,
-} from '@moonshot-ai/agent-core-v2/app/workspace/workspace';
+  Project,
+  ProjectUpdate,
+} from '@moonshot-ai/agent-core-v2/app/project/project';
 import type { ToolResultEvent } from '@moonshot-ai/agent-core-v2/events';
 import type {
   CompactionBlockedEvent,
@@ -204,6 +205,7 @@ import {
   toolResultEventSchema,
   turnEndedEventSchema,
   turnStartedEventSchema,
+  turnStepRetryingEventSchema,
   warningEventSchema,
 } from '../src/contract/agent/events.js';
 import {
@@ -230,6 +232,7 @@ import {
   sessionMetaPatchSchema,
   sessionMetaSchema,
   sessionMetadataChangedEventSchema,
+  sessionSnapshotSchema,
 } from '../src/contract/session/metadata.js';
 import {
   questionAnswersSchema,
@@ -330,6 +333,7 @@ import {
 
 import type { AssertWire, MutableDeep } from './helpers/typeAssert.js';
 import type { AgentFacade, AgentSteerEntry } from '../src/core/facade/agent.js';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
 
 type AssertEngineToWire<TSchema extends z.ZodType, TEngine> = [MutableDeep<TEngine>] extends [
   z.infer<TSchema>,
@@ -362,8 +366,8 @@ type ConfigTargetValues = `${ConfigTarget}`;
 const _sessionSummary: AssertWire<typeof sessionSummarySchema, SessionSummary> = true;
 const _sessionListQuery: AssertWire<typeof sessionListQuerySchema, SessionListQuery> = true;
 
-const _workspace: AssertWire<typeof workspaceSchema, Workspace> = true;
-const _workspaceUpdate: AssertWire<typeof workspaceUpdateSchema, WorkspaceUpdate> = true;
+const _workspace: AssertWire<typeof workspaceSchema, Project> = true;
+const _workspaceUpdate: AssertWire<typeof workspaceUpdateSchema, ProjectUpdate> = true;
 
 const _configInspectValue: AssertEngineToWire<typeof configInspectValueSchema, ConfigInspectValue> =
   true;
@@ -404,9 +408,9 @@ const _fsHomeResponse: AssertWire<typeof fsHomeResponseSchema, FsHomeResponse> =
 const _fileMeta: AssertWire<typeof fileMetaSchema, FileMeta> = true;
 const _fileSaveOptions: AssertWire<typeof fileSaveOptionsSchema, SaveOptions> = true;
 
-type ModelCatalogItem = Awaited<ReturnType<IModelCatalog['listModels']>>[number];
-type ProviderCatalogItem = Awaited<ReturnType<IModelCatalog['listProviders']>>[number];
-type SetDefaultModelResponse = Awaited<ReturnType<IModelCatalog['setDefaultModel']>>;
+type ModelCatalogItem = Awaited<ReturnType<IProviderCatalogService['listModels']>>[number];
+type ProviderCatalogItem = Awaited<ReturnType<IProviderCatalogService['listProviders']>>[number];
+type SetDefaultModelResponse = Awaited<ReturnType<IProviderCatalogService['setDefaultModel']>>;
 type RefreshProviderModelsOptions = NonNullable<
   Parameters<IProviderDiscoveryService['refreshProviderModels']>[0]
 >;
@@ -513,6 +517,7 @@ type AssertStringProps<T> = T extends Record<string, string> ? true : never;
 const _envProps: _bootstrapStringProps = true;
 
 const _sessionMeta: AssertWire<typeof sessionMetaSchema, SessionMeta> = true;
+const _sessionSnapshot: AssertWire<typeof sessionSnapshotSchema, SessionSnapshot> = true;
 const _agentMeta: AssertWire<typeof agentMetaSchema, AgentMeta> = true;
 const _sessionMetaPatch: AssertWire<typeof sessionMetaPatchSchema, SessionMetaPatch> = true;
 const _sessionMetadataChangedEvent: AssertWire<
@@ -655,6 +660,13 @@ const _fullCompactionInput: AssertWire<typeof fullCompactionInputSchema, FullCom
 
 const _turnStartedEvent: AssertEngineToWire<typeof turnStartedEventSchema, TurnStartedEvent> = true;
 const _turnEndedEvent: AssertEngineToWire<typeof turnEndedEventSchema, TurnEndedEvent> = true;
+const _turnStepRetryingEvent: AssertWire<
+  typeof turnStepRetryingEventSchema,
+  Omit<TurnStepRetryingPayload, 'agentId' | 'type' | 'time'> & {
+    type: 'turn.step.retrying';
+    time?: number;
+  }
+> = true;
 const _assistantDeltaEvent: AssertWire<typeof assistantDeltaEventSchema, AssistantDeltaEvent> =
   true;
 const _thinkingDeltaEvent: AssertWire<typeof thinkingDeltaEventSchema, ThinkingDeltaEvent> = true;

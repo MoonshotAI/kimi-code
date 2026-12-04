@@ -141,7 +141,7 @@ export class AgentTaskHistoryService extends Service implements IAgentTaskHistor
   }
 
   async reconcile(): Promise<void> {
-    const { journal } = await this.wire.readRestoreChains();
+    const { journal } = await this.wire.readTaskRestore();
     this.restored.restore(journal);
     this.lost.clear();
     for (const info of this.restored.values()) {

@@ -1,7 +1,21 @@
 
 import type { InjectionKey, Ref, ShallowRef } from 'vue';
 import type { AnchorPath, AuxKind, LayoutModel, NavigateOptions, ScrollController } from './lib/transcriptScroll';
+export type AppNoticePosition = 'top-center' | 'top-right' | 'bottom-center' | 'bottom-right';
+
+export interface AppNoticeDetail {
+  label: string;
+  value: string;
+}
+
+export interface AppNoticeCopyLink {
+  label: string;
+  copiedLabel: string;
+  url: string;
+}
+
 export const HistoryStateKey: InjectionKey<Map<string, unknown>> = Symbol('history-state');
+export const PinScrollKey: InjectionKey<(el: HTMLElement, ms?: number) => void> = Symbol('pinScroll');
 
 export type TranscriptRefreshSource = 'scroll' | 'model';
 
@@ -130,6 +144,12 @@ export interface FileLinkTarget {
 export type OpenFileLink = (target: FileLinkTarget, open: (target: FileLinkTarget) => void) => void;
 
 export const OpenFileLinkKey: InjectionKey<OpenFileLink | undefined> = Symbol('openFileLink');
+
+export type OpenSessionLink = (sessionId: string) => void;
+
+export type ResolveOpenSessionLink = () => OpenSessionLink | undefined;
+
+export const OpenSessionLinkKey: InjectionKey<ResolveOpenSessionLink> = Symbol('openSessionLink');
 
 export type OpenHtmlFileInPanel = (target: FileLinkTarget) => void;
 

@@ -24,6 +24,8 @@ export interface IHostProcess {
   readonly stderr: Readable;
   wait(): Promise<number>;
   kill(signal?: NodeJS.Signals): Promise<void>;
+  forceKillSync?(): void;
+  isProcessGroupAlive?(): boolean;
   dispose(): void | Promise<void>;
 }
 

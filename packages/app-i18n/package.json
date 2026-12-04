@@ -17,6 +17,7 @@
     "vue": "^3.5.35"
   },
   "devDependencies": {
+    "@moonshot-ai/testkit": "workspace:^",
     "typescript": "6.0.2",
     "vitest": "4.1.4",
     "vue": "^3.5.35",

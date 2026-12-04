@@ -847,7 +847,6 @@ export class GenerationBuilder<V> {
       workerSlotRelease?.();
       ctx.signal.removeEventListener('abort', onCtxAbort);
       if (this.genBuildAbort === aborter) this.genBuildAbort = null;
-      void sealedOffset;
     }
   }
 

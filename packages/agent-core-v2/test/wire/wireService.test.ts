@@ -9,7 +9,7 @@ import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { toCoreMessage } from '#human/message';
-import { toLlmMessage, type Message as LegacyMessage } from '#/llm-adapter/contract/message';
+import { toLlmMessage, type Message as LegacyMessage } from '#/wire/message';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
@@ -1308,6 +1308,96 @@ describe('WireService tree projection', () => {
       'context.undone',
     ]);
   });
+
+  function oneTurnJournal(): WireRecord[] {
+    return [
+      { type: 'metadata', protocol_version: WIRE_PROTOCOL_VERSION, created_at: 1 },
+      turnPrompt('first', 'p1', 0),
+      { type: 'context.append_message', message: userPrompt('first', 'p1'), time: 1 },
+      {
+        type: 'context.append_message',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'answer' }], toolCalls: [] },
+        time: 2,
+      },
+    ];
+  }
+
+  function wireWritingMidRead(
+    records: WireRecord[],
+    key: string,
+    write: (wire: IWireService) => void,
+  ): IWireService {
+    let written = false;
+    const log = recordingWireLog(records);
+    log.read = function <R>(): AsyncIterable<R> {
+      const snapshot = [...records];
+      return (async function* () {
+        for (const [index, record] of snapshot.entries()) {
+          yield record as R;
+          if (index === 1 && !written) {
+            written = true;
+            write(wire);
+          }
+        }
+      })();
+    };
+    const wire = wireOverLog(log, key);
+    return wire;
+  }
+
+  it.each([
+    { kind: 'written at once', write: (wire: IWireService) => wire.appendRecord({ type: 'wire.test.concurrent', time: 9 }) },
+    {
+      kind: 'still being dehydrated',
+      write: (wire: IWireService) => wire.appendRecord({ type: 'wire.test.concurrent', time: 9 }, async (record) => record),
+    },
+  ])('places the undo records after a record $kind in the middle of the undo read', async ({ write }) => {
+    const records = oneTurnJournal();
+    const wire = wireWritingMidRead(records, 'mid-read', write);
+
+    const switched = await wire.switchBranch({ turns: 1 });
+
+    expect(records.map((record) => record.type)).toEqual([
+      'metadata',
+      'turn.prompt',
+      'context.append_message',
+      'context.append_message',
+      'wire.test.concurrent',
+      'agent.switched',
+      'context.undo',
+      'context.undone',
+    ]);
+    expect(switched).toMatchObject({ edgeLine: 6, forkLine: 1 });
+    expect(records[5]).toMatchObject({ type: 'agent.switched', legacyUndoLine: 7 });
+    expect(wire.lineCount()).toBe(8);
+  });
+
+  it('keeps the undo when another record is written right after the undo records', async () => {
+    const records = oneTurnJournal();
+    const log = recordingWireLog(records);
+    let written = false;
+    log.flushLog = async () => {
+      if (written || records.at(-1)?.type !== 'context.undone') return;
+      written = true;
+      wire.appendRecord({ type: 'wire.test.after', time: 9 });
+    };
+    const wire = wireOverLog(log, 'after-triple');
+
+    const switched = await wire.switchBranch({ turns: 1 });
+
+    expect(switched).toMatchObject({ edgeLine: 5, forkLine: 1 });
+    expect(records.map((record) => record.type)).toEqual([
+      'metadata',
+      'turn.prompt',
+      'context.append_message',
+      'context.append_message',
+      'agent.switched',
+      'context.undo',
+      'context.undone',
+      'wire.test.after',
+    ]);
+    expect(wire.lineCount()).toBe(8);
+  });
 });
 
 describe('WireService readRestoreChains', () => {
@@ -1356,5 +1446,131 @@ describe('WireService readRestoreChains', () => {
     expect(chains).toEqual({ restorable: [envelope], journal: [envelope] });
     expect(await collect(wire.readRestorable())).toEqual([envelope]);
     expect(await readRecords()).toEqual([envelope]);
+  });
+});
+
+describe('WireService readTaskRestore', () => {
+  it('materializes only task records, reuses the snapshot until a write, and excludes switched-out branches', async () => {
+    const largeText = 'x'.repeat(256 * 1024);
+    const seeded: WireRecord[] = [
+      { type: 'metadata', protocol_version: WIRE_PROTOCOL_VERSION, created_at: 1 },
+      {
+        type: 'context.append_message',
+        agentId: 'main',
+        message: { role: 'tool', toolCallId: 'call-1', content: [{ type: 'text', text: largeText }] },
+      },
+      {
+        type: 'task.started',
+        agentId: 'main',
+        info: { taskId: 'task-undone', kind: 'process', status: 'running', startedAt: 1, endedAt: null },
+      },
+      {
+        type: 'agent.switched',
+        agentId: 'main',
+        branch: 'b1',
+        reason: 'undo',
+        base: { branch: 'main', line: 2 },
+        turns: 1,
+        legacyUndoLine: 5,
+        time: 3,
+      },
+      { type: 'context.undo', agentId: 'main', count: 1, time: 3 },
+      { type: 'context.undone', agentId: 'main', turns: 1, time: 3 },
+      {
+        type: 'context.append_loop_event',
+        agentId: 'main',
+        event: { type: 'content.part', turnId: '1', step: 1, part: { type: 'text', text: largeText } },
+      },
+      {
+        type: 'task.waitDelivered',
+        agentId: 'main',
+        keys: ['task-live\0completed\0task:task-live:completed'],
+      },
+    ];
+    const base = recordingWireLog(seeded);
+    let reads = 0;
+    const counted: IAppendLogStore = {
+      ...base,
+      read: (...args: Parameters<IAppendLogStore['read']>) => {
+        reads++;
+        return base.read(...args);
+      },
+    };
+    const stub = wireOverLog(counted, 'task-restore');
+
+    const first = await stub.readTaskRestore();
+    const second = await stub.readTaskRestore();
+
+    expect(second).toBe(first);
+    expect(reads).toBe(1);
+    expect(first.journal.map((record) => record.type)).toEqual([
+      'task.started',
+      'task.waitDelivered',
+    ]);
+    expect(first.restorable).toEqual([seeded[7]!]);
+    expect(JSON.stringify(first)).not.toContain(largeText);
+
+    stub.appendRecord({ type: 'config.update', agentId: 'main', thinking: 'high' });
+    expect(await stub.readTaskRestore()).toBe(first);
+    expect(reads).toBe(1);
+
+    stub.appendRecord({
+      type: 'task.terminated',
+      agentId: 'main',
+      info: { taskId: 'task-next', kind: 'process', status: 'completed', startedAt: 1, endedAt: 2, exitCode: 0 },
+    });
+    const afterAppend = await stub.readTaskRestore();
+
+    expect(reads).toBe(2);
+    expect(afterAppend.journal.map((record) => record.type)).toEqual([
+      'task.started',
+      'task.waitDelivered',
+      'task.terminated',
+    ]);
+    expect(afterAppend.restorable.map((record) => record.type)).toEqual([
+      'task.waitDelivered',
+      'task.terminated',
+    ]);
+  });
+
+  it('does not publish a task snapshot when an append races the read', async () => {
+    const seeded: WireRecord[] = [
+      { type: 'metadata', protocol_version: WIRE_PROTOCOL_VERSION, created_at: 1 },
+      { type: 'wire.test.payload', text: 'y'.repeat(64 * 1024) },
+    ];
+    const base = recordingWireLog(seeded);
+    let reads = 0;
+    let injected = false;
+    const racing: IAppendLogStore = {
+      ...base,
+      read: async function* <R>() {
+        reads++;
+        const snapshot = [...seeded];
+        for (const record of snapshot) {
+          yield record as R;
+          if (injected) continue;
+          injected = true;
+          stub.appendRecord({
+            type: 'task.waitDelivered',
+            agentId: 'main',
+            keys: ['task-race\0completed\0task:task-race:completed'],
+          });
+        }
+      },
+    };
+    const stub = wireOverLog(racing, 'task-restore-race');
+
+    const chains = await stub.readTaskRestore();
+    const cached = await stub.readTaskRestore();
+
+    expect(reads).toBe(2);
+    expect(cached).toBe(chains);
+    expect(chains.restorable).toEqual([
+      {
+        type: 'task.waitDelivered',
+        agentId: 'main',
+        keys: ['task-race\0completed\0task:task-race:completed'],
+      },
+    ]);
   });
 });

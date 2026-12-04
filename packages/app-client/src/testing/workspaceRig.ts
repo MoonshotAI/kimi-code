@@ -10,16 +10,18 @@ import { createSessionActions } from '../client/sessionActions';
 import { usePromptPipeline } from '../client/usePromptPipeline';
 import type { ExtendedState } from '../client/types';
 import type { ChatGateVerdict } from '../lib/chatGate';
+import { configureWorkspaceHooks } from '../lib/workspaceHooks';
+import { workspaceModeActions } from '../lib/workspaceModeActions';
 import type {
   PersistSessionProfilePatch,
   UseModelProviderState,
 } from '../client/useModelProviderState';
 import type { UseSideChat } from '../client/useSideChat';
-import { useConfirmDialog } from '../composables/useConfirmDialog';
+import { useGoalActions } from '../composables/useGoalActions';
+import { useWarningActions } from '../composables/useWarningActions';
 import { authStore } from '../stores/auth';
-import { goalStore, setGoalHooks } from '../stores/goal';
-import { modeStore, setModeHooks } from '../stores/mode';
-import { permissionsStore, setPermissionsHooks } from '../stores/permissions';
+import { modeStore } from '../stores/mode';
+import { permissionsStore } from '../stores/permissions';
 import { promptStore } from '../stores/prompt';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionsStore } from '../stores/sessions';
@@ -111,31 +113,9 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     setActiveSessionId: deps.setActiveSessionId,
     sessionSelection,
   });
-  const { confirm } = useConfirmDialog();
-  setModeHooks({
-    persistSessionProfile: deps.persistSessionProfile,
-    confirmSwarmEnable: () =>
-      confirm({
-        title: t('workspace.swarmEnableTitle'),
-        message: t('workspace.swarmEnableConfirm'),
-        variant: 'primary',
-      }),
-  });
-  setGoalHooks({
-    pushOperationFailure: warningsStore().pushOperationFailure,
-    confirmGoalStart: (objective) =>
-      confirm({
-        title: t('workspace.goalStartTitle'),
-        message: t('workspace.goalStartConfirm', { objective }),
-        variant: 'primary',
-      }),
-    createDraftSession: promptPipeline.createDraftSession,
-    sendPrompt: promptPipeline.sendPrompt,
-    steerPromptDirect: promptPipeline.steerPromptDirect,
-    submitPromptInternal: promptPipeline.submitPromptInternal,
-    flushQueueHead: promptPipeline.flushQueueHead,
-  });
-  setPermissionsHooks({ persistSessionProfile: deps.persistSessionProfile });
+  configureWorkspaceHooks(deps.persistSessionProfile);
+  const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
+  const { refreshSessionWarnings } = useWarningActions();
 
   async function sendTowerPrompt(text: string, editText?: string): Promise<void> {
     const sid = sessionsStore().activeSessionId;
@@ -168,6 +148,7 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     createPromptEnvelope: promptPipeline.createPromptEnvelope,
     startSessionAndSendPrompt: promptPipeline.startSessionAndSendPrompt,
     startSessionAndActivateSkill: promptPipeline.startSessionAndActivateSkill,
+    activateSkill: promptPipeline.activateSkill,
     startSessionAndOpenSideChat: promptPipeline.startSessionAndOpenSideChat,
     getDraftPromotion,
     writeSessionUrl: sessionRoute.writeSessionUrl,
@@ -191,20 +172,16 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     unqueue: promptPipeline.unqueue,
     reorderQueue: promptPipeline.reorderQueue,
     abortCurrentPrompt: promptPipeline.abortCurrentPrompt,
-    refreshSessionWarnings: warningsStore().refreshSessionWarnings,
+    flushQueueHead: promptPipeline.flushQueueHead,
+    syncWorktreeHold: promptPipeline.syncWorktreeHold,
+    runSessionWorktreeAction: promptPipeline.runSessionWorktreeAction,
+    refreshSessionWarnings,
     markSessionWarningShown: warningsStore().markSessionWarningShown,
-    setPlanMode: modeStore().setPlanMode,
-    togglePlanMode: modeStore().togglePlanMode,
-    setSwarmMode: modeStore().setSwarmMode,
-    toggleSwarmMode: modeStore().toggleSwarmMode,
-    setTowerMode: modeStore().setTowerMode,
-    toggleTowerMode: modeStore().toggleTowerMode,
-    sendTowerPrompt,
-    setGoalMode: modeStore().setGoalMode,
-    toggleGoalMode: modeStore().toggleGoalMode,
-    createGoal: goalStore().createGoal,
-    controlGoal: goalStore().controlGoal,
-    editGoalObjective: goalStore().editGoalObjective,
+    ...workspaceModeActions(sendTowerPrompt),
+    createGoalObjective,
+    createGoal,
+    controlGoal,
+    editGoalObjective,
     setPermission: permissionsStore().setPermission,
     dismissWarning: warningsStore().dismissWarning,
     renameSession: sessionListStore().renameSession,

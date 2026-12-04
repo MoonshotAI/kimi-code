@@ -1,3 +1,4 @@
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
@@ -6,16 +7,17 @@ import { ServiceCollection } from '#/_base/di/serviceCollection';
 import { TestInstantiationService } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventService } from '#/app/event/event';
 import type { Event2 } from '#/app/event/event2';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
-import { SessionMetadata } from '#/session/sessionMetadata/sessionMetadataService';
+import { drainSessionMetadataWrites, SessionMetadata } from '#/session/sessionMetadata/sessionMetadataService';
 import { applyPromptMetadataUpdate } from '#/session/sessionMetadata/promptMetadata';
 import { SessionMetaUpdated } from '#/session/sessionMetadata/sessionMetaEvents';
 import { ISessionStateService } from '#/session/state/sessionState';
-import { ISessionWorkspaceInfo } from '#/session/workspaceInfo/workspaceInfo';
+import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { SessionStateService } from '#/session/state/sessionStateService';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
@@ -25,6 +27,7 @@ import { InMemorySessionLockService } from '#/persistence/backends/memory/sessio
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
 
 import { stubSessionIndexMirror } from '../../app/sessionIndex/stubs';
+import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { stubLog } from '../../_base/log/stubs';
 
 const META_SCOPE = 'sessions/wd_test/s1/session-meta';
@@ -75,8 +78,9 @@ describe('SessionMetadata', () => {
     ix = disposables.add(new TestInstantiationService());
     mirror = stubSessionIndexMirror();
     ix.stub(ILogService, stubLog());
+    ix.stub(IBootstrapService, stubBootstrap());
     ix.stub(ISessionContext, makeContext());
-    ix.stub(ISessionWorkspaceInfo, {
+    ix.stub(ISessionProjectInfo, {
       _serviceBrand: undefined,
       ready: Promise.resolve(),
       primaryByWorkspace: {},
@@ -108,6 +112,133 @@ describe('SessionMetadata', () => {
     expect((await meta.read()).createdAt).toBeGreaterThan(0);
   });
 
+  it.each([
+    { scenario: 'creates for a new session', existing: undefined },
+    {
+      scenario: 'migrates for an older document',
+      existing: { id: 's1', version: 2, createdAt: 1700000000000, updatedAt: 1700000000000 },
+    },
+  ])('drains the document that loading $scenario', async ({ existing }) => {
+    const store = ix.get(IAtomicDocumentStore);
+    if (existing !== undefined) await store.set(META_SCOPE, 'state.json', existing);
+    const set = store.set.bind(store);
+    const reached = deferred();
+    const release = deferred();
+    const order: string[] = [];
+    vi.spyOn(store, 'set').mockImplementation(async (scope, key, value) => {
+      reached.resolve();
+      await release.promise;
+      await set(scope, key, value);
+      order.push('written');
+    });
+    ix.get(ISessionMetadata);
+    await reached.promise;
+    const drained = drainSessionMetadataWrites().then(() => order.push('drained'));
+    release.resolve();
+    await drained;
+
+    expect(order).toEqual(['written', 'drained']);
+  });
+
+  it('writes clientKind and visibility on initial creation and mirrors them', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'vscode' }));
+    const meta = ix.get(ISessionMetadata);
+    expect(await meta.read()).toMatchObject({
+      clientKind: 'vscode',
+      visibility: ['vscode'],
+    });
+    expect(mirror.recorded.at(-1)).toMatchObject({
+      clientKind: 'vscode',
+      visibility: ['vscode'],
+    });
+  });
+
+  it('does not backfill clientKind or visibility when reading or updating a legacy document', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'cli' }));
+    const store = ix.get(IAtomicDocumentStore);
+    await store.set(META_SCOPE, 'state.json', {
+      id: 's1',
+      version: 2,
+      createdAt: 1700000000000,
+      updatedAt: 1700000000000,
+      archived: false,
+      agents: {},
+      custom: {},
+    });
+    const meta = ix.get(ISessionMetadata);
+    await meta.update({ title: 'legacy' });
+    const read = await meta.read();
+    expect(read.clientKind).toBeUndefined();
+    expect(read.visibility).toBeUndefined();
+    expect(mirror.recorded.at(-1)?.clientKind).toBeUndefined();
+    expect(mirror.recorded.at(-1)?.visibility).toBeUndefined();
+  });
+
+  it('loads the local directories of a document written with Windows backslashes in forward-slash form', async () => {
+    const store = ix.get(IAtomicDocumentStore);
+    await store.set(META_SCOPE, 'state.json', {
+      id: 's1',
+      version: 2,
+      createdAt: 1700000000000,
+      updatedAt: 1700000000000,
+      cwd: 'C:\\repo\\app',
+      environmentCwd: 'C:\\repo\\app-fix',
+    });
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+
+    expect(await meta.read()).toMatchObject({ cwd: 'C:/repo/app', environmentCwd: 'C:/repo/app-fix' });
+    expect(meta.effectiveCwd).toBe('C:/repo/app-fix');
+  });
+
+  it('stores local directories patched in with Windows backslashes in forward-slash form', async () => {
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+    await meta.update({ cwd: 'C:\\repo\\app', environmentCwd: 'C:\\repo\\app-fix\\' });
+
+    expect(await meta.read()).toMatchObject({ cwd: 'C:/repo/app', environmentCwd: 'C:/repo/app-fix' });
+    expect(await ix.get(IAtomicDocumentStore).get(META_SCOPE, 'state.json')).toMatchObject({
+      cwd: 'C:/repo/app',
+      environmentCwd: 'C:/repo/app-fix',
+    });
+    expect(mirror.recorded.at(-1)).toMatchObject({ cwd: 'C:/repo/app-fix', environmentCwd: 'C:/repo/app-fix' });
+  });
+
+  it('ignores snapshot fields passed through the public metadata update patch', async () => {
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+    await meta.updateSnapshot({ organizationInstructions: 'ORGANIZATION' });
+
+    await (meta.update as (patch: Record<string, unknown>) => Promise<void>)({
+      title: 'renamed',
+      snapshot: { organizationInstructions: 'TAMPERED' },
+    });
+
+    expect((await meta.read()).title).toBe('renamed');
+    expect((await meta.read()).snapshot).toEqual({ organizationInstructions: 'ORGANIZATION' });
+    expect(await ix.get(IAtomicDocumentStore).get<SessionMeta>(META_SCOPE, 'state.json')).toMatchObject({
+      title: 'renamed',
+      snapshot: { organizationInstructions: 'ORGANIZATION' },
+    });
+  });
+
+  it('keeps the directories of a remote session document as written', async () => {
+    const store = ix.get(IAtomicDocumentStore);
+    await store.set(META_SCOPE, 'state.json', {
+      id: 's1',
+      version: 2,
+      createdAt: 1700000000000,
+      updatedAt: 1700000000000,
+      cwd: 'C:\\repo\\app',
+      environmentId: 'remote',
+      environmentCwd: 'D:\\remote\\app',
+    });
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+
+    expect(await meta.read()).toMatchObject({ cwd: 'C:\\repo\\app', environmentCwd: 'D:\\remote\\app' });
+  });
+
   it('retains the host cwd in metadata and the read model for a remote session', async () => {
     const meta = ix.get(ISessionMetadata);
     await meta.ready;
@@ -118,7 +249,7 @@ describe('SessionMetadata', () => {
 
   it('exposes the live effective cwd while preserving explicit and remote bindings', async () => {
     const primaryByWorkspace: Record<string, string> = { wd_test: '/old' };
-    ix.stub(ISessionWorkspaceInfo, {
+    ix.stub(ISessionProjectInfo, {
       _serviceBrand: undefined,
       ready: Promise.resolve(),
       primaryByWorkspace,

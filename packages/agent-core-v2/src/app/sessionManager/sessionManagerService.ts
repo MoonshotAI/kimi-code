@@ -15,6 +15,10 @@ import type { SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { ISessionLockService, type SessionLockLease } from '#/persistence/interface/sessionLock';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
+import { workDirToPin } from '#/session/workspaceContext/workspaceRoots';
+import { locateCheckout } from '#/app/git/workTree';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { normalizeDir, sameDir, toAbsoluteDir } from '#/_base/utils/workdir-slug';
 import {
   type CreateChildSessionOptions,
   type ForkSessionOptions,
@@ -25,19 +29,21 @@ import {
   type SessionForkedEvent,
   type SessionWillCloseEvent,
   type SessionWillCreateEvent,
-} from '#/workspace/sessionLifecycle/sessionLifecycle';
-import type { SessionLifecycleService } from '#/workspace/sessionLifecycle/sessionLifecycleService';
-import { IWorkspaceInstanceManager, type WorkspaceInstanceLease, type WorkspaceInstanceRef } from '#/workspace/workspaceInstance/workspaceInstanceManager';
+} from '#/project/sessionLifecycle/sessionLifecycle';
+import type { SessionLifecycleService } from '#/project/sessionLifecycle/sessionLifecycleService';
+import { IProjectInstanceManager, type ProjectInstanceLease, type ProjectInstanceRef } from '#/project/projectInstance/projectInstanceManager';
 
 import {
   ISessionManager,
   type CreateManagedSessionOptions,
+  type MoveManagedSessionOptions,
   type UnguardedSessionLifecycle,
 } from './sessionManager';
+import { unlessProjectGone } from './sessionProject';
 
 interface SessionControllerEntry {
   readonly workspaceId: string;
-  readonly workspaceLease: WorkspaceInstanceLease;
+  readonly workspaceLease: ProjectInstanceLease;
   readonly generation: string;
   readonly controller: SessionLifecycleService;
   readonly subscriptions: DisposableStore;
@@ -72,12 +78,13 @@ export class SessionManager implements ISessionManager {
   readonly onDidForkSession = this.didForkEmitter.event;
 
   constructor(
-    @IWorkspaceInstanceManager private readonly workspaces: IWorkspaceInstanceManager,
+    @IProjectInstanceManager private readonly projects: IProjectInstanceManager,
     @ISessionIndex private readonly index: ISessionIndex,
     @IEnvironmentDeclarationService private readonly environmentDeclarations: IEnvironmentDeclarationService,
     @IEnvironmentService private readonly environments: IEnvironmentService,
     @IHostFileSystem private readonly hostFs: IHostFileSystem,
     @ISessionLockService private readonly sessionLocks: ISessionLockService,
+    @ITelemetryService private readonly telemetry: ITelemetryService,
   ) {}
 
   async resolveCreationEnvironment(options: CreateManagedSessionOptions) {
@@ -93,14 +100,15 @@ export class SessionManager implements ISessionManager {
   async create(options: CreateManagedSessionOptions): Promise<ISessionScopeHandle> {
     const opened = await this.openCreation(options);
     try {
-      const effective = opened.environmentId === undefined && opened.environmentCwd === undefined
-        ? options
-        : { ...options, environmentId: opened.environmentId, environmentCwd: opened.environmentCwd };
+      const effective = {
+        ...options,
+        workDir: opened.workDir,
+        environmentId: opened.environmentId,
+        environmentCwd: opened.environmentCwd,
+        ensureMainAgent: options.ensureMainAgent === true || opened.environmentRequested,
+      };
       const create = async () => {
-        const entry = await this.controllerForWorkspace({
-          workspaceId: opened.workspaceId,
-          root: options.workDir,
-        });
+        const entry = await this.controllerForWorkspace({ workspaceId: opened.workspaceId });
         return this.runControllerOperation(entry, (controller) => controller.create(effective));
       };
       if (options.sessionId === undefined) return await create();
@@ -110,6 +118,67 @@ export class SessionManager implements ISessionManager {
     }
   }
 
+  async move(options: MoveManagedSessionOptions): Promise<ISessionScopeHandle> {
+    await this.environments.ready;
+    await this.assertUsableWorkDir(options.workDir);
+    return this.serializeLifecycle(options.sessionId, async () => {
+      const entry = await this.controllerForSession(options.sessionId);
+      if (entry === undefined) {
+        throw new Error2(
+          ErrorCodes.SESSION_NOT_FOUND,
+          `session ${options.sessionId} does not exist`,
+        );
+      }
+      return this.runControllerOperation(entry, async (controller) => {
+        const targetLease = await this.acquireMoveTarget(entry.workspaceId, options.workDir);
+        try {
+          if (targetLease.instance.id !== entry.workspaceId) {
+            this.telemetry
+              .withContext({ session_id: options.sessionId })
+              .track2('worktree_resume_relocated', { outcome: 'rejected_cross_project' });
+            throw new Error2(
+              ErrorCodes.REQUEST_INVALID,
+              `Directory "${options.workDir}" belongs to a different project`,
+              {
+                details: {
+                  sessionId: options.sessionId,
+                  workspaceId: entry.workspaceId,
+                  targetWorkspaceId: targetLease.instance.id,
+                },
+              },
+            );
+          }
+          const canonicalWorkDir = normalizeDir(
+            await this.hostFs.realpath(options.workDir).catch(() => options.workDir),
+          );
+          const environmentCwd = workDirToPin(canonicalWorkDir, targetLease.instance.root);
+          return await controller.move({
+            sessionId: options.sessionId,
+            workDir: canonicalWorkDir,
+            environmentCwd,
+          });
+        } finally {
+          targetLease.dispose();
+        }
+      });
+    });
+  }
+
+  private async acquireMoveTarget(workspaceId: string, workDir: string): Promise<ProjectInstanceLease> {
+    const own = await this.projects.acquire({ workspaceId });
+    if (await this.isCheckoutOf(own.instance.root, workDir)) return own;
+    own.dispose();
+    return this.projects.acquire({ cwd: workDir });
+  }
+
+  private async isCheckoutOf(root: string, workDir: string): Promise<boolean> {
+    const dir = toAbsoluteDir(workDir);
+    if (dir === undefined) return false;
+    const location = await locateCheckout(this.hostFs, dir).catch(() => undefined);
+    if (location?.kind !== 'grouped') return false;
+    return [location.mainDir, location.canonicalMainDir].some((mainDir) => sameDir(mainDir, root));
+  }
+
   private async openCreation(options: CreateManagedSessionOptions) {
     await this.environments.ready;
     const declarations = options.environmentId === LOCAL_ENVIRONMENT_ID
@@ -117,18 +186,22 @@ export class SessionManager implements ISessionManager {
       : await this.environmentDeclarations.declarations();
     const environmentId = options.environmentId ?? declarations?.defaultId;
     const remote = environmentId !== undefined && environmentId !== LOCAL_ENVIRONMENT_ID;
-    if (options.workDir !== undefined && !remote) await this.assertUsableWorkDir(options.workDir);
-    const lease = await this.workspaces.acquire(
-      options.workspaceId === undefined
-        ? { root: options.workDir }
-        : { workspaceId: options.workspaceId, root: options.workDir },
+    const workDir = remote || options.workDir === undefined ? options.workDir : normalizeDir(options.workDir);
+    if (workDir !== undefined && !remote) await this.assertUsableWorkDir(workDir);
+    const lease = await this.projects.acquire(
+      options.workspaceId === undefined ? { cwd: workDir } : { workspaceId: options.workspaceId },
+      options.clientKind,
     );
     try {
       if (!remote) {
         return {
           workspaceId: lease.instance.id,
+          workDir,
           environmentId,
-          environmentCwd: options.environmentCwd,
+          environmentCwd: options.environmentCwd === undefined
+            ? workDirToPin(workDir, lease.instance.root)
+            : normalizeDir(options.environmentCwd),
+          environmentRequested: options.environmentCwd !== undefined,
           lease,
         };
       }
@@ -152,8 +225,10 @@ export class SessionManager implements ISessionManager {
       }
       return {
         workspaceId: lease.instance.id,
+        workDir,
         environmentId,
         environmentCwd: declared === undefined ? cwd : normalizeRemoteCwd(cwd),
+        environmentRequested: true,
         lease,
       };
     } catch (error) {
@@ -407,8 +482,8 @@ export class SessionManager implements ISessionManager {
     this.didForkEmitter.dispose();
   }
 
-  private async controllerForWorkspace(ref: WorkspaceInstanceRef): Promise<SessionControllerEntry> {
-    const workspaceLease = await this.workspaces.acquire(ref);
+  private async controllerForWorkspace(ref: ProjectInstanceRef): Promise<SessionControllerEntry> {
+    const workspaceLease = await this.projects.acquire(ref);
     try {
       if (this.disposed) throw new Error('session manager is disposed');
       const workspace = workspaceLease.instance;
@@ -507,7 +582,9 @@ export class SessionManager implements ISessionManager {
     const summary = await this.index.get(sessionId);
     if (summary === undefined) return undefined;
     await this.environments.ready;
-    return this.controllerForWorkspace({ workspaceId: summary.workspaceId, root: summary.cwd });
+    return unlessProjectGone(
+      this.controllerForWorkspace({ workspaceId: summary.workspaceId, reviveFrom: summary.cwd }),
+    );
   }
 }
 

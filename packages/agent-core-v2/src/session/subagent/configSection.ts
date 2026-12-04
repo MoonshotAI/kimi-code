@@ -11,14 +11,15 @@ import {
 } from '#/app/config/config';
 import { registerConfigSection } from '#/app/config/configSectionContributions';
 import { THINKING_SECTION } from '#/app/kosongConfig/configSection';
-import type { IModelCatalog, Model } from '#/llm-adapter/model/catalog';
+import type { Model } from '#/provider-catalog/model/catalog';
 import {
   declaredDefaultEffortForModel,
   modelSupportsThinking,
   modelSupportsThinkingEffort,
   normalizeRequestedThinkingEffort,
 } from '@moonshot-ai/core/llm/thinking';
-import type { ThinkingConfig } from '#/llm-adapter/model/thinking';
+import type { ThinkingConfig } from '#/provider-catalog/model/thinking';
+import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 export const SUBAGENT_SECTION = 'subagent';
 export const SECONDARY_MODEL_SECTION = 'secondaryModel';
@@ -126,17 +127,12 @@ export function resolveSubagentModelPool(config: IConfigService): SubagentModelP
   return undefined;
 }
 
-export function exposesSubagentModelChoice(config: IConfigService): boolean {
-  const pool = resolveSubagentModelPool(config);
-  return pool !== undefined && Object.keys(pool.models).length > 1;
-}
-
 export const SECONDARY_MODEL_DEFAULT_MODEL_REQUIRED_MESSAGE =
   '[secondary_model].default_model is required when [secondary_model.models] is configured';
 
 export function assertValidSubagentModelPool(
   pool: SubagentModelPool,
-  modelCatalog: IModelCatalog,
+  modelCatalog: IProviderCatalogService,
 ): void {
   const aliases = Object.keys(pool.models);
   if (pool.defaultModel === undefined) {
@@ -166,7 +162,7 @@ export function assertValidSubagentModelPool(
 
 export function assertValidSubagentModelConfig(
   config: IConfigService,
-  modelCatalog: IModelCatalog,
+  modelCatalog: IProviderCatalogService,
 ): void {
   const section = config.get<SecondaryModelConfig | undefined>(SECONDARY_MODEL_SECTION);
   const pool = resolveSubagentModelPool(config);
@@ -177,7 +173,7 @@ export function assertValidSubagentModelConfig(
 function assertValidSubagentDefaultEffort(
   section: SecondaryModelConfig | undefined,
   pool: SubagentModelPool | undefined,
-  modelCatalog: IModelCatalog,
+  modelCatalog: IProviderCatalogService,
 ): void {
   const effort =
     section?.defaultEffort === undefined
@@ -284,75 +280,6 @@ export function resolveSubagentThinking(
   if (explicit !== undefined) return explicit;
   if (config.get<ThinkingConfig>(THINKING_SECTION)?.enabled === false) return undefined;
   return declaredDefaultEffortForModel(model?.spec);
-}
-
-export function buildSubagentModelDescriptions(config: IConfigService): string | undefined {
-  if (!exposesSubagentModelChoice(config)) return undefined;
-  return poolDescriptionLines(resolveSubagentModelPool(config)!).join('\n');
-}
-
-export function buildSubagentPoolModelDescriptions(config: IConfigService): string | undefined {
-  const pool = resolveSubagentModelPool(config);
-  return pool === undefined ? undefined : poolDescriptionLines(pool).join('\n');
-}
-
-export function buildSubagentModelSummary(config: IConfigService): string | undefined {
-  if (!exposesSubagentModelChoice(config)) return undefined;
-  const pool = resolveSubagentModelPool(config)!;
-  const labels = orderedPoolAliases(pool).map((alias) =>
-    alias === pool.defaultModel ? `${alias} [default]` : alias,
-  );
-  return `Available models (pass via model): ${labels.join(', ')}.`;
-}
-
-function poolDescriptionLines(pool: SubagentModelPool): string[] {
-  const lines = ['Available models (pass via model):'];
-  for (const alias of orderedPoolAliases(pool)) {
-    const marker = alias === pool.defaultModel ? ' [default]' : '';
-    lines.push(formatPoolLine(`${alias}${marker}`, pool.models[alias]!));
-  }
-  return lines;
-}
-
-function orderedPoolAliases(pool: SubagentModelPool): string[] {
-  const aliases = Object.keys(pool.models);
-  const defaultModel = pool.defaultModel;
-  if (defaultModel === undefined || !Object.hasOwn(pool.models, defaultModel)) return aliases;
-  return [defaultModel, ...aliases.filter((alias) => alias !== defaultModel)];
-}
-
-function formatPoolLine(label: string, description: string): string {
-  return description === '' ? `- ${label}` : `- ${label}: ${description}`;
-}
-
-export function stripSubagentModelParameter(
-  parameters: Record<string, unknown>,
-): Record<string, unknown> {
-  const properties = parameters['properties'];
-  if (!isPlainObject(properties) || !('model' in properties)) return parameters;
-  const nextProperties = { ...properties };
-  delete nextProperties['model'];
-  const next: Record<string, unknown> = { ...parameters, properties: nextProperties };
-  const required = parameters['required'];
-  if (Array.isArray(required) && required.includes('model')) {
-    next['required'] = required.filter((entry) => entry !== 'model');
-  }
-  return next;
-}
-
-export function stripSubagentForkParameter(
-  parameters: Record<string, unknown>,
-): Record<string, unknown> {
-  const properties = parameters['properties'];
-  if (!isPlainObject(properties) || !('fork' in properties)) return parameters;
-  const nextProperties = { ...properties };
-  delete nextProperties['fork'];
-  const next: Record<string, unknown> = { ...parameters, properties: nextProperties };
-  const required = parameters['required'];
-  if (Array.isArray(required) && required.includes('fork')) {
-    next['required'] = required.filter((entry) => entry !== 'fork');
-  }
-  return next;
 }
 
 export function wrapSubagentModelError(

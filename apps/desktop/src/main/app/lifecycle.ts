@@ -1,5 +1,5 @@
 import { flushBrowserRecords } from '../browser/browser-data';
-import { app, nativeTheme } from 'electron';
+import { app, nativeTheme, powerMonitor } from 'electron';
 
 import { log, logStartup } from '../diagnostics/log';
 import { installAppDiagnostics } from '../diagnostics/collector';
@@ -8,11 +8,13 @@ import { markQuitStarted, startLaunchTracking } from './launch-state';
 import { installUncaughtErrorNotice } from './uncaught-error-notice';
 import { IPC } from '../ipc/ipc-channels';
 import { registerRendererProtocol } from './protocol';
-import { connect, rendererDistRoot, closeServerHandle, shutdownServerTelemetry } from '../server/connect';
+import { connect, rendererDistRoot, closeServerHandle, killServerChildProcessesSync, recoverServerHosts, shutdownServerTelemetry } from '../server/connect';
+import { prepareSessionContinue } from '../server/session-continue';
 import { screenLocale, type ScreenAction } from './screens';
 import { getColorScheme } from './ui-state';
 import { stopShellEnvProbe } from '../system/shell-env';
-import { createWindow, cancelQuitting, getMainWindow, isQuitConfirmSkipped, markQuitting, reportIfStillRunning, selectSessionInRenderer, sendLaunchAction, sendToRenderer, setScreenActionHandler, showMainWindow, showStartupScreen, type MainWindow } from '../window/main-window';
+import { createWindow, reportIfStillRunning, selectSessionInRenderer, sendLaunchAction, setScreenActionHandler, showMainWindow, showStartupScreen } from '../window/main-window';
+import { cancelQuitting, getMainWindow, isQuitConfirmSkipped, markQuitting, sendToRenderer, type MainWindow } from '../window/window-registry';
 import { createTray, destroyTray } from '../shell/tray';
 import { initDockIcon } from '../shell/dock-icon';
 import { e2eWindowMode } from './e2e-mode';
@@ -29,10 +31,31 @@ import { parseLaunchArgs } from '../shell/jump-list';
 import { handleDeepLink, extractDeepLink, registerDeepLinkScheme } from './deep-link';
 import { trackDesktopEvent } from '../diagnostics/track';
 import { finalizeWindowLifecycle } from '../window/window-lifecycle';
-import { shouldBlockQuit } from './quit-confirm';
+import { confirmUpdateRestart, shouldBlockQuit } from './quit-confirm';
 import { applyPreventSleepOnLaunch, restorePreventSleepBeforeQuit } from '../system/prevent-lid-sleep';
 
 const TERMINAL_EXIT_WAIT_MS = 5_000;
+const SERVER_CLOSE_WAIT_MS = 5_000;
+
+async function closeServerBeforeQuit(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const closed = await Promise.race([
+    closeServerHandle().then(
+      () => true,
+      (error: unknown) => {
+        log.error('[kimi-desktop] shutdown step failed', error);
+        return true;
+      },
+    ),
+    new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), SERVER_CLOSE_WAIT_MS);
+    }),
+  ]);
+  clearTimeout(timer);
+  if (closed) return;
+  log.warn(`[kimi-desktop] embedded server still closing after ${SERVER_CLOSE_WAIT_MS} ms; killing its child processes`);
+  killServerChildProcessesSync();
+}
 
 function forwardLaunchArgs(argv: readonly string[]): void {
   const launch = parseLaunchArgs(argv);
@@ -52,10 +75,18 @@ function openDeepLinkWorkspace(root: string): void {
   sendLaunchAction({ action: 'open-workspace', root, newChat: true });
 }
 
+function openDeepLinkSession(sessionId: string): void {
+  sendLaunchAction({ action: 'open-session', sessionId });
+}
+
+function routeDeepLink(url: string): void {
+  handleDeepLink(url, showMainWindow, notifyDeepLinkAuth, openDeepLinkWorkspace, openDeepLinkSession);
+}
+
 function handleSecondInstanceArgv(argv: readonly string[]): void {
   const deepLink = extractDeepLink(argv);
   if (deepLink !== undefined) {
-    handleDeepLink(deepLink, showMainWindow, notifyDeepLinkAuth, openDeepLinkWorkspace);
+    routeDeepLink(deepLink);
     return;
   }
   showMainWindow();
@@ -123,13 +154,14 @@ export function main(): void {
       pendingDeepLinks.push(url);
       return;
     }
-    handleDeepLink(url, showMainWindow, notifyDeepLinkAuth, openDeepLinkWorkspace);
+    routeDeepLink(url);
   });
 
   registerIpcHandlers();
 
   let telemetryFlushArmed = true;
   let terminalExitWaitArmed = true;
+  let serverCloseWaitArmed = true;
   let quitConfirmState: 'idle' | 'checking' | 'confirmed' = 'idle';
   app.on('before-quit', (event) => {
     if (quitConfirmState !== 'confirmed' && !isQuitConfirmSkipped()) {
@@ -174,7 +206,10 @@ export function main(): void {
       destroyTray,
       unregisterGlobalShortcuts,
       restorePreventSleepBeforeQuit,
-      closeServerHandle,
+      () => {
+        powerMonitor.off('resume', recoverServerHosts);
+        powerMonitor.off('unlock-screen', recoverServerHosts);
+      },
     ]) {
       try {
         void Promise.resolve(cleanup()).catch((error: unknown) => {
@@ -185,6 +220,10 @@ export function main(): void {
       }
     }
     const pendingShutdown: Promise<unknown>[] = [];
+    if (serverCloseWaitArmed) {
+      serverCloseWaitArmed = false;
+      pendingShutdown.push(closeServerBeforeQuit());
+    }
     if (telemetryFlushArmed) {
       const flush = shutdownServerTelemetry();
       if (flush !== null) {
@@ -217,6 +256,8 @@ export function main(): void {
     logStartup('app-ready');
     nativeTheme.themeSource = getColorScheme();
     installAppDiagnostics();
+    powerMonitor.on('resume', recoverServerHosts);
+    powerMonitor.on('unlock-screen', recoverServerHosts);
     const launch = parseLaunchArgs(process.argv);
     trackDesktopEvent('app_launched', {
       launch_intent: launch.newChat || launch.workspace !== undefined ? 'jump_list' : 'normal',
@@ -256,11 +297,15 @@ export function main(): void {
       });
     }
     if (!isPreviewVersion(app.getVersion())) {
-      initAutoUpdater(() => shouldBlockQuit(getMainWindow()));
+      initAutoUpdater({
+        confirmRestart: () => confirmUpdateRestart(getMainWindow()),
+        prepareSessionContinue,
+        beforeRestart: closeServerHandle,
+      });
     }
     const startupDeepLink = process.platform === 'darwin' ? undefined : extractDeepLink(process.argv);
     if (startupDeepLink !== undefined) {
-      handleDeepLink(startupDeepLink, showMainWindow, notifyDeepLinkAuth, openDeepLinkWorkspace);
+      routeDeepLink(startupDeepLink);
     } else {
       forwardLaunchArgs(process.argv);
     }
@@ -270,7 +315,7 @@ export function main(): void {
     const deepLinks = pendingDeepLinks.splice(0);
     launchRoutingReady = true;
     for (const url of deepLinks) {
-      handleDeepLink(url, showMainWindow, notifyDeepLinkAuth, openDeepLinkWorkspace);
+      routeDeepLink(url);
     }
     app.on('activate', () => {
       showMainWindow();

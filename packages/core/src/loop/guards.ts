@@ -1,7 +1,7 @@
 import type { AssistantMessage, Message, ToolCall } from '#/llm/message';
 import type { LlmOutcome } from '#/llm/response';
-import type { ToolResult } from './contract/hook';
-import type { Cause } from './contract/outcome';
+import type { HookToolResult } from './contract/hook';
+import type { Cause, TerminalTurnOutcome } from './contract/outcome';
 
 export type Fields = Record<string, unknown>;
 
@@ -19,7 +19,11 @@ export function isCause(value: unknown): value is Cause {
   );
 }
 
-export function isToolResult(value: unknown): value is ToolResult {
+export function isTerminalTurnOutcome(value: unknown): value is TerminalTurnOutcome {
+  return isObject(value) && (value['type'] === 'failed' || value['type'] === 'aborted');
+}
+
+export function isHookToolResult(value: unknown): value is HookToolResult {
   return (
     isObject(value) &&
     Array.isArray(value['content']) &&

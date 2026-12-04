@@ -9,8 +9,9 @@ vi.stubGlobal('localStorage', {
   clear: () => memStorage.clear(),
 });
 
-import type { AppSession, KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { AppSession } from '@moonshot-ai/app-core/api';
 import { loadPinnedSessions } from '@moonshot-ai/app-core/lib';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { sessionsStore } from '../src/stores/sessions';
 
@@ -23,7 +24,7 @@ beforeEach(() => {
   const store = sessionsStore();
   store.setSessions([]);
   store.setActiveSessionId(undefined);
-  store.unpinSessions([...store.pinnedSessionIds]);
+  store.setPinnedSessionIds([]);
 });
 
 describe('sessionsStore (mutation funnel)', () => {
@@ -83,36 +84,16 @@ describe('sessionsStore (mutation funnel)', () => {
   });
 });
 
-describe('sessionsStore (pins)', () => {
-  it('pins to the end of the section and persists', () => {
+describe('sessionsStore (pinnedSessionIds)', () => {
+  it('replaces pinned session ids and persists them', () => {
     const store = sessionsStore();
-    store.pinSession('a');
-    store.pinSession('b');
+    store.setPinnedSessionIds(['a', 'b']);
     expect(store.pinnedSessionIds).toEqual(['a', 'b']);
     expect(loadPinnedSessions()).toEqual(['a', 'b']);
-  });
 
-  it('pinning twice is a no-op', () => {
-    const store = sessionsStore();
-    store.pinSession('a');
-    store.pinSession('a');
-    expect(store.pinnedSessionIds).toEqual(['a']);
-  });
-
-  it('unpins singly, in batch, and via toggle', () => {
-    const store = sessionsStore();
-    store.pinSession('a');
-    store.pinSession('b');
-    store.pinSession('c');
-    store.unpinSession('b');
-    expect(store.pinnedSessionIds).toEqual(['a', 'c']);
-    store.unpinSessions(['a', 'missing']);
-    expect(store.pinnedSessionIds).toEqual(['c']);
-    store.togglePinSession('c');
-    expect(store.pinnedSessionIds).toEqual([]);
-    store.togglePinSession('a');
-    expect(store.pinnedSessionIds).toEqual(['a']);
-    expect(loadPinnedSessions()).toEqual(['a']);
+    store.setPinnedSessionIds(['b']);
+    expect(store.pinnedSessionIds).toEqual(['b']);
+    expect(loadPinnedSessions()).toEqual(['b']);
   });
 });
 
@@ -120,7 +101,8 @@ describe('facade bridge (rawState accessors → store)', () => {
   const clientApiMock: Record<string, unknown> = {};
 
   beforeEach(() => {
-    setKimiClientDeps({ api: () => clientApiMock as unknown as KimiWebApi, t: (key) => key });
+    initClientApi(clientApiMock as never);
+    setKimiClientDeps({ t: (key) => key });
     clientApiMock.connectEvents = vi.fn(() => ({
       subscribeConversation: vi.fn(),
       unsubscribeConversation: vi.fn(),
@@ -130,11 +112,14 @@ describe('facade bridge (rawState accessors → store)', () => {
   });
 
   afterEach(() => {
+    resetClientApi();
     resetKimiClientDeps();
   });
 
   it('facade view computeds track store state (read direction)', async () => {
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(clientApiMock as never);
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
     const { sessionsStore: freshSessionsStore } = await import('../src/stores/sessions');
     const client = useKimiWebClient();
@@ -151,6 +136,8 @@ describe('facade bridge (rawState accessors → store)', () => {
 
   it('facade actions write through to the store (write direction)', async () => {
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(clientApiMock as never);
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
     const { sessionsStore: freshSessionsStore } = await import('../src/stores/sessions');
     const client = useKimiWebClient();

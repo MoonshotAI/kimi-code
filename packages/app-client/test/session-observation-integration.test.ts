@@ -50,6 +50,7 @@ async function setup() {
   vi.resetModules();
   vi.stubGlobal('WebSocket', class {});
   const { setKimiClientDeps, resetKimiClientDeps } = await import('../src/client/deps');
+  const { initClientApi, resetClientApi } = await import('../src/client/api');
   const { sessionsStore } = await import('../src/stores/sessions');
   const { sessionListStore } = await import('../src/stores/sessionList');
   const { configStore } = await import('../src/stores/config');
@@ -76,9 +77,11 @@ async function setup() {
   const hostApi = {
     listModels: vi.fn(async () => [{ id: 'remote-model', model: 'remote-model', provider: 'managed:kimi-code' }]),
     getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'remote-model' })),
+    listProviders: vi.fn(async () => []),
   };
   const api = {
     deviceApi: (hostId: string | undefined) => (hostId === 'dev' ? hostApi : api),
+    getMeta: vi.fn(async () => null),
     connectEvents: vi.fn((next: KimiEventHandlers) => {
       handlers = next;
       return {
@@ -105,7 +108,8 @@ async function setup() {
     generateSessionTitle: vi.fn<KimiWebApi['generateSessionTitle']>().mockResolvedValue(null),
     getFileUrl: (id: string) => `file:${id}`,
   };
-  setKimiClientDeps({ api: () => api as unknown as KimiWebApi, t: key => key });
+  initClientApi(api as never);
+  setKimiClientDeps({ t: key => key });
   sessionsStore().setSessions(sessions);
   workspacesStore().workspaces = [{ id: 'ws1', root: '/workspace', name: 'workspace', sessionCount: 3 }];
   workspacesStore().storedActiveWorkspaceId = 'ws1';
@@ -118,6 +122,7 @@ async function setup() {
     sessionsStore().setActiveSessionId(undefined);
     sessionListStore().cancelBackgroundReads();
     sessionViewsStore().stopSessionTimeClock();
+    resetClientApi();
     resetKimiClientDeps();
   });
   const turn = async (
@@ -172,7 +177,10 @@ async function setup() {
   const goal = (sid: string, next: AppGoal | null) => {
     handlers.onAgentGoal?.(sid, 'main', next);
   };
-  return { client, api, hostApi, clock, scopes, goal, hostEvent, turn, conversation, compaction, waitFor, baselines, event, filesStore, goalStore, approvalsStore, modelsStore, tasksStore, warningsStore, sessionsStore, sessionViewsStore, configStore };
+  const connection = (connected: boolean) => {
+    handlers.onConnectionChange(connected);
+  };
+  return { client, api, hostApi, clock, scopes, goal, hostEvent, connection, turn, conversation, compaction, waitFor, baselines, event, filesStore, goalStore, approvalsStore, modelsStore, tasksStore, warningsStore, sessionsStore, sessionViewsStore, configStore };
 }
 
 async function addRemoteWorkspace() {
@@ -185,6 +193,35 @@ async function addRemoteWorkspace() {
   ];
   return workspacesStore();
 }
+
+async function connectWithUiPreferences(h: Awaited<ReturnType<typeof setup>>, values: Record<string, unknown>) {
+  const { uiPreferences } = await import('@moonshot-ai/app-core/lib');
+  const { uiPreferencesStore } = await import('../src/stores/uiPreferences');
+  const { connectEventsIfNeeded } = await import('../src/client/useKimiWebClient');
+  Object.assign(h.api, { getUiPreferences: vi.fn(async () => ({ revision: 1, values })) });
+  uiPreferences.bind('http://127.0.0.1:58627');
+  await uiPreferencesStore().refresh();
+  connectEventsIfNeeded();
+}
+
+it('shows a session that another client pinned on the same server', async () => {
+  const h = await setup();
+  await connectWithUiPreferences(h, { 'sidebar.pinned_sessions': ['a'] });
+  expect(h.sessionsStore().pinnedSessionIds).toEqual(['a']);
+
+  h.event('', { type: 'uiPreferencesChanged', revision: 2, changed: { 'sidebar.pinned_sessions': ['a', 'b'] } });
+
+  expect(h.sessionsStore().pinnedSessionIds).toEqual(['a', 'b']);
+});
+
+it('keeps the local pins when an SSH host reports its own UI preferences', async () => {
+  const h = await setup();
+  await connectWithUiPreferences(h, { 'sidebar.pinned_sessions': ['a'] });
+
+  h.hostEvent('dev', { type: 'uiPreferencesChanged', revision: 2, changed: { 'sidebar.pinned_sessions': ['b'] } });
+
+  expect(h.sessionsStore().pinnedSessionIds).toEqual(['a']);
+});
 
 it('shows the model catalog of the selected host without reloading local settings', async () => {
   const h = await setup();
@@ -215,6 +252,45 @@ it('applies account events from a host to that host only', async () => {
   expect(h.modelsStore().activeDefaultModel).toBe('remote-next');
   expect(h.modelsStore().defaultModel).toBe('local-model');
   expect(configWrites).not.toHaveBeenCalled();
+});
+
+it('shows config warnings from the list the server sends, and forgets them when the local connection drops', async () => {
+  const h = await setup();
+  const permission = { domain: 'permission', message: 'Ignored invalid config section [permission]: rules[0]: bad' };
+  const configEvent = (warnings: readonly { domain?: string; message: string }[]): AppEvent => ({
+    type: 'configChanged',
+    changedFields: [],
+    config: { providers: {} },
+    warnings,
+  });
+  const shownConfigWarnings = () => h.warningsStore().warnings.filter((notice) => notice.persistent === true).map((notice) => notice.message);
+  await h.client.selectSession('a');
+  h.connection(true);
+
+  h.event('', configEvent([permission]));
+  h.event('', configEvent([permission]));
+  expect(shownConfigWarnings()).toEqual([permission.message]);
+  expect(h.warningsStore().warnings.find((notice) => notice.persistent === true)?.position).toBe('top-right');
+
+  h.event('', { type: 'configChanged', changedFields: ['defaultModel'], config: { providers: {} } });
+  expect(shownConfigWarnings()).toEqual([permission.message]);
+
+  h.connection(true);
+  expect(shownConfigWarnings()).toEqual([permission.message]);
+
+  h.warningsStore().dismissWarning(h.warningsStore().warnings.find((notice) => notice.persistent === true)!);
+  h.connection(false);
+  h.connection(true);
+  h.event('', configEvent([permission]));
+  expect(shownConfigWarnings()).toEqual([permission.message]);
+
+  h.connection(false);
+  h.connection(true);
+  expect(shownConfigWarnings()).toEqual([]);
+
+  h.event('', configEvent([permission]));
+  h.event('', configEvent([]));
+  expect(shownConfigWarnings()).toEqual([]);
 });
 
 it('keeps the order of projects on a host that cannot be reached', async () => {
@@ -273,6 +349,35 @@ it('lists the projects and sessions of a host again once it is reachable', async
 
   h.client.selectWorkspace('remote-ws');
   await vi.waitFor(() => expect(h.hostApi.listModels).toHaveBeenCalledTimes(1));
+});
+
+it('reads trust for the active project when its failed SSH host becomes reachable', async () => {
+  const h = await setup();
+  const { workspacesStore } = await import('../src/stores/workspaces');
+  await h.client.selectSession('a');
+  const store = workspacesStore();
+  const [local] = store.workspaces;
+  const remote = { id: 'remote-ws', root: '/srv/project', name: 'remote', sessionCount: 0, hostId: 'dev' };
+  const trust = vi.fn(async () => ({ trusted: true }));
+  Object.assign(h.api, {
+    getWorkspaceTrust: trust,
+    listWorkspaces: vi.fn(async () => [local!, remote]),
+    getFsHome: vi.fn(async () => ({ home: '/home', recentRoots: [] })),
+    listSessions: vi.fn(async () => ({ items: [], hasMore: false })),
+  });
+
+  h.event('', { type: 'hostsChanged', hosts: [{ id: 'dev', host: 'dev', status: 'disconnected', connectError: 'SSH unavailable' }] });
+  store.workspaces = [local!, remote];
+  store.storedActiveWorkspaceId = remote.id;
+  await nextTick();
+  expect(h.client.activeWorkspaceId.value).toBe(remote.id);
+  expect(h.client.activeWorkspaceTrust.value).toBeUndefined();
+  expect(trust).not.toHaveBeenCalled();
+
+  h.event('', { type: 'hostsChanged', hosts: [{ id: 'dev', host: 'dev', status: 'ready' }] });
+  await vi.waitFor(() => expect(h.client.activeWorkspaceTrust.value).toBe(true));
+  expect(h.client.activeWorkspaceId.value).toBe(remote.id);
+  expect(trust).toHaveBeenCalledExactlyOnceWith(remote.id, expect.anything());
 });
 
 it('cascades cleanup when an SSH host is removed and restores sessions when re-added with a new host id', async () => {
@@ -682,6 +787,32 @@ it('rejects /compact while a compaction is running and sends directly once it en
   await vi.waitFor(() => expect(api.compactSession).toHaveBeenCalledWith('a', 'shorter'));
 });
 
+it('reports compaction as running immediately while compactSession is in flight and clears on failure', async () => {
+  const h = await setup();
+  let rejectCompact!: (error: Error) => void;
+  const api = h.api as typeof h.api & { compactSession: ReturnType<typeof vi.fn> };
+  api.compactSession = vi.fn(
+    () =>
+      new Promise((_resolve, reject) => {
+        rejectCompact = reject;
+      }),
+  );
+  await h.client.selectSession('a');
+  await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+
+  expect(h.client.compaction.value).toBeNull();
+  expect(h.client.wouldEnqueuePrompt()).toBe(false);
+  expect(h.client.compact()).toBe('sent');
+  expect(h.client.compaction.value).toEqual({ status: 'running' });
+  expect(h.client.wouldEnqueuePrompt()).toBe(true);
+  expect(h.client.compact()).toBe('compacting');
+  expect(api.compactSession).toHaveBeenCalledTimes(1);
+
+  rejectCompact(new Error('network down'));
+  await vi.waitFor(() => expect(h.client.compaction.value).toBeNull());
+  expect(h.client.wouldEnqueuePrompt()).toBe(false);
+});
+
 it('skips a queued /compact when an auto compaction completed while it waited', async () => {
   const h = await setup();
   const api = h.api as typeof h.api & {
@@ -752,6 +883,7 @@ it('requeues a failed queued /compact at the head and drops it after the retry b
     'compact',
     expect.any(Error),
     { sessionId: 'a' },
+    expect.anything(),
   );
 });
 
@@ -884,6 +1016,7 @@ it('does not requeue a /compact whose POST rejects after the compaction ended an
   expect((promptStore().queuedBySession['a'] ?? []).some((entry) => entry.kind === 'compact')).toBe(false);
   expect(h.warningsStore().pushOperationFailure).not.toHaveBeenCalledWith(
     'compact',
+    expect.anything(),
     expect.anything(),
     expect.anything(),
   );

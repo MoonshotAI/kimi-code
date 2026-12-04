@@ -19,11 +19,14 @@ import { connectEventsIfNeeded } from '@moonshot-ai/app-client/client';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
 import PluginDetails from './PluginDetails.vue';
 import PluginRow from './PluginRow.vue';
+import WebBridgeGuideDialog from './WebBridgeGuideDialog.vue';
 import { pluginErrorMessage } from './pluginErrorMessage';
+import { usePluginCapabilityGuides } from './usePluginCapabilityGuides';
 
 const { t, locale } = useI18n();
 const {
   state,
+  rows,
   marketplaceRows,
   officialRows,
   curatedRows,
@@ -34,6 +37,18 @@ const {
   clearRowErrors,
   busyKey,
 } = usePlugins({ locale });
+
+const {
+  webBridgeGuideOpen,
+  webBridgeChecking,
+  cuPermissionWaiting,
+  onPluginInstalled,
+  openWebBridgeGuide,
+  closeWebBridgeGuideLater,
+  confirmWebBridgeGuideDone,
+  selectWebBridgeBrowser,
+  requestCuPermissionsFromDetail,
+} = usePluginCapabilityGuides(rows);
 
 onMounted(() => {
   clearRowErrors();
@@ -230,7 +245,11 @@ async function closeDetails(): Promise<void> {
       v-else-if="selectedRow"
       :row="selectedRow"
       :source-view="activeView"
+      :cu-permission-waiting="cuPermissionWaiting"
       @back="closeDetails"
+      @installed="onPluginInstalled"
+      @open-webbridge-guide="openWebBridgeGuide('detail')"
+      @request-cu-permissions="requestCuPermissionsFromDetail"
     />
 
     <template v-else>
@@ -241,13 +260,14 @@ async function closeDetails(): Promise<void> {
           :key="section.key"
           class="pp-section"
         >
-          <h3 class="pp-sec-title">{{ section.title }}</h3>
-          <div class="pp-group">
+          <h3 class="sec-title">{{ section.title }}</h3>
+          <div class="settings-group settings-group-divided">
             <PluginRow
               v-for="row in section.rows"
               :key="row.id"
               :row="row"
               @details="openDetails(row)"
+              @installed="onPluginInstalled"
             />
           </div>
         </section>
@@ -265,8 +285,8 @@ async function closeDetails(): Promise<void> {
           class="pp-section pp-installed-section"
           :data-origin="section.key"
         >
-          <h3 class="pp-sec-title">{{ section.title }}</h3>
-          <div class="pp-group">
+          <h3 class="sec-title">{{ section.title }}</h3>
+          <div class="settings-group settings-group-divided">
             <PluginRow
               v-for="row in section.rows"
               :key="row.id"
@@ -282,8 +302,18 @@ async function closeDetails(): Promise<void> {
       </div>
 
     </template>
+
+    <WebBridgeGuideDialog
+      :open="webBridgeGuideOpen"
+      :checking="webBridgeChecking"
+      @later="closeWebBridgeGuideLater"
+      @done="confirmWebBridgeGuideDone"
+      @select-browser="selectWebBridgeBrowser"
+    />
   </section>
 </template>
+
+<style scoped src="./settings-common.css"></style>
 
 <style scoped>
 .plugins-panel {
@@ -293,7 +323,7 @@ async function closeDetails(): Promise<void> {
 }
 
 .pp-panel-title,
-.pp-sec-title {
+.sec-title {
   margin: 0;
   color: var(--color-text);
   font-family: var(--font-ui);
@@ -410,14 +440,5 @@ async function closeDetails(): Promise<void> {
   gap: var(--space-4);
 }
 
-.pp-group {
-  overflow: hidden;
-  border-radius: var(--radius-xl);
-  background: var(--color-surface);
-}
-
-.pp-group > * + * {
-  border-top: var(--p-hairline) solid var(--color-line);
-}
 
 </style>

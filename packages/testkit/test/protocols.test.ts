@@ -1,18 +1,20 @@
 import Anthropic, { APIError as AnthropicAPIError } from '@anthropic-ai/sdk';
 import { GoogleGenAI, type GenerateContentResponse } from '@google/genai';
-import { afterEach, describe, expect, it } from 'vitest';
+import OpenAI from 'openai';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createFakeModel, type FakeModel } from '#/model/fake-model';
-import { call, httpError, say, streamError, think, thinkSigned, withUsage } from '#/model/steps';
+import { createFakeModel, type FakeModel, type FakeModelOptions } from '#/model/fake-model';
+import { call, finishWith, httpError, reply, say, streamError, think, thinkSigned, withResponseId, withUsage } from '#/model/steps';
 
 const models: FakeModel[] = [];
 
 afterEach(async () => {
+  vi.unstubAllGlobals();
   await Promise.all(models.splice(0).map((model) => model.close()));
 });
 
-function fakeModel(): FakeModel {
-  const model = createFakeModel();
+function fakeModel(options: FakeModelOptions = {}): FakeModel {
+  const model = createFakeModel(options);
   models.push(model);
   return model;
 }
@@ -24,6 +26,10 @@ function anthropicClient(model: FakeModel): Anthropic {
 const ANTHROPIC_TOOLS = [{ name: 'Bash', input_schema: { type: 'object' as const } }];
 
 const GOOGLE_TOOLS = [{ functionDeclarations: [{ name: 'Bash' }] }];
+
+function functionResponse(id: string): Record<string, unknown> {
+  return { functionResponse: { id, name: 'Bash', response: { output: id } } };
+}
 
 it.each([
   {
@@ -76,6 +82,168 @@ it.each([
     'request #1 (main): messages[7] (user) is empty',
   ]);
   expect(() => model.verify()).toThrow(/messages\[3\] \(user\) is empty/);
+});
+
+describe('scripted response ids', () => {
+  it('carries the scripted ID to each official SDK, streamed and not, and numbers unscripted replies by request', async () => {
+    const model = fakeModel();
+    model.script(
+      withResponseId('example-openai-stream', say('a')),
+      withResponseId('example-openai', say('b')),
+      say('c'),
+      withResponseId('example-anthropic-stream', say('d')),
+      withResponseId('example-anthropic', say('e')),
+      withResponseId('example-google-stream', say('f')),
+      withResponseId('example-google', say('g')),
+    );
+    const openai = new OpenAI({ apiKey: 'sk-test', baseURL: 'http://testkit.invalid/v1', fetch: model.fetch, maxRetries: 0 });
+    const ask = { model: 'testkit-model', messages: [{ role: 'user' as const, content: 'hi' }], tools: [{ type: 'function' as const, function: { name: 'Bash', parameters: { type: 'object' } } }] };
+    const ids = new Set<string>();
+    for await (const chunk of await openai.chat.completions.create({ ...ask, stream: true })) ids.add(chunk.id);
+    expect([...ids]).toEqual(['example-openai-stream']);
+    expect((await openai.chat.completions.create({ ...ask, stream: false })).id).toBe('example-openai');
+    expect((await openai.chat.completions.create({ ...ask, stream: false })).id).toBe('testkit-2');
+
+    const anthropic = anthropicClient(model);
+    const anthropicAsk = { model: 'testkit-model', max_tokens: 10, messages: [{ role: 'user' as const, content: 'hi' }], tools: ANTHROPIC_TOOLS };
+    expect((await anthropic.messages.stream(anthropicAsk).finalMessage()).id).toBe('example-anthropic-stream');
+    expect((await anthropic.messages.create(anthropicAsk)).id).toBe('example-anthropic');
+
+    await model.listen();
+    const google = new GoogleGenAI({ apiKey: 'test-key', httpOptions: { baseUrl: model.origin } });
+    const googleAsk = { model: 'testkit-model', contents: [{ role: 'user', parts: [{ text: 'hi' }] }], config: { tools: GOOGLE_TOOLS } };
+    const streamed: GenerateContentResponse[] = [];
+    for await (const chunk of await google.models.generateContentStream(googleAsk)) streamed.push(chunk);
+    expect(new Set(streamed.map((chunk) => chunk.responseId))).toEqual(new Set(['example-google-stream']));
+    expect((await google.models.generateContent(googleAsk)).responseId).toBe('example-google');
+    model.verify();
+  });
+});
+
+describe('tool call extras', () => {
+  it('carries a Gemini thought signature on an OpenAI tool call and as a Google thoughtSignature', async () => {
+    const model = fakeModel();
+    const signed = call('Bash', { command: 'ls' }, { extras: { thought_signature_b64: 'c2lnbmF0dXJl' } });
+    model.script(signed, signed, signed);
+    const openai = new OpenAI({ apiKey: 'sk-test', baseURL: 'http://testkit.invalid/v1', fetch: model.fetch, maxRetries: 0 });
+    const ask = { model: 'testkit-model', messages: [{ role: 'user' as const, content: 'hi' }], tools: [{ type: 'function' as const, function: { name: 'Bash', parameters: { type: 'object' } } }] };
+    const pieces: unknown[] = [];
+    for await (const chunk of await openai.chat.completions.create({ ...ask, stream: true })) pieces.push(...(chunk.choices[0]?.delta.tool_calls ?? []));
+    expect(pieces[0]).toMatchObject({ id: 'call_0_0', function: { name: 'Bash' }, extras: { thought_signature_b64: 'c2lnbmF0dXJl' } });
+    const message = (await openai.chat.completions.create({ ...ask, stream: false })).choices[0]?.message;
+    expect(message?.tool_calls?.[0]).toMatchObject({ id: 'call_1_0', extras: { thought_signature_b64: 'c2lnbmF0dXJl' } });
+
+    await model.listen();
+    const google = new GoogleGenAI({ apiKey: 'test-key', httpOptions: { baseUrl: model.origin } });
+    const response = await google.models.generateContent({ model: 'testkit-model', contents: [{ role: 'user', parts: [{ text: 'hi' }] }], config: { tools: GOOGLE_TOOLS } });
+    expect(response.candidates?.[0]?.content?.parts?.[0]).toMatchObject({ functionCall: { name: 'Bash' }, thoughtSignature: 'c2lnbmF0dXJl' });
+    model.verify();
+  });
+});
+
+describe('openai responses', () => {
+  const responsesClient = (model: FakeModel) =>
+    new OpenAI({ apiKey: 'sk-test', baseURL: 'http://testkit.invalid/v1', fetch: model.fetch, maxRetries: 0 });
+  const tools = [{ type: 'function' as const, name: 'Bash', parameters: { type: 'object', properties: { command: { type: 'string' } } }, strict: false }];
+  const ask = {
+    model: 'testkit-model',
+    instructions: 'Be brief.',
+    input: [
+      { role: 'user' as const, content: [{ type: 'input_text' as const, text: 'list files' }] },
+      { type: 'function_call' as const, call_id: 'call_prev', name: 'Bash', arguments: '{"command":"pwd"}' },
+      { type: 'function_call_output' as const, call_id: 'call_prev', output: '/work' },
+    ],
+    tools,
+  };
+
+  it('streams reasoning, text and a tool call that the official SDK assembles into one response', async () => {
+    const model = fakeModel();
+    model.lane('main').script(
+      withUsage({ input: 7, output: 3, cacheRead: 2 }, reply(thinkSigned('ponder', 'c2lnbmVk'), say('Hel'), say('lo'), call('Bash', { command: 'ls' }, { argumentChunks: 3 }))),
+    );
+    const streamed = await responsesClient(model).responses.stream(ask).finalResponse();
+
+    expect(streamed.status).toBe('completed');
+    expect(streamed.output.map((item) => item.type)).toEqual(['reasoning', 'message', 'function_call']);
+    expect(streamed.output[1]).toMatchObject({ role: 'assistant', content: [{ type: 'output_text', text: 'Hello' }] });
+    expect(streamed.output[0]).toMatchObject({ summary: [{ type: 'summary_text', text: 'ponder' }], encrypted_content: 'c2lnbmVk' });
+    expect(streamed.output[2]).toMatchObject({ call_id: 'call_0_0', name: 'Bash', arguments: '{"command":"ls"}' });
+    expect(streamed.usage).toMatchObject({ input_tokens: 9, output_tokens: 3, input_tokens_details: { cached_tokens: 2 } });
+
+    const request = model.request(0);
+    expect(request.protocol).toBe('openai-responses');
+    expect(request.view.system).toBe('Be brief.');
+    expect(request.firstUserText).toBe('list files');
+    expect(request.tools).toEqual(['Bash']);
+    expect(request.view.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'tool']);
+    expect(request.view.messages[1]?.calls).toEqual([{ id: 'call_prev', name: 'Bash', arguments: '{"command":"pwd"}' }]);
+    expect(request.view.messages[2]).toMatchObject({ callId: 'call_prev', text: '/work' });
+    model.verify();
+  });
+
+  it('answers a non-streaming request and reports truncation and errors the way the SDK reads them', async () => {
+    const model = fakeModel();
+    model.lane('main').script(
+      withResponseId('example-response', say('done')),
+      finishWith('truncated', say('cut')),
+      httpError(429, { message: 'slow down', code: 'rate_limit_exceeded' }),
+    );
+    const client = responsesClient(model);
+
+    const response = await client.responses.create(ask);
+    expect(response).toMatchObject({ id: 'example-response', status: 'completed', output_text: 'done' });
+
+    const events: string[] = [];
+    let incomplete: unknown;
+    for await (const event of await client.responses.create({ ...ask, stream: true })) {
+      events.push(event.type);
+      if (event.type === 'response.incomplete') incomplete = event.response.incomplete_details;
+    }
+    expect(events[0]).toBe('response.created');
+    expect(events.at(-1)).toBe('response.incomplete');
+    expect(incomplete).toEqual({ reason: 'max_output_tokens' });
+
+    await expect(client.responses.create(ask)).rejects.toMatchObject({ status: 429, message: expect.stringContaining('slow down') });
+    model.verify();
+  });
+
+  it('keeps a replayed tool call and the text after it in one assistant turn', async () => {
+    const model = fakeModel();
+    model.lane('main').script(reply(call('Bash', { command: 'ls' }), say('working')), say('done'));
+    const client = responsesClient(model);
+    const first = await client.responses.create({ ...ask, input: [{ role: 'user', content: 'list files' }] });
+    const callItem = first.output.find((item) => item.type === 'function_call');
+    if (callItem?.type !== 'function_call') throw new Error('expected a function call in the first reply');
+
+    const replay = first.output.flatMap((item): OpenAI.Responses.ResponseInputItem[] => {
+      if (item.type === 'function_call') return [{ type: 'function_call', call_id: item.call_id, name: item.name, arguments: item.arguments }];
+      if (item.type === 'message') return [{ role: 'assistant', content: item.content.map((part) => (part.type === 'output_text' ? part.text : '')).join('') }];
+      return [];
+    });
+    expect(first.output.map((item) => item.type)).toEqual(['function_call', 'message']);
+
+    await client.responses.create({
+      ...ask,
+      input: [{ role: 'user', content: 'list files' }, ...replay, { type: 'function_call_output', call_id: callItem.call_id, output: 'a.txt' }],
+    });
+
+    const replayed = model.request(1).view.messages;
+    expect(replayed.map((message) => message.role)).toEqual(['user', 'assistant', 'tool']);
+    expect(replayed[1]).toMatchObject({ text: 'working', calls: [{ id: callItem.call_id, name: 'Bash' }] });
+    model.verify();
+  });
+
+  it('sends a mid-stream error event that the SDK hands to the caller', async () => {
+    const model = fakeModel();
+    model.lane('main').script(streamError(say('partial'), { message: 'upstream broke', code: 'server_error' }));
+    const events: Array<{ readonly type: string; readonly message?: string }> = [];
+    for await (const event of await responsesClient(model).responses.create({ ...ask, stream: true })) {
+      events.push(event as { readonly type: string; readonly message?: string });
+    }
+    expect(events.map((event) => event.type)).toContain('response.output_text.delta');
+    expect(events.at(-1)).toMatchObject({ type: 'error', message: 'upstream broke' });
+    model.verify();
+  });
 });
 
 describe('anthropic messages', () => {
@@ -233,7 +401,51 @@ describe('google genai', () => {
     model.verify();
   });
 
-  it('checks intervening Google user parts before and between parallel tool results in wire order', async () => {
+  it.each([
+    {
+      shape: 'one result',
+      calls: ['f1'],
+      parts: [{ text: 'summarize' }, functionResponse('f1')],
+      roles: ['user', 'assistant', 'tool', 'user'],
+      userTexts: ['run', 'summarize'],
+    },
+    {
+      shape: 'parallel results',
+      calls: ['f1', 'f2'],
+      parts: [{ text: 'summarize' }, functionResponse('f1'), functionResponse('f2')],
+      roles: ['user', 'assistant', 'tool', 'tool', 'user'],
+      userTexts: ['run', 'summarize'],
+    },
+    {
+      shape: 'a result followed by more text',
+      calls: ['f1'],
+      parts: [{ text: 'summarize' }, functionResponse('f1'), { text: '<system>reminder</system>' }],
+      roles: ['user', 'assistant', 'tool', 'user', 'user'],
+      userTexts: ['run', 'summarize', '<system>reminder</system>'],
+    },
+  ])('accepts Google user parts that open the content carrying the function responses ($shape)', async ({ calls, parts, roles, userTexts }) => {
+    const model = fakeModel();
+    model.script(say('ok'));
+    const response = await model.fetch('http://testkit.invalid/v1beta/models/testkit-model:generateContent', {
+      method: 'POST',
+      body: JSON.stringify({
+        tools: GOOGLE_TOOLS,
+        contents: [
+          { role: 'user', parts: [{ text: 'run' }] },
+          { role: 'model', parts: calls.map((id) => ({ functionCall: { id, name: 'Bash', args: {} } })) },
+          { role: 'user', parts },
+        ],
+      }),
+    });
+    expect(response.status).toBe(200);
+    model.verify();
+    const view = model.request(0).view;
+    expect(view.messages.map((message) => message.role)).toEqual(roles);
+    expect(view.messages.filter((message) => message.role === 'tool').map((message) => message.callId)).toEqual(calls);
+    expect(model.request(0).texts('user')).toEqual(userTexts);
+  });
+
+  it('checks Google user parts outside the opening position against the pending tool results', async () => {
     const model = fakeModel();
     model.script(say('ok'));
     const response = await model.fetch('http://testkit.invalid/v1beta/models/testkit-model:generateContent', {
@@ -257,8 +469,9 @@ describe('google genai', () => {
       }),
     });
     expect(response.status).toBe(200);
+    expect(model.request(0).view.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'tool', 'user', 'user', 'tool', 'user']);
     expect(model.problems()).toEqual([
-      'request #0 (main): messages[2] (user) arrives before the results of tool calls f1, f2',
+      'request #0 (main): messages[3] (user) arrives before the results of tool calls f2',
       'request #0 (main): messages[4] (user) arrives before the results of tool calls f2',
     ]);
     expect(() => model.verify()).toThrow(/arrives before the results/);
@@ -329,7 +542,8 @@ describe('google genai', () => {
   it('ends a stream with an error chunk the SDK raises as an API error', async () => {
     const model = fakeModel();
     model.script(streamError(say('partial'), { status: 503, message: 'overloaded' }), httpError(429, { message: 'slow down', retryAfterSeconds: 2 }));
-    const client = await googleClient(model);
+    vi.stubGlobal('fetch', model.fetch);
+    const client = new GoogleGenAI({ apiKey: 'test-key', httpOptions: { baseUrl: 'http://testkit.invalid' } });
     const texts: string[] = [];
     const streamed = async (): Promise<void> => {
       for await (const chunk of await client.models.generateContentStream({
@@ -352,6 +566,7 @@ describe('google genai', () => {
     expect(JSON.parse((rejected as Error).message.replace(/^[^{]*/, ''))).toMatchObject({
       error: { code: 429, status: 'RESOURCE_EXHAUSTED', details: [{ retryDelay: '2s' }] },
     });
+    vi.unstubAllGlobals();
     model.verify();
   });
 
@@ -397,4 +612,120 @@ it.each([
 
   expect((await send([user, calls('shared', 'shared'), result])).status).toBe(200);
   expect(() => model.verify()).toThrow(/messages\[1\].*shared/);
+});
+
+describe('random byte splitting', () => {
+  const TEXT = '你好，世界🙂 done';
+  const COMMAND = 'echo 你好🙂';
+  const reply = () => think('想一想', call('Bash', { command: COMMAND }, { text: TEXT }));
+  const chunking = { seed: 7, maxBytes: 3 };
+
+  it('cuts the stream inside multi-byte characters and SSE events, and keeps the bytes intact', async () => {
+    const read = async (model: FakeModel): Promise<Uint8Array[]> => {
+      model.script(reply());
+      const response = await model.fetch('http://testkit.invalid/v1/chat/completions', {
+        method: 'POST',
+        body: JSON.stringify({ model: 'testkit-model', stream: true, messages: [{ role: 'user', content: 'go' }], tools: [{ type: 'function', function: { name: 'Bash', parameters: { type: 'object' } } }] }),
+      });
+      const chunks: Uint8Array[] = [];
+      for await (const chunk of response.body!) chunks.push(chunk);
+      return chunks;
+    };
+    const whole = await read(fakeModel());
+    const split = await read(fakeModel({ chunking }));
+    const joined = (chunks: Uint8Array[]): string => new TextDecoder().decode(Buffer.concat(chunks));
+    expect(joined(split)).toBe(joined(whole));
+    expect(split.length).toBeGreaterThan(whole.length * 10);
+    expect(split.every((chunk) => chunk.length <= 3)).toBe(true);
+    const fatal = new TextDecoder('utf-8', { fatal: true });
+    expect(split.some((chunk) => { try { fatal.decode(chunk); return false; } catch { return true; } })).toBe(true);
+    expect(split.some((chunk) => !new TextDecoder().decode(chunk).includes('\n'))).toBe(true);
+  });
+
+  it('keeps each lane on its own sequence, so concurrent lanes do not change how a request is cut', async () => {
+    const sizesOf = async (order: readonly ('main' | 'side')[]): Promise<number[]> => {
+      const model = fakeModel({ chunking });
+      model.script(say(TEXT));
+      model.lane('side').script(say('side reply'));
+      const requests = order.map((lane) => model.fetch('http://testkit.invalid/v1/chat/completions', {
+        method: 'POST',
+        body: JSON.stringify({
+          model: 'testkit-model',
+          stream: true,
+          messages: [{ role: 'user', content: lane }],
+          tools: lane === 'main' ? [{ type: 'function', function: { name: 'Bash', parameters: { type: 'object' } } }] : undefined,
+        }),
+      }));
+      const responses = await Promise.all(requests);
+      const main = responses[order.indexOf('main')]!;
+      const sizes: number[] = [];
+      for await (const chunk of main.body!) sizes.push(chunk.length);
+      await Promise.all(responses.filter((response) => response !== main).map((response) => response.text()));
+      return sizes;
+    };
+    expect(await sizesOf(['side', 'main'])).toEqual(await sizesOf(['main', 'side']));
+  });
+
+  it('rejects chunking options that would drop or garble data', () => {
+    expect(() => createFakeModel({ chunking: { seed: 1, maxBytes: Number.NaN } })).toThrow(/chunking\.maxBytes must be a positive integer/);
+    expect(() => createFakeModel({ chunking: { seed: 1, maxBytes: 0 } })).toThrow(/chunking\.maxBytes must be a positive integer/);
+    expect(() => createFakeModel({ chunking: { seed: 1.5 } })).toThrow(/chunking\.seed must be an integer/);
+  });
+
+  it('is deterministic for a seed', async () => {
+    const sizes = async (): Promise<number[]> => {
+      const model = fakeModel({ chunking });
+      model.script(say(TEXT));
+      const response = await model.fetch('http://testkit.invalid/v1/chat/completions', {
+        method: 'POST',
+        body: JSON.stringify({ model: 'testkit-model', stream: true, messages: [{ role: 'user', content: 'go' }] }),
+      });
+      const result: number[] = [];
+      for await (const chunk of response.body!) result.push(chunk.length);
+      return result;
+    };
+    expect(await sizes()).toEqual(await sizes());
+  });
+
+  it('still parses into the same reasoning, text and tool call with the official OpenAI SDK', async () => {
+    const model = fakeModel({ chunking });
+    model.script(reply());
+    const client = new OpenAI({ apiKey: 'sk-test', baseURL: 'http://testkit.invalid/v1', fetch: model.fetch, maxRetries: 0 });
+    let text = '';
+    let reasoning = '';
+    let args = '';
+    for await (const chunk of await client.chat.completions.create({ model: 'testkit-model', stream: true, messages: [{ role: 'user', content: 'go' }], tools: [{ type: 'function', function: { name: 'Bash', parameters: { type: 'object' } } }] })) {
+      const delta = chunk.choices[0]?.delta as { content?: string | null; reasoning_content?: string; tool_calls?: { function?: { arguments?: string } }[] } | undefined;
+      text += delta?.content ?? '';
+      reasoning += delta?.reasoning_content ?? '';
+      args += delta?.tool_calls?.map((toolCall) => toolCall.function?.arguments ?? '').join('') ?? '';
+    }
+    expect({ text, reasoning, args: JSON.parse(args) as unknown }).toEqual({ text: TEXT, reasoning: '想一想', args: { command: COMMAND } });
+    model.verify();
+  });
+
+  it('still parses with the official Anthropic SDK', async () => {
+    const model = fakeModel({ chunking });
+    model.script(reply());
+    const message = await anthropicClient(model).messages.stream({ model: 'testkit-model', max_tokens: 100, messages: [{ role: 'user', content: 'go' }], tools: ANTHROPIC_TOOLS }).finalMessage();
+    expect(message.content).toEqual([
+      { type: 'thinking', thinking: '想一想', signature: '' },
+      { type: 'text', text: TEXT },
+      { type: 'tool_use', id: 'call_0_0', name: 'Bash', input: { command: COMMAND } },
+    ]);
+    model.verify();
+  });
+
+  it('still parses with the official Google SDK over HTTP', async () => {
+    const model = fakeModel({ chunking });
+    model.script(reply());
+    await model.listen();
+    const client = new GoogleGenAI({ apiKey: 'test-key', httpOptions: { baseUrl: model.origin } });
+    const parts = [];
+    for await (const chunk of await client.models.generateContentStream({ model: 'testkit-model', contents: [{ role: 'user', parts: [{ text: 'go' }] }], config: { tools: GOOGLE_TOOLS } })) {
+      parts.push(...(chunk.candidates?.[0]?.content?.parts ?? []));
+    }
+    expect(parts).toEqual([{ text: '想一想', thought: true }, { text: TEXT }, { functionCall: { id: 'call_0_0', name: 'Bash', args: { command: COMMAND } } }]);
+    model.verify();
+  });
 });

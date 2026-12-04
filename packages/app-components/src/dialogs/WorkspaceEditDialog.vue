@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppHost } from '@moonshot-ai/app-core/api';
-import { basename, hostDisplayName, hostDisplayState, isHostBlocked } from '@moonshot-ai/app-core/lib';
+import { basename, hostDisplayName, hostDisplayState, isHostBlocked, nativePath, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import { Badge, Banner, Button, Dialog, Field, Icon, IconButton, Input, Select, Spinner, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
 
@@ -22,13 +22,16 @@ const props = withDefaults(
     hosts?: AppHost[];
     manageHosts?: () => void;
     importProjectConfig?: (primary: string, hostId?: string) => Promise<string[] | undefined>;
+    enclosingRepoRoot?: (dir: string) => Promise<string | null>;
     busy?: boolean;
+    primaryImmutable?: boolean;
   }>(),
   {
     initialName: '',
     initialDirs: () => [],
     hosts: () => [],
     busy: false,
+    primaryImmutable: false,
   },
 );
 
@@ -103,6 +106,23 @@ const sourceOptions = computed(() => [
     trailingIcon: 'arrow-up-right',
   }]),
 ]);
+const enclosingRepoRoots = ref<Record<string, string | null>>({});
+const primaryEnclosingRepo = computed(() => {
+  const primary = dirs.value[0];
+  return primary === undefined || hostId.value !== undefined ? null : (enclosingRepoRoots.value[primary] ?? null);
+});
+
+watch(
+  [() => dirs.value[0], hostId],
+  async ([primary, host]) => {
+    const lookup = props.enclosingRepoRoot;
+    if (primary === undefined || host !== undefined || lookup === undefined || primary in enclosingRepoRoots.value) return;
+    const found = await lookup(primary).catch(() => null);
+    enclosingRepoRoots.value = { ...enclosingRepoRoots.value, [primary]: found };
+  },
+  { immediate: true },
+);
+
 const showSourceField = computed(() => props.mode === 'create' && (remoteOptions.value.length > 0 || props.manageHosts !== undefined));
 const canImportProjectConfig = computed(() => props.importProjectConfig !== undefined && dirs.value.length > 0 && !selectedHostBlocked.value);
 const submitHint = computed(() => {
@@ -135,9 +155,18 @@ function prefillNameFromDirs(): void {
   name.value = first === undefined ? '' : basename(first);
 }
 
+function distinctDirs(candidates: readonly string[], known: readonly string[] = []): string[] {
+  const seen = new Set(known.map(workspaceRootKey));
+  return candidates.filter((dir) => {
+    const key = workspaceRootKey(dir);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 function appendDirs(added: readonly string[]): void {
-  const existing = new Set(dirs.value);
-  dirs.value = [...dirs.value, ...added.filter((dir) => !existing.has(dir))];
+  dirs.value = [...dirs.value, ...distinctDirs(added, dirs.value)];
   prefillNameFromDirs();
 }
 
@@ -172,8 +201,7 @@ async function importDirs(): Promise<void> {
       importHint.value = 'failed';
       return;
     }
-    const existing = new Set(dirs.value);
-    const fresh = result.filter((path) => !existing.has(path));
+    const fresh = distinctDirs(result, dirs.value);
     if (fresh.length === 0) {
       importHint.value = 'empty';
       return;
@@ -212,12 +240,13 @@ const canSubmit = computed(
 
 function submit(): void {
   if (!canSubmit.value) return;
-  const deduped = [...new Set(dirs.value)];
+  const deduped = distinctDirs(dirs.value);
+  const kept = new Set(deduped.map(workspaceRootKey));
   emit('submit', {
     name: name.value.trim(),
     dirs: deduped,
     hostId: hostId.value,
-    projectConfigDirs: projectConfigDirs.value.filter((path) => deduped.includes(path)),
+    projectConfigDirs: projectConfigDirs.value.filter((path) => kept.has(workspaceRootKey(path))),
   });
 }
 
@@ -323,20 +352,27 @@ function onNameKeydown(e: KeyboardEvent): void {
             <Icon class="we-dir-icon" name="folder-closed" size="md" />
             <div class="we-dir-copy">
               <div class="we-dir-heading">
-                <Tooltip :text="dir">
+                <Tooltip :text="nativePath(dir)">
                   <span
                     class="we-dir-name"
                     :class="{ 'we-dir-name--with-host': hostName }"
                     tabindex="0"
-                    :aria-label="dir"
+                    :aria-label="nativePath(dir)"
                   >{{ basename(dir) }}</span>
                 </Tooltip>
                 <span v-if="hostName" class="we-dir-host" :title="hostName">{{ hostName }}</span>
               </div>
+              <Tooltip v-if="i === 0 && primaryEnclosingRepo" :text="primaryEnclosingRepo">
+                <div class="we-dir-warning" data-dir-warning="subfolder" tabindex="0">
+                  <Icon name="alert-triangle" size="sm" />
+                  <span>{{ t('workspace.dialog.subfolderOfRepo', { repo: basename(primaryEnclosingRepo) }) }}</span>
+                </div>
+              </Tooltip>
             </div>
             <Badge v-if="i === 0" class="we-dir-badge" size="sm" variant="outline">
               {{ t('workspace.dialog.primaryBadge') }}
             </Badge>
+            <span v-else-if="primaryImmutable" aria-hidden="true" />
             <Button
               v-else
               variant="ghost"
@@ -385,6 +421,18 @@ function onNameKeydown(e: KeyboardEvent): void {
 </template>
 
 <style scoped>
+.we-dir-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  color: var(--color-warning);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+}
+.we-dir-warning > :deep(svg) {
+  flex: none;
+  margin-top: 2px;
+}
 .we-dir-host {
   min-width: 0;
   max-width: 120px;
@@ -474,6 +522,10 @@ function onNameKeydown(e: KeyboardEvent): void {
 }
 .we-dir-icon {
   color: var(--color-text-muted);
+}
+.we-dir-row:has(.we-dir-warning) .we-dir-icon {
+  align-self: start;
+  margin-top: calc((var(--text-base) * var(--leading-normal) - 16px) / 2);
 }
 .we-dir-copy {
   display: flex;
