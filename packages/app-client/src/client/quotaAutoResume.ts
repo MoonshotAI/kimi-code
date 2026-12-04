@@ -36,6 +36,7 @@ export interface QuotaAutoResumeHost {
     failedTurnId: string,
     identity: string | undefined,
   ) => boolean | Promise<boolean>;
+  onAdmissionSettled?: (sessionId: string, failedTurnId: string, admitted: boolean) => void;
   withLock?: <T>(fn: () => Promise<T>) => Promise<T>;
   now?: () => number;
   random?: () => number;
@@ -333,7 +334,16 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     return withLock(async () => {
       if (!isCurrent(task)) return false;
       const active = readActiveReservation();
-      if (active !== null && !isSameReservation(active, task.sessionId, task.failedTurnId)) return false;
+      if (active !== null) {
+        if (!isSameReservation(active, task.sessionId, task.failedTurnId)) return false;
+        if (
+          active.identity !== undefined &&
+          task.identity !== undefined &&
+          active.identity !== task.identity
+        ) {
+          return false;
+        }
+      }
       if (!writeStoredReservation(task)) return false;
       task.hasStoredReservation = true;
       return true;
@@ -835,9 +845,15 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
           identity = undefined;
         }
       }
-      if (checkingSessions.get(sessionId) !== token) return;
+      if (checkingSessions.get(sessionId) !== token) {
+        host.onAdmissionSettled?.(sessionId, failedTurnId, false);
+        return;
+      }
       checkingSessions.delete(sessionId);
-      if ((!managed && !lookupFailed) || !host.enabled() || pending !== undefined || running !== undefined) return;
+      if ((!managed && !lookupFailed) || !host.enabled() || pending !== undefined || running !== undefined) {
+        host.onAdmissionSettled?.(sessionId, failedTurnId, false);
+        return;
+      }
       const task: PendingResume = {
         sessionId,
         failedTurnId,
@@ -860,11 +876,13 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       };
       pending = task;
       startWatchdog();
-      if (!(await claimReservation(task))) {
+      const claimed = await claimReservation(task);
+      if (!claimed || !isCurrent(task)) {
         if (isCurrent(task)) dropPending(task, { release: false });
+        host.onAdmissionSettled?.(sessionId, failedTurnId, false);
         return;
       }
-      if (!isCurrent(task)) return;
+      host.onAdmissionSettled?.(sessionId, failedTurnId, true);
       if (lookupFailed) {
         scheduleFallbackPoll(task);
         return;

@@ -1025,7 +1025,12 @@ async function canAutoResumeSession(sessionId: string, failedTurnId: string, pro
   });
   if (sessionBusyForAutoResume(sessionId)) return false;
   if (!(await isManagedKimiSessionOnOwningHost(sessionId, { refresh: true }))) return false;
-  const latest = page.turns.findLast((turn) => !isBlockedAutoResumeTurn(turn) || turnOpenerHasPrompt(turn, promptId));
+  const latest = page.turns.findLast(
+    (turn) =>
+      !isBlockedAutoResumeTurn(turn) ||
+      turnOpenerHasPrompt(turn, promptId) ||
+      !hasQuotaAutoResumeMetadata(turn),
+  );
   return latest?.turn_id === failedTurnId && latest.status === 'ended' && latest.outcome === 'failed';
 }
 
@@ -1039,6 +1044,11 @@ function turnOpenerItem(turn: ConversationTurn | undefined): UserMessageItem | u
 function turnOpenerHasPrompt(turn: ConversationTurn | undefined, promptId: string): boolean {
   const opener = turnOpenerItem(turn);
   return opener !== undefined && (opener.item_id === promptId || opener.prompt_ids.includes(promptId));
+}
+
+function hasQuotaAutoResumeMetadata(turn: ConversationTurn | undefined): boolean {
+  const metadata = turnOpenerItem(turn)?.metadata?.['kimi_quota_auto_resume'];
+  return metadata !== null && typeof metadata === 'object';
 }
 
 const QUOTA_RESUME_CONFIRM_PAGE_SIZE = 20;
@@ -1155,6 +1165,8 @@ async function submitQuotaAutoResume(
     }
   }
   if (!finalChecksPassed) return false;
+  if (options?.recheckReady !== undefined && !(await options.recheckReady())) return false;
+  if (!(await whenSessionProfileSettled(sessionId))) return false;
   if (options?.isCancelled?.() === true || !quotaAutoResumeEnabled.value || sessionBusyForAutoResume(sessionId)) {
     return false;
   }
@@ -1230,11 +1242,22 @@ async function submitQuotaAutoResume(
   }
 }
 
+function settleQuotaResumePinAdmission(sessionId: string, failedTurnId: string, admitted: boolean): void {
+  const pinKey = quotaResumePinKey(sessionId, failedTurnId);
+  if (admitted) {
+    if (quotaResumeIdentityPins.has(pinKey)) activeQuotaResumePinKey = pinKey;
+    return;
+  }
+  if (activeQuotaResumePinKey === pinKey) activeQuotaResumePinKey = undefined;
+  quotaResumeIdentityPins.delete(pinKey);
+}
+
 const { quotaAutoResumeEnabled } = useQuotaAutoResume();
 const quotaAutoResumeController = createQuotaAutoResume({
   enabled: () => quotaAutoResumeEnabled.value,
   captureIdentity: captureQuotaResumeIdentityKey,
   validateRestoredIdentity: restoreQuotaResumeIdentityPin,
+  onAdmissionSettled: settleQuotaResumePinAdmission,
   isManagedKimiSession: isManagedKimiSessionOnOwningHost,
   getUsage: getUsageForSession,
   checkSessionReady: canAutoResumeSession,
@@ -2569,15 +2592,10 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
     const pinKey = quotaResumePinKey(sessionId, turn.turn_id);
     const authInvalidated = invalidatedQuotaResumePinKeys.delete(pinKey);
     const provableIdentity = !authInvalidated && quotaResumeIdentityPins.has(pinKey);
-    if (
+    const admittedForCheck =
       provableIdentity &&
-      quotaAutoResumeController.handleTurnFailed(sessionId, turn.turn_id, turn.error, turn.ended_at)
-    ) {
-      activeQuotaResumePinKey = pinKey;
-      if (!quotaResumeIdentityPins.has(pinKey)) {
-        pinQuotaResumeIdentity(sessionId, turn.turn_id);
-      }
-    } else if (pinKey !== activeQuotaResumePinKey) {
+      quotaAutoResumeController.handleTurnFailed(sessionId, turn.turn_id, turn.error, turn.ended_at);
+    if (!admittedForCheck && pinKey !== activeQuotaResumePinKey) {
       quotaResumeIdentityPins.delete(pinKey);
     }
   } else {
