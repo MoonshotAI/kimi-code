@@ -508,6 +508,20 @@ describe('ModelSelectorComponent', () => {
     expect(text(picker)).toContain('[ Medium ]');
   });
 
+  it('falls back to the middle effort, as the engine does, when the defaultEffort is not a listed level', () => {
+    const picker = new ModelSelectorComponent({
+      models: {
+        other: effortModel('Kimi Other', ['low', 'medium', 'high'], 'max'),
+      },
+      currentValue: 'current',
+      currentThinkingEffort: 'off',
+      onSelect: vi.fn(),
+      onCancel: vi.fn(),
+    });
+
+    expect(text(picker)).toContain('[ Medium ]');
+  });
+
   it('renders the warning line directly below the key-hint line when provided', () => {
     const picker = new ModelSelectorComponent({
       models: { kimi: model('Kimi K2') },

@@ -1,4 +1,9 @@
-import { effectiveModelAlias, type ModelAlias, type ThinkingEffort } from '@moonshot-ai/kimi-code-sdk/lite';
+import {
+  effectiveModelAlias,
+  modelDefaultThinkingEffort,
+  type ModelAlias,
+  type ThinkingEffort,
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import {
   Key,
   matchesKey,
@@ -131,20 +136,6 @@ export function effortLabel(effort: string): string {
   return effort.charAt(0).toUpperCase() + effort.slice(1);
 }
 
-export function defaultThinkingEffortFor(model: ModelAlias): ThinkingEffort {
-  if (thinkingAvailability(model) === 'unsupported') return 'off';
-  const efforts = effortsOf(model);
-  if (efforts.length > 0) {
-    return model.defaultEffort ?? efforts[Math.floor(efforts.length / 2)]!;
-  }
-  return 'on';
-}
-
-function commitEffort(choice: ModelChoice, draft: ThinkingEffort): ThinkingEffort {
-  if (draft === 'on') return defaultThinkingEffortFor(choice.model);
-  return draft;
-}
-
 export class ModelSelectorComponent extends DockSection implements Focusable {
   focused = false;
   private readonly opts: ModelSelectorOptions;
@@ -190,13 +181,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
     if (choice.alias === this.opts.currentValue) return this.opts.currentThinkingEffort;
     const initial = this.opts.initialEfforts?.[choice.alias];
     if (initial !== undefined && segmentsFor(choice.model).includes(initial)) return initial;
-    const efforts = effortsOf(choice.model);
-    if (efforts.length > 0) {
-      const def = choice.model.defaultEffort ?? efforts[Math.floor(efforts.length / 2)];
-      if (def !== undefined && efforts.includes(def)) return def;
-      return efforts[0]!;
-    }
-    return thinkingAvailability(choice.model) !== 'unsupported' ? 'on' : 'off';
+    return modelDefaultThinkingEffort(choice.model);
   }
 
   private effectiveEffort(choice: ModelChoice): string {
@@ -487,7 +472,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
   private commitChoice(choice: ModelChoice, sessionOnly: boolean): void {
     const payload: ModelSelection = {
       alias: choice.alias,
-      thinking: commitEffort(choice, this.effectiveEffort(choice)),
+      thinking: this.effectiveEffort(choice),
     };
     if (sessionOnly && this.opts.onSessionOnlySelect !== undefined) {
       this.opts.onSessionOnlySelect(payload);

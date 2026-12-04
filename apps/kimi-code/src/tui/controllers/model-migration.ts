@@ -3,10 +3,10 @@ import type {
   RefreshProviderModelsResponse,
   ThinkingEffort,
 } from '@moonshot-ai/kimi-code-sdk';
+import { modelDefaultThinkingEffort } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { ChoicePickerComponent } from '../components/dialogs/choice-picker';
 import {
-  defaultThinkingEffortFor,
   modelDisplayName,
   segmentsFor,
   thinkingAvailability,
@@ -46,7 +46,7 @@ function migrationEffort(host: SlashCommandHost, from: ModelAlias, to: ModelAlia
   return thinkingAvailability(effectiveModelForHost(host, from)) !== 'unsupported' &&
     segmentsFor(targetModel).includes(liveEffort)
     ? liveEffort
-    : defaultThinkingEffortFor(targetModel);
+    : modelDefaultThinkingEffort(targetModel);
 }
 
 function findModelMigration(
