@@ -121,7 +121,6 @@
     "packages/agent-core-v2/test/agent/mcp/mcp.test.ts": 2,
     "packages/agent-core-v2/test/agent/profile/apply-profile.test.ts": 2,
     "packages/agent-core-v2/test/agent/profile/binding.test.ts": 8,
-    "packages/agent-core-v2/test/agent/profile/config-state.test.ts": 1,
     "packages/agent-core-v2/test/agent/profile/profileOps.test.ts": 2,
     "packages/agent-core-v2/test/agent/task/idle-notification-repro.test.ts": 1,
     "packages/agent-core-v2/test/agent/task/taskManager.test.ts": 2,
