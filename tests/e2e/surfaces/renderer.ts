@@ -246,7 +246,10 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.assertEmptyInput('send()');
     const before = await this.conversationSize();
     await this.press('send()', 'the message input', this.composer());
-    await this.page.keyboard.type(text);
+    for (const [index, line] of text.split('\n').entries()) {
+      if (index > 0) await this.page.keyboard.press('Shift+Enter');
+      await this.page.keyboard.type(line);
+    }
     await this.enter(text, before);
     this.steered = [];
   }

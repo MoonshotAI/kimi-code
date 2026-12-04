@@ -17,7 +17,6 @@ const turnsTranscriptSpecs = [
   ...specsWithPrefix('transcript-', 'turn-'),
   'bash-background.spec.ts',
   'agents-subagents.spec.ts',
-  'composer-writing.spec.ts',
   'files-turn-changes.spec.ts',
 ];
 

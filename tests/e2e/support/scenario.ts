@@ -213,7 +213,14 @@ async function readIfPresent(path: string): Promise<string | undefined> {
 
 function promptCheck(verb: 'send' | 'queue' | 'steer' | 'openSession' | 'btw'): (text: string) => void {
   return (text) => {
-    if (!/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u.test(text) || text !== text.trim()) {
+    const lines = text.split('\n');
+    if (verb === 'send' && lines.length > 1) {
+      if (text !== text.trim() || lines.some((line) => !/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u.test(line) || line !== line.trimEnd())) {
+        throw new Error(
+          `send() takes printable text without surrounding spaces; its lines are joined by "\\n", may be blank or indented, and end without spaces. Got ${JSON.stringify(text)}`,
+        );
+      }
+    } else if (!/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable text without surrounding spaces, got ${JSON.stringify(text)}`);
     }
     if (text.endsWith('\\')) {
