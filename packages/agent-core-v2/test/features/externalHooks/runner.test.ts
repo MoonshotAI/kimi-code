@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { buildHookSpawnOptions, runHook } from '#/features/externalHooks/internal/runHook';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { runHook } from '#/features/externalHooks/internal/runHook';
 import { renderUserPromptHookResult } from '#/features/externalHooks/internal/userPrompt';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 
@@ -11,6 +15,28 @@ function nodeCommand(source: string): string {
 }
 
 describe('runHook process runner', () => {
+  it('runs the hook in the given cwd with hook env layered over the parent environment', async () => {
+    vi.stubEnv('KIMI_HOOK_PARENT_ENV', 'inherited');
+    const cwd = await mkdtemp(join(tmpdir(), 'kimi-hook-cwd-'));
+    try {
+      await writeFile(join(cwd, 'marker.txt'), 'in-cwd');
+      const result = await runHook(
+        hostProcess,
+        nodeCommand(
+          'process.stdout.write(JSON.stringify([require("node:fs").readFileSync("marker.txt", "utf8"), process.env.KIMI_HOOK_PARENT_ENV, process.env.FOO]));',
+        ),
+        {},
+        { timeout: 5, cwd, env: { FOO: 'bar' } },
+      );
+
+      expect(result.action).toBe('allow');
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(result.stdout ?? '')).toEqual(['in-cwd', 'inherited', 'bar']);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('returns allow when the hook exits 0 and captures stdout', async () => {
     const result = await runHook(
       hostProcess,
@@ -278,23 +304,5 @@ describe('runHook process runner', () => {
     expect(result.action).toBe('block');
     expect(result.additionalContext).toBeUndefined();
     expect(result.updatedInput).toBeUndefined();
-  });
-});
-
-describe('buildHookSpawnOptions (Windows console-window regression)', () => {
-  it('sets windowsHide:true so hooks do not flash a console on Windows', () => {
-    expect(buildHookSpawnOptions({}).windowsHide).toBe(true);
-  });
-
-  it('runs through the shell with stdio piped', () => {
-    const options = buildHookSpawnOptions({});
-    expect(options.shell).toBe(true);
-    expect(options.stdio).toBe('pipe');
-  });
-
-  it('merges hook env onto process.env and forwards cwd', () => {
-    const options = buildHookSpawnOptions({ cwd: '/repo', env: { FOO: 'bar' } });
-    expect(options.cwd).toBe('/repo');
-    expect(options.env).toMatchObject({ FOO: 'bar' });
   });
 });
