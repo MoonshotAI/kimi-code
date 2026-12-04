@@ -64,6 +64,15 @@ export function canonicalHostname(host: string): string {
   return (unbracketed.endsWith('.') ? unbracketed.slice(0, -1) : unbracketed).toLowerCase();
 }
 
+function assertValidAllowedHostPort(rawEntry: string, rawPort: string): void {
+  if (!/^\d+$/.test(rawPort)) {
+    throw new Error(`Invalid allowed host "${rawEntry}": port must be numeric.`);
+  }
+  if (rawPort.length > 5 || Number(rawPort) > 65535) {
+    throw new Error(`Invalid allowed host "${rawEntry}": port must be between 0 and 65535.`);
+  }
+}
+
 export function assertValidAllowedHost(rawEntry: string): void {
   if (/[\s@/\\?#]/.test(rawEntry)) {
     throw new Error(
@@ -71,19 +80,22 @@ export function assertValidAllowedHost(rawEntry: string): void {
     );
   }
   if (rawEntry.includes('[') || rawEntry.includes(']')) {
-    const inner = /^\[([^\]]*)\](?::\d+)?$/.exec(rawEntry)?.[1];
+    const bracketed = /^\[([^\]]*)\](?::(\d+))?$/.exec(rawEntry);
+    const inner = bracketed?.[1];
+    const port = bracketed?.[2];
     if (inner === undefined || (inner !== '' && net.isIP(inner) !== 6)) {
       throw new Error(
         `Invalid allowed host "${rawEntry}": brackets must contain an IPv6 address followed only by an optional numeric port.`,
       );
     }
+    if (port !== undefined) {
+      assertValidAllowedHostPort(rawEntry, port);
+    }
   } else {
     const firstColon = rawEntry.indexOf(':');
     if (firstColon !== -1) {
       if (firstColon === rawEntry.lastIndexOf(':')) {
-        if (!/^\d+$/.test(rawEntry.slice(firstColon + 1))) {
-          throw new Error(`Invalid allowed host "${rawEntry}": port must be numeric.`);
-        }
+        assertValidAllowedHostPort(rawEntry, rawEntry.slice(firstColon + 1));
       } else if (net.isIP(rawEntry) !== 6) {
         throw new Error(`Invalid allowed host "${rawEntry}": invalid IPv6 address.`);
       }

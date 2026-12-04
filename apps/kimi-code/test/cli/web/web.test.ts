@@ -1039,6 +1039,20 @@ describe('`kimi web` option threading', () => {
     expect(() => parseAllowedHostArgs(['foo|bar.example'])).toThrow(
       /without URL-forbidden characters/,
     );
+    expect(() => parseAllowedHostArgs(['dev.example.com:65536'])).toThrow(
+      /port must be between 0 and 65535/,
+    );
+    expect(() => parseAllowedHostArgs(['[2001:db8::1]:65536'])).toThrow(
+      /port must be between 0 and 65535/,
+    );
+    await expect(
+      handleWebCommand(
+        { allowedHost: ['dev.example.com:65536'], open: false },
+        { startServerForeground, openUrl: vi.fn(), stdout, stderr },
+      ),
+    ).rejects.toThrow(
+      /Invalid allowed host "dev\.example\.com:65536": port must be between 0 and 65535/,
+    );
     await expect(
       handleWebCommand(
         { allowedHost: ['foo|bar.example'], open: false },

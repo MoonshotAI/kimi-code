@@ -52,7 +52,10 @@ describe('assertValidAllowedHost', () => {
       'Dev.Example.com.',
       '.Example.COM.',
       'example.com:8080',
+      'example.com:0',
+      'example.com:65535',
       '[2001:db8::10]:443',
+      '[2001:db8::10]:65535',
       '2001:db8::10',
       '0.0.0.0',
       '[::]:443',
@@ -61,6 +64,21 @@ describe('assertValidAllowedHost', () => {
       'xn--bcher-kva.example',
     ]) {
       expect(() => assertValidAllowedHost(entry)).not.toThrow();
+    }
+  });
+
+  it('rejects out-of-range allowed-host ports before canonicalizing', () => {
+    for (const entry of [
+      'dev.example.com:65536',
+      'dev.example.com.:65536',
+      '.example.com:65536',
+      'dev.example.com:999999',
+      'dev.example.com:00065536',
+      '[2001:db8::1]:65536',
+      '[2001:db8::1]:999999',
+    ]) {
+      expect(() => assertValidAllowedHost(entry)).toThrow(/port must be between 0 and 65535/);
+      expect(() => createHostCheck({ extra: [entry] })).toThrow(/port must be between 0 and 65535/);
     }
   });
 

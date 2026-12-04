@@ -1,1 +1,0 @@
-window.sharedLoaded = true;
