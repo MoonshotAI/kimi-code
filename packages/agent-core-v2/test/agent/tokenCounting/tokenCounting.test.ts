@@ -1,3 +1,4 @@
+import { call, say, withUsage, type UsageSpec } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -27,10 +28,9 @@ import { grandTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { IWireService } from '#/wire/wire';
 
 import {
-  createMockProvider,
   createTestAgent,
   InMemoryWireRecordPersistence,
-  llmGenerateServices,
+  useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
 
@@ -147,6 +147,7 @@ async function dispatchReference(ctx: TestAgentContext, event: ReferenceEvent): 
 }
 
 describe('Agent token counting', () => {
+  const model = useTestkitModel();
   let ctx: TestAgentContext;
   let context: IAgentLoopService;
   let tokenCounting: TestAgentContext['tokenCounting'];
@@ -154,7 +155,7 @@ describe('Agent token counting', () => {
   let usage: TestAgentContext['usage'];
 
   beforeEach(async () => {
-    ctx = createTestAgent();
+    ctx = createTestAgent({ model: model() });
     context = ctx.get(IAgentLoopService);
     tokenCounting = ctx.tokenCounting;
     profile = ctx.get(IAgentLoopService);
@@ -173,7 +174,7 @@ describe('Agent token counting', () => {
   it('adopts the exchange totals as the measured context size after a turn', async () => {
     profile.update({ activeToolNames: [] });
 
-    ctx.mockNextResponse({ type: 'text', text: 'Hi there!' });
+    model().script(say('Hi there!'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
     await ctx.untilTurnEnd();
 
@@ -196,11 +197,11 @@ describe('Agent token counting', () => {
   it('repoints the measured size at the last exchange across turns', async () => {
     profile.update({ activeToolNames: [] });
 
-    ctx.mockNextResponse({ type: 'text', text: 'first' });
+    model().script(say('first'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
     await ctx.untilTurnEnd();
 
-    ctx.mockNextResponse({ type: 'text', text: 'second reply, a longer one' });
+    model().script(say('second reply, a longer one'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'again' }] });
     await ctx.untilTurnEnd();
 
@@ -388,11 +389,11 @@ describe('Agent token counting', () => {
 
   it('journals the reported size as a durable record at every turn end', async () => {
     const persistence = new InMemoryWireRecordPersistence();
-    const live = createTestAgent({ persistence });
+    const live = createTestAgent({ persistence, model: model() });
     try {
       live.get(IAgentLoopService).update({ activeToolNames: [] });
 
-      live.mockNextResponse({ type: 'text', text: 'Hi there!' });
+      model().script(say('Hi there!'));
       await live.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
       await live.untilTurnEnd();
 
@@ -678,55 +679,19 @@ describe('Agent token counting', () => {
       },
     ];
 
-    let stepNo = 0;
-    const stepTotals = [12_000, 24_000, 36_000, 48_000, 60_000, 75_000];
-    const makeProvider = () =>
-      llmGenerateServices(
-        createMockProvider(async () => {
-          const index = stepNo;
-          stepNo += 1;
-          const total = stepTotals[index] ?? 90_000;
-          const usage: TokenUsage = {
-            inputOther: total - 10,
-            output: 10,
-            inputCacheRead: 0,
-            inputCacheCreation: 0,
-          };
-          const callsByStep = [
-            { id: 'call_paged', name: 'PagedRead' },
-            { id: 'call_fail', name: 'FailingCheck' },
-            { id: 'call_empty', name: 'QuietStep' },
-            { id: 'call_timed', name: 'mcp__srv__timed' },
-          ] as const;
-          const call = callsByStep[index];
-          if (call !== undefined) {
-            return {
-              id: `resp-${String(index)}`,
-              message: {
-                role: 'assistant',
-                content: [],
-                toolCalls: [{ type: 'function', id: call.id, name: call.name, arguments: '{}' }],
-              },
-              usage,
-              finishReason: 'tool_calls',
-              rawFinishReason: 'tool_calls',
-            };
-          }
-          return {
-            id: `resp-${String(index)}`,
-            message: {
-              role: 'assistant',
-              content: [{ type: 'text', text: `done-${String(index)}` }],
-              toolCalls: [],
-            },
-            usage,
-            finishReason: 'completed',
-            rawFinishReason: 'stop',
-          };
-        }),
-      );
+    const usageOf = (total: number): UsageSpec => ({ input: total - 10, output: 10, cacheRead: 0, cacheWrite: 0 });
+    const callsByStep = [
+      { id: 'call_paged', name: 'PagedRead', total: 12_000 },
+      { id: 'call_fail', name: 'FailingCheck', total: 24_000 },
+      { id: 'call_empty', name: 'QuietStep', total: 36_000 },
+      { id: 'call_timed', name: 'mcp__srv__timed', total: 48_000 },
+    ] as const;
+    model().script(
+      ...callsByStep.map(({ id, name, total }) => withUsage(usageOf(total), call(name, {}, { id, invalid: true }))),
+      withUsage(usageOf(60_000), say('done-4')),
+    );
 
-    const live = createTestAgent({ persistence }, makeProvider());
+    const live = createTestAgent({ persistence, model: model() });
     try {
       await live.restorePersisted();
       await live.rpc.setPermission({ mode: 'yolo' });
@@ -738,7 +703,7 @@ describe('Agent token counting', () => {
       await live.rpc.prompt({ input: [{ type: 'text', text: 'run all four tools' }] });
       await live.untilTurnEnd();
 
-      expect(stepNo).toBe(5);
+      expect(model().requests()).toHaveLength(5);
       expect(live.tokenCounting.latestMeasured()).toBe(60_000);
       expect(tokenCountingState(live).anchors.at(-1)).toEqual({
         length: live.get(IAgentLoopService).history().length,
@@ -750,7 +715,8 @@ describe('Agent token counting', () => {
       await live.dispose();
     }
 
-    const resumed = createTestAgent({ persistence }, makeProvider());
+    model().script(withUsage(usageOf(75_000), say('done-5')));
+    const resumed = createTestAgent({ persistence, model: model() });
     try {
       await resumed.restorePersisted();
       await resumed.rpc.setPermission({ mode: 'yolo' });
@@ -762,7 +728,7 @@ describe('Agent token counting', () => {
       await resumed.rpc.prompt({ input: [{ type: 'text', text: 'follow up after resume' }] });
       await resumed.untilTurnEnd();
 
-      expect(stepNo).toBe(6);
+      expect(model().requests()).toHaveLength(6);
       expect(resumed.tokenCounting.latestMeasured()).toBe(75_000);
       expect(tokenCountingState(resumed).anchors.at(-1)).toEqual({
         length: resumed.get(IAgentLoopService).history().length,
