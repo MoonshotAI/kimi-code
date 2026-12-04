@@ -439,6 +439,7 @@ describe("ProviderCatalogService routes", () => {
       headers: Record<string, string>,
     ): Promise<Record<string, string> | undefined> => {
       let captured: Record<string, string> | undefined;
+      const controller = new AbortController();
       const baseModel = modelWith({ protocol: "openai" });
       const routed = requesterFactory.createRequester(
         {
@@ -449,13 +450,8 @@ describe("ProviderCatalogService routes", () => {
             headers,
             clientFactory: (endpoint) => {
               captured = endpoint.headers;
-              return {
-                chat: {
-                  completions: {
-                    create: async () => (async function* () {})(),
-                  },
-                },
-              };
+              controller.abort();
+              throw new DOMException("Aborted", "AbortError");
             },
           },
         },
@@ -471,7 +467,7 @@ describe("ProviderCatalogService routes", () => {
               ],
             },
           }),
-          { signal: new AbortController().signal },
+          { signal: controller.signal },
         )) {
           void event;
         }
