@@ -1,7 +1,6 @@
 import { computed, reactive, ref } from 'vue';
 import { defineStore } from 'pinia';
 import type { AppMessage } from '@moonshot-ai/app-core/api';
-import { warningsStore } from './warnings';
 import type { PromptEnvelope, QueuedPrompt } from '../client/types';
 import { clientPinia } from './pinia';
 
@@ -22,6 +21,7 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
   const queuedBySession = ref<Record<string, QueuedPrompt[]>>({});
   const inFlightBySession = ref<Record<string, boolean>>({});
   const optimisticMessagesBySession = ref<Record<string, AppMessage[]>>({});
+  const heldFirstPromptBySession = ref<Record<string, AppMessage>>({});
   const draftEntry = ref<'newChat' | 'workspace'>('newChat');
   const draftEntryNonce = ref(0);
 
@@ -31,6 +31,10 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
   const autoCompactedAtBySession = new Map<string, number>();
   const steerInFlightCounts = new Map<string, number>();
   const startingFirstPromptWorkspaces = reactive(new Set<string>());
+  const continueStartingSessions = reactive(new Set<string>());
+  const continueStartingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const compactStartingSessions = reactive(new Set<string>());
+  const compactStartingTimers = new Map<string, ReturnType<typeof setTimeout>>();
   let queueEntryCounter = 0;
 
   const isStartingFirstPrompt = computed(() => startingFirstPromptWorkspaces.size > 0);
@@ -146,10 +150,12 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
   }
 
   function noteCompactionStarted(sid: string): void {
+    settleCompactStart(sid);
     unsettledCompactionSessions.add(sid);
   }
 
   function noteCompactionSettled(sid: string): void {
+    settleCompactStart(sid);
     unsettledCompactionSessions.delete(sid);
   }
 
@@ -221,6 +227,23 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     optimisticMessagesBySession.value = next;
   }
 
+  function holdFirstPrompt(sid: string, message: AppMessage): void {
+    heldFirstPromptBySession.value = { ...heldFirstPromptBySession.value, [sid]: message };
+  }
+
+  function releaseHeldFirstPrompt(sid: string): AppMessage | undefined {
+    const held = heldFirstPromptBySession.value[sid];
+    if (held === undefined) return undefined;
+    const next = { ...heldFirstPromptBySession.value };
+    delete next[sid];
+    heldFirstPromptBySession.value = next;
+    return held;
+  }
+
+  function hasHeldFirstPrompt(sid: string): boolean {
+    return heldFirstPromptBySession.value[sid] !== undefined;
+  }
+
   function tryBeginStartingFirstPrompt(workspaceId: string): boolean {
     if (startingFirstPromptWorkspaces.has(workspaceId)) return false;
     startingFirstPromptWorkspaces.add(workspaceId);
@@ -229,6 +252,67 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
 
   function endStartingFirstPrompt(workspaceId: string): void {
     startingFirstPromptWorkspaces.delete(workspaceId);
+  }
+
+  function clearTimedSession(
+    sessions: Set<string>,
+    timers: Map<string, ReturnType<typeof setTimeout>>,
+    sid: string,
+  ): void {
+    const existing = timers.get(sid);
+    if (existing !== undefined) {
+      clearTimeout(existing);
+      timers.delete(sid);
+    }
+    sessions.delete(sid);
+  }
+
+  function armTimedSession(
+    sessions: Set<string>,
+    timers: Map<string, ReturnType<typeof setTimeout>>,
+    sid: string,
+    ms: number,
+  ): void {
+    const existing = timers.get(sid);
+    if (existing !== undefined) clearTimeout(existing);
+    sessions.add(sid);
+    timers.set(
+      sid,
+      setTimeout(() => {
+        timers.delete(sid);
+        sessions.delete(sid);
+      }, ms),
+    );
+  }
+
+  function beginContinueTurnStart(sid: string): void {
+    armTimedSession(continueStartingSessions, continueStartingTimers, sid, 2000);
+  }
+
+  function settleContinueTurnStart(sid: string): void {
+    clearTimedSession(continueStartingSessions, continueStartingTimers, sid);
+  }
+
+  function isContinueTurnStarting(sid: string): boolean {
+    return continueStartingSessions.has(sid);
+  }
+
+  function beginCompactStart(sid: string): void {
+    clearTimedSession(compactStartingSessions, compactStartingTimers, sid);
+    compactStartingSessions.add(sid);
+  }
+
+  function holdCompactStartGrace(sid: string): void {
+    if (!compactStartingSessions.has(sid)) return;
+    armTimedSession(compactStartingSessions, compactStartingTimers, sid, 500);
+  }
+
+  function settleCompactStart(sid: string): void {
+    clearTimedSession(compactStartingSessions, compactStartingTimers, sid);
+  }
+
+  function isCompactStarting(sid: string): boolean {
+    return compactStartingSessions.has(sid);
   }
 
   function setDraftEntry(entry: 'newChat' | 'workspace'): void {
@@ -243,11 +327,13 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     autoCompactedAtBySession.delete(sid);
     steerInFlightCounts.delete(sid);
     steerChainBySession.delete(sid);
+    releaseHeldFirstPrompt(sid);
+    settleContinueTurnStart(sid);
+    settleCompactStart(sid);
   }
 
   function forgetLocalTurnState(sid: string): void {
     forgetPromptState(sid);
-    warningsStore().forgetSessionWarnings(sid);
   }
 
   function clearQueued(sid: string): void {
@@ -268,6 +354,7 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     queuedBySession,
     inFlightBySession,
     optimisticMessagesBySession,
+    heldFirstPromptBySession,
     draftEntry,
     draftEntryNonce,
     isStartingFirstPrompt,
@@ -299,8 +386,18 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     removeOptimisticMessage,
     patchOptimisticMessage,
     clearOptimisticMessages,
+    holdFirstPrompt,
+    releaseHeldFirstPrompt,
+    hasHeldFirstPrompt,
     tryBeginStartingFirstPrompt,
     endStartingFirstPrompt,
+    beginContinueTurnStart,
+    settleContinueTurnStart,
+    isContinueTurnStarting,
+    beginCompactStart,
+    holdCompactStartGrace,
+    settleCompactStart,
+    isCompactStarting,
     setDraftEntry,
     forgetPromptState,
     forgetLocalTurnState,

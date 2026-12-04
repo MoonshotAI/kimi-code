@@ -50,6 +50,9 @@ const mocks = vi.hoisted(() => {
     setBounds(value: { x: number; y: number; width: number; height: number }): void {
       this.bounds = value;
     }
+    getBounds(): { x: number; y: number; width: number; height: number } {
+      return this.bounds;
+    }
   }
 
   return { FakeWebContents, FakeWebContentsView, logError: vi.fn(), packaged: false, devBase: vi.fn<() => string | undefined>(() => undefined) };
@@ -58,11 +61,17 @@ const mocks = vi.hoisted(() => {
 vi.mock('electron', () => ({ app: { get isPackaged() { return mocks.packaged; } }, WebContentsView: mocks.FakeWebContentsView }));
 vi.mock('../../../src/main/diagnostics/log', () => ({ log: { error: mocks.logError } }));
 vi.mock('../../../src/main/app/protocol', () => ({ rendererDevBase: mocks.devBase }));
+vi.mock('@moonshot-ai/app-ui', async () => {
+  const { ref } = await import('vue');
+  return { openDialogCount: ref(0), registerExternalMenuSurface: () => () => {} };
+});
 
+import { effectScope, nextTick, ref, watchEffect, type Ref } from 'vue';
 import {
   activateBrowserOverlayItem,
   dismissBrowserOverlay,
   attachBrowserOverlayWindow,
+  browserModelOverlayLayout,
   browserOverlayBounds,
   closeBrowserOverlayDialog,
   closeBrowserOverlayMenu,
@@ -81,8 +90,20 @@ import {
   asBrowserOverlayMenuRequest,
   asBrowserOverlayDialogRequest,
   isBrowserOverlayConfig,
+  type BrowserOverlayAction,
+  type BrowserOverlayAnchor,
+  type BrowserOverlayClosed,
   type BrowserOverlayMenuConfig,
+  type BrowserOverlayMenuItem,
 } from '../../../src/shared/browser-overlay';
+
+interface RendererOverlayMenus {
+  registerBrowserOverlayMenu: (registration: { id: string; items: () => BrowserOverlayMenuItem[]; onSelect: (itemId: string) => void }) => {
+    open: Readonly<Ref<boolean>>;
+    showAt: (anchor: BrowserOverlayAnchor) => void;
+    refresh: () => void;
+  };
+}
 
 function createHost(width = 1200, height = 800, reportedWidth = width, reportedHeight = height) {
   const handlers = new Map<string, Array<(...args: unknown[]) => void>>();
@@ -204,6 +225,12 @@ describe('browser overlay menu protocol', () => {
     expect(asBrowserOverlayMenuRequest({ ...request, items: [{ ...row, actions: Array.from({ length: 5 }, (_, i) => ({ id: `a${i}`, label: 'A', icon: 'pause' })) }] })).toBeNull();
   });
 
+  it('keeps only a true refresh marker on menu requests', () => {
+    expect(asBrowserOverlayMenuRequest({ ...request, refresh: true })).toMatchObject({ menuId: request.menuId, refresh: true });
+    expect(asBrowserOverlayMenuRequest({ ...request, refresh: false })).not.toHaveProperty('refresh');
+    expect(asBrowserOverlayMenuRequest({ ...request, refresh: 'yes' })).toBeNull();
+  });
+
   it('preserves a bounded icon on composite Zoom rows', () => {
     const parsed = asBrowserOverlayMenuRequest({
       ...request,
@@ -295,6 +322,153 @@ describe('browser overlay lifecycle', () => {
     expect(view.visible).toBe(true);
     activateBrowserOverlayItem(view.webContents as never, { requestId: 2, itemId: 'browser' });
     expect(host.webContents.send).toHaveBeenCalledWith(IPC.browserOverlayAction, { menuId: 'site-b', itemId: 'browser' });
+  });
+
+  it('keeps a menu closed by Escape when the renderer refreshes it before the close reaches the renderer', async () => {
+    const host = createHost();
+    attachBrowserOverlayWindow(host as never);
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    markBrowserOverlayReady(view.webContents as never);
+    const toRenderer: Array<[string, unknown]> = [];
+    host.webContents.send.mockImplementation((channel: string, payload: unknown) => { toRenderer.push([channel, payload]); });
+    const requests: unknown[] = [];
+    let onAction: ((payload: BrowserOverlayAction) => void) | undefined;
+    let onClosed: ((payload: BrowserOverlayClosed) => void) | undefined;
+    vi.stubGlobal('document', { hasFocus: () => true, activeElement: null, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    vi.stubGlobal('window', {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      requestAnimationFrame: (callback: (time: number) => void) => { callback(0); return 1; },
+      kimiDesktop: {
+        browserOverlaySupported: true,
+        browserOverlayOpenMenu: (request: unknown) => {
+          requests.push(request);
+          const sanitized = asBrowserOverlayMenuRequest(request);
+          if (sanitized !== null) openBrowserOverlayMenu(sanitized);
+        },
+        browserOverlayCloseMenu: (menuId: string) => closeBrowserOverlayMenu(menuId),
+        onBrowserOverlayAction: (callback: (payload: BrowserOverlayAction) => void) => { onAction = callback; return () => {}; },
+        onBrowserOverlayClosed: (callback: (payload: BrowserOverlayClosed) => void) => { onClosed = callback; return () => {}; },
+      },
+    });
+    const rendererCatchesUp = async (): Promise<void> => {
+      for (const [channel, payload] of toRenderer.splice(0)) {
+        if (channel === IPC.browserOverlayAction) onAction?.(payload as BrowserOverlayAction);
+        if (channel === IPC.browserOverlayClosed) onClosed?.(payload as BrowserOverlayClosed);
+        await nextTick();
+      }
+    };
+    let renderedConfigs = 0;
+    const overlayRendersNewConfigs = (): void => {
+      const configs = view.webContents.send.mock.calls.filter(([channel]) => channel === IPC.browserOverlayConfig);
+      for (const [, config] of configs.slice(renderedConfigs)) {
+        showBrowserOverlayRendered(view.webContents as never, { requestId: (config as BrowserOverlayMenuConfig).requestId, width: 220, height: 160 });
+      }
+      renderedConfigs = configs.length;
+    };
+    const { registerBrowserOverlayMenu } = await vi.importActual<RendererOverlayMenus>('../../../src/renderer/lib/browserOverlayMenu');
+    const thinking = ref('high');
+    const scope = effectScope();
+    try {
+      const menu = scope.run(() => {
+        const registered = registerBrowserOverlayMenu({
+          id: 'composer-models',
+          items: () => [
+            { kind: 'item', id: 'model', label: 'Thinking Stub', selected: true },
+            { kind: 'choices', id: 'thinking', label: 'Thinking', value: `thinking-${thinking.value}`, options: [{ id: 'thinking-off', label: 'Off' }, { id: 'thinking-high', label: 'High' }] },
+          ],
+          onSelect: (itemId) => { thinking.value = itemId.slice('thinking-'.length); },
+        });
+        watchEffect(() => { if (registered.open.value) registered.refresh(); });
+        return registered;
+      })!;
+      menu.showAt({ x: 900, y: 845, width: 120, height: 32 });
+      await nextTick();
+      overlayRendersNewConfigs();
+      expect(view.visible).toBe(true);
+      const { menuId } = requests[0] as { menuId: string };
+
+      activateBrowserOverlayItem(view.webContents as never, { requestId: 1, itemId: 'thinking-off' });
+      dismissBrowserOverlay(view.webContents as never, { requestId: 1, reason: 'escape' });
+      expect(toRenderer.map(([channel]) => channel)).toEqual([IPC.browserOverlayAction, IPC.browserOverlayClosed]);
+      const sentBeforeCatchingUp = requests.length;
+      await rendererCatchesUp();
+      markBrowserOverlayHidden(view.webContents as never, { requestId: 1 });
+      overlayRendersNewConfigs();
+
+      expect(menu.open.value, 'the renderer treats the menu as closed').toBe(false);
+      expect(view.visible, 'the overlay stays hidden after Escape').toBe(false);
+      expect(
+        view.webContents.send.mock.calls.filter(([channel, config]) => channel === IPC.browserOverlayConfig && (config as BrowserOverlayMenuConfig).requestId !== 1),
+        'no new menu is presented after Escape',
+      ).toEqual([]);
+      expect(requests.slice(sentBeforeCatchingUp), 'the renderer refreshed the menu after the main process had closed it').toEqual([
+        expect.objectContaining({ menuId, items: [expect.anything(), expect.objectContaining({ value: 'thinking-off' })] }),
+      ]);
+    } finally {
+      scope.stop();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  type OverlayView = InstanceType<typeof mocks.FakeWebContentsView>;
+  type Host = ReturnType<typeof createHost>;
+  it.each<[string, (view: OverlayView, host: Host) => void]>([
+    ['Escape', (view) => dismissBrowserOverlay(view.webContents as never, { requestId: 1, reason: 'escape' })],
+    ['a click on another page', () => {
+      const page = new mocks.FakeWebContents();
+      observeBrowserOverlayOutsidePointer(page as never);
+      page.emit('before-mouse-event', {}, { type: 'mouseDown' });
+    }],
+    ['window blur', (_view, host) => host.emit('blur')],
+    ['a closing action', (view) => activateBrowserOverlayItem(view.webContents as never, { requestId: 1, itemId: 'browser' })],
+  ])('does not reopen a menu closed by %s when a refresh the host sent before hearing about it arrives', (_trigger, close) => {
+    const host = createHost();
+    attachBrowserOverlayWindow(host as never);
+    openBrowserOverlayMenu(request);
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    markBrowserOverlayReady(view.webContents as never);
+    showBrowserOverlayRendered(view.webContents as never, { requestId: 1, width: 220, height: 160 });
+    openBrowserOverlayMenu({ ...request, refresh: true, items: [request.items[0]!] });
+    expect(view.webContents.send).toHaveBeenLastCalledWith(IPC.browserOverlayConfig, expect.objectContaining({ requestId: 1, items: [request.items[0]] }));
+    expect(view.webContents.send.mock.lastCall?.[1]).not.toHaveProperty('refresh');
+
+    close(view, host);
+    view.webContents.send.mockClear();
+    openBrowserOverlayMenu({ ...request, refresh: true });
+    expect(view.webContents.send).not.toHaveBeenCalled();
+    markBrowserOverlayHidden(view.webContents as never, { requestId: 1 });
+    expect(view.visible).toBe(false);
+    expect(host.webContents.send.mock.calls.filter(([channel]) => channel === IPC.browserOverlayClosed)).toEqual([
+      [IPC.browserOverlayClosed, expect.objectContaining({ menuId: request.menuId })],
+    ]);
+
+    openBrowserOverlayMenu({ ...request, menuId: 'panel-tabs.add.reopened' });
+    expect(view.webContents.send).toHaveBeenLastCalledWith(IPC.browserOverlayConfig, expect.objectContaining({ menuId: 'panel-tabs.add.reopened', requestId: 2 }));
+  });
+
+  it.each([
+    ['menu', () => openBrowserOverlayMenu({ ...request, menuId: 'menu-b' })],
+    ['dialog', () => openBrowserOverlayDialog({ dialogId: 'confirm', title: 'Confirm', confirmLabel: 'OK', cancelLabel: 'Cancel', closeLabel: 'Close' })],
+  ])('keeps a %s that replaced a menu when a late refresh of the replaced menu arrives', (_kind, replace) => {
+    const host = createHost();
+    attachBrowserOverlayWindow(host as never);
+    openBrowserOverlayMenu({ ...request, menuId: 'menu-a' });
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    markBrowserOverlayReady(view.webContents as never);
+    showBrowserOverlayRendered(view.webContents as never, { requestId: 1, width: 220, height: 160 });
+    replace();
+    showBrowserOverlayRendered(view.webContents as never, { requestId: 2, width: 220, height: 160 });
+    host.webContents.send.mockClear();
+    view.webContents.send.mockClear();
+
+    openBrowserOverlayMenu({ ...request, menuId: 'menu-a', refresh: true });
+    expect(view.webContents.send).not.toHaveBeenCalled();
+    expect(host.webContents.send).not.toHaveBeenCalled();
+    expect(view.visible).toBe(true);
+    dismissBrowserOverlay(view.webContents as never, { requestId: 2, reason: 'escape' });
+    expect(host.webContents.send).toHaveBeenCalledOnce();
+    expect(host.webContents.send.mock.lastCall?.[1]).toMatchObject({ reason: 'escape' });
   });
 
   it('dismisses only the current native overlay presentation', () => {
@@ -699,6 +873,25 @@ describe('browser overlay lifecycle', () => {
     expect(host.webContents.send).toHaveBeenLastCalledWith(IPC.browserOverlayDialogAction, { dialogId: 'annotation', action: 'confirm', value: 'Original', checked: true });
   });
 
+  it('routes the checkbox choice of a dialog without a text field and refuses forms from plain dialogs', () => {
+    const host = createHost();
+    attachBrowserOverlayWindow(host as never);
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    markBrowserOverlayReady(view.webContents as never);
+    openBrowserOverlayDialog({
+      dialogId: 'global-confirm:1', title: 'Restart to update?', confirmLabel: 'Restart', cancelLabel: 'Cancel', closeLabel: 'Close',
+      checkbox: { label: 'Continue these sessions after restarting', checked: true },
+    });
+    host.webContents.send.mockClear();
+    submitBrowserOverlayForm(view.webContents as never, { requestId: 1, action: 'confirm', value: 'ignored', checked: false });
+    expect(host.webContents.send).toHaveBeenCalledExactlyOnceWith(IPC.browserOverlayDialogAction, { dialogId: 'global-confirm:1', action: 'confirm', value: undefined, checked: false });
+
+    openBrowserOverlayDialog({ dialogId: 'global-confirm:2', title: 'Delete session?', confirmLabel: 'Delete', cancelLabel: 'Cancel', closeLabel: 'Close' });
+    host.webContents.send.mockClear();
+    submitBrowserOverlayForm(view.webContents as never, { requestId: 2, action: 'confirm', value: '' });
+    expect(host.webContents.send).not.toHaveBeenCalled();
+  });
+
   it('keeps annotation native bounds stable across animated content sizes', () => {
     const host = createHost();
     attachBrowserOverlayWindow(host as never);
@@ -823,14 +1016,18 @@ it('preserves permission descriptions and model controls while rejecting invalid
     { kind: 'item', id: 'manual', label: 'Manual', description: 'Ask before making changes', selected: false, tone: 'warning' },
     { kind: 'section', id: 'provider', label: 'Provider' },
     { kind: 'choices', id: 'thinking', label: 'Thinking', value: 'effort-high', options: [{ id: 'effort-low', label: 'Low' }, { id: 'effort-high', label: 'High' }] },
-    { kind: 'note', id: 'cache', label: 'Switching models can change cached context.' },
+    { kind: 'note', id: 'cache', label: 'Switching models can change cached context.', size: 'xs' },
   ];
-  const parsed = asBrowserOverlayMenuRequest({ ...request, width: 520, items, footerStart: 2 });
-  expect(parsed).toMatchObject({ width: 520, items, footerStart: 2 });
+  const parsed = asBrowserOverlayMenuRequest({ ...request, width: 520, maxHeight: 480, items, footerStart: 2, submitOnCtrlEnter: true });
+  expect(parsed).toMatchObject({ width: 520, maxHeight: 480, items, footerStart: 2, submitOnCtrlEnter: true });
   expect(asBrowserOverlayMenuRequest({ ...request, width: 641, items })).toBeNull();
+  expect(asBrowserOverlayMenuRequest({ ...request, maxHeight: 0, items })).toBeNull();
+  expect(asBrowserOverlayMenuRequest({ ...request, maxHeight: 4097, items })).toBeNull();
   expect(asBrowserOverlayMenuRequest({ ...request, items, footerStart: 5 })).toBeNull();
   expect(asBrowserOverlayMenuRequest({ ...request, items: [...items, { kind: 'item', id: 'effort-low', label: 'Duplicate' }] })).toBeNull();
   expect(asBrowserOverlayMenuRequest({ ...request, items: [{ ...items[0], description: 'x'.repeat(1025) }] })).toBeNull();
+  expect(asBrowserOverlayMenuRequest({ ...request, items: [{ kind: 'note', id: 'note', label: 'Note', size: 'large' }] })).toBeNull();
+  expect(asBrowserOverlayMenuRequest({ ...request, items, submitOnCtrlEnter: 'yes' })).toBeNull();
 });
 
 it('carries a bounded highlight query without per-item ranges', () => {
@@ -891,6 +1088,23 @@ it('keeps thinking controls open and constrains wide menus to the host viewport'
   host.webContents.send.mockClear();
   activateBrowserOverlayItem(view.webContents as never, { requestId: 1, itemId: 'not-an-option' });
   expect(host.webContents.send).not.toHaveBeenCalled();
+  destroyBrowserOverlay();
+});
+
+it('honors a menu max height below the host viewport allowance', () => {
+  destroyBrowserOverlay();
+  mocks.FakeWebContentsView.instances = [];
+  const host = createHost(800, 900);
+  attachBrowserOverlayWindow(host as never);
+
+  openBrowserOverlayMenu({ ...request, maxHeight: 400 });
+  const view = mocks.FakeWebContentsView.instances[0]!;
+  markBrowserOverlayReady(view.webContents as never);
+
+  expect(view.webContents.send).toHaveBeenCalledWith(
+    IPC.browserOverlayConfig,
+    expect.objectContaining({ maxHeight: 400 }),
+  );
   destroyBrowserOverlay();
 });
 
@@ -995,6 +1209,137 @@ it('keeps keepOpen only when an item explicitly requests it', () => {
     ...request,
     items: [{ kind: 'item', id: 'rename', label: 'Rename', keepOpen: false }],
   })?.items[0]).not.toHaveProperty('keepOpen');
+});
+
+describe('browser overlay model menu', () => {
+  beforeEach(() => {
+    destroyBrowserOverlay();
+    mocks.FakeWebContentsView.instances = [];
+    vi.clearAllMocks();
+  });
+
+  const model = { id: 'managed:kimi-code/k3', provider: 'managed:kimi-code', model: 'k3', displayName: 'K3', maxContextSize: 262144, supportEfforts: ['low', 'high'] };
+  const modelMenu = {
+    models: [model],
+    recentModels: [model],
+    providerModels: [model],
+    providers: [{ id: 'managed:kimi-code', label: 'Kimi 订阅' }],
+    activeProvider: 'managed:kimi-code',
+    activeProviderLabel: 'Kimi 订阅',
+    currentModelId: model.id,
+    currentEffort: 'high',
+  };
+
+  it('validates model menu payloads with empty flat items and rejects unknown fields', () => {
+    const parsed = asBrowserOverlayMenuRequest({ ...request, items: [], modelMenu });
+    expect(parsed).toMatchObject({ modelMenu });
+    expect(isBrowserOverlayConfig({ ...parsed, kind: 'menu', requestId: 1 })).toBe(true);
+    expect(asBrowserOverlayMenuRequest({ ...request, items: [] })).toBeNull();
+    expect(asBrowserOverlayMenuRequest({ ...request, items: [], modelMenu: { ...modelMenu, extra: 1 } })).toBeNull();
+    expect(asBrowserOverlayMenuRequest({ ...request, items: [], modelMenu: { ...modelMenu, recentModels: [model, model, model, model] } })).toBeNull();
+  });
+
+  it('reserves horizontal flyout space around the 240px menu and clamps height to min(480, anchor.y - 16)', () => {
+    const host = createHost(1440, 900);
+    attachBrowserOverlayWindow(host as never);
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    markBrowserOverlayReady(view.webContents as never);
+
+    openBrowserOverlayMenu({ ...request, width: 240, maxHeight: 480, anchor: { x: 700, y: 840, width: 140, height: 32 }, items: [], modelMenu });
+    expect(view.webContents.send).toHaveBeenCalledWith(
+      IPC.browserOverlayConfig,
+      expect.objectContaining({ width: 240, maxHeight: 480, autoWidth: false }),
+    );
+
+    showBrowserOverlayRendered(view.webContents as never, { requestId: 1, width: 240, height: 474 });
+    expect(view.bounds.x + 256).toBe(600);
+    expect(view.bounds.width).toBeGreaterThanOrEqual(240 + 244);
+    expect(view.webContents.send).toHaveBeenCalledWith(IPC.browserOverlayShown, {
+      requestId: 1,
+      placement: 'top-end',
+      menuOffset: { x: 256, y: 278 },
+      menuBottom: 68,
+      menuFrame: { x: 600, y: 358, viewportWidth: 1440, viewportHeight: 900 },
+    });
+
+    openBrowserOverlayMenu({ ...request, menuId: 'short', width: 240, anchor: { x: 700, y: 300, width: 140, height: 32 }, items: [], modelMenu });
+    expect(view.webContents.send).toHaveBeenLastCalledWith(
+      IPC.browserOverlayConfig,
+      expect.objectContaining({ maxHeight: 284 }),
+    );
+  });
+
+  it('keeps the model menu bottom inset constant when menu height changes, unless clamped at the top', () => {
+    const anchor = { x: 700, y: 840, width: 140, height: 32 };
+    const tall = browserModelOverlayLayout({ contentWidth: 1440, contentHeight: 900, anchor, menuHeight: 474 });
+    const short = browserModelOverlayLayout({ contentWidth: 1440, contentHeight: 900, anchor, menuHeight: 282 });
+
+    expect(tall.menuBottom).toBe(68);
+    expect(short.bounds).toEqual(tall.bounds);
+    expect(short.menuBottom).toBe(tall.menuBottom);
+    expect(tall.bounds.y + tall.bounds.height - tall.menuBottom!).toBe(832);
+    expect(short.bounds.y + short.bounds.height - short.menuBottom!).toBe(832);
+    expect(tall.bounds.y + tall.bounds.height - tall.menuBottom! - 474).toBe(tall.menuFrame.y);
+    expect(short.bounds.y + short.bounds.height - short.menuBottom! - 282).toBe(short.menuFrame.y);
+
+    const cramped = browserModelOverlayLayout({
+      contentWidth: 800,
+      contentHeight: 160,
+      anchor: { x: 400, y: 100, width: 120, height: 28 },
+      menuHeight: 200,
+    });
+    expect(cramped.menuFrame.y).toBe(8);
+    expect(cramped.menuBottom).toBeUndefined();
+  });
+
+  it('does not move, resize, refocus, or re-announce the native overlay view when model menu height changes while open', () => {
+    const host = createHost(1440, 900);
+    attachBrowserOverlayWindow(host as never);
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    markBrowserOverlayReady(view.webContents as never);
+    const anchor = { x: 700, y: 840, width: 140, height: 32 };
+    openBrowserOverlayMenu({ ...request, width: 240, maxHeight: 480, anchor, items: [], modelMenu });
+    showBrowserOverlayRendered(view.webContents as never, { requestId: 1, width: 240, height: 474 });
+    const initialBounds = { ...view.bounds };
+    const setBoundsSpy = vi.spyOn(view, 'setBounds');
+    view.webContents.send.mockClear();
+    view.webContents.focus.mockClear();
+
+    openBrowserOverlayMenu({ ...request, refresh: true, width: 240, maxHeight: 480, anchor, items: [], modelMenu });
+    showBrowserOverlayRendered(view.webContents as never, { requestId: 1, width: 240, height: 282 });
+
+    expect(setBoundsSpy).not.toHaveBeenCalled();
+    expect(view.bounds).toEqual(initialBounds);
+    expect(view.webContents.focus).not.toHaveBeenCalled();
+    expect(view.webContents.send).toHaveBeenCalledTimes(1);
+    expect(view.webContents.send).toHaveBeenCalledWith(IPC.browserOverlayConfig, expect.objectContaining({ requestId: 1 }));
+  });
+
+  it('forwards structured model actions and keeps the overlay open', () => {
+    const host = createHost(1440, 900);
+    attachBrowserOverlayWindow(host as never);
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    markBrowserOverlayReady(view.webContents as never);
+    openBrowserOverlayMenu({ ...request, items: [], modelMenu });
+    showBrowserOverlayRendered(view.webContents as never, { requestId: 1, width: 240, height: 300 });
+    host.webContents.send.mockClear();
+
+    activateBrowserOverlayItem(view.webContents as never, { requestId: 1, itemId: 'model-menu' });
+    expect(host.webContents.send).not.toHaveBeenCalled();
+
+    activateBrowserOverlayItem(view.webContents as never, {
+      requestId: 1,
+      itemId: 'model-menu',
+      modelAction: { type: 'select-provider', providerId: 'openrouter' },
+    });
+    expect(host.webContents.send).toHaveBeenCalledWith(IPC.browserOverlayAction, {
+      menuId: request.menuId,
+      itemId: 'model-menu',
+      keepOpen: true,
+      modelAction: { type: 'select-provider', providerId: 'openrouter' },
+    });
+    expect(view.visible).toBe(true);
+  });
 });
 
 it('recreates a crashed native overlay on the next open', () => {

@@ -3,6 +3,7 @@ import { basename, join, relative } from 'pathe';
 import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth';
 import { LifecycleScope } from '#/app/scopes';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import type { ClientKind } from '#/app/clientKind/clientKind';
 
 import {
   IBootstrapOptions,
@@ -28,6 +29,7 @@ export class BootstrapService implements IBootstrapService {
   readonly cacheDir: string;
   readonly logsDir: string;
   readonly configKey: string;
+  readonly clientKind: ClientKind | undefined;
 
   private readonly env: NodeJS.ProcessEnv;
   private readonly scopes: Readonly<Record<PersistenceScopeName, string>>;
@@ -42,6 +44,7 @@ export class BootstrapService implements IBootstrapService {
     this.configPath = options.configPath;
     this.clientIdentity = options.clientIdentity;
     this.args = options.args;
+    this.clientKind = options.args.clientKind;
     this.sessionsDir = join(options.homeDir, 'sessions');
     this.blobsDir = join(options.homeDir, 'blobs');
     this.storeDir = join(options.homeDir, 'store');

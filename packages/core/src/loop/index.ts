@@ -3,9 +3,12 @@ export * from './contract/hook';
 export * from './contract/inbox';
 export * from './contract/outcome';
 export * from './contract/profile';
-export { createMaxStepsHook, MAX_STEPS_REASON } from '#/hook/loop/builtin';
+export { createMaxStepsHook } from '#/hook/loop/builtin';
+export { pairedRequestMessages } from './request';
 export type {
-  LoopLlmRequester,
+  FullLoopLlmRequester,
+  LoopLlmRunObservation,
+  LoopLlmRunObserver,
   LoopRequestRuntime,
 } from './request';
 export type { PolicyRegistry } from '#/llm/policy/registry';
@@ -23,3 +26,4 @@ export {
 export { type LoopState, type LoopToolCall, type LoopTurn } from './state';
 export { createLoop, type Loop, type CreateLoopOptions } from './create-loop';
 export { createActorLoop } from './loop-actor';
+export * from './turn';

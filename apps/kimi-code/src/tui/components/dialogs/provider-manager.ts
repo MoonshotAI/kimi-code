@@ -19,6 +19,8 @@ import { currentTheme } from '#/tui/theme';
 import { printableChar } from '#/tui/utils/printable-key';
 import { pageView, type PageView } from '#/tui/utils/paging';
 
+import { providerDisplayName } from './model-selector';
+
 interface ConfirmState {
   readonly label: string;
   readonly providerIds: readonly string[];
@@ -137,7 +139,7 @@ function buildRows(opts: ProviderManagerOptions): readonly Row[] {
     sources.push({
       kind: 'source',
       id: `provider:${id}`,
-      label: id,
+      label: providerDisplayName(id, opts.providers),
       providerIds: [id],
       hasActive: isActive,
       baseUrl,

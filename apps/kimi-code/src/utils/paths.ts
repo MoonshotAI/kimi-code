@@ -16,6 +16,7 @@ import {
   KIMI_CODE_NATIVE_STAGING_DIR_NAME,
   KIMI_CODE_PLUGIN_UPDATE_NOTICE_STATE_FILE_NAME,
   KIMI_CODE_RECOMMENDED_EFFORT_STATE_FILE_NAME,
+  KIMI_CODE_TUI_MODE_PROMPT_STATE_FILE_NAME,
   KIMI_CODE_UPDATE_INSTALL_LOCK_FILE_NAME,
   KIMI_CODE_UPDATE_INSTALL_STATE_FILE_NAME,
   KIMI_CODE_UPDATE_DIR_NAME,
@@ -88,7 +89,24 @@ export function getModelMigrationStateFile(): string {
   return join(getDataDir(), KIMI_CODE_MODEL_MIGRATION_STATE_FILE_NAME);
 }
 
+export function getTuiModePromptStateFile(): string {
+  return join(getDataDir(), KIMI_CODE_TUI_MODE_PROMPT_STATE_FILE_NAME);
+}
+
 export function getInputHistoryFile(workDir: string): string {
   const hash = createHash('md5').update(workDir, 'utf-8').digest('hex');
   return join(getDataDir(), KIMI_CODE_INPUT_HISTORY_DIR_NAME, `${hash}.jsonl`);
+}
+
+export function abbreviateHome(path: string, home = homedir()): string {
+  if (home === '') return path;
+  const cleanHome = home.replace(/[\\/]+$/, '');
+  if (cleanHome === '') return path;
+  const foldedHome = cleanHome.replaceAll('\\', '/');
+  const foldedPath = path.replaceAll('\\', '/');
+  if (foldedPath === foldedHome) return '~';
+  if (foldedPath.startsWith(`${foldedHome}/`)) {
+    return `~${path.slice(cleanHome.length)}`;
+  }
+  return path;
 }

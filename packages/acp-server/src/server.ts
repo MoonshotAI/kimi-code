@@ -43,7 +43,8 @@ import type {
   SessionRestoreOptions,
   SessionSummary,
 } from '@moonshot-ai/klient';
-import { ErrorCodes, isError2 } from '@moonshot-ai/agent-core-v2';
+import { ErrorCodes, isError2, type IEventBus } from '@moonshot-ai/agent-core-v2';
+import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { RPCError } from '@moonshot-ai/klient';
 
 import type { AcpClient } from './acp-client';
@@ -51,7 +52,7 @@ import type { IAcpConnection } from './acp-fs';
 import { buildTerminalAuthMethod, TERMINAL_AUTH_METHOD } from './auth-methods';
 import { acpMcpServersToConfigRecord } from './convert';
 import { log } from './log';
-import { isAcpModeId } from './modes';
+import { isAcpModeId, type AcpModeId } from './modes';
 import { AcpSession } from './session';
 import { negotiateVersion } from './version';
 
@@ -85,6 +86,8 @@ export interface AcpServerOptions {
   readonly terminalAuthEnv?: Readonly<Record<string, string>>;
   readonly terminalAuthLegacyCommand?: string;
   readonly resolveOriginalsDir?: (sessionId: string) => string | undefined;
+  readonly resolveSessionMode?: (sessionId: string) => AcpModeId | undefined;
+  readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined;
   readonly slashCommands?: SlashCommandsResolver;
 }
 
@@ -95,6 +98,8 @@ export class AcpServer {
   private readonly terminalAuthEnv: Readonly<Record<string, string>> | undefined;
   private readonly terminalAuthLegacyCommand: string | undefined;
   private readonly resolveOriginalsDir: ((sessionId: string) => string | undefined) | undefined;
+  private readonly resolveSessionMode: AcpServerOptions['resolveSessionMode'];
+  private readonly resolveMainAgentBus: AcpServerOptions['resolveMainAgentBus'];
   private readonly resolveSlashCommands: (
     session: SessionHandle,
   ) => Promise<ReadonlyArray<AvailableCommand> | SlashCommandsSnapshot>;
@@ -108,13 +113,15 @@ export class AcpServer {
     private readonly conn: AcpClient,
     private readonly klient: Klient,
     private readonly acpConnection: IAcpConnection,
-    opts: AcpServerOptions = {},
+    opts: AcpServerOptions,
   ) {
     this.agentInfo = opts.agentInfo;
     this.disableAuth = opts.disableAuth ?? false;
     this.terminalAuthEnv = opts.terminalAuthEnv;
     this.terminalAuthLegacyCommand = opts.terminalAuthLegacyCommand;
     this.resolveOriginalsDir = opts.resolveOriginalsDir;
+    this.resolveSessionMode = opts.resolveSessionMode;
+    this.resolveMainAgentBus = opts.resolveMainAgentBus;
     const slashCommands = opts.slashCommands;
     this.resolveSlashCommands =
       typeof slashCommands === 'function'
@@ -218,7 +225,8 @@ export class AcpServer {
       params.sessionId,
       acpMcpServersToConfigRecord(params.mcpServers),
     );
-    await acpSession.replayHistory();
+    const summary = await this.klient.global.sessions.get(params.sessionId);
+    await acpSession.replayHistory(summary?.cwd ?? params.cwd);
     this.scheduleAvailableCommandsUpdate(acpSession);
     return { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
   }
@@ -535,9 +543,11 @@ export class AcpServer {
       this.acpConnection,
       Boolean(this.clientCapabilities?.elicitation?.form),
       this.resolveOriginalsDir,
+      this.resolveMainAgentBus,
       hostCommands,
+      Boolean(this.clientCapabilities?.session?.notices),
     );
-    await acpSession.init();
+    await acpSession.init(() => this.resolveSessionMode?.(sessionId));
     return acpSession;
   }
 
@@ -650,7 +660,7 @@ export function filterSessionSummariesByCwd(
   cwd: string | undefined,
 ): readonly SessionSummary[] {
   if (cwd === undefined) return items;
-  return items.filter((s) => s.cwd === undefined || s.cwd === cwd);
+  return items.filter((s) => s.cwd === undefined || sameDir(s.cwd, cwd));
 }
 
 function sessionSummaryToSessionInfo(summary: SessionSummary): SessionInfo {

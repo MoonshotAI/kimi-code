@@ -6,16 +6,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   DEFAULT_TUI_CONFIG,
+  DEFAULT_WHEEL_SCROLL_LINES,
   detectTuiModeFallback,
   INVALID_TUI_CONFIG_MESSAGE,
   loadTuiConfig,
+  normalizeTuiConfig,
   parseTuiConfig,
   renderTuiConfig,
   removeLegacySurveySetting,
   resolveAnimationFrameRate,
   resolveTuiMode,
+  resolveWheelScrollLines,
   saveTuiConfig,
   TuiConfigParseError,
+  type WheelScrollLines,
 } from '#/tui/config';
 
 let dir: string;
@@ -23,7 +27,6 @@ let filePath: string;
 
 beforeEach(() => {
   vi.stubEnv('KIMI_CODE_TUI_FULL_SCREEN', '');
-  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '');
   dir = join(tmpdir(), `kimi-tui-config-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   mkdirSync(dir, { recursive: true });
   filePath = join(dir, 'tui.toml');
@@ -43,7 +46,7 @@ describe('TUI config', () => {
     const text = readFileSync(filePath, 'utf-8');
     expect(text).toContain('Client preferences for kimi-code.');
     expect(text).toContain('theme = "auto"');
-    expect(text).toContain('# tui_mode = "regular"');
+    expect(text).toContain('# tui_mode = "fullscreen"');
     expect(text).not.toContain('\ntui_mode =');
     expect(text).toContain('cache_expiry_hint = true');
     expect(text).not.toContain('disable_feedback_survey');
@@ -146,6 +149,95 @@ copy_on_select = false
     expect(config.copyOnSelect).toBe(false);
     expect(parseTuiConfig(renderTuiConfig(config)).copyOnSelect).toBe(false);
   });
+
+  it('keeps wheel_scroll_lines commented at auto when creating the default config', async () => {
+    const created = await loadTuiConfig(filePath);
+
+    expect(created.wheelScrollLines).toBeUndefined();
+    expect(resolveWheelScrollLines(created.wheelScrollLines)).toBe(DEFAULT_WHEEL_SCROLL_LINES);
+    expect(resolveWheelScrollLines(undefined)).toBe('auto');
+
+    const text = readFileSync(filePath, 'utf-8');
+    expect(text).toContain(
+      '\n# wheel_scroll_lines = "auto" # fullscreen only: "auto" or lines per wheel event (e.g. 1, 2, 3, 5, 10)\n',
+    );
+    expect(text).not.toMatch(/^wheel_scroll_lines\s*=/m);
+    expect((await loadTuiConfig(filePath)).wheelScrollLines).toBeUndefined();
+  });
+
+  it.each<readonly [string, WheelScrollLines, string]>([
+    ['"auto"', 'auto', 'wheel_scroll_lines = "auto"'],
+    ['3', 3, 'wheel_scroll_lines = 3'],
+    ['7', 7, 'wheel_scroll_lines = 7'],
+  ])(
+    'parses, round-trips, and preserves wheel_scroll_lines = %s across unrelated saves',
+    async (tomlLiteral, expected, renderedPrefix) => {
+      const parsed = parseTuiConfig(`theme = "dark"\nwheel_scroll_lines = ${tomlLiteral}\n`);
+      expect(parsed.wheelScrollLines).toBe(expected);
+      expect(resolveWheelScrollLines(parsed.wheelScrollLines)).toBe(expected);
+
+      await saveTuiConfig({ ...parsed, theme: 'light' }, filePath);
+      const text = readFileSync(filePath, 'utf-8');
+      expect(text).toContain(
+        `\n${renderedPrefix} # fullscreen only: "auto" or lines per wheel event (e.g. 1, 2, 3, 5, 10)\n`,
+      );
+      expect(text).not.toContain('# wheel_scroll_lines');
+      expect(await loadTuiConfig(filePath)).toMatchObject({
+        theme: 'light',
+        wheelScrollLines: expected,
+      });
+    },
+  );
+
+  it.each<readonly [string, string]>([
+    ['0', '0'],
+    ['-1', '-1'],
+    ['0.5', '0.5'],
+    ['1.5', '1.5'],
+    ['"3"', '"3"'],
+    ['"Auto"', '"Auto"'],
+    ['true', 'true'],
+    ['nan', 'NaN'],
+    ['inf', 'Infinity'],
+    ['1e20', '100000000000000000000'],
+    ['[1, 2]', '[1,2]'],
+  ])(
+    'warns and falls back to unset for invalid TOML wheel_scroll_lines = %s without failing the file',
+    async (tomlLiteral, shown) => {
+      const warnings: string[] = [];
+      writeFileSync(filePath, `theme = "dark"\nwheel_scroll_lines = ${tomlLiteral}\n`, 'utf-8');
+
+      const config = await loadTuiConfig(filePath, (message) => warnings.push(message));
+
+      expect(config.theme).toBe('dark');
+      expect(config.wheelScrollLines).toBeUndefined();
+      expect(warnings).toEqual([
+        `[tui.toml] ignoring invalid wheel_scroll_lines value: ${shown} (expected "auto" or a positive integer)`,
+      ]);
+    },
+  );
+
+  it.each<readonly [unknown, string]>([
+    [99999999999999999999n, '99999999999999999999'],
+    [[99999999999999999999n], '["99999999999999999999"]'],
+    [{ lines: 99999999999999999999n }, '{"lines":"99999999999999999999"}'],
+  ])(
+    'formats BigInt and nested BigInt wheel_scroll_lines values without throwing during normalization',
+    (rawValue, shown) => {
+      const warnings: string[] = [];
+
+      const config = normalizeTuiConfig(
+        { theme: 'dark', wheel_scroll_lines: rawValue },
+        (message) => warnings.push(message),
+      );
+
+      expect(config.theme).toBe('dark');
+      expect(config.wheelScrollLines).toBeUndefined();
+      expect(warnings).toEqual([
+        `[tui.toml] ignoring invalid wheel_scroll_lines value: ${shown} (expected "auto" or a positive integer)`,
+      ]);
+    },
+  );
 
   it('normalizes an empty editor command to auto-detect', () => {
     const config = parseTuiConfig(`
@@ -615,7 +707,7 @@ describe('TUI config tui_mode', () => {
 
     await saveTuiConfig({ ...parsed, theme: 'light', editorCommand: 'vim' }, filePath);
     const text = readFileSync(filePath, 'utf-8');
-    expect(text).toContain('\n# tui_mode = "regular"');
+    expect(text).toContain('\n# tui_mode = "fullscreen"');
     expect(text).not.toContain('\ntui_mode =');
     expect((await loadTuiConfig(filePath)).tuiMode).toBeUndefined();
   });
@@ -644,7 +736,7 @@ tui_mode = "weird"
     await saveTuiConfig(DEFAULT_TUI_CONFIG, filePath);
 
     const text = readFileSync(filePath, 'utf-8');
-    expect(text).toContain('\n# tui_mode = "regular" # "regular" | "fullscreen" ("fullscreen" is experimental)');
+    expect(text).toContain('\n# tui_mode = "fullscreen" # "fullscreen" | "regular"');
     expect(text).not.toContain('\ntui_mode =');
   });
 
@@ -664,13 +756,12 @@ tui_mode = "weird"
     },
   );
 
-  it('does not write tui_mode to disk when env flags are set', async () => {
-    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '1');
+  it('does not write tui_mode to disk when KIMI_CODE_TUI_FULL_SCREEN is set', async () => {
     vi.stubEnv('KIMI_CODE_TUI_FULL_SCREEN', '1');
 
     const created = await loadTuiConfig(filePath);
     expect(created.tuiMode).toBeUndefined();
-    expect(readFileSync(filePath, 'utf-8')).toContain('\n# tui_mode = "regular"');
+    expect(readFileSync(filePath, 'utf-8')).toContain('\n# tui_mode = "fullscreen"');
     expect(readFileSync(filePath, 'utf-8')).not.toContain('\ntui_mode =');
 
     writeFileSync(filePath, 'theme = "dark"\n', 'utf-8');
@@ -683,43 +774,29 @@ tui_mode = "weird"
 describe('resolveTuiMode', () => {
   const normalTermEnv = { TERM: 'xterm-256color' };
 
-  it('defaults to regular when tui_mode is unset and experimental flag is off', () => {
+  it('defaults to fullscreen when tui_mode is unset', () => {
     expect(resolveTuiMode(undefined, normalTermEnv)).toEqual({
-      mode: 'regular',
-      config: 'unset',
-    });
-    expect(
-      resolveTuiMode(undefined, { ...normalTermEnv, KIMI_CODE_EXPERIMENTAL_FLAG: '0' }),
-    ).toEqual({
-      mode: 'regular',
+      mode: 'fullscreen',
       config: 'unset',
     });
   });
 
-  it.each(['1', 'true', 'TRUE', 'yes', 'on'])(
-    'defaults to fullscreen when tui_mode is unset and KIMI_CODE_EXPERIMENTAL_FLAG=%s',
-    (flag) => {
-      expect(
-        resolveTuiMode(undefined, { ...normalTermEnv, KIMI_CODE_EXPERIMENTAL_FLAG: flag }),
-      ).toEqual({
-        mode: 'fullscreen',
-        config: 'unset',
-      });
-    },
-  );
+  it.each(['0', '1'])('ignores KIMI_CODE_EXPERIMENTAL_FLAG=%s', (flag) => {
+    const env = { ...normalTermEnv, KIMI_CODE_EXPERIMENTAL_FLAG: flag };
+    expect(resolveTuiMode(undefined, env)).toEqual({ mode: 'fullscreen', config: 'unset' });
+    expect(resolveTuiMode('regular', env)).toEqual({ mode: 'regular', config: 'regular' });
+    expect(resolveTuiMode('fullscreen', env)).toEqual({ mode: 'fullscreen', config: 'fullscreen' });
+  });
 
-  it('honors explicit regular or fullscreen in tui.toml over KIMI_CODE_EXPERIMENTAL_FLAG', () => {
-    expect(
-      resolveTuiMode('regular', { ...normalTermEnv, KIMI_CODE_EXPERIMENTAL_FLAG: '1' }),
-    ).toEqual({
+  it('keeps regular mode for users who set tui_mode = "regular" or KIMI_CODE_TUI_FULL_SCREEN=0', () => {
+    expect(resolveTuiMode('regular', normalTermEnv)).toEqual({
       mode: 'regular',
       config: 'regular',
     });
-    expect(
-      resolveTuiMode('fullscreen', { ...normalTermEnv, KIMI_CODE_EXPERIMENTAL_FLAG: '0' }),
-    ).toEqual({
-      mode: 'fullscreen',
-      config: 'fullscreen',
+    expect(resolveTuiMode(undefined, { ...normalTermEnv, KIMI_CODE_TUI_FULL_SCREEN: '0' })).toEqual({
+      mode: 'regular',
+      config: 'unset',
+      overriddenByEnv: true,
     });
   });
 
@@ -733,13 +810,6 @@ describe('resolveTuiMode', () => {
     expect(resolveTuiMode('fullscreen', realTmuxCcEnv, () => true)).toEqual({
       mode: 'regular',
       config: 'fullscreen',
-      fallback: 'tmux_cc',
-    });
-    expect(
-      resolveTuiMode(undefined, { ...realTmuxCcEnv, KIMI_CODE_EXPERIMENTAL_FLAG: '1' }, () => true),
-    ).toEqual({
-      mode: 'regular',
-      config: 'unset',
       fallback: 'tmux_cc',
     });
 
@@ -769,6 +839,18 @@ describe('resolveTuiMode', () => {
     });
   });
 
+  it.each([
+    ['tmux -CC', { TMUX: '/tmp/tmux-501/default,123,0', TERM_PROGRAM: 'tmux', TERM: 'tmux-256color' }, 'tmux_cc'],
+    ['Termux', { TERM: 'xterm-256color', TERMUX_VERSION: '0.118.0' }, 'termux'],
+    ['a dumb terminal', { TERM: 'dumb' }, 'dumb_term'],
+  ] as const)('falls back to regular in %s when tui_mode is unset and reports why', (_terminal, env, fallback) => {
+    expect(resolveTuiMode(undefined, env, () => true)).toEqual({
+      mode: 'regular',
+      config: 'unset',
+      fallback,
+    });
+  });
+
   it('does not downgrade standard tmux sessions or report fallback when already regular', () => {
     const standardTmux = {
       TMUX: '/tmp/tmux-501/default,123,0',
@@ -781,14 +863,14 @@ describe('resolveTuiMode', () => {
       mode: 'fullscreen',
       config: 'fullscreen',
     });
+    expect(resolveTuiMode(undefined, standardTmux, () => false)).toEqual({
+      mode: 'fullscreen',
+      config: 'unset',
+    });
 
     expect(resolveTuiMode('regular', { TERM: 'dumb' })).toEqual({
       mode: 'regular',
       config: 'regular',
-    });
-    expect(resolveTuiMode(undefined, { TERM: 'dumb' })).toEqual({
-      mode: 'regular',
-      config: 'unset',
     });
   });
 

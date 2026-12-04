@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   Button,
@@ -24,6 +24,7 @@ const props = defineProps<{
   row: PluginViewModel;
   installVariant?: 'primary' | 'secondary';
 }>();
+const emit = defineEmits<{ installed: [row: PluginViewModel] }>();
 const { t } = useI18n();
 const { state, installRow, remove, setEnabled, busyKey } = usePlugins();
 const { authorizePlugin } = useMcpAuthorization();
@@ -40,11 +41,14 @@ const toggleBusy = computed(() =>
   props.row.installedPlugin === undefined ? false : isBusy(props.row.installedPlugin.id, 'toggle'),
 );
 const running = computed(() => props.row.capability?.install.running === true);
+const managed = computed(() => props.row.installedPlugin?.managed === true);
 const rowBusy = computed(() =>
   installBusy.value || removeBusy.value || toggleBusy.value || running.value,
 );
-const showInstall = computed(() => pluginRowShowsInstall(props.row));
+const showInstall = computed(() => !managed.value && pluginRowShowsInstall(props.row));
+const installing = computed(() => showInstall.value && (installBusy.value || running.value));
 const installDisabled = computed(() =>
+  managed.value ||
   rowBusy.value ||
   props.row.capabilityUnavailable ||
   props.row.cloudOnly ||
@@ -60,10 +64,15 @@ function isBusy(id: string, action: PluginRowAction): boolean {
   return state.busy[busyKey(id, action)] === true;
 }
 
+watch(installing, (isInstalling) => {
+  if (isInstalling) close();
+});
+
 async function install(): Promise<void> {
   const firstInstall = props.row.installedPlugin === undefined;
-  await installRow(props.row, { confirmStopProcesses });
-  if (!firstInstall) return;
+  const result = await installRow(props.row, { confirmStopProcesses });
+  if (firstInstall && result === 'installed') emit('installed', props.row);
+  if (!firstInstall || result !== 'installed') return;
   const entry = props.row.catalogEntry;
   if (entry === undefined || entry.capabilityId !== undefined) return;
   if (state.rowErrors[entry.id] !== undefined) return;
@@ -178,14 +187,15 @@ async function removePlugin(): Promise<void> {
     >
       {{ installLabel }}
     </Button>
-    <template v-if="row.installedPlugin">
+    <template v-if="row.installedPlugin && !installing">
       <Switch
         :model-value="row.installedPlugin.enabled"
-        :disabled="rowBusy"
+        :disabled="rowBusy || managed"
         :aria-label="t('settings.plugins.enabled')"
         @update:model-value="setEnabled(row.installedPlugin!.id, $event)"
       />
       <IconButton
+        v-if="!managed"
         size="sm"
         :label="t('settings.plugins.moreActions')"
         :tooltip="t('settings.plugins.moreActions')"
@@ -196,16 +206,16 @@ async function removePlugin(): Promise<void> {
       >
         <Icon name="dots-horizontal" size="md" />
       </IconButton>
-      <Transition name="menu-pop">
+      <Transition name="ui-menu-pop">
         <Menu
           v-if="open"
           ref="menuRef"
-          class="plugin-actions__menu"
+          class="ui-menu-floating plugin-actions__menu"
           :style="menuStyle"
           @click.stop
           @keydown="onMenuKeydown"
         >
-          <MenuItem danger :disabled="rowBusy" @click="requestRemove">
+          <MenuItem danger :disabled="rowBusy || managed" @click="requestRemove">
             <Icon name="trash" size="sm" />
             {{ t('settings.plugins.remove') }}
           </MenuItem>
@@ -247,29 +257,4 @@ async function removePlugin(): Promise<void> {
   padding: var(--space-4);
 }
 
-.plugin-actions__menu {
-  position: fixed;
-  top: 0;
-  left: 0;
-  z-index: var(--z-dropdown);
-}
-
-.menu-pop-enter-active {
-  transition:
-    opacity var(--duration-base) var(--ease-out),
-    transform var(--duration-base) var(--ease-out);
-}
-
-.menu-pop-leave-active {
-  transition:
-    opacity var(--duration-fast) var(--ease-out),
-    transform var(--duration-fast) var(--ease-out);
-  pointer-events: none;
-}
-
-.menu-pop-enter-from,
-.menu-pop-leave-to {
-  opacity: 0;
-  transform: scale(0.97) translateY(var(--menu-pop-shift, -2px));
-}
 </style>

@@ -6,6 +6,7 @@ import type {
   KimiEventHandlers,
   KimiWebApi,
 } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 
 function listedOf(s: AppSession): AppSession {
@@ -15,10 +16,12 @@ function listedOf(s: AppSession): AppSession {
 const clientApiMock: Record<string, unknown> = {};
 
 beforeEach(() => {
-  setKimiClientDeps({ api: () => clientApiMock as unknown as KimiWebApi, t: (key) => key });
+  initClientApi(clientApiMock as never);
+  setKimiClientDeps({ t: (key) => key });
 });
 
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
 });
 
@@ -151,6 +154,8 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
   it('reads the side chat turn error from its transcript and hides it once a new send runs', async () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(clientApiMock as never);
 
     let handlers: KimiEventHandlers | undefined;
     const connection: KimiEventConnection = {

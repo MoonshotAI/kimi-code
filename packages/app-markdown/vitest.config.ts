@@ -5,7 +5,7 @@ import { kimiRendererViteConfig } from '@moonshot-ai/vite-preset';
 const preset = kimiRendererViteConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
   iconsDir: fileURLToPath(
-    new URL('./src/icons/kimi', import.meta.resolve('@moonshot-ai/app-client/package.json')),
+    new URL('./src/icons/kimi', import.meta.resolve('@moonshot-ai/app-ui/package.json')),
   ),
 });
 
@@ -14,5 +14,6 @@ export default defineConfig({
   assetsInclude: preset.assetsInclude,
   test: {
     include: ['src/**/*.test.ts'],
+    setupFiles: ['test/setup.ts'],
   },
 });

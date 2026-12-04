@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 
 export type ConfirmVariant = 'primary' | 'danger';
 
@@ -12,15 +12,31 @@ export type ConfirmOptions = {
   action?: () => unknown;
 };
 
+export type ConfirmCheckbox = {
+  label: string;
+  checked: boolean;
+};
+
+export type ConfirmCheckboxResult = {
+  confirmed: boolean;
+  checked: boolean;
+};
+
 type ConfirmRequest = ConfirmOptions & {
   seq: number;
+  checkbox?: ConfirmCheckbox;
   resolve: (ok: boolean) => void;
   reject: (err: unknown) => void;
 };
 
 const current = ref<ConfirmRequest | null>(null);
 const busy = ref(false);
-const isConfirmOpen = computed(() => current.value !== null);
+const confirmSurfaces = shallowRef<(() => boolean)[]>([]);
+const isConfirmOpen = computed(() => current.value !== null || confirmSurfaces.value.some((isOpen) => isOpen()));
+
+export function registerConfirmSurface(isOpen: () => boolean): void {
+  confirmSurfaces.value = [...confirmSurfaces.value, isOpen];
+}
 
 function settle(ok: boolean): void {
   const req = current.value;
@@ -51,13 +67,31 @@ async function runAction(): Promise<void> {
 
 let confirmSeq = 0;
 
-function confirm(options: ConfirmOptions): Promise<boolean> {
+function open(options: ConfirmOptions, checkbox?: ConfirmCheckbox): Promise<boolean> {
   if (busy.value) return Promise.resolve(false);
   if (current.value) settle(false);
   return new Promise<boolean>((resolve, reject) => {
     confirmSeq += 1;
-    current.value = { ...options, seq: confirmSeq, resolve, reject };
+    current.value = { ...options, checkbox, seq: confirmSeq, resolve, reject };
   });
+}
+
+function confirm(options: ConfirmOptions): Promise<boolean> {
+  return open(options);
+}
+
+async function confirmWithCheckbox(
+  options: ConfirmOptions & { checkbox: ConfirmCheckbox },
+): Promise<ConfirmCheckboxResult> {
+  const checkbox = { ...options.checkbox };
+  const confirmed = await open(options, checkbox);
+  return { confirmed, checked: checkbox.checked };
+}
+
+function setCheckboxChecked(checked: boolean): void {
+  const req = current.value;
+  if (!req?.checkbox || busy.value) return;
+  req.checkbox.checked = checked;
 }
 
 export function useConfirmDialog(): {
@@ -65,8 +99,10 @@ export function useConfirmDialog(): {
   busy: typeof busy;
   isConfirmOpen: typeof isConfirmOpen;
   confirm: typeof confirm;
+  confirmWithCheckbox: typeof confirmWithCheckbox;
+  setCheckboxChecked: typeof setCheckboxChecked;
   settle: typeof settle;
   runAction: typeof runAction;
 } {
-  return { current, busy, isConfirmOpen, confirm, settle, runAction };
+  return { current, busy, isConfirmOpen, confirm, confirmWithCheckbox, setCheckboxChecked, settle, runAction };
 }

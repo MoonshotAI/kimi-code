@@ -1,9 +1,8 @@
 import { computed, getCurrentScope, nextTick, onScopeDispose, ref, watch, type Ref } from 'vue';
 import type { FileItem } from '@moonshot-ai/app-core/client';
 import type { AppSkill } from '@moonshot-ai/app-core/api';
-import { skillIdentity } from '@moonshot-ai/app-core/lib';
+import { hasMultipleSkillWorkspaces, skillDirectoryName, skillIdentity, skillSourceKind, type SkillSourceKind } from '@moonshot-ai/app-core/lib';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
-import { sessionMentionPath } from '@moonshot-ai/app-composer/model';
 import type { TextFieldLike } from '@moonshot-ai/app-composer/runtime';
 import type { SessionMentionCandidate } from '../lib/sessionReferences';
 
@@ -33,6 +32,8 @@ export type MentionItem =
       kind: 'skill';
       skill: AppSkill;
       matchPositions?: number[];
+      sourceKind?: SkillSourceKind;
+      workspaceLabel?: string;
     }
   | { kind: 'session-group' }
   | {
@@ -192,6 +193,19 @@ function rankAttachments(
     }));
 }
 
+const CJK_TEXT_END = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}\uFF00-\uFFEF]$/u;
+
+function isMentionTrigger(ch: string | undefined): boolean {
+  return ch === '@' || ch === '＠';
+}
+
+function triggerIndexAfterCjk(word: string): number {
+  for (let i = word.length - 1; i > 0; i--) {
+    if (isMentionTrigger(word[i]) && CJK_TEXT_END.test(word.slice(0, i))) return i;
+  }
+  return -1;
+}
+
 const SESSION_MENU_LIMIT = 50;
 const SESSION_SEARCH_DELAY_MS = 150;
 
@@ -233,7 +247,6 @@ export function useMentionMenu(deps: MentionMenuDeps) {
   const fileItems = ref<FileItem[]>([]);
   const fileQuery = ref('');
   const query = ref('');
-  const fileStale = ref(false);
   const skillItems = ref<Array<{ skill: AppSkill; tier: 1 | 2 | 3 | 4; positions: number[] }>>([]);
   const active = ref(0);
   const loading = ref(false);
@@ -262,8 +275,15 @@ export function useMentionMenu(deps: MentionMenuDeps) {
     const prefixSkills: MentionItem[] = [];
     const substringSkills: MentionItem[] = [];
     const subsequenceSkills: MentionItem[] = [];
+    const multiWorkspace = hasMultipleSkillWorkspaces(skills?.() ?? []);
     for (const { skill, tier, positions } of skillItems.value) {
-      const item: MentionItem = { kind: 'skill', skill, matchPositions: positions };
+      const item: MentionItem = {
+        kind: 'skill',
+        skill,
+        matchPositions: positions,
+        sourceKind: skillSourceKind(skill.source),
+        workspaceLabel: multiWorkspace ? skillDirectoryName(skill.workspaceDir) : undefined,
+      };
       if (tier === 4) exactSkills.push(item);
       else if (tier === 3) prefixSkills.push(item);
       else if (tier === 2) substringSkills.push(item);
@@ -308,6 +328,15 @@ export function useMentionMenu(deps: MentionMenuDeps) {
   let searchAbort: AbortController | null = null;
   let lastToken: string | null = null;
   let dismissed = false;
+  let dismissedStart: number | null = null;
+
+  watch(
+    text,
+    (val) => {
+      if (dismissedStart !== null && !isMentionTrigger(val[dismissedStart])) dismissedStart = null;
+    },
+    { flush: 'sync' },
+  );
 
   function getMentionToken(): MentionToken | null {
     const val = text.value;
@@ -319,9 +348,10 @@ export function useMentionMenu(deps: MentionMenuDeps) {
     }
     start++;
     start = Math.max(start, lowerBound);
-    const tokenPart = val.slice(start, pos);
-    if (!tokenPart.startsWith('@') && !tokenPart.startsWith('＠')) return null;
-    return { token: tokenPart.slice(1), start, end: pos };
+    const word = val.slice(start, pos);
+    const trigger = isMentionTrigger(word[0]) ? 0 : triggerIndexAfterCjk(word);
+    if (trigger === -1) return null;
+    return { token: word.slice(trigger + 1), start: start + trigger, end: pos };
   }
 
   function itemKey(item: MentionItem): string {
@@ -364,7 +394,6 @@ export function useMentionMenu(deps: MentionMenuDeps) {
   function applyFileItems(next: FileItem[], token: string): void {
     const current = items.value[active.value];
     const key = current ? itemKey(current) : null;
-    fileStale.value = false;
     fileQuery.value = token.toLowerCase();
     fileItems.value = next;
     restoreActive(key);
@@ -394,6 +423,11 @@ export function useMentionMenu(deps: MentionMenuDeps) {
 
   function update(): void {
     const mt = getMentionToken();
+    if (mt !== null && mt.start === dismissedStart) {
+      close();
+      dismissedStart = mt.start;
+      return;
+    }
     const search = searchFiles();
     dismissed = false;
     userNavigated = false;
@@ -404,7 +438,6 @@ export function useMentionMenu(deps: MentionMenuDeps) {
       query.value = '';
       open.value = false;
       loading.value = false;
-      fileStale.value = false;
       searchAbort?.abort();
       searchAbort = null;
       resetSessionSearch();
@@ -420,7 +453,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
       return;
     }
     if (token !== lastToken) {
-      if (fileItems.value.length > 0) fileStale.value = true;
+      fileItems.value = [];
       searchSeq += 1;
     }
     lastToken = token;
@@ -431,7 +464,6 @@ export function useMentionMenu(deps: MentionMenuDeps) {
       fileItems.value = [];
       fileQuery.value = token.toLowerCase();
       loading.value = false;
-      fileStale.value = false;
       open.value = items.value.length > 0;
       return;
     }
@@ -499,7 +531,6 @@ export function useMentionMenu(deps: MentionMenuDeps) {
     searchAbort?.abort();
     searchAbort = null;
     loading.value = false;
-    fileStale.value = false;
     userNavigated = false;
     setActive(0);
     open.value = true;
@@ -544,10 +575,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
 
   function toEntry(item: Exclude<MentionItem, { kind: 'session-group' }>): MentionEntry {
     if (item.kind === 'browser') return { kind: 'browser', captureId: item.browser.captureId, name: item.browser.label };
-    if (item.kind === 'session') {
-      const path = sessionMentionPath({ workspaceId: item.session.workspaceId, sessionId: item.session.id });
-      return { kind: 'session', name: item.session.title, path };
-    }
+    if (item.kind === 'session') return { kind: 'session', name: item.session.title, path: item.session.id };
     if (item.kind === 'attachment') {
       return {
         kind: 'attachment',
@@ -564,11 +592,11 @@ export function useMentionMenu(deps: MentionMenuDeps) {
   }
 
   function close(): void {
+    dismissedStart = null;
     dismissed = true;
     userNavigated = false;
     open.value = false;
     loading.value = false;
-    fileStale.value = false;
     fileItems.value = [];
     fileQuery.value = '';
     query.value = '';
@@ -582,6 +610,12 @@ export function useMentionMenu(deps: MentionMenuDeps) {
     resetSessionSearch();
   }
 
+  function dismiss(): void {
+    const start = getMentionToken()?.start ?? null;
+    close();
+    dismissedStart = start;
+  }
+
   function select(item: MentionItem): void {
     const mt = getMentionToken();
     if (!mt) return;
@@ -589,7 +623,6 @@ export function useMentionMenu(deps: MentionMenuDeps) {
       openSessionMenu();
       return;
     }
-    if ((item.kind === 'file' || item.kind === 'folder') && fileStale.value) return;
     close();
     if (insertMention) {
       insertMention(toEntry(item), { start: mt.start, end: mt.end });
@@ -619,7 +652,6 @@ export function useMentionMenu(deps: MentionMenuDeps) {
   function complete(item: MentionItem): void {
     const mt = getMentionToken();
     if (!mt) return;
-    if ((item.kind === 'file' || item.kind === 'folder') && fileStale.value) return;
     if (item.kind === 'attachment' || item.kind === 'browser' || item.kind === 'session-group' || item.kind === 'session') {
       select(item);
       return;
@@ -657,5 +689,5 @@ export function useMentionMenu(deps: MentionMenuDeps) {
     });
   }
 
-  return { open, items, fileItems, fileStale, skillItems, active, loading: menuLoading, sessionMenuOpen, update, close, select, complete, navigate, leaveSessionMenu, getToken: getMentionToken };
+  return { open, items, fileItems, skillItems, active, loading: menuLoading, query, sessionMenuOpen, update, close, dismiss, select, complete, navigate, leaveSessionMenu, getToken: getMentionToken };
 }

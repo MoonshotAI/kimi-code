@@ -10,6 +10,8 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
     ...actual,
     useKimiWebClient: () => ({
       goal: ref(null),
+      activeSessionId: ref(undefined),
+      activeSessionWorktree: ref(undefined),
       planMode: ref(false),
       planArmed: ref(false),
       status: ref({ cwd: '/workspace' }),
@@ -30,8 +32,8 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/app-core', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-core')>();
+vi.mock('@moonshot-ai/app-core/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/app-core/composables')>();
   return { ...actual, useAppearance: () => ({ fontScale: ref('medium') }) };
 });
 

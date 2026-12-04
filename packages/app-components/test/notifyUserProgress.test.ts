@@ -57,7 +57,7 @@ describe('NotifyUser progress row', () => {
     await nextTick();
     expect(el.querySelector('.pg-title')?.textContent).toBe('Root cause found');
     expect(el.querySelector('.pg-time')?.textContent).toMatch(/^\d{2}:\d{2}$/);
-    expect(el.querySelector('.pg-dot')).not.toBeNull();
+    expect(el.querySelector('.kw-dot--unread')).not.toBeNull();
     expect(el.querySelector('.tool-line')?.classList.contains('open')).toBe(false);
     expect(el.querySelector('.md-stub')?.textContent).toBe('Two refreshes reuse one token.');
 
@@ -103,7 +103,7 @@ describe('NotifyUser progress row', () => {
     const el = mount(() => h(ToolCall, { tool: notifyTool({ status: 'error', output: ['title must not be empty.'] }) }));
     await nextTick();
     expect(el.querySelector('.pg-title')).toBeNull();
-    expect(el.textContent).toContain('tools.label.notify_user');
+    expect(el.textContent).toContain('Progress update');
   });
 
   it('falls back to the generic tool row when NotifyUser is disabled', async () => {
@@ -115,7 +115,7 @@ describe('NotifyUser progress row', () => {
     );
     await nextTick();
     expect(el.querySelector('.pg-title')).toBeNull();
-    expect(el.querySelector('.pg-dot')).toBeNull();
-    expect(el.textContent).toContain('tools.label.notify_user');
+    expect(el.querySelector('.kw-dot--unread')).toBeNull();
+    expect(el.textContent).toContain('Progress update');
   });
 });

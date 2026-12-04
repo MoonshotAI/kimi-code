@@ -1,4 +1,4 @@
-# Tower multi-agent collaboration
+# Tower multi-agent collaboration (Experimental)
 
 Tower is an experimental multi-agent collaboration mode. It splits larger development tasks into missions (subtasks) that workers execute asynchronously in parallel within a Git repository, reducing the time spent waiting on sequential work.
 
@@ -26,20 +26,20 @@ Good candidates include:
 
 Tower is off by default. Enable the experiment in one of the following ways.
 
-For a persistent setting, add this to `config.toml` (by default, `~/.kimi-code/config.toml`; see [Config files](../configuration/config-files.md)):
+For a persistent setting, add this to `config.toml` (by default, `~/.kimi-code/config.toml` — use `[experimental.cli]` for `kimi` / `kimi web` or `[experimental.desktop]` for the desktop app; see [Config files](../configuration/config-files.md#experimental)):
 
 ```toml
-[experimental]
+[experimental.cli]
 tower = true
 ```
 
-You can also enable **Tower mode** in `/experiments` and apply the change for the same effect. To enable it only for the current process, set this environment variable before launch:
+You can also enable **Tower mode** in `/lab` and apply the change for the same effect. To enable it only for the current process, set this environment variable before launch:
 
 ```sh
 KIMI_CODE_EXPERIMENTAL_TOWER=1 kimi
 ```
 
-Set the environment variable before launch. If you modify `/experiments` or `config.toml` while Kimi Code is running, restart Kimi Code: Tower tools and the worker profile load only at process startup. `/tower` appears in the command list only after the experiment is enabled.
+Set the environment variable before launch. If you modify `/lab` or `config.toml` while Kimi Code is running, restart Kimi Code: Tower tools and the worker profile load only at process startup. `/tower` appears in the command list only after the experiment is enabled.
 
 Before starting, check out the local branch that should receive the changes and inspect the worktree:
 
@@ -59,6 +59,8 @@ Tower may snapshot uncommitted and untracked files into worker branches; when cr
 1. **Activate Tower.** In most cases, run `/tower on`. On first initialization, Tower uses the current local branch as the base; on later activations, it reuses the recorded base. This command only enables Tower and sends no objective.
 
    If HEAD is detached (no branch is checked out), or you need to change the base, run `/tower <base-branch>` instead, for example `/tower feature/my-objective`.
+
+   You can toggle Tower at any time, including in the middle of a session. On models that support dynamic tool loading, the Tower tools arrive through a `<tools_added>` announcement and load with `select_tools` after `/tower on`; on models without dynamic tool loading, tools registered mid-session do not reach the model — create a new session there to use Tower.
 
 2. **Send the development objective.** Enter the task as a normal chat message, for example: "Split the checkout documentation update into independent missions, test each one, and merge only branches that pass independent review." It is best to include how to verify the work and what completion means. Tower initializes `.tower/`, plans missions, and starts workers whose dependencies are satisfied in the background. When a worker finishes or Tower receives an inbox message, Tower resumes automatically, so you do not need to poll repeatedly.
 
@@ -122,7 +124,7 @@ You can explicitly choose the model for an individual new spawn in a normal mess
 - "Spawn the worker agent-docs with smart/slow."
 - "Use smart/slow for the reviewer of feat/build-gemm."
 
-The only allowed choices are the pool aliases (`[secondary_model.models]` keys, or a lone `default_model`); aliases that exist only in `[models]` are not accepted. The `model` parameter is available whenever a pool is configured, including single-entry pools, so a reviewer can explicitly keep the pool model.
+When a pool is configured, the only allowed choices are aliases from `[secondary_model.models]` or a lone `default_model`. Without a pool, any explicit `model` is rejected, including aliases that exist only in `[models]`. The `model` parameter is always present, even for single-entry pools, so a reviewer can explicitly use the pool model.
 
 To control token costs, set the pool default to a cheaper model: workers use it by default, and either workers or reviewers can override their own default for a single spawn by passing an explicit pool alias.
 

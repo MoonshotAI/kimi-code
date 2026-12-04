@@ -13,9 +13,17 @@
       "types": "./src/model/index.ts",
       "default": "./src/model/index.ts"
     },
+    "./services": {
+      "types": "./src/services/index.ts",
+      "default": "./src/services/index.ts"
+    },
     "./kap": {
       "types": "./src/kap/index.ts",
       "default": "./src/kap/index.ts"
+    },
+    "./contract": {
+      "types": "./src/contract/index.ts",
+      "default": "./src/contract/index.ts"
     },
     "./fixtures": {
       "types": "./src/fixtures/index.ts",
@@ -31,6 +39,9 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "ajv": "^8.18.0",
+    "ajv-formats": "^3.0.1",
     "smol-toml": "^1.6.1",
     "ws": "^8.18.0"
   },

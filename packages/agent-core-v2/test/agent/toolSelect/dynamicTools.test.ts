@@ -44,7 +44,15 @@ function deltaAnnouncement(
   );
   return {
     role: 'user',
-    content: [{ type: 'text', text }],
+    content: [{
+      type: 'text',
+      text,
+      meta: {
+        kind: 'tool_lifecycle',
+        added: added.map((entry) => entry.name),
+        removed: removed.map((entry) => entry.name),
+      },
+    }],
     origin: {
       kind: 'injection',
       variant: LOADABLE_TOOLS_VARIANT,
@@ -125,6 +133,13 @@ describe('foldAnnouncedToolNames', () => {
 });
 
 describe('renderLoadableToolsAnnouncement', () => {
+  it('announces same-name replacements as removal followed by a loadable addition', () => {
+    const replacement = renderLoadableToolsAnnouncement(['a'], ['a']);
+    expect(replacement.indexOf('<tools_removed>')).toBeLessThan(replacement.indexOf('<tools_added>'));
+    expect(replacement).toContain('A name added again is loadable with its updated definition.');
+    expect([...foldAnnouncedToolNames([announcement(['a'], ['a'])])]).toEqual(['a']);
+  });
+
   it('states the empty current set without announcing placeholder tool names', () => {
     const empty = renderLoadableToolsAnnouncement([], [], false);
     expect(empty).toContain('No tools are currently available for dynamic loading in this session.');
@@ -177,6 +192,7 @@ describe('shapeUnsupportedDynamicToolContext', () => {
     expect(reminder).toContain('Removed tools may be unavailable or fail when called.');
     expect(reminder).toContain('<tools_removed>\nremoved\n</tools_removed>');
     expect(reminder).not.toContain('replaced definitions');
+    expect(shaped[1]?.content[0]).not.toHaveProperty('meta');
     expect(delta.content).toBe(original);
   });
 

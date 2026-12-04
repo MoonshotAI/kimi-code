@@ -12,16 +12,23 @@ vi.mock('electron', () => ({
   net: { fetch: netFetchMock },
 }));
 vi.mock('electron-updater', () => ({ autoUpdater: {} }));
-vi.mock('../../../src/main/window/main-window', () => ({ sendToRenderer: vi.fn(), markQuitting: vi.fn() }));
+vi.mock('../../../src/main/window/window-registry', () => ({ sendToRenderer: vi.fn(), markQuitting: vi.fn() }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: trackMock, trySendDesktopEvent: vi.fn() }));
 
-import { fetchReleaseNotes, startAutoUpdater, updateChannelFromVersion, UPDATE_CHECK_TIMED_OUT, type ReleaseNotes, type UpdateController, type UpdateStatus } from '../../../src/main/release/updater';
+import { fetchReleaseNotes, startAutoUpdater, updateChannelFromVersion, UPDATE_CHECK_TIMED_OUT, type ReleaseNotes, type RestartDecision, type UpdateController, type UpdateStatus } from '../../../src/main/release/updater';
 import { log } from '../../../src/main/diagnostics/log';
 import { setServerRegionSource } from '../../../src/main/server/region';
-import { markQuitting } from '../../../src/main/window/main-window';
+import { markQuitting } from '../../../src/main/window/window-registry';
 import { isUpdateRolloutEligible, UNCOVERED_ROLLOUT_DELAY_SECONDS, rolloutBucket, rolloutDelayForBucket, type UpdateRolloutInfo } from '../../../src/main/release/update-rollout';
 
-const shouldBlockQuitMock = vi.fn<() => Promise<boolean>>();
+const confirmRestartMock = vi.fn<() => Promise<RestartDecision>>();
+const prepareSessionContinueMock = vi.fn<(sessionIds: readonly string[]) => void>();
+const beforeRestartMock = vi.fn<() => Promise<void>>();
+const restartDeps = {
+  confirmRestart: confirmRestartMock,
+  prepareSessionContinue: prepareSessionContinueMock,
+  beforeRestart: beforeRestartMock,
+};
 const markQuittingMock = vi.mocked(markQuitting);
 
 async function flush(): Promise<void> {
@@ -49,7 +56,7 @@ function setup(overrides: { initialDelayMs?: number; intervalMs?: number; autoDo
   const controller = startAutoUpdater({
     updater,
     send: (status) => sent.push(status),
-    shouldBlockQuit: shouldBlockQuitMock,
+    ...restartDeps,
     resolveDeviceId: () => 'device-a',
     isPackaged: true,
     ...overrides,
@@ -63,7 +70,9 @@ function setup(overrides: { initialDelayMs?: number; intervalMs?: number; autoDo
 beforeEach(() => {
   vi.useFakeTimers();
   trackMock.mockClear();
-  shouldBlockQuitMock.mockReset().mockResolvedValue(false);
+  confirmRestartMock.mockReset().mockResolvedValue({ proceed: true, continueSessionIds: [] });
+  prepareSessionContinueMock.mockReset();
+  beforeRestartMock.mockReset().mockResolvedValue(undefined);
   markQuittingMock.mockClear();
 });
 
@@ -77,7 +86,7 @@ describe('startAutoUpdater', () => {
     const controller = startAutoUpdater({
       updater,
       send: () => {},
-      shouldBlockQuit: shouldBlockQuitMock,
+      ...restartDeps,
       isPackaged: false,
     });
     expect(controller).toBeNull();
@@ -248,10 +257,18 @@ describe('startAutoUpdater', () => {
     });
 
     await controller.install();
-    expect(shouldBlockQuitMock).toHaveBeenCalledOnce();
+    expect(confirmRestartMock).toHaveBeenCalledOnce();
+    expect(prepareSessionContinueMock).toHaveBeenCalledExactlyOnceWith([]);
+    expect(beforeRestartMock).toHaveBeenCalledOnce();
     expect(markQuittingMock).toHaveBeenCalledOnce();
     expect(updater.quitAndInstall).toHaveBeenCalledWith(true, true);
-    expect(shouldBlockQuitMock.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(confirmRestartMock.mock.invocationCallOrder[0]).toBeLessThan(
+      prepareSessionContinueMock.mock.invocationCallOrder[0]!,
+    );
+    expect(prepareSessionContinueMock.mock.invocationCallOrder[0]).toBeLessThan(
+      beforeRestartMock.mock.invocationCallOrder[0]!,
+    );
+    expect(beforeRestartMock.mock.invocationCallOrder[0]).toBeLessThan(
       markQuittingMock.mock.invocationCallOrder[0]!,
     );
     expect(markQuittingMock.mock.invocationCallOrder[0]).toBeLessThan(
@@ -259,18 +276,135 @@ describe('startAutoUpdater', () => {
     );
   });
 
+  it('waits for pre-restart cleanup before calling quitAndInstall', async () => {
+    const { updater, controller } = setup();
+    updater.emit('update-downloaded', { version: '1.2.3' });
+    let finishCleanup!: () => void;
+    beforeRestartMock.mockReturnValue(
+      new Promise<void>((resolve) => {
+        finishCleanup = resolve;
+      }),
+    );
+
+    const installing = controller.install();
+    await flush();
+
+    expect(beforeRestartMock).toHaveBeenCalledOnce();
+    expect(markQuittingMock).not.toHaveBeenCalled();
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+
+    finishCleanup();
+    await installing;
+
+    expect(markQuittingMock).toHaveBeenCalledOnce();
+    expect(updater.quitAndInstall).toHaveBeenCalledWith(true, true);
+  });
+
+  it('still installs when pre-restart cleanup fails', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    const { updater, controller } = setup();
+    updater.emit('update-downloaded', { version: '1.2.3' });
+    beforeRestartMock.mockRejectedValue(new Error('server stuck'));
+
+    await controller.install();
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('server stuck'));
+    expect(markQuittingMock).toHaveBeenCalledOnce();
+    expect(updater.quitAndInstall).toHaveBeenCalledWith(true, true);
+    warn.mockRestore();
+  });
+
+  it('still installs when pre-restart cleanup times out', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    const unhandledRejection = vi.fn();
+    process.on('unhandledRejection', unhandledRejection);
+    const { updater, controller } = setup();
+    updater.emit('update-downloaded', { version: '1.2.3' });
+    let rejectLate!: (error: Error) => void;
+    beforeRestartMock.mockReturnValue(
+      new Promise<void>((_resolve, reject) => {
+        rejectLate = reject;
+      }),
+    );
+
+    try {
+      const installing = controller.install();
+      await flush();
+      expect(updater.quitAndInstall).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      await installing;
+
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('timed out'));
+      expect(markQuittingMock).toHaveBeenCalledOnce();
+      expect(updater.quitAndInstall).toHaveBeenCalledWith(true, true);
+
+      rejectLate(new Error('late cleanup failure'));
+      await flush();
+      expect(unhandledRejection).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandledRejection);
+      warn.mockRestore();
+    }
+  });
+
+  it('records the sessions chosen in the restart prompt before installing', async () => {
+    const { updater, controller } = setup();
+    updater.emit('update-downloaded', { version: '1.2.3' });
+    confirmRestartMock.mockResolvedValue({ proceed: true, continueSessionIds: ['s1', 's2'] });
+
+    await controller.install();
+
+    expect(prepareSessionContinueMock).toHaveBeenCalledExactlyOnceWith(['s1', 's2']);
+    expect(prepareSessionContinueMock.mock.invocationCallOrder[0]).toBeLessThan(
+      updater.quitAndInstall.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it('still installs when recording the sessions to continue fails', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    const { updater, controller } = setup();
+    updater.emit('update-downloaded', { version: '1.2.3' });
+    confirmRestartMock.mockResolvedValue({ proceed: true, continueSessionIds: ['s1', 's2'] });
+    prepareSessionContinueMock.mockImplementation(() => {
+      throw new Error('disk full');
+    });
+
+    await controller.install();
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('disk full'));
+    expect(markQuittingMock).toHaveBeenCalledOnce();
+    expect(updater.quitAndInstall).toHaveBeenCalledWith(true, true);
+    warn.mockRestore();
+  });
+
+  it('installs without continuing sessions when the restart confirmation fails', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    const { updater, controller } = setup();
+    updater.emit('update-downloaded', { version: '1.2.3' });
+    confirmRestartMock.mockRejectedValue(new Error('server gone'));
+
+    await controller.install();
+
+    expect(prepareSessionContinueMock).toHaveBeenCalledExactlyOnceWith([]);
+    expect(updater.quitAndInstall).toHaveBeenCalledWith(true, true);
+    warn.mockRestore();
+  });
+
   it('keeps the update ready when quit confirmation is cancelled and allows retrying', async () => {
     const { updater, controller } = setup();
     updater.emit('update-downloaded', { version: '1.2.3' });
-    shouldBlockQuitMock.mockResolvedValue(true);
+    confirmRestartMock.mockResolvedValue({ proceed: false, continueSessionIds: [] });
 
     await controller.install();
 
     expect(controller.getStatus().state).toBe('downloaded');
+    expect(prepareSessionContinueMock).not.toHaveBeenCalled();
+    expect(beforeRestartMock).not.toHaveBeenCalled();
     expect(markQuittingMock).not.toHaveBeenCalled();
     expect(updater.quitAndInstall).not.toHaveBeenCalled();
 
-    shouldBlockQuitMock.mockResolvedValue(false);
+    confirmRestartMock.mockResolvedValue({ proceed: true, continueSessionIds: [] });
     await controller.install();
     expect(markQuittingMock).toHaveBeenCalledOnce();
     expect(updater.quitAndInstall).toHaveBeenCalledOnce();
@@ -279,16 +413,16 @@ describe('startAutoUpdater', () => {
   it('runs only one quit check while update installation is pending', async () => {
     const { updater, controller } = setup();
     updater.emit('update-downloaded', { version: '1.2.3' });
-    let resolveCheck!: (blocked: boolean) => void;
-    shouldBlockQuitMock.mockReturnValue(new Promise((resolve) => {
+    let resolveCheck!: (decision: RestartDecision) => void;
+    confirmRestartMock.mockReturnValue(new Promise((resolve) => {
       resolveCheck = resolve;
     }));
 
     const first = controller.install();
     const second = controller.install();
-    expect(shouldBlockQuitMock).toHaveBeenCalledOnce();
+    expect(confirmRestartMock).toHaveBeenCalledOnce();
 
-    resolveCheck(false);
+    resolveCheck({ proceed: true, continueSessionIds: [] });
     await Promise.all([first, second]);
     expect(markQuittingMock).toHaveBeenCalledOnce();
     expect(updater.quitAndInstall).toHaveBeenCalledOnce();
@@ -650,7 +784,7 @@ describe('late region source follow-up', () => {
       const controller = startAutoUpdater({
         updater,
         send: () => {},
-        shouldBlockQuit: shouldBlockQuitMock,
+        ...restartDeps,
         isPackaged: true,
         initialDelayMs: 600_000,
         intervalMs: 600_000,
@@ -697,7 +831,7 @@ describe('feed switching (resolveFeedUrl)', () => {
     const controller = startAutoUpdater({
       updater,
       send: (status) => sent.push(status),
-      shouldBlockQuit: shouldBlockQuitMock,
+      ...restartDeps,
       isPackaged: true,
       initialDelayMs: opts.initialDelayMs ?? 1_000,
       intervalMs: 60_000,
@@ -831,6 +965,79 @@ describe('feed switching (resolveFeedUrl)', () => {
     expect(updater.setFeedURL.mock.invocationCallOrder[0]).toBeLessThan(
       updater.checkForUpdates.mock.invocationCallOrder[0]!,
     );
+    controller.stop();
+  });
+
+  it('treats a missing stable channel pointer as no update for scheduled and manual checks', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    const resolveFeedUrl = vi.fn().mockResolvedValue('https://code.kimi.com/kimi-code/desktop/');
+    const { updater, controller } = setupFeed(resolveFeedUrl, { updateChannel: 'stable' });
+    updater.checkForUpdates.mockImplementation(async () => {
+      const error = Object.assign(new Error('Cannot find channel "stable.yml" update info'), {
+        code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND',
+      });
+      updater.emit('error', error);
+      throw error;
+    });
+
+    vi.advanceTimersByTime(1_000);
+    await flush();
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+    expect(controller.getStatus()).toEqual({ state: 'idle' });
+    expect(warn).not.toHaveBeenCalled();
+
+    const manual = controller.check();
+    await flush();
+    await expect(manual).resolves.toEqual({ outcome: 'latest' });
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+    expect(controller.getStatus()).toEqual({ state: 'idle' });
+    expect(warn).not.toHaveBeenCalled();
+
+    warn.mockRestore();
+    controller.stop();
+  });
+
+  it('keeps missing channel pointers as errors on non-stable channels', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    const resolveFeedUrl = vi.fn().mockResolvedValue('https://code.kimi.com/kimi-code/desktop/');
+    const { updater, controller } = setupFeed(resolveFeedUrl, { updateChannel: 'canary' });
+    updater.checkForUpdates.mockImplementation(async () => {
+      const error = Object.assign(new Error('Cannot find channel "canary.yml" update info'), {
+        code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND',
+      });
+      updater.emit('error', error);
+      throw error;
+    });
+
+    vi.advanceTimersByTime(1_000);
+    await flush();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('background update check failed'));
+
+    const manual = controller.check();
+    await flush();
+    await expect(manual).resolves.toEqual({
+      outcome: 'error',
+      message: 'Cannot find channel "canary.yml" update info',
+    });
+
+    warn.mockRestore();
+    controller.stop();
+  });
+
+  it('does not swallow a missing channel pointer error during a stable download', async () => {
+    const resolveFeedUrl = vi.fn().mockResolvedValue('https://code.kimi.com/kimi-code/desktop/');
+    const { updater, controller } = setupFeed(resolveFeedUrl, { updateChannel: 'stable' });
+    updater.emit('update-available', { version: '1.2.0' });
+    controller.download();
+
+    updater.emit(
+      'error',
+      Object.assign(new Error('Cannot find channel "stable.yml" update info'), {
+        code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND',
+      }),
+    );
+
+    expect(controller.getStatus().state).toBe('error');
     controller.stop();
   });
 });

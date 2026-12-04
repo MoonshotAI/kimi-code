@@ -7,5 +7,6 @@ export default defineConfig({
   test: {
     name: 'product',
     include: ['test/**/*.test.ts'],
+    setupFiles: ['test/setup.ts'],
   },
 });

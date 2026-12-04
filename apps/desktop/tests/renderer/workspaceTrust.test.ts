@@ -1,13 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { initClientApi, resetClientApi } from '../../../../packages/app-client/src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../../packages/app-client/src/client/deps';
-import { warningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { setWorkspacesHooks, warningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { useWarningActions } from '../../../../packages/app-client/src/composables/useWarningActions';
 
-const getKimiWebApiMock = vi.fn();
+const { pushOperationFailure } = useWarningActions();
 
 beforeEach(() => {
-  getKimiWebApiMock.mockReset();
-  setKimiClientDeps({ api: () => getKimiWebApiMock(), t: (key) => key });
+  setWorkspacesHooks({
+    selectSession: vi.fn(async () => {}),
+    writeSessionUrl: vi.fn(),
+    setMainView: vi.fn(),
+    setSessionLoading: vi.fn(),
+    setActiveSessionId: vi.fn(),
+    refreshWorkspaceSkills: vi.fn(),
+    pushOperationFailure,
+  });
+  setKimiClientDeps({ t: (key) => key });
   const store = workspacesStore();
   store.removeWorkspaceEntries('ws/1', '/repo/ws1');
   store.workspaces = [{ id: 'ws/1', root: '/repo/ws1', name: 'ws1', sessionCount: 1, kind: 'implicit', additionalDirs: [] }];
@@ -19,14 +29,16 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setWorkspacesHooks(null);
   warningsStore().resetWarnings();
+  resetClientApi();
   resetKimiClientDeps();
 });
 
 describe('workspacesStore workspace trust', () => {
   it('ensureWorkspaceTrust fetches once and records the result', async () => {
     const getWorkspaceTrust = vi.fn().mockResolvedValue({ trusted: true });
-    getKimiWebApiMock.mockReturnValue({ getWorkspaceTrust });
+    initClientApi({ getWorkspaceTrust } as never);
     const store = workspacesStore();
 
     await store.ensureWorkspaceTrust('ws/1');
@@ -42,7 +54,7 @@ describe('workspacesStore workspace trust', () => {
     const getWorkspaceTrust = vi.fn().mockImplementation(
       () => new Promise<{ trusted: boolean }>((resolve) => { resolveFetch = resolve; }),
     );
-    getKimiWebApiMock.mockReturnValue({ getWorkspaceTrust });
+    initClientApi({ getWorkspaceTrust } as never);
     const store = workspacesStore();
 
     const first = store.ensureWorkspaceTrust('ws/1');
@@ -59,7 +71,7 @@ describe('workspacesStore workspace trust', () => {
     const getWorkspaceTrust = vi.fn().mockImplementation(
       () => new Promise<{ trusted: boolean }>((resolve) => { resolveFetch = resolve; }),
     );
-    getKimiWebApiMock.mockReturnValue({ getWorkspaceTrust });
+    initClientApi({ getWorkspaceTrust } as never);
     const store = workspacesStore();
 
     const controller = new AbortController();
@@ -71,6 +83,35 @@ describe('workspacesStore workspace trust', () => {
     expect(store.trustByWorkspaceId['ws/1']).toBeUndefined();
   });
 
+  it('still notifies an identical retry once the failure reporter is installed', async () => {
+    const failure = Object.assign(new Error('trust storage unavailable'), {
+      name: 'DaemonApiError',
+      code: 50001,
+      requestId: 'req-trust-read',
+    });
+    const getWorkspaceTrust = vi.fn().mockRejectedValue(failure);
+    initClientApi({ getWorkspaceTrust } as never);
+    const store = workspacesStore();
+    setWorkspacesHooks(null);
+
+    const beforeInstall = await store.ensureWorkspaceTrust('ws/1');
+    expect(beforeInstall.status).toBe('error');
+    expect(warningsStore().warnings).toHaveLength(0);
+
+    setWorkspacesHooks({
+      selectSession: vi.fn(async () => {}),
+      writeSessionUrl: vi.fn(),
+      setMainView: vi.fn(),
+      setSessionLoading: vi.fn(),
+      setActiveSessionId: vi.fn(),
+      refreshWorkspaceSkills: vi.fn(),
+      pushOperationFailure,
+    });
+    const afterInstall = await store.ensureWorkspaceTrust('ws/1');
+    expect(afterInstall.status).toBe('error');
+    expect(warningsStore().warnings).toHaveLength(1);
+  });
+
   it('returns the original read error, dedupes its toast, and allows a later retry', async () => {
     const failure = Object.assign(new Error('trust storage unavailable'), {
       name: 'DaemonApiError',
@@ -78,7 +119,7 @@ describe('workspacesStore workspace trust', () => {
       requestId: 'req-trust-read',
     });
     const getWorkspaceTrust = vi.fn().mockRejectedValueOnce(failure);
-    getKimiWebApiMock.mockReturnValue({ getWorkspaceTrust });
+    initClientApi({ getWorkspaceTrust } as never);
     const store = workspacesStore();
 
     const failed = await store.ensureWorkspaceTrust('ws/1');
@@ -127,7 +168,7 @@ describe('workspacesStore workspace trust', () => {
 
   it('trustWorkspace records trust with the daemon', async () => {
     const trustWorkspace = vi.fn().mockResolvedValue({ trusted: true });
-    getKimiWebApiMock.mockReturnValue({ trustWorkspace });
+    initClientApi({ trustWorkspace } as never);
     const store = workspacesStore();
 
     await store.trustWorkspace('ws/1');
@@ -145,7 +186,7 @@ describe('workspacesStore workspace trust', () => {
       status: 503,
     });
     const getWorkspaceTrust = vi.fn().mockRejectedValue(failure);
-    getKimiWebApiMock.mockReturnValue({ getWorkspaceTrust });
+    initClientApi({ getWorkspaceTrust } as never);
     const store = workspacesStore();
 
     const result = await store.ensureWorkspaceTrust('ws/1');
@@ -169,7 +210,7 @@ describe('workspacesStore workspace trust', () => {
       requestId: 'req-trust-write',
     });
     const trustWorkspace = vi.fn().mockRejectedValue(failure);
-    getKimiWebApiMock.mockReturnValue({ trustWorkspace });
+    initClientApi({ trustWorkspace } as never);
     const store = workspacesStore();
 
     const result = await store.trustWorkspace('ws/1');
@@ -202,7 +243,7 @@ describe('workspacesStore workspace trust', () => {
       () => new Promise<{ trusted: boolean }>((resolve) => { resolveFetch = resolve; }),
     );
     const trustWorkspace = vi.fn().mockResolvedValue({ trusted: true });
-    getKimiWebApiMock.mockReturnValue({ getWorkspaceTrust, trustWorkspace });
+    initClientApi({ getWorkspaceTrust, trustWorkspace } as never);
     const store = workspacesStore();
 
     const pending = store.ensureWorkspaceTrust('ws/1');
@@ -218,7 +259,7 @@ describe('workspacesStore workspace trust', () => {
     const getWorkspaceTrust = vi.fn().mockImplementationOnce(
       () => new Promise<{ trusted: boolean }>((_, reject) => { rejectFetch = reject; }),
     );
-    getKimiWebApiMock.mockReturnValue({ getWorkspaceTrust });
+    initClientApi({ getWorkspaceTrust } as never);
     const store = workspacesStore();
     const pending = store.ensureWorkspaceTrust('ws/1');
     store.workspaces = [
@@ -248,7 +289,7 @@ describe('workspacesStore workspace trust', () => {
     const trustWorkspace = vi.fn().mockImplementationOnce(
       () => new Promise<{ trusted: boolean }>((_, reject) => { rejectWrite = reject; }),
     );
-    getKimiWebApiMock.mockReturnValue({ trustWorkspace });
+    initClientApi({ trustWorkspace } as never);
     const store = workspacesStore();
     store.trustByWorkspaceId = { 'ws/1': false };
     store.workspaces = [
@@ -288,7 +329,7 @@ describe('workspacesStore workspace trust', () => {
     const getWorkspaceTrust = vi.fn()
       .mockRejectedValueOnce(failure('first cause'))
       .mockRejectedValueOnce(failure('second cause'));
-    getKimiWebApiMock.mockReturnValue({ getWorkspaceTrust });
+    initClientApi({ getWorkspaceTrust } as never);
     const store = workspacesStore();
 
     await store.ensureWorkspaceTrust('ws/1');
@@ -299,7 +340,7 @@ describe('workspacesStore workspace trust', () => {
   });
 
   it('removeWorkspaceEntries clears trust state for the removed workspace', () => {
-    getKimiWebApiMock.mockReturnValue({});
+    initClientApi({} as never);
     const store = workspacesStore();
     store.trustByWorkspaceId = { 'ws/1': true };
     store.trustErrorByWorkspaceId = {

@@ -1,11 +1,17 @@
 
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 import { buildRestUrl, buildWsUrl } from '../config';
 import { noopTracer } from '../../contracts';
 import type { ClientIdentity, CredentialStore, Tracer } from '../../contracts';
+import type { UiPreferenceOperation } from '@moonshot-ai/kimi-code-product/ui-preferences';
 import type {
   AddProviderInput,
+  AddProviderModelInput,
   AppCatalogProvider,
   AppConfig,
+  AppUiPreferences,
+  EditableTextFile,
   AppHost,
   AppHostConnectFailure,
   AppHostDefinition,
@@ -14,6 +20,9 @@ import type {
   AppProvider,
   AppProviderDetail,
   AuthResult,
+  CreateFeedbackInput,
+  FeedbackAttachmentInput,
+  UpdateFeedbackInput,
   ImportCatalogProviderInput,
   ImportCatalogProviderResult,
   ImportCustomRegistryInput,
@@ -28,8 +37,11 @@ import type {
   AppPluginMarketplaceEntry,
   AppPluginSummary,
   AppSession,
+  AppSessionProfileUpdate,
+  UpdateSessionInput,
   AppSessionRatingReport,
   AppSessionRatingOffer,
+  ServerMeta,
   SessionContextItemDetail,
   SessionContextItemsResponse,
   SessionContextSummary,
@@ -55,10 +67,15 @@ import type {
   ListSessionsInput,
   ManagedQuotaResult,
   ManagedUserInfoResult,
+  ManagedWorkspace,
+  ManagedWorkspacesResult,
+  ManagedWorkspaceSwitchResult,
+  ManagedWorkspaceTarget,
   OAuthLoginStartResult,
   OAuthRegion,
   PromptSubmission,
   PromptSubmitResult,
+  PromptPredictionCancelReason,
   QuestionResponse,
   ReadRequestOptions,
   RemoteControlStatus,
@@ -75,6 +92,18 @@ import type {
   GitStatusQuery,
   GitStatusBatchResult,
   PullRequestBatchResult,
+  PullRequestResult,
+  AppWorktreeSetupRequest,
+  DeleteSessionInput,
+  DeleteSessionResult,
+  RemoveWorktreeInput,
+  RemoveWorktreeResult,
+  SessionWorktreeAction,
+  SessionWorktreeRetryInput,
+  WorkspaceGitBranches,
+  WorktreeInspection,
+  WorktreeList,
+  WorktreeLookup,
 } from '../types';
 import type { RcDeviceList } from '../../lib/rcDevicesApi';
 import { DaemonHttpClient, FORK_TIMEOUT_MS, type RestQuery } from './http';
@@ -85,6 +114,28 @@ const HOST_READ_MAX_BYTES = 10_485_760;
 const OAUTH_REGION_PROBE_TIMEOUT_MS = 5_000;
 
 const AGENT_TURNS_TIMEOUT_MS = 2 * 60_000;
+const FEEDBACK_UPLOAD_TIMEOUT_MS = Infinity;
+const CAPABILITY_PERMISSIONS_TIMEOUT_MS = 250_000;
+
+const WORKTREE_SLOW_REQUEST_TIMEOUT_MS = 2 * 60_000;
+
+function fromWireManagedError(data: {
+  message: string;
+  status?: number;
+  error_code?: string;
+}): {
+  readonly kind: 'error';
+  readonly message: string;
+  readonly status?: number;
+  readonly errorCode?: string;
+} {
+  return {
+    kind: 'error',
+    message: data.message,
+    ...(data.status !== undefined ? { status: data.status } : {}),
+    ...(data.error_code !== undefined ? { errorCode: data.error_code } : {}),
+  };
+}
 
 const VALIDATION_FAILED_CODE = 40001;
 import {
@@ -115,8 +166,21 @@ import {
   toAppWorkspace,
   toAppHost,
   wireEventSessionId,
+  sessionWorktreeActionSegment,
+  toDeleteSessionResult,
+  toGitStatusBatchResult,
+  toGitStatusEntry,
+  toPullRequestBatchResult,
+  toPullRequestResult,
+  toWireSessionWorktreeRetry,
+  toWireWorktreeSetupRequest,
+  toWorkspaceGitBranches,
+  toWorktreeInspection,
+  toWorktreeList,
+  toWorktreeLookup,
 } from './mappers';
 import type {
+  WireAgentState,
   WireAuthResult,
   WireCapabilityStatus,
   WireCatalogProvider,
@@ -139,11 +203,14 @@ import type {
   WireImportCustomRegistryResult,
   WireMcpAuthBeginResult,
   WireMcpAuthStatus,
+  WireMcpServerAuthInspection,
+  WireManagedWorkspacesResult,
   WireModel,
   WireOAuthCancelResult,
   WireOAuthLoginPollResult,
   WireOAuthLoginStartResult,
   WireOAuthRegionResult,
+  WireWorkspaceSwitchResult,
   WirePage,
   WirePluginCapabilities,
   WirePluginMarketplaceEntry,
@@ -166,6 +233,16 @@ import type {
   WireWorkspace,
   WireLogoutResult,
   WireSessionRatingResult,
+  WireDeleteSessionResponse,
+  WireGitStatusBatchResult,
+  WireGitStatusResult,
+  WireInspectWorktreesResponse,
+  WireListWorktreesResponse,
+  WireLookupWorktreeResponse,
+  WirePullRequest,
+  WirePullRequestBatchResult,
+  WireRemoveWorktreeResponse,
+  WireWorkspaceGitBranches,
 } from './wire';
 import { DaemonEventSocket } from './ws';
 import type { ConversationTurnsPage } from '../../conversation/types';
@@ -222,6 +299,27 @@ interface WireHealth {
   uptime_sec: number;
 }
 
+interface WireMetaExperimentalBeta {
+  profile?: 'cli' | 'desktop';
+  enabled: boolean;
+  source: 'env' | 'config' | 'default';
+  env: string;
+  config_value?: boolean;
+}
+
+interface WireMetaExperimentalFeature {
+  id: string;
+  title: string;
+  description: string;
+  stage: 'experimental' | 'beta' | 'ga';
+  effect_timing: 'immediate' | 'next-session' | 'restart';
+  env: string;
+  enabled: boolean;
+  active: boolean;
+  source: 'env' | 'master-env' | 'beta-config' | 'config' | 'default';
+  config_value?: boolean;
+}
+
 interface WireMeta {
   kimi_agent_protocol_version?: string;
   server_version: string;
@@ -232,6 +330,8 @@ interface WireMeta {
   open_in_apps?: string[];
   dangerous_bypass_auth?: boolean;
   experimental_flags?: Record<string, boolean>;
+  experimental_beta?: WireMetaExperimentalBeta;
+  experimental_features?: WireMetaExperimentalFeature[];
   web_title?: string;
 }
 
@@ -257,10 +357,6 @@ interface WireSkillDescriptor {
 
 interface WireArchiveResult {
   archived: true;
-}
-
-interface WireDeleteResult {
-  deleted: true;
 }
 
 interface WireListDirectoryResult {
@@ -309,16 +405,6 @@ interface WireGrepFilesResult {
   elapsed_ms: number;
 }
 
-interface WireGitStatusResult {
-  branch: string;
-  ahead: number;
-  behind: number;
-  entries: Record<string, string>;
-  additions: number;
-  deletions: number;
-  pullRequest?: { number: number; state: string; url: string } | null;
-}
-
 interface WireDiffResult {
   path: string;
   diff: string;
@@ -356,19 +442,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { status: 'ok', uptimeSec: data.uptime_sec ?? 0 };
   }
 
-  async getMeta(): Promise<{
-    protocolVersion: string;
-    serverVersion: string;
-    serverId: string;
-    startedAt: string;
-    homeDir: string;
-    capabilities: Record<string, boolean>;
-    openInApps: string[];
-    dangerousBypassAuth: boolean;
-    experimentalFlags: Record<string, boolean>;
-    backend: 'v1' | 'v2';
-    webTitle: string;
-  }> {
+  async getMeta(): Promise<ServerMeta> {
     const data = await this.http.get<WireMeta>('/meta');
     return {
       protocolVersion: data.kimi_agent_protocol_version ?? '',
@@ -380,6 +454,33 @@ export class DaemonKimiWebApi implements KimiWebApi {
       openInApps: Array.isArray(data.open_in_apps) ? data.open_in_apps : [],
       dangerousBypassAuth: data.dangerous_bypass_auth === true,
       experimentalFlags: data.experimental_flags ?? {},
+      experimentalBeta: data.experimental_beta
+        ? {
+            profile: data.experimental_beta.profile ?? 'cli',
+            enabled: data.experimental_beta.enabled,
+            source: data.experimental_beta.source,
+            env: data.experimental_beta.env,
+            ...(data.experimental_beta.config_value !== undefined
+              ? { configValue: data.experimental_beta.config_value }
+              : {}),
+          }
+        : undefined,
+      experimentalFeatures: Array.isArray(data.experimental_features)
+        ? data.experimental_features.map((feature) => ({
+            id: feature.id,
+            title: feature.title,
+            description: feature.description,
+            stage: feature.stage,
+            effectTiming: feature.effect_timing,
+            env: feature.env,
+            enabled: feature.enabled,
+            active: feature.active,
+            source: feature.source,
+            ...(feature.config_value !== undefined
+              ? { configValue: feature.config_value }
+              : {}),
+          }))
+        : undefined,
       backend: 'v2',
       webTitle: data.web_title ?? '',
     };
@@ -519,12 +620,14 @@ export class DaemonKimiWebApi implements KimiWebApi {
     model?: string;
     workspaceId?: string;
     planMode?: boolean;
+    worktree?: AppWorktreeSetupRequest;
   }): Promise<AppSession> {
     const body: Record<string, unknown> = {
       metadata: input.cwd !== undefined ? { cwd: input.cwd } : {},
     };
     if (input.workspaceId !== undefined) body['workspace_id'] = input.workspaceId;
     if (input.title !== undefined) body['title'] = input.title;
+    if (input.worktree !== undefined) body['worktree'] = toWireWorktreeSetupRequest(input.worktree);
     const agentConfig: Record<string, unknown> = {};
     if (input.model !== undefined) agentConfig['model'] = input.model;
     if (input.planMode !== undefined) agentConfig['plan_mode'] = input.planMode;
@@ -547,22 +650,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return toAppSession(data);
   }
 
-  async updateSession(
-    sessionId: string,
-    input: {
-      title?: string;
-      cwd?: string;
-      model?: string;
-      permissionMode?: string;
-      planMode?: boolean;
-      swarmMode?: boolean;
-      towerMode?: boolean;
-      towerBase?: string;
-      goalObjective?: string;
-      goalControl?: 'pause' | 'resume' | 'cancel' | 'edit';
-      thinking?: string;
-    },
-  ): Promise<AppSession> {
+  async updateSession(sessionId: string, input: UpdateSessionInput): Promise<AppSessionProfileUpdate> {
     const body: Record<string, unknown> = {};
     if (input.title !== undefined) body['title'] = input.title;
     if (input.cwd !== undefined) body['metadata'] = { cwd: input.cwd };
@@ -577,11 +665,12 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input.goalControl !== undefined) agentConfig['goal_control'] = input.goalControl;
     if (input.thinking !== undefined) agentConfig['thinking'] = input.thinking;
     if (Object.keys(agentConfig).length > 0) body['agent_config'] = agentConfig;
-    const data = await this.http.post<{ session: WireSession }>(
+    const data = await this.http.post<{ session: WireSession; agent?: WireAgentState }>(
       `/sessions/${encodeURIComponent(sessionId)}/profile`,
       body,
     );
-    return toAppSession(data.session);
+    const session = toAppSession(data.session);
+    return data.agent === undefined ? { session } : { session, agent: toAppAgentState(data.agent) };
   }
 
   async evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null> {
@@ -669,12 +758,27 @@ export class DaemonKimiWebApi implements KimiWebApi {
     );
   }
 
-  async deleteSession(sessionId: string): Promise<{ deleted: true }> {
-    const data = await this.http.post<WireDeleteResult>(
+  async deleteSession(sessionId: string, input?: DeleteSessionInput): Promise<DeleteSessionResult> {
+    const body: Record<string, unknown> = {};
+    if (input?.removeWorktree !== undefined) body['remove_worktree'] = input.removeWorktree;
+    if (input?.deleteBranch !== undefined) body['delete_branch'] = input.deleteBranch;
+    const data = await this.http.post<WireDeleteSessionResponse>(
       `/sessions/${encodeURIComponent(sessionId)}:delete`,
-      {},
+      body,
     );
-    return data;
+    return toDeleteSessionResult(data);
+  }
+
+  async sessionWorktreeAction(
+    sessionId: string,
+    action: SessionWorktreeAction,
+    input?: SessionWorktreeRetryInput,
+  ): Promise<AppSession> {
+    const data = await this.http.post<WireSession>(
+      `/sessions/${encodeURIComponent(sessionId)}/worktree:${sessionWorktreeActionSegment(action)}`,
+      action === 'retry' ? toWireSessionWorktreeRetry(input) : {},
+    );
+    return toAppSession(data);
   }
 
   async archiveSessions(ids: string[]): Promise<BatchSessionResponse> {
@@ -683,6 +787,32 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   async restoreSessions(ids: string[]): Promise<BatchSessionResponse> {
     return this.http.post<WireBatchSessionResponse>('/sessions:restore', { ids });
+  }
+
+  async createFeedback(input: CreateFeedbackInput): Promise<{ feedback_id: number }> {
+    return this.http.post('/feedback', input, { sensitive: true });
+  }
+
+  async updateFeedback(feedbackId: number, input: UpdateFeedbackInput): Promise<{ feedback_id: number }> {
+    return this.http.patch(`/feedback/${feedbackId}`, input, { sensitive: true });
+  }
+
+  async uploadFeedbackAttachment(feedbackId: number, input: FeedbackAttachmentInput, signal?: AbortSignal): Promise<{ upload_id: number }> {
+    const form = new FormData();
+    form.append('file', input.file, input.fileName);
+    return this.http.postForm(`/feedback/${feedbackId}/attachments?kind=${input.kind}`, form, {
+      sensitive: true,
+      timeoutMs: FEEDBACK_UPLOAD_TIMEOUT_MS,
+      signal,
+    });
+  }
+
+  async uploadFeedbackSession(feedbackId: number, sessionId: string, signal?: AbortSignal, globalFeedback?: { hostId?: string }): Promise<{ upload_id: number }> {
+    return this.http.post(`/feedback/${feedbackId}/attachments/session`, { session_id: sessionId, host_id: globalFeedback?.hostId }, {
+      timeoutMs: FEEDBACK_UPLOAD_TIMEOUT_MS,
+      signal,
+      sensitive: true,
+    });
   }
 
   async getAgentTurns(
@@ -822,6 +952,14 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { cancelled: data.cancelled };
   }
 
+  async continueSession(sessionId: string): Promise<{ continued: true }> {
+    const data = await this.http.post<{ continued: true }>(
+      `/sessions/${encodeURIComponent(sessionId)}:continue`,
+      {},
+    );
+    return { continued: data.continued };
+  }
+
   async compactSession(sessionId: string, instruction?: string): Promise<void> {
     await this.http.post(
       `/sessions/${encodeURIComponent(sessionId)}:compact`,
@@ -922,6 +1060,25 @@ export class DaemonKimiWebApi implements KimiWebApi {
       { allowCodes: [40401] },
     );
     return { closed: true };
+  }
+
+  async predictNextPrompt(
+    sessionId: string,
+    input: { predictionId: string; expectedTurnId: number },
+  ): Promise<string | null> {
+    const data = await this.http.post<{ prediction: string | null }>(
+      `/sessions/${encodeURIComponent(sessionId)}:predict-prompt`,
+      { prediction_id: input.predictionId, expected_turn_id: input.expectedTurnId },
+    );
+    return data.prediction;
+  }
+
+  async cancelPromptPrediction(sessionId: string, predictionId: string, reason?: PromptPredictionCancelReason): Promise<boolean> {
+    const data = await this.http.post<{ cancelled: boolean }>(
+      `/sessions/${encodeURIComponent(sessionId)}:cancel-prompt-prediction`,
+      { prediction_id: predictionId, reason },
+    );
+    return data.cancelled;
   }
 
   respondApproval(
@@ -1039,6 +1196,15 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return toAppCapabilityStatus(data);
   }
 
+  async requestCapabilityPermissions(capabilityId: string): Promise<AppCapabilityStatus> {
+    const data = await this.http.post<WireCapabilityStatus>(
+      `/capabilities/${encodeURIComponent(capabilityId)}:request-permissions`,
+      {},
+      { timeoutMs: CAPABILITY_PERMISSIONS_TIMEOUT_MS },
+    );
+    return toAppCapabilityStatus(data);
+  }
+
   async listPlugins(): Promise<AppPluginSummary[]> {
     const data = await this.http.get<{ plugins: WirePluginSummary[] }>('/plugins');
     return (data.plugins ?? []).map(toAppPluginSummary);
@@ -1107,6 +1273,17 @@ export class DaemonKimiWebApi implements KimiWebApi {
       cwd: options?.cwd,
     });
     return data.map(toAppMcpAuthStatus);
+  }
+
+  async inspectMcpAuthStatuses(
+    locators: AppMcpServerLocator[],
+    options?: { cwd?: string },
+  ): Promise<AppMcpAuthStatus[]> {
+    const data = await this.http.post<WireMcpServerAuthInspection[]>('/mcp/servers:inspect', {
+      targets: locators.map(toWireMcpServerLocator),
+      cwd: options?.cwd,
+    });
+    return data.map((item) => ({ name: item.runtime_name, authStatus: item.auth_status }));
   }
 
   async beginMcpAuth(
@@ -1386,48 +1563,44 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input?.root !== undefined) body['root'] = input.root;
     if (input?.paths !== undefined) body['paths'] = input.paths;
     if (input?.includePullRequest !== undefined) body['include_pull_request'] = input.includePullRequest;
+    if (input?.includeUntracked !== undefined) body['include_untracked'] = input.includeUntracked;
     const data = await this.http.post<WireGitStatusResult>(
       `/sessions/${encodeURIComponent(sessionId)}/fs:git_status`,
       body,
       { ...options, background: options?.background ?? true },
     );
-    return {
-      branch: data.branch,
-      ahead: data.ahead,
-      behind: data.behind,
-      entries: data.entries,
-      additions: data.additions,
-      deletions: data.deletions,
-      pullRequest: data.pullRequest ?? null,
-    };
+    return toGitStatusEntry(data);
   }
 
   async getPullRequest(
     sessionId: string,
     input?: { root?: string },
     options?: ReadRequestOptions,
-  ): Promise<GitStatusEntry['pullRequest']> {
+  ): Promise<PullRequestResult> {
     const body: Record<string, unknown> = {};
     if (input?.root !== undefined) body['root'] = input.root;
-    return this.http.post<GitStatusEntry['pullRequest']>(
+    const { data, details } = await this.http.postWithDetails<WirePullRequest | null>(
       `/sessions/${encodeURIComponent(sessionId)}/fs:pull_request`,
       body,
       { ...options, background: options?.background ?? true },
     );
+    return toPullRequestResult(data, details);
   }
 
   async getGitStatusBatch(
     sessionId: string,
-    input: { roots: string[]; includePullRequest?: boolean },
+    input: { roots: string[]; includePullRequest?: boolean; includeUntracked?: boolean },
     options?: ReadRequestOptions,
   ): Promise<GitStatusBatchResult> {
     const body: Record<string, unknown> = { roots: input.roots };
     if (input.includePullRequest !== undefined) body['include_pull_request'] = input.includePullRequest;
-    return this.http.post<GitStatusBatchResult>(
+    if (input.includeUntracked !== undefined) body['include_untracked'] = input.includeUntracked;
+    const data = await this.http.post<WireGitStatusBatchResult>(
       `/sessions/${encodeURIComponent(sessionId)}/fs:git_status:batch`,
       body,
       { ...options, background: options?.background ?? true },
     );
+    return toGitStatusBatchResult(data);
   }
 
   async getPullRequestBatch(
@@ -1435,11 +1608,12 @@ export class DaemonKimiWebApi implements KimiWebApi {
     input: { roots: string[] },
     options?: ReadRequestOptions,
   ): Promise<PullRequestBatchResult> {
-    return this.http.post<PullRequestBatchResult>(
+    const data = await this.http.post<WirePullRequestBatchResult>(
       `/sessions/${encodeURIComponent(sessionId)}/fs:pull_request:batch`,
       { roots: input.roots },
       { ...options, background: options?.background ?? true },
     );
+    return toPullRequestBatchResult(data);
   }
 
   async getFileDiff(
@@ -1596,6 +1770,50 @@ export class DaemonKimiWebApi implements KimiWebApi {
     );
   }
 
+  async getWorkspaceGitBranches(workspaceId: string, options?: ReadRequestOptions): Promise<WorkspaceGitBranches> {
+    const data = await this.http.get<WireWorkspaceGitBranches>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/git/branches`,
+      undefined,
+      options,
+    );
+    return toWorkspaceGitBranches(data);
+  }
+
+  async listWorktrees(input?: { refreshSizes?: boolean }, options?: ReadRequestOptions): Promise<WorktreeList> {
+    const refresh = input?.refreshSizes === true;
+    const data = await this.http.get<WireListWorktreesResponse>(
+      '/worktrees',
+      refresh ? { refresh: 'sizes' } : undefined,
+      refresh ? { ...options, timeoutMs: WORKTREE_SLOW_REQUEST_TIMEOUT_MS } : options,
+    );
+    return toWorktreeList(data);
+  }
+
+  async inspectWorktrees(paths: string[]): Promise<WorktreeInspection> {
+    const data = await this.http.post<WireInspectWorktreesResponse>('/worktrees:inspect', { paths });
+    return toWorktreeInspection(data);
+  }
+
+  async removeWorktree(input: RemoveWorktreeInput): Promise<RemoveWorktreeResult> {
+    const body: Record<string, unknown> = { path: input.path };
+    if (input.deleteBranch !== undefined) body['delete_branch'] = input.deleteBranch;
+    if (input.batchCount !== undefined) body['batch_count'] = input.batchCount;
+    const data = await this.http.post<WireRemoveWorktreeResponse>('/worktrees:remove', body, {
+      timeoutMs: WORKTREE_SLOW_REQUEST_TIMEOUT_MS,
+    });
+    return { removed: true, branchDeleted: data.branch_deleted };
+  }
+
+  async lookupWorktree(path: string): Promise<WorktreeLookup | null> {
+    const data = await this.http.post<WireLookupWorktreeResponse>('/worktrees:lookup', { path });
+    return toWorktreeLookup(data);
+  }
+
+  async enclosingRepoRoot(path: string): Promise<string | null> {
+    const data = await this.http.post<WireLookupWorktreeResponse>('/worktrees:lookup', { path });
+    return data.enclosing_repo_root;
+  }
+
   async browseFs(path: string | undefined, signal?: AbortSignal): Promise<FsBrowseResult> {
     const data = await this.http.get<WireFsBrowseResult>('/fs:browse', { path }, { signal });
     return {
@@ -1686,22 +1904,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
     const body: WireCreateProviderRequest = {
       id: input.id ?? '',
       type: input.type,
-      models: (input.models ?? []).map((model) => {
-        const wire: WireCreateProviderModel = {
-          model: model.model,
-          max_context_size: model.maxContextSize,
-        };
-        if (model.displayName !== undefined) wire.display_name = model.displayName;
-        if (model.capabilities !== undefined) wire.capabilities = model.capabilities;
-        if (model.maxOutputSize !== undefined) wire.max_output_size = model.maxOutputSize;
-        if (model.supportEfforts !== undefined) wire.support_efforts = model.supportEfforts;
-        if (model.adaptiveThinking !== undefined) wire.adaptive_thinking = model.adaptiveThinking;
-        return wire;
-      }),
+      models: (input.models ?? []).map(toWireProviderModel),
+      ...toWireProviderFields(input),
     };
-    if (input.apiKey !== undefined) body.api_key = input.apiKey;
-    if (input.baseUrl !== undefined) body.base_url = input.baseUrl;
-    if (input.defaultModel !== undefined) body.default_model = input.defaultModel;
     const data = await this.http.post<WireProvider>('/providers', body);
     return toAppProvider(data);
   }
@@ -1709,23 +1914,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async updateProvider(id: string, input: UpdateProviderInput): Promise<UpdateProviderResult> {
     const body: WireUpdateProviderRequest = {
       type: input.type,
-      models: (input.models ?? []).map((model) => {
-        const wire: WireCreateProviderModel = {
-          model: model.model,
-          max_context_size: model.maxContextSize,
-        };
-        if (model.displayName !== undefined) wire.display_name = model.displayName;
-        if (model.capabilities !== undefined) wire.capabilities = model.capabilities;
-        if (model.maxOutputSize !== undefined) wire.max_output_size = model.maxOutputSize;
-        if (model.supportEfforts !== undefined) wire.support_efforts = model.supportEfforts;
-        if (model.adaptiveThinking !== undefined) wire.adaptive_thinking = model.adaptiveThinking;
-        return wire;
-      }),
+      models: (input.models ?? []).map(toWireProviderModel),
+      ...toWireProviderFields(input),
     };
-    if (input.newId !== undefined) body.new_id = input.newId;
-    if (input.apiKey !== undefined) body.api_key = input.apiKey;
-    if (input.baseUrl !== undefined) body.base_url = input.baseUrl;
-    if (input.defaultModel !== undefined) body.default_model = input.defaultModel;
     const data = await this.http.put<WireUpdateProviderResult>(
       `/providers/${encodeURIComponent(id)}`,
       body,
@@ -1757,6 +1948,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input.apiKey !== undefined) body.api_key = input.apiKey;
     if (input.baseUrl !== undefined) body.base_url = input.baseUrl;
     if (input.id !== undefined) body.id = input.id;
+    if (input.displayName !== undefined) body.display_name = input.displayName;
     const data = await this.http.post<WireImportCatalogProviderResult>(
       '/providers:import_catalog',
       body,
@@ -1803,7 +1995,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   async setConfig(patch: Partial<AppConfig>): Promise<AppConfig> {
     const wirePatch: Record<string, unknown> = {};
-    const keyMap: Record<keyof AppConfig, string> = {
+    const keyMap: Partial<Record<keyof AppConfig, string>> = {
       providers: 'providers',
       defaultProvider: 'default_provider',
       defaultModel: 'default_model',
@@ -1825,6 +2017,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       experimental: 'experimental',
       telemetry: 'telemetry',
       disableFeedbackSurvey: 'disable_feedback_survey',
+      updateChannel: 'update_channel',
       raw: 'raw',
     };
     for (const [key, value] of Object.entries(patch)) {
@@ -1835,6 +2028,25 @@ export class DaemonKimiWebApi implements KimiWebApi {
     }
     const data = await this.http.post<WireConfig>('/config', wirePatch);
     return toAppConfig(data);
+  }
+
+  async readHostTextFile(path: string): Promise<EditableTextFile> {
+    let blob: Blob;
+    try {
+      blob = await this.http.getBlob('/fs:content', { path }, { cache: 'no-store', maxBytes: HOST_READ_MAX_BYTES });
+    } catch (error) {
+      if (isDaemonApiError(error) && error.code === 40409) return { path, content: '', revision: null };
+      throw error;
+    }
+    if (blob.size > HOST_READ_MAX_BYTES) throw new FileTooLargeError({ size: blob.size, limit: HOST_READ_MAX_BYTES });
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    if (content.includes('\0')) throw new Error('Cannot edit a binary file as text');
+    return { path, content, revision: bytesToHex(sha256(bytes)) };
+  }
+
+  writeHostTextFile(path: string, content: string, revision: string | null): Promise<{ revision: string }> {
+    return this.http.putText('/fs:content', { path, revision: revision ?? 'missing' }, content);
   }
 
   async getAuth(): Promise<AuthResult> {
@@ -1916,6 +2128,60 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return this.http.get<ManagedUserInfoResult>('/oauth/userinfo');
   }
 
+  async listManagedWorkspaces(): Promise<ManagedWorkspacesResult> {
+    const data = await this.http.get<WireManagedWorkspacesResult>('/oauth/workspaces');
+    if (data.kind === 'error') return fromWireManagedError(data);
+    return {
+      kind: 'ok',
+      workspaces: data.workspaces.map((entry): ManagedWorkspace =>
+        entry.kind === 'personal'
+          ? {
+              kind: 'personal',
+              key: entry.key,
+              name: entry.name,
+              current: entry.current,
+              disabled: entry.disabled,
+              switchable: entry.switchable,
+              roles: entry.roles,
+            }
+          : {
+              kind: 'business',
+              key: entry.key,
+              businessId: entry.business_id,
+              name: entry.name,
+              status: entry.status,
+              current: entry.current,
+              disabled: entry.disabled,
+              switchable: entry.switchable,
+              ...(entry.nickname !== undefined ? { nickname: entry.nickname } : {}),
+              roles: entry.roles,
+            },
+      ),
+    };
+  }
+
+  async switchManagedWorkspace(
+    target: ManagedWorkspaceTarget,
+  ): Promise<ManagedWorkspaceSwitchResult> {
+    const wireTarget =
+      target.kind === 'personal'
+        ? { kind: 'personal' as const }
+        : { kind: 'business' as const, business_id: target.businessId };
+    const data = await this.http.post<WireWorkspaceSwitchResult>('/oauth/workspaces/switch', {
+      target: wireTarget,
+    });
+    if (data.kind === 'error') return fromWireManagedError(data);
+    return {
+      kind: 'ok',
+      provider: data.provider,
+      target:
+        data.target.kind === 'personal'
+          ? { kind: 'personal' }
+          : { kind: 'business', businessId: data.target.business_id },
+      ...(data.warning !== undefined ? { warning: data.warning } : {}),
+    };
+  }
+
   async getOAuthRegion(): Promise<OAuthRegion | null> {
     try {
       const data = await Promise.race([
@@ -1940,6 +2206,24 @@ export class DaemonKimiWebApi implements KimiWebApi {
       { ...options, background: options?.background ?? true },
     );
     return data.config ?? null;
+  }
+
+  getUiPreferences(): Promise<AppUiPreferences> {
+    return this.http.get<AppUiPreferences>('/ui-preferences', undefined, { background: true });
+  }
+
+  patchUiPreferences(
+    ops: readonly UiPreferenceOperation[],
+    clientId: string,
+  ): Promise<{ revision: number; changed: Record<string, unknown> }> {
+    return this.http.patch('/ui-preferences', { ops, client_id: clientId });
+  }
+
+  importUiPreferences(
+    values: Readonly<Record<string, unknown>>,
+    clientId: string,
+  ): Promise<{ revision: number; imported: string[]; skipped: string[] }> {
+    return this.http.post('/ui-preferences:import', { values, client_id: clientId });
   }
 
   async uploadFile(input: { file: Blob; name?: string; onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal }): Promise<{ id: string; name: string; mediaType: string; size: number }> {
@@ -2121,6 +2405,31 @@ export class DaemonKimiWebApi implements KimiWebApi {
       },
     };
   }
+}
+
+function toWireProviderFields(
+  input: Pick<UpdateProviderInput, 'displayName' | 'apiKey' | 'baseUrl' | 'defaultModel'>,
+): Pick<WireUpdateProviderRequest, 'display_name' | 'api_key' | 'base_url' | 'default_model'> {
+  const fields: Pick<WireUpdateProviderRequest, 'display_name' | 'api_key' | 'base_url' | 'default_model'> = {};
+  if (input.displayName !== undefined) fields.display_name = input.displayName;
+  if (input.apiKey !== undefined) fields.api_key = input.apiKey;
+  if (input.baseUrl !== undefined) fields.base_url = input.baseUrl;
+  if (input.defaultModel !== undefined) fields.default_model = input.defaultModel;
+  return fields;
+}
+
+function toWireProviderModel(model: AddProviderModelInput): WireCreateProviderModel {
+  const wire: WireCreateProviderModel = {
+    model: model.model,
+    max_context_size: model.maxContextSize,
+  };
+  if (model.displayName !== undefined) wire.display_name = model.displayName;
+  if (model.capabilities !== undefined) wire.capabilities = model.capabilities;
+  if (model.protocol !== undefined) wire.protocol = model.protocol;
+  if (model.maxOutputSize !== undefined) wire.max_output_size = model.maxOutputSize;
+  if (model.supportEfforts !== undefined) wire.support_efforts = model.supportEfforts;
+  if (model.adaptiveThinking !== undefined) wire.adaptive_thinking = model.adaptiveThinking;
+  return wire;
 }
 
 function toProviderRefreshResult(data: WireProviderRefreshResult): ProviderRefreshResult {
