@@ -16,14 +16,14 @@ import {
   normalizeAgentProfile,
   type AgentProfile,
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import { IAgentProfileService, type ProfileData } from '#/agent/profile/profile';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import type { ProfileData } from '#/agent/profile/profile';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
-import { UNKNOWN_CAPABILITY } from '#/llm-adapter/contract/capability';
-import { IModelCatalog, type Model } from '#/llm-adapter/model/catalog';
+import { type Model } from '#/provider-catalog/model/catalog';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { EnvironmentBinding, EnvironmentLease } from '#/environment/environment';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -36,14 +36,12 @@ import {
 import { ISessionSubagentService } from '#/session/subagent/subagent';
 import { SessionSubagentService } from '#/session/subagent/subagentService';
 import {
-  FORK_CONTEXT_NOTICE,
   type SpawnedSubagent,
   type SpawnSubagentOptions,
   type SubagentSpawnPlan,
   type SubagentSpawnPlanInput,
 } from '#/session/subagent/spawn';
-import { IAgentReminderService } from '#/features/reminder/reminderService';
-import { IWorkspaceInstanceManager } from '#/workspace/workspaceInstance/workspaceInstanceManager';
+import { IProjectInstanceManager } from '#/project/projectInstance/projectInstanceManager';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
@@ -53,6 +51,7 @@ import { stubLog } from '../../_base/log/stubs';
 import { stubFlag } from '../../app/flag/stubs';
 import { StubConfigService } from '../../stubs';
 import { stubAgentContext } from '../../agent/agentContext/stubs';
+import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 const CALLER_ID = 'main';
 
@@ -66,14 +65,12 @@ describe('SessionSubagentService planSpawn and spawn', () => {
   let caller: IAgentScopeHandle;
   let createdHandles: Map<string, IAgentScopeHandle>;
   let createAgent: ReturnType<typeof vi.fn>;
-  let forkAgent: ReturnType<typeof vi.fn>;
   let acquireEnvironment: ReturnType<typeof vi.fn>;
   let acquireWhenReadyEnvironment: ReturnType<typeof vi.fn>;
   let callerPermissionMode: { mode: string; setMode: ReturnType<typeof vi.fn> };
   let createdPermissionMode: { mode: string; setMode: ReturnType<typeof vi.fn> };
   let callerUserTools: IAgentUserToolService;
   let createdUserTools: IAgentUserToolService;
-  let createdReminder: { notify: ReturnType<typeof vi.fn> };
   let lease: EnvironmentLease;
   let callerBinding: EnvironmentBinding;
 
@@ -87,12 +84,12 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     } as unknown as IAgentUserToolService;
   }
 
-  function profileServiceStub(data: ProfileData): IAgentProfileService {
+  function profileServiceStub(data: ProfileData): IAgentLoopService {
     return {
       _serviceBrand: undefined,
       data: () => data,
       getActiveToolNames: () => data.activeToolNames,
-    } as unknown as IAgentProfileService;
+    } as unknown as IAgentLoopService;
   }
 
   function createdHandle(agentId: string): IAgentScopeHandle {
@@ -101,12 +98,11 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       kind: LifecycleScope.Agent,
       accessor: {
         get: (serviceId: unknown) => {
-          if (serviceId === IAgentProfileService) {
+          if (serviceId === IAgentLoopService) {
             return profileServiceStub({ ...callerData, modelCapabilities: {} as never });
           }
           if (serviceId === IAgentPermissionModeService) return createdPermissionMode;
           if (serviceId === IAgentUserToolService) return createdUserTools;
-          if (serviceId === IAgentReminderService) return createdReminder;
           return undefined;
         },
       } as IAgentScopeHandle['accessor'],
@@ -143,7 +139,6 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     createdPermissionMode = { mode: 'manual', setMode: vi.fn() };
     callerUserTools = userToolsStub();
     createdUserTools = userToolsStub();
-    createdReminder = { notify: vi.fn() };
     lease = {
       environment: new FakeEnvironment({ environmentId: 'acp:s1', generation: 'g1' }),
       track: (resource) => resource,
@@ -157,7 +152,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       kind: LifecycleScope.Agent,
       accessor: {
         get: (serviceId: unknown) => {
-          if (serviceId === IAgentProfileService) return profileServiceStub(callerData);
+          if (serviceId === IAgentLoopService) return profileServiceStub(callerData);
           if (serviceId === IAgentPermissionModeService) return callerPermissionMode;
           if (serviceId === IAgentUserToolService) return callerUserTools;
           if (serviceId === IAgentEnvironmentService) {
@@ -192,10 +187,6 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       createdHandles.set(agentId, createdHandle(agentId));
       return stubAgentContext(agentId, 1);
     });
-    forkAgent = vi.fn(async () => {
-      createdHandles.set('agent-fork', createdHandle('agent-fork'));
-      return stubAgentContext('agent-fork', 1);
-    });
     ix.stub(IAgentLifecycleService, {
       _serviceBrand: undefined,
       onDidCreate: Event.None,
@@ -203,7 +194,6 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       onWillClose: Event.None,
       onDidClose: Event.None,
       create: createAgent,
-      fork: forkAgent,
       get: (agentId: string) => (agentId === CALLER_ID ? stubAgentContext(CALLER_ID, 1) : undefined),
       handleOf: (agentId: string) =>
         agentId === CALLER_ID ? caller : createdHandles.get(agentId),
@@ -221,7 +211,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       inspect: (name: string) =>
         profiles.some((profile) => profile.name === name) ? { sourceId: 'builtin' } : undefined,
     } as unknown as ISessionAgentProfileCatalog);
-    ix.stub(IModelCatalog, {
+    ix.stub(IProviderCatalogService, {
       _serviceBrand: undefined,
       get: (alias: string) => {
         if (!modelIds.has(alias)) {
@@ -233,7 +223,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
         }
         return { id: alias, ...modelMeta.get(alias) } as Model;
       },
-    } as unknown as IModelCatalog);
+    } as unknown as IProviderCatalogService);
     ix.stub(ISessionContext, { _serviceBrand: undefined, cwd: '/repo', workspaceId: 'w1' } as unknown as ISessionContext);
     ix.stub(ILogService, stubLog());
     ix.stub(IEnvironmentService, new EnvironmentRegistry() as unknown as IEnvironmentService);
@@ -288,21 +278,12 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     throw new Error('spawn did not throw');
   }
 
-  function spawnNonForkChild(svc: ISessionSubagentService): Promise<SpawnedSubagent> {
+  function spawnChild(svc: ISessionSubagentService): Promise<SpawnedSubagent> {
     return svc.spawn({
       callerAgentId: CALLER_ID,
-      plan: { profileName: 'coder', model: 'provider/fast', modelSource: 'secondary_pool', thinking: 'low', fork: false },
+      plan: { profileName: 'coder', model: 'provider/fast', modelSource: 'secondary_pool', thinking: 'low' },
       labels: { parentAgentId: 'main' },
       prompt: 'Review the file',
-    });
-  }
-
-  function spawnForkChild(svc: ISessionSubagentService): Promise<SpawnedSubagent> {
-    return svc.spawn({
-      callerAgentId: CALLER_ID,
-      plan: { profileName: 'orchestrator', model: 'main-model', modelSource: 'inherited', thinking: 'high', fork: true },
-      labels: { parentAgentId: 'main' },
-      prompt: 'Continue the analysis',
     });
   }
 
@@ -374,16 +355,18 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       model: 'provider/fast',
       modelSource: 'secondary_pool',
       thinking: 'max',
-      fork: false,
     });
   });
 
   it('prefers [secondary_model].default_effort over the bound model default_effort', async () => {
     modelIds.add('provider/fast');
     modelMeta.set('provider/fast', {
-      capabilities: { ...UNKNOWN_CAPABILITY, thinking: true },
-      supportEfforts: ['low', 'high', 'max'],
-      defaultEffort: 'high',
+      spec: {
+        provider: 'test',
+        name: 'provider/fast',
+        capability: { thinking: true },
+        thinking: { supportEfforts: ['low', 'high', 'max'], defaultEffort: 'high' },
+      },
     });
     const svc = service(
       {
@@ -403,9 +386,12 @@ describe('SessionSubagentService planSpawn and spawn', () => {
   it('falls back to the bound model default_effort when the section declares none', async () => {
     modelIds.add('provider/fast');
     modelMeta.set('provider/fast', {
-      capabilities: { ...UNKNOWN_CAPABILITY, thinking: true },
-      supportEfforts: ['low', 'high', 'max'],
-      defaultEffort: 'max',
+      spec: {
+        provider: 'test',
+        name: 'provider/fast',
+        capability: { thinking: true },
+        thinking: { supportEfforts: ['low', 'high', 'max'], defaultEffort: 'max' },
+      },
     });
     const svc = service(
       {
@@ -424,9 +410,12 @@ describe('SessionSubagentService planSpawn and spawn', () => {
   it('leaves thinking unset for global resolution when thinking is disabled', async () => {
     modelIds.add('provider/fast');
     modelMeta.set('provider/fast', {
-      capabilities: { ...UNKNOWN_CAPABILITY, thinking: true },
-      supportEfforts: ['low', 'high', 'max'],
-      defaultEffort: 'max',
+      spec: {
+        provider: 'test',
+        name: 'provider/fast',
+        capability: { thinking: true },
+        thinking: { supportEfforts: ['low', 'high', 'max'], defaultEffort: 'max' },
+      },
     });
     const svc = service(
       {
@@ -446,9 +435,12 @@ describe('SessionSubagentService planSpawn and spawn', () => {
   it('leaves the subagent thinking unset when the bound model declares no valid default_effort', async () => {
     modelIds.add('provider/fast');
     modelMeta.set('provider/fast', {
-      capabilities: { ...UNKNOWN_CAPABILITY, thinking: true },
-      supportEfforts: ['low', 'high'],
-      defaultEffort: 'max',
+      spec: {
+        provider: 'test',
+        name: 'provider/fast',
+        capability: { thinking: true },
+        thinking: { supportEfforts: ['low', 'high'], defaultEffort: 'max' },
+      },
     });
     const svc = service(
       {
@@ -482,7 +474,6 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       model: 'provider/fast',
       modelSource: 'secondary_pool',
       thinking: 'max',
-      fork: false,
     });
   });
 
@@ -496,59 +487,25 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       model: 'main-model',
       modelSource: 'inherited',
       thinking: 'high',
-      fork: false,
     });
   });
 
-  it('skips the allowlist check when forking', async () => {
-    callerData = { ...callerData, profileName: 'coder', subagents: ['explore'] };
+  it('creates the child with the plan binding from the spawn plan', async () => {
     const svc = service();
 
-    const plan = await svc.planSpawn({ callerAgentId: CALLER_ID, fork: true });
-
-    expect(plan.profileName).toBe('coder');
-  });
-
-  it('skips the unknown-profile check when forking', async () => {
-    callerData = { ...callerData, profileName: 'ghost' };
-    const svc = service();
-
-    const plan = await svc.planSpawn({ callerAgentId: CALLER_ID, fork: true });
-
-    expect(plan.profileName).toBe('ghost');
-  });
-
-  it('returns the caller binding when forking', async () => {
-    const svc = service();
-
-    const plan = await svc.planSpawn({ callerAgentId: CALLER_ID, fork: true });
-
-    expect(plan).toEqual({
-      profileName: 'orchestrator',
-      model: 'main-model',
-      modelSource: 'inherited',
-      thinking: 'high',
-      fork: true,
-    });
-  });
-
-  it('creates the child with the plan binding when the plan is not a fork', async () => {
-    const svc = service();
-
-    await spawnNonForkChild(svc);
+    await spawnChild(svc);
 
     expect(createAgent).toHaveBeenCalledWith(
       expect.objectContaining({
         binding: { profile: 'coder', model: 'provider/fast', thinking: 'low' },
       }),
     );
-    expect(forkAgent).not.toHaveBeenCalled();
   });
 
-  it('creates the child with the task labels when the plan is not a fork', async () => {
+  it('creates the child with the task labels from the spawn plan', async () => {
     const svc = service();
 
-    await spawnNonForkChild(svc);
+    await spawnChild(svc);
 
     expect(createAgent).toHaveBeenCalledWith(
       expect.objectContaining({ labels: { parentAgentId: 'main' } }),
@@ -558,7 +515,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
   it('creates the child on the acquired environment lease', async () => {
     const svc = service();
 
-    await spawnNonForkChild(svc);
+    await spawnChild(svc);
 
     expect(createAgent).toHaveBeenCalledWith(expect.objectContaining({ environmentId: 'acp:s1' }));
   });
@@ -567,7 +524,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     callerBinding = { environmentId: 'acp:s1', cwd: '/remote/repo' };
     const svc = service();
 
-    await spawnNonForkChild(svc);
+    await spawnChild(svc);
 
     expect(createAgent).toHaveBeenCalledWith(
       expect.objectContaining({ environmentId: 'acp:s1', environmentCwd: '/remote/repo' }),
@@ -577,7 +534,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
   it('inherits the caller permission mode and user tools', async () => {
     const svc = service();
 
-    await spawnNonForkChild(svc);
+    await spawnChild(svc);
 
     expect(createdPermissionMode.setMode).toHaveBeenCalledWith('auto');
     expect(createdUserTools.inheritUserTools).toHaveBeenCalledWith(callerUserTools);
@@ -594,7 +551,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     ];
     const svc = service();
 
-    const spawned = await spawnNonForkChild(svc);
+    const spawned = await spawnChild(svc);
 
     expect(spawned).toEqual({
       agentId: 'agent-child',
@@ -608,65 +565,9 @@ describe('SessionSubagentService planSpawn and spawn', () => {
   it('releases the environment lease after spawn', async () => {
     const svc = service();
 
-    await spawnNonForkChild(svc);
+    await spawnChild(svc);
 
     expect(lease.dispose).toHaveBeenCalled();
-  });
-
-  it('delegates to manager.fork with the caller labels when the plan is a fork', async () => {
-    const svc = service();
-
-    await spawnForkChild(svc);
-
-    expect(forkAgent).toHaveBeenCalledWith(
-      expect.objectContaining({ agentId: 'main' }),
-      { labels: { parentAgentId: 'main' } },
-    );
-    expect(createAgent).not.toHaveBeenCalled();
-  });
-
-  it('preserves the fork snapshot active tool names when inheriting user tools', async () => {
-    callerData = { ...callerData, activeToolNames: ['Agent', 'Read'] };
-    const svc = service();
-
-    await spawnForkChild(svc);
-
-    expect(createdUserTools.inheritUserTools).toHaveBeenCalledWith(callerUserTools, [
-      'Agent',
-      'Read',
-    ]);
-  });
-
-  it('delivers the fork notice as a reminder injection when the plan is a fork', async () => {
-    const svc = service();
-
-    const spawned = await spawnForkChild(svc);
-
-    expect(spawned).toEqual({
-      agentId: 'agent-fork',
-      profileName: 'orchestrator',
-      model: 'main-model',
-      modelSource: 'inherited',
-      promptText: 'Continue the analysis',
-    });
-    expect(createdReminder.notify).toHaveBeenCalledWith(FORK_CONTEXT_NOTICE, {
-      variant: 'fork_context',
-    });
-  });
-
-  it('does not require the process capability when forking', async () => {
-    acquireEnvironment.mockImplementation(() => {
-      throw new Error('process capability is no longer available');
-    });
-    const svc = service();
-
-    await expect(spawnForkChild(svc)).resolves.toMatchObject({ agentId: 'agent-fork' });
-
-    expect(acquireEnvironment).not.toHaveBeenCalled();
-    expect(forkAgent).toHaveBeenCalledWith(
-      expect.objectContaining({ agentId: 'main' }),
-      { labels: { parentAgentId: 'main' } },
-    );
   });
 
   it('wraps a create rejection with the secondary-model config hint', async () => {
@@ -681,7 +582,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
 
     const error = await spawnError(svc, {
       callerAgentId: CALLER_ID,
-      plan: { profileName: 'coder', model: 'provider/bad', modelSource: 'secondary_pool', thinking: 'low', fork: false },
+      plan: { profileName: 'coder', model: 'provider/bad', modelSource: 'secondary_pool', thinking: 'low' },
       prompt: 'Review the file',
     });
 
@@ -699,7 +600,6 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       profileName: 'coder',
       model: 'main-model',
       thinking: 'high',
-      fork: false,
     };
 
     await expect(
@@ -707,6 +607,5 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     ).rejects.toThrow('process capability is no longer available');
 
     expect(createAgent).not.toHaveBeenCalled();
-    expect(forkAgent).not.toHaveBeenCalled();
   });
 });

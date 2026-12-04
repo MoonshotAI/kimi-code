@@ -1,11 +1,3 @@
-/**
- * `@moonshot-ai/klient` public surface — the transport-agnostic client facade
- * over the agent-core-v2 engine. Create a klient with one of the transport
- * entry points (`@moonshot-ai/klient/ipc` or `/memory`); everything
- * exported here behaves identically regardless of which one carried the
- * bytes.
- */
-
 export type {
   CallOptions,
   EventSourceRef,
@@ -83,6 +75,7 @@ export type {
   PromptWithSkillsResult,
   SetModelResult,
   ShellCommandResult,
+  SteerResult,
   ThinkingLevel,
   UsageStatus,
 } from './core/facade/agent.js';
@@ -92,27 +85,26 @@ export type {
   KlientEventName,
   KlientEventPayloads,
   SessionArchivedPayload,
+  SessionRestoredPayload,
   SessionMetaUpdatedPayload,
 } from './contract/global/events.js';
 export type { SessionEventPayloads } from './contract/session/events.js';
 export type { AgentEventPayloads } from './contract/agent/events.js';
 
-// Wire types re-exported for consumer convenience (type-only; the engine is
-// not pulled in at runtime for http consumers).
 export type {
   SessionListQuery,
   SessionSummary,
 } from '@moonshot-ai/agent-core-v2/app/sessionIndex/sessionIndex';
 export type { Page } from '@moonshot-ai/agent-core-v2/persistence/interface/queryStore';
 export type {
-  Workspace,
-  WorkspaceUpdate,
-} from '@moonshot-ai/agent-core-v2/app/workspace/workspace';
+  Project as Workspace,
+  ProjectUpdate as WorkspaceUpdate,
+} from '@moonshot-ai/agent-core-v2/app/project/project';
 export type {
   ConfigDiagnostic,
   ConfigInspectValue,
 } from '@moonshot-ai/agent-core-v2/app/config/config';
-export type { ProviderConfig } from '@moonshot-ai/agent-core-v2/llm-adapter/provider/provider';
+export type { ProviderConfig } from '@moonshot-ai/agent-core-v2/provider-catalog/provider/provider';
 export type { AuthStatus } from '@moonshot-ai/agent-core-v2/app/auth/auth';
 export type { ExperimentalFeatureState } from '@moonshot-ai/agent-core-v2/app/flag/flag';
 export type {
@@ -123,15 +115,18 @@ export type { FileMeta } from '@moonshot-ai/agent-core-v2/app/file/fileService';
 export type {
   PluginCommandDef,
   PluginInfo,
+  PluginOrigin,
   PluginSummary,
   PluginUpdateStatus,
   ReloadSummary,
 } from '@moonshot-ai/agent-core-v2/app/plugin/types';
+export type { InstallPluginInput } from '@moonshot-ai/agent-core-v2/app/plugin/plugin';
 export type {
   AgentMeta,
   SessionMeta,
   SessionMetaPatch,
 } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadata';
+export type { SessionSnapshot } from '@moonshot-ai/agent-core-v2/session/sessionSnapshot/sessionSnapshot';
 export type {
   ApprovalRequest,
   ApprovalResponse,

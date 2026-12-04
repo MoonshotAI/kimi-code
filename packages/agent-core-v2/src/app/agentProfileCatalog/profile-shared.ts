@@ -8,6 +8,7 @@ import {
   type SystemPromptRenderResult,
 } from './agentProfileCatalog';
 import { BUILTIN_AGENT_PROFILE_SOURCE_ID } from './builtinAgentProfileLoader';
+import { renderOrganizationInstructions } from './organizationInstructions';
 
 import SYSTEM_PROMPT_TEMPLATE from './system.md?raw';
 import CODING_SECTION from './coding.md?raw';
@@ -125,8 +126,15 @@ export function renderAgentProfilePrompt(
   context: AgentProfileContext,
 ): SystemPromptRenderResult {
   const rendered = profile.renderSystemPrompt(context);
-  if (context.notifyUserActive !== true || rendered.text.includes(NOTIFY_USER_GUIDANCE)) return rendered;
-  return { ...rendered, text: `${rendered.text}\n\n${NOTIFY_USER_GUIDANCE}` };
+  const organization = renderOrganizationInstructions(context.organizationInstructions);
+  let text = rendered.text;
+  if (organization.length > 0 && !text.includes(organization)) {
+    text = `${organization}\n\n${text}`;
+  }
+  if (context.notifyUserActive === true && !text.includes(NOTIFY_USER_GUIDANCE)) {
+    text = `${text}\n\n${NOTIFY_USER_GUIDANCE}`;
+  }
+  return text === rendered.text ? rendered : { ...rendered, text };
 }
 
 const ADDITIONAL_DIRS_SECTION_PROSE =
@@ -134,7 +142,13 @@ const ADDITIONAL_DIRS_SECTION_PROSE =
 
 const SKILLS_SECTION_PROSE =
   'Skills are reusable, composable capabilities that enhance your abilities. Each skill is either a self-contained directory with a `SKILL.md` file or a standalone `.md` file that contains instructions, examples, and/or reference material.\n\n' +
-  'Identify the skills relevant to your current task and read the skill file for its instructions; only read further skill details when needed, to conserve the context window.\n\n' +
+  'Identify the skills relevant to your current task and invoke them with the `Skill` tool; only read further skill details when needed, to conserve the context window.\n\n' +
+  '## Available skills\n\n' +
+  'Skills are grouped by scope (`Project`, `User`, `Extra`, `Built-in`) so you can tell where each came from. When the user refers to "the skill in this project" or "the user-scope skill", use the scope heading to disambiguate. When multiple scopes define a skill with the same name, the more specific scope takes precedence: **Project overrides User overrides Extra overrides Built-in**.';
+
+const SKILLS_SECTION_INACTIVE_PROSE =
+  'Skills are reusable, composable capabilities that enhance your abilities. Each skill is either a self-contained directory with a `SKILL.md` file or a standalone `.md` file that contains instructions, examples, and/or reference material.\n\n' +
+  'Identify the skills relevant to your current task and read their `SKILL.md` files for instructions, or use a user-initiated skill command. Only read further skill details when needed, to conserve the context window.\n\n' +
   '## Available skills\n\n' +
   'Skills are grouped by scope (`Project`, `User`, `Extra`, `Built-in`) so you can tell where each came from. When the user refers to "the skill in this project" or "the user-scope skill", use the scope heading to disambiguate. When multiple scopes define a skill with the same name, the more specific scope takes precedence: **Project overrides User overrides Extra overrides Built-in**.';
 
@@ -148,9 +162,12 @@ export function systemPromptVars(
   const shellName = context.shellName ?? '';
   const shellPath = context.shellPath ?? '';
   const skillActive = context.skillActive ?? options.skillActive;
-  const skills = skillActive ? (context.skills ?? '') : '';
+  const skills = context.skills ?? '';
   const pluginSections = context.pluginSections ?? '';
   const additionalDirsInfo = context.additionalDirsInfo ?? '';
+  const organizationInstructions = renderOrganizationInstructions(
+    context.organizationInstructions,
+  );
   const agentsMd = context.agentsMd ?? '';
   const todoListGuidance = context.todoListActive === true ? `${TODO_LIST_GUIDANCE}\n\n` : '';
   const deliveringWorkSection =
@@ -189,9 +206,13 @@ export function systemPromptVars(
       additionalDirsInfo.length > 0
         ? `\n\n## Additional Directories\n\n${ADDITIONAL_DIRS_SECTION_PROSE}\n\n${additionalDirsInfo}\n\n`
         : '',
+    organization_section:
+      organizationInstructions.length > 0 ? `${organizationInstructions}\n\n` : '',
     skills,
     skills_section:
-      skills.length > 0 ? `\n\n# Skills\n\n${SKILLS_SECTION_PROSE}\n\n${skills}\n\n` : '',
+      skills.length > 0
+        ? `\n\n# Skills\n\n${skillActive ? SKILLS_SECTION_PROSE : SKILLS_SECTION_INACTIVE_PROSE}\n\n${skills}\n\n`
+        : '',
     plugin_sections:
       pluginSections.length > 0
         ? `\n\n# Plugin Instructions\n\n${PLUGIN_SECTIONS_PROSE}\n\n${pluginSections}\n\n`

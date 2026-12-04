@@ -1,11 +1,19 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmodSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
   ConfigChanged,
+  ConfigRegistry,
+  ConfigWarning,
+  IConfigRegistry,
   IConfigService,
   IEventService,
+  IManagedPolicyOptions,
+  IManagedPolicyService,
+  IManagedPolicyTrustChecker,
+  createPosixTrustChecker,
   type ConfigSectionChangedEvent,
   type Event2,
   type Scope,
@@ -131,6 +139,25 @@ describe('server-v2 /api/v1/config', () => {
 
     const after = await getConfig();
     expect(after.disable_feedback_survey).toBe(true);
+  });
+
+  it('GET echoes update_channel from config.toml and POST persists it', async () => {
+    await boot('update_channel = "stable"\n');
+    expect((await getConfig()).update_channel).toBe('stable');
+
+    const cfg = await patchConfig({ update_channel: 'latest' });
+    expect(cfg.update_channel).toBe('latest');
+    expect((await getConfig()).update_channel).toBe('latest');
+
+    const res = await authedFetch(server as RunningServer, base, '/api/v1/config', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ update_channel: 'nightly' }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { code: number };
+    expect(body.code).not.toBe(0);
+    expect((await getConfig()).update_channel).toBe('latest');
   });
 
   it('POST { secondary_model } persists the subagent model pool and GET echoes it', async () => {
@@ -286,11 +313,9 @@ describe('server-v2 config changed WS notifications', () => {
   }
 
   interface ConfigChangedFrame {
-    type: 'event.config.changed';
-    payload: {
-      changedFields: string[];
-      config: Record<string, unknown>;
-    };
+    type: 'config';
+    config: Record<string, unknown>;
+    warnings?: { domain?: string; message: string }[];
   }
 
   async function openWs(): Promise<ConfigChangedFrame[]> {
@@ -302,10 +327,9 @@ describe('server-v2 config changed WS notifications', () => {
     const frames: ConfigChangedFrame[] = [];
     ws.on('message', (data) => {
       const frame = JSON.parse((data as Buffer).toString()) as { type?: string };
-      if (frame.type === 'event.config.changed') frames.push(frame as ConfigChangedFrame);
+      if (frame.type === 'config') frames.push(frame as ConfigChangedFrame);
     });
     await new Promise((resolve) => ws.on('open', resolve));
-    ws.send(JSON.stringify({ type: 'client_hello', payload: { client_id: 'config-ws-test' } }));
     return frames;
   }
 
@@ -320,7 +344,7 @@ describe('server-v2 config changed WS notifications', () => {
     expect(body.code).toBe(0);
   }
 
-  it('publishes a trailing event with camelCase changedFields and the full snapshot after POST /config', async () => {
+  it('publishes a trailing flat config frame with the full snapshot after POST /config', async () => {
     await boot('default_permission_mode = "auto"\n');
     const frames = await openWs();
 
@@ -328,13 +352,12 @@ describe('server-v2 config changed WS notifications', () => {
 
     await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(1));
     const last = frames.at(-1) as ConfigChangedFrame;
-    expect(last.payload.changedFields).toEqual(['defaultPermissionMode']);
-    expect(last.payload.config['default_permission_mode']).toBe('yolo');
-    expect(last.payload.config['yolo']).toBe(true);
-    expect(last.payload.config).toHaveProperty('providers');
+    expect(last.config['default_permission_mode']).toBe('yolo');
+    expect(last.config['yolo']).toBe(true);
+    expect(last.config).toHaveProperty('providers');
   });
 
-  it('publishes camelCase changedFields on the engine write path used by OAuth refreshes', async () => {
+  it('publishes a flat config frame on the engine write path used by OAuth refreshes', async () => {
     await boot();
     const frames = await openWs();
 
@@ -344,13 +367,19 @@ describe('server-v2 config changed WS notifications', () => {
 
     await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(1));
     const last = frames.at(-1) as ConfigChangedFrame;
-    expect(last.payload.changedFields).toEqual(['defaultModel']);
-    expect(last.payload.config['default_model']).toBe('k2');
+    expect(last.config['default_model']).toBe('k2');
   });
 
-  it('publishes an event when config.toml is edited outside the process and reloaded', async () => {
+  it('publishes change and error diagnostic events when config.toml is edited outside the process and reloaded', async () => {
     await boot('default_permission_mode = "auto"\n');
     const frames = await openWs();
+    const warnings: string[] = [];
+    const events = (server as RunningServer).core.accessor.get(IEventService);
+    const subscription = events.subscribe((event) => {
+      if (event instanceof ConfigWarning) {
+        warnings.push(...event.payload.warnings.map((warning) => warning.message));
+      }
+    });
 
     await writeFile(
       join(home as string, 'config.toml'),
@@ -363,8 +392,95 @@ describe('server-v2 config changed WS notifications', () => {
 
     await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(1), { timeout: 10000 });
     const last = frames.at(-1) as ConfigChangedFrame;
-    expect(last.payload.changedFields).toContain('defaultPermissionMode');
-    expect(last.payload.config['default_permission_mode']).toBe('yolo');
+    expect(last.config['default_permission_mode']).toBe('yolo');
+
+    await writeFile(join(home as string, 'config.toml'), '= broken =', 'utf-8');
+    await config.reload();
+    await vi.waitFor(() => {
+      expect(warnings).toContainEqual(expect.stringMatching(/failed to (parse|decode)/i));
+    });
+    subscription.dispose();
+  });
+
+  it('sends the current config warnings to a client that connects after config.toml was broken', async () => {
+    await boot('[permission]\nrules = "deny everything"\n');
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+
+    const frames = await openWs();
+
+    await vi.waitFor(() => expect(frames.filter((frame) => frame.warnings !== undefined)).toHaveLength(1));
+    expect(frames.find((frame) => frame.warnings !== undefined)?.warnings).toEqual([
+      {
+        domain: 'permission',
+        message:
+          'Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string',
+      },
+    ]);
+  });
+
+  it('sends no config warnings to a client that connects while config.toml is valid', async () => {
+    await boot('default_permission_mode = "auto"\n');
+    const frames = await openWs();
+
+    await patchConfig({ yolo: true });
+
+    await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(1));
+    expect(frames.filter((frame) => frame.warnings !== undefined)).toEqual([]);
+  });
+
+  it('returns startup managed diagnostics in GET /config for clients that connect after startup', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'kimi-server-v2-config-managed-'));
+    const managedDir = join(root, 'managed');
+    const homeDir = join(root, 'home');
+    let managedServer: RunningServer | undefined;
+    try {
+      await mkdir(managedDir, { recursive: true, mode: 0o755 });
+      await mkdir(homeDir, { recursive: true });
+      chmodSync(managedDir, 0o755);
+      const policyPath = join(managedDir, 'policy.toml');
+      await writeFile(policyPath, '[models]\nallowd_models = ["typo"]\n', { mode: 0o644 });
+      chmodSync(policyPath, 0o644);
+
+      const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
+      managedServer = await startServer({
+        hostIdentity: TEST_HOST_IDENTITY,
+        host: '127.0.0.1',
+        port: 0,
+        homeDir,
+        logLevel: 'silent',
+        seeds: [
+          [IManagedPolicyOptions, { _serviceBrand: undefined, rootDir: managedDir }],
+          [IManagedPolicyTrustChecker, createPosixTrustChecker(uid)],
+        ],
+      });
+      await managedServer.core.accessor.get(IConfigService).ready;
+
+      const read = async (): Promise<ConfigResponse> => {
+        const res = await authedFetch(
+          managedServer as RunningServer,
+          `http://127.0.0.1:${(managedServer as RunningServer).port}`,
+          '/api/v1/config',
+        );
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as Envelope<ConfigResponse>;
+        return configResponseSchema.parse(body.data);
+      };
+
+      const initial = await read();
+      expect(initial.warnings).toHaveLength(1);
+      expect(initial.warnings?.[0]?.message).toContain('Ignoring unknown keys in managed policy file');
+      expect(initial.warnings?.[0]?.message).toContain('models.allowd_models');
+
+      await writeFile(policyPath, '[tools]\ndisabled = ["FetchURL"]\n', { mode: 0o644 });
+      chmodSync(policyPath, 0o644);
+      await managedServer.core.accessor.get(IManagedPolicyService).reload();
+      await vi.waitFor(async () => {
+        expect((await read()).warnings).toBeUndefined();
+      });
+    } finally {
+      await managedServer?.close();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('closes the config publisher before the app, so a pending change is never delivered during shutdown', async () => {
@@ -416,6 +532,7 @@ describe('configChangedPublisher', () => {
               getAll: () => backing,
             };
           }
+          if (token === IConfigRegistry) return new ConfigRegistry();
           return {
             publish: (event: Event2<unknown>) => published.push(event as ConfigChanged),
           };

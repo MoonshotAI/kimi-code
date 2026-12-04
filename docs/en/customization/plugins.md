@@ -11,11 +11,14 @@ Run `/plugins` in the TUI to open the plugin manager. It is a single panel with 
 - **Curated**: Third-party plugins from Kimi partners in the default marketplace
 - **Custom**: Install from a URL
 
+The panel keeps its dimensions while you scroll or switch tabs. Use `↑` / `↓` to move through long catalogs one plugin at a time. Marketplace entries show up to three lines of description and omit the ID, category, and keyword metadata row.
+
 Common keys:
 
 | Key | Action |
 | --- | --- |
 | `Tab` / `Shift-Tab` | Switch between the Installed / Official / Curated / Custom tabs |
+| `↑` / `↓` | Move through the list |
 | `Space` | Enable or disable the selected installed plugin (Installed tab) |
 | `D` | Remove the selected installed plugin (Installed tab) |
 | `M` | Manage MCP servers for the selected plugin (Installed tab) |
@@ -74,6 +77,10 @@ Pass a custom marketplace JSON path or URL to `/plugins marketplace <source>`, o
   ]
 }
 ```
+
+Marketplace entries can also declare `clients` (`desktop`, `cli`, or both) and `platforms` (`macos`, `windows`, `linux`, or `cloud`). `clients` selects the product host, while `platforms` selects the server operating system; both constraints must match. If `clients` is omitted, the entry is available to both hosts. Web and Remote Control follow the host of the connected server, not the browser's operating system.
+
+Installations remain shared under `$KIMI_CODE_HOME`. An entry hidden on one host is also excluded from that host's installed list and runtime capabilities. The last successful availability configuration is cached in `$KIMI_CODE_HOME/plugins/availability.json`; after the catalog changes, a successful refresh hides or restores the existing installation without reinstalling or deleting its files.
 
 ## Official Plugins
 
@@ -168,7 +175,7 @@ Look up national (GB), industry, local, and association standards by number or t
 
 ### Kimi Browser Extension <Badge type="tip" text="v2.0.11" />
 
-Kimi Browser Extension lets AI drive your browser directly: not an emulator, not a crawler, but the browser you use every day, with your login sessions and cookies. AI can open pages, read content, click buttons, fill in forms, and take screenshots just like you do, taking repetitive web operations off your hands. See the [Kimi Browser Extension site](https://www.kimi.com/en/products/kimi-browser-extension) for a product overview.
+Kimi Browser Extension lets AI drive your browser directly: not an emulator, not a crawler, but the browser you use every day, with your login sessions and cookies. AI can open pages, read content, click buttons, fill in forms, and take screenshots just like you do, taking repetitive web operations off your hands. See the [Kimi Browser Extension site](https://www.kimi.ai/products/kimi-browser-extension) for a product overview.
 
 #### Install the browser extension
 
@@ -277,7 +284,7 @@ Supported fields:
 | --- | --- |
 | `name` | Required; serves as the plugin id. Must match `[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*(@[A-Za-z0-9_-]+)?` |
 | `version`, `description`, `keywords`, `author`, `homepage`, `license` | Display metadata |
-| `interface` | Shown in `/plugins`: `displayName`, `shortDescription`, `longDescription`, `developerName`, `websiteURL` |
+| `interface` | Shown in `/plugins`: `displayName`, `shortDescription`, `longDescription`, `developerName`, `websiteURL`; see capability display overrides below |
 | `skills` | One or more `./` paths within the plugin root; if omitted, root `SKILL.md` is the single Skill root |
 | `agents` | One or more `./` paths within the plugin root, pointing to [agent files](./agents.md#custom-agents); if omitted, `agents/` is auto-discovered |
 | `sessionStart.skill` | Loads the specified plugin Skill into the main Agent when a new or resumed session starts |
@@ -287,6 +294,12 @@ Supported fields:
 | `mcpServers` | MCP server declarations; enabled by default, can be disabled from `/plugins` |
 | `hooks` | Hook rules run on lifecycle events while enabled; see [Hooks in Plugins](#hooks-in-plugins) |
 | `commands` | One or more `./` paths to a directory or `.md` file; registers the Markdown files inside as slash commands. See [Plugin Slash Commands](#plugin-slash-commands) |
+
+`interface.mcpOverrides` is keyed by MCP server names from `mcpServers` and can provide display-only `displayName`, `description`, and `iconUrl` fields. These fields do not change MCP server names or runtime configuration.
+
+`interface.skillOverrides` is keyed by Skill directory names and can provide display-only `displayName` and `description` fields. These fields affect plugin information display only; they do not change Skill invocation names or `SKILL.md` content.
+
+`interface.defaultLocale` declares the language of the default `interface` text. `interface.locales` can point to a translation directory inside the plugin root, such as `./locales/`. Each `<locale>.json` file, such as `en-US.json`, can provide the display fields above and both kinds of overrides. Plugin detail and preview requests can specify a `locale`; matching translations are used for capability display, while fields without a translation fall back to the default `interface`.
 
 Unsupported runtime fields such as `tools`, `apps`, `inject`, and `configFile` appear as diagnostics and are ignored.
 
@@ -493,6 +506,8 @@ Plugins have a limited loading scope. The following operations do not occur duri
 - All paths must remain within the plugin root directory after symbolic link resolution
 - MCP servers of enabled plugins start after `/reload` or in new sessions and can be disabled at any time from `/plugins`
 - Broken manifests or unsafe paths appear in `/plugins info <id>` diagnostics and do not affect other sessions
+
+IT administrators can also deploy read-only organization-managed plugins under `plugins/<dir>/` in the OS-level managed directory: they shadow same-ID user plugins, users cannot disable, remove, or override their MCP servers, and `policy.toml [plugins]` can restrict machines to managed plugins only. See [Organization-managed policy](../configuration/managed-policy.md#managed-plugins-plugins).
 
 ## Next steps
 

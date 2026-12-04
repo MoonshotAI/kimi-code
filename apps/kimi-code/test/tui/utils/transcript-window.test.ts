@@ -26,7 +26,6 @@ describe('groupTurns', () => {
   });
 
   it('attaches leading undefined turnId entries to the following turn', () => {
-    // A user message (undefined turnId) followed by its response should be one turn.
     const turns = groupTurns([msg(undefined), tool('1'), msg('1')]);
     expect(turns).toHaveLength(1);
     expect(turns[0]!.turnId).toBe('1');
@@ -47,21 +46,77 @@ describe('groupTurns', () => {
     expect(turns[1]!.turnId).toBeUndefined();
     expect(turns[1]!.entries).toHaveLength(1);
   });
+
+  it('merges background notification turnIds into the current turn without growing turn count', () => {
+    const backgroundTurnIds = new Set<string>();
+    const entries: TranscriptEntry[] = [makeEntry('user-1', 'user'), msg('user-1')];
+    for (let index = 1; index <= 25; index++) {
+      const turnId = `bg-${index}`;
+      backgroundTurnIds.add(turnId);
+      entries.push(tool(turnId), msg(turnId));
+    }
+
+    const turns = groupTurns(entries, backgroundTurnIds);
+
+    expect(turns).toHaveLength(1);
+    expect(turns[0]!.turnId).toBe('user-1');
+    expect(turns[0]!.entries).toHaveLength(entries.length);
+    expect(turnsToTrim(turns, 15, 5).size).toBe(0);
+  });
+
+  it('attaches leading background notification entries to the following real turn', () => {
+    const backgroundTurnIds = new Set(['bg-1', 'bg-2']);
+    const entries = [msg('bg-1'), msg(undefined), tool('bg-2'), makeEntry('real-1', 'user'), msg('real-1')];
+
+    const turns = groupTurns(entries, backgroundTurnIds);
+
+    expect(turns).toHaveLength(1);
+    expect(turns[0]!.turnId).toBe('real-1');
+    expect(turns[0]!.entries).toEqual(entries);
+  });
+
+  it('collects every turnId in merged groups when trimming mixed normal and background turns', () => {
+    const backgroundTurnIds = new Set(['bg-1', 'bg-2', 'bg-3']);
+    const entries = [
+      makeEntry('u-1', 'user'),
+      msg('u-1'),
+      msg('bg-1'),
+      makeEntry('u-2', 'user'),
+      tool('bg-2'),
+      makeEntry('u-3', 'user'),
+      msg('bg-3'),
+    ];
+
+    const turns = groupTurns(entries, backgroundTurnIds);
+    const removed = turnsToTrim(turns, 2, 0);
+    const retainedTurnIds = new Set<string>();
+    const trimmedTurnIds = new Set<string>();
+    for (const turn of turns) {
+      const target = turn.entries.some((entry) => removed.has(entry)) ? trimmedTurnIds : retainedTurnIds;
+      for (const entry of turn.entries) {
+        if (entry.turnId !== undefined) target.add(entry.turnId);
+      }
+    }
+
+    expect(turns.map((turn) => turn.turnId)).toEqual(['u-1', 'u-2', 'u-3']);
+    expect([...trimmedTurnIds].toSorted()).toEqual(['bg-1', 'u-1']);
+    expect([...retainedTurnIds].toSorted()).toEqual(['bg-2', 'bg-3', 'u-2', 'u-3']);
+  });
 });
 
 describe('turnsToTrim', () => {
   it('returns empty when turn count is within maxTurns', () => {
-    const turns = groupTurns([msg('a'), msg('b'), msg('c')]); // 3 turns
+    const turns = groupTurns([msg('a'), msg('b'), msg('c')]);
     expect(turnsToTrim(turns, 5, 1).size).toBe(0);
   });
 
   it('does not trim within the hysteresis band', () => {
-    const turns = groupTurns([msg('a'), msg('b'), msg('c')]); // 3 turns
-    expect(turnsToTrim(turns, 2, 1).size).toBe(0); // 3 <= 2 + 1
+    const turns = groupTurns([msg('a'), msg('b'), msg('c')]);
+    expect(turnsToTrim(turns, 2, 1).size).toBe(0);
   });
 
   it('trims oldest turns first', () => {
-    const entries = [msg('a'), msg('b'), msg('c'), msg('d')]; // 4 turns
+    const entries = [msg('a'), msg('b'), msg('c'), msg('d')];
     const turns = groupTurns(entries);
     const removed = turnsToTrim(turns, 2, 0);
     expect(removed.has(entries[0]!)).toBe(true);
@@ -71,9 +126,8 @@ describe('turnsToTrim', () => {
   });
 
   it('never trims the most recent turn', () => {
-    // A single turn is never removed, even if it is huge.
     const entries = Array.from({ length: 200 }, () => tool('solo'));
-    const turns = groupTurns(entries); // 1 turn
+    const turns = groupTurns(entries);
     const removed = turnsToTrim(turns, 2, 0);
     expect(removed.size).toBe(0);
   });

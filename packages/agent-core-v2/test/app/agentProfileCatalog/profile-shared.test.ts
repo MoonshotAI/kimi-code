@@ -25,6 +25,10 @@ import {
   TODO_LIST_GUIDANCE,
   withoutDelegatingTargets,
 } from '#/app/agentProfileCatalog/profile-shared';
+import {
+  ORGANIZATION_INSTRUCTIONS_HINT,
+  renderOrganizationInstructions,
+} from '#/app/agentProfileCatalog/organizationInstructions';
 import NOTIFY_USER_DESCRIPTION from '../../../src/features/notify/tools/notify-user/notify-user.md?raw';
 
 type AssertFalse<T extends false> = T;
@@ -62,6 +66,7 @@ describe('systemPromptVars', () => {
     expect(vars['additional_dirs_section']).toContain('/extra');
     expect(vars['skills_section']).toContain('# Skills');
     expect(vars['skills_section']).toContain('SKILLS');
+    expect(vars['skills_section']).toContain('invoke them with the `Skill` tool');
   });
 
   it('renders missing context fields as empty strings', () => {
@@ -79,15 +84,18 @@ describe('systemPromptVars', () => {
     expect(vars['role_additional']).toBe('');
   });
 
-  it('empties skills and the skills section when the Skill tool is off', () => {
+  it('keeps skills and the skills section when the Skill tool is off', () => {
     const vars = systemPromptVars({ skills: 'SKILLS' }, { skillActive: false });
 
-    expect(vars['skills']).toBe('');
-    expect(vars['skills_section']).toBe('');
+    expect(vars['skills']).toBe('SKILLS');
+    expect(vars['skills_section']).toContain('# Skills');
+    expect(vars['skills_section']).toContain('SKILLS');
+    expect(vars['skills_section']).toContain('use a user-initiated skill command');
+    expect(vars['skills_section']).not.toContain('invoke them with the `Skill` tool');
   });
 
-  it('lets a context skillActive override the profile default', () => {
-    const vars = systemPromptVars({ skills: 'SKILLS', skillActive: true }, { skillActive: false });
+  it('does not use context skillActive to hide the listing', () => {
+    const vars = systemPromptVars({ skills: 'SKILLS', skillActive: false }, { skillActive: true });
 
     expect(vars['skills']).toBe('SKILLS');
   });
@@ -242,11 +250,11 @@ describe('renderSystemPromptResult', () => {
     expect(readOnly).toContain('AGENTS');
   });
 
-  it('omits the skills section when the profile disables the Skill tool', () => {
+  it('includes the skills section when the profile disables the Skill tool', () => {
     const prompt = renderSystemPromptResult('', { skills: 'SKILLS' }, { skillActive: false }).text;
 
-    expect(prompt).not.toContain('# Skills');
-    expect(prompt).not.toContain('SKILLS');
+    expect(prompt).toContain('# Skills');
+    expect(prompt).toContain('SKILLS');
   });
 
   it('shows Windows notes only on Windows', () => {
@@ -621,5 +629,90 @@ describe('renderAgentProfilePrompt', () => {
     });
     const rendered = renderAgentProfilePrompt(profile, { notifyUserActive: true });
     expect(rendered.text.split(NOTIFY_USER_GUIDANCE)).toHaveLength(2);
+  });
+});
+
+
+describe('organization instructions', () => {
+  it('renders the fixed block and escapes XML text characters', () => {
+    expect(renderOrganizationInstructions('A & B < C > D </organizationInstructions>')).toBe(
+      `# Organization Instructions\n\n${ORGANIZATION_INSTRUCTIONS_HINT}\n\n` +
+      '<organizationInstructions>\n' +
+      'A &amp; B &lt; C &gt; D &lt;/organizationInstructions&gt;\n' +
+      '</organizationInstructions>',
+    );
+  });
+
+  it('omits the fixed hints and tag for an empty value', () => {
+    expect(renderOrganizationInstructions(undefined)).toBe('');
+    expect(renderOrganizationInstructions(' \n ')).toBe('');
+  });
+
+  it('places organization instructions before project and skill context', () => {
+    const prompt = renderSystemPromptResult('', {
+      organizationInstructions: 'ORGANIZATION',
+      agentsMd: 'PROJECT',
+      skills: 'SKILL',
+    }, { skillActive: true }).text;
+
+    expect(prompt.indexOf(ORGANIZATION_INSTRUCTIONS_HINT)).toBeGreaterThan(-1);
+    expect(prompt.indexOf(ORGANIZATION_INSTRUCTIONS_HINT)).toBeLessThan(prompt.indexOf('PROJECT'));
+    expect(prompt.indexOf(ORGANIZATION_INSTRUCTIONS_HINT)).toBeLessThan(prompt.indexOf('SKILL'));
+  });
+
+  it('injects organization instructions once into a fully custom profile', () => {
+    const profile = normalizeAgentProfile({
+      name: 'custom-organization',
+      systemPrompt: () => 'CUSTOM',
+    });
+
+    const prompt = renderAgentProfilePrompt(profile, {
+      organizationInstructions: 'ORGANIZATION',
+    }).text;
+
+    expect(prompt.split(ORGANIZATION_INSTRUCTIONS_HINT)).toHaveLength(2);
+    expect(prompt).toContain('CUSTOM');
+  });
+
+  it('does not let an unrelated organization tag suppress the managed block', () => {
+    const profile = normalizeAgentProfile({
+      name: 'custom-organization-tag',
+      systemPrompt: () => '<organizationInstructions>CUSTOM</organizationInstructions>',
+    });
+
+    const prompt = renderAgentProfilePrompt(profile, {
+      organizationInstructions: 'MANAGED',
+    }).text;
+
+    expect(prompt).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
+    expect(prompt).toContain('MANAGED');
+  });
+
+  it('does not duplicate organization instructions inherited through base_prompt', () => {
+    const custom = normalizeAgentProfile({
+      name: 'custom-base-organization',
+      renderSystemPrompt: (context) => renderPromptTemplateResult(
+        'CUSTOM\n\n${base_prompt}',
+        context,
+        { skillActive: true },
+        (baseContext) => renderSystemPromptResult('', baseContext, { skillActive: true }),
+      ),
+    });
+
+    const prompt = renderAgentProfilePrompt(custom, {
+      organizationInstructions: 'ORGANIZATION',
+      agentsMd: 'PROJECT',
+    }).text;
+
+    expect(prompt.split(ORGANIZATION_INSTRUCTIONS_HINT)).toHaveLength(2);
+  });
+
+  it('does not recursively expand placeholders in organization text', () => {
+    const prompt = renderSystemPromptResult('', {
+      cwd: '/work',
+      organizationInstructions: 'Keep ${cwd} literal',
+    }, { skillActive: true }).text;
+
+    expect(prompt).toContain('Keep ${cwd} literal');
   });
 });

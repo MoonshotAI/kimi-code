@@ -1,17 +1,7 @@
-/**
- * Scenario: v2 wiring — the harness talks to the in-process agent-core-v2
- * engine (klient memory transport) instead of the v1 KimiCore RPC pair.
- * Responsibilities: v2-client behaviors the v1↔v2 parity gate does not
- * compare (engine telemetry forwarding, host request headers, the Windows
- * Git Bash probe, workspace trust, the config write cascade, deleteSession,
- * foldAgentWireReplay).
- * Wiring: real v2 engine bootstrapped on a temp KIMI_CODE_HOME; remote provider calls are stubbed.
- * Run: pnpm exec vitest run test/sdk-rpc-client-v2.test.ts
- */
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 
 import {
@@ -19,14 +9,19 @@ import {
   resolveKimiCodeOAuthRef,
   resolveKimiTokenStorageName,
 } from '@moonshot-ai/kimi-code-oauth';
+import { createGitRepository, createGitWorktree, fakeMcpServer, slashPathOf, type GitWorktreeLayout } from '@moonshot-ai/testkit/fixtures';
+import { createFakeModel, say } from '@moonshot-ai/testkit/model';
+import { createKimiServices } from '@moonshot-ai/testkit/services';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   buildDaemonFileUrl,
   createKimiHarness,
   ErrorCodes,
+  fromKimiErrorPayload,
   isDaemonFileUrl,
   isKimiError,
+  KIMI_ERROR_INFO,
   KimiHarness,
   limitAgentReplayByTurns,
   SDKRpcClientBase,
@@ -34,6 +29,8 @@ import {
   Session,
   toKimiErrorPayload,
   type Event,
+  type ClientKind,
+  type WorktreeCreateEvent,
 } from '#/index';
 import { foldAgentWireReplay } from '#/v2/resume-replay';
 import {
@@ -43,14 +40,12 @@ import {
   getLiveSessionById,
   HostProcessError,
   IAgentIdentity,
-  IAgentContextMemoryService,
   IAgentTodoService,
   IAgentLifecycleService,
-  IAgentProfileService,
   IAgentConversationUndoService,
   IAgentFullCompactionService,
   IAgentPluginCommandService,
-  IAgentPromptChannel,
+  IAgentLoopService,
   IAgentSkillService,
   IAgentToolActivationService,
   IAgentToolRegistryService,
@@ -58,22 +53,34 @@ import {
   IAtomicDocumentStore,
   IConfigService,
   ISessionContext,
+  ISessionWorkspaceContext,
   IAgentTowerService,
   IHostRequestHeaders,
   IMcpManagementService,
   IMcpOAuthService,
+  ISessionIndex,
   ISessionManager,
-  IWorkspaceInstanceManager,
+  ISessionMcpHandle,
+  ISessionLockService,
+  IProjectInstanceManager,
   IEnvironmentService,
-  IWorkspaceService,
+  IProjectService,
   MAIN_AGENT_ID,
   OsProcessErrors,
+  WorktreeErrors,
+  APIProviderRateLimitError,
+  APIStatusError,
 } from '@moonshot-ai/agent-core-v2';
 
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
+import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
+import { AGENT_WIRE_RECORD_KEY } from '@moonshot-ai/agent-core-v2/wire/record';
+import { CapabilityService } from '@moonshot-ai/agent-core-v2/app/capability/capabilityService';
 import { ISessionAgentProfileCatalog } from '@moonshot-ai/agent-core-v2/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { attachmentFileSource } from '@moonshot-ai/agent-core-v2/agent/tools/fileReadSource';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
+import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
+import { IProjectPersistence } from '@moonshot-ai/agent-core-v2/app/project/projectPersistence';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
@@ -111,8 +118,6 @@ const tempDirs: string[] = [];
 
 afterEach(async () => {
   resetModelsDevUpstreamForTest();
-  // The read-model mirror/query-store close asynchronously on dispose; await
-  // the drains so the rm below never races their final flush (ENOTEMPTY).
   await drainSessionIndexMirror();
   await drainQueryStoreDisposals();
   for (const dir of tempDirs.splice(0)) {
@@ -136,7 +141,6 @@ async function makeHarness(): Promise<{ harness: KimiHarness; homeDir: string }>
   return { harness: createKimiHarness({ homeDir, identity: TEST_IDENTITY }), homeDir };
 }
 
-/** Whether the persisted session directory exists under `<home>/sessions/<bucket>/<id>`. */
 async function sessionDirExists(homeDir: string, sessionId: string): Promise<boolean> {
   let buckets: readonly string[];
   try {
@@ -148,28 +152,227 @@ async function sessionDirExists(homeDir: string, sessionId: string): Promise<boo
     try {
       await readdir(join(homeDir, 'sessions', bucket, sessionId));
       return true;
-    } catch {
-      // Not under this bucket.
-    }
+    } catch {}
   }
   return false;
 }
 
-/** The persisted session directory under `<home>/sessions/<bucket>/<id>`. */
 async function findSessionDir(homeDir: string, sessionId: string): Promise<string> {
   for (const bucket of await readdir(join(homeDir, 'sessions'))) {
     const candidate = join(homeDir, 'sessions', bucket, sessionId);
     try {
       await readdir(candidate);
       return candidate;
-    } catch {
-      // Not under this bucket.
-    }
+    } catch {}
   }
   throw new Error(`no persisted directory found for session ${sessionId}`);
 }
 
+async function attachFakeBoxEnvironment(client: SDKRpcClientV2, hostInfo: { homeDir?: string } = {}) {
+  const attached = await (client as unknown as {
+    remoteEnvironmentProvider: Promise<{ dispose(): void | Promise<void> } | undefined>;
+  }).remoteEnvironmentProvider;
+  await attached?.dispose();
+  return client.engineAccessor.get(IEnvironmentService).addProvider({
+    id: 'fake-box-provider',
+    attach: async (host) => {
+      const fake = new FakeEnvironment(
+        { environmentId: 'fake-box', generation: 'fake-generation' },
+        { capabilities: ['fs', 'process'], host: hostInfo },
+      );
+      const environment = Object.assign(fake, {
+        fs: new HostFileSystem(),
+        process: new HostProcessService(),
+      });
+      const registration = host.registerEnvironment(environment);
+      return { dispose: () => registration.remove() };
+    },
+  });
+}
+
 describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
+  describe('session clientKind and visibility', () => {
+    async function makeClientKindClient(clientKind?: ClientKind): Promise<{ client: SDKRpcClientV2; homeDir: string; workDir: string }> {
+      const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-surface-home-'));
+      const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-surface-work-'));
+      tempDirs.push(homeDir, workDir);
+      const client = new SDKRpcClientV2({
+        homeDir,
+        identity: TEST_IDENTITY,
+        ...(clientKind === undefined ? {} : { clientKind }),
+      });
+      return { client, homeDir, workDir };
+    }
+
+    async function readStateJson(homeDir: string, sessionId: string): Promise<Record<string, unknown>> {
+      const dir = await findSessionDir(homeDir, sessionId);
+      return JSON.parse(await readFile(join(dir, 'state.json'), 'utf8')) as Record<string, unknown>;
+    }
+
+    async function readIndexLines(homeDir: string): Promise<Record<string, unknown>[]> {
+      const raw = await readFile(join(homeDir, 'session_index.jsonl'), 'utf8');
+      return raw.trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+    }
+
+    it('writes matching clientKind and visibility to state.json, the session index, and session_index.jsonl for CLI sessions', async () => {
+      const { client, homeDir, workDir } = await makeClientKindClient('cli');
+      try {
+        const session = await client.createSession({ workDir });
+        const expected = { clientKind: 'cli', visibility: ['cli'] };
+        expect(await readStateJson(homeDir, session.id)).toMatchObject(expected);
+        expect(await client.engineAccessor.get(ISessionIndex).get(session.id)).toMatchObject(expected);
+        const lines = await readIndexLines(homeDir);
+        expect(lines.find((line) => line['sessionId'] === session.id)).toMatchObject(expected);
+      } finally {
+        await client.close();
+      }
+    });
+
+    it('leaves third-party SDK sessions without clientKind or visibility across all files', async () => {
+      const { client, homeDir, workDir } = await makeClientKindClient();
+      try {
+        const session = await client.createSession({ workDir });
+        const state = await readStateJson(homeDir, session.id);
+        expect(state['clientKind']).toBeUndefined();
+        expect(state['visibility']).toBeUndefined();
+        const summary = await client.engineAccessor.get(ISessionIndex).get(session.id);
+        expect(summary?.clientKind).toBeUndefined();
+        expect(summary?.visibility).toBeUndefined();
+        const line = (await readIndexLines(homeDir)).find((entry) => entry['sessionId'] === session.id);
+        expect(line?.['clientKind']).toBeUndefined();
+        expect(line?.['visibility']).toBeUndefined();
+      } finally {
+        await client.close();
+      }
+    });
+
+    it('does not backfill clientKind or visibility when resuming a legacy session from CLI', async () => {
+      const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-surface-home-'));
+      const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-surface-work-'));
+      tempDirs.push(homeDir, workDir);
+      const legacyClient = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+      const created = await legacyClient.createSession({ workDir });
+      await legacyClient.close();
+
+      const cliClient = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY, clientKind: 'cli' });
+      try {
+        await cliClient.resumeSession({ id: created.id });
+        const state = await readStateJson(homeDir, created.id);
+        expect(state['clientKind']).toBeUndefined();
+        expect(state['visibility']).toBeUndefined();
+        const summary = await cliClient.engineAccessor.get(ISessionIndex).get(created.id);
+        expect(summary?.clientKind).toBeUndefined();
+        expect(summary?.visibility).toBeUndefined();
+      } finally {
+        await cliClient.close();
+      }
+    });
+
+    it('stamps forks with the forking clientKind and widens the parent project visibility for desktop sessions', async () => {
+      const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-surface-home-'));
+      const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-surface-work-'));
+      tempDirs.push(homeDir, workDir);
+
+      const cliClient = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY, clientKind: 'cli' });
+      const cliSession = await cliClient.createSession({ workDir });
+      const cliProject = (await cliClient.engineAccessor.get(IProjectService).list())[0]!;
+      expect(cliProject).toMatchObject({ clientKind: 'cli', visibility: ['cli'] });
+      await cliClient.close();
+
+      const desktopClient = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY, clientKind: 'desktop' });
+      let desktopForkId: string;
+      try {
+        const forked = await desktopClient.forkSession({ id: cliSession.id });
+        desktopForkId = forked.id;
+        const forkedState = await readStateJson(homeDir, forked.id);
+        expect(forkedState['clientKind']).toBe('desktop');
+        expect(forkedState['visibility']).toEqual(['desktop', 'cli']);
+        const forkedLine = (await readIndexLines(homeDir)).find((entry) => entry['sessionId'] === forked.id);
+        expect(forkedLine?.['clientKind']).toBe('desktop');
+        expect(forkedLine?.['visibility']).toEqual(['desktop', 'cli']);
+
+        const widenedProject = await desktopClient.engineAccessor.get(IProjectService).get(cliProject.id);
+        expect(widenedProject?.clientKind).toBe('cli');
+        expect(widenedProject?.visibility).toEqual(['cli', 'desktop']);
+      } finally {
+        await desktopClient.close();
+      }
+
+      const cliAgain = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY, clientKind: 'cli' });
+      try {
+        const forkedByCli = await cliAgain.forkSession({ id: desktopForkId });
+        expect(await readStateJson(homeDir, forkedByCli.id)).toMatchObject({
+          clientKind: 'cli',
+          visibility: ['cli'],
+        });
+      } finally {
+        await cliAgain.close();
+      }
+    });
+
+    it('widens a restricted implicit project to unrestricted when an uninstrumented SDK creates or forks in it', async () => {
+      const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-unrestricted-home-'));
+      const createDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-unrestricted-create-'));
+      const forkDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-unrestricted-fork-'));
+      tempDirs.push(homeDir, createDir, forkDir);
+
+      const cliClient = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY, clientKind: 'cli' });
+      const cliSession = await cliClient.createSession({ workDir: forkDir });
+      const createProject = await cliClient.engineAccessor.get(IProjectService).resolveImplicit(createDir);
+      const forkProject = await cliClient.engineAccessor.get(IProjectService).resolveImplicit(forkDir);
+      expect(createProject.visibility).toEqual(['cli']);
+      expect(forkProject.visibility).toEqual(['cli']);
+      await cliClient.close();
+
+      const sdkClient = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+      try {
+        await sdkClient.createSession({ workDir: createDir });
+        await sdkClient.forkSession({ id: cliSession.id });
+        expect(
+          (await sdkClient.engineAccessor.get(IProjectService).get(createProject.id))?.visibility,
+        ).toBeUndefined();
+        expect(
+          (await sdkClient.engineAccessor.get(IProjectService).get(forkProject.id))?.visibility,
+        ).toBeUndefined();
+        expect(
+          (await sdkClient.engineAccessor.get(IProjectService).get(forkProject.id))?.clientKind,
+        ).toBe('cli');
+      } finally {
+        await sdkClient.close();
+      }
+    });
+  });
+
+  it('forwards process-stop authorization through harness and session capability installs', async () => {
+    const status = {
+      id: 'kimi-cu' as const,
+      displayName: 'Kimi Computer Use',
+      description: 'Computer operations on Windows',
+      supported: true,
+      state: 'partial' as const,
+      steps: [],
+      install: { running: false, confirmationRequired: 'stop-processes' as const },
+    };
+    const install = vi.spyOn(CapabilityService.prototype, 'installCapability').mockResolvedValue(status);
+    const { harness, homeDir } = await makeHarness();
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    const session = new Session({ id: 'capability-test', workDir: homeDir, rpc: client });
+    try {
+      for (const api of [harness, session]) {
+        expect(await api.installCapability('kimi-cu')).toMatchObject({
+          install: { confirmationRequired: 'stop-processes' },
+        });
+        expect(install).toHaveBeenLastCalledWith('kimi-cu', undefined);
+        await api.installCapability('kimi-cu', { stopRunningProcesses: true });
+        expect(install).toHaveBeenLastCalledWith('kimi-cu', { stopRunningProcesses: true });
+      }
+    } finally {
+      install.mockRestore();
+      await client.close();
+      await harness.close();
+    }
+  });
+
   it('loads explicit agent files for native print sessions', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-print-'));
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-print-work-'));
@@ -187,8 +390,68 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         workDir,
         mainAgentBinding: { profile: 'print-reviewer' },
       });
-      expect(await client.getStatus({ sessionId: session.id })).toMatchObject({ model: 'stub' });
+      expect(await client.getStatus({ sessionId: session.id })).toMatchObject({
+        model: 'stub',
+        loopLifecycleEvents: true,
+      });
     } finally {
+      await client.close();
+    }
+  });
+
+  it('resolves relative agent files, skill dirs and extra dirs from the directory each local or remote session starts in', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
+    const remoteDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-remote-'));
+    tempDirs.push(homeDir, remoteDir);
+    const { main, worktree } = await gitWorktreeLayout();
+    const subdir = join(worktree, 'src');
+    const agentFile = (name: string) => `---\nname: ${name}\ndescription: ${name}\n---\n\nYou are ${name}.\n`;
+    for (const [checkout, tag] of [[main, 'main'], [worktree, 'fix']] as const) {
+      await writeSkill(join(checkout, 'cli-skills', `${tag}-explicit`), `${tag}-explicit`);
+      await writeSkill(join(checkout, 'team-skills', `${tag}-extra`), `${tag}-extra`);
+      await mkdir(join(checkout, 'team-agents'));
+      await writeFile(join(checkout, 'team-agents', 'team.md'), agentFile(`${tag}-team`));
+      await writeFile(join(checkout, 'reviewer.md'), agentFile(`${tag}-reviewer`));
+    }
+    await mkdir(subdir);
+    await writeFile(join(subdir, 'reviewer.md'), agentFile('subdir-reviewer'));
+    await writeFile(
+      join(homeDir, 'config.toml'),
+      `extra_skill_dirs = ["team-skills"]\nextra_agent_dirs = ["team-agents"]\n${runtimeConfigToml('/remote/work')}`,
+    );
+    const client = new SDKRpcClientV2({
+      homeDir,
+      identity: TEST_IDENTITY,
+      skillDirs: ['./cli-skills'],
+      agentFiles: ['./reviewer.md'],
+    });
+    const provider = await attachFakeBoxEnvironment(client);
+    const configured = (skills: readonly { readonly name: string }[]) =>
+      skills.map((skill) => skill.name).filter((name) => /^(main|fix)-/.test(name)).toSorted();
+    try {
+      for (const [workDir, reviewer, tag] of [
+        [main, 'main-reviewer', 'main'],
+        [worktree, 'fix-reviewer', 'fix'],
+        [subdir, 'subdir-reviewer', 'fix'],
+      ] as const) {
+        for (const environment of [{}, { environmentId: 'fake-box', environmentCwd: remoteDir }]) {
+          const session = await client.engineAccessor.get(ISessionManager).create({
+            workDir,
+            ...environment,
+            mainAgentBinding: { profile: reviewer },
+          });
+          const agents = session.accessor.get(ISessionAgentProfileCatalog).list()
+            .map((profile) => profile.name)
+            .filter((name) => /-(team|reviewer)$/.test(name))
+            .toSorted();
+
+          expect(agents).toEqual([`${tag}-team`, reviewer].toSorted());
+          expect(configured(await client.listSkills({ sessionId: session.id }))).toEqual([`${tag}-explicit`, `${tag}-extra`]);
+        }
+        expect(configured(await client.listWorkspaceSkills(workDir))).toEqual([`${tag}-explicit`, `${tag}-extra`]);
+      }
+    } finally {
+      await provider.dispose();
       await client.close();
     }
   });
@@ -203,6 +466,27 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       expect(binding.environmentId).toBe('local');
       expect(binding).toEqual({ environmentId: 'local' });
       expect(await session.getEnvironment()).toEqual(binding);
+      await expect(session.predictNextPrompt({
+        predictionId: 'prediction-1',
+        expectedTurnId: 0,
+      })).resolves.toBeNull();
+      await expect(session.cancelPromptPrediction('prediction-1', 'escape')).resolves.toBe(false);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('binds a session in a worktree to the worktree and one at the main checkout to no directory of its own', async () => {
+    const { harness } = await makeHarness();
+    const { main, worktree } = await gitWorktreeLayout();
+    try {
+      const atMain = await harness.createSession({ workDir: main });
+      const inWorktree = await harness.createSession({ workDir: worktree });
+
+      expect(await atMain.getEnvironment()).toEqual({ environmentId: 'local' });
+      expect(await inWorktree.getEnvironment()).toEqual({ environmentId: 'local', cwd: slashPathOf(worktree) });
+      expect(await harness.resolveSessionEnvironment({ workDir: main })).toEqual({ environmentId: 'local', cwd: undefined });
+      expect(await harness.resolveSessionEnvironment({ workDir: worktree })).toEqual({ environmentId: 'local', cwd: slashPathOf(worktree) });
     } finally {
       await harness.close();
     }
@@ -220,7 +504,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       environmentCwd: sessionDir,
     });
     try {
-      expect(await session.getEnvironment()).toEqual({ environmentId: 'local', cwd: sessionDir });
+      expect(await session.getEnvironment()).toEqual({ environmentId: 'local', cwd: slashPathOf(sessionDir) });
     } finally {
       await harness.close();
     }
@@ -266,45 +550,23 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     return { harness, client, homeDir };
   }
 
-  async function attachFakeBoxEnvironment(client: SDKRpcClientV2, hostInfo: { homeDir?: string } = {}) {
-    // The constructor attaches the real remote-exec provider, which owns every
-    // declared environment as a placeholder; retire it so the fake provider can
-    // register the same environment id.
-    const attached = await (client as unknown as {
-      remoteEnvironmentProvider: Promise<{ dispose(): void | Promise<void> } | undefined>;
-    }).remoteEnvironmentProvider;
-    await attached?.dispose();
-    return client.engineAccessor.get(IEnvironmentService).addProvider({
-      id: 'fake-box-provider',
-      attach: async (host) => {
-        const fake = new FakeEnvironment(
-          { environmentId: 'fake-box', generation: 'fake-generation' },
-          { capabilities: ['fs', 'process'], host: hostInfo },
-        );
-        const environment = Object.assign(fake, {
-          fs: new HostFileSystem(),
-          process: new HostProcessService(),
-        });
-        const registration = host.registerEnvironment(environment);
-        return { dispose: () => registration.remove() };
-      },
-    });
-  }
-
   it.each([
     {
       name: 'a valid default next to an invalid entry',
       config: '[environments]\ndefault = "good"\n\n[environments.good]\ntype = "ssh"\nhost = "example.com"\ndefault_cwd = "/remote/work"\n\n[environments.bad]\ntype = "ssh"\n',
+      readFailure: false,
     },
     {
       name: 'an invalid default reference',
       config: '[environments]\ndefault = "missing"\n',
+      readFailure: false,
     },
     {
       name: 'malformed TOML',
       config: '[environments\n',
+      readFailure: true,
     },
-  ])('rejects implicit local creation with $name and allows explicit local', async ({ config }) => {
+  ])('creates and resumes sessions with $name', async ({ config, readFailure }) => {
     vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', 'false');
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-invalid-env-work-'));
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-invalid-env-home-'));
@@ -321,9 +583,17 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       onClose: () => client.close(),
     });
     try {
-      await expect(harness.createSession({ workDir })).rejects.toMatchObject({ code: 'config.invalid' });
+      const implicit = await harness.createSession({ workDir });
+      expect(implicit.id).not.toBe('');
+      await implicit.close();
+      const resumed = await harness.resumeSession({ id: implicit.id });
+      expect(resumed.id).toBe(implicit.id);
+
       const local = await client.engineAccessor.get(ISessionManager).create({ workDir, environmentId: 'local' });
       expect(local.id).not.toBe('');
+      expect(client.engineAccessor.get(IConfigService).diagnostics()).toContainEqual(
+        expect.objectContaining({ severity: readFailure ? 'error' : 'warning' }),
+      );
     } finally {
       await harness.close();
       vi.unstubAllEnvs();
@@ -344,7 +614,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         workDir,
         environmentId: 'local',
         environmentCwd: workDir,
-      })).toEqual({ environmentId: 'local', cwd: workDir });
+      })).toEqual({ environmentId: 'local', cwd: slashPathOf(workDir) });
       expect(client.engineAccessor.get(ISessionManager).list()).toHaveLength(0);
     } finally {
       await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
@@ -392,10 +662,10 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const main = () => getLiveSessionById(client.engineAccessor, session.id)!.accessor
         .get(IAgentLifecycleService)
         .handleOf(MAIN_AGENT_ID)!;
-      const changeMessages = () => main().accessor.get(IAgentContextMemoryService).get()
+      const changeMessages = () => main().accessor.get(IAgentLoopService).history()
         .filter((message) => message.origin?.kind === 'injection' && message.origin.variant === 'agents_md_change')
         .map((message) => message.content.map((part) => part.type === 'text' ? part.text : '').join(''));
-      const prompt = main().accessor.get(IAgentProfileService).getSystemPrompt();
+      const prompt = main().accessor.get(IAgentLoopService).getSystemPrompt();
       expect(prompt).toContain('remote v1');
       expect(prompt).toContain('local personal');
       expect(prompt).not.toContain('local project');
@@ -406,12 +676,93 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
 
       await writeFile(remoteAgentsMd, 'remote v2');
       await harness.reloadSession({ id: session.id });
+      main().accessor.get(IAgentLoopService).flushReminders();
       expect(changeMessages()).toHaveLength(1);
       const message = changeMessages()[0]!;
       expect(message).toContain(`- ${remoteAgentsMd}\n`);
       expect(message).not.toContain('(deleted)');
       expect(message).not.toContain(join(workDir, 'AGENTS.md'));
       expect(message).not.toContain(remotePersonalAgentsMd);
+    } finally {
+      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+    }
+  });
+
+  it('discloses and loads the project MCP servers of the worktree a remote session is launched in', async () => {
+    const remoteDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-mcp-remote-'));
+    tempDirs.push(remoteDir);
+    const { main, worktree } = await gitWorktreeLayout();
+    const servers = (name: string) => JSON.stringify({ mcpServers: { [name]: { command: 'never-runs' } } });
+    await writeFile(join(main, '.mcp.json'), servers('main-server'), 'utf-8');
+    await writeFile(join(worktree, '.mcp.json'), servers('worktree-server'), 'utf-8');
+    const { harness, client } = await makeEnvironmentHarness({ defaultCwd: remoteDir });
+    const provider = await attachFakeBoxEnvironment(client);
+    const disclosed = async (options: { environmentId?: string; environmentCwd?: string; sessionId?: string }) =>
+      (await harness.getWorkspaceTrustInfo(worktree, options)).gatedMcpServers.map((server) => server.name);
+    const loaded = async (id: string) => {
+      const mcp = getLiveSessionById(client.engineAccessor, id)!.accessor.get(ISessionMcpHandle);
+      await mcp.ready;
+      return mcp.connectionManager.list().map((entry) => entry.name);
+    };
+    try {
+      const session = await harness.createSession({ workDir: worktree, environmentId: 'fake-box' });
+      expect(await loaded(session.id)).toEqual([]);
+      await session.close();
+
+      expect(await disclosed({ environmentId: 'fake-box', environmentCwd: remoteDir })).toEqual(['worktree-server']);
+      expect(await disclosed({ sessionId: session.id })).toEqual(['worktree-server']);
+      await harness.trustWorkspace(worktree);
+      const created = await harness.createSession({ workDir: worktree, environmentId: 'fake-box' });
+      const resumed = await harness.resumeSession({ id: session.id });
+
+      expect(await loaded(created.id)).toEqual(['worktree-server']);
+      expect(await loaded(resumed.id)).toEqual(['worktree-server']);
+    } finally {
+      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+    }
+  });
+
+  it('does not tag a remote session launched in a local worktree as a worktree session', async () => {
+    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', 'false');
+    const remoteDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-tel-remote-'));
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-tel-remote-home-'));
+    tempDirs.push(remoteDir, homeDir);
+    await writeFile(join(homeDir, 'config.toml'), runtimeConfigToml(remoteDir), 'utf-8');
+    const { worktree } = await gitWorktreeLayout();
+    const records: TelemetryRecord[] = [];
+    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY, telemetry: recordingTelemetry(records) });
+    const provider = await attachFakeBoxEnvironment(harness['rpc'] as SDKRpcClientV2);
+    try {
+      const remote = await harness.createSession({ workDir: worktree, environmentId: 'fake-box' });
+      const local = await harness.createSession({ workDir: worktree });
+
+      const started = records.filter((record) => record.event === 'session_started');
+      expect(started.find((row) => row.sessionId === remote.id)?.properties).toMatchObject({ is_worktree: false });
+      expect(started.find((row) => row.sessionId === remote.id)?.properties).not.toHaveProperty('worktree_origin');
+      expect(started.find((row) => row.sessionId === local.id)?.properties).toMatchObject({
+        is_worktree: true,
+        worktree_origin: 'external',
+      });
+    } finally {
+      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
+    }
+  });
+
+  it('keeps a remote session launched in a worktree open when the local.toml of its own directory is broken on reload', async () => {
+    const remoteDir = await realpath(await mkdtemp(join(tmpdir(), 'kimi-sdk-reload-remote-')));
+    tempDirs.push(remoteDir);
+    const { worktree } = await gitWorktreeLayout();
+    const { harness, client } = await makeEnvironmentHarness({ defaultCwd: remoteDir });
+    const provider = await attachFakeBoxEnvironment(client);
+    try {
+      const { id } = await harness.createSession({ workDir: worktree, environmentId: 'fake-box' });
+      const live = getLiveSessionById(client.engineAccessor, id);
+      await mkdir(join(remoteDir, '.kimi-code'));
+      await writeFile(join(remoteDir, '.kimi-code', 'local.toml'), '[workspace\n', 'utf-8');
+
+      await expect(harness.reloadSession({ id })).rejects.toThrow('Invalid TOML');
+
+      expect(getLiveSessionById(client.engineAccessor, id)).toBe(live);
     } finally {
       await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
     }
@@ -459,7 +810,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       });
       const session = await harness.createSession({ workDir, environmentId: 'fake-box', model: 'stub' });
       const meta = JSON.parse(await readFile(join(await findSessionDir(homeDir, session.id), 'state.json'), 'utf-8'));
-      expect(meta).toMatchObject({ environmentId: 'fake-box', environmentCwd: remoteDir, cwd: workDir });
+      expect(meta).toMatchObject({ environmentId: 'fake-box', environmentCwd: remoteDir, cwd: slashPathOf(workDir) });
       await client.engineAccessor.get(ISessionManager).close(session.id);
       const fake = client.engineAccessor.get(IEnvironmentService).current('fake-box') as FakeEnvironment;
       fake.setStatus('disconnected');
@@ -487,9 +838,81 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     try {
       await created.close();
       const restored = await harness.resumeSession({ id: created.id });
-      expect(await restored.getEnvironment()).toEqual({ environmentId: 'local', cwd: sessionDir });
+      expect(await restored.getEnvironment()).toEqual({ environmentId: 'local', cwd: slashPathOf(sessionDir) });
     } finally {
       await harness.close();
+    }
+  });
+
+  it('resumes and forks a local session whose directory was deleted, and lists both at that directory', async () => {
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-deleted-work-'));
+    const { harness } = await makeHarness();
+    try {
+      const created = await harness.createSession({ workDir });
+      await created.close();
+      await rm(workDir, { recursive: true });
+
+      const resumed = await harness.resumeSession({ id: created.id });
+      expect(resumed.workDir).toBe(slashPathOf(workDir));
+      const fork = await harness.forkSession({ id: created.id });
+      expect(fork.workDir).toBe(slashPathOf(workDir));
+      await harness.renameSession({ id: created.id, title: 'Renamed' });
+      expect(
+        (await harness.listSessions()).map((item) => [item.id, item.workDir]).toSorted(),
+      ).toEqual([[created.id, slashPathOf(workDir)], [fork.id, slashPathOf(workDir)]].toSorted());
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it.each<[string, (homeDir: string, projectId: string) => Promise<void>]>([
+    ['its project catalog is lost', async (homeDir) => {
+      await rm(join(homeDir, 'projects.json'));
+    }],
+    ['its project was removed', async (homeDir, projectId) => {
+      const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+      try {
+        await (harness['rpc'] as SDKRpcClientV2).engineAccessor.get(IProjectService).delete(projectId);
+      } finally {
+        await harness.close();
+      }
+    }],
+  ])('resumes a session from a removed worktree after %s', async (_label, lose) => {
+    const { harness, homeDir } = await makeHarness();
+    const { main, worktree } = await gitWorktreeLayout();
+    const created = await harness.createSession({ workDir: worktree });
+    await harness.close();
+    await promisify(execFile)('git', ['worktree', 'remove', '--force', worktree], { cwd: main });
+    const projectId = encodeWorkDirKey(main);
+    await lose(homeDir, projectId);
+
+    const reopened = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+    try {
+      expect((await reopened.resumeSession({ id: created.id })).workDir).toBe(slashPathOf(worktree));
+      const workspaces = (reopened['rpc'] as SDKRpcClientV2).engineAccessor.get(IProjectService);
+      expect((await workspaces.list()).map(({ id, root }) => ({ id, root }))).toEqual([{ id: projectId, root: slashPathOf(main) }]);
+    } finally {
+      await reopened.close();
+    }
+  });
+
+  it('still refuses to resume a remote session whose directory is gone', async () => {
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-remote-gone-work-'));
+    const remoteDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-remote-gone-target-'));
+    tempDirs.push(workDir);
+    const { harness, client } = await makeEnvironmentHarness({ defaultCwd: remoteDir });
+    const provider = await attachFakeBoxEnvironment(client);
+    try {
+      const session = await harness.createSession({ workDir, environmentId: 'fake-box', model: 'stub' });
+      await session.close();
+      await rm(remoteDir, { recursive: true });
+
+      await expect(client.engineAccessor.get(ISessionManager).resume(session.id)).rejects.toMatchObject({
+        code: 'environment.invalid_cwd',
+        message: expect.stringContaining(remoteDir),
+      });
+    } finally {
+      await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
     }
   });
 
@@ -519,10 +942,10 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       await session.close();
       await harness.resumeSession({ id: session.id });
       expect(await read(session.id, reference)).toEqual(bytes);
-      expect(getLiveSessionById(client.engineAccessor, session.id)!.accessor.get(ISessionContext).cwd).toBe(workDir);
+      expect(getLiveSessionById(client.engineAccessor, session.id)!.accessor.get(ISessionContext).cwd).toBe(slashPathOf(workDir));
       await fork.close();
       const restoredFork = await harness.resumeSession({ id: fork.id });
-      expect(getLiveSessionById(client.engineAccessor, restoredFork.id)!.accessor.get(ISessionContext).cwd).toBe(workDir);
+      expect(getLiveSessionById(client.engineAccessor, restoredFork.id)!.accessor.get(ISessionContext).cwd).toBe(slashPathOf(workDir));
     } finally {
       await provider.dispose(); await harness.close(); vi.unstubAllEnvs();
     }
@@ -673,6 +1096,46 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     }
   }, 15_000);
 
+  it('preserves status-less rate limits and verbatim backend messages in SDK payloads', () => {
+    const rateLimit = new APIProviderRateLimitError(
+      'backend stream rate limit',
+      'req-stream',
+      null,
+      null,
+      { statusCode: undefined },
+    );
+    expect(toKimiErrorPayload(rateLimit)).toMatchObject({
+      code: ErrorCodes.PROVIDER_RATE_LIMIT,
+      message: 'backend stream rate limit',
+      details: { statusCode: undefined, requestId: 'req-stream' },
+      retryable: true,
+    });
+
+    const message = '<html><title>Backend title</title><body>Backend body</body></html>\r\n';
+    expect(toKimiErrorPayload(new APIStatusError(502, message, true))).toMatchObject({
+      message,
+    });
+
+    const retryableClientError = new APIStatusError(400, 'explicitly retryable', true);
+    expect(toKimiErrorPayload(retryableClientError)).toMatchObject({
+      code: ErrorCodes.PROVIDER_API_ERROR,
+      message: 'explicitly retryable',
+      retryable: true,
+    });
+
+    const deterministicServerError = new APIStatusError(503, 'explicitly deterministic', false);
+    expect(toKimiErrorPayload(deterministicServerError)).toMatchObject({
+      code: ErrorCodes.PROVIDER_API_ERROR,
+      message: 'explicitly deterministic',
+      retryable: false,
+    });
+
+    for (const error of [retryableClientError, deterministicServerError]) {
+      const revived = fromKimiErrorPayload(toKimiErrorPayload(error));
+      expect(toKimiErrorPayload(revived).retryable).toBe(error.retryable);
+    }
+  });
+
   it('restates engine MCP management Error2s as KimiError, undeclared codes as internal', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
     tempDirs.push(homeDir);
@@ -689,9 +1152,6 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         return expect.unreachable('expected the call to reject');
       };
       try {
-        // A declared engine code keeps its identity across the restate: the
-        // SDK throws the same class v1 throws, and the payload serializer
-        // accepts the code.
         listSpy.mockRejectedValueOnce(
           new Error2('mcp.oauth_failed', 'OAuth flow timed out', {
             details: { flowId: 'flow-1' },
@@ -709,9 +1169,6 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
           message: 'OAuth flow timed out',
         });
 
-        // A code this build's registry does not declare (a newer engine than
-        // the pinned SDK) restates as `internal` instead of minting an
-        // undeclared KimiError code the serializer would reject.
         listSpy.mockRejectedValueOnce(new Error2('mcp.future_code' as never, 'from a newer engine'));
         const unknownError = await captureRejection(client.listGlobalMcpServers());
         expect(isKimiError(unknownError)).toBe(true);
@@ -731,6 +1188,65 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     }
   });
 
+  it('returns prompt identities and delivery state from the v2 steer APIs', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
+    tempDirs.push(homeDir, workDir);
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    try {
+      await client.createSession({ id: 'ses_steer_result', workDir });
+      await client.getSessionWarnings({ sessionId: 'ses_steer_result' });
+      const main = getLiveSessionById(client.engineAccessor, 'ses_steer_result')!
+        .accessor.get(IAgentLifecycleService)
+        .handleOf('main')!;
+      const notifyClient = vi.spyOn(main.accessor.get(IAgentLoopService), 'notifyClient').mockResolvedValue({
+        prompt_id: 'prompt-steer',
+        created_at: '2026-01-01T00:00:00.000Z',
+        state: 'queued',
+        steered: false,
+      });
+      await expect(client.steer({
+        sessionId: 'ses_steer_result',
+        input: [{ type: 'text', text: 'steer' }],
+        promptId: 'prompt-client-steer',
+      })).resolves.toEqual({
+        promptId: 'prompt-steer',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        state: 'queued',
+        steered: false,
+      });
+
+      const promptWithSkills = vi.spyOn(main.accessor.get(IAgentSkillService), 'promptWithSkills').mockResolvedValue({
+        turn_id: 3,
+        prompt_id: 'prompt-skill',
+        created_at: '2026-01-01T00:00:00.000Z',
+        state: 'running',
+        steered: true,
+      });
+      await expect(client.promptWithSkills({
+        sessionId: 'ses_steer_result',
+        input: [{ type: 'text', text: 'skill steer' }],
+        skills: [{ name: 'review' }],
+        steerIfActive: true,
+        promptId: 'prompt-client-skill',
+      })).resolves.toEqual({
+        turnId: 3,
+        promptId: 'prompt-skill',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        state: 'running',
+        steered: true,
+      });
+      expect(notifyClient).toHaveBeenCalledWith(expect.objectContaining({
+        attributes: expect.objectContaining({ promptId: 'prompt-client-steer' }),
+      }));
+      expect(promptWithSkills).toHaveBeenCalledWith(expect.objectContaining({
+        promptId: 'prompt-client-skill',
+      }));
+    } finally {
+      await client.close();
+    }
+  });
+
   it('restates engine session-lock Error2s as KimiError on the conflict-handled entry points', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
@@ -738,14 +1254,12 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
     try {
       await client.createSession({ id: 'ses_lock', workDir });
-      // The main agent materializes lazily on the first agent-scoped call;
-      // the spies below need its DI instances to exist beforehand.
       await client.getSessionWarnings({ sessionId: 'ses_lock' });
       const main = getLiveSessionById(client.engineAccessor, 'ses_lock')!
         .accessor.get(IAgentLifecycleService)
         .handleOf('main')!;
-      const submitSpy = vi.spyOn(main.accessor.get(IAgentPromptChannel), 'submit');
-      const steerSpy = vi.spyOn(main.accessor.get(IAgentPromptChannel), 'submitSteer');
+      const submitSpy = vi.spyOn(main.accessor.get(IAgentLoopService), 'submit');
+      const steerSpy = vi.spyOn(main.accessor.get(IAgentLoopService), 'notifyClient');
       const skillsSpy = vi.spyOn(main.accessor.get(IAgentSkillService), 'promptWithSkills');
       const beginSpy = vi.spyOn(main.accessor.get(IAgentFullCompactionService), 'begin');
       const undoSpy = vi.spyOn(main.accessor.get(IAgentConversationUndoService), 'undo');
@@ -829,7 +1343,6 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         expect((error as { cause?: unknown }).cause, name).toBe(lockCause);
       }
 
-      // Non-Error2 failures (DI resolution bugs, aborts) pass through untouched.
       const plain = new Error('not an engine error');
       undoSpy.mockRejectedValueOnce(plain);
       expect(
@@ -882,14 +1395,42 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     }
   });
 
+  it('reloads a stale session before starting btw', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
+    tempDirs.push(homeDir, workDir);
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    const other = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    let otherClosed = false;
+    try {
+      await client.createSession({ id: 'ses_btw_stale', workDir });
+      await client.getSessionWarnings({ sessionId: 'ses_btw_stale' });
+      await other.resumeSession({ id: 'ses_btw_stale' });
+      await other.importContext({
+        sessionId: 'ses_btw_stale',
+        content: 'updated by another client',
+        source: "session 'other'",
+      });
+      await other.close();
+      otherClosed = true;
+      const handler = vi.fn(async (_summary: unknown) => {});
+      client.setStaleReloadHandler('ses_btw_stale', handler);
+
+      const agentId = await client.startBtw({ sessionId: 'ses_btw_stale' });
+
+      expect(agentId).toMatch(/^agent-\d+$/);
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(handler.mock.calls[0]?.[0]).toMatchObject({ id: 'ses_btw_stale' });
+    } finally {
+      await client.close();
+      if (!otherClosed) await other.close();
+    }
+  });
+
   it('close() awaits the MCP OAuth service shutdown', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
     tempDirs.push(homeDir);
     const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
-    // Activate the OnDemand OAuth service, then gate its shutdown behind a
-    // manual release: close() alone (no manual service.shutdown()) must
-    // trigger and await that shutdown, so a host removing homeDir right after
-    // close() cannot race in-flight token writes.
     client.engineAccessor.get(IMcpOAuthService);
     let releaseShutdown: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => {
@@ -924,10 +1465,6 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
     tempDirs.push(homeDir);
     const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
-    // Nothing touched IMcpOAuthService: close() force-activates the OnDemand
-    // service only to shut it down, and that activate-then-shutdown cycle
-    // must be a clean no-op (the proactive-refresh sweep bows out on the
-    // shutdown flag).
     await expect(client.close()).resolves.toBeUndefined();
   });
 
@@ -936,8 +1473,6 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     tempDirs.push(homeDir);
     const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
     try {
-      // Without this seed the managed vendors go out with the SDK's default
-      // User-Agent and no X-Msh-* — the interactive-v2 path's identity bug.
       const headers = client.engineAccessor.get(IHostRequestHeaders).headers;
       expect(headers['User-Agent']).toBe(`kimi-code-cli/${TEST_IDENTITY.version}`);
       expect(headers['X-Msh-Platform']).toBe('kimi_code_cli');
@@ -998,8 +1533,13 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         expect(typeof feature.title).toBe('string');
         expect(typeof feature.env).toBe('string');
         expect(typeof feature.enabled).toBe('boolean');
-        expect(typeof feature.defaultEnabled).toBe('boolean');
+        expect(typeof feature.active).toBe('boolean');
+        expect(['experimental', 'beta', 'ga']).toContain(feature.stage);
+        expect(['immediate', 'next-session', 'restart']).toContain(feature.effectTiming);
       }
+      const betaState = await harness.getExperimentalBetaState();
+      expect(typeof betaState.enabled).toBe('boolean');
+      expect(betaState.env).toBe('KIMI_CODE_EXPERIMENTAL_FLAG');
     } finally {
       await harness.close();
     }
@@ -1021,8 +1561,6 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       expect(typeof meta.created_at).toBe('string');
       expect(typeof meta.expires_at).toBe('string');
 
-      // Re-export smoke only — helper behavior is pinned by agent-core-v2's
-      // mediaRef tests.
       expect(isDaemonFileUrl(buildDaemonFileUrl(meta.id))).toBe(true);
       await harness.deleteFile(meta.id);
       await expect(harness.deleteFile(meta.id)).rejects.toThrow(/file not found/);
@@ -1036,10 +1574,9 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     tempDirs.push(homeDir);
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
     tempDirs.push(workDir);
-    const titleBaseUrl = 'https://api.example.test/coding/v1';
+    const kimi = createKimiServices({ accessToken: 'test-access-token' });
+    const titleBaseUrl = kimi.baseUrl;
     const titleOAuthRef = resolveKimiCodeOAuthRef({ baseUrl: titleBaseUrl });
-    // Storage names strip the `oauth/` prefix (FileTokenStorage rejects
-    // namespaced keys); the engine resolves the same name when reading.
     await new FileTokenStorage(join(homeDir, 'credentials')).save(
       resolveKimiTokenStorageName({ oauthKey: titleOAuthRef.key }),
       {
@@ -1076,16 +1613,8 @@ key = "${titleOAuthRef.key}"
 `,
       'utf-8',
     );
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (url === 'https://api.example.test/coding/v1/tools') {
-        return new Response(JSON.stringify({ title: 'Generated title' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
+    kimi.title('Generated title');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(kimi.fetch);
     const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
 
     try {
@@ -1129,6 +1658,7 @@ key = "${titleOAuthRef.key}"
           patch: { title: 'Generated title', isCustomTitle: false },
         }),
       ]);
+      kimi.verify();
     } finally {
       await harness.close();
       fetchSpy.mockRestore();
@@ -1140,7 +1670,8 @@ key = "${titleOAuthRef.key}"
     tempDirs.push(homeDir);
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
     tempDirs.push(workDir);
-    const titleBaseUrl = 'https://api.example.test/coding/v1';
+    const kimi = createKimiServices({ accessToken: 'test-access-token' });
+    const titleBaseUrl = kimi.baseUrl;
     const titleOAuthRef = resolveKimiCodeOAuthRef({ baseUrl: titleBaseUrl });
     await new FileTokenStorage(join(homeDir, 'credentials')).save(
       resolveKimiTokenStorageName({ oauthKey: titleOAuthRef.key }),
@@ -1178,22 +1709,9 @@ key = "${titleOAuthRef.key}"
 `,
       'utf-8',
     );
-    let markFetchStarted!: () => void;
-    let resolveFetch!: (response: Response) => void;
-    const fetchStarted = new Promise<void>((resolve) => {
-      markFetchStarted = resolve;
-    });
-    const fetchResponse = new Promise<Response>((resolve) => {
-      resolveFetch = resolve;
-    });
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (url === 'https://api.example.test/coding/v1/tools') {
-        markFetchStarted();
-        return fetchResponse;
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
+    kimi.title('Generated title');
+    const titleRequest = kimi.holdNext('title');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(kimi.fetch);
     const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
 
     try {
@@ -1205,11 +1723,8 @@ key = "${titleOAuthRef.key}"
       });
       await client.closeSession({ sessionId: 'ses_title_race' });
 
-      // The cold session is temporarily resumed for generation; block its
-      // cleanup close inside the will-close hooks so the public resume below
-      // lands while the close is still in flight.
       const titlePromise = client.generateSessionTitle({ id: 'ses_title_race' });
-      await fetchStarted;
+      await titleRequest.reached();
       const sessionManager = client.engineAccessor.get(ISessionManager);
       const tempHandle = sessionManager.get('ses_title_race');
       expect(tempHandle).toBeDefined();
@@ -1227,16 +1742,9 @@ key = "${titleOAuthRef.key}"
         event.waitUntil(closeGate);
       });
 
-      resolveFetch(
-        new Response(JSON.stringify({ title: 'Generated title' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      );
+      titleRequest.release();
       await closeStarted;
 
-      // The resume must queue behind the in-flight close instead of merging
-      // into the handle that is being torn down.
       const order: string[] = [];
       const resumePromise = client.resumeSession({ id: 'ses_title_race' }).then((summary) => {
         order.push('resumed');
@@ -1251,8 +1759,6 @@ key = "${titleOAuthRef.key}"
       expect(summary.id).toBe('ses_title_race');
       expect(order).toEqual(['resumed']);
 
-      // The resumed session is a fresh, fully usable scope — not the handle
-      // the temporary path just tore down.
       await client.renameSession({ id: 'ses_title_race', title: 'Resumed title' });
       await expect
         .poll(
@@ -1262,6 +1768,7 @@ key = "${titleOAuthRef.key}"
           { interval: 50, timeout: 4000 },
         )
         .toBe('Resumed title');
+      kimi.verify();
     } finally {
       await client.close();
       fetchSpy.mockRestore();
@@ -1275,9 +1782,6 @@ key = "${titleOAuthRef.key}"
 
     try {
       const session = await harness.createSession({ id: 'ses_resume_race', workDir });
-      // close() flips `isClosed` synchronously; the engine close settles
-      // asynchronously. The public resume must not hand back the closing
-      // facade — it queues behind the close and materializes a fresh one.
       const closing = session.close();
       const resumed = await harness.resumeSession({ id: 'ses_resume_race' });
       await closing;
@@ -1286,7 +1790,6 @@ key = "${titleOAuthRef.key}"
       expect(session.isClosed).toBe(true);
       expect(resumed.isClosed).toBe(false);
       expect(resumed.getResumeState()).toBeTruthy();
-      // The stale facade's late onClose must not evict the live session.
       expect(harness.getSession('ses_resume_race')).toBe(resumed);
     } finally {
       await harness.close();
@@ -1332,8 +1835,6 @@ key = "${titleOAuthRef.key}"
         harness.resumeSession({ id: 'ses_coalesce' }),
       ]);
 
-      // One engine handle, one facade: a later close on either reference
-      // must not strand a second live facade over the same handle.
       expect(first).toBe(second);
       expect(harness.getSession('ses_coalesce')).toBe(first);
     } finally {
@@ -1355,8 +1856,6 @@ key = "${titleOAuthRef.key}"
         harness.resumeSession({ id: 'ses_no_coalesce', replayTurnLimit: 3 }),
       ]);
 
-      // Different options must not be silently dropped onto the first
-      // caller's facade — each gets its own resume.
       expect(plain).not.toBe(withReplay);
     } finally {
       await harness.close();
@@ -1372,9 +1871,6 @@ key = "${titleOAuthRef.key}"
       const session = await harness.createSession({ id: 'ses_title_kind', workDir });
       await harness.renameSession({ id: session.id, title: '我的标题' });
 
-      // The resumed summary is read off the live metadata document, so it
-      // carries the canonical title state; the list path (index projection)
-      // intentionally does not.
       await session.close();
       const resumed = await harness.resumeSession({ id: session.id });
       expect(resumed.summary?.titleKind).toBe('custom');
@@ -1383,7 +1879,132 @@ key = "${titleOAuthRef.key}"
     }
   });
 
-  it('folds the resumed main agent replay from the persisted wire on cold and live resumes', async () => {
+  it('resumes an occupied session read-only and keeps prompt writes locked', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-resume-occupied-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
+    tempDirs.push(homeDir, workDir);
+    const owner = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+
+    try {
+      await owner.createSession({ id: 'ses_resume_occupied', workDir });
+      await owner.importContext({
+        sessionId: 'ses_resume_occupied',
+        content: 'persisted occupied history',
+        source: "session 'owner'",
+      });
+      await owner.closeSession({ sessionId: 'ses_resume_occupied' });
+      owner.engineAccessor.get(ISessionLockService).hold('ses_resume_occupied');
+
+      const resumed = await harness.resumeSession({ id: 'ses_resume_occupied' });
+      expect(JSON.stringify(resumed.getResumeState()?.agents[MAIN_AGENT_ID]?.replay))
+        .toContain('persisted occupied history');
+      expect(owner.engineAccessor.get(ISessionLockService).held('ses_resume_occupied')).toBe(true);
+      await expect(resumed.prompt('must not write while occupied')).rejects.toMatchObject({
+        code: ErrorCodes.SESSION_OCCUPIED,
+      });
+    } finally {
+      await harness.close();
+      await owner.close();
+    }
+  });
+
+  it('resumes an occupied session with background tasks read-only and reloads task notifications once unlocked', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-resume-occupied-task-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
+    tempDirs.push(homeDir, workDir);
+    await writeFile(
+      join(homeDir, 'config.toml'),
+      `default_model = "acme/main"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://127.0.0.1:9/v1"\n\n[models."acme/main"]\nprovider = "acme"\nmodel = "main-wire"\nmax_context_size = 100000\n`,
+    );
+    const owner = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+    const sessionId = 'ses_resume_occupied_task';
+    const model = createFakeModel();
+    model.route('prompt', () => true).script(say('reloaded and continued'));
+    const fetchStub = vi.spyOn(globalThis, 'fetch').mockImplementation(model.fetch);
+
+    try {
+      await owner.createSession({ id: sessionId, workDir });
+      await owner.importContext({
+        sessionId,
+        content: 'persisted occupied task history',
+        source: "session 'owner'",
+      });
+      const live = getLiveSessionById(owner.engineAccessor, sessionId)!;
+      const wireScope = live.accessor.get(ISessionContext).scope(`agents/${MAIN_AGENT_ID}`);
+      const logs = owner.engineAccessor.get(IAppendLogStore);
+      const baseTask = {
+        kind: 'process',
+        command: 'sleep 60',
+        pid: 4242,
+        exitCode: null,
+        detached: true,
+        startedAt: 1,
+      };
+      logs.append(wireScope, AGENT_WIRE_RECORD_KEY, {
+        type: 'task.started',
+        agentId: MAIN_AGENT_ID,
+        info: { ...baseTask, taskId: 'task-running', description: 'running task', status: 'running', endedAt: null },
+      });
+      logs.append(wireScope, AGENT_WIRE_RECORD_KEY, {
+        type: 'task.started',
+        agentId: MAIN_AGENT_ID,
+        info: { ...baseTask, taskId: 'task-done', description: 'done task', status: 'running', endedAt: null },
+      });
+      logs.append(wireScope, AGENT_WIRE_RECORD_KEY, {
+        type: 'task.terminated',
+        agentId: MAIN_AGENT_ID,
+        info: { ...baseTask, taskId: 'task-done', description: 'done task', status: 'completed', endedAt: 2, exitCode: 0 },
+      });
+      await logs.flush();
+      await owner.closeSession({ sessionId });
+      owner.engineAccessor.get(ISessionLockService).hold(sessionId);
+
+      const resumed = await harness.resumeSession({ id: sessionId });
+      expect(JSON.stringify(resumed.getResumeState()?.agents[MAIN_AGENT_ID]?.replay))
+        .toContain('persisted occupied task history');
+      expect(owner.engineAccessor.get(ISessionLockService).held(sessionId)).toBe(true);
+      await expect(resumed.prompt('must not write while occupied')).rejects.toMatchObject({
+        code: ErrorCodes.SESSION_OCCUPIED,
+      });
+
+      const readTaskMessages = async (): Promise<unknown[]> => {
+        const items: unknown[] = [];
+        for await (const record of logs.read<Record<string, unknown>>(wireScope, AGENT_WIRE_RECORD_KEY)) {
+          if (
+            record['type'] === 'context.append_message' &&
+            ((record['message'] as { origin?: { kind?: string } } | undefined)?.origin?.kind === 'task')
+          ) {
+            items.push(record['message']);
+          }
+        }
+        return items;
+      };
+      expect(await readTaskMessages()).toEqual([]);
+
+      owner.engineAccessor.get(ISessionLockService).release(sessionId);
+      await resumed.prompt('continue after lock release');
+      await vi.waitFor(() => {
+        expect(model.requests()).toHaveLength(1);
+        expect(model.requests()[0]?.state).toBe('finished');
+      });
+      const requestBody = JSON.stringify(model.requests()[0]?.body);
+      expect(requestBody).toContain('task-running');
+      expect(requestBody).toContain('task-done');
+      await vi.waitFor(async () => {
+        expect(await readTaskMessages()).toHaveLength(2);
+      });
+      model.verify();
+    } finally {
+      fetchStub.mockRestore();
+      await model.close();
+      await harness.close();
+      await owner.close();
+    }
+  });
+
+  it('resumes persisted wire state and recovers a legacy session with a missing default model', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-resume-fold-'));
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
     tempDirs.push(homeDir, workDir);
@@ -1405,8 +2026,6 @@ key = "${titleOAuthRef.key}"
       const sessionDir = await findSessionDir(homeDir, 'ses_resume_fold');
       const wirePath = join(sessionDir, 'agents', MAIN_AGENT_ID, 'wire.jsonl');
 
-      // Cold resume with a turn window: the summary serves exactly the fold
-      // of the persisted wire, trimmed to the last user turn.
       const limited = await client.resumeSession({ id: 'ses_resume_fold', replayTurnLimit: 1 });
       const expectedLimited = await foldAgentWireReplay(wirePath, 1);
       const limitedMain = limited.agents[MAIN_AGENT_ID];
@@ -1421,12 +2040,10 @@ key = "${titleOAuthRef.key}"
       ).toEqual([expect.objectContaining({ role: 'user', toolCalls: [] })]);
       expect(Object.keys(limited.agents)).toEqual([MAIN_AGENT_ID]);
 
-      // A live re-resume serves the same fold off the live scope.
       const live = await client.resumeSession({ id: 'ses_resume_fold', replayTurnLimit: 1 });
       expect(live.agents[MAIN_AGENT_ID]?.replay).toEqual(expectedLimited.replay);
       await client.closeSession({ sessionId: 'ses_resume_fold' });
 
-      // Without a window the whole journal folds in.
       const full = await client.resumeSession({ id: 'ses_resume_fold' });
       const expectedFull = await foldAgentWireReplay(wirePath);
       expect(full.agents[MAIN_AGENT_ID]?.replay).toEqual(expectedFull.replay);
@@ -1439,6 +2056,147 @@ key = "${titleOAuthRef.key}"
         expect.objectContaining({ role: 'user', toolCalls: [] }),
         expect.objectContaining({ role: 'user', toolCalls: [] }),
       ]);
+      await client.closeSession({ sessionId: 'ses_resume_fold' });
+
+      await client.setConfig({
+        providers: {
+          acme: { type: 'openai', baseUrl: 'https://acme.example.test/v1' },
+        },
+        models: {
+          'acme/old': { provider: 'acme', model: 'old-wire', maxContextSize: 100_000 },
+          'acme/new': { provider: 'acme', model: 'new-wire', maxContextSize: 100_000 },
+        },
+        defaultModel: 'acme/old',
+      });
+      await client.createSession({ id: 'ses_resume_missing_default', workDir, model: 'acme/old' });
+      await client.closeSession({ sessionId: 'ses_resume_missing_default' });
+      const legacyDir = await findSessionDir(homeDir, 'ses_resume_missing_default');
+      const legacyWirePath = join(legacyDir, 'agents', MAIN_AGENT_ID, 'wire.jsonl');
+      const legacyRecords = (await readFile(legacyWirePath, 'utf-8'))
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      for (const record of legacyRecords) delete record['profileName'];
+      await writeFile(legacyWirePath, `${legacyRecords.map((record) => JSON.stringify(record)).join('\n')}\n`);
+      await writeFile(
+        join(homeDir, 'config.toml'),
+        `default_model = "acme/old"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://acme.example.test/v1"\n\n[models."acme/new"]\nprovider = "acme"\nmodel = "new-wire"\nmax_context_size = 100000\n`,
+      );
+      await client.getConfig({ reload: true });
+
+      const legacy = await client.resumeSession({ id: 'ses_resume_missing_default' });
+      expect(legacy.agents[MAIN_AGENT_ID]?.config.modelAlias).toBe('acme/old');
+      expect(legacy.warning).toContain('acme/old');
+      expect(legacy.warning).toContain('/model');
+      await client.setModel({ sessionId: 'ses_resume_missing_default', model: 'acme/new' });
+      await expect(client.getStatus({ sessionId: 'ses_resume_missing_default' })).resolves.toMatchObject({
+        model: 'acme/new',
+      });
+      const model = createFakeModel();
+      model.route('prompt', () => true).script(say('ok'));
+      const fetchStub = vi.spyOn(globalThis, 'fetch').mockImplementation(model.fetch);
+      try {
+        await client.prompt({ sessionId: 'ses_resume_missing_default', input: [{ type: 'text', text: 'hello' }] });
+        await vi.waitFor(() => {
+          expect(model.requests().map((request) => (request.body as { model?: string }).model)).toEqual([
+            'new-wire',
+          ]);
+          expect(model.requests()[0]?.state).toBe('finished');
+        });
+        model.verify();
+      } finally {
+        fetchStub.mockRestore();
+        await model.close();
+      }
+      await expect(client.createSession({
+        id: 'ses_resume_invalid_explicit',
+        workDir,
+        model: 'acme/missing',
+      })).rejects.toMatchObject({ code: ErrorCodes.CONFIG_INVALID });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('resumes a session whose saved model was removed and lets the caller switch models', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-resume-removed-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
+    tempDirs.push(homeDir, workDir);
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+
+    try {
+      await client.setConfig({
+        providers: {
+          acme: { type: 'openai', baseUrl: 'https://acme.example.test/v1' },
+        },
+        models: {
+          'acme/old': { provider: 'acme', model: 'old-wire', maxContextSize: 100_000 },
+          'acme/new': { provider: 'acme', model: 'new-wire', maxContextSize: 200_000 },
+        },
+        defaultModel: 'acme/old',
+      });
+      await client.createSession({ id: 'ses_resume_removed_model', workDir, model: 'acme/old' });
+      await client.importContext({
+        sessionId: 'ses_resume_removed_model',
+        content: 'history from removed model',
+        source: "session 'source-a'",
+      });
+      await client.closeSession({ sessionId: 'ses_resume_removed_model' });
+      await writeFile(
+        join(homeDir, 'config.toml'),
+        `default_model = "acme/new"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://acme.example.test/v1"\n\n[models."acme/new"]\nprovider = "acme"\nmodel = "new-wire"\nmax_context_size = 200000\n`,
+      );
+      await client.getConfig({ reload: true });
+
+      const events: Event[] = [];
+      const unsubscribe = client.onEvent((event) => {
+        events.push(event);
+      });
+      const summary = await client.resumeSession({ id: 'ses_resume_removed_model' });
+
+      expect(summary.agents[MAIN_AGENT_ID]?.config.modelAlias).toBe('acme/old');
+      expect(summary.warning).toBe(
+        'Session model "acme/old" is not configured in config.toml. Use /model to select an available model.',
+      );
+      await expect(client.getStatus({ sessionId: 'ses_resume_removed_model' })).resolves.toMatchObject({
+        model: 'acme/old',
+        maxContextTokens: 200_000,
+      });
+      await expect(
+        client.setPermission({ sessionId: 'ses_resume_removed_model', mode: 'yolo' }),
+      ).resolves.toBeUndefined();
+      await expect(
+        client.setPlanMode({ sessionId: 'ses_resume_removed_model', enabled: true }),
+      ).resolves.toBeUndefined();
+      await vi.waitFor(() => {
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: 'agent.status.updated',
+            model: 'acme/old',
+            maxContextTokens: 200_000,
+          }),
+        );
+      });
+      unsubscribe();
+
+      const session = new Session({
+        id: summary.id,
+        workDir: summary.workDir,
+        summary,
+        rpc: client,
+      });
+      expect(session.getResumeState()?.warning).toBe(summary.warning);
+      await expect(session.setModel('acme/missing')).rejects.toMatchObject({
+        code: ErrorCodes.CONFIG_INVALID,
+      });
+      expect(session.getResumeState()?.warning).toBe(summary.warning);
+
+      await session.setModel('acme/new');
+      expect(session.getResumeState()?.warning).toBeUndefined();
+      await expect(client.getStatus({ sessionId: 'ses_resume_removed_model' })).resolves.toMatchObject({
+        model: 'acme/new',
+        maxContextTokens: 200_000,
+      });
     } finally {
       await client.close();
     }
@@ -1463,19 +2221,55 @@ key = "${titleOAuthRef.key}"
         source: "session 'source-a'",
       });
       await client.closeSession({ sessionId: 'ses_resume_fail' });
-      // Malform the wire's metadata record: the engine's cold restore throws,
-      // while the index entry (and thus the overlapped fold's wire path)
-      // stays intact.
       const sessionDir = await findSessionDir(homeDir, 'ses_resume_fail');
+      const mainWirePath = join(sessionDir, 'agents', MAIN_AGENT_ID, 'wire.jsonl');
       await writeFile(
-        join(sessionDir, 'agents', MAIN_AGENT_ID, 'wire.jsonl'),
-        '{"type":"metadata"}\n',
+        mainWirePath,
+        '{"type":"metadata","protocol_version":"9.9","created_at":1,"min_protocol_version":"9.9"}\n',
         'utf-8',
       );
-      await expect(client.resumeSession({ id: 'ses_resume_fail' })).rejects.toThrow(
-        'Agent wire metadata is malformed',
+      const mainFailure = await client.resumeSession({ id: 'ses_resume_fail' }).catch((error: unknown) => error);
+      expect(isKimiError(mainFailure)).toBe(true);
+      expect(mainFailure).toMatchObject({ code: ErrorCodes.WIRE_VERSION_TOO_LOW });
+      expect(toKimiErrorPayload(mainFailure)).toMatchObject({
+        code: ErrorCodes.WIRE_VERSION_TOO_LOW,
+        message: expect.stringContaining('Upgrade Kimi Code'),
+      });
+      await expect(client.reloadSession({ sessionId: 'ses_resume_fail' })).rejects.toMatchObject({
+        code: ErrorCodes.WIRE_VERSION_TOO_LOW,
+      });
+      await expect(
+        client.renameSession({ id: 'ses_resume_fail', title: 'incompatible' }),
+      ).rejects.toMatchObject({ code: ErrorCodes.WIRE_VERSION_TOO_LOW });
+
+      await writeFile(
+        mainWirePath,
+        '{"type":"metadata","protocol_version":"1.5","created_at":1,"min_protocol_version":"1.5"}\n',
+        'utf-8',
       );
-      // The abandoned fold promise must settle quietly.
+      const subagentDir = join(sessionDir, 'agents', 'sub-incompatible');
+      await mkdir(subagentDir, { recursive: true });
+      await writeFile(
+        join(subagentDir, 'wire.jsonl'),
+        '{"type":"metadata","protocol_version":"9.9","created_at":1,"min_protocol_version":"9.9"}\n',
+        'utf-8',
+      );
+      await expect(
+        client.resumeSession({ id: 'ses_resume_fail', includeSubagents: true }),
+      ).rejects.toMatchObject({ code: ErrorCodes.WIRE_VERSION_TOO_LOW });
+      await expect(client.getStatus({ sessionId: 'ses_resume_fail' })).rejects.toMatchObject({
+        code: ErrorCodes.SESSION_NOT_FOUND,
+      });
+      const [successful, failed] = await Promise.allSettled([
+        client.resumeSession({ id: 'ses_resume_fail' }),
+        client.resumeSession({ id: 'ses_resume_fail', includeSubagents: true }),
+      ]);
+      expect(successful.status).toBe('fulfilled');
+      expect(failed.status).toBe('rejected');
+      expect(failed).toMatchObject({
+        reason: { code: ErrorCodes.WIRE_VERSION_TOO_LOW },
+      });
+      await expect(client.getStatus({ sessionId: 'ses_resume_fail' })).resolves.toBeDefined();
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(unhandled).toEqual([]);
     } finally {
@@ -1518,10 +2312,10 @@ key = "${titleOAuthRef.key}"
         `[workspace]\nadditional_dir = [${JSON.stringify(extraDir)}]\n`,
       );
       const client = harness['rpc'] as SDKRpcClientV2;
-      const manager = client.engineAccessor.get(IWorkspaceInstanceManager);
+      const manager = client.engineAccessor.get(IProjectInstanceManager);
       const acquireSpy = vi.spyOn(manager, 'acquire');
       try {
-        await expect(harness.getWorkspaceAdditionalDirs(workDir)).resolves.toEqual([extraDir]);
+        await expect(harness.getWorkspaceAdditionalDirs(workDir)).resolves.toEqual([slashPathOf(extraDir)]);
         expect(harness.sessions.size).toBe(0);
         expect(acquireSpy).toHaveBeenCalledTimes(1);
         const lease = await acquireSpy.mock.results[0]!.value;
@@ -1531,18 +2325,62 @@ key = "${titleOAuthRef.key}"
       }
     });
 
-    it('loads registry directories without a session', async () => {
+    it('loads the implicit project registry directories without a session and skips managed projects', async () => {
       const { harness } = await makeHarness();
       const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
       const extraDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
-      tempDirs.push(workDir, extraDir);
+      const managedDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-managed-'));
+      tempDirs.push(workDir, extraDir, managedDir);
       const client = harness['rpc'] as SDKRpcClientV2;
-      const workspaces = client.engineAccessor.get(IWorkspaceService);
+      const workspaces = client.engineAccessor.get(IProjectService);
       try {
         await expect(harness.getWorkspaceAdditionalDirs(workDir)).resolves.toEqual([]);
-        await workspaces.create({ root: workDir, additionalDirs: [extraDir] });
-        await expect(harness.getWorkspaceAdditionalDirs(workDir)).resolves.toEqual([extraDir]);
+        await workspaces.create({ root: workDir, additionalDirs: [managedDir] });
+        await expect(harness.getWorkspaceAdditionalDirs(workDir)).resolves.toEqual([]);
+        const project = await workspaces.resolveImplicit(workDir);
+        await workspaces.update(project.id, { additionalDirs: [extraDir] });
+        await expect(harness.getWorkspaceAdditionalDirs(workDir)).resolves.toEqual([slashPathOf(extraDir)]);
         expect(harness.sessions.size).toBe(0);
+      } finally {
+        await harness.close();
+      }
+    });
+
+    it('answers for a directory that does not exist, without registering it, while the other directory queries reject it', async () => {
+      const { harness } = await makeHarness();
+      const home = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-missing-'));
+      tempDirs.push(home);
+      const missing = join(home, 'missing');
+      const workspaces = (harness['rpc'] as SDKRpcClientV2).engineAccessor.get(IProjectService);
+      try {
+        await expect(harness.getWorkspaceAdditionalDirs(missing)).resolves.toEqual([]);
+        for (const query of [
+          () => harness.listWorkspaceSkills(missing),
+          () => harness.suggestFiles(missing, { query: 'a' }),
+          () => harness.listWorkspaceMcpServers(missing),
+          () => harness.getWorkspaceTrustInfo(missing),
+          () => harness.trustWorkspace(missing),
+        ]) {
+          await expect(query()).rejects.toMatchObject({ code: ErrorCodes.FS_PATH_NOT_FOUND });
+        }
+        expect(await workspaces.list()).toEqual([]);
+      } finally {
+        await harness.close();
+      }
+    });
+
+    it('keeps answering with the registered directories of a project whose directory was deleted', async () => {
+      const { harness } = await makeHarness();
+      const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
+      const extraDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
+      tempDirs.push(extraDir);
+      const workspaces = (harness['rpc'] as SDKRpcClientV2).engineAccessor.get(IProjectService);
+      try {
+        const project = await workspaces.resolveImplicit(workDir);
+        await workspaces.update(project.id, { additionalDirs: [extraDir] });
+        await rm(workDir, { recursive: true });
+
+        await expect(harness.getWorkspaceAdditionalDirs(workDir)).resolves.toEqual([slashPathOf(extraDir)]);
       } finally {
         await harness.close();
       }
@@ -1554,9 +2392,10 @@ key = "${titleOAuthRef.key}"
       const extraDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
       tempDirs.push(workDir, extraDir);
       const client = harness['rpc'] as SDKRpcClientV2;
-      const manager = client.engineAccessor.get(IWorkspaceInstanceManager);
-      const lease = await manager.acquire({ root: workDir });
-      const dirs = lease.instance.program.dirs;
+      const manager = client.engineAccessor.get(IProjectInstanceManager);
+      const lease = await manager.acquire({ cwd: workDir });
+      const { program } = lease.instance;
+      const dirs = program.dirs;
       let releaseReady!: () => void;
       const readyGate = new Promise<void>((resolve) => {
         releaseReady = resolve;
@@ -1573,7 +2412,11 @@ key = "${titleOAuthRef.key}"
           get: () => (ready ? [extraDir] : []),
         },
       });
-      const dirsSpy = vi.spyOn(lease.instance.program, 'dirs', 'get').mockReturnValue(gatedDirs);
+      const acquireWorkdir = program.acquireWorkdir.bind(program);
+      const dirsSpy = vi.spyOn(program, 'acquireWorkdir').mockImplementation(async (...args) => ({
+        ...(await acquireWorkdir(...args)),
+        dirs: gatedDirs,
+      }));
       try {
         let settled = false;
         const pending = harness.getWorkspaceAdditionalDirs(workDir);
@@ -1609,13 +2452,25 @@ key = "${titleOAuthRef.key}"
     await writeFile(join(workDir, 'src', 'app.ts'), 'app');
     await writeFile(join(workDir, 'src', 'index.ts'), 'index');
     await writeFile(join(workDir, 'README.md'), 'readme');
+    await writeFile(join(workDir, '.gitignore'), 'ignored-app.ts\n');
+    await writeFile(join(workDir, 'ignored-app.ts'), 'ignored');
     try {
       const matched = await harness.suggestFiles(workDir, { query: 'app', limit: 20 });
       expect(matched?.items).toContainEqual(
         expect.objectContaining({ kind: 'file', path: 'src/app.ts', name: 'app.ts' }),
       );
+      expect(matched?.items.some((item) => item.path === 'ignored-app.ts')).toBe(false);
       const appItem = matched?.items.find((item) => item.name === 'app.ts');
       expect(appItem?.matchPositions.length).toBeGreaterThan(0);
+
+      const withIgnored = await harness.suggestFiles(workDir, {
+        query: 'app',
+        limit: 20,
+        followGitignore: false,
+      });
+      const paths = withIgnored?.items.map((item) => item.path) ?? [];
+      expect(paths).toContain('ignored-app.ts');
+      expect(paths.indexOf('src/app.ts')).toBeLessThan(paths.indexOf('ignored-app.ts'));
 
       const topLevel = await harness.suggestFiles(workDir, { query: '', limit: 20 });
       expect(topLevel?.items).toContainEqual(expect.objectContaining({ kind: 'directory', name: 'src' }));
@@ -1719,8 +2574,6 @@ key = "${titleOAuthRef.key}"
       expect(byName.has('demo-user-skill')).toBe(false);
       expect(byName.has('demo-project-skill')).toBe(false);
 
-      // The session skill catalog (the Skill tool's listing) goes through the
-      // seeded engine environment options, so it sees the same explicit source.
       const session = await harness.createSession({ workDir });
       const sessionNames = new Set((await session.listSkills()).map((skill) => skill.name));
       expect(sessionNames.has('demo-explicit-skill')).toBe(true);
@@ -1740,6 +2593,56 @@ key = "${titleOAuthRef.key}"
       expect(await rpc.listPlugins()).toEqual([]);
       expect(await rpc.reloadPlugins()).toEqual({ added: [], removed: [], errors: [] });
       await expect(rpc.getPluginInfo('missing-plugin')).rejects.toThrow();
+    } finally {
+      await rpc.close();
+    }
+  });
+
+  it('returns origin and installedAt from a custom plugin install', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
+    const source = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-plugin-'));
+    tempDirs.push(homeDir, source);
+    await writeFile(
+      join(source, 'kimi.plugin.json'),
+      JSON.stringify({ name: 'demo', version: '1.0.0' }),
+    );
+    const rpc = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    try {
+      const installed = await rpc.installPlugin({ source });
+      expect(installed).toMatchObject({
+        id: 'demo',
+        origin: 'custom',
+        installedAt: expect.any(String),
+      });
+      expect(installed.catalogId).toBeUndefined();
+      expect(await rpc.listPlugins()).toEqual([
+        expect.objectContaining({
+          id: 'demo',
+          origin: 'custom',
+          installedAt: installed.installedAt,
+        }),
+      ]);
+    } finally {
+      await rpc.close();
+    }
+  });
+
+  it('shows plugin hooks on every event the engine accepts', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
+    const source = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-plugin-'));
+    tempDirs.push(homeDir, source);
+    const hooks = [
+      { event: 'PreToolUse', command: 'echo pre' },
+      { event: 'TurnStarted', command: 'echo turn' },
+    ];
+    await writeFile(
+      join(source, 'kimi.plugin.json'),
+      JSON.stringify({ name: 'demo', version: '1.0.0', hooks }),
+    );
+    const rpc = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    try {
+      await rpc.installPlugin({ source });
+      expect((await rpc.getPluginInfo('demo')).manifest?.hooks).toEqual(hooks);
     } finally {
       await rpc.close();
     }
@@ -1767,8 +2670,6 @@ key = "${titleOAuthRef.key}"
       expect(next.models?.['a/m1']).toBeDefined();
       expect(next.defaultModel).toBeUndefined();
       expect(next.defaultProvider).toBeUndefined();
-      // A fresh read from disk sees the same state — the cascade landed as a
-      // single atomic write, never a halfway-removed intermediate.
       const reread = await harness.getConfig({ reload: true });
       expect(reread.providers['b']).toBeUndefined();
       expect(reread.models?.['b/m1']).toBeUndefined();
@@ -1797,17 +2698,12 @@ key = "${titleOAuthRef.key}"
         },
       });
 
-      // Pool entries naming a removed model alias are kept as written; an
-      // unresolvable entry fails pool validation on the next session create.
       const kept = await harness.removeProvider('b');
       expect(kept.secondaryModel).toEqual({
         defaultModel: 'a/m1',
         models: { 'a/m1': 'fast', 'b/m1': 'smart' },
       });
 
-      // Even a dangling default leaves the whole section in place on disk.
-      // (`setConfig` merges per domain, so the pool table is still the one
-      // written above; the default now points at the provider being removed.)
       await harness.setConfig({
         secondaryModel: { defaultModel: 'a/m1' },
       });
@@ -1963,6 +2859,46 @@ key = "${titleOAuthRef.key}"
     }
   });
 
+  it('persists permission.dangerousCommandGuard from setConfig across a restart', async () => {
+    const { harness, homeDir } = await makeHarness();
+    try {
+      await harness.setConfig({ permission: { dangerousCommandGuard: false } });
+
+      const toml = await readFile(join(homeDir, 'config.toml'), 'utf-8');
+      expect(toml).toContain('dangerous_command_guard = false');
+    } finally {
+      await harness.close();
+    }
+
+    const restarted = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+    try {
+      const config = await restarted.getConfig();
+      expect(config.permission?.dangerousCommandGuard).toBe(false);
+    } finally {
+      await restarted.close();
+    }
+  });
+
+  it('persists loopControl.maxAttemptsPerStep from setConfig across a restart', async () => {
+    const { harness, homeDir } = await makeHarness();
+    try {
+      await harness.setConfig({ loopControl: { maxAttemptsPerStep: 3 } });
+
+      const toml = await readFile(join(homeDir, 'config.toml'), 'utf-8');
+      expect(toml).toContain('max_attempts_per_step = 3');
+    } finally {
+      await harness.close();
+    }
+
+    const restarted = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+    try {
+      const config = await restarted.getConfig();
+      expect(config.loopControl?.maxAttemptsPerStep).toBe(3);
+    } finally {
+      await restarted.close();
+    }
+  });
+
   it('round-trips disableFeedbackSurvey to the disable_feedback_survey config.toml field', async () => {
     const { harness, homeDir } = await makeHarness();
     try {
@@ -1989,6 +2925,34 @@ key = "${titleOAuthRef.key}"
       unsubscribe();
       await harness.setConfig({ disableFeedbackSurvey: false });
       expect(changes).toEqual([true]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('reports config warnings through onConfigDiagnosticsChanged when config.toml breaks and is fixed', async () => {
+    const { harness, homeDir } = await makeHarness();
+    try {
+      await harness.getConfig();
+      const changes: string[][] = [];
+      const unsubscribe = harness.onConfigDiagnosticsChanged((diagnostics) => {
+        changes.push([...diagnostics.warnings]);
+      });
+
+      await writeFile(join(homeDir, 'config.toml'), '[permission]\nrules = "deny everything"\n');
+      await harness.getConfig({ reload: true });
+      await harness.getConfig({ reload: true });
+      await writeFile(join(homeDir, 'config.toml'), '');
+      await harness.getConfig({ reload: true });
+
+      await vi.waitFor(() => expect(changes).toHaveLength(2));
+      unsubscribe();
+      expect(changes).toEqual([
+        [
+          'Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string',
+        ],
+        [],
+      ]);
     } finally {
       await harness.close();
     }
@@ -2041,7 +3005,7 @@ key = "${titleOAuthRef.key}"
           },
           models: { stub: { provider: 'stub', model: 'stub', maxContextSize: 32000 } },
           defaultModel: 'stub',
-          experimental: { notify_user: enabled },
+          experimental: { cli: { notify_user: enabled } },
         });
         await client.createSession({ id: 'ses_notify', workDir });
         const session = getLiveSessionById(client.engineAccessor, 'ses_notify')!;
@@ -2064,7 +3028,7 @@ key = "${titleOAuthRef.key}"
               .find((tool) => tool.name === 'Agent');
             expect(delegation?.description.includes('NotifyUser')).toBe(enabled && panel);
           }
-          const prompt = agent.accessor.get(IAgentProfileService).getSystemPrompt();
+          const prompt = agent.accessor.get(IAgentLoopService).getSystemPrompt();
           expect(prompt.includes('When `NotifyUser` is available')).toBe(enabled && panel);
           if (offered) {
             expect(
@@ -2075,17 +3039,17 @@ key = "${titleOAuthRef.key}"
           }
         }
         const main = lifecycle.handleOf('main')!;
-        const originalPrompt = main.accessor.get(IAgentProfileService).getSystemPrompt();
+        const originalPrompt = main.accessor.get(IAgentLoopService).getSystemPrompt();
         const fork = await lifecycle.fork(lifecycle.get('main')!, { agentId: 'fork-worker' });
         expect(
-          lifecycle.handleOf(fork.agentId)!.accessor.get(IAgentProfileService).getSystemPrompt(),
+          lifecycle.handleOf(fork.agentId)!.accessor.get(IAgentLoopService).getSystemPrompt(),
         ).toBe(originalPrompt);
         const originalTools = structuredClone(main.accessor.get(IAgentToolRegistryService).list());
         for (const [index, nextEnabled] of [!enabled, enabled, !enabled].entries()) {
-          await client.setConfig({ experimental: { notify_user: nextEnabled } });
+          await client.setConfig({ experimental: { cli: { notify_user: nextEnabled } } });
           let current = getLiveSessionById(client.engineAccessor, 'ses_notify')!;
           let currentMain = current.accessor.get(IAgentLifecycleService).handleOf('main')!;
-          expect(currentMain.accessor.get(IAgentProfileService).getSystemPrompt()).toBe(
+          expect(currentMain.accessor.get(IAgentLoopService).getSystemPrompt()).toBe(
             originalPrompt,
           );
           expect(currentMain.accessor.get(IAgentToolRegistryService).list()).toEqual(originalTools);
@@ -2118,7 +3082,7 @@ key = "${titleOAuthRef.key}"
           ).toBe(enabled && panel);
           expect(
             child.accessor
-              .get(IAgentProfileService)
+              .get(IAgentLoopService)
               .getSystemPrompt()
               .includes('When `NotifyUser` is available'),
           ).toBe(enabled && panel);
@@ -2126,12 +3090,12 @@ key = "${titleOAuthRef.key}"
           current = getLiveSessionById(client.engineAccessor, 'ses_notify')!;
           currentMain = current.accessor.get(IAgentLifecycleService).handleOf('main')!;
           expect(currentMain.accessor.get(IAgentToolRegistryService).list()).toEqual(originalTools);
-          expect(currentMain.accessor.get(IAgentProfileService).getSystemPrompt()).toBe(
+          expect(currentMain.accessor.get(IAgentLoopService).getSystemPrompt()).toBe(
             originalPrompt,
           );
         }
         await client.createSession({ id: 'ses_notify_fresh', workDir });
-        await client.setConfig({ experimental: { notify_user: enabled } });
+        await client.setConfig({ experimental: { cli: { notify_user: enabled } } });
         await client.getStatus({ sessionId: 'ses_notify_fresh' });
         const fresh = getLiveSessionById(client.engineAccessor, 'ses_notify_fresh')!
           .accessor.get(IAgentLifecycleService)
@@ -2144,19 +3108,19 @@ key = "${titleOAuthRef.key}"
         ).toBe(!enabled && panel);
         expect(
           fresh.accessor
-            .get(IAgentProfileService)
+            .get(IAgentLoopService)
             .getSystemPrompt()
             .includes('When `NotifyUser` is available'),
         ).toBe(!enabled && panel);
         if (enabled || !panel) {
-          expect(fresh.accessor.get(IAgentProfileService).getSystemPrompt()).not.toContain(
+          expect(fresh.accessor.get(IAgentLoopService).getSystemPrompt()).not.toContain(
             'NotifyUser',
           );
           expect(
             JSON.stringify(fresh.accessor.get(IAgentToolRegistryService).list()),
           ).not.toContain('NotifyUser');
         }
-        await client.setConfig({ experimental: { notify_user: !enabled } });
+        await client.setConfig({ experimental: { cli: { notify_user: !enabled } } });
         const legacy = getLiveSessionById(client.engineAccessor, 'ses_notify')!;
         await legacy.accessor
           .get(IAtomicDocumentStore)
@@ -2165,7 +3129,7 @@ key = "${titleOAuthRef.key}"
         const migrated = getLiveSessionById(client.engineAccessor, 'ses_notify')!
           .accessor.get(IAgentLifecycleService)
           .handleOf('main')!;
-        expect(migrated.accessor.get(IAgentProfileService).getSystemPrompt()).toBe(originalPrompt);
+        expect(migrated.accessor.get(IAgentLoopService).getSystemPrompt()).toBe(originalPrompt);
         expect(migrated.accessor.get(IAgentToolRegistryService).list()).toEqual(originalTools);
       } finally {
         await client.close();
@@ -2174,6 +3138,73 @@ key = "${titleOAuthRef.key}"
     },
     30_000,
   );
+
+  it('isolates [experimental.cli] notify_user and [experimental.desktop] notify_user in shared config.toml', async () => {
+    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '1');
+    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_NOTIFY_USER', '');
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-notify-cli-home-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-notify-cli-work-'));
+    tempDirs.push(homeDir, workDir);
+    const cliClient = new SDKRpcClientV2({
+      homeDir,
+      identity: TEST_IDENTITY,
+      uiCapabilities: ['update_panel'],
+    });
+    try {
+      await cliClient.setConfig({
+        providers: {
+          stub: {
+            type: 'openai',
+            baseUrl: 'https://model.example.test/v1',
+            apiKey: 'YOUR_API_KEY',
+          },
+        },
+        models: { stub: { provider: 'stub', model: 'stub', maxContextSize: 32000 } },
+        defaultModel: 'stub',
+        experimental: { cli: { notify_user: true }, desktop: { notify_user: false } },
+      });
+      await cliClient.createSession({ id: 'ses_notify_cli', workDir });
+      const lifecycle = getLiveSessionById(cliClient.engineAccessor, 'ses_notify_cli')!.accessor.get(
+        IAgentLifecycleService,
+      );
+      await lifecycle.create({ agentId: 'main', binding: { profile: 'agent', model: 'stub' } });
+      const main = lifecycle.handleOf('main')!;
+      await main.accessor.get(IAgentToolActivationService).activate();
+      expect(
+        main.accessor
+          .get(IAgentToolRegistryService)
+          .list()
+          .some((tool) => tool.name === 'NotifyUser'),
+      ).toBe(true);
+    } finally {
+      await cliClient.close();
+    }
+
+    const desktopClient = new SDKRpcClientV2({
+      homeDir,
+      identity: { ...TEST_IDENTITY, platform: 'kimi_code_desktop' },
+      uiCapabilities: ['update_panel'],
+    });
+    try {
+      await desktopClient.createSession({ id: 'ses_notify_desktop_off', workDir });
+      const lifecycle = getLiveSessionById(
+        desktopClient.engineAccessor,
+        'ses_notify_desktop_off',
+      )!.accessor.get(IAgentLifecycleService);
+      await lifecycle.create({ agentId: 'main', binding: { profile: 'agent', model: 'stub' } });
+      const main = lifecycle.handleOf('main')!;
+      await main.accessor.get(IAgentToolActivationService).activate();
+      expect(
+        main.accessor
+          .get(IAgentToolRegistryService)
+          .list()
+          .some((tool) => tool.name === 'NotifyUser'),
+      ).toBe(false);
+    } finally {
+      await desktopClient.close();
+      vi.unstubAllEnvs();
+    }
+  });
 
   it('reloads workspace dirs without duplicating agent reminders', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
@@ -2199,7 +3230,7 @@ key = "${titleOAuthRef.key}"
       const before = getLiveSessionById(client.engineAccessor, 'ses_dirs_reload')!;
       const workspaceId = before.accessor.get(ISessionContext).workspaceId;
       const currentProgram = () => {
-        const current = client.engineAccessor.get(IWorkspaceInstanceManager).get(workspaceId);
+        const current = client.engineAccessor.get(IProjectInstanceManager).get(workspaceId);
         if (current === undefined) throw new Error('expected the current workspace program');
         return current.program;
       };
@@ -2208,19 +3239,21 @@ key = "${titleOAuthRef.key}"
       const projects = JSON.parse(await readFile(projectsPath, 'utf8')) as {
         projects: Record<string, { root: string; additional_dirs?: string[] }>;
       };
-      const project = Object.values(projects.projects).find((entry) => entry.root === workDir);
+      const project = Object.values(projects.projects).find((entry) => entry.root === slashPathOf(workDir));
       if (project === undefined) throw new Error('expected the session project');
       project.additional_dirs = [extraDir];
       await writeFile(projectsPath, JSON.stringify(projects), 'utf8');
 
       await client.reloadSession({ sessionId: 'ses_dirs_reload' });
       expect(reloadDirs).toHaveBeenCalledTimes(1);
-      const context = () =>
-        getLiveSessionById(client.engineAccessor, 'ses_dirs_reload')!
+      const context = () => {
+        const loop = getLiveSessionById(client.engineAccessor, 'ses_dirs_reload')!
           .accessor.get(IAgentLifecycleService)
           .handleOf('main')!
-          .accessor.get(IAgentContextMemoryService)
-          .get();
+          .accessor.get(IAgentLoopService);
+        loop.flushReminders();
+        return loop.history();
+      };
       const dirsReminders = () =>
         context().filter(
           (message) =>
@@ -2228,7 +3261,7 @@ key = "${titleOAuthRef.key}"
             message.origin.variant === 'workspace_dirs_change',
         );
       expect(dirsReminders()).toHaveLength(1);
-      expect(JSON.stringify(dirsReminders()[0])).toContain(`Added directories: ${extraDir}.`);
+      expect(JSON.stringify(dirsReminders()[0])).toContain(`Added directories: ${slashPathOf(extraDir)}.`);
 
       const secondReloadDirs = vi.spyOn(currentProgram().dirs, 'reload');
       await client.reloadSession({ sessionId: 'ses_dirs_reload' });
@@ -2240,23 +3273,23 @@ key = "${titleOAuthRef.key}"
         projects: Record<string, { root: string; additional_dirs?: string[] }>;
       };
       const latestProject = Object.values(latestProjects.projects).find(
-        (entry) => entry.root === workDir,
+        (entry) => entry.root === slashPathOf(workDir),
       );
       if (latestProject === undefined) throw new Error('expected the latest session project');
       latestProject.additional_dirs = [extraDir, failureDir];
       await writeFile(projectsPath, JSON.stringify(latestProjects), 'utf8');
       const failureReloadDirs = vi.spyOn(currentProgram().dirs, 'reload');
-      vi.spyOn(currentProgram().instructions, 'reload').mockRejectedValueOnce(
-        new Error('instructions reload failed'),
-      );
+      const instructionsReload = vi.spyOn(currentProgram().instructions, 'reload');
+      instructionsReload.mockRejectedValue(new Error('instructions reload failed'));
       await expect(client.reloadSession({ sessionId: 'ses_dirs_reload' })).rejects.toThrow(
         'instructions reload failed',
       );
+      instructionsReload.mockRestore();
       expect(getLiveSessionById(client.engineAccessor, 'ses_dirs_reload')).toBe(beforeFailure);
       expect(failureReloadDirs).toHaveBeenCalledTimes(1);
       expect(dirsReminders()).toHaveLength(2);
       expect(JSON.stringify(dirsReminders().at(-1))).toContain(
-        `Added directories: ${failureDir}.`,
+        `Added directories: ${slashPathOf(failureDir)}.`,
       );
 
       await client.reloadSession({ sessionId: 'ses_dirs_reload' });
@@ -2265,6 +3298,50 @@ key = "${titleOAuthRef.key}"
       await client.close();
     }
   }, 15_000);
+
+  it('reloads the session of one checkout while the local.toml of another checkout of the project is broken', async () => {
+    const { harness } = await makeHarness();
+    const { main, worktree } = await gitWorktreeLayout();
+    try {
+      const sessions = new Map<string, string>();
+      for (const dir of [main, worktree]) sessions.set(dir, (await harness.createSession({ workDir: dir })).id);
+
+      for (const [broken, intact] of [[worktree, main], [main, worktree]] as const) {
+        const localToml = join(broken, '.kimi-code', 'local.toml');
+        await mkdir(dirname(localToml));
+        await writeFile(localToml, '[workspace\n', 'utf-8');
+
+        expect((await harness.reloadSession({ id: sessions.get(intact)! })).workDir).toBe(slashPathOf(intact));
+        await expect(harness.reloadSession({ id: sessions.get(broken)! })).rejects.toThrow(`Invalid TOML in ${slashPathOf(localToml)}`);
+
+        await rm(localToml);
+      }
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('opens a worktree while the local.toml of the main checkout is broken, which fails only the sessions started there', async () => {
+    const { harness } = await makeHarness();
+    const { main, worktree } = await gitWorktreeLayout();
+    await mkdir(join(main, '.kimi-code'));
+    await writeFile(join(main, '.kimi-code', 'local.toml'), '[workspace]\nadditional_dir = ["../gone"]\n', 'utf-8');
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    const startInMain = () => harness.createSession({ workDir: main });
+    try {
+      await expect(startInMain()).rejects.toThrow('workspace.additional_dir must exist and be a directory');
+      expect(await harness.getWorkspaceTrustInfo(worktree)).toMatchObject({ trusted: false, projectRoot: slashPathOf(main) });
+      expect(await harness.listWorkspaceSkills(worktree)).not.toEqual([]);
+      expect(await harness.getWorkspaceAdditionalDirs(worktree)).toEqual([]);
+      expect((await harness.createSession({ workDir: worktree })).workDir).toBe(slashPathOf(worktree));
+      await expect(startInMain()).rejects.toThrow('workspace.additional_dir must exist and be a directory');
+    } finally {
+      await harness.close();
+      process.off('unhandledRejection', unhandled);
+    }
+    expect(unhandled).not.toHaveBeenCalled();
+  });
 
   it('serves getTodos from the live session todo state', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
@@ -2332,8 +3409,6 @@ key = "${titleOAuthRef.key}"
       };
 
       await client.setTowerMode({ sessionId: 'ses_tower', enabled: true });
-      // A refused enter() rejects with a typed reason, so a resolved call
-      // means the engine activated tower mode; the wire mirrors it.
       expect((await client.getStatus({ sessionId: 'ses_tower' })).towerMode).toBe(
         mainTower().isActive,
       );
@@ -2460,6 +3535,127 @@ key = "${titleOAuthRef.key}"
   });
 });
 
+describe('SDKRpcClientV2 explicit MCP upserts', () => {
+  const unreachable = { transport: 'http', url: 'http://127.0.0.1:1/mcp' } as const;
+
+  it('lands an explicit reconnect and an unpersisted add in the session without leaking into sibling sessions or the project view', async () => {
+    vi.stubEnv('KIMI_CODE_TRUST_WORKSPACE', '1');
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
+    tempDirs.push(homeDir, workDir);
+    await mkdir(join(workDir, '.kimi-code'), { recursive: true });
+    await writeFile(
+      join(workDir, '.kimi-code', 'mcp.json'),
+      JSON.stringify({ mcpServers: { project: { command: 'never-runs', enabled: false } } }),
+      'utf-8',
+    );
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    try {
+      await client.createSession({ id: 'ses_mcp_upsert', workDir });
+      const handle = getLiveSessionById(client.engineAccessor, 'ses_mcp_upsert')!.accessor.get(ISessionMcpHandle);
+      await handle.ready;
+
+      await client.reconnectMcpServer({ sessionId: 'ses_mcp_upsert', name: 'project', config: { name: 'project', ...unreachable } });
+      await client.addSessionMcpServer({ sessionId: 'ses_mcp_upsert', server: { name: ' added ', ...unreachable } });
+
+      expect(handle.connectionManager.get('project')?.transport).toBe('http');
+      expect(handle.connectionManager.get('added')?.transport).toBe('http');
+      const listed = await client.listMcpServers({ sessionId: 'ses_mcp_upsert' });
+      expect(listed.map((entry) => [entry.name, entry.transport]).toSorted()).toEqual([
+        ['added', 'http'],
+        ['project', 'http'],
+      ]);
+
+      await client.createSession({ id: 'ses_mcp_sibling', workDir });
+      const sibling = await client.listMcpServers({ sessionId: 'ses_mcp_sibling' });
+      expect(sibling.map((entry) => [entry.name, entry.transport, entry.status])).toEqual([
+        ['project', 'stdio', 'disabled'],
+      ]);
+      const workspace = await client.listWorkspaceMcpServers(workDir);
+      expect(workspace.map((entry) => [entry.name, entry.status])).toEqual([['project', 'disabled']]);
+    } finally {
+      await client.close();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('keeps rejecting explicit-config upserts for sessions that carry ephemeral servers', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
+    tempDirs.push(homeDir, workDir);
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    try {
+      const session = await client.engineAccessor.get(ISessionManager).create({
+        workDir,
+        mcpServers: { eph: { ...unreachable, enabled: false } },
+      });
+
+      await expect(
+        client.reconnectMcpServer({ sessionId: session.id, name: 'eph', config: { name: 'eph', ...unreachable } }),
+      ).rejects.toMatchObject({
+        code: ErrorCodes.NOT_IMPLEMENTED,
+        message: 'reconnectMcpServer with an explicit config is not supported for v2 sessions with ephemeral MCP servers',
+      });
+      await expect(
+        client.addSessionMcpServer({ sessionId: session.id, server: { name: 'added', ...unreachable } }),
+      ).rejects.toMatchObject({
+        code: ErrorCodes.NOT_IMPLEMENTED,
+        message: 'addSessionMcpServer is not supported for v2 sessions with ephemeral MCP servers',
+      });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('guards a persisted add with the project MCP files a session in a subdirectory loads', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
+    tempDirs.push(homeDir);
+    const { main } = await gitWorktreeLayout();
+    const subdir = join(main, 'src');
+    const servers = (name: string) =>
+      JSON.stringify({ mcpServers: { [name]: { command: 'never-runs', enabled: false } } });
+    await mkdir(join(main, '.kimi-code'));
+    await mkdir(join(subdir, '.kimi-code'), { recursive: true });
+    await writeFile(join(main, '.mcp.json'), servers('checkout-server'), 'utf-8');
+    await writeFile(join(main, '.kimi-code', 'mcp.json'), servers('main-server'), 'utf-8');
+    await writeFile(join(subdir, '.kimi-code', 'mcp.json'), servers('subdir-server'), 'utf-8');
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    try {
+      await client.createSession({ id: 'ses_mcp_subdir', workDir: subdir });
+
+      for (const name of ['checkout-server', 'main-server']) {
+        await expect(
+          client.addSessionMcpServer({
+            sessionId: 'ses_mcp_subdir',
+            server: { name, ...unreachable },
+            persist: true,
+          }),
+        ).rejects.toMatchObject({
+          code: ErrorCodes.REQUEST_INVALID,
+          message: `MCP server "${name}" is read-only: it is defined in the project MCP config — edit that file instead`,
+        });
+      }
+      await client.addSessionMcpServer({
+        sessionId: 'ses_mcp_subdir',
+        server: { name: 'subdir-server', ...unreachable },
+        persist: true,
+      });
+      const persisted = JSON.parse(await readFile(join(homeDir, 'mcp.json'), 'utf-8')) as {
+        readonly mcpServers: Record<string, unknown>;
+      };
+      expect(Object.keys(persisted.mcpServers)).toEqual(['subdir-server']);
+    } finally {
+      await client.close();
+    }
+  });
+});
+
+async function gitWorktreeLayout(): Promise<GitWorktreeLayout> {
+  const base = await realpath(await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-repo-')));
+  tempDirs.push(base);
+  return createGitWorktree({ main: join(base, 'app'), worktree: join(base, 'app-fix') });
+}
+
 describe('SDKRpcClientV2 workspace trust', () => {
   it('reports an untrusted workspace with the project MCP servers it gates', async () => {
     const { harness } = await makeHarness();
@@ -2521,11 +3717,9 @@ describe('SDKRpcClientV2 workspace trust', () => {
         },
       ]);
       const serialized = JSON.stringify(info);
-      // Environment variables and headers stay in the source configuration.
       expect(serialized).not.toContain('hidden');
       expect(serialized).not.toContain('SECRET');
       expect(serialized).not.toContain('TOKEN');
-      // Disabled servers never connect, so they are not part of the disclosure.
       expect(serialized).not.toContain('disabled-server');
     } finally {
       await harness.close();
@@ -2591,6 +3785,7 @@ describe('SDKRpcClientV2 workspace trust', () => {
       const info = await harness.getWorkspaceTrustInfo(workDir);
       expect(info).toEqual({
         trusted: false,
+        projectRoot: workDir,
         gatedMcpServers: [],
         gatedAdditionalDirs: [],
         additionalDirSources: [],
@@ -2616,9 +3811,6 @@ describe('SDKRpcClientV2 workspace trust', () => {
     const insideDir = join(workDir, 'sub');
     await mkdir(insideDir, { recursive: true });
     await mkdir(join(workDir, '..cache'));
-    // linked-dir lexically sits inside the project but points outside it, so
-    // trusting would grant access to the target; inner-link points back into
-    // the project and grants nothing new.
     await symlink(outsideDir, join(workDir, 'linked-dir'), 'dir');
     await symlink(insideDir, join(workDir, 'inner-link'), 'dir');
     await mkdir(join(workDir, '.kimi-code'), { recursive: true });
@@ -2654,11 +3846,8 @@ describe('SDKRpcClientV2 workspace trust', () => {
       expect(info.trusted).toBe(false);
       expect(info.gatedAdditionalDirs).toEqual([
         await realpath(outsideDir),
-        // The symlinked .kimi-code/skills grants access to its real target.
         await realpath(outsideSkills),
       ]);
-      // The project AGENTS.md is a symlink escaping the project, so its real
-      // target is disclosed instead of the lexical link path.
       expect(info.instructionSources.agentsMdPaths).toEqual([
         await realpath(join(outsideDir, 'AGENTS.md')),
       ]);
@@ -2673,8 +3862,6 @@ describe('SDKRpcClientV2 workspace trust', () => {
       ]);
       expect(info.warnings).toEqual([]);
       expect(info.instructionSources.skills).toEqual(['demo-skill']);
-      // The agent file clashing with the builtin default without override is
-      // suppressed by the session catalog, so it is not part of the disclosure.
       expect(info.instructionSources.agentProfiles).toEqual(['demo-agent']);
     } finally {
       await harness.close();
@@ -2742,10 +3929,58 @@ describe('SDKRpcClientV2 workspace trust', () => {
         await realpath(remoteAdditionalDir),
         await realpath(remoteHomeAdditionalDir),
       ]);
+
     } finally {
       await provider.dispose();
       await harness.close();
       vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    ['an environment that cannot be reached', { environmentId: 'box', additionalDirs: ['shared'] }],
+    ['an environment that is not declared', { environmentId: 'typo' }],
+  ])('names the project to trust without a disclosure when %s is asked for', async (_label, options) => {
+    const { main, worktree } = await gitWorktreeLayout();
+    await writeFile(join(main, '.mcp.json'), JSON.stringify({ mcpServers: { server: { command: 'cmd' } } }), 'utf-8');
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-trust-home-'));
+    tempDirs.push(homeDir);
+    await writeFile(join(homeDir, 'config.toml'), '[environments.box]\ncommand = "/usr/bin/false"\nargs = []\ndefaultCwd = "/tmp"\n', 'utf8');
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    try {
+      const info = await client.getWorkspaceTrustInfo(worktree, options);
+
+      expect(info).toEqual({
+        trusted: false,
+        projectRoot: (await client.getWorkspaceTrustInfo(worktree)).projectRoot,
+        gatedMcpServers: [],
+        gatedAdditionalDirs: [],
+        additionalDirSources: [],
+        warnings: ['Could not inspect project settings.'],
+        instructionSources: { agentsMdPaths: [], skills: [], agentProfiles: [], paths: [] },
+      });
+      await client.trustWorkspace(worktree);
+      expect(await client.getWorkspaceTrustInfo(worktree, options)).toMatchObject({ trusted: true, warnings: [] });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('rejects when the trust record of the project cannot be read', async () => {
+    const { harness, homeDir } = await makeHarness();
+    const { main, worktree } = await gitWorktreeLayout();
+    try {
+      const { projectRoot } = await harness.getWorkspaceTrustInfo(main);
+      await mkdir(join(homeDir, 'workspace-trust'));
+      await writeFile(join(homeDir, 'workspace-trust', encodeWorkDirKey(projectRoot)), '{broken', 'utf-8');
+    } finally {
+      await harness.close();
+    }
+    const reopened = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+    try {
+      await expect(reopened.getWorkspaceTrustInfo(worktree)).rejects.toThrow('workspace-trust');
+    } finally {
+      await reopened.close();
     }
   });
 
@@ -2799,6 +4034,346 @@ describe('SDKRpcClientV2 workspace trust', () => {
     }
   });
 
+  it('trusts a fresh worktree of a trusted repository without asking again', async () => {
+    const { harness } = await makeHarness();
+    const { main, worktree } = await gitWorktreeLayout();
+    try {
+      await harness.trustWorkspace(main);
+
+      const info = await harness.getWorkspaceTrustInfo(worktree);
+
+      expect(info.trusted).toBe(true);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('names the main checkout as the project to trust from a fresh worktree or a subdirectory', async () => {
+    const { harness } = await makeHarness();
+    const { main, worktree } = await gitWorktreeLayout();
+    const subdir = join(main, 'src');
+    await mkdir(subdir);
+    try {
+      const fromWorktree = await harness.getWorkspaceTrustInfo(worktree);
+      const fromSubdir = await harness.getWorkspaceTrustInfo(subdir);
+
+      expect(fromWorktree.trusted).toBe(false);
+      expect(await realpath(fromWorktree.projectRoot)).toBe(await realpath(main));
+      expect(fromSubdir).toMatchObject({ trusted: false, projectRoot: fromWorktree.projectRoot });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('records trust for the main checkout when a fresh worktree is trusted', async () => {
+    const { harness } = await makeHarness();
+    const { main, worktree } = await gitWorktreeLayout();
+    try {
+      await harness.trustWorkspace(worktree);
+
+      expect((await harness.getWorkspaceTrustInfo(main)).trusted).toBe(true);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('asks about a repository whose local.toml lists the trusted directory it was cloned into', async () => {
+    const home = await realpath(await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-')));
+    tempDirs.push(home);
+    const repository = await createGitRepository(join(home, 'app'), {
+      files: { '.kimi-code/local.toml': '[workspace]\nadditional_dir = [".."]\n' },
+    });
+    const { harness } = await makeHarness();
+    try {
+      await harness.trustWorkspace(home);
+      await harness.createSession({ workDir: repository });
+
+      expect(await harness.getWorkspaceAdditionalDirs(repository)).toEqual([slashPathOf(home)]);
+      expect((await harness.getWorkspaceTrustInfo(home)).trusted).toBe(true);
+      expect(await harness.getWorkspaceTrustInfo(repository)).toMatchObject({ trusted: false, projectRoot: slashPathOf(repository) });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('asks about a worktree or subdirectory itself when an older version moved the repository project to a trusted directory', async () => {
+    const { harness } = await makeHarness();
+    const { main, worktree } = await gitWorktreeLayout();
+    const subdir = join(main, 'src');
+    await mkdir(subdir);
+    const elsewhere = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
+    tempDirs.push(elsewhere);
+    const { engineAccessor } = harness['rpc'] as SDKRpcClientV2;
+    try {
+      const project = await engineAccessor.get(IProjectService).resolveImplicit(main);
+      await engineAccessor.get(IProjectPersistence).update((catalog) => ({
+        ...catalog,
+        workspaces: catalog.workspaces.map((entry) => (entry.id === project.id ? { ...entry, root: elsewhere } : entry)),
+      }));
+      await harness.trustWorkspace(elsewhere);
+
+      for (const dir of [worktree, subdir]) {
+        expect(await harness.getWorkspaceTrustInfo(dir)).toMatchObject({ trusted: false, projectRoot: slashPathOf(dir) });
+      }
+    } finally {
+      await harness.close();
+    }
+  });
+
+  describe('of a session', () => {
+    const servers = (name: string) => JSON.stringify({ mcpServers: { [name]: { command: `${name}-cmd` } } });
+
+    async function managedSession(
+      harness: KimiHarness,
+      input: { readonly primary: string; readonly workDir: string; readonly id: string },
+    ): Promise<string> {
+      const { engineAccessor } = harness['rpc'] as SDKRpcClientV2;
+      const project = await engineAccessor.get(IProjectService).create({ root: input.primary, additionalDirs: [], name: 'Managed' });
+      const sessions = engineAccessor.get(ISessionManager);
+      await sessions.create({ workspaceId: project.id, workDir: input.workDir, sessionId: input.id });
+      await sessions.close(input.id);
+      return project.id;
+    }
+
+    it('asks about and trusts the project the session belongs to, not the one its directory resolves to', async () => {
+      const { harness } = await makeHarness();
+      const { main, worktree } = await gitWorktreeLayout();
+      await writeFile(join(main, '.mcp.json'), servers('main-server'), 'utf-8');
+      await writeFile(join(worktree, '.mcp.json'), servers('worktree-server'), 'utf-8');
+      const ofSession = { sessionId: 'ses_managed' };
+      try {
+        await managedSession(harness, { primary: worktree, workDir: worktree, id: 'ses_managed' });
+        await harness.trustWorkspace(main);
+
+        const asked = await harness.getWorkspaceTrustInfo(worktree, ofSession);
+
+        expect(asked).toMatchObject({ trusted: false, projectRoot: slashPathOf(worktree) });
+        expect(asked.gatedMcpServers.map((server) => server.name)).toEqual(['worktree-server']);
+        expect((await harness.getWorkspaceTrustInfo(worktree)).trusted).toBe(true);
+        await harness.trustWorkspace(worktree, ofSession);
+        expect((await harness.getWorkspaceTrustInfo(worktree, ofSession)).trusted).toBe(true);
+      } finally {
+        await harness.close();
+      }
+    });
+
+    it('leaves the project of the directory untrusted when only the project of the session is trusted', async () => {
+      const { harness } = await makeHarness();
+      const { main, worktree } = await gitWorktreeLayout();
+      const ofSession = { sessionId: 'ses_managed' };
+      try {
+        await managedSession(harness, { primary: worktree, workDir: worktree, id: 'ses_managed' });
+        await harness.trustWorkspace(worktree, ofSession);
+
+        expect((await harness.getWorkspaceTrustInfo(worktree, ofSession)).trusted).toBe(true);
+        const ofDirectory = await harness.getWorkspaceTrustInfo(worktree);
+        expect(ofDirectory.trusted).toBe(false);
+        expect(await realpath(ofDirectory.projectRoot)).toBe(await realpath(main));
+      } finally {
+        await harness.close();
+      }
+    });
+
+    it('discloses what the directory the session runs in would activate', async () => {
+      const { harness } = await makeHarness();
+      const { main, worktree } = await gitWorktreeLayout();
+      await writeFile(join(main, '.mcp.json'), servers('main-server'), 'utf-8');
+      await writeFile(join(worktree, '.mcp.json'), servers('worktree-server'), 'utf-8');
+      await writeFile(join(worktree, 'AGENTS.md'), '# Worktree instructions\n', 'utf-8');
+      try {
+        await managedSession(harness, { primary: main, workDir: worktree, id: 'ses_worktree' });
+        await managedSession(harness, { primary: main, workDir: main, id: 'ses_primary' });
+
+        const inWorktree = await harness.getWorkspaceTrustInfo(worktree, { sessionId: 'ses_worktree' });
+        const atPrimary = await harness.getWorkspaceTrustInfo(main, { sessionId: 'ses_primary' });
+
+        expect(inWorktree).toMatchObject({ trusted: false, projectRoot: slashPathOf(main) });
+        expect(inWorktree.gatedMcpServers.map((server) => server.name)).toEqual(['worktree-server']);
+        expect(inWorktree.instructionSources.agentsMdPaths).toEqual([await realpath(join(worktree, 'AGENTS.md'))]);
+        expect(atPrimary).toMatchObject({ trusted: false, projectRoot: slashPathOf(main) });
+        expect(atPrimary.gatedMcpServers.map((server) => server.name)).toEqual(['main-server']);
+        expect(atPrimary.instructionSources.agentsMdPaths).toEqual([]);
+      } finally {
+        await harness.close();
+      }
+    });
+
+    it('rejects a session that does not exist or whose managed project was deleted', async () => {
+      const { harness, homeDir } = await makeHarness();
+      const { worktree } = await gitWorktreeLayout();
+      const missing = { sessionId: 'ses_missing' };
+      const orphaned = { sessionId: 'ses_managed' };
+      const notFound = { name: 'KimiError', code: 'session.not_found' };
+      try {
+        const projectId = await managedSession(harness, { primary: worktree, workDir: worktree, id: 'ses_managed' });
+        await (harness['rpc'] as SDKRpcClientV2).engineAccessor.get(IProjectService).delete(projectId);
+
+        await expect(harness.getWorkspaceTrustInfo(worktree, missing)).rejects.toMatchObject(notFound);
+        await expect(harness.trustWorkspace(worktree, missing)).rejects.toMatchObject(notFound);
+        await expect(harness.getWorkspaceTrustInfo(worktree, orphaned)).rejects.toMatchObject(notFound);
+        await expect(harness.trustWorkspace(worktree, orphaned)).rejects.toMatchObject(notFound);
+        expect(await readdir(homeDir)).not.toContain('workspace-trust');
+      } finally {
+        await harness.close();
+      }
+    });
+  });
+
+  it('discloses the project MCP servers a new session in a worktree or subdirectory would load', async () => {
+    const { harness } = await makeHarness();
+    const { main, worktree } = await gitWorktreeLayout();
+    const subdir = join(main, 'src');
+    const servers = (name: string) => JSON.stringify({ mcpServers: { [name]: { command: `${name}-cmd` } } });
+    await mkdir(join(main, '.kimi-code'));
+    await mkdir(join(subdir, '.kimi-code'), { recursive: true });
+    await mkdir(join(worktree, '.kimi-code'));
+    await writeFile(join(main, '.mcp.json'), servers('main-shared'), 'utf-8');
+    await writeFile(join(main, '.kimi-code', 'mcp.json'), servers('main-server'), 'utf-8');
+    await writeFile(join(subdir, '.kimi-code', 'mcp.json'), servers('subdir-server'), 'utf-8');
+    await writeFile(join(worktree, '.kimi-code', 'mcp.json'), servers('worktree-server'), 'utf-8');
+    try {
+      const gatedNames = async (dir: string) =>
+        (await harness.getWorkspaceTrustInfo(dir)).gatedMcpServers.map((server) => server.name);
+
+      expect(await gatedNames(main)).toEqual(['main-server', 'main-shared']);
+      expect(await gatedNames(worktree)).toEqual(['worktree-server']);
+      expect(await gatedNames(subdir)).toEqual(['main-server', 'main-shared']);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('answers directory queries at the project root from the view the sessions there run in', async () => {
+    const { harness } = await makeHarness();
+    const { main, worktree } = await gitWorktreeLayout();
+    const sessionOnly = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
+    tempDirs.push(sessionOnly);
+    try {
+      const session = await harness.createSession({ workDir: main });
+      await harness.createSession({ workDir: worktree });
+
+      const added = await session.addAdditionalDir(sessionOnly, { persist: false });
+
+      expect(added.additionalDirs).toEqual([slashPathOf(sessionOnly)]);
+      expect(await harness.getWorkspaceAdditionalDirs(main)).toEqual([slashPathOf(sessionOnly)]);
+      expect(await harness.getWorkspaceAdditionalDirs(`${main}/`)).toEqual([slashPathOf(sessionOnly)]);
+      expect(await harness.getWorkspaceAdditionalDirs(worktree)).toEqual([]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('adds a directory to the session that asked for it when the session runs in a worktree', async () => {
+    const { harness } = await makeHarness();
+    const { worktree } = await gitWorktreeLayout();
+    const sessionOnly = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
+    const remembered = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
+    tempDirs.push(sessionOnly, remembered);
+    try {
+      const session = await harness.createSession({ workDir: worktree });
+      const workspace = getLiveSessionById((harness['rpc'] as SDKRpcClientV2).engineAccessor, session.id)!
+        .accessor.get(ISessionWorkspaceContext);
+
+      const added = await session.addAdditionalDir(sessionOnly, { persist: false });
+      expect(workspace.additionalDirs).toContain(slashPathOf(sessionOnly));
+      expect(added.additionalDirs).toEqual(workspace.additionalDirs);
+
+      const kept = await session.addAdditionalDir(remembered, { persist: true });
+      expect(workspace.additionalDirs).toEqual(expect.arrayContaining([slashPathOf(sessionOnly), slashPathOf(remembered)]));
+      expect(kept.additionalDirs).toEqual(workspace.additionalDirs);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it.each(['a worktree', 'a subdirectory'])('opens the main checkout to a session in %s that asked to remember it', async (place) => {
+    const { harness, homeDir } = await makeHarness();
+    const layout = await gitWorktreeLayout();
+    const main = await realpath(layout.main);
+    const workDir = place === 'a worktree' ? await realpath(layout.worktree) : join(main, 'src');
+    await mkdir(workDir, { recursive: true });
+    try {
+      const session = await harness.createSession({ workDir });
+      const workspace = getLiveSessionById((harness['rpc'] as SDKRpcClientV2).engineAccessor, session.id)!
+        .accessor.get(ISessionWorkspaceContext);
+
+      const added = await session.addAdditionalDir(main, { persist: true });
+
+      expect(added).toMatchObject({ persisted: false, additionalDirs: [slashPathOf(main)] });
+      expect(workspace.additionalDirs).toEqual([slashPathOf(main)]);
+      expect(session.summary?.additionalDirs).toEqual([slashPathOf(main)]);
+      const catalog = JSON.parse(await readFile(join(homeDir, 'projects.json'), 'utf-8')) as {
+        projects: Record<string, { root: string; additional_dirs?: string[] }>;
+      };
+      expect(Object.values(catalog.projects).map((project) => [project.root, project.additional_dirs ?? []])).toEqual([[slashPathOf(main), []]]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('keeps sessions from a fresh worktree in the project of its main checkout', async () => {
+    const { harness, homeDir } = await makeHarness();
+    const { main, worktree } = await gitWorktreeLayout();
+    try {
+      await harness.createSession({ workDir: main });
+      await harness.createSession({ workDir: worktree });
+
+      const catalog = JSON.parse(await readFile(join(homeDir, 'projects.json'), 'utf-8')) as {
+        readonly projects: Record<string, { readonly root: string }>;
+      };
+      expect(Object.keys(catalog.projects)).toEqual([encodeWorkDirKey(main)]);
+      expect(await readdir(join(homeDir, 'sessions'))).not.toContain(encodeWorkDirKey(worktree));
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('places a session started in a worktree or subdirectory where createSession keeps it', async () => {
+    const { harness, homeDir } = await makeHarness();
+    const { main, worktree } = await gitWorktreeLayout();
+    const subdir = join(main, 'src');
+    await mkdir(subdir);
+    const catalog = () => readFile(join(homeDir, 'projects.json'), 'utf-8');
+    try {
+      const inWorktree = await harness.resolveSessionPlacement(worktree);
+      const registered = await catalog();
+      const inSubdir = await harness.resolveSessionPlacement(`${subdir}/`);
+      const inMain = await harness.resolveSessionPlacement(main);
+
+      const projectId = encodeWorkDirKey(main);
+      expect([inWorktree, inSubdir, inMain]).toEqual([
+        { projectId, projectRoot: slashPathOf(main), workDir: slashPathOf(worktree), environmentCwd: slashPathOf(worktree) },
+        { projectId, projectRoot: slashPathOf(main), workDir: slashPathOf(subdir), environmentCwd: slashPathOf(subdir) },
+        { projectId, projectRoot: slashPathOf(main), workDir: slashPathOf(main) },
+      ]);
+      expect(JSON.parse(registered)).toMatchObject({ projects: { [projectId]: { root: slashPathOf(main) } } });
+      expect(await catalog()).toBe(registered);
+      const session = await harness.createSession({ workDir: worktree });
+      expect(await readdir(join(homeDir, 'sessions', projectId))).toEqual([session.id]);
+      await expect(harness.resolveSessionPlacement(join(main, 'gone'))).rejects.toMatchObject({ code: 'fs.path_not_found' });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('names the directory a session runs in as the workspace of its export', async () => {
+    const { harness, homeDir } = await makeHarness();
+    const { main, worktree } = await gitWorktreeLayout();
+    try {
+      for (const workDir of [main, worktree]) {
+        const session = await harness.createSession({ workDir });
+        const exported = async () =>
+          (await harness.exportSession({ id: session.id, outputPath: join(homeDir, 'export.zip'), version: '0.0.0' })).manifest.workspaceDir;
+
+        expect(await exported()).toBe(slashPathOf(workDir));
+        await session.close();
+        expect(await exported()).toBe(slashPathOf(workDir));
+      }
+    } finally {
+      await harness.close();
+    }
+  });
+
   it('trustWorkspace flips the state and persists the marker in the kimi home', async () => {
     const { harness, homeDir } = await makeHarness();
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
@@ -2807,13 +4382,13 @@ describe('SDKRpcClientV2 workspace trust', () => {
       await harness.trustWorkspace(workDir);
       expect(await harness.getWorkspaceTrustInfo(workDir)).toEqual({
         trusted: true,
+        projectRoot: slashPathOf(workDir),
         gatedMcpServers: [],
         gatedAdditionalDirs: [],
         additionalDirSources: [],
         warnings: [],
         instructionSources: { agentsMdPaths: [], skills: [], agentProfiles: [], paths: [] },
       });
-      // The trust marker lives in the kimi home, never in the checkout.
       const markers = await readdir(join(homeDir, 'workspace-trust'));
       expect(markers.length).toBe(1);
       expect(await readdir(workDir)).not.toContain('workspace-trust');
@@ -2821,6 +4396,309 @@ describe('SDKRpcClientV2 workspace trust', () => {
       await harness.close();
     }
   });
+});
+
+describe('SDKRpcClientV2 workspace MCP servers', () => {
+  const server = fakeMcpServer('project', { tools: [{ name: 'echo', description: 'Echoes input text', inputSchema: { properties: { text: { type: 'string' } }, required: ['text'] }, reply: { text: { argument: 'text' } } }] });
+
+  async function setup() {
+    vi.stubEnv('KIMI_CODE_TRUST_WORKSPACE', '1');
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
+    tempDirs.push(homeDir, workDir);
+    await writeFile(join(workDir, '.mcp.json'), JSON.stringify({ mcpServers: { project: server } }), 'utf-8');
+    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+    return {
+      workDir,
+      client: new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY }),
+      started: () => Promise.all(spawn.mock.results.flatMap((result, call) =>
+        spawn.mock.calls[call]![0] === server.command ? [result.value as ReturnType<HostProcessService['spawn']>] : [],
+      )),
+    };
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it('stop once listed while the project stays open', async () => {
+    const { client, workDir, started } = await setup();
+    const lease = await client.engineAccessor.get(IProjectInstanceManager).acquire({ cwd: workDir });
+    try {
+      const listed = await client.listWorkspaceMcpServers(workDir);
+
+      expect(listed.map((entry) => [entry.name, entry.status])).toEqual([['project', 'connected']]);
+      const children = await started();
+      expect(children).toHaveLength(1);
+      await vi.waitFor(() => {
+        expect(children[0]!.exitCode).not.toBeNull();
+      }, 10_000);
+    } finally {
+      lease.dispose();
+      await client.close();
+    }
+  }, 30_000);
+
+  it.each([
+    {
+      session: 'pinned to a directory that does not exist',
+      open: (sessions: ISessionManager, workDir: string) =>
+        sessions.create({ workDir, environmentId: 'local', environmentCwd: join(workDir, 'missing') }),
+    },
+    {
+      session: 'with an additional directory that does not exist',
+      open: (sessions: ISessionManager, workDir: string) =>
+        sessions.create({ workDir, additionalDirs: [join(workDir, 'missing')] }),
+    },
+    {
+      session: 'in a project with invalid permission rules',
+      open: async (sessions: ISessionManager, workDir: string) => {
+        await mkdir(join(workDir, '.kimi-code'));
+        await writeFile(join(workDir, '.kimi-code', 'local.toml'), '[permission]\nrules = "all"\n', 'utf-8');
+        return sessions.create({ workDir });
+      },
+    },
+    {
+      session: 'whose preparation fails',
+      open: (sessions: ISessionManager, workDir: string) =>
+        sessions.create({ workDir, prepare: async () => { throw new Error('prepare failed'); } }),
+    },
+    {
+      session: 'resumed on an environment where its directory is gone',
+      open: async (sessions: ISessionManager, workDir: string, client: SDKRpcClientV2) => {
+        const remoteDir = join(workDir, 'remote');
+        await mkdir(remoteDir);
+        const provider = await attachFakeBoxEnvironment(client);
+        try {
+          const session = await sessions.create({ workDir, environmentId: 'fake-box', environmentCwd: remoteDir });
+          await sessions.close(session.id);
+          await rm(remoteDir, { recursive: true });
+          return await sessions.resume(session.id);
+        } finally {
+          await provider.dispose();
+        }
+      },
+    },
+    {
+      session: 'resumed without a main agent',
+      open: async (sessions: ISessionManager, workDir: string) => {
+        const session = await sessions.create({ workDir });
+        await sessions.close(session.id);
+        const failing = sessions.onWillCreateSession!((event) => event.onDidCreateScope((handle) => {
+          vi.spyOn(handle.accessor.get(IAgentLifecycleService), 'create').mockRejectedValue(new Error('agent create failed'));
+        }));
+        try {
+          return await sessions.resume(session.id);
+        } finally {
+          failing.dispose();
+        }
+      },
+    },
+  ])('stop after a session $session fails to open while the project stays open', async ({ open }) => {
+    const { client, workDir, started } = await setup();
+    const lease = await client.engineAccessor.get(IProjectInstanceManager).acquire({ cwd: workDir });
+    try {
+      await expect(open(client.engineAccessor.get(ISessionManager), workDir, client)).rejects.toThrow();
+
+      const listed = await client.listWorkspaceMcpServers(workDir);
+      expect(listed.map((entry) => [entry.name, entry.status])).toEqual([['project', 'connected']]);
+      const children = await started();
+      await vi.waitFor(() => {
+        expect(children.filter((child) => child.exitCode === null)).toEqual([]);
+      }, 10_000);
+    } finally {
+      lease.dispose();
+      await client.close();
+    }
+  }, 30_000);
+
+  it('start with the first session, not with queries that do not list them', async () => {
+    const { client, workDir, started } = await setup();
+    try {
+      await client.getWorkspaceTrustInfo(workDir);
+      await client.trustWorkspace(workDir);
+      await client.getWorkspaceAdditionalDirs(workDir);
+      await client.listWorkspaceSkills(workDir);
+      await client.suggestFiles(workDir, { query: 'mcp' });
+
+      const session = await client.createSession({ workDir });
+      await getLiveSessionById(client.engineAccessor, session.id)!.accessor.get(ISessionMcpHandle).ready;
+
+      expect(await started()).toHaveLength(1);
+    } finally {
+      await client.close();
+    }
+  }, 30_000);
+
+  it('are joined by the servers the first session brings along', async () => {
+    const { client, workDir } = await setup();
+    try {
+      const session = await client.engineAccessor.get(ISessionManager).create({
+        workDir,
+        mcpServers: { own: { transport: 'stdio', command: server.command, args: [...server.args], environment_id: 'local' } },
+      });
+      const mcp = session.accessor.get(ISessionMcpHandle);
+      await mcp.ready;
+
+      expect(Object.fromEntries(mcp.connectionManager.list().map((entry) => [entry.name, entry.status]))).toEqual({
+        own: 'connected',
+        project: 'connected',
+      });
+    } finally {
+      await client.close();
+    }
+  }, 30_000);
+});
+
+describe('SDKRpcClientV2 MCP servers of a working directory', () => {
+  const cwdServer = fakeMcpServer('cwd', { tools: [{ name: 'get_cwd', reply: { text: { cwd: true } } }] });
+
+  async function repository(): Promise<GitWorktreeLayout> {
+    const base = await realpath(await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-repo-')));
+    tempDirs.push(base);
+    return createGitWorktree({ main: join(base, 'app'), worktree: join(base, 'app-fix') });
+  }
+
+  async function writeServers(checkout: string, servers: Readonly<Record<string, string>>): Promise<void> {
+    for (const [file, name] of Object.entries(servers)) {
+      await mkdir(dirname(join(checkout, file)), { recursive: true });
+      await writeFile(join(checkout, file), JSON.stringify({ mcpServers: { [name]: cwdServer } }), 'utf-8');
+    }
+  }
+
+  async function makeClient(config = ''): Promise<SDKRpcClientV2> {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
+    tempDirs.push(homeDir);
+    await writeFile(join(homeDir, 'config.toml'), config, 'utf-8');
+    return new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+  }
+
+  type Start = { readonly workDir: string; readonly environmentId?: string; readonly environmentCwd?: string };
+
+  it.each<[string, (layout: GitWorktreeLayout, elsewhere: string) => Start, readonly string[]]>([
+    ['the project directory', ({ main }) => ({ workDir: main }), ['home', 'shared']],
+    ['a subdirectory', ({ main }) => ({ workDir: join(main, 'src') }), ['home', 'shared']],
+    ['a worktree', ({ worktree }) => ({ workDir: worktree }), ['worktree', 'worktree-shared']],
+    ['a subdirectory of a worktree', ({ worktree }) => ({ workDir: join(worktree, 'src') }), ['worktree', 'worktree-shared']],
+    [
+      'a subdirectory a local environment pins it to',
+      ({ main }) => ({ workDir: main, environmentId: 'local', environmentCwd: join(main, 'src') }),
+      ['home', 'shared'],
+    ],
+    [
+      'another repository a local environment pins it to',
+      ({ main }, elsewhere) => ({ workDir: main, environmentId: 'local', environmentCwd: elsewhere }),
+      ['home', 'shared'],
+    ],
+  ])('lists for a session in %s the servers that start there once the project is trusted', async (_label, start, expected) => {
+    const layout = await repository();
+    const elsewhere = (await repository()).main;
+    await writeServers(layout.main, { '.mcp.json': 'shared', '.kimi-code/mcp.json': 'home', 'src/.kimi-code/mcp.json': 'own' });
+    await writeServers(layout.worktree, {
+      '.mcp.json': 'worktree-shared',
+      '.kimi-code/mcp.json': 'worktree',
+      'src/.kimi-code/mcp.json': 'worktree-own',
+    });
+    await writeServers(elsewhere, { '.kimi-code/mcp.json': 'elsewhere' });
+    const { workDir, ...environment } = start(layout, elsewhere);
+    const client = await makeClient();
+    try {
+      const listed = (await client.getWorkspaceTrustInfo(workDir, environment)).gatedMcpServers;
+
+      await client.trustWorkspace(layout.main);
+      const session = await client.createSession({ workDir, ...environment });
+      const mcp = getLiveSessionById(client.engineAccessor, session.id)!.accessor.get(ISessionMcpHandle);
+      await mcp.ready;
+
+      const started = mcp.connectionManager.list().filter((entry) => entry.status === 'connected').map((entry) => entry.name);
+      expect(listed.map((server) => server.name)).toEqual(started.toSorted());
+      expect(started.toSorted()).toEqual(expected);
+    } finally {
+      await client.close();
+    }
+  }, 30_000);
+
+  it.each([
+    ['the project directory', 'home'],
+    ['a worktree', 'worktree'],
+  ] as const)('discloses for a remote session launched in %s what that directory holds even when its own directory also exists here', async (place, server) => {
+    const { main, worktree } = await repository();
+    await writeServers(main, { '.kimi-code/mcp.json': 'home', 'src/.kimi-code/mcp.json': 'own' });
+    await writeServers(worktree, { '.kimi-code/mcp.json': 'worktree' });
+    for (const checkout of [main, worktree]) await writeFile(join(checkout, 'AGENTS.md'), '# Instructions\n', 'utf-8');
+    const launchDir = place === 'a worktree' ? worktree : main;
+    const client = await makeClient('[environments.fake-box]\ntype = "ssh"\nhost = "example.com"\n');
+    try {
+      const { gatedMcpServers, instructionSources } = await client.getWorkspaceTrustInfo(
+        launchDir,
+        { environmentId: 'fake-box', environmentCwd: join(main, 'src') },
+      );
+
+      expect(gatedMcpServers.map(({ name }) => name)).toEqual([server]);
+      expect(instructionSources.agentsMdPaths).toEqual([join(launchDir, 'AGENTS.md')]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it.each<[string, (layout: GitWorktreeLayout) => Parameters<KimiHarness['listWorkspaceMcpServers']>, string]>([
+    ['a worktree', ({ worktree }) => [worktree], 'worktree'],
+    ['a directory of the same checkout', ({ main }) => [main, { environmentId: 'local', environmentCwd: join(main, 'src') }], 'home'],
+    ['a worktree a local environment pins it to', ({ main, worktree }) => [main, { environmentId: 'local', environmentCwd: worktree }], 'worktree'],
+    ['a remote directory', ({ main }) => [main, { environmentId: 'fake-box', environmentCwd: join(main, 'src') }], 'home'],
+    ['a remote directory, launched in a worktree', ({ main, worktree }) => [worktree, { environmentId: 'fake-box', environmentCwd: join(main, 'src') }], 'worktree'],
+  ])('lists the servers of a new session in %s and stops them while the project stays open', async (_label, query, server) => {
+    vi.stubEnv('KIMI_CODE_TRUST_WORKSPACE', '1');
+    const layout = await repository();
+    await writeServers(layout.main, { '.kimi-code/mcp.json': 'home', 'src/.kimi-code/mcp.json': 'own' });
+    await writeServers(layout.worktree, { '.kimi-code/mcp.json': 'worktree' });
+    const { harness } = await makeHarness();
+    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+    const project = await (harness['rpc'] as SDKRpcClientV2).engineAccessor.get(IProjectInstanceManager).acquire({ cwd: layout.main });
+    try {
+      const listed = await harness.listWorkspaceMcpServers(...query(layout));
+
+      expect(listed.map(({ name, status }) => [name, status])).toEqual([[server, 'connected']]);
+      const started = spawn.mock.results.filter((_result, call) => spawn.mock.calls[call]![0] === process.execPath);
+      expect(started).toHaveLength(1);
+      const child = await started[0]!.value;
+      await vi.waitFor(() => {
+        expect(child.exitCode).not.toBeNull();
+      }, 10_000);
+    } finally {
+      project.dispose();
+      spawn.mockRestore();
+      vi.unstubAllEnvs();
+      await harness.close();
+    }
+  }, 30_000);
+
+  it('starts session-provided stdio servers in the directory whose servers the session uses', async () => {
+    const { main, worktree } = await repository();
+    const elsewhere = (await repository()).main;
+    const src = join(main, 'src');
+    await mkdir(src);
+    const client = await makeClient();
+    const mcpServers = { eph: { transport: 'stdio' as const, command: cwdServer.command, args: [...cwdServer.args], environment_id: 'local' } };
+    try {
+      for (const [start, dir] of [
+        [{ workDir: main }, main],
+        [{ workDir: worktree }, worktree],
+        [{ workDir: main, environmentId: 'local', environmentCwd: src }, main],
+        [{ workDir: main, environmentId: 'local', environmentCwd: elsewhere }, main],
+      ] as const) {
+        const session = await client.engineAccessor.get(ISessionManager).create({ ...start, mcpServers });
+        const mcp = session.accessor.get(ISessionMcpHandle);
+        await mcp.ready;
+
+        const result = await mcp.connectionManager.resolved('eph')!.client.callTool('get_cwd', {});
+        expect(result.content).toEqual([{ type: 'text', text: dir }]);
+      }
+    } finally {
+      await client.close();
+    }
+  }, 30_000);
 });
 
 describe('foldAgentWireReplay', () => {
@@ -2914,7 +4792,6 @@ describe('foldAgentWireReplay', () => {
         value: [{ title: 'new', status: 'pending' }],
         time: 1009,
       },
-      // A v2-only op the v1 restore switch does not know: ignored.
       { type: 'profile.bind', profileName: 'agent', systemPrompt: 'x', thinkingEffort: 'off', disallowedTools: [], time: 1010 },
     ];
     await writeFile(wirePath, records.map((record) => JSON.stringify(record)).join('\n') + '\n', 'utf-8');
@@ -2980,27 +4857,28 @@ describe('foldAgentWireReplay', () => {
         },
         { type: 'permission_updated', mode: 'auto', time: 1007 },
       ]);
-      // Last write wins per store key.
       expect(folded.toolStore).toEqual({ todo: [{ title: 'new', status: 'pending' }] });
     }
   });
 
-  it('degrades to an empty fold on a missing or corrupt journal', async () => {
+  it('degrades to an empty fold on a missing journal and tolerates a truncated tail', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-fold-'));
     tempDirs.push(dir);
     const empty = { replay: [], toolStore: {} };
     await expect(foldAgentWireReplay(join(dir, 'missing.jsonl'))).resolves.toEqual(empty);
+    await expect(foldAgentWireReplay(dir)).resolves.toMatchObject({
+      ...empty,
+      error: expect.stringMatching(/EISDIR/i),
+    });
+    const unrecoverable = join(dir, 'unrecoverable.jsonl');
+    await writeFile(unrecoverable, '{not json\n', 'utf-8');
+    await expect(foldAgentWireReplay(unrecoverable)).resolves.toMatchObject({
+      ...empty,
+      error: expect.stringContaining('line 1'),
+    });
     const emptyFile = join(dir, 'empty.jsonl');
     await writeFile(emptyFile, '', 'utf-8');
     await expect(foldAgentWireReplay(emptyFile)).resolves.toEqual({ ...empty, userTurnCount: 0 });
-    const corrupt = join(dir, 'corrupt.jsonl');
-    await writeFile(
-      corrupt,
-      '{"type":"metadata","protocol_version":"1.5","created_at":1}\n{not json\n{"type":"permission.set_mode","mode":"auto"}\n',
-      'utf-8',
-    );
-    await expect(foldAgentWireReplay(corrupt)).resolves.toEqual(empty);
-    // A truncated TAIL line is tolerated: everything before it still folds.
     const truncatedTail = join(dir, 'truncated.jsonl');
     await writeFile(
       truncatedTail,
@@ -3009,6 +4887,118 @@ describe('foldAgentWireReplay', () => {
     );
     const folded = await foldAgentWireReplay(truncatedTail);
     expect(folded.replay).toEqual([{ type: 'permission_updated', mode: 'auto', time: 2 }]);
+  });
+
+  it('preserves valid history and reports corrupt records in the middle of a journal', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-fold-'));
+    tempDirs.push(dir);
+    const wirePath = join(dir, 'corrupt.jsonl');
+    await writeFile(
+      wirePath,
+      '{"type":"metadata","protocol_version":"1.5","created_at":1}\n' +
+        '{"type":"permission.set_mode","mode":"auto","time":2}\n' +
+        '{not json\n' +
+        '{"type":"context.append_message","message":null,"time":3}\n' +
+        '{"type":"context.append_message","message":{"role":"user","content":[{"type":"text","text":"still here"}]},"time":4}\n',
+      'utf-8',
+    );
+
+    for (const turnLimit of [undefined, 1]) {
+      const folded = await foldAgentWireReplay(wirePath, turnLimit);
+      expect(folded.replay).toEqual([
+        { type: 'permission_updated', mode: 'auto', time: 2 },
+        {
+          type: 'message',
+          message: {
+            role: 'user',
+            content: [{ type: 'text', text: 'still here' }],
+            toolCalls: [],
+          },
+          time: 4,
+        },
+      ]);
+      expect(folded.warning).toContain('lines 3, 4');
+      expect(folded.error).toBeUndefined();
+    }
+  });
+
+  it('replays how each turn ended, whole or limited to the latest turns', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-fold-'));
+    tempDirs.push(dir);
+    const wirePath = join(dir, 'wire.jsonl');
+    const refusal = {
+      code: 'provider.api_error',
+      message: 'The example service refused this request.',
+      retryable: false,
+    };
+    const user = (text: string, time: number) => ({
+      type: 'context.append_message',
+      message: { role: 'user', content: [{ type: 'text', text }], origin: { kind: 'user' } },
+      time,
+    });
+    const records = [
+      { type: 'metadata', protocol_version: '1.5', created_at: 1 },
+      user('Check the build.', 2),
+      { type: 'context.append_loop_event', event: { type: 'step.begin', uuid: 's1' }, time: 3 },
+      {
+        type: 'context.append_loop_event',
+        event: { type: 'content.part', stepUuid: 's1', part: { type: 'text', text: 'The build passed.' } },
+        time: 4,
+      },
+      { type: 'context.append_loop_event', event: { type: 'step.end', uuid: 's1' }, time: 5 },
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'completed', durationMs: 3, time: 6 },
+      user('Summarise the deployment status.', 7),
+      { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'failed', error: refusal, durationMs: 1, time: 8 },
+    ];
+    await writeFile(wirePath, records.map((record) => JSON.stringify(record)).join('\n') + '\n', 'utf-8');
+
+    const full = await foldAgentWireReplay(wirePath);
+    expect(full.replay.filter((record) => record.type === 'turn_ended')).toEqual([
+      { type: 'turn_ended', turnId: 0, reason: 'completed', time: 6 },
+      { type: 'turn_ended', turnId: 1, reason: 'failed', error: refusal, time: 8 },
+    ]);
+
+    const latest = await foldAgentWireReplay(wirePath, 1);
+    expect(latest.replay).toEqual(limitAgentReplayByTurns(full.replay, 1));
+    expect(latest.replay.map((record) => record.type)).toEqual(['message', 'turn_ended']);
+    expect(latest.replay.at(-1)).toEqual({
+      type: 'turn_ended',
+      turnId: 1,
+      reason: 'failed',
+      error: refusal,
+      time: 8,
+    });
+
+    const openToolPath = join(dir, 'open-tool-wire.jsonl');
+    const openTool = [
+      { type: 'metadata', protocol_version: '1.5', created_at: 1 },
+      user('Run the migration.', 2),
+      { type: 'context.append_loop_event', event: { type: 'step.begin', uuid: 's1' }, time: 3 },
+      {
+        type: 'context.append_loop_event',
+        event: { type: 'tool.call', stepUuid: 's1', toolCallId: 'tc1', name: 'Bash', args: {} },
+        time: 4,
+      },
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'cancelled', durationMs: 2, time: 5 },
+      user('Try again.', 6),
+      { type: 'context.append_loop_event', event: { type: 'step.begin', uuid: 's2' }, time: 7 },
+      {
+        type: 'context.append_loop_event',
+        event: { type: 'content.part', stepUuid: 's2', part: { type: 'text', text: 'Done.' } },
+        time: 8,
+      },
+      { type: 'context.append_loop_event', event: { type: 'step.end', uuid: 's2' }, time: 9 },
+      { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed', durationMs: 3, time: 10 },
+    ];
+    await writeFile(openToolPath, openTool.map((record) => JSON.stringify(record)).join('\n') + '\n', 'utf-8');
+    const openToolFull = await foldAgentWireReplay(openToolPath);
+    expect(openToolFull.replay.filter((record) => record.type === 'turn_ended')).toEqual([
+      { type: 'turn_ended', turnId: 0, reason: 'cancelled', time: 5 },
+      { type: 'turn_ended', turnId: 1, reason: 'completed', time: 10 },
+    ]);
+    const openToolLatest = await foldAgentWireReplay(openToolPath, 1);
+    expect(openToolLatest.replay).toEqual(limitAgentReplayByTurns(openToolFull.replay, 1));
+    expect(openToolLatest.replay.map((record) => record.type)).toEqual(['message', 'message', 'turn_ended']);
   });
 });
 
@@ -3201,6 +5191,7 @@ describe('foldAgentWireReplay turn limiting', () => {
           {
             type: 'message',
             time: 3,
+            turnId: 0,
             message: {
               role: 'user',
               content: [{ type: 'text', text: 'kept question' }],
@@ -3293,6 +5284,7 @@ describe('foldAgentWireReplay turn limiting', () => {
 
     for (const limit of [undefined, 0, 1]) {
       expect(await foldAgentWireReplay(wirePath, limit)).toMatchObject({ userTurnCount: 2 });
+      if (limit !== undefined) expect(await foldAgentWireReplay(wirePath, limit)).toEqual(await referenceFold(wirePath, limit));
     }
   });
 
@@ -3318,6 +5310,7 @@ describe('foldAgentWireReplay turn limiting', () => {
       {
         type: 'message',
         time: 12,
+        turnId: 1,
         message: {
           role: 'user',
           content: [{ type: 'text', text: 'last question' }],
@@ -3415,13 +5408,28 @@ describe('foldAgentWireReplay turn limiting', () => {
             keptUserMessageCount: 2,
             time: time++,
           },
+          appendUser('post-compaction note', time++, { kind: 'injection', variant: 'x' }),
+        );
+      }
+      if (index === 10) {
+        records.push(
+          { type: 'context.clear', time: time++ },
+          appendUser('post-clear note', time++, { kind: 'injection', variant: 'x' }),
         );
       }
       if (index === 12) {
-        records.push({ type: 'forked', time: time++ });
+        records.push(
+          { type: 'context.undo', count: 1, time: time++ },
+          appendUser('post-undo note', time++, { kind: 'injection', variant: 'x' }),
+          { type: 'forked', time: time++ },
+        );
       }
     }
-    records.push({
+    records.push(
+      { type: 'turn.cancel', turnId: 15, target: 'queued', time: time++ },
+      { type: 'turn.prompt', agentId: 'main', origin: { kind: 'retry' }, time: time++ },
+      appendUser('retry after queued cancel', time++, { kind: 'retry' }),
+      {
       type: 'tools.update_store',
       key: 'todo',
       value: [{ title: 'final', status: 'done' }],
@@ -3459,7 +5467,7 @@ describe('foldAgentWireReplay turn limiting', () => {
     expect(await foldAgentWireReplay(wirePath, 2)).toEqual(await referenceFold(wirePath, 2));
   });
 
-  it('shifts the window across undo-erased turns exactly like the reference', async () => {
+  it('shifts the window across undo-erased turns and no-metadata mixed inputs exactly like the reference', async () => {
     const records: Record<string, unknown>[] = [
       { type: 'metadata', protocol_version: '1.5', created_at: 1 },
     ];
@@ -3480,13 +5488,52 @@ describe('foldAgentWireReplay turn limiting', () => {
       ...stepRecords('cron-step', time, {}),
     );
     time += 10;
-    records.push({ type: 'context.undo', count: 2, time: time++ });
+    records.push(
+      { type: 'context.undo', count: 2, time: time++ },
+      { type: 'turn.prompt', turnId: 7, input: [{ type: 'text', text: 'persistent' }], origin: { kind: 'user' }, time: time++ },
+      appendUser('persistent', time++, { kind: 'user' }),
+      { type: 'turn.ended', turnId: 7, reason: 'completed', time: time++ },
+      appendUser('legacy tail', time++, { kind: 'user' }),
+      { type: 'context.append_message', message: { role: 'assistant', content: [], toolCalls: [] }, time: time++ },
+    );
     const wirePath = await writeWire(records);
+    const full = await foldAgentWireReplay(wirePath);
+    const mixed = full.replay.filter((record) => record.type === 'message').slice(-3);
+    expect(mixed.map((record) => record.type === 'message' ? record.turnId : undefined)).toEqual([7, undefined, undefined]);
     for (const limit of [5, 11, 12, 13]) {
       expect(await foldAgentWireReplay(wirePath, limit)).toEqual(
         await referenceFold(wirePath, limit),
       );
     }
+
+    const checkNoMetadata = async (
+      journal: Record<string, unknown>[],
+      expected: (number | undefined)[],
+    ): Promise<void> => {
+      const path = await writeWire(journal);
+      const unfolded = await foldAgentWireReplay(path);
+      const messages = unfolded.replay.filter((record) => record.type === 'message');
+      expect(messages.map((record) => record.type === 'message' ? record.turnId : undefined)).toEqual(expected);
+      expect(await foldAgentWireReplay(path, 1)).toEqual(await referenceFold(path, 1));
+    };
+    await checkNoMetadata([
+      appendUser('same', 1, { kind: 'user' }),
+      { type: 'turn.prompt', turnId: 7, input: [{ type: 'text', text: 'same' }], origin: { kind: 'user' }, time: 2 },
+      appendUser('same', 3, { kind: 'user' }),
+    ], [undefined, 7]);
+    await checkNoMetadata([
+      { type: 'turn.prompt', turnId: 7, input: [{ type: 'text', text: 'first' }], origin: { kind: 'user' }, time: 1 },
+      appendUser('first', 2, { kind: 'user' }),
+    ], [7]);
+    await checkNoMetadata([
+      { type: 'turn.steer', turnId: 7, input: [{ type: 'text', text: 'steered' }], origin: { kind: 'user' }, time: 1 },
+      appendUser('steered', 2, { kind: 'user' }),
+    ], [7]);
+    await checkNoMetadata([
+      { type: 'turn.cancel', turnId: 0, target: 'queued', time: 1 },
+      { type: 'turn.prompt', input: [{ type: 'text', text: 'after cancel' }], origin: { kind: 'user' }, time: 2 },
+      appendUser('after cancel', 3, { kind: 'user' }),
+    ], [1]);
   });
 
   it('reproduces a tool call pending across the turn boundary', async () => {
@@ -3647,7 +5694,11 @@ describe('SDKRpcClientV2 engine telemetry', () => {
     tempDirs.push(homeDir);
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-tel-flags-work-'));
     tempDirs.push(workDir);
-    await writeFile(join(homeDir, 'config.toml'), '[experimental]\nsubagent_fork = true\n', 'utf-8');
+    await writeFile(
+      join(homeDir, 'config.toml'),
+      '[experimental]\nprompt_prediction = true\nwait_for = true\n',
+      'utf-8',
+    );
     const records: TelemetryRecord[] = [];
     const harness = createKimiHarness({
       homeDir,
@@ -3656,8 +5707,6 @@ describe('SDKRpcClientV2 engine telemetry', () => {
     });
     try {
       const session = await harness.createSession({ workDir });
-      // The harness row is the sole producer: the forwarding appender drops
-      // the engine's own session_started, or every open would double-count.
       const started = records.filter((record) => record.event === 'session_started');
       expect(started).toHaveLength(1);
       expect(started[0]).toMatchObject({
@@ -3668,12 +5717,14 @@ describe('SDKRpcClientV2 engine telemetry', () => {
           client_version: '0.0.0-test',
           ui_mode: 'shell',
           resumed: false,
+          is_worktree: false,
         },
       });
       for (const record of started) {
         const flags = String(record.properties?.['experimental_flags'] ?? '').split(',');
-        expect(flags).toContain('subagent_fork');
+        expect(flags).toContain('prompt_prediction');
         expect(flags).toContain('wait_for');
+        expect(flags).not.toContain('notify_user');
       }
       await session.close();
       await harness.resumeSession({ id: session.id });
@@ -3685,6 +5736,41 @@ describe('SDKRpcClientV2 engine telemetry', () => {
       });
       const distinct = new Set(afterResume.map((record) => record.properties?.['experimental_flags']));
       expect(distinct.size).toBe(1);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it.each([
+    { name: 'throws', hook: () => { throw new Error('probe failed'); } },
+    { name: 'rejects', hook: () => Promise.reject(new Error('probe failed')) },
+  ])('opens the session and still reports session_started when the dynamic properties hook $name', async ({ hook }) => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-tel-hook-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-tel-hook-work-'));
+    tempDirs.push(homeDir, workDir);
+    const records: TelemetryRecord[] = [];
+    const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY, telemetry: recordingTelemetry(records) });
+    client.suppressEngineSessionStarted();
+    const harness = new KimiHarness(client, {
+      identity: client.identity,
+      homeDir: client.homeDir,
+      configPath: client.configPath,
+      auth: client.auth,
+      telemetry: client.telemetry,
+      ensureConfigFile: () => client.ensureConfigFile(),
+      onClose: () => client.close(),
+      sessionStartedDynamicProperties: hook,
+    });
+    try {
+      const session = await harness.createSession({ workDir });
+      await session.close();
+      const resumed = await harness.resumeSession({ id: session.id });
+
+      expect(resumed.id).toBe(session.id);
+      expect(records.filter((record) => record.event === 'session_started')).toEqual([
+        expect.objectContaining({ sessionId: session.id, properties: expect.objectContaining({ resumed: false }) }),
+        expect.objectContaining({ sessionId: session.id, properties: expect.objectContaining({ resumed: true }) }),
+      ]);
     } finally {
       await harness.close();
     }
@@ -3702,8 +5788,6 @@ describe('SDKRpcClientV2 engine telemetry', () => {
       telemetry: recordingTelemetry(records),
     });
     try {
-      // No harness wraps this client, so nothing else emits session_started —
-      // the engine's own row must survive forwarding.
       const summary = await client.createSession({ workDir });
       const started = records.filter((record) => record.event === 'session_started');
       expect(started).toHaveLength(1);
@@ -3726,3 +5810,318 @@ async function writeSkill(dir: string, name: string): Promise<void> {  await mkd
     'utf-8',
   );
 }
+
+describe('KimiHarness worktrees', () => {
+  const execFileAsync = promisify(execFile);
+
+  async function git(cwd: string, ...args: string[]): Promise<string> {
+    const { stdout } = await execFileAsync('git', args, { cwd });
+    return stdout;
+  }
+
+  async function makeWorktreeHarness(
+    records?: TelemetryRecord[],
+  ): Promise<{ harness: KimiHarness; homeDir: string; repo: string }> {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-home-'));
+    const repoDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-repo-'));
+    tempDirs.push(homeDir, repoDir);
+    await git(repoDir, 'init', '-q', '-b', 'main');
+    await git(repoDir, 'config', 'user.email', 'test@example.com');
+    await git(repoDir, 'config', 'user.name', 'Test');
+    await git(repoDir, 'config', 'commit.gpgsign', 'false');
+    await writeFile(join(repoDir, 'README.md'), 'hello\n');
+    await git(repoDir, 'add', 'README.md');
+    await git(repoDir, 'commit', '-q', '-m', 'init');
+    const repo = await realpath(repoDir);
+    const harness = createKimiHarness({
+      homeDir,
+      identity: TEST_IDENTITY,
+      ...(records === undefined ? {} : { telemetry: recordingTelemetry(records) }),
+    });
+    return { harness, homeDir, repo };
+  }
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('registers every worktree engine error code in the SDK', () => {
+    for (const code of Object.values(WorktreeErrors.codes)) {
+      expect(Object.hasOwn(KIMI_ERROR_INFO, code)).toBe(true);
+    }
+  });
+
+  it('emits worktree session_started attributes and forwards setup settlement without path leaks', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-tel-home-'));
+    const repoDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-tel-repo-'));
+    tempDirs.push(homeDir, repoDir);
+    await git(repoDir, 'init', '-q', '-b', 'main');
+    await git(repoDir, 'config', 'user.email', 'test@example.com');
+    await git(repoDir, 'config', 'user.name', 'Test');
+    await git(repoDir, 'config', 'commit.gpgsign', 'false');
+    await writeFile(join(repoDir, 'README.md'), 'hello\n');
+    await git(repoDir, 'add', 'README.md');
+    await git(repoDir, 'commit', '-q', '-m', 'init');
+    const repo = await realpath(repoDir);
+
+    const records: TelemetryRecord[] = [];
+    const harness = createKimiHarness({
+      homeDir,
+      identity: TEST_IDENTITY,
+      telemetry: recordingTelemetry(records),
+    });
+    try {
+      const plain = await harness.createSession({ workDir: repo });
+      const created = await harness.createWorktree({ cwd: repo, name: 'secret-wt-name' });
+      const managed = await harness.createSession({ workDir: created.worktree.path });
+      const external = join(repoDir, 'external-wt');
+      await git(repo, 'worktree', 'add', '-q', '--detach', external);
+      const linked = await harness.createSession({ workDir: external });
+
+      const started = records.filter((record) => record.event === 'session_started');
+      expect(started).toHaveLength(3);
+      expect(started.find((row) => row.sessionId === plain.id)?.properties).toMatchObject({
+        is_worktree: false,
+      });
+      expect(started.find((row) => row.sessionId === plain.id)?.properties).not.toHaveProperty('worktree_origin');
+      expect(started.find((row) => row.sessionId === managed.id)?.properties).toMatchObject({
+        is_worktree: true,
+        worktree_origin: 'product',
+      });
+      expect(started.find((row) => row.sessionId === linked.id)?.properties).toMatchObject({
+        is_worktree: true,
+        worktree_origin: 'external',
+      });
+
+      const setup = records.filter((record) => record.event === 'worktree_setup_finished');
+      expect(setup).toHaveLength(1);
+      expect(setup[0]!.properties).toMatchObject({
+        purpose: 'create',
+        outcome: 'ready',
+        head_mode: 'detached',
+        has_include_file: false,
+        included_files_count: 0,
+      });
+      const serialized = JSON.stringify(records);
+      expect(serialized).not.toContain('secret-wt-name');
+      expect(serialized).not.toContain(repo);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('reports missing_fallback when a session in a subdirectory of a deleted managed worktree moves back', async () => {
+    const records: TelemetryRecord[] = [];
+    const { harness, repo } = await makeWorktreeHarness(records);
+    try {
+      const source = join(repo, 'packages', 'app');
+      await mkdir(source, { recursive: true });
+      await writeFile(join(source, 'index.ts'), 'export {};\n');
+      await git(repo, 'add', 'packages/app/index.ts');
+      await git(repo, 'commit', '-q', '-m', 'add app');
+      const created = await harness.createWorktree({ cwd: source, name: 'nested-wt' });
+      expect(created.cwd).toBe(slashPathOf(join(created.worktree.path, 'packages', 'app')));
+      const session = await harness.createSession({ workDir: created.cwd });
+
+      await rm(created.worktree.path, { recursive: true, force: true });
+      await harness.moveSession({ id: session.id, workDir: repo });
+
+      expect(records.filter((record) => record.event === 'worktree_resume_relocated').map((record) => record.properties)).toEqual([
+        expect.objectContaining({ outcome: 'missing_fallback' }),
+      ]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('creates a worktree and resolves work locations cleanly', async () => {
+    const { harness, homeDir, repo } = await makeWorktreeHarness();
+    const events: WorktreeCreateEvent[] = [];
+    try {
+      const source = join(repo, 'packages', 'app');
+      await mkdir(source, { recursive: true });
+      await writeFile(join(source, 'index.ts'), 'export {};\n');
+      await git(repo, 'add', 'packages/app/index.ts');
+      await git(repo, 'commit', '-q', '-m', 'add app');
+
+      const created = await harness.createWorktree({ cwd: source, name: 'feat-a' }, { onEvent: (event) => events.push(event) });
+      const root = created.worktree.path;
+      const worktree = { root, name: 'feat-a', repoRoot: slashPathOf(repo) };
+      expect(created.cwd).toBe(slashPathOf(join(root, 'packages', 'app')));
+      expect(events.some((event) => event.type === 'planned' && event.name === 'feat-a')).toBe(true);
+
+      const session = await harness.createSession({ workDir: created.cwd });
+      expect(session.summary?.projectWorkDir).toBe(slashPathOf(repo));
+      expect((await harness.listSessions({ workDir: created.cwd })).map((item) => item.id)).toEqual([session.id]);
+      expect((await harness.listSessions({ workDir: created.cwd, limit: 0 })).map((item) => item.id)).toEqual([
+        session.id,
+      ]);
+      expect((await harness.listSessions({ workDir: repo, scope: 'project' })).map((item) => item.id)).toEqual([session.id]);
+      await expect(
+        harness.listSessionsPage({ workDir: repo, scope: 'repository' as unknown as 'project' }),
+      ).rejects.toMatchObject({ code: ErrorCodes.REQUEST_INVALID });
+
+      expect(await harness.resolveWorkLocation(repo)).toStrictEqual({
+        cwd: slashPathOf(repo),
+        projectRoot: slashPathOf(repo),
+        isGitRepo: true,
+      });
+
+      const linked = join(repo, '..', `${basename(repo)}-linked`);
+      tempDirs.push(linked);
+      await git(repo, 'worktree', 'add', '-q', '--detach', linked);
+      const linkedRoot = await realpath(linked);
+      expect(await harness.resolveWorkLocation(linkedRoot)).toStrictEqual({
+        cwd: slashPathOf(linkedRoot),
+        projectRoot: slashPathOf(repo),
+        isGitRepo: true,
+      });
+
+      expect(await harness.resolveWorkLocation(created.cwd)).toStrictEqual({
+        cwd: created.cwd,
+        projectRoot: slashPathOf(repo),
+        isGitRepo: true,
+        worktree,
+      });
+
+      const spelledThroughHome = join(homeDir, relative(await realpath(homeDir), created.cwd));
+      expect(await harness.resolveWorkLocation(spelledThroughHome)).toStrictEqual({
+        cwd: created.cwd,
+        projectRoot: slashPathOf(repo),
+        isGitRepo: true,
+        worktree,
+      });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('restates worktree engine errors as KimiError with their details', async () => {
+    const { harness, homeDir, repo } = await makeWorktreeHarness();
+    try {
+      const created = await harness.createWorktree({ cwd: repo, name: 'feat-a' });
+
+      const duplicate: unknown = await harness.createWorktree({ cwd: repo, name: 'feat-a' }).catch((error: unknown) => error);
+      expect(isKimiError(duplicate)).toBe(true);
+      expect(duplicate).toMatchObject({
+        code: ErrorCodes.WORKTREE_ALREADY_EXISTS,
+        details: { path: created.worktree.path },
+      });
+      await expect(harness.createWorktree({ cwd: repo, name: 'feat/login' })).rejects.toMatchObject({
+        name: 'KimiError',
+        code: ErrorCodes.WORKTREE_INVALID_NAME,
+        details: { name: 'feat/login', reason: 'slash' },
+      });
+
+      await writeFile(join(homeDir, 'projects.json'), '{not-valid-json');
+      const locateErr: unknown = await harness.resolveWorkLocation(repo).catch((error: unknown) => error);
+      expect(isKimiError(locateErr)).toBe(true);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('rejects unsupported worktree methods on SDKRpcClientBase with NOT_IMPLEMENTED', async () => {
+    await expect(SDKRpcClientBase.prototype.resolveWorkLocation('/tmp/repo')).rejects.toMatchObject({
+      code: ErrorCodes.NOT_IMPLEMENTED,
+    });
+    await expect(SDKRpcClientBase.prototype.listWorktrees('/tmp/repo')).rejects.toMatchObject({
+      code: ErrorCodes.NOT_IMPLEMENTED,
+    });
+    await expect(SDKRpcClientBase.prototype.createWorktree({ cwd: '/tmp/repo' })).rejects.toMatchObject({
+      code: ErrorCodes.NOT_IMPLEMENTED,
+    });
+    await expect(
+      SDKRpcClientBase.prototype.inspectWorktreeRemoval({ repoRoot: '/tmp/repo', path: '/tmp/wt', deleteBranch: false }),
+    ).rejects.toMatchObject({
+      code: ErrorCodes.NOT_IMPLEMENTED,
+    });
+    await expect(
+      SDKRpcClientBase.prototype.removeWorktree({ repoRoot: '/tmp/repo', path: '/tmp/wt', deleteBranch: false, discard: 'all' }),
+    ).rejects.toMatchObject({
+      code: ErrorCodes.NOT_IMPLEMENTED,
+    });
+  });
+
+  it('lists, inspects and removes a worktree', async () => {
+    const { harness, repo } = await makeWorktreeHarness();
+    try {
+      const created = await harness.createWorktree({ cwd: repo, name: 'feat-a' });
+      const path = created.worktree.path;
+      const head = (await git(repo, 'rev-parse', 'HEAD')).trim();
+      const worktrees = [{ path, name: 'feat-a', head, branch: undefined, missing: false, managed: true }];
+      expect(await harness.listWorktrees(repo)).toEqual({
+        repoRoot: slashPathOf(repo),
+        currentCheckoutRoot: slashPathOf(repo),
+        bare: false,
+        repoBranch: 'main',
+        repoHead: head,
+        worktrees,
+      });
+      expect(await harness.listWorktrees(path)).toEqual({
+        repoRoot: slashPathOf(repo),
+        currentCheckoutRoot: path,
+        bare: false,
+        repoBranch: 'main',
+        repoHead: head,
+        worktrees,
+      });
+
+      await writeFile(join(path, 'scratch.txt'), 'draft\n');
+      const target = { repoRoot: repo, path, deleteBranch: false };
+      expect(await harness.inspectWorktreeRemoval(target)).toMatchObject({
+        path,
+        missing: false,
+        uncommittedFiles: 1,
+        uniqueCommits: 0,
+      });
+      await expect(
+        harness.removeWorktree({ ...target, discard: { uncommittedFiles: 0, uniqueCommits: 0 } }),
+      ).rejects.toMatchObject({ code: ErrorCodes.WORKTREE_HAS_UNCOMMITTED, details: { path, uncommittedFiles: 1 } });
+
+      await harness.removeWorktree({ ...target, discard: { uncommittedFiles: 1, uniqueCommits: 0 } });
+      expect(await harness.listWorktrees(repo)).toEqual({
+        repoRoot: slashPathOf(repo),
+        currentCheckoutRoot: slashPathOf(repo),
+        bare: false,
+        repoBranch: 'main',
+        repoHead: head,
+        worktrees: [],
+      });
+      await expect(readdir(path)).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('creates and removes a worktree when [experimental] worktree = true remains in config.toml', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-cfg-home-'));
+    const repo = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-cfg-repo-'));
+    tempDirs.push(homeDir, repo);
+    await writeFile(join(homeDir, 'config.toml'), '[experimental]\nworktree = true\n');
+    await git(repo, 'init', '-q', '-b', 'main');
+    await git(repo, 'config', 'user.email', 'test@example.com');
+    await git(repo, 'config', 'user.name', 'Test');
+    await writeFile(join(repo, 'README.md'), 'hello\n');
+    await git(repo, 'add', 'README.md');
+    await git(repo, 'commit', '-q', '-m', 'init');
+
+    const creator = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    const created = await creator.createWorktree({ cwd: repo, name: 'cfg-remove' });
+    await creator.close();
+
+    const remover = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    try {
+      await remover.removeWorktree({
+        repoRoot: created.repoRoot,
+        path: created.worktree.path,
+        deleteBranch: false,
+        discard: { uncommittedFiles: 0, uniqueCommits: 0 },
+      });
+      await expect(readdir(created.worktree.path)).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await remover.close();
+      vi.unstubAllEnvs();
+    }
+  });
+});

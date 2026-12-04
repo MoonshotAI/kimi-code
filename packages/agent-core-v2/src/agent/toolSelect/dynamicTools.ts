@@ -1,5 +1,5 @@
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import type { ToolDescription } from '#human/llm/message';
+import type { ToolDescription } from '@moonshot-ai/core/llm/message';
 import { isMcpToolName } from '#/tool/toolContract';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 
@@ -16,9 +16,13 @@ export function isDynamicToolSchemaMessage(
 }
 
 export function isLoadableToolsAnnouncement(message: ContextMessage): boolean {
-  const origin = message.origin;
+  const origin = message.origin ?? (message.attributes?.origin as ContextMessage['origin']);
   if (origin?.kind === 'injection') return origin.variant === LOADABLE_TOOLS_VARIANT;
   return origin?.kind === 'system_trigger' && origin.name === LOADABLE_TOOLS_VARIANT;
+}
+
+export function isLoadableToolsSnapshotAnnouncement(message: ContextMessage): boolean {
+  return isLoadableToolsAnnouncement(message) && announcementDisclosure(message)?.kind === 'snapshot';
 }
 
 export function isToolSelectAnnouncementDisclosure(
@@ -35,9 +39,10 @@ export function isToolSelectAnnouncementDisclosure(
 function announcementDisclosure(
   message: ContextMessage,
 ): ToolSelectAnnouncementDisclosure | undefined {
-  if (message.origin?.kind !== 'injection') return undefined;
-  return isToolSelectAnnouncementDisclosure(message.origin.disclosure)
-    ? message.origin.disclosure
+  const origin = message.origin ?? (message.attributes?.origin as ContextMessage['origin']);
+  if (origin?.kind !== 'injection') return undefined;
+  return isToolSelectAnnouncementDisclosure(origin.disclosure)
+    ? origin.disclosure
     : undefined;
 }
 
@@ -69,15 +74,19 @@ export function shapeUnsupportedDynamicToolContext(
       const removed = disclosure?.kind === 'delta'
         ? disclosure.removed.map((tool) => tool.name)
         : matchToolNameBlocks(text, TOOLS_REMOVED_BLOCK);
-      out.push({
-        ...message,
-        content: [{ type: 'text', text: wrapSystemReminder(renderRuntimeToolChangeReminder(added, removed)) }],
-      });
+      const content: ContextMessage['content'] = [
+        { type: 'text', text: wrapSystemReminder(renderRuntimeToolChangeReminder(added, removed)) },
+      ];
+      if (message.role === 'system') {
+        const { tools: _tools, ...rest } = message;
+        out.push({ ...rest, content });
+      } else {
+        out.push({ ...message, content });
+      }
       continue;
     }
     if (isDynamicToolSchemaMessage(message)) {
       const { tools: _tools, ...rest } = message;
-      void _tools;
       if (rest.content.length > 0) out.push(rest);
       continue;
     }
@@ -101,7 +110,6 @@ export function shapeUnsupportedDynamicToolContext(
 
 export function collectLoadedDynamicTools(
   history: readonly ContextMessage[],
-  current: readonly ToolSelectTool[],
 ): ReadonlyMap<string, ToolDescription> {
   const loaded = new Map<string, ToolDescription>();
   for (const message of history) {
@@ -114,11 +122,18 @@ export function collectLoadedDynamicTools(
             TOOLS_REMOVED_BLOCK,
           );
       for (const name of removed) loaded.delete(name);
-      continue;
     }
     if (!isDynamicToolSchemaMessage(message)) continue;
     for (const tool of message.tools ?? []) loaded.set(tool.name, tool);
   }
+  return loaded;
+}
+
+export function collectCurrentDynamicTools(
+  history: readonly ContextMessage[],
+  current: readonly ToolSelectTool[],
+): ReadonlyMap<string, ToolDescription> {
+  const loaded = new Map(collectLoadedDynamicTools(history));
   const currentByName = new Map(current.map((tool) => [tool.name, tool]));
   for (const [name, schema] of loaded) {
     const currentTool = currentByName.get(name);
@@ -133,11 +148,30 @@ export function collectLoadedDynamicTools(
   return loaded;
 }
 
-export function collectLoadedDynamicToolNames(
+export function collectPendingSchemaUpdateNames(
   history: readonly ContextMessage[],
   current: readonly ToolSelectTool[],
 ): Set<string> {
-  return new Set(collectLoadedDynamicTools(history, current).keys());
+  const latest = new Map<string, ToolDescription>();
+  for (const message of history) {
+    if (!isDynamicToolSchemaMessage(message)) continue;
+    for (const tool of message.tools ?? []) latest.set(tool.name, tool);
+  }
+  const currentByName = new Map(current.map((tool) => [tool.name, tool]));
+  const pending = new Set<string>();
+  for (const [name, latestTool] of latest) {
+    const currentTool = currentByName.get(name);
+    if (currentTool === undefined) continue;
+    if (currentTool.disclosure !== 'deferred' && currentTool.origin !== 'runtime') continue;
+    if (toolSelectSchemaSignature(latestTool) !== toolSelectSchemaSignature(currentTool)) pending.add(name);
+  }
+  return pending;
+}
+
+export function collectLoadedDynamicToolNames(
+  history: readonly ContextMessage[],
+): Set<string> {
+  return new Set(collectLoadedDynamicTools(history).keys());
 }
 
 const TOOLS_ADDED_BLOCK = /<tools_added>\n?([\s\S]*?)\n?<\/tools_added>/g;
@@ -179,11 +213,11 @@ export function renderLoadableToolsAnnouncement(
   hasLoadableTools = true,
 ): string {
   const sections: string[] = [];
-  if (added.length > 0) {
-    sections.push(`<tools_added>\n${added.join('\n')}\n</tools_added>`);
-  }
   if (removed.length > 0) {
     sections.push(`<tools_removed>\n${removed.join('\n')}\n</tools_removed>`);
+  }
+  if (added.length > 0) {
+    sections.push(`<tools_added>\n${added.join('\n')}\n</tools_added>`);
   }
   if (!hasLoadableTools) {
     sections.push(
@@ -198,7 +232,8 @@ export function renderLoadableToolsAnnouncement(
       'announced tools before calling them. ' +
       'Only the announced names are loadable — tools you already have available are called ' +
       'directly, never passed to select_tools; plugin, skill, or category names do not work. ' +
-      'Names listed as removed are no longer loadable — do not select them. ' +
+      'Names listed as removed are no longer loadable until added again. ' +
+      'A name added again is loadable with its updated definition. ' +
       'Fold all announcements in this conversation in order to get the current list.',
   );
   return sections.join('\n\n');
@@ -213,9 +248,8 @@ export function renderRuntimeToolChangeReminder(
   if (removed.length > 0) sections.push(`<tools_removed>\n${removed.join('\n')}\n</tools_removed>`);
   sections.push(
     'The available tools changed during this session. The current model cannot load runtime ' +
-      'tool additions or replacements with select_tools. Do not call select_tools. Tools from ' +
-      'the initial session snapshot remain visible, but removed or replaced definitions may be ' +
-      'unavailable or fail when called.',
+      'tool additions with select_tools. Do not call select_tools. Use the tool definitions ' +
+      'provided in this request. Removed tools may be unavailable or fail when called.',
   );
   return sections.join('\n\n');
 }

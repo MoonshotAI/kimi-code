@@ -1,4 +1,5 @@
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { sameDir } from '#/_base/utils/workdir-slug';
 import type { IDisposable } from '#/_base/di/lifecycle';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
@@ -8,21 +9,35 @@ import { loadAgentsMdDetailed } from '#/agent/profile/context';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
+import type { ContextInjectionContext, ContextInjectionResult, ReminderRegistration } from '#/features/reminder/types';
 import type { HostEnvironmentInfo } from '#/os/interface/hostEnvironment';
+import { isHostFsNotDirectory, isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import { LOCAL_ENVIRONMENT_ID, type EnvironmentBinding, type EnvironmentLease } from '#/environment/environment';
 import { EnvironmentError } from '#/environment/environmentRegistry';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
+import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
+import { resolveEffectiveWorkspaceRoots } from '#/session/workspaceContext/workspaceRoots';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
 
-import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from './environmentBinding';
+import {
+  IAgentEnvironmentBindingSeed,
+  IAgentEnvironmentBindingService,
+  type LocalWorkDirRebindInput,
+} from './environmentBinding';
 import { EnvironmentSetBinding, environmentBindingKey } from './environmentBindingOps';
 
 export const ENVIRONMENT_BINDING_REMINDER_VARIANT = 'environment_binding';
 
 export const PROJECT_CONTEXT_REMINDER_VARIANT = 'project_context';
+
+export const MISSING_WORKDIR_REMINDER_VARIANT = 'missing_workdir';
+
+interface MissingWorkdirDisclosure {
+  readonly missingCwd?: string;
+}
 
 function projectContextReminderText(binding: EnvironmentBinding, cwd: string, paths: readonly string[]): string {
   return (
@@ -49,6 +64,7 @@ export class AgentEnvironmentBindingService implements IAgentEnvironmentBindingS
   private readonly changeEmitter = new Emitter<EnvironmentBinding>();
   readonly onDidChange = this.changeEmitter.event;
   private readonly restoreHook: IDisposable;
+  private readonly missingWorkdirRegistration: ReminderRegistration | undefined;
 
   constructor(
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
@@ -56,6 +72,7 @@ export class AgentEnvironmentBindingService implements IAgentEnvironmentBindingS
     @IAgentEnvironmentBindingSeed private readonly seed: IAgentEnvironmentBindingSeed,
     @ISessionContext private readonly session: ISessionContext,
     @ISessionWorkspaceContext private readonly workspaceContext: ISessionWorkspaceContext,
+    @ISessionProjectInfo private readonly projectInfo: ISessionProjectInfo,
     @IEnvironmentService private readonly resolver: EnvironmentResolver,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IAgentReminderService private readonly reminder: IAgentReminderService,
@@ -76,6 +93,12 @@ export class AgentEnvironmentBindingService implements IAgentEnvironmentBindingS
       }
       await next();
     });
+    this.missingWorkdirRegistration =
+      this.scopeContext.agentId === MAIN_AGENT_ID
+        ? this.reminder.register<MissingWorkdirDisclosure>(MISSING_WORKDIR_REMINDER_VARIANT, (context) =>
+            this.missingWorkdirReminder(context),
+          )
+        : undefined;
   }
 
   private isSeedRoundTrip(binding: EnvironmentBinding): boolean {
@@ -89,7 +112,19 @@ export class AgentEnvironmentBindingService implements IAgentEnvironmentBindingS
 
   private applySessionWorkDir(binding: EnvironmentBinding): void {
     if (this.scopeContext.agentId !== MAIN_AGENT_ID) return;
-    this.workspaceContext.setWorkDir(binding.cwd ?? this.session.cwd);
+    this.workspaceContext.setWorkDir(this.effectiveRoots(binding).workDir);
+  }
+
+  private effectiveRoots(binding: EnvironmentBinding, host?: HostEnvironmentInfo) {
+    let resolvedHost = host;
+    if (resolvedHost === undefined && binding.cwd === undefined && binding.environmentId !== LOCAL_ENVIRONMENT_ID) {
+      try {
+        resolvedHost = this.resolver.inspect(binding).host;
+      } catch {
+        resolvedHost = undefined;
+      }
+    }
+    return resolveEffectiveWorkspaceRoots(this.session, binding, this.projectInfo, resolvedHost);
   }
 
   get current(): EnvironmentBinding {
@@ -101,6 +136,26 @@ export class AgentEnvironmentBindingService implements IAgentEnvironmentBindingS
     const lease = this.resolver.acquire(binding, []);
     lease.dispose();
     return this.commit(binding);
+  }
+
+  async rebindLocalWorkDir(input: LocalWorkDirRebindInput): Promise<EnvironmentBinding> {
+    const next: EnvironmentBinding = {
+      environmentId: LOCAL_ENVIRONMENT_ID,
+      cwd: input.cwd,
+    };
+    await this.dispatcher.dispatch(
+      new EnvironmentSetBinding({
+        agentId: this.scopeContext.agentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
+        cwd: input.cwd,
+        originCwd: input.originCwd,
+        pendingBaseline: input.pendingBaseline,
+      }),
+    );
+    this.state.set(environmentBindingKey, next);
+    this.applySessionWorkDir(next);
+    this.changeEmitter.fire(next);
+    return next;
   }
 
   private commit(binding: EnvironmentBinding): EnvironmentBinding {
@@ -132,9 +187,10 @@ export class AgentEnvironmentBindingService implements IAgentEnvironmentBindingS
     } catch {
       return;
     }
-    this.reminder.notify(environmentReminderText(binding, environment, this.session.cwd), {
-      variant: ENVIRONMENT_BINDING_REMINDER_VARIANT,
-    });
+    this.reminder.notify(
+      environmentReminderText(binding, environment, this.effectiveRoots(binding, environment).workDir),
+      { variant: ENVIRONMENT_BINDING_REMINDER_VARIANT },
+    );
   }
 
   private emitProjectContextReminder(binding: EnvironmentBinding): void {
@@ -155,9 +211,10 @@ export class AgentEnvironmentBindingService implements IAgentEnvironmentBindingS
     try {
       const fs = lease.environment.fs;
       if (fs === undefined) return;
-      const homeDir = lease.environment.host?.homeDir;
+      const host = lease.environment.host;
+      const homeDir = host?.homeDir;
       if (homeDir === undefined) return;
-      const cwd = binding.cwd ?? this.session.cwd;
+      const cwd = this.effectiveRoots(binding, host).workDir;
       const { paths } = await loadAgentsMdDetailed(
         { fs, homeDir },
         cwd,
@@ -172,7 +229,50 @@ export class AgentEnvironmentBindingService implements IAgentEnvironmentBindingS
     }
   }
 
+  private async missingWorkdirReminder(
+    context: ContextInjectionContext<MissingWorkdirDisclosure>,
+  ): Promise<ContextInjectionResult<MissingWorkdirDisclosure> | undefined> {
+    if (!context.isNewTurn) return undefined;
+    const binding = this.current;
+    if (binding.environmentId !== LOCAL_ENVIRONMENT_ID) return undefined;
+    const cwd = this.effectiveRoots(binding).workDir;
+    let lease: EnvironmentLease;
+    try {
+      lease = this.resolver.acquire(binding, ['fs']);
+    } catch (error) {
+      if (error instanceof EnvironmentError) return undefined;
+      throw error;
+    }
+    try {
+      const fs = lease.environment.fs;
+      if (fs === undefined) return undefined;
+      const state: 'present' | 'missing' | 'unknown' = await fs.stat(cwd).then(
+        (stat) => (stat.isDirectory ? 'present' : 'missing'),
+        (error: unknown) =>
+          isHostFsNotFound(error) || isHostFsNotDirectory(error) ? 'missing' : 'unknown',
+      );
+      if (state === 'unknown') return undefined;
+      const disclosedMissing = context.lastDisclosure?.missingCwd;
+      const alreadyDisclosed = disclosedMissing !== undefined && sameDir(disclosedMissing, cwd);
+      if (state === 'present') {
+        if (!alreadyDisclosed) return undefined;
+        return {
+          content: `The working directory \`${cwd}\` is available again.`,
+          disclosure: {},
+        };
+      }
+      if (alreadyDisclosed) return undefined;
+      return {
+        content: `The working directory \`${cwd}\` no longer exists.`,
+        disclosure: { missingCwd: cwd },
+      };
+    } finally {
+      lease.dispose();
+    }
+  }
+
   dispose(): void {
+    this.missingWorkdirRegistration?.dispose();
     this.restoreHook.dispose();
     this.changeEmitter.dispose();
   }

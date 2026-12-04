@@ -1,7 +1,6 @@
 import { z } from 'zod';
 
-import type { AgentLLMRequestSource } from '#/agent/loop/requesterContract';
-import type { UsageStatus } from '#/agent/usage/usage';
+import type { AgentLLMRequestSource, UsageStatus } from '#/agent/usage/usage';
 import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
 import {
   copyUsage,
@@ -9,13 +8,18 @@ import {
   type UsageModelState,
   type UsageRecordScope,
 } from '#/agent/usage/usageOps';
-import { addUsage, type TokenUsage } from '#human/llm-requester/usage';
+import { addUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { AgentModel, defineAgentModel, type AgentModelContext } from '#/state/agentModel';
 
 export interface UsageRecordInput {
   readonly model: string;
   readonly usage: TokenUsage;
   readonly source?: AgentLLMRequestSource;
+}
+
+export interface UsageRecordOutcome {
+  readonly firstRecord: boolean;
+  readonly previousRecordedAt?: number;
 }
 
 export class UsageAgentModel extends AgentModel<UsageModelState> {
@@ -28,12 +32,20 @@ export class UsageAgentModel extends AgentModel<UsageModelState> {
       const current = this.state.byModel[event.model];
       this.state.byModel[event.model] =
         current === undefined ? copyUsage(event.usage) : addUsage(current, event.usage);
+      this.state.lastRecordedAt = event.time;
     });
   }
 
-  record(input: UsageRecordInput): Promise<boolean> {
-    const firstRecord = Object.keys(this.state.byModel).length === 0;
-    const usageScope: UsageRecordScope = input.source?.type === 'turn' ? 'turn' : 'session';
+  record(input: UsageRecordInput): Promise<UsageRecordOutcome> {
+    const outcome: UsageRecordOutcome = {
+      firstRecord: Object.keys(this.state.byModel).length === 0,
+      previousRecordedAt: this.state.lastRecordedAt,
+    };
+    const usageScope: UsageRecordScope = input.source?.type === 'turn'
+      ? 'turn'
+      : input.source?.type === 'operation' && input.source.requestKind === 'prompt_prediction'
+        ? 'prediction'
+        : 'session';
     const recorded = this.emit(
       new UsageRecord({
         agentId: this.agent.agentId,
@@ -57,7 +69,7 @@ export class UsageAgentModel extends AgentModel<UsageModelState> {
     const notified = this.emit(
       new AgentStatusUpdated({ agentId: this.agent.agentId, usage: this.status() }),
     );
-    return recorded.then(() => notified).then(() => firstRecord);
+    return recorded.then(() => notified).then(() => outcome);
   }
 
   status(): UsageStatus {

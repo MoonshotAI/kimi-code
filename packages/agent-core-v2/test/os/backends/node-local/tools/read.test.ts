@@ -15,11 +15,11 @@ import { ReadTool } from '#/agent/tools/os/read/readTool';
 import { READ_SECTION } from '#/agent/tools/os/read/configSection';
 import type { IConfigService } from '#/app/config/config';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
-import { estimateTokens } from '#/llm-adapter/contract/tokens';
+import { estimateTokens } from '#/session/tokenCounting/tokens';
 import { stubToolResultTruncationService } from '../../../../agent/toolResultTruncation/stubs';
 import { stubConfigService } from '../../../../app/config/stubs';
 import type { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
-import type { IAgentProfileService } from '#/agent/profile/profile';
+import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
@@ -27,6 +27,7 @@ import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { EnvironmentRegistry } from '#/environment/environmentRegistry';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
+import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 
 const signal = new AbortController().signal;
 const PERMISSIVE_WORKSPACE = stubWorkspaceContext('/');
@@ -75,10 +76,10 @@ function createTestEnv(home = '/home'): IHostEnvironment {
 function stubProfileService(capabilities: {
   image_in: boolean;
   video_in: boolean;
-}): IAgentProfileService {
+}): IAgentLoopService {
   return {
     getModelCapabilities: () => capabilities,
-  } as unknown as IAgentProfileService;
+  } as unknown as IAgentLoopService;
 }
 
 function createReadTool(
@@ -89,10 +90,12 @@ function createReadTool(
     catalog: { getSkillRoots: () => [] },
   } as unknown as ISessionSkillCatalog,
   truncation: IAgentToolResultTruncationService = stubToolResultTruncationService(),
-  profile: IAgentProfileService = stubProfileService({ image_in: true, video_in: true }),
+  profile: IAgentLoopService = stubProfileService({ image_in: true, video_in: true }),
   toolPolicy: IAgentToolPolicyService = { isToolActive: () => true } as unknown as IAgentToolPolicyService,
   toolRegistry: IAgentToolRegistryService = { resolve: () => ({}) } as unknown as IAgentToolRegistryService,
   config: IConfigService = stubConfigService(),
+  attachmentStore?: ISessionMediaStore,
+  mediaMerged = false,
 ): ReadTool {
   const environment = Object.assign(
     new FakeEnvironment(
@@ -102,7 +105,40 @@ function createReadTool(
     { host: env, fs },
   );
   const resolver = stubAgentEnvironment(environment);
-  return new ReadTool(resolver, workspace, skillCatalog, truncation, config, profile, toolPolicy, toolRegistry);
+  return new ReadTool(
+    resolver,
+    workspace,
+    skillCatalog,
+    truncation,
+    config,
+    profile,
+    toolPolicy,
+    toolRegistry,
+    attachmentStore,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { _serviceBrand: undefined, merged: () => mediaMerged },
+  );
+}
+
+function createMergedReadTool(fs: IHostFileSystem, put: ISessionMediaStore['put']): ReadTool {
+  return createReadTool(
+    fs,
+    createTestEnv(),
+    PERMISSIVE_WORKSPACE,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { put } as unknown as ISessionMediaStore,
+    true,
+  );
 }
 
 function createSpiedFs(content: string) {
@@ -112,8 +148,12 @@ function createSpiedFs(content: string) {
   );
   const readLines = vi.fn().mockImplementation(() => generateLines(content));
   const readText = vi.fn(async () => content);
-  const stat = vi.fn(async () => ({ isFile: true, isDirectory: false, size: bytes.length }));
-  const fs = { cwd: '/', readBytes, readLines, readText, stat } as unknown as IHostFileSystem;
+  const stat = vi.fn(async (_path: string) => ({ isFile: true, isDirectory: false, size: bytes.length }));
+  const readFileHead = async (path: string, maxBytes: number) => {
+    const fileStat = await stat(path);
+    return { stat: fileStat, bytes: fileStat.isFile ? await readBytes(path, maxBytes) : new Uint8Array() };
+  };
+  const fs = { cwd: '/', readBytes, readFileHead, readLines, readText, stat } as unknown as IHostFileSystem;
   return { fs, readBytes, readLines, readText, stat };
 }
 
@@ -155,7 +195,11 @@ function createSpiedMapFs(files: Record<string, FakeFile>) {
       size: file.size ?? file.bytes.length,
     };
   });
-  const fs = { cwd: '/', readBytes, readLines, readText, stat } as unknown as IHostFileSystem;
+  const readFileHead = async (path: string, maxBytes: number) => {
+    const fileStat = await stat(path);
+    return { stat: fileStat, bytes: fileStat.isFile ? await readBytes(path, maxBytes) : new Uint8Array() };
+  };
+  const fs = { cwd: '/', readBytes, readFileHead, readLines, readText, stat } as unknown as IHostFileSystem;
   return { fs, readBytes, readLines, readText, stat };
 }
 
@@ -189,7 +233,7 @@ function isPromiseLike(value: ToolExecution | Promise<ToolExecution>): value is 
   return typeof (value as Promise<ToolExecution>).then === 'function';
 }
 
-async function execute(tool: ReadTool, args: ReadInput): Promise<ExecutableToolResult> {
+async function execute(tool: ReadTool, args: ReadInput, executionSignal: AbortSignal = signal): Promise<ExecutableToolResult> {
   let execution: ToolExecution;
   try {
     const resolved = tool.resolveExecution(args);
@@ -207,7 +251,7 @@ async function execute(tool: ReadTool, args: ReadInput): Promise<ExecutableToolR
   const ctx: ExecutableToolContext = {
     turnId: 0,
     toolCallId: 'call_read',
-    signal,
+    signal: executionSignal,
   };
   return execution.execute(ctx);
 }
@@ -868,6 +912,74 @@ describe('ReadTool', () => {
     expect(readText).not.toHaveBeenCalled();
   });
 
+  it('reads images and videos directly when read_media_merged is enabled', async () => {
+    const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const { fs } = createSpiedMapFs({
+      '/tmp/sample.png': { bytes: pngHeader },
+      '/tmp/note.txt': { bytes: Buffer.from('hello\n') },
+    });
+    const put = vi.fn(async () => 'kimi-file://f_merged');
+    const tool = createMergedReadTool(fs, put);
+
+    const result = await execute(tool, { path: '/tmp/sample.png' });
+    expect(result.isError).not.toBe(true);
+    expect(result.output).toEqual([
+      { type: 'text', text: '<image path="/tmp/sample.png">' },
+      { type: 'image_url', imageUrl: { url: 'kimi-file://f_merged' } },
+      { type: 'text', text: '</image>' },
+    ]);
+    expect(result.note).toContain('Read image file.');
+    expect(put).toHaveBeenCalledTimes(1);
+
+    const text = await execute(tool, { path: '/tmp/note.txt' });
+    expect(text.isError).not.toBe(true);
+    expect(toolContentString(text)).toBe('1\thello');
+  });
+
+  it('aborts merged media reads when the execution signal is cancelled', async () => {
+    const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const { fs } = createSpiedMapFs({
+      '/tmp/sample.png': { bytes: pngHeader },
+    });
+    const put = vi.fn(async () => 'kimi-file://f_merged');
+    const tool = createMergedReadTool(fs, put);
+    const controller = new AbortController();
+    controller.abort();
+
+    const error = await execute(tool, { path: '/tmp/sample.png' }, controller.signal).catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).name).toBe('AbortError');
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('reads binary video formats without magic headers in merged mode', async () => {
+    const mpegBytes = Buffer.from([0x00, 0x00, 0x01, 0xba, 0x44, 0x00, 0x04, 0x00]);
+    const quicktimeMoovBytes = Buffer.from([0x00, 0x00, 0x00, 0x10, 0x6d, 0x6f, 0x6f, 0x76, 0x00, 0x00, 0x00, 0x00]);
+    const { fs } = createSpiedMapFs({
+      '/tmp/clip.mpg': { bytes: mpegBytes },
+      '/tmp/clip.mov': { bytes: quicktimeMoovBytes },
+    });
+    const put = vi.fn(async () => 'kimi-file://f_video');
+    const tool = createMergedReadTool(fs, put);
+
+    const mpegResult = await execute(tool, { path: '/tmp/clip.mpg' });
+    expect(mpegResult.isError).not.toBe(true);
+    expect(mpegResult.output).toEqual([
+      { type: 'text', text: '<video path="/tmp/clip.mpg">' },
+      { type: 'video_url', videoUrl: { url: 'kimi-file://f_video' } },
+      { type: 'text', text: '</video>' },
+    ]);
+
+    const movResult = await execute(tool, { path: '/tmp/clip.mov' });
+    expect(movResult.isError).not.toBe(true);
+    expect(movResult.output).toEqual([
+      { type: 'text', text: '<video path="/tmp/clip.mov">' },
+      { type: 'video_url', videoUrl: { url: 'kimi-file://f_video' } },
+      { type: 'text', text: '</video>' },
+    ]);
+    expect(put).toHaveBeenCalledTimes(2);
+  });
+
   it('rejects an image-extension file whose bytes are not an image as not readable', async () => {
     const plainText = Buffer.from('this is plain ascii text, not a png');
     const { fs, readText } = createSpiedMapFs({
@@ -1451,8 +1563,9 @@ describe('ReadTool', () => {
     const readBytes = vi.fn(async (_path: string, n?: number) =>
       n === undefined ? bytes : bytes.subarray(0, n),
     );
-    const stat = vi.fn(async () => ({ isFile: true, isDirectory: false, size: bytes.length }));
-    const fs = { cwd: '/', readBytes, readLines, readText, stat } as unknown as IHostFileSystem;
+    const stat = { isFile: true, isDirectory: false, size: bytes.length };
+    const readFileHead = async (path: string, maxBytes: number) => ({ stat, bytes: await readBytes(path, maxBytes) });
+    const fs = { cwd: '/', readBytes, readFileHead, readLines, readText } as unknown as IHostFileSystem;
     const tool = createReadTool(fs, createTestEnv(), PERMISSIVE_WORKSPACE);
 
     const result = await execute(tool, { path: '/tmp/large.txt' });

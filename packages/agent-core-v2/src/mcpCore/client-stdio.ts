@@ -16,6 +16,7 @@ import {
   KIMI_MCP_CLIENT_VERSION,
   MCP_LIVENESS_PROBE_TIMEOUT_MS,
   McpClassifiedStartupError,
+  McpToolListChangeSource,
   toMcpToolDefinition,
   toMcpToolResult,
   type SessionEvidence,
@@ -37,16 +38,18 @@ export interface StdioMcpClientOptions {
 
 const STDERR_BUFFER_CAPACITY = 4 * 1024;
 const STDIO_TERMINATION_GRACE_MS = 5_000;
+const STDIO_SELF_EXIT_GRACE_MS = 1_000;
+const PROCESS_GROUP_POLL_MS = 50;
 
-export class StdioMcpClient implements MCPClient {
-  private readonly client: Client;
+export class StdioMcpClient extends McpToolListChangeSource implements MCPClient {
+  protected readonly client: Client;
   private readonly transport: EnvironmentStdioTransport;
   private readonly startupTimeoutMs?: number;
   private readonly toolCallTimeoutMs?: number;
   private readonly stderrBuffer = new BoundedTail(STDERR_BUFFER_CAPACITY);
   private started = false;
-  private closed = false;
-  private ready = false;
+  protected closed = false;
+  protected ready = false;
   private hooksInstalled = false;
   private sessionEvidenceListener: SessionEvidenceListener | undefined;
   private lastTransportError: Error | undefined;
@@ -55,6 +58,7 @@ export class StdioMcpClient implements MCPClient {
   static readonly stderrBufferCapacity = STDERR_BUFFER_CAPACITY;
 
   constructor(config: McpServerStdioConfig, options: StdioMcpClientOptions) {
+    super();
     this.transport = new EnvironmentStdioTransport(config, options, this.stderrBuffer);
     this.client = new Client({
       name: options.clientName ?? KIMI_MCP_CLIENT_NAME,
@@ -78,7 +82,8 @@ export class StdioMcpClient implements MCPClient {
       );
     } catch (error) {
       await this.closeStartedClient();
-      throw classifyStdioStartupError(error);
+      const transportError = (await this.transport.exitError()) ?? this.lastTransportError;
+      throw classifyStdioStartupError(error, transportError);
     }
     if (this.closed) {
       await this.closeStartedClient();
@@ -91,6 +96,7 @@ export class StdioMcpClient implements MCPClient {
     if (this.closed) return;
     this.closed = true;
     await this.closeStartedClient();
+    await this.transport.close();
   }
 
   onSessionEvidence(listener: SessionEvidenceListener): void {
@@ -171,6 +177,8 @@ class EnvironmentStdioTransport implements Transport {
   private tracked: { dispose(): void | Promise<void> } | undefined;
   private started = false;
   private closed = false;
+  private termination: Promise<void> = Promise.resolve();
+  private exitErrorPromise: Promise<Error | undefined> | undefined;
 
   constructor(
     private readonly config: McpServerStdioConfig,
@@ -193,6 +201,10 @@ class EnvironmentStdioTransport implements Transport {
     };
     const required = ['process'] as const;
     const lease = await this.options.environmentResolver.acquireWhenReady(binding, required);
+    if (this.closed) {
+      lease.dispose();
+      throw new Error('Environment stdio transport is closed');
+    }
     this.lease = lease;
     try {
       const host = lease.environment.host;
@@ -213,10 +225,12 @@ class EnvironmentStdioTransport implements Transport {
         this.options.environmentId === LOCAL_ENVIRONMENT_ID
           ? mergeStdioEnv(this.config.env)
           : (this.config.env ?? {});
-      const process = lease.track(
-        await lease.environment.process!.spawn(this.config.command, this.config.args, { cwd, env }),
-        this.options.sessionId,
-      );
+      const spawned = await lease.environment.process!.spawn(this.config.command, this.config.args, { cwd, env });
+      if (this.closed) {
+        await terminate(spawned, 0);
+        throw new Error('Environment stdio transport is closed');
+      }
+      const process = lease.track(spawned, this.options.sessionId);
       this.process = process;
       this.tracked = lease.track(this, this.options.sessionId);
       process.stdin.on('error', (error: Error) => this.onerror?.(error));
@@ -227,16 +241,19 @@ class EnvironmentStdioTransport implements Transport {
         this.stderr.push(typeof chunk === 'string' ? chunk : chunk.toString('utf8'));
       });
       process.stderr.on('error', (error: Error) => this.onerror?.(error));
-      void process.wait().then(
-        () => this.finish(),
-        (error: unknown) => {
-          this.onerror?.(error instanceof Error ? error : new Error(String(error)));
-          this.finish();
-        },
+      this.exitErrorPromise = process.wait().then(
+        () => undefined,
+        (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
       );
+      void this.exitErrorPromise.then((error) => {
+        if (error !== undefined) this.onerror?.(error);
+        this.finish();
+      });
     } catch (error) {
-      this.lease = undefined;
-      lease.dispose();
+      if (this.lease === lease) {
+        this.lease = undefined;
+        lease.dispose();
+      }
       throw error;
     }
   }
@@ -254,38 +271,33 @@ class EnvironmentStdioTransport implements Transport {
     });
   }
 
+  async exitError(): Promise<Error | undefined> {
+    const promise = this.exitErrorPromise;
+    if (promise === undefined) return undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), 1_000);
+      timer.unref?.();
+    });
+    try {
+      return await Promise.race([promise, timeout]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+
   dispose(): Promise<void> {
     return this.close();
   }
 
   async close(): Promise<void> {
-    if (this.closed) return;
+    if (this.closed) return this.termination;
     this.closed = true;
     const process = this.process;
     this.process = undefined;
     if (process !== undefined) {
-      try {
-        await process.kill();
-        let graceTimer: ReturnType<typeof setTimeout> | undefined;
-        const exited = await Promise.race([
-          process.wait().then(
-            () => true,
-            () => true,
-          ),
-          new Promise<false>((resolve) => {
-            graceTimer = setTimeout(() => {
-              resolve(false);
-            }, STDIO_TERMINATION_GRACE_MS);
-            graceTimer.unref?.();
-          }),
-        ]);
-        if (graceTimer !== undefined) clearTimeout(graceTimer);
-        if (!exited && process.exitCode === null) {
-          await process.kill('SIGKILL');
-          await process.wait();
-        }
-      } catch {}
-      void process.dispose();
+      this.termination = terminate(process, 0);
+      await this.termination;
     }
     this.readBuffer.clear();
     const tracked = this.tracked;
@@ -315,16 +327,58 @@ class EnvironmentStdioTransport implements Transport {
     this.closed = true;
     const process = this.process;
     this.process = undefined;
-    void process?.dispose();
+    if (process !== undefined) {
+      void process.dispose();
+      this.termination = terminate(process, STDIO_SELF_EXIT_GRACE_MS);
+    }
     this.readBuffer.clear();
     const tracked = this.tracked;
     this.tracked = undefined;
     void tracked?.dispose();
     const lease = this.lease;
     this.lease = undefined;
-    lease?.dispose();
+    void this.termination.then(() => lease?.dispose());
     this.onclose?.();
   }
+}
+
+async function terminate(process: IHostProcess, selfExitGraceMs: number): Promise<void> {
+  try {
+    if (!(await stopsWithin(process, selfExitGraceMs))) {
+      await process.kill();
+      if (!(await stopsWithin(process, STDIO_TERMINATION_GRACE_MS))) {
+        await process.kill('SIGKILL');
+        await stopsWithin(process, STDIO_TERMINATION_GRACE_MS);
+      }
+    }
+  } catch {}
+  void process.dispose();
+}
+
+async function stopsWithin(process: IHostProcess, ms: number): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  let graceTimer: ReturnType<typeof setTimeout> | undefined;
+  const exited = await Promise.race([
+    process.wait().then(
+      () => true,
+      () => true,
+    ),
+    new Promise<false>((resolve) => {
+      graceTimer = setTimeout(() => {
+        resolve(false);
+      }, ms);
+      graceTimer.unref?.();
+    }),
+  ]);
+  clearTimeout(graceTimer);
+  if (!exited) return false;
+  while (process.isProcessGroupAlive?.() === true) {
+    if (Date.now() >= deadline) return false;
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, PROCESS_GROUP_POLL_MS).unref?.();
+    });
+  }
+  return true;
 }
 
 class BoundedTail {
@@ -359,8 +413,12 @@ export function mergeStdioEnv(
 
 const permanentSpawnErrnos = new Set(['ENOENT', 'EACCES', 'ENOEXEC', 'ENOTDIR', 'EISDIR']);
 
-function classifyStdioStartupError(error: unknown): unknown {
+function classifyStdioStartupError(error: unknown, transportError?: Error): unknown {
   if (!(error instanceof HostProcessError) || error.code !== HostProcessErrorCode.SpawnFailed) {
+    const code = (transportError as NodeJS.ErrnoException | undefined)?.code;
+    if (transportError !== undefined && typeof code === 'string' && permanentSpawnErrnos.has(code)) {
+      return new McpClassifiedStartupError('config', transportError.message, { cause: transportError });
+    }
     return error;
   }
   const cause = error.cause as { readonly code?: unknown } | undefined;

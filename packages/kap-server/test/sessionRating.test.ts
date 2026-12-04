@@ -1,7 +1,5 @@
 import { strictEqual } from 'node:assert';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
@@ -11,7 +9,7 @@ import {
   CompactionCompleted,
   getLiveSessionById,
   IEventBus,
-  IAgentProfileService,
+  IAgentLoopService,
   IEventDispatcher,
   ISessionManager,
   ISessionMetadata,
@@ -29,7 +27,7 @@ import {
   ToolCallStarted,
   ToolResultEvent,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
-import type { TranscriptItem } from '@moonshot-ai/transcript';
+import { startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 import type { SessionRatingResult } from '../src/protocol/rest-session-rating';
 import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -86,25 +84,31 @@ class RatingClient {
 
   async finishUserTurn(sessionId: string, during?: (bus: IEventBus) => void, turnId = 1): Promise<void> {
     const agent = await this.mainAgent(sessionId);
-    strictEqual((await this.request(`/api/v1/sessions/${sessionId}/transcript?agent_id=main`)).code, 0);
+    strictEqual((await this.request(`/api/v1/sessions/${sessionId}/agents/main/turns`)).code, 0);
     const bus = agent.accessor.get(IEventBus);
     const dispatcher = agent.accessor.get(IEventDispatcher);
     const origin = { kind: 'user' } as const;
-    await dispatcher.dispatch(new TurnPrompt({ agentId: MAIN_AGENT_ID, input: [], origin }));
+    await dispatcher.dispatch(new TurnPrompt({ agentId: MAIN_AGENT_ID, input: [], origin, turnId }));
+    await dispatcher.dispatch(
+      new ContextAppendMessage({
+        agentId: MAIN_AGENT_ID,
+        message: { role: 'user', content: [{ type: 'text', text: 'Please rate.' }], origin },
+      }),
+    );
     bus.publish(new TurnStarted({ agentId: MAIN_AGENT_ID, turnId, origin }));
     during?.(bus);
-    bus.publish(new TurnEnded({
+    await dispatcher.dispatch(new TurnEnded({
       agentId: MAIN_AGENT_ID, turnId, reason: 'completed', requestId: 'trace-1',
     }));
   }
 
   async latestTurnId(sessionId: string): Promise<string> {
-    const transcript = await this.request<{ items: TranscriptItem[] }>(
-      `/api/v1/sessions/${sessionId}/transcript?agent_id=main`,
+    const page = await this.request<{ turns: { turn_id: string }[] }>(
+      `/api/v1/sessions/${sessionId}/agents/main/turns`,
     );
-    const turn = transcript.data.items.findLast((item) => item.kind === 'turn');
-    if (turn === undefined) throw new Error('expected a transcript turn');
-    return turn.turnId;
+    const turn = page.data.turns.at(-1);
+    if (turn === undefined) throw new Error('expected a turn');
+    return turn.turn_id;
   }
 
   async evaluate(sessionId: string, turnId?: string): Promise<Envelope<SessionRatingResult>> {
@@ -260,8 +264,7 @@ describe('session rating lifecycle', () => {
   let server: RunningServer;
   let home: string;
   let client: RatingClient;
-  let configServer: Server;
-  let configRequests = 0;
+  let cloud: KimiServices;
   const records: TelemetryAppenderRecord[] = [];
 
   const MANAGED_MODEL_CONFIG = [
@@ -280,13 +283,12 @@ describe('session rating lifecycle', () => {
   ].join('\n');
 
   async function startRatingServer(): Promise<RunningServer> {
-    const port = (configServer.address() as AddressInfo).port;
     const started = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
       port: 0,
       homeDir: home,
-      env: serverEnv({ KIMI_CODE_BASE_URL: `http://127.0.0.1:${port}` }),
+      env: serverEnv({ KIMI_CODE_BASE_URL: cloud.baseUrl }),
       logger: pino({ level: 'silent' }),
     });
     started.core.accessor.get(ITelemetryService).addAppender({
@@ -302,7 +304,8 @@ describe('session rating lifecycle', () => {
     await ratings.finishUserTurn(id);
     await expect(ratings.evaluate(id)).resolves.toMatchObject({ data: { appearance: null } });
     await vi.waitFor(() => {
-      if (configRequests === 0) throw new Error('survey_popup has not been fetched yet');
+      const fetched = cloud.requests('client-configs').some((request) => (request.json as { name?: unknown } | undefined)?.name === 'survey_popup');
+      if (!fetched) throw new Error('survey_popup has not been fetched yet');
     });
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -320,15 +323,8 @@ describe('session rating lifecycle', () => {
 
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-rating-'));
-    configServer = createServer((req, res) => {
-      configRequests += 1;
-      req.resume();
-      req.on('end', () => {
-        res.setHeader('content-type', 'application/json');
-        res.end(JSON.stringify({ name: 'survey_popup', config: OPEN_RIGHT_AWAY_SURVEY_POPUP }));
-      });
-    });
-    await new Promise<void>((resolve) => configServer.listen(0, '127.0.0.1', resolve));
+    cloud = await startKimiServices();
+    cloud.clientConfig('survey_popup', OPEN_RIGHT_AWAY_SURVEY_POPUP);
     await writeFile(join(home, 'config.toml'), MANAGED_MODEL_CONFIG, 'utf8');
     server = await startRatingServer();
     client = new RatingClient(server);
@@ -337,7 +333,8 @@ describe('session rating lifecycle', () => {
 
   afterAll(async () => {
     await server.close();
-    await new Promise((resolve) => configServer.close(resolve));
+    cloud.verify();
+    await cloud.close();
     await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
@@ -354,7 +351,7 @@ describe('session rating lifecycle', () => {
 
   it('identifies the managed model and its trace for the kfc check', async () => {
     const id = await client.createSession(home);
-    await (await client.mainAgent(id)).accessor.get(IAgentProfileService).setModel('kimi-code/k3');
+    await (await client.mainAgent(id)).accessor.get(IAgentLoopService).setModel('kimi-code/k3');
     await client.openRating(id);
 
     const appeared = records.find(
@@ -455,7 +452,7 @@ describe('session rating lifecycle', () => {
     const id = await client.createSession(home);
     await client.openRating(id, (bus) => {
       const turn = { agentId: MAIN_AGENT_ID, turnId: 1 };
-      bus.publish(new ToolCallStarted({ ...turn, toolCallId: 'call-agent', name: 'Agent', args: {} }));
+      bus.publish(new ToolCallStarted({ origin: 'loop', ...turn, toolCallId: 'call-agent', name: 'Agent', args: {} }));
       bus.publish(
         new SubagentSpawned({
           subagentId: 'sub-1',
@@ -465,8 +462,8 @@ describe('session rating lifecycle', () => {
           model: 'model-a',
         }),
       );
-      bus.publish(new ToolResultEvent({ ...turn, toolCallId: 'call-agent', output: 'done' }));
-      bus.publish(new ToolCallStarted({ ...turn, toolCallId: 'call-read', name: 'Read', args: {} }));
+      bus.publish(new ToolResultEvent({ origin: 'loop', ...turn, toolCallId: 'call-agent', output: 'done' }));
+      bus.publish(new ToolCallStarted({ origin: 'loop', ...turn, toolCallId: 'call-read', name: 'Read', args: {} }));
       bus.publish(
         new CompactionCompleted({
           agentId: MAIN_AGENT_ID,
@@ -506,23 +503,8 @@ describe('session rating lifecycle', () => {
 
   it('resumes and evaluates a completed turn for a cold session', async () => {
     const id = await client.createSession(home);
-    await (await client.mainAgent(id)).accessor.get(IAgentProfileService).setModel('kimi-code/k3');
+    await (await client.mainAgent(id)).accessor.get(IAgentLoopService).setModel('kimi-code/k3');
     await client.finishUserTurn(id, undefined, 0);
-    const agent = await client.mainAgent(id);
-    const dispatcher = agent.accessor.get(IEventDispatcher);
-    await dispatcher.dispatch(
-      new ContextAppendMessage({
-        agentId: MAIN_AGENT_ID,
-        message: {
-          role: 'user',
-          content: [{ type: 'text', text: 'Please review this answer.' }],
-          origin: { kind: 'user' },
-        },
-      }),
-    );
-    await dispatcher.dispatch(
-      new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 0, reason: 'completed', requestId: 'trace-1' }),
-    );
     const turnId = await client.latestTurnId(id);
     expect(await server.core.accessor.get(ISessionManager).closeIfIdle(id, 0)).toBe(true);
     const result = await client.evaluate(id, turnId);
@@ -539,12 +521,12 @@ describe('session rating lifecycle', () => {
     expect(appeared?.properties).toMatchObject({ kfc_trace_id: 'trace-1', user_turn_count: 1 });
   });
 
-  it('does not load sessions when evaluating or reporting unknown appearances', async () => {
+  it('does not load a session to report an unknown appearance and offers nothing for a stale turn', async () => {
     const id = await client.createSession(home);
     await closeSessionById(server.core.accessor, id);
-    expect(await client.evaluate(id, 'turn-1')).toMatchObject({ code: 0, data: { appearance: null } });
     expect(await client.respond(id, 'unknown', 'good')).toMatchObject({ code: 0, data: null });
     expect(getLiveSessionById(server.core.accessor, id)).toBeUndefined();
+    expect(await client.evaluate(id, 'turn-1')).toMatchObject({ code: 0, data: { appearance: null } });
   });
 
   it('does not recover unfinished appearances after server restart', async () => {

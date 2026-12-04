@@ -21,7 +21,7 @@ import type {
   ThinkingDeltaEvent,
   ToolCallDeltaEvent,
   ToolCallStartedEvent,
-  ToolProgressEvent,
+  ToolUpdatedEvent,
   ToolResultEvent,
   TurnEndedEvent,
   TurnStartedEvent,
@@ -29,7 +29,7 @@ import type {
   TurnStepInterruptedEvent,
   TurnStepRetryingEvent,
   TurnStepStartedEvent,
-  TokenUsage,
+  TurnStepStreamResetEvent,
   WarningEvent,
 } from '@moonshot-ai/kimi-code-sdk';
 
@@ -41,10 +41,19 @@ import {
   type SwarmModeMarkerState,
 } from '../components/messages/swarm-markers';
 import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+  isBusinessMembershipRevokedCode,
+} from '@moonshot-ai/kimi-code-sdk';
+
+import {
   OAUTH_LOGIN_REQUIRED_CODE,
   OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE,
+  PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE,
+  PROVIDER_FILTERED_TURN_STOPPED_NOTICE,
+  TURN_INTERRUPTED_BY_USER_NOTICE,
 } from '../constant/kimi-tui';
 import { buildGoalCompletionMessage } from '../utils/goal-completion';
+import { revokeCliBusinessMembership } from '../utils/business-membership';
 import {
   argsRecord,
   formatErrorPayload,
@@ -72,7 +81,9 @@ import { currentTheme } from '#/tui/theme';
 import type { ColorToken } from '#/tui/theme';
 import { errorReportHintLine } from '../constant/feedback';
 import { formatStepDebugTiming } from '#/utils/usage/debug-timing';
+import { isTurnPromptEvent, isTurnSteerEvent, isUserSteerOrigin } from '../utils/steer-delivery';
 import { nextTranscriptId } from '../utils/transcript-id';
+import { isToolCallId } from '../utils/turn-timeline';
 import type { BtwPanelController } from './btw-panel';
 import { isPluginMcpToolName, PluginUpdateNotifier } from './plugin-update-notifier';
 import type { StreamingUIController } from './streaming-ui';
@@ -97,6 +108,13 @@ export interface SessionEventHost {
   state: TUIState;
   session: Session | undefined;
   aborted: boolean;
+  authFlow?: {
+    handleBusinessMembershipRevoked(
+      workspaceNameFallback?: string,
+      options?: { readonly useFallbackOnly?: boolean },
+    ): Promise<void> | void;
+    lastBusinessWorkspaceName?(): string | undefined;
+  };
   sessionEventUnsubscribe: (() => void) | undefined;
   readonly streamingUI: StreamingUIController;
   readonly programStatus?: ProgramStatusController;
@@ -108,11 +126,11 @@ export interface SessionEventHost {
   showError(msg: string): void;
   showStatus(msg: string, color?: ColorToken): void;
   showNotice(title: string, detail?: string): void;
+  refreshPluginCommands(session?: Session): Promise<void>;
   refreshEnvironmentSlot(): Promise<void>;
   updateActivityPane(): void;
   track(event: string, props?: Record<string, unknown>): void;
   recordSessionActivity(): void;
-  noteStepUsage(usage: TokenUsage | undefined): void;
   noteCompactionFinished(): void;
   handleCompactionCancelled?(): void;
   handleBackgroundTaskStatus?(info: BackgroundTaskInfo): void;
@@ -128,10 +146,18 @@ export interface SessionEventHost {
   sendQueuedMessage(session: Session, item: QueuedMessage): void;
   shiftQueuedMessage(): QueuedMessage | undefined;
   steerQueuedMessagesIntoRunningTurn(): void;
+  acknowledgePromptQueued?(promptId: string): void;
+  acknowledgeSteerDelivery?(input: unknown, promptIds?: readonly string[]): void;
+  acknowledgeSteerTurnPrompt?(promptId: string | undefined, input: unknown, origin: unknown): void;
+  acknowledgeSteerTurnStarted?(promptId?: string): void;
+  releaseSteerDelivery?(promptId: string): void;
   lastCompactionTrigger: CompactionStartedEvent['trigger'] | undefined;
   autoCompactionSerial: number;
+  completedCompactionSerial: number;
   handleTurnStarted?(event: TurnStartedEvent): void;
   handleTurnEnded?(event: TurnEndedEvent): void;
+  handlePromptPredictionTurnEnded?(event: TurnEndedEvent): void;
+  handlePromptPredictionIdle?(): void;
   readonly btwPanelController: BtwPanelController;
   readonly tasksBrowserController: TasksBrowserController;
   readonly surveyController: SurveyController;
@@ -160,13 +186,14 @@ export class SessionEventHandler {
       new PluginUpdateNotifier({
         getSession: () => this.host.session,
         workDir: host.state.appState.workDir,
+        reloadPlugins: async () => host.session?.reloadPlugins(),
+        refreshPluginCommands: async () => host.refreshPluginCommands(host.session),
         notify: (message) => {
           this.host.showStatus(message, 'warning');
         },
       });
   }
 
-  // Runtime state – owned by this handler, reset between sessions.
   backgroundTasks: Map<string, BackgroundTaskInfo> = new Map();
   backgroundTaskTranscriptedTerminal: Set<string> = new Set();
   private backgroundTaskTerminalEntries: Map<string, TranscriptEntry> = new Map();
@@ -179,6 +206,7 @@ export class SessionEventHandler {
   private goalCompletionAwaitingClear = false;
   private goalCompletionTurnEnded = false;
   private currentTurnHasAssistantText = false;
+  private turnHadAssistantTextBeforeStep = false;
   private pluginCommandTurns: Map<string, string> = new Map();
   private pluginMcpToolsUsedInTurn: Set<string> = new Set();
   private pendingModelBlockedFallback: GoalChange | undefined;
@@ -187,6 +215,7 @@ export class SessionEventHandler {
   private queuedGoalPromotionInFlight = false;
   private queuedGoalPromotionTimer: ReturnType<typeof setTimeout> | undefined;
   private stepRetryAttemptTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly toolStatuses = new Map<string, string>();
 
   resetRuntimeState(): void {
     this.backgroundTasks.clear();
@@ -194,6 +223,7 @@ export class SessionEventHandler {
     this.backgroundTaskTerminalEntries.clear();
     this.subAgentEventHandler.resetRuntimeState();
     this.notifications.reset();
+    this.toolStatuses.clear();
     this.seenSkillActivationIds.clear();
     this.renderedPluginCommandActivationIds.clear();
     this.renderedMcpServerStatusKeys.clear();
@@ -201,6 +231,7 @@ export class SessionEventHandler {
     this.goalCompletionAwaitingClear = false;
     this.goalCompletionTurnEnded = false;
     this.currentTurnHasAssistantText = false;
+    this.turnHadAssistantTextBeforeStep = false;
     this.pluginCommandTurns.clear();
     this.pluginMcpToolsUsedInTurn.clear();
     this.pendingModelBlockedFallback = undefined;
@@ -236,8 +267,8 @@ export class SessionEventHandler {
     host.sessionEventUnsubscribe = session.onEvent((event) => {
       if (host.aborted) return;
       if (event.sessionId !== sessionId) return;
-      if (event.type === 'tool.progress') {
-        mcpOAuthOpener.handleToolProgress(event);
+      if (event.type === 'tool.updated') {
+        mcpOAuthOpener.handleToolUpdated(event);
       }
       this.handleEvent(event, sendQueued);
     });
@@ -280,6 +311,7 @@ export class SessionEventHandler {
   }
 
   handleEvent(event: Event, sendQueued: (item: QueuedMessage) => void): void {
+    if ('origin' in event && event.origin === 'shellCommand') return;
     this.notifications.handleEvent(event);
     if (event.type === 'background.task.started' || event.type === 'background.task.terminated') {
       this.host.handleBackgroundTaskStatus?.(event.info);
@@ -289,8 +321,20 @@ export class SessionEventHandler {
     if ('turnId' in event && event.turnId !== undefined) {
       this.host.streamingUI.setTurnId(String(event.turnId));
     }
+    const rawEvent: object = event;
+    if (isTurnSteerEvent(rawEvent)) {
+      if (isUserSteerOrigin(rawEvent)) {
+        this.host.acknowledgeSteerDelivery?.(rawEvent.input, rawEvent.promptIds);
+      }
+      return;
+    }
+    if (isTurnPromptEvent(rawEvent)) {
+      this.host.acknowledgeSteerTurnPrompt?.(rawEvent.promptId, rawEvent.input, rawEvent.origin);
+      return;
+    }
 
     switch (event.type) {
+      case 'prompt.queued': this.host.acknowledgePromptQueued?.(event.promptId); break;
       case 'turn.started': this.handleTurnBegin(event); break;
       case 'turn.ended': this.handleTurnEnd(event, sendQueued); break;
       case 'prompt.completed': this.handlePromptCompleted(event, sendQueued); break;
@@ -298,7 +342,8 @@ export class SessionEventHandler {
       case 'turn.step.interrupted': this.handleStepInterrupted(event); break;
       case 'turn.step.completed': this.handleStepCompleted(event); break;
       case 'turn.step.retrying': this.handleStepRetrying(event); break;
-      case 'tool.progress': this.handleToolProgress(event); break;
+      case 'turn.step.stream_reset': this.handleStepStreamReset(event); break;
+      case 'tool.updated': this.handleToolUpdated(event); break;
       case 'shell.output': this.host.handleShellOutput(event); break;
       case 'shell.started': this.host.handleShellStarted(event); break;
       case 'assistant.delta': this.handleAssistantDelta(event); break;
@@ -323,10 +368,17 @@ export class SessionEventHandler {
         this.subAgentEventHandler.handleLifecycleEvent(event); break;
       case 'subagent.started':
       case 'subagent.suspended':
+        this.subAgentEventHandler.handleLifecycleEvent(event); break;
       case 'subagent.completed':
       case 'subagent.failed':
-      case 'subagent.cancelled':
-        this.subAgentEventHandler.handleLifecycleEvent(event); break;
+      case 'subagent.cancelled': {
+        const record = this.subAgentEventHandler.activityStore.get(event.subagentId);
+        this.subAgentEventHandler.handleLifecycleEvent(event);
+        if (record !== undefined && this.host.state.tasksBrowser !== undefined) {
+          this.host.tasksBrowserController.onSubagentSettled(record);
+        }
+        break;
+      }
       case 'background.task.started':
       case 'background.task.terminated':
         this.handleBackgroundTaskEvent(event); break;
@@ -345,17 +397,16 @@ export class SessionEventHandler {
     this.mcpServerStatusSpinners.clear();
   }
 
-  // ---------------------------------------------------------------------------
-  // Private handlers
-  // ---------------------------------------------------------------------------
-
   private handleTurnBegin(event: TurnStartedEvent): void {
+    this.host.streamingUI.timeline.turnStarted();
+    this.host.acknowledgeSteerTurnStarted?.(event.promptId);
     this.host.handleTurnStarted?.(event);
     this.currentTurnHasAssistantText = false;
     if (event.origin?.kind === 'plugin_command') {
       this.pluginCommandTurns.set(String(event.turnId), event.origin.pluginId);
     }
     if (event.origin?.kind === 'task') {
+      this.host.streamingUI.backgroundNotificationTurnIds.add(String(event.turnId));
       this.anchorTaskNotificationTurn(event.origin.taskId, event.origin.status);
     }
     this.clearAgentSwarmProgress();
@@ -394,36 +445,36 @@ export class SessionEventHandler {
     event: Extract<Event, { type: 'prompt.completed' }>,
     sendQueued: (item: QueuedMessage) => void,
   ): void {
+    if (event.reason === 'blocked' || event.reason === 'failed') {
+      this.host.releaseSteerDelivery?.(event.promptId);
+    }
     if (event.reason !== 'blocked') return;
     this.host.programStatus?.failRequest('Turn blocked by a prompt hook');
     this.host.streamingUI.finalizeTurn(sendQueued);
   }
 
   private handleTurnEnd(event: TurnEndedEvent, sendQueued: (item: QueuedMessage) => void): void {
+    this.host.streamingUI.timeline.turnEnded(event.reason === 'completed' ? 'completed' : 'stopped');
     this.host.handleTurnEnded?.(event);
     this.host.streamingUI.flushNow();
     this.clearStepRetry();
     if (event.reason === 'cancelled') {
       this.markActiveAgentSwarmsCancelled();
     }
-    // Aborted foreground subagents emit no completed/failed lifecycle event
-    // (v2 suppresses it for aborts), so their activity records would linger
-    // until the session reset — prune them when the owning turn ends.
     this.subAgentEventHandler.dropForegroundOnlyActivityRecords();
     if (event.reason === 'failed' && event.error?.code === 'provider.filtered') {
-      this.host.showStatus('Turn stopped: provider safety policy blocked the response.', 'error');
+      this.host.showStatus(PROVIDER_FILTERED_TURN_STOPPED_NOTICE, 'error');
     }
     if (event.reason === 'blocked') {
-      this.host.showStatus('Turn stopped: prompt hook blocked the request.', 'error');
+      this.host.showStatus(PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE, 'error');
     }
     this.host.streamingUI.resetToolUi();
     this.host.streamingUI.finalizeTurn(sendQueued);
+    this.host.handlePromptPredictionTurnEnded?.(event);
     this.host.recordSessionActivity();
     this.renderPendingModelBlockedFallback();
     this.currentTurnHasAssistantText = false;
     this.goalCompletionTurnEnded = true;
-    // Plugin usage is reported once the whole turn's output has ended — but a
-    // cancelled turn cut the output short, so skip the notice there.
     const reportPluginUsage = event.reason !== 'cancelled';
     const pluginCommandPluginId = this.pluginCommandTurns.get(String(event.turnId));
     if (pluginCommandPluginId !== undefined) {
@@ -439,11 +490,17 @@ export class SessionEventHandler {
     }
     this.pluginMcpToolsUsedInTurn.clear();
     this.scheduleQueuedGoalPromotion();
+    if (event.continuation !== undefined && event.continuation !== 'turn') {
+      this.host.streamingUI.finalizeContinuation(sendQueued, event.continuation, event.turnId);
+      this.host.handlePromptPredictionIdle?.();
+    }
   }
 
   private handleStepBegin(event: TurnStepStartedEvent): void {
+    this.host.streamingUI.timeline.abandonUnstarted();
     this.host.streamingUI.flushNow();
     this.host.streamingUI.setStep(event.step);
+    this.turnHadAssistantTextBeforeStep = this.currentTurnHasAssistantText;
     this.host.streamingUI.resetToolUi();
     this.host.streamingUI.finalizeLiveTextBuffers('waiting');
     this.host.patchLivePane({
@@ -458,9 +515,10 @@ export class SessionEventHandler {
   }
 
   private handleStepCompleted(event: TurnStepCompletedEvent): void {
+    this.host.streamingUI.timeline.abandonUnstarted();
     this.host.streamingUI.flushNow();
     this.clearStepRetry();
-    this.host.noteStepUsage(event.usage);
+    this.host.recordSessionActivity();
     this.maybeShowDebugTiming(event);
 
     if (event.providerFinishReason === 'filtered') {
@@ -488,10 +546,14 @@ export class SessionEventHandler {
     this.host.showNotice(title, detail);
   }
 
+  private handleStepStreamReset(event: TurnStepStreamResetEvent): void {
+    if (event.step !== this.host.streamingUI.getTurnContext().step) return;
+    this.host.streamingUI.discardStepOutput();
+    this.currentTurnHasAssistantText = this.turnHadAssistantTextBeforeStep;
+  }
+
   private handleStepRetrying(event: TurnStepRetryingEvent): void {
-    // The failure may arrive mid-stream, after thinking/assistant deltas have
-    // parked the pane in `thinking`/`composing` — drive it back to waiting so
-    // the retry label and detail actually render during the backoff.
+    this.host.streamingUI.timeline.abandonUnstarted();
     this.host.patchLivePane({ mode: 'waiting' });
     this.host.setAppState({
       streamingPhase: 'waiting',
@@ -505,9 +567,6 @@ export class SessionEventHandler {
         phase: 'backoff',
       },
     });
-    // Both engines sleep for `delayMs` before the next attempt runs, but only
-    // v2 re-emits `turn.step.started` for it — flip the phase on a timer so the
-    // stale countdown drops on the legacy engine too.
     this.clearStepRetryAttemptTimer();
     this.stepRetryAttemptTimer = setTimeout(() => {
       this.stepRetryAttemptTimer = undefined;
@@ -556,16 +615,17 @@ export class SessionEventHandler {
   }
 
   private handleStepInterrupted(event: TurnStepInterruptedEvent): void {
+    this.host.streamingUI.timeline.abandonUnstarted();
     this.host.streamingUI.flushNow();
     this.clearStepRetry();
     this.host.streamingUI.resetToolUi();
     this.host.streamingUI.finalizeLiveTextBuffers('idle');
     const reason = event.reason;
-    if (reason === 'error') return;
+    if (reason === 'error' || reason === 'steered') return;
     if (reason === 'aborted' || reason === undefined || reason === '') {
       this.markActiveAgentSwarmsCancelled();
       if (event.message === undefined || event.message === '') {
-        this.host.showStatus('Interrupted by user', 'error');
+        this.host.showStatus(TURN_INTERRUPTED_BY_USER_NOTICE, 'error');
       } else {
         this.host.showError(event.message);
       }
@@ -580,15 +640,8 @@ export class SessionEventHandler {
 
   private handleThinkingDelta(event: ThinkingDeltaEvent): void {
     const { state, streamingUI } = this.host;
-    // Encrypted / redacted reasoning (e.g. Kimi over the Anthropic-compatible
-    // protocol) streams thinking deltas whose visible text is empty — only an
-    // opaque signature rides along. Models also occasionally stream whitespace-
-    // only thinking (e.g. a single space). Such deltas carry nothing to render,
-    // so switching into the `thinking` pane mode here would stop the "waiting"
-    // moon spinner while no ThinkingComponent is ever created (it needs visible
-    // text), leaving a blank, spinner-less gap until the first real text/tool
-    // token arrives. Keep the moon up until actual thinking text shows up.
     if (event.delta.trim().length === 0 && !streamingUI.hasThinkingDraft()) return;
+    streamingUI.timeline.thinkingDelta(event.delta);
     streamingUI.appendThinkingDelta(event.delta);
     this.host.patchLivePane({ mode: 'idle' });
     if (state.appState.streamingPhase !== 'thinking') {
@@ -599,6 +652,7 @@ export class SessionEventHandler {
 
   private handleAssistantDelta(event: AssistantDeltaEvent): void {
     const { state, streamingUI } = this.host;
+    streamingUI.timeline.textDelta();
     if (streamingUI.hasThinkingDraft()) {
       streamingUI.flushThinkingToTranscript('idle');
     }
@@ -621,6 +675,7 @@ export class SessionEventHandler {
   }
 
   private handleHookResult(event: HookResultEvent): void {
+    this.host.streamingUI.timeline.outputEnded();
     this.host.streamingUI.flushNow();
     if (this.host.streamingUI.hasThinkingDraft()) {
       this.host.streamingUI.flushThinkingToTranscript('idle');
@@ -647,6 +702,7 @@ export class SessionEventHandler {
 
   private handleToolCall(event: ToolCallStartedEvent): void {
     const { streamingUI } = this.host;
+    if (isToolCallId(event.toolCallId)) streamingUI.timeline.callStarted(event.toolCallId, event.name);
     this.host.surveyController.notifyToolCallStarted(event.toolCallId, event.name);
     streamingUI.flushNow();
     const { turnId, step } = streamingUI.getTurnContext();
@@ -671,8 +727,9 @@ export class SessionEventHandler {
   }
 
   private handleToolCallDelta(event: ToolCallDeltaEvent): void {
-    if (event.toolCallId.length === 0) return;
+    if (!isToolCallId(event.toolCallId)) return;
     const { state, streamingUI } = this.host;
+    streamingUI.timeline.callDelta(event.toolCallId, event.name);
     streamingUI.accumulateToolCallDelta(event.toolCallId, event.name, event.argumentsPart);
     const preview = streamingUI.getStreamingToolCallPreview(event.toolCallId);
     if (
@@ -695,27 +752,26 @@ export class SessionEventHandler {
     streamingUI.scheduleFlush();
   }
 
-  private handleToolProgress(event: ToolProgressEvent): void {
-    // Input queued before the wait began would otherwise sit until the wait
-    // returns; steering it now ends the wait so the model reads it first.
-    if (this.host.streamingUI.markWaitForRunning(event.toolCallId)) {
+  private handleToolUpdated(event: ToolUpdatedEvent): void {
+    if (event.fields['wait'] !== undefined && this.host.streamingUI.markWaitForRunning(event.toolCallId)) {
       this.host.steerQueuedMessagesIntoRunningTurn();
     }
-    const text = event.update.text;
-    if (text === undefined || text.length === 0) return;
     const tc = this.host.streamingUI.getToolComponent(event.toolCallId);
     if (tc === undefined) return;
-    if (event.update.kind === 'status') {
-      tc.appendProgress(text, { replace: event.update.replace === true });
+    if (event.output !== undefined) {
+      if (event.output.text.length > 0) tc.appendLiveOutput(event.output.text);
       return;
     }
-    if (event.update.kind === 'stdout' || event.update.kind === 'stderr') {
-      tc.appendLiveOutput(text);
-    }
+    const status = event.fields['status'];
+    if (typeof status !== 'string' || status.length === 0 || this.toolStatuses.get(event.toolCallId) === status) return;
+    this.toolStatuses.set(event.toolCallId, status);
+    tc.appendProgress(status, { replace: event.fields['statusReplace'] === true });
   }
 
   private handleToolResult(event: ToolResultEvent): void {
     const { streamingUI } = this.host;
+    if (isToolCallId(event.toolCallId)) streamingUI.timeline.callResult(event.toolCallId);
+    this.toolStatuses.delete(event.toolCallId);
     this.host.surveyController.notifyToolCallEnded(event.toolCallId);
     streamingUI.flushNow();
     this.clearStepRetry();
@@ -727,8 +783,6 @@ export class SessionEventHandler {
     };
     const matchedCall = streamingUI.completeToolResult(event.toolCallId, resultData);
     if (matchedCall !== undefined && isPluginMcpToolName(matchedCall.name)) {
-      // Buffer plugin MCP usage for the turn; the update notice fires once the
-      // whole turn's output has ended (see handleTurnEnd).
       this.pluginMcpToolsUsedInTurn.add(matchedCall.name);
     }
     this.subAgentEventHandler.handleAgentSwarmToolResult(
@@ -754,11 +808,6 @@ export class SessionEventHandler {
     if (event.contextUsage !== undefined) {
       patch.contextUsage = event.contextUsage;
     } else if (event.contextTokens !== undefined || event.maxContextTokens !== undefined) {
-      // v2 status events carry contextTokens/maxContextTokens but never
-      // contextUsage. Recompute the ratio from the post-patch token counts so
-      // it cannot go stale and drift from them — the footer and the /usage
-      // panel bar render this ratio while their texts recompute from the
-      // counts, so a stale ratio shows as a bar/percentage mismatch.
       const tokens = patch.contextTokens ?? this.host.state.appState.contextTokens;
       const max = patch.maxContextTokens ?? this.host.state.appState.maxContextTokens;
       patch.contextUsage = max > 0 ? tokens / max : 0;
@@ -810,10 +859,6 @@ export class SessionEventHandler {
     if (change === undefined) return;
     const { state } = this.host;
 
-    // Completion -> the box disappears (snapshot cleared on the follow-up null
-    // update) and a deterministic completion message lands in the transcript.
-    // Resume renders the same text from the durable goal completion replay
-    // record, so live and replayed completion cards stay identical.
     if (change.kind === 'completion' && event.snapshot !== null) {
       this.pendingModelBlockedFallback = undefined;
       this.goalCompletionAwaitingClear = true;
@@ -828,8 +873,6 @@ export class SessionEventHandler {
       return;
     }
 
-    // Lifecycle change (pause / resume / blocked) -> a low-profile,
-    // ctrl+o-expandable marker.
     if (change.kind === 'lifecycle' && change.status === 'blocked') {
       void this.notifyQueuedGoalWaitingOnBlocked();
       if (change.actor === 'model' || change.reason === undefined) {
@@ -842,7 +885,7 @@ export class SessionEventHandler {
     } else if (change.kind === 'lifecycle') {
       this.pendingModelBlockedFallback = undefined;
     }
-    const marker = buildGoalMarker(change, state.toolOutputExpanded, change.actor);
+    const marker = buildGoalMarker(change, state.transcriptContainer.toolOutputExpanded, change.actor);
     if (marker !== null) {
       state.transcriptContainer.addChild(marker);
       state.ui.requestRender();
@@ -854,7 +897,7 @@ export class SessionEventHandler {
     if (change === undefined) return;
     this.pendingModelBlockedFallback = undefined;
     const { state } = this.host;
-    const marker = buildGoalMarker(change, state.toolOutputExpanded, 'model');
+    const marker = buildGoalMarker(change, state.transcriptContainer.toolOutputExpanded, 'model');
     if (marker !== null) {
       state.transcriptContainer.addChild(marker);
       state.ui.requestRender();
@@ -910,6 +953,7 @@ export class SessionEventHandler {
       (session === undefined || this.host.session === session) &&
       !this.host.aborted &&
       this.host.state.appState.streamingPhase === 'idle' &&
+      !this.host.state.appState.isCompacting &&
       this.host.state.queuedMessages.length === 0 &&
       !this.host.state.queuedMessageDispatchPending
     );
@@ -1024,6 +1068,19 @@ export class SessionEventHandler {
       this.host.setAppState({ isCompacting: false });
       this.host.programStatus?.failRequest(formatErrorPayload(event));
     }
+    if (
+      isBusinessMembershipRevokedCode(event.details?.['providerErrorCode']) ||
+      event.message === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
+    ) {
+      const message = revokeCliBusinessMembership(this.host, {
+        clearFallback: () => {
+          this.host.setAppState({ managedWorkspace: null });
+          this.host.programStatus?.setAuthRequired(true);
+        },
+      });
+      this.host.showError(message);
+      return;
+    }
     if (event.code === OAUTH_LOGIN_REQUIRED_CODE) {
       this.host.programStatus?.setAuthRequired(true);
       this.host.showError(OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE);
@@ -1112,9 +1169,7 @@ export class SessionEventHandler {
     const children = state.transcriptContainer.children;
     const idx = children.indexOf(spinner);
     if (idx >= 0) {
-      // In-place replacement is picked up by the container's ref-checked
-      // render cache; a tree-wide invalidate is unnecessary (and costly).
-      children[idx] = status;
+      this.host.state.transcriptContainer.replaceChild(spinner, status);
     } else {
       state.transcriptContainer.addChild(status);
     }
@@ -1161,12 +1216,8 @@ export class SessionEventHandler {
   private handleCompactionBegin(event: CompactionStartedEvent): void {
     this.compactionFailed = false;
     this.host.lastCompactionTrigger = event.trigger;
-    this.host.streamingUI.finalizeLiveTextBuffers('waiting');
-    this.host.setAppState({
-      isCompacting: true,
-      streamingPhase: 'waiting',
-      streamingStartTime: Date.now(),
-    });
+    this.host.streamingUI.finalizeLiveTextBuffers(this.host.state.livePane.mode);
+    this.host.setAppState({ isCompacting: true });
     this.host.streamingUI.beginCompaction(event.instruction);
   }
 
@@ -1174,18 +1225,13 @@ export class SessionEventHandler {
     event: CompactionCompletedEvent,
     sendQueued: (item: QueuedMessage) => void,
   ): void {
-    // Cancellations do not count: the context was not cut, so a queued
-    // /compact must still fire.
     if (this.host.lastCompactionTrigger === 'auto') this.host.autoCompactionSerial += 1;
+    this.host.completedCompactionSerial += 1;
     this.host.streamingUI.endCompaction(
       event.result.tokensBefore,
       event.result.tokensAfter,
       event.result.summary,
     );
-    // A completed compaction just refreshed and shrank the cached context —
-    // count it as activity so the next submit isn't judged against the
-    // pre-compaction timestamp, and reset the cache-break baseline (the drop
-    // is expected). Cancellations do neither: the context was not cut.
     this.host.recordSessionActivity();
     if (!this.compactionFailed) this.host.noteCompactionFinished();
     this.host.surveyController.notifyCompactionFinished();
@@ -1203,7 +1249,13 @@ export class SessionEventHandler {
 
   private finishCompaction(sendQueued: (item: QueuedMessage) => void): void {
     const hasActiveTurn = this.host.streamingUI.hasActiveTurn();
-    if (!hasActiveTurn) {
+    if (!hasActiveTurn && this.host.state.appState.loopLifecycleEvents === true) {
+      this.host.setAppState({ isCompacting: false });
+      this.host.streamingUI.resumeContinuation(sendQueued);
+      this.host.handlePromptPredictionIdle?.();
+      return;
+    }
+    if (!hasActiveTurn && !this.host.state.queuedMessageDispatchPending) {
       const next = this.host.shiftQueuedMessage();
       if (next !== undefined) {
         this.host.state.queuedMessageDispatchPending = true;
@@ -1224,22 +1276,12 @@ export class SessionEventHandler {
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Background task lifecycle
-  // ---------------------------------------------------------------------------
-
   private handleBackgroundTaskEvent(
     event: BackgroundTaskStartedEvent | BackgroundTaskTerminatedEvent,
   ): void {
-    const { state } = this.host;
     const { info } = event;
     const previous = this.backgroundTasks.get(info.taskId);
     this.backgroundTasks.set(info.taskId, info);
-
-    const viewer = state.tasksBrowser?.viewer;
-    if (viewer !== undefined && viewer.taskId === info.taskId) {
-      void this.host.tasksBrowserController.refreshOutputViewer({ silent: true });
-    }
 
     const isTerminal =
       info.status === 'completed' ||
@@ -1250,37 +1292,30 @@ export class SessionEventHandler {
 
     if (event.type === 'background.task.started') {
       if (info.kind === 'agent') {
-        // A foreground subagent detached via Ctrl+B: flip its card to
-        // `◐ backgrounded` so it doesn't look like it completed.
         this.host.streamingUI.markSubagentBackgrounded(info.agentId);
         this.syncBackgroundTaskBadge();
-        this.host.tasksBrowserController.repaint();
+        this.host.tasksBrowserController.repaint(info);
         return;
       }
       this.appendBackgroundTaskEntry(info);
       this.syncBackgroundTaskBadge();
-      this.host.tasksBrowserController.repaint();
+      this.host.tasksBrowserController.repaint(info);
       return;
     }
 
     if (event.type === 'background.task.terminated' && isTerminal) {
       if (info.kind === 'agent') {
-        // The Agent tool's spawn-success ToolResult is not an error, so the
-        // parent toolCall card would otherwise render `✓ Completed` for any
-        // terminated bg agent — including `lost` / `failed` / `killed`.
-        // Push the actual terminal status so the card matches reality.
         this.host.streamingUI.applyBackgroundTaskTerminalStatus({
           agentId: info.agentId,
           description: info.description,
           status: info.status,
         });
-        // Stopped / timed-out agents terminate without a `subagent.failed`
-        // event — mark the activity record here so the detail view does not
-        // stay "running" forever. `subagent.completed` carries the result
-        // summary and may land after this, so only fill still-running records.
         const agentId = info.agentId;
         if (agentId !== undefined) {
-          const record = this.subAgentEventHandler.activityStore.get(agentId);
+          const parentToolCallId = 'parentToolCallId' in info && typeof info.parentToolCallId === 'string'
+            ? info.parentToolCallId
+            : undefined;
+          const record = this.subAgentEventHandler.activityStore.get(agentId, parentToolCallId);
           if (record !== undefined && record.status === 'running') {
             if (info.status === 'completed') {
               this.subAgentEventHandler.activityStore.markCompleted(agentId);
@@ -1297,14 +1332,14 @@ export class SessionEventHandler {
         this.backgroundTaskTranscriptedTerminal.add(info.taskId);
       }
       this.syncBackgroundTaskBadge();
-      this.host.tasksBrowserController.repaint();
+      this.host.tasksBrowserController.repaint(info);
       return;
     }
 
     if (previous?.status !== info.status) {
       this.syncBackgroundTaskBadge();
     }
-    this.host.tasksBrowserController.repaint();
+    this.host.tasksBrowserController.repaint(info);
   }
 
   private appendBackgroundTaskEntry(info: BackgroundTaskInfo): TranscriptEntry {
@@ -1322,13 +1357,6 @@ export class SessionEventHandler {
     return entry;
   }
 
-  /**
-   * Give a task-notification turn its own fold-segment boundary at turn start:
-   * move the task's asynchronously mounted terminal card down to the turn,
-   * or mount one now when none is mounted (e.g. it was trimmed). Without an
-   * anchor the turn's end-of-turn fold would extend into the previous turn's
-   * output and collapse its final answer into the step summary.
-   */
   private anchorTaskNotificationTurn(
     taskId: string,
     status: BackgroundTaskInfo['status'],
@@ -1337,10 +1365,6 @@ export class SessionEventHandler {
     if (mounted !== undefined && this.host.moveTranscriptEntryToEnd(mounted)) return;
     const task = this.backgroundTasks.get(taskId);
     if (task === undefined) return;
-    // An agent whose terminal lifecycle event landed before its task id was
-    // known (e.g. a tower worker that finished before registerTask) mounted
-    // its terminal card without registering it under the task id. Reuse that
-    // card instead of mounting a duplicate.
     if (task.kind === 'agent') {
       const orphaned = this.findTerminalBackgroundAgentCard(task.agentId, taskId);
       if (orphaned !== undefined && this.host.moveTranscriptEntryToEnd(orphaned)) {
@@ -1353,7 +1377,6 @@ export class SessionEventHandler {
     this.backgroundTaskTranscriptedTerminal.add(taskId);
   }
 
-  /** The agent's latest mounted terminal (non-`started`) background card. */
   private findTerminalBackgroundAgentCard(
     agentId: string | undefined,
     taskId: string,
@@ -1362,9 +1385,6 @@ export class SessionEventHandler {
     return this.host.state.transcriptEntries.findLast((entry) => {
       const card = entry.backgroundAgentStatus;
       if (card?.agentId !== agentId || card.phase === 'started') return false;
-      // A resumed background agent keeps its previous agentId, so the latest
-      // matching card can belong to an earlier run. Never reuse a card that
-      // is already registered under another task — mount our own instead.
       for (const [registeredTaskId, registered] of this.backgroundTaskTerminalEntries) {
         if (registered === entry && registeredTaskId !== taskId) return false;
       }

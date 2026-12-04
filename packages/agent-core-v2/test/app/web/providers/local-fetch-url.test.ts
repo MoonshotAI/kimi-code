@@ -1,29 +1,21 @@
-import { lookup } from 'node:dns/promises';
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { createServer, type AddressInfo } from 'node:net';
+import { pathToFileURL } from 'node:url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { Agent } from 'undici';
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-
+import { createFetchUrlDispatcher } from '#/app/web/providers/fetch-url-dispatcher';
 import { LocalFetchURLProvider } from '#/app/web/providers/local-fetch-url';
 
-vi.mock('node:dns/promises', () => ({ lookup: vi.fn() }));
-
-const lookupMock = lookup as unknown as Mock;
-
-function asUndiciAgent(dispatcher: RequestInit['dispatcher']): Agent {
-  return dispatcher as unknown as Agent;
-}
-
-beforeEach(() => {
-  lookupMock.mockReset();
-  lookupMock.mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
-  for (const key of ['http_proxy', 'HTTP_PROXY', 'https_proxy', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY']) {
-    vi.stubEnv(key, '');
-  }
-});
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-});
+const require = createRequire(import.meta.url);
+const PROXY_ENV_KEYS = [
+  'http_proxy',
+  'HTTP_PROXY',
+  'https_proxy',
+  'HTTPS_PROXY',
+  'all_proxy',
+  'ALL_PROXY',
+] as const;
 
 function htmlResponse(body: string, contentType: string): Response {
   return new Response(body, {
@@ -32,73 +24,71 @@ function htmlResponse(body: string, contentType: string): Response {
   });
 }
 
-describe('LocalFetchURLProvider SSRF guard', () => {
-  it('rejects a loopback IPv4 literal without fetching or resolving DNS', async () => {
-    const fetchImpl = vi.fn<typeof fetch>();
+function clearProxyEnv(): void {
+  for (const key of PROXY_ENV_KEYS) vi.stubEnv(key, '');
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+describe('LocalFetchURLProvider requests', () => {
+  it('fetches a loopback IPv4 literal', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlResponse('local', 'text/plain'));
     const provider = new LocalFetchURLProvider({ fetchImpl });
 
-    await expect(provider.fetch('http://127.0.0.1:1337/')).rejects.toThrow(
-      'Refusing to fetch private address',
-    );
-    expect(fetchImpl).not.toHaveBeenCalled();
-    expect(lookupMock).not.toHaveBeenCalled();
+    const result = await provider.fetch('http://127.0.0.1:1337/');
+
+    expect(result.content).toBe('local');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects an IPv4-mapped IPv6 literal', async () => {
-    const fetchImpl = vi.fn<typeof fetch>();
+  it('fetches an IPv4-mapped IPv6 literal', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlResponse('local', 'text/plain'));
     const provider = new LocalFetchURLProvider({ fetchImpl });
 
-    await expect(provider.fetch('http://[::ffff:127.0.0.1]/')).rejects.toThrow(
-      'Refusing to fetch private address',
-    );
-    expect(fetchImpl).not.toHaveBeenCalled();
+    const result = await provider.fetch('http://[::ffff:127.0.0.1]/');
+
+    expect(result.content).toBe('local');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects localhost and *.localhost aliases', async () => {
-    const fetchImpl = vi.fn<typeof fetch>();
+  it('fetches localhost and *.localhost aliases', async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async () => htmlResponse('local', 'text/plain'));
     const provider = new LocalFetchURLProvider({ fetchImpl });
 
-    await expect(provider.fetch('http://localhost:1337/')).rejects.toThrow(
-      'Refusing to fetch private host',
-    );
-    await expect(provider.fetch('http://ev1l.localhost/')).rejects.toThrow(
-      'Refusing to fetch private host',
-    );
-    expect(fetchImpl).not.toHaveBeenCalled();
+    await provider.fetch('http://localhost:1337/');
+    await provider.fetch('http://app.localhost/');
+
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
-  it('rejects a hostname that resolves to a loopback address', async () => {
-    lookupMock.mockResolvedValue([
-      { address: '::1', family: 6 },
-      { address: '127.0.0.1', family: 4 },
-    ]);
-    const fetchImpl = vi.fn<typeof fetch>();
+  it('fetches a hostname without a separate DNS safety check', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlResponse('local', 'text/plain'));
     const provider = new LocalFetchURLProvider({ fetchImpl });
 
-    await expect(provider.fetch('http://localtest.me/')).rejects.toThrow(
-      'resolves to private address',
+    const result = await provider.fetch('http://localtest.me/');
+
+    expect(result.content).toBe('local');
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'http://localtest.me/',
+      expect.objectContaining({ method: 'GET' }),
     );
-    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it('rejects a hostname that resolves to an IPv4-mapped IPv6 address', async () => {
-    lookupMock.mockResolvedValue([{ address: '::ffff:169.254.169.254', family: 6 }]);
-    const fetchImpl = vi.fn<typeof fetch>();
+  it('propagates fetch network errors', async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockRejectedValue(new Error('getaddrinfo ENOTFOUND b0rked.example'));
     const provider = new LocalFetchURLProvider({ fetchImpl });
 
-    await expect(provider.fetch('http://sneaky.example.com/')).rejects.toThrow(
-      'resolves to private address',
+    await expect(provider.fetch('http://b0rked.example/')).rejects.toThrow(
+      'getaddrinfo ENOTFOUND b0rked.example',
     );
-    expect(fetchImpl).not.toHaveBeenCalled();
-  });
-
-  it('fails closed when DNS resolution fails', async () => {
-    lookupMock.mockRejectedValue(new Error('getaddrinfo ENOTFOUND b0rked.example'));
-    const fetchImpl = vi.fn<typeof fetch>();
-    const provider = new LocalFetchURLProvider({ fetchImpl });
-
-    await expect(provider.fetch('http://b0rked.example/')).rejects.toThrow('Cannot resolve host');
-    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it('rejects non-http(s) schemes before any network access', async () => {
@@ -117,23 +107,138 @@ describe('LocalFetchURLProvider SSRF guard', () => {
 
     expect(result.content).toBe('ok');
     expect(fetchImpl).toHaveBeenCalledTimes(1);
-    expect(lookupMock).toHaveBeenCalledWith('example.com', { all: true });
+  });
+});
+
+describe('LocalFetchURLProvider connection safety', () => {
+  it('uses the guarded dispatcher only for direct requests', async () => {
+    clearProxyEnv();
+    const directFetch = vi.fn<typeof fetch>().mockResolvedValue(htmlResponse('ok', 'text/plain'));
+    vi.stubGlobal('fetch', directFetch);
+    const direct = new LocalFetchURLProvider();
+
+    await direct.fetch('https://example.com/');
+
+    expect(directFetch.mock.calls[0]?.[1]).toEqual(
+      expect.objectContaining({ dispatcher: expect.any(Object) }),
+    );
+
+    vi.stubEnv('HTTPS_PROXY', 'http://127.0.0.1:8080');
+    const proxyFetch = vi.fn<typeof fetch>().mockResolvedValue(htmlResponse('ok', 'text/plain'));
+    vi.stubGlobal('fetch', proxyFetch);
+    const proxied = new LocalFetchURLProvider();
+
+    await proxied.fetch('https://example.com/');
+
+    expect(proxyFetch.mock.calls[0]?.[1]).not.toHaveProperty('dispatcher');
   });
 
-  it('skips all checks when allowPrivateAddresses is set', async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlResponse('local', 'text/plain'));
-    const provider = new LocalFetchURLProvider({ fetchImpl, allowPrivateAddresses: true });
+  it('keeps IPv4 fallback before upgrading the connected socket to TLS', async () => {
+    const server = createServer();
+    const handshakeBytes: number[] = [];
+    server.on('connection', (socket) => {
+      socket.once('data', (chunk: Buffer) => {
+        handshakeBytes.push(chunk[0]!);
+        socket.destroy();
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
 
-    const result = await provider.fetch('http://127.0.0.1:1337/');
+    try {
+      const { port } = server.address() as AddressInfo;
+      const addresses = [
+        { address: '::1', family: 6 },
+        { address: '127.0.0.1', family: 4 },
+      ];
+      const dispatcher = createFetchUrlDispatcher({
+        lookup: (_hostname, options, callback) => {
+          const all = typeof options === 'object' && options.all;
+          callback(null, all ? addresses : addresses[0]!.address, all ? undefined : 6);
+        },
+      });
+      const results = await Promise.allSettled(
+        Array.from({ length: 7 }, (_, index) =>
+          fetch(`https://localhost:${String(port)}/${String(index)}`, {
+            dispatcher,
+          } as unknown as RequestInit),
+        ),
+      );
+      await dispatcher.close();
 
-    expect(result.content).toBe('local');
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-    expect(lookupMock).not.toHaveBeenCalled();
+      expect(results.every((result) => result.status === 'rejected')).toBe(true);
+      expect(handshakeBytes).toHaveLength(7);
+      expect(handshakeBytes.every((byte) => byte === 0x16)).toBe(true);
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
+  });
+
+  it('survives concurrent HTTPS connects when a losing TLS candidate emits a delayed error', () => {
+    const tsxLoader = pathToFileURL(require.resolve('tsx')).href;
+    const providerModule = new URL(
+      '../../../../src/app/web/providers/local-fetch-url.ts',
+      import.meta.url,
+    ).href;
+    const script = `
+import dns from 'node:dns';
+import { EventEmitter } from 'node:events';
+import net from 'node:net';
+import tls from 'node:tls';
+import { LocalFetchURLProvider } from ${JSON.stringify(providerModule)};
+const server = net.createServer((socket) => socket.destroy());
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const { port } = server.address();
+dns.lookup = (_hostname, _options, callback) => {
+  callback(null, [{ address: '127.0.0.1', family: 4 }]);
+};
+const originalConnect = tls.connect;
+let injected = false;
+tls.connect = (options, callback) => {
+  if (!injected && !options.socket) {
+    injected = true;
+    const candidate = new EventEmitter();
+    process.nextTick(() => {
+      candidate.emit(
+        'error',
+        Object.assign(new Error('connect ENETUNREACH 2001:db8::1:443'), {
+          code: 'ENETUNREACH',
+        }),
+      );
+    });
+    throw Object.assign(new Error('candidate connection failed'), { code: 'ENETUNREACH' });
+  }
+  return originalConnect(options, callback);
+};
+const provider = new LocalFetchURLProvider();
+const results = await Promise.allSettled(
+  Array.from({ length: 7 }, (_, index) =>
+    provider.fetch('https://localhost:' + String(port) + '/' + String(index)),
+  ),
+);
+await new Promise((resolve) => server.close(resolve));
+const rejected = results.filter((result) => result.status === 'rejected').length;
+console.log('settled:' + String(results.length) + ':' + String(rejected) + ':' + String(injected));
+`;
+    const env: NodeJS.ProcessEnv = { ...process.env, NODE_USE_ENV_PROXY: '' };
+    for (const key of PROXY_ENV_KEYS) env[key] = '';
+    const result = spawnSync(
+      process.execPath,
+      ['--import', tsxLoader, '--input-type=module', '-e', script],
+      { encoding: 'utf8', env, timeout: 15_000 },
+    );
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim()).toBe('settled:7:7:false');
   });
 });
 
 describe('LocalFetchURLProvider redirects', () => {
-  it('follows a redirect after re-validating the target, fetching manually', async () => {
+  it('follows a redirect manually', async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
@@ -149,7 +254,6 @@ describe('LocalFetchURLProvider redirects', () => {
 
     expect(result.content).toBe('final body');
     expect(fetchImpl).toHaveBeenCalledTimes(2);
-    expect(lookupMock).toHaveBeenCalledWith('cdn.example.com', { all: true });
     const [, firstInit] = fetchImpl.mock.calls[0]!;
     expect((firstInit as RequestInit).redirect).toBe('manual');
   });
@@ -167,39 +271,41 @@ describe('LocalFetchURLProvider redirects', () => {
     expect(secondUrl).toBe('https://example.com/final');
   });
 
-  it('refuses a redirect to a private IP literal', async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(
-      new Response(null, {
-        status: 302,
-        headers: { location: 'http://169.254.169.254/latest/meta-data' },
-      }),
-    );
+  it('follows a redirect to a private IP literal', async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { location: 'http://169.254.169.254/latest/meta-data' },
+        }),
+      )
+      .mockResolvedValueOnce(htmlResponse('metadata', 'text/plain'));
     const provider = new LocalFetchURLProvider({ fetchImpl });
 
-    await expect(provider.fetch('https://example.com/start')).rejects.toThrow(
-      'Refusing to fetch private address',
-    );
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const result = await provider.fetch('https://example.com/start');
+
+    expect(result.content).toBe('metadata');
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl.mock.calls[1]![0]).toBe('http://169.254.169.254/latest/meta-data');
   });
 
-  it('refuses a redirect whose target host resolves to a private address', async () => {
-    lookupMock.mockImplementation(async (host: string) =>
-      host === 'internal.example.com'
-        ? [{ address: '10.0.0.7', family: 4 }]
-        : [{ address: '93.184.216.34', family: 4 }],
-    );
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(
-      new Response(null, {
-        status: 302,
-        headers: { location: 'https://internal.example.com/' },
-      }),
-    );
+  it('follows a redirect to an internal hostname', async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { location: 'https://internal.example.com/' },
+        }),
+      )
+      .mockResolvedValueOnce(htmlResponse('internal', 'text/plain'));
     const provider = new LocalFetchURLProvider({ fetchImpl });
 
-    await expect(provider.fetch('https://example.com/')).rejects.toThrow(
-      'resolves to private address',
-    );
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const result = await provider.fetch('https://example.com/');
+
+    expect(result.content).toBe('internal');
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
   it('gives up after too many redirects', async () => {
@@ -229,91 +335,8 @@ describe('LocalFetchURLProvider redirects', () => {
   });
 });
 
-describe('LocalFetchURLProvider connection pinning', () => {
-  it('pins a public-host fetch to the addresses validated by the safety check', async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlResponse('ok', 'text/plain'));
-    const provider = new LocalFetchURLProvider({ fetchImpl });
-
-    const result = await provider.fetch('https://example.com/');
-
-    expect(result.content).toBe('ok');
-    const [, init] = fetchImpl.mock.calls[0]!;
-    const dispatcher = (init as RequestInit).dispatcher;
-    expect(dispatcher).toBeInstanceOf(Agent);
-    expect(lookupMock).toHaveBeenCalledTimes(1);
-    expect(asUndiciAgent(dispatcher).closed).toBe(true);
-  });
-
-  it('pins every redirect hop to its own validated addresses and closes both Agents', async () => {
-    const fetchImpl = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: '/next' } }))
-      .mockResolvedValueOnce(htmlResponse('done', 'text/plain'));
-    const provider = new LocalFetchURLProvider({ fetchImpl });
-
-    await provider.fetch('https://example.com/start');
-
-    const first = (fetchImpl.mock.calls[0]![1] as RequestInit).dispatcher;
-    const second = (fetchImpl.mock.calls[1]![1] as RequestInit).dispatcher;
-    expect(first).toBeInstanceOf(Agent);
-    expect(second).toBeInstanceOf(Agent);
-    expect(first).not.toBe(second);
-    expect(asUndiciAgent(first).closed).toBe(true);
-    expect(asUndiciAgent(second).closed).toBe(true);
-    expect(lookupMock).toHaveBeenCalledTimes(2);
-  });
-
-  it('passes no dispatcher for an IP literal', async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlResponse('ok', 'text/plain'));
-    const provider = new LocalFetchURLProvider({ fetchImpl });
-
-    await provider.fetch('http://93.184.216.34/');
-
-    expect((fetchImpl.mock.calls[0]![1] as RequestInit).dispatcher).toBeUndefined();
-  });
-
-  it('passes no dispatcher when allowPrivateAddresses is set', async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlResponse('ok', 'text/plain'));
-    const provider = new LocalFetchURLProvider({ fetchImpl, allowPrivateAddresses: true });
-
-    await provider.fetch('https://example.com/');
-
-    expect((fetchImpl.mock.calls[0]![1] as RequestInit).dispatcher).toBeUndefined();
-  });
-
-  it('passes no dispatcher when an HTTP proxy is configured', async () => {
-    vi.stubEnv('http_proxy', 'http://proxy.example:8080');
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlResponse('ok', 'text/plain'));
-    const provider = new LocalFetchURLProvider({ fetchImpl });
-
-    await provider.fetch('https://example.com/');
-
-    expect((fetchImpl.mock.calls[0]![1] as RequestInit).dispatcher).toBeUndefined();
-  });
-
-  it('still pins when the request bypasses the proxy via NO_PROXY wildcard', async () => {
-    vi.stubEnv('http_proxy', 'http://proxy.example:8080');
-    vi.stubEnv('no_proxy', '*');
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlResponse('ok', 'text/plain'));
-    const provider = new LocalFetchURLProvider({ fetchImpl });
-
-    await provider.fetch('https://example.com/');
-
-    expect((fetchImpl.mock.calls[0]![1] as RequestInit).dispatcher).toBeInstanceOf(Agent);
-  });
-
-  it('still pins when NO_PROXY exempts the target host specifically', async () => {
-    vi.stubEnv('http_proxy', 'http://proxy.example:8080');
-    vi.stubEnv('no_proxy', 'example.com');
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlResponse('ok', 'text/plain'));
-    const provider = new LocalFetchURLProvider({ fetchImpl });
-
-    await provider.fetch('https://example.com/');
-
-    expect((fetchImpl.mock.calls[0]![1] as RequestInit).dispatcher).toBeInstanceOf(Agent);
-  });
-
-  it('rejects oversized responses by content-length and still closes the pinned Agent', async () => {
+describe('LocalFetchURLProvider responses', () => {
+  it('rejects oversized responses by content-length', async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
       new Response('short', {
         status: 200,
@@ -328,8 +351,5 @@ describe('LocalFetchURLProvider connection pinning', () => {
     await expect(provider.fetch('https://example.com/big')).rejects.toThrow(
       'Response body too large',
     );
-
-    const dispatcher = (fetchImpl.mock.calls[0]![1] as RequestInit).dispatcher;
-    expect(asUndiciAgent(dispatcher).closed).toBe(true);
   });
 });

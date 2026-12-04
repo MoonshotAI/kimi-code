@@ -10,6 +10,7 @@ import { ILogService } from '#/_base/log/log';
 import { ErrorCodes, Error2 } from '#/errors';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { McpServerConfigSchema, type McpServerConfig } from '#/mcpCore/config-schema';
+import { isMcpServerConfig } from '#/mcpCore/config-override';
 import { toMcpServerConfigView } from '#/mcpCore/configView';
 import {
   AlreadyAuthorizedError,
@@ -17,9 +18,14 @@ import {
   type McpOAuthService,
   type McpOAuthTokenState,
 } from '#/mcpCore/oauth/service';
-import { canonicalMcpOAuthResource } from '#/mcpCore/oauth/store';
+import { canonicalMcpOAuthResource, mcpOAuthStoreKey } from '#/mcpCore/oauth/store';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IConfigService } from '#/app/config/config';
+import {
+  blockedErrorMessage,
+  IManagedPolicyService,
+  isMcpServerAllowedByPolicy,
+} from '#/app/managedPolicy/managedPolicy';
 import { MCP_SECTION, type McpSection } from '#/app/mcpConfig/configSection';
 import { IMcpConfigStore, normalizeServerName } from '#/app/mcpConfig/configStore';
 import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
@@ -66,6 +72,7 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
     @IAgentIdentity private readonly identity: IAgentIdentity,
     @IEnvironmentService private readonly environmentResolver: EnvironmentResolver,
     @ILogService private readonly log: ILogService,
+    @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
   ) {
     super();
   }
@@ -94,7 +101,10 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
   ): Promise<readonly McpManagedServer[]> {
     const name = normalizeServerName(server.name);
     await this.guardMutation(name, query);
-    await this.store.update({ ...server, name });
+    const next = { ...server, name };
+    const previous = (await this.store.list()).find((entry) => entry.name === name);
+    await this.store.update(next);
+    await this.reconcileOAuthIdentity(previous, next);
     return this.listServers(query);
   }
 
@@ -104,19 +114,60 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
   ): Promise<readonly McpManagedServer[]> {
     const normalized = normalizeServerName(name);
     await this.guardMutation(normalized, query);
+    const previous = (await this.store.list()).find((entry) => entry.name === normalized);
     await this.store.remove(normalized);
+    await this.reconcileOAuthIdentity(previous, undefined);
     return this.listServers(query);
+  }
+
+  private async reconcileOAuthIdentity(
+    previous: GlobalMcpServerConfig | undefined,
+    next: GlobalMcpServerConfig | undefined,
+  ): Promise<void> {
+    if (previous === undefined || !('url' in previous)) return;
+    if (
+      next !== undefined &&
+      'url' in next &&
+      mcpOAuthStoreKey(previous.name, previous.url) === mcpOAuthStoreKey(next.name, next.url)
+    ) {
+      return;
+    }
+    try {
+      await this.oauth.cancelAuthorizationFromConfiguration(undefined, previous.name, previous.url);
+      await this.oauth.invalidateFromConfiguration(undefined, previous.name, previous.url);
+    } catch (error) {
+      this.log.warn('mcp oauth credential cleanup failed', { name: previous.name, error });
+    }
   }
 
   async testServer(target: McpServerTestTarget): Promise<McpServerTestResult> {
     await this.waitForReadiness();
     const resolved = await this.resolveTestTarget(target);
+    const policy = this.managedPolicy?.policy.mcp;
+    if (policy !== undefined) {
+      const managedEntry = this.managedPolicy?.mcpServers[resolved.name];
+      const isManaged =
+        target.server === undefined && managedEntry !== undefined && isMcpServerConfig(managedEntry);
+      if (!isMcpServerAllowedByPolicy(policy, resolved.name, isManaged)) {
+        throw new Error2(
+          ErrorCodes.REQUEST_INVALID,
+          blockedErrorMessage(`MCP server "${resolved.name}" cannot be tested`),
+        );
+      }
+    }
     return this.withProbe(resolved, target.cwd, (manager) =>
       standaloneTestResult(resolved.name, manager),
     );
   }
 
   private async guardMutation(name: string, query: McpRegistryQuery): Promise<void> {
+    const policy = this.managedPolicy?.policy.mcp;
+    if (policy !== undefined && !isMcpServerAllowedByPolicy(policy, name, false)) {
+      throw new Error2(
+        ErrorCodes.REQUEST_INVALID,
+        blockedErrorMessage(`MCP server "${name}" cannot be modified`),
+      );
+    }
     const matches = (await this.registry.list(query)).filter((entry) => entry.name === name);
     for (const entry of matches) {
       if (entry.source === 'global' && !entry.mutable) throwReadOnlyMcpServer(entry);

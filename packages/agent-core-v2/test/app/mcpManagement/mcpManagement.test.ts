@@ -43,19 +43,20 @@ import { InMemoryStorageService } from '#/persistence/backends/memory/inMemorySt
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
-import type { WorkspaceInstance } from '#/workspace/workspaceInstance/workspaceInstance';
-import { IWorkspaceInstanceManager } from '#/workspace/workspaceInstance/workspaceInstanceManager';
+import type { ProjectInstance } from '#/project/projectInstance/projectInstance';
+import { IProjectInstanceManager } from '#/project/projectInstance/projectInstanceManager';
+import { IProjectService } from '#/app/project/project';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
 import {
-  IWorkspaceTrustStore,
-  WorkspaceTrustStore,
-} from '#/workspace/workspaceTrust/workspaceTrustStore';
+  IProjectTrustStore,
+  ProjectTrustStore,
+} from '#/project/projectTrust/projectTrustStore';
 
 import { stubLog } from '../../_base/log/stubs';
 import {
   createMemoryMcpOAuthStore,
-  startInProcessHttpMcpServer,
-  stdioFixture,
+  startEchoHttpMcpServer,
+  mockStdioServer,
 } from '../../mcpCore/stubs';
 import { stubAgentIdentity } from '../agentIdentity/stubs';
 
@@ -82,8 +83,8 @@ describe('McpManagementService', () => {
   let identityReady: Promise<AgentIdentitySnapshot>;
   let identitySnapshot: AgentIdentitySnapshot;
   let trusted: boolean;
-  let acquire: Mock<IWorkspaceInstanceManager['acquire']>;
-  let findContaining: Mock<IWorkspaceInstanceManager['findContaining']>;
+  let acquire: Mock<IProjectInstanceManager['acquire']>;
+  let findContaining: Mock<IProjectInstanceManager['findContaining']>;
   let management: IMcpManagementService;
 
   beforeEach(() => {
@@ -100,11 +101,11 @@ describe('McpManagementService', () => {
     identitySnapshot = stubAgentIdentity({ slug: 'test-agent' }).current();
     identityReady = Promise.resolve(identitySnapshot);
     trusted = true;
-    acquire = vi.fn<IWorkspaceInstanceManager['acquire']>(async () => ({
-      instance: { id: 'test-workspace' } as unknown as WorkspaceInstance,
+    acquire = vi.fn<IProjectInstanceManager['acquire']>(async () => ({
+      instance: { id: 'test-workspace' } as unknown as ProjectInstance,
       dispose: () => {},
     }));
-    findContaining = vi.fn<IWorkspaceInstanceManager['findContaining']>(() => undefined);
+    findContaining = vi.fn<IProjectInstanceManager['findContaining']>(() => undefined);
     const hostProcess = new HostProcessService();
     const environment = Object.assign(
       new FakeEnvironment(
@@ -145,7 +146,11 @@ describe('McpManagementService', () => {
           list: async () => [],
         });
         reg.defineInstance(ITelemetryService, noopTelemetryService);
-        reg.define(IWorkspaceTrustStore, WorkspaceTrustStore);
+        reg.define(IProjectTrustStore, ProjectTrustStore);
+        reg.definePartialInstance(IProjectService, {
+          peekImplicit: async (dir: string) => ({ id: 'test-workspace', root: dir }),
+          projectDirAt: async ({ root }) => root,
+        });
         reg.define(IMcpRegistryService, McpRegistryService);
         reg.defineInstance(IMcpOAuthService, oauth);
         reg.definePartialInstance(IConfigService, {
@@ -166,7 +171,7 @@ describe('McpManagementService', () => {
           acquire: () => ({ environment, track: (resource) => resource, dispose: () => {} }),
           acquireWhenReady: async () => ({ environment, track: (resource) => resource, dispose: () => {} }),
         });
-        reg.definePartialInstance(IWorkspaceInstanceManager, { findContaining, acquire });
+        reg.definePartialInstance(IProjectInstanceManager, { findContaining, acquire });
         reg.defineInstance(ILogService, stubLog());
         reg.define(IMcpManagementService, McpManagementService);
       },
@@ -184,7 +189,7 @@ describe('McpManagementService', () => {
   });
 
   async function startHttpServer(): Promise<{ url: string }> {
-    const server = await startInProcessHttpMcpServer();
+    const server = await startEchoHttpMcpServer();
     httpServers.push(server);
     return server;
   }
@@ -356,6 +361,38 @@ describe('McpManagementService', () => {
       const remaining = await management.removeServer('alpha');
       expect(remaining).toEqual([]);
       await expect(store.list()).resolves.toEqual([]);
+    });
+
+    it('invalidates the previous OAuth identity when a global server URL changes without a workspace', async () => {
+      const previousUrl = 'https://mcp.example.test/mcp-a';
+      const nextUrl = 'https://mcp.example.test/mcp-b';
+      await management.addServer({ name: 'alpha', transport: 'http', url: previousUrl });
+      await seedTokens('alpha', previousUrl, { access_token: 'token' });
+
+      await management.updateServer({ name: 'alpha', transport: 'http', url: nextUrl });
+
+      expect((await oauth.tokenState('alpha', previousUrl)).hasTokens).toBe(false);
+    });
+
+    it('invalidates the OAuth identity when a global server is removed without a workspace', async () => {
+      const url = 'https://mcp.example.test/mcp';
+      await management.addServer({ name: 'alpha', transport: 'http', url });
+      await seedTokens('alpha', url, { access_token: 'token' });
+
+      await management.removeServer('alpha');
+
+      expect((await oauth.tokenState('alpha', url)).hasTokens).toBe(false);
+    });
+
+    it('retains a removed global server OAuth identity while another configuration uses it', async () => {
+      const url = 'https://mcp.example.test/mcp';
+      await management.addServer({ name: 'alpha', transport: 'http', url });
+      await seedTokens('alpha', url, { access_token: 'token' });
+      oauth.setConfigurationSource({}, [['alpha', url]]);
+
+      await management.removeServer('alpha');
+
+      expect((await oauth.tokenState('alpha', url)).hasTokens).toBe(true);
     });
 
     it('waits for live config reconciliation listeners before returning', async () => {
@@ -726,8 +763,7 @@ describe('McpManagementService', () => {
         server: {
           name: 'stdio-probe',
           transport: 'stdio',
-          command: process.execPath,
-          args: [stdioFixture],
+          ...mockStdioServer(),
         },
         cwd,
       });
@@ -767,7 +803,7 @@ describe('McpManagementService', () => {
         join(project, '.kimi-code', 'mcp.json'),
         JSON.stringify({
           mcpServers: {
-            local: { command: process.execPath, args: [stdioFixture] },
+            local: mockStdioServer(),
           },
         }),
         'utf8',
@@ -795,8 +831,7 @@ describe('McpManagementService', () => {
         server: {
           name: 'stdio-probe',
           transport: 'stdio',
-          command: process.execPath,
-          args: [stdioFixture],
+          ...mockStdioServer(),
         },
         cwd,
       });
@@ -1258,6 +1293,7 @@ describe('McpManagementService', () => {
       );
       const cancel = vi.fn(async () => undefined);
       const begin = vi.spyOn(oauth, 'beginAuthorization').mockResolvedValue({
+        waitId: 'project-auth-wait',
         authorizationUrl: new URL('https://project.example.test/authorize'),
         complete: vi.fn(async () => undefined),
         cancel,
@@ -1492,6 +1528,7 @@ describe('McpManagementService', () => {
       });
       const cancel = vi.fn(async () => undefined);
       const beginSpy = vi.spyOn(oauth, 'beginAuthorization').mockResolvedValue({
+        waitId: 'idle-auth-wait',
         authorizationUrl: new URL('https://oauthable.example.test/authorize'),
         complete: vi.fn(async () => undefined),
         cancel,

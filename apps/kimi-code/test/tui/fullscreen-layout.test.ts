@@ -8,31 +8,35 @@ import {
   type TuiMouseEvent,
   type Terminal,
   TuiAltScreen,
+  TuiMainScreen,
+  type WheelScrollLines,
 } from '@moonshot-ai/pi-tui';
-/**
- * Fullscreen layout contract tests: the docked chrome must keep the editor's
- * full height (top border / input / bottom border) even when the transcript
- * far exceeds the screen. Regression: the dock used to participate in VStack
- * shrink distribution with no minSize, so a tall transcript crushed it and
- * the editor's bottom border row was clipped off screen.
- */
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { currentTuiConfig, showSettingsSelector } from '#/tui/commands/config';
+import { setExperimentalFeatures } from '#/tui/commands/experimental-flags';
 import { handleGoalCommand } from '#/tui/commands/goal';
-import type { SlashCommandHost } from '#/tui/commands/dispatch';
+import { applyReloadedTuiConfig } from '#/tui/commands/reload';
+import { dispatchInput, type SlashCommandHost } from '#/tui/commands/dispatch';
 import { GutterContainer } from '#/tui/components/chrome/gutter-container';
 import { MoonLoader } from '#/tui/components/chrome/moon-loader';
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
 import { StatusMessageComponent } from '#/tui/components/messages/status-message';
+import { ThinkingComponent } from '#/tui/components/messages/thinking';
+import { ToolCallComponent } from '#/tui/components/messages/tool-call';
 import { UserMessageComponent } from '#/tui/components/messages/user-message';
 import * as userMessages from '#/tui/components/messages/user-message';
 import { ActivityPaneComponent } from '#/tui/components/panes/activity-pane';
+import { BtwPanelComponent } from '#/tui/components/panes/btw-panel';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
-import { createTUIState, KimiTUI, type KimiTUIOptions } from '#/tui/kimi-tui';
+import { ENABLE_TERMINAL_FOCUS_REPORTING } from '#/tui/constant/terminal';
+import { TRANSCRIPT_GROUPING_TIP } from '#/tui/constant/tips';
+import { createTUIState, KimiTUI, type KimiTUIOptions, type KimiTUIStartupInput } from '#/tui/kimi-tui';
 import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel';
 import { ChoicePickerComponent } from '#/tui/components/dialogs/choice-picker';
 import { GoalStartPermissionPromptComponent } from '#/tui/components/dialogs/goal-start-permission-prompt';
 import { SettingsSelectorComponent } from '#/tui/components/dialogs/settings-selector';
+import { WorkspaceSelectorComponent } from '#/tui/components/dialogs/workspace-selector';
 import { NotifyController } from '#/tui/controllers/notify';
 import {
   editorSlotComponent,
@@ -41,6 +45,7 @@ import {
   setEditorSlot,
 } from '#/tui/tui-state';
 import { currentTheme } from '#/tui/theme';
+import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import type { AppState, TranscriptEntry } from '#/tui/types';
 import { beginScreenTakeover, endScreenTakeover } from '#/tui/utils/screen-takeover';
 import {
@@ -51,6 +56,11 @@ import {
 import { markTranscriptComponent } from '#/tui/utils/transcript-component-metadata';
 
 import { VirtualTerminal } from '../../../../packages/pi-tui/test/virtual-terminal';
+
+const clipboardText = vi.hoisted(() => ({
+  copyTextToClipboard: vi.fn<(text: string) => Promise<'native' | 'osc52'>>(async () => 'native'),
+}));
+vi.mock('#/utils/clipboard/clipboard-text', () => clipboardText);
 
 const WIDTH = 120;
 const HEIGHT = 30;
@@ -80,6 +90,7 @@ function fakeInitialAppState(): AppState {
     editorCommand: null,
     notifications: { enabled: true, condition: 'unfocused' },
     upgrade: { autoInstall: true },
+    transcript: { toolCallDensity: 'compact', thinking: 'grouped' },
     availableModels: {},
     availableProviders: {},
     sessionTitle: null,
@@ -88,7 +99,6 @@ function fakeInitialAppState(): AppState {
 }
 
 function stripAnsi(s: string): string {
-  // eslint-disable-next-line no-control-regex
   return s.replaceAll(/\u001B\[[0-9;?]*[a-zA-Z]|\u001B\][^\u0007]*\u0007/g, '');
 }
 
@@ -121,11 +131,29 @@ function screenRows(vt: VirtualTerminal): string[] {
   return vt.getViewport().map((row) => stripAnsi(row).trimEnd());
 }
 
+function editorReplacementHost(state: ReturnType<typeof createTUIState>): SlashCommandHost {
+  const host = {
+    state,
+    surveyController: { notifyDisplaced: () => {} },
+    disposeEditorReplacement() {},
+    modelMigration: { retry: () => {} },
+    tuiModePrompt: { retry: () => {} },
+    mountEditorReplacement(panel: Component & Focusable) {
+      KimiTUI.prototype.mountEditorReplacement.call(host, panel);
+    },
+    restoreEditor() {
+      KimiTUI.prototype.restoreEditor.call(host);
+    },
+  } as unknown as SlashCommandHost;
+  return host;
+}
+
 function updateQueueDisplay(state: ReturnType<typeof createTUIState>): void {
   const host = {
     state,
     deferUserMessages: false,
     isSteeringQueuedMessages: () => false,
+    promptPredictionController: {},
   } as unknown as KimiTUI;
   KimiTUI.prototype.updateQueueDisplay.call(host);
 }
@@ -144,13 +172,132 @@ function pendingApproval(): NonNullable<ReturnType<typeof createTUIState>['liveP
   };
 }
 
-function pillLines(state: ReturnType<typeof createTUIState>): string[] {
+function pillLines(state: ReturnType<typeof createTUIState>): readonly string[] {
   const root = (state.ui as TuiAltScreen).getLayoutRoot() as VStack;
   const transcript = root.children[0] as VStack;
   return transcript.children[0]!.render(state.ui.terminal.columns);
 }
 
+function groupTranscript(state: ReturnType<typeof createTUIState>): void {
+  const view = state.transcriptView;
+  if (view === undefined) throw new Error('transcript view missing');
+  state.transcriptContainer.setPresentationOptions({ fullscreen: true, toolCallDensity: 'compact', thinking: 'grouped' });
+  state.transcriptContainer.setHost({
+    withScrollAnchor: (toggle) => {
+      view.withAnchoredScroll(toggle);
+    },
+    withBottomAnchor: (toggle, removedLines) => {
+      view.withBottomAnchor(toggle, removedLines);
+    },
+    viewportRows: () => view.viewportRows,
+    track: () => {},
+    foldingChanged: () => {},
+  });
+}
+
+function addReadGroup(state: ReturnType<typeof createTUIState>): void {
+  const thinking = new ThinkingComponent('reasoning', true, 'finalized');
+  thinking.finalize({ known: true, ms: 3000 });
+  state.transcriptContainer.addChild(thinking);
+  for (let i = 0; i < 6; i++) {
+    state.transcriptContainer.addChild(
+      new ToolCallComponent(
+        { id: `read-${i}`, name: 'Read', args: { path: `/work/file-${i}.ts` } },
+        { tool_call_id: `read-${i}`, output: 'content', is_error: false },
+        undefined,
+        '/work',
+      ),
+    );
+  }
+}
+
+interface ActivityDockDriver {
+  readonly state: ReturnType<typeof createTUIState>;
+  readonly sessionEventHandler: {
+    handleEvent(event: Record<string, unknown>, sendQueued: () => void): void;
+  };
+  updateActivityPane(): void;
+  beginSessionRequest(): void;
+}
+
+function mountFullscreenKimiTui(): { driver: ActivityDockDriver; vt: VirtualTerminal } {
+  const input: KimiTUIStartupInput = {
+    cliOptions: {
+      session: undefined,
+      continue: false,
+      yolo: false,
+      auto: false,
+      plan: false,
+      model: undefined,
+      outputFormat: undefined,
+      prompt: undefined,
+      skillsDirs: [],
+      agent: undefined,
+      agentFiles: [],
+      environment: undefined,
+    },
+    tuiConfig: {
+      theme: 'dark',
+      disablePasteBurst: false,
+      editorCommand: null,
+      notifications: { enabled: true, condition: 'unfocused' },
+      upgrade: { autoInstall: true },
+      transcript: { toolCallDensity: 'compact', thinking: 'grouped' },
+      tuiMode: 'fullscreen',
+    },
+    version: '0.0.0-test',
+    workDir: '/tmp/kimi-test',
+  };
+  const driver = new KimiTUI(
+    { onConfigSectionChanged: () => () => {}, onConfigDiagnosticsChanged: () => () => {} } as never,
+    input,
+  ) as unknown as ActivityDockDriver;
+  const { state } = driver;
+  vi.spyOn(state.terminal, 'setProgress').mockImplementation(() => {});
+  const vt = new VirtualTerminal(WIDTH, HEIGHT);
+  (state.ui as { terminal: Terminal }).terminal = vt;
+  mountFooter(state);
+  state.editorContainer.addChild(state.editor);
+  state.ui.setFocus(state.editor);
+  state.ui.start();
+  return { driver, vt };
+}
+
+async function clickRow(vt: VirtualTerminal, row: number): Promise<void> {
+  vt.sendInput(`\u001B[<0;5;${row + 1}M`);
+  vt.sendInput(`\u001B[<0;5;${row + 1}m`);
+  await vt.waitForRender();
+}
+
 describe('fullscreen layout', () => {
+  it.each([
+    ['a native copy', () => Promise.resolve('native' as const), 'Copied!'],
+    ['an unverified OSC 52 copy', () => Promise.resolve('osc52' as const), 'Copied via terminal'],
+    [
+      'a failed copy',
+      () => Promise.reject(new Error('Clipboard unavailable: install `xclip` or `xsel`, or check X11 access')),
+      'Clipboard unavailable: install `xclip` or `xsel`',
+    ],
+  ])('copies a dragged selection through the app clipboard and flashes %s', async (_name, copy, flash) => {
+    clipboardText.copyTextToClipboard.mockImplementationOnce(copy);
+    const { state, vt } = await mountFullscreen();
+    state.transcriptContainer.addChild(new Text('hello world', 0, 0));
+    (state.ui as TuiAltScreen).renderNow();
+    await vt.flush();
+    const row = screenRows(vt).findIndex((line) => line.includes('hello world'));
+    const col = screenRows(vt)[row]!.indexOf('hello world');
+
+    vt.sendInput(`\u001B[<0;${col + 1};${row + 1}M`);
+    vt.sendInput(`\u001B[<32;${col + 11};${row + 1}M`);
+    vt.sendInput(`\u001B[<0;${col + 11};${row + 1}m`);
+
+    expect(clipboardText.copyTextToClipboard).toHaveBeenLastCalledWith('hello world');
+    await vi.waitFor(() => {
+      expect(screenRows(vt).join('\n')).toContain(flash);
+    });
+    state.ui.stop();
+  });
+
   it('summarizes only the current message, jumps to its start, and searches the original text', async () => {
     const { state, vt } = await mountFullscreen();
     for (const [index, content] of ['one', 'two', 'three', 'four\nfive\nsix'].entries()) {
@@ -241,22 +388,22 @@ describe('fullscreen layout', () => {
     vt.sendInput(`\u001B[<32;${CHROME_GUTTER + 5};3M`);
     vt.sendInput(`\u001B[<0;${CHROME_GUTTER + 5};3m`);
     await vt.waitForRender();
-    const write = vi.spyOn(vt, 'write');
-    const copiedAlpha = `\u001B]52;c;${Buffer.from('alpha').toString('base64')}\u0007`;
+    const copy = clipboardText.copyTextToClipboard;
+    copy.mockClear();
     await alt.copyActiveSelectionToClipboard();
-    expect(write).toHaveBeenCalledWith(copiedAlpha);
-    write.mockClear();
+    expect(copy).toHaveBeenCalledWith('alpha');
+    copy.mockClear();
     alt.scrollBy(1);
     await vt.waitForRender();
     expect(pillLines(state)).toHaveLength(1);
     await alt.copyActiveSelectionToClipboard();
-    expect(write).toHaveBeenCalledWith(copiedAlpha);
-    write.mockClear();
+    expect(copy).toHaveBeenCalledWith('alpha');
+    copy.mockClear();
     alt.scrollBy(-1);
     await vt.waitForRender();
     expect(pillLines(state)).toEqual([]);
     await alt.copyActiveSelectionToClipboard();
-    expect(write).toHaveBeenCalledWith(copiedAlpha);
+    expect(copy).toHaveBeenCalledWith('alpha');
     alt.stop();
   });
 
@@ -338,6 +485,76 @@ describe('fullscreen layout', () => {
       measure.mockRestore();
       alt.stop();
     }
+  });
+
+  it('keeps the viewport anchored when bottom collapse removes lines', async () => {
+    const { state, vt } = await mountFullscreen();
+    const first = new Text(Array.from({ length: 20 }, (_, i) => `first ${i}`).join('\n'), 0, 0);
+    state.transcriptContainer.addChild(first);
+    state.transcriptContainer.addChild(new Text(Array.from({ length: 20 }, (_, i) => `second ${i}`).join('\n'), 0, 0));
+    const alt = state.ui as TuiAltScreen;
+    alt.renderNow();
+    alt.scrollToTop();
+    alt.scrollBy(5);
+    await vt.waitForRender();
+    const before = alt.viewportTop;
+    if (state.transcriptView === undefined) throw new Error('transcript view missing');
+
+    state.transcriptView.withBottomAnchor(() => {
+      state.transcriptContainer.replaceChild(
+        first,
+        new Text(Array.from({ length: 15 }, (_, i) => `first ${i}`).join('\n'), 0, 0),
+      );
+    }, 5);
+    alt.renderNow();
+    await vt.flush();
+
+    expect(alt.viewportTop).toBe(before - 5);
+    alt.stop();
+  });
+
+  it('keeps following the transcript end after a click expands a group', async () => {
+    const { state, vt } = await mountFullscreen();
+    groupTranscript(state);
+    state.transcriptContainer.addChild(new Text('body\n'.repeat(40), 0, 0));
+    addReadGroup(state);
+    const alt = state.ui as TuiAltScreen;
+    alt.renderNow();
+    await vt.flush();
+    const title = screenRows(vt).findIndex((row) => row.includes('read 6 files'));
+    expect(title).toBeGreaterThan(0);
+
+    await clickRow(vt, title);
+    state.transcriptContainer.addChild(new Text('final answer', 0, 0));
+    alt.renderNow();
+    await vt.flush();
+
+    const rows = screenRows(vt);
+    expect(rows.some((row) => row.includes('final answer'))).toBe(true);
+    expect(rows.some((row) => row.includes('Jump to bottom'))).toBe(false);
+    expect(rows.some((row) => row.includes('Read file-5.ts'))).toBe(true);
+    alt.stop();
+  });
+
+  it('keeps a clicked group title in place when the transcript is scrolled up', async () => {
+    const { state, vt } = await mountFullscreen();
+    groupTranscript(state);
+    state.transcriptContainer.addChild(new Text('top\n'.repeat(5), 0, 0));
+    addReadGroup(state);
+    state.transcriptContainer.addChild(new Text('body\n'.repeat(40), 0, 0));
+    const alt = state.ui as TuiAltScreen;
+    alt.renderNow();
+    alt.scrollToTop();
+    await vt.waitForRender();
+    const title = screenRows(vt).findIndex((row) => row.includes('read 6 files'));
+    expect(title).toBeGreaterThan(0);
+
+    await clickRow(vt, title);
+
+    const rows = screenRows(vt);
+    expect(rows[title]).toContain('read 6 files');
+    expect(rows.slice(title + 1).some((row) => row.includes('Read file-0.ts'))).toBe(true);
+    alt.stop();
   });
 
   it('leaves a temporary fullscreen viewer alone and resumes the transcript when restored', async () => {
@@ -472,7 +689,6 @@ describe('fullscreen layout', () => {
       return rows;
     };
 
-    // User message, then a streaming assistant message with the activity pane up.
     state.transcriptContainer.addChild(new UserMessageComponent('分析下这个项目'));
     const spinner = new MoonLoader(state.ui);
     state.activityContainer.addChild(
@@ -484,7 +700,6 @@ describe('fullscreen layout', () => {
     state.ui.requestRender(true);
     await vt.waitForRender();
 
-    // Streaming ends: final highlight, spinner -> one-row placeholder, debug line.
     assistant.updateContent(LONG_MARKDOWN, { transient: false });
     state.activityContainer.clear();
     state.activityContainer.addChild(new Spacer(1));
@@ -500,6 +715,42 @@ describe('fullscreen layout', () => {
     expect(rows[promptRow + 1]).toContain('╰');
 
     state.ui.stop();
+  });
+
+  it('keeps the editor on the same row from idle through a working turn to its summary', async () => {
+    const { driver, vt } = mountFullscreenKimiTui();
+    const emit = (event: Record<string, unknown>): void => {
+      driver.sessionEventHandler.handleEvent(
+        { agentId: 'main', sessionId: 'ses-1', turnId: 1, ...event },
+        () => {},
+      );
+    };
+    const dock = async (): Promise<{ editorTop: number; activity: string }> => {
+      driver.state.ui.requestRender();
+      await vt.waitForRender();
+      const rows = screenRows(vt);
+      const editorTop = rows.findIndex((row) => row.includes('╭'));
+      return { editorTop, activity: rows[editorTop - 1]?.trim() ?? '' };
+    };
+
+    driver.updateActivityPane();
+    const idle = await dock();
+    expect(idle).toEqual({ editorTop: expect.any(Number), activity: '' });
+
+    driver.beginSessionRequest();
+    expect(await dock()).toEqual({ editorTop: idle.editorTop, activity: expect.stringMatching(/^[🌑🌒🌓🌔🌕🌖🌗🌘]/u) });
+    emit({ type: 'thinking.delta', delta: 'Plan the change.' });
+    expect(await dock()).toEqual({ editorTop: idle.editorTop, activity: expect.stringMatching(/^\S Working for \d+s/u) });
+    emit({ type: 'tool.call.started', toolCallId: 'call_read', name: 'Read', args: { path: 'a.ts' } });
+    expect(await dock()).toEqual({ editorTop: idle.editorTop, activity: expect.stringMatching(/^[🌑🌒🌓🌔🌕🌖🌗🌘]/u) });
+    emit({ type: 'tool.result', toolCallId: 'call_read', output: 'content' });
+    emit({ type: 'turn.ended', reason: 'completed' });
+    expect(await dock()).toEqual({
+      editorTop: idle.editorTop,
+      activity: expect.stringMatching(/^Worked for \d+s · done \d{1,2}:\d{2} [AP]M$/u),
+    });
+
+    driver.state.ui.stop();
   });
 
   it('jumps between prompts with Ctrl-Shift-Up/Down (OSC 133 zones survive the chain)', async () => {
@@ -522,10 +773,7 @@ describe('fullscreen layout', () => {
     const topRows = (): string[] =>
       Array.from({ length: 6 }, (_, i) => stripAnsi(vt.getViewport()[i] ?? '').trimEnd());
 
-    // Zones anchor every user/assistant message, so the nearest previous zone
-    // below the fold is the current turn's assistant message, then the user
-    // message that started the turn.
-    vt.sendInput('\u001B[1;6A'); // ctrl+shift+up = previous prompt
+    vt.sendInput('\u001B[1;6A');
     await vt.waitForRender();
     expect(topRows()[1]).toContain('回答二');
 
@@ -533,7 +781,7 @@ describe('fullscreen layout', () => {
     await vt.waitForRender();
     expect(topRows()[1]).toContain('第二轮提问');
 
-    vt.sendInput('\u001B[1;6B'); // ctrl+shift+down = next prompt
+    vt.sendInput('\u001B[1;6B');
     await vt.waitForRender();
     expect(topRows()[1]).toContain('回答二');
 
@@ -565,21 +813,16 @@ describe('fullscreen layout', () => {
         (line) => line.includes('第一轮问题'),
       ).length;
 
-    // Following at the bottom: the latest message's first line has scrolled
-    // out, so it is pinned.
     expect(alt.isFollowingOutput).toBe(true);
     expect(alt.viewportTop).toBeGreaterThan(1);
     expect(topRow()).toContain('❯ 第一轮问题');
     expect(messageRowCount()).toBe(1);
 
-    // The hidden pill gives its row back to padding inside the scroll content.
     alt.scrollToTop();
     await vt.waitForRender();
     expect(alt.viewportTop).toBe(0);
     expect(topRow()).not.toContain('❯ 第一轮问题');
 
-    // scrollTop lands on the message's first content line: the message itself
-    // sits at the top of the screen — no pill, no blank slot row above it.
     alt.scrollBy(2);
     await vt.waitForRender();
     expect(alt.viewportTop).toBe(2);
@@ -593,14 +836,13 @@ describe('fullscreen layout', () => {
     expect(topRow()).toContain('❯ 第一轮问题');
     expect(messageRowCount()).toBe(1);
 
-    vt.sendInput('\u001B[<65;5;1M'); // wheel down over the pill row
+    vt.sendInput('\u001B[<65;5;1M');
     await vt.waitForRender();
     expect(alt.viewportTop).toBeGreaterThan(scrolledTop);
 
-    vt.sendInput('\u001B[<0;5;1M'); // press + release = click on the pill row
+    vt.sendInput('\u001B[<0;5;1M');
     vt.sendInput('\u001B[<0;5;1m');
     await vt.waitForRender();
-    // The pill disappears and the original first line occupies the same row.
     expect(alt.viewportTop).toBe(2);
     expect(topRow()).toContain('❯ 第一轮问题');
     expect(messageRowCount()).toBe(1);
@@ -635,7 +877,7 @@ describe('fullscreen layout', () => {
     await vt.waitForRender();
     expect(topRow()).not.toContain('❯');
 
-    alt.scrollBy(2); // the original first content line occupies the top row
+    alt.scrollBy(2);
     await vt.waitForRender();
     expect(topRow()).toContain('❯ 第一行');
 
@@ -647,7 +889,7 @@ describe('fullscreen layout', () => {
     await vt.waitForRender();
     expect(topRow()).toBe('❯ 第一行 第二行 第三行');
 
-    vt.sendInput('\u001B[<0;5;1M'); // press + release = click on the pill row
+    vt.sendInput('\u001B[<0;5;1M');
     vt.sendInput('\u001B[<0;5;1m');
     await vt.waitForRender();
     expect(alt.viewportTop).toBe(2);
@@ -686,20 +928,20 @@ describe('fullscreen layout', () => {
     await vt.waitForRender();
     expect(alt.viewportTop).toBe(0);
 
-    alt.scrollBy(3); // padding, spacer and one leading blank line are out
+    alt.scrollBy(3);
     await vt.waitForRender();
     expect(alt.viewportTop).toBe(3);
     expect(topRow()).not.toContain('第一行');
     expect(countRows('第一行')).toBe(1);
 
-    alt.scrollBy(1); // the message's own first text line sits at the top: still no pill
+    alt.scrollBy(1);
     await vt.waitForRender();
     expect(alt.viewportTop).toBe(4);
     expect(topRow()).toContain('第一行');
     expect(topRow()).not.toContain('❯');
     expect(countRows('第一行')).toBe(1);
 
-    alt.scrollBy(1); // the first text line is out: the pill takes over
+    alt.scrollBy(1);
     await vt.waitForRender();
     expect(alt.viewportTop).toBe(5);
     expect(countRows('第一行')).toBe(1);
@@ -738,26 +980,23 @@ describe('fullscreen layout', () => {
 
     expect(topRow()).toContain('❯ 第二轮问题');
 
-    vt.sendInput('\u001B[1;6A'); // lands on the second assistant's zone; 第二轮问题 first line out
+    vt.sendInput('\u001B[1;6A');
     await vt.waitForRender();
     expect(topRow()).toContain('❯ 第二轮问题');
     expect(countRows('第二轮问题')).toBe(1);
 
-    // Lands on 第二轮问题's own head (its spacer line): 第二轮's first content
-    // line is still visible below the top, so the pill switches to 第一轮问题 —
-    // CSS-sticky semantics, not a duplicate.
     vt.sendInput('\u001B[1;6A');
     await vt.waitForRender();
     expect(topRow()).toContain('❯ 第一轮问题');
     expect(countRows('第二轮问题')).toBe(1);
     expect(countRows('第一轮问题')).toBe(1);
 
-    vt.sendInput('\u001B[1;6A'); // lands on the first assistant's zone; 第一轮问题 stays pinned
+    vt.sendInput('\u001B[1;6A');
     await vt.waitForRender();
     expect(topRow()).toContain('❯ 第一轮问题');
     expect(countRows('第一轮问题')).toBe(1);
 
-    vt.sendInput('\u001B[1;6A'); // lands on 第一轮问题's head: no candidate above -> no pill
+    vt.sendInput('\u001B[1;6A');
     await vt.waitForRender();
     expect(topRow()).toContain('❯ 第一轮问题');
     expect(pillLines(state)).toEqual([]);
@@ -778,9 +1017,6 @@ describe('fullscreen layout', () => {
     const userComponent = new UserMessageComponent(userEntry.content);
     markTranscriptComponent(userComponent, userEntry);
     state.transcriptContainer.addChild(userComponent);
-    // The dock takes 5 rows (activity 1 + editor 3 + footer 1), leaving a
-    // 25-row scroll viewport. Padding + 2 message rows + 24 filler rows
-    // puts the follow position at scrollTop 2, exactly the first text line.
     state.transcriptContainer.addChild(
       new Text(Array.from({ length: 24 }, (_, i) => `填充行 ${i + 1}`).join('\n'), 0, 0),
     );
@@ -789,7 +1025,6 @@ describe('fullscreen layout', () => {
 
     const alt = state.ui as TuiAltScreen;
     expect(alt.isFollowingOutput).toBe(true);
-    // The original first line sits at the top, with no external header row.
     expect(alt.viewportTop).toBe(2);
     expect(pillLines(state)).toEqual([]);
     expect(stripAnsi(vt.getViewport()[0] ?? '')).toContain('边界消息');
@@ -1156,8 +1391,10 @@ describe('fullscreen layout', () => {
       state,
       session: {},
       surveyController: { notifyDisplaced: () => {} },
+      promptPredictionController: {},
       disposeEditorReplacement() {},
       modelMigration: { retry: () => {} },
+      tuiModePrompt: { retry: () => {} },
       showError: vi.fn(),
       showStatus: vi.fn(),
       showNotice: vi.fn(),
@@ -1194,7 +1431,11 @@ describe('fullscreen layout', () => {
   it('keeps Settings usable with pointer selection, wheel paging, and focus loss at 24 rows', async () => {
     const { state, vt } = await mountFullscreen(24);
     vt.resize(80, 24);
-    const picker = new SettingsSelectorComponent({ onSelect: vi.fn(), onCancel: vi.fn() });
+    const picker = new SettingsSelectorComponent({
+      fullscreen: true,
+      onSelect: vi.fn(),
+      onCancel: vi.fn(),
+    });
     setEditorSlot(state, picker);
     state.ui.setFocus(picker);
     state.ui.requestRender();
@@ -1215,7 +1456,7 @@ describe('fullscreen layout', () => {
     await vt.waitForRender();
     rows = screenRows(vt);
     expect(rows.join('\n')).toContain('Page 2/2');
-    expect(rows.join('\n')).toContain('❯ Usage');
+    expect(rows.join('\n')).toContain('❯ Editor');
 
     state.ui.setFocus(state.notifyPanel);
     state.ui.requestRender();
@@ -1223,6 +1464,95 @@ describe('fullscreen layout', () => {
     expect(picker.focused).toBe(false);
 
     state.ui.stop();
+  });
+
+  it('scrolls a transcript setting preview that the terminal is too short for', async () => {
+    const { state, vt } = await mountFullscreen(24);
+    onTestFinished(() => {
+      state.ui.stop();
+    });
+    state.transcriptContainer.addChild(
+      new Text(Array.from({ length: 40 }, (_, i) => `transcript ${String(i + 1)}`).join('\n'), 0, 0),
+    );
+    showSettingsSelector(editorReplacementHost(state));
+    for (let i = 0; i < 4; i++) vt.sendInput('\u001B[B');
+    vt.sendInput('\r');
+    await vt.waitForRender();
+    const panel = (): string[] => screenRows(vt).map((row) => row.replace(/[┃│]$/, '').trim());
+    const borders = (): number[] => panel().flatMap((row, index) => (/^─{20,}$/.test(row) ? [index] : []));
+    const summary = 'Thought for 3s, read 1 file, ran 1 command, edited 1 file +1 -1';
+
+    let rows = panel();
+    expect(rows).toContain('Tool call density');
+    expect(rows).toContain('↑↓ navigate · Enter select · Esc cancel · shift+↑/↓ scroll');
+    const frame = borders();
+    expect(frame).toHaveLength(2);
+    const bottom = frame[1] ?? rows.length;
+    const label = rows.indexOf('Preview');
+    expect(label).toBeGreaterThan(rows.indexOf('Detailed'));
+    const content = label + 2;
+    expect(rows.slice(label, content + 1)).toEqual(['Preview', '', summary]);
+    const top = rows.slice(content, bottom);
+
+    vt.sendInput('\u001B[1;2B');
+    await vt.waitForRender();
+    rows = panel();
+    expect(rows.slice(label, content)).toEqual(['Preview', '']);
+    expect(rows.slice(content, bottom - 1)).toEqual(top.slice(1));
+    expect(rows).not.toContain(summary);
+
+    vt.sendInput('\u001B[1;2A');
+    await vt.waitForRender();
+    expect(panel().slice(label, content + 1)).toEqual(['Preview', '', summary]);
+
+    vt.sendInput(`\u001B[<65;5;${String(label + 1)}M`);
+    await vt.waitForRender();
+    expect(panel().slice(label, content + 1)).toEqual(['Preview', '', summary]);
+
+    vt.sendInput(`\u001B[<65;5;${String(content + 1)}M`);
+    await vt.waitForRender();
+    rows = panel();
+    expect(rows.slice(label, content)).toEqual(['Preview', '']);
+    expect(rows).not.toContain(summary);
+
+    const transcriptTop = (state.ui as TuiAltScreen).viewportTop;
+    vt.sendInput(`\u001B[<64;5;${String(frame[1]! + 1)}M`);
+    await vt.waitForRender();
+    expect((state.ui as TuiAltScreen).viewportTop).toBe(transcriptTop);
+
+    vt.sendInput('\u001B[B');
+    await vt.waitForRender();
+    rows = panel();
+    expect(rows).toContain('❯ Balanced');
+    expect(rows.slice(label, content + 1)).toEqual(['Preview', '', 'Thought for 3s, read 1 file']);
+    expect(borders()).toEqual(frame);
+  });
+
+  it('shows a whole transcript setting preview without scrolling when the terminal is tall', async () => {
+    const { state, vt } = await mountFullscreen(40);
+    onTestFinished(() => {
+      state.ui.stop();
+    });
+    showSettingsSelector(editorReplacementHost(state));
+    for (let i = 0; i < 5; i++) vt.sendInput('\u001B[B');
+    vt.sendInput('\r');
+    await vt.waitForRender();
+    vt.sendInput('\u001B[B');
+    await vt.waitForRender();
+
+    const rows = screenRows(vt);
+    expect(rows.some((row) => /[┃│]$/.test(row))).toBe(false);
+    const panel = rows.map((row) => row.trim());
+    expect(panel).toContain('Thinking folding');
+    expect(panel).toContain('↑↓ navigate · Enter select · Esc cancel');
+    expect(panel).toContain("❯ Don't fold thinking");
+    const thinking = panel.indexOf('● Check how the app starts before changing it.');
+    expect(thinking).toBeGreaterThan(panel.indexOf('Preview'));
+    expect(panel.slice(thinking + 1, thinking + 3)).toEqual([
+      'start() in src/app.ts takes no arguments, so the port is fixed.',
+      '… (2 more lines, ctrl+o to expand)',
+    ]);
+    expect(panel.filter((row) => /^─{20,}$/.test(row))).toHaveLength(2);
   });
 
   it('does not let a terminal-refocus click change or submit a ChoicePicker', async () => {
@@ -1249,6 +1579,7 @@ describe('fullscreen layout', () => {
     const host = {
       state,
       surveyController: { notifyDisplaced: () => {} },
+      promptPredictionController: {},
       disposeEditorReplacement() {},
     } as unknown as KimiTUI;
     KimiTUI.prototype.mountEditorReplacement.call(host, picker);
@@ -1317,8 +1648,10 @@ describe('fullscreen layout', () => {
     const host = {
       state,
       surveyController: { notifyDisplaced: () => {} },
+      promptPredictionController: {},
       disposeEditorReplacement() {},
       modelMigration: { retry: () => {} },
+      tuiModePrompt: { retry: () => {} },
     } as unknown as KimiTUI;
     const notifications = new NotifyController(state);
     notifications.setEnabled(true);
@@ -1391,5 +1724,540 @@ describe('fullscreen layout', () => {
     expect(responses).toEqual([{ response: 'rejected', feedback: undefined, selected_label: undefined }]);
 
     state.ui.stop();
+  });
+
+  it('supports mouse hover, wheel, disabled warning, and click selection in fullscreen /workspace', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(10_000);
+    const { state, vt } = await mountFullscreen(28);
+    onTestFinished(() => {
+      state.ui.stop();
+      vi.useRealTimers();
+    });
+
+    const onSelect = vi.fn();
+    const selector = new WorkspaceSelectorComponent({
+      workspaces: [
+        {
+          kind: 'personal',
+          key: 'personal',
+          target: { kind: 'personal' },
+          name: 'Alice',
+          kindLabel: 'Personal workspace',
+          current: true,
+          disabled: false,
+          switchable: true,
+          roles: ['ROLE_OWNER'],
+        },
+        {
+          kind: 'business',
+          key: 'business:biz-disabled',
+          target: { kind: 'business', businessId: 'biz-disabled' },
+          businessId: 'biz-disabled',
+          name: 'Disabled Org',
+          status: 'STATUS_DISABLED',
+          kindLabel: 'Business workspace',
+          current: false,
+          disabled: true,
+          switchable: false,
+          roles: ['ROLE_MEMBER'],
+        },
+        {
+          kind: 'business',
+          key: 'business:biz-active',
+          target: { kind: 'business', businessId: 'biz-active' },
+          businessId: 'biz-active',
+          name: 'Active Org',
+          status: 'STATUS_ACTIVE',
+          kindLabel: 'Business workspace',
+          current: false,
+          disabled: false,
+          switchable: true,
+          roles: ['ROLE_MEMBER'],
+        },
+      ],
+      onSelect,
+      onCancel: vi.fn(),
+    });
+    const host = {
+      state,
+      surveyController: { notifyDisplaced: () => {} },
+      promptPredictionController: {},
+      disposeEditorReplacement() {},
+    } as unknown as KimiTUI;
+    KimiTUI.prototype.mountEditorReplacement.call(host, selector);
+    await vt.waitForRender();
+
+    vi.setSystemTime(10_500);
+
+    const disabledScreenRow = screenRows(vt).findIndex((row) => row.includes('Disabled Org'));
+    expect(disabledScreenRow).toBeGreaterThan(0);
+    vt.sendInput(`\u001B[<35;8;${String(disabledScreenRow + 1)}M`);
+    await vt.waitForRender();
+    expect(screenRows(vt).join('\n')).toContain('❯ Disabled Org');
+
+    vt.sendInput(`\u001B[<0;8;${String(disabledScreenRow + 1)}M`);
+    vt.sendInput(`\u001B[<0;8;${String(disabledScreenRow + 1)}m`);
+    await vt.waitForRender();
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screenRows(vt).join('\n')).toContain(
+      'This business workspace is disabled and cannot be selected.',
+    );
+
+    const activeScreenRow = screenRows(vt).findIndex((row) => row.includes('Active Org'));
+    expect(activeScreenRow).toBeGreaterThan(0);
+    vt.sendInput(`\u001B[<65;8;${String(activeScreenRow + 1)}M`);
+    await vt.waitForRender();
+    expect(screenRows(vt).join('\n')).toContain('❯ Active Org');
+    expect(screenRows(vt).join('\n')).not.toContain(
+      'This business workspace is disabled and cannot be selected.',
+    );
+
+    const refreshedActiveRow = screenRows(vt).findIndex((row) => row.includes('Active Org'));
+    vt.sendInput(`\u001B[<0;8;${String(refreshedActiveRow + 1)}M`);
+    vt.sendInput(`\u001B[<0;8;${String(refreshedActiveRow + 1)}m`);
+    await vt.waitForRender();
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ businessId: 'biz-active' }));
+  });
+});
+
+describe('runtime TUI mode switching', () => {
+  function mountKimiTui(
+    initialMode: 'regular' | 'fullscreen',
+    options: { copyOnSelect?: boolean; height?: number; wheelScrollLines?: WheelScrollLines } = {},
+  ): {
+    tui: KimiTUI;
+    vt: VirtualTerminal;
+    setProgress: ReturnType<typeof vi.spyOn>;
+  } {
+    const input: KimiTUIStartupInput = {
+      cliOptions: {
+        session: undefined,
+        continue: false,
+        yolo: false,
+        auto: false,
+        plan: false,
+        model: undefined,
+        outputFormat: undefined,
+        prompt: undefined,
+        skillsDirs: [],
+        agent: undefined,
+        agentFiles: [],
+        environment: undefined,
+      },
+      tuiConfig: {
+        theme: 'dark',
+        disablePasteBurst: false,
+        copyOnSelect: options.copyOnSelect ?? true,
+        wheelScrollLines: options.wheelScrollLines,
+        editorCommand: null,
+        notifications: { enabled: true, condition: 'unfocused' },
+        upgrade: { autoInstall: true },
+        transcript: { toolCallDensity: 'compact', thinking: 'grouped' },
+        tuiMode: initialMode,
+      },
+      version: '0.0.0-test',
+      workDir: '/tmp/kimi-test',
+    };
+    const tui = new KimiTUI(
+      { onConfigSectionChanged: () => () => {}, onConfigDiagnosticsChanged: () => () => {}, track: () => {} } as never,
+      input,
+    );
+    const setProgress = vi.spyOn(tui.state.terminal, 'setProgress').mockImplementation(() => {});
+    const vt = new VirtualTerminal(WIDTH, options.height ?? HEIGHT);
+    (tui.state.ui as { terminal: Terminal }).terminal = vt;
+    mountFooter(tui.state);
+    setEditorSlot(tui.state, tui.state.editor);
+    tui.state.ui.setFocus(tui.state.editor);
+    tui.state.ui.start();
+    onTestFinished(() => {
+      tui.state.ui.stop();
+    });
+    return { tui, vt, setProgress };
+  }
+
+  function footerEverShowsGroupingTip(tui: KimiTUI): boolean {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      for (let tick = 0; tick < 60; tick++) {
+        vi.setSystemTime(tick * 10_000);
+        const rendered = stripAnsi(tui.state.footer.render(160).join('\n'));
+        if (rendered.includes(TRANSCRIPT_GROUPING_TIP.text)) return true;
+      }
+      return false;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it('switches regular -> fullscreen -> regular preserving editor draft, notify history, queue, footer tips, transcript grouping, NotifyUser prefix, and Mermaid Copy Source', async () => {
+    setExperimentalFeatures([{ id: 'notify_user', enabled: true }]);
+    onTestFinished(() => {
+      setExperimentalFeatures([]);
+    });
+
+    const { tui, vt } = mountKimiTui('regular');
+    const stableUi = tui.state.ui;
+    const stableQueueContainer = tui.state.queueContainer;
+    const stableNotifyContainer = tui.state.notifyPanelContainer;
+
+    tui.state.editor.setText('draft survives switch');
+    tui.state.notifyPanel.upsert({ id: 'n1', agentId: 'main', time: 0, text: 'main update' });
+    tui.state.notifyPanel.upsert({
+      id: 'n2',
+      agentId: 'agent-1',
+      agentName: 'explore',
+      time: 1,
+      text: 'explore update',
+    });
+    tui.state.notifyPanel.prevChannel();
+    tui.state.notifyPanel.upsert({
+      id: 'n3',
+      agentId: 'agent-1',
+      agentName: 'explore',
+      time: 2,
+      text: 'explore unread update',
+    });
+    tui.state.notifyPanelContainer.addChild(tui.state.notifyPanel);
+
+    tui.state.queuedMessages.push(
+      { text: 'queued one' },
+      { text: 'queued two' },
+      { text: 'queued three' },
+      { text: 'queued four' },
+    );
+    tui.updateQueueDisplay();
+
+    addReadGroup(tui.state);
+    const notifyTool = new ToolCallComponent(
+      {
+        id: 'notify-1',
+        name: 'NotifyUser',
+        args: { title: 'Build finished', message: 'All green' },
+      },
+      { tool_call_id: 'notify-1', output: 'Update shown to the user.', is_error: false },
+      tui.state.ui,
+      '/work',
+    );
+    tui.state.transcriptContainer.addChild(notifyTool);
+    const mermaidMsg = new AssistantMessageComponent(true);
+    mermaidMsg.updateContent('```mermaid\ngraph LR\n  A --> B\n```');
+    tui.state.transcriptContainer.addChild(mermaidMsg);
+    await vt.waitForRender();
+
+    expect(tui.state.ui).toBeInstanceOf(TuiMainScreen);
+    expect(tui.state.notifyPanel.layout).toBeUndefined();
+    expect(tui.state.queuePane.layout).toBeUndefined();
+    expect(stripAnsi(tui.state.queuePane.render(100).join('\n'))).not.toContain('4 queued ·');
+    expect(footerEverShowsGroupingTip(tui)).toBe(false);
+    expect(stripAnsi(mermaidMsg.render(100).join('\n'))).not.toContain('[Copy Source]');
+    const regularNotifyHeader = stripAnsi(notifyTool.render(100)[1] ?? '');
+    expect(regularNotifyHeader).toContain('Build finished');
+
+    expect(tui.switchTuiMode('fullscreen')).toEqual({
+      status: 'switched',
+      from: 'regular',
+      to: 'fullscreen',
+    });
+    await vt.waitForRender();
+
+    expect(tui.state.ui).toBe(stableUi);
+    expect(tui.state.ui).toBeInstanceOf(TuiAltScreen);
+    expect(tui.state.queueContainer).toBe(stableQueueContainer);
+    expect(tui.state.notifyPanelContainer).toBe(stableNotifyContainer);
+    expect(tui.state.editor.getText()).toBe('draft survives switch');
+    expect(tui.state.editor.focused).toBe(true);
+    expect(tui.state.notifyPanel.layout).toBeDefined();
+    expect(tui.state.notifyPanel.getChannels()).toEqual([
+      { label: 'main', entries: [{ id: 'n1', text: 'main update' }], unread: 0 },
+      {
+        label: 'explore',
+        entries: [
+          { id: 'n2', text: 'explore update' },
+          { id: 'n3', text: 'explore unread update' },
+        ],
+        unread: 1,
+      },
+    ]);
+    expect(tui.state.queuePane.layout).toBeDefined();
+    expect(stripAnsi(tui.state.queuePane.render(100).join('\n'))).toContain('4 queued ·');
+    expect(footerEverShowsGroupingTip(tui)).toBe(true);
+    expect(stripAnsi(tui.state.transcriptContainer.render(100).join('\n'))).toContain(
+      'Thought for 3s, read 6 files',
+    );
+    const fullscreenNotifyHeader = stripAnsi(notifyTool.render(100)[1] ?? '');
+    expect(fullscreenNotifyHeader).toContain('Build finished');
+    expect(fullscreenNotifyHeader).not.toBe(regularNotifyHeader);
+    expect(stripAnsi(mermaidMsg.render(100).join('\n'))).toContain('[Copy Source]');
+
+    expect(tui.switchTuiMode('regular')).toEqual({
+      status: 'switched',
+      from: 'fullscreen',
+      to: 'regular',
+    });
+    await vt.waitForRender();
+
+    expect(tui.state.ui).toBe(stableUi);
+    expect(tui.state.ui).toBeInstanceOf(TuiMainScreen);
+    expect(tui.state.editor.getText()).toBe('draft survives switch');
+    expect(tui.state.editor.focused).toBe(true);
+    expect(tui.state.notifyPanel.layout).toBeUndefined();
+    expect(tui.state.notifyPanel.getEntries().map((entry) => entry.id)).toEqual(['n1', 'n2', 'n3']);
+    expect(tui.state.notifyPanel.getChannels()[1]?.unread).toBe(1);
+    expect(tui.state.queuePane.layout).toBeUndefined();
+    expect(stripAnsi(tui.state.queuePane.render(100).join('\n'))).not.toContain('4 queued ·');
+    expect(footerEverShowsGroupingTip(tui)).toBe(false);
+    expect(stripAnsi(tui.state.transcriptContainer.render(100).join('\n'))).not.toContain(
+      'Thought for 3s, read 6 files',
+    );
+    expect(stripAnsi(notifyTool.render(100)[1] ?? '')).toBe(regularNotifyHeader);
+    expect(stripAnsi(mermaidMsg.render(100).join('\n'))).not.toContain('[Copy Source]');
+  });
+
+  it('activates EditorKeyboardController selection copy after cold-starting in regular and switching to fullscreen', async () => {
+    clipboardText.copyTextToClipboard.mockResolvedValueOnce('native');
+    const { tui, vt } = mountKimiTui('regular', { copyOnSelect: false });
+    tui.state.transcriptContainer.addChild(new Text('selectable phrase', 0, 0));
+    await vt.waitForRender();
+
+    expect(tui.switchTuiMode('fullscreen')).toEqual({
+      status: 'switched',
+      from: 'regular',
+      to: 'fullscreen',
+    });
+    await vt.waitForRender();
+
+    const rows = screenRows(vt);
+    const row = rows.findIndex((line) => line.includes('selectable phrase'));
+    expect(row).toBeGreaterThanOrEqual(0);
+    const col = rows[row]!.indexOf('selectable phrase');
+    vt.sendInput(`\u001B[<0;${String(col + 1)};${String(row + 1)}M`);
+    vt.sendInput(`\u001B[<32;${String(col + 17)};${String(row + 1)}M`);
+    vt.sendInput(`\u001B[<0;${String(col + 17)};${String(row + 1)}m`);
+    await vt.waitForRender();
+
+    expect((tui.state.ui as TuiAltScreen).hasActiveSelection()).toBe(true);
+    vt.sendInput('\u0003');
+    expect(clipboardText.copyTextToClipboard).toHaveBeenLastCalledWith('selectable phrase');
+    expect((tui.state.ui as TuiAltScreen).hasActiveSelection()).toBe(false);
+  });
+
+  it('re-enables DECSET 1004 after fullscreen -> regular while preserving listener order (ClipboardImageHint before TerminalFocus)', async () => {
+    const { tui, vt } = mountKimiTui('fullscreen');
+    const internal = tui as unknown as {
+      terminalFocusTrackingDispose: (() => void) | undefined;
+    };
+    const focusOrder: string[] = [];
+    const disposeHintProbe = tui.state.ui.addInputListener((data) => {
+      if (data === TERMINAL_FOCUS_IN) focusOrder.push('clipboard-hint');
+      return undefined;
+    });
+    const disposeFocus = installTerminalFocusTracking(tui.state, () => {
+      focusOrder.push('terminal-focus');
+    });
+    internal.terminalFocusTrackingDispose = disposeFocus;
+    onTestFinished(() => {
+      disposeHintProbe();
+      disposeFocus();
+    });
+    await vt.waitForRender();
+
+    const writes: string[] = [];
+    const writeSpy = vi.spyOn(vt, 'write').mockImplementation((data: string) => {
+      writes.push(data);
+    });
+    onTestFinished(() => {
+      writeSpy.mockRestore();
+    });
+
+    expect(tui.switchTuiMode('regular')).toEqual({
+      status: 'switched',
+      from: 'fullscreen',
+      to: 'regular',
+    });
+
+    const disableIdx = writes.findIndex((chunk) => chunk.includes('\u001B[?1004l'));
+    const reenableIdx = writes.findLastIndex((chunk) => chunk.includes(ENABLE_TERMINAL_FOCUS_REPORTING));
+    expect(disableIdx).toBeGreaterThanOrEqual(0);
+    expect(reenableIdx).toBeGreaterThan(disableIdx);
+
+    vt.sendInput(TERMINAL_FOCUS_OUT);
+    expect(tui.state.terminalState.focused).toBe(false);
+    vt.sendInput(TERMINAL_FOCUS_IN);
+    expect(tui.state.terminalState.focused).toBe(true);
+    expect(focusOrder).toEqual(['clipboard-hint', 'terminal-focus']);
+  });
+
+  it('restores active OSC 9;4 terminal progress after switching mode while busy', async () => {
+    const { tui, vt, setProgress } = mountKimiTui('regular');
+    tui.state.terminalState.supportsProgress = true;
+    tui.state.livePane.mode = 'waiting';
+    tui.state.appState.streamingPhase = 'waiting';
+    tui.updateActivityPane();
+    expect(setProgress).toHaveBeenLastCalledWith(true);
+    setProgress.mockClear();
+
+    expect(tui.switchTuiMode('fullscreen')).toEqual({
+      status: 'switched',
+      from: 'regular',
+      to: 'fullscreen',
+    });
+    await vt.waitForRender();
+
+    expect(setProgress).toHaveBeenCalledWith(true);
+  });
+
+  it('blocks switching during screen takeover, editor replacement, or active dialog without mutating layout', async () => {
+    const { tui, vt } = mountKimiTui('regular');
+    await vt.waitForRender();
+
+    const viewer = new Text('screen takeover viewer', 0, 0);
+    const takeover = beginScreenTakeover(tui.state.ui, viewer);
+    expect(tui.switchTuiMode('fullscreen')).toEqual({
+      status: 'blocked',
+      reason: 'screen-takeover',
+    });
+    expect(tui.state.ui.mode).toBe('regular');
+    expect(tui.state.ui.children).toEqual([viewer]);
+    endScreenTakeover(tui.state.ui, takeover);
+
+    tui.state.editorReplacementMounted = true;
+    expect(tui.switchTuiMode('fullscreen')).toEqual({
+      status: 'blocked',
+      reason: 'editor-replacement',
+    });
+    expect(tui.state.ui.mode).toBe('regular');
+    tui.state.editorReplacementMounted = false;
+
+    tui.state.activeDialog = 'help';
+    expect(tui.switchTuiMode('fullscreen')).toEqual({
+      status: 'blocked',
+      reason: 'editor-replacement',
+    });
+    expect(tui.state.ui.mode).toBe('regular');
+    tui.state.activeDialog = null;
+
+    expect(tui.switchTuiMode('fullscreen')).toEqual({
+      status: 'switched',
+      from: 'regular',
+      to: 'fullscreen',
+    });
+  });
+
+  it('preserves main-screen scrollback without CSI 3J when applyReloadedTuiConfig switches regular -> fullscreen -> regular', async () => {
+    vi.stubEnv('KIMI_CODE_TUI_FULL_SCREEN', '');
+    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '');
+    vi.stubEnv('TERM', 'xterm-256color');
+    vi.stubEnv('TERMUX_VERSION', '');
+    vi.stubEnv('TMUX', '');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+
+    const { tui, vt } = mountKimiTui('regular', { height: 12 });
+    const host = tui as unknown as SlashCommandHost;
+    for (let index = 1; index <= 18; index++) {
+      const label = `RELOAD_ROW_${String(index).padStart(2, '0')}`;
+      tui.state.transcriptContainer.addChild(new Text(label, 0, 0));
+    }
+    tui.state.ui.requestRender();
+    await vt.waitForRender();
+    expect(vt.getScrollBuffer().filter((row) => row.trim() === 'RELOAD_ROW_01')).toHaveLength(1);
+
+    const writeSpy = vi.spyOn(vt, 'write');
+    await applyReloadedTuiConfig(host, {
+      ...currentTuiConfig(host),
+      tuiMode: 'fullscreen',
+    });
+    expect(tui.state.ui).toBeInstanceOf(TuiAltScreen);
+    await vt.waitForRender();
+
+    await applyReloadedTuiConfig(host, {
+      ...currentTuiConfig(host),
+      tuiMode: 'regular',
+    });
+    expect(tui.state.ui).toBeInstanceOf(TuiMainScreen);
+    await vt.waitForRender();
+
+    expect(writeSpy.mock.calls.every(([chunk]) => !chunk.includes('\u001B[3J'))).toBe(true);
+    const buffer = vt.getScrollBuffer();
+    expect(buffer.filter((row) => row.trim() === 'RELOAD_ROW_01')).toHaveLength(1);
+    expect(buffer.some((row) => row.trim() === 'RELOAD_ROW_18')).toBe(true);
+  });
+
+  it('refreshes /find autocomplete, wheelScrollLines, and active BtwPanelComponent across live mode switches', async () => {
+    const { tui, vt } = mountKimiTui('regular', { height: 18, wheelScrollLines: 4 });
+    tui.refreshSlashCommandAutocomplete();
+    const stableBtwContainer = tui.state.btwPanelContainer;
+    tui.state.transcriptContainer.addChild(
+      new Text(
+        `needle target\n${Array.from({ length: 50 }, (_, index) => `transcript line ${String(index + 1)}`).join('\n')}`,
+        0,
+        0,
+      ),
+    );
+    const btwPanel = new BtwPanelComponent({
+      markdownTheme: createMarkdownTheme(),
+      canUseScrollKeys: () => true,
+      terminalRows: () => vt.rows,
+      fullscreen: false,
+      onPrompt: () => {},
+    });
+    btwPanel.submit('side check');
+    btwPanel.appendAnswer(Array.from({ length: 12 }, (_, index) => `btw-${String(index + 1)}`).join('\n\n'));
+    btwPanel.markDone();
+    tui.state.btwPanelContainer.addChild(new Spacer(1));
+    tui.state.btwPanelContainer.addChild(btwPanel);
+    await vt.waitForRender();
+
+    vt.sendInput('/fin');
+    await vt.waitForRender();
+    expect(stripAnsi(tui.state.editor.render(80).join('\n'))).not.toContain('Search the conversation');
+    tui.state.editor.setText('');
+
+    expect(tui.switchTuiMode('fullscreen')).toEqual({
+      status: 'switched',
+      from: 'regular',
+      to: 'fullscreen',
+    });
+    await vt.waitForRender();
+
+    expect(tui.state.btwPanelContainer).toBe(stableBtwContainer);
+    expect(screenRows(vt).join('\n')).toContain('↑↓ scroll');
+    expect(screenRows(vt).join('\n')).toContain('btw-12');
+
+    const alt = tui.state.ui as TuiAltScreen;
+    const beforeTop = alt.viewportTop;
+    vt.sendInput('\u001B[<64;1;1M');
+    await vt.waitForRender();
+    expect(beforeTop - alt.viewportTop).toBe(4);
+
+    vt.sendInput('/fin');
+    await vt.waitForRender();
+    expect(stripAnsi(tui.state.editor.render(80).join('\n'))).toContain('Search the conversation');
+    tui.state.editor.setText('');
+
+    dispatchInput(tui as unknown as SlashCommandHost, '/find needle');
+    await vt.waitForRender();
+    expect(screenRows(vt).join('\n')).toContain('↑ Previous · ↓ Next');
+    expect(screenRows(vt).join('\n')).toContain('1/1');
+    expect(tui.switchTuiMode('regular')).toEqual({ status: 'blocked', reason: 'active-overlay' });
+
+    vt.sendInput('\u001B');
+    await vt.waitForRender();
+
+    expect(tui.switchTuiMode('regular')).toEqual({
+      status: 'switched',
+      from: 'fullscreen',
+      to: 'regular',
+    });
+    await vt.waitForRender();
+
+    expect(tui.state.btwPanelContainer).toBe(stableBtwContainer);
+    expect(stripAnsi(btwPanel.render(60)[0] ?? '')).toMatch(/^╭ BTW ─/);
+    vt.sendInput('/fin');
+    await vt.waitForRender();
+    expect(stripAnsi(tui.state.editor.render(80).join('\n'))).not.toContain('Search the conversation');
   });
 });

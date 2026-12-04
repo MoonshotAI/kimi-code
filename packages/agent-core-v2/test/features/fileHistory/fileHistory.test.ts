@@ -1,23 +1,29 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 
+import { edit, read, say, write } from '@moonshot-ai/testkit/model';
 import { Immer } from 'immer';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, test as base, vi } from 'vitest';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { popConstructionFrame, pushConstructionFrame } from '#/_base/di/fiber';
 import { DisposableStore } from '#/_base/di/lifecycle';
+import { encodeWorkDirKey } from '#/_base/utils/workdir-slug';
 import { TestInstantiationService } from '#/_base/di/test';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
-import { USER_PROMPT_ORIGIN } from '#/agent/contextMemory/types';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus, type ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { IAgentFileHistoryService, type FileBackupEntry, type FileHistoryState } from '#/features/fileHistory/fileHistory';
 import { AgentFileHistoryService, countLineDiff } from '#/features/fileHistory/fileHistoryService';
+import {
+  dropFileHistorySession,
+  FILE_HISTORY_SESSION_WINDOW,
+  touchFileHistorySession,
+} from '#/features/fileHistory/fileHistoryRetention';
 import {
   displacedCheckpoints,
   fileHistoryKey,
@@ -26,7 +32,7 @@ import {
 } from '#/features/fileHistory/fileHistoryOps';
 import type { FoldContext } from '#/state/state';
 import type { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import type { ToolCall } from '#human/llm/message';
+import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { HostFsError } from '#/os/interface/hostFsErrors';
@@ -40,17 +46,25 @@ import type { ISessionWorkspaceContext } from '#/session/workspaceContext/worksp
 import { resolveWorkspacePath } from '#/session/workspaceContext/workspacePaths';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ISessionContext } from '#/session/sessionContext/sessionContext';
+import type { ISessionWorkdir } from '#/session/workdir/workdir';
+import type { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import type { RunnableToolExecution } from '#/tool/toolContract';
 
 import { createFakeHostFs } from '../../tools/fixtures/fake-exec';
 import { stubToolExecutorEvents, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
 import { registerTestAgentWire, registerTestEventDispatcher, testWireScope } from '../../wire/stubs';
-import { createTestAgent, homeDirServices } from '../../harness';
+import {
+  createTestAgent,
+  homeDirServices,
+  testkitAgentFixtures,
+  type TestkitAgentFixtures,
+} from '../../harness';
 
 const SCOPE = 'wire';
 const KEY = 'file-history-test';
 const WORK_DIR = '/ws';
+const PROJECT_ROOT = '/project';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -127,7 +141,11 @@ describe('AgentFileHistoryService', () => {
     });
   }
 
-  function createService(agentId = 'main', remoteShape = false): AgentFileHistoryService {
+  function createService(
+    agentId = 'main',
+    remoteShape = false,
+    binding: Pick<ISessionWorkdir, 'environmentId' | 'cwd'> = { environmentId: 'local' },
+  ): AgentFileHistoryService {
     const ctx =
       agentId === scopeCtx.agentId
         ? scopeCtx
@@ -166,12 +184,14 @@ describe('AgentFileHistoryService', () => {
                 ? 'sessions/wd_test/test-session'
                 : `sessions/wd_test/test-session/${subKey}`,
           } as ISessionContext,
+          binding as ISessionWorkdir,
           new JsonAtomicDocumentStore(ix.get(IFileSystemStorageService)),
           {
             readdir: async () => [],
             remove: async () => {},
           } as unknown as IHostFileSystem,
           { handleOf: () => undefined } as unknown as IAgentLifecycleService,
+          { primaryByWorkspace: { wd_test: PROJECT_ROOT } } as unknown as ISessionProjectInfo,
         ),
       );
     } finally {
@@ -199,14 +219,20 @@ describe('AgentFileHistoryService', () => {
 
   function startTurn(turnId: number): void {
     eventBus.publish(
-      new TurnStarted({ agentId: 'main', turnId, origin: USER_PROMPT_ORIGIN }),
+      new CoreLoopEvent({
+        agentId: 'main',
+        event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
+      }),
       scopeCtx.agentContext,
     );
   }
 
   function endTurn(turnId: number): void {
     eventBus.publish(
-      new TurnEnded({ agentId: 'main', turnId, reason: 'completed' }),
+      new CoreLoopEvent({
+        agentId: 'main',
+        event: { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+      }),
       scopeCtx.agentContext,
     );
   }
@@ -539,6 +565,25 @@ describe('AgentFileHistoryService', () => {
     expect(await blobs.list(scopeCtx.scope(), 'file-history/')).toEqual([]);
   });
 
+  it.each([
+    ['follows the project', { environmentId: 'local' }, true],
+    ['runs in a directory of its own', { environmentId: 'local', cwd: WORK_DIR }, false],
+    ['is pinned to the primary directory', { environmentId: 'local', cwd: PROJECT_ROOT }, true],
+    ['runs on another environment', { environmentId: 'box', cwd: '/srv/app' }, true],
+  ])('counts a session in the project list unless it runs locally in a directory of its own (%s)', async (_label, binding, inProjectList) => {
+    const service = createService('main', false, binding);
+    setFile('/ws/a.txt', 'one\n');
+
+    startTurn(1);
+    await fireEdit(service, '/ws/a.txt', 1);
+    endTurn(1);
+    await service.settled();
+
+    const docs = new JsonAtomicDocumentStore(ix.get(IFileSystemStorageService));
+    await vi.waitFor(async () => expect(await docs.list('file-history')).toHaveLength(1));
+    expect((await docs.list('file-history')).includes('wd_test')).toBe(inProjectList);
+  });
+
   it('keeps files outside the workspace keyed by absolute path', async () => {
     const service = createService();
     setFile('/elsewhere/notes.md', 'note\n');
@@ -547,6 +592,136 @@ describe('AgentFileHistoryService', () => {
     await fireEdit(service, '/elsewhere/notes.md', 1);
 
     expect(service.history().tracked).toEqual(['/elsewhere/notes.md']);
+  });
+});
+
+describe('file history session lists', () => {
+  const ownListOf = (docs: JsonAtomicDocumentStore, dir: string) =>
+    docs.get<{ sessions: { id: string }[] }>('file-history', `wd_app.${encodeWorkDirKey(dir)}`);
+
+  function retention() {
+    const docs = new JsonAtomicDocumentStore(new InMemoryStorageService());
+    const evicted: string[] = [];
+    const hostFs = {
+      readdir: async () => [{ name: 'main', isDirectory: true }],
+      remove: async (path: string) => {
+        evicted.push(path.split('/').at(-4)!);
+      },
+    } as unknown as IHostFileSystem;
+    const session = (sessionId: string, ownDir?: string, environmentId?: string) => ({
+      docs,
+      hostFs,
+      workspaceId: 'wd_app',
+      projectRoot: '/app',
+      placement: environmentId === undefined ? { environmentCwd: ownDir } : { environmentId, environmentCwd: ownDir },
+      sessionDir: `/home/sessions/wd_app/${sessionId}`,
+      sessionId,
+    });
+    return {
+      docs,
+      evicted,
+      touch: (sessionId: string, ownDir?: string) => touchFileHistorySession(session(sessionId, ownDir)),
+      drop: (sessionId: string, ownDir?: string) => dropFileHistorySession(session(sessionId, ownDir)),
+      fill: async (prefix: string, ownDir?: string, environmentId?: string) => {
+        for (let index = 0; index < FILE_HISTORY_SESSION_WINDOW; index += 1) {
+          await touchFileHistorySession(session(`${prefix}-${String(index)}`, ownDir, environmentId));
+        }
+      },
+    };
+  }
+
+  it('keeps the newest sessions of every working directory of a project', async () => {
+    const { evicted, fill, touch } = retention();
+    await fill('main');
+    await fill('fix', '/app-fix');
+    expect(evicted).toEqual([]);
+
+    await touch('main-new');
+    expect(evicted).toEqual(['main-0']);
+
+    await touch('fix-new', '/app-fix');
+    expect(evicted).toEqual(['main-0', 'fix-0']);
+  });
+
+  it('counts a session pinned to the primary directory in the list of the project', async () => {
+    const { evicted, fill, touch } = retention();
+    await fill('main');
+
+    await touch('pinned', '/app');
+
+    expect(evicted).toEqual(['main-0']);
+  });
+
+  it('frees the place of a deleted session pinned to the primary directory in the list of the project', async () => {
+    const { docs, drop, evicted, touch } = retention();
+    const pinned = Array.from({ length: FILE_HISTORY_SESSION_WINDOW }, (_, index) => ({ id: `pinned-${String(index)}`, touchedAt: index }));
+    await docs.set('file-history', 'wd_app', { sessions: pinned });
+    await drop('pinned-3', '/app');
+
+    await touch('main-new');
+
+    expect(evicted).toEqual([]);
+  });
+
+  it('counts remote sessions in the list of their project, where earlier versions counted them', async () => {
+    const { evicted, fill, touch } = retention();
+    await fill('box-a', '/srv/a', 'box');
+    expect(evicted).toEqual([]);
+
+    await touch('main-new');
+    expect(evicted).toEqual(['box-a-0']);
+  });
+
+  it('keeps counting the sessions of the primary directory in the list earlier versions wrote', async () => {
+    const { docs, evicted, touch } = retention();
+    const earlier = Array.from({ length: FILE_HISTORY_SESSION_WINDOW }, (_, index) => ({ id: `earlier-${String(index)}`, touchedAt: index }));
+    await docs.set('file-history', 'wd_app', { sessions: earlier });
+
+    await touch('main-new');
+
+    expect(evicted).toEqual(['earlier-0']);
+  });
+
+  it('never evicts a session with a directory of its own through the list earlier versions counted it in', async () => {
+    const { docs, evicted, fill, touch } = retention();
+    await docs.set('file-history', 'wd_app', { sessions: [{ id: 'fix', touchedAt: 0 }] });
+
+    await touch('fix', '/app-fix');
+    await fill('main');
+
+    expect(evicted).toEqual([]);
+  });
+
+  it('keeps a session out of its own list until it has left the list earlier versions counted it in', async () => {
+    const { docs, touch } = retention();
+    await docs.set('file-history', 'wd_app', { sessions: [{ id: 'fix', touchedAt: 0 }] });
+    const set = docs.set.bind(docs);
+    let failEarlierList = true;
+    docs.set = (async (scope: string, key: string, value: unknown) => {
+      if (key === 'wd_app' && failEarlierList) {
+        failEarlierList = false;
+        throw new Error('disk full');
+      }
+      return set(scope, key, value);
+    }) as typeof docs.set;
+
+    await touch('fix', '/app-fix');
+    expect((await docs.get<{ sessions: { id: string }[] }>('file-history', 'wd_app'))?.sessions.map((entry) => entry.id)).toEqual(['fix']);
+    expect(await ownListOf(docs, '/app-fix')).toBeUndefined();
+
+    await touch('fix', '/app-fix');
+    expect((await docs.get<{ sessions: { id: string }[] }>('file-history', 'wd_app'))?.sessions).toEqual([]);
+    expect((await ownListOf(docs, '/app-fix'))?.sessions.map((entry) => entry.id)).toEqual(['fix']);
+  });
+
+  it('frees the place of a deleted session in the list of its working directory', async () => {
+    const { evicted, drop, fill, touch } = retention();
+    await fill('fix', '/app-fix');
+    await drop('fix-3', '/app-fix');
+
+    await touch('fix-new', '/app-fix');
+
+    expect(evicted).toEqual([]);
   });
 });
 
@@ -655,8 +830,86 @@ describe('file history through real scripted turns', () => {
   });
 });
 
-describe('displacedCheckpoints', () => {
-  function record(turnId: number, phase: 'start' | 'end') {
+const fileHistoryEngineTest = base.extend<TestkitAgentFixtures>(testkitAgentFixtures());
+
+describe('AgentFileHistoryService turn lifecycle (testkit engine)', () => {
+  fileHistoryEngineTest(
+    'attributes checkpoints to the active core turn across steps and skips gate-blocked turns',
+    async ({ agent, model }) => {
+      const dir = await realpath(await mkdtemp(join(tmpdir(), 'file-history-testkit-')));
+      try {
+        const notes = join(dir, 'notes.txt');
+        const created = join(dir, 'created.txt');
+        await writeFile(notes, 'alpha\nbeta\n');
+        await agent.restorePersisted();
+        await agent.rpc.setPermission({ mode: 'yolo' });
+        const service = agent.get(IAgentFileHistoryService);
+        const loop = agent.get(IAgentLoopService);
+
+        model.script(
+          read(notes),
+          edit({ path: notes, old_string: 'beta', new_string: 'gamma' }),
+          say('Edited notes.'),
+        );
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'Read then edit notes' }] });
+        await agent.untilTurnEnd();
+        await service.settled();
+
+        expect(service.history().checkpoints.map((c) => ({ turnId: c.turnId, phase: c.phase }))).toEqual([
+          { turnId: 0, phase: 'start' },
+          { turnId: 0, phase: 'end' },
+        ]);
+        expect(await service.changes(0)).toEqual([
+          { path: notes, status: 'modified', additions: 1, deletions: 1 },
+        ]);
+
+        const gate = loop.hooks.onBeforeSubmitPrompt.register('test-block-file-history', async (ctx, next) => {
+          ctx.block = true;
+          await next();
+        });
+        try {
+          await expect(
+            loop.submit({ input: [{ type: 'text', text: 'blocked' }], promptId: 'blocked-fh' }),
+          ).resolves.toBeUndefined();
+          await expect(loop.promptHandle('blocked-fh')!.completion).resolves.toMatchObject({ state: 'blocked' });
+        } finally {
+          gate.dispose();
+        }
+        await service.settled();
+        expect(service.history().checkpoints.some((c) => c.turnId === 1)).toBe(false);
+
+        model.script(
+          write({ path: created, content: 'fresh\n' }),
+          say('Created file.'),
+        );
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'Create a file' }] });
+        await agent.untilTurnEnd();
+        await service.settled();
+
+        expect(
+          service.history().checkpoints.some(
+            (c) => c.turnId === 2 && c.phase === 'start' && c.entries[created] !== undefined,
+          ),
+        ).toBe(true);
+        expect(service.history().checkpoints.some((c) => c.turnId === 2 && c.phase === 'end')).toBe(true);
+        expect(await service.changes(2)).toEqual([
+          { path: created, status: 'added', additions: 1, deletions: 0 },
+        ]);
+        expect((await service.contentAt(0, notes))?.content).toBe('alpha\nbeta\n');
+        expect((await service.contentAt(0, notes, 'end'))?.content).toBe('alpha\ngamma\n');
+        expect(await service.turnRecorded(0)).toBe(true);
+        expect(await service.turnRecorded(1)).toBe(false);
+        expect(await service.turnRecorded(2)).toBe(true);
+
+        await agent.expectResumeMatches();
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+});
+
+describe('displacedCheckpoints', () => {  function record(turnId: number, phase: 'start' | 'end') {
     return { turnId, phase, entries: {} };
   }
 
