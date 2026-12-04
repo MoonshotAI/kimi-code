@@ -1051,6 +1051,10 @@ describe('`kimi web` option threading', () => {
     expect(() => parseAllowedHostArgs(['ff02::1'])).toThrow(/multicast addresses/);
     expect(() => parseAllowedHostArgs(['224.0.0.1'])).toThrow(/multicast addresses/);
     expect(() => parseAllowedHostArgs(['::ffff:224.0.0.1'])).toThrow(/multicast addresses/);
+    expect(() => parseAllowedHostArgs(['255.255.255.255'])).toThrow(/limited-broadcast addresses/);
+    expect(() => parseAllowedHostArgs(['[::ffff:255.255.255.255]:8080'])).toThrow(
+      /limited-broadcast addresses/,
+    );
     await expect(
       handleWebCommand(
         { allowedHost: ['dev.example.com:65536'], open: false },
@@ -1091,6 +1095,14 @@ describe('`kimi web` option threading', () => {
         { startServerForeground, openUrl: vi.fn(), stdout, stderr },
       ),
     ).rejects.toThrow(/Invalid allowed host "\[::ffff:224\.0\.0\.1\]:8080": multicast addresses/);
+    await expect(
+      handleWebCommand(
+        { allowedHost: ['[::ffff:255.255.255.255]:8080'], open: false },
+        { startServerForeground, openUrl: vi.fn(), stdout, stderr },
+      ),
+    ).rejects.toThrow(
+      /Invalid allowed host "\[::ffff:255\.255\.255\.255\]:8080": limited-broadcast addresses/,
+    );
     await expect(
       handleWebCommand(
         { allowedHost: ['foo|bar.example'], open: false },
@@ -1593,15 +1605,19 @@ describe('accessUrlLines', () => {
           '::',
           '[::]:443',
           '0:0:0:0:0:0:0:0',
+          '::ffff:0.0.0.0',
+          '[::ffff:0.0.0.0]:443',
+          '::ffff:0:0',
+          '[0:0:0:0:0:ffff:0:0]:8080',
           'dev.example.com',
         ],
         [],
         'tok',
       ),
     ).toEqual(['http://dev.example.com:58627/#token=tok']);
-    expect(accessUrlLines('127.0.0.1', 58627, 'tok', [], ['0.0.0.0', '[::]'])).toEqual([
-      { label: 'Local:    ', url: 'http://127.0.0.1:58627/#token=tok' },
-    ]);
+    expect(
+      accessUrlLines('127.0.0.1', 58627, 'tok', [], ['0.0.0.0', '[::]', '[::ffff:0.0.0.0]:443']),
+    ).toEqual([{ label: 'Local:    ', url: 'http://127.0.0.1:58627/#token=tok' }]);
   });
 
   it('omits allowed hosts containing URL authority, path, or invalid host syntax', async () => {
@@ -1621,6 +1637,10 @@ describe('accessUrlLines', () => {
       '224.0.0.1',
       '::ffff:224.0.0.1',
       '::ffff:e000:1',
+      '255.255.255.255',
+      '255.255.255.255:8080',
+      '::ffff:255.255.255.255',
+      '[::ffff:255.255.255.255]:8080',
       'dev.example.com..',
       'dev.example.com..:443',
       'dev..example.com',
@@ -2018,7 +2038,16 @@ describe('kimi web --json', () => {
       {
         port: '0',
         json: true,
-        allowedHost: ['.example.com', '127.0.0.1', 'LOCALHOST.', '0.0.0.0', '[::]:443', '0:0:0:0:0:0:0:0'],
+        allowedHost: [
+          '.example.com',
+          '127.0.0.1',
+          'LOCALHOST.',
+          '0.0.0.0',
+          '[::]:443',
+          '0:0:0:0:0:0:0:0',
+          '::ffff:0.0.0.0',
+          '[::ffff:0:0]:443',
+        ],
       },
       {
         startServerForeground: runner,

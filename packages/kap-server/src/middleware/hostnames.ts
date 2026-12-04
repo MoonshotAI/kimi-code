@@ -77,13 +77,32 @@ const MULTICAST_SUBNETS = new net.BlockList();
 MULTICAST_SUBNETS.addSubnet('224.0.0.0', 4, 'ipv4');
 MULTICAST_SUBNETS.addSubnet('ff00::', 8, 'ipv6');
 
-export function isMulticastIP(address: string): boolean {
+const UNSPECIFIED_SUBNETS = new net.BlockList();
+UNSPECIFIED_SUBNETS.addSubnet('0.0.0.0', 32, 'ipv4');
+UNSPECIFIED_SUBNETS.addSubnet('::', 128, 'ipv6');
+
+const LIMITED_BROADCAST_SUBNETS = new net.BlockList();
+LIMITED_BROADCAST_SUBNETS.addSubnet('255.255.255.255', 32, 'ipv4');
+
+function matchesSubnets(address: string, blockList: net.BlockList): boolean {
   const unscoped = address.split('%')[0] ?? address;
   const family = net.isIP(unscoped);
   if (family === 0) {
     return false;
   }
-  return MULTICAST_SUBNETS.check(unscoped, family === 4 ? 'ipv4' : 'ipv6');
+  return blockList.check(unscoped, family === 4 ? 'ipv4' : 'ipv6');
+}
+
+export function isMulticastIP(address: string): boolean {
+  return matchesSubnets(address, MULTICAST_SUBNETS);
+}
+
+export function isUnspecifiedIP(address: string): boolean {
+  return matchesSubnets(address, UNSPECIFIED_SUBNETS);
+}
+
+export function isLimitedBroadcastIP(address: string): boolean {
+  return matchesSubnets(address, LIMITED_BROADCAST_SUBNETS);
 }
 
 function assertValidAllowedHostPort(rawEntry: string, rawPort: string): void {
@@ -146,6 +165,11 @@ export function assertValidAllowedHost(rawEntry: string): void {
   if (isMulticastIP(name)) {
     throw new Error(
       `Invalid allowed host "${rawEntry}": multicast addresses (224.0.0.0/4, ::ffff:224.0.0.0/100, or ff00::/8) cannot be used as HTTP server destinations.`,
+    );
+  }
+  if (isLimitedBroadcastIP(name)) {
+    throw new Error(
+      `Invalid allowed host "${rawEntry}": limited-broadcast addresses (255.255.255.255 or ::ffff:255.255.255.255) cannot be used as HTTP server destinations.`,
     );
   }
   if (net.isIP(name) === 0) {

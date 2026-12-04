@@ -1,4 +1,10 @@
-import { canonicalHostname, isLinkLocalIPv6, isMulticastIP } from '@moonshot-ai/kap-server';
+import {
+  canonicalHostname,
+  isLimitedBroadcastIP,
+  isLinkLocalIPv6,
+  isMulticastIP,
+  isUnspecifiedIP,
+} from '@moonshot-ai/kap-server';
 
 import { formatHostForUrl, listNetworkAddresses, type NetworkAddress } from './networks';
 
@@ -19,7 +25,7 @@ export interface AccessUrlLine {
 }
 
 function isWildcard(host: string): boolean {
-  return host === '' || host === '0.0.0.0' || host === '::';
+  return host === '' || isUnspecifiedIP(host);
 }
 
 export function browserOpenOrigin(origin: string): string {
@@ -103,7 +109,8 @@ export function allowedHostUrls(
       canonical.split('.').some((label) => label.length === 0) ||
       isWildcard(canonical) ||
       isLinkLocalIPv6(canonical) ||
-      isMulticastIP(canonical)
+      isMulticastIP(canonical) ||
+      isLimitedBroadcastIP(canonical)
     ) {
       continue;
     }

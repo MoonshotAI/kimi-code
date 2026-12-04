@@ -13,8 +13,10 @@ import {
   formatHostErrorMessage,
   isAllowedHost,
   isHostCheckDisabled,
+  isLimitedBroadcastIP,
   isLinkLocalIPv6,
   isMulticastIP,
+  isUnspecifiedIP,
   parseAllowedHosts,
   stripPort,
 } from '../src/middleware/hostnames';
@@ -64,6 +66,8 @@ describe('assertValidAllowedHost', () => {
       '2001:db8::10',
       '0.0.0.0',
       '[::]:443',
+      '::ffff:0.0.0.0',
+      '[::ffff:0.0.0.0]:8080',
       'dev_box.example.internal',
       'xn--bcher-kva.example',
       'fe80.example.com',
@@ -178,6 +182,70 @@ describe('assertValidAllowedHost', () => {
     ]) {
       expect(() => assertValidAllowedHost(entry)).toThrow(/multicast addresses/);
       expect(() => createHostCheck({ extra: [entry] })).toThrow(/multicast addresses/);
+    }
+  });
+
+  it('identifies unspecified IPv4, IPv6, and IPv4-mapped IPv6 literals', () => {
+    for (const address of [
+      '0.0.0.0',
+      '::',
+      '0:0:0:0:0:0:0:0',
+      '::ffff:0.0.0.0',
+      '::ffff:0:0',
+      '0:0:0:0:0:FFFF:0:0',
+    ]) {
+      expect(isUnspecifiedIP(address)).toBe(true);
+    }
+    for (const address of [
+      '0.0.0.1',
+      '127.0.0.1',
+      '::1',
+      '::1:0:0',
+      '::ffff:127.0.0.1',
+      '::fffe:0:0',
+      '2001:db8::',
+      'localhost',
+      '',
+    ]) {
+      expect(isUnspecifiedIP(address)).toBe(false);
+    }
+  });
+
+  it('identifies limited-broadcast IPv4 and IPv4-mapped IPv6 literals', () => {
+    for (const address of [
+      '255.255.255.255',
+      '::ffff:255.255.255.255',
+      '::ffff:ffff:ffff',
+      '0:0:0:0:0:FFFF:255.255.255.255',
+    ]) {
+      expect(isLimitedBroadcastIP(address)).toBe(true);
+    }
+    for (const address of [
+      '255.255.255.254',
+      '192.168.1.255',
+      '239.255.255.255',
+      '::ffff:255.255.255.254',
+      '::ffff:ffff:fffe',
+      '::ffff:192.168.1.255',
+      'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff',
+      '255.example.com',
+      '',
+    ]) {
+      expect(isLimitedBroadcastIP(address)).toBe(false);
+    }
+  });
+
+  it('rejects limited-broadcast allowed hosts that cannot be HTTP server destinations', () => {
+    for (const entry of [
+      '255.255.255.255',
+      '255.255.255.255:8080',
+      '::ffff:255.255.255.255',
+      '[::ffff:255.255.255.255]',
+      '[::ffff:255.255.255.255]:8080',
+      '[0:0:0:0:0:ffff:ffff:ffff]:8080',
+    ]) {
+      expect(() => assertValidAllowedHost(entry)).toThrow(/limited-broadcast addresses/);
+      expect(() => createHostCheck({ extra: [entry] })).toThrow(/limited-broadcast addresses/);
     }
   });
 

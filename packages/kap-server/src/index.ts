@@ -7,8 +7,10 @@ export type { BindClass } from './security/bindClassify';
 export {
   assertValidAllowedHost,
   canonicalHostname,
+  isLimitedBroadcastIP,
   isLinkLocalIPv6,
   isMulticastIP,
+  isUnspecifiedIP,
 } from './middleware/hostnames';
 export {
   loadOrCreateServerToken,
