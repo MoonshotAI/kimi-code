@@ -4,6 +4,7 @@ import { computed, ref, shallowRef, watch } from 'vue';
 import type { AppImportableCliSession } from '@moonshot-ai/app-core/api';
 import { basename, parseSessionIdOrLink } from '@moonshot-ai/app-core/lib';
 import { nextToastKey, toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { useCliSessionImportActions } from '@moonshot-ai/app-client/composables';
 import { cliSessionImportStore, formatTime, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import { Button, Checkbox, Dialog, Icon, Spinner } from '@moonshot-ai/app-ui';
@@ -35,6 +36,7 @@ interface DirectoryGroup {
 const { t } = useKimiI18n();
 const client = useKimiWebClient();
 const store = cliSessionImportStore();
+const { importSessions } = useCliSessionImportActions();
 const search = ref('');
 const selectedIds = shallowRef<ReadonlySet<string>>(new Set());
 const homeDir = ref<string | null>(null);
@@ -141,7 +143,7 @@ async function submit(): Promise<void> {
   const updatedById = new Map(chosen.map((item) => [item.id, item.updatedAt]));
   const candidateCount = store.candidateCount;
   try {
-    const result = await store.importSessions(ids);
+    const result = await importSessions(ids);
     props.onTrack?.('completed', {
       candidateCount,
       selectedCount: ids.length,

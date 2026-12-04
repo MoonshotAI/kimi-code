@@ -4,7 +4,7 @@ import { createApp, h, nextTick, type App } from 'vue';
 
 import type { AppImportableCliSession } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { cliSessionImportStore } from '@moonshot-ai/app-client/stores';
+import { cliSessionImportStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 
@@ -44,6 +44,7 @@ describe('CliSessionImportDialog', () => {
   beforeEach(() => {
     vi.stubGlobal('kimiDesktop', {});
     store.reset();
+    sessionsStore().setSessions([]);
     selectSession.mockClear();
   });
 
@@ -58,14 +59,17 @@ describe('CliSessionImportDialog', () => {
     vi.unstubAllGlobals();
   });
 
-  function mountDialog(items: AppImportableCliSession[]) {
+  function mountDialog(
+    items: AppImportableCliSession[],
+    overrides: Parameters<typeof createFakeKimiWebApi>[0] = {},
+  ) {
     const listImportableCliSessions = vi.fn(async () => ({ count: items.length, items }));
     const importCliSessions = vi.fn(async (ids: string[]) => ({
       results: ids.map((id) => ({ id, ok: true as const })),
       succeeded: ids.length,
       failed: 0,
     }));
-    initClientApi(createFakeKimiWebApi({ listImportableCliSessions, importCliSessions }));
+    initClientApi(createFakeKimiWebApi({ listImportableCliSessions, importCliSessions, ...overrides }));
     const events: { event: 'opened' | 'completed'; payload: CliSessionImportDialogTrack }[] = [];
     host = document.createElement('div');
     document.body.append(host);
@@ -147,11 +151,31 @@ describe('CliSessionImportDialog', () => {
     expect(document.body.textContent).toContain('未找到匹配的会话');
   });
 
-  it('imports selected sessions, closes the dialog, opens the newest selected session, and tracks counts', async () => {
-    const { importCliSessions, events } = mountDialog([
+  it('imports selected sessions, inserts every imported session into the sidebar, opens the newest one, and tracks counts', async () => {
+    const candidates = [
       candidate('s1', '旧会话', '/Users/test/dev/kimi-code', 120),
       candidate('m1', '新会话', '/Users/test/dev/mira', 5),
-    ]);
+    ];
+    const { importCliSessions, events } = mountDialog(candidates, {
+      getSession: async (id) => {
+        const found = candidates.find((item) => item.id === id)!;
+        return {
+          id: found.id,
+          title: found.title ?? '',
+          createdAt: found.updatedAt,
+          updatedAt: found.updatedAt,
+          busy: false,
+          mainTurnActive: false,
+          pendingInteraction: 'none',
+          archived: found.archived,
+          cwd: found.cwd,
+          model: 'testkit-model',
+          messageCount: 1,
+          workspaceId: found.workspaceId,
+          visibility: ['desktop', 'cli'],
+        };
+      },
+    });
     await store.openDialog();
     await vi.waitFor(() => expect(sessionRows()).toHaveLength(2));
     expect(events[0]).toEqual({ event: 'opened', payload: { candidateCount: 2 } });
@@ -168,6 +192,7 @@ describe('CliSessionImportDialog', () => {
     await vi.waitFor(() => expect(store.dialogOpen).toBe(false));
     expect(importCliSessions).toHaveBeenCalledTimes(1);
     expect(importCliSessions.mock.calls[0]![0].toSorted()).toEqual(['m1', 's1']);
+    expect(sessionsStore().sessions.map((s) => s.id)).toEqual(['m1', 's1']);
     await vi.waitFor(() => expect(selectSession).toHaveBeenCalledWith('m1'));
     expect(events[1]).toEqual({
       event: 'completed',
