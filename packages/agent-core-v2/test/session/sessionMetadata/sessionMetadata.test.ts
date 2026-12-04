@@ -168,6 +168,24 @@ describe('SessionMetadata', () => {
     expect(order).toEqual(['written', 'drained']);
   });
 
+  it('logs a failed metadata write instead of dropping it silently', async () => {
+    const warn = jest.fn();
+    ix.stub(ILogService, { ...stubLog(), warn });
+    const store = ix.get(IAtomicDocumentStore);
+    const meta = ix.get(ISessionMetadata);
+    await meta.read();
+    jest.spyOn(store, 'set').mockRejectedValueOnce(new Error('disk full'));
+
+    await expect(meta.setArchived(true)).rejects.toThrow('disk full');
+    await waitForAssertion(() =>
+      expect(warn).toHaveBeenCalledWith('session metadata write failed', {
+        sessionId: 's1',
+        error: 'disk full',
+      }),
+    );
+    await drainSessionMetadataWrites();
+  });
+
   it('exposes the live effective cwd while preserving explicit and remote bindings', async () => {
     const sessionProjectInfo: Record<string, string> = { wd_test: '/old' };
     ix.stub(ISessionProjectInfo, {
