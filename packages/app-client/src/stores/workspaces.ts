@@ -3,8 +3,8 @@ import { getClientApi, getDeviceApi } from '../client/api';
 import { computed, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { v4 as uuidv4 } from 'uuid';
-import type { AppSession, AppWorkspace, FsBrowseResult, ReadRequestOptions, WorktreeLookup } from '@moonshot-ai/app-core/api';
-import { isDaemonApiError, isDaemonNetworkError, shallowEqualArray } from '@moonshot-ai/app-core/api';
+import type { AppSession, AppWorkspace, FsBrowseResult, WorktreeLookup } from '@moonshot-ai/app-core/api';
+import { isDaemonApiError, shallowEqualArray } from '@moonshot-ai/app-core/api';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import { createRowMemo, errorInfo } from '@moonshot-ai/app-core/client';
 import {
@@ -77,20 +77,9 @@ export type WorkspaceTrustResult =
   | { status: 'error'; error: WorkspaceTrustError }
   | { status: 'aborted' };
 
-function toWorkspaceTrustError(operation: 'read' | 'write', error: unknown): WorkspaceTrustError {
-  const result: WorkspaceTrustError = {
-    operation,
-    message: errorInfo(error).message ?? String(error),
-    originalError: error,
-    cause: error instanceof Error ? error.cause : undefined,
-  };
-  if (isDaemonApiError(error)) {
-    return { ...result, code: error.code, requestId: error.requestId };
-  }
-  if (isDaemonNetworkError(error)) {
-    return { ...result, requestId: error.requestId, status: error.status, cause: error.cause };
-  }
-  return result;
+export interface WorkspaceTrustRequest {
+  signal?: AbortSignal;
+  promise: Promise<WorkspaceTrustResult>;
 }
 
 export function workspaceErrorMessage(error: unknown): string | undefined {
@@ -208,7 +197,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   const trustByWorkspaceId = ref<Record<string, boolean>>({});
   const trustErrorByWorkspaceId = ref<Record<string, WorkspaceTrustError>>({});
   const trustLoadingByWorkspaceId = ref<Record<string, boolean>>({});
-  const trustInflight = new Map<string, { signal?: AbortSignal; promise: Promise<WorkspaceTrustResult> }>();
+  const trustInflight = new Map<string, WorkspaceTrustRequest>();
   const trustErrorNotificationSignatures = new Map<string, Set<string>>();
   let createAttempt: { fingerprint: string; idempotencyKey: string } | undefined;
   let addWorkspaceCancelled = false;
@@ -221,25 +210,6 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   function setTrustError(workspaceId: string, error: WorkspaceTrustError | undefined): void {
     if (error !== undefined) {
       trustErrorByWorkspaceId.value = { ...trustErrorByWorkspaceId.value, [workspaceId]: error };
-      const signature = trustErrorSignature(error);
-      const notified = trustErrorNotificationSignatures.get(workspaceId);
-      const report = workspacesHooks?.pushOperationFailure;
-      if (activeWorkspaceId.value !== workspaceId || notified?.has(signature) === true || report === undefined) return;
-      report(
-        error.operation === 'read' ? 'ensureWorkspaceTrust' : 'trustWorkspace',
-        error.originalError,
-        {
-          title: t(error.operation === 'read'
-            ? 'workspace.trust.readFailedTitle'
-            : 'workspace.trust.writeFailedTitle'),
-          message: error.message,
-        },
-      );
-      if (notified === undefined) {
-        trustErrorNotificationSignatures.set(workspaceId, new Set([signature]));
-      } else {
-        notified.add(signature);
-      }
       return;
     }
     trustErrorNotificationSignatures.delete(workspaceId);
@@ -249,8 +219,47 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     trustErrorByWorkspaceId.value = next;
   }
 
+  function hasTrustErrorNotified(workspaceId: string, error: WorkspaceTrustError): boolean {
+    return trustErrorNotificationSignatures.get(workspaceId)?.has(trustErrorSignature(error)) === true;
+  }
+
+  function markTrustErrorNotified(workspaceId: string, error: WorkspaceTrustError): void {
+    const signature = trustErrorSignature(error);
+    const notified = trustErrorNotificationSignatures.get(workspaceId);
+    if (notified === undefined) {
+      trustErrorNotificationSignatures.set(workspaceId, new Set([signature]));
+    } else {
+      notified.add(signature);
+    }
+  }
+
   function setTrustLoading(workspaceId: string, loading: boolean): void {
     trustLoadingByWorkspaceId.value = { ...trustLoadingByWorkspaceId.value, [workspaceId]: loading };
+  }
+
+  function recordWorkspaceTrust(workspaceId: string, trusted: boolean): void {
+    trustByWorkspaceId.value = { ...trustByWorkspaceId.value, [workspaceId]: trusted };
+    setTrustError(workspaceId, undefined);
+  }
+
+  function trustRequest(workspaceId: string): WorkspaceTrustRequest | undefined {
+    return trustInflight.get(workspaceId);
+  }
+
+  function beginTrustRequest(workspaceId: string, request: WorkspaceTrustRequest): void {
+    trustInflight.set(workspaceId, request);
+    setTrustLoading(workspaceId, true);
+  }
+
+  function settleTrustRequest(workspaceId: string, request: WorkspaceTrustRequest): void {
+    if (trustInflight.get(workspaceId) !== request) return;
+    trustInflight.delete(workspaceId);
+    setTrustLoading(workspaceId, false);
+  }
+
+  function dropTrustRequest(workspaceId: string): void {
+    trustInflight.delete(workspaceId);
+    setTrustLoading(workspaceId, false);
   }
 
   const workspaceIdByRoot = computed(() => {
@@ -1070,69 +1079,6 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     }
   }
 
-  function ensureWorkspaceTrust(workspaceId: string, options?: ReadRequestOptions): Promise<WorkspaceTrustResult> {
-    if (
-      options?.signal?.aborted ||
-      hostsStore().blocked(mergedWorkspaces.value.find((w) => w.id === workspaceId)?.hostId)
-    ) {
-      return Promise.resolve({ status: 'aborted' });
-    }
-    const trusted = trustByWorkspaceId.value[workspaceId];
-    if (trusted !== undefined) return Promise.resolve({ status: 'success', trusted });
-    const existing = trustInflight.get(workspaceId);
-    if (existing && !existing.signal?.aborted && (!existing.signal || existing.signal === options?.signal)) {
-      return existing.promise;
-    }
-    const request: { signal?: AbortSignal; promise: Promise<WorkspaceTrustResult> } = {
-      signal: options?.signal,
-      promise: Promise.resolve<WorkspaceTrustResult>({ status: 'aborted' }),
-    };
-    trustInflight.set(workspaceId, request);
-    setTrustLoading(workspaceId, true);
-    request.promise = (async (): Promise<WorkspaceTrustResult> => {
-      try {
-        const api = getClientApi();
-        const { trusted } = options === undefined
-          ? await api.getWorkspaceTrust(workspaceId)
-          : await api.getWorkspaceTrust(workspaceId, options);
-        if (request.signal?.aborted || trustInflight.get(workspaceId) !== request) {
-          return { status: 'aborted' };
-        }
-        trustByWorkspaceId.value = { ...trustByWorkspaceId.value, [workspaceId]: trusted };
-        setTrustError(workspaceId, undefined);
-        return { status: 'success', trusted };
-      } catch (error) {
-        const cancelled = request.signal?.aborted === true ||
-          (error instanceof Error && error.name === 'AbortError');
-        if (cancelled || trustInflight.get(workspaceId) !== request) return { status: 'aborted' };
-        const failure = toWorkspaceTrustError('read', error);
-        setTrustError(workspaceId, failure);
-        return { status: 'error', error: failure };
-      } finally {
-        if (trustInflight.get(workspaceId) === request) {
-          trustInflight.delete(workspaceId);
-          setTrustLoading(workspaceId, false);
-        }
-      }
-    })();
-    return request.promise;
-  }
-
-  async function trustWorkspace(workspaceId: string): Promise<WorkspaceTrustResult> {
-    try {
-      const { trusted } = await getClientApi().trustWorkspace(workspaceId);
-      trustInflight.delete(workspaceId);
-      setTrustLoading(workspaceId, false);
-      trustByWorkspaceId.value = { ...trustByWorkspaceId.value, [workspaceId]: trusted };
-      setTrustError(workspaceId, undefined);
-      return { status: 'success', trusted };
-    } catch (error) {
-      const failure = toWorkspaceTrustError('write', error);
-      setTrustError(workspaceId, failure);
-      return { status: 'error', error: failure };
-    }
-  }
-
   return {
     workspaces,
     storedActiveWorkspaceId,
@@ -1205,8 +1151,14 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     trustByWorkspaceId,
     trustErrorByWorkspaceId,
     trustLoadingByWorkspaceId,
-    ensureWorkspaceTrust,
-    trustWorkspace,
+    recordWorkspaceTrust,
+    setTrustError,
+    hasTrustErrorNotified,
+    markTrustErrorNotified,
+    trustRequest,
+    beginTrustRequest,
+    settleTrustRequest,
+    dropTrustRequest,
   };
 });
 

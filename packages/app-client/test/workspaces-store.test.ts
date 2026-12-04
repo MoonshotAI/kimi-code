@@ -25,6 +25,7 @@ import {
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { noopProductTracker, setProductTracker } from '../src/contracts';
+import { useWorkspaceTrustActions } from '../src/composables/useWorkspaceTrustActions';
 import { hostsStore } from '../src/stores/hosts';
 import { sessionsStore } from '../src/stores/sessions';
 import { SESSIONS_INITIAL_PAGE_SIZE, setWorkspacesHooks, workspacesStore } from '../src/stores/workspaces';
@@ -1112,6 +1113,7 @@ describe('workspaces store session orchestration', () => {
 
   it('exits the active session and clears host state when a host is disabled or removed, but stays on connection failure', async () => {
     const store = workspacesStore();
+    const { ensureWorkspaceTrust } = useWorkspaceTrustActions((key) => key);
     store.workspaces = [
       makeWorkspace('wd_remote', '/srv/a', { hostId: 'devbox' }),
       makeWorkspace('wd_local', '/ws'),
@@ -1130,7 +1132,7 @@ describe('workspaces store session orchestration', () => {
     expect(sessionsStore().activeSessionId).toBeUndefined();
     expect(store.storedActiveWorkspaceId).toBe('wd_local');
     expect(store.workspaces.map((w) => w.id)).toEqual(['wd_remote', 'wd_local']);
-    await expect(store.ensureWorkspaceTrust('wd_remote')).resolves.toEqual({ status: 'aborted' });
+    await expect(ensureWorkspaceTrust('wd_remote')).resolves.toEqual({ status: 'aborted' });
     expect(hooks.setSessionLoading).toHaveBeenCalledWith(false);
     expect(hooks.writeSessionUrl).toHaveBeenCalledWith(undefined, 'replace');
 

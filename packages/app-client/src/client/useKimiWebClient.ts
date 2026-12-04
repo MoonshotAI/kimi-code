@@ -115,6 +115,7 @@ import { useTaskActions } from '../composables/useTaskActions';
 import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
 import { useFileDiffs } from '../composables/useFileDiffs';
+import { useWorkspaceTrustActions } from '../composables/useWorkspaceTrustActions';
 import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
@@ -538,6 +539,10 @@ const {
   resolveImageUrl,
 } = useWorkspaceFiles();
 const { readFileContent, loadFileDiff } = useFileDiffs();
+const {
+  ensureWorkspaceTrust: requestWorkspaceTrust,
+  trustWorkspace: grantWorkspaceTrust,
+} = useWorkspaceTrustActions(t);
 observeSessionMoves();
 const {
   pinSession,
@@ -2866,7 +2871,7 @@ watch(
 );
 
 async function ensureWorkspaceTrust(id: string, options?: ReadRequestOptions) {
-  const result = await workspacesStore().ensureWorkspaceTrust(id, options);
+  const result = await requestWorkspaceTrust(id, options);
   if (
     result.status === 'success' &&
     result.trusted &&
@@ -3839,7 +3844,7 @@ export function useKimiWebClient() {
     selectWorkspace: (id: string) => workspacesStore().selectWorkspace(id),
     ensureWorkspaceTrust,
     trustWorkspace: async (id: string) => {
-      const result = await workspacesStore().trustWorkspace(id);
+      const result = await grantWorkspaceTrust(id);
       if (result.status === 'success' && result.trusted) {
         void modelProvider.loadSkillsForWorkspace(id);
         const sid = rawState.activeSessionId;
