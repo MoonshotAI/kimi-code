@@ -273,6 +273,14 @@ function launchPort(reopen: SurfaceLaunch['reopen'], ownPorts: PortRange): strin
   return String(ownPorts.low + ((Number(previous) - ownPorts.low + 1) % count));
 }
 
+function netLogArgs(): string[] {
+  const dir = process.env['E2E_NETLOG_DIR'];
+  if (dir === undefined || dir === '') return [];
+  const info = test.info();
+  const stamp = new Date().toISOString().replaceAll(':', '-');
+  return [`--log-net-log=${join(dir, `${stamp}-w${String(info.parallelIndex)}-${info.testId}.json`)}`, '--net-log-capture-mode=Default'];
+}
+
 export async function startWeb({ home, reopen, kimiAccount }: SurfaceLaunch): Promise<SurfaceDriver<'web'>> {
   const assets = repoPath('apps', 'kimi-code', 'web-dist', 'index.html');
   if (!existsSync(assets)) throw new Error(`${assets} does not exist; build the web assets first with "pnpm sync:web".`);
@@ -297,7 +305,7 @@ export async function startWeb({ home, reopen, kimiAccount }: SurfaceLaunch): Pr
     }
     const size = reopen?.state.size ?? 'normal';
     context = await chromium.launchPersistentContext(join(home.root, 'web-profile'), {
-      args: [OFFLINE_NAMES],
+      args: [OFFLINE_NAMES, ...netLogArgs()],
       headless: process.env['E2E_HEADED'] !== '1',
       timeout: TIMEOUTS.server,
       locale: 'en-US',
