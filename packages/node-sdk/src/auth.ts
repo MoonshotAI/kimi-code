@@ -4,6 +4,7 @@ import {
   applyManagedKimiCodeLogoutConfig,
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
+  describeManagedOAuthFailure,
   kimiRegionLoginHosts,
   resolveKimiCodeLoginAuth,
   resolveKimiCodeRuntimeAuth,
@@ -241,12 +242,34 @@ export class KimiAuthFacade {
     target: WorkspaceTarget,
     providerName: string | undefined = KIMI_CODE_PROVIDER_NAME,
   ): Promise<KimiAuthWorkspaceSwitchResult> {
+    const startedAt = Date.now();
     const auth = this.resolveRuntimeManagedAuth(providerName);
-    const result = await this.toolkit.switchWorkspace(target, providerName, {
-      oauthRef: auth.oauthRef,
-      ...(auth.baseUrl !== undefined ? { baseUrl: auth.baseUrl } : {}),
-      ...(auth.oauthRef.oauthHost !== undefined ? { oauthHost: auth.oauthRef.oauthHost } : {}),
-      provisionConfig: true,
+    let result: Awaited<ReturnType<typeof this.toolkit.switchWorkspace>>;
+    try {
+      result = await this.toolkit.switchWorkspace(target, providerName, {
+        oauthRef: auth.oauthRef,
+        ...(auth.baseUrl !== undefined ? { baseUrl: auth.baseUrl } : {}),
+        ...(auth.oauthRef.oauthHost !== undefined ? { oauthHost: auth.oauthRef.oauthHost } : {}),
+        provisionConfig: true,
+      });
+    } catch (error) {
+      const failure = describeManagedOAuthFailure(error);
+      this.options.telemetry?.track('oauth_workspace_switch_finished', {
+        provider: providerName ?? KIMI_CODE_PROVIDER_NAME,
+        target_type: target.kind,
+        business_id: target.kind === 'business' ? target.businessId : '',
+        outcome: 'error',
+        duration_ms: Date.now() - startedAt,
+        error_type: failure.errorCode ?? (error instanceof Error ? error.name : 'unknown'),
+      });
+      throw error;
+    }
+    this.options.telemetry?.track('oauth_workspace_switch_finished', {
+      provider: result.providerName,
+      target_type: target.kind,
+      business_id: target.kind === 'business' ? target.businessId : '',
+      outcome: 'ok',
+      duration_ms: Date.now() - startedAt,
     });
     if (result.provision !== undefined) {
       const updated = readConfigFile(this.options.configPath);

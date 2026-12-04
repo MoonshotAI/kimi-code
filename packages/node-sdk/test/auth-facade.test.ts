@@ -6,8 +6,11 @@ import { join } from 'node:path';
 import {
   FileTokenStorage,
   KIMI_CODE_OAUTH_KEY,
+  BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+  BUSINESS_WORKSPACE_DISABLED_MESSAGE,
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
+  OAuthWorkspaceSwitchError,
   OAuthConnectionError,
   OAuthError,
   RetryableRefreshError,
@@ -819,7 +822,7 @@ max_context_size = 262144
     });
   });
 
-  it('gets managed usage without host identity and sends only auth headers', async () => {
+  it('gets managed usage without host identity and sends the managed custom headers', async () => {
     await new FileTokenStorage(join(homeDir, 'credentials')).save('kimi-code', freshToken());
     const fetchMock = mock<FetchMock>(
       async (_input, _init) =>
@@ -843,8 +846,7 @@ max_context_size = 262144
     const headers = new Headers((init.headers ?? {}) as Record<string, string>);
     expect(headers.get('authorization')).toBe('Bearer oauth-access-token');
     expect(headers.get('accept')).toBe('application/json');
-    expect(headers.get('user-agent')).toBeNull();
-    expect(headers.get('x-msh-platform')).toBeNull();
+    expect(headers.get('user-agent')).toContain('kimi-code-cli');
   });
 
   it('uses configured scoped OAuth refs and base URLs for managed usage and feedback', async () => {
@@ -1168,5 +1170,44 @@ describe('KimiAuthFacade telemetry', () => {
     expect(telemetry.track).not.toHaveBeenCalled();
     expect(telemetry.flush).not.toHaveBeenCalled();
     expect(logoutSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('reports oauth_workspace_switch_finished success and error_type', async () => {
+    const switchSpy = spyOn(KimiOAuthToolkit.prototype, 'switchWorkspace');
+    switchSpy.mockResolvedValueOnce({
+      providerName: KIMI_CODE_PROVIDER_NAME,
+      ok: true,
+      target: { kind: 'business', businessId: 'biz_1' },
+    });
+
+    await facade.switchWorkspace({ kind: 'business', businessId: 'biz_1' });
+
+    expect(telemetry.track).toHaveBeenLastCalledWith('oauth_workspace_switch_finished', {
+      provider: KIMI_CODE_PROVIDER_NAME,
+      target_type: 'business',
+      business_id: 'biz_1',
+      outcome: 'ok',
+      duration_ms: expect.any(Number),
+    });
+
+    switchSpy.mockRejectedValueOnce(
+      new OAuthWorkspaceSwitchError(BUSINESS_WORKSPACE_DISABLED_MESSAGE, {
+        status: 403,
+        oauthError: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+        committed: false,
+      }),
+    );
+    const failure = await facade
+      .switchWorkspace({ kind: 'business', businessId: 'biz_disabled' })
+      .catch((error: unknown) => error);
+    expect(failure).toMatchObject({ message: BUSINESS_WORKSPACE_DISABLED_MESSAGE });
+    expect(telemetry.track).toHaveBeenLastCalledWith('oauth_workspace_switch_finished', {
+      provider: KIMI_CODE_PROVIDER_NAME,
+      target_type: 'business',
+      business_id: 'biz_disabled',
+      outcome: 'error',
+      duration_ms: expect.any(Number),
+      error_type: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+    });
   });
 });

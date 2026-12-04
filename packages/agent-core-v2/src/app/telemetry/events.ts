@@ -756,6 +756,16 @@ export interface LogoutEvent {
   trigger: 'user' | 'revoked';
 }
 
+
+export interface OauthWorkspaceSwitchFinishedEvent {
+  provider: string;
+  target_type: 'personal' | 'business';
+  business_id: string;
+  outcome: 'ok' | 'error';
+  duration_ms: number;
+  error_type?: string;
+}
+
 export interface OauthModelsRefreshFinishedEvent {
   changed_count: number;
   unchanged_count: number;
@@ -1849,6 +1859,19 @@ export const telemetryEventDefinitions = {
       provider: 'OAuth provider name',
       trigger:
         'Why the logout happened: user for an explicit logout, revoked for automatic cleanup after business membership revocation',
+    },
+  }),
+
+  oauth_workspace_switch_finished: defineTelemetryEvent<OauthWorkspaceSwitchFinishedEvent>({
+    owner: 'kimi-code',
+    comment: 'A managed workspace switch attempt settles.',
+    properties: {
+      provider: 'OAuth provider name',
+      target_type: 'Target workspace kind: personal or business',
+      business_id: 'Target business workspace id; empty string when switching to the personal workspace',
+      outcome: 'Whether the workspace switch succeeded',
+      duration_ms: 'Workspace switch wall-clock time in milliseconds',
+      error_type: 'OAuth error code or error class name when the switch failed',
     },
   }),
   oauth_models_refresh_finished: defineTelemetryEvent<OauthModelsRefreshFinishedEvent>({

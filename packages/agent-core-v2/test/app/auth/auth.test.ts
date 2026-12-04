@@ -1539,6 +1539,56 @@ describe('OAuthService', () => {
       message: BUSINESS_WORKSPACE_DISABLED_MESSAGE,
     });
   });
+
+  it('reports oauth_workspace_switch_finished for ok and error outcomes', async () => {
+    stubManagedModelsFetch();
+    const track2 = ix.get(ITelemetryService).track2 as unknown as AnyMock;
+    toolkit.getCachedAccessToken.mockResolvedValue('switched-token');
+    toolkit.switchWorkspace.mockResolvedValue({
+      providerName: OAUTH_PROVIDER,
+      ok: true,
+      target: { kind: 'business', businessId: 'biz_1' },
+    });
+    const svc = createService();
+
+    await svc.switchManagedWorkspace(
+      { kind: 'business', business_id: 'biz_1' },
+      OAUTH_PROVIDER,
+    );
+
+    expect(track2).toHaveBeenCalledWith('oauth_workspace_switch_finished', {
+      provider: OAUTH_PROVIDER,
+      target_type: 'business',
+      business_id: 'biz_1',
+      outcome: 'ok',
+      duration_ms: expect.any(Number),
+    });
+
+    toolkit.switchWorkspace.mockRejectedValue(
+      new OAuthWorkspaceSwitchError(BUSINESS_WORKSPACE_DISABLED_MESSAGE, {
+        status: 403,
+        oauthError: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+        committed: false,
+      }),
+    );
+    const failure = await svc
+      .switchManagedWorkspace({ kind: 'business', business_id: 'biz_disabled' }, OAUTH_PROVIDER)
+      .catch((error: unknown) => error);
+    expect(failure).toMatchObject({
+      kind: 'error',
+      status: 403,
+      error_code: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+      message: BUSINESS_WORKSPACE_DISABLED_MESSAGE,
+    });
+    expect(track2).toHaveBeenLastCalledWith('oauth_workspace_switch_finished', {
+      provider: OAUTH_PROVIDER,
+      target_type: 'business',
+      business_id: 'biz_disabled',
+      outcome: 'error',
+      duration_ms: expect.any(Number),
+      error_type: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
+    });
+  });
 });
 
 describe('WebSearchProviderService', () => {

@@ -43,7 +43,10 @@ import { ModelCatalogChanged } from '#/app/kosongConfig/discovery';
 import { IRegionService } from '#/app/region/region';
 import { kimiRegionEnv } from '#/app/region/regionService';
 import { LifecycleScope } from '#/app/scopes';
-import type { OauthLoginFinishedEvent } from '#/app/telemetry/events';
+import type {
+  OauthLoginFinishedEvent,
+  OauthWorkspaceSwitchFinishedEvent,
+} from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { Error2, ErrorCodes } from '#/errors';
 import { IModelService, type ModelRecord } from '#/llm-adapter/model/model';
@@ -369,6 +372,18 @@ export class OAuthService extends Disposable implements IOAuthService {
     target: OAuthWorkspaceTarget,
     provider = KIMI_CODE_PROVIDER_NAME,
   ): Promise<OAuthWorkspaceSwitchResponse> {
+    const startedAt = Date.now();
+    const trackSwitch = (outcome: 'ok' | 'error', errorType?: string): void => {
+      const event: OauthWorkspaceSwitchFinishedEvent = {
+        provider,
+        target_type: target.kind,
+        business_id: target.kind === 'business' ? target.business_id : '',
+        outcome,
+        duration_ms: Date.now() - startedAt,
+      };
+      if (errorType !== undefined) event.error_type = errorType;
+      this.telemetry.track2('oauth_workspace_switch_finished', event);
+    };
     const configured = this.providerService.get(provider);
     const auth = resolveKimiCodeRuntimeAuth({
       configuredBaseUrl: configured?.baseUrl,
@@ -385,6 +400,7 @@ export class OAuthService extends Disposable implements IOAuthService {
         provisionConfig: false,
       });
       if ((await this.getCachedAccessToken(provider, auth.oauthRef)) === undefined) {
+        trackSwitch('error', 'not_logged_in');
         return {
           kind: 'error',
           status: 401,
@@ -428,6 +444,7 @@ export class OAuthService extends Disposable implements IOAuthService {
         );
       }
       const warning = warnings.length > 0 ? warnings.join(' ') : undefined;
+      trackSwitch('ok');
       return {
         kind: 'ok',
         provider: switched.providerName,
@@ -436,6 +453,10 @@ export class OAuthService extends Disposable implements IOAuthService {
       };
     } catch (error) {
       const failure = describeManagedOAuthFailure(error);
+      trackSwitch(
+        'error',
+        failure.errorCode ?? (error instanceof Error ? error.name : 'unknown'),
+      );
       return {
         kind: 'error',
         message: failure.message,
