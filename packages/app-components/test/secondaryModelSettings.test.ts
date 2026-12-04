@@ -206,7 +206,7 @@ async function pickEffort(label: string, effort: string): Promise<void> {
 }
 
 describe('SecondaryModelSettings', () => {
-  it('defaults to follow-main only with locked follow checkbox and muted rule card, including when the main model is listed', async () => {
+  it('defaults to follow-main only with locked follow checkbox and muted rule card', async () => {
     mount(undefined);
     expect(trigger().textContent).toContain('跟随主模型');
     expect(host.textContent).toContain('子智能体使用与主会话相同的模型');
@@ -216,18 +216,29 @@ describe('SecondaryModelSettings', () => {
 
     await openDropdown();
     expect(menuOption('跟随主模型').disabled).toBe(true);
+  });
 
+  it('keeps the follow-main row pinned when the only concrete model is the main model, while muting the rule card', async () => {
     mount({ followMain: true, rule: '复杂推理用 K2', models: { 'kimi/k2': '擅长推理' } }, 'kimi/k2');
-    expect(trigger().textContent?.trim()).toBe('跟随主模型');
-    expect(host.textContent).toContain('子智能体使用与主会话相同的模型');
-    expect(host.textContent).not.toContain('主 Agent 结合模型描述与选择规则');
+    expect(trigger().textContent?.trim()).toBe('跟随主模型 +1');
+    expect(host.textContent).toContain('主 Agent 结合模型描述与选择规则在已选模型中选择');
     const names = [...host.querySelectorAll('.sm-model-row .sm-name')].map((el) => el.textContent?.trim());
-    expect(names).toEqual(['Kimi K2']);
+    expect(names).toEqual(['跟随主模型', 'Kimi K2']);
+    expect(modelRow('跟随主模型').textContent).toContain('当前：Kimi K2');
     expect(modelRow('Kimi K2').textContent).toContain('擅长推理');
     expect(host.textContent).toContain('仅选择 1 个模型时，无需设置模型选择规则');
     expect(host.querySelector('.sm-rule-card')?.textContent).toContain('复杂推理用 K2');
     expect(maybeButtonWithText('添加')).toBeUndefined();
     expect(maybeButtonWithText('编辑')).toBeUndefined();
+
+    modelRow('跟随主模型').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!.click();
+    await nextTick();
+    expect(updates.at(-1)).toEqual({ rule: '复杂推理用 K2', models: { 'kimi/k2': '擅长推理' } });
+    expect(trigger().textContent?.trim()).toBe('Kimi K2');
+    const remaining = [...host.querySelectorAll('.sm-model-row .sm-name')].map((el) =>
+      el.textContent?.trim(),
+    );
+    expect(remaining).toEqual(['Kimi K2']);
   });
 
   it('supports mixed follow-main + concrete models in check order and unchecking follow', async () => {

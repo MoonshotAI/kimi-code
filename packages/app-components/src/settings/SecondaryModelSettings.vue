@@ -84,10 +84,9 @@ const candidateCount = computed(() => {
 });
 
 const ruleApplicable = computed(() => candidateCount.value >= 2);
-const effectiveFollowOnly = computed(() => followMain.value && candidateCount.value === 1);
 
 const summaryText = computed(() => {
-  if (effectiveFollowOnly.value) return t('settings.secondaryModelFollowMain');
+  if (followMain.value && items.value.length === 0) return t('settings.secondaryModelFollowMain');
   if (followMain.value) {
     return t('settings.secondaryModelFollowPlusCount', { count: items.value.length });
   }
@@ -104,7 +103,7 @@ const summaryText = computed(() => {
 });
 
 const candidatesHint = computed(() => {
-  if (effectiveFollowOnly.value) return t('settings.secondaryModelHintFollowOnly');
+  if (followMain.value && items.value.length === 0) return t('settings.secondaryModelHintFollowOnly');
   if (candidateCount.value === 0) return t('settings.secondaryModelHintEmptyProvider');
   if (!followMain.value && items.value.length === 1 && allProviders.value.length === 0) {
     return t('settings.secondaryModelHintFixedSingle', { model: optionLabel(items.value[0]!.alias) });
@@ -440,7 +439,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-if="items.length > 0" class="sm-model-list">
-        <div v-if="followMain && !effectiveFollowOnly" class="sm-model-row">
+        <div v-if="followMain" class="sm-model-row">
           <div class="sm-model-head">
             <div class="sm-line1">
               <div class="sm-title">
