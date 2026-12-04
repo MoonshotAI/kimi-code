@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type * as TerminalProcessesModule from '../../../src/main/terminal/processes';
 
-const { appMock, browserWindowMock, windowMock, trackMock, logMock } = vi.hoisted(() => ({
+const { appMock, browserWindowMock, windowMock, trackMock, logMock, processMock } = vi.hoisted(() => ({
+  processMock: { readUnixProcessMemory: vi.fn<() => Promise<unknown[]>>(() => Promise.resolve([])) },
   appMock: { getAppMetrics: vi.fn(() => [] as unknown[]) },
   browserWindowMock: { getAllWindows: vi.fn(() => [] as unknown[]) },
   windowMock: { getMainWindow: vi.fn(() => null as unknown) },
@@ -12,9 +14,14 @@ vi.mock('electron', () => ({ app: appMock, BrowserWindow: browserWindowMock }));
 vi.mock('../../../src/main/window/main-window', () => ({ getMainWindow: windowMock.getMainWindow }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: trackMock.trackDesktopEvent, trySendDesktopEvent: vi.fn() }));
 vi.mock('../../../src/main/diagnostics/log', () => ({ log: logMock }));
+vi.mock('../../../src/main/terminal/processes', async (importOriginal) => ({
+  ...(await importOriginal<typeof TerminalProcessesModule>()),
+  readUnixProcessMemory: processMock.readUnixProcessMemory,
+}));
 
 import {
   aggregateProcessMetrics,
+  readDescendantProcesses,
   startDesktopSystemMetrics,
   stopDesktopSystemMetrics,
 } from '../../../src/main/diagnostics/system-metrics';
@@ -37,6 +44,34 @@ function makeMetricWithoutMemory(type: string, cumulativeCPUUsage?: number): nev
     cpu: { percentCPUUsage: 0, cumulativeCPUUsage, idleWakeupsPerSecond: 0 },
   } as never;
 }
+
+const MAIN_PID = process.pid;
+const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+
+function setPlatform(platform: NodeJS.Platform): void {
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+}
+
+function processEntry(pid: number, ppid: number, rssKb: number, binary: string) {
+  return { pid, ppid, rssBytes: rssKb * 1024, binary };
+}
+
+const processTree = [
+  processEntry(1, 0, 10, 'launchd'),
+  processEntry(MAIN_PID, 1, 400_000, 'Kimi Code'),
+  processEntry(MAIN_PID + 1, MAIN_PID, 300_000, 'Kimi Code Helper'),
+  processEntry(MAIN_PID + 2, MAIN_PID, 50_000, 'Kimi Code Helper'),
+  processEntry(MAIN_PID + 3, MAIN_PID + 2, 20_000, 'node'),
+  processEntry(MAIN_PID + 4, MAIN_PID, 1_000, 'npm'),
+  processEntry(MAIN_PID + 5, MAIN_PID + 4, 80_000, 'node'),
+  processEntry(MAIN_PID + 6, 1, 900_000, 'node'),
+];
+
+const chromiumMetrics = [
+  { ...(makeMetric('Browser', 400_000) as object), pid: MAIN_PID },
+  { ...(makeMetric('Tab', 300_000) as object), pid: MAIN_PID + 1 },
+  { ...(makeMetric('Utility', 50_000) as object), pid: MAIN_PID + 2 },
+];
 
 function makeMainWindow(executeJavaScript: () => Promise<unknown>): never {
   return {
@@ -114,7 +149,52 @@ describe('aggregateProcessMetrics', () => {
   });
 });
 
+describe('readDescendantProcesses', () => {
+  beforeEach(() => {
+    appMock.getAppMetrics.mockReset().mockReturnValue(chromiumMetrics);
+    processMock.readUnixProcessMemory.mockReset().mockResolvedValue(processTree);
+  });
+
+  it('returns every process below the main process except the ones Chromium already reports', async () => {
+    const descendants = await readDescendantProcesses('darwin');
+    expect(descendants.map((entry) => entry.pid).toSorted((a, b) => a - b)).toEqual([
+      MAIN_PID + 3,
+      MAIN_PID + 4,
+      MAIN_PID + 5,
+    ]);
+  });
+
+  it('also leaves out Chromium processes that exit or start while ps runs', async () => {
+    appMock.getAppMetrics
+      .mockReturnValueOnce(chromiumMetrics)
+      .mockReturnValueOnce([chromiumMetrics[0], { ...chromiumMetrics[2], pid: MAIN_PID + 4 }]);
+    const descendants = await readDescendantProcesses('darwin');
+    expect(descendants.map((entry) => entry.pid).toSorted((a, b) => a - b)).toEqual([MAIN_PID + 3, MAIN_PID + 5]);
+  });
+
+  it('refuses Windows without reading the process table', async () => {
+    await expect(readDescendantProcesses('win32')).rejects.toThrow('win32');
+    expect(processMock.readUnixProcessMemory).not.toHaveBeenCalled();
+  });
+});
+
 describe('desktop system metrics collector', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setPlatform('darwin');
+    processMock.readUnixProcessMemory.mockReset().mockResolvedValue([]);
+    appMock.getAppMetrics.mockReset().mockReturnValue([]);
+    browserWindowMock.getAllWindows.mockReset().mockReturnValue([]);
+    windowMock.getMainWindow.mockReset().mockReturnValue(null);
+    trackMock.trackDesktopEvent.mockClear();
+    logMock.error.mockClear();
+  });
+
+  afterEach(() => {
+    stopDesktopSystemMetrics();
+    vi.useRealTimers();
+    Object.defineProperty(process, 'platform', realPlatform);
+  });
   beforeEach(() => {
     vi.useFakeTimers();
     appMock.getAppMetrics.mockReset().mockReturnValue([]);
@@ -264,5 +344,43 @@ describe('desktop system metrics collector', () => {
     startDesktopSystemMetrics();
     await vi.advanceTimersByTimeAsync(1_500);
     expect(lastSample()['session_count']).toBeUndefined();
+  });
+
+  it('adds the count and RSS of descendant processes Chromium does not report', async () => {
+    appMock.getAppMetrics.mockReturnValue(chromiumMetrics);
+    processMock.readUnixProcessMemory.mockResolvedValue(processTree);
+    startDesktopSystemMetrics();
+    await vi.advanceTimersByTimeAsync(1_500);
+
+    const sample = lastSample();
+    expect(sample['descendant_process_count']).toBe(3);
+    expect(sample['descendant_rss_bytes']).toBe((20_000 + 1_000 + 80_000) * 1024);
+    expect(JSON.stringify(sample)).not.toMatch(/node|npm/);
+  });
+
+  it('reports zero descendants when nothing runs below the app', async () => {
+    startDesktopSystemMetrics();
+    await vi.advanceTimersByTimeAsync(1_500);
+
+    expect(lastSample()).toMatchObject({ descendant_process_count: 0, descendant_rss_bytes: 0 });
+  });
+
+  it('omits the descendant fields but still emits the sample when ps fails or on Windows', async () => {
+    processMock.readUnixProcessMemory.mockRejectedValue(new Error('ps timed out'));
+    startDesktopSystemMetrics();
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(lastSample()).not.toHaveProperty('descendant_process_count');
+    expect(lastSample()).not.toHaveProperty('descendant_rss_bytes');
+
+    stopDesktopSystemMetrics();
+    appMock.getAppMetrics.mockReturnValue(chromiumMetrics);
+    processMock.readUnixProcessMemory.mockResolvedValue(processTree);
+    setPlatform('win32');
+    startDesktopSystemMetrics();
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(trackMock.trackDesktopEvent).toHaveBeenCalledTimes(2);
+    expect(lastSample()).not.toHaveProperty('descendant_process_count');
+    expect(processMock.readUnixProcessMemory).toHaveBeenCalledOnce();
+    expect(logMock.error).not.toHaveBeenCalled();
   });
 });
