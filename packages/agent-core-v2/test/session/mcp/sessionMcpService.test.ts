@@ -938,7 +938,7 @@ describe('MergedMcpConnectionView', () => {
     expect((unknownError as Error).message).toBe('Unknown MCP server: unknown');
 
     await view.waitForInitialLoad();
-    expect(view.initialLoadDurationMs()).toBe(0);
+    expect(view.initialLoadDurationMs()).toBeGreaterThan(0);
   });
 
   it('restores a shadowed lower-priority layer when the higher-priority layer is removed', async () => {
