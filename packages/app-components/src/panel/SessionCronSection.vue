@@ -60,7 +60,10 @@ watch(
     if (id === '') return;
     if (store.jobsBySession[id] === undefined) {
       void store.loadCronJobs(id);
-    } else if (store.jobsOf(id).some((job) => isOverdueRecurring(job, Date.now()))) {
+    } else if (
+      !store.isWsSynced(id) ||
+      store.jobsOf(id).some((job) => isOverdueRecurring(job, Date.now()))
+    ) {
       void refreshOverdue(id);
     }
   },

@@ -236,6 +236,56 @@ describe('session cron routes', () => {
     }
   });
 
+  it('keeps session cancel waiting on a main-agent creation queued behind a cold cron delete', async () => {
+    const r = server as RunningServer;
+    const { sessionId, oneShot } = await createSessionWithLiveTasks();
+    const session = getLiveSessionById(r.core.accessor, sessionId)!;
+    const agents = session.accessor.get(IAgentLifecycleService);
+    await agents.removeById?.(MAIN_AGENT_ID);
+
+    const appendLog = r.core.accessor.get(IAppendLogStore);
+    let releaseFlush!: () => void;
+    const flushGate = new Promise<void>((done) => { releaseFlush = done; });
+    let enteredFlush!: () => void;
+    const flushEntered = new Promise<void>((done) => { enteredFlush = done; });
+    const originalFlushLog = appendLog.flushLog.bind(appendLog);
+    vi.spyOn(appendLog, 'flushLog').mockImplementation(async (scope, key) => {
+      if (key === AGENT_WIRE_RECORD_KEY) {
+        enteredFlush();
+        await flushGate;
+      }
+      await originalFlushLog(scope, key);
+    });
+
+    try {
+      const deleting = inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` });
+      await flushEntered;
+
+      let createSettled = false;
+      const creating = agents.create({ agentId: MAIN_AGENT_ID }).finally(() => { createSettled = true; });
+      let cancelSettled = false;
+      const cancelling = inject({
+        method: 'POST',
+        url: `/api/v1/sessions/${sessionId}:cancel`,
+        payload: {},
+      }).finally(() => { cancelSettled = true; });
+
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(createSettled).toBe(false);
+      expect(cancelSettled).toBe(false);
+
+      releaseFlush();
+      await deleting;
+      await creating;
+      expect(((await cancelling).json() as Envelope)).toMatchObject({ code: 0, data: { cancelled: false } });
+      expect(createSettled).toBe(true);
+    } finally {
+      releaseFlush();
+    }
+  });
+
   it('reads and deletes cold-session cron jobs from wire.jsonl without resuming the session or creating agents', async () => {
     const r = server as RunningServer;
     const { sessionId, recurring, oneShot } = await createSessionWithLiveTasks();

@@ -1,6 +1,6 @@
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
-import type { AppCronJob } from '@moonshot-ai/app-core/api';
+import { CRON_JOB_NOT_FOUND_CODE, isDaemonApiError, type AppCronJob } from '@moonshot-ai/app-core/api';
 import { getClientApi } from '../client/api';
 import { clientPinia } from './pinia';
 
@@ -17,6 +17,7 @@ export const useCronStore = defineStore('kimi.cron', () => {
   const busyJobs = ref<Record<string, boolean>>({});
   const loadGenerations = new Map<string, number>();
   const deleteRequests = new Map<string, symbol>();
+  const wsSyncedSessions = new Set<string>();
 
   function jobsOf(sessionId: string | null): readonly AppCronJob[] {
     return sessionId === null ? NO_JOBS : (jobsBySession.value[sessionId] ?? NO_JOBS);
@@ -34,8 +35,13 @@ export const useCronStore = defineStore('kimi.cron', () => {
     return busyJobs.value[`${sessionId}:${jobId}`] === true;
   }
 
+  function isWsSynced(sessionId: string): boolean {
+    return wsSyncedSessions.has(sessionId);
+  }
+
   function applyCronFrame(sessionId: string, jobs: readonly AppCronJob[]): void {
     loadGenerations.set(sessionId, (loadGenerations.get(sessionId) ?? 0) + 1);
+    wsSyncedSessions.add(sessionId);
     jobsBySession.value[sessionId] = [...jobs];
     loadingBySession.value[sessionId] = false;
     errorBySession.value[sessionId] = null;
@@ -58,17 +64,29 @@ export const useCronStore = defineStore('kimi.cron', () => {
     }
   }
 
+  function removeLocalJob(sessionId: string, jobId: string): void {
+    loadGenerations.set(sessionId, (loadGenerations.get(sessionId) ?? 0) + 1);
+    jobsBySession.value[sessionId] = jobsOf(sessionId).filter((item) => item.id !== jobId);
+    loadingBySession.value[sessionId] = false;
+  }
+
   async function deleteCronJob(sessionId: string, jobId: string): Promise<void> {
     const key = `${sessionId}:${jobId}`;
     const request = Symbol('deleteCronJob');
     deleteRequests.set(key, request);
     busyJobs.value[key] = true;
     try {
-      await getClientApi().deleteCronJob(sessionId, jobId);
+      try {
+        await getClientApi().deleteCronJob(sessionId, jobId);
+      } catch (err) {
+        if (!isDaemonApiError(err) || err.code !== CRON_JOB_NOT_FOUND_CODE) throw err;
+        if (deleteRequests.get(key) !== request) return;
+        removeLocalJob(sessionId, jobId);
+        await loadCronJobs(sessionId);
+        return;
+      }
       if (deleteRequests.get(key) !== request) return;
-      loadGenerations.set(sessionId, (loadGenerations.get(sessionId) ?? 0) + 1);
-      jobsBySession.value[sessionId] = jobsOf(sessionId).filter((item) => item.id !== jobId);
-      loadingBySession.value[sessionId] = false;
+      removeLocalJob(sessionId, jobId);
     } finally {
       if (deleteRequests.get(key) === request) {
         deleteRequests.delete(key);
@@ -79,6 +97,7 @@ export const useCronStore = defineStore('kimi.cron', () => {
 
   function $resetSession(sessionId: string): void {
     loadGenerations.set(sessionId, (loadGenerations.get(sessionId) ?? 0) + 1);
+    wsSyncedSessions.delete(sessionId);
     delete jobsBySession.value[sessionId];
     delete loadingBySession.value[sessionId];
     delete errorBySession.value[sessionId];
@@ -98,6 +117,7 @@ export const useCronStore = defineStore('kimi.cron', () => {
     busyJobs.value = {};
     loadGenerations.clear();
     deleteRequests.clear();
+    wsSyncedSessions.clear();
   }
 
   return {
@@ -108,6 +128,7 @@ export const useCronStore = defineStore('kimi.cron', () => {
     isLoading,
     errorOf,
     isJobBusy,
+    isWsSynced,
     applyCronFrame,
     loadCronJobs,
     deleteCronJob,

@@ -150,17 +150,25 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
   }
 
   create(opts: CreateAgentOptions = {}): Promise<AgentContext> {
-    if (opts.agentId !== undefined) {
-      const agentId = opts.agentId;
-      const inflight = this.creating.get(agentId);
-      if (inflight !== undefined) return inflight;
-      const existing = this.roster.get(agentId);
-      if (existing !== undefined && !existing.closing) return Promise.resolve(existing.context);
-      return this.serializeLifecycle(agentId, () => this.createKnownId(agentId, opts));
+    if (opts.agentId === undefined) {
+      return this.nextAvailableAgentId().then((agentId) => this.create({ ...opts, agentId }));
     }
-    return this.nextAvailableAgentId().then((agentId) =>
-      this.serializeLifecycle(agentId, () => this.createKnownId(agentId, opts)),
-    );
+    const agentId = opts.agentId;
+    const inflight = this.creating.get(agentId);
+    if (inflight !== undefined) return inflight;
+    const existing = this.roster.get(agentId);
+    if (existing !== undefined && !existing.closing) return Promise.resolve(existing.context);
+    const promise = this.serializeLifecycle(agentId, async () => {
+      const current = this.roster.get(agentId);
+      if (current !== undefined && !current.closing) return current.context;
+      return this.doCreate(agentId, opts);
+    });
+    this.creating.set(agentId, promise);
+    const clear = (): void => {
+      if (this.creating.get(agentId) === promise) this.creating.delete(agentId);
+    };
+    void promise.then(clear, clear);
+    return promise;
   }
 
   withLifecycleSerialization<T>(agentId: string, work: () => Promise<T>): Promise<T> {
@@ -179,20 +187,6 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       if (this.lifecycleChains.get(agentId) === next) this.lifecycleChains.delete(agentId);
     });
     return run;
-  }
-
-  private async createKnownId(agentId: string, opts: CreateAgentOptions): Promise<AgentContext> {
-    const inflight = this.creating.get(agentId);
-    if (inflight !== undefined) return inflight;
-    const existing = this.roster.get(agentId);
-    if (existing !== undefined && !existing.closing) return existing.context;
-    const promise = this.doCreate(agentId, opts);
-    this.creating.set(agentId, promise);
-    try {
-      return await promise;
-    } finally {
-      this.creating.delete(agentId);
-    }
   }
 
   whenCreateSettled(agentId?: string): Promise<void> {

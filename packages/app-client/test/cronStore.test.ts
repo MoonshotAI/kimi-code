@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppCronJob, KimiWebApi } from '@moonshot-ai/app-core/api';
+import { CRON_JOB_NOT_FOUND_CODE, DaemonApiError, type AppCronJob, type KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { cronStore } from '../src/stores/cron';
 
@@ -185,5 +185,59 @@ describe('cronStore', () => {
     slowLoad.resolve([makeJob('a'), makeJob('b')]);
     await loading;
     expect(cronStore().jobsOf('s1').map((job) => job.id)).toEqual(['b']);
+  });
+
+  it('tracks whether a session list is kept in sync by WS frames until reset', async () => {
+    expect(cronStore().isWsSynced('s1')).toBe(false);
+    await cronStore().loadCronJobs('s1');
+    expect(cronStore().isWsSynced('s1')).toBe(false);
+
+    cronStore().applyCronFrame('s1', [makeJob('a')]);
+    expect(cronStore().isWsSynced('s1')).toBe(true);
+    await cronStore().loadCronJobs('s1');
+    expect(cronStore().isWsSynced('s1')).toBe(true);
+
+    cronStore().$resetSession('s1');
+    expect(cronStore().isWsSynced('s1')).toBe(false);
+    cronStore().applyCronFrame('s1', [makeJob('a')]);
+    cronStore().resetCron();
+    expect(cronStore().isWsSynced('s1')).toBe(false);
+  });
+
+  it('drops a stale job and revalidates the session when delete reports CRON_JOB_NOT_FOUND', async () => {
+    listCronJobs.mockResolvedValueOnce([makeJob('a'), makeJob('b')]);
+    await cronStore().loadCronJobs('s1');
+    expect(cronStore().isWsSynced('s1')).toBe(false);
+    deleteCronJob.mockRejectedValueOnce(new DaemonApiError({
+      code: CRON_JOB_NOT_FOUND_CODE,
+      msg: 'cron job a does not exist',
+      requestId: 'req-1',
+    }));
+    listCronJobs.mockResolvedValueOnce([]);
+
+    await cronStore().deleteCronJob('s1', 'a');
+
+    expect(cronStore().jobsOf('s1')).toEqual([]);
+    expect(listCronJobs).toHaveBeenCalledTimes(2);
+    expect(listCronJobs).toHaveBeenLastCalledWith('s1');
+    expect(cronStore().isJobBusy('s1', 'a')).toBe(false);
+  });
+
+  it('does not reload a session reset while a missing-job delete was in flight', async () => {
+    cronStore().applyCronFrame('s1', [makeJob('a')]);
+    const slowDelete = deferred<void>();
+    deleteCronJob.mockReturnValueOnce(slowDelete.promise);
+    const deleting = cronStore().deleteCronJob('s1', 'a');
+
+    cronStore().$resetSession('s1');
+    slowDelete.reject(new DaemonApiError({
+      code: CRON_JOB_NOT_FOUND_CODE,
+      msg: 'cron job a does not exist',
+      requestId: 'req-2',
+    }));
+    await deleting;
+
+    expect(cronStore().jobsBySession['s1']).toBeUndefined();
+    expect(listCronJobs).not.toHaveBeenCalled();
   });
 });

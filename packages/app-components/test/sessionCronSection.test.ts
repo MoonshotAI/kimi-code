@@ -327,4 +327,32 @@ describe('SessionCronSection', () => {
     expect(document.querySelector('.sicron-title')?.textContent).toBe('Scheduled tasks');
     expect(document.querySelector('.sicron-meta')?.textContent).toBe('One-shot');
   });
+
+  it('revalidates cached REST jobs on mount and when switching back to the session', async () => {
+    listCronJobs.mockResolvedValueOnce([makeJob()]);
+    await cronStore().loadCronJobs('s1');
+    listCronJobs.mockReset();
+
+    let resolveRefresh!: (jobs: AppCronJob[]) => void;
+    listCronJobs.mockReturnValueOnce(new Promise<AppCronJob[]>((resolve) => { resolveRefresh = resolve; }));
+    const sid = mountSection('s1');
+    await flush();
+
+    expect(listCronJobs).toHaveBeenCalledExactlyOnceWith('s1');
+    expect(document.querySelectorAll('.sicron-row')).toHaveLength(1);
+
+    resolveRefresh([]);
+    await flush();
+    expect(document.querySelector('.sicron-empty')?.textContent).toBe('暂无定时任务');
+
+    listCronJobs.mockResolvedValueOnce([]);
+    listCronJobs.mockResolvedValueOnce([]);
+    sid.value = 's2';
+    await flush();
+    sid.value = 's1';
+    await flush();
+    expect(listCronJobs).toHaveBeenCalledTimes(3);
+    expect(listCronJobs).toHaveBeenNthCalledWith(2, 's2');
+    expect(listCronJobs).toHaveBeenNthCalledWith(3, 's1');
+  });
 });

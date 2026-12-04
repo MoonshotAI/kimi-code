@@ -2032,6 +2032,65 @@ describe('AgentLifecycleService', () => {
     expect(svc.get('main')).toBe(second);
   });
 
+  it('registers queued creation behind lifecycle serialization before settlement checks', async () => {
+    const svc = ix.get(IAgentLifecycleService);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const busy = svc.withLifecycleSerialization!('main', () => gate);
+
+    const creating = svc.create({ agentId: 'main' });
+    expect(svc.create({ agentId: 'main' })).toBe(creating);
+
+    let targetSettled = false;
+    let allSettled = false;
+    const targetWait = svc.whenCreateSettled!('main').then(() => {
+      targetSettled = true;
+    });
+    const allWait = svc.whenCreateSettled!().then(() => {
+      allSettled = true;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(targetSettled).toBe(false);
+    expect(allSettled).toBe(false);
+    expect(svc.handleOf('main')).toBeUndefined();
+
+    release();
+    await busy;
+    const created = await creating;
+    await targetWait;
+    await allWait;
+    expect(targetSettled).toBe(true);
+    expect(allSettled).toBe(true);
+    expect(svc.get('main')).toBe(created);
+    await svc.whenCreateSettled!('main');
+  });
+
+  it('cancels a creation queued behind lifecycle serialization when removed by id', async () => {
+    const svc = ix.get(IAgentLifecycleService);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const busy = svc.withLifecycleSerialization!('main', () => gate);
+
+    const creating = svc.create({ agentId: 'main' });
+    const outcome = creating.then(
+      () => 'created',
+      (err: unknown) => (err instanceof Error ? err.name : 'unknown'),
+    );
+    const removing = svc.removeById!('main');
+    release();
+    await busy;
+
+    expect(await outcome).toBe('AbortError');
+    await removing;
+    expect(svc.get('main')).toBeUndefined();
+    expect(svc.handleOf('main')).toBeUndefined();
+  });
+
   it('rejects a stale context after the same agent id is recreated', async () => {
     contributeTodoService();
     const svc = ix.get(IAgentLifecycleService);
