@@ -76,6 +76,16 @@ function liveMainAgentOf(
     .handleOf(MAIN_AGENT_ID);
 }
 
+export async function settledLiveMainAgentOf(
+  accessor: ServicesAccessor,
+  sessionId: string,
+): Promise<IAgentScopeHandle | undefined> {
+  const session = getLiveSessionById(accessor, sessionId);
+  if (session === undefined) return undefined;
+  await session.accessor.get(IAgentLifecycleService).whenCreateSettled?.(MAIN_AGENT_ID);
+  return liveMainAgentOf(accessor, sessionId);
+}
+
 function foldCronWireRecord(tasks: Map<string, CronTask>, record: WireRecord): void {
   const cls = COLD_CRON_EVENT_CLASSES[record.type];
   if (cls === undefined) return;
@@ -137,7 +147,7 @@ export async function listSessionCronTasks(
   accessor: ServicesAccessor,
   sessionId: string,
 ): Promise<readonly CronTask[]> {
-  const cron = liveMainAgentOf(accessor, sessionId)?.accessor.get(IAgentCronService);
+  const cron = (await settledLiveMainAgentOf(accessor, sessionId))?.accessor.get(IAgentCronService);
   if (cron !== undefined) return cron.list();
   const summary = await accessor.get(ISessionIndex).get(sessionId);
   if (summary === undefined) {
@@ -157,7 +167,7 @@ export async function deleteSessionCronTask(
   const manager = accessor.get(ISessionManager);
   await manager.whenResumeSettled(sessionId).catch(() => undefined);
   return manager.withLifecycleSerialization(sessionId, async () => {
-    const agent = liveMainAgentOf(accessor, sessionId);
+    const agent = await settledLiveMainAgentOf(accessor, sessionId);
     if (agent !== undefined) {
       const cron = agent.accessor.get(IAgentCronService);
       const removed = cron.removeTasks([jobId]);

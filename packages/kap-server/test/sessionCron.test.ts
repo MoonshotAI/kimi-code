@@ -7,6 +7,7 @@ import {
   AgentLifecycleService,
   IAgentCronService,
   IAgentLifecycleService,
+  IEventDispatcher,
   ISessionIndex,
   ISessionManager,
   ITelemetryService,
@@ -110,6 +111,68 @@ describe('session cron routes', () => {
     expect((deleted.json() as Envelope)).toMatchObject({ code: 0, data: { deleted: true } });
     expect(trackSpy).toHaveBeenCalledWith('cron_deleted', { task_id: oneShot.id, agent_id: undefined });
     expect((await listJobs(sessionId)).jobs.map((job) => job.id)).toEqual([recurring.id]);
+  });
+
+  it('waits for an in-flight main agent restore before listing or deleting cron jobs', async () => {
+    const r = server as RunningServer;
+    const { sessionId, recurring, oneShot } = await createSessionWithLiveTasks();
+    const session = getLiveSessionById(r.core.accessor, sessionId)!;
+    const agents = session.accessor.get(IAgentLifecycleService);
+    await agents.removeById?.(MAIN_AGENT_ID);
+    expect(agents.handleOf(MAIN_AGENT_ID)).toBeUndefined();
+
+    let releaseRestore!: () => void;
+    const restoreGate = new Promise<void>((done) => { releaseRestore = done; });
+    let enteredRestore!: () => void;
+    const restoreEntered = new Promise<void>((done) => { enteredRestore = done; });
+    const offScope = agents.onDidCreateScope(({ handle }) => {
+      const dispatcher = handle.accessor.get(IEventDispatcher);
+      const originalRestore = dispatcher.restore.bind(dispatcher);
+      vi.spyOn(dispatcher, 'restore').mockImplementation(async () => {
+        enteredRestore();
+        await restoreGate;
+        await originalRestore();
+      });
+    });
+    const manager = r.core.accessor.get(ISessionManager);
+    let enteredDelete!: () => void;
+    const deleteEntered = new Promise<void>((done) => { enteredDelete = done; });
+    const originalSerialize = manager.withLifecycleSerialization.bind(manager);
+    vi.spyOn(manager, 'withLifecycleSerialization').mockImplementation((sid, work) =>
+      originalSerialize(sid, async (unguarded) => {
+        enteredDelete();
+        return work(unguarded);
+      }),
+    );
+
+    try {
+      const creating = agents.create({ agentId: MAIN_AGENT_ID });
+      await restoreEntered;
+      const adoptedMain = agents.handleOf(MAIN_AGENT_ID)!;
+      expect(adoptedMain.accessor.get(IAgentCronService).list()).toEqual([]);
+
+      let listedSettled = false;
+      let deletedSettled = false;
+      const listing = listJobs(sessionId).finally(() => { listedSettled = true; });
+      const deleting = inject({ method: 'DELETE', url: `/api/v1/sessions/${sessionId}/cron/${oneShot.id}` })
+        .finally(() => { deletedSettled = true; });
+
+      await deleteEntered;
+      expect(listedSettled).toBe(false);
+      expect(deletedSettled).toBe(false);
+
+      releaseRestore();
+      await creating;
+      const listed = await listing;
+      expect(listed.jobs.map((job) => job.id)).toEqual([recurring.id, oneShot.id]);
+      expect(((await deleting).json() as Envelope)).toMatchObject({ code: 0, data: { deleted: true } });
+
+      const liveCron = agents.handleOf(MAIN_AGENT_ID)!.accessor.get(IAgentCronService);
+      expect(liveCron.list().map((task) => task.id)).toEqual([recurring.id]);
+    } finally {
+      releaseRestore();
+      offScope.dispose();
+    }
   });
 
   it('reads and deletes cold-session cron jobs from wire.jsonl without resuming the session or creating agents', async () => {

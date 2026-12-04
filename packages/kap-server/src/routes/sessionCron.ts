@@ -1,14 +1,12 @@
 import {
   CRON_SECTION,
   DEFAULT_CRON_CONFIG,
-  IAgentLifecycleService,
   IConfigService,
-  MAIN_AGENT_ID,
   deleteSessionCronTask,
-  getLiveSessionById,
   isCronTaskStale,
   listSessionCronTasks,
   nextCronTaskFireAt,
+  settledLiveMainAgentOf,
   type CronConfig,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
@@ -84,9 +82,7 @@ export function registerSessionCronRoutes(app: SessionCronRouteHost, core: Scope
     async (req, reply) => {
       try {
         const sessionId = req.params.session_id;
-        const liveAgent = getLiveSessionById(core.accessor, sessionId)
-          ?.accessor.get(IAgentLifecycleService)
-          .handleOf(MAIN_AGENT_ID);
+        const liveAgent = await settledLiveMainAgentOf(core.accessor, sessionId);
         const jobs =
           liveAgent !== undefined
             ? readCronJobs(liveAgent)

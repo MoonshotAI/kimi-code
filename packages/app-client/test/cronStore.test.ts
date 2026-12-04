@@ -102,4 +102,37 @@ describe('cronStore', () => {
     expect(cronStore().jobsOf('s1').map((job) => job.id)).toEqual(['fresh']);
     expect(cronStore().jobsOf('s2').map((job) => job.id)).toEqual(['keep']);
   });
+
+  it('does not recreate reset session state when an in-flight delete settles', async () => {
+    cronStore().applyCronFrame('s1', [makeJob('a'), makeJob('b')]);
+    const slowDelete = deferred<void>();
+    deleteCronJob.mockReturnValueOnce(slowDelete.promise);
+    const deleting = cronStore().deleteCronJob('s1', 'a');
+    expect(cronStore().isJobBusy('s1', 'a')).toBe(true);
+
+    cronStore().$resetSession('s1');
+    slowDelete.resolve();
+    await deleting;
+
+    expect(cronStore().jobsBySession['s1']).toBeUndefined();
+    expect(cronStore().isJobBusy('s1', 'a')).toBe(false);
+  });
+
+  it('keeps a newer delete busy when an older delete settles after reset', async () => {
+    const first = deferred<void>();
+    const second = deferred<void>();
+    deleteCronJob.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const firstDelete = cronStore().deleteCronJob('s1', 'a');
+    cronStore().$resetSession('s1');
+    cronStore().applyCronFrame('s1', [makeJob('a')]);
+    const secondDelete = cronStore().deleteCronJob('s1', 'a');
+
+    first.resolve();
+    await firstDelete;
+    expect(cronStore().isJobBusy('s1', 'a')).toBe(true);
+
+    second.resolve();
+    await secondDelete;
+    expect(cronStore().isJobBusy('s1', 'a')).toBe(false);
+  });
 });
