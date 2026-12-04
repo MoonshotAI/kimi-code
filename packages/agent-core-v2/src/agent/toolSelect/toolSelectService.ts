@@ -222,7 +222,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     base: readonly Tool[] | undefined,
     disclosure = this.enabled(),
   ): readonly Tool[] {
-    const tools = base ?? [];
+    const tools = disclosure ? (base ?? []) : this.withDefaultTools(base ?? []);
     let shaped: Tool[] | undefined;
     for (let index = 0; index < tools.length; index += 1) {
       const tool = tools[index]!;
@@ -245,10 +245,23 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     return this.withInlineRuntimeTools(shaped ?? tools);
   }
 
+  private withDefaultTools(base: readonly Tool[]): readonly Tool[] {
+    const present = new Set(base.map((tool) => tool.name));
+    const restoredNames = new Set(
+      this.initialSelectTools()
+        .filter((tool) => tool.disclosure === 'deferred')
+        .map((tool) => tool.name),
+    );
+    const missing = this.defaultTools(false).filter(
+      (tool) => restoredNames.has(tool.name) && !present.has(tool.name),
+    );
+    return missing.length === 0 ? base : [...base, ...missing];
+  }
+
   private withInlineRuntimeTools(tools: readonly Tool[]): readonly Tool[] {
     const present = new Set(tools.map((tool) => tool.name));
     let extra: Tool[] | undefined;
-    for (const info of this.toolRegistry.listLive?.() ?? this.toolRegistry.list()) {
+    for (const info of this.currentTools()) {
       if (info.disclosure !== 'inline' || present.has(info.name)) continue;
       if (!this.toolPolicy.isToolActive(info.name, info.source)) continue;
       extra ??= [];
@@ -281,11 +294,13 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     const deferredNames = new Set(candidates.map((tool) => tool.name));
     const initialTools = this.initialSelectTools().filter((info) => deferredNames.has(info.name));
     const withoutSnapshot = shaped.filter((message) => {
+      if (isRetrievedToolsAnnouncement(message)) return true;
       if (!isLoadableToolsAnnouncement(message)) return true;
       if (message.origin?.kind !== 'injection') return true;
       return (message.origin.disclosure as ToolSelectAnnouncementDisclosure | undefined)?.kind !== 'snapshot';
     });
-    if (initialTools.length === 0) return withoutSnapshot;
+    const retrievalMode = this.loadableEntries().length >= RETRIEVAL_MIN_TOOLS;
+    if (retrievalMode || initialTools.length === 0) return withoutSnapshot;
     return [
       {
         role: 'user',
@@ -404,6 +419,15 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     return announcement;
   }
 
+  retrievedToolsAnnouncement(): ToolSelectAnnouncement | undefined {
+    if (!this.enabled()) return undefined;
+    const state = this.modelState();
+    if (state.initial === undefined) return undefined;
+    const entries = this.loadableEntries();
+    if (entries.length < RETRIEVAL_MIN_TOOLS) return undefined;
+    return this.retrievalAnnouncement(entries, state.changes.length);
+  }
+
   private buildLoadableToolsAnnouncement(
     lastDisclosure?: ToolSelectAnnouncementDisclosure,
   ): ToolSelectAnnouncement | undefined {
@@ -411,10 +435,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     if (state.initial === undefined) return undefined;
     this.resetFailuresIfToolsChanged(state.current);
     const revision = state.changes.length;
-    const loadableEntries = this.loadableEntries();
-    if (loadableEntries.length >= RETRIEVAL_MIN_TOOLS) {
-      return this.retrievalAnnouncement(loadableEntries, revision);
-    }
+    if (this.loadableEntries().length >= RETRIEVAL_MIN_TOOLS) return undefined;
     const excludeBaseline = !this.enabled();
     const lastRevision = lastDisclosure?.revision;
     if (lastRevision === undefined || lastRevision > revision) {
@@ -621,7 +642,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
       this.reminder.notify(
         `Tool "${active.name}" has an update, but the update is not applied in this session. ` +
           'Continue using the currently registered version.',
-        { variant: 'tool_update_pending' },
+        { variant: 'tool_update_pending', deliver: 'now' },
       );
     }
   }
@@ -1000,7 +1021,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
 
     const { tools: _tools, ...rest } = message;
     void _tools;
-    if (content.length === 0 && rest.toolCalls.length === 0) return undefined;
+    if (content.length === 0 && (rest.toolCalls?.length ?? 0) === 0) return undefined;
     return { ...rest, content };
   }
 

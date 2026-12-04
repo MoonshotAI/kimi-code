@@ -3,7 +3,7 @@ import { Service } from '#/_base/di/service';
 import { LifecycleScope } from '#/app/scopes';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 
-import { isToolSelectAnnouncementDisclosure, LOADABLE_TOOLS_VARIANT } from './dynamicTools';
+import { isToolSelectAnnouncementDisclosure, LOADABLE_TOOLS_VARIANT, RETRIEVED_TOOLS_VARIANT } from './dynamicTools';
 import { IAgentToolSelectService } from './toolSelect';
 import { IAgentToolSelectAnnouncementsService } from './toolSelectAnnouncements';
 
@@ -24,6 +24,12 @@ export class AgentToolSelectAnnouncementsService
         return toolSelect.loadableToolsAnnouncement(
           isToolSelectAnnouncementDisclosure(lastDisclosure) ? lastDisclosure : undefined,
         );
+      }),
+    );
+    this._register(
+      reminder.register(RETRIEVED_TOOLS_VARIANT, async ({ signal }) => {
+        await toolSelect.prepareForRequest(signal);
+        return toolSelect.retrievedToolsAnnouncement();
       }),
     );
   }

@@ -77,6 +77,7 @@ export interface IAgentToolSelectService {
   loadableToolsAnnouncement(
     lastDisclosure?: ToolSelectAnnouncementDisclosure,
   ): ToolSelectAnnouncement | undefined;
+  retrievedToolsAnnouncement(): ToolSelectAnnouncement | undefined;
   initialTools(): readonly Tool[];
 
   requestTools(base: readonly Tool[] | undefined, disclosure?: boolean): readonly Tool[];

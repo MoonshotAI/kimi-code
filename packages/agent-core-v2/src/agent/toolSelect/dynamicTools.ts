@@ -99,7 +99,7 @@ export function stripDynamicToolContext(
     if (isDynamicToolSchemaMessage(message)) {
       const { tools: _tools, ...rest } = message;
       void _tools;
-      if (rest.content.length > 0 || rest.toolCalls.length > 0) out.push(rest);
+      if (rest.content.length > 0 || (rest.toolCalls?.length ?? 0) > 0) out.push(rest);
       continue;
     }
     if (message.role === 'tool') {

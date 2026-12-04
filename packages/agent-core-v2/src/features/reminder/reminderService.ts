@@ -87,8 +87,9 @@ function appendReminder(
   runtime: AgentActorContext<null>,
   content: string,
   notification: ReminderNotification,
+  intoRunningLoop = false,
 ): void {
-  runtime.get(IAgentContextMemoryService).append({
+  const message: ContextMessage = {
     role: 'user',
     content: [{ type: 'text', text: wrapSystemReminder(content) }],
     toolCalls: [],
@@ -97,7 +98,20 @@ function appendReminder(
       variant: notification.variant,
       ownerPromptId: notification.ownerPromptId,
     },
-  });
+  };
+  const loop = intoRunningLoop ? runtime.get(IAgentLoopService) : undefined;
+  if (loop !== undefined && loop.snapshot().state === 'running') {
+    const core = toCoreMessage(message as never);
+    loop.remind({
+      ...core,
+      attributes: {
+        ...core.attributes,
+        origin: message.origin as unknown as NonNullable<CoreMessage['attributes']>['origin'],
+      },
+    });
+    return;
+  }
+  runtime.get(IAgentContextMemoryService).append(message);
 }
 
 function providerContext(
@@ -352,7 +366,7 @@ export class AgentReminderService extends AgentActorService<null> implements IAg
   }
 
   notify(content: string, notification: ReminderNotification): void {
-    appendReminder(this.actor, content, notification);
+    appendReminder(this.actor, content, notification, notification.deliver === 'now');
   }
 }
 

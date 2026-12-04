@@ -2405,7 +2405,7 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
     h.contextMemory.entries.push(userMessage('query the analytics database for revenue'));
 
     await h.sut.prepareForRequest();
-    const text = announcementContentText(h.sut.loadableToolsAnnouncement());
+    const text = announcementContentText(h.sut.retrievedToolsAnnouncement());
     expect(text).toContain('<tools_relevant>');
     expect(text).toContain('mcp__db__query');
     expect(text).toContain('Call select_tools with exact names');
