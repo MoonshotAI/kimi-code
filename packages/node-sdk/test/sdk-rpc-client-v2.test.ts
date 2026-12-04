@@ -2693,6 +2693,27 @@ key = "${titleOAuthRef.key}"
     }
   });
 
+  it('shows plugin hooks on every event the engine accepts', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
+    const source = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-plugin-'));
+    tempDirs.push(homeDir, source);
+    const hooks = [
+      { event: 'PreToolUse', command: 'echo pre' },
+      { event: 'TurnStarted', command: 'echo turn' },
+    ];
+    await writeFile(
+      join(source, 'kimi.plugin.json'),
+      JSON.stringify({ name: 'demo', version: '1.0.0', hooks }),
+    );
+    const rpc = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
+    try {
+      await rpc.installPlugin({ source });
+      expect((await rpc.getPluginInfo('demo')).manifest?.hooks).toEqual(hooks);
+    } finally {
+      await rpc.close();
+    }
+  });
+
   it('persists removeProvider as one atomic cascade (providers, models, defaults)', async () => {
     const { harness } = await makeHarness();
     try {
@@ -2901,6 +2922,46 @@ key = "${titleOAuthRef.key}"
       expect(reread.autoSessionTitle).toBe(false);
     } finally {
       await harness.close();
+    }
+  });
+
+  it('persists permission.dangerousCommandGuard from setConfig across a restart', async () => {
+    const { harness, homeDir } = await makeHarness();
+    try {
+      await harness.setConfig({ permission: { dangerousCommandGuard: false } });
+
+      const toml = await readFile(join(homeDir, 'config.toml'), 'utf-8');
+      expect(toml).toContain('dangerous_command_guard = false');
+    } finally {
+      await harness.close();
+    }
+
+    const restarted = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+    try {
+      const config = await restarted.getConfig();
+      expect(config.permission?.dangerousCommandGuard).toBe(false);
+    } finally {
+      await restarted.close();
+    }
+  });
+
+  it('persists loopControl.maxAttemptsPerStep from setConfig across a restart', async () => {
+    const { harness, homeDir } = await makeHarness();
+    try {
+      await harness.setConfig({ loopControl: { maxAttemptsPerStep: 3 } });
+
+      const toml = await readFile(join(homeDir, 'config.toml'), 'utf-8');
+      expect(toml).toContain('max_attempts_per_step = 3');
+    } finally {
+      await harness.close();
+    }
+
+    const restarted = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+    try {
+      const config = await restarted.getConfig();
+      expect(config.loopControl?.maxAttemptsPerStep).toBe(3);
+    } finally {
+      await restarted.close();
     }
   });
 

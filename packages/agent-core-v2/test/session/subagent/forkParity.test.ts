@@ -10,7 +10,7 @@ import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { Event } from '#/_base/event';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { AssistantDelta } from '#/agent/loop/turnEvents';
+import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentTaskService } from '#/agent/task/task';
 import type { LlmRequestContent } from '@moonshot-ai/core/llm/request';
@@ -184,8 +184,8 @@ describe('subagent task reminders and btw request parity', () => {
 
   function childWrote(text: string): Promise<void> {
     return new Promise((resolve) => {
-      const subscription = ctx.get(ISessionEventBus).subscribe(AssistantDelta, (event) => {
-        if (!event.delta.includes(text)) return;
+      const subscription = onCoreLoopEvent(ctx.get(ISessionEventBus), 'llm.delta.part', (event) => {
+        if (event.part.type !== 'text' || !event.part.text.includes(text)) return;
         subscription.dispose();
         resolve();
       });
@@ -242,7 +242,7 @@ describe('subagent task reminders and btw request parity', () => {
       content: [{ type: 'text', text }],
       attributes: { origin: { kind: 'user' } },
     });
-    expect((await loop.promptHandle(id)!.completion).state).toBe('completed');
+    expect((await loop.waitPrompt(id, 'settled')).state).toBe('completed');
   }
 
   function contributedToolNames(): string[] {
@@ -316,6 +316,20 @@ describe('subagent task reminders and btw request parity', () => {
       expect(restored.accessor.get(IAgentLoopService).history().slice(0, history.length)).toEqual(history);
     },
   );
+
+  it('sends a restored child the history the live child sent, background task guidance included', async () => {
+    createSubagentTestCtx();
+    const original = await createDirectChild();
+    await runPrompt(original, 'start the task');
+    const lifecycle = ctx.get(IAgentLifecycleService);
+    await lifecycle.remove(lifecycle.get(original.id)!);
+    const restoredContext = await lifecycle.create({ agentId: original.id });
+    await runPrompt(lifecycle.handleOf(restoredContext.agentId)!);
+
+    const [live, resumed] = ctx.llmCalls;
+    expect(taskReminders(live!.history)).toHaveLength(1);
+    expect(resumed!.history.slice(0, live!.history.length)).toEqual(live!.history);
+  });
 
   it.each([false, true])(
     're-injects after compaction, including inside the next step hook chain=%s',
@@ -484,7 +498,7 @@ describe('subagent task reminders and btw request parity', () => {
 
           model.lane('subagent').script(say('child'));
           const prompt = childLoop.submit({ role: 'user', content: [{ type: 'text', text: 'side question' }] });
-          expect((await childLoop.promptHandle(prompt.id)!.completion).state).toBe('completed');
+          expect((await childLoop.waitPrompt(prompt.id, 'settled')).state).toBe('completed');
 
           model.script(say('first'));
           await agent.rpc.prompt({ input: [{ type: 'text', text: 'start' }] });
@@ -599,7 +613,7 @@ describe('subagent task reminders and btw request parity', () => {
       content: [{ type: 'text', text: 'investigate the parser loop in the background' }],
       attributes: { origin: { kind: 'user' } },
     });
-    expect((await loop.promptHandle(id)!.completion).state).toBe('completed');
+    expect((await loop.waitPrompt(id, 'settled')).state).toBe('completed');
     await loop.settled();
 
     expect(parentScript.calls).toHaveLength(3);
@@ -653,7 +667,7 @@ describe('subagent task reminders and btw request parity', () => {
     });
     await childWroteFinding;
     loop.cancel(undefined, userCancellationReason());
-    expect((await loop.promptHandle(id)!.completion).state).toBe('cancelled');
+    expect((await loop.waitPrompt(id, 'settled')).state).toBe('cancelled');
 
     expect(parentScript.calls).toHaveLength(1);
     expect(childRequests).toBe(1);
@@ -690,7 +704,7 @@ describe('btw inherited tool results', () => {
         const childLoop = agent.get(IAgentLifecycleService).handleOf(childId)!.accessor.get(IAgentLoopService);
         model.lane('subagent').script(say('child'));
         const prompt = childLoop.submit({ role: 'user', content: [{ type: 'text', text: 'side question' }] });
-        expect((await childLoop.promptHandle(prompt.id)!.completion).state).toBe('completed');
+        expect((await childLoop.waitPrompt(prompt.id, 'completed')).state).toBe('completed');
 
         const sentByMain = sentToolMessages(model.requests('main').at(-1)!);
         expect(sentByMain).toHaveLength(shapes.length);

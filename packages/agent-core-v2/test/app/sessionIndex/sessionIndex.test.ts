@@ -1229,38 +1229,43 @@ describe('FileSessionIndex (read model)', () => {
   });
 
   it('widens a page fetch only when stale rows of queued sessions fall inside it', async () => {
-    const limits: number[] = [];
-    class LimitRecordingQueryStore extends MiniDbQueryStore {
-      override async pageByColumn<T>(collection: string, query: ColumnPageQuery): Promise<Page<T>> {
-        limits.push(query.limit ?? Number.POSITIVE_INFINITY);
-        return super.pageByColumn<T>(collection, query);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const limits: number[] = [];
+      class LimitRecordingQueryStore extends MiniDbQueryStore {
+        override async pageByColumn<T>(collection: string, query: ColumnPageQuery): Promise<Page<T>> {
+          limits.push(query.limit ?? Number.POSITIVE_INFINITY);
+          return super.pageByColumn<T>(collection, query);
+        }
       }
-    }
-    overrideScopedService(
-      LifecycleScope.App,
-      IQueryStore,
-      LimitRecordingQueryStore,
-      ScopeActivation.OnDemand,
-      'storage',
-    );
-    for (let i = 1; i <= 10; i++) {
-      await seedSession(`s${String(i).padStart(2, '0')}`, { createdAt: i, updatedAt: i });
-    }
-    const store = build();
-    await store.prepare();
+      overrideScopedService(
+        LifecycleScope.App,
+        IQueryStore,
+        LimitRecordingQueryStore,
+        ScopeActivation.OnDemand,
+        'storage',
+      );
+      for (let i = 1; i <= 10; i++) {
+        await seedSession(`s${String(i).padStart(2, '0')}`, { createdAt: i, updatedAt: i });
+      }
+      const store = build();
+      await store.prepare();
 
-    mirror.record(summary('s01', { archived: true, createdAt: 1, updatedAt: 50 }));
-    limits.length = 0;
-    const untouched = await store.listRecent({ workspaceIds: [workspaceId], limit: 3 });
-    expect(untouched.items.map((s) => s.id)).toEqual(['s10', 's09', 's08']);
-    expect(limits[0]).toBe(4);
-    expect(limits).not.toContain(4 + 1);
+      mirror.record(summary('s01', { archived: true, createdAt: 1, updatedAt: 50 }));
+      limits.length = 0;
+      const untouched = await store.listRecent({ workspaceIds: [workspaceId], limit: 3 });
+      expect(untouched.items.map((s) => s.id)).toEqual(['s10', 's09', 's08']);
+      expect(limits[0]).toBe(4);
+      expect(limits).not.toContain(4 + 1);
 
-    mirror.record(summary('s09', { archived: true, createdAt: 9, updatedAt: 51 }));
-    limits.length = 0;
-    const widened = await store.listRecent({ workspaceIds: [workspaceId], limit: 3 });
-    expect(widened.items.map((s) => s.id)).toEqual(['s10', 's08', 's07']);
-    expect(limits.slice(0, 2)).toEqual([4, 4 + 2]);
+      mirror.record(summary('s09', { archived: true, createdAt: 9, updatedAt: 51 }));
+      limits.length = 0;
+      const widened = await store.listRecent({ workspaceIds: [workspaceId], limit: 3 });
+      expect(widened.items.map((s) => s.id)).toEqual(['s10', 's08', 's07']);
+      expect(limits.slice(0, 2)).toEqual([4, 4 + 2]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a crashed or rebuilt mid-flight projection falls back to disk and recovers on retry', async () => {

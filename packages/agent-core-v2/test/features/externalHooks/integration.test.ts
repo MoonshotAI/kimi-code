@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, it, test as base, vi } from 'vitest';
-import { say } from '@moonshot-ai/testkit/model';
+import { held, say } from '@moonshot-ai/testkit/model';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
@@ -17,13 +17,9 @@ import { AsyncEmitter, Emitter, Event, type IWaitUntil } from '#/_base/event';
 import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import { appendContext, stubContextMemory } from '../../agent/contextMemory/stubs';
-import type { ContextMessage } from '#/agent/contextMemory/types';
-import {
-  HookDefSchema,
-  HOOKS_SECTION,
-  hooksFromToml,
-  hooksToToml,
-} from '#/features/externalHooks/configSection';
+import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
+import { HOOKS_SECTION } from '#/features/externalHooks/configSection';
+import { HookDefSchema, hooksFromToml, hooksToToml } from '#/features/externalHooks/hookConfig';
 import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
 import {
   AgentExternalHooksService,
@@ -34,9 +30,9 @@ import {
   IAgentScopeContext,
   makeAgentScopeContext,
 } from '#/agent/scopeContext/scopeContext';
+import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService, type AfterStepContext } from '#/agent/loop/loop';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { PromptQueued } from '#/agent/prompt/promptEvents';
 import { IAgentTaskService } from '#/agent/task/task';
@@ -285,6 +281,45 @@ function activateAgentEventBus(ix: TestInstantiationService): IEventBus {
   const agent = ix.get(IAgentScopeContext).agentContext;
   ix.get(ISessionEventBus).activateAgent(agent);
   return ix.get(IEventBus);
+}
+
+function publishCoreTurnStarted(
+  eventBus: IEventBus,
+  turnId: number,
+  origin: PromptOrigin,
+  prompt?: string,
+): void {
+  eventBus.publish(
+    new CoreLoopEvent({
+      agentId: 'main',
+      event: {
+        type: 'turn.started',
+        turnId,
+        trigger: 'normal',
+        message: {
+          role: 'user',
+          content: prompt === undefined ? [] : [{ type: 'text', text: prompt }],
+          attributes: { origin },
+        },
+      },
+    }),
+  );
+  eventBus.publish(
+    new CoreLoopEvent({
+      agentId: 'main',
+      event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
+    }),
+  );
+}
+
+function publishCoreTurnEnded(eventBus: IEventBus, turnId: number, outcome: TurnOutcome): void {
+  eventBus.publish(
+    new CoreLoopEvent({
+      agentId: 'main',
+      event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
+    }),
+  );
+  eventBus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, outcome } }));
 }
 
 describe('IExternalHooksRunnerService integration', () => {
@@ -764,14 +799,7 @@ describe('IExternalHooksRunnerService integration', () => {
 
       const afterStep = makeAfterStep(new AbortController().signal);
       await loop.hooks.onDidFinishStep.run(afterStep);
-      eventBus.publish(
-        new TurnEnded({
-          agentId: 'main',
-          turnId: afterStep.turnId,
-          reason: 'completed',
-          durationMs: 0,
-        }),
-      );
+      publishCoreTurnEnded(eventBus, afterStep.turnId, { type: 'done' });
       await flushMicrotasks();
       expect(loop.snapshot().hasPendingRequests).toBe(false);
 
@@ -1448,21 +1476,8 @@ describe('IExternalHooksRunnerService integration', () => {
       const eventBus = ix.get(IEventBus);
       await flushMicrotasks();
 
-      eventBus.publish(
-        new TurnStarted({
-          agentId: 'main',
-          turnId: 3,
-          origin: { kind: 'system_trigger', name: 'goal' },
-        }),
-      );
-      eventBus.publish(
-        new TurnStarted({
-          agentId: 'main',
-          turnId: 4,
-          origin: { kind: 'user' },
-          prompt: 'user text',
-        }),
-      );
+      publishCoreTurnStarted(eventBus, 3, { kind: 'system_trigger', name: 'goal' });
+      publishCoreTurnStarted(eventBus, 4, { kind: 'user' }, 'user text');
       const queuedContent = [
         { type: 'text' as const, text: 'later' },
         {
@@ -1581,13 +1596,7 @@ describe('IExternalHooksRunnerService integration', () => {
       ]);
 
       effectiveCwd = '/promoted';
-      eventBus.publish(
-        new TurnStarted({
-          agentId: 'main',
-          turnId: 5,
-          origin: { kind: 'user' },
-        }),
-      );
+      publishCoreTurnStarted(eventBus, 5, { kind: 'user' });
       await flushMicrotasks();
       expect(fired.at(-1)).toMatchObject({
         event: 'TurnStarted',
@@ -1821,14 +1830,7 @@ describe('IExternalHooksRunnerService integration', () => {
         block: false,
       });
       await loop.hooks.onDidFinishStep.run(makeAfterStep(new AbortController().signal));
-      eventBus.publish(
-        new TurnEnded({
-          agentId: 'main',
-          turnId: 0,
-          reason: 'completed',
-          durationMs: 0,
-        }),
-      );
+      publishCoreTurnEnded(eventBus, 0, { type: 'done' });
       await compactionHooks.onWillCompact.run({
         abortController: new AbortController(),
         promise: Promise.resolve({ tokensAfter: 0 } as unknown as CompactionResult),
@@ -1843,6 +1845,7 @@ describe('IExternalHooksRunnerService integration', () => {
         'PostCompact',
         'PreCompact',
         'Stop',
+        'TurnStarted',
         'UserPromptSubmit',
       ]);
       expect(seen.every((call) => call.cwd === '/local/session-cwd')).toBe(true);
@@ -1914,7 +1917,7 @@ describe('UserPromptSubmit hook during a cancelled turn start', () => {
 
     await agent.rpc.prompt({ promptId: 'second', input: [{ type: 'text', text: 'second' }] });
     await expect(firstLaunch).resolves.toEqual({ turn_id: expect.any(Number) });
-    await expect(loop.promptHandle('second')!.completion).resolves.toMatchObject({ state: 'completed' });
+    await expect(loop.waitPrompt('second', 'settled')).resolves.toMatchObject({ state: 'completed' });
     await loop.settled();
 
     expect(promptSubmitHook).toHaveBeenCalledTimes(3);
@@ -1929,4 +1932,121 @@ describe('UserPromptSubmit hook during a cancelled turn start', () => {
     expect(requestTexts.join('\n')).not.toContain('blocked by policy');
     expect(hookAbortedOnReturn).toBe(true);
   });
+});
+
+describe('turn-boundary external hooks driven by committed core events', () => {
+  interface FiredHook {
+    readonly event: string;
+    readonly inputData: Record<string, unknown>;
+  }
+
+  const fired: FiredHook[] = [];
+  const flushStatesAtStop: boolean[] = [];
+  let wireFlushed = false;
+  const test = base.extend<TestkitAgentFixtures>(
+    testkitAgentFixtures({
+      hookEngine: {
+        hasHooksFor: (event: string) => event === 'Stop',
+        trigger: async (event: string) =>
+          event === 'UserPromptSubmit' ? [{ action: 'allow', message: 'hook-only context' }] : [],
+        triggerBlock: async (event: string, args?: { inputData?: unknown }) => {
+          if (event !== 'Stop') return undefined;
+          fired.push({ event, inputData: (args?.inputData ?? {}) as Record<string, unknown> });
+          flushStatesAtStop.push(wireFlushed);
+          return undefined;
+        },
+        fireAndForgetTrigger: async (event: string, args?: { inputData?: unknown }) => {
+          fired.push({ event, inputData: (args?.inputData ?? {}) as Record<string, unknown> });
+          return [];
+        },
+      },
+    }),
+  );
+
+  test.beforeEach(() => {
+    fired.length = 0;
+    flushStatesAtStop.length = 0;
+    wireFlushed = false;
+  });
+
+  test(
+    'emits byte-compatible TurnStarted without hook parts, flushes wire before Stop, and routes failure/cancel/gate-block outcomes',
+    async ({ agent, model }) => {
+      const loop = agent.get(IAgentLoopService);
+      const flushSpy = vi.spyOn(agent.wire, 'flush').mockImplementation(async () => {
+        await Promise.resolve();
+        wireFlushed = true;
+      });
+
+      model.script(say('first answer'));
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'user-visible prompt' }] });
+      await loop.settled();
+      await vi.waitFor(() => {
+        expect(fired.some((entry) => entry.event === 'Stop')).toBe(true);
+        expect(fired.some((entry) => entry.event === 'TurnStarted')).toBe(true);
+      });
+
+      const started = fired.find((entry) => entry.event === 'TurnStarted');
+      expect(started?.inputData).toEqual({
+        sessionTitle: 'user-visible prompt',
+        turnId: 0,
+        originKind: 'user',
+        originName: undefined,
+        prompt: 'user-visible prompt',
+      });
+      expect(flushSpy).toHaveBeenCalled();
+      expect(flushStatesAtStop).toEqual([true]);
+
+      const failingStep = loop.hooks.onWillBeginStep.register('test-failing-step', async () => {
+        throw new Error('step hook exploded');
+      });
+      try {
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'fail in step hook' }] });
+        await loop.settled();
+      } finally {
+        failingStep.dispose();
+      }
+      await vi.waitFor(() => {
+        expect(fired.some((entry) => entry.event === 'StopFailure')).toBe(true);
+      });
+      expect(fired.find((entry) => entry.event === 'StopFailure')?.inputData).toMatchObject({
+        errorMessage: 'step hook exploded',
+      });
+      expect(fired.filter((entry) => entry.event === 'Stop')).toHaveLength(1);
+
+      model.script(held('cancel-turn', say('streaming until cancelled'), 1));
+      await agent.rpc.prompt({ input: [{ type: 'text', text: 'cancel this turn' }] });
+      await model.hold('cancel-turn').reached();
+      expect(loop.cancel()).toBe(true);
+      await loop.settled();
+      await vi.waitFor(() => {
+        expect(fired.some((entry) => entry.event === 'Interrupt')).toBe(true);
+      });
+      expect(fired.find((entry) => entry.event === 'Interrupt')?.inputData).toMatchObject({
+        turnId: 2,
+        reason: 'cancelled',
+      });
+      expect(fired.filter((entry) => entry.event === 'Stop')).toHaveLength(1);
+
+      const startedBeforeBlock = fired.filter((entry) => entry.event === 'TurnStarted').length;
+      const gate = loop.hooks.onBeforeSubmitPrompt.register('test-gate-block', async (ctx, next) => {
+        ctx.block = true;
+        await next();
+      });
+      try {
+        await loop.submit({
+          input: [{ type: 'text', text: 'blocked at gate' }],
+          promptId: 'gate-blocked-prompt',
+        });
+        await expect(loop.waitPrompt('gate-blocked-prompt', 'settled')).resolves.toMatchObject({
+          state: 'blocked',
+        });
+      } finally {
+        gate.dispose();
+      }
+      await flushMicrotasks();
+      expect(fired.filter((entry) => entry.event === 'TurnStarted')).toHaveLength(startedBeforeBlock);
+      expect(fired.filter((entry) => entry.event === 'Stop')).toHaveLength(1);
+    },
+  );
 });

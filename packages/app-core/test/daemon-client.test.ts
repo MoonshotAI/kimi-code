@@ -294,6 +294,69 @@ describe('DaemonKimiWebApi.sessionRating', () => {
   });
 });
 
+describe('DaemonKimiWebApi.updateSession', () => {
+  const wireSession = {
+    id: 'session-1',
+    title: 'Task',
+    created_at: '2026-11-18T00:00:00.000Z',
+    updated_at: '2026-11-18T00:00:00.000Z',
+    activity: 'idle',
+    archived: false,
+  };
+
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('returns the agent state the profile response carries, with its profile revision', async () => {
+    vi.mocked(fetch).mockResolvedValue(envelope({
+      session: wireSession,
+      agent: {
+        status: 'idle',
+        compacting: false,
+        model: 'second',
+        thinking: 'high',
+        permission_mode: 'manual',
+        plan_mode: false,
+        swarm_mode: false,
+        tower_mode: false,
+        profile_revision: 1_700_000_000_000,
+      },
+    }));
+
+    const updated = await createApi().updateSession('session/1', { model: 'second' });
+
+    expect(vi.mocked(fetch).mock.calls.map(([url, init]) => [url, init?.method, init?.body])).toEqual([
+      ['http://daemon.test/api/v1/sessions/session%2F1/profile', 'POST', JSON.stringify({ agent_config: { model: 'second' } })],
+    ]);
+    expect(updated.session.id).toBe('session-1');
+    expect(updated.agent).toEqual({
+      status: 'idle',
+      compacting: false,
+      model: 'second',
+      thinking: 'high',
+      permissionMode: 'manual',
+      planMode: false,
+      swarmMode: false,
+      towerMode: false,
+      profileRevision: 1_700_000_000_000,
+    });
+  });
+
+  it('returns no agent state when the server answers with the session only', async () => {
+    vi.mocked(fetch).mockResolvedValue(envelope({ session: wireSession }));
+
+    const updated = await createApi().updateSession('session-1', { title: 'Renamed' });
+
+    expect(updated.session.id).toBe('session-1');
+    expect(updated.agent).toBeUndefined();
+  });
+});
+
 describe('DaemonKimiWebApi.remoteControl', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn());

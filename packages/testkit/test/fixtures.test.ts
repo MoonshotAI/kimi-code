@@ -2,7 +2,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { existsSync, realpathSync } from 'node:fs';
-import { chmod, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -538,10 +538,41 @@ describe('useIsolatedTestProcess', () => {
     expect(home).toBeDefined();
     expect(homedir()).toBe(home);
     expect(home).not.toBe(userInfo().homedir);
-    expect(dirname(home ?? '')).toBe(realpathSync(tmpdir()));
+    expect(dirname(home ?? '')).toBe(realpathSync(dirname(tmpdir())));
     expect(basename(home ?? '')).toMatch(/^testkit-process-/);
     expect(process.env['USERPROFILE']).toBe(home);
     expect(process.env['XDG_CONFIG_HOME']).toBe(join(home ?? '', '.config'));
+  });
+
+  it('points TMPDIR, TMP and TEMP at a temp folder of the test file\'s own, next to its home', () => {
+    const temp = tmpdir();
+    expect(basename(temp)).toMatch(/^tk-/);
+    expect(realpathSync(dirname(temp))).toBe(dirname(process.env['HOME'] ?? ''));
+    for (const key of ['TMPDIR', 'TMP', 'TEMP']) expect(process.env[key]).toBe(temp);
+  });
+
+  it('removes what the test file and its child processes leave in the temp folder', async () => {
+    const systemTemp = await mkdtemp(join(tmpdir(), 'system-temp-'));
+    try {
+      const { code, stderr } = await runFixtureFile('temp-dir.test.ts', [], { ...process.env, TMPDIR: systemTemp, TMP: systemTemp, TEMP: systemTemp });
+      expect(code, stderr).toBe(0);
+      expect(await readdir(systemTemp)).toEqual([]);
+    } finally {
+      await rm(systemTemp, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps a Unix socket in a folder made in the temp folder under the 104-byte macOS path limit', async () => {
+    const socketPath = join(await mkdtemp(join(tmpdir(), 'kimi-host-remote-')), 'daemon.sock');
+    expect(Buffer.byteLength(socketPath)).toBeLessThan(104);
+  });
+
+  it('creates the AppData folders Windows resolves from USERPROFILE, so Electron can start under the isolated home', () => {
+    const home = process.env['USERPROFILE'] ?? '';
+    expect(process.env['APPDATA']).toBe(join(home, 'AppData', 'Roaming'));
+    expect(process.env['LOCALAPPDATA']).toBe(join(home, 'AppData', 'Local'));
+    expect(existsSync(join(home, 'AppData', 'Roaming'))).toBe(true);
+    expect(existsSync(join(home, 'AppData', 'Local'))).toBe(true);
   });
 
   it('keeps product and git settings of the machine out of the test', () => {
@@ -677,13 +708,38 @@ describe('createTestHome', () => {
         await mkdir(dirname(path), { recursive: true });
         await writeFile(path, '{}\n');
       }
-      expect(await productRecords(home)).toEqual([
-        { name: 'product-log-incidents/incident.json', path: join(home.dataDir, 'logs', 'incidents', 'incident.json') },
-        { name: 'product-log-kimi-code.log', path: join(home.dataDir, 'logs', 'kimi-code.log') },
-        { name: 'product-session-062f87fe/agents/agent-1/wire.jsonl', path: join(session, 'agents', 'agent-1', 'wire.jsonl') },
-        { name: 'product-session-062f87fe/agents/main/wire.jsonl', path: join(session, 'agents', 'main', 'wire.jsonl') },
-        { name: 'product-session-062f87fe/logs/kimi-code.log', path: join(session, 'logs', 'kimi-code.log') },
-        { name: 'product-session-062f87fe/state.json', path: join(session, 'state.json') },
+      const snapshots = join(home.root, 'product-records');
+      const sessionSnapshot = join(snapshots, 'sessions', 'wm_1', 'session_062f87fe-8ae5-4768-864b-3dbdca8414a1');
+      const records = await productRecords(home);
+      expect(records).toEqual([
+        { name: 'product-log-incidents/incident.json', path: join(snapshots, 'logs', 'incidents', 'incident.json') },
+        { name: 'product-log-kimi-code.log', path: join(snapshots, 'logs', 'kimi-code.log') },
+        { name: 'product-session-062f87fe/agents/agent-1/wire.jsonl', path: join(sessionSnapshot, 'agents', 'agent-1', 'wire.jsonl') },
+        { name: 'product-session-062f87fe/agents/main/wire.jsonl', path: join(sessionSnapshot, 'agents', 'main', 'wire.jsonl') },
+        { name: 'product-session-062f87fe/logs/kimi-code.log', path: join(sessionSnapshot, 'logs', 'kimi-code.log') },
+        { name: 'product-session-062f87fe/state.json', path: join(sessionSnapshot, 'state.json') },
+      ]);
+      for (const record of records) expect('path' in record && (await readFile(record.path, 'utf8'))).toBe('{}\n');
+    } finally {
+      await home.remove();
+    }
+  });
+
+  it('keeps what a product record held after the product replaces or removes the file', async () => {
+    const home = await createTestHome('testkit-records');
+    try {
+      const session = join(home.dataDir, 'sessions', 'wm_1', 'session_062f87fe-8ae5-4768-864b-3dbdca8414a1');
+      const state = join(session, 'state.json');
+      const pending = join(session, 'state.json.tmp.17372.a475e11a');
+      await mkdir(session, { recursive: true });
+      await writeFile(state, '{"turn":1}\n');
+      await writeFile(pending, '{"turn":2}\n');
+      const records = await productRecords(home);
+      await rename(pending, state);
+      const held = await Promise.all(records.map(async (record) => [record.name, 'path' in record ? await readFile(record.path, 'utf8') : record.body]));
+      expect(held).toEqual([
+        ['product-session-062f87fe/state.json', '{"turn":1}\n'],
+        ['product-session-062f87fe/state.json.tmp.17372.a475e11a', '{"turn":2}\n'],
       ]);
     } finally {
       await home.remove();
@@ -940,12 +996,8 @@ describe('network guard', () => {
   });
 
   it('fails a test that handled a blocked connection and clears the violation for the next test', async () => {
-    const vitest = fileURLToPath(new URL('vitest.mjs', import.meta.resolve('vitest/package.json')));
-    const args = [vitest, 'run', 'network-guard.test.ts', '--dir', 'test-fixtures', '--reporter=json', '--disableConsoleIntercept'];
-    const probe = spawn(process.execPath, args, { cwd: resolve(import.meta.dirname, '..') });
-    const [stdout, stderr, [code]] = await Promise.all([text(probe.stdout), text(probe.stderr), once(probe, 'close')]);
+    const { code, report, stderr } = await runFixtureFile('network-guard.test.ts', ['--disableConsoleIntercept']);
     expect(code).toBe(1);
-    const report = JSON.parse(stdout) as { testResults: { assertionResults: { status: string; failureMessages: string[] }[] }[] };
     const violation = expect.stringContaining('The test tried to reach 1 non-loopback address(es); tests must stay offline:\n- blocked.example.test:443');
     expect(report.testResults[0]?.assertionResults).toMatchObject([
       { status: 'failed', failureMessages: [violation] },
@@ -959,6 +1011,18 @@ describe('network guard', () => {
     expect(stderr).toContain('reports KAP diagnostics for a network failure\ntestkit fake model state:');
     expect(stderr.match(/KAP WebSocket frames:\n\(none received\)\nKAP server logs:/g)).toHaveLength(1);
     expect(stderr).toContain('network diagnostic server started');
+  });
+
+  it('loads under jsdom and fails the tests whose fetch, XMLHttpRequest or WebSocket leaves the machine', async () => {
+    const { code, report, stderr } = await runFixtureFile('jsdom-preset.test.ts');
+    expect(code, stderr).toBe(1);
+    const violation = expect.stringContaining('The test tried to reach 1 non-loopback address(es); tests must stay offline:\n- blocked.example.test:443');
+    expect(report.testResults[0]?.assertionResults).toMatchObject([
+      { status: 'passed' },
+      { status: 'failed', failureMessages: [violation] },
+      { status: 'failed', failureMessages: [violation] },
+      { status: 'failed', failureMessages: [violation] },
+    ]);
   });
 
   it('lets loopback connections through', async () => {
@@ -1196,6 +1260,20 @@ function closed(client: Client): Promise<void> {
   return new Promise((resolve) => {
     client.onclose = resolve;
   });
+}
+
+interface FixtureRun {
+  readonly code: number | null;
+  readonly report: { testResults: { assertionResults: { status: string; failureMessages: string[] }[] }[] };
+  readonly stderr: string;
+}
+
+async function runFixtureFile(file: string, extraArgs: readonly string[] = [], env: NodeJS.ProcessEnv = process.env): Promise<FixtureRun> {
+  const vitest = fileURLToPath(new URL('vitest.mjs', import.meta.resolve('vitest/package.json')));
+  const args = [vitest, 'run', file, '--dir', 'test-fixtures', '--reporter=json', ...extraArgs];
+  const probe = spawn(process.execPath, args, { cwd: resolve(import.meta.dirname, '..'), env });
+  const [stdout, stderr, [code]] = await Promise.all([text(probe.stdout), text(probe.stderr), once(probe, 'close')]);
+  return { code: code as number | null, report: JSON.parse(stdout) as FixtureRun['report'], stderr };
 }
 
 function get(url: string): Promise<string> {

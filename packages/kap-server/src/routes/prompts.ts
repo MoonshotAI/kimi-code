@@ -23,7 +23,6 @@ import {
   promptMetadataTextFromContentParts,
   ProfileError,
   type ContextMessage,
-  type PromptHandle,
   type PromptOrigin,
   type PromptState,
   type PromptWithSkillsResult,
@@ -365,7 +364,7 @@ function projectPromptList(loop: IAgentLoopService) {
   const active =
     snapshot.activePromptId === undefined
       ? undefined
-      : loop.promptHandle(snapshot.activePromptId);
+      : loop.promptSnapshot(snapshot.activePromptId);
   return {
     active: active === undefined ? null : projectPromptSnapshot(active),
     queued: snapshot.queue
@@ -380,10 +379,6 @@ function projectPromptList(loop: IAgentLoopService) {
         });
       }),
   };
-}
-
-function projectPromptHandle(handle: PromptHandle) {
-  return projectPromptSnapshot(handle);
 }
 
 export function projectPromptSnapshot(prompt: {
@@ -563,19 +558,18 @@ export async function runPromptSubmission(
         : resolved.prompt.submit(entry);
       onEnqueued();
       enqueued = true;
-      const handle = resolved.prompt.promptHandle(id)!;
       if (
         (directSteer && status.state === 'running') ||
         (status.state === 'idle' && !status.paused && status.queue.length === 0)
       ) {
-        await Promise.race([handle.launched, handle.completion]);
+        await resolved.prompt.waitPrompt(id, 'launched-or-completed');
       }
       const staging = preparedMedia;
-      void Promise.race([handle.launched, handle.completion]).then(
+      void resolved.prompt.waitPrompt(id, 'launched-or-completed').then(
         () => staging?.discard(),
         () => staging?.discard(),
       );
-      return projectPromptHandle(handle);
+      return projectPromptSnapshot(resolved.prompt.promptSnapshot(id)!);
     } catch (error) {
       if (!enqueued) await preparedMedia?.discardStaged();
       throw error;

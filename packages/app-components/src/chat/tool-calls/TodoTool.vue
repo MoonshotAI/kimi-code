@@ -58,7 +58,7 @@ watch(
 );
 
 function glyphStatus(item: TodoItem): StatusGlyphStatus {
-  return item.status === 'in_progress' ? 'run' : item.status;
+  return item.status === 'in_progress' ? 'current' : item.status;
 }
 </script>
 

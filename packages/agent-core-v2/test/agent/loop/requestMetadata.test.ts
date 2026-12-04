@@ -92,6 +92,10 @@ class DispatcherStub implements IEventDispatcher {
     return { dispose: () => {} };
   }
 
+  onDidDispatch(): IDisposable {
+    return { dispose: () => {} };
+  }
+
   async restore(): Promise<void> {
     this.replayRecords(this.persisted);
     this.restorePhase = 'ready';

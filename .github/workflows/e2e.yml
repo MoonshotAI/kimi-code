@@ -4,12 +4,16 @@ name: E2E
 # ready for review and either carries the e2e label or changes the suite
 # itself, so the shared runner pool is not spent on every push of every PR.
 # The Windows jobs run on those pull requests, on manual runs and every night,
-# not on pushes to main, so each merge does not take another six runners.
+# not on pushes to main, so each merge does not take another ten runners.
 # The macOS jobs run every night, on manual runs with the macos input and on
 # pull requests that carry the e2e-macos label, which also runs the rest of
-# the suite; they stay off pushes to main and other pull requests. Each run
-# starts at most two of them at once: the organization runs at most five
-# macOS jobs at once, and the release and desktop builds need them too.
+# the suite; they stay off pushes to main and other pull requests. The
+# organization runs at most five macOS jobs at once, and the release, canary
+# and desktop builds need them too. Those builds run in the Beijing day and
+# evening, well before 04:07, so the nightly run starts up to five macOS jobs
+# at once, while any other run starts at most three and leaves two for them.
+# Desktop and Web each take two macOS jobs, so no macOS job comes near its
+# time limit.
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
 # minutes past the hour keep it off the top of the hour, when GitHub delays
 # and sometimes drops scheduled runs. If any job does not pass, the notify
@@ -304,14 +308,14 @@ jobs:
           retention-days: 7
 
   web:
-    name: Web (optional, ${{ matrix.shard }}/2)
+    name: Web (optional, ${{ matrix.shard }}/4)
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 40 || 20 }}
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -328,7 +332,7 @@ jobs:
         run: pnpm --filter @moonshot-ai/e2e exec playwright install --with-deps chromium
       - name: Run the scenarios and driver self-tests on the Web interface
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=web --shard=${{ matrix.shard }}/2
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=web --shard=${{ matrix.shard }}/4
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
@@ -369,10 +373,14 @@ jobs:
         include:
           - { surface: tui, shard: 1, shards: 1 }
           - { surface: acp, shard: 1, shards: 1 }
-          - { surface: desktop, shard: 1, shards: 2 }
-          - { surface: desktop, shard: 2, shards: 2 }
-          - { surface: web, shard: 1, shards: 2 }
-          - { surface: web, shard: 2, shards: 2 }
+          - { surface: desktop, shard: 1, shards: 4 }
+          - { surface: desktop, shard: 2, shards: 4 }
+          - { surface: desktop, shard: 3, shards: 4 }
+          - { surface: desktop, shard: 4, shards: 4 }
+          - { surface: web, shard: 1, shards: 4 }
+          - { surface: web, shard: 2, shards: 4 }
+          - { surface: web, shard: 3, shards: 4 }
+          - { surface: web, shard: 4, shards: 4 }
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -380,7 +388,12 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      # node-pty ships a prebuilt Windows module that Node loads, so only the
+      # Desktop jobs spend one and a half to two minutes compiling it for Electron.
+      - name: Install dependencies, compiling node-pty for Electron only for Desktop
+        run: pnpm install --frozen-lockfile
+        env:
+          KIMI_SKIP_DESKTOP_PTY_REBUILD: ${{ matrix.surface != 'desktop' && '1' || '' }}
       - uses: actions/download-artifact@v8
         with:
           name: e2e-cli
@@ -435,10 +448,11 @@ jobs:
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 80 || 60 }}
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: ${{ github.event_name == 'schedule' && 5 || 3 }}
       matrix:
         include:
-          - { surface: desktop, shard: 1, shards: 1 }
+          - { surface: desktop, shard: 1, shards: 2 }
+          - { surface: desktop, shard: 2, shards: 2 }
           - { surface: web, shard: 1, shards: 2 }
           - { surface: web, shard: 2, shards: 2 }
           - { surface: tui, shard: 1, shards: 1 }

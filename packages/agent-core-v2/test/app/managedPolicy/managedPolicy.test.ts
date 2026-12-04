@@ -12,9 +12,12 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ConfigTarget, IConfigRegistry, IConfigService } from '#/app/config/config';
 import { ConfigRegistry, ConfigService } from '#/app/config/configService';
 import '#/app/kosongConfig/envOverlay';
-import { LOOP_CONTROL_SECTION, type LoopControl } from '#/agent/loop/configSection';
-import { PERMISSION_SECTION, type PermissionConfig } from '#/agent/permissionRules/configSection';
-import { HOOKS_SECTION, type HookDefConfig } from '#/features/externalHooks/configSection';
+import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
+import type { LoopControl } from '#/agent/loop/loopControlConfig';
+import { PERMISSION_SECTION } from '#/agent/permissionRules/configSection';
+import type { PermissionConfig } from '#/agent/permissionRules/permissionConfig';
+import { HOOKS_SECTION } from '#/features/externalHooks/configSection';
+import type { HookDefConfig } from '#/features/externalHooks/hookConfig';
 import {
   EMPTY_MANAGED_POLICY,
   MANAGED_INSTRUCTIONS_HEADER,

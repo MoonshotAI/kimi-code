@@ -394,6 +394,9 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
 
   let rpcServer: { close(): Promise<void> } | undefined;
   let remoteEnvironmentProvider: { dispose(): Promise<void> } | undefined;
+  const sessionIndexMirror = core.accessor.get(ISessionIndexMirror);
+  const mcpOAuth = core.accessor.get(IMcpOAuthService);
+  const appendLogStore = core.accessor.get(IAppendLogStore);
 
   const close = async (): Promise<void> => {
     await rpcServer?.close();
@@ -428,9 +431,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     }
     try {
       await drainSessionMetadataWrites();
-      await core.accessor.get(ISessionIndexMirror).drain();
-      await core.accessor.get(IMcpOAuthService).shutdown();
-      const appendLogStore = core.accessor.get(IAppendLogStore);
+      await sessionIndexMirror.drain();
+      await mcpOAuth.shutdown();
       legacyAcpBindingSubscription?.dispose();
       await remoteEnvironmentProvider?.dispose();
       core.dispose();

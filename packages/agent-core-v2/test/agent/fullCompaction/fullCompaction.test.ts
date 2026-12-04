@@ -30,7 +30,7 @@ import {
 import type { SystemTriggerOrigin } from '#/agent/contextMemory/types';
 import { makeHookRunner } from '../../features/externalHooks/runner-stub';
 import type { IExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunner';
-import { MASTER_ENV } from '#/app/flag/flagService';
+import { MASTER_ENV } from '#/app/flag/experimentalConfig';
 import { estimateTokensForMessages } from '#/session/tokenCounting/tokens';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import {
@@ -1261,15 +1261,18 @@ describe('FullCompaction', () => {
     );
     expect(events).toContainEqual(
       expect.objectContaining({
-        event: 'turn.ended',
+        type: '[rpc]',
+        event: 'core.loop.event',
         args: expect.objectContaining({
-          turnId: 0,
-          reason: 'failed',
-          error: expect.objectContaining({
-            code: 'compaction.failed',
-            message: 'APIStatusError: Bad request',
+          committed: expect.objectContaining({
+            turnId: 0,
+            reason: 'failed',
+            error: expect.objectContaining({
+              code: 'compaction.failed',
+              message: 'APIStatusError: Bad request',
+            }),
+            interruptReason: 'error',
           }),
-          interruptReason: 'error',
         }),
       }),
     );
@@ -2320,18 +2323,21 @@ describe('FullCompaction', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Answer after compacting' }] });
 
     const events = await ctx.untilTurnEnd();
+    const stepStartedIndex = events.findIndex((event) => {
+      const entry = event as { event?: string; args?: { event?: { type?: string } } };
+      return entry.event === 'core.loop.event' && entry.args?.event?.type === 'step.started';
+    });
     expect(events).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ type: '[wire]', event: 'context.append_message' }),
         expect.objectContaining({ type: '[wire]', event: 'turn.prompt' }),
-        expect.objectContaining({ type: '[rpc]', event: 'turn.started' }),
         expect.objectContaining({ type: '[wire]', event: 'full_compaction.begin' }),
         expect.objectContaining({ type: '[rpc]', event: 'compaction.blocked' }),
         expect.objectContaining({ type: '[wire]', event: 'full_compaction.complete' }),
-        expect.objectContaining({ type: '[rpc]', event: 'turn.step.started' }),
-        expect.objectContaining({ type: '[rpc]', event: 'turn.ended' }),
+        expect.objectContaining({ type: '[wire]', event: 'turn.ended' }),
       ]),
     );
+    expect(stepStartedIndex).toBeGreaterThanOrEqual(0);
     expect(eventIndex(events, 'turn.prompt')).toBeLessThan(
       eventIndex(events, 'full_compaction.begin'),
     );
@@ -2341,7 +2347,7 @@ describe('FullCompaction', () => {
     expect(eventIndex(events, 'compaction.blocked')).toBeLessThan(
       eventIndex(events, 'full_compaction.complete'),
     );
-    expect(eventIndex(events, 'turn.step.started')).toBeLessThan(
+    expect(stepStartedIndex).toBeLessThan(
       eventIndex(events, 'full_compaction.begin'),
     );
     expect(eventIndex(events, 'full_compaction.complete')).toBeLessThan(

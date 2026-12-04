@@ -3,21 +3,25 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 
+import OpenAI from 'openai';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocketServer, type WebSocket as ServerSocket } from 'ws';
 
-import { KapSchemaError, WaitTimeoutError } from '#/errors';
+import { KapRestartCheckError, KapSchemaError, WaitTimeoutError } from '#/errors';
 import { createTestHome, type TestHome } from '#/fixtures/home';
 import { FIXED_TIME } from '#/fixtures/normalize';
 import { KapClient } from '#/kap/client';
 import { isConversationFrame, turnsFromFrames, type KapFrame, type KapTurn } from '#/kap/frames';
-import { startKap, type KapRunningServer } from '#/kap/harness';
+import { startKap, type KapHarness, type KapRunningServer } from '#/kap/harness';
 import { verifyKapInvariants } from '#/kap/invariants';
 import { KapProcess } from '#/kap/process';
 import { dropFrames, duplicateFrames, insertUnknownFrame, KapRecorder, mutateKapRecording, readKapRecording, replayKapRecording, UNKNOWN_FRAME_TYPE, type KapRecording } from '#/kap/recording';
 import { KapEnvelopeError, KapRest, type KapExchange } from '#/kap/rest';
+import { verifyKapRestart } from '#/kap/restart-check';
 import { verifyKapSchemas } from '#/kap/schemas';
 import { KapCommandError, KapSocket, WS_BEARER_PROTOCOL_PREFIX } from '#/kap/socket';
+import { startFakeModel, type FakeModel } from '#/model/fake-model';
+import { say } from '#/model/steps';
 
 describe('turnsFromFrames', () => {
   const turn = (ordinal: number, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -589,6 +593,277 @@ describe('verifyKapInvariants', () => {
   it('skips a session that no longer exists', async () => {
     const client = await stubKap({ session: idle, turns: [], deleted: true }, { subscribe: false });
     await expect(verifyKapInvariants(client)).resolves.toBeUndefined();
+  });
+});
+
+describe('verifyKapRestart', () => {
+  interface Message {
+    readonly role: 'user' | 'assistant';
+    readonly content: string;
+  }
+
+  interface StubSession {
+    readonly id: string;
+    archived: boolean;
+    refuses: boolean;
+    outcome?: 'completed' | 'failed';
+    turns: number;
+    history: Message[];
+  }
+
+  interface StubState {
+    system: string;
+    starts: number;
+    created: number;
+    sessions: Map<string, StubSession>;
+  }
+
+  interface StubOptions {
+    readonly keyed?: boolean;
+    readonly rekeyOnRestart?: boolean;
+    readonly restore?: (history: readonly Message[]) => Message[];
+  }
+
+  interface Stub {
+    readonly kap: KapHarness;
+    readonly model: FakeModel;
+    readonly state: StubState;
+  }
+
+  const BEFORE = 'Restart check: one more message before the server restarts.';
+  const AFTER = 'Restart check: one more message after the server restarted.';
+  const READ_TOOL = { type: 'function', function: { name: 'Read', parameters: { type: 'object', properties: {} } } } as const;
+  const closers: (() => Promise<void>)[] = [];
+
+  afterEach(async () => {
+    for (const close of closers.splice(0).toReversed()) await close();
+  });
+
+  async function stubKap(options: StubOptions = {}): Promise<Stub> {
+    const model = await startFakeModel();
+    closers.push(() => model.close());
+    const openai = new OpenAI({ apiKey: 'sk-test', baseURL: 'http://testkit.invalid/v1', fetch: model.fetch, maxRetries: 0 });
+    const state: StubState = { system: 'You are a careful agent.', starts: 0, created: 0, sessions: new Map() };
+    let saved: readonly StubSession[] = [];
+    const view = (session: StubSession) => ({
+      id: session.id,
+      workspace_id: 'w1',
+      cwd: '/workspace',
+      title: '',
+      activity: 'idle',
+      pending_interaction: 'none',
+      archived: session.archived,
+      ...(session.outcome === undefined ? {} : { last_turn_outcome: session.outcome }),
+    });
+    const answer = async (session: StubSession, text: string): Promise<void> => {
+      session.turns += 1;
+      session.outcome = 'failed';
+      if (session.refuses) return;
+      const messages = [{ role: 'system' as const, content: state.system }, ...session.history, { role: 'user' as const, content: text }];
+      const key = options.keyed === false ? {} : { prompt_cache_key: options.rekeyOnRestart === true && state.starts > 1 ? `${session.id}-resumed` : session.id };
+      const completion = await openai.chat.completions.create({ model: 'testkit-model', messages, tools: [READ_TOOL], ...key }).catch(() => undefined);
+      if (completion === undefined) return;
+      session.history.push({ role: 'user', content: text }, { role: 'assistant', content: completion.choices[0]?.message.content ?? '' });
+      session.outcome = 'completed';
+    };
+    const route = async (method: string, path: string, body: Readonly<Record<string, unknown>>): Promise<unknown> => {
+      if (method === 'POST' && path === '/api/v1/sessions') {
+        state.created += 1;
+        const session: StubSession = { id: `s${state.created}`, archived: false, refuses: false, turns: 0, history: [] };
+        state.sessions.set(session.id, session);
+        return view(session);
+      }
+      const [, id = '', rest] = /^\/api\/v1\/sessions\/([^/:]+)(.*)$/.exec(path) ?? [];
+      const session = state.sessions.get(id);
+      if (session === undefined) return undefined;
+      if (rest === '') return view(session);
+      if (rest === ':wait') return { session: view(session), pending_interactions: [], timed_out: false };
+      if (rest === '/prompts' && method === 'GET') return { active: null, queued: [] };
+      if (rest === '/prompts') {
+        await answer(session, (body['content'] as readonly { readonly text: string }[])[0]?.text ?? '');
+        return { prompt_id: `p${session.turns}`, user_message_id: `u${session.turns}` };
+      }
+      if (rest === '/agents/main/turns') {
+        return { turns: Array.from({ length: session.turns }, (_, ordinal) => ({ turn_id: `t${ordinal}`, ordinal, status: 'ended', items: [] })), has_more: false };
+      }
+      return undefined;
+    };
+    const startServer = async (): Promise<KapRunningServer> => {
+      state.starts += 1;
+      const restore = state.starts === 1 ? (history: readonly Message[]) => [...history] : (options.restore ?? ((history) => [...history]));
+      state.sessions = new Map(saved.map((session) => [session.id, { ...session, history: restore(session.history) }]));
+      const server = createServer((request, response) => {
+        void (async () => {
+          const chunks: Buffer[] = [];
+          for await (const chunk of request) chunks.push(chunk as Buffer);
+          const raw = Buffer.concat(chunks).toString('utf8');
+          const path = decodeURIComponent(new URL(request.url ?? '/', 'http://kap.test').pathname);
+          const data = await route(request.method ?? 'GET', path, raw === '' ? {} : (JSON.parse(raw) as Readonly<Record<string, unknown>>));
+          saved = [...state.sessions.values()].map((session) => ({ ...session, history: [...session.history] }));
+          response.writeHead(data === undefined ? 404 : 200, { 'content-type': 'application/json' });
+          response.end(JSON.stringify(data === undefined ? { code: 40401, msg: 'not found' } : { code: 0, data }));
+        })();
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      return { host: '127.0.0.1', port: (server.address() as AddressInfo).port, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+    };
+    const kap = await startKap({ startServer, model });
+    closers.push(() => kap.close());
+    return { kap, model, state };
+  }
+
+  async function talk({ kap, model }: Stub, sessionId: string, question: string, reply: string): Promise<void> {
+    model.script(say(reply));
+    await kap.prompt(sessionId, question);
+    await kap.waitIdle(sessionId);
+  }
+
+  function stubSession({ state }: Stub, sessionId: string): StubSession {
+    const session = state.sessions.get(sessionId);
+    if (session === undefined) throw new Error(`the stub has no session ${sessionId}`);
+    return session;
+  }
+
+  async function restartProblems({ kap, model }: Stub): Promise<readonly string[]> {
+    try {
+      await verifyKapRestart(kap, model);
+      return [];
+    } catch (error) {
+      if (error instanceof KapRestartCheckError) return error.problems;
+      throw error;
+    }
+  }
+
+  it('sends each session one message before and one after restarting the server, and passes when the restored conversation extends the live one', async () => {
+    const stub = await stubKap();
+    const first = await stub.kap.createSession();
+    const second = await stub.kap.createSession();
+    await talk(stub, first.id, 'Read notes.txt.', 'It says launch on friday.');
+    await talk(stub, second.id, 'Read todo.txt.', 'It lists two tasks.');
+
+    expect(await restartProblems(stub)).toEqual([]);
+
+    expect(stub.state.starts).toBe(2);
+    expect(stub.model.requests().slice(2).map((request) => request.texts('user').at(-1))).toEqual([BEFORE, BEFORE, AFTER, AFTER]);
+    expect(stub.model.promptCache().map(({ request, cacheKey, baseline, break: found }) => ({ request, cacheKey, baseline, broke: found !== undefined }))).toEqual([
+      { request: 0, cacheKey: first.id, baseline: undefined, broke: false },
+      { request: 1, cacheKey: second.id, baseline: undefined, broke: false },
+      { request: 2, cacheKey: first.id, baseline: 0, broke: false },
+      { request: 3, cacheKey: second.id, baseline: 1, broke: false },
+      { request: 4, cacheKey: first.id, baseline: 2, broke: false },
+      { request: 5, cacheKey: second.id, baseline: 3, broke: false },
+    ]);
+  });
+
+  it('reports a restored conversation that differs from the live one', async () => {
+    const stub = await stubKap({ restore: (history) => history.slice(2) });
+    const session = await stub.kap.createSession();
+    await talk(stub, session.id, 'Read notes.txt.', 'It says launch on friday.');
+
+    expect(await restartProblems(stub)).toEqual([
+      expect.stringMatching(/^request #2 \(main\) does not extend request #1 under prompt cache key "s1": messages\[1\] user changed from /),
+    ]);
+  });
+
+  it('reports a session that sends its request after the restart under another prompt cache key, which the ledger cannot compare with the live one', async () => {
+    const stub = await stubKap({ rekeyOnRestart: true, restore: (history) => history.slice(2) });
+    const session = await stub.kap.createSession();
+    await talk(stub, session.id, 'Read notes.txt.', 'It says launch on friday.');
+
+    expect(await restartProblems(stub)).toEqual([
+      `session ${session.id} changed its prompt cache key from "${session.id}" to "${session.id}-resumed" across the restart (request #1 before, #2 after), ` +
+        'so the provider cannot reuse the cached prefix and the ledger cannot compare the restored conversation with the live one',
+    ]);
+    expect(stub.model.promptCache()[2]).toMatchObject({ cacheKey: `${session.id}-resumed`, baseline: undefined });
+  });
+
+  it('does not judge the message before the restart, which picks up what the test changed after its last request', async () => {
+    const stub = await stubKap();
+    const session = await stub.kap.createSession();
+    await talk(stub, session.id, 'Read notes.txt.', 'It says launch on friday.');
+    stub.state.system = 'You are a careful agent. Answer briefly.';
+
+    expect(await restartProblems(stub)).toEqual([]);
+
+    const [, before, after] = stub.model.promptCache();
+    expect(before).toMatchObject({ baseline: 0, break: { part: 'header' }, explanation: expect.stringMatching(/only as the baseline for the request after the restart$/) });
+    expect(after).toMatchObject({ baseline: 1 });
+    expect(after?.break).toBeUndefined();
+  });
+
+  it('expects a declared restart break after the restart and fails when the restored conversation keeps the prefix', async () => {
+    const reason = 'the restored history drops the first exchange';
+    const lossy = await stubKap({ restore: (history) => history.slice(2) });
+    const dropped = await lossy.kap.createSession();
+    await talk(lossy, dropped.id, 'Read notes.txt.', 'It says launch on friday.');
+    lossy.kap.expectRestartBreak(reason, { at: 'history' });
+
+    expect(await restartProblems(lossy)).toEqual([]);
+    expect(lossy.model.promptCache()[2]?.explanation).toBe(reason);
+
+    const faithful = await stubKap();
+    const kept = await faithful.kap.createSession();
+    await talk(faithful, kept.id, 'Read notes.txt.', 'It says launch on friday.');
+    faithful.kap.expectRestartBreak(reason, { at: 'history' });
+
+    expect(await restartProblems(faithful)).toEqual([`expected a prompt cache break in the history (${reason}), but no later request made one`]);
+  });
+
+  it('skips the check for a reason, and refuses an empty reason and a break declared for a skipped check', async () => {
+    const stub = await stubKap();
+    const session = await stub.kap.createSession();
+    await talk(stub, session.id, 'Read notes.txt.', 'It says launch on friday.');
+
+    expect(() => stub.kap.skipRestartCheck(' ')).toThrow('kap.skipRestartCheck() needs a reason that says why the test needs it');
+    expect(() => stub.kap.expectRestartBreak('')).toThrow('kap.expectRestartBreak() needs a reason that says why the test needs it');
+    stub.kap.skipRestartCheck('the test leaves the provider without a key');
+
+    expect(await restartProblems(stub)).toEqual([]);
+    expect(stub.model.requests()).toHaveLength(1);
+    expect(stub.state.starts).toBe(1);
+
+    stub.kap.expectRestartBreak('the restored history drops the first exchange');
+    expect(await restartProblems(stub)).toEqual([
+      'kap.expectRestartBreak() declares 1 break(s), but kap.skipRestartCheck() skips the check (the test leaves the provider without a key)',
+    ]);
+  });
+
+  it('leaves out sessions without a turn, archived sessions and deleted sessions', async () => {
+    const stub = await stubKap();
+    const talked = await stub.kap.createSession();
+    await stub.kap.createSession();
+    const archived = await stub.kap.createSession();
+    const deleted = await stub.kap.createSession();
+    for (const session of [talked, archived, deleted]) await talk(stub, session.id, `Question for ${session.id}.`, 'An answer.');
+    stubSession(stub, archived.id).archived = true;
+    stub.state.sessions.delete(deleted.id);
+
+    expect(await restartProblems(stub)).toEqual([]);
+
+    expect(stub.model.promptCache().slice(3).map((entry) => entry.cacheKey)).toEqual([talked.id, talked.id]);
+  });
+
+  it('reports sessions it cannot tell apart because they send no prompt cache key, before restarting', async () => {
+    const stub = await stubKap({ keyed: false });
+    const first = await stub.kap.createSession();
+    const second = await stub.kap.createSession();
+    await talk(stub, first.id, 'Read notes.txt.', 'It says launch on friday.');
+    await talk(stub, second.id, 'Read todo.txt.', 'It lists two tasks.');
+
+    expect(await restartProblems(stub)).toEqual([
+      `sessions ${first.id}, ${second.id} send their main requests to model testkit-model over openai without a prompt cache key, so the ledger cannot tell their conversations apart and would compare the request after the restart with another session; give each session its own model`,
+    ]);
+    expect(stub.state.starts).toBe(1);
+  });
+
+  it('reports a session that cannot take another message, before restarting', async () => {
+    const stub = await stubKap();
+    const session = await stub.kap.createSession();
+    await talk(stub, session.id, 'Read notes.txt.', 'It says launch on friday.');
+    stubSession(stub, session.id).refuses = true;
+
+    expect(await restartProblems(stub)).toEqual([`the message ${JSON.stringify(BEFORE)} to session ${session.id} ended failed with no main request the fake model answered (requests: none)`]);
+    expect(stub.state.starts).toBe(1);
   });
 });
 

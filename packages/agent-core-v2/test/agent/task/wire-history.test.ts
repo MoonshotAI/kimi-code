@@ -181,6 +181,7 @@ describe('AgentTaskService Wire history', () => {
       terminalNotificationSuppressed: true,
     });
 
+    ctx.skipResumeCheck('restoring task records into the running agent leaves it without a model, so neither agent can send a request after the test');
     await restoreTaskHistory(ctx, [historical]);
 
     expect(tasks.getTask(taskId)).toMatchObject({

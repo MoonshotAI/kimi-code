@@ -1,9 +1,16 @@
-import { askUserQuestion, read, say } from '@moonshot-ai/testkit/model';
+import { agent, askUserQuestion, held, read, say } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { expect, selfTest, selfTestCase } from '../support/scenario';
 
 const QUESTION = 'Which database should we use?';
+const VERY_LONG_ANSWER = Array.from({ length: 80 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
+const EARLIER_PAGES_TURNS = 32;
+const KEEPS_ONLY_THE_LATEST_TURNS = 'The terminal UI keeps only the latest turns of a long session in its transcript (15 by default), so the first turn is not there to find.';
 const ASK = askUserQuestion({ questions: [{ question: QUESTION, header: 'Database', options: [{ label: 'Postgres' }, { label: 'SQLite' }], multi_select: false }] });
+const NO_AGENT_OPENED_TURN_ON_ACP =
+  'An ACP editor sees no start of a turn the agent opens on its own, only the usage_update at its end, so the steps cannot wait for the reply of the report turn; turn/background-task-reply-reaches-acp-editor covers that delivery with waitForUsageUpdates.';
+const LONG_ANSWER = Array.from({ length: 40 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
+const COUNT = { prompt: 'Count the workspace files and report the number', description: 'Count files' };
 
 selfTest('expectTranscript', {
   positive: {
@@ -19,6 +26,32 @@ selfTest('expectTranscript', {
         await product.expectReply('A later answer.');
       },
     },
+    'finds a prompt and a reply that a long answer pushed out of sight, and still follows the next turn': {
+      run: async ({ product, model }) => {
+        model.script(say('An early answer.'), say(VERY_LONG_ANSWER), say('A later answer.'), say('The answer after reading.'));
+        await product.send('Ask early.');
+        await product.waitIdle();
+        await product.send('Ask for a long answer.');
+        await product.waitIdle();
+        await product.send('Ask later.');
+        await product.waitIdle();
+        await product.expectTranscript('Ask early.');
+        await product.expectTranscript('An early answer.');
+        await product.expectTranscript('Paragraph number 40.');
+        await product.send('Ask after reading.');
+        await product.waitIdle();
+        await product.expectReply('The answer after reading.');
+      },
+    },
+    'finds the first turn of a long session the product reopens only from its latest messages': selfTestCase({ except: { tui: KEEPS_ONLY_THE_LATEST_TURNS } }, async ({ product, model }) => {
+      model.script(...Array.from({ length: EARLIER_PAGES_TURNS }, (_, index) => say(`Answer number ${index + 1}.`)));
+      for (let turn = 1; turn <= EARLIER_PAGES_TURNS; turn += 1) {
+        await product.send(`Question number ${turn}.`);
+        await product.waitIdle();
+      }
+      await product.restart();
+      await product.expectTranscript('Answer number 1.');
+    }),
     'finds a reply that follows a tool call': {
       workspace: { 'a.txt': 'hello\n' },
       run: async ({ product, model }) => {
@@ -28,6 +61,16 @@ selfTest('expectTranscript', {
         await product.expectTranscript('The file says hello.');
       },
     },
+    'finds the start of a reply longer than the screen while a background agent still runs': selfTestCase({ except: { acp: NO_AGENT_OPENED_TURN_ON_ACP } }, async ({ product, model }) => {
+      model.script(agent({ ...COUNT, run_in_background: true }), say(`Started the count.\n\n${LONG_ANSWER}`), say('The count is done: 42 files.'));
+      model.scriptFor(COUNT.prompt, held('counting', say('Counted 42 files.')));
+      await product.send('Count the workspace files with a helper, and explain at length meanwhile.');
+      await model.hold('counting').reached();
+      await product.waitIdle();
+      await product.expectTranscript('Started the count.');
+      model.hold('counting').release();
+      await product.expectReply('The count is done: 42 files.');
+    }),
   },
   negative: {
     'fails when the conversation never had the text': {
@@ -43,6 +86,19 @@ selfTest('expectTranscript', {
       run: async ({ product, model }) => {
         model.script(say('A repeated answer.'), say('A repeated answer.'));
         await product.send('Answer the first time.');
+        await product.waitIdle();
+        await product.send('Answer the second time.');
+        await product.waitIdle();
+        await expect(product.expectTranscript('A repeated answer.')).rejects.toThrow('2 times');
+        await product.expectReply('A repeated answer.');
+      },
+    },
+    'fails when the text appears twice and a long answer pushed one out of sight': {
+      run: async ({ product, model }) => {
+        model.script(say('A repeated answer.'), say(VERY_LONG_ANSWER), say('A repeated answer.'));
+        await product.send('Answer the first time.');
+        await product.waitIdle();
+        await product.send('Ask for a long answer.');
         await product.waitIdle();
         await product.send('Answer the second time.');
         await product.waitIdle();
