@@ -602,7 +602,7 @@ describe('refreshProviderModels write behavior', () => {
     }
   });
 
-  it('leaves the subagent model pool untouched when a refresh drops its default alias', async () => {
+  it('clears secondary_model when a refresh drops its only candidate', async () => {
     const baseUrl = 'https://api.managed.example.test/coding/v1';
     vi.stubEnv('KIMI_CODE_BASE_URL', baseUrl);
     const fetchMock = vi.fn(
@@ -634,16 +634,13 @@ describe('refreshProviderModels write behavior', () => {
       expect(result.changed).toEqual([
         { provider_id: 'my-kimi', provider_name: 'my-kimi', added: 1, removed: 1 },
       ]);
-      expect(config.get('secondaryModel')).toEqual({
-        defaultModel: 'my-kimi/kimi-k2',
-        models: { 'my-kimi/kimi-k2': 'fast and cheap' },
-      });
+      expect(config.get('secondaryModel')).toBeUndefined();
     } finally {
       host.dispose();
     }
   });
 
-  it('leaves the whole pool untouched even when a refresh drops a non-default entry', async () => {
+  it('prunes a dropped secondary_model entry on refresh while keeping remaining candidates and providers', async () => {
     const baseUrl = 'https://api.managed.example.test/coding/v1';
     vi.stubEnv('KIMI_CODE_BASE_URL', baseUrl);
     const fetchMock = vi.fn(
@@ -667,7 +664,7 @@ describe('refreshProviderModels write behavior', () => {
         'my-kimi/kimi-k2': { provider: 'my-kimi', model: 'kimi-k2', maxContextSize: 262144 },
       },
       secondaryModel: {
-        defaultModel: 's1',
+        providers: ['my-kimi'],
         models: { s1: 'static fallback', 'my-kimi/kimi-k2': 'managed' },
       },
     });
@@ -678,8 +675,8 @@ describe('refreshProviderModels write behavior', () => {
         { provider_id: 'my-kimi', provider_name: 'my-kimi', added: 1, removed: 1 },
       ]);
       expect(config.get('secondaryModel')).toEqual({
-        defaultModel: 's1',
-        models: { s1: 'static fallback', 'my-kimi/kimi-k2': 'managed' },
+        providers: ['my-kimi'],
+        models: { s1: 'static fallback' },
       });
     } finally {
       host.dispose();

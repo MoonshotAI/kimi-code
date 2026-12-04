@@ -7,6 +7,7 @@ import { IConfigService } from '#/app/config/config';
 import { ErrorCodes, Error2, isError2 } from '#/errors';
 import { type Model } from '#/provider-catalog/model/catalog';
 import {
+  SECONDARY_MODEL_LEGACY_MODEL_STRANDED_MESSAGE,
   SECONDARY_MODEL_SECTION,
   SUBAGENT_SECTION,
 } from '#/session/subagent/configSection';
@@ -21,12 +22,16 @@ describe('SessionSubagentModelsValidationService', () => {
   let ix: TestInstantiationService;
   let modelIds: Set<string>;
   let modelMeta: Map<string, Record<string, unknown>>;
+  let configuredProviders: Set<string>;
+  let modelProviders: Map<string, string>;
 
   beforeEach(() => {
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
     modelIds = new Set();
     modelMeta = new Map();
+    configuredProviders = new Set();
+    modelProviders = new Map();
   });
   afterEach(() => {
     disposables.dispose();
@@ -36,6 +41,12 @@ describe('SessionSubagentModelsValidationService', () => {
     ix.stub(IConfigService, new StubConfigService(configValues));
     ix.stub(IProviderCatalogService, {
       _serviceBrand: undefined,
+      aliases: () => [...modelIds],
+      providerIds: () => [...configuredProviders],
+      lookup: (id: string) =>
+        modelIds.has(id) && modelProviders.has(id)
+          ? { id, spec: { provider: modelProviders.get(id)!, name: id } }
+          : undefined,
       get: (id: string) => {
         if (!modelIds.has(id)) {
           throw new Error2(
@@ -129,9 +140,7 @@ describe('SessionSubagentModelsValidationService', () => {
     const error = resolve();
     expect(isError2(error)).toBe(true);
     expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain(
-      '[secondary_model].default_model is required when [secondary_model.models] is configured',
-    );
+    expect((error as Error2).message).toContain(SECONDARY_MODEL_LEGACY_MODEL_STRANDED_MESSAGE);
   });
 
   it('fails session creation when a pool-less default_model does not resolve', () => {
@@ -155,18 +164,30 @@ describe('SessionSubagentModelsValidationService', () => {
     expect(resolve()).toBeUndefined();
   });
 
-  it('fails session creation when the pool has no default_model', () => {
+  it('constructs fine when a models table has no default_model and sets follow_main and rule', () => {
     modelIds.add('provider/fast');
-    setup({ [SECONDARY_MODEL_SECTION]: { models: { 'provider/fast': 'fast and cheap' } } });
-    const error = resolve();
-    expect(isError2(error)).toBe(true);
-    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain(
-      '[secondary_model].default_model is required when [secondary_model.models] is configured',
-    );
+    setup({
+      [SECONDARY_MODEL_SECTION]: {
+        followMain: true,
+        rule: 'Prefer fast models for small tasks.',
+        models: { 'provider/fast': 'fast and cheap' },
+      },
+    });
+    expect(resolve()).toBeUndefined();
   });
 
-  it('fails session creation when default_model is not a pool key, listing the pool', () => {
+  it('constructs fine when default_model resolves outside the models table', () => {
+    modelIds.add('provider/fast').add('provider/smart');
+    setup({
+      [SECONDARY_MODEL_SECTION]: {
+        defaultModel: 'provider/smart',
+        models: { 'provider/fast': 'fast and cheap' },
+      },
+    });
+    expect(resolve()).toBeUndefined();
+  });
+
+  it('fails session creation when a default_model outside the models table does not resolve', () => {
     modelIds.add('provider/fast').add('provider/smart');
     setup({
       [SECONDARY_MODEL_SECTION]: {
@@ -177,9 +198,8 @@ describe('SessionSubagentModelsValidationService', () => {
     const error = resolve();
     expect(isError2(error)).toBe(true);
     expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain('"provider/typo"');
     expect((error as Error2).message).toContain(
-      'Available models: provider/fast, provider/smart.',
+      '[secondary_model.models] entry "provider/typo" could not be resolved',
     );
   });
 
@@ -227,7 +247,7 @@ describe('SessionSubagentModelsValidationService', () => {
     expect(resolve()).toBeUndefined();
   });
 
-  it('fails session creation when default_effort is not supported by a pool model', () => {
+  it('validates each pool entry effort against its own model', () => {
     modelIds.add('provider/fast').add('provider/smart');
     modelMeta.set('provider/fast', {
       capabilities: { thinking: true },
@@ -235,33 +255,37 @@ describe('SessionSubagentModelsValidationService', () => {
     });
     modelMeta.set('provider/smart', {
       capabilities: { thinking: true },
-      supportEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+      alwaysThinking: true,
+      supportEfforts: ['high', 'xhigh'],
     });
-    setup({
+    const withEfforts = (fast: string, smart: string) => ({
       [SECONDARY_MODEL_SECTION]: {
         defaultModel: 'provider/smart',
-        models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
-        defaultEffort: 'xhigh',
+        models: {
+          'provider/fast': { description: 'fast and cheap', effort: fast },
+          'provider/smart': { description: 'hard tasks', effort: smart },
+        },
       },
     });
+
+    setup(withEfforts('low', 'xhigh'));
+    expect(resolve()).toBeUndefined();
+
+    setup(withEfforts('xhigh', 'high'));
     const error = resolve();
     expect(isError2(error)).toBe(true);
     expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain('[secondary_model].default_effort "xhigh"');
-    expect((error as Error2).message).toContain('"provider/fast"');
+    expect((error as Error2).message).toContain('[secondary_model.models]."provider/fast".effort "xhigh"');
     expect((error as Error2).message).toContain('low, high, max');
   });
 
-  it('constructs fine when every pool model supports default_effort', () => {
+  it('ignores the removed default_effort instead of failing session creation', () => {
     modelIds.add('provider/fast').add('provider/smart');
     modelMeta.set('provider/fast', {
       capabilities: { thinking: true },
-      supportEfforts: ['low', 'high', 'xhigh', 'max'],
+      supportEfforts: ['low', 'high', 'max'],
     });
-    modelMeta.set('provider/smart', {
-      capabilities: { thinking: true },
-      supportEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-    });
+    modelMeta.set('provider/smart', { capabilities: { thinking: false } });
     setup({
       [SECONDARY_MODEL_SECTION]: {
         defaultModel: 'provider/fast',
@@ -272,32 +296,13 @@ describe('SessionSubagentModelsValidationService', () => {
     expect(resolve()).toBeUndefined();
   });
 
-  it('fails session creation when a lone default_model does not support default_effort', () => {
-    modelIds.add('provider/fast');
-    modelMeta.set('provider/fast', {
-      capabilities: { thinking: true },
-      supportEfforts: ['low', 'high', 'max'],
-    });
-    setup({
-      [SECONDARY_MODEL_SECTION]: {
-        defaultModel: 'provider/fast',
-        defaultEffort: 'xhigh',
-      },
-    });
-    const error = resolve();
-    expect(isError2(error)).toBe(true);
-    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain('not supported by model "provider/fast"');
-  });
-
   it('constructs fine when a pool model declares no effort list', () => {
     modelIds.add('provider/fast');
     modelMeta.set('provider/fast', { capabilities: { thinking: true } });
     setup({
       [SECONDARY_MODEL_SECTION]: {
         defaultModel: 'provider/fast',
-        models: { 'provider/fast': 'fast and cheap' },
-        defaultEffort: 'xhigh',
+        models: { 'provider/fast': { description: 'fast and cheap', effort: 'xhigh' } },
       },
     });
     expect(resolve()).toBeUndefined();
@@ -312,8 +317,7 @@ describe('SessionSubagentModelsValidationService', () => {
     setup({
       [SECONDARY_MODEL_SECTION]: {
         defaultModel: 'provider/adaptive',
-        models: { 'provider/adaptive': 'adaptive thinking' },
-        defaultEffort: 'high',
+        models: { 'provider/adaptive': { description: 'adaptive thinking', effort: 'high' } },
       },
     });
     expect(resolve()).toBeUndefined();
@@ -325,8 +329,7 @@ describe('SessionSubagentModelsValidationService', () => {
     setup({
       [SECONDARY_MODEL_SECTION]: {
         defaultModel: 'provider/plain',
-        models: { 'provider/plain': 'no thinking' },
-        defaultEffort: 'xhigh',
+        models: { 'provider/plain': { description: 'no thinking', effort: 'xhigh' } },
       },
     });
     const error = resolve();
@@ -337,20 +340,19 @@ describe('SessionSubagentModelsValidationService', () => {
     );
   });
 
-  it('constructs fine when default_effort is off even for a non-thinking pool model', () => {
+  it('constructs fine when an entry effort is off even for a non-thinking pool model', () => {
     modelIds.add('provider/plain');
     modelMeta.set('provider/plain', { capabilities: { thinking: false } });
     setup({
       [SECONDARY_MODEL_SECTION]: {
         defaultModel: 'provider/plain',
-        models: { 'provider/plain': 'no thinking' },
-        defaultEffort: 'off',
+        models: { 'provider/plain': { description: 'no thinking', effort: 'off' } },
       },
     });
     expect(resolve()).toBeUndefined();
   });
 
-  it('fails session creation when default_effort is off but a pool model always thinks', () => {
+  it('fails session creation when an entry effort is off but its model always thinks', () => {
     modelIds.add('provider/always');
     modelMeta.set('provider/always', {
       capabilities: { thinking: true },
@@ -360,14 +362,138 @@ describe('SessionSubagentModelsValidationService', () => {
     setup({
       [SECONDARY_MODEL_SECTION]: {
         defaultModel: 'provider/always',
-        models: { 'provider/always': 'always reasoning' },
-        defaultEffort: 'off',
+        models: { 'provider/always': { description: 'always reasoning', effort: 'off' } },
       },
     });
     const error = resolve();
     expect(isError2(error)).toBe(true);
     expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain('[secondary_model].default_effort "off"');
+    expect((error as Error2).message).toContain('[secondary_model.models]."provider/always".effort "off"');
     expect((error as Error2).message).toContain('"provider/always"');
+  });
+
+  it('requires off_effort for entry effort off only when the wire protocol encodes reasoning effort', () => {
+    modelIds
+      .add('openai/reasoner')
+      .add('openai/with-off')
+      .add('responses/reasoner')
+      .add('anthropic/reasoner')
+      .add('kimi/reasoner');
+    modelMeta.set('openai/reasoner', {
+      protocol: 'openai',
+      providerType: 'openai',
+      capabilities: { thinking: true },
+      supportEfforts: ['low', 'high'],
+    });
+    modelMeta.set('openai/with-off', {
+      protocol: 'openai',
+      providerType: 'openai',
+      capabilities: { thinking: true },
+      supportEfforts: ['low', 'high'],
+      offEffort: 'none',
+    });
+    modelMeta.set('responses/reasoner', {
+      protocol: 'openai_responses',
+      capabilities: { thinking: true },
+      supportEfforts: ['low', 'high'],
+    });
+    modelMeta.set('anthropic/reasoner', {
+      protocol: 'anthropic',
+      capabilities: { thinking: true },
+      supportEfforts: ['low', 'high'],
+    });
+    modelMeta.set('kimi/reasoner', {
+      protocol: 'openai',
+      providerType: 'kimi',
+      capabilities: { thinking: true },
+      supportEfforts: ['low', 'high'],
+    });
+    const poolWith = (alias: string) => ({
+      [SECONDARY_MODEL_SECTION]: {
+        models: { [alias]: { effort: 'off' } },
+      },
+    });
+
+    for (const allowed of ['openai/with-off', 'anthropic/reasoner', 'kimi/reasoner']) {
+      setup(poolWith(allowed));
+      expect(resolve()).toBeUndefined();
+    }
+
+    for (const rejected of ['openai/reasoner', 'responses/reasoner']) {
+      setup(poolWith(rejected));
+      const error = resolve();
+      expect(isError2(error)).toBe(true);
+      expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
+      expect((error as Error2).message).toContain(
+        `[secondary_model.models]."${rejected}".effort "off"`,
+      );
+      expect((error as Error2).message).toContain('off_effort');
+    }
+  });
+
+  it('accepts configured, empty, and model-implied providers but rejects unknown providers', () => {
+    configuredProviders.add('acme').add('empty');
+    modelIds.add('acme/fast').add('solo');
+    modelProviders.set('acme/fast', 'acme').set('solo', 'implicit-bucket');
+    setup({
+      [SECONDARY_MODEL_SECTION]: { providers: ['acme', 'empty', 'implicit-bucket'] },
+    });
+    expect(resolve()).toBeUndefined();
+
+    setup({ [SECONDARY_MODEL_SECTION]: { providers: ['typo-provider'] } });
+    const error = resolve();
+    expect(isError2(error)).toBe(true);
+    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
+    expect((error as Error2).message).toContain(
+      '[secondary_model].providers entry "typo-provider" is not a configured provider.',
+    );
+  });
+
+  it('rejects providers that expand to zero candidates without follow_main instead of silently inheriting', () => {
+    configuredProviders.add('empty');
+    setup({ [SECONDARY_MODEL_SECTION]: { providers: ['empty'] } });
+    const error = resolve();
+    expect(isError2(error)).toBe(true);
+    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
+    expect((error as Error2).message).toContain(
+      '[secondary_model].providers (empty) currently expand to no models in [models], and follow_main is not enabled',
+    );
+
+    setup({ [SECONDARY_MODEL_SECTION]: { providers: ['empty'], followMain: true } });
+    expect(resolve()).toBeUndefined();
+
+    modelIds.add('other/fast');
+    modelProviders.set('other/fast', 'other');
+    setup({
+      [SECONDARY_MODEL_SECTION]: { providers: ['empty'], models: { 'other/fast': '' } },
+    });
+    expect(resolve()).toBeUndefined();
+  });
+
+  it('rejects the reserved inherit alias in secondary_model or in [models] when follow_main is enabled', () => {
+    modelIds.add('inherit');
+    modelProviders.set('inherit', 'other');
+    modelIds.add('other/fast');
+    modelProviders.set('other/fast', 'other');
+    configuredProviders.add('other');
+
+    setup({});
+    expect(resolve()).toBeUndefined();
+
+    setup({ [SECONDARY_MODEL_SECTION]: { models: { 'other/fast': '' } } });
+    expect(resolve()).toBeUndefined();
+
+    for (const secondaryModel of [
+      { models: { inherit: 'bad' } },
+      { defaultModel: 'inherit' },
+      { providers: ['other'] },
+      { followMain: true, models: { 'other/fast': '' } },
+    ]) {
+      setup({ [SECONDARY_MODEL_SECTION]: secondaryModel });
+      const error = resolve();
+      expect(isError2(error)).toBe(true);
+      expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
+      expect((error as Error2).message).toContain('"inherit"');
+    }
   });
 });

@@ -21,6 +21,11 @@ import {
   MODELS_SECTION,
   PROVIDERS_SECTION,
 } from '@moonshot-ai/agent-core-v2/app/kosongConfig/configSection';
+import {
+  reconcileSecondaryModelCatalogChange,
+  SECONDARY_MODEL_SECTION,
+  type SecondaryModelConfig,
+} from '@moonshot-ai/agent-core-v2/session/subagent/configSection';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
@@ -334,7 +339,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         [ErrorCode.PROVIDER_ALREADY_EXISTS]: {},
       },
       description:
-        'Replace a provider in one save (type + base_url + model list). `display_name` is tri-state: omitted keeps the stored name, "" clears it so clients show the key, any other value replaces it; clients rename a provider by changing this name. `new_id` is deprecated: it renames the provider key itself, and the providers key, its model aliases, default_provider and a default_model pointing at an old alias all migrate; sessions and other references to the old aliases are not migrated. `api_key` is tri-state: omitted keeps the stored key, "" clears it, any other value replaces it. `api_key_env` (name of an environment variable to read the key from instead of storing it) is likewise tri-state and mutually exclusive with `api_key` — setting one clears the other, submitting both fails validation. The provider\'s models are rebuilt from `models`: without `new_id`, a model already configured keeps its alias key and a new one gets `<provider>/<model>`; with `new_id`, every alias becomes `<new_id>/<model>`. For a model already configured, a `display_name` that differs from its stored name is saved as a user override, so provider model refreshes keep it; an omitted `display_name` clears both. Aliases no longer listed disappear from config.toml, other providers\' aliases are untouched, and a rebuild that would reuse another provider\'s alias key or give two models the same key fails validation. Beyond the `new_id` migration, the global default pointers are never modified. Answers 200 with `{provider}`. OAuth-managed providers are rejected: log out via /oauth/logout instead.',
+        'Replace a provider in one save (type + base_url + model list). `display_name` is tri-state: omitted keeps the stored name, "" clears it so clients show the key, any other value replaces it; clients rename a provider by changing this name. `new_id` is deprecated: it renames the provider key itself, and the providers key, its model aliases, default_provider, a default_model pointing at an old alias, and matching [secondary_model] entries all migrate; sessions and other references to the old aliases are not migrated. `api_key` is tri-state: omitted keeps the stored key, "" clears it, any other value replaces it. `api_key_env` (name of an environment variable to read the key from instead of storing it) is likewise tri-state and mutually exclusive with `api_key` — setting one clears the other, submitting both fails validation. The provider\'s models are rebuilt from `models`: without `new_id`, a model already configured keeps its alias key and a new one gets `<provider>/<model>`; with `new_id`, every alias becomes `<new_id>/<model>`. For a model already configured, a `display_name` that differs from its stored name is saved as a user override, so provider model refreshes keep it; an omitted `display_name` clears both. Aliases no longer listed disappear from config.toml (and from [secondary_model]), other providers\' aliases are untouched, and a rebuild that would reuse another provider\'s alias key or give two models the same key fails validation. Beyond the `new_id` migration, the global default pointers are never modified. Answers 200 with `{provider}`. OAuth-managed providers are rejected: log out via /oauth/logout instead.',
       tags: ['providers'],
       operationId: 'replaceProvider',
     },
@@ -490,6 +495,17 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
           if (renamedDefault !== undefined && nextModels[renamedDefault] !== undefined) {
             sections[DEFAULT_MODEL_SECTION] = renamedDefault;
           }
+        }
+        const reconciledSecondary = reconcileSecondaryModelCatalogChange(
+          config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
+          {
+            previous: { providers, models },
+            next: { providers: nextProviders, models: nextModels },
+            ...(renaming ? { renamedProvider: { from: provider_id, to: newId } } : {}),
+          },
+        );
+        if (reconciledSecondary.changed) {
+          sections[SECONDARY_MODEL_SECTION] = reconciledSecondary.value;
         }
         await config.replaceSections(sections);
 
@@ -647,7 +663,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         204: { description: 'Provider deleted.' },
       },
       description:
-        'Delete a provider and all of its model aliases (204, no body). The global default_provider/default_model pointers are left untouched — they are the user\'s settings, not this endpoint\'s to garbage-collect. OAuth-managed providers are rejected: log out via /oauth/logout instead.',
+        'Delete a provider and all of its model aliases (204, no body), pruning matching entries from [secondary_model] (and clearing the section if no candidates remain). The global default_provider/default_model pointers are left untouched — they are the user\'s settings, not this endpoint\'s to garbage-collect. OAuth-managed providers are rejected: log out via /oauth/logout instead.',
       tags: ['providers'],
       operationId: 'deleteProvider',
     },
@@ -681,13 +697,26 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         const models = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
         const restProviders = { ...providers };
         delete restProviders[provider_id];
-        await config.replace(PROVIDERS_SECTION, restProviders);
         const restModels = Object.fromEntries(
           Object.entries(models).filter(([, record]) => record.provider !== provider_id),
         );
+        const reconciledSecondary = reconcileSecondaryModelCatalogChange(
+          config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
+          {
+            previous: { providers, models },
+            next: { providers: restProviders, models: restModels },
+          },
+        );
+        const sections: Record<string, unknown> = {
+          [PROVIDERS_SECTION]: restProviders,
+        };
         if (Object.keys(restModels).length !== Object.keys(models).length) {
-          await config.replace(MODELS_SECTION, restModels);
+          sections[MODELS_SECTION] = restModels;
         }
+        if (reconciledSecondary.changed) {
+          sections[SECONDARY_MODEL_SECTION] = reconciledSecondary.value;
+        }
+        await config.replaceSections(sections);
         (reply as unknown as StatusReply).code(204).send();
       });
     },

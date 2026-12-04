@@ -64,7 +64,7 @@ import { IOAuthService } from '#/app/auth/auth';
 import { IAuthLegacyService } from '#/app/authLegacy/authLegacy';
 import { AuthLegacyService } from '#/app/authLegacy/authLegacyService';
 import { type ThinkingConfig } from '#/provider-catalog/model/thinking';
-import type { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 import {
   BASH_TASK_TIMEOUT_S_ENV,
   KEEP_ALIVE_ON_EXIT_ENV,
@@ -78,10 +78,13 @@ import {
 import { applyPrintModeConfigDefaults } from '#/agent/task/printDefaults';
 import {
   DEFAULT_SUBAGENT_TIMEOUT_MS,
+  reconcileSecondaryModelCatalogChange,
   resolveSubagentBinding,
   resolveSubagentModelPool,
   resolveSubagentTimeoutMs,
+  SECONDARY_MODEL_DEFAULT_EFFORT_REMOVED_MESSAGE,
   SECONDARY_MODEL_FORCE_REMOVED_MESSAGE,
+  SECONDARY_MODEL_LEGACY_MODEL_STRANDED_MESSAGE,
   SECONDARY_MODEL_SECTION,
   secondaryModelRemovedKeysMessage,
   SUBAGENT_SECTION,
@@ -2147,12 +2150,22 @@ describe('subagent config section', () => {
     return { config, disposables, storage };
   }
 
-  const EMPTY_CATALOG = {
-    get: (alias: string) => ({
-      id: alias,
-      spec: { provider: 'test', name: alias, capability: { thinking: true } },
-    }),
-  } as unknown as IProviderCatalogService;
+  function catalogOf(...aliases: string[]): IProviderCatalogService {
+    return {
+      aliases: () => aliases,
+      providerIds: () => [...new Set(aliases.map((alias) => alias.split('/')[0]!))],
+      lookup: (alias: string) =>
+        aliases.includes(alias)
+          ? { id: alias, spec: { provider: alias.split('/')[0]!, name: alias } }
+          : undefined,
+      get: (alias: string) => ({
+        id: alias,
+        spec: { provider: 'test', name: alias, capability: { thinking: true } },
+      }),
+    } as unknown as IProviderCatalogService;
+  }
+
+  const EMPTY_CATALOG = catalogOf();
 
   it('defaults to two hours and honours the env override', async () => {
     const env: Record<string, string> = {};
@@ -2225,7 +2238,7 @@ describe('subagent config section', () => {
     disposables.dispose();
   });
 
-  it('resolves the spawn binding: pool default, explicit alias, inherit without pool', async () => {
+  it('resolves the spawn binding: auto-bind single candidate, required alias with multiple candidates, inherit without pool', async () => {
     const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
 
     const noPool = await createConfig({});
@@ -2243,11 +2256,9 @@ describe('subagent config section', () => {
       {},
       '[secondary_model]\ndefault_model = "provider/fast"\n\n[secondary_model.models]\n"provider/fast" = "fast and cheap"\n"provider/smart" = "hard tasks"\n',
     );
-    expect(resolveSubagentBinding(pool.config, EMPTY_CATALOG, own)).toEqual({
-      model: 'provider/fast',
-      thinking: 'on',
-      modelSource: 'secondary_pool',
-    });
+    expect(() => resolveSubagentBinding(pool.config, EMPTY_CATALOG, own)).toThrow(
+      'The model parameter is required because multiple subagent models are configured. Available models: provider/fast, provider/smart.',
+    );
     expect(resolveSubagentBinding(pool.config, EMPTY_CATALOG, own, 'provider/smart')).toEqual({
       model: 'provider/smart',
       thinking: 'on',
@@ -2259,7 +2270,7 @@ describe('subagent config section', () => {
     pool.disposables.dispose();
   });
 
-  it('treats a pool-less default_model as an implicit single-entry pool', async () => {
+  it('treats a pool-less default_model as an implicit single-entry pool that binds automatically', async () => {
     const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
     const { config, disposables } = await createConfig(
       {},
@@ -2267,6 +2278,11 @@ describe('subagent config section', () => {
     );
 
     expect(resolveSubagentBinding(config, EMPTY_CATALOG, own)).toEqual({
+      model: 'provider/fast',
+      thinking: 'on',
+      modelSource: 'secondary_pool',
+    });
+    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/fast')).toEqual({
       model: 'provider/fast',
       thinking: 'on',
       modelSource: 'secondary_pool',
@@ -2285,20 +2301,18 @@ describe('subagent config section', () => {
     const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
     const { config, disposables } = await createConfig(
       {},
-      '[secondary_model]\nmodel = "provider/fast"\ndefault_effort = "low"\n',
+      '[secondary_model]\nmodel = "provider/fast"\n',
     );
 
     expect(config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
       model: 'provider/fast',
-      defaultEffort: 'low',
     });
-    expect(resolveSubagentModelPool(config)).toEqual({
-      defaultModel: 'provider/fast',
-      models: { 'provider/fast': '' },
+    expect(resolveSubagentModelPool(config, EMPTY_CATALOG)).toEqual({
+      models: { 'provider/fast': { description: '' } },
     });
-    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own)).toEqual({
+    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/fast')).toEqual({
       model: 'provider/fast',
-      thinking: 'low',
+      thinking: 'on',
       modelSource: 'secondary_pool',
     });
     expect(() => resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/smart')).toThrow(
@@ -2315,11 +2329,14 @@ describe('subagent config section', () => {
       '[secondary_model]\nmodel = "provider/slow"\ndefault_model = "provider/fast"\n',
     );
 
-    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own)).toEqual({
+    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/fast')).toEqual({
       model: 'provider/fast',
       thinking: 'on',
       modelSource: 'secondary_pool',
     });
+    expect(() => resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/slow')).toThrow(
+      'Invalid model "provider/slow". Available models: provider/fast.',
+    );
 
     disposables.dispose();
   });
@@ -2332,7 +2349,7 @@ describe('subagent config section', () => {
     );
 
     expect(() => resolveSubagentBinding(config, EMPTY_CATALOG, own)).toThrow(
-      '[secondary_model].default_model is required when [secondary_model.models] is configured',
+      SECONDARY_MODEL_LEGACY_MODEL_STRANDED_MESSAGE,
     );
 
     disposables.dispose();
@@ -2341,12 +2358,11 @@ describe('subagent config section', () => {
   it('ignores legacy recipe patch fields with a warning and keeps them on disk', async () => {
     const { config, disposables, storage } = await createConfig(
       {},
-      '[secondary_model]\nmodel = "provider/fast"\ndefault_effort = "low"\nmax_output_size = 8192\ncapabilities = ["image_in"]\n',
+      '[secondary_model]\nmodel = "provider/fast"\nmax_output_size = 8192\ncapabilities = ["image_in"]\n',
     );
 
     expect(config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
       model: 'provider/fast',
-      defaultEffort: 'low',
     });
     expect(config.diagnostics()).toContainEqual({
       domain: SECONDARY_MODEL_SECTION,
@@ -2355,25 +2371,36 @@ describe('subagent config section', () => {
     });
 
     await config.set(SECONDARY_MODEL_SECTION, { defaultModel: 'provider/fast' });
-    expect(config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)?.defaultEffort).toBe('low');
     const onDisk = new TextDecoder().decode(await storage.read('', 'config.toml'));
     expect(onDisk).toContain('max_output_size = 8192');
 
     disposables.dispose();
   });
 
-  it('binds [secondary_model].default_effort as the subagent thinking', async () => {
+  it('ignores the removed default_effort key with a warning and keeps it on disk', async () => {
     const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
-    const { config, disposables } = await createConfig(
+    const { config, storage, disposables } = await createConfig(
       {},
       '[secondary_model]\ndefault_model = "provider/fast"\ndefault_effort = "max"\n',
     );
 
-    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own)).toEqual({
+    expect(config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION)).toEqual({
+      defaultModel: 'provider/fast',
+    });
+    expect(config.diagnostics()).toContainEqual({
+      domain: SECONDARY_MODEL_SECTION,
+      severity: 'warning',
+      message: SECONDARY_MODEL_DEFAULT_EFFORT_REMOVED_MESSAGE,
+    });
+    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/fast')).toEqual({
       model: 'provider/fast',
-      thinking: 'max',
+      thinking: 'on',
       modelSource: 'secondary_pool',
     });
+
+    await config.set(SECONDARY_MODEL_SECTION, { defaultModel: 'provider/fast' });
+    const onDisk = new TextDecoder().decode(await storage.read('', 'config.toml'));
+    expect(onDisk).toContain('default_effort = "max"');
 
     disposables.dispose();
   });
@@ -2390,7 +2417,7 @@ describe('subagent config section', () => {
       severity: 'warning',
       message: SECONDARY_MODEL_FORCE_REMOVED_MESSAGE,
     });
-    expect(resolveSubagentBinding(lone.config, EMPTY_CATALOG, own)).toEqual({
+    expect(resolveSubagentBinding(lone.config, EMPTY_CATALOG, own, 'provider/fast')).toEqual({
       model: 'provider/fast',
       thinking: 'on',
       modelSource: 'secondary_pool',
@@ -2429,6 +2456,421 @@ describe('subagent config section', () => {
     );
 
     disposables.dispose();
+  });
+
+  it('binds per-entry effort and collapses object entries without effort on TOML write', async () => {
+    const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
+    const { config, storage, disposables } = await createConfig(
+      {},
+      '[secondary_model]\ndefault_model = "provider/fast"\nrule = "Cost first."\n\n[secondary_model.models]\n"provider/fast" = { description = "fast and cheap", effort = "low" }\n"provider/smart" = "hard tasks"\n',
+    );
+
+    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/fast')).toEqual({
+      model: 'provider/fast',
+      thinking: 'low',
+      modelSource: 'secondary_pool',
+    });
+    expect(resolveSubagentBinding(config, EMPTY_CATALOG, own, 'provider/smart')).toEqual({
+      model: 'provider/smart',
+      thinking: 'on',
+      modelSource: 'secondary_pool',
+    });
+
+    await config.replace(SECONDARY_MODEL_SECTION, {
+      defaultModel: 'provider/fast',
+      rule: 'Cost first.',
+      models: {
+        'provider/fast': { description: 'fast and cheap', effort: 'low' },
+        'provider/smart': { description: 'hard tasks' },
+      },
+    });
+    const rawToml = new TextDecoder().decode(await storage.read('', 'config.toml'));
+    expect(rawToml).toContain('"provider/smart" = "hard tasks"');
+    expect(rawToml).toContain('effort = "low"');
+
+    disposables.dispose();
+  });
+
+  it('keeps secondary_model candidate order across effort edits and reloads', async () => {
+    const { config, storage, disposables } = await createConfig(
+      {},
+      '[secondary_model]\nfollow_main = true\n\n[secondary_model.models]\n"provider/fast" = "fast and cheap"\n"provider/smart" = "hard tasks"\n"provider/mid" = "balanced"\n',
+    );
+    const readToml = async () => new TextDecoder().decode(await storage.read('', 'config.toml'));
+    const candidateOrder = () =>
+      Object.keys(resolveSubagentModelPool(config, EMPTY_CATALOG)?.models ?? {});
+
+    await config.set(SECONDARY_MODEL_SECTION, {
+      models: { 'provider/fast': { description: 'fast and cheap', effort: 'low' } },
+    });
+    expect(await readToml()).toContain(
+      '"provider/fast" = { description = "fast and cheap", effort = "low" }\n"provider/smart" = "hard tasks"\n"provider/mid" = "balanced"',
+    );
+    await config.reload();
+    expect(candidateOrder()).toEqual(['provider/fast', 'provider/smart', 'provider/mid']);
+
+    await config.set(SECONDARY_MODEL_SECTION, {
+      models: { 'provider/fast': { description: 'fast and cheap', effort: 'medium' } },
+    });
+    await config.reload();
+    expect(candidateOrder()).toEqual(['provider/fast', 'provider/smart', 'provider/mid']);
+
+    await config.set(SECONDARY_MODEL_SECTION, {
+      models: {
+        'provider/fast': 'fast and cheap',
+        'provider/smart': { description: 'hard tasks', effort: 'high' },
+      },
+    });
+    await config.reload();
+    expect(candidateOrder()).toEqual(['provider/fast', 'provider/smart', 'provider/mid']);
+
+    disposables.dispose();
+  });
+
+  it('resolves follow_main via inherit, folds only equal-effort same-alias entries, and keeps distinct efforts separate', async () => {
+    const own = { modelAlias: 'provider/main', thinkingLevel: 'medium' };
+    const following = await createConfig(
+      {},
+      '[secondary_model]\nfollow_main = true\n\n[secondary_model.models]\n"provider/fast" = "fast"\n',
+    );
+    const read = (config: Parameters<typeof resolveSubagentBinding>[0], requested?: string) =>
+      resolveSubagentBinding(config, EMPTY_CATALOG, own, requested);
+
+    expect(resolveSubagentModelPool(following.config, EMPTY_CATALOG)).toEqual({
+      followMain: true,
+      models: { 'provider/fast': { description: 'fast' } },
+    });
+    expect(read(following.config, 'inherit')).toEqual({
+      model: 'provider/main',
+      thinking: 'medium',
+      modelSource: 'inherited',
+    });
+    expect(read(following.config, 'provider/main')).toEqual({
+      model: 'provider/main',
+      thinking: 'medium',
+      modelSource: 'inherited',
+    });
+    expect(read(following.config, 'provider/fast')).toEqual({
+      model: 'provider/fast',
+      thinking: 'on',
+      modelSource: 'secondary_pool',
+    });
+    expect(() => read(following.config)).toThrow('Available models: inherit, provider/fast.');
+    following.disposables.dispose();
+
+    const sameEffortCaller = { modelAlias: 'provider/main', thinkingLevel: 'on' };
+    const foldedSingle = await createConfig(
+      {},
+      '[secondary_model]\nfollow_main = true\nproviders = ["provider"]\n',
+    );
+    const mainCatalog = catalogOf('provider/main');
+    expect(resolveSubagentBinding(foldedSingle.config, mainCatalog, sameEffortCaller)).toEqual({
+      model: 'provider/main',
+      thinking: 'on',
+      modelSource: 'inherited',
+    });
+    expect(
+      resolveSubagentBinding(foldedSingle.config, mainCatalog, sameEffortCaller, 'inherit'),
+    ).toEqual({
+      model: 'provider/main',
+      thinking: 'on',
+      modelSource: 'inherited',
+    });
+    expect(() => resolveSubagentBinding(foldedSingle.config, mainCatalog, own)).toThrow(
+      'Available models: inherit, provider/main.',
+    );
+    expect(resolveSubagentBinding(foldedSingle.config, mainCatalog, own, 'inherit')).toEqual({
+      model: 'provider/main',
+      thinking: 'medium',
+      modelSource: 'inherited',
+    });
+    expect(resolveSubagentBinding(foldedSingle.config, mainCatalog, own, 'provider/main')).toEqual({
+      model: 'provider/main',
+      thinking: 'on',
+      modelSource: 'secondary_pool',
+    });
+    foldedSingle.disposables.dispose();
+
+    const explicitConflict = await createConfig(
+      {},
+      '[secondary_model]\nfollow_main = true\n\n[secondary_model.models]\n"provider/main" = { effort = "low" }\n"provider/fast" = ""\n',
+    );
+    expect(resolveSubagentBinding(explicitConflict.config, EMPTY_CATALOG, own, 'inherit')).toEqual({
+      model: 'provider/main',
+      thinking: 'medium',
+      modelSource: 'inherited',
+    });
+    expect(
+      resolveSubagentBinding(explicitConflict.config, EMPTY_CATALOG, own, 'provider/main'),
+    ).toEqual({
+      model: 'provider/main',
+      thinking: 'low',
+      modelSource: 'secondary_pool',
+    });
+    explicitConflict.disposables.dispose();
+
+    const notFollowing = await createConfig({}, '[secondary_model.models]\n"provider/fast" = "fast"\n');
+    expect(() => read(notFollowing.config, 'provider/main')).toThrow(
+      'Invalid model "provider/main". Available models: provider/fast.',
+    );
+    expect(() => read(notFollowing.config, 'inherit')).toThrow(
+      'Invalid model "inherit". Available models: provider/fast.',
+    );
+    notFollowing.disposables.dispose();
+
+    const outside = await createConfig(
+      {},
+      '[secondary_model]\ndefault_model = "provider/smart"\n\n[secondary_model.models]\n"provider/fast" = "fast"\n',
+    );
+    expect(resolveSubagentModelPool(outside.config, EMPTY_CATALOG)).toEqual({
+      models: {
+        'provider/fast': { description: 'fast' },
+        'provider/smart': { description: '' },
+      },
+    });
+    outside.disposables.dispose();
+  });
+
+  it('merges secondary_model patches and deletes keys, entries, providers, or the section set to null', async () => {
+    const { config, storage, disposables } = await createConfig(
+      {},
+      '[secondary_model]\ndefault_model = "provider/fast"\nrule = "Cost first."\n\n[secondary_model.models]\n"provider/fast" = "fast"\n"provider/smart" = { description = "hard", effort = "high" }\n',
+    );
+    const readToml = async () => new TextDecoder().decode(await storage.read('', 'config.toml'));
+    const section = () => config.get<SecondaryModelConfig>(SECONDARY_MODEL_SECTION);
+
+    await config.set(SECONDARY_MODEL_SECTION, { followMain: true, providers: ['acme', 'acme'] });
+    expect(section()).toMatchObject({ followMain: true, providers: ['acme'], rule: 'Cost first.' });
+    expect(await readToml()).toContain('follow_main = true');
+    expect(await readToml()).toContain('providers = [ "acme" ]');
+
+    await config.set(SECONDARY_MODEL_SECTION, { providers: [] });
+    expect(section()?.providers).toBeUndefined();
+    await config.set(SECONDARY_MODEL_SECTION, { providers: ['acme'] });
+    await config.set(SECONDARY_MODEL_SECTION, { providers: null });
+    expect(section()?.providers).toBeUndefined();
+    expect(await readToml()).not.toContain('providers');
+
+    await config.set(SECONDARY_MODEL_SECTION, {
+      rule: null,
+      models: { 'provider/smart': null, 'provider/fast': { effort: 'low' } },
+    });
+    expect(section()).toEqual({
+      defaultModel: 'provider/fast',
+      followMain: true,
+      models: { 'provider/fast': { effort: 'low' } },
+    });
+
+    await config.set(SECONDARY_MODEL_SECTION, { models: { 'provider/fast': null } });
+    expect(section()).toEqual({ defaultModel: 'provider/fast', followMain: true });
+    expect(await readToml()).not.toContain('secondary_model.models');
+    expect(await readToml()).not.toContain('rule');
+
+    await config.set(SECONDARY_MODEL_SECTION, null);
+    expect(section()).toBeUndefined();
+    expect(await readToml()).not.toContain('secondary_model');
+
+    disposables.dispose();
+  });
+
+  it('expands secondary_model.providers from the catalog in catalog order, letting explicit entries win without moving them', async () => {
+    const own = { modelAlias: 'acme/main', thinkingLevel: 'medium' };
+    const { config, disposables } = await createConfig(
+      {},
+      '[secondary_model]\nfollow_main = true\nproviders = ["acme", "other"]\nrule = "Prefer fast."\n\n[secondary_model.models]\n"acme/smart" = { description = "hard", effort = "high" }\n"solo/extra" = "standalone"\n',
+    );
+    const catalog = catalogOf('acme/fast', 'other/plus', 'acme/smart');
+
+    expect(resolveSubagentModelPool(config, catalog)).toEqual({
+      followMain: true,
+      rule: 'Prefer fast.',
+      models: {
+        'solo/extra': { description: 'standalone' },
+        'acme/fast': { description: '' },
+        'other/plus': { description: '' },
+        'acme/smart': { description: 'hard', effort: 'high' },
+      },
+    });
+    expect(resolveSubagentBinding(config, catalog, own, 'acme/fast')).toMatchObject({
+      model: 'acme/fast',
+      thinking: 'on',
+      modelSource: 'secondary_pool',
+    });
+    expect(resolveSubagentBinding(config, catalog, own, 'acme/smart')).toMatchObject({
+      model: 'acme/smart',
+      thinking: 'high',
+    });
+    expect(() => resolveSubagentBinding(config, catalog, own, 'missing/nope')).toThrow(
+      'Available models: inherit, solo/extra, acme/fast, other/plus, acme/smart.',
+    );
+
+    disposables.dispose();
+  });
+
+  it('fails binding when providers expand to zero models without follow_main, and binds the caller when follow_main is set', async () => {
+    const own = { modelAlias: 'acme/main', thinkingLevel: 'medium' };
+    const empty = await createConfig({}, '[secondary_model]\nproviders = ["acme"]\n');
+    const catalog = catalogOf();
+
+    expect(resolveSubagentModelPool(empty.config, catalog)).toEqual({ models: {} });
+    expect(() => resolveSubagentBinding(empty.config, catalog, own)).toThrow(
+      '[secondary_model].providers (acme) currently expand to no models in [models], and follow_main is not enabled',
+    );
+    expect(() => resolveSubagentBinding(empty.config, catalog, own, 'acme/main')).toThrow(
+      '[secondary_model].providers (acme) currently expand to no models in [models], and follow_main is not enabled',
+    );
+    empty.disposables.dispose();
+
+    const following = await createConfig(
+      {},
+      '[secondary_model]\nfollow_main = true\nproviders = ["acme"]\n',
+    );
+    expect(resolveSubagentBinding(following.config, catalog, own)).toEqual({
+      model: 'acme/main',
+      thinking: 'medium',
+      modelSource: 'inherited',
+    });
+    following.disposables.dispose();
+  });
+
+  it('reconciles secondary_model on provider removal, rename, and model drop while keeping hand-written typos intact', () => {
+    const acmeModels = {
+      'acme/fast': { provider: 'acme', model: 'fast' },
+      'other/smart': { provider: 'other', model: 'smart' },
+    };
+    const nextModels = { 'other/smart': acmeModels['other/smart'] };
+
+    expect(
+      reconcileSecondaryModelCatalogChange(
+        {
+          followMain: true,
+          providers: ['acme', 'other'],
+          rule: 'Prefer fast',
+          models: {
+            'acme/fast': { description: 'quick', effort: 'low' },
+            'other/smart': 'deep',
+            'typo/missing': 'user typo',
+          },
+        },
+        {
+          previous: { providers: { acme: {}, other: {} }, models: acmeModels },
+          next: { providers: { other: {} }, models: nextModels },
+        },
+      ),
+    ).toEqual({
+      changed: true,
+      value: {
+        followMain: true,
+        providers: ['other'],
+        rule: 'Prefer fast',
+        models: { 'other/smart': 'deep', 'typo/missing': 'user typo' },
+      },
+    });
+
+    expect(
+      reconcileSecondaryModelCatalogChange(
+        { followMain: true, providers: ['acme'], rule: 'Prefer fast', models: { 'acme/fast': 'quick' } },
+        {
+          previous: { providers: { acme: {} }, models: acmeModels },
+          next: { providers: {}, models: nextModels },
+        },
+      ),
+    ).toEqual({ changed: true });
+
+    expect(
+      reconcileSecondaryModelCatalogChange(
+        {
+          defaultModel: 'old-id/m1',
+          providers: ['old-id'],
+          models: {
+            'old-id/m1': { description: 'renamed', effort: 'high' },
+            'old-id/dropped': 'removed',
+          },
+        },
+        {
+          previous: {
+            providers: { 'old-id': {} },
+            models: {
+              'old-id/m1': { provider: 'old-id', model: 'm1' },
+              'old-id/dropped': { provider: 'old-id', model: 'dropped' },
+            },
+          },
+          next: {
+            providers: { 'new-id': {} },
+            models: { 'new-id/m1': { provider: 'new-id', model: 'm1' } },
+          },
+          renamedProvider: { from: 'old-id', to: 'new-id' },
+        },
+      ),
+    ).toEqual({
+      changed: true,
+      value: {
+        defaultModel: 'new-id/m1',
+        providers: ['new-id'],
+        models: { 'new-id/m1': { description: 'renamed', effort: 'high' } },
+      },
+    });
+  });
+
+  it('migrates dropped secondary_model entries to their declared upgrade target', () => {
+    const previous = {
+      providers: { acme: {} },
+      models: {
+        'acme/legacy': {
+          provider: 'acme',
+          model: 'legacy',
+          upgrade: { model: 'acme/next', migration_markdown: 'Use next' },
+        },
+        'acme/next': { provider: 'acme', model: 'next' },
+        'acme/gone': {
+          provider: 'acme',
+          model: 'gone',
+          upgrade: { model: 'acme/also-gone', migration_markdown: 'Use also-gone' },
+        },
+      },
+    };
+    const next = {
+      providers: { acme: {} },
+      models: { 'acme/next': { provider: 'acme', model: 'next' } },
+    };
+
+    expect(
+      reconcileSecondaryModelCatalogChange(
+        {
+          defaultModel: 'acme/legacy',
+          rule: 'Prefer next',
+          models: {
+            'acme/legacy': { description: 'migrated', effort: 'high' },
+            'acme/gone': 'dropped',
+          },
+        },
+        { previous, next },
+      ),
+    ).toEqual({
+      changed: true,
+      value: {
+        defaultModel: 'acme/next',
+        rule: 'Prefer next',
+        models: { 'acme/next': { description: 'migrated', effort: 'high' } },
+      },
+    });
+
+    expect(
+      reconcileSecondaryModelCatalogChange(
+        {
+          models: {
+            'acme/legacy': { description: 'from legacy', effort: 'low' },
+            'acme/next': { description: 'explicit next', effort: 'high' },
+          },
+        },
+        { previous, next },
+      ),
+    ).toEqual({
+      changed: true,
+      value: {
+        models: { 'acme/next': { description: 'explicit next', effort: 'high' } },
+      },
+    });
   });
 
   it('rejects a stray model choice when no pool is configured', async () => {

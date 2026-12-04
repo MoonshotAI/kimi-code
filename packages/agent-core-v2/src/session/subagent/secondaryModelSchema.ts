@@ -1,0 +1,90 @@
+import { z } from 'zod';
+
+import { isPlainObject } from '#/app/config/configPure';
+
+export const SecondaryModelEntryObjectSchema = z.object({
+  description: z.string().optional(),
+  effort: z.string().optional(),
+});
+
+export type SecondaryModelEntryObject = z.infer<typeof SecondaryModelEntryObjectSchema>;
+
+export const SecondaryModelEntrySchema = z.union([
+  z.string(),
+  SecondaryModelEntryObjectSchema,
+]);
+
+export type SecondaryModelEntry = z.infer<typeof SecondaryModelEntrySchema>;
+
+export const SecondaryModelConfigSchema = z.object({
+  defaultModel: z.string().min(1).optional(),
+  models: z.record(z.string(), SecondaryModelEntrySchema).optional(),
+  model: z.string().min(1).optional(),
+  followMain: z.boolean().optional(),
+  providers: z.array(z.string().min(1)).optional(),
+  rule: z.string().optional(),
+});
+
+export type SecondaryModelConfig = z.infer<typeof SecondaryModelConfigSchema>;
+
+export const SecondaryModelConfigPatchSchema = z.object({
+  defaultModel: z.string().min(1).nullable().optional(),
+  models: z.record(z.string(), SecondaryModelEntrySchema.nullable()).nullable().optional(),
+  model: z.string().min(1).nullable().optional(),
+  followMain: z.boolean().nullable().optional(),
+  providers: z.array(z.string().min(1)).nullable().optional(),
+  rule: z.string().nullable().optional(),
+});
+
+export type SecondaryModelConfigPatch = z.infer<typeof SecondaryModelConfigPatchSchema>;
+
+export function serializeSecondaryModelEntry(entry: SecondaryModelEntry): SecondaryModelEntry {
+  if (typeof entry === 'string') return entry;
+  const description = entry.description ?? '';
+  const effort = entry.effort !== undefined && entry.effort.length > 0 ? entry.effort : undefined;
+  if (effort === undefined) return description;
+  return description.length > 0 ? { description, effort } : { effort };
+}
+
+function mergeSecondaryModelEntries(
+  base: unknown,
+  patch: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const out: Record<string, unknown> = isPlainObject(base) ? { ...base } : {};
+  for (const [alias, entry] of Object.entries(patch)) {
+    if (entry === null) {
+      delete out[alias];
+    } else if (entry !== undefined) {
+      out[alias] = entry;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export function mergeSecondaryModelPatch(
+  base: SecondaryModelConfig | undefined,
+  patch: unknown,
+): SecondaryModelConfig | undefined {
+  if (patch === null) return undefined;
+  if (!isPlainObject(patch)) return (patch ?? base) as SecondaryModelConfig | undefined;
+  const out: Record<string, unknown> = isPlainObject(base) ? { ...base } : {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue;
+    const next =
+      key === 'models' && isPlainObject(value)
+        ? mergeSecondaryModelEntries(out['models'], value)
+        : key === 'providers' && Array.isArray(value)
+          ? [...new Set(value)]
+          : value;
+    if (
+      next === null ||
+      next === undefined ||
+      (key === 'providers' && Array.isArray(next) && next.length === 0)
+    ) {
+      delete out[key];
+    } else {
+      out[key] = next;
+    }
+  }
+  return out as SecondaryModelConfig;
+}

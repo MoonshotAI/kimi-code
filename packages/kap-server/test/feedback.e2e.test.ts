@@ -1584,7 +1584,7 @@ default_model = "alternate"
 
   function delegate(background = false): ReplyStep {
     return agent(
-      { description: 'Review example', prompt: 'Review the example.', run_in_background: background },
+      { description: 'Review example', prompt: 'Review the example.', model: 'alternate', run_in_background: background },
       { id: 'delegate', text: 'I will consult a helper.' },
     );
   }

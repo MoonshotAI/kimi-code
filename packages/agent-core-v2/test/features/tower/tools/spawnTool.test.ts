@@ -560,8 +560,10 @@ describe('TowerSpawnTool', () => {
     async (kind) => {
       secondaryModel = {
         defaultModel: 'cheap/fast',
-        defaultEffort: 'low',
-        models: { 'cheap/fast': 'fast and cheap', 'smart/slow': 'careful and thorough' },
+        models: {
+          'cheap/fast': 'fast and cheap',
+          'smart/slow': { description: 'careful and thorough', effort: 'low' },
+        },
       };
       modelMeta['smart/slow'] = {
         spec: {
@@ -630,8 +632,8 @@ describe('TowerSpawnTool', () => {
     expect(activityLog).toMatch(/spawn .*model=cheap\/fast/);
   });
 
-  it('passes [secondary_model].default_effort to the spawned worker', async () => {
-    secondaryModel = { model: 'cheap/fast', defaultEffort: 'low' };
+  it('passes the pool entry effort to the spawned worker', async () => {
+    secondaryModel = { models: { 'cheap/fast': { effort: 'low' } } };
     modelMeta['cheap/fast'] = {
       spec: {
         provider: 'test',
@@ -641,7 +643,7 @@ describe('TowerSpawnTool', () => {
       },
     };
 
-    const result = await execute(WORKER_ARGS);
+    const result = await execute(argsFor('worker', 'cheap/fast'));
 
     expect(result.isError).toBeUndefined();
     expect(createAgent).toHaveBeenCalledWith({
@@ -661,7 +663,7 @@ describe('TowerSpawnTool', () => {
       },
     };
 
-    const result = await execute(WORKER_ARGS);
+    const result = await execute(argsFor('worker', 'cheap/fast'));
 
     expect(result.isError).toBeUndefined();
     expect(createAgent).toHaveBeenCalledWith({
@@ -682,7 +684,7 @@ describe('TowerSpawnTool', () => {
       },
     };
 
-    const result = await execute(WORKER_ARGS);
+    const result = await execute(argsFor('worker', 'cheap/fast'));
 
     expect(result.isError).toBeUndefined();
     expect(createAgent).toHaveBeenCalledWith({
@@ -757,6 +759,20 @@ describe('TowerSpawnTool', () => {
     });
   });
 
+  it('requires a worker to pass model when multiple pool candidates are configured, before any spawn side effect', async () => {
+    secondaryModel = {
+      models: { 'cheap/fast': 'fast and cheap', 'smart/slow': 'careful and thorough' },
+    };
+
+    const result = await execute(WORKER_ARGS);
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain(
+      'The model parameter is required because multiple subagent models are configured. Available models: cheap/fast, smart/slow.',
+    );
+    await expectNoWorkerSpawnSideEffects();
+  });
+
   it('rejects a catalog-resolvable alias outside the secondary pool before any spawn side effect', async () => {
     secondaryModel = {
       defaultModel: 'cheap/fast',
@@ -773,8 +789,8 @@ describe('TowerSpawnTool', () => {
     await expectNoWorkerSpawnSideEffects();
   });
 
-  it('rejects an unsupported [secondary_model].default_effort before any spawn side effect', async () => {
-    secondaryModel = { model: 'cheap/fast', defaultEffort: 'max' };
+  it('rejects an unsupported pool entry effort before any spawn side effect', async () => {
+    secondaryModel = { models: { 'cheap/fast': { effort: 'max' } } };
     modelMeta['cheap/fast'] = {
       spec: {
         provider: 'test',
@@ -788,7 +804,7 @@ describe('TowerSpawnTool', () => {
 
     expect(result.isError).toBe(true);
     expect(result.output).toContain(
-      '[secondary_model].default_effort "max" is not supported by model "cheap/fast". Supported efforts: low, high.',
+      '[secondary_model.models]."cheap/fast".effort "max" is not supported by model "cheap/fast". Supported efforts: low, high.',
     );
     await expectNoWorkerSpawnSideEffects();
   });

@@ -1,5 +1,5 @@
 import { chmodSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -198,6 +198,47 @@ describe('server-v2 /api/v1/config', () => {
     const after = await getConfig();
     expect(after.secondary_model).toBeUndefined();
     expect(after.default_model).toBe('provider/main');
+  });
+
+  it('POST { secondary_model } maps snake_case patches, preserves provider ids, drops default_effort, and deletes null keys', async () => {
+    await boot();
+    await patchConfig({
+      secondary_model: {
+        default_model: 'provider/fast_model',
+        default_effort: 'high',
+        follow_main: true,
+        providers: ['managed:kimi-code', 'my_provider'],
+        models: {
+          'provider/fast_model': { description: 'fast', effort: 'low' },
+          'provider/smart_model': 'smart',
+        },
+      },
+    });
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+    expect((await getConfig()).secondary_model).toEqual({
+      defaultModel: 'provider/fast_model',
+      followMain: true,
+      providers: ['managed:kimi-code', 'my_provider'],
+      models: {
+        'provider/fast_model': { description: 'fast', effort: 'low' },
+        'provider/smart_model': 'smart',
+      },
+    });
+
+    await patchConfig({
+      secondary_model: {
+        default_model: null,
+        follow_main: null,
+        providers: null,
+        models: { 'provider/smart_model': null },
+      },
+    });
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+    expect((await getConfig()).secondary_model).toEqual({
+      models: { 'provider/fast_model': { description: 'fast', effort: 'low' } },
+    });
+    const onDisk = await readFile(join(home as string, 'config.toml'), 'utf-8');
+    expect(onDisk).not.toContain('default_effort');
   });
 
   it('POST { providers } converts fields of a provider id colliding with a map-valued key', async () => {

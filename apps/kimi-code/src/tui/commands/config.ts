@@ -233,10 +233,23 @@ export async function handleModelCommand(host: SlashCommandHost, args: string): 
   await showModelPicker(host, alias);
 }
 
+const SECONDARY_MODEL_FOLLOW_ARGS = new Set(['follow', 'reset', 'clear', 'off']);
+
 export async function handleSecondaryModelCommand(host: SlashCommandHost, args: string): Promise<void> {
   const alias = args.trim();
+  const normalized = alias.toLowerCase();
   await refreshModelsForPicker(host);
   const models = pickerModelsForHost(host);
+  if (SECONDARY_MODEL_FOLLOW_ARGS.has(normalized) && models[alias] === undefined) {
+    try {
+      await host.harness.setConfig({ secondaryModel: null });
+    } catch (error) {
+      host.showError(`Failed to reset secondary model: ${formatErrorMessage(error)}`);
+      return;
+    }
+    host.showStatus('Subagents now follow the primary model.', 'success');
+    return;
+  }
   if (Object.keys(models).length === 0) {
     host.showNotice(
       'No models configured',
@@ -249,8 +262,24 @@ export async function handleSecondaryModelCommand(host: SlashCommandHost, args: 
     return;
   }
   const secondary = (await host.harness.getConfig()).secondaryModel;
-  const current = secondary?.defaultModel ?? secondary?.model ?? '';
-  showSecondaryModelPicker(host, models, current, alias.length > 0 ? alias : undefined);
+  const modelKeys = Object.keys(secondary?.models ?? {});
+  const hasListedModels = modelKeys.length > 0 || (secondary?.providers?.length ?? 0) > 0;
+  const replacesPool =
+    (secondary?.followMain === true && hasListedModels) ||
+    (secondary?.providers?.length ?? 0) > 0 ||
+    modelKeys.length > 1 ||
+    (secondary?.defaultModel !== undefined &&
+      secondary.models !== undefined &&
+      !Object.hasOwn(secondary.models, secondary.defaultModel));
+  const current = replacesPool
+    ? ''
+    : (secondary?.defaultModel ??
+      secondary?.model ??
+      (modelKeys.length === 1 ? modelKeys[0]! : ''));
+  const title = replacesPool
+    ? ' Select a subagent model (replaces current pool)'
+    : ' Select a secondary model (subagents)';
+  showSecondaryModelPicker(host, models, current, alias.length > 0 ? alias : undefined, title);
 }
 
 export async function handleEffortCommand(host: SlashCommandHost, args: string): Promise<void> {
@@ -693,6 +722,7 @@ function showSecondaryModelPicker(
   models: Record<string, ModelAlias>,
   currentValue: string,
   selectedValue?: string,
+  title = ' Select a secondary model (subagents)',
 ): void {
   host.mountEditorReplacement(
     new TabbedModelSelectorComponent({
@@ -702,7 +732,7 @@ function showSecondaryModelPicker(
       selectedValue,
       currentThinkingEffort: 'off',
       thinkingControl: false,
-      title: ' Select a secondary model (subagents)',
+      title,
       layout:
         host.state.dockContainer === undefined
           ? undefined
@@ -720,22 +750,40 @@ function showSecondaryModelPicker(
 
 async function performSecondaryModelSave(host: SlashCommandHost, alias: string): Promise<void> {
   const displayName = modelDisplayName(alias, host.state.appState.availableModels[alias]);
+  let replacedPool = false;
   try {
     const config = await host.harness.getConfig({ reload: true });
-    const existing = config.secondaryModel?.models;
-    const patch: { defaultModel: string; models?: Record<string, string> } = {
-      defaultModel: alias,
+    const secondary = config.secondaryModel;
+    const existing = secondary?.models ?? {};
+    const existingKeys = Object.keys(existing);
+    const models: Record<string, (typeof existing)[string] | null> = {
+      [alias]: existing[alias] ?? '',
     };
-    if (existing !== undefined) {
-      patch.models = { ...existing, [alias]: existing[alias] ?? '' };
+    for (const key of existingKeys) {
+      if (key !== alias) models[key] = null;
     }
-    await host.harness.setConfig({ secondaryModel: patch });
+    const hasListedModels = existingKeys.length > 0 || (secondary?.providers?.length ?? 0) > 0;
+    replacedPool =
+      (secondary?.followMain === true && hasListedModels) ||
+      (secondary?.providers?.length ?? 0) > 0 ||
+      existingKeys.length > 1 ||
+      (secondary?.defaultModel !== undefined && secondary.defaultModel !== alias);
+    await host.harness.setConfig({
+      secondaryModel: {
+        ...(secondary?.defaultModel !== undefined ? { defaultModel: null } : {}),
+        ...(secondary?.model !== undefined ? { model: null } : {}),
+        ...(secondary?.followMain !== undefined ? { followMain: null } : {}),
+        ...(secondary?.providers !== undefined ? { providers: null } : {}),
+        models,
+      },
+    });
   } catch (error) {
     host.showError(`Failed to save secondary model: ${formatErrorMessage(error)}`);
     return;
   }
+  const replacedNote = replacedPool ? ' Replaced the previous candidate pool.' : '';
   host.showStatus(
-    `Secondary model set to ${displayName}. Newly spawned subagents will use it by default.`,
+    `Subagents now run only on ${displayName}.${replacedNote} Run /secondary-model follow to reset.`,
     'success',
   );
 }

@@ -99,6 +99,7 @@ describe('OAuthService', () => {
   let services: Record<string, unknown> | undefined;
   let defaultModel: string | undefined;
   let thinking: { enabled?: boolean; effort?: string } | undefined;
+  let secondaryModel: Record<string, unknown> | undefined;
   let toolkit: FakeToolkit;
   let providerSet: ReturnType<typeof vi.fn<(name: string, config: ProviderConfig) => Promise<void>>>;
   let configSet: ReturnType<typeof vi.fn>;
@@ -124,6 +125,7 @@ describe('OAuthService', () => {
     services = undefined;
     defaultModel = undefined;
     thinking = undefined;
+    secondaryModel = undefined;
     configSet = vi.fn(async (domain: string, value: unknown) => {
       if (domain === 'defaultModel') {
         defaultModel = value as string | undefined;
@@ -154,6 +156,10 @@ describe('OAuthService', () => {
       }
       if (domain === 'thinking') {
         thinking = value as { enabled?: boolean; effort?: string } | undefined;
+        return;
+      }
+      if (domain === 'secondaryModel') {
+        secondaryModel = value as Record<string, unknown> | undefined;
         return;
       }
       throw new Error(`unexpected config replace: ${domain}`);
@@ -219,7 +225,7 @@ describe('OAuthService', () => {
   }
 
   function configBacking(): Record<string, unknown> {
-    return { providers, models, services, defaultModel, thinking };
+    return { providers, models, services, defaultModel, thinking, secondaryModel };
   }
 
   function stubManagedModelsFetch(): ReturnType<typeof vi.fn> {
@@ -860,6 +866,44 @@ describe('OAuthService', () => {
     });
     expect(configReplace).toHaveBeenCalledWith('defaultModel', undefined);
     expect(configReplace).toHaveBeenCalledWith('thinking', undefined);
+  });
+
+  it('logout prunes managed provider entries from secondaryModel and clears the section when empty', async () => {
+    models = {
+      'kimi-code/kimi-k2': { provider: OAUTH_PROVIDER, model: 'kimi-k2', maxContextSize: 131072 },
+      'custom-default': { provider: NON_OAUTH_PROVIDER, model: 'gpt-4o', maxContextSize: 8192 },
+    };
+    secondaryModel = {
+      followMain: true,
+      providers: [OAUTH_PROVIDER],
+      models: { 'kimi-code/kimi-k2': 'fast', 'custom-default': 'fallback' },
+    };
+    const svc = createService();
+
+    await svc.logout(OAUTH_PROVIDER);
+    expect(secondaryModel).toEqual({
+      followMain: true,
+      models: { 'custom-default': 'fallback' },
+    });
+
+    providers = {
+      [OAUTH_PROVIDER]: {
+        type: 'kimi',
+        baseUrl: 'https://api.example.com',
+        oauth: { storage: 'file', key: 'oauth/kimi-code' },
+      },
+    };
+    models = {
+      'kimi-code/kimi-k2': { provider: OAUTH_PROVIDER, model: 'kimi-k2', maxContextSize: 131072 },
+    };
+    secondaryModel = {
+      followMain: true,
+      providers: [OAUTH_PROVIDER],
+      rule: 'Prefer fast',
+      models: { 'kimi-code/kimi-k2': 'fast' },
+    };
+    await svc.logout(OAUTH_PROVIDER);
+    expect(secondaryModel).toBeUndefined();
   });
 
   it('logout removes managed web services while preserving unrelated services', async () => {

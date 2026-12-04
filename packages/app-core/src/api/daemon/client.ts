@@ -10,6 +10,7 @@ import type {
   AddProviderModelInput,
   AppCatalogProvider,
   AppConfig,
+  AppConfigPatch,
   AppUiPreferences,
   EditableTextFile,
   AppHost,
@@ -1969,7 +1970,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return toAppConfig(data);
   }
 
-  async setConfig(patch: Partial<AppConfig>): Promise<AppConfig> {
+  async setConfig(patch: AppConfigPatch): Promise<AppConfig> {
     const wirePatch: Record<string, unknown> = {};
     const keyMap: Partial<Record<keyof AppConfig, string>> = {
       providers: 'providers',

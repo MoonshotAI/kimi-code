@@ -147,6 +147,7 @@ export { default as HostsPanel } from './settings/HostsPanel.vue';
 export { default as WorktreesPanel } from './settings/WorktreesPanel.vue';
 export { default as WorktreeManageDialogHost } from './worktree/ManageDialogHost.vue';
 export { default as SecondaryModelPicker } from './settings/SecondaryModelPicker.vue';
+export { default as SecondaryModelSettings } from './settings/SecondaryModelSettings.vue';
 
 export * from './chatTurnRendering';
 export * from './chat/tool-calls/toolArgs';

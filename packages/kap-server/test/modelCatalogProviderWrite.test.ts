@@ -450,28 +450,17 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
     });
   });
 
-  it('leaves the secondary_model pool untouched when a provider is deleted', async () => {
-    await boot(POOL_TOML);
+  it('prunes deleted providers, pool entries, and dangling default_model from secondary_model, clearing it when empty', async () => {
+    await boot(
+      POOL_DANGLING_DEFAULT_TOML.replace('[secondary_model]', '[secondary_model]\nproviders = ["openai"]'),
+    );
     const { status } = await deleteJson<unknown>('/api/v1/providers/openai');
     expect(status).toBe(204);
+    expect((await readConfigToml())['secondary_model']).toEqual({ models: { k2: 'fast' } });
 
-    const onDisk = await readConfigToml();
-    expect(onDisk['secondary_model']).toEqual({
-      default_model: 'k2',
-      models: { k2: 'fast', gpt4o: 'smart' },
-    });
-  });
-
-  it('keeps the secondary_model section even when its default dangles after deletion', async () => {
-    await boot(POOL_DANGLING_DEFAULT_TOML);
-    const { status } = await deleteJson<unknown>('/api/v1/providers/openai');
-    expect(status).toBe(204);
-
-    const onDisk = await readConfigToml();
-    expect(onDisk['secondary_model']).toEqual({
-      default_model: 'gpt4o',
-      models: { k2: 'fast', gpt4o: 'smart' },
-    });
+    const delKimi = await deleteJson<unknown>('/api/v1/providers/kimi');
+    expect(delKimi.status).toBe(204);
+    expect((await readConfigToml())['secondary_model']).toBeUndefined();
   });
 
   it('round-trips a created provider: delete removes every trace from config.toml', async () => {
@@ -990,8 +979,20 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
     expect(onDisk['default_model']).toBe('gpt4o');
   });
 
-  it('leaves secondary_model pool entries alone on provider rename', async () => {
-    await boot(POOL_TOML);
+  it('migrates secondary_model providers and pool entries on provider rename', async () => {
+    await boot(
+      [
+        DEFAULTED_TOML,
+        '[secondary_model]',
+        'default_model = "gpt4o"',
+        'providers = ["openai"]',
+        '',
+        '[secondary_model.models]',
+        'k2 = "fast"',
+        'gpt4o = { description = "smart", effort = "high" }',
+        '',
+      ].join('\n'),
+    );
     const { status } = await putJson<unknown>('/api/v1/providers/openai', {
       type: 'openai',
       new_id: 'my-openai',
@@ -1001,33 +1002,21 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
 
     const onDisk = await readConfigToml();
     expect(onDisk['secondary_model']).toEqual({
-      default_model: 'k2',
-      models: { k2: 'fast', gpt4o: 'smart' },
+      default_model: 'my-openai/gpt-4o',
+      providers: ['my-openai'],
+      models: {
+        k2: 'fast',
+        'my-openai/gpt-4o': { description: 'smart', effort: 'high' },
+      },
     });
   });
 
-  it('leaves secondary_model pool entries alone on provider edit', async () => {
-    await boot(POOL_TOML);
-    const { status } = await putJson<unknown>('/api/v1/providers/openai', REPLACE_BODY);
-    expect(status).toBe(200);
-
-    const onDisk = await readConfigToml();
-    expect(onDisk['secondary_model']).toEqual({
-      default_model: 'k2',
-      models: { k2: 'fast', gpt4o: 'smart' },
-    });
-  });
-
-  it('keeps the secondary_model section even when a provider edit orphans its default', async () => {
+  it('prunes dropped secondary_model entries and dangling default_model on provider edit', async () => {
     await boot(POOL_DANGLING_DEFAULT_TOML);
     const { status } = await putJson<unknown>('/api/v1/providers/openai', REPLACE_BODY);
     expect(status).toBe(200);
 
-    const onDisk = await readConfigToml();
-    expect(onDisk['secondary_model']).toEqual({
-      default_model: 'gpt4o',
-      models: { k2: 'fast', gpt4o: 'smart' },
-    });
+    expect((await readConfigToml())['secondary_model']).toEqual({ models: { k2: 'fast' } });
   });
 
   it('rejects a rename to an existing provider id with 40921', async () => {

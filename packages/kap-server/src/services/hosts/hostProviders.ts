@@ -6,6 +6,11 @@ import {
   PROVIDERS_SECTION,
   ProvidersSectionSchema,
 } from '@moonshot-ai/agent-core-v2/app/kosongConfig/configSection';
+import {
+  reconcileSecondaryModelCatalogChange,
+  SECONDARY_MODEL_SECTION,
+  type SecondaryModelConfig,
+} from '@moonshot-ai/agent-core-v2/session/subagent/configSection';
 import { z } from 'zod';
 
 import { okEnvelope } from '../../envelope';
@@ -80,8 +85,23 @@ function importSharedProviders(core: Scope, incoming: SharedProviders): Promise<
       .map(([alias]) => alias);
     const kept = Object.fromEntries(Object.entries(models).filter(([alias]) => !staleAliases.includes(alias)));
     const incomingAliases = Object.keys(incoming.models);
-    if (copied.length > 0) await config.replace(PROVIDERS_SECTION, { ...providers, ...incoming.providers });
-    if (incomingAliases.length + staleAliases.length > 0) await config.replace(MODELS_SECTION, { ...kept, ...incoming.models });
+    const nextProviders = copied.length > 0 ? { ...providers, ...incoming.providers } : providers;
+    const nextModels =
+      incomingAliases.length + staleAliases.length > 0 ? { ...kept, ...incoming.models } : models;
+    if (copied.length > 0) await config.replace(PROVIDERS_SECTION, nextProviders);
+    if (incomingAliases.length + staleAliases.length > 0) await config.replace(MODELS_SECTION, nextModels);
+    if (staleAliases.length > 0) {
+      const reconciledSecondary = reconcileSecondaryModelCatalogChange(
+        config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
+        {
+          previous: { providers, models },
+          next: { providers: nextProviders, models: nextModels },
+        },
+      );
+      if (reconciledSecondary.changed) {
+        await config.replace(SECONDARY_MODEL_SECTION, reconciledSecondary.value);
+      }
+    }
     const currentDefault = config.inspect<string>(DEFAULT_MODEL_SECTION).userValue;
     const firstAlias = incomingAliases[0];
     const defaultMissing = currentDefault === undefined || currentDefault.trim() === '' || staleAliases.includes(currentDefault);

@@ -17,7 +17,7 @@ Some commands are only available in the idle state. Executing these commands whi
 | `/provider` | — | Open the interactive provider manager to view, add, and remove configured providers. See [Platforms & Models — `/provider` and provider management](../configuration/providers.md#provider-—-interactive-provider-management) | Yes |
 | `/provider refresh [providerId]` | — | Re-fetch model lists from providers at runtime: without an argument, refresh every provider; with one, refresh only that provider. Added and removed models are reported per provider | Yes |
 | `/model` | — | Switch the LLM model used in the current session | Yes |
-| `/secondary-model` | `/subagent-model` | Pick the default model for subagents (writes `[secondary_model] default_model`; see the [subagent model pool](../configuration/config-files.md#subagent-model-pool)) | Yes |
+| `/secondary-model [follow\|<alias>]` | `/subagent-model` | Make subagents use one model: open the selector when run without arguments or with an alias, where the picked model replaces the current candidates, or `follow` to clear the section and follow the primary model; mixed selection, provider-wide selection, per-model descriptions, and selection rules are managed in Desktop / Web settings or `config.toml` (see the [subagent model pool](../configuration/config-files.md#subagent-model-pool)) | Yes |
 | `/settings` | `/config` | Open the settings panel inside the TUI | Yes |
 | `/lab` | `/experiments`, `/experimental` | Open the Lab feature panel | No |
 | `/permission` | — | Select a permission mode | Yes |

@@ -32,6 +32,11 @@ import {
   THINKING_SECTION,
 } from './configSection';
 import {
+  reconcileSecondaryModelCatalogChange,
+  SECONDARY_MODEL_SECTION,
+  type SecondaryModelConfig,
+} from '#/session/subagent/configSection';
+import {
   IProviderDiscoveryService,
   ModelCatalogChanged,
   type RefreshProviderModelsOptions,
@@ -223,18 +228,38 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
       this.config.inspect<Record<string, ProviderConfig>>(PROVIDERS_SECTION).userValue ?? {};
     const userModels =
       this.config.inspect<Record<string, ModelRecord>>(MODELS_SECTION).userValue ?? {};
+    const nextProviders =
+      patch.providers !== undefined
+        ? {
+            ...exclusion.providers,
+            ...patch.providers,
+          }
+        : userProviders;
+    const nextModels =
+      patch.models !== undefined
+        ? {
+            ...exclusion.models,
+            ...(patch.models as Record<string, ModelRecord>),
+          }
+        : userModels;
     const sections: Record<string, unknown> = {};
     if (patch.providers !== undefined) {
-      sections[PROVIDERS_SECTION] = {
-        ...exclusion.providers,
-        ...patch.providers,
-      };
+      sections[PROVIDERS_SECTION] = nextProviders;
     }
     if (patch.models !== undefined) {
-      sections[MODELS_SECTION] = {
-        ...exclusion.models,
-        ...(patch.models as Record<string, ModelRecord>),
-      };
+      sections[MODELS_SECTION] = nextModels;
+    }
+    if (patch.providers !== undefined || patch.models !== undefined) {
+      const reconciledSecondary = reconcileSecondaryModelCatalogChange(
+        this.config.inspect<SecondaryModelConfig>(SECONDARY_MODEL_SECTION).userValue,
+        {
+          previous: { providers: userProviders, models: userModels },
+          next: { providers: nextProviders, models: nextModels },
+        },
+      );
+      if (reconciledSecondary.changed) {
+        sections[SECONDARY_MODEL_SECTION] = reconciledSecondary.value;
+      }
     }
     const restoreDefault = exclusion.defaultModel !== undefined;
     if ('defaultModel' in patch) {
@@ -247,14 +272,8 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
     }
     await this.config.replaceSections(sections);
     return {
-      providers:
-        patch.providers !== undefined
-          ? ({ ...exclusion.providers, ...patch.providers } as ManagedKimiConfigShape['providers'])
-          : (userProviders as ManagedKimiConfigShape['providers']),
-      models:
-        patch.models !== undefined
-          ? ({ ...exclusion.models, ...patch.models } as ManagedKimiConfigShape['models'])
-          : (userModels as ManagedKimiConfigShape['models']),
+      providers: nextProviders as ManagedKimiConfigShape['providers'],
+      models: nextModels as ManagedKimiConfigShape['models'],
       defaultModel:
         'defaultModel' in patch
           ? restoreDefault

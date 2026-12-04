@@ -72,6 +72,7 @@ import type { Event2 } from '#/app/event/event2';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
 import { IWebSearchProviderService } from '#/app/auth/webSearch/webSearch';
+import { MODELS_SECTION } from '#/app/kosongConfig/configSection';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { normalizeAgentProfile, type AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
@@ -190,34 +191,53 @@ function noopDisposable() {
   return { dispose: () => {} };
 }
 
-function modelCatalogResolving(...aliases: readonly string[]): IProviderCatalogService {
+function modelCatalogWithThinking(
+  specs: Readonly<
+    Record<
+      string,
+      {
+        readonly capabilities?: Model['spec']['capability'];
+        readonly supportEfforts?: readonly string[];
+      }
+    >
+  >,
+): IProviderCatalogService {
+  const buildModel = (alias: string): Model => {
+    const entry = specs[alias];
+    if (entry === undefined) {
+      throw new Error2(
+        ErrorCodes.CONFIG_INVALID,
+        `Model "${alias}" is not configured in config.toml.`,
+        { details: { model: alias } },
+      );
+    }
+    return {
+      id: alias,
+      protocol: 'openai',
+      spec: {
+        provider: 'test',
+        name: alias,
+        capability: entry.capabilities,
+        ...(entry.supportEfforts !== undefined
+          ? { thinking: { supportEfforts: [...entry.supportEfforts] } }
+          : {}),
+      },
+      endpoint: {},
+    } as Model;
+  };
   return {
     _serviceBrand: undefined,
-    get: (alias: string) => {
-      if (!aliases.includes(alias)) {
-        throw new Error2(
-          ErrorCodes.CONFIG_INVALID,
-          `Model "${alias}" is not configured in config.toml.`,
-          { details: { model: alias } },
-        );
-      }
-      return {
-        id: alias,
-        protocol: 'openai',
-        spec: { provider: 'test', name: alias },
-        endpoint: {},
-      } as Model;
-    },
+    get: buildModel,
     getRequester: (alias: string) => ({
-      model: {
-        id: alias,
-        spec: { provider: 'test', name: alias },
-        endpoint: {},
-      } as Model,
+      model: buildModel(alias),
       request: async function* () {},
     }),
     notifyConfigChanged: () => {},
   } as unknown as IProviderCatalogService;
+}
+
+function modelCatalogResolving(...aliases: readonly string[]): IProviderCatalogService {
+  return modelCatalogWithThinking(Object.fromEntries(aliases.map((alias) => [alias, {}])));
 }
 
 interface AgentLifecycleStubOptions {
@@ -898,6 +918,38 @@ describe('Agent tool description', () => {
     expect(description).toContain('ReadMediaFile');
   });
 
+  it('lists ReadMediaFile when follow_main offers a vision-capable caller model', async () => {
+    ctx = createTestAgent({
+      initialConfig: {
+        secondaryModel: {
+          followMain: true,
+          models: { 'provider/plain': 'text-only model' },
+        },
+        models: {
+          'provider/plain': {
+            provider: 'test-provider',
+            model: 'plain-model',
+            maxContextSize: 262_144,
+            capabilities: [],
+          },
+        },
+      },
+    });
+    ctx.configure({
+      modelCapabilities: {
+        image_in: true,
+        video_in: false,
+        audio_in: false,
+        thinking: false,
+        tool_use: true,
+        maxContextSize: 0,
+      },
+    });
+    await ctx.get(IEventDispatcher).flush();
+
+    expect(agentDescription()).toContain('ReadMediaFile');
+  });
+
   it('omits ReadMediaFile when the tool policy disables it even with a vision-capable pool model', () => {
     ctx = createTestAgent({
       initialConfig: {
@@ -1374,32 +1426,43 @@ describe('subagent models reminder', () => {
     expect(subagentModelReminders()).toEqual([]);
   });
 
-  it('announces a pool added mid-session and dedups unchanged turns', async () => {
+  it('stays silent with a single-candidate pool and announces once multiple candidates exist', async () => {
     ctx = createTestAgent(
-      modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast')),
-      { initialConfig: { models: POOL_MODEL_ENTRIES } },
+      modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast', 'provider/smart')),
+      {
+        initialConfig: {
+          secondaryModel: { models: { 'provider/fast': 'fast and cheap' } },
+          models: POOL_MODEL_ENTRIES,
+        },
+      },
     );
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
 
     await runTurn('turn 1');
+    expect(subagentModelReminders()).toEqual([]);
+
     await (ctx.get(IConfigService) as StubConfigService).replace(SECONDARY_MODEL_SECTION, {
-      defaultModel: 'provider/fast',
-      models: { 'provider/fast': 'fast and cheap' },
+      models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
     });
     await runTurn('turn 2');
     await runTurn('turn 3');
     expect(subagentModelReminders()).toEqual([
-      '<system-reminder>\nAvailable subagent models (pass via model):\n- provider/fast [default]: fast and cheap\n</system-reminder>',
+      [
+        '<system-reminder>',
+        'Available subagent models (pass one via model for every new subagent):',
+        '- provider/fast: fast and cheap',
+        '- provider/smart: hard tasks',
+        '</system-reminder>',
+      ].join('\n'),
     ]);
   });
 
-  it('renders the pool with default first and descriptions, and updates live when secondary_model changes without mutating tool definitions', async () => {
+  it('renders the pool in config order, marks the caller model, and updates live when secondary_model changes without mutating tool definitions', async () => {
     ctx = createTestAgent(
       modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast', 'provider/smart')),
       {
         initialConfig: {
           secondaryModel: {
-            defaultModel: 'provider/smart',
             models: {
               'provider/fast': 'fast and cheap',
               'mock-model': 'the main model, great at hard things',
@@ -1417,18 +1480,18 @@ describe('subagent models reminder', () => {
     expect(subagentModelReminders()).toEqual([
       [
         '<system-reminder>',
-        'Available subagent models (pass via model):',
-        '- provider/smart [default]',
+        'Available subagent models (pass one via model for every new subagent):',
         '- provider/fast: fast and cheap',
-        '- mock-model: the main model, great at hard things',
+        '- mock-model (your current model): the main model, great at hard things',
+        '- provider/smart',
         '</system-reminder>',
       ].join('\n'),
     ]);
 
     await (ctx.get(IConfigService) as StubConfigService).replace(SECONDARY_MODEL_SECTION, {
-      defaultModel: 'provider/fast',
       models: {
         'provider/fast': 'updated fast description',
+        'provider/smart': 'updated smart description',
       },
     });
     await runTurn('turn 2');
@@ -1439,8 +1502,9 @@ describe('subagent models reminder', () => {
         '<system-reminder>',
         'The available subagent models changed; the list below replaces any earlier subagent model list.',
         '',
-        'Available subagent models (pass via model):',
-        '- provider/fast [default]: updated fast description',
+        'Available subagent models (pass one via model for every new subagent):',
+        '- provider/fast: updated fast description',
+        '- provider/smart: updated smart description',
         '</system-reminder>',
       ].join('\n'),
     );
@@ -1464,7 +1528,6 @@ describe('subagent models reminder', () => {
     ctx = createTestAgent({
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
         },
         models: POOL_MODEL_ENTRIES,
@@ -1474,6 +1537,117 @@ describe('subagent models reminder', () => {
 
     await runTurn('explore turn');
     expect(subagentModelReminders()).toEqual([]);
+  });
+
+  it('renders follow_main, providers, effort markers, and rule across catalog and main-model changes, withdrawing at one candidate', async () => {
+    ctx = createTestAgent(
+      modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast', 'provider/smart')),
+      {
+        initialConfig: {
+          secondaryModel: {
+            followMain: true,
+            providers: ['test-provider'],
+            rule: 'Use fast for search, smart for hard bugs.',
+            models: {
+              'mock-model': 'deep reasoning',
+              'provider/fast': { description: 'fast and cheap', effort: 'low' },
+            },
+          },
+          models: { 'provider/fast': POOL_MODEL_ENTRIES['provider/fast'] },
+        },
+      },
+    );
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+
+    await runTurn('turn 1');
+    expect(subagentModelReminders()).toEqual([
+      [
+        '<system-reminder>',
+        'Available subagent models (pass one via model for every new subagent):',
+        '- mock-model (your current model): deep reasoning (inherits your thinking effort)',
+        '- provider/fast [effort: low]: fast and cheap',
+        '',
+        'Selection rule:',
+        'Use fast for search, smart for hard bugs.',
+        '</system-reminder>',
+      ].join('\n'),
+    ]);
+
+    const config = ctx.get(IConfigService) as StubConfigService;
+    const mainRecord = ctx.get(IProviderCatalogService).getModelRecord('mock-model')!;
+    await config.replace(MODELS_SECTION, { 'mock-model': mainRecord, ...POOL_MODEL_ENTRIES });
+    await runTurn('turn 2');
+    expect(subagentModelReminders()[1]).toContain(
+      'The available subagent models changed; the list below replaces any earlier subagent model list.',
+    );
+    expect(subagentModelReminders()[1]).toContain('- provider/smart\n');
+
+    await ctx.get(IAgentLoopService).setModel('provider/smart');
+    await runTurn('turn 3');
+    expect(subagentModelReminders()[2]).toContain(
+      '- provider/smart (your current model): inherits your model and thinking effort',
+    );
+
+    await config.replace(SECONDARY_MODEL_SECTION, {
+      followMain: true,
+      models: {
+        'provider/smart': { description: 'deep', effort: 'high' },
+        'provider/fast': 'fast and cheap',
+      },
+    });
+    await runTurn('turn 4');
+    expect(subagentModelReminders()[3]).toContain(
+      '- inherit (your current model: provider/smart) [effort: off]: inherits your model and thinking effort\n- provider/smart [effort: high]: deep\n- provider/fast: fast and cheap',
+    );
+
+    await config.replace(SECONDARY_MODEL_SECTION, {
+      followMain: true,
+      models: {
+        'provider/smart': { description: 'deep', effort: 'off' },
+        'provider/fast': 'fast and cheap',
+      },
+    });
+    await runTurn('turn 5');
+    expect(subagentModelReminders()[4]).toContain(
+      '- provider/smart (your current model) [effort: off]: deep',
+    );
+    expect(subagentModelReminders()[4]).not.toContain('- inherit');
+
+    await ctx.get(IAgentLoopService).setModel('mock-model');
+    await runTurn('turn 6');
+    expect(subagentModelReminders()[5]).toContain(
+      '- inherit (your current model: mock-model): inherits your model and thinking effort',
+    );
+
+    await config.replace(SECONDARY_MODEL_SECTION, { models: { 'provider/fast': '' } });
+    await runTurn('turn 7');
+    await runTurn('turn 8');
+    expect(subagentModelReminders()).toHaveLength(7);
+    expect(subagentModelReminders()[6]).toBe(
+      '<system-reminder>\nThe subagent model list was withdrawn: only one subagent model is configured now, and subagents bind it automatically. Omit the model parameter.\n</system-reminder>',
+    );
+  });
+
+  it('announces spawn failure when a multi-candidate pool is replaced by providers with no models', async () => {
+    ctx = createTestAgent(modelProviderServices(modelCatalogResolving('mock-model')), {
+      initialConfig: {
+        secondaryModel: {
+          models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
+        },
+        models: POOL_MODEL_ENTRIES,
+      },
+    });
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+
+    await runTurn('turn 1');
+    expect(subagentModelReminders()).toHaveLength(1);
+
+    const config = ctx.get(IConfigService) as StubConfigService;
+    await config.replace(SECONDARY_MODEL_SECTION, { providers: ['empty-provider'] });
+    await runTurn('turn 2');
+    expect(subagentModelReminders()[1]).toBe(
+      '<system-reminder>\nThe subagent model list was withdrawn: no subagent models are currently available from [secondary_model]. Spawning subagents will fail until a candidate model is added or follow_main is enabled.\n</system-reminder>',
+    );
   });
 });
 
@@ -2073,35 +2247,126 @@ describe('Agent tool execution contract', () => {
     });
   });
 
-  it('spawns the subagent on the pool default model when the tool call omits model', async () => {
+  it('auto-binds a single pool candidate when model is omitted and rejects omitting model when multiple candidates exist', async () => {
+    const singleLifecycle = createAgentLifecycleStub({ createAgentIds: ['agent-child'] });
+    const singleContext = createAgentToolContext(singleLifecycle, {
+      initialConfig: {
+        secondaryModel: {
+          models: { 'provider/fast': 'fast and cheap' },
+        },
+      },
+    });
+    const singleResult = await executeAgentTool(singleContext, {
+      prompt: 'Investigate',
+      description: 'Find cause',
+    });
+    expect(singleResult.isError).toBeFalsy();
+    expect(singleLifecycle.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        binding: expect.objectContaining({ model: 'provider/fast', thinking: 'off' }),
+      }),
+    );
+    await singleContext.dispose();
+
     const lifecycle = createAgentLifecycleStub({ createAgentIds: ['agent-child'] });
     const context = createAgentToolContext(lifecycle, {
       initialConfig: {
         secondaryModel: {
-          defaultModel: 'provider/fast',
           models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
         },
       },
     });
 
-    await executeAgentTool(context, {
+    const result = await executeAgentTool(context, {
       prompt: 'Investigate',
       description: 'Find cause',
     });
 
-    expect(lifecycle.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        binding: expect.objectContaining({
-          model: 'provider/fast',
-          thinking: 'off',
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain(
+      'The model parameter is required because multiple subagent models are configured. Available models: provider/fast, provider/smart.',
+    );
+    expect(lifecycle.create).not.toHaveBeenCalled();
+  });
+
+  it('keeps follow_main via inherit orthogonal to a same-alias pool entry with a different effort', async () => {
+    const lifecycle = createAgentLifecycleStub({
+      createAgentIds: ['agent-inherit', 'agent-pool-default', 'agent-inherit-2', 'agent-pool-low'],
+    });
+    const context = createAgentToolContext(
+      lifecycle,
+      modelProviderServices(
+        modelCatalogWithThinking({
+          'mock-model': { capabilities: { thinking: true }, supportEfforts: ['low', 'high'] },
+          'provider/fast': {},
         }),
+      ),
+      {
+        initialConfig: {
+          secondaryModel: {
+            followMain: true,
+            models: { 'mock-model': 'the main model', 'provider/fast': 'fast and cheap' },
+          },
+        },
+      },
+    );
+    context.get(IAgentLoopService).update({ thinkingLevel: 'low' });
+
+    await executeAgentTool(context, {
+      prompt: 'Investigate',
+      description: 'Find cause',
+      model: 'inherit',
+    });
+    expect(lifecycle.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        binding: expect.objectContaining({ model: 'mock-model', thinking: 'low' }),
       }),
     );
     expect(lifecycle.publishedEvents).toContainEqual(
       expect.objectContaining({
         type: 'subagent.spawned',
-        subagentId: 'agent-child',
-        model: 'provider/fast',
+        subagentId: 'agent-inherit',
+        model: 'mock-model',
+      }),
+    );
+
+    await executeAgentTool(context, {
+      prompt: 'Investigate',
+      description: 'Find cause',
+      model: 'mock-model',
+    });
+    expect(lifecycle.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        binding: expect.objectContaining({ model: 'mock-model', thinking: 'high' }),
+      }),
+    );
+
+    const config = context.get(IConfigService) as StubConfigService;
+    await config.replace(SECONDARY_MODEL_SECTION, {
+      followMain: true,
+      models: { 'mock-model': { effort: 'low' }, 'provider/fast': 'fast and cheap' },
+    });
+    context.get(IAgentLoopService).update({ thinkingLevel: 'high' });
+
+    await executeAgentTool(context, {
+      prompt: 'Investigate',
+      description: 'Find cause',
+      model: 'inherit',
+    });
+    expect(lifecycle.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        binding: expect.objectContaining({ model: 'mock-model', thinking: 'high' }),
+      }),
+    );
+
+    await executeAgentTool(context, {
+      prompt: 'Investigate',
+      description: 'Find cause',
+      model: 'mock-model',
+    });
+    expect(lifecycle.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        binding: expect.objectContaining({ model: 'mock-model', thinking: 'low' }),
       }),
     );
   });
@@ -2140,6 +2405,7 @@ describe('Agent tool execution contract', () => {
         },
       },
     });
+    context.get(IAgentLoopService).update({ thinkingLevel: 'high' });
 
     await executeAgentTool(context, {
       prompt: 'Investigate',
@@ -2258,6 +2524,7 @@ describe('Agent tool execution contract', () => {
     const result = await executeAgentTool(context, {
       prompt: 'Investigate',
       description: 'Find cause',
+      model: 'primary',
     });
 
     expect(result.isError).toBeFalsy();
@@ -2289,6 +2556,7 @@ describe('Agent tool execution contract', () => {
     const result = await executeAgentTool(context, {
       prompt: 'Investigate',
       description: 'Find cause',
+      model: 'provider/bad',
     });
 
     expect(result.isError).toBe(true);
@@ -2309,6 +2577,7 @@ describe('Agent tool execution contract', () => {
     const result = await executeAgentTool(context, {
       prompt: 'Investigate',
       description: 'Find cause',
+      model: 'provider/fast',
     });
 
     expect(result.isError).toBe(true);
@@ -3976,7 +4245,7 @@ describe('AgentSwarm tool execution contract', () => {
     expect(result.isError).toBeUndefined();
   });
 
-  it('threads the pool default model into spawn task plans', async () => {
+  it('threads the chosen pool model into spawn task plans', async () => {
     const runSwarm = vi.fn(
       async (
         args: SessionSwarmRunArgs,
@@ -4016,6 +4285,7 @@ describe('AgentSwarm tool execution contract', () => {
         prompt_template: 'Review {{item}}',
         items: ['src/a.ts', 'src/b.ts'],
         subagent_type: 'explore',
+        model: 'provider/smart',
       },
       signal,
     });
@@ -4025,11 +4295,11 @@ describe('AgentSwarm tool execution contract', () => {
         tasks: [
           expect.objectContaining({
             kind: 'spawn',
-            plan: { profileName: 'explore', model: 'provider/fast', modelSource: 'secondary_pool', thinking: 'off' },
+            plan: { profileName: 'explore', model: 'provider/smart', modelSource: 'secondary_pool', thinking: 'off' },
           }),
           expect.objectContaining({
             kind: 'spawn',
-            plan: { profileName: 'explore', model: 'provider/fast', modelSource: 'secondary_pool', thinking: 'off' },
+            plan: { profileName: 'explore', model: 'provider/smart', modelSource: 'secondary_pool', thinking: 'off' },
           }),
         ],
       }),

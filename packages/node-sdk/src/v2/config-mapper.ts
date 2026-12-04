@@ -13,6 +13,11 @@
  * passthrough document, v2's materialized section defaults) are pinned in
  * the parity test's `KNOWN_DIFFS`, not papered over here.
  */
+import {
+  reconcileSecondaryModelCatalogChange,
+  type SecondaryModelConfig,
+} from '@moonshot-ai/agent-core-v2/session/subagent/configSection';
+
 import type { ConfigDiagnostics, KimiConfig } from '#/types';
 
 /**
@@ -92,26 +97,22 @@ export interface ProviderRemovalPlan {
   readonly models: Record<string, unknown>;
   readonly clearDefaultModel: boolean;
   readonly clearDefaultProvider: boolean;
+  readonly updateSecondaryModel: boolean;
+  readonly secondaryModel?: SecondaryModelConfig;
 }
 
 /**
- * Compute the v1 cascade for removing a provider: drop the provider entry,
- * drop every model whose `provider` points at it, and clear the default
- * pointers when they dangle. The v2 engine's own `providerService.delete`
- * only clears the default-provider pointer, so the SDK replays the full v1
- * cascade through the config facade. Inputs are the USER-layer values
- * (`inspect().userValue`), matching v1's disk-config write base.
- *
- * The `[secondary_model]` section is deliberately left untouched: it is the
- * user's own configuration, and an entry whose model no longer resolves
- * fails pool validation on the next session create with a message naming
- * the offending alias — a loud error beats a silent rewrite.
+ * Compute the cascade for removing a provider: drop the provider entry,
+ * drop every model whose `provider` points at it, clear the default
+ * pointers when they dangle, and prune removed provider/model references
+ * from `[secondary_model]` (clearing the section when no candidates remain).
  */
 export function planProviderRemoval(input: {
   readonly providers: Record<string, unknown> | undefined;
   readonly models: Record<string, Record<string, unknown>> | undefined;
   readonly defaultModel: string | undefined;
   readonly defaultProvider: string | undefined;
+  readonly secondaryModel?: SecondaryModelConfig;
   readonly providerId: string;
 }): ProviderRemovalPlan {
   const providers = { ...input.providers };
@@ -127,10 +128,20 @@ export function planProviderRemoval(input: {
     models[key] = model;
   }
 
+  const reconciledSecondary = reconcileSecondaryModelCatalogChange(input.secondaryModel, {
+    previous: { providers: input.providers, models: input.models },
+    next: { providers, models },
+    removedProviders: [input.providerId],
+  });
+
   return {
     providers,
     models,
     clearDefaultModel: removedDefault,
     clearDefaultProvider: input.defaultProvider === input.providerId,
+    updateSecondaryModel: reconciledSecondary.changed,
+    ...(reconciledSecondary.value !== undefined
+      ? { secondaryModel: reconciledSecondary.value }
+      : {}),
   };
 }
