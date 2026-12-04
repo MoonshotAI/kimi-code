@@ -424,13 +424,13 @@ describe('worktree session move & KV prefix cache', () => {
       await sessionA.prompt('Hello from A.');
       await turn1;
 
+      await writeFile(globalAgentsMd, 'Global instructions v2 changed right before move.\n');
       const sessionB = await harnessB.resumeSession({ id: sessionA.id });
       let workDirDuringStaleHandler: string | undefined;
       sessionB.setStaleReloadHandler(async () => {
         workDirDuringStaleHandler = sessionB.workDir;
       });
 
-      await writeFile(globalAgentsMd, 'Global instructions v2 changed right before move.\n');
       const wt = await harnessA.createWorktree({ cwd: repo, name: 'wt-stale-sync' });
       await sessionA.moveSession(wt.cwd);
       await sessionA.close();
