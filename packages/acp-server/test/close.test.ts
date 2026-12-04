@@ -345,14 +345,15 @@ describe("acp-server session/close", () => {
       })) as any);
       await c.disconnect();
       await c.server.conn.closed;
-      await new Promise((r) => setTimeout(r, 50));
+      await vi.waitFor(() => {
+        expect(logSpy).toHaveBeenCalledWith(
+          "acp: automatic session teardown failed on connection close",
+          expect.objectContaining({
+            error: expect.stringContaining("forced teardown failure"),
+          }),
+        );
+      });
       expect(unhandled).toBeUndefined();
-      expect(logSpy).toHaveBeenCalledWith(
-        "acp: automatic session teardown failed on connection close",
-        expect.objectContaining({
-          error: expect.stringContaining("forced teardown failure"),
-        }),
-      );
     } finally {
       await client?.server.close().catch(() => {});
       client = undefined;
