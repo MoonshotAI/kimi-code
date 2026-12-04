@@ -372,6 +372,70 @@ void test('release plan verification passes a GitHub token for tag lookups', () 
   assert.equal(verify.env.GH_TOKEN, '${{ github.token }}');
 });
 
+void test('VS Code publish supports manual dispatch only for commits on a release branch', () => {
+  const workflow = parse(readFileSync(fileURLToPath(new URL('../.github/workflows/vscode-publish.yml', import.meta.url)), 'utf8'));
+  assert.equal(workflow.on.workflow_dispatch.inputs.sha.required, false);
+  assert.equal(workflow.on.workflow_dispatch.inputs.sha.default, '');
+  assert.equal(workflow.jobs.publish.if, "github.repository_owner == 'MoonshotAI'");
+  const [branchCheck, checkout] = workflow.jobs.publish.steps;
+  assert.equal(branchCheck.id, 'branch');
+  assert.equal(checkout.uses, 'actions/checkout@v6');
+  for (const ref of ['refs/heads/main', 'refs/tags/v1.0.0', 'refs/pull/1/merge']) {
+    const result = spawnSync('bash', ['-c', branchCheck.run], {
+      env: { ...process.env, RELEASE_REF: ref },
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 1, ref);
+    assert.match(result.stderr, /requires a release\/\* branch/);
+  }
+  assert.equal(spawnSync('bash', ['-c', branchCheck.run], { env: { ...process.env, RELEASE_REF: 'refs/heads/release/test' } }).status, 0);
+  const resolve = workflow.jobs.publish.steps.find((step) => step.id === 'commit');
+  assert.ok(resolve);
+  assert.equal(resolve.if, "github.event_name == 'workflow_dispatch'");
+
+  const dir = mkdtempSync(join(tmpdir(), 'vscode-dispatch-'));
+  dirs.push(dir);
+  const repo = join(dir, 'repo');
+  mkdirSync(repo);
+  const git = (...args) => {
+    const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const commit = (message) => {
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '--quiet', '-m', message);
+    return git('rev-parse', 'HEAD');
+  };
+  git('init', '--quiet', '--bare', join(dir, 'origin.git'));
+  git('init', '--quiet', '-b', 'release/test');
+  git('remote', 'add', 'origin', join(dir, 'origin.git'));
+  const first = commit('first');
+  const second = commit('second');
+  git('push', '--quiet', 'origin', 'release/test');
+  git('switch', '--quiet', '-c', 'feat/unmerged');
+  const unmerged = commit('unmerged');
+
+  const runResolve = (checkout, env) => {
+    git('checkout', '--quiet', '--detach', checkout);
+    const output = join(dir, 'output');
+    writeFileSync(output, '');
+    const result = spawnSync('bash', ['-c', resolve.run], {
+      cwd: repo,
+      env: { ...process.env, GITHUB_OUTPUT: output, REQUESTED_SHA: '', EVENT_SHA: second, RELEASE_BRANCH: 'release/test', ...env },
+      encoding: 'utf8',
+    });
+    return { status: result.status, output: readFileSync(output, 'utf8'), stderr: result.stderr };
+  };
+
+  assert.deepEqual(runResolve(second, {}), { status: 0, output: `sha=${second}\n`, stderr: '' });
+  assert.deepEqual(runResolve(first, { REQUESTED_SHA: first }), { status: 0, output: `sha=${first}\n`, stderr: '' });
+  assert.match(runResolve(first, { REQUESTED_SHA: first.slice(0, 8) }).stderr, /full commit SHA/);
+  const offBranch = runResolve(unmerged, { REQUESTED_SHA: unmerged });
+  assert.equal(offBranch.status, 1);
+  assert.match(offBranch.stderr, /is not on release branch release\/test/);
+  assert.match(runResolve(second, { RELEASE_BRANCH: 'main' }).stderr, /requires a release\/\* branch/);
+});
+
 void test('VS Code publish gate checks marketplaces even when the version bump landed in an earlier release commit', () => {
   const workflow = parse(readFileSync(fileURLToPath(new URL('../.github/workflows/vscode-publish.yml', import.meta.url)), 'utf8'));
   const gate = workflow.jobs.publish.steps.find((step) => step.id === 'gate');
