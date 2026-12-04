@@ -240,6 +240,86 @@ describe('SessionCronSection', () => {
     }
   });
 
+  it('refreshes cached recurring jobs already past the stale boundary when reopened', async () => {
+    vi.useFakeTimers();
+    try {
+      const base = Date.parse('2026-12-01T01:00:00.000Z');
+      const createdAt = new Date(base).toISOString();
+      vi.setSystemTime(base + 7 * 24 * 60 * 60 * 1000 + 60_000);
+      cronStore().applyCronFrame('s1', [makeJob({ createdAt })]);
+      listCronJobs.mockImplementation(async () => [makeJob({ createdAt, stale: true })]);
+
+      mountSection('s1');
+      await flush();
+      expect(listCronJobs).toHaveBeenCalledExactlyOnceWith('s1');
+      expect(document.querySelector('.sicron-meta')?.textContent).toBe('最后一次投递');
+
+      await vi.advanceTimersByTimeAsync(120_000);
+      await flush();
+      expect(listCronJobs).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('retries a failed stale-boundary refresh until it succeeds', async () => {
+    vi.useFakeTimers();
+    try {
+      const base = Date.parse('2026-12-01T01:00:00.000Z');
+      vi.setSystemTime(base);
+      const createdAt = new Date(base).toISOString();
+      listCronJobs.mockImplementation(async () => [makeJob({ createdAt, stale: false })]);
+      mountSection('s1');
+      await flush();
+      expect(listCronJobs).toHaveBeenCalledTimes(1);
+
+      listCronJobs.mockRejectedValueOnce(new Error('network down'));
+      await vi.advanceTimersByTimeAsync(7 * 24 * 60 * 60 * 1000 + 1);
+      await flush();
+      expect(listCronJobs).toHaveBeenCalledTimes(2);
+      expect(document.querySelector('.sicron-meta')).toBeNull();
+
+      await vi.advanceTimersByTimeAsync(29_999);
+      await flush();
+      expect(listCronJobs).toHaveBeenCalledTimes(2);
+
+      listCronJobs.mockImplementation(async () => [makeJob({ createdAt, stale: true })]);
+      await vi.advanceTimersByTimeAsync(1);
+      await flush();
+      expect(listCronJobs).toHaveBeenCalledTimes(3);
+      expect(document.querySelector('.sicron-meta')?.textContent).toBe('最后一次投递');
+
+      await vi.advanceTimersByTimeAsync(120_000);
+      await flush();
+      expect(listCronJobs).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops retrying an overdue refresh after switching to another session', async () => {
+    vi.useFakeTimers();
+    try {
+      const base = Date.parse('2026-12-01T01:00:00.000Z');
+      vi.setSystemTime(base + 7 * 24 * 60 * 60 * 1000 + 1000);
+      const createdAt = new Date(base).toISOString();
+      cronStore().applyCronFrame('s1', [makeJob({ createdAt })]);
+      cronStore().applyCronFrame('s2', [makeJob({ id: '01J00000000000000000000002', stale: true })]);
+      listCronJobs.mockRejectedValueOnce(new Error('offline'));
+      const sid = mountSection('s1');
+      await flush();
+      expect(listCronJobs).toHaveBeenCalledExactlyOnceWith('s1');
+
+      sid.value = 's2';
+      await flush();
+      await vi.advanceTimersByTimeAsync(120_000);
+      await flush();
+      expect(listCronJobs).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('renders English copy', async () => {
     cronStore().applyCronFrame('s1', [makeJob({ recurring: false })]);
     mountSection('s1', 'en');

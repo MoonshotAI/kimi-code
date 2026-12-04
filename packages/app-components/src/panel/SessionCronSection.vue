@@ -11,6 +11,7 @@ import { cronStore } from '@moonshot-ai/app-client/stores';
 import { Icon, IconButton, Tooltip } from '@moonshot-ai/app-ui';
 
 const STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+const STALE_RETRY_MS = 30 * 1000;
 
 const props = defineProps<{
   sessionId: string;
@@ -27,13 +28,41 @@ const sectionRef = ref<HTMLElement | null>(null);
 const actionError = ref<string | null>(null);
 const confirmingDeleteId = ref<string | null>(null);
 let staleTimer: ReturnType<typeof setTimeout> | undefined;
+let unmounted = false;
+
+function clearStaleTimer(): void {
+  if (staleTimer !== undefined) clearTimeout(staleTimer);
+  staleTimer = undefined;
+}
+
+function isOverdueRecurring(job: AppCronJob, now: number): boolean {
+  if (!job.recurring || job.stale) return false;
+  const createdAt = Date.parse(job.createdAt);
+  return Number.isFinite(createdAt) && createdAt + STALE_AFTER_MS <= now;
+}
+
+async function refreshOverdue(id: string): Promise<void> {
+  await store.loadCronJobs(id);
+  if (unmounted || props.sessionId !== id || store.errorOf(id) === null) return;
+  clearStaleTimer();
+  staleTimer = setTimeout(() => {
+    staleTimer = undefined;
+    if (!unmounted && props.sessionId === id) void refreshOverdue(id);
+  }, STALE_RETRY_MS);
+}
 
 watch(
   () => props.sessionId,
   (id) => {
+    clearStaleTimer();
     confirmingDeleteId.value = null;
     actionError.value = null;
-    if (id !== '' && store.jobsBySession[id] === undefined) void store.loadCronJobs(id);
+    if (id === '') return;
+    if (store.jobsBySession[id] === undefined) {
+      void store.loadCronJobs(id);
+    } else if (store.jobsOf(id).some((job) => isOverdueRecurring(job, Date.now()))) {
+      void refreshOverdue(id);
+    }
   },
   { immediate: true },
 );
@@ -41,8 +70,7 @@ watch(
 watch(
   [() => props.sessionId, jobs],
   () => {
-    if (staleTimer !== undefined) clearTimeout(staleTimer);
-    staleTimer = undefined;
+    clearStaleTimer();
     const id = props.sessionId;
     if (id === '') return;
     const now = Date.now();
@@ -59,7 +87,7 @@ watch(
     staleTimer = setTimeout(
       () => {
         staleTimer = undefined;
-        if (props.sessionId === id) void store.loadCronJobs(id);
+        if (!unmounted && props.sessionId === id) void refreshOverdue(id);
       },
       Math.min(earliest + 1, 2_147_483_647),
     );
@@ -68,7 +96,8 @@ watch(
 );
 
 onBeforeUnmount(() => {
-  if (staleTimer !== undefined) clearTimeout(staleTimer);
+  unmounted = true;
+  clearStaleTimer();
 });
 
 function isBusy(jobId: string): boolean {
