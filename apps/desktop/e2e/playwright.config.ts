@@ -13,7 +13,6 @@ const approvalsStateSpecs = [
   'agents-goal.spec.ts',
   'lifecycle-connection.spec.ts',
 ];
-const turnEngineGateSpecs = ['lifecycle-model-errors.spec.ts'];
 const turnsTranscriptSpecs = [
   ...specsWithPrefix('transcript-', 'turn-'),
   'bash-background.spec.ts',
@@ -25,7 +24,6 @@ const turnsTranscriptSpecs = [
 
 const tieredSpecs = [
   ...approvalsStateSpecs,
-  ...turnEngineGateSpecs,
   ...turnsTranscriptSpecs,
 ];
 const missingSpecs = tieredSpecs.filter(spec => !specFiles.includes(spec));
@@ -48,7 +46,6 @@ export default defineConfig({
     : [['list']],
   projects: [
     { name: 'approvals-state', testMatch: approvalsStateSpecs },
-    { name: 'gate-turn-engine', testMatch: turnEngineGateSpecs, retries: 1 },
     { name: 'turns-transcript', testMatch: turnsTranscriptSpecs },
     { name: 'app-shell', testDir: '..', testMatch: journeySpecs, testIgnore: tieredSpecs.map(file => `**/desktop/e2e/${file}`) },
   ],
