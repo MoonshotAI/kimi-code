@@ -669,7 +669,7 @@ export class WorktreeInventory {
         branch: worktree.branch,
         origin: worktree.managed ? 'product' : 'external',
         workspace,
-        exists: exists === true,
+        exists: exists ?? !worktree.missing,
       });
     }
     return {

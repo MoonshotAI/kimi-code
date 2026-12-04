@@ -2982,7 +2982,7 @@ describe('server-v2 worktree inventory', () => {
     expect(calls()).toBe(1);
   });
 
-  it('does not cache a one-off worktree stat error as an absent row within the TTL', async () => {
+  it('keeps a warmed worktree visible on a one-off stat error without caching the incomplete snapshot', async () => {
     const root = await createRepo('transient-wt-stat');
     const worktree = join(fixture.scratch, 'transient-wt-stat-row');
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'transient-wt-stat-row', worktree);
@@ -3006,6 +3006,8 @@ describe('server-v2 worktree inventory', () => {
     await eventually(async () => {
       expect((await listedAt(worktree))?.size_status).toBe('ready');
     });
+    const warmedBytes = (await listedAt(worktree))!.size_bytes;
+    expect(warmedBytes).toBeGreaterThan(0);
 
     let failOnce = true;
     fsStatHook.beforeStat = (path) => {
@@ -3019,8 +3021,16 @@ describe('server-v2 worktree inventory', () => {
     });
 
     offset = 347_500;
-    expect(await mine()).toEqual([]);
+    expect(await mine()).toEqual([
+      expect.objectContaining({
+        path: worktree,
+        workspace_id: workspace.data.id,
+        size_status: 'ready',
+        size_bytes: warmedBytes,
+      }),
+    ]);
     expect(failOnce).toBe(false);
+    expect(calls()).toBe(1);
 
     offset = 347_800;
     expect((await mine()).map((item) => [item.path, item.workspace_id])).toEqual([[worktree, workspace.data.id]]);
@@ -3176,5 +3186,62 @@ describe('server-v2 worktree inventory', () => {
 
     offset = 358_000;
     expect((await mine()).map((item) => [item.path, item.branch])).toEqual([[worktreeB, 'expired-source-b']]);
+  });
+
+  it('keeps an externally listed worktree visible on a first-visit stat error until the probe recovers', async () => {
+    const root = await createRepo('transient-first-stat');
+    const worktree = join(fixture.scratch, 'transient-first-stat-wt');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'transient-first-stat-wt', worktree);
+    const workspace = await post<{ id: string }>('/workspaces', { root });
+    expect(workspace.code).toBe(0);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 360_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const calls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+    const mine = async () => (await listWorktrees()).items.filter((item) => item.repo_root === root);
+
+    let failOnce = true;
+    fsStatHook.beforeStat = (path) => {
+      if (failOnce && resolve(path) === worktree) {
+        failOnce = false;
+        throw Object.assign(new Error('transient worktree stat failure'), { code: 'EIO' });
+      }
+    };
+    onTestFinished(() => {
+      fsStatHook.beforeStat = undefined;
+    });
+
+    const first = await mine();
+    expect(first).toEqual([
+      expect.objectContaining({
+        path: worktree,
+        workspace_id: workspace.data.id,
+        origin: 'external',
+      }),
+    ]);
+    expect(['pending', 'measuring', 'ready']).toContain(first[0]!.size_status);
+    expect(failOnce).toBe(false);
+    expect(calls()).toBe(1);
+
+    offset = 362_500;
+    await eventually(async () => {
+      const recovered = await mine();
+      expect(recovered).toEqual([
+        expect.objectContaining({
+          path: worktree,
+          workspace_id: workspace.data.id,
+          size_status: 'ready',
+        }),
+      ]);
+      expect(recovered[0]!.size_bytes).toBeGreaterThan(0);
+    });
+    expect(calls()).toBe(1);
   });
 });
