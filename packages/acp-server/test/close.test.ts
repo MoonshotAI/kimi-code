@@ -334,24 +334,15 @@ describe("acp-server session/close", () => {
     const logSpy = vi.spyOn(log, "error").mockImplementation(() => {});
     try {
       const c = await boot();
-      const s = (await c.send("session/new", {
+      await c.send("session/new", {
         cwd: homeDir,
         mcpServers: [],
-      })) as {
-        sessionId: string;
-      };
-      vi.spyOn(c.server.klient, "session").mockImplementation(((
-        sessionId: string,
-      ) => {
-        const original =
-          (c.server.klient.session as any).getMockImplementation?.() ===
-          undefined;
-        return {
-          close: vi
-            .fn()
-            .mockRejectedValueOnce(new Error("forced teardown failure")),
-        };
-      }) as any);
+      });
+      vi.spyOn(c.server.klient, "session").mockImplementation((() => ({
+        close: vi
+          .fn()
+          .mockRejectedValueOnce(new Error("forced teardown failure")),
+      })) as any);
       await c.disconnect();
       await c.server.conn.closed;
       await new Promise((r) => setTimeout(r, 50));
