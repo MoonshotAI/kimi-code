@@ -1044,6 +1044,9 @@ describe('`kimi web` option threading', () => {
     expect(() => parseAllowedHostArgs(['[2001:db8::1]:65536'])).toThrow(
       /port must be between 0 and 65535/,
     );
+    expect(() => parseAllowedHostArgs(['fe80::1%eth0'])).toThrow(
+      /scoped IPv6 addresses with a zone ID/,
+    );
     await expect(
       handleWebCommand(
         { allowedHost: ['dev.example.com:65536'], open: false },
@@ -1051,6 +1054,14 @@ describe('`kimi web` option threading', () => {
       ),
     ).rejects.toThrow(
       /Invalid allowed host "dev\.example\.com:65536": port must be between 0 and 65535/,
+    );
+    await expect(
+      handleWebCommand(
+        { allowedHost: ['fe80::1%eth0'], open: false },
+        { startServerForeground, openUrl: vi.fn(), stdout, stderr },
+      ),
+    ).rejects.toThrow(
+      /Invalid allowed host "fe80::1%eth0": scoped IPv6 addresses with a zone ID/,
     );
     await expect(
       handleWebCommand(

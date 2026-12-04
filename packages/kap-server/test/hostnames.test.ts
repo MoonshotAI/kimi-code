@@ -62,11 +62,26 @@ describe('assertValidAllowedHost', () => {
       '2001:db8::10',
       '0.0.0.0',
       '[::]:443',
-      'fe80::1%eth0',
       'dev_box.example.internal',
       'xn--bcher-kva.example',
     ]) {
       expect(() => assertValidAllowedHost(entry)).not.toThrow();
+    }
+  });
+
+  it('rejects scoped IPv6 zone IDs that browser URLs cannot emit', () => {
+    for (const entry of [
+      'fe80::1%eth0',
+      '[fe80::1%eth0]',
+      '[fe80::1%eth0]:8080',
+      'fe80::1%25eth0',
+    ]) {
+      expect(() => assertValidAllowedHost(entry)).toThrow(
+        /scoped IPv6 addresses with a zone ID/,
+      );
+      expect(() => createHostCheck({ extra: [entry] })).toThrow(
+        /scoped IPv6 addresses with a zone ID/,
+      );
     }
   });
 

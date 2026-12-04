@@ -111,6 +111,11 @@ export function assertValidAllowedHost(rawEntry: string): void {
   if (name === '') {
     throw new Error(`Invalid allowed host "${rawEntry}": hostname is empty.`);
   }
+  if (net.isIP(name) === 6 && name.includes('%')) {
+    throw new Error(
+      `Invalid allowed host "${rawEntry}": scoped IPv6 addresses with a zone ID are not supported in browser URLs.`,
+    );
+  }
   if (net.isIP(name) === 0) {
     if (name.split('.').some((label) => label.length === 0)) {
       throw new Error(`Invalid allowed host "${rawEntry}": hostname labels must not be empty.`);
