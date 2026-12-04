@@ -69,6 +69,65 @@ const PROJECTION_LOCK_MAX_WAIT_MS = 300_000;
 const PROJECTION_LOCK_BACKOFF_MS = [50, 100, 200, 400, 500] as const;
 const UNBOUNDED = Number.MAX_SAFE_INTEGER;
 
+type SharedSessionQuery = Pick<
+  SessionListQuery,
+  'workspaceIds' | 'includeArchived' | 'visibility' | 'hiddenFrom' | 'clientKinds' | 'excludeChildren'
+>;
+
+function applySharedQueryFilters(
+  filter: Record<string, unknown>,
+  query: SharedSessionQuery,
+): void {
+  if (query.workspaceIds !== undefined) {
+    filter['workspaceId'] =
+      query.workspaceIds.length === 1
+        ? query.workspaceIds[0]
+        : { $in: [...query.workspaceIds] };
+  }
+  if (query.includeArchived !== true) filter['archived'] = false;
+  if (query.visibility !== undefined || query.hiddenFrom !== undefined) {
+    filter['visibility'] = {
+      ...(query.visibility === undefined ? {} : { $visibleTo: query.visibility }),
+      ...(query.hiddenFrom === undefined ? {} : { $hiddenFrom: query.hiddenFrom }),
+    };
+  }
+  if (query.clientKinds !== undefined) {
+    filter['clientKind'] =
+      query.clientKinds.length === 1 ? query.clientKinds[0] : { $in: [...query.clientKinds] };
+  }
+  if (query.excludeChildren === true) filter[`custom.${PARENT_SESSION_ID_KEY}`] = { $exists: false };
+}
+
+function matchesSharedQuery(
+  summary: SessionSummary,
+  query: SharedSessionQuery,
+  allowedWorkspaces?: ReadonlySet<string>,
+): boolean {
+  if (allowedWorkspaces !== undefined) {
+    if (!allowedWorkspaces.has(summary.workspaceId)) return false;
+  } else if (query.workspaceIds !== undefined && !query.workspaceIds.includes(summary.workspaceId)) {
+    return false;
+  }
+  if (query.includeArchived !== true && summary.archived) return false;
+  if (!isVisibleToClient(summary.visibility, query.visibility)) return false;
+  if (
+    query.hiddenFrom !== undefined &&
+    (summary.visibility === undefined || summary.visibility.includes(query.hiddenFrom))
+  ) {
+    return false;
+  }
+  if (
+    query.clientKinds !== undefined &&
+    (summary.clientKind === undefined || !query.clientKinds.includes(summary.clientKind))
+  ) {
+    return false;
+  }
+  if (query.excludeChildren === true && summary.custom?.[PARENT_SESSION_ID_KEY] !== undefined) {
+    return false;
+  }
+  return true;
+}
+
 interface CursorPosition {
   readonly u: number;
   readonly id: string;
@@ -699,21 +758,13 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
 
   private async countFromReadModel(query: SessionCountQuery): Promise<number> {
     const filter: Record<string, unknown> = {};
-    if (query.workspaceIds !== undefined) {
-      filter['workspaceId'] =
-        query.workspaceIds.length === 1
-          ? query.workspaceIds[0]
-          : { $in: [...query.workspaceIds] };
-    }
-    if (query.includeArchived !== true) filter['archived'] = false;
-    if (query.visibility !== undefined) filter['visibility'] = { $visibleTo: query.visibility };
+    applySharedQueryFilters(filter, query);
     let total = await this.queryStore.count(SESSION_COLLECTION, filter);
     const pending = this.mirror
       .pending()
       .filter(
         (summary) =>
-          (query.workspaceIds === undefined || query.workspaceIds.includes(summary.workspaceId)) &&
-          isVisibleToClient(summary.visibility, query.visibility),
+          query.workspaceIds === undefined || query.workspaceIds.includes(summary.workspaceId),
       );
     if (pending.length === 0) return total;
     const stored = await this.queryStore.getMany<SessionSummary>(
@@ -721,11 +772,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
       pending.map((summary) => summary.id),
     );
     const weight = (summary: SessionSummary | undefined): number =>
-      summary !== undefined &&
-      (query.includeArchived === true || !summary.archived) &&
-      isVisibleToClient(summary.visibility, query.visibility)
-        ? 1
-        : 0;
+      summary !== undefined && matchesSharedQuery(summary, query) ? 1 : 0;
     for (const summary of pending) {
       total += weight(summary) - weight(stored.get(summary.id));
     }
@@ -740,9 +787,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
   ): Page<SessionSummary> {
     const pending = queued.filter(
       (summary) =>
-        (query.workspaceIds === undefined || query.workspaceIds.includes(summary.workspaceId)) &&
-        (query.includeArchived === true || !summary.archived) &&
-        isVisibleToClient(summary.visibility, query.visibility) &&
+        matchesSharedQuery(summary, query) &&
         summaryMatchesChildOf(summary, query.childOf) &&
         (position === undefined || matchesCursor(summary, position)),
     );
@@ -771,18 +816,11 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
 
   private listFilter(query: SessionListQuery, position?: CursorPosition): QueryFilter {
     const filter: Record<string, unknown> = {};
-    if (query.workspaceIds !== undefined) {
-      filter['workspaceId'] =
-        query.workspaceIds.length === 1
-          ? query.workspaceIds[0]
-          : { $in: [...query.workspaceIds] };
-    }
+    applySharedQueryFilters(filter, query);
     if (query.childOf !== undefined) {
       filter[`custom.${PARENT_SESSION_ID_KEY}`] = query.childOf;
       filter[`custom.${CHILD_SESSION_KIND_KEY}`] = CHILD_SESSION_KIND;
     }
-    if (query.includeArchived !== true) filter['archived'] = false;
-    if (query.visibility !== undefined) filter['visibility'] = { $visibleTo: query.visibility };
     if (position !== undefined) {
       const { u, id } = position;
       filter['$or'] = position.before
@@ -798,10 +836,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
 
   private matchesLegacyQuery(summary: SessionSummary, query: SessionListQuery): boolean {
     return (
-      (query.workspaceIds === undefined || query.workspaceIds.includes(summary.workspaceId)) &&
-      (query.includeArchived === true || !summary.archived) &&
-      isVisibleToClient(summary.visibility, query.visibility) &&
-      summaryMatchesChildOf(summary, query.childOf)
+      matchesSharedQuery(summary, query) && summaryMatchesChildOf(summary, query.childOf)
     );
   }
 
@@ -832,9 +867,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
 
     for (const summary of scan.summaries) {
       if (pendingById.has(summary.id)) continue;
-      if (allowedWorkspaces !== undefined && !allowedWorkspaces.has(summary.workspaceId)) continue;
-      if (query.includeArchived !== true && summary.archived) continue;
-      if (!isVisibleToClient(summary.visibility, query.visibility)) continue;
+      if (!matchesSharedQuery(summary, query, allowedWorkspaces)) continue;
       if (!summaryMatchesChildOf(summary, query.childOf)) continue;
       if (position !== undefined && !matchesCursor(summary, position)) continue;
       top.offer(summary);
@@ -953,14 +986,10 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
 
     for (const summary of scan.summaries) {
       if (pendingById.has(summary.id)) continue;
-      if (allowed !== undefined && !allowed.has(summary.workspaceId)) continue;
-      if (!isVisibleToClient(summary.visibility, query.visibility)) continue;
-      if (query.includeArchived === true || !summary.archived) count += 1;
+      if (matchesSharedQuery(summary, query, allowed)) count += 1;
     }
     for (const summary of pendingById.values()) {
-      if (allowed !== undefined && !allowed.has(summary.workspaceId)) continue;
-      if (!isVisibleToClient(summary.visibility, query.visibility)) continue;
-      if (query.includeArchived === true || !summary.archived) count += 1;
+      if (matchesSharedQuery(summary, query, allowed)) count += 1;
     }
     return count;
   }

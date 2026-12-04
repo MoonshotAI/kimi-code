@@ -399,6 +399,32 @@ describe('FileSessionIndex (legacy)', () => {
     expect(await store.count({ workspaceIds: [workspaceId], visibility: 'cli' })).toBe(3);
   });
 
+  it('filters legacy import candidates by hiddenFrom, clientKinds, and excludeChildren', async () => {
+    await seedSession('cli-active', { createdAt: 5, updatedAt: 50, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-archived', { createdAt: 4, updatedAt: 40, archived: true, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-child', {
+      createdAt: 3,
+      updatedAt: 45,
+      clientKind: 'cli',
+      visibility: ['cli'],
+      custom: { parent_session_id: 'cli-active', child_session_kind: 'child' },
+    });
+    await seedSession('cli-widened', { createdAt: 2, updatedAt: 35, clientKind: 'cli', visibility: ['cli', 'desktop'] });
+    await seedSession('vscode', { createdAt: 1, updatedAt: 30, clientKind: 'vscode', visibility: ['vscode'] });
+    await seedSession('legacy', { createdAt: 1, updatedAt: 20 });
+    const store = build();
+    const query = {
+      includeArchived: true,
+      clientKinds: ['cli'],
+      hiddenFrom: 'desktop',
+      excludeChildren: true,
+    } as const;
+
+    expect((await store.listRecent(query)).items.map((s) => s.id)).toEqual(['cli-active', 'cli-archived']);
+    expect(await store.count(query)).toBe(2);
+    expect(await store.count({ ...query, includeArchived: false })).toBe(1);
+  });
+
   class CountingStorage extends FileStorageService {
     listCalls = 0;
     override async list(scope: string, prefix?: string): Promise<readonly string[]> {
@@ -967,6 +993,46 @@ describe('FileSessionIndex (read model)', () => {
 
     await mirror.drain();
     expect(await store.count({ workspaceIds: [workspaceId], visibility: 'desktop' })).toBe(3);
+  });
+
+  it('pushes CLI import candidate queries to the read model and accounts for pending mirror widening', async () => {
+    await seedSession('cli-active', { createdAt: 6, updatedAt: 60, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-archived', { createdAt: 5, updatedAt: 50, archived: true, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-child', {
+      createdAt: 4,
+      updatedAt: 55,
+      clientKind: 'cli',
+      visibility: ['cli'],
+      custom: { parent_session_id: 'cli-active', child_session_kind: 'child' },
+    });
+    await seedSession('vscode', { createdAt: 3, updatedAt: 40, clientKind: 'vscode', visibility: ['vscode'] });
+    await seedSession('legacy', { createdAt: 2, updatedAt: 30 });
+    const store = build();
+    await store.prepare();
+    const query = {
+      includeArchived: true,
+      clientKinds: ['cli'],
+      hiddenFrom: 'desktop',
+      excludeChildren: true,
+    } as const;
+
+    expect(await walkPages(store, query, 1)).toEqual(['cli-active', 'cli-archived']);
+    expect(await store.count(query)).toBe(2);
+
+    mirror.record(
+      summary('cli-active', {
+        createdAt: 6,
+        updatedAt: 60,
+        clientKind: 'cli',
+        visibility: ['cli', 'desktop'],
+      }),
+    );
+    expect(await walkPages(store, query, 1)).toEqual(['cli-archived']);
+    expect(await store.count(query)).toBe(1);
+
+    await mirror.drain();
+    expect(await walkPages(store, query, 1)).toEqual(['cli-archived']);
+    expect(await store.count(query)).toBe(1);
   });
 
   it('listRecent merges a workspace-id set into one recency-ordered page', async () => {

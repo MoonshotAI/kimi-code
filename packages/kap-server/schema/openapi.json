@@ -5337,7 +5337,87 @@
         ],
         "type": "object"
       },
-      "PostSessionsArchiveRequest": {
+      "PostSessionsExportResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "PostSessionsForkResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/PostSessionsResponseOk"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorAuthProvisioningRequired"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorAuthTokenMissing"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorAuthModelNotResolved"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorSessionNotFound"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorTurnNotFound"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorSessionBusy"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorCompactionUnable"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorSessionUndoUnavailable"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorSessionOccupied"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorSessionStale"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorTurnNotContinuable"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+          }
+        ]
+      },
+      "PostSessionsImportRequest": {
         "properties": {
           "ids": {
             "items": {
@@ -5353,7 +5433,7 @@
         ],
         "type": "object"
       },
-      "PostSessionsArchiveResponse": {
+      "PostSessionsImportResponse": {
         "oneOf": [
           {
             "additionalProperties": false,
@@ -5440,86 +5520,6 @@
           },
           {
             "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
-          }
-        ]
-      },
-      "PostSessionsExportResponse": {
-        "additionalProperties": false,
-        "properties": {
-          "code": {
-            "maximum": 9007199254740991,
-            "minimum": -9007199254740991,
-            "type": "integer"
-          },
-          "data": {
-            "enum": [
-              null
-            ],
-            "nullable": true,
-            "type": "string"
-          },
-          "details": {},
-          "msg": {
-            "type": "string"
-          },
-          "request_id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "code",
-          "msg",
-          "data",
-          "request_id"
-        ],
-        "type": "object"
-      },
-      "PostSessionsForkResponse": {
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/PostSessionsResponseOk"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorAuthProvisioningRequired"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorAuthTokenMissing"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorAuthModelNotResolved"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorSessionNotFound"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorTurnNotFound"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorSessionBusy"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorCompactionUnable"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorSessionUndoUnavailable"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorWireVersionTooLow"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorSessionOccupied"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorSessionStale"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorTurnNotContinuable"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
           }
         ]
       },
@@ -14521,6 +14521,114 @@
         ]
       }
     },
+    "/api/v1/sessions/import-candidates": {
+      "get": {
+        "description": "List CLI-created sessions (including archived ones) that are not yet visible to Desktop, ordered by recency. Pass summary_only=true for a COUNT-only badge query. Non-desktop callers always receive an empty result.",
+        "operationId": "listImportableCliSessions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "summary_only",
+            "required": true,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "count": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "items": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "archived": {
+                                    "type": "boolean"
+                                  },
+                                  "cwd": {
+                                    "type": "string"
+                                  },
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  },
+                                  "updated_at": {
+                                    "type": "string"
+                                  },
+                                  "workspace_id": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "workspace_id",
+                                  "updated_at",
+                                  "archived"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "count",
+                            "items"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
     "/api/v1/sessions/{session_id}": {
       "get": {
         "description": "Get a session by ID. hosts=include also looks the session up on each SSH host and tags it with host_id; when it is not found and a host cannot answer, the result is HOST_UNAVAILABLE",
@@ -21176,7 +21284,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PostSessionsArchiveRequest"
+                "$ref": "#/components/schemas/PostSessionsImportRequest"
               }
             }
           },
@@ -21187,7 +21295,37 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsArchiveResponse"
+                  "$ref": "#/components/schemas/PostSessionsImportResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions:import": {
+      "post": {
+        "description": "Batch-import CLI-created sessions into Desktop by widening their visibility (and their parent project visibility) to include Desktop without materializing cold sessions. Only available to desktop hosts.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostSessionsImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostSessionsImportResponse"
                 }
               }
             },
@@ -21206,7 +21344,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PostSessionsArchiveRequest"
+                "$ref": "#/components/schemas/PostSessionsImportRequest"
               }
             }
           },
@@ -21217,7 +21355,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PostSessionsArchiveResponse"
+                  "$ref": "#/components/schemas/PostSessionsImportResponse"
                 }
               }
             },

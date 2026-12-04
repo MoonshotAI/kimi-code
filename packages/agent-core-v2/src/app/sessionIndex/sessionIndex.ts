@@ -36,12 +36,18 @@ export interface SessionListQuery {
   readonly before?: string;
   readonly after?: string;
   readonly visibility?: VisibilityClientKind;
+  readonly hiddenFrom?: VisibilityClientKind;
+  readonly clientKinds?: readonly ClientKind[];
+  readonly excludeChildren?: boolean;
 }
 
 export interface SessionCountQuery {
   readonly workspaceIds?: readonly string[];
   readonly includeArchived?: boolean;
   readonly visibility?: VisibilityClientKind;
+  readonly hiddenFrom?: VisibilityClientKind;
+  readonly clientKinds?: readonly ClientKind[];
+  readonly excludeChildren?: boolean;
 }
 
 export type SessionIndexState = 'uninitialized' | 'preparing' | 'ready' | 'degraded';

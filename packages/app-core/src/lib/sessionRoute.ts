@@ -33,3 +33,29 @@ export function sessionUrl(sessionId: string | undefined): string {
 export function sessionLink(sessionId: string): string {
   return `${SESSION_LINK_PREFIX}${encodeURIComponent(sessionId)}`;
 }
+
+export function parseSessionIdOrLink(input: string): string | undefined {
+  const trimmed = input.trim();
+  if (trimmed.length === 0 || /\s/.test(trimmed)) return undefined;
+  if (trimmed.startsWith(SESSION_LINK_PREFIX)) {
+    const rest = trimmed.slice(SESSION_LINK_PREFIX.length);
+    if (rest.length === 0 || rest.includes('/')) return undefined;
+    try {
+      const id = decodeURIComponent(rest);
+      return id.length > 0 ? id : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  if (trimmed.startsWith(SESSION_PATH_PREFIX)) {
+    return readSessionIdFromLocation({ pathname: trimmed });
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      return readSessionIdFromLocation({ pathname: new URL(trimmed).pathname });
+    } catch {
+      return undefined;
+    }
+  }
+  return trimmed.includes('/') ? undefined : trimmed;
+}

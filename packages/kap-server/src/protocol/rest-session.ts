@@ -293,6 +293,27 @@ export const hiddenCliSessionsStatusResponseSchema = z.object({
 });
 export type HiddenCliSessionsStatusResponse = z.infer<typeof hiddenCliSessionsStatusResponseSchema>;
 
+export const importableCliSessionsQuerySchema = z.object({
+  summary_only: booleanQueryParam,
+});
+export type ImportableCliSessionsQuery = z.infer<typeof importableCliSessionsQuerySchema>;
+
+export const importableCliSessionSchema = z.object({
+  id: z.string(),
+  title: z.string().optional(),
+  workspace_id: z.string(),
+  cwd: z.string().optional(),
+  updated_at: z.string(),
+  archived: z.boolean(),
+});
+export type ImportableCliSession = z.infer<typeof importableCliSessionSchema>;
+
+export const importableCliSessionsResponseSchema = z.object({
+  count: z.number().int().nonnegative(),
+  items: z.array(importableCliSessionSchema),
+});
+export type ImportableCliSessionsResponse = z.infer<typeof importableCliSessionsResponseSchema>;
+
 export const getSessionResponseSchema = sessionSchema;
 export type GetSessionResponse = z.infer<typeof getSessionResponseSchema>;
 

@@ -332,6 +332,95 @@ test('exposes the hidden CLI session marker only to desktop hosts without backfi
   }
 }, 60_000);
 
+test('lists and imports CLI sessions into Desktop with summary counts, WS updates, and host guards', async ({ testHome, model }) => {
+  const homeDir = testHome.dataDir;
+  await model.listen();
+  await writeKimiConfig(homeDir, fakeModelConfig(model));
+  const seeded = await seedMatrixSessions(homeDir, testHome.root);
+  const [cliA, cliB] = seeded.filter((s) => s.kind === 'cli');
+  const vscode = seeded.find((s) => s.kind === 'vscode')!;
+
+  const desktop = await startClientServer(homeDir, 'desktop');
+  try {
+    const candidates = await desktop.client.rest.get<{
+      count: number;
+      items: { id: string; cwd?: string; archived: boolean }[];
+    }>('/api/v1/sessions/import-candidates');
+    expect(candidates.count).toBe(2);
+    expect(candidates.items.map((item) => item.id).toSorted()).toEqual([cliA!.id, cliB!.id].toSorted());
+    expect(candidates.items.find((item) => item.id === cliA!.id)?.cwd).toBe(cliA!.workDir);
+
+    const summary = await desktop.client.rest.get<{ count: number; items: unknown[] }>(
+      '/api/v1/sessions/import-candidates',
+      { summary_only: 'true' },
+    );
+    expect(summary).toEqual({ count: 2, items: [] });
+
+    const socket = await desktop.client.connect();
+    desktop.sockets.push(socket);
+
+    const imported = await desktop.client.rest.post<{
+      succeeded: number;
+      failed: number;
+      results: { id: string; ok: boolean }[];
+    }>('/api/v1/sessions:import', { ids: [cliA!.id, vscode.id, 'missing-session'] });
+    expect(imported.succeeded).toBe(1);
+    expect(imported.failed).toBe(2);
+    expect(imported.results).toMatchObject([
+      { id: cliA!.id, ok: true },
+      { id: vscode.id, ok: false },
+      { id: 'missing-session', ok: false },
+    ]);
+
+    await socket.waitFor(
+      (frame) =>
+        frame.type === 'session' &&
+        frame['change'] === 'updated' &&
+        (frame['session'] as { id?: string } | undefined)?.id === cliA!.id,
+    );
+    await socket.waitFor(
+      (frame) =>
+        frame.type === 'workspace' &&
+        frame['change'] === 'updated' &&
+        (frame['workspace'] as { id?: string } | undefined)?.id === cliA!.workspaceId,
+    );
+
+    expect(await listSessionIds(desktop.client)).toContain(cliA!.id);
+    expect(await listSessionIds(desktop.client)).not.toContain(cliB!.id);
+    const workspaces = await desktop.client.rest.get<{
+      items: { root: string; session_count: number; visibility?: string[] }[];
+    }>('/api/v1/workspaces');
+    const wsCli = workspaces.items.find((w) => w.root === cliA!.workDir);
+    expect(wsCli?.session_count).toBe(1);
+    expect(wsCli?.visibility).toEqual(['cli', 'desktop']);
+
+    const remaining = await desktop.client.rest.get<{ count: number; items: { id: string }[] }>(
+      '/api/v1/sessions/import-candidates',
+    );
+    expect(remaining.count).toBe(1);
+    expect(remaining.items.map((item) => item.id)).toEqual([cliB!.id]);
+  } finally {
+    await desktop.close();
+  }
+
+  const cliWeb = await startClientServer(homeDir, 'cli');
+  try {
+    const hiddenFromCli = await cliWeb.client.rest.get<{ count: number; items: unknown[] }>(
+      '/api/v1/sessions/import-candidates',
+    );
+    expect(hiddenFromCli).toEqual({ count: 0, items: [] });
+    const rejected = await cliWeb.client.rest.raw('/api/v1/sessions:import', {
+      method: 'POST',
+      body: { ids: [cliB!.id] },
+    });
+    const envelope = (await rejected.json()) as { code: number };
+    expect(envelope.code).not.toBe(0);
+    expect((await cliWeb.client.session(cliB!.id))['visibility']).toEqual(['cli']);
+  } finally {
+    await cliWeb.close();
+  }
+}, 60_000);
+
 test('only desktop-host prompts widen CLI sessions, and web/RC creates and forks stay desktop-visible', async ({ testHome, model }) => {
   const homeDir = testHome.dataDir;
   await model.listen();

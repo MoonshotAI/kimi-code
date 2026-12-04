@@ -140,6 +140,7 @@ import { hostsStore, setHostsHooks } from '../stores/hosts';
 import { tasksStore } from '../stores/tasks';
 import { agentStatesStore } from '../stores/agentStates';
 import { authStore, setAuthHooks } from '../stores/auth';
+import { cliSessionImportStore } from '../stores/cliSessionImport';
 import { computeGateVerdict, mapDaemonAuthError, AUTH_MODEL_NOT_RESOLVED_CODE, type ChatGateInput, type ChatGateVerdict } from '../lib/chatGate';
 import { permissionsStore } from '../stores/permissions';
 import { promptStore } from '../stores/prompt';
@@ -1364,6 +1365,19 @@ function createOnEventHandler(): KimiEventHandlers['onEvent'] {
       return;
     }
     if (meta.hostId !== undefined && applyHostAccountEvent(meta.hostId, appEvent)) return;
+    if (
+      meta.hostId === undefined &&
+      (appEvent.type === 'sessionCreated' ||
+        appEvent.type === 'sessionDeleted' ||
+        appEvent.type === 'sessionArchived' ||
+        appEvent.type === 'sessionRestored' ||
+        appEvent.type === 'sessionWorkChanged' ||
+        appEvent.type === 'workspaceCreated' ||
+        appEvent.type === 'workspaceUpdated' ||
+        appEvent.type === 'workspaceDeleted')
+    ) {
+      cliSessionImportStore().scheduleSummaryRefresh();
+    }
     if (appEvent.type === 'hostsChanged') {
       const { becameReady: ready } = hostsStore().applySnapshot(appEvent.hosts);
       if (ready.length > 0) {
@@ -1492,6 +1506,7 @@ function createOnConnectionChangeHandler(): KimiEventHandlers['onConnectionChang
       warningsStore().dismissWsError();
       void configStore().refreshServerMeta();
       void uiPreferencesStore().refresh();
+      void cliSessionImportStore().refreshSummary();
       sideChat.flushPendingCloses();
       if (connectionStore().connectionGeneration > 1) {
         void workspacesStore().loadWorkspaces();

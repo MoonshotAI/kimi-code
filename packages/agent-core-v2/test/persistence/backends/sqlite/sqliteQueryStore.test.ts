@@ -556,6 +556,64 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
     expect(details).not.toContain('TEMP B-TREE');
   });
 
+  it('pushes hiddenFrom CLI import filtering down to covering indexes and matches JS residual semantics', async () => {
+    const store = build();
+    await store.batch([
+      { kind: 'put', collection: SESSION_COLLECTION, key: 'cli-new', value: session('cli-new', { title: 'Recovered fix', updatedAt: 60, clientKind: 'cli', visibility: ['cli'] }) },
+      { kind: 'put', collection: SESSION_COLLECTION, key: 'cli-archived', value: session('cli-archived', { updatedAt: 50, archived: true, clientKind: 'cli', visibility: ['cli'] }) },
+      {
+        kind: 'put',
+        collection: SESSION_COLLECTION,
+        key: 'cli-child',
+        value: session('cli-child', {
+          updatedAt: 55,
+          clientKind: 'cli',
+          visibility: ['cli'],
+          custom: { parent_session_id: 'cli-new', child_session_kind: 'child' },
+        }),
+      },
+      { kind: 'put', collection: SESSION_COLLECTION, key: 'cli-widened', value: session('cli-widened', { updatedAt: 45, clientKind: 'cli', visibility: ['cli', 'desktop'] }) },
+      { kind: 'put', collection: SESSION_COLLECTION, key: 'vscode', value: session('vscode', { updatedAt: 40, clientKind: 'vscode', visibility: ['vscode'] }) },
+      { kind: 'put', collection: SESSION_COLLECTION, key: 'legacy', value: session('legacy', { updatedAt: 30 }) },
+    ]);
+
+    const filter = {
+      visibility: { $hiddenFrom: 'desktop' },
+      clientKind: 'cli',
+      'custom.parent_session_id': { $exists: false },
+    };
+    const page = await store.pageByColumn<{ id: string }>(SESSION_COLLECTION, {
+      column: 'updatedAt',
+      dir: 'desc',
+      filter,
+      limit: 10,
+    });
+    expect(page.items.map((item) => item.id)).toEqual(['cli-new', 'cli-archived']);
+    expect(await store.count(SESSION_COLLECTION, filter)).toBe(2);
+    expect(await store.count(SESSION_COLLECTION, { ...filter, archived: false })).toBe(1);
+
+    const residual = await store.pageByColumn<{ id: string }>(SESSION_COLLECTION, {
+      column: 'updatedAt',
+      dir: 'desc',
+      filter: { ...filter, title: /recovered/i },
+      limit: 10,
+    });
+    expect(residual.items.map((item) => item.id)).toEqual(['cli-new']);
+
+    const db = await connectionOf(store);
+    const unarchivedPlans = db
+      .prepare('EXPLAIN QUERY PLAN SELECT id, updated_at FROM session_summary WHERE archived = 0 AND visibility_mask != 0 AND (visibility_mask & ?) = 0 AND client_kind = ? AND parent_id IS NULL ORDER BY updated_at DESC, id DESC LIMIT ?')
+      .all(1, 'cli', 10) as { detail: string }[];
+    const unarchivedDetails = unarchivedPlans.map((plan) => plan.detail).join('\n');
+    expect(unarchivedDetails).toContain('USING INDEX session_summary_recent');
+    expect(unarchivedDetails).not.toContain('TEMP B-TREE');
+
+    const allPlans = db
+      .prepare('EXPLAIN QUERY PLAN SELECT id, updated_at FROM session_summary WHERE visibility_mask != 0 AND (visibility_mask & ?) = 0 AND client_kind = ? AND parent_id IS NULL ORDER BY updated_at DESC, id DESC LIMIT ?')
+      .all(1, 'cli', 10) as { detail: string }[];
+    expect(allPlans.map((plan) => plan.detail).join('\n')).not.toContain('json_extract');
+  });
+
   it('pageByColumn stays cheap as the collection grows', async () => {
     const store = build();
     const seed = async (from: number, to: number): Promise<void> => {

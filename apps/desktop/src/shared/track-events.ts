@@ -124,6 +124,21 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     }),
   }),
   z.object({
+    event: z.literal('cli_session_import_dialog_opened'),
+    properties: z.object({
+      source: z.enum(['sidebar_menu']),
+      candidate_count_bucket: z.enum(['0', '1-3', '4-10', '11-30', '31+']),
+    }),
+  }),
+  z.object({
+    event: z.literal('cli_session_import_completed'),
+    properties: z.object({
+      selected_count_bucket: z.enum(['0', '1-3', '4-10', '11-30', '31+']),
+      succeeded_count_bucket: z.enum(['0', '1-3', '4-10', '11-30', '31+']),
+      failed_count_bucket: z.enum(['0', '1-3', '4-10', '11-30', '31+']),
+    }),
+  }),
+  z.object({
     event: z.literal('forced_upgrade_prompt_shown'),
     properties: z.object(forcedUpgradeProperties),
   }),
