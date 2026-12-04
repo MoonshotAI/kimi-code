@@ -92,6 +92,15 @@ export function isAgentStartedOrigin(origin: unknown): boolean {
   return typeof origin.kind === 'string' && AGENT_STARTED_ORIGIN_KINDS.has(origin.kind);
 }
 
+function isTurnAgentBusyError(error: unknown): boolean {
+  const code = (error as { readonly code?: unknown } | null | undefined)?.code;
+  return (
+    code === TURN_AGENT_BUSY_CODE ||
+    (error instanceof RPCError &&
+      (error.details as { readonly code?: unknown } | undefined)?.code === TURN_AGENT_BUSY_CODE)
+  );
+}
+
 export function mapPromptLaunchError(error: unknown, sessionId: string): RequestError {
   const code = (error as { readonly code?: unknown } | null | undefined)?.code;
   const message = error instanceof Error ? error.message : String(error);
@@ -102,10 +111,7 @@ export function mapPromptLaunchError(error: unknown, sessionId: string): Request
     });
     return RequestError.authRequired(undefined, message);
   }
-  if (
-    code === TURN_AGENT_BUSY_CODE ||
-    (error instanceof RPCError && (error.details as { readonly code?: unknown } | undefined)?.code === TURN_AGENT_BUSY_CODE)
-  ) {
+  if (isTurnAgentBusyError(error)) {
     log.warn('acp: prompt rejected because another turn is active', { sessionId });
     return RequestError.invalidRequest({ code: TURN_AGENT_BUSY_CODE }, message);
   }
@@ -195,6 +201,7 @@ export class AcpSession {
   private agentStartedTurnId: number | undefined;
   private readonly agentStartedToolCallIds = new Set<string>();
   private readonly seededToolCalls = new Map<string, string>();
+  private readonly seededOutputOffsets = new Set<string>();
   private readonly agentStartedTurnWaiters = new Set<() => void>();
   private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
   private readonly subscriptions: IDisposable[] = [];
@@ -414,6 +421,7 @@ export class AcpSession {
         next.agentStartedTurnId = this.agentStartedTurnId;
         for (const id of this.agentStartedToolCallIds) next.agentStartedToolCallIds.add(id);
         for (const [key, name] of this.seededToolCalls) next.seededToolCalls.set(key, name);
+        for (const key of this.seededOutputOffsets) next.seededOutputOffsets.add(key);
         for (const [turnId, steps] of this.streamToolIds) next.streamToolIds.set(turnId, steps);
         for (const [key, args] of this.toolCallStreamArgs) {
           next.toolCallStreamArgs.set(key, args);
@@ -445,6 +453,7 @@ export class AcpSession {
       this.agentStartedTurnId = undefined;
       this.agentStartedToolCallIds.clear();
       this.seededToolCalls.clear();
+      this.seededOutputOffsets.clear();
     }
   }
 
@@ -466,6 +475,7 @@ export class AcpSession {
     this.liveOutput.dispose();
     this.streamToolIds.clear();
     this.seededToolCalls.clear();
+    this.seededOutputOffsets.clear();
     this.replayBuffer = undefined;
     this.replayAppendedMessages.length = 0;
     this.replayToolCallTurnIds.clear();
@@ -598,6 +608,7 @@ export class AcpSession {
     const name = this.seededToolCalls.get(key);
     if (name === undefined) return false;
     this.seededToolCalls.delete(key);
+    this.seededOutputOffsets.add(key);
     if (!this.toolCallStreamArgs.has(key)) {
       this.toolCallStreamArgs.set(key, { args: '' });
     }
@@ -819,8 +830,8 @@ export class AcpSession {
   private async launchAfterPreemption(
     launch: () => Promise<PromptLaunchResult>,
   ): Promise<PromptLaunchResult> {
-    if (this.agentStartedTurnId !== undefined) {
-      do {
+    for (;;) {
+      if (this.agentStartedTurnId !== undefined) {
         const turnId: number = this.agentStartedTurnId;
         let notifyEnded!: () => void;
         const ended = new Promise<void>((resolve) => {
@@ -837,9 +848,20 @@ export class AcpSession {
         if (driver === undefined || driver.settled || driver.cancelRequested === true) {
           return undefined;
         }
-      } while (this.agentStartedTurnId !== undefined);
+        continue;
+      }
+      try {
+        return await launch();
+      } catch (error) {
+        const driver = this.driver;
+        if (driver === undefined || driver.settled || driver.cancelRequested === true) {
+          return undefined;
+        }
+        if (this.agentStartedTurnId === undefined || !isTurnAgentBusyError(error)) {
+          throw error;
+        }
+      }
     }
-    return launch();
   }
 
   private driveLaunch(launch: Promise<PromptLaunchResult>): Promise<PromptResponse> {
@@ -1019,6 +1041,7 @@ export class AcpSession {
     const lazyCreated = this.toolCallStreamArgs.has(key);
     if (lazyCreated) this.ensureSeededToolCall(event.turnId, event.toolCallId);
     else this.seededToolCalls.delete(key);
+    this.seededOutputOffsets.delete(key);
     this.toolCallStreamArgs.set(key, streamArgs);
     this.emit(
       lazyCreated
@@ -1059,7 +1082,9 @@ export class AcpSession {
     const key = acpToolCallId(event.turnId, event.toolCallId);
     const seeded = this.ensureSeededToolCall(event.turnId, event.toolCallId);
     if (event.output !== undefined && this.toolCallStreamArgs.has(key) && !this.terminalBackedCalls.has(key)) {
-      this.liveOutput.append(key, event.output.offset, event.output.text, seeded);
+      const startAtOffset = seeded || this.seededOutputOffsets.has(key);
+      this.liveOutput.append(key, event.output.offset, event.output.text, startAtOffset);
+      if (event.output.text.length > 0) this.seededOutputOffsets.delete(key);
     }
     const status = event.fields['status'];
     if (typeof status !== 'string' || status.length === 0 || this.toolStatuses.get(key) === status) return;
@@ -1078,6 +1103,7 @@ export class AcpSession {
     this.toolLocations.delete(key);
     this.bashCallsAwaitingTerminal.delete(key);
     this.toolCallStreamArgs.delete(key);
+    this.seededOutputOffsets.delete(key);
     const terminalId = this.terminalBackedCalls.get(key);
     this.terminalBackedCalls.delete(key);
     if (terminalId !== undefined) {
@@ -1112,6 +1138,7 @@ export class AcpSession {
 
   private attachTerminal(key: string, terminalId: string): void {
     this.liveOutput.end(key);
+    this.seededOutputOffsets.delete(key);
     this.bashCallsAwaitingTerminal.delete(key);
     this.terminalBackedCalls.set(key, terminalId);
     this.emit({
@@ -1158,6 +1185,7 @@ export class AcpSession {
       this.agentStartedTurnId = undefined;
       this.agentStartedToolCallIds.clear();
       this.seededToolCalls.clear();
+      this.seededOutputOffsets.clear();
       for (const notify of this.agentStartedTurnWaiters) notify();
       this.agentStartedTurnWaiters.clear();
       void this.emitUsageUpdate();

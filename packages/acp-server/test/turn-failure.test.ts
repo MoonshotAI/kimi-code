@@ -681,20 +681,32 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     readonly turn_id: number;
   }
 
+  interface PendingLaunch {
+    resolve(launched: Launched): void;
+    reject(error: unknown): void;
+  }
+
   function cancellableSession(): {
     readonly session: AcpSession;
     readonly cancels: unknown[];
     readonly emitted: SessionNotification[];
     promptSent(): boolean;
+    promptCalls(): number;
     startTaskNotification(turnId: number): void;
     launch(launched: Launched): void;
+    rejectLaunch(error: unknown): void;
     turnId(): number | undefined;
     endTurn(turnId: number, reason: 'completed' | 'cancelled'): void;
     endTurnWithFailure(turnId: number): void;
   } {
     const cancels: unknown[] = [];
     const emitted: SessionNotification[] = [];
-    let launch: ((launched: Launched) => void) | undefined;
+    const launches: PendingLaunch[] = [];
+    const latestLaunch = (): PendingLaunch => {
+      const pending = launches.at(-1);
+      if (pending === undefined) throw new Error('the session has not launched a turn yet');
+      return pending;
+    };
     const session = Object.create(AcpSession.prototype) as AcpSession;
     const internals = session as unknown as {
       driver?: { turnId?: number };
@@ -709,6 +721,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       pendingPromptAborts: new Set(),
       agentStartedToolCallIds: new Set(),
       seededToolCalls: new Map(),
+      seededOutputOffsets: new Set(),
       agentStartedTurnWaiters: new Set(),
       terminalsAwaitingCall: [],
       conn: {
@@ -719,8 +732,8 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       klient: { global: { kosong: { listModels: async () => [] } } },
       agent: {
         prompt: () =>
-          new Promise<Launched>((resolve) => {
-            launch = resolve;
+          new Promise<Launched>((resolve, reject) => {
+            launches.push({ resolve, reject });
           }),
         cancel: async (target?: unknown) => {
           cancels.push(target);
@@ -731,13 +744,16 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       session,
       cancels,
       emitted,
-      promptSent: () => launch !== undefined,
+      promptSent: () => launches.length > 0,
+      promptCalls: () => launches.length,
       startTaskNotification: (turnId) => {
         internals.agentStartedTurnId = turnId;
       },
       launch: (launched) => {
-        if (launch === undefined) throw new Error('the session has not launched a turn yet');
-        launch(launched);
+        latestLaunch().resolve(launched);
+      },
+      rejectLaunch: (error) => {
+        latestLaunch().reject(error);
       },
       turnId: () => internals.driver?.turnId,
       endTurn: (turnId, reason) => {
@@ -793,6 +809,72 @@ describe('a turn that fails after the editor asked to cancel it', () => {
 
     await expect(answer).resolves.toEqual({ stopReason: 'end_turn' });
     await observed;
+  });
+
+  test('re-enters preemption when a busy launch coincides with a new agent-started turn', async () => {
+    const editor = cancellableSession();
+    const answer = editor.session.prompt([{ type: 'text', text: 'Hello.' }]);
+    const observed = answer.catch((error: unknown) => ({ error }));
+    await vi.waitFor(() => {
+      expect(editor.promptCalls()).toBe(1);
+    });
+
+    editor.startTaskNotification(7);
+    editor.rejectLaunch(
+      Object.assign(new Error('another turn is already in progress'), { code: 'turn.agent_busy' }),
+    );
+    await vi.waitFor(() => {
+      expect(editor.cancels).toEqual([{ turnId: 7 }]);
+    });
+    expect(editor.promptCalls()).toBe(1);
+
+    editor.endTurn(7, 'cancelled');
+    await vi.waitFor(() => {
+      expect(editor.promptCalls()).toBe(2);
+    });
+    editor.launch({ turn_id: 8 });
+    await vi.waitFor(() => {
+      expect(editor.turnId()).toBe(8);
+    });
+    editor.endTurn(8, 'completed');
+
+    await expect(answer).resolves.toEqual({ stopReason: 'end_turn' });
+    await observed;
+  });
+
+  test('still rejects a busy launch when no agent-started turn is recorded', async () => {
+    const editor = cancellableSession();
+    const answer = editor.session.prompt([{ type: 'text', text: 'Hello.' }]);
+    const observed = answer.catch((error: unknown) => ({ error }));
+    await vi.waitFor(() => {
+      expect(editor.promptCalls()).toBe(1);
+    });
+
+    editor.rejectLaunch(
+      Object.assign(new Error('another turn is already in progress'), { code: 'turn.agent_busy' }),
+    );
+    await expect(answer).rejects.toMatchObject({ data: { code: 'turn.agent_busy' } });
+    expect(editor.cancels).toEqual([]);
+    expect(editor.promptCalls()).toBe(1);
+    await observed;
+  });
+
+  test('settles as cancelled without cancelling a new agent-started turn when cancelled before a busy launch rejects', async () => {
+    const editor = cancellableSession();
+    const answer = editor.session.prompt([{ type: 'text', text: 'Hello.' }]);
+    await vi.waitFor(() => {
+      expect(editor.promptCalls()).toBe(1);
+    });
+
+    editor.startTaskNotification(7);
+    editor.session.cancel();
+    editor.rejectLaunch(
+      Object.assign(new Error('another turn is already in progress'), { code: 'turn.agent_busy' }),
+    );
+
+    await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
+    expect(editor.cancels).toEqual([]);
+    expect(editor.promptCalls()).toBe(1);
   });
 
   test('rejects a second editor prompt while preemption waits for the agent-started turn to end', async () => {
@@ -1579,11 +1661,13 @@ interface HandoffInternals {
   agentStartedTurnId?: number;
   agentStartedToolCallIds: Set<string>;
   seededToolCalls: Map<string, string>;
+  seededOutputOffsets: Set<string>;
   toolCallStreamArgs: Map<string, { args: string }>;
   terminalBackedCalls: Map<string, string>;
   terminalsAwaitingCall: AcpTerminalCreatedEvent[];
   liveOutput: LiveToolOutput;
   onToolCallStarted(event: unknown): void;
+  onToolCallDelta(event: unknown): void;
   onToolUpdated(event: unknown): void;
   onToolResult(event: unknown): void;
   onTurnEnded(event: unknown): void;
@@ -1610,6 +1694,7 @@ describe('agent-started turn handoff', () => {
       replayToolCallTurnIds: new Map(),
       agentStartedToolCallIds: new Set(),
       seededToolCalls: new Map(),
+      seededOutputOffsets: new Set(),
       streamToolIds: new Map(),
       toolCallStreamArgs: new Map(),
       toolStatuses: new Map(),
@@ -2407,6 +2492,107 @@ describe('agent-started turn handoff', () => {
       ]);
     } finally {
       session.liveOutput.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  test('retains the cold-seeded output offset until the first output chunk arrives', () => {
+    vi.useFakeTimers();
+    const shown: Array<readonly [string, string]> = [];
+    const session = handoffSession() as unknown as HandoffInternals;
+    session.agentStartedTurnId = 7;
+    session.agentStartedToolCallIds.add('status_first');
+    session.agentStartedToolCallIds.add('delta_first');
+    session.seededToolCalls.set('7:status_first', 'Read');
+    session.seededToolCalls.set('7:delta_first', 'Read');
+    session.liveOutput = new LiveToolOutput((toolCallId, text) => {
+      shown.push([toolCallId, text]);
+    });
+
+    try {
+      session.onToolUpdated({
+        turnId: 7,
+        toolCallId: 'status_first',
+        fields: { status: 'running' },
+        output: undefined,
+      });
+      session.onToolCallDelta({
+        turnId: 7,
+        toolCallId: 'delta_first',
+        name: 'Read',
+        argumentsPart: '{"path":"a.ts"}',
+      });
+
+      session.onToolUpdated({
+        turnId: 7,
+        toolCallId: 'status_first',
+        fields: {},
+        output: { offset: 12, text: 'late status\n' },
+      });
+      session.onToolUpdated({
+        turnId: 7,
+        toolCallId: 'delta_first',
+        fields: {},
+        output: { offset: 8, text: 'late delta\n' },
+      });
+      expect(shown).toEqual([
+        ['7:status_first', 'late status\n'],
+        ['7:delta_first', 'late delta\n'],
+      ]);
+    } finally {
+      session.liveOutput.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  test('carries an unstarted cold-seeded output offset across handoff without a duplicate card', () => {
+    vi.useFakeTimers();
+    const previous = handoffSession() as unknown as HandoffInternals & {
+      transferAgentStartedTurnTo(next: AcpSession): void;
+      detach(): void;
+    };
+    const emitted: SessionNotification[] = [];
+    const shown: Array<readonly [string, string]> = [];
+    const next = handoffSession() as unknown as HandoffInternals & {
+      muted: boolean;
+      unmute(): void;
+      detach(): void;
+      conn: { sessionUpdate(update: SessionNotification): Promise<void> };
+    };
+    previous.agentStartedTurnId = 7;
+    previous.agentStartedToolCallIds.add('seeded_call');
+    previous.seededToolCalls.set('7:seeded_call', 'Read');
+    previous.onToolUpdated({
+      turnId: 7,
+      toolCallId: 'seeded_call',
+      fields: { status: 'running' },
+      output: undefined,
+    });
+
+    next.muted = true;
+    next.conn = {
+      sessionUpdate: async (update) => {
+        emitted.push(update);
+      },
+    };
+    next.liveOutput = new LiveToolOutput((toolCallId, text) => {
+      shown.push([toolCallId, text]);
+    });
+
+    try {
+      previous.transferAgentStartedTurnTo(next as unknown as AcpSession);
+      previous.detach();
+      next.unmute();
+      next.onToolUpdated({
+        turnId: 7,
+        toolCallId: 'seeded_call',
+        fields: {},
+        output: { offset: 5, text: 'after handoff\n' },
+      });
+      expect(emitted.filter((item) => item.update.sessionUpdate === 'tool_call')).toEqual([]);
+      expect(shown).toEqual([['7:seeded_call', 'after handoff\n']]);
+    } finally {
+      next.detach();
       vi.useRealTimers();
     }
   });
