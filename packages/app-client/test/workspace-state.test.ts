@@ -557,7 +557,6 @@ describe('useWorkspaceState — exportSession', () => {
 
   afterEach(() => {
     clearTraceRecords();
-    vi.unstubAllGlobals();
   });
 
   it('downloads the returned ZIP and reclaims its temporary browser resources', async () => {
@@ -937,7 +936,6 @@ describe('workspace creation without randomUUID', () => {
   });
 
   afterEach(() => {
-    vi.unstubAllGlobals();
     workspacesStore().resetCreateWorkspaceAttempt();
   });
 
@@ -4984,55 +4982,51 @@ describe('useWorkspaceState — grouped initial session load (view=by_workspace)
       setItem: (key: string, value: string) => void store.set(key, value),
       removeItem: (key: string) => void store.delete(key),
     });
-    try {
-      let resolvePage2: ((page: unknown) => void) | undefined;
-      apiMock.listSessionGroups
-        .mockResolvedValueOnce({
-          groups: [
-            {
-              workspaceId: 'ws1',
-              sessions: [groupedSession('s1', 1, 'ws1', '/repo/ws1')],
-              total: 1,
-            },
-          ],
-          hasMore: true,
-          nextPageToken: 'gtok1',
-          total: 2,
-        })
-        .mockImplementationOnce(
-          () =>
-            new Promise((resolve) => {
-              resolvePage2 = resolve;
-            }),
-        );
-      apiMock.getSession.mockImplementation((id: string) =>
-        id === 'pin_1'
-          ? Promise.resolve({ ...createSession(), id, busy: false })
-          : Promise.resolve(undefined),
-      );
-      const state = createState();
-      const ws = createWorkspaceRig(state, createLoadDeps(state));
-
-      await ws.load();
-      expect(state.sessions.map((s) => s.id)).toContain('pin_1');
-
-      resolvePage2!({
+    let resolvePage2: ((page: unknown) => void) | undefined;
+    apiMock.listSessionGroups
+      .mockResolvedValueOnce({
         groups: [
           {
-            workspaceId: 'ws2',
-            sessions: [groupedSession('s2', 2, 'ws2', '/repo/ws2')],
+            workspaceId: 'ws1',
+            sessions: [groupedSession('s1', 1, 'ws1', '/repo/ws1')],
             total: 1,
           },
         ],
-        hasMore: false,
-        nextPageToken: null,
+        hasMore: true,
+        nextPageToken: 'gtok1',
         total: 2,
-      });
-      await vi.waitFor(() => expect(state.sessions.map((s) => s.id)).toContain('s2'));
-      expect(state.sessions.map((s) => s.id)).toContain('pin_1');
-    } finally {
-      vi.unstubAllGlobals();
-    }
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolvePage2 = resolve;
+          }),
+      );
+    apiMock.getSession.mockImplementation((id: string) =>
+      id === 'pin_1'
+        ? Promise.resolve({ ...createSession(), id, busy: false })
+        : Promise.resolve(undefined),
+    );
+    const state = createState();
+    const ws = createWorkspaceRig(state, createLoadDeps(state));
+
+    await ws.load();
+    expect(state.sessions.map((s) => s.id)).toContain('pin_1');
+
+    resolvePage2!({
+      groups: [
+        {
+          workspaceId: 'ws2',
+          sessions: [groupedSession('s2', 2, 'ws2', '/repo/ws2')],
+          total: 1,
+        },
+      ],
+      hasMore: false,
+      nextPageToken: null,
+      total: 2,
+    });
+    await vi.waitFor(() => expect(state.sessions.map((s) => s.id)).toContain('s2'));
+    expect(state.sessions.map((s) => s.id)).toContain('pin_1');
   });
 
   it('keeps a locally created session through the background drain', async () => {
@@ -6004,7 +5998,6 @@ describe('setNotifyUserEnabled', () => {
   beforeEach(() => {
     apiMock.setConfig.mockReset();
     apiMock.getMeta.mockReset();
-    vi.unstubAllGlobals();
     configStore().resetConfig();
   });
 

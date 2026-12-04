@@ -30,7 +30,6 @@ describe('logWindowsBashSelection', () => {
   const cache = win32.join('D:\\User Data\\windows-bash', 'a'.repeat(64));
 
   afterEach(() => {
-    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 

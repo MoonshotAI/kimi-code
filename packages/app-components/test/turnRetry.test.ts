@@ -124,7 +124,6 @@ afterEach(() => {
   mountedProps = null;
   host.remove();
   vi.useRealTimers();
-  vi.unstubAllGlobals();
 });
 
 describe('ChatPane retry indicator', () => {

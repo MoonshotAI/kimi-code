@@ -18,7 +18,6 @@ afterEach(() => {
   app = null;
   document.body.innerHTML = '';
   localStorage.clear();
-  vi.unstubAllGlobals();
   resetClientApi();
   resetKimiClientDeps();
 });

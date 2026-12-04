@@ -60,7 +60,6 @@ describe('initializeServerTelemetry', () => {
   });
 
   afterEach(() => {
-    vi.unstubAllEnvs();
     resetKimiRegionCache();
   });
 

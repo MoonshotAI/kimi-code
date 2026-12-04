@@ -1054,7 +1054,6 @@ describe('server-v2 /api/v1/sessions', () => {
       expect(created.body.data).toMatchObject({ workspace_id: atMain.body.data.workspace_id, cwd: slashPathOf(subdir) });
       expect(mcp.connectionManager.list().map((entry) => entry.name).toSorted()).toEqual(['worktree-local', 'worktree-shared']);
     } finally {
-      vi.unstubAllEnvs();
       await rm(lab, { recursive: true, force: true });
     }
   });

@@ -741,7 +741,6 @@ describe('server-v2 /api/v1 fs routes', () => {
     });
     vi.stubEnv('PATH', `${fakeBin}${delimiter}${process.env['PATH'] ?? ''}`);
     onTestFinished(async () => {
-      vi.unstubAllEnvs();
       await rm(fakeBin, { recursive: true, force: true });
     });
     await createGitRepository(work!, { files: { 'main.txt': 'one\n' } });

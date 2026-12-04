@@ -99,7 +99,6 @@ beforeEach(() => {
 
 afterEach(() => {
   resetModelSwitchConfirmConfigCache();
-  vi.unstubAllGlobals();
 });
 
 describe('login-required startup', () => {

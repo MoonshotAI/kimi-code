@@ -151,7 +151,6 @@ describe('Session.prompt events', () => {
       );
     } finally {
       await harness.close();
-      vi.unstubAllEnvs();
     }
   });
 

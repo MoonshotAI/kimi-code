@@ -195,9 +195,6 @@ function createState({ initialPath = '/', sessions = [], activeSessionId }: Setu
 describe('mainView ↔ URL binding (session admin page)', () => {
   beforeEach(() => {
   });
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
 
   it('openSessionAdmin flips the main view and pushes /admin/sessions; idempotent', () => {
     const { rawState, win, ws } = createState({

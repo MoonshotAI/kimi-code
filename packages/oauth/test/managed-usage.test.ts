@@ -1,4 +1,4 @@
-import { afterEach, describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 
 import {
   fetchManagedUsage,
@@ -9,11 +9,6 @@ import {
   managedUsageResultSchema,
   parseManagedUsagePayload,
 } from '../src/managed-usage';
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
 
 describe('kimiCodeBaseUrl', () => {
   it('strips trailing slashes from the KIMI_CODE_BASE_URL override', () => {

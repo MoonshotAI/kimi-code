@@ -38,7 +38,6 @@ describe('kimi acp', () => {
   afterEach(() => {
     exitSpy.mockRestore();
     stderrSpy.mockRestore();
-    vi.unstubAllEnvs();
   });
 
   it('registers an `acp` subcommand on the program', () => {
