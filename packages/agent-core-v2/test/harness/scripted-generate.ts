@@ -51,7 +51,7 @@ import {
 import { afterEach } from 'vitest';
 
 import { isError2 } from '#/_base/errors/errors';
-import { estimateTokensForMessages } from '#/session/tokenCounting/tokens';
+import { estimateTokensForMessages } from '#/features/tokenCounting/session/tokens';
 import { errorFromLlmMessage, llmMessageFromError } from '#/provider-catalog/errors';
 
 import {

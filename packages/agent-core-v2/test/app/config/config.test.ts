@@ -50,7 +50,7 @@ import {
   TOKEN_COUNTING_SECTION,
   TOKEN_COUNTING_STRATEGY_ENV,
   type TokenCountingConfig,
-} from '#/agent/tokenCounting/configSection';
+} from '#/features/tokenCounting/agent/configSection';
 import {
   LOOP_CONTROL_SECTION,
   LOOP_MAX_ATTEMPTS_PER_STEP_ENV,

@@ -3,7 +3,7 @@ import { appendContext } from './stubs';
 import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { estimateTokens, estimateTokensForMessages } from '#/session/tokenCounting/tokens';
+import { estimateTokens, estimateTokensForMessages } from '#/features/tokenCounting/session/tokens';
 import { buildImageCompressionCaption } from '#/agent/media/image-compress';
 import {
   buildContextCompactionShape,

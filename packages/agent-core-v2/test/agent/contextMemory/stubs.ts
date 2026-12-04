@@ -9,7 +9,7 @@ import { EventBusService } from '#/app/event/eventBusService';
 import { IWireService } from '#/wire/wire';
 import type { Message } from '@moonshot-ai/core/llm/message';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
-import { TokenCountingRebased } from '#/agent/tokenCounting/tokenCountingOps';
+import { TokenCountingRebased } from '#/features/tokenCounting/agent/tokenCountingOps';
 
 import { stubAgentWire } from '../../wire/stubs';
 import { stubAgentContext } from '../agentContext/stubs';

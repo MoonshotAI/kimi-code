@@ -45,7 +45,7 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ISessionSubagentService } from '#/session/subagent/subagent';
 import { IFileService } from '#/app/file/fileService';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
-import { ISessionUsageService } from '#/session/usage/sessionUsage';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import type { ProviderConfig } from '#/provider-catalog/provider/provider';
 
 import {
