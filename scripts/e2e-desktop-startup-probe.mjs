@@ -92,6 +92,7 @@ async function startProbe(contents) {
     id: contents.id, bounds: win?.getBounds(), display: screen.getPrimaryDisplay().bounds,
     visible: win?.isVisible(), minimized: win?.isMinimized(), opacity: win?.getOpacity(),
     focused: win?.isFocused(), backgroundThrottling: contents.getBackgroundThrottling(), control,
+    disableGpu: app.commandLine.hasSwitch('disable-gpu'),
   });
   const relocate = (trigger) => {
     if (moved || win === undefined || win.isDestroyed()) return;

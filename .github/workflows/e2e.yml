@@ -31,6 +31,18 @@ on:
         type: boolean
         default: false
         description: Compare default renderer initialization with hardware acceleration disabled
+      software_rendering:
+        type: boolean
+        default: false
+        description: Enable the Linux Desktop CI software rendering fix
+      full_round:
+        type: number
+        default: 0
+        description: Run every case in the original shard for this round
+      verification_ref:
+        type: string
+        default: ''
+        description: Exact fix commit to check out for the full round
 
 permissions:
   actions: read
@@ -65,7 +77,9 @@ jobs:
     needs: build
     if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.build_run != '') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.round == inputs.full_round && 20 || 15 }}
+    env:
+      E2E_DESKTOP_SOFTWARE_RENDERING: ${{ inputs.software_rendering && '1' || '' }}
     strategy:
       fail-fast: false
       max-parallel: 12
@@ -74,6 +88,8 @@ jobs:
         shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.round == inputs.full_round && inputs.verification_ref || github.sha }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
         with:
@@ -92,14 +108,20 @@ jobs:
           sudo apt-get install -y --no-upgrade xvfb libgtk-3-0 libgbm1 libasound2t64
       - name: Download the Electron binary before parallel cases start it
         run: pnpm --filter kimi-code-app exec node -e "require('electron')"
-      - name: Run the first three cases of the original Desktop shard
+      - name: Run Desktop startup verification
         env:
           SHARD: ${{ matrix.shard }}
+          ROUND: ${{ matrix.round }}
+          FULL_ROUND: ${{ inputs.full_round }}
           ATTEMPTS: ${{ inputs.attempts }}
           E2E_ISSUE_110_RELOCATE_EARLY: ${{ matrix.round > inputs.early_after_round && '1' || '' }}
           E2E_HEADED: ${{ matrix.round > inputs.headed_after_round && '1' || '' }}
           E2E_ISSUE_110_CONTROL: ${{ inputs.gpu_controls && (matrix.round <= 4 && 'traced-baseline' || 'no-gpu') || inputs.compositor_controls && (matrix.round <= 3 && 'traced-baseline' || (matrix.round <= 6 && 'no-screencast' || 'no-frame-limit')) || 'original' }}
         run: |
+          if [[ "$ROUND" == "$FULL_ROUND" ]]; then
+            E2E_RESULTS_FILE="$RUNNER_TEMP/issue-110-full-results.json" xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --shard="$SHARD/4"
+            exit
+          fi
           pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --shard="$SHARD/4" --list --reporter=list > "$RUNNER_TEMP/issue-110-cases.txt"
           awk '/^  \[desktop\] › / { if (count++ < 3) print } END { if (count < 3) exit 1 }' "$RUNNER_TEMP/issue-110-cases.txt" > "$RUNNER_TEMP/issue-110-selected.txt"
           cat "$RUNNER_TEMP/issue-110-selected.txt"
@@ -118,5 +140,12 @@ jobs:
           path: |
             ${{ runner.temp }}/issue-110-trials/
             ${{ runner.temp }}/issue-110-selected.txt
+            ${{ runner.temp }}/issue-110-full-results.json
           if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && matrix.round == inputs.full_round }}
+        with:
+          name: issue-110-full-failure-${{ matrix.shard }}
+          path: tests/e2e/test-results/
           retention-days: 7
