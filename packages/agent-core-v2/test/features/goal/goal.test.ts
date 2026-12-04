@@ -2,6 +2,9 @@ import { providerHttpError } from '../../harness/index';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PassThrough, Readable, type Writable } from 'node:stream';
 
+import { call, say } from '@moonshot-ai/testkit/model';
+import { modelFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
+
 import { isUserCancellation } from '#/_base/utils/abort';
 import { CoreLoopEvent, lastUserMessage, onCoreTurnLifecycle, turnOutcomeResult } from '#/agent/loop/coreLoopEvent';
 import { createToolMessage } from '@moonshot-ai/core/llm/message';
@@ -79,6 +82,7 @@ function createTestAgent(
 }
 
 const testAgent = createTestAgent;
+const itWithModel = it.extend<ModelFixtures>(modelFixtures());
 
 type GoalServiceTestManager = IAgentGoalService;
 type GoalRecord = WireRecord & { type: `goal.${string}` };
@@ -2783,14 +2787,14 @@ describe('AgentGoalService fork boundaries', () => {
 });
 
 describe('AgentGoalService WaitFor regression', () => {
-  it('does not launch a goal continuation while WaitFor is pending', async () => {
-    const ctx = createTestAgent(appService(IFlagService, stubFlag((id) => id === 'wait_for')));
+  itWithModel('does not launch a goal continuation while WaitFor is pending', async ({ model }) => {
+    const ctx = createTestAgent(appService(IFlagService, stubFlag((id) => id === 'wait_for')), { model });
     try {
       ctx.configure({ tools: ['WaitFor', 'UpdateGoal'] });
       installControlledTask(ctx);
       await ctx.restorePersisted();
-      const controlled = await startControlledTaskInLoop(ctx, { description: 'bg work' });
-      const baselineLlmCalls = ctx.llmCalls.length;
+      const controlled = await startControlledTaskInLoop(ctx, model, { description: 'bg work' });
+      const baselineRequests = model.requests().length;
       await ctx.rpc.createGoal({ objective: 'finish bounded work' });
 
       const continuationTurnIds: number[] = [];
@@ -2802,23 +2806,15 @@ describe('AgentGoalService WaitFor regression', () => {
         },
       });
 
-      ctx.mockNextResponse({
-        type: 'function',
-        id: 'wait_1',
-        name: 'WaitFor',
-        arguments: JSON.stringify({ timeout: 30 }),
-      });
-      ctx.mockNextResponse({ type: 'text', text: 'slice done' });
-      ctx.mockNextResponse({
-        type: 'function',
-        id: 'ug_1',
-        name: 'UpdateGoal',
-        arguments: JSON.stringify({ status: 'complete' }),
-      });
-      ctx.mockNextResponse({ type: 'text', text: 'done' });
+      model.script(
+        call('WaitFor', { timeout: 30 }, { id: 'wait_1' }),
+        say('slice done'),
+        call('UpdateGoal', { status: 'complete' }, { id: 'ug_1' }),
+        say('done'),
+      );
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'start work' }] });
-      await vi.waitFor(() => expect(ctx.llmCalls).toHaveLength(baselineLlmCalls + 1));
+      await vi.waitFor(() => expect(model.requests()).toHaveLength(baselineRequests + 1));
       await new Promise((resolve) => setTimeout(resolve, 20));
 
       expect(continuationTurnIds).toEqual([]);
@@ -2826,7 +2822,7 @@ describe('AgentGoalService WaitFor regression', () => {
       controlled.resolve('done');
 
       await vi.waitFor(() => expect(continuationTurnIds).toHaveLength(1));
-      await vi.waitFor(() => expect(ctx.llmCalls).toHaveLength(baselineLlmCalls + 4));
+      await vi.waitFor(() => expect(model.requests()).toHaveLength(baselineRequests + 4));
     } finally {
       await ctx.dispose();
     }
@@ -2957,44 +2953,36 @@ describe('AgentGoalService WaitFor background scenarios', () => {
     }
   });
 
-  it('waits for a dispatched controlled background task and completes the goal without a goal continuation', async () => {
-    const ctx = createTestAgent(appService(IFlagService, stubFlag((id) => id === 'wait_for')));
+  itWithModel('waits for a dispatched controlled background task and completes the goal without a goal continuation', async ({ model }) => {
+    const ctx = createTestAgent(appService(IFlagService, stubFlag((id) => id === 'wait_for')), { model });
     try {
       ctx.configure();
       installControlledTask(ctx);
       await ctx.restorePersisted();
-      const controlled = await startControlledTaskInLoop(ctx, {
+      const controlled = await startControlledTaskInLoop(ctx, model, {
         description: 'investigate flaky test',
       });
-      const baselineLlmCalls = ctx.llmCalls.length;
+      const baselineRequests = model.requests().length;
       await ctx.rpc.createGoal({ objective: 'finish bounded work' });
       const { continuationTurnIds, endedReasons } = watchTurns(ctx);
 
-      ctx.mockNextResponse({
-        type: 'function',
-        id: 'wait_1',
-        name: 'WaitFor',
-        arguments: JSON.stringify({ timeout: 30 }),
-      });
-      ctx.mockNextResponse({
-        type: 'function',
-        id: 'ug_1',
-        name: 'UpdateGoal',
-        arguments: JSON.stringify({ status: 'complete' }),
-      });
-      ctx.mockNextResponse({ type: 'text', text: 'done' });
+      model.script(
+        call('WaitFor', { timeout: 30 }, { id: 'wait_1' }),
+        call('UpdateGoal', { status: 'complete' }, { id: 'ug_1' }),
+        say('done'),
+      );
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'start work' }] });
-      await vi.waitFor(() => expect(ctx.llmCalls).toHaveLength(baselineLlmCalls + 1));
+      await vi.waitFor(() => expect(model.requests()).toHaveLength(baselineRequests + 1));
       await waitForToolExecution(ctx, 'wait_1');
 
       expect(continuationTurnIds).toEqual([]);
 
       controlled.resolve('SUBAGENT-FINDINGS: the test is order-dependent');
 
-      await vi.waitFor(() => expect(ctx.llmCalls).toHaveLength(baselineLlmCalls + 3));
+      await vi.waitFor(() => expect(model.requests()).toHaveLength(baselineRequests + 3));
       expect(continuationTurnIds).toEqual([]);
-      const history = JSON.stringify(ctx.llmCalls[baselineLlmCalls + 1]?.history);
+      const history = JSON.stringify(model.requests()[baselineRequests + 1]?.view.messages);
       expect(history).toContain('wait_status: completed');
       expect(history).toContain('kind: question');
       expect(history).toContain('SUBAGENT-FINDINGS');

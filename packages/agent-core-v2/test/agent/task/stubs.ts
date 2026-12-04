@@ -9,6 +9,7 @@ import {
 import { TaskStarted, TaskTerminated } from '#/agent/task/taskOps';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import type { WireRecord } from '#/wire/record';
+import { call, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import type { TestAgentContext } from '../../harness';
 import { IAgentToolExecutorService, type AgentToolHook } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -85,6 +86,7 @@ function fixtureCalls(ctx: TestAgentContext): FixtureCalls {
 
 async function startRegisteredTaskInLoop(
   ctx: TestAgentContext,
+  model: FakeModel,
   name: string,
   args: { readonly run_in_background?: boolean; readonly background?: boolean },
 ): Promise<{ readonly handler: ToolExecutionHandler }> {
@@ -95,13 +97,7 @@ async function startRegisteredTaskInLoop(
   const created = new Promise<{ readonly handler: ToolExecutionHandler }>((resolve) => {
     calls.created.set(toolCallId, (handler) => resolve({ handler }));
   });
-  ctx.mockNextResponse({
-    type: 'function',
-    id: toolCallId,
-    name,
-    arguments: JSON.stringify(args),
-  });
-  ctx.mockNextResponse({ type: 'text', text: `${name} started` });
+  model.script(call(name, args, { id: toolCallId }), say(`${name} started`));
   await ctx.rpc.prompt({ input: [{ type: 'text', text: `start ${name}` }] });
   const live = await Promise.race([created, ctx.get(IAgentLoopService).settled().then(() => undefined)]);
   if (live === undefined) throw new Error(`${name} did not start`);
@@ -109,19 +105,20 @@ async function startRegisteredTaskInLoop(
   return live;
 }
 
-export function startBashTaskInLoop(ctx: TestAgentContext, args: BashInput) {
-  return startRegisteredTaskInLoop(ctx, 'Bash', args);
+export function startBashTaskInLoop(ctx: TestAgentContext, model: FakeModel, args: BashInput) {
+  return startRegisteredTaskInLoop(ctx, model, 'Bash', args);
 }
 
-export function startAgentTaskInLoop(ctx: TestAgentContext, args: SubagentToolInput) {
-  return startRegisteredTaskInLoop(ctx, 'Agent', args);
+export function startAgentTaskInLoop(ctx: TestAgentContext, model: FakeModel, args: SubagentToolInput) {
+  return startRegisteredTaskInLoop(ctx, model, 'Agent', args);
 }
 
 export function startQuestionTaskInLoop(
   ctx: TestAgentContext,
+  model: FakeModel,
   args: { readonly questions: readonly unknown[]; readonly background?: boolean },
 ) {
-  return startRegisteredTaskInLoop(ctx, 'AskUserQuestion', args);
+  return startRegisteredTaskInLoop(ctx, model, 'AskUserQuestion', args);
 }
 
 export const TASK_TEST_SESSION_SCOPE = 'sessions/test-workspace/test-session';
@@ -521,6 +518,7 @@ export function installControlledTask(ctx: TestAgentContext): void {
 
 export async function startControlledTaskInLoop(
   ctx: TestAgentContext,
+  model: FakeModel,
   options: ControlledTaskOptions = {},
 ): Promise<ControlledTask> {
   installControlledTask(ctx);
@@ -543,13 +541,7 @@ export async function startControlledTaskInLoop(
   });
   controlledCalls.get(ctx)!.set(toolCallId, { execution });
   fixtureCalls(ctx).permitted.add(toolCallId);
-  ctx.mockNextResponse({
-    type: 'function',
-    id: toolCallId,
-    name: CONTROLLED_TASK_TOOL,
-    arguments: JSON.stringify({ key: toolCallId }),
-  });
-  ctx.mockNextResponse({ type: 'text', text: 'controlled task started' });
+  model.script(call(CONTROLLED_TASK_TOOL, { key: toolCallId }, { id: toolCallId }), say('controlled task started'));
   await ctx.rpc.prompt({ input: [{ type: 'text', text: 'start controlled task' }] });
   const live = await Promise.race([
     handlerStarted,
