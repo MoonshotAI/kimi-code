@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Checkbox, computeSelectMenuLayout, Icon, Menu, shouldBlockBehindScroll } from '@moonshot-ai/app-ui';
+import { Checkbox, computeSelectMenuLayout, Icon, Menu, shouldBlockBehindScroll, Tooltip } from '@moonshot-ai/app-ui';
 import { providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { modelsStore } from '@moonshot-ai/app-client/stores';
 
@@ -339,26 +339,32 @@ onUnmounted(() => {
             <div v-if="group.options.length === 0" class="sm-picker__empty">
               {{ t('settings.secondaryModelProviderEmpty') }}
             </div>
-            <button
+            <Tooltip
               v-for="option in group.options"
               :key="option.id"
-              class="sm-picker__option"
-              :class="{
-                'is-selected': isSelected(option.id),
-                'is-active': !isDisabled(option.id) && activeIndex === optionIds.indexOf(option.id),
-              }"
-              type="button"
-              role="option"
-              :aria-selected="isSelected(option.id)"
-              :disabled="isDisabled(option.id)"
-              @mousedown.prevent
-              @mouseenter="!isDisabled(option.id) && (activeIndex = optionIds.indexOf(option.id))"
-              @focus="!isDisabled(option.id) && (activeIndex = optionIds.indexOf(option.id))"
-              @click="activate(option.id)"
+              :text="isDisabled(option.id) ? t('settings.secondaryModelProviderLocked') : null"
+              placement="left"
             >
-              <Checkbox :model-value="isSelected(option.id)" decorative />
-              <span class="sm-picker__option-label">{{ option.label }}</span>
-            </button>
+              <button
+                class="sm-picker__option"
+                :class="{
+                  'is-selected': isSelected(option.id),
+                  'is-active': !isDisabled(option.id) && activeIndex === optionIds.indexOf(option.id),
+                }"
+                type="button"
+                role="option"
+                :aria-selected="isSelected(option.id)"
+                :aria-disabled="isDisabled(option.id)"
+                :tabindex="isDisabled(option.id) ? -1 : undefined"
+                @mousedown.prevent
+                @mouseenter="!isDisabled(option.id) && (activeIndex = optionIds.indexOf(option.id))"
+                @focus="!isDisabled(option.id) && (activeIndex = optionIds.indexOf(option.id))"
+                @click="activate(option.id)"
+              >
+                <Checkbox :model-value="isSelected(option.id)" decorative />
+                <span class="sm-picker__option-label">{{ option.label }}</span>
+              </button>
+            </Tooltip>
           </template>
         </div>
       </Menu>
@@ -461,7 +467,8 @@ onUnmounted(() => {
 .sm-picker__option.is-active { background: var(--color-hover); color: var(--color-text-strong); }
 .sm-picker__option:focus,
 .sm-picker__option:focus-visible { outline: none; }
-.sm-picker__option:disabled { opacity: 0.5; cursor: not-allowed; }
+.sm-picker__option:disabled,
+.sm-picker__option[aria-disabled='true'] { opacity: 0.5; cursor: not-allowed; }
 .sm-picker__option-label {
   min-width: 0;
   overflow: hidden;

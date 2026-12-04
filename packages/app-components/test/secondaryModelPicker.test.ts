@@ -146,7 +146,8 @@ describe('SecondaryModelPicker multi-select', () => {
     const all = option('全部模型');
     expect(all.getAttribute('aria-selected')).toBe('true');
     expect(all.classList.contains('is-active')).toBe(true);
-    expect(option('Alpha').disabled).toBe(true);
+    expect(option('Alpha').getAttribute('aria-disabled')).toBe('true');
+    expect(option('Alpha').tabIndex).toBe(-1);
     expect(option('Alpha').getAttribute('aria-selected')).toBe('true');
 
     option('Alpha').dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
@@ -160,6 +161,34 @@ describe('SecondaryModelPicker multi-select', () => {
     expect(option('跟随主模型').classList.contains('is-active')).toBe(true);
     await key('End');
     expect(all.classList.contains('is-active')).toBe(true);
+  });
+
+  it('shows a locked tooltip when hovering a model selected via provider all-models', async () => {
+    vi.useFakeTimers();
+    try {
+      mount({ followMain: true, selected: ['a', 'b'], allProviders: ['acme'] });
+      await openMenu();
+
+      document.dispatchEvent(new MouseEvent('pointermove', { clientX: 0, clientY: 0, bubbles: true }));
+      document.dispatchEvent(new MouseEvent('pointermove', { clientX: 10, clientY: 10, bubbles: true }));
+      option('Alpha').dispatchEvent(new MouseEvent('pointermove', { clientX: 20, clientY: 20, bubbles: true }));
+      await vi.advanceTimersByTimeAsync(200);
+      await nextTick();
+
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('已随「全部模型」选中');
+      expect(modelToggles).toEqual([]);
+
+      mount({ followMain: true, selected: ['a'], allProviders: [] });
+      await openMenu();
+      document.dispatchEvent(new MouseEvent('pointermove', { clientX: 30, clientY: 30, bubbles: true }));
+      option('Alpha').dispatchEvent(new MouseEvent('pointermove', { clientX: 40, clientY: 40, bubbles: true }));
+      await vi.advanceTimersByTimeAsync(200);
+      await nextTick();
+
+      expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('disables an unselected empty provider but lets a selected empty provider be unchecked', async () => {

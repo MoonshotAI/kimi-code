@@ -434,8 +434,8 @@ describe('SecondaryModelSettings', () => {
       providers: ['managed:kimi-code'],
       models: { 'acme/plain': '备用模型' },
     });
-    expect(menuOption('Kimi Highspeed').disabled).toBe(true);
-    expect(menuOption('Kimi K2').disabled).toBe(true);
+    expect(menuOption('Kimi Highspeed').getAttribute('aria-disabled')).toBe('true');
+    expect(menuOption('Kimi K2').getAttribute('aria-disabled')).toBe('true');
 
     const lockedRemove = modelRow('Kimi Highspeed').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!;
     expect(lockedRemove.getAttribute('aria-disabled')).toBe('true');
@@ -472,7 +472,7 @@ describe('SecondaryModelSettings', () => {
       expect(updates.at(-1)).toEqual({ models: { 'acme/plain': '备用模型' } });
     });
     await openDropdown();
-    expect(menuOption('Kimi Highspeed').disabled).toBe(false);
+    expect(menuOption('Kimi Highspeed').getAttribute('aria-disabled')).toBe('false');
     expect(maybeButtonWithText('保存', modelRow('Plain Model'))).toBeUndefined();
   });
 
