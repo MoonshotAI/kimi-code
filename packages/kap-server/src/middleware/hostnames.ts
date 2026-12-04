@@ -68,7 +68,7 @@ function assertValidAllowedHostPort(rawEntry: string, rawPort: string): void {
   if (!/^\d+$/.test(rawPort)) {
     throw new Error(`Invalid allowed host "${rawEntry}": port must be numeric.`);
   }
-  if (rawPort.length > 5 || Number(rawPort) > 65535) {
+  if (Number(rawPort) > 65535) {
     throw new Error(`Invalid allowed host "${rawEntry}": port must be between 0 and 65535.`);
   }
 }
