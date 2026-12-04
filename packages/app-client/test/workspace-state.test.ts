@@ -13,6 +13,7 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/model';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { approvalsStore } from '../src/stores/approvals';
 import { authStore } from '../src/stores/auth';
@@ -192,7 +193,7 @@ function resetSessionRuntimeStore(): void {
 }
 const pushFailureSpy = vi.spyOn(warningsStore(), 'pushOperationFailure');
 beforeEach(() => {
-  initClientApi(apiMock as never);
+  initClientApi(createFakeKimiWebApi(apiMock as never));
   setKimiClientDeps({ t });
   pushFailureSpy.mockClear();
   warningsStore().resetWarnings();

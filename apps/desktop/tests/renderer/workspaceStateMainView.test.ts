@@ -7,7 +7,7 @@ import {
   resetKimiClientDeps,
   setKimiClientDeps, initClientApi, resetClientApi,
 } from '@moonshot-ai/app-client/client';
-import { createWorkspaceRig } from '@moonshot-ai/app-client/testing';
+import { createFakeKimiWebApi, createWorkspaceRig } from '@moonshot-ai/app-client/testing';
 
 
 beforeEach(() => {
@@ -86,7 +86,7 @@ interface SetupOptions {
 function createState({ initialPath = '/', sessions = [], activeSessionId }: SetupOptions = {}) {
   const win = stubWindow(initialPath);
   const listSessions = vi.fn().mockResolvedValue({ items: sessions, hasMore: false });
-  initClientApi({
+  initClientApi(createFakeKimiWebApi({
     getAuth: vi.fn().mockResolvedValue({ modelsReady: true, providersCount: 0, managedProvider: null }),
     getHealth: vi.fn().mockResolvedValue(null),
     getMeta: vi.fn().mockResolvedValue(null),
@@ -101,7 +101,7 @@ function createState({ initialPath = '/', sessions = [], activeSessionId }: Setu
       health: () => ({ connected: false, open: false, stale: false }),
       close: vi.fn(),
     })),
-  } as never);
+  } as never));
 
   const rawState = {
     mainView: 'chat' as 'chat' | 'sessionAdmin',
