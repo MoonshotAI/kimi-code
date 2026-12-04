@@ -57,10 +57,11 @@ export { default as WorkspaceRecentSessions } from './chat/WorkspaceRecentSessio
 export { default as SelectionActionBubble } from './chat/SelectionActionBubble.vue';
 export { default as TableSelectionContextMenu } from './chat/TableSelectionContextMenu.vue';
 export { default as SideChatPanel } from './chat/SideChatPanel.vue';
+export { default as JumpToBottomPill } from './chat/JumpToBottomPill.vue';
 export { default as StatusGlyph } from './chat/StatusGlyph.vue';
 export { default as StatusPanel } from './chat/StatusPanel.vue';
 export { default as ThinkingBlock } from './chat/ThinkingBlock.vue';
-export { default as ThinkingPanel } from './chat/ThinkingPanel.vue';
+export { default as CompactionPanel } from './chat/CompactionPanel.vue';
 export { default as ToolCall } from './chat/ToolCall.vue';
 export { default as TurnDiffPanel } from './chat/TurnDiffPanel.vue';
 export { default as TurnFilesSummary } from './chat/TurnFilesSummary.vue';
@@ -93,7 +94,13 @@ export { default as TodoTool } from './chat/tool-calls/TodoTool.vue';
 export { default as ToolDisclosure } from './chat/tool-calls/ToolDisclosure.vue';
 export { default as WaitForTool } from './chat/tool-calls/WaitForTool.vue';
 export { default as WebFetchTool } from './chat/tool-calls/WebFetchTool.vue';
-export { default as Composer } from './composer/Composer.vue';
+export {
+  default as Composer,
+  type ComposerCommandPayload,
+  type ComposerEmits,
+  type ComposerSteerPayload,
+  type ComposerSubmitPayload,
+} from './composer/Composer.vue';
 export { default as ContextComposition } from './composer/ContextComposition.vue';
 export { default as ContextSummaryBody } from './composer/ContextSummaryBody.vue';
 export { default as MentionMenu } from './composer/MentionMenu.vue';
@@ -102,6 +109,7 @@ export { default as AddWorkspaceDialog } from './dialogs/AddWorkspaceDialog.vue'
 export { default as BottomSheet } from './dialogs/BottomSheet.vue';
 export { default as ConfirmDialog } from './dialogs/ConfirmDialog.vue';
 export { default as ConfirmDialogHost } from './dialogs/ConfirmDialogHost.vue';
+export type { ConfirmDialogCancelSource, ConfirmDialogRow, ConfirmDialogRowTone } from './dialogs/confirmDialogRow';
 export { default as PastedTextDialog } from './dialogs/PastedTextDialog.vue';
 export { openPastedTextDialog, usePastedTextStats } from './dialogs/pastedTextDialog';
 export { default as ModelSwitchConfirmDialog } from './dialogs/ModelSwitchConfirmDialog.vue';
@@ -112,6 +120,7 @@ export { default as AddProviderPage } from './settings/AddProviderPage.vue';
 export { default as BrowserTabTitleSetting } from './settings/BrowserTabTitleSetting.vue';
 export { default as FontSettingsPage } from './settings/FontSettingsPage.vue';
 export { default as FontSettingsRow } from './settings/FontSettingsRow.vue';
+export { default as GlobalAgentsMdSetting } from './settings/GlobalAgentsMdSetting.vue';
 export { default as SettingsSubpage } from './settings/SettingsSubpage.vue';
 export {
   SettingsSubpageHostKey,
@@ -127,13 +136,16 @@ export {
 } from './settings/fontPreviewChrome';
 export { default as ManagedProviderView } from './settings/ManagedProviderView.vue';
 export { ComposerNativeMenuHostKey } from './composer/nativeMenus';
-export { default as ModelPicker } from './settings/ModelPicker.vue';
+export { default as ModelQuickMenu } from './composer/ModelQuickMenu.vue';
+export { default as ModelQuickSheet } from './composer/ModelQuickSheet.vue';
 export { default as PlanUpgradeCard } from './settings/PlanUpgradeCard.vue';
 export { default as ProviderBrandIcon } from './settings/ProviderBrandIcon.vue';
 export { default as ProviderForm } from './settings/ProviderForm.vue';
 export { default as ProvidersPanel } from './settings/ProvidersPanel.vue';
 export { default as PluginsPanel } from './settings/PluginsPanel.vue';
 export { default as HostsPanel } from './settings/HostsPanel.vue';
+export { default as WorktreesPanel } from './settings/WorktreesPanel.vue';
+export { default as WorktreeManageDialogHost } from './worktree/ManageDialogHost.vue';
 export { default as SecondaryModelPicker } from './settings/SecondaryModelPicker.vue';
 
 export * from './chatTurnRendering';
@@ -177,3 +189,5 @@ export { default as PanelTabLabel } from './panel/PanelTabLabel.vue';
 export { default as FontOptionPreview } from './settings/FontOptionPreview.vue';
 export { default as FontSettingsPreview } from './settings/FontSettingsPreview.vue';
 export { default as InspectorPane } from './panel/InspectorPane.vue';
+export * from './worktree/session';
+export * from './worktree/create';

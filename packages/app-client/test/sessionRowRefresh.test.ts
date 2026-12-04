@@ -6,6 +6,7 @@ import type {
   KimiEventHandlers,
   KimiWebApi,
 } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 
 const usage = {
@@ -54,10 +55,12 @@ function makeConnection(): KimiEventConnection {
 const clientApiMock: Record<string, unknown> = {};
 
 beforeEach(() => {
-  setKimiClientDeps({ api: () => clientApiMock as unknown as KimiWebApi, t: (key) => key });
+  initClientApi(clientApiMock as never);
+  setKimiClientDeps({ t: (key) => key });
 });
 
 afterEach(() => {
+  resetClientApi();
   resetKimiClientDeps();
 });
 
@@ -131,6 +134,8 @@ describe('sessionRowRefresh on activity moments', () => {
   it('a fresh turn boundary re-pulls the row and the server stamp floats the session', async () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(clientApiMock as never);
 
     const initial = [session('other'), session('s_1')];
     const connection = makeConnection();
@@ -168,6 +173,8 @@ describe('sessionRowRefresh on activity moments', () => {
   it('a live interaction event re-pulls the row', async () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(clientApiMock as never);
 
     const target = { ...session('live-x'), busy: true, mainTurnActive: true };
     const other = session('other', '2026-06-01T00:00:00.000Z');
@@ -212,6 +219,8 @@ describe('sessionRowRefresh on activity moments', () => {
   it('a new running turn re-pulls the row at turn start, not only at turn end', async () => {
     vi.stubGlobal('WebSocket', class {});
     vi.resetModules();
+    const { initClientApi: initFreshClientApi } = await import('../src/client/api');
+    initFreshClientApi(clientApiMock as never);
 
     const target = session('live-start');
     const other = session('other', '2026-06-01T00:00:00.000Z');

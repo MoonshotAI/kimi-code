@@ -1,4 +1,4 @@
-# Tower 多 Agent 协作
+# Tower 多 Agent 协作（实验）
 
 Tower 是一种实验性多 Agent 协作模式。它把较大的开发任务拆成多个 mission（子任务），让 worker 在 Git 仓库中异步并行执行，减少逐个等待的时间。
 
@@ -26,20 +26,20 @@ Tower 是一种实验性多 Agent 协作模式。它把较大的开发任务拆�
 
 Tower 默认关闭，可以通过以下方式启用实验功能。
 
-如需长期启用，在 `config.toml`（默认位于 `~/.kimi-code/config.toml`，详见 [配置文件](../configuration/config-files.md)）中加入：
+如需长期启用，在 `config.toml`（默认位于 `~/.kimi-code/config.toml`——`kimi` / `kimi web` 使用 `[experimental.cli]`，桌面端使用 `[experimental.desktop]`，详见 [配置文件](../configuration/config-files.md#experimental)）中加入：
 
 ```toml
-[experimental]
+[experimental.cli]
 tower = true
 ```
 
-也可以在 `/experiments` 中启用 **Tower mode** 并应用修改，效果相同。若只想在当前进程中启用，可在启动前设置环境变量：
+也可以在 `/lab` 中启用 **Tower mode** 并应用修改，效果相同。若只想在当前进程中启用，可在启动前设置环境变量：
 
 ```sh
 KIMI_CODE_EXPERIMENTAL_TOWER=1 kimi
 ```
 
-环境变量必须在启动前设置。运行过程中修改 `/experiments` 或 `config.toml` 后，需要重启 Kimi Code，因为 Tower 的工具和 worker profile 只在进程启动时加载。启用实验功能后，`/tower` 才会出现在命令列表中。
+环境变量必须在启动前设置。运行过程中修改 `/lab` 或 `config.toml` 后，需要重启 Kimi Code，因为 Tower 的工具和 worker profile 只在进程启动时加载。启用实验功能后，`/tower` 才会出现在命令列表中。
 
 开始之前，先切换到最终接收改动的本地 branch，并检查工作区状态：
 
@@ -59,6 +59,8 @@ Tower 可能把未提交和未跟踪的文件快照到 worker branch 中；创�
 1. **开启 Tower。** 通常直接输入 `/tower on` 即可。第一次初始化时，Tower 会把当前本地 branch 作为 base；以后开启时会沿用已记录的 base。这个命令只开启 Tower，不会发送任务目标。
 
    如果当前是 detached HEAD（未检出任何 branch），或者需要切换 base，再输入 `/tower <base-branch>`，例如 `/tower feature/my-objective`。
+
+   Tower 可以随时开关，包括会话进行中。对于支持动态加载工具的模型，`/tower on` 后 Tower 工具会通过 `<tools_added>` 通告下发，并可经 `select_tools` 加载；对于不支持动态加载的模型，会话中注册的工具不会进入模型请求，请改在新会话中使用 Tower。
 
 2. **发送开发目标。** 像平常对话一样输入任务，例如 "把结算文档更新拆成相互独立的 mission，分别测试，只合并通过独立 review 的 branch。" 最好同时说明如何验证、什么情况下算完成。Tower 会初始化 `.tower/`、规划 mission，并在后台启动依赖已经满足的 worker。worker 完成任务或 Tower 收到 inbox 消息时，Tower 就会自动继续处理，不用你反复查询。
 
@@ -122,7 +124,7 @@ Tower 与 Goal、Plan 和 swarm 模式互斥。进入 Tower 会退出 Plan 或 s
 - "让 worker agent-docs 使用 smart/slow。"
 - "让审查 feat/build-gemm 的 reviewer 使用 smart/slow。"
 
-可选值仅限池中别名（`[secondary_model.models]` 的 key，或单独一行的 `default_model`）；只存在于 `[models]` 而不在池内的别名不能被接受。配置模型池后即提供 `model` 参数（含单条目池），reviewer 可用它显式沿用池中模型。
+配置模型池时，可选值仅限 `[secondary_model.models]` 中的别名或单独一行的 `default_model`。未配置模型池时，显式传入任何 `model` 都会被拒绝，包括只存在于 `[models]` 中的别名。`model` 参数始终可用，单条目池也不例外，reviewer 可用它显式选用池中模型。
 
 如果希望控制 token 开支，可以把池默认值设为成本较低的模型：worker 默认使用它；worker 和 reviewer 都可以在单次派生时显式指定池中别名，覆盖各自的默认选择。
 

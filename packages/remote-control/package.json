@@ -1,6 +1,6 @@
 {
   "name": "@moonshot-ai/remote-control",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "private": true,
   "description": "Kimi Remote Control tunnel client: registers this machine with the relay and forwards HTTP/WebSocket traffic to the local server.",
   "license": "MIT",
@@ -46,6 +46,7 @@
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "@moonshot-ai/testkit": "workspace:^",
     "@types/ws": "^8.18.0"
   }
 }

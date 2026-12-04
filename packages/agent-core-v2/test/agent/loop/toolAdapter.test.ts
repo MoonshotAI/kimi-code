@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createTestLoop as createLoop } from './core/factory';
 import { createUserMessage, extractText, type ToolCall, type ToolMessage } from '@moonshot-ai/core/llm/message';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { createMockProviderRequester, type MockProviderResponse } from '../../harness/scripted-generate';
 import { textToolContent, type ToolReturn } from '#/tool/executor';
 import { executorFrom } from './core/executor';
@@ -109,17 +110,26 @@ describe('actor handler execution', () => {
       requester: scripted,
       executor,
     });
+    const continuations: Array<string | undefined> = [];
+    const asyncEnds: Extract<LoopEmitted, { type: 'tool.async_ended' }>[] = [];
+    loop.subscribe((event) => {
+      if (event.type === 'turn.ended') continuations.push(event.continuation);
+      if (event.type === 'tool.async_ended') asyncEnds.push(event);
+    });
     const detached = loop.wait('tool.ended', { match: (event) => event.detached });
     const turn = loop.runTurn(prompt());
 
     const detachedEvent = await detached;
+    expect(detachedEvent).toMatchObject({ turnId: 0, step: 1, toolCallId: 'bg' });
     expect(extractText(detachedEvent.outcome.message)).toBe('background task_id=task-bg');
     expect(await loop.waitForTasks({ taskId: 'bg', timeoutMs: 0 })).toMatchObject({ running: ['bg'], timedOut: true });
     expect((await turn).type).toBe('done');
     gate.resolve();
     expect(await loop.waitForTasks({ taskId: 'bg', timeoutMs: 1000 })).toMatchObject({ completed: ['bg'] });
     await loop.waitForIdle();
+    expect(asyncEnds).toMatchObject([{ turnId: 0, step: 1, toolCallId: 'bg', outcome: { type: 'succeeded' } }]);
     expect(loop.state.messages.some((entry) => extractText(entry).includes('[async tool completed]'))).toBe(true);
+    expect(continuations).toEqual(['background', 'none']);
     await loop.close();
 
     const toolGate = deferred<void>();
@@ -145,9 +155,13 @@ describe('actor handler execution', () => {
       executor: closingExecutor,
     });
     const asyncEntries: string[] = [];
+    const asyncEnvelopes: Array<{ turnId: number; step: number; toolCallId: string }> = [];
     const notifications: string[] = [];
     closingLoop.subscribe((event) => {
-      if (event.type === 'tool.async_ended') asyncEntries.push(extractText(event.message));
+      if (event.type === 'tool.async_ended') {
+        asyncEntries.push(extractText(event.message));
+        asyncEnvelopes.push({ turnId: event.turnId, step: event.step, toolCallId: event.toolCallId });
+      }
       if (event.type === 'prompt.notified') notifications.push(extractText(event.message));
     });
     const started = closingLoop.wait('tool.started');
@@ -177,6 +191,7 @@ describe('actor handler execution', () => {
     await closing;
     expect(closeStop).toHaveBeenCalled();
     expect(asyncEntries).toEqual(['custom closed']);
+    expect(asyncEnvelopes).toEqual([{ turnId: 0, step: 1, toolCallId: 'close-bg' }]);
     expect(notifications).toEqual([]);
 
     const rejectionGate = deferred<void>();
@@ -201,6 +216,7 @@ describe('actor handler execution', () => {
     rejectionGate.resolve();
 
     const rejectedEvent = await asyncRejected;
+    expect(rejectedEvent).toMatchObject({ turnId: 0, step: 1, toolCallId: 'reject-bg' });
     expect(rejectedEvent.outcome).toEqual({ type: 'failed', error: rejection });
     expect(extractText(rejectedEvent.message)).toContain('[async tool failed]');
     expect(extractText(rejectedEvent.message)).toContain('completion factory rejected');
@@ -284,6 +300,62 @@ describe('actor handler execution', () => {
       await resetLoop.waitForIdle();
       await resetLoop.close();
     }
+  });
+
+  it.each([true, false])('resolves pending detached completion continuation when shouldQueue=%s', async (shouldQueue) => {
+    const runGate = deferred<void>();
+    const messageGate = deferred<ReturnType<typeof prompt>>();
+    const stepTwoStarted = deferred<void>();
+    let step = 0;
+    let notifyCompletion!: () => void;
+    const completionStarted = new Promise<void>((resolve) => {
+      notifyCompletion = resolve;
+    });
+    const executor = executorFrom(['Bash'], async (context) => {
+      context.onDetach(() => ({ content: textToolContent('detached') }));
+      context.detach('detached');
+      await runGate.promise;
+      return { content: [{ type: 'text', text: 'done' }] };
+    });
+    const scripted = createMockProviderRequester((_request, signal) => {
+      step += 1;
+      if (step === 1) return done('', [call('bg')]);
+      if (step === 2) {
+        stepTwoStarted.resolve();
+        return {
+          parts: [],
+          error: new Promise<never>((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+          }),
+        };
+      }
+      return done('notified');
+    });
+    const loop = createLoop({
+      requester: scripted,
+      executor,
+      abortGraceMs: 5,
+      completionMessage: () => {
+        notifyCompletion();
+        return messageGate.promise;
+      },
+      shouldQueueTaskNotification: () => shouldQueue,
+    });
+    const continuations: Array<string | undefined> = [];
+    loop.subscribe((event) => {
+      if (event.type === 'turn.ended') continuations.push(event.continuation);
+    });
+    const turn = loop.runTurn(prompt());
+    await stepTwoStarted.promise;
+    runGate.resolve();
+    await completionStarted;
+    loop.abort('user');
+    expect((await turn).type).toBe('aborted');
+    expect(continuations).toEqual([shouldQueue ? 'turn' : 'none']);
+    messageGate.resolve(createUserMessage('background finished'));
+    await loop.waitForIdle();
+    expect(continuations).toEqual(shouldQueue ? ['turn', 'none'] : ['none']);
+    await loop.close();
   });
 
   it('settles late results only in their original StepCall when an id is reused', async () => {

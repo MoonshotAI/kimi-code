@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { computed, inject, ref, shallowRef, watch } from 'vue';
+import { computed, inject, onActivated, onDeactivated, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton, PanelHeader, Spinner } from '@moonshot-ai/app-ui';
-import type { TurnFileChange } from '@moonshot-ai/app-components';
 import { MAX_TURN_DIFF_CHARS } from '@moonshot-ai/app-core/client';
-import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
+import type { DiffViewLine, TurnFileChange } from '@moonshot-ai/app-core/client/types';
 import type { TurnDiffResult } from './turnDiff.worker';
 import { logWarn } from '@moonshot-ai/app-core/lib';
 import { FetchTurnFileContentKey } from '@moonshot-ai/app-client/contracts';
@@ -30,7 +29,10 @@ const rawTitle = computed(() => absoluteFilePath({ path: props.change.path, cwd:
 const fetchTurnFileContent = inject(FetchTurnFileContentKey, undefined);
 const trueDiff = shallowRef<DiffViewLine[] | null>(null);
 const loading = ref(false);
+const reloadSeq = ref(0);
 const diffBody = ref<HTMLElement>();
+let cancelPending: (() => void) | undefined;
+let needsReload = false;
 watch(trueDiff, (lines) => {
   const body = diffBody.value;
   if (!body || !lines) return;
@@ -38,17 +40,34 @@ watch(trueDiff, (lines) => {
   const row = body.querySelectorAll<HTMLElement>('.hl-row')[Math.max(0, firstChange - 3)];
   body.scrollTop = row ? body.scrollTop + row.getBoundingClientRect().top - body.getBoundingClientRect().top : 0;
 }, { flush: 'post' });
+onDeactivated(() => {
+  if (cancelPending === undefined) return;
+  cancelPending();
+  needsReload = true;
+});
+
+onActivated(() => {
+  if (!needsReload) return;
+  needsReload = false;
+  reloadSeq.value += 1;
+});
+
 watch(
-  () => [props.daemonTurnId, props.change, props.sessionId] as const,
+  () => [props.daemonTurnId, props.change, props.sessionId, reloadSeq.value] as const,
   async ([turnId, change, sessionId], _previous, onCleanup) => {
+    needsReload = false;
     let active = true;
     let worker: Worker | undefined;
     let cancel: (() => void) | undefined;
-    onCleanup(() => {
+    const cleanup = () => {
       active = false;
+      loading.value = false;
       worker?.terminate();
       cancel?.();
-    });
+      if (cancelPending === cleanup) cancelPending = undefined;
+    };
+    onCleanup(cleanup);
+    cancelPending = cleanup;
     loading.value = false;
     trueDiff.value = null;
     const logUnavailable = (reason: string, detail: Record<string, unknown> = {}) => {
@@ -95,6 +114,7 @@ watch(
       logUnavailable('exception', { error });
     } finally {
       worker?.terminate();
+      if (cancelPending === cleanup) cancelPending = undefined;
       if (active) loading.value = false;
     }
   },
@@ -127,7 +147,7 @@ const codeWrap = ref(false);
       </div>
     </PanelHeader>
 
-    <div ref="diffBody" class="td-body" data-quote-display-lines>
+    <div ref="diffBody" class="td-body" data-panel-content data-quote-display-lines>
       <HighlightedCode v-if="hasDiff" :lines="trueDiff!" :path="change.path" :framed="false" :wrap="codeWrap" />
       <div v-else-if="loading" class="td-empty">
         <Spinner size="sm" />

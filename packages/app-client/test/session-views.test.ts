@@ -18,6 +18,8 @@ import { sessionRuntimeStore } from '../src/stores/sessionRuntime';
 import { formatTime, sessionViewsStore } from '../src/stores/sessionViews';
 import { sessionsStore } from '../src/stores/sessions';
 import { workspacesStore } from '../src/stores/workspaces';
+import { usePinnedOrdering } from '../src/composables/usePinnedOrdering';
+import { sessionWorktree } from '../src/testing/worktreeFixtures';
 
 const T1 = '2026-01-01T00:00:00.000Z';
 const T2 = '2026-01-02T00:00:00.000Z';
@@ -93,7 +95,7 @@ function resetStores(): void {
   const sessions = sessionsStore();
   sessions.setSessions([]);
   sessions.setActiveSessionId(undefined);
-  sessions.unpinSessions([...sessions.pinnedSessionIds]);
+  sessions.setPinnedSessionIds([]);
   pinnedOrderStore().pinnedOrder = [];
   approvalsStore().approvalsBySession = {};
   approvalsStore().questionsBySession = {};
@@ -157,9 +159,21 @@ describe('sessionsForView', () => {
       workspaceName: 'Alpha',
       busy: false,
       pendingInteraction: 'none',
-      time: formatTime(T1),
+      time: formatTime((key) => key, T1),
     });
     expect(rows[1]).toMatchObject({ id: 's2', workspaceId: 'ws-b', workspaceName: 'Beta' });
+  });
+
+  it('tags worktree sessions with the environment they actually use', () => {
+    seedWorkspaces();
+    sessionsStore().setSessions([
+      sessionRow('local', { updatedAt: T1 }),
+      { ...sessionRow('ready', { updatedAt: T1 }), worktree: sessionWorktree('ready', { path: '/wt/a' }) },
+    ]);
+
+    const tags = Object.fromEntries(sessionViewsStore().sessionsForView.map((row) => [row.id, row.environment]));
+
+    expect(tags).toEqual({ local: undefined, ready: 'worktree' });
   });
 });
 
@@ -173,7 +187,7 @@ describe('workspaceGroups / mobileWorkspaceGroups', () => {
       sessionRow('s-archived', { archived: true }),
       sessionRow('s-child', { parentSessionId: 's-a-old' }),
     ]);
-    sessionsStore().pinSession('s-b');
+    usePinnedOrdering().pinSession('s-b');
     const ws = workspacesStore();
     ws.sessionsHasMoreByWorkspace = { 'ws-a': true };
     ws.sessionsLoadingMoreByWorkspace = { 'ws-b': true };
@@ -206,7 +220,7 @@ describe('workspaceGroups / mobileWorkspaceGroups', () => {
       sessionRow('s-b', { workspaceId: 'ws-b', cwd: '/repo/b', updatedAt: T2 }),
     ]);
     const ws = workspacesStore();
-    ws.pinWorkspace('ws-b');
+    usePinnedOrdering().pinWorkspace('ws-b');
     ws.pinnedWorkspaceIds = ['gone', ...ws.pinnedWorkspaceIds];
 
     const views = sessionViewsStore();
@@ -217,7 +231,7 @@ describe('workspaceGroups / mobileWorkspaceGroups', () => {
     expect(views.mobileWorkspaceGroups.map((group) => group.workspace.id)).toEqual(['ws-a', 'ws-b']);
     expect(views.flatSessionsAll.map((session) => session.id)).toEqual(['s-b', 's-a']);
 
-    ws.unpinWorkspace('ws-b');
+    usePinnedOrdering().unpinWorkspace('ws-b');
     expect(views.unpinnedWorkspaceGroups.map((group) => group.workspace.id)).toEqual(['ws-a', 'ws-b']);
     expect(views.pinnedWorkspaceGroups).toEqual([]);
     expect(views.flatSessionsAll.map((session) => session.id)).toEqual(['s-b', 's-a']);
@@ -228,7 +242,7 @@ describe('workspaceGroups / mobileWorkspaceGroups', () => {
     sessionsStore().setSessions([
       sessionRow('s-b', { workspaceId: 'ws-b', cwd: '/repo/b', updatedAt: T2 }),
     ]);
-    sessionsStore().pinSession('s-b');
+    usePinnedOrdering().pinSession('s-b');
 
     const groups = sessionViewsStore().mobileWorkspaceGroups;
     const groupB = groups.find((g) => g.workspace.id === 'ws-b');
@@ -243,7 +257,7 @@ describe('workspaceGroups / mobileWorkspaceGroups', () => {
       sessionRow('s-remote', { workspaceId: 'ws-b', cwd: '/repo/b', updatedAt: T2 }),
       sessionRow('s-remote-pinned', { workspaceId: 'ws-b', cwd: '/repo/b', updatedAt: T3 }),
     ]);
-    sessionsStore().pinSession('s-remote-pinned');
+    usePinnedOrdering().pinSession('s-remote-pinned');
     approvalsStore().setSessionApprovals('s-remote', [{ approvalId: 'a1' } as AppApprovalRequest]);
     workspacesStore().sessionsHasMoreByWorkspace = { 'ws-b': true };
     workspacesStore().sessionsLoadingMoreByWorkspace = { 'ws-b': true };
@@ -281,7 +295,7 @@ describe('pinnedSessions', () => {
       sessionRow('s4', { parentSessionId: 's1' }),
       sessionRow('s5', { workspaceId: 'ws-hidden', cwd: '/repo/hidden' }),
     ]);
-    for (const id of ['s1', 's2', 's3', 's4', 's5']) sessionsStore().pinSession(id);
+    for (const id of ['s1', 's2', 's3', 's4', 's5']) usePinnedOrdering().pinSession(id);
 
     const rows = sessionViewsStore().pinnedSessions;
 
@@ -297,13 +311,13 @@ describe('pinnedSessions', () => {
       sessionRow('s2', { workspaceId: 'ws-b', cwd: '/repo/b', updatedAt: T3 }),
     ]);
 
-    sessionsStore().pinSession('s1');
-    workspacesStore().pinWorkspace('ws-b');
+    usePinnedOrdering().pinSession('s1');
+    usePinnedOrdering().pinWorkspace('ws-b');
 
     const views = sessionViewsStore();
     expect(views.pinnedEntries.map((e) => e.key)).toEqual(['session:s1', 'ws:ws-b']);
 
-    sessionsStore().pinSession('s2', { key: 'session:s1', position: 'before' });
+    usePinnedOrdering().pinSession('s2', { key: 'session:s1', position: 'before' });
     expect(views.pinnedEntries.map((e) => e.key)).toEqual([
       'session:s2',
       'session:s1',
@@ -311,7 +325,7 @@ describe('pinnedSessions', () => {
     ]);
     expect(views.pinnedSessions.map((s) => s.id)).toEqual(['s2', 's1']);
 
-    pinnedOrderStore().reorder('ws:ws-b', 'session:s2', 'before');
+    usePinnedOrdering().reorderPinned('ws:ws-b', 'session:s2', 'before');
     expect(views.pinnedEntries.map((e) => e.key)).toEqual([
       'ws:ws-b',
       'session:s2',
@@ -323,7 +337,7 @@ describe('pinnedSessions', () => {
       'session:s1',
     ]);
 
-    workspacesStore().unpinWorkspace('ws-b');
+    usePinnedOrdering().unpinWorkspace('ws-b');
     expect(views.pinnedEntries.map((e) => e.key)).toEqual(['session:s2', 'session:s1']);
   });
 });
@@ -342,7 +356,7 @@ describe('flatSessionsAll', () => {
       sessionRow('s-child', { parentSessionId: 's-new' }),
       sessionRow('s-hidden', { workspaceId: 'ws-hidden', cwd: '/repo/hidden' }),
     ]);
-    sessionsStore().pinSession('s-pinned');
+    usePinnedOrdering().pinSession('s-pinned');
     sessionViewsStore().markUnread('s-old-unread');
     approvalsStore().setSessionApprovals('s-old-approval', [
       { approvalId: 'a1' } as AppApprovalRequest,
@@ -417,7 +431,7 @@ describe('recentSessionsForWorkspace', () => {
       busy: false,
       pendingInteraction: undefined,
       lastTurnReason: undefined,
-      time: formatTime(T1),
+      time: formatTime((key) => key, T1),
     });
   });
 
@@ -453,7 +467,7 @@ describe('active session projections', () => {
 
   it('tracks whether the active session is pinned', () => {
     sessionsStore().setSessions([sessionRow('s1'), sessionRow('s2')]);
-    sessionsStore().pinSession('s1');
+    usePinnedOrdering().pinSession('s1');
 
     expect(sessionViewsStore().activeSessionPinned).toBe(false);
 
@@ -755,7 +769,7 @@ describe('view identity stability', () => {
 
   it('keeps sessionsForView, flatSessionsAll, pinnedSessions and workspaceGroups identities when only invisible fields change', () => {
     seedTwo();
-    sessionsStore().pinSession('s2');
+    usePinnedOrdering().pinSession('s2');
     const views = sessionViewsStore();
     const forView = views.sessionsForView;
     const flat = views.flatSessionsAll;
@@ -813,9 +827,9 @@ describe('view identity stability', () => {
 
 describe('formatTime', () => {
   it('formats relative buckets', () => {
-    expect(formatTime(new Date(Date.now() - 30_000).toISOString())).toBe('sessions.justNow');
-    expect(formatTime(new Date(Date.now() - 50 * 60_000).toISOString())).toBe('50m');
-    expect(formatTime(new Date(Date.now() - 2 * 3_600_000).toISOString())).toBe('2h');
-    expect(formatTime(new Date(Date.now() - 3 * 86_400_000).toISOString())).toBe('3d');
+    expect(formatTime((key) => key, new Date(Date.now() - 30_000).toISOString())).toBe('sessions.justNow');
+    expect(formatTime((key) => key, new Date(Date.now() - 50 * 60_000).toISOString())).toBe('50m');
+    expect(formatTime((key) => key, new Date(Date.now() - 2 * 3_600_000).toISOString())).toBe('2h');
+    expect(formatTime((key) => key, new Date(Date.now() - 3 * 86_400_000).toISOString())).toBe('3d');
   });
 });

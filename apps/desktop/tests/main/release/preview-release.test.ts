@@ -38,7 +38,7 @@ vi.mock('../../../src/main/release/stable-settings-import', () => ({ consumePend
 vi.mock('../../../src/main/system/shell-env', () => ({ startShellEnvProbe: vi.fn() }));
 vi.mock('../../../src/main/app/lifecycle', () => ({ main: mocks.main }));
 vi.mock('electron-updater', () => ({ autoUpdater: mocks.updater }));
-vi.mock('../../../src/main/window/main-window', () => ({ sendToRenderer: vi.fn(), markQuitting: vi.fn() }));
+vi.mock('../../../src/main/window/window-registry', () => ({ sendToRenderer: vi.fn(), markQuitting: vi.fn() }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: vi.fn(), trySendDesktopEvent: vi.fn() }));
 vi.mock('../../../src/main/app/ui-state', () => ({ isUpdateAutoDownloadEnabled: () => true }));
 
@@ -79,7 +79,10 @@ describe('Preview distribution', () => {
 
   it('never initializes update listeners or an update feed, even with auto-download enabled', async () => {
     const updater = await import('../../../src/main/release/updater');
-    updater.initAutoUpdater(vi.fn(async () => false));
+    updater.initAutoUpdater({
+      confirmRestart: vi.fn(async () => ({ proceed: true, continueSessionIds: [] })),
+      prepareSessionContinue: vi.fn(),
+    });
     expect(await updater.requestUpdateCheck()).toEqual({ outcome: 'unsupported' });
     updater.requestUpdateDownload();
     await updater.requestUpdateInstall();
@@ -104,7 +107,10 @@ describe('Preview distribution', () => {
     if (preview) {
       expect(config.win.artifactName).toBe('KimiCodePreview-${version}-${os}-${arch}.${ext}');
       expect(config.win.icon).toBe('build/icon-preview.ico');
-      expect(config.win.extraResources).toEqual([{ from: 'build/icon-preview.ico', to: 'build/icon.ico' }]);
+      expect(config.win.extraResources).toEqual([
+        { from: 'build/icon-preview.ico', to: 'build/icon.ico' },
+        { from: 'resources-stage/windows-bash', to: 'windows-bash' },
+      ]);
     }
     const channel = preview ? 'preview' : canary ? 'canary' : null;
     expect(config.mac.icon).toBe(channel ? `build/icon-${channel}.icns` : undefined);

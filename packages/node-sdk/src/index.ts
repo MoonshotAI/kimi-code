@@ -82,6 +82,7 @@ export {
 } from '@moonshot-ai/agent-core-v2/app/plugin/marketplace';
 export { PluginAvailabilityStore } from '@moonshot-ai/agent-core-v2/app/plugin/availability';
 export { resolveKimiHome } from '@moonshot-ai/agent-core-v2';
+export { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 export type { LogContext, LogLevel, LogPayload, Logger } from '#/logging/index';
 
 export { effectiveModelAlias, loadRuntimeConfigSafe } from '#/config/index';
@@ -113,15 +114,37 @@ export type {
   ImageCompressionTelemetry,
 } from '#/image';
 
+export { BETA_MASTER_CONFIG_KEY, EXPERIMENTAL_PROFILES, MASTER_ENV } from '#/flag';
 export type {
+  BetaMasterSwitchSource,
+  BetaMasterSwitchState,
+  ExperimentalBucketConfig,
+  ExperimentalEffectTiming,
   ExperimentalFeatureState,
   ExperimentalFlagMap,
   ExperimentalFlagSource,
+  ExperimentalProfile,
+  ExperimentalStage,
+  ExperimentalSurface,
   FlagDefinition,
   FlagDefinitionInput,
   FlagId,
   FlagSurface,
 } from '#/flag';
+
+export type {
+  CreatedWorktree,
+  CreateWorktreeInput,
+  CreateWorktreeOptions,
+  InspectWorktreeRemovalInput,
+  KimiWorktree,
+  RemoveWorktreeInput,
+  WorkLocation,
+  WorktreeCreateEvent,
+  WorktreeCreateStep,
+  WorktreeListing,
+  WorktreeRemovalCheck,
+} from '#/worktree';
 
 export {
   buildDaemonFileUrl,
@@ -142,7 +165,24 @@ export type {
   FeedbackSubmitInput,
   FeedbackSubmitResult,
 } from '@moonshot-ai/agent-core-v2/app/auth/feedback';
-export type { KimiAuthLoginResult, KimiAuthLogoutResult } from '#/auth';
+export type {
+  KimiAuthLoginResult,
+  KimiAuthLogoutResult,
+  KimiAuthWorkspaceSwitchResult,
+} from '#/auth';
+export {
+  BUSINESS_MEMBERSHIP_REVOKED_CODES,
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+  isBusinessMembershipRevokedCode,
+} from '@moonshot-ai/kimi-code-oauth';
+export type {
+  BusinessMembershipRevokedCode,
+  ManagedAccountProfile,
+  ManagedAccountProfileResult,
+  ManagedWorkspace,
+  ManagedWorkspacesResult,
+  WorkspaceTarget,
+} from '@moonshot-ai/kimi-code-oauth';
 
 export * from '#/events';
 export type * from '#/types';

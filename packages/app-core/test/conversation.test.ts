@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   conversationTurnError,
+  conversationTurnRetry,
   createConversationProjector,
   conversationToTurns,
+  normalizeToolMedia,
   pendingPromptTurn,
   sessionPlansOf,
   type ChatTurn,
@@ -19,6 +21,7 @@ import {
   type ConversationView,
   type NotificationItem,
   type PlanReviewDisplay,
+  type ReasoningItem,
   type ToolCallItem,
   type UserMessageItem,
 } from '../src/conversation';
@@ -69,6 +72,23 @@ const answer = (id: string, text: string, status: 'running' | 'ended' = 'ended')
   text,
 });
 
+const reasoning = (
+  id: string,
+  text: string,
+  status: 'running' | 'ended' = 'ended',
+  extra: Partial<ReasoningItem> = {},
+): ReasoningItem => ({
+  type: 'reasoning',
+  item_id: id,
+  status,
+  outcome: status === 'ended' ? 'completed' : undefined,
+  step_index: 1,
+  created_at: AT,
+  started_at: AT,
+  text,
+  ...extra,
+});
+
 const tool = (id: string, extra: Partial<ToolCallItem> = {}): ToolCallItem => ({
   type: 'tool_call',
   item_id: id,
@@ -91,6 +111,31 @@ const project = (turns: ConversationTurn[]): ChatTurn[] =>
   });
 
 const toolsOf = (turns: ChatTurn[]) => turns.flatMap((chatTurn) => chatTurn.tools ?? []);
+
+describe('chat MCP authorization', () => {
+  const request = { serverName: 'example', waitId: 'wait-1', authorizationUrl: 'https://example.test/authorize?state=test', expiresAt: 2_000_000_000_000 };
+  const display = { kind: 'generic', summary: 'Authenticate example', detail: { kind: 'mcp_oauth', serverName: 'example' } };
+  const call = tool('auth-1', { ...running, name: 'mcp__example__authenticate', input: {}, output: undefined, stage: 'executing', display });
+  const start: ConversationView = { turns: [turn(0, [opener('p0', 'use example'), call], running)], hasMore: false };
+  const fields = { 'mcp.oauth.authorization_url': request };
+
+  it('exposes the action before output arrives and drops it when the tool ends', () => {
+    const waiting = applyConversationFrame(start, { type: 'item.updated', turn_id: 't0', item_id: 'auth-1', set: { fields } });
+    expect(toolsOf(project(waiting.turns.slice()))[0]?.mcpAuth).toMatchObject({ phase: 'waiting', request });
+    const ended = applyConversationFrame(waiting, { type: 'item.ended', turn_id: 't0', item: { ...call, status: 'ended', outcome: 'completed' } });
+    expect(toolsOf(project(ended.turns.slice()))[0]?.mcpAuth).toEqual({ phase: 'connected', serverName: 'example' });
+  });
+
+  it.each(['file:///tmp/auth', 'http://example.test/authorize', 'https://user:pass@example.test', 'javascript:void(0)'])('rejects an unsafe authorization URL: %s', (authorizationUrl) => {
+    const item = { ...call, fields: { 'mcp.oauth.authorization_url': { ...request, authorizationUrl } } };
+    expect(toolsOf(project([turn(0, [item], running)]))[0]?.mcpAuth).toEqual({ serverName: 'example', phase: 'unavailable' });
+  });
+
+  it('does not turn tool names, output or model arguments into an authorization action', () => {
+    const untrusted = { ...call, fields, display: undefined, input: display, output: request.authorizationUrl };
+    expect(toolsOf(project([turn(0, [untrusted], running)]))[0]?.mcpAuth).toBeUndefined();
+  });
+});
 
 describe('conversation reducer', () => {
   it('applies turn and item frames while keeping untouched turns by identity', () => {
@@ -194,16 +239,38 @@ describe('conversation turn state', () => {
     });
     expect(conversationTurnError(turn(0, [], { outcome: 'interrupted', end_reason: 'user_cancelled' }))).toBeUndefined();
   });
+
+  it('maps retry error details only while the turn is running', () => {
+    const retry = {
+      attempt: 1,
+      next_attempt: 2,
+      max_attempts: 10,
+      delay_ms: 4200,
+      error: { name: 'rate_limit', message: 'request reached user+model max RPM: 50', status_code: 429 },
+    };
+    expect(conversationTurnRetry(turn(0, [], { ...running, retry }))).toEqual({
+      failedAttempt: 1,
+      nextAttempt: 2,
+      maxAttempts: 10,
+      delayMs: 4200,
+      errorName: 'rate_limit',
+      errorMessage: 'request reached user+model max RPM: 50',
+      statusCode: 429,
+    });
+    expect(conversationTurnRetry(turn(0, [], { retry }))).toBeUndefined();
+    expect(conversationTurnRetry(turn(0, [], running))).toBeUndefined();
+    expect(conversationTurnRetry(undefined)).toBeUndefined();
+  });
 });
 
 describe('conversationToTurns', () => {
-  it('describes a ReadMediaFile image with its path, size and dimensions', () => {
+  it.each(['ReadMediaFile', 'Read'])('describes a %s image with its path, size and dimensions', (toolName) => {
     const media = { kind: 'image' as const, file_id: 'f_1', media_type: 'image/png' };
     const [read, other] = toolsOf(project([
       turn(0, [
         opener('p0', 'Look at the screenshot'),
         tool('read-1', {
-          name: 'ReadMediaFile',
+          name: toolName,
           input: { path: '/tmp/shot.png' },
           output: '<image path="/tmp/shot.png"></image>',
           note: 'Read image file. Mime type: image/png. Size: 123456 bytes. Original dimensions: 1920x1080 pixels.',
@@ -230,6 +297,50 @@ describe('conversationToTurns', () => {
     });
   });
 
+  it.each([
+    {
+      label: 'native-resolution region crop',
+      note: '<system>Read image file. Mime type: image/jpeg. Size: 477502 bytes. Original dimensions: 2872x1736 pixels. Showing region (x=0, y=0, width=2872, height=180) of the original image at native resolution.</system>',
+      dimensions: '2872x180',
+    },
+    {
+      label: 'downsampled region crop',
+      note: '<system>Read image file. Mime type: image/jpeg. Size: 477502 bytes. Original dimensions: 2872x1736 pixels. Showing region (x=0, y=0, width=2872, height=180) of the original image, downsampled to 1436x90 pixels.</system>',
+      dimensions: '1436x90',
+    },
+    {
+      label: 'downsampled full image',
+      note: '<system>Read image file. Mime type: image/png. Size: 900000 bytes. Original dimensions: 4000x240 pixels. The attached image was downsampled to 2000x120 pixels (image/png, 240.0 KB) to fit model limits; fine detail may be lost.</system>',
+      dimensions: '2000x120',
+    },
+  ])('describes a ReadMediaFile image with the delivered dimensions for a $label', ({ note, dimensions }) => {
+    const [read] = toolsOf(project([
+      turn(0, [
+        opener('p0', 'Inspect the image'),
+        tool('read-1', {
+          name: 'ReadMediaFile',
+          input: { path: '/tmp/shot.png' },
+          output: '<image path="/tmp/shot.png"></image>',
+          note,
+          media: [{ kind: 'image', file_id: 'f_1', media_type: 'image/png' }],
+        }),
+      ]),
+    ]));
+    expect(read?.media?.dimensions).toBe(dimensions);
+  });
+
+  it('uses delivered dimensions from inline ReadMediaFile content parts', () => {
+    const media = normalizeToolMedia('ReadMediaFile', [
+      { type: 'text', text: '<image path="/tmp/strip.png">' },
+      { type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA' } },
+      {
+        type: 'text',
+        text: '</image><system>Original dimensions: 2872x1736 pixels. Showing region (x=0, y=120, width=200, height=1800) of the original image at native resolution.</system>',
+      },
+    ]);
+    expect(media?.dimensions).toBe('200x1800');
+  });
+
   it('projects openers, reasoning, tools and answers with the engine turn number', () => {
     const turns = project([
       turn(0, [
@@ -242,7 +353,7 @@ describe('conversationToTurns', () => {
 
     expect(turns.map((value) => value.role)).toEqual(['user', 'assistant']);
     expect(turns[0]).toMatchObject({ id: 'p0', text: 'Check the build', promptIds: ['p0'] });
-    expect(turns[1]).toMatchObject({ daemonTurnId: 7, forkTurnIndex: 7, daemonTurnState: 'completed', thinking: 'thinking' });
+    expect(turns[1]).toMatchObject({ daemonTurnId: 7, forkTurnIndex: 7, daemonTurnState: 'completed', thinking: 'thinking', sourceTurnId: 't0' });
     expect(turns[1]?.tools).toEqual([expect.objectContaining({ id: 'call-1', name: 'Bash', status: 'ok', output: ['ok'] })]);
   });
 
@@ -262,6 +373,54 @@ describe('conversationToTurns', () => {
       ['failed-1', 'error', ['exit code 2'], 'exit code 2'],
       ['stopped-1', 'cancelled', ['partial line', 'Interrupted by user'], 'partial line\nInterrupted by user'],
       ['stopped-2', 'cancelled', ['streamed line'], 'streamed line'],
+    ]);
+  });
+
+  it('hides an AgentSwarm call rejected before any subagent starts', () => {
+    const rejected = tool('swarm-rejected', {
+      name: 'AgentSwarm',
+      outcome: 'failed',
+      output: undefined,
+      error: 'Swarm mode is off, so AgentSwarm did not run and no subagents were started.',
+    });
+    const turns = project([
+      turn(0, [opener('p0', 'delegate'), answer('a0', 'Trying swarm'), rejected, answer('a1', 'Swarm mode is off.')]),
+    ]);
+
+    const assistant = turns.find((value) => value.role === 'assistant');
+    expect(assistant?.tools).toBeUndefined();
+    expect(assistant?.blocks?.some((block) => block.kind === 'tool')).toBe(false);
+    expect(assistant?.text).toBe('Trying swarm\nSwarm mode is off.');
+  });
+
+  it('hides a running AgentSwarm call only while swarm mode is off', () => {
+    const swarm = tool('swarm-running', { ...running, name: 'AgentSwarm', output: undefined });
+    const input = [turn(0, [opener('p0', 'delegate'), swarm], running)];
+    const off = conversationToTurns(input, { sessionId: 'session-1', swarmMode: false });
+    const on = conversationToTurns(input, { sessionId: 'session-1', swarmMode: true });
+
+    expect(toolsOf(off)).toEqual([]);
+    expect(toolsOf(on)).toEqual([expect.objectContaining({ id: 'swarm-running', name: 'AgentSwarm', status: 'running' })]);
+  });
+
+  it('keeps AgentSwarm calls with subagents and cancellations', () => {
+    const started = tool('swarm-started', {
+      name: 'AgentSwarm',
+      outcome: 'failed',
+      output: undefined,
+      error: 'Unexpected failure',
+      agent_refs: [{ agent_id: 'agent-1', role: 'member', swarm_index: 0 }],
+    });
+    const cancelled = tool('swarm-cancelled', {
+      name: 'AgentSwarm',
+      outcome: 'interrupted',
+      output: undefined,
+      error: 'Interrupted by user',
+    });
+
+    expect(toolsOf(project([turn(0, [opener('p0', 'delegate'), started, cancelled])]))).toEqual([
+      expect.objectContaining({ id: 'swarm-started', status: 'error' }),
+      expect.objectContaining({ id: 'swarm-cancelled', status: 'cancelled' }),
     ]);
   });
 
@@ -528,10 +687,11 @@ describe('conversationToTurns', () => {
     expect(turns[1]?.blocks?.map((block) => [block.kind, block.kind === 'text' ? block.final === true : undefined])).toEqual([
       ['text', false], ['tool', undefined], ['text', true],
     ]);
+    expect(turns[1]).toMatchObject({ sourceTurnId: 't0', sourceReplyId: 'a1' });
     expect(turns[2]).toMatchObject({ steered: true, steerPhase: 'injected', promptIds: ['p1'], undoTurnId: undefined });
     expect(turns[0]).toMatchObject({ undoTurnId: 't0' });
     expect(turns[3]?.blocks?.map((block) => block.kind)).toEqual(['text', 'notification', 'text']);
-    expect(turns[3]).toMatchObject({ daemonTurnId: 1, forkTurnIndex: 2 });
+    expect(turns[3]).toMatchObject({ daemonTurnId: 1, forkTurnIndex: 2, sourceTurnId: 't1', sourceReplyId: 'a3' });
   });
 
   it('reads the subagent id of an agent call from its refs or its persisted result', () => {
@@ -570,7 +730,16 @@ describe('conversationToTurns', () => {
       turn(1, [answer('a1', 'more', 'running')], running),
     ]);
 
-    expect(reply).toMatchObject({ daemonTurnId: 1, forkTurnIndex: 2, daemonTurnState: 'running' });
+    expect(reply).toMatchObject({ daemonTurnId: 1, forkTurnIndex: 2, daemonTurnState: 'running', sourceTurnId: 't1' });
+  });
+
+  it('associates feedback with the body-producing turn when a later turn has only activity', () => {
+    const [, reply] = project([
+      turn(0, [opener('p0', 'go'), answer('a0', 'the answer')]),
+      turn(1, [tool('follow-up-tool')]),
+    ]);
+
+    expect(reply).toMatchObject({ sourceTurnId: 't0', forkTurnIndex: 2 });
   });
 
   it('carries the request debug of an item onto its block and keeps both when blocks merge', () => {
@@ -653,5 +822,172 @@ describe('conversationToTurns', () => {
     expect(after[0]).toBe(before[0]);
     expect(after[1]).toBe(before[1]);
     expect(after[3]).not.toBe(before[3]);
+  });
+
+  it('projects a continuation turn without an opener user_message cleanly without an empty user bubble', () => {
+    const turns = project([
+      turn(0, [opener('p0', 'start work'), answer('a0', 'partial output')], {
+        outcome: 'interrupted',
+        end_reason: 'user_cancelled',
+      }),
+      turn(1, [answer('a1', 'resumed output')]),
+    ]);
+    expect(turns.map((entry) => entry.role)).toEqual(['user', 'assistant']);
+    expect(turns[1]?.text).toBe('partial output\nresumed output');
+  });
+
+  describe('streaming thinking clock', () => {
+    const DAEMON_AT = '2026-01-01T00:00:00.000Z';
+    const LOCAL_AT = '2026-01-01T00:00:30.000Z';
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(LOCAL_AT);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('starts running reasoning from the local first-seen time instead of a skewed daemon clock', () => {
+      const projector = createConversationProjector();
+      const options = { sessionId: 's' };
+      const behind = projector([
+        turn(0, [opener('p0', 'hi'), reasoning('r0', 'thinking', 'running', { started_at: DAEMON_AT })], running),
+      ], options);
+      expect(behind[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'thinking', streaming: true, startedAt: LOCAL_AT, durationMs: undefined },
+      ]);
+
+      vi.setSystemTime('2026-01-01T00:00:31.000Z');
+      const ahead = projector([
+        turn(0, [opener('p1', 'hi again'), reasoning('r1', 'thinking ahead', 'running', { started_at: '2026-01-01T00:02:00.000Z' })], running),
+      ], options);
+      expect(ahead[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'thinking ahead', streaming: true, startedAt: '2026-01-01T00:00:31.000Z', durationMs: undefined },
+      ]);
+    });
+
+    it('keeps the first local start across deltas, adjacent streaming merges, and session switches', () => {
+      const projector = createConversationProjector();
+      const options = { sessionId: 's' };
+      const first = projector([
+        turn(0, [opener('p0', 'hi'), reasoning('r0', 'one', 'running', { started_at: DAEMON_AT })], running),
+      ], options);
+      expect(first[1]?.blocks?.[0]).toMatchObject({ startedAt: LOCAL_AT, thinking: 'one', streaming: true });
+
+      vi.setSystemTime('2026-01-01T00:00:32.000Z');
+      const merged = projector([
+        turn(0, [
+          opener('p0', 'hi'),
+          reasoning('r0', 'one and a half', 'running', { started_at: DAEMON_AT }),
+          reasoning('r1', 'two', 'running', { started_at: '2026-01-01T00:00:02.000Z' }),
+        ], running),
+      ], options);
+      expect(merged[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'one and a half\ntwo', streaming: true, startedAt: LOCAL_AT, durationMs: undefined },
+      ]);
+
+      vi.setSystemTime('2026-01-01T00:00:35.000Z');
+      projector([
+        turn(0, [opener('other', 'other'), reasoning('r9', 'elsewhere', 'running', { started_at: DAEMON_AT })], running),
+      ], { sessionId: 'other' });
+      const back = projector([
+        turn(0, [
+          opener('p0', 'hi'),
+          reasoning('r0', 'one and a half plus', 'running', { started_at: DAEMON_AT }),
+          reasoning('r1', 'two', 'running', { started_at: '2026-01-01T00:00:02.000Z' }),
+        ], running),
+      ], options);
+      expect(back[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'one and a half plus\ntwo', streaming: true, startedAt: LOCAL_AT, durationMs: undefined },
+      ]);
+    });
+
+    it('switches ended reasoning back to daemon durationMs and forgets ended or removed items', () => {
+      const projector = createConversationProjector();
+      const options = { sessionId: 's' };
+      projector([
+        turn(0, [opener('p0', 'hi'), reasoning('r0', 'one', 'running', { started_at: DAEMON_AT })], running),
+      ], options);
+
+      vi.setSystemTime('2026-01-01T00:00:40.000Z');
+      const ended = projector([
+        turn(0, [
+          opener('p0', 'hi'),
+          reasoning('r0', 'one', 'ended', { started_at: DAEMON_AT, duration_ms: 2500 }),
+          reasoning('r1', 'two', 'ended', { started_at: '2026-01-01T00:00:03.000Z', duration_ms: 4000 }),
+        ]),
+      ], options);
+      expect(ended[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'one\ntwo', startedAt: DAEMON_AT, durationMs: 7000 },
+      ]);
+
+      vi.setSystemTime('2026-01-01T00:00:45.000Z');
+      const replayed = projector([
+        turn(0, [
+          opener('p0', 'hi'),
+          reasoning('r0', 'one', 'ended', { started_at: DAEMON_AT, duration_ms: 2500 }),
+          reasoning('r2', 'fresh', 'running', { started_at: '2026-01-01T00:00:10.000Z' }),
+        ], running),
+      ], options);
+      expect(replayed[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'one', startedAt: DAEMON_AT, durationMs: 2500 },
+        { kind: 'thinking', thinking: 'fresh', streaming: true, startedAt: '2026-01-01T00:00:45.000Z', durationMs: undefined },
+      ]);
+
+      projector([], options);
+      vi.setSystemTime('2026-01-01T00:01:00.000Z');
+      const restarted = projector([
+        turn(0, [opener('p0', 'hi'), reasoning('r2', 'restarted', 'running', { started_at: '2026-01-01T00:00:10.000Z' })], running),
+      ], options);
+      expect(restarted[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'restarted', streaming: true, startedAt: '2026-01-01T00:01:00.000Z', durationMs: undefined },
+      ]);
+    });
+
+    it('resets the local anchor when a retry replaces a running reasoning item with the same id', () => {
+      const projector = createConversationProjector();
+      const options = { sessionId: 's' };
+      const first = projector([
+        turn(0, [opener('p0', 'hi'), reasoning('s1:0', 'first attempt', 'running', { started_at: DAEMON_AT })], running),
+      ], options);
+      expect(first[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'first attempt', streaming: true, startedAt: LOCAL_AT, durationMs: undefined },
+      ]);
+
+      vi.setSystemTime('2026-01-01T00:00:50.000Z');
+      const retried = projector([
+        turn(0, [opener('p0', 'hi'), reasoning('s1:0', 'second attempt', 'running', { started_at: '2026-01-01T00:00:15.000Z' })], running),
+      ], options);
+      expect(retried[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'second attempt', streaming: true, startedAt: '2026-01-01T00:00:50.000Z', durationMs: undefined },
+      ]);
+
+      vi.setSystemTime('2026-01-01T00:00:52.000Z');
+      const continued = projector([
+        turn(0, [opener('p0', 'hi'), reasoning('s1:0', 'second attempt continues', 'running', { started_at: '2026-01-01T00:00:15.000Z' })], running),
+      ], options);
+      expect(continued[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'second attempt continues', streaming: true, startedAt: '2026-01-01T00:00:50.000Z', durationMs: undefined },
+      ]);
+    });
+
+    it('releases live thinking anchors when a session is forgotten', () => {
+      const projector = createConversationProjector();
+      const options = { sessionId: 's' };
+      projector([
+        turn(0, [opener('p0', 'hi'), reasoning('s1:0', 'thinking', 'running', { started_at: DAEMON_AT })], running),
+      ], options);
+
+      projector.forget('s');
+      vi.setSystemTime('2026-01-01T00:00:45.000Z');
+      const reopened = projector([
+        turn(0, [opener('p0', 'hi'), reasoning('s1:0', 'thinking again', 'running', { started_at: DAEMON_AT })], running),
+      ], options);
+      expect(reopened[1]?.blocks).toEqual([
+        { kind: 'thinking', thinking: 'thinking again', streaming: true, startedAt: '2026-01-01T00:00:45.000Z', durationMs: undefined },
+      ]);
+    });
   });
 });

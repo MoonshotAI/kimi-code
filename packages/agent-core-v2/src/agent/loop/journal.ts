@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { freeze } from 'immer';
 
+import type { IDisposable } from '#/_base/di/lifecycle';
 import { toKimiErrorPayload } from '#/errors';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { IWireService } from '#/wire/wire';
 import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
 import type { PartsTransformer, WireRecord } from '#/wire/record';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
+import type { IEventBus } from '#/app/event/eventBus';
+import type { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { ContextAppendLoopEvent, ContextAppendMessage, ContextClear } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { ProfileBindingSnapshot } from '#/agent/profile/profile';
@@ -24,22 +27,36 @@ import {
   foldSettle,
   type LoopRecordedEvent,
 } from '#/agent/contextMemory/loopEventFold';
-import type { AssistantMessage, Message, UserMessage } from '@moonshot-ai/core/llm/message';
+import type { AssistantMessage, Message, ToolDescription, UserMessage } from '@moonshot-ai/core/llm/message';
 
-import { contextFromHistoryEntry, historyFromContext } from './history';
-import { TurnPrompt } from './turnOps';
+import { CoreLoopEvent, turnOutcomeReason } from './coreLoopEvent';
+import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from './history';
+import type { TurnResult } from './loop';
+import { ToolsSettled, TurnCancel, TurnEnded, TurnPrompt, turnInterruptReason, type TurnReplyModel } from './turnOps';
 import type {
   LoopEmitted,
   LoopInput,
   RemindMessage,
   StepOutcome,
-  TurnOutcome,
 } from '@moonshot-ai/core/loop/index';
 
 export interface LoopJournalSnapshot {
   readonly input: LoopInput;
   readonly profile?: ProfileBindingSnapshot;
   readonly profileBound: boolean;
+}
+
+export interface LoopJournalCommitOptions {
+  readonly events: IEventBus;
+  readonly attribution: ISessionRequestAttributionService;
+}
+
+export interface TurnEndedCommit {
+  readonly event: Extract<LoopEmitted, { type: 'turn.ended' }>;
+  readonly result: TurnResult;
+  readonly durationMs: number;
+  readonly requestId: string | undefined;
+  readonly replyModel?: { readonly requestId?: string; readonly model: TurnReplyModel };
 }
 
 interface TurnClock {
@@ -146,6 +163,7 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
   let context: readonly ContextMessage[] = [];
   let profile: ProfileBindingSnapshot | undefined;
   let profileBound = false;
+  let settledTools: readonly ToolDescription[] | undefined;
   let requestingStep: LoopRecordedEvent | undefined;
   for (const record of contextRecords) {
     switch (record.type) {
@@ -162,6 +180,11 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
       case 'tools.reset_active_tools':
         profile = reduceLoopActiveTools(profile ?? EMPTY_LOOP_PROFILE, undefined);
         break;
+      case 'tools.settled': {
+        const parsed = ToolsSettled.schema.safeParse(record);
+        if (parsed.success) settledTools = parsed.data.tools;
+        break;
+      }
       case 'context.append_message':
         context = foldAppendMessage(context, record['message'] as ContextMessage, true);
         break;
@@ -185,12 +208,19 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
     }
   }
   context = freeze(foldSettle(context), true);
+  const tools = settledTools;
+  const systemPrompt = profile?.systemPrompt;
   return {
     profile,
     profileBound,
     input: {
-      profile: profile === undefined ? undefined : { systemPrompt: profile.systemPrompt, tools: [] },
-      messages: historyFromContext(
+      profile: systemPrompt === undefined && tools === undefined
+        ? undefined
+        : {
+            ...(systemPrompt === undefined ? {} : { systemPrompt }),
+            ...(tools === undefined ? {} : { tools }),
+          },
+      messages: historyFromContextPreservingToolNotes(
         context.map((message) => message.llmTiming === undefined ? message : { ...message, llmTiming: undefined }),
       ),
       inbox: { normal: [], notify: [], remind: [] },
@@ -283,42 +313,104 @@ function stepFinishReason(outcome: StepOutcome, assistant: AssistantMessage | un
   }
 }
 
-function turnReason(outcome: TurnOutcome): 'completed' | 'cancelled' | 'failed' | 'blocked' {
-  switch (outcome.type) {
-    case 'done':
-      return 'completed';
-    case 'aborted':
-      return 'cancelled';
-    case 'failed':
-      return 'failed';
-    case 'blocked':
-      return 'blocked';
-  }
-}
-
-function toolArguments(entry: AssistantMessage, toolCallId: string): unknown {
+function toolArguments(entry: AssistantMessage, toolCallId: string): { args: unknown; argsRaw?: string } {
   const args = entry.toolCalls.find((call) => call.id === toolCallId)?.arguments;
-  if (args === undefined || args === null) return undefined;
+  if (args === undefined || args === null) return { args: undefined };
   try {
-    return JSON.parse(args) as unknown;
+    return { args: JSON.parse(args) as unknown, argsRaw: args };
   } catch {
-    return args;
+    return { args, argsRaw: args };
   }
 }
 
-export class LoopJournal {
+function callIndexOf(entry: AssistantMessage, toolCallId: string): { callIndex?: number } {
+  const callIndex = entry.toolCalls.findIndex((call) => call.id === toolCallId);
+  return callIndex < 0 ? {} : { callIndex };
+}
+
+export class LoopJournal implements IDisposable {
   private readonly normal: UserMessage[] = [];
   private readonly notify: UserMessage[] = [];
   private readonly steps = new Map<string, StepJournal>();
   private readonly toolCallUuids = new Map<string, string>();
+  private readonly turnEndedEvents = new Map<number, Extract<LoopEmitted, { type: 'turn.ended' }>>();
+  private readonly commitSubscription: IDisposable | undefined;
   private turn: PendingTurn | undefined;
   private requestingStep: { readonly turnId: number; readonly step: number } | undefined;
+  private settledToolsJson: string | undefined;
 
   constructor(
     private readonly wire: IWireService,
     private readonly agentId: string,
     private readonly dispatcher?: IEventDispatcher,
-  ) {}
+    private readonly commit?: LoopJournalCommitOptions,
+  ) {
+    if (dispatcher === undefined || commit === undefined) return;
+    this.commitSubscription = dispatcher.onDidCommit(TurnEnded, (committed) => {
+      const event = this.turnEndedEvents.get(committed.turnId);
+      if (event === undefined) return;
+      this.turnEndedEvents.delete(committed.turnId);
+      commit.events.publish(new CoreLoopEvent({ agentId: this.agentId, event }));
+    });
+  }
+
+  dispose(): void {
+    this.commitSubscription?.dispose();
+    this.turnEndedEvents.clear();
+  }
+
+  commitTurnEnded({ event, result, durationMs, requestId, replyModel }: TurnEndedCommit): Promise<void> {
+    this.writeTurnPrompt();
+    this.turn = undefined;
+    const dispatcher = this.dispatcher;
+    if (dispatcher === undefined) {
+      this.writeStandaloneTurnEnded(event);
+      return Promise.resolve();
+    }
+    const modelSteps = this.commit?.attribution.finishModelSteps(this.agentId, event.turnId);
+    this.turnEndedEvents.set(event.turnId, event);
+    let dispatched: Promise<void>;
+    try {
+      dispatched = dispatcher.dispatch(new TurnEnded({
+        agentId: this.agentId,
+        turnId: event.turnId,
+        reason: result.type,
+        error: result.type === 'failed' ? toKimiErrorPayload(result.error) : undefined,
+        durationMs,
+        interruptReason: result.type === 'completed' ? undefined : turnInterruptReason(result),
+        stopReason: result.type === 'completed' ? result.stopReason : undefined,
+        requestId,
+        replyModel: modelSteps !== undefined && replyModel?.requestId === requestId ? replyModel?.model : undefined,
+        modelSteps,
+        continuation: event.continuation,
+      }));
+    } catch (error) {
+      this.turnEndedEvents.delete(event.turnId);
+      throw error;
+    }
+    void dispatched.catch(() => {
+      this.turnEndedEvents.delete(event.turnId);
+    });
+    return dispatched;
+  }
+
+  settleTools(tools: readonly ToolDescription[]): void {
+    const normalized = tools.map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.parameters,
+      ...(tool.deferred === true ? { deferred: true as const } : {}),
+    }));
+    const serialized = JSON.stringify(normalized);
+    if (this.settledToolsJson === serialized) return;
+    this.settledToolsJson = serialized;
+    const payload = { agentId: this.agentId, tools: normalized };
+    if (this.dispatcher === undefined) {
+      this.write({ type: 'tools.settled', ...payload });
+      return;
+    }
+    void this.dispatcher.dispatch(new ToolsSettled(payload));
+  }
 
   recordStreamPart(turnId: number, step: number, block: number): void {
     const journal = this.steps.get(stepKey(turnId, step));
@@ -344,6 +436,11 @@ export class LoopJournal {
         if (event.canceled) {
           const index = this.normal.findIndex((entry) => entry.attributes?.promptId === event.promptId);
           if (index >= 0) this.normal.splice(index, 1);
+          if (event.startingTurnId !== undefined) {
+            const cancellation = { agentId: this.agentId, turnId: event.startingTurnId, target: 'queued' as const };
+            if (this.dispatcher === undefined) this.write({ type: 'turn.cancel', ...cancellation });
+            else void this.dispatcher.dispatch(new TurnCancel(cancellation));
+          }
         }
         return;
       case 'prompt.steered': {
@@ -369,7 +466,7 @@ export class LoopJournal {
       case 'step.started':
         this.writeTurnPrompt();
         this.steps.set(stepKey(event.turnId, event.step), {
-          uuid: randomUUID(),
+          uuid: event.stepId,
           streamedBlocks: new Map(),
           started: false,
         });
@@ -428,9 +525,10 @@ export class LoopJournal {
           step: event.step,
           stepUuid: step.uuid,
           toolCallId: event.toolCall.id,
+          ...callIndexOf(assistant, event.toolCall.id),
           rawId: event.toolCall.rawId,
           name: event.toolCall.name,
-          args: toolArguments(assistant, event.toolCall.id),
+          ...toolArguments(assistant, event.toolCall.id),
           extras: event.toolCall.extras,
           display: event.display as ToolInputDisplay | undefined,
         });
@@ -487,25 +585,14 @@ export class LoopJournal {
         this.writeTurnPrompt();
         this.turn = undefined;
         if (this.dispatcher !== undefined) return;
-        const record: WireRecord = {
-          type: 'turn.ended',
-          agentId: this.agentId,
-          turnId: event.turnId,
-          reason: turnReason(event.outcome),
-          error: event.outcome.type === 'failed' && event.outcome.error !== undefined
-            ? toKimiErrorPayload(event.outcome.error)
-            : undefined,
-          durationMs: event.durationMs,
-          stopReason: event.stopReason,
-          requestId: event.requestId,
-        };
-        this.write(record['requestId'] === undefined
-          ? Object.fromEntries(Object.entries(record).filter(([key]) => key !== 'requestId')) as WireRecord
-          : record);
+        this.writeStandaloneTurnEnded(event);
         return;
       }
       case 'context.settled':
         this.settleContext(event.messages, event.reason);
+        return;
+      case 'tools.settled':
+        this.settleTools(event.tools);
         return;
       default:
         return;
@@ -513,7 +600,10 @@ export class LoopJournal {
   }
 
   snapshot(): LoopJournalSnapshot {
-    return restoreLoopJournal(this.wire.readLoopChain().map(({ record }) => record));
+    const snapshot = restoreLoopJournal(this.wire.readLoopChain().map(({ record }) => record));
+    const tools = snapshot.input.profile?.tools;
+    this.settledToolsJson = tools === undefined ? undefined : JSON.stringify(tools);
+    return snapshot;
   }
 
   settled(): Promise<void> {
@@ -567,9 +657,10 @@ export class LoopJournal {
           step: event.step,
           stepUuid: step.uuid,
           toolCallId,
+          ...callIndexOf(assistant, toolCallId),
           rawId: toolCall?.rawId,
           name: toolCall?.name ?? toolCallId,
-          args: toolArguments(assistant, toolCallId),
+          ...toolArguments(assistant, toolCallId),
           extras: toolCall?.extras,
         });
       }
@@ -635,6 +726,25 @@ export class LoopJournal {
   }
 
   private turnId = 0;
+
+  private writeStandaloneTurnEnded(event: Extract<LoopEmitted, { type: 'turn.ended' }>): void {
+    const record: WireRecord = {
+      type: 'turn.ended',
+      agentId: this.agentId,
+      turnId: event.turnId,
+      reason: turnOutcomeReason(event.outcome),
+      error: event.outcome.type === 'failed' && event.outcome.error !== undefined
+        ? toKimiErrorPayload(event.outcome.error)
+        : undefined,
+      durationMs: event.durationMs,
+      stopReason: event.stopReason,
+      requestId: event.requestId,
+      continuation: event.continuation,
+    };
+    this.write(record['requestId'] === undefined
+      ? Object.fromEntries(Object.entries(record).filter(([key]) => key !== 'requestId')) as WireRecord
+      : record);
+  }
 
   private settleContext(messages: readonly Message[], reason: string | undefined): void {
     if (reason === 'compaction') return;

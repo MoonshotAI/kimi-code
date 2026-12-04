@@ -2,10 +2,12 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ConversationStatus, PermissionMode } from '../../types';
-import type { AppModel, ManagedUserInfo, ThinkingLevel } from '../../api/types';
+import type { AppModel, ManagedUserInfo, ManagedWorkspace, ThinkingLevel } from '../../api/types';
+import { showWorkspaceSwitchFailureToast } from '../../lib/workspaceSwitchToast';
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useActivityRunFolding, useConfirmDialog, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
+import { toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { effortSwitchStore } from '@moonshot-ai/app-client/stores';
+import { useActivityRunFolding, useConfirmDialog, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
 import { track } from '../../lib/track';
 import {
   commitLevel,
@@ -17,11 +19,11 @@ import {
   segmentsFor,
 } from '@moonshot-ai/app-core/lib';
 import { BottomSheet, BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, ProvidersPanel, useSettingsSubpage } from '@moonshot-ai/app-components';
-import type { FontTarget } from '@moonshot-ai/app-core';
+import type { FontTarget } from '@moonshot-ai/app-core/composables';
 import LanguageSwitcher from '../settings/LanguageSwitcher.vue';
 import PlanUsageCard from '../settings/PlanUsageCard.vue';
 import { formatTokens } from '@moonshot-ai/app-core/lib';
-import { Badge, Icon, SegmentedControl } from '@moonshot-ai/app-ui';
+import { Avatar, Badge, Button, Icon, SegmentedControl, Spinner, Switch } from '@moonshot-ai/app-ui';
 
 const { t } = useI18n();
 
@@ -30,6 +32,7 @@ const { isConfirmOpen } = useConfirmDialog();
 const { turnFolding, setTurnFolding } = useTurnFolding();
 const { activityRunFolding, setActivityRunFolding } = useActivityRunFolding();
 const { pasteImageAutoMention, setPasteImageAutoMention } = usePasteImageAutoMention();
+const { inlineSlashTrigger, setInlineSlashTrigger } = useInlineSlashTrigger();
 const { runningSendMode, setRunningSendMode } = useRunningSendMode();
 
 function onRunningSendModeChange(mode: RunningSendMode): void {
@@ -38,6 +41,7 @@ function onRunningSendModeChange(mode: RunningSendMode): void {
 }
 
 const client = useKimiWebClient();
+const effortSwitchConfirmPending = computed(() => effortSwitchStore().pending);
 
 const props = withDefaults(
   defineProps<{
@@ -193,20 +197,74 @@ function onTogglePlan(): void {
 const swarmOn = computed<boolean>(() => props.swarmMode === true);
 const towerOn = computed<boolean>(() => props.towerMode === true);
 
-const avatarLoadFailed = ref(false);
-watch(
-  () => props.managedUserInfo?.avatar,
-  () => {
-    avatarLoadFailed.value = false;
-  },
-);
-const showAvatar = computed(() => Boolean(props.managedUserInfo?.avatar) && !avatarLoadFailed.value);
-
 const accountLevel = computed(() => props.managedUserInfo?.userLevelName?.trim() ?? '');
 
 const signedIn = computed(() => props.managedProviderStatus === 'authenticated');
 const rcMode = isRcLocation(window.location);
 const desktopBridge = hasDesktopBridge();
+const mobileWorkspaceQuery = ref('');
+const showMobileWorkspaceSearch = computed(() => client.managedWorkspaces.value.length > 3);
+
+watch(
+  () => props.modelValue,
+  (open) => {
+    if (!open) {
+      mobileWorkspaceQuery.value = '';
+      return;
+    }
+    if (signedIn.value && client.switchingWorkspaceKey.value === null) {
+      void client.probeManagedMembership();
+    }
+  },
+  { immediate: true },
+);
+
+watch(showMobileWorkspaceSearch, (visible) => {
+  if (!visible) {
+    mobileWorkspaceQuery.value = '';
+  }
+});
+
+const filteredMobileWorkspaces = computed<readonly ManagedWorkspace[]>(() => {
+  const all = client.managedWorkspaces.value;
+  if (!showMobileWorkspaceSearch.value) return all;
+  const query = mobileWorkspaceQuery.value.trim().toLowerCase();
+  if (!query) return all;
+  return all.filter((item) => item.name.toLowerCase().includes(query));
+});
+
+function mobileWorkspaceInitial(label: string): string {
+  return (Array.from(label.trim())[0] ?? 'W').toUpperCase();
+}
+
+function mobileWorkspaceSublabel(item: ManagedWorkspace): string {
+  if (item.kind === 'personal') return t('account.personalWorkspace');
+  if (item.disabled) return t('account.workspaceDisabledHint');
+  return t('account.businessWorkspace');
+}
+
+async function onMobileSelectWorkspace(item: ManagedWorkspace): Promise<void> {
+  if (item.disabled || client.switchingWorkspaceKey.value !== null) return;
+  if (item.current) return;
+  const target =
+    item.kind === 'personal'
+      ? ({ kind: 'personal' } as const)
+      : ({ kind: 'business', businessId: item.businessId } as const);
+  const res = await client.switchManagedWorkspace(target, item.name);
+  if (res.ok) {
+    emit('update:modelValue', false);
+    toast({
+      variant: 'success',
+      position: 'bottom-right',
+      title: t('account.switchSuccessToast', { name: item.name }),
+    });
+    if (res.warning) {
+      client.notify({ severity: 'warning', title: res.warning });
+    }
+    return;
+  }
+  showWorkspaceSwitchFailureToast(res, t);
+}
 
 const permColor = computed<string>(() => {
   const p = props.status.permission;
@@ -265,7 +323,7 @@ function toggleAutoSessionTitle(): void {
   <BottomSheet
     :model-value="modelValue"
     :title="view === 'providers' ? t('settings.tabs.providers') : t('mobile.settingsTitle')"
-    :close-on-esc="!isConfirmOpen && fontPageTarget === null"
+    :close-on-esc="!isConfirmOpen && effortSwitchConfirmPending === null && fontPageTarget === null"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <template v-if="view === 'providers'">
@@ -320,7 +378,7 @@ function toggleAutoSessionTitle(): void {
           <span class="srow-label">{{ t('status.statusPlanMode') }}</span>
           <span class="srow-sub">{{ t('mobile.planModeSub') }}</span>
         </span>
-        <span class="toggle" :class="{ on: planOn }" aria-hidden="true" />
+        <Switch :model-value="planOn" size="lg" decorative />
       </button>
 
       <button v-if="!goalActive" type="button" class="srow" role="switch" :aria-checked="goalOn" @click="onToggleGoal">
@@ -328,7 +386,7 @@ function toggleAutoSessionTitle(): void {
           <span class="srow-label">{{ t('status.goalLabel') }}</span>
           <span class="srow-sub">{{ t('mobile.goalModeSub') }}</span>
         </span>
-        <span class="toggle" :class="{ on: goalOn }" aria-hidden="true" />
+        <Switch :model-value="goalOn" size="lg" decorative />
       </button>
       <button v-else type="button" class="srow" @click="onToggleGoal">
         <span class="srow-main">
@@ -343,7 +401,7 @@ function toggleAutoSessionTitle(): void {
           <span class="srow-label">{{ t('status.statusSwarmMode') }}</span>
           <span class="srow-sub">{{ t('mobile.swarmModeSub') }}</span>
         </span>
-        <span class="toggle" :class="{ on: swarmOn }" aria-hidden="true" />
+        <Switch :model-value="swarmOn" size="lg" decorative />
       </button>
 
       <button v-if="towerEnabled" type="button" class="srow" role="switch" :aria-checked="towerOn" @click="emit('toggleTower')">
@@ -351,7 +409,7 @@ function toggleAutoSessionTitle(): void {
           <span class="srow-label">{{ t('status.statusTowerMode') }}</span>
           <span class="srow-sub">{{ t('mobile.towerModeSub') }}</span>
         </span>
-        <span class="toggle" :class="{ on: towerOn }" aria-hidden="true" />
+        <Switch :model-value="towerOn" size="lg" decorative />
       </button>
 
       <button type="button" class="srow" @click="cyclePermission">
@@ -448,28 +506,35 @@ function toggleAutoSessionTitle(): void {
           <span class="srow-label">{{ t('settings.pasteImageAutoMention') }}</span>
           <span class="srow-sub">{{ t('settings.pasteImageAutoMentionHint') }}</span>
         </span>
-        <span class="toggle" :class="{ on: pasteImageAutoMention }" aria-hidden="true" />
+        <Switch :model-value="pasteImageAutoMention" size="lg" decorative />
+      </button>
+      <button type="button" class="srow" role="switch" :aria-checked="inlineSlashTrigger" @click="setInlineSlashTrigger(!inlineSlashTrigger)">
+        <span class="srow-main">
+          <span class="srow-label">{{ t('settings.inlineSlashTrigger') }}</span>
+          <span class="srow-sub">{{ t('settings.inlineSlashTriggerHint') }}</span>
+        </span>
+        <Switch :model-value="inlineSlashTrigger" size="lg" decorative />
       </button>
       <button type="button" class="srow" role="switch" :aria-checked="turnFolding" @click="setTurnFolding(!turnFolding)">
         <span class="srow-main">
           <span class="srow-label">{{ t('settings.turnFolding') }}</span>
           <span class="srow-sub">{{ t('settings.turnFoldingHint') }}</span>
         </span>
-        <span class="toggle" :class="{ on: turnFolding }" aria-hidden="true" />
+        <Switch :model-value="turnFolding" size="lg" decorative />
       </button>
       <button type="button" class="srow" role="switch" :aria-checked="activityRunFolding" @click="setActivityRunFolding(!activityRunFolding)">
         <span class="srow-main">
           <span class="srow-label">{{ t('settings.activityRunFolding') }}</span>
           <span class="srow-sub">{{ t('settings.activityRunFoldingHint') }}</span>
         </span>
-        <span class="toggle" :class="{ on: activityRunFolding }" aria-hidden="true" />
+        <Switch :model-value="activityRunFolding" size="lg" decorative />
       </button>
       <button type="button" class="srow" role="switch" :aria-checked="client.config.value?.autoSessionTitle !== false" @click="toggleAutoSessionTitle()">
         <span class="srow-main">
           <span class="srow-label">{{ t('settings.autoSessionTitle') }}</span>
           <span class="srow-sub">{{ t('settings.autoSessionTitleHint') }}</span>
         </span>
-        <span class="toggle" :class="{ on: client.config.value?.autoSessionTitle !== false }" aria-hidden="true" />
+        <Switch :model-value="client.config.value?.autoSessionTitle !== false" size="lg" decorative />
       </button>
 
       <div v-if="serverVersion" class="srow read-only">
@@ -480,14 +545,72 @@ function toggleAutoSessionTitle(): void {
       </div>
     </div>
 
+    <template v-if="signedIn && client.hasBusinessWorkspace.value">
+      <div class="group-title">{{ t('account.workspaceSection') }}</div>
+      <div class="card">
+        <div v-if="showMobileWorkspaceSearch" class="srow read-only mobile-ws-search-row">
+          <input
+            v-model="mobileWorkspaceQuery"
+            type="search"
+            class="mobile-ws-search"
+            :placeholder="t('account.searchWorkspaces')"
+            :aria-label="t('account.searchWorkspaces')"
+          />
+        </div>
+        <template v-if="filteredMobileWorkspaces.length > 0">
+          <button
+            v-for="ws in filteredMobileWorkspaces"
+            :key="ws.key"
+            type="button"
+            class="srow mobile-ws-row"
+            :disabled="ws.disabled || client.switchingWorkspaceKey.value !== null"
+            @click="void onMobileSelectWorkspace(ws)"
+          >
+            <Avatar
+              :src="ws.kind === 'personal' ? managedUserInfo?.avatar : undefined"
+              size="sm"
+              :shape="ws.kind === 'personal' ? 'circle' : 'square'"
+              aria-hidden="true"
+            >
+              <template v-if="ws.kind !== 'personal' || !managedUserInfo?.avatar">
+                {{ mobileWorkspaceInitial(ws.name) }}
+              </template>
+            </Avatar>
+            <span class="srow-main">
+              <span class="srow-label">{{ ws.name }}</span>
+              <span class="srow-sub">{{ mobileWorkspaceSublabel(ws) }}</span>
+            </span>
+            <Spinner v-if="client.switchingWorkspaceKey.value === ws.key" size="sm" />
+            <Icon v-else-if="ws.current" name="check" size="sm" />
+          </button>
+        </template>
+        <div v-else-if="client.managedWorkspacesLoading.value" class="srow read-only">
+          <Spinner size="sm" />
+          <span class="srow-main">
+            <span class="srow-sub">{{ t('account.loadingWorkspaces') }}</span>
+          </span>
+        </div>
+        <div v-else-if="showMobileWorkspaceSearch && mobileWorkspaceQuery.trim().length > 0" class="srow read-only">
+          <span class="srow-main">
+            <span class="srow-sub">{{ t('account.noMatchingWorkspaces') }}</span>
+          </span>
+        </div>
+        <div v-if="client.managedWorkspacesError.value && !client.managedWorkspacesLoading.value" class="srow read-only">
+          <span class="srow-main">
+            <span class="srow-sub">{{ t('account.loadWorkspacesFailed') }}</span>
+          </span>
+          <Button variant="ghost" size="sm" :disabled="client.switchingWorkspaceKey.value !== null" @click="void client.reloadManagedWorkspaces()">
+            {{ t('account.retryWorkspaces') }}
+          </Button>
+        </div>
+      </div>
+    </template>
+
     <div class="group-title">{{ t('mobile.groupAccount') }}</div>
     <div class="card">
       <template v-if="signedIn">
         <div class="srow read-only acct-profile">
-          <span class="acct-avatar" aria-hidden="true">
-            <img v-if="showAvatar" :src="managedUserInfo?.avatar" alt="" @error="avatarLoadFailed = true" />
-            <Icon v-else name="user" size="md" />
-          </span>
+          <Avatar :src="managedUserInfo?.avatar" size="lg" shape="circle" aria-hidden="true" />
           <span class="srow-main">
             <span class="acct-name-row">
               <span class="srow-label">{{ managedUserInfo?.nickname || t('sidebar.defaultUserName') }}</span>
@@ -496,7 +619,13 @@ function toggleAutoSessionTitle(): void {
             <span class="srow-sub">{{ t('settings.signedIn') }}</span>
           </span>
         </div>
-        <button v-if="!rcMode" type="button" class="srow acct out" @click="onLogout">
+        <button
+          v-if="!rcMode"
+          type="button"
+          class="srow acct out"
+          :disabled="client.switchingWorkspaceKey.value !== null"
+          @click="onLogout"
+        >
           <span class="srow-main">
             <span class="srow-label">{{ t('sidebar.signOut') }}</span>
           </span>
@@ -559,17 +688,7 @@ function toggleAutoSessionTitle(): void {
   z-index: 1;
   background-color: var(--color-accent-soft);
   box-shadow: inset 0 0 0 1.5px var(--color-accent-bd);
-  animation: mobile-settings-row-highlight var(--duration-flash) var(--ease-out);
-}
-@keyframes mobile-settings-row-highlight {
-  0% {
-    background-color: color-mix(in srgb, var(--color-accent) 18%, var(--color-surface));
-    box-shadow: inset 0 0 0 1.5px var(--color-accent);
-  }
-  100% {
-    background-color: var(--color-accent-soft);
-    box-shadow: inset 0 0 0 1.5px var(--color-accent-bd);
-  }
+  animation: ui-row-highlight var(--duration-flash) var(--ease-out);
 }
 @media (prefers-reduced-motion: reduce) {
   .card > .srow {
@@ -629,13 +748,13 @@ function toggleAutoSessionTitle(): void {
 .providers-page {
   margin: 0 max(var(--space-4), var(--safe-right)) 0 max(var(--space-4), var(--safe-left));
 }
-.providers-page :deep(.pp-title) {
+.providers-page :deep(.pp-head .sec-title) {
   display: none;
 }
 .srow-val {
   flex: none;
   font-family: var(--font-mono);
-  font-size: var(--ui-font-size);
+  font-size: var(--text-base);
   font-weight: 500;
   color: var(--color-accent-hover);
 }
@@ -658,32 +777,6 @@ function toggleAutoSessionTitle(): void {
   line-height: 1;
 }
 
-.toggle {
-  flex: none;
-  width: 44px;
-  height: 26px;
-  border-radius: var(--radius-full);
-  background: var(--color-line);
-  position: relative;
-  transition: background 0.18s;
-}
-.toggle.on { background: var(--color-accent); }
-.toggle::after {
-  content: "";
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 20px;
-  height: 20px;
-  border-radius: var(--radius-full);
-  box-sizing: border-box;
-  background: var(--color-bg);
-  border: var(--p-hairline) solid var(--color-line);
-  box-shadow: var(--shadow-xs);
-  transition: left 0.18s;
-}
-.toggle.on::after { left: 21px; }
-
 .srow.pref {
   flex-wrap: wrap;
   cursor: default;
@@ -694,23 +787,6 @@ function toggleAutoSessionTitle(): void {
 
 .srow.acct.in .srow-label { color: var(--color-accent-hover); font-weight: 500; }
 .srow.acct.out .srow-label { color: var(--color-danger); }
-.acct-avatar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--color-surface-sunken);
-  color: var(--color-text-muted);
-}
-.acct-avatar img {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  object-fit: cover;
-}
 .acct-name-row {
   display: flex;
   align-items: center;
@@ -751,8 +827,31 @@ function toggleAutoSessionTitle(): void {
   background: var(--color-accent);
 }
 
+.mobile-ws-row {
+  gap: var(--space-3);
+}
+.mobile-ws-row:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.mobile-ws-search-row {
+  padding-top: var(--space-2);
+  padding-bottom: var(--space-2);
+}
+.mobile-ws-search {
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  padding: var(--space-1-5) var(--space-2-5);
+  outline: none;
+}
+
 .srow,
 .srow-sub,
 .srow-val,
-.cache-note { font-family: var(--sans); }
+.cache-note { font-family: var(--font-ui); }
 </style>

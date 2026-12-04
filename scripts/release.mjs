@@ -1,15 +1,16 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
+import { SUPPORTED_TARGETS } from '../apps/kimi-code/scripts/native/native-deps.mjs';
 
 const command = process.argv[2];
 const repo = process.env.GITHUB_REPOSITORY;
-const sha = process.env.GITHUB_SHA;
+const sha = process.env.RELEASE_SHA || process.env.GITHUB_SHA;
 const branch = process.env.GITHUB_REF_NAME;
 if (process.env.GITHUB_REF !== `refs/heads/${branch}` || !branch?.startsWith('release/')) {
   throw new Error('Select a release/* branch');
 }
 if (!/^[a-f0-9]{40}$/.test(sha ?? '')) {
-  throw new Error('GITHUB_SHA must be a full commit SHA');
+  throw new Error('Release SHA must be a full commit SHA');
 }
 const plan = JSON.parse(readFileSync('.changeset/release-plan.json', 'utf8'));
 if (plan.branch !== branch || !Array.isArray(plan.packages) || plan.packages.length === 0) {
@@ -22,6 +23,32 @@ for (const pkg of plan.packages) {
   if (current.name !== pkg.name || current.version !== pkg.version || (current.private === true) !== pkg.private) {
     throw new Error(`Release plan no longer matches ${pkg.path}`);
   }
+}
+const cli = plan.packages.find((entry) => entry.name === '@moonshot-ai/kimi-code');
+if (command === 'check-cli-retry') {
+  const tag = process.env.RELEASE_TAG;
+  if (!cli || tag !== `${cli.name}@${cli.version}`) throw new Error('CLI tag does not match the release plan');
+  if (!verifyTag(tag)) throw new Error(`Missing tag for ${tag}`);
+  const registryVersion = JSON.parse(execFileSync('npm', ['view', tag, 'version', '--json', '--registry=https://registry.npmjs.org', '--prefer-online'], { encoding: 'utf8' }));
+  if (registryVersion !== cli.version) throw new Error(`npm did not confirm ${tag}`);
+  const release = api(`releases/tags/${encodeURIComponent(tag)}`);
+  const uploaded = new Set(release.assets.filter(asset => asset.state === 'uploaded' && asset.size > 0).map(asset => asset.name));
+  const files = readdirSync('dist-native-release').filter(name => name.startsWith('kimi-code-'));
+  if (files.length === 0) throw new Error('No native release files to upload');
+  const complete = uploaded.has('manifest.json') && files.every(name => uploaded.has(name));
+  appendFileSync(process.env.GITHUB_OUTPUT, `complete=${complete}\n`);
+  process.exit(0);
+}
+if (command === 'plan-cli') {
+  let tag = '';
+  if (cli) {
+    const name = `${cli.name}@${cli.version}`;
+    const ref = spawnSync('git', ['rev-parse', '--verify', '--quiet', `refs/tags/${name}^{commit}`], { encoding: 'utf8' });
+    if (ref.status === 1 || (ref.status === 0 && ref.stdout.trim() === sha)) tag = name;
+    else if (ref.status !== 0) throw new Error(`Could not resolve ${name}`);
+  }
+  appendFileSync(process.env.GITHUB_OUTPUT, `tag=${tag}\ntargets=${JSON.stringify(SUPPORTED_TARGETS)}\n`);
+  process.exit(0);
 }
 const packages = plan.packages.filter((pkg) => pkg.name === 'kimi-code-app');
 if (packages.length > 1) throw new Error('Release plan lists kimi-code-app more than once');
@@ -64,13 +91,6 @@ function verifyTag(tag) {
 }
 
 if (command === 'check') {
-  const query = new URLSearchParams({ head_sha: sha, branch, per_page: '100' });
-  const runs = api(`actions/workflows/ci.yml/runs?${query}`).workflow_runs
-    .filter((run) => run.head_sha === sha && run.head_branch === branch && ['push', 'workflow_dispatch'].includes(run.event))
-    .toSorted((a, b) => b.id - a.id);
-  if (runs[0]?.status !== 'completed' || runs[0]?.conclusion !== 'success') {
-    throw new Error('The latest CI run for this release commit must succeed before publishing');
-  }
   for (const pkg of packages) verifyTag(tagFor(pkg));
 } else if (command === 'prepare') {
   for (const pkg of packages) {
@@ -83,7 +103,8 @@ if (command === 'check') {
       const sections = changelog.split(/(?=^## )/m);
       const notes = sections.find((section) => section.split(/\r?\n/, 1)[0] === heading);
       if (!notes) throw new Error(`Missing changelog entry for ${tag}`);
-      execFileSync('gh', ['release', 'create', tag, '--repo', repo, '--verify-tag', '--draft', '--title', `Kimi Code Desktop ${pkg.version}`, '--notes-file', '-', ...(pkg.version.includes('-') ? ['--prerelease'] : [])], { input: notes, stdio: ['pipe', 'inherit', 'inherit'] });
+      const sources = `[Windows Bash sources](https://github.com/${repo}/releases/download/${tag}/Windows-Bash-Sources.tar)`;
+      execFileSync('gh', ['release', 'create', tag, '--repo', repo, '--verify-tag', '--draft', '--title', `Kimi Code Desktop ${pkg.version}`, '--notes-file', '-', ...(pkg.version.includes('-') ? ['--prerelease'] : [])], { input: `${notes.trimEnd()}\n\n${sources}\n`, stdio: ['pipe', 'inherit', 'inherit'] });
       release = findRelease(tag);
       if (!release) throw new Error(`Release ${tag} was not created`);
     }

@@ -4,10 +4,11 @@ import { autoUpdater } from 'electron-updater';
 
 import { IPC } from '../ipc/ipc-channels';
 import { log } from '../diagnostics/log';
+import { fetchConfiguredUpdateChannel } from './configuredChannel';
 import { isPreviewVersion } from './release-channel';
 import { refreshServerRegion, serverRegionProfile, whenServerRegionSource } from '../server/region';
 import { isUpdateAutoDownloadEnabled, setUpdateAutoDownloadEnabled } from '../app/ui-state';
-import { markQuitting, sendToRenderer } from '../window/main-window';
+import { markQuitting, sendToRenderer } from '../window/window-registry';
 import { trackDesktopEvent } from '../diagnostics/track';
 import { isUpdateRolloutEligible, type UpdateRolloutInfo } from './update-rollout';
 
@@ -34,6 +35,7 @@ export type UpdateCheckResult =
   | { outcome: 'error'; message: string };
 
 export const UPDATE_CHECK_TIMED_OUT = 'update check timed out';
+export const UPDATE_CHANNEL_UNAVAILABLE = 'update channel unavailable';
 
 export interface UpdaterLike {
   autoDownload: boolean;
@@ -64,18 +66,30 @@ export interface UpdateController {
   stop(): void;
 }
 
-export interface StartAutoUpdaterDeps {
+export interface RestartDecision {
+  readonly proceed: boolean;
+  readonly continueSessionIds: readonly string[];
+}
+
+export interface UpdateRestartDeps {
+  confirmRestart: () => Promise<RestartDecision>;
+  prepareSessionContinue: (sessionIds: readonly string[]) => void;
+  beforeRestart?: () => Promise<void>;
+}
+
+export interface StartAutoUpdaterDeps extends UpdateRestartDeps {
   updater: UpdaterLike;
   send: (status: UpdateStatus) => void;
-  shouldBlockQuit: () => Promise<boolean>;
   isPackaged: boolean;
   initialDelayMs?: number;
   intervalMs?: number;
+  intervalMsForChannel?: (channel: string) => number;
   autoDownload?: boolean;
   fetchNotes?: (version: string) => Promise<ReleaseNotes>;
   resolveFeedUrl?: () => Promise<string>;
   resolveDeviceId?: () => string;
   updateChannel?: string;
+  resolveUpdateChannel?: () => Promise<string | null>;
 }
 
 const INITIAL_DELAY_MS = 10_000;
@@ -83,6 +97,46 @@ const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 const CANARY_CHECK_INTERVAL_MS = 30 * 60 * 1000;
 const MANUAL_CHECK_TIMEOUT_MS = 30_000;
 const CHECK_CHAIN_TIMEOUT_MS = 60_000;
+const BEFORE_RESTART_TIMEOUT_MS = 2_000;
+const CHANNEL_FILE_NOT_FOUND_CODE = 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND';
+
+async function runBeforeRestart(beforeRestart: (() => Promise<void>) | undefined): Promise<void> {
+  if (beforeRestart === undefined) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  const cleanup = Promise.resolve()
+    .then(beforeRestart)
+    .then(
+      () => 'done' as const,
+      (error: unknown) => {
+        if (!timedOut) {
+          log.warn(
+            `[kimi-desktop] update pre-restart cleanup failed (${error instanceof Error ? error.message : String(error)})`,
+          );
+        }
+        return 'failed' as const;
+      },
+    );
+  try {
+    const outcome = await Promise.race([
+      cleanup,
+      new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          resolve('timeout');
+        }, BEFORE_RESTART_TIMEOUT_MS);
+        timer.unref?.();
+      }),
+    ]);
+    if (outcome === 'timeout') {
+      log.warn(
+        `[kimi-desktop] update pre-restart cleanup timed out after ${BEFORE_RESTART_TIMEOUT_MS} ms`,
+      );
+    }
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 export function updateChannelFromVersion(version: string): string {
   const tag = version.split('-')[1]?.split('.')[0];
@@ -90,11 +144,16 @@ export function updateChannelFromVersion(version: string): string {
   return 'latest';
 }
 
+function isMissingStableChannelPointer(channel: string, error: Error): boolean {
+  return channel === 'stable' && (error as NodeJS.ErrnoException).code === CHANNEL_FILE_NOT_FOUND_CODE;
+}
+
 export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController | null {
   if (!deps.isPackaged) {
     return null;
   }
   const { updater, send } = deps;
+  let activeChannel = deps.updateChannel ?? 'latest';
 
   let current: UpdateStatus = { state: 'idle' };
   const setStatus = (next: UpdateStatus, errorClass?: string): void => {
@@ -202,6 +261,12 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
   });
   updater.on('error', (error) => {
     automaticDownloadInFlight = false;
+    if (isMissingStableChannelPointer(activeChannel, error) && current.state !== 'downloading') {
+      if (current.state === 'available' || current.state === 'error') {
+        setStatus({ state: 'idle' });
+      }
+      return;
+    }
     if (current.state === 'downloading') {
       setStatus(
         { state: 'error', version: current.version, releaseDate: current.releaseDate, message: error.message },
@@ -216,19 +281,34 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
   const resolveFeed = deps.resolveFeedUrl;
   const setFeed = updater.setFeedURL?.bind(updater);
   const canSwitchFeed = resolveFeed !== undefined && setFeed !== undefined;
-  const updateChannel = deps.updateChannel ?? 'latest';
-  let appliedFeedUrl: string | undefined;
-  const applyFeedUrl = async (): Promise<void> => {
+  let appliedFeedKey: string | undefined;
+  let rescheduleInterval = (): void => {};
+  const applyFeedUrl = async (): Promise<boolean> => {
     if (!canSwitchFeed) {
-      return;
+      return true;
     }
     try {
-      const url = await resolveFeed();
-      if (url !== appliedFeedUrl) {
-        setFeed({ provider: 'generic', url, channel: updateChannel });
-        appliedFeedUrl = url;
+      const [url, resolvedChannel] = await Promise.all([
+        resolveFeed(),
+        deps.resolveUpdateChannel?.() ?? Promise.resolve(activeChannel),
+      ]);
+      if (deps.resolveUpdateChannel !== undefined && resolvedChannel === null) {
+        return false;
       }
-    } catch {}
+      const channelChanged = resolvedChannel !== null && activeChannel !== resolvedChannel;
+      if (resolvedChannel !== null) {
+        activeChannel = resolvedChannel;
+      }
+      const feedKey = `${activeChannel}\n${url}`;
+      if (feedKey !== appliedFeedKey) {
+        setFeed({ provider: 'generic', url, channel: activeChannel });
+        appliedFeedKey = feedKey;
+      }
+      if (channelChanged) rescheduleInterval();
+      return true;
+    } catch {
+      return deps.resolveUpdateChannel === undefined;
+    }
   };
 
   let stopped = false;
@@ -242,20 +322,20 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
       if (stopped) {
         return;
       }
-      void applyFeedUrl().then(() => {
-        if (stopped) {
+      void applyFeedUrl().then((feedReady) => {
+        if (stopped || !feedReady) {
           return;
         }
         void runCheckSerialized().catch(() => {});
       });
     });
   };
-  const whenFeedReady = async (): Promise<void> => {
-    const ready = await whenServerRegionSource();
-    if (!ready) {
+  const whenFeedReady = async (): Promise<boolean> => {
+    const regionReady = await whenServerRegionSource();
+    if (!regionReady) {
       armLateRecheck();
     }
-    await applyFeedUrl();
+    return applyFeedUrl();
   };
 
   let checkChain: Promise<unknown> = Promise.resolve();
@@ -315,17 +395,27 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
       void runCheckSerialized().catch(() => {});
       return;
     }
-    void whenFeedReady().then(() => {
-      if (stopped) {
+    void whenFeedReady().then((feedReady) => {
+      if (stopped || !feedReady) {
         return;
       }
       void runCheckSerialized().catch(() => {});
     });
   };
   const initialTimer = setTimeout(check, deps.initialDelayMs ?? INITIAL_DELAY_MS);
-  const intervalTimer = setInterval(check, deps.intervalMs ?? CHECK_INTERVAL_MS);
+  let intervalTimer: ReturnType<typeof setInterval> | undefined;
+  let scheduledIntervalMs: number | undefined;
+  rescheduleInterval = () => {
+    if (stopped) return;
+    const delay = deps.intervalMsForChannel?.(activeChannel) ?? deps.intervalMs ?? CHECK_INTERVAL_MS;
+    if (intervalTimer !== undefined && scheduledIntervalMs === delay) return;
+    if (intervalTimer !== undefined) clearInterval(intervalTimer);
+    scheduledIntervalMs = delay;
+    intervalTimer = setInterval(check, delay);
+    intervalTimer.unref();
+  };
+  rescheduleInterval();
   initialTimer.unref();
-  intervalTimer.unref();
 
   const checkNow = (): Promise<UpdateCheckResult> =>
     new Promise((resolve) => {
@@ -345,7 +435,13 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
       const onAvailable = (info: { version: string }): void => finish({ outcome: 'available', version: info.version });
       const onNotAvailable = (): void => finish({ outcome: 'latest' });
       const onDownloaded = (info: { version: string }): void => finish({ outcome: 'available', version: info.version });
-      const onError = (error: Error): void => finish({ outcome: 'error', message: error.message });
+      const onError = (error: Error): void => {
+        if (isMissingStableChannelPointer(activeChannel, error)) {
+          finish({ outcome: 'latest' });
+          return;
+        }
+        finish({ outcome: 'error', message: error.message });
+      };
       const attachAndRun = (): void => {
         updater.on('update-available', onAvailable);
         updater.on('update-not-available', onNotAvailable);
@@ -364,8 +460,12 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
           return true;
         }).catch(onCheckRejected);
       } else {
-        void whenFeedReady().then(() => {
+        void whenFeedReady().then((feedReady) => {
           if (settled) return;
+          if (!feedReady) {
+            finish({ outcome: 'error', message: UPDATE_CHANNEL_UNAVAILABLE });
+            return;
+          }
           void runCheckSerialized(true, () => {
             if (settled) return false;
             attachAndRun();
@@ -397,11 +497,17 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
       }
       installPending = true;
       try {
-        const blocked = await deps.shouldBlockQuit().catch((error: unknown) => {
+        const decision = await deps.confirmRestart().catch((error: unknown): RestartDecision => {
           log.warn(`[kimi-desktop] update quit confirmation skipped: check failed (${error instanceof Error ? error.message : String(error)})`);
-          return false;
+          return { proceed: true, continueSessionIds: [] };
         });
-        if (blocked) return;
+        if (!decision.proceed) return;
+        try {
+          deps.prepareSessionContinue(decision.continueSessionIds);
+        } catch (error) {
+          log.warn(`[kimi-desktop] sessions will not continue after the update restart (${error instanceof Error ? error.message : String(error)})`);
+        }
+        await runBeforeRestart(deps.beforeRestart);
         log.info(`[kimi-desktop] installing update ${current.version ?? 'unknown'} (quitAndInstall)`);
         markQuitting();
         updater.quitAndInstall(true, true);
@@ -415,7 +521,7 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
     stop: () => {
       stopped = true;
       clearTimeout(initialTimer);
-      clearInterval(intervalTimer);
+      if (intervalTimer !== undefined) clearInterval(intervalTimer);
     },
   };
 }
@@ -441,29 +547,47 @@ export async function fetchReleaseNotes(version: string): Promise<ReleaseNotes> 
 
 let controller: UpdateController | null = null;
 
-export function initAutoUpdater(shouldBlockQuit: () => Promise<boolean>): void {
+export function initAutoUpdater(restart: UpdateRestartDeps): void {
   if (isPreviewVersion(app.getVersion())) {
     return;
   }
-  const channel = updateChannelFromVersion(app.getVersion());
+  const versionChannel = updateChannelFromVersion(app.getVersion());
+  let channel = versionChannel;
+  let channelResolved = false;
   if (channel === 'canary') autoUpdater.allowPrerelease = true;
   autoUpdater.allowDowngrade = false;
   const isSupported = autoUpdater.isUpdateSupported.bind(autoUpdater);
-  autoUpdater.isUpdateSupported = (info) =>
-    updateChannelFromVersion(info.version) === channel && isSupported(info);
+  autoUpdater.isUpdateSupported = (info) => {
+    const expectedVersionChannel = channel === 'canary' ? 'canary' : 'latest';
+    return updateChannelFromVersion(info.version) === expectedVersionChannel && isSupported(info);
+  };
   controller = startAutoUpdater({
     updater: autoUpdater,
     send: (status) => sendToRenderer(IPC.updateStatus, status),
-    shouldBlockQuit,
+    ...restart,
     isPackaged: app.isPackaged,
-    intervalMs: channel === 'canary' ? CANARY_CHECK_INTERVAL_MS : CHECK_INTERVAL_MS,
+    intervalMsForChannel: (resolvedChannel) =>
+      resolvedChannel === 'canary' ? CANARY_CHECK_INTERVAL_MS : CHECK_INTERVAL_MS,
     autoDownload: isUpdateAutoDownloadEnabled(),
     fetchNotes: fetchReleaseNotes,
     resolveFeedUrl: async () => {
       const region = await refreshServerRegion();
       return `${serverRegionProfile(region).cdnBase}/desktop/`;
     },
-    updateChannel: channel,
+    updateChannel: versionChannel,
+    resolveUpdateChannel: versionChannel === 'latest'
+      ? async () => {
+          try {
+            const configured = await fetchConfiguredUpdateChannel();
+            channel = configured === 'canary' || configured === 'stable' ? configured : 'latest';
+            if (channel === 'canary') autoUpdater.allowPrerelease = true;
+            channelResolved = true;
+            return channel;
+          } catch {
+            return channelResolved ? channel : null;
+          }
+        }
+      : undefined,
   });
 }
 

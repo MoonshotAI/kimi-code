@@ -292,10 +292,13 @@ const CHANGED_REFRESH_RESULT: RefreshProviderModelsResponse = {
 describe("Model catalog refresh", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    vi.stubEnv("KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START", undefined);
+    vi.stubEnv("KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS", undefined);
   });
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it("refreshes on start and every six hours, then broadcasts changes until disposal", async () => {
@@ -515,6 +518,7 @@ describe("Kimi runtime (owns shared SDK sessions for Webviews)", () => {
         platform: "kimi_code_vscode",
       },
       uiMode: "vscode",
+      clientKind: "vscode",
       telemetry: {
         track,
         withContext: withTelemetryContext,

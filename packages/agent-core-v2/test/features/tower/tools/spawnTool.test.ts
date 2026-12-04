@@ -31,7 +31,7 @@ import { TOWER_MODE_USER_ENABLED_ONLY } from '#/features/tower/tools/support';
 import { IConfigService } from '#/app/config/config';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
-import { IModelCatalog, type Model } from '#/llm-adapter/model/catalog';
+import { type Model } from '#/provider-catalog/model/catalog';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import {
@@ -47,6 +47,7 @@ import {
 import type { ExecutableToolResult } from '#/tool/toolContract';
 
 import { stubAgentContext } from '../../../agent/agentContext/stubs';
+import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
 
 const execFileAsync = promisify(execFile);
 const signal = new AbortController().signal;
@@ -206,9 +207,9 @@ describe('TowerSpawnTool', () => {
               ? { enabled: thinkingEnabled }
               : undefined) as IConfigService['get'],
     });
-    ix.stub(IModelCatalog, {
+    ix.stub(IProviderCatalogService, {
       get: (alias: string) => ({ id: alias, ...modelMeta[alias] }) as Model,
-    } as unknown as IModelCatalog);
+    } as unknown as IProviderCatalogService);
     ix.set(ITowerSpawnTool, new SyncDescriptor(TowerSpawnTool));
     executor = new HandlerToolExecutor<LegacyToolAgentContext>([]);
     executor.addExecute(new LegacyExecutableToolAdapter(ix.get(ITowerSpawnTool)));
@@ -264,12 +265,13 @@ describe('TowerSpawnTool', () => {
     await expect(git(repo, 'rev-parse', '--verify', 'refs/heads/feat/build-gemm')).rejects.toThrow();
   }
 
-  it('updates the advertised model schema and descriptions with the current pool config', () => {
+  it('keeps model in the schema and omits Available models from the description across pool configs', () => {
     const tool = ix.get(ITowerSpawnTool);
     const properties = () =>
       tool.parameters['properties'] as Record<string, { type?: string; enum?: unknown }>;
 
-    expect(properties()).not.toHaveProperty('model');
+    expect(properties()['model']?.type).toBe('string');
+    expect(properties()['model']?.enum).toBeUndefined();
     expect(tool.description).not.toContain('Available models');
 
     secondaryModel = {
@@ -279,20 +281,12 @@ describe('TowerSpawnTool', () => {
 
     expect(properties()['model']?.type).toBe('string');
     expect(properties()['model']?.enum).toBeUndefined();
-    expect(tool.description).toContain('Available models (pass via model):');
-    expect(tool.description).toContain('- cheap/fast [default]: fast and cheap');
-    expect(tool.description).toContain('- smart/slow: careful and thorough');
-    expect(tool.description).not.toContain('- primary');
-
-    secondaryModel = undefined;
-    expect(properties()).not.toHaveProperty('model');
     expect(tool.description).not.toContain('Available models');
 
     secondaryModel = { model: 'cheap/fast' };
     expect(properties()['model']?.type).toBe('string');
     expect(properties()['model']?.enum).toBeUndefined();
-    expect(tool.description).toContain('Available models (pass via model):');
-    expect(tool.description).toContain('- cheap/fast [default]');
+    expect(tool.description).not.toContain('Available models');
   });
 
   it('refuses when tower mode is not active', async () => {
@@ -762,13 +756,18 @@ describe('TowerSpawnTool', () => {
     await expectNoWorkerSpawnSideEffects();
   });
 
-  it('rejects an explicit model without a secondary pool before any spawn side effect', async () => {
-    const result = await execute({ ...WORKER_ARGS, model: 'cheap/fast' });
+  it.each(['cheap/fast', 'kimi-code'])(
+    'rejects explicit model %s without a secondary pool before any spawn side effect',
+    async (model) => {
+      const result = await execute({ ...WORKER_ARGS, model });
 
-    expect(result.isError).toBe(true);
-    expect(result.output).toContain('Invalid args for tool "TowerSpawn": must NOT have additional property \'model\'');
-    await expectNoWorkerSpawnSideEffects();
-  });
+      expect(result.isError).toBe(true);
+      expect(result.output).toContain(
+        `Invalid model "${model}": no [secondary_model] pool is configured`,
+      );
+      await expectNoWorkerSpawnSideEffects();
+    },
+  );
 
   it('rejects an alias outside the pool before any spawn side effect', async () => {
     secondaryModel = {

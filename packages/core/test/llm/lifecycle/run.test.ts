@@ -1,13 +1,17 @@
 // Historical coverage: PR #101 (stream timing), PR #1448 (request trace), PR #3624 (retry lifecycle), PR #4820 (DI-free LLM core).
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 import { anthropicProtocol } from '#/llm/builtin/protocol/anthropic/index';
 import { openAIProtocol } from '#/llm/builtin/protocol/openai/index';
+import { kimiOpenAIProtocol } from '#/llm/builtin/provider/kimi/protocol';
 import {
   createAssistantMessage,
+  createSystemMessage,
   createToolMessage,
   createUserMessage,
 } from '#/llm/message';
+import type { LlmResolver } from '#/llm/policy/resolver';
+import { setLog } from '#/utils/log';
 
 import {
   aimockEndpoint,
@@ -16,9 +20,83 @@ import {
   openAICompletion,
   rawMockResponse,
   runGenerate,
+  TEST_MODEL,
   testModule,
   useAimockServer,
 } from '../harness';
+
+const WEATHER_PROFILE = {
+  tools: [{
+    name: 'weather',
+    description: 'Get weather',
+    parameters: { type: 'object', properties: { city: { type: 'string' } } },
+  }],
+} as const;
+
+describe('resolved context budget', () => {
+  const server = useAimockServer();
+  const profile = {
+    tools: [{
+      name: 'lookup',
+      description: 'x'.repeat(8192),
+      parameters: { type: 'object' },
+      deferred: true,
+    }],
+  } as const;
+  const model = { ...TEST_MODEL, spec: { ...TEST_MODEL.spec, maxContextSize: 1024 } };
+  const resolvers: readonly LlmResolver[] = [{
+    id: 'disclose-tools',
+    recoveryRequest: 'resolved',
+    resolve: async (request) => ({
+      ...request,
+      profile: {
+        ...request.profile,
+        tools: request.profile?.tools?.filter((tool) => tool.deferred !== true),
+      },
+      content: {
+        ...request.content,
+        messages: [...request.content.messages, createSystemMessage('Load catalog')],
+      },
+    }),
+  }];
+
+  beforeEach(() => {
+    server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
+      json: openAICompletion({ content: 'ok' }, { finishReason: 'stop' }),
+    }));
+  });
+
+  it.each([
+    { usedTokens: undefined, messages: undefined, maxTokens: 1017 },
+    { usedTokens: 0, messages: undefined, maxTokens: 1024 },
+    { usedTokens: 800, messages: undefined, maxTokens: 224 },
+    { usedTokens: 2048, messages: undefined, maxTokens: 1 },
+    {
+      usedTokens: undefined,
+      messages: [
+        createUserMessage('earlier'),
+        createAssistantMessage([{ type: 'text', text: 'ok' }], [], {
+          usage: { inputOther: 100, inputCacheRead: 600, inputCacheCreation: 50, output: 50 },
+        }),
+        createUserMessage('hi'),
+      ],
+      maxTokens: 217,
+    },
+  ])('budgets the resolved request with usage $usedTokens and output cap $maxTokens', async ({ usedTokens, messages, maxTokens }) => {
+    const module = testModule<never>({ model, profile, usedTokens, messages });
+    const original = structuredClone(module);
+    const result = await runGenerate(kimiOpenAIProtocol, {
+      module,
+      endpoint: aimockEndpoint(server().url),
+      stream: false,
+      resolvers,
+    });
+
+    expect(result.outcome.type).toBe('done');
+    expect(server().llm.getRequests().map(({ body }) => body?.['max_completion_tokens'])).toEqual([maxTokens]);
+    expect(module).toEqual(original);
+  });
+});
 
 describe('LLM run boundaries', () => {
   const server = useAimockServer();
@@ -59,7 +137,7 @@ describe('LLM run boundaries', () => {
     ));
 
     const streamed = await runGenerate(openAIProtocol, {
-      module: testModule(),
+      module: testModule({ profile: WEATHER_PROFILE }),
       endpoint: aimockEndpoint(server().url),
     });
     const done = doneOutcome(streamed.outcome);
@@ -113,7 +191,7 @@ describe('LLM run boundaries', () => {
     expect(streamed.events.at(-1)).toMatchObject({ type: 'llm.ended', outcome: done });
 
     const replayed = doneOutcome((await runGenerate(openAIProtocol, {
-      module: testModule(),
+      module: testModule({ profile: WEATHER_PROFILE }),
       endpoint: aimockEndpoint(server().url),
       stream: false,
     })).outcome);
@@ -284,6 +362,105 @@ describe('LLM run boundaries', () => {
         code: 'anthropic-thinking-effort-not-listed',
         data: { effort: 'custom', knownEfforts: ['low'] },
       },
+    });
+
+    const warnings: unknown[][] = [];
+    const debugLogs: unknown[][] = [];
+    setLog({
+      debug: (...args) => debugLogs.push(args),
+      info: () => {},
+      warn: (...args) => warnings.push(args),
+      error: () => {},
+    });
+    server().llm.clearFixtures();
+    server().llm.clearRequests();
+    server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
+      json: openAICompletion({ content: 'ok' }, { finishReason: 'stop' }),
+    }));
+    const duplicated = await runGenerate(kimiOpenAIProtocol, {
+      module: testModule({
+        profile: {
+          tools: [
+            { name: 'weather', description: 'old top', parameters: { type: 'object' } },
+            {
+              name: 'weather',
+              description: 'new top',
+              parameters: { type: 'object' },
+              deferred: true,
+            },
+          ],
+        },
+        messages: [
+          {
+            role: 'system',
+            content: [{ type: 'text', text: 'older' }],
+            tools: [
+              { name: 'weather', description: 'old system', parameters: { type: 'object' } },
+              { name: 'local', description: 'old local', parameters: { type: 'object' } },
+            ],
+          },
+          {
+            role: 'system',
+            content: [],
+            tools: [
+              { name: 'weather', description: 'new system', parameters: { type: 'object' } },
+              { name: 'local', description: 'new local', parameters: { type: 'object' } },
+            ],
+          },
+          {
+            role: 'system',
+            content: [],
+            tools: [
+              { name: 'weather', description: 'empty after dedupe', parameters: { type: 'object' } },
+            ],
+          },
+          { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+        ],
+      }),
+      endpoint: aimockEndpoint(server().url),
+      stream: false,
+    });
+
+    expect(duplicated.outcome.type).toBe('done');
+    expect(duplicated.events.filter((event) => event.type === 'llm.notice')).toMatchObject([
+      {
+        notice: {
+          source: 'legalize-tools',
+          code: 'duplicate_tool_declaration',
+          data: { name: 'weather', kept: 'profile.tools[1]', dropped: 4 },
+        },
+      },
+      {
+        notice: {
+          source: 'legalize-tools',
+          code: 'duplicate_tool_declaration',
+          data: { name: 'local', kept: 'messages[1].tools[1]', dropped: 1 },
+        },
+      },
+    ]);
+    expect(warnings).toMatchObject([
+      [{ name: 'weather', kept: 'profile.tools[1]', dropped: 4 }, expect.any(String)],
+      [{ name: 'local', kept: 'messages[1].tools[1]', dropped: 1 }, expect.any(String)],
+    ]);
+    expect(debugLogs).toContainEqual([{ pass: 'with-capabilities' }, 'llm encode stage']);
+    expect(debugLogs).toContainEqual([{ pass: 'legalize-tools' }, 'llm encode stage']);
+    expect(server().llm.getRequests()[0]?.body).toMatchObject({
+      tools: [{
+        type: 'function',
+        function: { name: 'weather', description: 'new top', parameters: { type: 'object' } },
+      }],
+      messages: [
+        { role: 'system', content: 'older' },
+        {
+          role: 'system',
+          tools: [{
+            type: 'function',
+            function: { name: 'local', description: 'new local', parameters: { type: 'object' } },
+          }],
+        },
+        { role: 'system', content: '' },
+        { role: 'user', content: 'hi' },
+      ],
     });
   });
 });

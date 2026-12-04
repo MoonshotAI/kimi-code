@@ -135,6 +135,68 @@ describe('mode store setSwarmMode', () => {
   });
 });
 
+describe('mode store enableSwarmMode', () => {
+  function hooks() {
+    const persistSessionProfile = vi.fn().mockResolvedValue(true);
+    const notifySwarmEnabled = vi.fn();
+    setModeHooks({ persistSessionProfile, notifySwarmEnabled });
+    return { persistSessionProfile, notifySwarmEnabled };
+  }
+
+  beforeEach(() => {
+    sessionsStore().setActiveSessionId('sess_1');
+  });
+
+  it('turns swarm on without asking and shows the usage notice', () => {
+    const { persistSessionProfile, notifySwarmEnabled } = hooks();
+
+    modeStore().enableSwarmMode();
+
+    expect(modeStore().swarmModeBySession.sess_1).toBe(true);
+    expect(persistSessionProfile).toHaveBeenCalledWith({ swarmMode: true, towerMode: false });
+    expect(notifySwarmEnabled).toHaveBeenCalledOnce();
+  });
+
+  it('shows the usage notice when a draft turns swarm on', () => {
+    sessionsStore().setActiveSessionId(undefined);
+    const { notifySwarmEnabled } = hooks();
+
+    modeStore().enableSwarmMode();
+
+    expect(modeStore().draftModes.swarmMode).toBe(true);
+    expect(notifySwarmEnabled).toHaveBeenCalledOnce();
+  });
+
+  it('does nothing when swarm is already on', () => {
+    const { persistSessionProfile, notifySwarmEnabled } = hooks();
+    modeStore().swarmModeBySession = { sess_1: true };
+
+    modeStore().enableSwarmMode();
+
+    expect(persistSessionProfile).not.toHaveBeenCalled();
+    expect(notifySwarmEnabled).not.toHaveBeenCalled();
+  });
+
+  it('turns swarm off without a notice', () => {
+    const { notifySwarmEnabled } = hooks();
+    modeStore().swarmModeBySession = { sess_1: true };
+
+    modeStore().toggleSwarmMode();
+
+    expect(modeStore().swarmModeBySession.sess_1).toBe(false);
+    expect(notifySwarmEnabled).not.toHaveBeenCalled();
+  });
+
+  it('turns swarm on from the toggle with the same notice', () => {
+    const { notifySwarmEnabled } = hooks();
+
+    modeStore().toggleSwarmMode();
+
+    expect(modeStore().swarmModeBySession.sess_1).toBe(true);
+    expect(notifySwarmEnabled).toHaveBeenCalledOnce();
+  });
+});
+
 describe('mode store setGoalMode', () => {
   it('writes the mode and persists without a profile write', () => {
     sessionsStore().setActiveSessionId('sess_1');
@@ -151,6 +213,119 @@ describe('mode store setGoalMode', () => {
   it('stages the draft when no session is active', () => {
     modeStore().setGoalMode(true);
     expect(modeStore().draftModes.goalMode).toBe(true);
+  });
+
+  it('disarms an active tower mode when enabling goal mode for a session', () => {
+    sessionsStore().setActiveSessionId('sess_1');
+    const persist = vi.fn().mockResolvedValue(true);
+    setModeHooks({ persistSessionProfile: persist });
+    modeStore().towerModeBySession = { sess_1: true };
+
+    modeStore().setGoalMode(true);
+
+    expect(modeStore().goalModeBySession.sess_1).toBe(true);
+    expect(modeStore().towerModeBySession.sess_1).toBe(false);
+    expect(persist).toHaveBeenCalledWith({ towerMode: false }, 'sess_1');
+  });
+
+  it('disarms draft tower mode when enabling draft goal mode', () => {
+    modeStore().draftModes.towerMode = true;
+    modeStore().draftModes.towerBase = 'main';
+
+    modeStore().setGoalMode(true);
+
+    expect(modeStore().draftModes.goalMode).toBe(true);
+    expect(modeStore().draftModes.towerMode).toBe(false);
+    expect(modeStore().draftModes.towerBase).toBeUndefined();
+  });
+});
+
+describe('mode store setTowerMode', () => {
+  it('disarms plan, swarm, and goal modes when enabling tower mode for a session', async () => {
+    sessionsStore().setActiveSessionId('sess_1');
+    const persist = vi.fn().mockResolvedValue(true);
+    setModeHooks({ persistSessionProfile: persist });
+    modeStore().planArmedBySession = { sess_1: true };
+    modeStore().planModeBySession = { sess_1: true };
+    modeStore().swarmModeBySession = { sess_1: true };
+    modeStore().goalModeBySession = { sess_1: true };
+
+    await modeStore().setTowerMode(true);
+
+    expect(modeStore().towerModeBySession.sess_1).toBe(true);
+    expect(modeStore().planArmedBySession.sess_1).toBe(false);
+    expect(modeStore().planModeBySession.sess_1).toBe(false);
+    expect(modeStore().swarmModeBySession.sess_1).toBe(false);
+    expect(modeStore().goalModeBySession.sess_1).toBe(false);
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.goalMode)!)).toEqual({});
+    expect(persist).toHaveBeenCalledWith(
+      { towerMode: true, towerBase: undefined, swarmMode: false, planMode: false },
+      'sess_1',
+    );
+  });
+
+  it('restores armed goal mode when enabling tower mode fails for a session', async () => {
+    sessionsStore().setActiveSessionId('sess_1');
+    const persist = vi.fn().mockImplementation(async () => {
+      modeStore().towerModeBySession = { sess_1: false };
+      return false;
+    });
+    setModeHooks({ persistSessionProfile: persist });
+    modeStore().goalModeBySession = { sess_1: true };
+    modeStore().saveGoalModeToStorage();
+
+    const ok = await modeStore().setTowerMode(true);
+
+    expect(ok).toBe(false);
+    expect(modeStore().goalModeBySession.sess_1).toBe(true);
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.goalMode)!)).toEqual({ sess_1: true });
+  });
+
+  it('restores armed goal mode when enabling tower mode rejects for a session', async () => {
+    sessionsStore().setActiveSessionId('sess_1');
+    const persist = vi.fn().mockImplementation(async () => {
+      modeStore().towerModeBySession = { sess_1: false };
+      throw new Error('network down');
+    });
+    setModeHooks({ persistSessionProfile: persist });
+    modeStore().goalModeBySession = { sess_1: true };
+    modeStore().saveGoalModeToStorage();
+
+    await expect(modeStore().setTowerMode(true)).rejects.toThrow('network down');
+
+    expect(modeStore().goalModeBySession.sess_1).toBe(true);
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.goalMode)!)).toEqual({ sess_1: true });
+  });
+
+  it('does not re-arm goal when tower is active but an earlier profile write failed', async () => {
+    sessionsStore().setActiveSessionId('sess_1');
+    const persist = vi.fn().mockResolvedValue(false);
+    setModeHooks({ persistSessionProfile: persist });
+    modeStore().goalModeBySession = { sess_1: true };
+    modeStore().saveGoalModeToStorage();
+
+    const ok = await modeStore().setTowerMode(true);
+
+    expect(ok).toBe(false);
+    expect(modeStore().towerModeBySession.sess_1).toBe(true);
+    expect(modeStore().goalModeBySession.sess_1).toBe(false);
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.goalMode)!)).toEqual({});
+  });
+
+  it('disarms draft plan, swarm, and goal modes when enabling draft tower mode', async () => {
+    modeStore().draftModes.planMode = true;
+    modeStore().draftModes.swarmMode = true;
+    modeStore().draftModes.goalMode = true;
+
+    await modeStore().setTowerMode(true);
+
+    expect(modeStore().draftModes).toEqual({
+      planMode: false,
+      swarmMode: false,
+      towerMode: true,
+      towerBase: undefined,
+      goalMode: false,
+    });
   });
 });
 

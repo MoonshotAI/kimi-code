@@ -3,7 +3,7 @@ import { computed, inject, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { OpenInServiceKey, type OpenInAppEntry } from '@moonshot-ai/app-client/contracts';
 import { resolvePreferredOpenInTarget, useDefaultOpenInTarget } from '../lib/openInTarget';
-import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard, nativePath } from '@moonshot-ai/app-core/lib';
 import { Icon, Menu, MenuItem, Tooltip } from '@moonshot-ai/app-ui';
 
 const { t } = useI18n();
@@ -135,7 +135,7 @@ const copiedPath = ref(false);
 async function copyPath(): Promise<void> {
   const path = openTargetPath.value;
   if (!path) return;
-  const ok = await copyTextToClipboard(path);
+  const ok = await copyTextToClipboard(nativePath(path));
   if (!ok) return;
   copiedPath.value = true;
   setTimeout(() => { copiedPath.value = false; }, 1200);
@@ -175,29 +175,31 @@ async function copyPath(): Promise<void> {
       </button>
     </Tooltip>
 
-    <Menu
-      v-if="menuOpen"
-      ref="menuRef"
-      class="open-in-menu"
-      :style="menuStyle"
-      @click.stop
-    >
-      <MenuItem
-        v-for="target in visibleTargets"
-        :key="target.id"
-        :active="target.id === quickTargetId"
-        @click="handleOpenTarget(target.id)"
+    <Transition name="ui-menu-fade">
+      <Menu
+        v-if="menuOpen"
+        ref="menuRef"
+        class="ui-menu-floating open-in-menu"
+        :style="menuStyle"
+        @click.stop
       >
-        <img v-if="openInService?.icon(target.id)" class="om-icon" :src="openInService?.icon(target.id)" alt="" />
-        <Icon v-else name="external-link" size="sm" />
-        <span class="om-label">{{ target.label }}</span>
-      </MenuItem>
-      <MenuItem separator />
-      <MenuItem @click="copyPath">
-        <Icon :name="copiedPath ? 'check' : 'copy'" size="sm" />
-        {{ copiedPath ? t('header.copied') : t('header.copyPath') }}
-      </MenuItem>
-    </Menu>
+        <MenuItem
+          v-for="target in visibleTargets"
+          :key="target.id"
+          :active="target.id === quickTargetId"
+          @click="handleOpenTarget(target.id)"
+        >
+          <img v-if="openInService?.icon(target.id)" class="om-icon" :src="openInService?.icon(target.id)" alt="" />
+          <Icon v-else name="external-link" size="sm" />
+          <span class="om-label">{{ target.label }}</span>
+        </MenuItem>
+        <MenuItem separator />
+        <MenuItem @click="copyPath">
+          <Icon :name="copiedPath ? 'check' : 'copy'" size="sm" />
+          {{ copiedPath ? t('header.copied') : t('header.copyPath') }}
+        </MenuItem>
+      </Menu>
+    </Transition>
   </div>
 </template>
 
@@ -251,12 +253,6 @@ async function copyPath(): Promise<void> {
 }
 .open-in-icon { width: 16px; height: 16px; border-radius: 4px; }
 
-.open-in-menu {
-  position: fixed;
-  top: 0;
-  left: 0;
-  z-index: var(--z-dropdown);
-}
 .om-icon { width: 16px; height: 16px; flex: none; border-radius: 4px; }
 .om-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

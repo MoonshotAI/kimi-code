@@ -1,19 +1,24 @@
 <script setup lang="ts">
 defineProps<{
   label?: string;
+  labelDetail?: string | null;
   idle?: boolean;
+  staticLabel?: boolean;
 }>();
 </script>
 
 <template>
-  <div class="working-indicator" :class="{ idle }" role="status">
+  <div class="working-indicator" :class="{ idle, 'static-label': staticLabel }" role="status">
     <span class="wi-face" aria-hidden="true">
       <span class="wi-eyes">
         <span class="wi-eye wi-eye--left" />
         <span class="wi-eye wi-eye--right" />
       </span>
     </span>
-    <span v-if="label" class="wi-label">{{ label }}</span>
+    <span v-if="label || labelDetail" class="wi-label">
+      {{ label }}<span v-if="labelDetail" aria-hidden="true"> · {{ labelDetail }}</span>
+    </span>
+    <slot />
   </div>
 </template>
 
@@ -21,12 +26,14 @@ defineProps<{
 .working-indicator {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-3);
+  flex-wrap: wrap;
+  gap: var(--space-1-5) var(--space-3);
   align-self: flex-start;
   font-family: var(--markdown-font-family);
   font-size: var(--markdown-body-font-size);
   line-height: var(--markdown-body-line-height);
   color: var(--color-text-muted);
+  user-select: none;
 }
 
 .wi-face {
@@ -60,11 +67,12 @@ defineProps<{
 }
 
 .wi-label {
-  animation: wi-breathe 1.6s var(--ease-in-out) infinite;
+  animation: ui-breathe 1.6s var(--ease-in-out) infinite;
 }
 
 .working-indicator.idle .wi-eyes,
-.working-indicator.idle .wi-eye {
+.working-indicator.idle .wi-eye,
+.working-indicator.static-label .wi-label {
   animation: none;
 }
 
@@ -77,15 +85,6 @@ defineProps<{
 @keyframes wi-blink {
   0%, 88%, 100% { transform: translate(-50%, -50%) scaleY(1); }
   92% { transform: translate(-50%, -50%) scaleY(0.15); }
-}
-@keyframes wi-breathe {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.45;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .wi-eyes,

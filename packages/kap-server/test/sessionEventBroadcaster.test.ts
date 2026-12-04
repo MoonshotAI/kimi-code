@@ -11,9 +11,11 @@ import type {
   SessionActivityState,
 } from '@moonshot-ai/agent-core-v2';
 import {
+  Error2,
   ErrorCodes,
   INTERACTION_TAG_SESSION_ID,
   LifecycleScope,
+  ManagedPolicyErrors,
   IAgentLifecycleService,
   IAgentConversationUndoParticipantRegistry,
   IAgentGoalService,
@@ -24,8 +26,6 @@ import {
   IAgentTodoService,
   IEventBus,
   IEventService,
-  IModelCatalog,
-  IModelService,
   IConfigService,
   ISessionActivityView,
   ISessionMetadata,
@@ -34,9 +34,9 @@ import {
   ISessionManager,
   ISessionTokenCountingService,
   ISessionUsageService,
-  IWorkspaceInstanceManager,
-  IWorkspaceService,
-  IWorkspaceSessions,
+  IProjectInstanceManager,
+  IProjectService,
+  IProjectSessions,
   MAIN_AGENT_ID,
   interactions,
   makeAgentScopeContext,
@@ -70,6 +70,7 @@ import {
   SessionEventBroadcaster,
 } from '../src/transport/ws/v1/sessionEventBroadcaster';
 import { USAGE_FRAME_INTERVAL_MS } from '../src/transport/ws/v1/sessionAgentFeed';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
 
 type FakeBusEvent = { type: string };
 
@@ -105,9 +106,15 @@ class FakeAgentBus {
   }
 }
 
+interface FakeCoreEvent {
+  type: string;
+  payload: unknown;
+  time?: number;
+}
+
 class FakeEventBus {
-  private handlers: Array<(e: { type: string; payload: unknown }) => void> = [];
-  subscribe(handler: (e: { type: string; payload: unknown }) => void) {
+  private handlers: Array<(e: FakeCoreEvent) => void> = [];
+  subscribe(handler: (e: FakeCoreEvent) => void) {
     this.handlers.push(handler);
     return {
       dispose: () => {
@@ -116,7 +123,7 @@ class FakeEventBus {
       },
     };
   }
-  emit(e: { type: string; payload: unknown }): void {
+  emit(e: FakeCoreEvent): void {
     for (const h of [...this.handlers]) h(e);
   }
 }
@@ -522,7 +529,7 @@ function makeCore(
           onDidArchiveSession: managerEvents?.onDidArchiveSession,
         };
       }
-      if (token === IWorkspaceInstanceManager) {
+      if (token === IProjectInstanceManager) {
         return {
           list: () => [{ program: { accessor: handler.accessor } }],
           onDidChange: () => ({ dispose: () => {} }),
@@ -540,13 +547,13 @@ function makeCore(
           }),
         };
       }
-      if (token === IWorkspaceService) {
+      if (token === IProjectService) {
         return { get: async () => ({ root: '/repo/a' }) };
       }
       if (token === IConfigService) {
-        return { ready: Promise.resolve(), getAll: () => ({}) };
+        return { ready: Promise.resolve(), getAll: () => ({}), diagnostics: () => [] };
       }
-      if (token === IWorkspaceSessions) {
+      if (token === IProjectSessions) {
         return { listRecent: async () => [], count: async () => 3 };
       }
       return undefined;
@@ -732,6 +739,28 @@ describe('SessionEventBroadcaster', () => {
     await expect(bc.subscribe('nope', target, ['main'])).rejects.toMatchObject({ code: ErrorCodes.SESSION_NOT_FOUND });
   });
 
+  it('subscribe does not reject or emit an unhandled error when the session model is blocked by managed policy', async () => {
+    const lc = openSession('s1');
+    const main = lc.addAgent('main');
+    Object.assign(main.accessor.get(IAgentLoopService) as Record<string, unknown>, {
+      getModel: () => 'blocked-model',
+      resolveModelContext: () => {
+        throw new Error2(
+          ManagedPolicyErrors.codes.MANAGED_POLICY_BLOCKED,
+          'Blocked by managed policy: model is pinned to "k2"',
+        );
+      },
+    });
+    conversations.serve('s1', 'main', new FakeFeed());
+
+    const view = collectingTarget();
+    await bc.subscribe('s1', view.target, ['main']);
+    await settle();
+
+    expect(view.envelopes.filter((frame) => frame.type === 'notice')).toHaveLength(0);
+    expect(view.envelopes.some((frame) => frame.type === 'turns.failed')).toBe(false);
+  });
+
   it('broadcasts a full session on session.meta.updated and fans out to every connection', async () => {
 
     const s1View = collectingTarget();
@@ -808,6 +837,29 @@ describe('SessionEventBroadcaster', () => {
       session: { id: 'cold-1', workspace_id: 'wd_cold_000000000000' },
     });
     expect(globalView.deliveries).toEqual(['immediate']);
+  });
+
+  it('reports the archive in its frame when the session summary predates it', async () => {
+    const globalView = collectingTarget();
+    bc.addGlobalTarget(globalView.target);
+    const archivedAt = Date.parse('2026-02-01T00:00:00.000Z');
+
+    eventBus.emit({
+      type: 'event.session.archived',
+      time: archivedAt,
+      payload: {
+        sessionId: 'cold-1',
+        workspaceId: 'wd_cold_000000000000',
+        session: { ...sessionInfo('cold-1', 'wd_cold_000000000000'), activity: 'turn', pending_interaction: 'approval' },
+      },
+    });
+
+    await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
+    expect(globalView.envelopes[0]).toMatchObject({
+      type: 'session',
+      change: 'archived',
+      session: { id: 'cold-1', archived: true, archived_at: '2026-02-01T00:00:00.000Z', activity: 'idle', pending_interaction: undefined },
+    });
   });
 
   it('fans out event.session.restored to every connection, including for cold sessions', async () => {
@@ -979,6 +1031,55 @@ describe('SessionEventBroadcaster', () => {
         warnings,
       });
       expect(globalView.deliveries).toEqual(['immediate']);
+    });
+
+    it('replays the current config warnings only to the target that just connected', async () => {
+      const brokenConfigCore = {
+        accessor: {
+          get: (token: unknown) =>
+            token === IConfigService
+              ? {
+                  ready: Promise.resolve(),
+                  getAll: () => ({}),
+                  diagnostics: () => [
+                    { domain: 'permission', severity: 'warning', message: 'Ignored invalid config section [permission]: rules[0]: bad rule' },
+                    { severity: 'warning', message: 'Environment variable OLD_VAR is deprecated; use NEW_VAR instead.' },
+                  ],
+                }
+              : core.accessor.get(token as Parameters<Scope['accessor']['get']>[0]),
+        },
+      } as unknown as Scope;
+      const broadcaster = new SessionEventBroadcaster({ core: brokenConfigCore, conversations: conversationService() });
+      const first = collectingTarget();
+      broadcaster.addGlobalTarget(first.target);
+      await vi.waitFor(() => expect(first.envelopes).toHaveLength(1));
+
+      const second = collectingTarget();
+      broadcaster.addGlobalTarget(second.target);
+      await vi.waitFor(() => expect(second.envelopes).toHaveLength(1));
+      await settle();
+
+      expect(first.envelopes).toHaveLength(1);
+      expect(second.envelopes[0]).toMatchObject({
+        type: 'config',
+        config: { providers: {} },
+        warnings: [
+          { domain: 'permission', message: 'Ignored invalid config section [permission]: rules[0]: bad rule' },
+          { message: 'Environment variable OLD_VAR is deprecated; use NEW_VAR instead.' },
+        ],
+      });
+      expect(second.deliveries).toEqual(['immediate']);
+      await broadcaster.close();
+    });
+
+    it('replays nothing to a connecting target while the config has no warnings', async () => {
+      const globalView = collectingTarget();
+      bc.addGlobalTarget(globalView.target);
+
+      eventBus.emit({ type: 'event.plugin.changed', payload: {} });
+
+      await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
+      expect(globalView.envelopes[0]).toMatchObject({ type: 'invalidated', kind: 'plugins' });
     });
 
     it('fans out event.plugin.changed and event.capability.changed to global targets', async () => {
@@ -1639,6 +1740,210 @@ describe('SessionEventBroadcaster', () => {
     expect(interactionMessages).toHaveLength(0);
   });
 
+  describe('the pending interaction a session frame reports', () => {
+    const approval = {
+      toolCallId: 'call_1',
+      toolName: 'Bash',
+      action: 'run',
+      display: { kind: 'command', command: 'ls' },
+    };
+    const question = { questions: [{ question: 'Pick', options: [{ label: 'A' }] }] };
+
+    function framesAbout(sessionId: string): { target: BroadcastTarget; sent: string[] } {
+      const sent: string[] = [];
+      return {
+        sent,
+        target: {
+          send: (frame) => {
+            if (frame.type === 'session' && frame.change === 'updated' && frame.session.id === sessionId) {
+              sent.push(`session ${frame.session.activity} ${String(frame.session.pending_interaction)}`);
+            } else if (frame.type === 'interaction' && !('payload' in frame) && frame.session_id === sessionId) {
+              sent.push(`${frame.interaction_id} ${frame.status}`);
+            }
+          },
+        },
+      };
+    }
+
+    async function subscribedTo(sessionId: string): Promise<{ target: BroadcastTarget; sent: string[] }> {
+      const view = framesAbout(sessionId);
+      bc.addGlobalTarget(view.target);
+      await bc.subscribe(sessionId, view.target, ['main']);
+      await settle();
+      view.sent.length = 0;
+      return view;
+    }
+
+    function sessionStatesAfter(sent: readonly string[], frame: string): string[] {
+      const at = sent.lastIndexOf(frame);
+      if (at < 0) return [`${frame} was never sent`];
+      return [...new Set(sent.slice(at + 1).filter((later) => later.startsWith('session ')))];
+    }
+
+    function titleChanged(sessionId: string): void {
+      eventBus.emit({
+        type: 'session.meta.updated',
+        payload: { agentId: 'main', sessionId, title: 'Title', patch: { title: 'Title', lastPrompt: 'Prompt' } },
+      });
+    }
+
+    async function statesAfterARequestAtEveryPointOf(change: (sessionId: string, main: FakeAgentHandle) => void): Promise<string[][]> {
+      const states: string[][] = [];
+      let sentBeforeTheRequest = 0;
+      for (let ticks = 0; sentBeforeTheRequest < 3; ticks += 1) {
+        expect(ticks).toBeLessThan(200);
+        const sessionId = `s${ticks}`;
+        const main = openSession(sessionId).addAgent('main');
+        const view = await subscribedTo(sessionId);
+
+        change(sessionId, main);
+        for (let tick = 0; tick < ticks; tick += 1) await Promise.resolve();
+        interactions.enqueue({ id: `a${ticks}`, kind: 'approval', payload: approval, tags: { sessionId } });
+        await settle();
+
+        if (view.sent.indexOf(`a${ticks} pending`) > 0) sentBeforeTheRequest += 1;
+        states.push(sessionStatesAfter(view.sent, `a${ticks} pending`));
+      }
+      return states;
+    }
+
+    it('reports an approval requested right after a turn started in the session frames sent after the request', async () => {
+      const main = openSession('s1').addAgent('main');
+      const view = await subscribedTo('s1');
+
+      main.bus.emit(agentEvent('turn.started', { turnId: 1 }));
+      interactions.enqueue({ id: 'a1', kind: 'approval', payload: approval, tags: { sessionId: 's1' } });
+      await settle();
+
+      expect(sessionStatesAfter(view.sent, 'a1 pending')).toEqual(['session turn approval']);
+    });
+
+    it('reports the next approval when the previous one was answered just before it', async () => {
+      openSession('s1').addAgent('main');
+      const view = await subscribedTo('s1');
+      interactions.enqueue({ id: 'a1', kind: 'approval', payload: approval, tags: { sessionId: 's1' } });
+      await settle();
+      view.sent.length = 0;
+
+      interactions.respond('a1', { decision: 'approved' });
+      interactions.enqueue({ id: 'a2', kind: 'approval', payload: approval, tags: { sessionId: 's1' } });
+      await settle();
+
+      expect(sessionStatesAfter(view.sent, 'a2 pending')).toEqual(['session idle approval']);
+    });
+
+    it('reports a question asked right after a turn started in the session frames sent after it', async () => {
+      const main = openSession('s1').addAgent('main');
+      const view = await subscribedTo('s1');
+
+      main.bus.emit(agentEvent('turn.started', { turnId: 1 }));
+      interactions.enqueue({ id: 'q1', kind: 'question', payload: question, tags: { sessionId: 's1' } });
+      await settle();
+
+      expect(sessionStatesAfter(view.sent, 'q1 pending')).toEqual(['session turn question']);
+    });
+
+    it('reports an approval requested right after a turn ended in the session frames sent after the request', async () => {
+      const main = openSession('s1').addAgent('main');
+      const view = await subscribedTo('s1');
+      main.bus.emit(agentEvent('turn.started', { turnId: 1 }));
+      await settle();
+      view.sent.length = 0;
+
+      main.bus.emit(agentEvent('turn.ended', { turnId: 1, reason: 'completed' }));
+      interactions.enqueue({ id: 'a1', kind: 'approval', payload: approval, tags: { sessionId: 's1' } });
+      await settle();
+
+      expect(sessionStatesAfter(view.sent, 'a1 pending')).toEqual(['session idle approval']);
+    });
+
+    it('reports the pending approval in the session frames sent after an accepted subscription got it again', async () => {
+      const main = openSession('s1').addAgent('main');
+      const view = await subscribedTo('s1');
+
+      main.bus.emit(agentEvent('turn.started', { turnId: 1 }));
+      interactions.enqueue({ id: 'a1', kind: 'approval', payload: approval, tags: { sessionId: 's1' } });
+      bc.sendPendingInteractions('s1', view.target);
+      await settle();
+
+      expect(view.sent.filter((frame) => frame === 'a1 pending')).toHaveLength(2);
+      expect(sessionStatesAfter(view.sent, 'a1 pending')).toEqual(['session turn approval']);
+    });
+
+    it('no longer reports an approval that was answered before the session frame was sent', async () => {
+      openSession('s1').addAgent('main');
+      const view = await subscribedTo('s1');
+
+      interactions.enqueue({ id: 'a1', kind: 'approval', payload: approval, tags: { sessionId: 's1' } });
+      interactions.respond('a1', { decision: 'approved' });
+      await settle();
+
+      expect(sessionStatesAfter(view.sent, 'a1 ended')).toEqual(['session idle none']);
+    });
+
+    it('reports an approval in the frames of a started turn, at whichever point of preparing them the request arrives', async () => {
+      const states = await statesAfterARequestAtEveryPointOf((_sessionId, main) => {
+        main.bus.emit(agentEvent('turn.started', { turnId: 1 }));
+      });
+
+      expect(states).toEqual(states.map(() => ['session turn approval']));
+    });
+
+    it('reports an approval in the frame of a title change, at whichever point of preparing it the request arrives', async () => {
+      const states = await statesAfterARequestAtEveryPointOf((sessionId) => {
+        titleChanged(sessionId);
+      });
+
+      expect(states).toEqual(states.map(() => ['session idle approval']));
+    });
+
+    it('still reports every other part of the session state as it was when it changed', async () => {
+      const main = openSession('s1').addAgent('main');
+      const view = await subscribedTo('s1');
+
+      main.bus.emit(agentEvent('turn.started', { turnId: 1 }));
+      main.bus.emit(agentEvent('turn.ended', { turnId: 1, reason: 'completed' }));
+      await settle();
+
+      expect(view.sent).toEqual(['session turn none', 'session idle none']);
+    });
+
+    it('still sends the session frames of a session whose current state can no longer be read', async () => {
+      const lifecycle = openSession('s1');
+      const main = lifecycle.addAgent('main');
+      const view = await subscribedTo('s1');
+
+      main.bus.emit(agentEvent('turn.started', { turnId: 1 }));
+      main.bus.emit(agentEvent('turn.ended', { turnId: 1, reason: 'cancelled' }));
+      Object.defineProperty(lifecycle, 'workView', {
+        get: () => {
+          throw new Error('the session scope was disposed');
+        },
+      });
+      await settle();
+
+      expect(view.sent).toEqual(['session turn none', 'session idle none']);
+    });
+
+    it('leaves the frame of an archived session without a pending interaction', async () => {
+      openSession('s1').addAgent('main');
+      const archived = collectingTarget();
+      bc.addGlobalTarget(archived.target);
+      interactions.enqueue({ id: 'a1', kind: 'approval', payload: approval, tags: { sessionId: 's1' } });
+      await settle();
+      archived.envelopes.length = 0;
+
+      eventBus.emit({
+        type: 'event.session.archived',
+        payload: { sessionId: 's1', workspaceId: 'wd_aaa_000000000000', session: sessionInfo('s1') },
+      });
+      await settle();
+
+      expect(archived.envelopes).toMatchObject([{ type: 'session', change: 'archived' }]);
+      expect(archived.envelopes[0]).not.toHaveProperty('session.pending_interaction', 'approval');
+    });
+  });
+
   describe('conversation subscriptions', () => {
     function openMainAgent(): void {
       const lc = new FakeLifecycle();
@@ -2022,6 +2327,32 @@ describe('SessionEventBroadcaster', () => {
       expect(stateFramesOf(offView)).toEqual([]);
     });
 
+    it('pushes updated agent state when the model catalog changes', async () => {
+      const lc = new FakeLifecycle();
+      const main = lc.addAgent('main');
+      let model = 'k2';
+      Object.assign(main.accessor.get(IAgentLoopService) as Record<string, unknown>, {
+        getModel: () => model,
+      });
+      sessions.set('s1', lc);
+      bc = makeBroadcasterForAgents();
+
+      const view = collectingTarget();
+      await bc.subscribe('s1', view.target, ['main']);
+      expect(stateFramesOf(view)).toContainEqual(expect.objectContaining({ type: 'agent', model: 'k2' }));
+
+      model = 'k3';
+      eventBus.emit({
+        type: 'event.model_catalog.changed',
+        payload: { changed: [{ provider_id: 'openai-main', provider_name: 'OpenAI', added: 0, removed: 1 }], unchanged: [], failed: [] },
+      });
+      await settle();
+
+      const agentFrames = stateFramesOf(view).filter((frame) => frame.type === 'agent');
+      expect(agentFrames).toHaveLength(2);
+      expect(agentFrames[1]).toMatchObject({ model: 'k3' });
+    });
+
     it('pushes todo, goal and permission changes and stays quiet when nothing changed', async () => {
       const lc = new FakeLifecycle();
       const main = lc.addAgent('main');
@@ -2089,8 +2420,10 @@ describe('SessionEventBroadcaster', () => {
           },
         }),
       });
-      main.set(IModelService, { getDefaultModel: () => 'k3' });
-      main.set(IModelCatalog, { get: () => ({ spec: { maxInputSize: 800 } }) });
+      main.set(IProviderCatalogService, {
+        getDefaultModelId: () => 'k3',
+        get: () => ({ spec: { maxInputSize: 800 } }),
+      });
       sessions.set('s1', lc);
       bc = makeBroadcasterForAgents();
 

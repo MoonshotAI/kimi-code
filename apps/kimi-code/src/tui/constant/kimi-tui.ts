@@ -9,7 +9,14 @@ export const CTRL_C_HINT = 'Press Ctrl+C again to exit';
 export const SHUTTING_DOWN_HINT = 'Shutting down… (running shutdown hooks)';
 export const MAIN_AGENT_ID = 'main';
 export const OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE = 'OAuth login expired. Send /login to login.';
-export const TUI_MODE_RESTART_NOTICE = 'TUI mode takes effect after restarting Kimi Code.';
+export const ERROR_STATUS_PREFIX = 'Error: ';
+export const TURN_INTERRUPTED_BY_USER_NOTICE = 'Interrupted by user';
+export const PROVIDER_FILTERED_TURN_STOPPED_NOTICE =
+  'Turn stopped: provider safety policy blocked the response.';
+export const PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE =
+  'Turn stopped: prompt hook blocked the request.';
+export const TUI_MODE_SWITCH_BLOCKED_NOTICE =
+  'Close the active view and run /reload-tui to switch TUI mode, or restart Kimi Code.';
 export const SESSIONLESS_STARTUP_NOTICE =
   'No session yet — one will be created on your first message.';
 export const TOWER_TEARDOWN_PROMPT =
@@ -19,6 +26,7 @@ export const MAX_AUTO_TITLE_ATTEMPTS = 3;
 export const DOUBLE_ESC_WINDOW_MS = 600;
 
 export const SESSION_LIST_PAGE_SIZE = 50;
+export const UNDO_LIMIT_STATUS_TURN_ID = 'undo-limit-status';
 
 export function isManagedUsageProvider(
   providerKey: string | undefined,
