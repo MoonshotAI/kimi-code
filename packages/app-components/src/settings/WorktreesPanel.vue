@@ -202,7 +202,7 @@ onMounted(() => {
 let manageViewTracked = false;
 
 const manageViewReady = computed(
-  () => store.totalSizeBytes !== undefined || (!store.sizesPending && hasFailedSizes.value),
+  () => store.totalSizeBytes !== undefined || (!store.sizesPending && hasFailedSizes.value) || sizePollFailed.value,
 );
 
 function trackManageViewed(): void {

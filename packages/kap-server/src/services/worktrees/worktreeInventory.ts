@@ -208,6 +208,7 @@ async function directorySize(directory: string, signal?: AbortSignal): Promise<n
 export class WorktreeInventory {
   private readonly sizes = new Map<string, SizeRecord>();
   private readonly sizing = new Map<string, Promise<void>>();
+  private readonly sizingActive = new Set<Promise<void>>();
   private readonly sizeAborts = new Map<string, AbortController>();
   private readonly queued = new Set<string>();
   private sizeQueue: { path: string; key: string }[] = [];
@@ -254,7 +255,7 @@ export class WorktreeInventory {
     this.sizeQueue.length = 0;
     this.queued.clear();
     this.sizeAbort.abort();
-    await Promise.allSettled(this.sizing.values());
+    await Promise.allSettled(this.sizingActive);
   }
 
   async isRemoving(path: string): Promise<boolean> {
@@ -643,6 +644,7 @@ export class WorktreeInventory {
           if (!signal.aborted) this.sizes.set(next.key, { status: 'failed' });
         })
         .finally(() => {
+          this.sizingActive.delete(run);
           if (this.sizing.get(next.key) === run) {
             this.sizing.delete(next.key);
             this.sizeAborts.delete(next.key);
@@ -650,6 +652,7 @@ export class WorktreeInventory {
           this.activeSizeWorkers -= 1;
           this.pumpSizes();
         });
+      this.sizingActive.add(run);
       this.sizing.set(next.key, run);
     }
   }

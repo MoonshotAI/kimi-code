@@ -238,6 +238,36 @@ describe('Worktrees settings page', () => {
     ]);
   });
 
+  it('emits worktree_manage_viewed with an unknown bucket when a backfill poll fails without a total', async () => {
+    const { store } = mount({
+      items: [
+        worktree('one', { sizeBytes: undefined, sizeStatus: 'measuring' }),
+        worktree('two', { sizeBytes: undefined, sizeStatus: 'pending' }),
+      ],
+      total: undefined,
+    });
+    await settle();
+    expect(trackMock).not.toHaveBeenCalledWith('worktree_manage_viewed', expect.anything());
+
+    store.loadError = 'offline';
+    await settle();
+
+    expect(store.totalSizeBytes).toBeUndefined();
+    expect(store.sizesPending).toBe(true);
+    expect(trackMock.mock.calls.filter(([event]) => event === 'worktree_manage_viewed')).toEqual([
+      [
+        'worktree_manage_viewed',
+        {
+          project_count: 1,
+          worktree_count: 2,
+          total_size_bucket: 'unknown',
+          total_size_partial: true,
+          disk_reminder_shown: false,
+        },
+      ],
+    ]);
+  });
+
   it('reports the refreshed list rather than the cached one when the page opens again', async () => {
     const refresh = Promise.withResolvers<boolean>();
     const { store } = mount({ total: 50 * MB, load: () => refresh.promise });

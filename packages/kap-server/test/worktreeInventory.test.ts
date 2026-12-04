@@ -16,6 +16,7 @@ import { gitOutput, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { ErrorCode } from '../src/protocol/error-codes';
 import type { Session } from '../src/protocol/session';
 import { WORKTREE_SIZE_CONCURRENCY, WorktreeInventory } from '../src/services/worktrees/worktreeInventory';
+import { SessionWorktreeService } from '../src/services/worktrees/sessionWorktreeService';
 import { authedFetch } from './helpers/auth';
 import { eventually, useWorktreeServer, withResolvers, type Envelope } from './helpers/worktreeServer';
 
@@ -1049,6 +1050,68 @@ describe('server-v2 worktree inventory', () => {
       }
     });
     expect(releasedDuCalls).toBe(settledCalls + 2);
+  });
+
+  it('keeps aborted size jobs visible to shutdown until their child processes settle', async () => {
+    const { root } = await project('size-abort-close');
+    const path = join(fixture.scratch, 'size-abort-close-wt');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'size-abort-close', path);
+    const service = new SessionWorktreeService(fixture.server.core);
+    const duStarted = withResolvers();
+    const killCalled = withResolvers();
+    const streamsClosed = withResolvers();
+    const releaseExit = withResolvers();
+    const realSpawn = HostProcessService.prototype.spawn;
+    const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+      this: HostProcessService,
+      command,
+      args,
+      options,
+    ) {
+      if (command !== 'du' || options?.cwd !== path) return realSpawn.call(this, command, args, options);
+      const proc = await realSpawn.call(
+        this,
+        process.execPath,
+        ['-e', 'setTimeout(() => process.exit(0), 30_000)'],
+        options,
+      );
+      const realWait = proc.wait.bind(proc);
+      const realKill = proc.kill.bind(proc);
+      proc.wait = async () => {
+        await releaseExit.promise;
+        return realWait();
+      };
+      proc.kill = (signal) => {
+        killCalled.resolve();
+        return realKill(signal);
+      };
+      void Promise.all([
+        new Promise<void>((resolve) => proc.stdout.once('close', resolve)),
+        new Promise<void>((resolve) => proc.stderr.once('close', resolve)),
+      ]).then(() => streamsClosed.resolve());
+      duStarted.resolve();
+      return proc;
+    });
+    onTestFinished(() => {
+      releaseExit.resolve();
+      spawnSpy.mockRestore();
+    });
+
+    await service.inventory.list(false);
+    await duStarted.promise;
+    expect(await service.inventory.remove(path, false)).toEqual({ removed: true, branch_deleted: false });
+
+    let closed = false;
+    const closing = service.close().then(() => {
+      closed = true;
+    });
+    await killCalled.promise;
+    await streamsClosed.promise;
+    expect(closed).toBe(false);
+
+    releaseExit.resolve();
+    await closing;
+    expect(closed).toBe(true);
   });
 
   it('keeps failed size measurements settled until an explicit refresh', async () => {
