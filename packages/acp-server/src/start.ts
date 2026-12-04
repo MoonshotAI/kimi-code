@@ -1,6 +1,10 @@
-import { Readable, Writable } from 'node:stream';
+import { Readable, Writable } from "node:stream";
 
-import { ndJsonStream, type AgentConnection, type Stream } from '@agentclientprotocol/sdk';
+import {
+  ndJsonStream,
+  type AgentConnection,
+  type Stream,
+} from "@agentclientprotocol/sdk";
 import {
   bootstrap,
   drainLogCloses,
@@ -26,19 +30,23 @@ import {
   type Scope,
   type ScopeSeed,
   sessionMediaOriginalsDir,
-} from '@moonshot-ai/agent-core-v2';
-import type { Klient } from '@moonshot-ai/klient';
-import { createKlient } from '@moonshot-ai/klient/memory';
+} from "@moonshot-ai/agent-core-v2";
+import type { Klient } from "@moonshot-ai/klient";
+import { createKlient } from "@moonshot-ai/klient/memory";
 
-import { acpClientFromContext } from './acp-client';
-import { IAcpConnection } from './acp-fs';
-import './acp-terminal';
-import { DEFAULT_MODE_ID } from './modes';
-import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
+import { acpClientFromContext } from "./acp-client";
+import { IAcpConnection } from "./acp-fs";
+import "./acp-terminal";
+import { DEFAULT_MODE_ID } from "./modes";
+import { AcpServer, type AcpServerOptions, createAcpAgentApp } from "./server";
+import { log } from "./log";
 
-const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
+const ACP_CLIENT_KIND = "acp" satisfies ClientKind;
 
-export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolveMainAgentBus'> {
+export interface RunAcpServerOptions extends Omit<
+  AcpServerOptions,
+  "resolveSessionMode" | "resolveMainAgentBus"
+> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
@@ -56,7 +64,7 @@ export interface RunningAcpServer {
 
 function redirectConsoleToStderr(): void {
   const sink = (...args: unknown[]): void => {
-    process.stderr.write(`${args.map(String).join(' ')}\n`);
+    process.stderr.write(`${args.map(String).join(" ")}\n`);
   };
   globalThis.console.log = sink;
   globalThis.console.info = sink;
@@ -69,7 +77,10 @@ export async function runAcpServerWithStream(
   opts: RunAcpServerOptions = {},
 ): Promise<RunningAcpServer> {
   const homeDir = resolveKimiHome(opts.homeDir);
-  const configPath = resolveConfigPath({ homeDir, configPath: opts.configPath });
+  const configPath = resolveConfigPath({
+    homeDir,
+    configPath: opts.configPath,
+  });
   const logging = resolveLoggingConfig({ homeDir, env: process.env });
   const { app: core } = bootstrap(
     {
@@ -77,9 +88,9 @@ export async function runAcpServerWithStream(
       configPath,
       env: process.env,
       clientIdentity: {
-        productName: opts.agentInfo?.name ?? 'kimi-code-acp',
-        version: opts.agentInfo?.version ?? '0.0.0',
-        platform: 'kimi_code_cli',
+        productName: opts.agentInfo?.name ?? "kimi-code-acp",
+        version: opts.agentInfo?.version ?? "0.0.0",
+        platform: "kimi_code_cli",
       },
       args: {
         clientKind: ACP_CLIENT_KIND,
@@ -110,22 +121,29 @@ export async function runAcpServerWithStream(
     slashCommands: opts.slashCommands,
     resolveSessionMode: (sessionId) => {
       const session = getLiveSessionById(core.accessor, sessionId);
-      const main = session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
+      const main = session?.accessor
+        .get(IAgentLifecycleService)
+        .handleOf(MAIN_AGENT_ID);
       if (main === undefined) return undefined;
       const states = main.accessor.get(IAgentStateService);
-      if (states.has(planKey) && states.get(planKey).active) return 'plan';
+      if (states.has(planKey) && states.get(planKey).active) return "plan";
       const permission = main.accessor.get(IAgentPermissionModeService).mode;
-      return permission === 'manual' ? DEFAULT_MODE_ID : permission;
+      return permission === "manual" ? DEFAULT_MODE_ID : permission;
     },
     resolveOriginalsDir: (sessionId) => {
       const handle = getLiveSessionById(core.accessor, sessionId);
       return handle === undefined
         ? undefined
-        : sessionMediaOriginalsDir(handle.accessor.get(ISessionContext).sessionDir);
+        : sessionMediaOriginalsDir(
+            handle.accessor.get(ISessionContext).sessionDir,
+          );
     },
     resolveMainAgentBus: (sessionId) => {
       const session = getLiveSessionById(core.accessor, sessionId);
-      return session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IEventBus);
+      return session?.accessor
+        .get(IAgentLifecycleService)
+        .handleOf(MAIN_AGENT_ID)
+        ?.accessor.get(IEventBus);
     },
   });
   resolveServer(server);
@@ -134,32 +152,56 @@ export async function runAcpServerWithStream(
   const close = async (): Promise<void> => {
     if (closePromise !== undefined) return closePromise;
     closePromise = (async () => {
-      await klient.close();
-      const appendLogStore = core.accessor.get(IAppendLogStore);
+      let serverCloseError: unknown;
       try {
-        await appendLogStore.flush();
-      } catch {}
-      await drainSessionMetadataWrites();
-      await core.accessor.get(ISessionIndexMirror).drain();
-      core.dispose();
-      await core.instantiation.disposeAsync();
-      await appendLogStore.drainRetirements();
-      await drainSessionIndexMirror();
-      await drainQueryStoreDisposals();
-      await drainSessionMetadataWrites();
-      await drainLogCloses();
+        const server = await serverReady;
+        await server.close();
+      } catch (err) {
+        serverCloseError = err;
+      }
+      let cleanupError: unknown;
+      try {
+        await klient.close();
+        const appendLogStore = core.accessor.get(IAppendLogStore);
+        try {
+          await appendLogStore.flush();
+        } catch {}
+        await drainSessionMetadataWrites();
+        await core.accessor.get(ISessionIndexMirror).drain();
+        core.dispose();
+        await core.instantiation.disposeAsync();
+        await appendLogStore.drainRetirements();
+        await drainSessionIndexMirror();
+        await drainQueryStoreDisposals();
+        await drainSessionMetadataWrites();
+        await drainLogCloses();
+      } catch (err) {
+        cleanupError = err;
+      }
+      const errorToThrow = cleanupError ?? serverCloseError;
+      if (errorToThrow !== undefined) {
+        throw errorToThrow instanceof Error
+          ? errorToThrow
+          : new Error("ACP server teardown failed", { cause: errorToThrow });
+      }
     })();
     return closePromise;
   };
 
   void conn.closed.then(() => {
-    void close();
+    void close().catch((err: unknown) => {
+      log.error("acp: automatic session teardown failed on connection close", {
+        error: String(err),
+      });
+    });
   });
 
   return { core, klient, conn, close };
 }
 
-export async function runAcpServer(opts: RunAcpServerOptions = {}): Promise<void> {
+export async function runAcpServer(
+  opts: RunAcpServerOptions = {},
+): Promise<void> {
   redirectConsoleToStderr();
   const input = (opts.input ?? process.stdin) as Readable;
   const output = (opts.output ?? process.stdout) as Writable;
@@ -176,8 +218,12 @@ function abortedPromise(signal: AbortSignal | undefined): Promise<void> {
       resolve();
       return;
     }
-    signal.addEventListener('abort', () => {
-      resolve();
-    }, { once: true });
+    signal.addEventListener(
+      "abort",
+      () => {
+        resolve();
+      },
+      { once: true },
+    );
   });
 }
