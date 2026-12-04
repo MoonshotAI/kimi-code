@@ -84,7 +84,7 @@ interface CachedRepo {
 interface KnownSnapshot {
   readonly value: readonly KnownWorktree[];
   readonly repos: readonly RepoRef[];
-  readonly unresolvedRoots: ReadonlyMap<string, string>;
+  readonly watchedRoots: ReadonlyMap<string, string>;
   readonly registryStamp: string;
 }
 
@@ -421,7 +421,7 @@ export class WorktreeInventory {
     return changed.some(Boolean);
   }
 
-  private async unresolvedRootStamp(root: string): Promise<string> {
+  private async watchedRootStamp(root: string): Promise<string> {
     const nearest = await findNearestGitMarker(this.fs, root).catch(() => undefined);
     const [marker, head, nearestHead, pointerDir, pointerHead] = await Promise.all([
       this.worktreeMarkerStamp(root),
@@ -433,16 +433,16 @@ export class WorktreeInventory {
     return [marker, head, nearestHead, pointerDir, pointerHead].join(':');
   }
 
-  private async unresolvedRootStamps(roots: readonly string[]): Promise<ReadonlyMap<string, string>> {
-    const stamps = await mapConcurrent(roots, REALPATH_CONCURRENCY, (root) => this.unresolvedRootStamp(root));
+  private async watchedRootStamps(roots: readonly string[]): Promise<ReadonlyMap<string, string>> {
+    const stamps = await mapConcurrent(roots, REALPATH_CONCURRENCY, (root) => this.watchedRootStamp(root));
     return new Map(roots.map((root, index) => [root, stamps[index]!]));
   }
 
-  private async unresolvedRootsChanged(roots: ReadonlyMap<string, string>): Promise<boolean> {
+  private async watchedRootsChanged(roots: ReadonlyMap<string, string>): Promise<boolean> {
     if (roots.size === 0) return false;
     const before = [...roots.values()];
     const current = await mapConcurrent([...roots.keys()], REALPATH_CONCURRENCY, (root) =>
-      this.unresolvedRootStamp(root),
+      this.watchedRootStamp(root),
     );
     return before.some((stamp, index) => current[index] !== stamp);
   }
@@ -464,12 +464,12 @@ export class WorktreeInventory {
     const key = workspaceFilterKey(filter);
     const cached = this.knownCaches.get(key);
     if (!force && cached !== undefined && cached.expiresAt > Date.now()) {
-      const [registryChanged, reposChanged, unresolvedChanged] = await Promise.all([
+      const [registryChanged, reposChanged, watchedChanged] = await Promise.all([
         this.projectRoots(filter).then((roots) => projectRegistryStamp(roots) !== cached.registryStamp),
         this.cachedReposChanged(cached.repos),
-        this.unresolvedRootsChanged(cached.unresolvedRoots),
+        this.watchedRootsChanged(cached.watchedRoots),
       ]);
-      if (!registryChanged && !reposChanged && !unresolvedChanged && this.knownCaches.get(key) === cached) {
+      if (!registryChanged && !reposChanged && !watchedChanged && this.knownCaches.get(key) === cached) {
         return cached.value;
       }
     }
@@ -514,11 +514,11 @@ export class WorktreeInventory {
     }
     const snapshot = await inFlight.snapshot.catch(() => undefined);
     if (snapshot === undefined) return undefined;
-    const [reposChanged, unresolvedChanged] = await Promise.all([
+    const [reposChanged, watchedChanged] = await Promise.all([
       this.cachedReposChanged(snapshot.repos),
-      this.unresolvedRootsChanged(snapshot.unresolvedRoots),
+      this.watchedRootsChanged(snapshot.watchedRoots),
     ]);
-    return reposChanged || unresolvedChanged ? undefined : snapshot;
+    return reposChanged || watchedChanged ? undefined : snapshot;
   }
 
   private async scanKnown(projectByRoot: ReadonlyMap<string, Project>): Promise<KnownSnapshot> {
@@ -526,12 +526,13 @@ export class WorktreeInventory {
     const refs = await mapConcurrent(roots, REALPATH_CONCURRENCY, (root) => this.resolveRepo(root));
     const uniqueRepos = new Map<string, RepoRef>();
     const repoSourceRoots = new Map<string, string[]>();
-    const unresolvedRoots: string[] = [];
+    const watchedRoots: string[] = [];
     for (const [index, ref] of refs.entries()) {
       const root = roots[index]!;
       if (ref === undefined) {
-        unresolvedRoots.push(root);
+        watchedRoots.push(root);
       } else {
+        if (!sameDir(root, ref.listDir)) watchedRoots.push(root);
         const sources = repoSourceRoots.get(ref.key);
         if (sources === undefined) repoSourceRoots.set(ref.key, [root]);
         else sources.push(root);
@@ -539,8 +540,8 @@ export class WorktreeInventory {
       }
     }
     const service = this.core.accessor.get(IWorktreeService);
-    const [unresolved, listings] = await Promise.all([
-      this.unresolvedRootStamps(unresolvedRoots),
+    const [watched, listings] = await Promise.all([
+      this.watchedRootStamps(watchedRoots),
       mapConcurrent([...uniqueRepos.values()], REALPATH_CONCURRENCY, async (ref) => {
         const stamp = await this.repoStamp(ref.controlDir);
         const cached = this.repoListings.get(ref.key);
@@ -593,7 +594,7 @@ export class WorktreeInventory {
     return {
       value: [...found.values()],
       repos: [...uniqueRepos.values()],
-      unresolvedRoots: unresolved,
+      watchedRoots: watched,
       registryStamp: projectRegistryStamp(projectByRoot),
     };
   }

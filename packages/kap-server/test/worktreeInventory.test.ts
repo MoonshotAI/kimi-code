@@ -1149,6 +1149,64 @@ describe('server-v2 worktree inventory', () => {
     expect(calls()).toBe(1);
   });
 
+  it('revalidates a subdirectory workspace that gains its own checkout within the TTL', async () => {
+    const parent = await createRepo('nested-parent-repo');
+    const parentWorktree = join(fixture.scratch, 'nested-parent-wt');
+    gitOutput(parent, 'worktree', 'add', '-q', '-b', 'parent-wt', parentWorktree);
+    const nested = join(parent, 'packages', 'nested');
+    await mkdir(nested, { recursive: true });
+    const workspace = await post<{ id: string }>('/workspaces', { root: nested });
+    expect(workspace.code).toBe(0);
+
+    const independent = await createRepo('nested-independent-repo');
+    const sibling = join(fixture.scratch, 'nested-independent-sibling');
+    gitOutput(independent, 'worktree', 'add', '-q', '-b', 'independent-sibling', sibling);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 260_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const callsFor = (root: string) => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+    const mine = async () =>
+      (await listWorktrees()).items.filter(
+        (item) =>
+          item.workspace_id === workspace.data.id || item.repo_root === parent || item.repo_root === independent,
+      );
+
+    expect((await mine()).map((item) => [item.path, item.repo_root, item.workspace_id])).toEqual([
+      [parentWorktree, parent, workspace.data.id],
+    ]);
+    await eventually(async () => {
+      expect((await listedAt(parentWorktree))?.size_status).toBe('ready');
+    });
+    const parentCalls = callsFor(parent);
+
+    offset = 260_500;
+    expect((await mine()).map((item) => [item.path, item.size_status])).toEqual([[parentWorktree, 'ready']]);
+    expect(callsFor(parent)).toBe(parentCalls);
+
+    gitOutput(independent, 'worktree', 'add', '-q', '-b', 'nested-checkout', nested);
+
+    offset = 261_000;
+    const promoted = await mine();
+    expect(promoted.map((item) => [item.path, item.repo_root, item.workspace_id])).toEqual(
+      [
+        [nested, independent, workspace.data.id],
+        [sibling, independent, workspace.data.id],
+      ].toSorted(([a], [b]) => String(a).localeCompare(String(b))),
+    );
+    expect(callsFor(nested)).toBe(1);
+
+    offset = 261_500;
+    expect((await mine()).map((item) => item.path)).toEqual([nested, sibling].toSorted());
+    expect(callsFor(nested)).toBe(1);
+  });
+
   it('lists worktrees of an independent bare repository from its registered linked checkout', async () => {
     const source = await createRepo('bare-source');
     const bare = join(fixture.scratch, 'bare-source.git');
