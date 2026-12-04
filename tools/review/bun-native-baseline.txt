@@ -43,7 +43,6 @@ apps/kimi-code/src/utils/persistence.ts:readFile 2
 apps/vis/server/src/app.ts:readFile 2
 apps/vis/server/src/lib/cron-store.ts:readFile 1
 apps/vis/server/src/lib/import-store.ts:readFile 2
-apps/vis/server/src/lib/log-reader.ts:readFile 1
 apps/vis/server/src/lib/session-store.ts:readFile 3
 apps/vis/server/src/lib/task-store.ts:readFile 1
 apps/vis/server/src/routes/blobs.ts:readFile 1

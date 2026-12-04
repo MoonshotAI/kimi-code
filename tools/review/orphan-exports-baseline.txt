@@ -197,3 +197,4 @@ toPersistentWireRecord  packages/agent-core-v2/src/wire/wireService.ts
 # catalog's generate().
 createSystemMessage  packages/core/src/llm/message.ts
 streamLlmRequest  packages/core/src/llm/stream.ts
+findVisibleBuiltInSlashCommand  apps/kimi-code/src/tui/commands/registry.ts

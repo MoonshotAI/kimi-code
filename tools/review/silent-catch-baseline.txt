@@ -62,7 +62,7 @@ packages/agent-core-v2/src/_base/log/fileLog.ts  2
 packages/agent-core-v2/src/_base/log/formatter.ts  1
 packages/agent-core-v2/src/_base/utils/fs.ts  3
 packages/agent-core-v2/src/agent/agentsMdReminder/agentsMdReminderService.ts  1
-packages/agent-core-v2/src/agent/goal/judge/goalJudgeService.ts  2
+packages/agent-core-v2/src/agent/goal/judge/goalJudgeService.ts  1
 packages/agent-core-v2/src/agent/knowledge/knowledgeService.ts  1
 packages/agent-core-v2/src/agent/media/image-compress.ts  2
 packages/agent-core-v2/src/agent/media/mediaReadContext.ts  1
@@ -101,7 +101,7 @@ packages/agent-core-v2/src/features/cron/tools/cron-list/cronListTool.ts  1
 packages/agent-core-v2/src/features/externalHooks/agent/agentExternalHooksService.ts  1
 packages/agent-core-v2/src/features/externalHooks/app/externalHooksRunnerService.ts  3
 packages/agent-core-v2/src/features/externalHooks/internal/matchHooks.ts  3
-packages/agent-core-v2/src/features/externalHooks/session/sessionExternalHooksService.ts  2
+packages/agent-core-v2/src/features/externalHooks/session/sessionExternalHooksService.ts  3
 packages/agent-core-v2/src/features/goal/goalService.ts  1
 packages/agent-core-v2/src/features/lsp/lspInstance.ts  3
 packages/agent-core-v2/src/features/lsp/lspStdioProvider.ts  1
@@ -189,7 +189,7 @@ packages/oauth/src/storage.ts  2
 packages/pi-tui/src/autocomplete.ts  1
 packages/pi-tui/src/native-module-path.ts  1
 packages/pi-tui/src/native-platform.ts  1
-packages/pi-tui/src/terminal.ts  5
+packages/pi-tui/src/terminal.ts  4
 packages/pi-tui/src/tui-alt-screen.ts  2
 packages/product/src/client-configs/node/client-configs.ts  1
 packages/product/src/session-rating/node/engine.ts  1
@@ -271,7 +271,7 @@ packages/app-composer/src/features/attachment/clipboard.ts  1
 packages/app-composer/src/features/mention/selectionSync.ts  1
 packages/app-composer/src/transcript/clipboardBridge.ts  1
 packages/app-core/src/api/daemon/http.ts  2
-packages/app-core/src/api/daemon/ws.ts  2
+packages/app-core/src/api/daemon/ws.ts  1
 packages/app-core/src/composables/useAppearance.ts  2
 packages/app-core/src/composables/useSidebarTabs.ts  1
 packages/app-core/src/lib/clipboard.ts  1
@@ -294,3 +294,5 @@ packages/kap-server/src/routes/sessions.ts  1
 packages/kap-server/src/services/hosts/sshKapBridge.ts  2
 packages/kap-server/src/transport/jsonlRpcStream.ts  1
 packages/pi-tui/src/tui.ts  1
+packages/app-core/src/api/daemon/superagentWs.ts  2
+packages/kap-server/src/services/conversation/externalSessionWatcher.ts  1
