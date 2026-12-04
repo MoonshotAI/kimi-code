@@ -8,6 +8,7 @@ import { TIMINGS_FILE } from './vitest-shards.mjs';
 export const LISTED_MIN_MS = 1000;
 export const MIN_RUNS = 3;
 export const MIN_FILE_COVERAGE = 0.95;
+export const MIN_GH_VERSION = '2.97.0';
 
 const ESCAPES = /\u001B\[[0-9;?]*[A-Za-z]|\u001B\][^\u0007]*\u0007/g;
 const FILE_LINE = /[✓×↓❯] {1,2}(\S+) {1,2}(\S+\.(?:test|e2e|integration|spec)\.[cm]?[jt]sx?) \(\d+ tests?[^)]*\)(?: (\d+)ms)?/;
@@ -86,6 +87,17 @@ function roundMs(ms) {
   return Math.round(ms / 100) * 100;
 }
 
+export function checkGhVersion(versionOutput) {
+  const match = /^gh version (\d+)\.(\d+)\.(\d+)/m.exec(versionOutput);
+  if (match === null) throw new Error(`cannot read the gh version from: ${versionOutput.trim()}`);
+  const found = match.slice(1).map(Number);
+  const wanted = MIN_GH_VERSION.split('.').map(Number);
+  const differs = found.findIndex((part, index) => part !== wanted[index]);
+  if (differs !== -1 && found[differs] < wanted[differs]) {
+    throw new Error(`fetching CI logs needs gh ${MIN_GH_VERSION} or later, which added gh api --allow-escape-sequences; found gh ${found.join('.')}`);
+  }
+}
+
 function gh(args) {
   const result = spawnSync('gh', args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
   if (result.status !== 0) throw new Error(`gh ${args.join(' ')} failed: ${result.stderr.trim()}`);
@@ -102,6 +114,7 @@ function fetchRun(id) {
 }
 
 function main() {
+  checkGhVersion(gh(['--version']));
   const { values } = parseArgs({ options: { runs: { type: 'string', default: '10' } } });
   const wanted = Number(values.runs);
   const listed = JSON.parse(

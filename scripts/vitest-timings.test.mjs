@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { buildTimings, parseShardLog, usableShard } from './vitest-timings.mjs';
+import { buildTimings, checkGhVersion, parseShardLog, usableShard } from './vitest-timings.mjs';
 
 const ESC = '\u001B';
 
@@ -76,4 +76,11 @@ await test('keeps a slow file whose line is missing from the newest run', () => 
     { id: 1, shards: [shard([['p fast.test.ts', 100], ['p slow.test.ts', 9000]], 1000, 2)] },
   ];
   assert.deepEqual(buildTimings(runs).files, { 'p slow.test.ts': 9000 });
+});
+
+await test('accepts gh 2.97.0 or later and names the required version otherwise', () => {
+  for (const version of ['2.97.0', '2.102.0', '3.0.0']) checkGhVersion(`gh version ${version} (2026-09-30)\nhttps://github.com/cli/cli/releases/tag/v${version}\n`);
+  assert.throws(() => checkGhVersion('gh version 2.96.0 (2026-07-02)\n'), /gh 2\.97\.0 or later.*found gh 2\.96\.0/);
+  assert.throws(() => checkGhVersion('gh version 1.99.9 (2021-01-01)\n'), /found gh 1\.99\.9/);
+  assert.throws(() => checkGhVersion('gh version DEV\n'), /cannot read the gh version/);
 });
