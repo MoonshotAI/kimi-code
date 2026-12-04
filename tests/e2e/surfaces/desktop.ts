@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -15,6 +15,7 @@ const MAIN_PAGE = 'app://renderer/';
 const MENU_OVERLAY = 'app://renderer/browser-overlay.html';
 const AUXILIARY_PAGES = /^app:\/\/renderer\/(?:browser-overlay|browser-control|screenshot|pin|capture-host)\b/;
 const OUTPUT_TAIL = 64 * 1024;
+const STARTUP_PROBE_LOG = process.env['E2E_ISSUE_110_LOG'];
 
 class DesktopDriver extends PageDriver {
   private readonly app: ElectronApplication;
@@ -54,7 +55,14 @@ class DesktopDriver extends PageDriver {
     if (!this.reopening) {
       const welcome = page.getByRole('dialog', { name: WELCOME_DIALOG });
       await welcome.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
-      await welcome.getByRole('button', { name: 'Skip', exact: true }).click({ timeout: TIMEOUTS.wait });
+      await this.recordStartupProbe('click-start');
+      try {
+        await welcome.getByRole('button', { name: 'Skip', exact: true }).click({ timeout: TIMEOUTS.wait });
+      } catch (error) {
+        await this.recordStartupProbe('click-failed', reasonOf(error));
+        throw error;
+      }
+      await this.recordStartupProbe('click-passed');
       await welcome.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
       await page.getByRole('button', { name: basename(this.workspace), exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     }
@@ -65,6 +73,11 @@ class DesktopDriver extends PageDriver {
 
   reopenState(): ReopenState {
     return {};
+  }
+
+  private async recordStartupProbe(event: string, error?: string): Promise<void> {
+    if (STARTUP_PROBE_LOG === undefined) return;
+    await appendFile(STARTUP_PROBE_LOG, `${JSON.stringify({ event, time: Date.now(), pid: this.child.pid, error })}\n`);
   }
 
   setBrowserControl(state: BrowserControl): Promise<void> {
@@ -214,13 +227,15 @@ export async function startDesktop({ home, reopen, kimiAccount }: SurfaceLaunch)
   const networkLog = join(home.root, `desktop-network-${launch}.log`);
   const workspace = reopen === undefined ? [`--workspace=${home.workspace}`] : [];
   const windowsHome = process.platform === 'win32' ? { HOME: undefined, HOMEDRIVE: '', HOMEPATH: '' } : {};
+  const probe = STARTUP_PROBE_LOG === undefined ? [] : ['-r', repoPath('scripts', 'e2e-desktop-startup-probe.cjs')];
   const app = await _electron.launch({
-    args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), desktop, `--user-data-dir=${join(home.root, 'user-data')}`, '--lang=en-US', ...workspace, OFFLINE_NAMES],
+    args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), ...probe, desktop, `--user-data-dir=${join(home.root, 'user-data')}`, '--lang=en-US', ...workspace, OFFLINE_NAMES],
     cwd: home.workspace,
     env: {
       ...productEnv(home, kimiAccount, {
         ...windowsHome,
         ELECTRON_RUN_AS_NODE: undefined,
+        E2E_ISSUE_110_LOG: STARTUP_PROBE_LOG,
         LANG: 'en_US.UTF-8',
         KIMI_DESKTOP_E2E: process.env['E2E_HEADED'] === '1' ? '1' : 'quiet',
         KIMI_DESKTOP_NO_SHELL_ENV: '1',
