@@ -96,14 +96,15 @@ function renderCached(context: LayoutContext, component: Component, width: numbe
 	return lines;
 }
 
-function measureHeight(context: LayoutContext, component: Component, width: number): number {
+function measureHeight(context: LayoutContext, component: Component, width: number, depth = 0): number {
+	if (depth > MAX_LAYOUT_DEPTH) return 0;
 	const safeWidth = Math.max(1, Math.floor(width));
 	const node = getLayoutNode(component);
 	if (node?.type === "box") {
 		const innerWidth = Math.max(1, safeWidth - node.insets.left - node.insets.right);
 		let childrenHeight = 0;
 		for (const child of node.children) {
-			childrenHeight += measureHeight(context, child, innerWidth);
+			childrenHeight += measureHeight(context, child, innerWidth, depth + 1);
 		}
 		if (childrenHeight === 0 && node.insets.top === 0 && node.insets.bottom === 0) {
 			return 0;

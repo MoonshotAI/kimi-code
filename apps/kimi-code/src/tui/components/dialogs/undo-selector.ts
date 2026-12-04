@@ -55,6 +55,7 @@ export class UndoSelectorComponent extends DockSection implements Focusable {
     this.list = new SearchableList({
       items: opts.choices,
       toSearchText: (choice) => choice.label,
+      searchable: true,
       initialIndex: Math.max(0, opts.choices.length - 1),
     });
     this.mouse = new ListMouseRouter(
