@@ -1972,6 +1972,63 @@ describe('server-v2 worktree inventory', () => {
     expect(repoCalls()).toBe(initialCalls + 1);
   });
 
+  it('rechecks repository stamp after marker awaits before serving the short inventory TTL cache', async () => {
+    const { root } = await project('ttl-stamp-await');
+    const linked = join(fixture.scratch, 'ttl-stamp-await-linked');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'ttl-stamp-await-initial', linked);
+    const added = join(fixture.scratch, 'ttl-stamp-await-added');
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 314_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+    const mine = async () => (await listWorktrees()).items.filter((item) => item.repo_root === root);
+
+    expect((await mine()).map((item) => item.path)).toEqual([linked]);
+    expect(repoCalls()).toBe(1);
+    await eventually(async () => {
+      expect((await listedAt(linked))?.size_status).toBe('ready');
+    });
+
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    const markerHeld = withResolvers();
+    const releaseMarker = withResolvers();
+    let holdMarker = true;
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      if (holdMarker && resolve(path) === linked) {
+        holdMarker = false;
+        markerHeld.resolve();
+        await releaseMarker.promise;
+      }
+      return originalLstat(path);
+    });
+    onTestFinished(() => {
+      releaseMarker.resolve();
+      lstatSpy.mockRestore();
+    });
+
+    offset = 314_200;
+    const pending = mine();
+    pending.catch(() => undefined);
+    await markerHeld.promise;
+
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'ttl-stamp-await-added', added);
+    releaseMarker.resolve();
+    expect((await pending).map((item) => item.path).toSorted()).toEqual([added, linked].toSorted());
+    expect(repoCalls()).toBe(2);
+
+    offset = 314_400;
+    expect((await mine()).map((item) => item.path).toSorted()).toEqual([added, linked].toSorted());
+    expect(repoCalls()).toBe(2);
+  });
+
   it('matches sessions by directory boundary rather than string prefix', async () => {
     const { root, workspaceId } = await project('boundary');
     const app = join(fixture.scratch, 'app');

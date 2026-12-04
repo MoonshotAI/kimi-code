@@ -464,7 +464,8 @@ export class WorktreeInventory {
       ]);
       if (cached.stamp !== stamp || ref.sourceStamp !== sourceStamp) return true;
       if (await this.worktreeMarkersChanged(cached)) return true;
-      return this.repoListings.get(ref.key) !== cached;
+      if (this.repoListings.get(ref.key) !== cached) return true;
+      return (await this.repoStamp(ref.controlDir)) !== cached.stamp;
     });
     return changed.some(Boolean);
   }
