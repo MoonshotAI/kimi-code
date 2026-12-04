@@ -351,7 +351,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
     const tokenCount = this.validateCompactionStart(data.source);
     const quiescence = data.source === 'manual'
-      ? this.loopService.tryAcquireQuiescence()
+      ? this.loopService.tryAcquireHold('quiescence')
       : undefined;
     if (data.source === 'manual' && quiescence === undefined) {
       throw new Error2(
@@ -616,7 +616,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         throw compactionCancelledReason(active);
       }
       const { contextSummary: _contextSummary, ...eventResult } = result;
-      void _contextSummary;
       void this.dispatcher.dispatch(
         new CompactionCompleted({ agentId: this.agent.agentId, result: eventResult }),
       );
@@ -839,7 +838,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         throw new Error2(ErrorCodes.INTERNAL, 'Loop rejected compacted history');
       }
       const { messages: _messages, ...result } = compacted;
-      void _messages;
 
       const properties: CompactionFinishedEvent = {
         turn_id: active.originTurnId,

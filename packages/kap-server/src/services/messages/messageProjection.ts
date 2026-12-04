@@ -1,10 +1,12 @@
-import { daemonFileRefFromPart, parseDaemonFileUrl, type ContextMessage } from '@moonshot-ai/agent-core-v2';
+import { daemonFileRefFromPart, parseDaemonFileUrl, projectPromptContentParts, type ContextMessage } from '@moonshot-ai/agent-core-v2';
 import { isUserPromptSubmitHookPart } from '@moonshot-ai/agent-core-v2/agent/contextMemory/hookParts';
 import { stripBundledSkillBlocks, type SteerMessage } from '@moonshot-ai/core/llm/origin';
-import { fromCorePart } from '@moonshot-ai/agent-core-v2/human/message';
+import { fromCorePart, isCoreMediaPart } from '@moonshot-ai/agent-core-v2/human/message';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 
 import type { Message, MessageContent, MessageRole, ToolUseContent } from '../../protocol/message';
+
+export { projectPromptContentParts } from '@moonshot-ai/agent-core-v2';
 
 function deriveMessageId(sessionId: string, index: number): string {
   const padded = String(index).padStart(6, '0');
@@ -41,30 +43,6 @@ function mapContentPart(part: ContextMessage['content'][number]): MessageContent
         : { type: 'video', source: { kind: 'url', url: legacy.videoUrl.url, id: legacy.videoUrl.id }, name: legacy.videoUrl.name };
     }
   }
-}
-
-interface CoreMediaPart {
-  readonly type: 'image_url' | 'audio_url' | 'video_url';
-  readonly source:
-    | { readonly kind: 'url'; readonly url: string }
-    | { readonly kind: 'inline' | 'file' | 'store' };
-}
-
-function isCoreMediaPart(part: unknown): part is CoreMediaPart {
-  if (typeof part !== 'object' || part === null || !('type' in part) || !('source' in part)) {
-    return false;
-  }
-  if (part.type !== 'image_url' && part.type !== 'audio_url' && part.type !== 'video_url') {
-    return false;
-  }
-  const source = part.source;
-  if (typeof source !== 'object' || source === null || !('kind' in source)) return false;
-  return (
-    source.kind === 'url' ||
-    source.kind === 'inline' ||
-    source.kind === 'file' ||
-    source.kind === 'store'
-  );
 }
 
 function projectToolResultMediaPart(part: unknown): unknown {
@@ -155,40 +133,6 @@ function buildProtocolContent(msg: ContextMessage): MessageContent[] {
   }
 
   return base;
-}
-
-export function projectPromptContentParts(content: readonly ContentPart[]): MessageContent[] {
-  const parts: MessageContent[] = [];
-  for (const part of content) {
-    const daemonRef = daemonFileRefFromPart(part);
-    const legacy = fromCorePart(part);
-    if (daemonRef !== undefined) {
-      parts.push({
-        type: daemonRef.kind,
-        source: { kind: 'session_media', file_id: daemonRef.ref.fileId },
-        name:
-          legacy.type === 'image_url'
-            ? legacy.imageUrl.name
-            : legacy.type === 'video_url'
-              ? legacy.videoUrl.name
-              : undefined,
-      });
-      continue;
-    }
-    if (legacy.type === 'text') parts.push({ type: 'text', text: legacy.text });
-    else if (legacy.type === 'image_url') {
-      const match = /^data:([^;]+);base64,(.*)$/.exec(legacy.imageUrl.url);
-      parts.push(match === null
-        ? { type: 'image', source: { kind: 'url', url: legacy.imageUrl.url, id: legacy.imageUrl.id }, name: legacy.imageUrl.name }
-        : { type: 'image', source: { kind: 'base64', media_type: match[1]!, data: match[2]! }, name: legacy.imageUrl.name });
-    } else if (legacy.type === 'video_url') {
-      const match = /^data:([^;]+);base64,(.*)$/.exec(legacy.videoUrl.url);
-      parts.push(match === null
-        ? { type: 'video', source: { kind: 'url', url: legacy.videoUrl.url, id: legacy.videoUrl.id }, name: legacy.videoUrl.name }
-        : { type: 'video', source: { kind: 'base64', media_type: match[1]!, data: match[2]! }, name: legacy.videoUrl.name });
-    }
-  }
-  return parts;
 }
 
 export function projectUserContent(message: SteerMessage): MessageContent[] {

@@ -264,13 +264,13 @@ describe('conversation turn state', () => {
 });
 
 describe('conversationToTurns', () => {
-  it('describes a ReadMediaFile image with its path, size and dimensions', () => {
+  it.each(['ReadMediaFile', 'Read'])('describes a %s image with its path, size and dimensions', (toolName) => {
     const media = { kind: 'image' as const, file_id: 'f_1', media_type: 'image/png' };
     const [read, other] = toolsOf(project([
       turn(0, [
         opener('p0', 'Look at the screenshot'),
         tool('read-1', {
-          name: 'ReadMediaFile',
+          name: toolName,
           input: { path: '/tmp/shot.png' },
           output: '<image path="/tmp/shot.png"></image>',
           note: 'Read image file. Mime type: image/png. Size: 123456 bytes. Original dimensions: 1920x1080 pixels.',

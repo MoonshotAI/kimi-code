@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
 
 import { createDecorator } from '#/_base/di/instantiation';
+import { Disposable } from '#/_base/di/lifecycle';
+import { userCancellationReason } from '#/_base/utils/abort';
 import type {
   BundledSkillActivation,
   PromptOrigin,
   SkillActivationOrigin,
 } from '#/agent/contextMemory/types';
 import { IAgentLoopService, type PromptLaunchResult, type Turn } from '#/agent/loop/loop';
+import { TurnCancel } from '#/agent/loop/turnOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventService } from '#/app/event/event';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -49,7 +52,7 @@ export interface IAgentSkillService {
 
 export const IAgentSkillService = createDecorator<IAgentSkillService>('agentSkillService');
 
-export class AgentSkillService implements IAgentSkillService {
+export class AgentSkillService extends Disposable implements IAgentSkillService {
   declare readonly _serviceBrand: undefined;
   private modelToolParent?: ModelToolSkillContext & { readonly turnId: number };
   private ambiguousModelToolTurnId?: number;
@@ -63,7 +66,18 @@ export class AgentSkillService implements IAgentSkillService {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
-  ) {}
+  ) {
+    super();
+    this._register(this.dispatcher.onDidDispatch(TurnCancel, (event) => {
+      if (event.target !== 'active' || event.reason !== 'user_cancelled') return;
+      for (const entry of this.loop.snapshot().queue) {
+        if (entry.attributes?.origin?.kind !== 'skill_activation') continue;
+        const promptId = entry.attributes.promptId;
+        if (promptId === undefined) continue;
+        this.loop.cancel({ promptId }, userCancellationReason());
+      }
+    }));
+  }
 
   async activate(input: SkillActivationInput): Promise<PromptLaunchResult> {
     const catalog = this.catalog;
@@ -142,51 +156,24 @@ export class AgentSkillService implements IAgentSkillService {
         'promptWithSkills requires at least one skill',
       );
     }
-    const catalog = this.catalog;
-    await catalog.ready;
-    const prepared = input.skills.map((skill) => this.prepareBundled(skill));
-    if (this.scopeContext.agentContext.agentId === MAIN_AGENT_ID) {
-      await applyPromptMetadataUpdate(
-        {
-          metadata: this.metadata,
-          eventService: this.eventService,
-          sessionId: this.sessionContext.sessionId,
-        },
-        promptMetadataTextFromBundledSkills(input),
-      );
-    }
-    for (const activation of prepared) {
-      void this.recordActivation(activation.origin);
-    }
-    const status = this.loop.snapshot();
-    const steerable = input.steerIfActive === true && status.state === 'running';
-    const submission = {
-      role: 'user' as const,
-      content: [...prepared.map((activation) => activation.part), ...input.input],
-      attributes: {
-        promptId: input.promptId,
-        origin: {
-          kind: 'user',
-          skillActivations: prepared.map((activation) => activation.entry),
-          clientMetadata: input.clientMetadata,
-          attachments: input.attachments,
-        } as PromptOrigin,
-      },
-    };
-    const { id } = steerable ? this.loop.sendNow(submission) : this.loop.submit(submission);
-    const handle = this.loop.promptHandle(id)!;
-    if (!steerable && (status.state === 'running' || status.paused || status.queue.length > 0)) {
+    const { id, prepared, steerable, queued } = await this.submitBundled(input);
+    if (queued) {
+      const queuedSnapshot = this.loop.promptSnapshot(id)!;
       if (prepared.length === 1) {
-        void handle.launched.then((turn) => {
+        void this.loop.waitPrompt(id, 'launched').then((turn) => {
           if (turn?.id !== undefined) this.rememberModelToolParent(prepared[0]!.origin, turn.id);
         });
       }
-      return { prompt_id: id, created_at: handle.createdAt, state: 'queued', steered: false };
+      return { prompt_id: id, created_at: queuedSnapshot.createdAt, state: 'queued', steered: false };
     }
-    await Promise.race([handle.launched, handle.completion]);
-    const turn = await handle.launched;
-    if (turn === undefined && handle.state !== 'blocked') {
-      throw new Error2(ErrorCodes.INTERNAL, 'promptWithSkills failed to launch a turn');
+    const { snapshot, turn } = await this.loop.waitPrompt(id, 'launched-or-completed');
+    if (turn === undefined) {
+      if (snapshot.state === 'cancelled') {
+        return { prompt_id: id, created_at: snapshot.createdAt, state: 'queued', steered: false };
+      }
+      if (snapshot.state !== 'blocked') {
+        throw new Error2(ErrorCodes.INTERNAL, 'promptWithSkills failed to launch a turn');
+      }
     }
     if (turn?.id !== undefined) {
       if (prepared.length === 1) this.rememberModelToolParent(prepared[0]!.origin, turn.id);
@@ -196,10 +183,57 @@ export class AgentSkillService implements IAgentSkillService {
     return {
       turn_id: turn?.id,
       prompt_id: id,
-      created_at: handle.createdAt,
-      state: handle.state === 'blocked' ? 'blocked' : 'running',
+      created_at: snapshot.createdAt,
+      state: snapshot.state === 'blocked' ? 'blocked' : 'running',
       steered: steerable,
     };
+  }
+
+  private async submitBundled(input: PromptWithSkillsInput) {
+    const admission = this.loop.beginPromptAdmission(input.promptId);
+    try {
+      const catalog = this.catalog;
+      await catalog.ready;
+      const prepared = input.skills.map((skill) => this.prepareBundled(skill));
+      if (this.scopeContext.agentContext.agentId === MAIN_AGENT_ID) {
+        await applyPromptMetadataUpdate(
+          {
+            metadata: this.metadata,
+            eventService: this.eventService,
+            sessionId: this.sessionContext.sessionId,
+          },
+          promptMetadataTextFromBundledSkills(input),
+        );
+      }
+      for (const activation of prepared) {
+        void this.recordActivation(activation.origin);
+      }
+      const status = this.loop.snapshot();
+      const steerable = input.steerIfActive === true && status.state === 'running';
+      const submission = {
+        role: 'user' as const,
+        content: [...prepared.map((activation) => activation.part), ...input.input],
+        attributes: {
+          promptId: input.promptId,
+          origin: {
+            kind: 'user',
+            skillActivations: prepared.map((activation) => activation.entry),
+            clientMetadata: input.clientMetadata,
+            attachments: input.attachments,
+          } as PromptOrigin,
+        },
+      };
+      const { id } = steerable ? this.loop.sendNow(submission) : this.loop.submit(submission);
+      if (admission.cancellation !== undefined) this.loop.cancel({ promptId: id }, admission.cancellation);
+      return {
+        id,
+        prepared,
+        steerable,
+        queued: !steerable && (status.state === 'running' || status.paused || status.queue.length > 0),
+      };
+    } finally {
+      admission.dispose();
+    }
   }
 
   recordModelToolActivation(origin: SkillActivationOrigin, queryDepth?: number): void {
@@ -312,7 +346,7 @@ export class AgentSkillService implements IAgentSkillService {
       attributes: { promptId, origin },
     };
     const { id } = running ? this.loop.sendNow(submission) : this.loop.submit(submission);
-    return this.loop.promptHandle(id)!.launched;
+    return this.loop.waitPrompt(id, 'launched');
   }
 
   private renderSkillPrompt(skill: SkillDefinition, rawArgs: string): string {

@@ -195,6 +195,10 @@ export function emitAgentRunSpawned(
   requester.accessor.get(ITelemetryService)?.track2('subagent_created', telemetryEvent);
 }
 
+type MirrorSettlement =
+  | { readonly ok: true; readonly result: AgentRunCompletion }
+  | { readonly ok: false; readonly error: unknown };
+
 export async function mirrorAgentRun(
   requester: IAgentScopeHandle,
   run: AgentRunHandle,
@@ -207,29 +211,19 @@ export async function mirrorAgentRun(
   if (options.deferStarted !== true) {
     void dispatcher?.dispatch(new SubagentStarted({ subagentId: run.agentId }));
   }
-  if (options.prompt !== undefined) {
-    const cancelAndRethrow = (reason: unknown): never => {
-      options.cancel?.(reason);
-      void run.completion.catch(() => {});
-      const event = terminalEventFor(run.agentId, reason, options);
+  let settled = false;
+  const settle = (outcome: MirrorSettlement): AgentRunCompletion => {
+    if (settled) {
+      if (outcome.ok) return outcome.result;
+      throw outcome.error;
+    }
+    settled = true;
+    if (!outcome.ok) {
+      const event = terminalEventFor(run.agentId, outcome.error, options);
       if (event !== undefined) emitTerminal(dispatcher, options, run.agentId, event);
-      throw reason;
-    };
-    try {
-      await subagents?.hooks.onWillStartAgentTask.run({
-        agentName: options.profileName,
-        prompt: options.prompt,
-        signal: options.signal,
-      });
-    } catch (error) {
-      cancelAndRethrow(error);
+      throw outcome.error;
     }
-    if (options.signal.aborted) {
-      cancelAndRethrow(options.signal.reason ?? userCancellationReason());
-    }
-  }
-  try {
-    const result = await run.completion;
+    const { result } = outcome;
     const contextTokens = childContextTokens(agentLifecycle, run.agentId);
     void dispatcher?.dispatch(
       new SubagentCompleted({
@@ -244,10 +238,36 @@ export async function mirrorAgentRun(
       response: result.summary,
     });
     return result;
+  };
+
+  try {
+    if (options.prompt !== undefined) {
+      let startFailed = false;
+      let startError: unknown;
+      try {
+        await subagents?.hooks.onWillStartAgentTask.run({
+          agentName: options.profileName,
+          prompt: options.prompt,
+          signal: options.signal,
+        });
+      } catch (error) {
+        startFailed = true;
+        startError = error;
+      }
+      if (!startFailed && options.signal.aborted) {
+        startFailed = true;
+        startError = options.signal.reason ?? userCancellationReason();
+      }
+      if (startFailed) {
+        options.cancel?.(startError);
+        void run.completion.catch(() => {});
+        throw startError;
+      }
+    }
+    const result = await run.completion;
+    return settle({ ok: true, result });
   } catch (error) {
-    const event = terminalEventFor(run.agentId, error, options);
-    if (event !== undefined) emitTerminal(dispatcher, options, run.agentId, event);
-    throw error;
+    return settle({ ok: false, error });
   }
 }
 

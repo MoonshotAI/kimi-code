@@ -7,10 +7,9 @@ import { ILogService } from '#/_base/log/log';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { lastUserMessage, onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService, type LoopNotifyHandle } from '#/agent/loop/loop';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
-import { TurnStarted } from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -183,34 +182,38 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       );
     }
     this._register(
-      eventBus.subscribe(TurnStarted, (event) => {
-        if (this.agentCtx.agentId !== 'main') return;
-        if (!this.isActive) return;
-        if (event.agentId !== this.agentCtx.agentId) return;
-        if (event.origin.kind !== 'injection' || event.origin.variant !== TOWER_INBOX_WAKE_VARIANT) {
-          return;
-        }
-        this.wakeTurnId = event.turnId;
-        this.wakeTurnBatch = this.inboxWakeLastNotified;
-      }),
-    );
-    this._register(
-      eventBus.subscribe(TurnEnded, (event) => {
-        if (this.agentCtx.agentId !== 'main') return;
-        if (event.agentId !== this.agentCtx.agentId) return;
-        if (event.turnId === this.wakeTurnId) {
-          this.wakeTurnId = undefined;
-          if (!this.wakeAbortedForUserPrompt) this.wakeTurnBatch = undefined;
-          return;
-        }
-        if (!this.wakeAbortedForUserPrompt) return;
-        if (this.loop === undefined || this.loop.snapshot().queue.length > 0) return;
-        this.wakeAbortedForUserPrompt = false;
-        const batch = this.wakeTurnBatch;
-        this.wakeTurnBatch = undefined;
-        if (batch !== undefined) this.requeueInboxWake(batch);
-        this.scheduleInboxWake();
-      }),
+      onCoreTurnLifecycle(
+        eventBus,
+        {
+          onStarted: (turnId, envelope, started) => {
+            if (this.agentCtx.agentId !== 'main') return;
+            if (!this.isActive) return;
+            if (envelope.agentId !== this.agentCtx.agentId) return;
+            if (started.origin.kind !== 'injection' || started.origin.variant !== TOWER_INBOX_WAKE_VARIANT) {
+              return;
+            }
+            this.wakeTurnId = turnId;
+            this.wakeTurnBatch = this.inboxWakeLastNotified;
+          },
+          onEnded: (event, envelope) => {
+            if (this.agentCtx.agentId !== 'main') return;
+            if (envelope.agentId !== this.agentCtx.agentId) return;
+            if (event.turnId === this.wakeTurnId) {
+              this.wakeTurnId = undefined;
+              if (!this.wakeAbortedForUserPrompt) this.wakeTurnBatch = undefined;
+              return;
+            }
+            if (!this.wakeAbortedForUserPrompt) return;
+            if (this.loop === undefined || this.loop.snapshot().queue.length > 0) return;
+            this.wakeAbortedForUserPrompt = false;
+            const batch = this.wakeTurnBatch;
+            this.wakeTurnBatch = undefined;
+            if (batch !== undefined) this.requeueInboxWake(batch);
+            this.scheduleInboxWake();
+          },
+        },
+        { fallbackMessage: () => lastUserMessage(this.loop.rawHistory()) },
+      ),
     );
     this._register(
       eventBus.subscribe(PromptSubmitted, (event) => {

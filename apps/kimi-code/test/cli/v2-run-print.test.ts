@@ -6,6 +6,7 @@ import { normalize } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  CoreLoopEvent,
   IAgentCronService,
   IAgentGoalService,
   IAgentLifecycleService,
@@ -96,8 +97,8 @@ vi.mock('@moonshot-ai/kimi-code-oauth', async () => {
   };
 });
 
-vi.mock('@moonshot-ai/kimi-code-sdk', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/kimi-code-sdk')>();
+vi.mock('@moonshot-ai/kimi-code-sdk/lite', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/kimi-code-sdk/lite')>();
   return {
     ...actual,
     resolveKimiHome: mocks.resolveKimiHome,
@@ -198,9 +199,23 @@ function makeFakeHarness(toolUpdates = false) {
     [
       IEventBus,
       {
-        subscribe: vi.fn((handler: (event: Event2<any>) => void) => {
-          eventListeners.add(handler);
-          return { dispose: () => eventListeners.delete(handler) };
+        subscribe: vi.fn((
+          typeOrHandler: string | { readonly type: string } | ((event: Event2<any>) => void),
+          maybeHandler?: (event: Event2<any>) => void,
+        ) => {
+          const type = typeof typeOrHandler === 'function' && !('type' in typeOrHandler)
+            ? undefined
+            : typeof typeOrHandler === 'string'
+              ? typeOrHandler
+              : typeOrHandler.type;
+          const handler = (typeof typeOrHandler === 'function' && !('type' in typeOrHandler)
+            ? typeOrHandler
+            : maybeHandler) as (event: Event2<any>) => void;
+          const wrapped = (event: Event2<any>): void => {
+            if (type === undefined || event.type === type) handler(event);
+          };
+          eventListeners.add(wrapped);
+          return { dispose: () => eventListeners.delete(wrapped) };
         }),
       },
     ],
@@ -213,6 +228,7 @@ function makeFakeHarness(toolUpdates = false) {
       {
         setModel: vi.fn(async () => ({ model: 'k2' })),
         getModel: () => 'k2',
+        rawHistory: () => [],
         data: () => ({ profileName: profileState.profileName }),
         submit: vi.fn(() => {
           for (const listener of [...eventListeners]) {
@@ -229,15 +245,26 @@ function makeFakeHarness(toolUpdates = false) {
               listener({ ...base, fields: { status: 'working' } } as unknown as Event2<any>);
               listener({ ...base, fields: {}, output: { offset: 0, text: 'chunk' } } as unknown as Event2<any>);
             }
-            listener({ type: 'assistant.delta', turnId: 1, delta: 'hello world' } as unknown as Event2<any>);
+            listener(new CoreLoopEvent({
+              agentId: 'main',
+              event: { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' },
+            }));
+            listener(new CoreLoopEvent({
+              agentId: 'main',
+              event: {
+                type: 'llm.delta.part',
+                turnId: 1,
+                step: 1,
+                block: 0,
+                part: { type: 'text', text: 'hello world' },
+              },
+            }));
           }
           return { id: 'p1' };
         }),
-        promptHandle: vi.fn(() => ({
-          launched: Promise.resolve({
-            id: 1,
-            result: Promise.resolve({ type: 'completed' }),
-          }),
+        waitPrompt: vi.fn(async () => ({
+          id: 1,
+          result: Promise.resolve({ type: 'completed' }),
         })),
         snapshot: vi.fn(() => ({
           state: 'idle',
@@ -252,7 +279,8 @@ function makeFakeHarness(toolUpdates = false) {
         })),
         cancel: vi.fn(() => false),
         settled: vi.fn(async () => {}),
-        tryAcquireQuiescence: vi.fn(() => ({ dispose: vi.fn() })),
+        loop: { tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })) },
+        tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })),
       },
     ],
     [
@@ -1177,15 +1205,13 @@ describe('runV2Print', () => {
     const { app, agentServices } = makeFakeHarness();
 
     const promptService = agentServices.get(IAgentLoopService) as {
-      promptHandle: ReturnType<typeof vi.fn>;
+      waitPrompt: ReturnType<typeof vi.fn>;
     };
-    promptService.promptHandle.mockReturnValueOnce({
-      launched: Promise.resolve({
-        id: 1,
-        result: Promise.resolve({
-          type: 'failed',
-          error: { code: 'provider.overloaded', message: 'llm request failed' },
-        }),
+    promptService.waitPrompt.mockResolvedValueOnce({
+      id: 1,
+      result: Promise.resolve({
+        type: 'failed',
+        error: { code: 'provider.overloaded', message: 'llm request failed' },
       }),
     });
 
@@ -1211,15 +1237,13 @@ describe('runV2Print', () => {
     const { app, agentServices } = makeFakeHarness();
 
     const promptService = agentServices.get(IAgentLoopService) as {
-      promptHandle: ReturnType<typeof vi.fn>;
+      waitPrompt: ReturnType<typeof vi.fn>;
     };
-    promptService.promptHandle.mockReturnValueOnce({
-      launched: Promise.resolve({
-        id: 1,
-        result: Promise.resolve({
-          type: 'failed',
-          error: { code: 'provider.overloaded', message: 'llm request failed' },
-        }),
+    promptService.waitPrompt.mockResolvedValueOnce({
+      id: 1,
+      result: Promise.resolve({
+        type: 'failed',
+        error: { code: 'provider.overloaded', message: 'llm request failed' },
       }),
     });
     const dispatcher = agentServices.get(IEventDispatcher) as {
@@ -1245,11 +1269,11 @@ describe('runV2Print', () => {
     const { app, agentServices } = makeFakeHarness();
 
     const order: string[] = [];
-    const loop = agentServices.get(IAgentLoopService) as {
+    const loop = agentServices.get(IAgentLoopService) as unknown as {
       snapshot: ReturnType<typeof vi.fn>;
       cancel: ReturnType<typeof vi.fn>;
       settled: ReturnType<typeof vi.fn>;
-      tryAcquireQuiescence: ReturnType<typeof vi.fn>;
+      tryAcquireHold: ReturnType<typeof vi.fn>;
     };
     loop.snapshot.mockReturnValue({
       state: 'running',
@@ -1270,7 +1294,7 @@ describe('runV2Print', () => {
       if (!order.includes('settled')) order.push('settled');
     });
     const guardDispose = vi.fn();
-    loop.tryAcquireQuiescence = vi.fn(() => ({ dispose: guardDispose }));
+    loop.tryAcquireHold = vi.fn(() => ({ dispose: guardDispose }));
     const taskService = agentServices.get(IAgentTaskService) as {
       list: ReturnType<typeof vi.fn>;
       stop: ReturnType<typeof vi.fn>;
@@ -1287,17 +1311,15 @@ describe('runV2Print', () => {
     });
 
     const promptService = agentServices.get(IAgentLoopService) as {
-      promptHandle: ReturnType<typeof vi.fn>;
+      waitPrompt: ReturnType<typeof vi.fn>;
       snapshot: ReturnType<typeof vi.fn>;
       cancel: ReturnType<typeof vi.fn>;
     };
     let settleTurn!: (result: unknown) => void;
-    promptService.promptHandle.mockReturnValueOnce({
-      launched: Promise.resolve({
-        id: 1,
-        result: new Promise((resolve) => {
-          settleTurn = resolve;
-        }),
+    promptService.waitPrompt.mockResolvedValueOnce({
+      id: 1,
+      result: new Promise((resolve) => {
+        settleTurn = resolve;
       }),
     });
     let promptPhase: 'launching' | 'active' | 'empty' = 'launching';
@@ -1381,7 +1403,7 @@ describe('runV2Print', () => {
 
     expect(order).toEqual(['stop', 'cancel', 'settled', 'flush', `exit:${exitCode}`]);
     expect(app.dispose).toHaveBeenCalledOnce();
-    expect(loop.tryAcquireQuiescence).toHaveBeenCalled();
+    expect(loop.tryAcquireHold).toHaveBeenCalledWith('quiescence');
     const lastGuardRelease = guardDispose.mock.invocationCallOrder.at(-1);
     const appDisposeOrder = app.dispose.mock.invocationCallOrder[0];
     expect(lastGuardRelease).toBeGreaterThan(appDisposeOrder!);

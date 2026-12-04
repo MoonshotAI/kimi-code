@@ -222,6 +222,7 @@ import {
   programForSession,
   environmentEntryInfo,
   snapshotAgentEnvironmentBinding,
+  sessionWorktreeProperties,
   reloadProgramForSession,
   resumeSessionById,
   sessionDirOf,
@@ -253,6 +254,7 @@ import {
   type SessionSummary as V2SessionSummary,
   type ProjectInstance,
   type ProjectInstanceLease,
+  type ClientKind,
 } from '@moonshot-ai/agent-core-v2';
 import {
   RPCError,
@@ -270,6 +272,7 @@ import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/rem
 
 import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/app/auth/feedback';
 import { KimiAuthFacade, type KimiAuthIdentityChange } from '#/auth';
+import { engineAuthConfigStore } from '#/v2/auth-config-store';
 import { ensureConfigFile, HookDefSchema } from '#/config/index';
 import type { AgentContextData } from '#/context';
 import { ErrorCodes, isKimiErrorCode, KimiError, type KimiErrorCode } from '#/errors';
@@ -281,6 +284,7 @@ import {
   SDKRpcClientBase,
   type ActivatePluginCommandRpcInput,
   type ActivateSkillRpcInput,
+  type CancelRpcInput,
   type ConfigSectionChange,
   type ImportContextRpcInput,
   type MoveSessionRpcInput,
@@ -419,6 +423,7 @@ export interface SDKRpcClientV2Options {
   readonly uiMode?: string;
   /** UI surfaces this host renders; forwarded as `BootstrapInput.args.uiCapabilities`. */
   readonly uiCapabilities?: readonly HostUiCapability[];
+  readonly clientKind?: ClientKind;
 }
 
 /**
@@ -528,6 +533,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     this.auth = new KimiAuthFacade({
       homeDir: this.homeDir,
       configPath: this.configPath,
+      configStore: engineAuthConfigStore(this.configPath, () => this.app.accessor.get(IConfigService)),
       identity: this.identity,
       onRefresh: options.onOAuthRefresh,
       onIdentityChanged: (change) => notifyIdentityChanged(change),
@@ -546,6 +552,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
           agentFiles: options.agentFiles,
           nonInteractive: options.nonInteractive,
           uiCapabilities: options.uiCapabilities,
+          clientKind: options.clientKind,
         },
       },
       [...logSeed(resolveLoggingConfig({ homeDir: this.homeDir, env: process.env }))],
@@ -900,7 +907,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
 
   override async removeWorktree(input: RemoveWorktreeInput): Promise<void> {
     await this.configReady;
-    return withKimiErrors(this.engineAccessor.get(IWorktreeService).remove(input));
+    await withKimiErrors(this.engineAccessor.get(IWorktreeService).remove(input));
   }
 
   /**
@@ -1241,9 +1248,8 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * v2 stays live.
    */
   override async listPluginCommands(
-    input: SessionIdRpcInput,
+    _input: SessionIdRpcInput,
   ): Promise<readonly PluginCommandDef[]> {
-    void input;
     return this.listPluginCommandsGlobal();
   }
 
@@ -2393,10 +2399,16 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * run: v1's cancel cascades from the agent's turn to every foreground
    * subagent run of the session, and /init is the one session-level run v2
    * keeps off the agent turn lane — its abort controller lives in
-   * `ISessionInitService` (a silent no-op when no init is running).
+   * `ISessionInitService` (a silent no-op when no init is running). With a
+   * `promptId` only that prompt is cancelled: its turn when it is running,
+   * otherwise the prompt itself before its turn starts; /init is left alone.
    */
-  override async cancel(input: SessionIdRpcInput): Promise<void> {
+  override async cancel(input: CancelRpcInput): Promise<void> {
     const session = this.requireLiveSession(input.sessionId);
+    if (input.promptId !== undefined) {
+      const agent = await this.agentFacade(input.sessionId);
+      return agent.cancel({ promptId: input.promptId });
+    }
     session.accessor.get(ISessionInitService).cancelInit();
     const agent = await this.agentFacade(input.sessionId);
     return agent.cancel();
@@ -3330,10 +3342,17 @@ export function createKimiHarness(options: KimiHarnessOptions): KimiHarness {
     onClose: () => rpc.close(),
     imageLimits: undefined,
     sessionStartedProperties: options.sessionStartedProperties,
-    sessionStartedDynamicProperties: () => ({
-      experimental_flags: rpc.enabledExperimentalFlags(),
-      experimental_beta: rpc.experimentalBetaEnabled(),
-    }),
+    sessionStartedDynamicProperties: async ({ sessionId }) => {
+      const session = getLiveSessionById(rpc.engineAccessor, sessionId);
+      const worktrees = rpc.engineAccessor.get(IWorktreeService);
+      return {
+        experimental_flags: rpc.enabledExperimentalFlags(),
+        experimental_beta: rpc.experimentalBetaEnabled(),
+        ...(session === undefined
+          ? {}
+          : await sessionWorktreeProperties(session, (cwd) => worktrees.resolveCheckout(cwd))),
+      };
+    },
   });
 }
 

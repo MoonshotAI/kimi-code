@@ -104,6 +104,7 @@ import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
 import { requestLog } from '../lib/requestLog';
+import { requestClientKind } from '../lib/requestClientKind';
 import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { readAgentState } from '../transport/ws/v1/agentState';
 import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
@@ -284,10 +285,14 @@ export function registerSessionsRoutes(
 
       try {
         const touched = workspaceId === undefined ? undefined : await registry.touch(workspaceId);
+        const clientKind = requestClientKind(core, req);
         const planned =
           body.worktree === undefined
             ? undefined
-            : await worktrees.planCreate(touched ?? (await registry.resolveImplicit(workDir)), body.worktree);
+            : await worktrees.planCreate(
+                touched ?? (await registry.resolveImplicit(workDir, clientKind)),
+                body.worktree,
+              );
         const clientCustom = customSessionMetadata(body.metadata);
         const custom =
           planned === undefined
@@ -304,6 +309,7 @@ export function registerSessionsRoutes(
           environmentCwd: body.environment_cwd,
           mainAgentBinding,
           ensureMainAgent: body.environment_id !== undefined && body.environment_id !== 'local',
+          clientKind,
           prepare: async (session) => {
             if (Object.keys(custom).length > 0) {
               await session.accessor.get(ISessionMetadata).update({ custom });
@@ -629,6 +635,7 @@ interface SessionActionExtra {
   readonly worktrees: SessionWorktreeService;
   readonly req: {
     readonly id: string;
+    readonly headers: Record<string, unknown>;
     readonly raw?: {
       readonly aborted: boolean;
       once(event: 'aborted', listener: () => void): unknown;
@@ -864,6 +871,7 @@ async function forkSessionAction(
       title: body.title,
       metadata: body.metadata,
       turnIndex: body.turn_index,
+      clientKind: requestClientKind(core, req),
     });
     const inherited = storedSessionWorktree(forked.custom);
     const meta =

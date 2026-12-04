@@ -63,11 +63,18 @@ vi.mock('@moonshot-ai/kimi-code-sdk', async (importOriginal) => {
   };
   return {
     ...actual,
-    resolveKimiHome: mocks.resolveKimiHome,
     createKimiHarness: (...args: unknown[]) => {
       mocks.kimiHarnessConstructor(...args);
       return createFakeHarness(args[0] as { readonly homeDir?: string } | undefined);
     },
+  };
+});
+
+vi.mock('@moonshot-ai/kimi-code-sdk/lite', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/kimi-code-sdk/lite')>();
+  return {
+    ...actual,
+    resolveKimiHome: mocks.resolveKimiHome,
   };
 });
 

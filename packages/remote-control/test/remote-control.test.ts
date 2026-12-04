@@ -1,5 +1,4 @@
 import { createServer, type IncomingMessage } from 'node:http';
-import { connect } from 'node:net';
 import { spawn } from 'node:child_process';
 import type { Duplex } from 'node:stream';
 import { existsSync, chmodSync, mkdtempSync, rmSync } from 'node:fs';
@@ -16,6 +15,7 @@ import {
   resolveKimiTokenStorageName,
   type TokenInfo,
 } from '@moonshot-ai/kimi-code-oauth';
+import { startHttpProxy } from '@moonshot-ai/testkit/services';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 
@@ -110,7 +110,7 @@ describe('Remote Control HTTP forwarding', () => {
   it('parses raw requests and replaces relay credentials with local bearer auth', () => {
     const parsed = parseRawHttpRequest([
       Buffer.from(
-        'POST /api/v1/messages?q=1 HTTP/1.1\r\nHost: relay.example\r\nAuthorization: Bearer relay\r\nCookie: sid=1\r\nOrigin: https://relay.example\r\nConnection: keep-alive, X-Hop\r\nX-Hop: remove\r\nX-Keep: yes\r\nContent-Length: 4\r\n\r',
+        'POST /api/v1/messages?q=1 HTTP/1.1\r\nHost: relay.example\r\nAuthorization: Bearer relay\r\nCookie: sid=1\r\nOrigin: https://relay.example\r\nConnection: keep-alive, X-Hop\r\nX-Hop: remove\r\nX-Keep: yes\r\nX-Kimi-Access-Channel: spoofed\r\nContent-Length: 4\r\n\r',
       ),
       Buffer.from('\nda'),
       Buffer.from('ta'),
@@ -124,6 +124,8 @@ describe('Remote Control HTTP forwarding', () => {
       '4',
       'Authorization',
       'Bearer local-token',
+      'x-kimi-access-channel',
+      'rc',
     ]);
   });
 
@@ -224,8 +226,9 @@ describe('Remote Control tunnel', () => {
       { ...TOKEN, refreshToken: 'invalid/token=' },
     );
     const relay = await startAuthRelay();
-    const proxy = await startConnectProxy(relay.port);
-    const proxyOrigin = `http://127.0.0.1:${proxy.port}`;
+    const proxy = await startHttpProxy();
+    cleanups.push(() => proxy.close());
+    const proxyOrigin = proxy.url;
     vi.stubEnv('HTTP_PROXY', proxyOrigin);
     vi.stubEnv('http_proxy', proxyOrigin);
     vi.stubEnv('NO_PROXY', '');
@@ -245,7 +248,8 @@ describe('Remote Control tunnel', () => {
       stderr: { write: () => true },
     });
 
-    expect(proxy.requests).toEqual([`relay.test:${relay.port}`, `relay.test:${relay.port}`]);
+    expect(proxy.targets()).toEqual([`relay.test:${relay.port}`, `relay.test:${relay.port}`]);
+    proxy.verify();
     expect(relay.requests).toHaveLength(2);
     expect(relay.requests.every((request) => request.protocol === undefined)).toBe(true);
     expect(relay.requests.every((request) => request.authorization === 'Bearer invalid/token=')).toBe(
@@ -803,7 +807,12 @@ describe('Remote Control tunnel', () => {
         payload: {
           stream_id: 'stream-1',
           path: '/api/v1/ws',
-          headers: { Cookie: 'relay-cookie', Origin: 'https://relay.test', 'X-Keep': 'yes' },
+          headers: {
+            Cookie: 'relay-cookie',
+            Origin: 'https://relay.test',
+            'X-Keep': 'yes',
+            'X-Kimi-Access-Channel': 'spoofed',
+          },
         },
       }),
     );
@@ -815,6 +824,7 @@ describe('Remote Control tunnel', () => {
     expect(scenario.state.localWsRequest?.headers.cookie).toBeUndefined();
     expect(scenario.state.localWsRequest?.headers.origin).toBeUndefined();
     expect(scenario.state.localWsRequest?.headers['x-keep']).toBe('yes');
+    expect(scenario.state.localWsRequest?.headers['x-kimi-access-channel']).toBe('rc');
     await waitFor(() =>
       scenario.managementMessages.some(
         (value) =>
@@ -2480,28 +2490,6 @@ async function startAuthRelay(
   const port = await listen(relayServer);
   cleanups.push(() => closeServer(relayServer));
   return { port, requests, registrations, managementSockets, httpSockets };
-}
-
-async function startConnectProxy(
-  targetPort: number,
-): Promise<{ port: number; requests: string[] }> {
-  const requests: string[] = [];
-  const proxyServer = createServer();
-  proxyServer.on('connect', (request, socket, head) => {
-    requests.push(request.url ?? '');
-    const target = connect(targetPort, '127.0.0.1');
-    target.once('connect', () => {
-      socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-      if (head.length > 0) target.write(head);
-      socket.pipe(target);
-      target.pipe(socket);
-    });
-    target.on('error', () => socket.destroy());
-    socket.on('error', () => target.destroy());
-  });
-  const port = await listen(proxyServer);
-  cleanups.push(() => closeServer(proxyServer));
-  return { port, requests };
 }
 
 function requestText(request: IncomingMessage): Promise<string> {

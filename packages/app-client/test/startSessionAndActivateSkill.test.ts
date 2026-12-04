@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSession } from '@moonshot-ai/app-core/api';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { createWorkspaceRig } from '../src/testing/workspaceRig';
 import { modelsStore } from '../src/stores/models';
@@ -159,7 +160,7 @@ function createWorkspaceState() {
     updateSession: vi.fn(async (..._args: unknown[]) => ({})),
     submitPrompt: vi.fn(async (_sid: string, input: { promptId?: string }) => ({ promptId: input.promptId!, userMessageId: input.promptId! })),
   };
-  initClientApi(api as never);
+  initClientApi(createFakeKimiWebApi(api as never));
 
   const setActiveSessionId = vi.fn((id: string | undefined) => {
     if (id !== undefined) seedAtSelection.thinking = rawState.thinkingBySession[id];

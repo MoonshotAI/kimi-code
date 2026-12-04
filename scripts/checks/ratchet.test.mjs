@@ -7,7 +7,7 @@ import { test } from 'node:test';
 
 import { compareCounts, countFindings, enabledRules, exitMatchesFindings, isUnreadConfig, main, ratchetBaseline, ratchetConfigProblems, reportChanges, ruleOf, runCountCheck, trackedFiles } from './ratchet.mjs';
 
-const BIN = join(import.meta.dirname, '../../node_modules/.bin');
+const SCRATCH = join(import.meta.dirname, '../../.tmp');
 const OXLINT = join(import.meta.dirname, '../../node_modules/oxlint/bin/oxlint');
 
 await test('ruleOf turns an oxlint diagnostic code into the config rule name', () => {
@@ -199,14 +199,9 @@ await test('isUnreadConfig picks out every oxlint config other than the root one
 });
 
 await test('main passes a repository that matches its baseline and fails on enforced findings, new frozen findings and configs that weaken the gate', (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'ratchet-main-'));
-  const backend = process.env.OXLINT_TSGOLINT_PATH;
-  process.env.OXLINT_TSGOLINT_PATH = join(BIN, 'tsgolint');
-  t.after(() => {
-    rmSync(root, { recursive: true, force: true });
-    if (backend === undefined) delete process.env.OXLINT_TSGOLINT_PATH;
-    else process.env.OXLINT_TSGOLINT_PATH = backend;
-  });
+  mkdirSync(SCRATCH, { recursive: true });
+  const root = mkdtempSync(join(SCRATCH, 'ratchet-main-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   const output = [];
   t.mock.method(process.stdout, 'write', (text) => output.push(text));
   t.mock.method(process.stderr, 'write', (text) => output.push(text));

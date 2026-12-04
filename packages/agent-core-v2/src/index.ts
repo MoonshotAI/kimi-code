@@ -70,10 +70,10 @@ export * from '#/app/telemetry/telemetry';
 export * from '#/app/telemetry/context';
 export * from '#/app/telemetry/events';
 export * from '#/app/telemetry/telemetryService';
-export * from '#/app/telemetry/consoleAppender';
 export * from '#/app/telemetry/cloudAppender';
 export * from '#/app/bootstrap/bootstrap';
 export * from '#/app/bootstrap/bootstrapService';
+export * from '#/app/clientKind/clientKind';
 export * from '#/os/interface/hostClock';
 export * from '#/os/interface/hostEnvironment';
 export * from '#/os/interface/hostFileSystem';
@@ -110,7 +110,6 @@ export * from '#/state/agentModel';
 export * from '#/state/eventDispatcher';
 import '#/state/eventDispatcherService';
 export * from '#/_base/state/stateRegistry';
-export * from '#/_base/contribution/registry';
 export * from '#/app/state/appState';
 import '#/app/state/appStateService';
 export * from '#/project/state/projectState';
@@ -331,6 +330,7 @@ import '#/app/flag/flagService';
 export * from '#/app/flag/flagRegistry';
 export * from '#/app/flag/flagRegistryService';
 export * from '#/app/flag/flag';
+export * from '#/app/flag/experimentalConfig';
 export * from '#/app/flag/flagService';
 
 export * from '#/agent/modeMutex/modeMutex';
@@ -355,6 +355,7 @@ export * from '#/features/fileHistory/fileHistoryOps';
 export * from '#/features/fileHistory/fileHistoryService';
 import '#/features/fileHistory/fileHistoryFeature';
 export * from '#/features/externalHooks/configSection';
+export * from '#/features/externalHooks/hookConfig';
 export * from '#/features/externalHooks/app/externalHooksRunner';
 export * from '#/features/externalHooks/app/externalHooksRunnerService';
 export * from '#/features/externalHooks/session/sessionExternalHooks';
@@ -558,6 +559,13 @@ export * from '#/app/projectSessions/projectSessions';
 import '#/app/projectSessions/projectSessionsService';
 import '#/app/git/gitService';
 export * from '#/app/worktree/worktree';
+export {
+  sessionWorktreeProperties,
+  unpushedCommitsBucket,
+  worktreeOriginOf,
+  type UnpushedCommitsBucket,
+  type WorktreeOrigin,
+} from '#/app/worktree/worktreeTelemetry';
 import '#/app/worktree/worktreeService';
 export * from '#/app/sessionAdmission/sessionAdmission';
 import '#/app/sessionAdmission/sessionAdmissionService';
@@ -706,6 +714,7 @@ export * from '#/_base/utils/retry';
 export * from '#/_base/utils/timer';
 import '#/agent/loop/configSection';
 export * from '#/agent/loop/coreLoopEvent';
+export * from '#/agent/loop/legacyTurnEventProjector';
 export * from '#/agent/loop/loop';
 export * from '#/agent/loop/loopService';
 export * from '#/agent/interruptionReminder/interruptionReminder';
@@ -719,6 +728,7 @@ export * from '#/mcpCore/config-schema';
 export * from '#/mcpCore/config-override';
 export * from '#/agent/media/mediaTools';
 export * from '#/agent/media/mediaToolsRegistrar';
+export * from '#/agent/media/readMediaMode';
 export * from '#/agent/media/registerMediaTools';
 export {
   buildDaemonFileUrl,
@@ -756,6 +766,7 @@ export * from '#/agent/profile/missingModel';
 export * from '#/agent/profile/profile';
 export * from '#/agent/profile/profileService';
 export * from '#/agent/profile/context';
+export * from '#/agent/prompt/messageContent';
 export * from '#/agent/prompt/promptEvents';
 export * from '#/agent/prompt/promptMetadataText';
 export * from '#/agent/replayBuilder/types';

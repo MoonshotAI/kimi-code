@@ -12,11 +12,8 @@ import {
   type PermissionApprovalResultRecord,
   type PermissionRule,
 } from './permissionRules';
-import {
-  PERMISSION_SECTION,
-  readUserPermissionRules,
-  type PermissionConfig,
-} from './configSection';
+import { PERMISSION_SECTION, readUserPermissionRules } from './configSection';
+import type { PermissionConfig } from './permissionConfig';
 import { IProjectPermissionRulesService } from './projectPermissionRules';
 import {
   PermissionRecordApprovalResult,

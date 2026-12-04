@@ -18,7 +18,11 @@ import {
 
 import { createKimiCodeHostIdentity } from '#/cli/host-identity';
 import { createCliTelemetryBootstrap } from '#/cli/telemetry';
-import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_USER_AGENT_PRODUCT } from '#/constant/app';
+import {
+  CLI_CLIENT_KIND,
+  CLI_SHUTDOWN_TIMEOUT_MS,
+  CLI_USER_AGENT_PRODUCT,
+} from '#/constant/app';
 import { formatManagedLoginSuccessLabel } from '#/utils/login-workspace-label';
 import { openUrl } from '#/utils/open-url';
 import {
@@ -43,6 +47,7 @@ export async function runLoginFlow(options: { region?: KimiRegion } = {}): Promi
     homeDir: bootstrap.homeDir,
     identity,
     uiMode: 'cli',
+    clientKind: CLI_CLIENT_KIND,
     telemetry: {
       track,
       withContext: withTelemetryContext,

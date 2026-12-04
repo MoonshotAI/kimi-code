@@ -96,7 +96,7 @@
     "eslint/use-isnan": "error",
     "eslint/valid-typeof": "error",
 
-    // typescript-eslint; the type-aware rules run through tsgolint.
+    // typescript-eslint; the type-aware rules run through tsrs.
     "typescript/await-thenable": "error",
     "typescript/ban-ts-comment": ["error", { "minimumDescriptionLength": 10 }],
     "typescript/consistent-type-assertions": "error",
@@ -238,6 +238,11 @@
     // It flags most downcasts, including idioms such as `(error as NodeJS.ErrnoException).code`,
     // and pushes code toward hand-written type guards or disable directives.
     "typescript/no-unsafe-type-assertion": "off",
+    // Its 60 findings outside tests were casts down to a class (the idiom above), values of
+    // Electron, ts-morph and DI-registered classes that it misjudges, such as a BrowserWindow
+    // returned as a BaseWindow, one hand-built scope in a test helper, and one pair of
+    // same-named error classes that is deliberate. The other 319 were test doubles.
+    "typescript/no-unsafe-class-instance-assignment": "off",
     // Many of its findings guard runtime states the types do not model, such as abort flags
     // and external JSON; deleting those checks would be a bug.
     "typescript/no-unnecessary-condition": "off",

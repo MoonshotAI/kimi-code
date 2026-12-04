@@ -6,11 +6,12 @@ import type { LlmRequest } from '@moonshot-ai/core/llm/request';
 import type { LlmOutcome, LlmRunEvent } from '@moonshot-ai/core/llm/response';
 import { contentsOf } from '@moonshot-ai/core/llm/requester';
 import type { Loop, LoopEmitted } from '@moonshot-ai/core/loop/index';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { CoreLoopEvent, lastUserMessage, onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
+import { subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/agent/loop/legacyTurnEventProjector';
 import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import type { LlmPolicy } from '@moonshot-ai/core/llm/policy/policy';
 import type { LlmRecovery, LlmRecoveryRecord } from '@moonshot-ai/core/llm/policy/recovery';
-import { call, finishWith, held, reply, say, think, thinkSigned } from '@moonshot-ai/testkit/model';
+import { call, finishWith, held, httpError, reply, say, streamError, think, thinkSigned, withUsage } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { IDisposable } from '#/_base/di/lifecycle';
@@ -29,14 +30,8 @@ import {
   type AgentScopeCreatedEvent,
 } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
-import {
-  AssistantDelta,
-  ThinkingDelta,
-  TurnStarted,
-  TurnStepInterrupted,
-  TurnStepStarted,
-} from '#/agent/loop/turnEvents';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import type { TurnStartedPayload } from '#/agent/loop/turnEvents';
+import type { TurnEndedPayload } from '#/agent/loop/turnOps';
 import { runAgentTurn } from '#/session/subagent/runAgentTurn';
 import type { ExecutableTool } from '#/tool/toolContract';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -79,6 +74,54 @@ import { IProviderCatalogService } from '#/provider-catalog/providerCatalogServi
 type GenerateFn = NonNullable<TestAgentOptions['generate']>;
 
 const testWithProvider = it.extend<TestkitAgentFixtures>(testkitAgentFixtures());
+
+type ProjectedOf<T extends ProjectedTurnEvent['type']> = Extract<ProjectedTurnEvent, { type: T }>;
+
+function onProjected<T extends ProjectedTurnEvent['type']>(
+  ctx: TestAgentContext,
+  type: T,
+  handler: (event: ProjectedOf<T>) => void,
+): IDisposable {
+  const loop = ctx.get(IAgentLoopService);
+  return subscribeLegacyTurnEvents(ctx.get(IEventBus), {
+    agentId: 'main',
+    fallbackMessage: () => lastUserMessage(loop.rawHistory()),
+    isTurnEnding: () => loop.snapshot().turn?.ending === true,
+    snapshot: () => loop.snapshot(),
+    onEvent: (event) => {
+      if (event.type === type) handler(event as ProjectedOf<T>);
+    },
+  });
+}
+
+function collectProjected<T extends ProjectedTurnEvent['type']>(
+  ctx: TestAgentContext,
+  type: T,
+): ProjectedOf<T>[] {
+  const events: ProjectedOf<T>[] = [];
+  onProjected(ctx, type, (event) => events.push(event));
+  return events;
+}
+
+function wireTurnEnds(events: TestAgentContext['allEvents']): TurnEndedPayload[] {
+  return events
+    .filter((event) => event.type === '[wire]' && event.event === 'turn.ended')
+    .map((event) => event.args as TurnEndedPayload);
+}
+
+function committedTurnEnds(events: TestAgentContext['allEvents']): TurnEndedPayload[] {
+  return events
+    .filter((event) => event.type === '[rpc]' && event.event === 'core.loop.event')
+    .map((event) => (event.args as unknown as CoreLoopEvent).committed)
+    .filter((committed): committed is TurnEndedPayload => committed !== undefined);
+}
+
+function wireStepEnds(events: TestAgentContext['allEvents']): Array<Record<string, unknown>> {
+  return events
+    .filter((event) => event.type === '[wire]' && event.event === 'context.append_loop_event')
+    .map((event) => (event.args as { event?: Record<string, unknown> }).event)
+    .filter((event): event is Record<string, unknown> => event?.['type'] === 'step.end');
+}
 
 function trackStepReasons(ctx: TestAgentContext): readonly (string | undefined)[] {
   const reasons: (string | undefined)[] = [];
@@ -137,10 +180,7 @@ describe('Agent loop', () => {
       [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 0, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "Hello" } ], "id": "<msg-1>", "origin": { "kind": "user" } } ] }
       [wire] context.append_message      { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "Hello" } ], "toolCalls": [], "id": "<msg-1>", "origin": { "kind": "user" } }, "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 0, "step": 1, "stepId": "<uuid-1>" } }
-      [emit] turn.prompt                 { "time": "<time>", "agentId": "main", "input": [ { "type": "text", "text": "Hello" } ], "origin": { "kind": "user" }, "promptId": "<msg-1>", "turnId": 0, "trigger": "normal" }
-      [emit] turn.started                { "time": "<time>", "agentId": "main", "turnId": 0, "promptId": "<msg-1>", "origin": { "kind": "user" }, "prompt": "Hello" }
       [emit] prompt.started              { "time": "<time>", "agentId": "main", "promptId": "<msg-1>" }
-      [emit] turn.step.started           { "time": "<time>", "agentId": "main", "turnId": 0, "step": 1, "stepId": "<uuid-1>" }
       [wire] plugin.session_start        { "agentId": "main", "content": null, "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "tools.settled", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "ExitPlanMode", "FetchURL", "GetGoal", "Glob", "Grep", "Read", "ReadMediaFile", "select_tools", "SetGoalBudget", "Skill", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "Write" ] } }
       [wire] tools.settled               { "agentId": "main", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "ExitPlanMode", "FetchURL", "GetGoal", "Glob", "Grep", "Read", "ReadMediaFile", "select_tools", "SetGoalBudget", "Skill", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "Write" ], "time": "<time>" }
@@ -152,20 +192,15 @@ describe('Agent loop', () => {
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.response_header", "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "turnId": 0, "step": 1 } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.message_id", "messageId": "mock-1", "turnId": 0, "step": 1 } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "think", "think": "<think-1>", "reasoningKey": "reasoning_content" }, "block": 0, "turnId": 0, "step": 1 } }
-      [emit] thinking.delta              { "time": "<time>", "agentId": "main", "turnId": 0, "delta": "<think-1>", "block": 0 }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "text", "text": "<text-1>" }, "block": 1, "turnId": 0, "step": 1 } }
-      [emit] assistant.delta             { "time": "<time>", "agentId": "main", "turnId": 0, "delta": "<text-1>", "block": 1 }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "think", "think": "", "reasoningKey": "reasoning_content" }, "turnId": 0, "step": 1 } }
-      [emit] thinking.delta              { "time": "<time>", "agentId": "main", "turnId": 0, "delta": "" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "text", "text": "<text-2>" }, "block": 1, "turnId": 0, "step": 1 } }
-      [emit] assistant.delta             { "time": "<time>", "agentId": "main", "turnId": 0, "delta": "<text-2>", "block": 1 }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.usage", "usage": { "inputOther": 3, "output": 10, "inputCacheRead": 0, "inputCacheCreation": 0, "raw": { "prompt_tokens": 3, "completion_tokens": 10, "total_tokens": 13, "cached_tokens": 0, "prompt_tokens_details": { "cached_tokens": 0 } } }, "turnId": 0, "step": 1 } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.finish", "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "turnId": 0, "step": 1 } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.timing", "turnId": 0, "step": 1 } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.ended", "turnId": 0, "step": 1, "outcome": { "type": "done", "message": { "role": "assistant", "content": [ { "type": "think", "think": "<think-1>", "reasoningKey": "reasoning_content" }, { "type": "text", "text": "<text-1><text-2>" } ], "toolCalls": [], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "usage": { "inputOther": 3, "output": 10, "inputCacheRead": 0, "inputCacheCreation": 0 }, "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-1" } }, "usage": { "inputOther": 3, "output": 10, "inputCacheRead": 0, "inputCacheCreation": 0 }, "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-1", "timing": {} } } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 1, "source": "llm", "message": { "role": "assistant", "content": [ { "type": "think", "think": "<think-1>", "reasoningKey": "reasoning_content" }, { "type": "text", "text": "<text-1><text-2>" } ], "toolCalls": [], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "usage": { "inputOther": 3, "output": 10, "inputCacheRead": 0, "inputCacheCreation": 0 }, "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-1" } } } }
       [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 1, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "think", "think": "<think-1>", "reasoningKey": "reasoning_content" }, { "type": "text", "text": "<text-1><text-2>" } ], "toolCalls": [], "providerMessageId": "mock-1", "usage": { "inputOther": 3, "output": 10, "inputCacheRead": 0, "inputCacheCreation": 0 } } ] }
-      [emit] turn.step.completed         { "time": "<time>", "agentId": "main", "turnId": 0, "step": 1, "stepId": "<uuid-1>", "usage": { "inputOther": 3, "output": 10, "inputCacheRead": 0, "inputCacheCreation": 0 }, "finishReason": "end_turn", "providerFinishReason": "completed", "rawFinishReason": "stop" }
       [emit] agent.status.updated        { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": 3, "output": 10, "inputCacheRead": 0, "inputCacheCreation": 0 } }, "total": { "inputOther": 3, "output": 10, "inputCacheRead": 0, "inputCacheCreation": 0 }, "currentTurn": { "inputOther": 3, "output": 10, "inputCacheRead": 0, "inputCacheCreation": 0 } } }
       [emit] agent.status.updated        { "time": "<time>", "agentId": "main", "contextTokens": 13 }
       [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-2>", "turnId": "0", "step": 1, "stepUuid": "<uuid-1>", "block": 0, "part": { "type": "think", "think": "<think-1>", "reasoningKey": "reasoning_content" }, "startedAt": "<time>" }, "time": "<time>" }
@@ -174,8 +209,7 @@ describe('Agent loop', () => {
       [wire] token_counting.measured     { "agentId": "main", "length": 2, "tokens": 13, "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 1, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
       [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-1>", "turnId": "0", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": 3, "output": 10, "inputCacheRead": 0, "inputCacheCreation": 0 }, "messageId": "mock-1", "providerFinishReason": "completed", "rawFinishReason": "stop" }, "time": "<time>" }
-      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "done" }, "continuation": "none", "stopReason": "completed" } }
-      [emit] turn.ended                  { "time": "<time>", "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "done" }, "continuation": "none", "stopReason": "completed" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }
     `);
     expect(ctx.lastLlmInput()).toMatchInlineSnapshot(`
       system: <system-prompt>
@@ -188,7 +222,7 @@ describe('Agent loop', () => {
   it('freezes request config for the turn and refreshes model, thinking, and params on the next turn', async () => {
     const requests: LlmRequest[] = [];
     const telemetryRecords: TelemetryRecord[] = [];
-    const endedTurns: TurnEnded[] = [];
+    const endedTurns: ProjectedOf<'turn.ended'>[] = [];
     const pngBytes = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
       'base64',
@@ -304,9 +338,7 @@ describe('Agent loop', () => {
     );
     try {
       await local.restorePersisted();
-      local.get(IEventBus).subscribe(TurnEnded, (event) => {
-        endedTurns.push(event);
-      });
+      onProjected(local, 'turn.ended', (event) => endedTurns.push(event));
       localLoop = local.get(IAgentLoopService);
       localConfig = local.get(IConfigService);
       await localLoop.setModel('first-model');
@@ -424,7 +456,8 @@ describe('Agent loop', () => {
       });
       const resolvers = requests[0]?.policy?.resolvers;
       const resolved = typeof resolvers === 'function' ? resolvers() : resolvers;
-      expect(resolved?.slice(0, 4).map((resolver) => resolver.id)).toEqual([
+      expect(resolved?.slice(0, 5).map((resolver) => resolver.id)).toEqual([
+        'compaction-budget',
         'tool-select',
         'agent-media-tools',
         'structure',
@@ -605,7 +638,7 @@ describe('Agent loop', () => {
         return (typeof resolvers === 'function' ? resolvers() : resolvers)?.map((resolver) => resolver.id);
       });
       expect(resolverIds).toEqual(Array.from({ length: 4 }, () => [
-        'tool-select', 'agent-media-tools', 'structure', 'agent-media', 'agent-request-metadata', 'managed-instructions', 'loop-policy', 'rest-policy',
+        'compaction-budget', 'tool-select', 'agent-media-tools', 'structure', 'agent-media', 'agent-request-metadata', 'managed-instructions', 'loop-policy', 'rest-policy',
       ]));
       for (const request of requests.slice(3)) {
         const recoveries = request.policy?.recoveries;
@@ -807,7 +840,7 @@ describe('Agent loop', () => {
         return (typeof resolvers === 'function' ? resolvers() : resolvers)?.map((resolver) => resolver.id);
       });
       expect(operationResolverIds).toEqual(Array.from({ length: 4 }, () => [
-        'tool-select', 'agent-media-tools', 'structure', 'agent-media', 'agent-request-metadata', 'managed-instructions',
+        'compaction-budget', 'tool-select', 'agent-media-tools', 'structure', 'agent-media', 'agent-request-metadata', 'managed-instructions',
         'live-loop-policy', 'loop-policy', 'rest-policy',
       ]));
       for (const request of requests.slice(operationRequestStart, operationRequestStart + 4)) {
@@ -908,6 +941,7 @@ describe('Agent loop', () => {
       const settledRequestCount = requests.length;
 
       const frozenBase = coreLoop.baseRequester;
+      local.skipResumeCheck('the test removes the provider of the current model, so neither agent can send a request after it');
       await local.get(IConfigService).replace('providers', { kimi: firstProvider });
       local.get(IProviderCatalogService).resync();
       expect(coreLoop.baseRequester).not.toBe(frozenBase);
@@ -960,9 +994,7 @@ describe('Agent loop', () => {
     try {
       await resumed.restorePersisted();
       const turnIds: number[] = [];
-      const subscription = resumed
-        .get(IEventBus)
-        .subscribe(TurnStarted, (event) => turnIds.push(event.turnId));
+      const subscription = onProjected(resumed, 'turn.started', (event) => turnIds.push(event.turnId));
       resumed.mockNextResponse({ type: 'text', text: 'second answer' });
       await resumed.rpc.prompt({ input: [{ type: 'text', text: 'second prompt' }] });
       await resumed.untilTurnEnd();
@@ -1003,10 +1035,7 @@ describe('Agent loop', () => {
       [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 0, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "Hello" } ], "id": "<msg-1>", "origin": { "kind": "user" } } ] }
       [wire] context.append_message      { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "Hello" } ], "toolCalls": [], "id": "<msg-1>", "origin": { "kind": "user" } }, "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 0, "step": 1, "stepId": "<uuid-1>" } }
-      [emit] turn.prompt                 { "time": "<time>", "agentId": "main", "input": [ { "type": "text", "text": "Hello" } ], "origin": { "kind": "user" }, "promptId": "<msg-1>", "turnId": 0, "trigger": "normal" }
-      [emit] turn.started                { "time": "<time>", "agentId": "main", "turnId": 0, "promptId": "<msg-1>", "origin": { "kind": "user" }, "prompt": "Hello" }
       [emit] prompt.started              { "time": "<time>", "agentId": "main", "promptId": "<msg-1>" }
-      [emit] turn.step.started           { "time": "<time>", "agentId": "main", "turnId": 0, "step": 1, "stepId": "<uuid-1>" }
       [wire] plugin.session_start        { "agentId": "main", "content": null, "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "tools.settled", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "ExitPlanMode", "FetchURL", "GetGoal", "Glob", "Grep", "Read", "ReadMediaFile", "select_tools", "SetGoalBudget", "Skill", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "Write" ] } }
       [wire] tools.settled               { "agentId": "main", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "ExitPlanMode", "FetchURL", "GetGoal", "Glob", "Grep", "Read", "ReadMediaFile", "select_tools", "SetGoalBudget", "Skill", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "Write" ], "time": "<time>" }
@@ -1018,14 +1047,12 @@ describe('Agent loop', () => {
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.response_header", "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "turnId": 0, "step": 1 } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.message_id", "messageId": "mock-1", "turnId": 0, "step": 1 } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "text", "text": "blocked" }, "block": 0, "turnId": 0, "step": 1 } }
-      [emit] assistant.delta             { "time": "<time>", "agentId": "main", "turnId": 0, "delta": "blocked", "block": 0 }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.usage", "usage": { "inputOther": 3, "output": 5, "inputCacheRead": 0, "inputCacheCreation": 0, "raw": { "prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8, "cached_tokens": 0, "prompt_tokens_details": { "cached_tokens": 0 } } }, "turnId": 0, "step": 1 } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.finish", "finish": { "finishReason": "filtered", "rawFinishReason": "content_filter" }, "turnId": 0, "step": 1 } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.timing", "turnId": 0, "step": 1 } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.ended", "turnId": 0, "step": 1, "outcome": { "type": "done", "message": { "role": "assistant", "content": [ { "type": "text", "text": "blocked" } ], "toolCalls": [], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "usage": { "inputOther": 3, "output": 5, "inputCacheRead": 0, "inputCacheCreation": 0 }, "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "finish": { "finishReason": "filtered", "rawFinishReason": "content_filter" }, "messageId": "mock-1" } }, "usage": { "inputOther": 3, "output": 5, "inputCacheRead": 0, "inputCacheCreation": 0 }, "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "finish": { "finishReason": "filtered", "rawFinishReason": "content_filter" }, "messageId": "mock-1", "timing": {} } } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 1, "source": "llm", "message": { "role": "assistant", "content": [ { "type": "text", "text": "blocked" } ], "toolCalls": [], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "usage": { "inputOther": 3, "output": 5, "inputCacheRead": 0, "inputCacheCreation": 0 }, "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "finish": { "finishReason": "filtered", "rawFinishReason": "content_filter" }, "messageId": "mock-1" } } } }
       [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 1, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "text", "text": "blocked" } ], "toolCalls": [], "providerMessageId": "mock-1", "usage": { "inputOther": 3, "output": 5, "inputCacheRead": 0, "inputCacheCreation": 0 } } ] }
-      [emit] turn.step.completed         { "time": "<time>", "agentId": "main", "turnId": 0, "step": 1, "stepId": "<uuid-1>", "usage": { "inputOther": 3, "output": 5, "inputCacheRead": 0, "inputCacheCreation": 0 }, "finishReason": "filtered", "providerFinishReason": "filtered", "rawFinishReason": "content_filter" }
       [emit] agent.status.updated        { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": 3, "output": 5, "inputCacheRead": 0, "inputCacheCreation": 0 } }, "total": { "inputOther": 3, "output": 5, "inputCacheRead": 0, "inputCacheCreation": 0 }, "currentTurn": { "inputOther": 3, "output": 5, "inputCacheRead": 0, "inputCacheCreation": 0 } } }
       [emit] agent.status.updated        { "time": "<time>", "agentId": "main", "contextTokens": 8 }
       [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-2>", "turnId": "0", "step": 1, "stepUuid": "<uuid-1>", "block": 0, "part": { "type": "text", "text": "blocked" }, "startedAt": "<time>" }, "time": "<time>" }
@@ -1034,15 +1061,17 @@ describe('Agent loop', () => {
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 1, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
       [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-1>", "turnId": "0", "step": 1, "finishReason": "filtered", "usage": { "inputOther": 3, "output": 5, "inputCacheRead": 0, "inputCacheCreation": 0 }, "messageId": "mock-1", "providerFinishReason": "filtered", "rawFinishReason": "content_filter" }, "time": "<time>" }
       [wire] turn.ended                  { "agentId": "main", "turnId": 0, "reason": "failed", "error": { "code": "provider.filtered", "message": "Provider safety policy blocked the response.", "name": "ProviderFilteredError", "details": { "finishReason": "filtered" }, "retryable": false }, "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none", "time": "<time>" }
-      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "failed", "error": { "details": { "finishReason": "filtered" }, "retryable": false, "code": "provider.filtered", "name": "ProviderFilteredError" } }, "continuation": "none", "stopReason": "filtered" } }
-      [emit] turn.ended                  { "time": "<time>", "agentId": "main", "turnId": 0, "reason": "failed", "error": { "code": "provider.filtered", "message": "Provider safety policy blocked the response.", "name": "ProviderFilteredError", "details": { "finishReason": "filtered" }, "retryable": false }, "interruptReason": "filtered", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "failed", "error": { "code": "provider.filtered", "details": { "finishReason": "filtered" }, "retryable": false, "name": "ProviderFilteredError" } }, "continuation": "none", "stopReason": "filtered" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 0, "reason": "failed", "error": { "code": "provider.filtered", "message": "Provider safety policy blocked the response.", "name": "ProviderFilteredError", "details": { "finishReason": "filtered" }, "retryable": false }, "interruptReason": "filtered", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }
     `);
 
     const stepCompleted = ctx.allEvents.find(
-      (event) => event.type === '[rpc]' && event.event === 'turn.step.completed',
+      (event) =>
+        event.type === '[wire]' &&
+        event.event === 'context.append_loop_event' &&
+        (event.args as { event?: { type?: string } }).event?.type === 'step.end',
     );
 
-    expect(stepCompleted?.args).toMatchObject({
+    expect((stepCompleted?.args as { event?: { finishReason?: string } }).event).toMatchObject({
       finishReason: 'filtered',
     });
     subscription.dispose();
@@ -1127,18 +1156,14 @@ describe('Agent loop', () => {
       truncated: true,
     });
 
-    const stepCompleted = ctx.allEvents.find(
-      (event) => event.type === '[rpc]' && event.event === 'turn.step.completed',
-    );
-    expect(stepCompleted?.args).toMatchObject({
+    const stepCompleted = wireStepEnds(ctx.allEvents)[0];
+    expect(stepCompleted).toMatchObject({
       finishReason: 'max_tokens',
       providerFinishReason: 'truncated',
       rawFinishReason: 'length',
     });
-    const turnEnded = ctx.allEvents.find(
-      (event) => event.type === '[rpc]' && event.event === 'turn.ended',
-    );
-    expect(turnEnded?.args).toMatchObject({ reason: 'completed' });
+    const turnEnded = wireTurnEnds(ctx.allEvents)[0];
+    expect(turnEnded).toMatchObject({ reason: 'completed' });
   });
 
   it('stops the turn when provider reports tool_calls without any tool call structure', async () => {
@@ -1158,10 +1183,8 @@ describe('Agent loop', () => {
       truncated: false,
     });
 
-    const stepCompleted = ctx.allEvents.find(
-      (event) => event.type === '[rpc]' && event.event === 'turn.step.completed',
-    );
-    expect(stepCompleted?.args).toMatchObject({
+    const stepCompleted = wireStepEnds(ctx.allEvents)[0];
+    expect(stepCompleted).toMatchObject({
       finishReason: 'other',
       providerFinishReason: 'tool_calls',
       rawFinishReason: 'tool_calls',
@@ -1210,6 +1233,7 @@ describe('Agent loop', () => {
     expect(reasons).toEqual(['turn_start', 'turn_start']);
     expect(ctx.allEvents).toContainEqual(
       expect.objectContaining({
+        type: '[wire]',
         event: 'turn.ended',
         args: expect.objectContaining({ reason: 'completed' }),
       }),
@@ -1235,6 +1259,7 @@ describe('Agent loop', () => {
     ]);
     expect(ctx.allEvents).toContainEqual(
       expect.objectContaining({
+        type: '[wire]',
         event: 'turn.ended',
         args: expect.objectContaining({
           reason: 'failed',
@@ -1277,18 +1302,16 @@ describe('Agent loop', () => {
 
   it('reports an untyped LLM error message without an internal-code prefix', async () => {
     profile.update({ activeToolNames: [] });
+    const interrupted = collectProjected(ctx, 'turn.step.interrupted');
     ctx.mockNextProviderResponse(providerHttpError(400, 'Unexpected generate call #1'));
 
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Hello' }] });
     await ctx.untilTurnEnd();
 
-    expect(ctx.allEvents).toContainEqual(
+    expect(interrupted).toContainEqual(
       expect.objectContaining({
-        event: 'turn.step.interrupted',
-        args: expect.objectContaining({
-          reason: 'error',
-          message: 'Unexpected generate call #1',
-        }),
+        reason: 'error',
+        message: 'Unexpected generate call #1',
       }),
     );
   });
@@ -1298,6 +1321,7 @@ describe('Agent loop', () => {
       initialConfig: { providers: {}, loopControl: { maxAttemptsPerStep: 2 } },
     });
     try {
+      const interrupted = collectProjected(local, 'turn.step.interrupted');
       local.mockNextProviderResponse({
         parts: [{ type: 'text', text: 'first attempt partial' }],
         usage: { inputOther: 7, output: 3 },
@@ -1327,28 +1351,34 @@ describe('Agent loop', () => {
         toolCalls: [],
         usage: { inputOther: 7, output: 3, inputCacheCreation: 0, inputCacheRead: 0 },
       });
-      expect(local.allEvents).toContainEqual(
-        expect.objectContaining({
-          event: 'turn.step.interrupted',
-          args: expect.objectContaining({ reason: 'error', message: 'Error: stream broke mid-flight' }),
-        }),
+      expect(interrupted).toContainEqual(
+        expect.objectContaining({ reason: 'error', message: 'Error: stream broke mid-flight' }),
       );
       const endedSteps = (await local.persistedWireRecords()).filter((record) =>
         record.type === 'context.append_loop_event' && (record['event'] as { type?: string }).type === 'step.end',
       );
       expect(endedSteps.map((record) => (record['event'] as { usage?: unknown }).usage)).toMatchObject([
-        undefined,
         { inputOther: 11, output: 5 },
       ]);
+      const begunSteps = (await local.persistedWireRecords()).filter((record) =>
+        record.type === 'context.append_loop_event' && (record['event'] as { type?: string }).type === 'step.begin',
+      );
+      expect(begunSteps).toHaveLength(1);
+      expect((begunSteps[0]!['event'] as { uuid: string }).uuid).toBe((endedSteps[0]!['event'] as { uuid: string }).uuid);
 
       const cancelling = createTestAgent({ initialConfig: { providers: {}, loopControl: { maxAttemptsPerStep: 2 } } });
       try {
+        let markRetrying!: () => void;
+        const retrying = new Promise<void>((resolve) => {
+          markRetrying = resolve;
+        });
+        onProjected(cancelling, 'turn.step.retrying', () => markRetrying());
         cancelling.mockNextProviderResponse({
           parts: [{ type: 'text', text: 'cancel partial' }],
           ...providerHttpError(429, 'retry', { retryAfterMs: 60_000 }),
         });
         const { turn } = submitTurn(cancelling.get(IAgentLoopService), 'Cancel during backoff');
-        await cancelling.once('turn.step.retrying');
+        await retrying;
         expect(cancelling.get(IAgentLoopService).snapshot().turn?.retry).toMatchObject({ nextAttempt: 2 });
         turn.cancel(new Error('stop during backoff'));
         await expect(turn.result).resolves.toMatchObject({ type: 'cancelled' });
@@ -1375,6 +1405,7 @@ describe('Agent loop', () => {
         telemetry: recordingTelemetry(records),
       });
       try {
+        const resets = collectProjected(local, 'turn.step.stream_reset');
         local.mockNextProviderResponse({
           parts: [{ type: 'text', text: 'partial before retry' }],
           requestId: 'req-failed-attempt',
@@ -1385,17 +1416,12 @@ describe('Agent loop', () => {
         await local.untilTurnEnd();
 
         expect(local.llmCalls).toHaveLength(2);
-        expect(local.allEvents).toContainEqual(
-          expect.objectContaining({
-            event: 'turn.step.stream_reset',
-            args: expect.objectContaining({ turnId: 0, step: 1 }),
-          }),
+        expect(resets).toContainEqual(
+          expect.objectContaining({ turnId: 0, step: 1 }),
         );
         expect(JSON.stringify(local.contextData().history)).not.toContain('partial before retry');
         expect(JSON.stringify(local.contextData().history)).toContain('completed after retry');
-        const ended = local.allEvents.find(
-          (event) => event.type === '[rpc]' && event.event === 'turn.ended',
-        )?.args as TurnEnded | undefined;
+        const ended = committedTurnEnds(local.allEvents)[0];
         expect(ended).toMatchObject({ reason: 'completed', requestId: undefined });
         const record = (await local.persistedWireRecords()).find((entry) => entry.type === 'turn.ended');
         expect(record).not.toHaveProperty('requestId');
@@ -1469,6 +1495,245 @@ describe('Agent loop', () => {
     }
   });
 
+  testWithProvider('cancels a starting prompt when cancelled without a target', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const agentLoop = agent.get(IAgentLoopService);
+    const entered = deferred();
+    const release = deferred();
+    const firstPrompt = 'Cancel this prompt.';
+    const nextPrompt = 'Keep this prompt.';
+    let hookSignal: AbortSignal | undefined;
+    const hook = agentLoop.hooks.onBeforeSubmitPrompt.register('hold-starting-prompt', async (context, next) => {
+      if (context.promptMessage.content.some((part) => part.type === 'text' && part.text === firstPrompt)) {
+        hookSignal = context.signal;
+        entered.resolve();
+        await release.promise;
+      }
+      await next();
+    });
+    model.script(say('Here is the reply.'));
+    try {
+      const starting = submitPromptTurn(agentLoop, {
+        role: 'user',
+        content: [{ type: 'text', text: firstPrompt }],
+        attributes: { promptId: 'starting-prompt', origin: { kind: 'user' } },
+      }).turn;
+      await entered.promise;
+      const launched = agentLoop.waitPrompt('starting-prompt', 'launched');
+
+      expect(agentLoop.cancel()).toBe(true);
+      expect(hookSignal?.aborted).toBe(true);
+      release.resolve();
+      await expect(launched).resolves.toBeUndefined();
+      await expect(starting.result).resolves.toMatchObject({ type: 'cancelled' });
+      await expect(agentLoop.waitPrompt('starting-prompt', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+
+      const next = submitTurn(agentLoop, nextPrompt).turn;
+      await expect(next.result).resolves.toMatchObject({ type: 'completed' });
+      expect(next.id).toBe(0);
+      expect(model.requests('main').map((request) => request.firstUserText)).toEqual([nextPrompt]);
+      const prompts = (await agent.persistedWireRecords()).filter((record) => record.type === 'turn.prompt');
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]?.['turnId']).toBe(0);
+      await agent.expectResumeMatches();
+    } finally {
+      release.resolve();
+      hook.dispose();
+    }
+  });
+
+  testWithProvider('cancels a prompt waiting in the core inbox when cancelled without a target', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const agentLoop = agent.get(IAgentLoopService);
+    const firstPrompt = 'Cancel this prompt.';
+    const nextPrompt = 'Keep this prompt.';
+    const hold = agentLoop.loop.tryAcquireHold('quiescence');
+    expect(hold).toBeDefined();
+    model.script(say('Here is the reply.'));
+    try {
+      const queued = submitPromptTurn(agentLoop, {
+        role: 'user',
+        content: [{ type: 'text', text: firstPrompt }],
+        attributes: { promptId: 'queued-first', origin: { kind: 'user' } },
+      }).turn;
+      const launched = agentLoop.waitPrompt('queued-first', 'launched');
+      expect(agentLoop.loop.state.inbox.normal).toHaveLength(1);
+
+      expect(agentLoop.cancel()).toBe(true);
+      await expect(launched).resolves.toBeUndefined();
+      await expect(queued.result).resolves.toMatchObject({ type: 'cancelled' });
+      await expect(agentLoop.waitPrompt('queued-first', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+
+      const next = submitTurn(agentLoop, nextPrompt).turn;
+      hold?.dispose();
+      await expect(next.result).resolves.toMatchObject({ type: 'completed' });
+      expect(model.requests('main').map((request) => request.firstUserText)).toEqual([nextPrompt]);
+      await agent.expectResumeMatches();
+    } finally {
+      hold?.dispose();
+    }
+  });
+
+  testWithProvider('cancels a prompt held by the startup gate when cancelled without a target', async ({ agent, model }) => {
+    const agentLoop = agent.get(IAgentLoopService);
+    const firstPrompt = 'Cancel this prompt.';
+    const nextPrompt = 'Keep this prompt.';
+    model.script(say('Here is the reply.'));
+
+    const { id } = agentLoop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: firstPrompt }],
+      attributes: { promptId: 'startup-queued', origin: { kind: 'user' } },
+    });
+    expect(agentLoop.loop.state.gated).toBe(true);
+    expect(agentLoop.cancel()).toBe(true);
+    await expect(agentLoop.waitPrompt(id, 'launched')).resolves.toBeUndefined();
+    await expect(agentLoop.waitPrompt(id, 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+
+    const next = await agentLoop.submit({ input: [{ type: 'text', text: nextPrompt }], promptId: 'after-startup' });
+    expect(next).toMatchObject({ turn_id: 0 });
+    await expect(agentLoop.waitPrompt('after-startup', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    expect(model.requests('main').map((request) => request.firstUserText)).toEqual([nextPrompt]);
+    await agent.expectResumeMatches();
+  });
+
+  testWithProvider('cancels a client prompt admitted after a targetless cancel during metadata update', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const agentLoop = agent.get(IAgentLoopService);
+    const metadata = agent.get(ISessionMetadata);
+    const entered = deferred();
+    const release = deferred();
+    const firstPrompt = 'Cancel this prompt.';
+    const nextPrompt = 'Keep this prompt.';
+    model.script(say('Here is the reply.'));
+    const update = vi.spyOn(metadata, 'applyPromptMetadata').mockImplementation(async (lastPrompt) => {
+      if (lastPrompt === firstPrompt) {
+        entered.resolve();
+        await release.promise;
+      }
+      return false;
+    });
+    try {
+      const launching = agentLoop.submit({
+        input: [{ type: 'text', text: firstPrompt }],
+        promptId: 'admitting-prompt',
+      });
+      await entered.promise;
+
+      expect(agentLoop.cancel()).toBe(true);
+      release.resolve();
+      await expect(launching).resolves.toBeUndefined();
+      await expect(agentLoop.waitPrompt('admitting-prompt', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+
+      const next = await agentLoop.submit({ input: [{ type: 'text', text: nextPrompt }], promptId: 'next-prompt' });
+      expect(next).toMatchObject({ turn_id: 0 });
+      await expect(agentLoop.waitPrompt('next-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      expect(model.requests('main').map((request) => request.firstUserText)).toEqual([nextPrompt]);
+      await agent.expectResumeMatches();
+    } finally {
+      release.resolve();
+      update.mockRestore();
+    }
+  });
+
+  testWithProvider('cancels only the first of two concurrent client admissions on targetless cancel', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const agentLoop = agent.get(IAgentLoopService);
+    const metadata = agent.get(ISessionMetadata);
+    const bothEntered = deferred();
+    const release = deferred();
+    let enteredCount = 0;
+    const firstPrompt = 'Cancel this prompt.';
+    const secondPrompt = 'Keep this prompt.';
+    model.script(say('Here is the reply.'));
+    const update = vi.spyOn(metadata, 'applyPromptMetadata').mockImplementation(async () => {
+      enteredCount += 1;
+      if (enteredCount === 2) bothEntered.resolve();
+      await release.promise;
+      return false;
+    });
+    try {
+      const first = agentLoop.submit({ input: [{ type: 'text', text: firstPrompt }], promptId: 'first-prompt' });
+      const second = agentLoop.submit({ input: [{ type: 'text', text: secondPrompt }], promptId: 'second-prompt' });
+      await bothEntered.promise;
+
+      expect(agentLoop.cancel()).toBe(true);
+      release.resolve();
+      await Promise.all([first, second]);
+      await expect(agentLoop.waitPrompt('first-prompt', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      await expect(agentLoop.waitPrompt('second-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      expect(agentLoop.promptSnapshot('second-prompt')?.turnId).toBe(0);
+      expect(model.requests('main').map((request) => request.firstUserText)).toEqual([secondPrompt]);
+      await agent.expectResumeMatches();
+    } finally {
+      release.resolve();
+      update.mockRestore();
+    }
+  });
+
+  testWithProvider('stops only the active turn on targetless cancel and keeps queued prompts', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const agentLoop = agent.get(IAgentLoopService);
+    const activePrompt = 'Start the active turn.';
+    const queuedPrompt = 'Run the queued turn.';
+    model.script(held('active', say('Active reply.')), say('Queued reply.'));
+
+    try {
+      const active = submitTurn(agentLoop, activePrompt).turn;
+      await model.hold('active').reached();
+      await agentLoop.submit({ input: [{ type: 'text', text: queuedPrompt }], promptId: 'queued-prompt' });
+
+      expect(agentLoop.cancel()).toBe(true);
+      model.hold('active').release();
+
+      await expect(active.result).resolves.toMatchObject({ type: 'cancelled' });
+      await expect(agentLoop.waitPrompt('queued-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      expect(model.requests('main')).toHaveLength(2);
+      expect(model.requests('main')[1]?.userTextsSinceReply.at(-1)).toBe(queuedPrompt);
+      await agent.expectResumeMatches();
+    } finally {
+      model.hold('active').release();
+    }
+  });
+
+  testWithProvider('returns false for targetless cancel when idle without affecting later prompts', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const agentLoop = agent.get(IAgentLoopService);
+    expect(agentLoop.cancel()).toBe(false);
+    model.script(say('Here is the reply.'));
+    const turn = submitTurn(agentLoop, 'Keep this prompt.').turn;
+    await expect(turn.result).resolves.toMatchObject({ type: 'completed' });
+    expect(model.requests('main').map((request) => request.firstUserText)).toEqual(['Keep this prompt.']);
+  });
+
+  testWithProvider('cancels the turn carrying a materialized steer prompt by promptId', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const agentLoop = agent.get(IAgentLoopService);
+    model.script(held('first', say('The first step finished.')), held('steered', say('Never sent.')));
+
+    try {
+      submitTurn(agentLoop, 'Start the turn.');
+      await model.hold('first').reached();
+      await agentLoop.submit({ input: [{ type: 'text', text: 'Steer this in.' }], promptId: 'steer-prompt' });
+      await agentLoop.steer(['steer-prompt']);
+      model.hold('first').release();
+      await model.hold('steered').reached();
+      expect(model.requests('main')[1]?.texts('user')).toContain('Steer this in.');
+      expect(agentLoop.promptSnapshot('steer-prompt')?.state).toBe('running');
+
+      expect(agentLoop.cancel({ promptId: 'steer-prompt' })).toBe(true);
+
+      await expect(agentLoop.settled()).resolves.toMatchObject({ type: 'cancelled' });
+      await expect(agentLoop.waitPrompt('steer-prompt', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      expect(() => agentLoop.cancel({ promptId: 'steer-prompt' })).toThrow(expect.objectContaining({ code: 'prompt.not_found' }));
+      expect(() => agentLoop.cancel({ promptId: 'unknown-prompt' })).toThrow(expect.objectContaining({ code: 'prompt.not_found' }));
+      expect(model.requests('main')).toHaveLength(2);
+    } finally {
+      model.hold('first').release();
+      model.hold('steered').release();
+    }
+  });
+
   testWithProvider('rejects a prompt before admission when a client opts out of queueing', async ({ agent, model }) => {
     const agentLoop = agent.get(IAgentLoopService);
     const metadata = agent.get(ISessionMetadata);
@@ -1489,10 +1754,9 @@ describe('Agent loop', () => {
       input: [{ type: 'text', text: queued }],
       promptId: 'queued-prompt',
     })).resolves.toBeUndefined();
-    const queuedPrompt = agentLoop.promptHandle('queued-prompt');
-    expect(queuedPrompt).toBeDefined();
+    expect(agentLoop.promptSnapshot('queued-prompt')).toBeDefined();
     model.hold('first').release();
-    await expect(queuedPrompt?.completion).resolves.toMatchObject({ state: 'completed' });
+    await expect(agentLoop.waitPrompt('queued-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
     expect(model.requests('main')[1]?.texts('user')).toContain(queued);
     await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: queued });
   });
@@ -1563,10 +1827,7 @@ describe('Agent loop', () => {
       [emit] context.spliced                 { "time": "<time>", "agentId": "main", "start": 0, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "id": "<msg-1>", "origin": { "kind": "user" } } ] }
       [wire] context.append_message          { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "toolCalls": [], "id": "<msg-1>", "origin": { "kind": "user" } }, "time": "<time>" }
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 0, "step": 1, "stepId": "<uuid-1>" } }
-      [emit] turn.prompt                     { "time": "<time>", "agentId": "main", "input": [ { "type": "text", "text": "Look up moon" } ], "origin": { "kind": "user" }, "promptId": "<msg-1>", "turnId": 0, "trigger": "normal" }
-      [emit] turn.started                    { "time": "<time>", "agentId": "main", "turnId": 0, "promptId": "<msg-1>", "origin": { "kind": "user" }, "prompt": "Look up moon" }
       [emit] prompt.started                  { "time": "<time>", "agentId": "main", "promptId": "<msg-1>" }
-      [emit] turn.step.started               { "time": "<time>", "agentId": "main", "turnId": 0, "step": 1, "stepId": "<uuid-1>" }
       [wire] plugin.session_start            { "agentId": "main", "content": null, "time": "<time>" }
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "tools.settled", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "ExitPlanMode", "FetchURL", "GetGoal", "Glob", "Grep", "Read", "ReadMediaFile", "select_tools", "SetGoalBudget", "Skill", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "Write" ] } }
       [wire] tools.settled                   { "agentId": "main", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "ExitPlanMode", "FetchURL", "GetGoal", "Glob", "Grep", "Read", "ReadMediaFile", "select_tools", "SetGoalBudget", "Skill", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "Write" ], "time": "<time>" }
@@ -1578,11 +1839,8 @@ describe('Agent loop', () => {
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.response_header", "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "turnId": 0, "step": 1 } }
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.message_id", "messageId": "mock-1", "turnId": 0, "step": 1 } }
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "text", "text": "I will look it up." }, "block": 0, "turnId": 0, "step": 1 } }
-      [emit] assistant.delta                 { "time": "<time>", "agentId": "main", "turnId": 0, "delta": "I will look it up.", "block": 0 }
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "", "_streamIndex": 0 }, "turnId": 0, "step": 1 } }
-      [emit] tool.call.delta                 { "time": "<time>", "agentId": "main", "turnId": 0, "toolCallId": "call_lookup", "name": "Lookup", "argumentsPart": "" }
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "tool_call_part", "argumentsPart": "{\\"query\\":\\"moon\\"}", "index": 0 }, "turnId": 0, "step": 1 } }
-      [emit] tool.call.delta                 { "time": "<time>", "agentId": "main", "turnId": 0, "toolCallId": "call_lookup", "argumentsPart": "{\\"query\\":\\"moon\\"}" }
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.usage", "usage": { "inputOther": 4, "output": 16, "inputCacheRead": 0, "inputCacheCreation": 0, "raw": { "prompt_tokens": 4, "completion_tokens": 16, "total_tokens": 20, "cached_tokens": 0, "prompt_tokens_details": { "cached_tokens": 0 } } }, "turnId": 0, "step": 1 } }
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.tool_call_end", "index": 0, "toolCall": { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "{\\"query\\":\\"moon\\"}" }, "turnId": 0, "step": 1 } }
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.finish", "finish": { "finishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "turnId": 0, "step": 1 } }
@@ -1618,13 +1876,11 @@ describe('Agent loop', () => {
       [emit] tool.updated                        { "time": "<time>", "agentId": "main", "origin": "loop", "turnId": 0, "toolCallId": "call_lookup", "taskId": "<taskId>", "status": "success", "detached": false, "fields": {} }
       [emit] tool.result                         { "time": "<time>", "agentId": "main", "origin": "loop", "turnId": 0, "toolCallId": "call_lookup", "output": "lookup-result" }
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "tool.ended", "taskId": "<taskId>", "turnId": 0, "step": 1, "toolCallId": "call_lookup", "outcome": { "type": "succeeded", "message": { "role": "tool", "content": [ { "type": "text", "text": "lookup-result" } ], "toolCallId": "call_lookup", "attributes": { "source": "tool" } } }, "detached": false, "result": { "output": "lookup-result" } } }
-      [emit] turn.step.completed                 { "time": "<time>", "agentId": "main", "turnId": 0, "step": 1, "stepId": "<uuid-1>", "usage": { "inputOther": 4, "output": 16, "inputCacheRead": 0, "inputCacheCreation": 0 }, "finishReason": "tool_use", "providerFinishReason": "tool_calls", "rawFinishReason": "tool_calls" }
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 1, "source": "tool", "message": { "role": "tool", "content": [ { "type": "text", "text": "lookup-result" } ], "toolCallId": "call_lookup", "attributes": { "source": "tool" } } } }
       [emit] context.spliced                     { "time": "<time>", "agentId": "main", "start": 2, "deleteCount": 0, "messages": [ { "role": "tool", "content": [ { "type": "text", "text": "lookup-result" } ], "toolCallId": "call_lookup" } ] }
       [wire] context.append_loop_event           { "agentId": "main", "event": { "type": "tool.result", "parentUuid": "<uuid-3>", "toolCallId": "call_lookup", "result": { "output": "lookup-result" } }, "time": "<time>" }
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 1, "outcome": { "type": "continue" }, "timing": {}, "llmTiming": {} } }
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 0, "step": 2, "stepId": "<uuid-4>" } }
-      [emit] turn.step.started                   { "time": "<time>", "agentId": "main", "turnId": 0, "step": 2, "stepId": "<uuid-4>" }
       [wire] context.append_loop_event           { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-1>", "turnId": "0", "step": 1, "finishReason": "tool_use", "usage": { "inputOther": 4, "output": 16, "inputCacheRead": 0, "inputCacheCreation": 0 }, "messageId": "mock-1", "providerFinishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "time": "<time>" }
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "llm.started", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 3, "turnId": 0, "step": 2 } }
       [wire] context.append_loop_event           { "agentId": "main", "event": { "type": "step.begin", "uuid": "<uuid-4>", "turnId": "0", "step": 2 }, "time": "<time>" }
@@ -1632,14 +1888,12 @@ describe('Agent loop', () => {
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.response_header", "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "turnId": 0, "step": 2 } }
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.message_id", "messageId": "mock-2", "turnId": 0, "step": 2 } }
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "text", "text": "The lookup result is lookup-result." }, "block": 0, "turnId": 0, "step": 2 } }
-      [emit] assistant.delta                     { "time": "<time>", "agentId": "main", "turnId": 0, "delta": "The lookup result is lookup-result.", "block": 0 }
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.usage", "usage": { "inputOther": 25, "output": 12, "inputCacheRead": 0, "inputCacheCreation": 0, "raw": { "prompt_tokens": 25, "completion_tokens": 12, "total_tokens": 37, "cached_tokens": 0, "prompt_tokens_details": { "cached_tokens": 0 } } }, "turnId": 0, "step": 2 } }
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.finish", "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "turnId": 0, "step": 2 } }
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.timing", "turnId": 0, "step": 2 } }
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "llm.ended", "turnId": 0, "step": 2, "outcome": { "type": "done", "message": { "role": "assistant", "content": [ { "type": "text", "text": "The lookup result is lookup-result." } ], "toolCalls": [], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "usage": { "inputOther": 25, "output": 12, "inputCacheRead": 0, "inputCacheCreation": 0 }, "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-2" } }, "usage": { "inputOther": 25, "output": 12, "inputCacheRead": 0, "inputCacheCreation": 0 }, "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-2", "timing": {} } } }
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 2, "source": "llm", "message": { "role": "assistant", "content": [ { "type": "text", "text": "The lookup result is lookup-result." } ], "toolCalls": [], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "usage": { "inputOther": 25, "output": 12, "inputCacheRead": 0, "inputCacheCreation": 0 }, "headers": { "cache-control": "no-cache", "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-2" } } } }
       [emit] context.spliced                     { "time": "<time>", "agentId": "main", "start": 3, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "text", "text": "The lookup result is lookup-result." } ], "toolCalls": [], "providerMessageId": "mock-2", "usage": { "inputOther": 25, "output": 12, "inputCacheRead": 0, "inputCacheCreation": 0 } } ] }
-      [emit] turn.step.completed                 { "time": "<time>", "agentId": "main", "turnId": 0, "step": 2, "stepId": "<uuid-4>", "usage": { "inputOther": 25, "output": 12, "inputCacheRead": 0, "inputCacheCreation": 0 }, "finishReason": "end_turn", "providerFinishReason": "completed", "rawFinishReason": "stop" }
       [emit] agent.status.updated                { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": 29, "output": 28, "inputCacheRead": 0, "inputCacheCreation": 0 } }, "total": { "inputOther": 29, "output": 28, "inputCacheRead": 0, "inputCacheCreation": 0 }, "currentTurn": { "inputOther": 29, "output": 28, "inputCacheRead": 0, "inputCacheCreation": 0 } } }
       [emit] agent.status.updated                { "time": "<time>", "agentId": "main", "contextTokens": 37 }
       [wire] context.append_loop_event           { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-5>", "turnId": "0", "step": 2, "stepUuid": "<uuid-4>", "block": 0, "part": { "type": "text", "text": "The lookup result is lookup-result." }, "startedAt": "<time>" }, "time": "<time>" }
@@ -1648,8 +1902,7 @@ describe('Agent loop', () => {
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 2, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
       [wire] context.append_loop_event           { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-4>", "turnId": "0", "step": 2, "finishReason": "end_turn", "usage": { "inputOther": 25, "output": 12, "inputCacheRead": 0, "inputCacheCreation": 0 }, "messageId": "mock-2", "providerFinishReason": "completed", "rawFinishReason": "stop" }, "time": "<time>" }
       [wire] turn.ended                          { "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" }, { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 2, "role": "step" } ], "continuation": "none", "time": "<time>" }
-      [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "done" }, "continuation": "none", "stopReason": "completed" } }
-      [emit] turn.ended                          { "time": "<time>", "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" }, { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 2, "role": "step" } ], "continuation": "none" }
+      [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "done" }, "continuation": "none", "stopReason": "completed" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" }, { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 2, "role": "step" } ], "continuation": "none" } }
     `);
     expect(registryRequest).toHaveBeenCalledTimes(1);
     expect(ctx.lastLlmInput()).toMatchInlineSnapshot(`
@@ -1950,12 +2203,15 @@ describe('Agent loop', () => {
     expect(ctx.llmCalls).toHaveLength(3);
     expect(reasons).toEqual(['turn_start', 'turn_start', 'turn_start']);
     const startedSteps = ctx.allEvents
-      .filter((event) => event.type === '[rpc]' && event.event === 'turn.step.started')
-      .map((event) => (event.args as { step: number }).step);
+      .filter((event) => event.type === '[rpc]' && event.event === 'core.loop.event')
+      .map((event) => (event.args as unknown as CoreLoopEvent).event)
+      .filter((event) => event.type === 'step.started')
+      .map((event) => event.step);
     expect(startedSteps).toEqual([1, 1, 1]);
     const retryingSteps = ctx.allEvents
-      .filter((event) => event.type === '[rpc]' && event.event === 'turn.step.retrying')
-      .map((event) => (event.args as { step: number }).step);
+      .filter((event) => event.type === '[rpc]' && event.event === 'core.loop.event')
+      .map((event) => (event.args as unknown as CoreLoopEvent).event)
+      .filter((event) => event.type === 'llm.retry');
     expect(retryingSteps).toEqual([]);
     expect(ctx.contextData().history).toContainEqual(
       expect.objectContaining({
@@ -1978,6 +2234,11 @@ describe('Agent loop', () => {
       initialConfig: { providers: {}, loopControl: { maxAttemptsPerStep: 2 } },
     });
     try {
+      const projected: ProjectedTurnEvent[] = [];
+      subscribeLegacyTurnEvents(local.get(IEventBus), {
+        agentId: 'main',
+        onEvent: (event) => projected.push(event),
+      });
       local.mockNextProviderResponse(
         providerHttpError(429, 'first attempt rate limited', {
           requestId: 'req-first-429',
@@ -1995,26 +2256,24 @@ describe('Agent loop', () => {
       await local.rpc.prompt({ input: [{ type: 'text', text: 'Hello' }] });
       await local.untilTurnEnd();
 
-      const retries = local.allEvents.filter(
-        (event) => event.type === '[rpc]' && event.event === 'turn.step.retrying',
+      const retries = projected.filter(
+        (event): event is ProjectedOf<'turn.step.retrying'> => event.type === 'turn.step.retrying',
       );
       expect(retries).toHaveLength(1);
-      expect(retries[0]?.args).toMatchObject({
+      expect(retries[0]).toMatchObject({
         failedAttempt: 1,
         nextAttempt: 2,
         errorMessage: 'first attempt rate limited',
         statusCode: 429,
       });
-      const started = local.allEvents.filter(
-        (event) => event.type === '[rpc]' && event.event === 'turn.step.started',
+      const started = projected.filter(
+        (event): event is ProjectedOf<'turn.step.started'> => event.type === 'turn.step.started',
       );
-      expect(started.map((event) => (event.args as { step: number }).step)).toEqual([1, 1]);
-      expect((started[0]?.args as { stepId?: string }).stepId).toBe((started[1]?.args as { stepId?: string }).stepId);
-      expect(local.allEvents.indexOf(retries[0]!)).toBeLessThan(local.allEvents.indexOf(started[1]!));
-      const ended = local.allEvents.find(
-        (event) => event.type === '[rpc]' && event.event === 'turn.ended',
-      );
-      expect(ended?.args).toMatchObject({
+      expect(started.map((event) => event.step)).toEqual([1, 1]);
+      expect(started[0]?.stepId).toBe(started[1]?.stepId);
+      expect(projected.indexOf(retries[0]!)).toBeLessThan(projected.indexOf(started[1]!));
+      const ended = wireTurnEnds(local.allEvents)[0];
+      expect(ended).toMatchObject({
         reason: 'failed',
         error: {
           code: 'provider.api_error',
@@ -2027,8 +2286,8 @@ describe('Agent loop', () => {
           },
         },
       });
-      expect((ended?.args as TurnEnded).requestId).toBe('req-final-503');
-      expect((ended?.args as TurnEnded).error?.details).toEqual({
+      expect(ended?.requestId).toBe('req-final-503');
+      expect(ended?.error?.details).toEqual({
         statusCode: 503,
         requestId: 'req-final-503',
         traceId: 'trace-final-503',
@@ -2051,9 +2310,7 @@ describe('Agent loop', () => {
       await local.rpc.prompt({ input: [{ type: 'text', text: 'Hello' }] });
       await local.untilTurnEnd();
 
-      expect(local.allEvents.find(
-        (event) => event.type === '[rpc]' && event.event === 'turn.ended',
-      )?.args).toMatchObject({ reason: 'failed', requestId: 'req-status-429' });
+      expect(wireTurnEnds(local.allEvents)[0]).toMatchObject({ reason: 'failed', requestId: 'req-status-429' });
       expect(records).toContainEqual({
         event: 'api_error',
         properties: expect.objectContaining({
@@ -2174,10 +2431,8 @@ describe('Agent loop', () => {
     await completion;
 
     expect(ctx.llmCalls).toHaveLength(2);
-    const turnEnds = ctx.allEvents.filter(
-      (event) => event.type === '[rpc]' && event.event === 'turn.ended',
-    );
-    expect(turnEnds.map((event) => (event.args as TurnEnded).continuation)).toEqual([
+    const turnEnds = wireTurnEnds(ctx.allEvents);
+    expect(turnEnds.map((event) => event.continuation)).toEqual([
       'turn',
       'none',
     ]);
@@ -2194,23 +2449,25 @@ describe('Agent loop', () => {
 
     const eventOffset = ctx.allEvents.length;
     let followUpSubmitted = false;
-    const subscription = ctx.get(IEventBus).subscribe(TurnEnded, (event) => {
-      if (event.continuation === undefined || event.continuation === 'turn') return;
-      subscription.dispose();
-      loop.submit({
-        role: 'user',
-        content: [{ type: 'text', text: 'submitted from ended' }],
-      });
-      followUpSubmitted = true;
+    const subscription = onCoreTurnLifecycle(ctx.get(IEventBus), {
+      onEnded: (event) => {
+        if (event.continuation === undefined || event.continuation === 'turn') return;
+        subscription.dispose();
+        loop.submit({
+          role: 'user',
+          content: [{ type: 'text', text: 'submitted from ended' }],
+        });
+        followUpSubmitted = true;
+      },
     });
     ctx.mockNextResponse({ type: 'text', text: 'First macro answer.' });
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'start first macro' }] });
     ctx.mockNextResponse({ type: 'text', text: 'Second macro answer.' });
     await vi.waitFor(() => expect(followUpSubmitted).toBe(true));
     await loop.settled();
-    expect(ctx.allEvents.slice(eventOffset).filter(
-      (event) => event.type === '[rpc]' && event.event === 'turn.ended',
-    ).map((event) => (event.args as TurnEnded).continuation)).toEqual(['none', 'none']);
+    expect(
+      wireTurnEnds(ctx.allEvents.slice(eventOffset)).map((event) => event.continuation),
+    ).toEqual(['none', 'none']);
     subscription.dispose();
   });
 
@@ -2246,20 +2503,26 @@ describe('Agent loop', () => {
       truncated: false,
       stopReason: 'demo_reason',
     });
-    const turnEnded = ctx.allEvents.find(
-      (event) => event.type === '[rpc]' && event.event === 'turn.ended',
-    );
-    expect(turnEnded?.args).toMatchObject({ reason: 'completed', stopReason: 'demo_reason' });
+    const turnEnded = wireTurnEnds(ctx.allEvents)[0];
+    expect(turnEnded).toMatchObject({ reason: 'completed', stopReason: 'demo_reason' });
     const record = (await ctx.persistedWireRecords()).find((entry) => entry.type === 'turn.ended');
     expect(record).toMatchObject({ turnId: 0, reason: 'completed', stopReason: 'demo_reason' });
   });
 
   it('queues consecutive nextTurn requests in FIFO order without overlapping turns', async () => {
     const events: string[] = [];
-    const subscription = ctx.get(IEventBus).subscribe((event) => {
-      if (event instanceof TurnStarted || event instanceof TurnEnded) {
-        events.push(`${event.type}:${event.turnId}`);
-      }
+    const subscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
+      agentId: 'main',
+      fallbackMessage: () => lastUserMessage(loop.rawHistory()),
+      onEvent: (event) => {
+        if (event.type === 'turn.started' || event.type === 'turn.ended') {
+          events.push(`${event.type}:${event.turnId}`);
+        }
+      },
+    });
+    const startedSteps: Array<{ turnId: number; step: number }> = [];
+    onProjected(ctx, 'turn.step.started', (event) => {
+      startedSteps.push({ turnId: event.turnId, step: event.step });
     });
     ctx.mockNextResponse({ type: 'text', text: 'one' });
     ctx.mockNextResponse({ type: 'text', text: 'two' });
@@ -2273,9 +2536,6 @@ describe('Agent loop', () => {
     await loop.settled();
     subscription.dispose();
 
-    const startedSteps = ctx.allEvents
-      .filter((event) => event.type === '[rpc]' && event.event === 'turn.step.started')
-      .map((event) => event.args as { turnId: number; step: number });
     expect(startedSteps).toMatchObject([
       { turnId: 0, step: 1 },
       { turnId: 3, step: 1 },
@@ -2317,32 +2577,32 @@ describe('Agent loop', () => {
     const active = submitTurn(loop, 'active').turn;
     await activeStarted;
 
-    expect(loop.tryAcquireQuiescence()).toBeUndefined();
-    const snapshot = loop.tryAcquireHistorySnapshot();
+    expect(loop.loop.tryAcquireHold('quiescence')).toBeUndefined();
+    const snapshot = loop.loop.tryAcquireHold('history');
     expect(snapshot).toBeDefined();
-    expect(loop.tryAcquireHistorySnapshot()).toBeUndefined();
+    expect(loop.loop.tryAcquireHold('history')).toBeUndefined();
     expect(loop.snapshot().paused).toBe(false);
     expect(active.signal.aborted).toBe(false);
 
     ctx.mockNextResponse({ type: 'text', text: 'completed normally' });
     release();
     await expect(active.result).resolves.toMatchObject({ type: 'completed' });
-    expect(loop.tryAcquireQuiescence()).toBeUndefined();
+    expect(loop.loop.tryAcquireHold('quiescence')).toBeUndefined();
 
     snapshot?.dispose();
-    const quiescence = loop.tryAcquireQuiescence();
+    const quiescence = loop.loop.tryAcquireHold('quiescence');
     expect(quiescence).toBeDefined();
     quiescence?.dispose();
     hook.dispose();
   });
 
   it('holds new admissions until an idle quiescence lease is released', async () => {
-    const lease = loop.tryAcquireQuiescence();
+    const lease = loop.loop.tryAcquireHold('quiescence');
     expect(lease).toBeDefined();
-    expect(loop.tryAcquireQuiescence()).toBeUndefined();
+    expect(loop.loop.tryAcquireHold('quiescence')).toBeUndefined();
     const held = submitTurn(loop, 'held').turn;
     let started = false;
-    const subscription = ctx.get(IEventBus).subscribe(TurnStarted, () => {
+    const subscription = onProjected(ctx, 'turn.started', () => {
       started = true;
     });
 
@@ -2394,7 +2654,7 @@ describe('Agent loop', () => {
   });
 
   it('can abort an admission while quiescence holds it', async () => {
-    const lease = loop.tryAcquireQuiescence();
+    const lease = loop.loop.tryAcquireHold('quiescence');
     expect(lease).toBeDefined();
     const held = submitTurn(loop, 'held').turn;
     const resumed = submitTurn(loop, 'resumed').turn;
@@ -2535,7 +2795,7 @@ describe('Agent loop', () => {
 
   it('cancels a queued turn without starting or materializing its initial request', async () => {
     const started: number[] = [];
-    const subscription = ctx.get(IEventBus).subscribe(TurnStarted, (event) => {
+    const subscription = onProjected(ctx, 'turn.started', (event) => {
       started.push(event.turnId);
     });
     ctx.mockNextResponse({ type: 'text', text: 'one' });
@@ -2558,7 +2818,7 @@ describe('Agent loop', () => {
 
   it('carries the turn.started prompt for system-triggered turns', async () => {
     const prompts: Array<string | undefined> = [];
-    const subscription = ctx.get(IEventBus).subscribe(TurnStarted, (event) => {
+    const subscription = onProjected(ctx, 'turn.started', (event) => {
       prompts.push(event.prompt);
     });
     ctx.mockNextResponse({ type: 'text', text: 'continued' });
@@ -2579,7 +2839,7 @@ describe('Agent loop', () => {
 
   it('carries the turn.started prompt for subagent system triggers', async () => {
     const prompts: Array<string | undefined> = [];
-    const subscription = ctx.get(IEventBus).subscribe(TurnStarted, (event) => {
+    const subscription = onProjected(ctx, 'turn.started', (event) => {
       prompts.push(event.prompt);
     });
     ctx.mockNextResponse({ type: 'text', text: 'scanned' });
@@ -2596,8 +2856,8 @@ describe('Agent loop', () => {
   });
 
   it('carries kimi-file prompt attachments on turn.started, falling back to the URL file id', async () => {
-    const payloads: Array<TurnStarted['promptAttachments']> = [];
-    const subscription = ctx.get(IEventBus).subscribe(TurnStarted, (event) => {
+    const payloads: Array<TurnStartedPayload['promptAttachments']> = [];
+    const subscription = onProjected(ctx, 'turn.started', (event) => {
       payloads.push(event.promptAttachments);
     });
     ctx.mockNextResponse({ type: 'text', text: 'seen' });
@@ -2640,8 +2900,8 @@ describe('Agent loop', () => {
   });
 
   it('carries origin file attachments on turn.started promptAttachments', async () => {
-    const payloads: Array<TurnStarted['promptAttachments']> = [];
-    const subscription = ctx.get(IEventBus).subscribe(TurnStarted, (event) => {
+    const payloads: Array<TurnStartedPayload['promptAttachments']> = [];
+    const subscription = onProjected(ctx, 'turn.started', (event) => {
       payloads.push(event.promptAttachments);
     });
     ctx.mockNextResponse({ type: 'text', text: 'seen' });
@@ -2682,8 +2942,8 @@ describe('Agent loop', () => {
   });
 
   it('carries skill activation file attachments on turn.started promptAttachments', async () => {
-    const payloads: Array<TurnStarted['promptAttachments']> = [];
-    const subscription = ctx.get(IEventBus).subscribe(TurnStarted, (event) => {
+    const payloads: Array<TurnStartedPayload['promptAttachments']> = [];
+    const subscription = onProjected(ctx, 'turn.started', (event) => {
       payloads.push(event.promptAttachments);
     });
     ctx.mockNextResponse({ type: 'text', text: 'seen' });
@@ -2724,9 +2984,9 @@ describe('Agent loop', () => {
       },
     });
     await vi.waitFor(() => {
-      expect(loop.promptHandle('seed-1')).toBeDefined();
+      expect(loop.promptSnapshot('seed-1')).toBeDefined();
     });
-    await expect(loop.promptHandle('seed-1')!.completion).resolves.toMatchObject({
+    await expect(loop.waitPrompt('seed-1', 'settled')).resolves.toMatchObject({
       state: 'completed',
     });
     await loop.settled();
@@ -2972,17 +3232,13 @@ describe('turn telemetry', () => {
     const local = createTestAgent();
     try {
       local.get(IAgentLoopService).update({ activeToolNames: [] });
-      const ended: TurnEnded[] = [];
-      const subscription = local.get(IEventBus).subscribe((event) => {
-        if (event instanceof TurnEnded) ended.push(event);
-      });
+      const ended = collectProjected(local, 'turn.ended');
       local.mockNextProviderResponse({
         parts: [{ type: 'text', text: 'hi' }],
         requestId: 'trace-payload-completed',
       });
       await local.rpc.prompt({ input: [{ type: 'text', text: 'Hello' }] });
       await local.untilTurnEnd();
-      subscription.dispose();
 
       expect(ended).toHaveLength(1);
       expect(ended[0]!.requestId).toBe('trace-payload-completed');
@@ -3015,10 +3271,7 @@ describe('turn telemetry', () => {
     const local = createTestAgent();
     try {
       local.get(IAgentLoopService).update({ activeToolNames: [] });
-      const ended: TurnEnded[] = [];
-      const subscription = local.get(IEventBus).subscribe((event) => {
-        if (event instanceof TurnEnded) ended.push(event);
-      });
+      const ended = collectProjected(local, 'turn.ended');
       local.mockNextProviderResponse({
         parts: [{ type: 'text', text: 'blocked' }],
         finishReason: 'filtered',
@@ -3026,7 +3279,6 @@ describe('turn telemetry', () => {
       });
       await local.rpc.prompt({ input: [{ type: 'text', text: 'Hello' }] });
       await local.untilTurnEnd();
-      subscription.dispose();
 
       expect(ended).toHaveLength(1);
       expect(ended[0]!.reason).toBe('failed');
@@ -3062,10 +3314,7 @@ describe('turn telemetry', () => {
     });
     const local = createTestAgent({ generate });
     try {
-      const ended: TurnEnded[] = [];
-      const subscription = local.get(IEventBus).subscribe((event) => {
-        if (event instanceof TurnEnded) ended.push(event);
-      });
+      const ended = collectProjected(local, 'turn.ended');
       const prompt = local.rpc
         .prompt({ input: [{ type: 'text', text: 'Hello' }] })
         .catch(() => undefined);
@@ -3074,7 +3323,6 @@ describe('turn telemetry', () => {
       local.get(IAgentLoopService).cancel({ turnId: 0 }, new Error('stop'));
       await turnEnd;
       await prompt;
-      subscription.dispose();
 
       expect(ended).toHaveLength(1);
       expect(ended[0]!.reason).toBe('cancelled');
@@ -3088,14 +3336,10 @@ describe('turn telemetry', () => {
     const local = createTestAgent();
     try {
       local.get(IAgentLoopService).update({ activeToolNames: [] });
-      const ended: TurnEnded[] = [];
-      const subscription = local.get(IEventBus).subscribe((event) => {
-        if (event instanceof TurnEnded) ended.push(event);
-      });
+      const ended = collectProjected(local, 'turn.ended');
       local.mockNextProviderResponse({ parts: [{ type: 'text', text: 'hi' }] });
       await local.rpc.prompt({ input: [{ type: 'text', text: 'Hello' }] });
       await local.untilTurnEnd();
-      subscription.dispose();
 
       expect(ended).toHaveLength(1);
       expect(ended[0]!.requestId).toBeUndefined();
@@ -3112,10 +3356,7 @@ describe('turn telemetry', () => {
     const local = createTestAgent();
     try {
       local.get(IAgentLoopService).update({ activeToolNames: [] });
-      const ended: TurnEnded[] = [];
-      const subscription = local.get(IEventBus).subscribe((event) => {
-        if (event instanceof TurnEnded) ended.push(event);
-      });
+      const ended = collectProjected(local, 'turn.ended');
       local.mockNextProviderResponse({
         parts: [{ type: 'text', text: 'first' }],
         requestId: 'trace-turn-one',
@@ -3134,7 +3375,6 @@ describe('turn telemetry', () => {
       local.mockNextProviderResponse({ parts: [{ type: 'text', text: 'second' }] });
       await local.rpc.prompt({ input: [{ type: 'text', text: 'Again' }] });
       await local.untilTurnEnd();
-      subscription.dispose();
 
       expect(ended).toHaveLength(2);
       expect(ended[0]!.requestId).toBe('trace-turn-one');
@@ -3248,7 +3488,7 @@ describe('interruption reminder', () => {
   });
 
   function cancelOnFirstDelta(): IDisposable {
-    return ctx.get(IEventBus).subscribe(AssistantDelta, () => {
+    return onProjected(ctx, 'assistant.delta', () => {
       loop.cancel();
     });
   }
@@ -3316,10 +3556,8 @@ describe('interruption reminder', () => {
       target: 'active',
       reason: 'user_cancelled',
     });
-    const turnEnded = ctx.allEvents.find(
-      (entry) => entry.type === '[rpc]' && entry.event === 'turn.ended',
-    );
-    expect(turnEnded?.args).toMatchObject({
+    const turnEnded = committedTurnEnds(ctx.allEvents)[0];
+    expect(turnEnded).toMatchObject({
       reason: 'cancelled',
       interruptReason: 'user_cancelled',
     });
@@ -3337,7 +3575,7 @@ describe('interruption reminder', () => {
     ctx.mockNextProviderResponse({ step: held('rest', reply(say('partial answer'), say(' more')), 1) });
     const results: boolean[] = [];
     let cancelled = false;
-    const subscription = ctx.get(IEventBus).subscribe(AssistantDelta, () => {
+    const subscription = onProjected(ctx, 'assistant.delta', () => {
       if (cancelled) return;
       cancelled = true;
       results.push(loop.cancel(), loop.cancel());
@@ -3360,7 +3598,7 @@ describe('interruption reminder', () => {
 
   it('preserves the partial stream but appends no reminder on programmatic abort', async () => {
     ctx.mockNextProviderResponse({ step: held('rest', reply(say('partial answer'), say(' more')), 1) });
-    const subscription = ctx.get(IEventBus).subscribe(AssistantDelta, () => {
+    const subscription = onProjected(ctx, 'assistant.delta', () => {
       loop.cancel(undefined, new Error('stop'));
     });
     const turn = submitTurn(loop, 'Hello').turn;
@@ -3380,10 +3618,8 @@ describe('interruption reminder', () => {
       (entry) => entry.type === '[wire]' && entry.event === 'turn.cancel',
     );
     expect(cancelRecord?.args).toMatchObject({ target: 'active', reason: 'aborted' });
-    const turnEnded = ctx.allEvents.find(
-      (entry) => entry.type === '[rpc]' && entry.event === 'turn.ended',
-    );
-    expect(turnEnded?.args).toMatchObject({ reason: 'cancelled', interruptReason: 'aborted' });
+    const turnEnded = committedTurnEnds(ctx.allEvents)[0];
+    expect(turnEnded).toMatchObject({ reason: 'cancelled', interruptReason: 'aborted' });
   });
 
   it('does not stack a second reminder without an intervening message', async () => {
@@ -3395,10 +3631,13 @@ describe('interruption reminder', () => {
     expect(interruptionReminders()).toHaveLength(1);
 
     ctx.get(IEventBus).publish(
-      new TurnEnded({ agentId: 'main',
-        turnId: 99,
-        reason: 'cancelled',
-        interruptReason: 'user_cancelled',
+      new CoreLoopEvent({
+        agentId: 'main',
+        event: {
+          type: 'turn.ended',
+          turnId: 99,
+          outcome: { type: 'aborted', reason: userCancellationReason() },
+        },
       }),
     );
 
@@ -3525,7 +3764,7 @@ describe('interruption reminder', () => {
 
   it('drops unsigned thinking but keeps signed thinking on user cancel', async () => {
     ctx.mockNextProviderResponse({ step: held('rest', reply(think('pondering'), say('answer')), 1) });
-    const subscription = ctx.get(IEventBus).subscribe(ThinkingDelta, () => {
+    const subscription = onProjected(ctx, 'thinking.delta', () => {
       loop.cancel();
     });
     const turn = submitTurn(loop, 'Hello').turn;
@@ -3540,7 +3779,7 @@ describe('interruption reminder', () => {
     expect(interruptionReminders()).toHaveLength(1);
 
     ctx.mockNextProviderResponse({ step: held('end', reply(thinkSigned('seg', 'sig'), say('partial answer')), 2) });
-    const second = ctx.get(IEventBus).subscribe(AssistantDelta, () => {
+    const second = onProjected(ctx, 'assistant.delta', () => {
       loop.cancel();
     });
     const secondTurn = submitTurn(loop, 'Again').turn;
@@ -3726,10 +3965,8 @@ describe('step timing split propagation', () => {
 
       late.resolveSecond();
       await expect(second.result).resolves.toMatchObject({ type: 'completed' });
-      const completed = ctx.allEvents.findLast(
-        (event) => event.type === '[rpc]' && event.event === 'turn.step.completed',
-      );
-      expect(completed?.args).toMatchObject({ llmFirstTokenLatencyMs: expect.any(Number) });
+      const completed = wireStepEnds(ctx.allEvents).at(-1);
+      expect(completed).toMatchObject({ llmFirstTokenLatencyMs: expect.any(Number) });
     } finally {
       late.resolveFirst();
       late.resolveSecond();
@@ -3750,7 +3987,12 @@ describe('aborted step tool execution', () => {
       const goals = ctx.get(IAgentGoalService);
       await goals.createGoal({ objective: 'finish the task' });
       await goals.setBudgetLimits({ budgetLimits: { tokenBudget: 60 } });
-      ctx.get(IEventBus).publish(new TurnStarted({ agentId: 'main', turnId: 1, origin: { kind: 'user' } }));
+      ctx.get(IEventBus).publish(
+        new CoreLoopEvent({
+          agentId: 'main',
+          event: { type: 'step.started', turnId: 1, step: 1, stepId: 'synthetic-step-1' },
+        }),
+      );
 
       const loopService = ctx.get(IAgentLoopService);
       const { turn } = submitTurn(loopService, 'work');
@@ -3788,11 +4030,9 @@ describe('aborted step tool execution', () => {
       permissionModeServices('yolo'),
     );
     let interrupted: { readonly reason: string; readonly message?: string } | undefined;
-    const subscription = ctx
-      .get(IEventBus)
-      .subscribe(TurnStepInterrupted, (event) => {
-        interrupted = event;
-      });
+    const subscription = onProjected(ctx, 'turn.step.interrupted', (event) => {
+      interrupted = event;
+    });
 
     try {
       const slowToolStarted = registerAbortableWorkTool(ctx);
@@ -3854,6 +4094,10 @@ describe('request metadata session_mode', () => {
       const plan = await subagents.planSpawn({ callerAgentId: 'main' });
       const spawned = await subagents.spawn({ callerAgentId: 'main', plan, prompt: 'do child work' });
       model.lane('subagent').script(say('child reply'));
+      model.expectCacheBreak(
+        'the test harness keeps the wire records of every agent in one log, so the subagent restores the main conversation and sends it under its own system prompt',
+        { at: 'header' },
+      );
       const childHandle = agent.get(IAgentLifecycleService).handleOf(spawned.agentId)!;
       const run = await subagents.run(
         agentContextOf(childHandle),
@@ -4019,3 +4263,296 @@ function deferred(): { readonly promise: Promise<void>; readonly resolve: () => 
   });
   return { promise, resolve };
 }
+
+describe('legacy turn event projector integration', () => {
+  function collectAllProjected(ctx: TestAgentContext): ProjectedTurnEvent[] {
+    const agentLoop = ctx.get(IAgentLoopService);
+    const events: ProjectedTurnEvent[] = [];
+    subscribeLegacyTurnEvents(ctx.get(IEventBus), {
+      agentId: 'main',
+      fallbackMessage: () => lastUserMessage(agentLoop.rawHistory()),
+      isTurnEnding: () => agentLoop.snapshot().turn?.ending === true,
+      snapshot: () => agentLoop.snapshot(),
+      onEvent: (event) => events.push(event),
+    });
+    return events;
+  }
+
+  testWithProvider(
+    'projects turn.prompt before turn.started and turn.step.started with raw parts across normal, promptOnly, notify, and continue turns',
+    async ({ agent, model }) => {
+      await agent.restorePersisted();
+      const agentLoop = agent.get(IAgentLoopService);
+      const hookPart = {
+        type: 'text' as const,
+        text: '<hook_result hook_event="UserPromptSubmit">hook-context</hook_result>',
+        meta: { contentType: 'text/xml', source: 'user prompt submit hook' },
+      };
+      const gate = agentLoop.hooks.onBeforeSubmitPrompt.register('test-hook-part', async (hookCtx, next) => {
+        hookCtx.hookParts.push(hookPart);
+        await next();
+      });
+      const events = collectAllProjected(agent);
+      const imagePart = {
+        type: 'image_url' as const,
+        imageUrl: {
+          url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        },
+      };
+      model.script(
+        held('turn0', say('first done')),
+        say('notify done'),
+        say('continued done'),
+      );
+      try {
+        const launched = await agentLoop.submit({
+          input: [{ type: 'text', text: 'describe image' }, imagePart],
+          promptId: 'p-normal',
+        });
+        expect(launched?.turn_id).toBe(0);
+        await model.hold('turn0').reached();
+        expect(events.slice(0, 3).map((event) => event.type)).toEqual([
+          'turn.prompt',
+          'turn.started',
+          'turn.step.started',
+        ]);
+        expect(events[0]).toEqual({
+          type: 'turn.prompt',
+          time: expect.any(Number),
+          agentId: 'main',
+          turnId: 0,
+          promptId: 'p-normal',
+          origin: { kind: 'user' },
+          input: [hookPart, { type: 'text', text: 'describe image' }, imagePart],
+          trigger: 'normal',
+        });
+        expect(events[1]).toMatchObject({
+          type: 'turn.started',
+          turnId: 0,
+          promptId: 'p-normal',
+          prompt: 'describe image',
+        });
+
+        await agentLoop.submit({ input: [{ type: 'text', text: 'queued one' }], promptId: 'p-queued-1' });
+        await agentLoop.submit({ input: [{ type: 'text', text: 'queued two' }], promptId: 'p-queued-2' });
+        agentLoop.notify({
+          role: 'user',
+          content: [{ type: 'text', text: 'steered note' }],
+          attributes: { promptId: 'p-notify', origin: { kind: 'user' } },
+        });
+        model.hold('turn0').release();
+        await agentLoop.settled();
+
+        agentLoop.continueTurn();
+        await agentLoop.settled();
+      } finally {
+        gate.dispose();
+      }
+
+      const prompts = events.filter(
+        (event): event is ProjectedOf<'turn.prompt'> => event.type === 'turn.prompt',
+      );
+      expect(prompts.map((event) => [event.turnId, event.trigger, event.promptId, event.input])).toEqual([
+        [0, 'normal', 'p-normal', [hookPart, { type: 'text', text: 'describe image' }, imagePart]],
+        [1, 'normal', 'p-queued-1', [hookPart, { type: 'text', text: 'queued one' }]],
+        [2, 'normal', 'p-queued-2', [hookPart, { type: 'text', text: 'queued two' }]],
+        [3, 'notify', 'p-notify', [{ type: 'text', text: 'steered note' }]],
+        [4, 'continue', undefined, []],
+      ]);
+      expect(
+        events
+          .filter((event): event is ProjectedOf<'turn.started'> => event.type === 'turn.started')
+          .map((event) => [event.turnId, event.prompt]),
+      ).toEqual([
+        [0, 'describe image'],
+        [1, 'queued one'],
+        [2, 'queued two'],
+        [3, 'steered note'],
+        [4, 'steered note'],
+      ]);
+      expect(
+        events
+          .filter((event): event is ProjectedOf<'turn.step.started'> => event.type === 'turn.step.started')
+          .map((event) => [event.turnId, event.step]),
+      ).toEqual([
+        [0, 1],
+        [3, 1],
+        [4, 1],
+      ]);
+      for (const prompt of prompts) {
+        const index = events.indexOf(prompt);
+        expect(events[index + 1]).toMatchObject({ type: 'turn.started', turnId: prompt.turnId });
+        if (prompt.turnId === 1 || prompt.turnId === 2) continue;
+        expect(events[index + 2]).toMatchObject({ type: 'turn.step.started', turnId: prompt.turnId, step: 1 });
+      }
+    },
+  );
+
+  testWithProvider('emits exactly one turn.prompt per turn across step retries', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const events = collectAllProjected(agent);
+    model.script(
+      streamError(say('partial'), { status: 429, message: 'rate limited', retryAfterMs: 1 }),
+      say('recovered'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'retry turn' }], promptId: 'p-retry' });
+    await agent.untilTurnEnd();
+
+    expect(events.slice(0, 3).map((event) => event.type)).toEqual([
+      'turn.prompt',
+      'turn.started',
+      'turn.step.started',
+    ]);
+    expect(events.filter((event) => event.type === 'turn.prompt')).toHaveLength(1);
+    expect(events.filter((event) => event.type === 'turn.started')).toHaveLength(1);
+    const steps = events.filter(
+      (event): event is ProjectedOf<'turn.step.started'> => event.type === 'turn.step.started',
+    );
+    expect(steps).toHaveLength(2);
+    expect(steps[0]?.stepId).toBe(steps[1]?.stepId);
+  });
+
+  testWithProvider(
+    'streams subsequent deltas and step boundaries to a client subscribing mid-turn without a spurious turn.started',
+    async ({ agent, model }) => {
+      await agent.restorePersisted();
+      const agentLoop = agent.get(IAgentLoopService);
+      model.script(
+        held(
+          'step1',
+          reply(
+            think(['mid-think-1 ', 'mid-think-2']),
+            call(
+              'TodoList',
+              { todos: [{ title: 'mid-turn check', status: 'in_progress' }] },
+              { id: 'call_mid_todo', argumentChunks: 2 },
+            ),
+          ),
+        ),
+        say('second step reply'),
+      );
+      const launched = await agentLoop.submit({
+        input: [{ type: 'text', text: 'start turn' }],
+        promptId: 'p-mid',
+      });
+      expect(launched?.turn_id).toBe(0);
+      await model.hold('step1').reached();
+
+      const lateEvents = collectAllProjected(agent);
+      expect(lateEvents).toEqual([]);
+      model.hold('step1').release();
+      await agentLoop.settled();
+
+      expect(lateEvents.some((event) => event.type === 'turn.prompt' || event.type === 'turn.started')).toBe(false);
+      expect(
+        lateEvents.filter((event) => event.type === 'thinking.delta').map((event) => event.delta),
+      ).toEqual(['mid-think-1 ', 'mid-think-2']);
+      const toolDeltas = lateEvents.filter((event) => event.type === 'tool.call.delta');
+      expect(toolDeltas.length).toBeGreaterThanOrEqual(2);
+      expect(toolDeltas.every((event) => event.toolCallId === 'call_mid_todo')).toBe(true);
+      expect(
+        lateEvents
+          .filter((event): event is ProjectedOf<'turn.step.started'> => event.type === 'turn.step.started')
+          .map((event) => [event.turnId, event.step]),
+      ).toEqual([[0, 2]]);
+      expect(
+        lateEvents.filter((event) => event.type === 'assistant.delta').map((event) => event.delta).join(''),
+      ).toBe('second step reply');
+      expect(
+        lateEvents.filter((event) => event.type === 'turn.ended').map((event) => [event.turnId, event.reason]),
+      ).toEqual([[0, 'completed']]);
+    },
+  );
+
+  testWithProvider(
+    'reuses the active stepId for a client subscribing during retry backoff without a spurious turn.started',
+    async ({ agent, model }) => {
+      await agent.restorePersisted();
+      const agentLoop = agent.get(IAgentLoopService);
+      model.script(
+        httpError(429, { message: 'slow down', retryAfterMs: 500 }),
+        say('after retry'),
+      );
+      const launched = await agentLoop.submit({
+        input: [{ type: 'text', text: 'retry turn' }],
+        promptId: 'p-mid-retry',
+      });
+      expect(launched?.turn_id).toBe(0);
+      await vi.waitFor(() => expect(agentLoop.snapshot().turn?.phase).toBe('retrying'), {
+        timeout: 2_000,
+        interval: 5,
+      });
+      const seededStepId = agentLoop.snapshot().turn?.stepId;
+
+      const lateEvents = collectAllProjected(agent);
+      expect(lateEvents).toEqual([]);
+      await agentLoop.settled();
+
+      expect(seededStepId).toEqual(expect.any(String));
+      expect(lateEvents.map((event) => event.type)).toEqual([
+        'turn.step.started',
+        'assistant.delta',
+        'turn.step.completed',
+        'turn.ended',
+      ]);
+      expect(lateEvents[0]).toMatchObject({
+        type: 'turn.step.started',
+        turnId: 0,
+        step: 1,
+        stepId: seededStepId,
+      });
+      expect(lateEvents[1]).toMatchObject({ type: 'assistant.delta', delta: 'after retry' });
+      expect(lateEvents[3]).toMatchObject({ type: 'turn.ended', turnId: 0, reason: 'completed' });
+    },
+  );
+
+  testWithProvider(
+    'preserves accumulated step usage and timing for a client subscribing while a tool call is in flight',
+    async ({ agent, model }) => {
+      await agent.restorePersisted();
+      const agentLoop = agent.get(IAgentLoopService);
+      const toolBatchEntered = deferred();
+      const releaseToolBatch = deferred();
+      const hold = agentLoop.registerToolBatchStarting(async () => {
+        toolBatchEntered.resolve();
+        await releaseToolBatch.promise;
+      });
+      model.script(
+        withUsage(
+          { input: 120, output: 34, cacheRead: 56 },
+          call('TodoList', { todos: [{ title: 'mid-turn tool', status: 'in_progress' }] }, { id: 'call_mid_tool' }),
+        ),
+        say('final reply'),
+      );
+      try {
+        const launched = await agentLoop.submit({
+          input: [{ type: 'text', text: 'start turn' }],
+          promptId: 'p-mid-tool',
+        });
+        expect(launched?.turn_id).toBe(0);
+        await toolBatchEntered.promise;
+        expect(agentLoop.snapshot().turn?.phase).toBe('tool_call');
+
+        const lateEvents = collectAllProjected(agent);
+        releaseToolBatch.resolve();
+        await agentLoop.settled();
+
+        const completed = lateEvents.filter((event) => event.type === 'turn.step.completed');
+        expect(completed).toHaveLength(2);
+        expect(completed[0]).toMatchObject({
+          turnId: 0,
+          step: 1,
+          finishReason: 'tool_use',
+          usage: { inputOther: 120, output: 34, inputCacheRead: 56, inputCacheCreation: 0 },
+          providerFinishReason: 'tool_calls',
+          rawFinishReason: 'tool_calls',
+          llmStreamDurationMs: expect.any(Number),
+        });
+        expect(completed[1]).toMatchObject({ turnId: 0, step: 2, finishReason: 'end_turn' });
+      } finally {
+        releaseToolBatch.resolve();
+        hold.dispose();
+      }
+    },
+  );
+});
