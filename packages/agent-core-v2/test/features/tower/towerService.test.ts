@@ -31,9 +31,7 @@ import type {
   ResolvedToolExecutionHookContext,
 } from '#/agent/toolExecutor/toolHooks';
 import { STATE_FILE, TowerStore, type TowerState } from '#/features/tower/protocol/index';
-import { TowerSendTool } from '#/features/tower/tools/send/sendTool';
-import { TowerReviewTool } from '#/features/tower/tools/review/reviewTool';
-import { TowerCompleteTool } from '#/features/tower/tools/complete/completeTool';
+import { TowerCompleteOp, TowerReviewOp, TowerSendOp } from '#/features/tower/sandbox/ops/messaging';
 import {
   IAgentTowerService,
   TOWER_FLAG_ID,
@@ -41,7 +39,12 @@ import {
   type TowerEnterFailure,
 } from '#/features/tower/tower';
 import { _setTowerFeatureAssembledForTests, TOWER_TOOL_CONTRIBUTIONS } from '#/features/tower/towerFeature';
-import { AgentTowerService, TOWER_INBOX_WAKE_VARIANT, TOWER_MODE_TOOLS } from '#/features/tower/towerService';
+import {
+  AgentTowerService,
+  TOWER_AUTO_WAKE_LIMIT,
+  TOWER_INBOX_WAKE_VARIANT,
+  TOWER_MODE_TOOLS,
+} from '#/features/tower/towerService';
 import { towerKey, TowerInboxSent, type TowerInboxSentPayload } from '#/features/tower/towerOps';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
@@ -1116,7 +1119,7 @@ describe('AgentTowerService', () => {
         isError: true,
       },
     });
-    expect(decision?.veto?.output).toContain('TowerSpawn');
+    expect(decision?.veto?.output).toContain('tower.spawn');
     expect(decision?.veto?.output).toContain('mutually exclusive');
     expect(decision?.veto?.output).toContain('exit tower mode first');
     expect(permissionGateRan).toBe(false);
@@ -1223,7 +1226,7 @@ describe('AgentTowerService', () => {
     expect(tower.isActive).toBe(true);
     towerFlagOn = false;
 
-    const decision = await fire(hookContext([toolCall('TowerTeardown', 'call_td')]));
+    const decision = await fire(hookContext([toolCall('TowerExec', 'call_td')]));
 
     expect(decision).toEqual({
       veto: {
@@ -1579,7 +1582,6 @@ describe('AgentTowerService', () => {
       await tower.enter();
 
       expect(tower.isActive).toBe(true);
-      expect(registeredTowerToolNames(ix)).toEqual([...SORTED_TOWER_MODE_TOOLS]);
       expect(ownerExit).toHaveBeenCalledTimes(1);
     } finally {
       await rm(repo, { recursive: true, force: true });
@@ -1652,7 +1654,6 @@ describe('AgentTowerService', () => {
       await tower.enter();
 
       expect(tower.isActive).toBe(true);
-      expect(registeredTowerToolNames(ix)).toEqual([...SORTED_TOWER_MODE_TOOLS]);
     } finally {
       await rm(repo, { recursive: true, force: true });
     }
@@ -1834,30 +1835,21 @@ describe('AgentTowerService', () => {
     expect(tower.isActive).toBe(false);
   });
 
-  it('enter registers the tower tool set as deferred on the main agent; exit unregisters it', async () => {
+  it('enter and exit flip only tower state and never register or unregister tools', async () => {
     const tower = ix.get(IAgentTowerService);
     const registry = ix.get(IAgentToolRegistryService);
+    const registerSpy = vi.spyOn(registry, 'register');
+    const unregisterSpy = vi.spyOn(registry, 'unregister');
 
-    await tower.enter();
-    expect(registry.list().map((tool) => tool.name)).toEqual([...SORTED_TOWER_MODE_TOOLS]);
-    expect(registry.list().every((tool) => tool.source === 'builtin' && tool.disclosure === 'deferred')).toBe(true);
-
+    await expect(tower.enter()).resolves.toEqual({ entered: true });
+    expect(tower.isActive).toBe(true);
     await tower.exit();
-    expect(registry.list()).toEqual([]);
+    expect(tower.isActive).toBe(false);
+    await expect(tower.enter()).resolves.toEqual({ entered: true });
+    expect(tower.isActive).toBe(true);
 
-    await tower.enter();
-    expect(registry.list().map((tool) => tool.name)).toEqual([...SORTED_TOWER_MODE_TOOLS]);
-  });
-
-  it('repeated enter keeps exactly one deferred registration per tower tool', async () => {
-    const tower = ix.get(IAgentTowerService);
-    const registry = ix.get(IAgentToolRegistryService);
-
-    await tower.enter();
-    await tower.enter();
-
-    expect(registry.list().map((tool) => tool.name)).toEqual([...SORTED_TOWER_MODE_TOOLS]);
-    expect(registry.list().every((tool) => tool.disclosure === 'deferred')).toBe(true);
+    expect(registerSpy).not.toHaveBeenCalled();
+    expect(unregisterSpy).not.toHaveBeenCalled();
   });
 
   it('enter reports not-main-agent and is inert on a non-main agent', async () => {
@@ -1939,7 +1931,6 @@ describe('AgentTowerService', () => {
       records,
     );
 
-    expect(registeredTowerToolNames(ix2)).toEqual([...SORTED_TOWER_MODE_TOOLS]);
     expect(events).toContainEqual({ type: 'agent.status.updated', towerMode: true });
   });
 
@@ -1957,14 +1948,12 @@ describe('AgentTowerService', () => {
     expect(tower.isActive).toBe(false);
   });
 
-  it('keeps the tower tool registrations across profile status updates', async () => {
+  it('keeps tower mode active across profile status updates', async () => {
     const tower = ix.get(IAgentTowerService);
     await tower.enter();
-    expect(registeredTowerToolNames(ix)).toEqual([...SORTED_TOWER_MODE_TOOLS]);
 
     publishAsMain(ix, new AgentStatusUpdated({ agentId: 'main' }));
 
-    expect(registeredTowerToolNames(ix)).toEqual([...SORTED_TOWER_MODE_TOOLS]);
     expect(tower.isActive).toBe(true);
   });
 
@@ -2275,8 +2264,7 @@ describe('AgentTowerService', () => {
       );
 
       expect(restored.isActive).toBe(true);
-      expect(registeredTowerToolNames(ix2)).toEqual([...SORTED_TOWER_MODE_TOOLS]);
-      expect(events).not.toContainEqual({ type: 'agent.status.updated', towerMode: false });
+        expect(events).not.toContainEqual({ type: 'agent.status.updated', towerMode: false });
       const state = await new TowerStore(repo).load();
       expect(state.sessionId).toBe('session-fork');
       expect(state.roster.agents).toEqual([]);
@@ -2601,7 +2589,6 @@ describe('AgentTowerService', () => {
     );
 
     expect(restored.isActive).toBe(true);
-    expect(registeredTowerToolNames(ix2)).toEqual([...SORTED_TOWER_MODE_TOOLS]);
     expect(events).not.toContainEqual({ type: 'agent.status.updated', towerMode: false });
   });
 
@@ -2714,8 +2701,8 @@ describe('AgentTowerService', () => {
       expect(output).toContain(`tower workers may only write inside their own worktree (${worktree})`);
       expect(output).toContain(`${repo}/src/gemm.cpp`);
       expect(output).toContain(`${repo}/.tower/worktrees/wt-2/x.ts`);
-      expect(output).toContain('TowerFinding');
-      expect(output).toContain('TowerSend');
+      expect(output).toContain('tower.finding');
+      expect(output).toContain('tower.send');
       expect(permissionGateRan).toBe(false);
       expect(formatDenyMessage).toHaveBeenCalledTimes(1);
     });
@@ -2796,7 +2783,7 @@ describe('AgentTowerService', () => {
     });
   });
 
-  describe('TowerSendTool inbox wake signal', () => {
+  describe('TowerSendOp inbox wake signal', () => {
     let repo: string;
     let bus: EventBusService;
     let sent: { from: string; to: string; subject: string }[];
@@ -2845,7 +2832,7 @@ describe('AgentTowerService', () => {
       agentId: string,
       input: { to: string; subject: string; body: string },
     ): Promise<void> {
-      const tool = new TowerSendTool(
+      const tool = new TowerSendOp(
         { cwd: repo } as unknown as ISessionContext,
         makeAgentScopeContext({ agentId, agentScope: testWireScope('wire', 'tower-test'), generation: 0 }),
         bus,
@@ -2924,7 +2911,7 @@ describe('AgentTowerService', () => {
           submissions.push(JSON.stringify(entry));
         },
       };
-      const tool = new TowerReviewTool(
+      const tool = new TowerReviewOp(
         { cwd: repo } as unknown as ISessionContext,
         makeAgentScopeContext({ agentId: 'agent-r1', agentScope: testWireScope('wire', 'tower-test'), generation: 0 }),
         bus,
@@ -2985,7 +2972,7 @@ describe('AgentTowerService', () => {
           lockStates.push(existsSync(join(repo, `${STATE_FILE}.lock`)));
         }),
       );
-      const tool = new TowerCompleteTool(
+      const tool = new TowerCompleteOp(
         { cwd: repo } as unknown as ISessionContext,
         makeAgentScopeContext({ agentId: 'agent-w1', agentScope: testWireScope('wire', 'tower-test'), generation: 0 }),
         bus,
@@ -3016,7 +3003,7 @@ describe('AgentTowerService', () => {
       await execFileAsync('git', ['add', 'src/engine/engine.ts'], { cwd: repo });
       await execFileAsync('git', ['commit', '-m', 'engine work'], { cwd: repo });
       await execFileAsync('git', ['checkout', 'main'], { cwd: repo });
-      const tool = new TowerCompleteTool(
+      const tool = new TowerCompleteOp(
         { cwd: repo } as unknown as ISessionContext,
         makeAgentScopeContext({ agentId: 'agent-w1', agentScope: testWireScope('wire', 'tower-test'), generation: 0 }),
         bus,
@@ -3116,7 +3103,261 @@ describe('AgentTowerService', () => {
       expect(text).toContain('1 new tower inbox message');
       expect(text).toContain('w1');
       expect(text).toContain('need wider scope');
-      expect(text).toContain('TowerInbox');
+      expect(text).toContain('tower.inbox.list()');
+    });
+
+    it('pauses automatic wakes after consecutive wake turns without user input and resumes on a user prompt', async () => {
+      const tower = ix.get(IAgentTowerService);
+      await tower.enter();
+
+      const wakeOrigin = { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as const;
+      for (let index = 0; index < TOWER_AUTO_WAKE_LIMIT; index += 1) {
+        const turn = loop.startTurn();
+        publishAsMain(
+          ix,
+          new CoreLoopEvent({
+            agentId: 'main',
+            event: {
+              type: 'turn.started',
+              turnId: turn.id,
+              trigger: 'notify',
+              message: {
+                role: 'user',
+                content: [{ type: 'text', text: 'wake' }],
+                attributes: { origin: wakeOrigin },
+              },
+            },
+          }),
+        );
+        publishAsMain(
+          ix,
+          new CoreLoopEvent({
+            agentId: 'main',
+            event: { type: 'step.started', turnId: turn.id, step: 1, stepId: `step-${String(turn.id)}` },
+          }),
+        );
+        publishAsMain(
+          ix,
+          new CoreLoopEvent({
+            agentId: 'main',
+            event: { type: 'turn.ended', turnId: turn.id, outcome: { type: 'done' } },
+          }),
+        );
+      }
+      expect(tower.autoWakeState()).toEqual({
+        consecutive: TOWER_AUTO_WAKE_LIMIT,
+        limit: TOWER_AUTO_WAKE_LIMIT,
+        paused: false,
+      });
+
+      publishInbox({ from: 'w1', to: 'tower', subject: 'held while paused', messageId: 'msg-paused' });
+      await vi.waitFor(() => {
+        expect(tower.autoWakeState().paused).toBe(true);
+      });
+      await Promise.resolve();
+      expect(loop.queue.hasPendingRequests()).toBe(false);
+
+      publishAsMain(ix, new PromptSubmitted({
+        agentId: 'main',
+        promptId: 'cron-hold',
+        userMessageId: 'cron-hold',
+        status: 'queued',
+        content: [{ type: 'text', text: 'cron' }],
+        origin: { kind: 'injection', variant: 'cron' },
+        createdAt: new Date().toISOString(),
+      }));
+      expect(tower.autoWakeState().paused).toBe(true);
+
+      publishAsMain(ix, new PromptSubmitted({
+        agentId: 'main',
+        promptId: 'user-resume',
+        userMessageId: 'user-resume',
+        status: 'queued',
+        content: [{ type: 'text', text: 'continue' }],
+        origin: { kind: 'user' },
+        createdAt: new Date().toISOString(),
+      }));
+      await flushWake();
+      const messages = drainWakeMessages();
+      expect(messages).toHaveLength(1);
+      expect(wakeText(messages[0]!)).toContain('msg-paused');
+      expect(tower.autoWakeState().paused).toBe(false);
+    });
+
+    it('reconciles only quiescent missing-event gaps after two idle scans, never running agents', async () => {
+      const repo = await mkdtemp(join(tmpdir(), 'tower-reconcile-'));
+      try {
+        await initGitRepo(repo);
+        await writeFile(join(repo, 'README.md'), '# fixture\n');
+        await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+        await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+        const store = new TowerStore(repo);
+        await store.init('session-main');
+        const [mLong, mIdle, mPaused, mReview, mReviewed] = await store.plan([
+          { title: 'long training', scope: ['src/long/**'] },
+          { title: 'missing complete', scope: ['src/idle/**'] },
+          { title: 'paused work', scope: ['src/paused/**'] },
+          { title: 'missing review', scope: ['src/review/**'] },
+          { title: 'has review', scope: ['src/reviewed/**'] },
+        ]);
+        for (const [mission, owner] of [
+          [mLong!, 'w-long'],
+          [mIdle!, 'w-idle'],
+          [mPaused!, 'w-paused'],
+        ] as const) {
+          await store.registerAgent({
+            name: owner,
+            kind: 'worker',
+            agentId: `agent-${owner}`,
+            sessionId: 'session-main',
+            missionId: mission.id,
+            branch: mission.branch,
+            worktree: mission.worktree,
+            spawnedAt: new Date().toISOString(),
+          });
+          await store.updateMission('tower', mission.id, { status: 'active', owner }, { silent: true });
+        }
+        await store.updateMission('tower', mPaused!.id, { status: 'paused' }, { silent: true });
+        for (const mission of [mReview!, mReviewed!]) {
+          await store.addWorktree(mission.worktree, mission.branch, 'main');
+          const wt = store.abs(join('.tower/worktrees', mission.worktree));
+          await writeFile(join(wt, `${mission.id}.txt`), 'work\n');
+          await execFileAsync('git', ['add', `${mission.id}.txt`], { cwd: wt });
+          await execFileAsync('git', ['commit', '-m', `work ${mission.id}`], { cwd: wt });
+          await store.updateMission('tower', mission.id, { status: 'completed' }, { silent: true });
+        }
+        for (const [mission, reviewer, spawnedAt] of [
+          [mReview!, 'r-old', new Date(Date.now() - 120_000).toISOString()],
+          [mReview!, 'r-idle', new Date(Date.now() + 120_000).toISOString()],
+          [mReviewed!, 'r-ok', new Date(Date.now() - 120_000).toISOString()],
+        ] as const) {
+          await store.registerAgent({
+            name: reviewer,
+            kind: 'reviewer',
+            agentId: `agent-${reviewer}`,
+            sessionId: 'session-main',
+            reviewTarget: mission.branch,
+            reviewMissionId: mission.id,
+            spawnedAt,
+          });
+        }
+        await store.submitReview('r-old', {
+          target: mReview!.branch,
+          status: 'p1-1items',
+          merge: 'hold',
+          findings: 'fix x',
+          decision: 'needs rework',
+        });
+        await store.updateMission('tower', mReview!.id, { status: 'completed' }, { silent: true });
+        await store.submitReview('r-ok', {
+          target: mReviewed!.branch,
+          status: 'clean',
+          merge: 'merge',
+          findings: 'none',
+          decision: 'ok',
+        });
+        await store.ackInbox(
+          'tower',
+          (await store.readUnreadInbox('tower', 20)).map((item) => item.messageId),
+        );
+        await store.send('tower', { to: 'w-long', subject: 'keep training', body: 'no rush' });
+        await store.send('tower', { to: 'all', subject: 'focus', body: 'stay in scope' });
+
+        let idleRevision = 7;
+        const childLoops = new Map<string, { state: 'idle' | 'running'; historyLength: number; revision: number }>([
+          ['agent-w-long', { state: 'running', historyLength: 3, revision: 3 }],
+          ['agent-w-idle', { state: 'idle', historyLength: 4, revision: idleRevision }],
+          ['agent-w-paused', { state: 'idle', historyLength: 2, revision: 2 }],
+          ['agent-r-idle', { state: 'idle', historyLength: 2, revision: 5 }],
+        ]);
+        ix.stub(IAgentLifecycleService, {
+          handleOf: (agentId: string) => {
+            const record = childLoops.get(agentId);
+            if (record === undefined) return undefined;
+            return {
+              accessor: {
+                get: (token: unknown) =>
+                  token === IAgentLoopService
+                    ? {
+                        snapshot: () => ({ state: record.state, queue: [], hasPendingRequests: false }),
+                        history: () => Array.from({ length: record.historyLength }),
+                        historyRevision: () => record.revision,
+                      }
+                    : undefined,
+              },
+            };
+          },
+        } as unknown as IAgentLifecycleService);
+        ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
+        const tower = ix.get(IAgentTowerService);
+        await tower.enter();
+        const internals = tower as unknown as { reconcileTick(): Promise<void> };
+
+        await internals.reconcileTick();
+        await Promise.resolve();
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+
+        await internals.reconcileTick();
+        await flushWake();
+        const first = drainWakeMessages();
+        expect(first).toHaveLength(1);
+        const text = wakeText(first[0]!);
+        expect(text).toContain('tower-reconcile');
+        expect(text).toContain('tower.worker.transcript({agent_id:"agent-w-idle"})');
+        expect(text).toContain('tower.worker.transcript({agent_id:"agent-r-idle"})');
+        expect(text).not.toContain('w-long');
+        expect(text).not.toContain('w-paused');
+        expect(text).not.toContain('r-ok');
+        expect(text).not.toContain('r-old');
+
+        await internals.reconcileTick();
+        await internals.reconcileTick();
+        await Promise.resolve();
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+
+        idleRevision += 1;
+        childLoops.get('agent-w-idle')!.revision = idleRevision;
+        await store.send('w-long', { to: 'tower', subject: 'training progress', body: 'epoch 2' });
+        await internals.reconcileTick();
+        await internals.reconcileTick();
+        await Promise.resolve();
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+        await store.ackInbox('tower', (await store.readUnreadInbox('tower', 5)).map((item) => item.messageId));
+
+        await internals.reconcileTick();
+        await internals.reconcileTick();
+        await flushWake();
+        const advanced = drainWakeMessages();
+        expect(advanced).toHaveLength(1);
+        expect(wakeText(advanced[0]!)).toContain('tower.worker.transcript({agent_id:"agent-w-idle"})');
+        await tower.exit();
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('starts the reconcile watcher when restoring an already-active tower session', async () => {
+      const tower = ix.get(IAgentTowerService);
+      let active = true;
+      const activeSpy = vi.spyOn(tower, 'isActive', 'get').mockImplementation(() => active);
+      const internals = tower as unknown as {
+        reconcileTimer: unknown;
+        restoreTowerTools(): void;
+        stopReconcileWatch(): void;
+      };
+      try {
+        active = false;
+        internals.restoreTowerTools();
+        expect(internals.reconcileTimer).toBeUndefined();
+
+        active = true;
+        internals.restoreTowerTools();
+        expect(internals.reconcileTimer).toBeDefined();
+      } finally {
+        internals.stopReconcileWatch();
+        activeSpy.mockRestore();
+      }
+      expect(internals.reconcileTimer).toBeUndefined();
     });
 
     it('warns in the wake text when the tower state was recovered after a loss', async () => {
@@ -3256,7 +3497,7 @@ describe('AgentTowerService', () => {
       const text = wakeText(messages[0]!);
       expect(text).toContain('messageId=msg-observation');
       expect(text).toContain('M1: gate=unavailable');
-      expect(text).toContain('TowerInbox');
+      expect(text).toContain('tower.inbox.list()');
     });
 
     it('includes message references and computes each related mission gate once in parallel', async () => {
@@ -3471,7 +3712,7 @@ describe('AgentTowerService', () => {
         await realLoop.settled();
         const materialized = [...realLoop.history()];
         expect(wakeTurns()).toHaveLength(1);
-        expect(realCtx.llmCalls[0]!.tools.map((tool) => tool.name)).toContain('TowerSpawn');
+        expect(realCtx.llmCalls[0]!.tools.map((tool) => tool.name)).toContain('TowerExec');
 
         await realTower.exit();
         await realLoop.settled();
@@ -4275,14 +4516,14 @@ describe('TowerModeInjection', () => {
     const text = lastTowerReminder(context);
 
     expect(text).toContain('Tower mode is active');
-    expect(text).toContain('TowerSpawn');
-    expect(text).toContain('TowerMerge');
+    expect(text).toContain('tower.spawn');
+    expect(text).toContain('tower.merge');
     expect(text).toContain('message references and a compact gate digest');
-    expect(text).toContain('with `TowerInbox` only when it is needed');
+    expect(text).toContain('with `tower.inbox.list()` only when needed');
     expect(text).toContain('structured reason and recovery details');
     expect(text).toContain('per reviewer');
     expect(text).toContain('independent reviewer');
-    expect(text).toContain('Surveys close with `TowerMerge`');
+    expect(text).toContain('Surveys close with `tower.merge`');
     expect(text).toContain('tower-recorded acceptance');
     expect(text).toContain('acceptance-request');
     expect(text).toContain('When the user has asked for the merge or approved the presented artifacts');
@@ -4406,7 +4647,7 @@ describe('TowerModeInjection', () => {
       .list()
       .filter((tool) => TOWER_MODE_TOOLS.includes(tool.name));
     expect(towerTools.map((tool) => tool.name).toSorted()).toEqual([...SORTED_TOWER_MODE_TOOLS]);
-    expect(towerTools.every((tool) => tool.disclosure === 'deferred')).toBe(true);
+    expect(towerTools.every((tool) => tool.disclosure === undefined)).toBe(true);
     await injectDynamic(ctx);
 
     expect(towerReminderMessages(context)).toHaveLength(3);
@@ -4415,9 +4656,9 @@ describe('TowerModeInjection', () => {
 
 });
 
-describe('tower deferred tools — dynamic loading', () => {
-  it('announces <tools_added> on enter and <tools_removed> on exit for a dynamically-loaded-tools model', async (context) => {
-    const cwd = await mkdtemp(join(tmpdir(), 'tower-dynamic-'));
+describe('tower tools — static baseline', () => {
+  it('keeps TowerExec inline in request tools across enter and exit without dynamic announcements', async (context) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'tower-static-'));
     try {
       const fixtures = testkitAgentFixtures(
         appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)),
@@ -4440,13 +4681,14 @@ describe('tower deferred tools — dynamic loading', () => {
           await agent.rpc.setPermission({ mode: 'yolo' });
           const viewText = (index: number): string =>
             model.requests('main')[index]!.view.messages.map((message) => message.text).join('\n');
+          const requestToolNames = (index: number): string[] =>
+            model.requests('main')[index]!.view.tools.map((tool) => tool.name);
 
           model.script(say('before tower'));
           await agent.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
           await agent.untilTurnEnd();
-          expect(
-            model.requests('main')[0]!.view.tools.map((tool) => tool.name),
-          ).not.toContain('TowerSpawn');
+          const beforeTools = requestToolNames(0);
+          expect(beforeTools).toContain('TowerExec');
 
           const tower = agent.get(IAgentTowerService);
           await tower.enter();
@@ -4455,12 +4697,8 @@ describe('tower deferred tools — dynamic loading', () => {
           await agent.rpc.prompt({ input: [{ type: 'text', text: 'start the fleet' }] });
           await agent.untilTurnEnd();
 
-          const addedText = viewText(1);
-          expect(addedText).toContain('<tools_added>');
-          expect(addedText).toContain('TowerSpawn');
-          expect(
-            model.requests('main')[1]!.view.tools.map((tool) => tool.name),
-          ).not.toContain('TowerSpawn');
+          expect(viewText(1)).not.toContain('<tools_added>');
+          expect(requestToolNames(1)).toEqual(beforeTools);
 
           await tower.exit();
 
@@ -4468,9 +4706,8 @@ describe('tower deferred tools — dynamic loading', () => {
           await agent.rpc.prompt({ input: [{ type: 'text', text: 'back to normal' }] });
           await agent.untilTurnEnd();
 
-          const removedText = viewText(2);
-          expect(removedText).toContain('<tools_removed>');
-          expect(removedText).toContain('TowerSpawn');
+          expect(viewText(2)).not.toContain('<tools_removed>');
+          expect(requestToolNames(2)).toEqual(beforeTools);
         });
       });
     } finally {
