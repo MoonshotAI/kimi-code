@@ -591,6 +591,16 @@ export class WorktreeInventory {
     return reposChanged || watchedChanged ? undefined : snapshot;
   }
 
+  private async checkoutRepointed(ref: RepoRef): Promise<boolean> {
+    const current = await this.resolveRepo(ref.listDir);
+    return (
+      current.incomplete ||
+      current.ref === undefined ||
+      !sameDir(current.ref.key, ref.key) ||
+      !sameDir(current.ref.controlDir, ref.controlDir)
+    );
+  }
+
   private async scanKnown(projectByRoot: ReadonlyMap<string, Project>): Promise<KnownSnapshot> {
     for (let attempt = 0; ; attempt += 1) {
       const mayRescan = attempt + 1 < LISTING_MARKER_ATTEMPTS;
@@ -688,21 +698,28 @@ export class WorktreeInventory {
         return undefined;
       },
     );
+    const selectedRefs: RepoRef[] = [];
     const selectedListDirs = new Set<string>();
     for (const entry of listings) {
-      if (entry !== undefined) selectedListDirs.add(entry.ref.listDir);
+      if (entry === undefined) continue;
+      selectedRefs.push(entry.ref);
+      selectedListDirs.add(entry.ref.listDir);
     }
     const unselectedListDirs = candidateListDirs.filter((dir) => !selectedListDirs.has(dir));
-    const [watched, candidateStamps, afterCandidateStamps] = await Promise.all([
+    const [watched, candidateStamps, unselectedWatched, selectedRepointed] = await Promise.all([
       watchedFlight,
       candidateStampsFlight,
-      this.watchedRootStamps(candidateListDirs),
+      this.watchedRootStamps(unselectedListDirs),
+      mapConcurrent(selectedRefs, REALPATH_CONCURRENCY, (ref) => this.checkoutRepointed(ref)),
     ]);
-    if (repoMismatch || candidateListDirs.some((dir) => candidateStamps.get(dir) !== afterCandidateStamps.get(dir))) {
+    if (
+      repoMismatch ||
+      selectedRepointed.some(Boolean) ||
+      unselectedListDirs.some((dir) => candidateStamps.get(dir) !== unselectedWatched.get(dir))
+    ) {
       if (mayRescan) return undefined;
       incomplete = true;
     }
-    const unselectedWatched = new Map(unselectedListDirs.map((dir) => [dir, afterCandidateStamps.get(dir)!]));
 
     const flat: { listing: WorktreeListing; worktree: KimiWorktree; sourceRoots: readonly string[] }[] = [];
     const scanned = new Set<string>();

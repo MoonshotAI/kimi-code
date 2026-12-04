@@ -3715,5 +3715,118 @@ describe('server-v2 worktree inventory', () => {
     expect(callsFor(sourceA)).toBe(3);
     expect(callsFor(worktreeA)).toBe(1);
   });
+
+  it('does not rescan an in-flight listing when only the main git directory mtime changes', async () => {
+    const root = await createRepo('git-dir-mtime');
+    const existing = join(fixture.scratch, 'git-dir-mtime-wt');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'git-dir-mtime', existing);
+    const workspace = await post<{ id: string }>('/workspaces', { root });
+    expect(workspace.code).toBe(0);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const originalList = service.list.bind(service);
+    const listingCaptured = withResolvers();
+    const releaseScan = withResolvers();
+    let holdNext = true;
+    const listSpy = vi.spyOn(service, 'list').mockImplementation(async (cwd) => {
+      const listing = await originalList(cwd);
+      if (holdNext && cwd === root) {
+        holdNext = false;
+        listingCaptured.resolve();
+        await releaseScan.promise;
+      }
+      return listing;
+    });
+    const realNow = Date.now.bind(Date);
+    let offset = 430_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      releaseScan.resolve();
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const calls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+    const mine = async () =>
+      (await listWorktrees()).items
+        .filter((item) => item.repo_root === root)
+        .map((item) => [item.path, item.workspace_id]);
+
+    const pending = listWorktrees();
+    pending.catch(() => undefined);
+    await listingCaptured.promise;
+    await writeFile(join(root, '.git', 'gc.log'), 'auto maintenance\n');
+    releaseScan.resolve();
+
+    const settled = await pending;
+    expect(settled.items.filter((item) => item.repo_root === root).map((item) => item.path)).toEqual([existing]);
+    expect(calls()).toBe(1);
+
+    expect(await mine()).toEqual([[existing, workspace.data.id]]);
+    expect(calls()).toBe(2);
+
+    offset = 430_500;
+    expect(await mine()).toEqual([[existing, workspace.data.id]]);
+    expect(calls()).toBe(2);
+  });
+
+  it('rescans when a winning fallback checkout is repointed after its listing is read', async () => {
+    const repoA = await createRepo('fallback-postlist-a');
+    const repoB = await createRepo('fallback-postlist-b');
+    const primaryA = join(fixture.scratch, 'fallback-postlist-primary');
+    const worktreeA = join(fixture.scratch, 'fallback-postlist-wt-a');
+    const worktreeB = join(fixture.scratch, 'fallback-postlist-wt-b');
+    gitOutput(repoA, 'worktree', 'add', '-q', '-b', 'fallback-primary', primaryA);
+    gitOutput(repoA, 'worktree', 'add', '-q', '-b', 'fallback-a', worktreeA);
+    gitOutput(repoB, 'worktree', 'add', '-q', '-b', 'fallback-b', worktreeB);
+    const gitDirA = join(fixture.scratch, 'fallback-postlist-git-a');
+    const gitDirB = join(fixture.scratch, 'fallback-postlist-git-b');
+    await rename(join(repoA, '.git'), gitDirA);
+    await writeFile(join(repoA, '.git'), `gitdir: ${gitDirA}\n`);
+    await writeFile(join(primaryA, '.git'), `gitdir: ${join(gitDirA, 'worktrees', 'fallback-postlist-primary')}\n`);
+    await writeFile(join(worktreeA, '.git'), `gitdir: ${join(gitDirA, 'worktrees', 'fallback-postlist-wt-a')}\n`);
+    gitOutput(repoA, 'config', 'core.worktree', repoA);
+    await rename(join(repoB, '.git'), gitDirB);
+    await writeFile(join(repoB, '.git'), `gitdir: ${gitDirB}\n`);
+    await writeFile(join(worktreeB, '.git'), `gitdir: ${join(gitDirB, 'worktrees', 'fallback-postlist-wt-b')}\n`);
+    gitOutput(repoB, 'config', 'core.worktree', repoB);
+
+    const primaryWorkspace = await post<{ id: string }>('/workspaces', { root: primaryA });
+    expect(primaryWorkspace.code).toBe(0);
+    const fallbackWorkspace = await post<{ id: string }>('/workspaces', { root: repoA });
+    expect(fallbackWorkspace.code).toBe(0);
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const originalList = service.list.bind(service);
+    let repointAfterListing = true;
+    const listSpy = vi.spyOn(service, 'list').mockImplementation(async (cwd) => {
+      if (cwd === primaryA) throw new Error('primary checkout listing failed');
+      const listing = await originalList(cwd);
+      if (cwd === repoA && repointAfterListing) {
+        repointAfterListing = false;
+        await writeFile(join(repoA, '.git'), `gitdir: ${gitDirB}\n`);
+      }
+      return listing;
+    });
+    const realNow = Date.now.bind(Date);
+    let offset = 435_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+    });
+    const repoCalls = () =>
+      listSpy.mock.calls.filter(([cwd]) => cwd === primaryA || cwd === repoA).map(([cwd]) => cwd);
+    const mine = async () =>
+      (await listWorktrees()).items
+        .filter((item) => item.repo_root === repoA)
+        .map((item) => [item.path, item.branch, item.workspace_id]);
+
+    expect(await mine()).toEqual([[worktreeB, 'fallback-b', fallbackWorkspace.data.id]]);
+    expect(repoCalls()).toEqual([primaryA, repoA, repoA]);
+
+    offset = 435_500;
+    expect(await mine()).toEqual([[worktreeB, 'fallback-b', fallbackWorkspace.data.id]]);
+    expect(repoCalls()).toEqual([primaryA, repoA, repoA]);
+  });
 });
 
