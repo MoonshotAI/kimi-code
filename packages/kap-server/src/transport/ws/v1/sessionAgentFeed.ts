@@ -1,4 +1,5 @@
 import {
+  CRON_STALE_THRESHOLD_MS,
   IAgentCronService,
   IAgentLoopService,
   IAgentTodoService,
@@ -22,6 +23,7 @@ import type {
   GoalState,
   TodoEventMessage,
 } from '../../../protocol/ws-agent';
+import type { CronJobState } from '../../../protocol/rest-cron';
 import {
   optionalService,
   readAgentState,
@@ -122,6 +124,7 @@ class AgentWatch implements IDisposable {
   private lastContext?: string;
   private pendingContext?: ContextState;
   private contextTimer?: ReturnType<typeof setTimeout>;
+  private staleTimer?: ReturnType<typeof setTimeout>;
   private readonly subscriptions: IDisposable[] = [];
 
   constructor(
@@ -188,6 +191,8 @@ class AgentWatch implements IDisposable {
     this.subscriptions.length = 0;
     if (this.contextTimer !== undefined) clearTimeout(this.contextTimer);
     this.contextTimer = undefined;
+    if (this.staleTimer !== undefined) clearTimeout(this.staleTimer);
+    this.staleTimer = undefined;
   }
 
   captureBeforeClose(): void {
@@ -300,7 +305,36 @@ class AgentWatch implements IDisposable {
   }
 
   private cronMessage(): CronEventMessage {
-    return { type: 'cron', ...this.frameFields(), jobs: readCronJobs(this.handle) };
+    const jobs = readCronJobs(this.handle);
+    this.syncStaleTimer(jobs);
+    return { type: 'cron', ...this.frameFields(), jobs };
+  }
+
+  private syncStaleTimer(jobs: readonly CronJobState[]): void {
+    if (this.staleTimer !== undefined) {
+      clearTimeout(this.staleTimer);
+      this.staleTimer = undefined;
+    }
+    if (this.disposed) return;
+    const now = Date.now();
+    let earliest: number | undefined;
+    for (const job of jobs) {
+      if (!job.recurring || job.stale) continue;
+      const createdAt = Date.parse(job.created_at);
+      if (!Number.isFinite(createdAt)) continue;
+      const remaining = createdAt + CRON_STALE_THRESHOLD_MS - now;
+      if (remaining <= 0) continue;
+      if (earliest === undefined || remaining < earliest) earliest = remaining;
+    }
+    if (earliest === undefined) return;
+    this.staleTimer = setTimeout(
+      () => {
+        this.staleTimer = undefined;
+        this.schedule();
+      },
+      Math.min(earliest + 1, 2_147_483_647),
+    );
+    this.staleTimer.unref?.();
   }
 
   private frameFields(): { session_id: string; agent_id: string; event_created_at: string } {

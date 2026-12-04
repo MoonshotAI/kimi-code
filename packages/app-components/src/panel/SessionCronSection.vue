@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppCronJob } from '@moonshot-ai/app-core/api';
 import {
@@ -23,8 +23,10 @@ const jobs = computed(() => (props.sessionId === '' ? [] : store.jobsOf(props.se
 const loading = computed(() => props.sessionId !== '' && store.isLoading(props.sessionId));
 const loadError = computed(() => (props.sessionId === '' ? null : store.errorOf(props.sessionId)));
 
+const sectionRef = ref<HTMLElement | null>(null);
 const actionError = ref<string | null>(null);
 const confirmingDeleteId = ref<string | null>(null);
+let staleTimer: ReturnType<typeof setTimeout> | undefined;
 
 watch(
   () => props.sessionId,
@@ -36,19 +38,84 @@ watch(
   { immediate: true },
 );
 
+watch(
+  [() => props.sessionId, jobs],
+  () => {
+    if (staleTimer !== undefined) clearTimeout(staleTimer);
+    staleTimer = undefined;
+    const id = props.sessionId;
+    if (id === '') return;
+    const now = Date.now();
+    let earliest: number | undefined;
+    for (const job of jobs.value) {
+      if (!job.recurring || job.stale) continue;
+      const createdAt = Date.parse(job.createdAt);
+      if (!Number.isFinite(createdAt)) continue;
+      const remaining = createdAt + STALE_AFTER_MS - now;
+      if (remaining <= 0) continue;
+      if (earliest === undefined || remaining < earliest) earliest = remaining;
+    }
+    if (earliest === undefined) return;
+    staleTimer = setTimeout(
+      () => {
+        staleTimer = undefined;
+        if (props.sessionId === id) void store.loadCronJobs(id);
+      },
+      Math.min(earliest + 1, 2_147_483_647),
+    );
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => {
+  if (staleTimer !== undefined) clearTimeout(staleTimer);
+});
+
 function isBusy(jobId: string): boolean {
   return props.sessionId !== '' && store.isJobBusy(props.sessionId, jobId);
+}
+
+function focusRowButton(jobId: string, action: 'delete' | 'confirm' | 'cancel'): void {
+  const testId = action === 'delete' ? 'cron-delete' : `cron-${action}-delete`;
+  for (const row of sectionRef.value?.querySelectorAll<HTMLElement>('[data-job-id]') ?? []) {
+    if (row.dataset.jobId !== jobId) continue;
+    row.querySelector<HTMLButtonElement>(`[data-test="${testId}"]`)?.focus();
+    return;
+  }
+}
+
+async function startDelete(jobId: string): Promise<void> {
+  confirmingDeleteId.value = jobId;
+  await nextTick();
+  if (confirmingDeleteId.value === jobId) focusRowButton(jobId, 'cancel');
+}
+
+async function cancelDelete(jobId: string): Promise<void> {
+  if (confirmingDeleteId.value !== jobId) return;
+  confirmingDeleteId.value = null;
+  await nextTick();
+  focusRowButton(jobId, 'delete');
 }
 
 async function confirmDelete(job: AppCronJob): Promise<void> {
   const id = props.sessionId;
   if (id === '' || isBusy(job.id)) return;
+  const index = jobs.value.findIndex((item) => item.id === job.id);
+  const wasConfirming = confirmingDeleteId.value === job.id;
   actionError.value = null;
   try {
     await store.deleteCronJob(id, job.id);
-    if (confirmingDeleteId.value === job.id) confirmingDeleteId.value = null;
+    if (wasConfirming && confirmingDeleteId.value === job.id) confirmingDeleteId.value = null;
+    await nextTick();
+    if (wasConfirming && props.sessionId === id) {
+      const next = jobs.value[Math.min(Math.max(index, 0), jobs.value.length - 1)];
+      if (next !== undefined) focusRowButton(next.id, 'delete');
+      else sectionRef.value?.focus();
+    }
   } catch (err) {
     actionError.value = err instanceof Error ? err.message : String(err);
+    await nextTick();
+    if (wasConfirming && props.sessionId === id) focusRowButton(job.id, 'confirm');
   }
 }
 
@@ -78,7 +145,7 @@ function rowTooltip(job: AppCronJob): string {
 </script>
 
 <template>
-  <section class="sicron" data-test="session-cron-section">
+  <section ref="sectionRef" class="sicron" tabindex="-1" data-test="session-cron-section">
     <div class="sicron-head">
       <span class="sicron-title">{{ t('header.sessionInfoCron.title') }}</span>
       <span v-if="jobs.length > 0" class="sicron-count">{{ jobs.length }}</span>
@@ -100,7 +167,7 @@ function rowTooltip(job: AppCronJob): string {
       <template v-if="confirmingDeleteId === job.id">
         <Icon name="trash" size="md" />
         <span class="sicron-confirm-label">{{ t('header.sessionInfoCron.deleteConfirmHint') }}</span>
-        <span class="sicron-inline-btns">
+        <span class="sicron-inline-btns" @keydown.esc.stop="cancelDelete(job.id)">
           <button
             type="button"
             class="sicron-text-btn danger"
@@ -112,7 +179,7 @@ function rowTooltip(job: AppCronJob): string {
             type="button"
             class="sicron-text-btn"
             data-test="cron-cancel-delete"
-            @click.stop="confirmingDeleteId = null"
+            @click.stop="cancelDelete(job.id)"
           >{{ t('common.cancel') }}</button>
         </span>
       </template>
@@ -131,7 +198,7 @@ function rowTooltip(job: AppCronJob): string {
             :tooltip="t('header.sessionInfoCron.deleteLabel')"
             :disabled="isBusy(job.id)"
             data-test="cron-delete"
-            @click.stop="confirmingDeleteId = job.id"
+            @click.stop="startDelete(job.id)"
           >
             <Icon name="trash" />
           </IconButton>
@@ -146,6 +213,9 @@ function rowTooltip(job: AppCronJob): string {
   position: relative;
   min-width: 0;
   padding: var(--space-3) var(--space-4) var(--space-4);
+}
+.sicron:focus {
+  outline: none;
 }
 .sicron::before {
   content: "";

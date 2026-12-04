@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import type {
   AgentContext,
+  CronTask,
   IScopeHandle,
   Scope,
   SessionActivityCause,
@@ -11,6 +12,7 @@ import type {
   SessionActivityState,
 } from '@moonshot-ai/agent-core-v2';
 import {
+  CRON_STALE_THRESHOLD_MS,
   CoreLoopEvent,
   Error2,
   ErrorCodes,
@@ -41,6 +43,7 @@ import {
   IProjectSessions,
   MAIN_AGENT_ID,
   interactions,
+  isCronTaskStale,
   makeAgentScopeContext,
 } from '@moonshot-ai/agent-core-v2';
 import type { Event2Class } from '@moonshot-ai/agent-core-v2/app/event/event2';
@@ -2273,7 +2276,7 @@ describe('SessionEventBroadcaster', () => {
       handle.set(IAgentCronService, {
         list: () => cronJobs,
         getNextFireForTask: () => null,
-        isStale: () => false,
+        isStale: (task: CronTask) => isCronTaskStale(task, Date.now()),
         onDidChange: (listener: () => void) => {
           cronListeners.add(listener);
           return { dispose: () => cronListeners.delete(listener) };
@@ -2431,6 +2434,49 @@ describe('SessionEventBroadcaster', () => {
           goal: { objective: 'ship it', status: 'active', turns_used: 1, tokens_used: 10, wall_clock_ms: 5 },
         }),
       ]);
+    });
+
+    it('refreshes cron frames when a recurring job crosses the stale boundary without persisted changes', async () => {
+      vi.useFakeTimers();
+      try {
+        const base = 1_800_000_000_000;
+        vi.setSystemTime(base);
+        const lc = new FakeLifecycle();
+        const main = lc.addAgent('main');
+        const state = withAgentState(main);
+        sessions.set('s1', lc);
+        bc = makeBroadcasterForAgents();
+
+        const recurring = { id: '01J00000000000000000000001', cron: '0 0 1 * *', prompt: 'monthly', recurring: true, createdAt: base };
+        const oneShot = { id: '01J00000000000000000000002', cron: '0 9 * * *', prompt: 'once', recurring: false, createdAt: base };
+        state.setCronJobs([recurring, oneShot]);
+
+        const view = collectingTarget();
+        await bc.subscribe('s1', view.target, ['main']);
+        const cronFrames = (): Array<{ jobs: Array<{ id: string; stale: boolean }> }> =>
+          stateFramesOf(view).filter((frame) => frame.type === 'cron') as unknown as Array<{ jobs: Array<{ id: string; stale: boolean }> }>;
+        expect(cronFrames()).toHaveLength(1);
+        expect(cronFrames()[0]?.jobs.map((job) => job.stale)).toEqual([false, false]);
+
+        await vi.advanceTimersByTimeAsync(CRON_STALE_THRESHOLD_MS - 100);
+        expect(cronFrames()).toHaveLength(1);
+
+        await vi.advanceTimersByTimeAsync(101);
+        expect(cronFrames()).toHaveLength(2);
+        expect(cronFrames()[1]?.jobs.map((job) => job.stale)).toEqual([true, false]);
+
+        await vi.advanceTimersByTimeAsync(CRON_STALE_THRESHOLD_MS);
+        expect(cronFrames()).toHaveLength(2);
+
+        state.setCronJobs([{ ...recurring, id: '01J00000000000000000000003', createdAt: Date.now() }]);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(cronFrames()).toHaveLength(3);
+        bc.unsubscribe('s1', view.target, ['main']);
+        await vi.advanceTimersByTimeAsync(CRON_STALE_THRESHOLD_MS + 100);
+        expect(cronFrames()).toHaveLength(3);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it.each([

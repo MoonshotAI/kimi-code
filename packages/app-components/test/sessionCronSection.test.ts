@@ -148,8 +148,9 @@ describe('SessionCronSection', () => {
     expect(document.querySelector('.sicron-empty')?.textContent).toBe('暂无定时任务');
   });
 
-  it('keeps the delete button focusable for keyboard users and reveals inline confirmation on focus', async () => {
-    cronStore().applyCronFrame('s1', [makeJob()]);
+  it('moves keyboard focus into inline confirmation and restores it on cancel or delete', async () => {
+    const second = makeJob({ id: '01J00000000000000000000002', prompt: 'Second job' });
+    cronStore().applyCronFrame('s1', [makeJob(), second]);
     mountSection('s1');
     await flush();
 
@@ -163,6 +164,57 @@ describe('SessionCronSection', () => {
     button.click();
     await flush();
     expect(document.querySelector('.sicron-confirm-label')?.textContent).toBe('确认删除');
+    const cancel = document.querySelector<HTMLButtonElement>('[data-test="cron-cancel-delete"]')!;
+    expect(document.activeElement).toBe(cancel);
+
+    cancel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await flush();
+    const restored = document.querySelector<HTMLButtonElement>('[data-job-id="01J00000000000000000000001"] [data-test="cron-delete"]')!;
+    expect(document.activeElement).toBe(restored);
+
+    restored.click();
+    await flush();
+    document.querySelector<HTMLButtonElement>('[data-test="cron-cancel-delete"]')!.click();
+    await flush();
+    expect(document.activeElement).toBe(document.querySelector('[data-job-id="01J00000000000000000000001"] [data-test="cron-delete"]'));
+
+    restored.click();
+    await flush();
+    document.querySelector<HTMLButtonElement>('[data-test="cron-confirm-delete"]')!.click();
+    await flush();
+    expect(deleteCronJob).toHaveBeenCalledExactlyOnceWith('s1', '01J00000000000000000000001');
+    expect(document.activeElement).toBe(document.querySelector('[data-job-id="01J00000000000000000000002"] [data-test="cron-delete"]'));
+  });
+
+  it('refetches recurring jobs once when they cross the stale boundary', async () => {
+    vi.useFakeTimers();
+    try {
+      const base = Date.parse('2026-12-01T01:00:00.000Z');
+      vi.setSystemTime(base);
+      const job = makeJob({ createdAt: new Date(base).toISOString() });
+      listCronJobs.mockImplementation(async () => [
+        makeJob({ createdAt: job.createdAt, stale: Date.now() - base >= 7 * 24 * 60 * 60 * 1000 }),
+      ]);
+      mountSection('s1');
+      await flush();
+      expect(listCronJobs).toHaveBeenCalledTimes(1);
+      expect(document.querySelector('.sicron-meta')).toBeNull();
+
+      await vi.advanceTimersByTimeAsync(7 * 24 * 60 * 60 * 1000 - 100);
+      await flush();
+      expect(listCronJobs).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(101);
+      await flush();
+      expect(listCronJobs).toHaveBeenCalledTimes(2);
+      expect(document.querySelector('.sicron-meta')?.textContent).toBe('最后一次投递');
+
+      await vi.advanceTimersByTimeAsync(7 * 24 * 60 * 60 * 1000);
+      await flush();
+      expect(listCronJobs).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('renders English copy', async () => {
