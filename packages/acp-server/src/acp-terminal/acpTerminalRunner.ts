@@ -53,6 +53,9 @@ class AcpProcessService implements IHostProcessService {
       return this.local.spawn(command, args, options);
     }
 
+    for (const terminal of this.connection.unattachedTerminals(this.sessionId)) {
+      if (terminal.exited === true) this.connection.releaseTerminal(terminal.terminalId);
+    }
     const handle = await this.connection.get().createTerminal({
       sessionId: this.sessionId,
       command,

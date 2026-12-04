@@ -1571,6 +1571,70 @@ describe('AcpServer reattachment', () => {
     }
   });
 
+  test('does not bind a stale exited terminal to a repeated Bash command awaiting terminal/create on cold resume', { timeout: 30_000 }, async ({ model, testHome }) => {
+    const command = "printf 'repeated\\n'";
+    model.script(
+      call('Bash', { command }, { id: 'first_repeated_bash' }),
+      call('Bash', { command }, { id: 'second_repeated_bash' }),
+      held('after_repeated_bash', say('Both terminals finished.'), 0),
+    );
+    await model.listen();
+    const config = fakeModelConfig(model);
+    await writeKimiConfig(testHome.dataDir, mergeKimiConfig(config, { defaultPermissionMode: 'auto' }));
+    const client = await createTestClient({ homeDir: testHome.dataDir });
+    let createCalls = 0;
+    let secondCreateEntered!: () => void;
+    let allowSecondCreate!: () => void;
+    const secondCreateStarted = new Promise<void>((resolve) => { secondCreateEntered = resolve; });
+    const secondCreateGate = new Promise<void>((resolve) => { allowSecondCreate = resolve; });
+    client.onRequest('terminal/create', async () => {
+      createCalls += 1;
+      if (createCalls === 1) return { terminalId: 'term-first' };
+      secondCreateEntered();
+      await secondCreateGate;
+      return { terminalId: 'term-second' };
+    });
+    client.onRequest('terminal/output', () => ({ output: 'repeated\n', truncated: false }));
+    client.onRequest('terminal/wait_for_exit', async () => ({ exitCode: 0, signal: null }));
+    client.onRequest('terminal/kill', () => ({}));
+    client.onRequest('terminal/release', async () => ({}));
+    try {
+      await client.send('initialize', { protocolVersion: 1, clientCapabilities: { terminal: true } });
+      const meta = await client.server.klient.global.sessions.create({
+        workDir: testHome.workspace,
+        environmentId: 'local',
+      });
+      const sessionId = meta.id;
+      await client.server.klient.session(sessionId).restore();
+      await client.server.klient.session(sessionId).agent('main').setModel(config.defaultModel!);
+      await startCronTurn(client, sessionId, 'job-repeated-bash', 'Run the repeated command.');
+      await secondCreateStarted;
+
+      await client.send('session/resume', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+      allowSecondCreate();
+      await model.hold('after_repeated_bash').reached();
+      model.hold('after_repeated_bash').release();
+
+      await expect.poll(() => agentText(client, sessionId)).toContain('Both terminals finished.');
+      type ToolUpdate = Extract<SessionNotification['update'], { sessionUpdate: 'tool_call' | 'tool_call_update' }>;
+      const toolUpdates = client.sessionUpdates()
+        .map(({ params }) => (params as SessionNotification).update)
+        .filter((update): update is ToolUpdate =>
+          (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') &&
+          update.toolCallId.endsWith(':second_repeated_bash'),
+        );
+      expect(toolUpdates.at(-1)).toMatchObject({
+        sessionUpdate: 'tool_call_update',
+        status: 'completed',
+        content: [{ type: 'terminal', terminalId: 'term-second' }],
+      });
+    } finally {
+      allowSecondCreate();
+      model.hold('after_repeated_bash').release();
+      await client.close();
+    }
+  });
+
   test('mutes the replacement wrapper until handoff when an autonomous turn streams during session/resume', { timeout: 30_000 }, async ({ model, testHome }) => {
     model.script(held('reattach_cron', say('Cron streamed once.'), 1));
     await model.listen();
@@ -1716,6 +1780,197 @@ describe('AcpServer reattachment', () => {
 
     expect(server.getSession('session-test')).toBeUndefined();
     expect(cancelSpy).not.toHaveBeenCalled();
+  });
+
+  test('keeps a cold session/resume muted until setup succeeds', async () => {
+    const disposable = { dispose: () => {} };
+    const emitted: SessionNotification[] = [];
+    let onToolStarted: ((event: unknown) => void) | undefined;
+    const events = {
+      on: (type: string, handler: (event: unknown) => void) => {
+        if (type === 'tool.call.started') onToolStarted = handler;
+        return {
+          dispose: () => {
+            if (type === 'tool.call.started' && onToolStarted === handler) onToolStarted = undefined;
+          },
+        };
+      },
+    };
+    const agentHandle = {
+      events,
+      getModel: async () => 'test-model',
+      getThinking: async () => 'off',
+      cancel: vi.fn(async () => {}),
+    };
+    const sessionHandle = {
+      events,
+      agent: () => agentHandle,
+      interactions: { list: async () => [], respond: async () => {} },
+      skills: { list: async () => [] },
+      restore: async () => ({ id: 'session-test' }),
+    };
+    const klient = {
+      session: () => sessionHandle,
+      global: {
+        auth: { ensureReady: async () => {} },
+        config: { inspect: async () => ({ value: undefined }) },
+        kosong: { listModels: async () => [] },
+      },
+    } as unknown as Klient;
+    const acpConnection = { onTerminalCreated: () => () => {} } as unknown as IAcpConnection;
+    const bus = { subscribe: () => disposable } as unknown as IEventBus;
+    const conn = {
+      sessionUpdate: async (update: SessionNotification) => {
+        emitted.push(update);
+      },
+    } as unknown as AcpClient;
+    let failSetup = true;
+    let setupEntered = false;
+    let releaseSetup!: () => void;
+    const setupGate = new Promise<void>((resolve) => {
+      releaseSetup = resolve;
+    });
+    const server = new AcpServer(conn, klient, acpConnection, {
+      resolveMainAgentBus: () => bus,
+      resolveMainAgentActiveTurn: () => ({ turnId: 7 }),
+      slashCommands: async () => {
+        if (!failSetup) return [];
+        setupEntered = true;
+        await setupGate;
+        throw new Error('slash resolver failed');
+      },
+    });
+    const params = { sessionId: 'session-test', cwd: '/workspace', mcpServers: [] };
+    try {
+      const failing = server.resumeSession(params);
+      const observed = failing.catch((error: unknown) => error);
+      await vi.waitFor(() => {
+        expect(setupEntered).toBe(true);
+      });
+      onToolStarted?.({ turnId: 7, toolCallId: 'during_failed_init', name: 'Read', args: { path: 'a.ts' } });
+      expect(emitted).toEqual([]);
+      releaseSetup();
+      await expect(observed).resolves.toBeInstanceOf(Error);
+      await expect(failing).rejects.toThrow('slash resolver failed');
+      expect(emitted).toEqual([]);
+
+      failSetup = false;
+      await server.resumeSession(params);
+      onToolStarted?.({ turnId: 7, toolCallId: 'after_init', name: 'Read', args: { path: 'a.ts' } });
+      expect(emitted.map((item) => item.update)).toEqual([
+        expect.objectContaining({ sessionUpdate: 'tool_call', toolCallId: '7:after_init' }),
+      ]);
+    } finally {
+      releaseSetup();
+      server.getSession('session-test')?.dispose();
+    }
+  });
+
+  test('defers cold resume interaction dispatch until setup succeeds and drops it on failure', async () => {
+    const disposable = { dispose: () => {} };
+    const events = { on: () => disposable };
+    const respondSpy = vi.fn(async () => {});
+    const permissionSpy = vi.fn(async () => ({
+      outcome: { outcome: 'selected' as const, optionId: 'approve_once' },
+    }));
+    const pendingInteraction = {
+      id: 'approval-cold',
+      kind: 'approval',
+      payload: {
+        toolName: 'Bash',
+        action: 'run `echo hi`',
+        toolCallId: 'call_1',
+        turnId: 7,
+        display: { kind: 'command', command: 'echo hi' },
+      },
+      tags: { turnId: 7 },
+      createdAt: 0,
+    };
+    const agentHandle = {
+      events,
+      getModel: async () => 'test-model',
+      getThinking: async () => 'off',
+      cancel: vi.fn(async () => {}),
+    };
+    const sessionHandle = {
+      events,
+      agent: () => agentHandle,
+      interactions: { list: async () => [pendingInteraction], respond: respondSpy },
+      skills: { list: async () => [] },
+      restore: async () => ({ id: 'session-test' }),
+    };
+    const klient = {
+      session: () => sessionHandle,
+      global: {
+        auth: { ensureReady: async () => {} },
+        config: { inspect: async () => ({ value: undefined }) },
+        kosong: { listModels: async () => [] },
+      },
+    } as unknown as Klient;
+    const acpConnection = { onTerminalCreated: () => () => {} } as unknown as IAcpConnection;
+    const bus = { subscribe: () => disposable } as unknown as IEventBus;
+    const conn = {
+      sessionUpdate: async () => {},
+      requestPermission: permissionSpy,
+    } as unknown as AcpClient;
+    let setupEntered = false;
+    let releaseSetup!: () => void;
+    let failSetup = true;
+    let setupGate = Promise.resolve();
+    const server = new AcpServer(conn, klient, acpConnection, {
+      resolveMainAgentBus: () => bus,
+      resolveMainAgentActiveTurn: () => ({ turnId: 7 }),
+      slashCommands: async () => {
+        setupEntered = true;
+        await setupGate;
+        if (failSetup) throw new Error('slash resolver failed');
+        return [];
+      },
+    });
+    const params = { sessionId: 'session-test', cwd: '/workspace', mcpServers: [] };
+    const initSpy = vi.spyOn(AcpSession.prototype, 'init');
+    const waitForQueuedApproval = async (): Promise<void> => {
+      await vi.waitFor(() => {
+        expect(setupEntered).toBe(true);
+        const current = initSpy.mock.contexts.at(-1) as AcpSession | undefined;
+        expect(current?.dispatchedInteractionIds.has('approval-cold')).toBe(true);
+      });
+      expect(permissionSpy).not.toHaveBeenCalled();
+    };
+    try {
+      setupGate = new Promise<void>((resolve) => {
+        releaseSetup = resolve;
+      });
+      const failing = server.resumeSession(params);
+      const observed = failing.catch((error: unknown) => error);
+      await waitForQueuedApproval();
+      releaseSetup();
+      await expect(observed).resolves.toBeInstanceOf(Error);
+      await expect(failing).rejects.toThrow('slash resolver failed');
+      expect(permissionSpy).not.toHaveBeenCalled();
+      expect(respondSpy).not.toHaveBeenCalled();
+
+      failSetup = false;
+      setupEntered = false;
+      setupGate = new Promise<void>((resolve) => {
+        releaseSetup = resolve;
+      });
+      const succeeding = server.resumeSession(params);
+      await waitForQueuedApproval();
+      releaseSetup();
+      await succeeding;
+      await vi.waitFor(() => {
+        expect(respondSpy).toHaveBeenCalledWith('approval-cold', {
+          decision: 'approved',
+          selectedLabel: 'Approve once',
+        });
+      });
+      expect(permissionSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      releaseSetup();
+      initSpy.mockRestore();
+      server.getSession('session-test')?.dispose();
+    }
   });
 
   test('serializes overlapping resume calls so the active wrapper keeps the autonomous turn', async () => {

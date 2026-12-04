@@ -216,6 +216,8 @@ export class AcpSession {
   private readonly bashCallsAwaitingTerminal = new Map<string, string>();
   private readonly terminalBackedCalls = new Map<string, string>();
   private readonly terminalsAwaitingCall: AcpTerminalCreatedEvent[] = [];
+  private initBuffer: ReplayBufferEntry[] | undefined;
+  private initInteractions: Array<() => void> | undefined;
   private replayBuffer: ReplayBufferEntry[] | undefined;
   private readonly replayAppendedMessages: ReplayAppendedEntry[] = [];
   private readonly replayToolCallTurnIds = new Map<string, number>();
@@ -262,6 +264,8 @@ export class AcpSession {
     readMode?: () => AcpModeId | undefined,
     prepare?: () => Promise<ReadonlyArray<AvailableCommand> | HostSlashCommandsSnapshot>,
   ): Promise<void> {
+    this.initBuffer = [];
+    this.initInteractions = [];
     this.readMode = readMode;
     this.currentModeId = readMode?.() ?? DEFAULT_MODE_ID;
     const bus = this.resolveMainAgentBus(this.sessionId);
@@ -405,6 +409,12 @@ export class AcpSession {
       });
     }
     await this.refreshSkills();
+    const initInteractions = this.initInteractions ?? [];
+    this.initInteractions = undefined;
+    const initBuffer = this.initBuffer?.splice(0) ?? [];
+    this.initBuffer = undefined;
+    for (const entry of initBuffer) this.emit(entry.notification, entry.assistantStep);
+    for (const dispatch of initInteractions) dispatch();
   }
 
   private async refreshSkills(): Promise<void> {
@@ -495,6 +505,8 @@ export class AcpSession {
     }
     for (const notify of this.agentStartedTurnWaiters) notify();
     this.agentStartedTurnWaiters.clear();
+    this.initBuffer = undefined;
+    this.initInteractions = undefined;
     this.interactionBridge.dispose();
     this.liveOutput.dispose();
     this.streamToolIds.clear();
@@ -951,6 +963,10 @@ export class AcpSession {
   }
 
   private dispatchInteraction(dispatch: () => void): void {
+    if (this.initInteractions !== undefined) {
+      this.initInteractions.push(dispatch);
+      return;
+    }
     const driver = this.driver;
     if (driver === undefined || driver.settled || driver.turnId !== undefined) {
       dispatch();
@@ -1296,6 +1312,12 @@ export class AcpSession {
 
   private emit(notification: SessionNotification | null, assistantStep?: string): void {
     if (notification === null || this.muted) return;
+    if (this.initBuffer !== undefined) {
+      this.initBuffer.push(
+        assistantStep === undefined ? { notification } : { notification, assistantStep },
+      );
+      return;
+    }
     if (this.replayBuffer !== undefined) {
       this.replayBuffer.push(
         assistantStep === undefined ? { notification } : { notification, assistantStep },
