@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton, Select, Textarea, Tooltip } from '@moonshot-ai/app-ui';
 import type { AppConfig, SecondaryModelConfigPatch } from '@moonshot-ai/app-core/api';
 import {
+  arrangeProviderModels,
   buildSecondaryModelConfig,
   defaultThinkingLevelFor,
   effortLabel,
@@ -76,18 +77,7 @@ const mainModelLabel = computed(() =>
   props.defaultModel ? optionLabel(props.defaultModel) : t('settings.noDefaultModel'),
 );
 
-const candidateCount = computed(() => {
-  if (!followMain.value) return items.value.length;
-  const listedMain =
-    props.defaultModel === undefined
-      ? undefined
-      : items.value.find((item) => item.alias === props.defaultModel);
-  const collapsesWithMain =
-    listedMain !== undefined &&
-    (!listedMain.effort ||
-      listedMain.effort === defaultThinkingLevelFor(props.modelInfoById[listedMain.alias]));
-  return items.value.length + (collapsesWithMain ? 0 : 1);
-});
+const candidateCount = computed(() => items.value.length + (followMain.value ? 1 : 0));
 
 const ruleApplicable = computed(() => candidateCount.value >= 2);
 
@@ -234,19 +224,7 @@ async function onToggleProvider(provider: string): Promise<void> {
     items.value = remainingItems;
   } else {
     allProviders.value = [...allProviders.value, provider];
-    if (group) {
-      const groupIds = new Set(group.options.map((option) => option.id));
-      const existing = new Set(items.value.map((item) => item.alias));
-      const added = group.options
-        .filter((option) => !existing.has(option.id))
-        .map((option) => ({ alias: option.id, description: '', effort: '', providerLocked: true }));
-      items.value = [
-        ...items.value.map((item) =>
-          groupIds.has(item.alias) ? { ...item, providerLocked: true } : item,
-        ),
-        ...added,
-      ];
-    }
+    items.value = arrangeProviderModels(items.value, props.groups, allProviders.value);
   }
   emitSelection();
 }
@@ -326,7 +304,8 @@ function onEffortChange(alias: string, effort: string): void {
 
 function startEditDesc(alias: string): void {
   const item = items.value.find((entry) => entry.alias === alias);
-  if (!item) return;
+  if (!item || editingDescAlias.value === alias) return;
+  saveDesc();
   editingDescAlias.value = alias;
   descEditOriginal = item.description;
   descDraft.value = item.description;
@@ -369,6 +348,12 @@ function openRuleEditor(draft: string): void {
 
 function cancelRuleEdit(): void {
   ruleEditing.value = false;
+}
+
+function clearRule(): void {
+  ruleExpanded.value = false;
+  rule.value = '';
+  emitSelection();
 }
 
 function saveRule(): void {
@@ -580,6 +565,9 @@ onBeforeUnmount(() => {
           @click="openRuleEditor(rule)"
         >
           {{ rule ? t('settings.secondaryModelRuleEdit') : t('settings.secondaryModelRuleAdd') }}
+        </Button>
+        <Button v-else-if="!ruleApplicable && rule" variant="secondary" size="sm" @click="clearRule">
+          {{ t('settings.secondaryModelRuleClear') }}
         </Button>
       </div>
 

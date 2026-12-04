@@ -61,7 +61,7 @@ describe('readSecondaryModelSelection', () => {
     expect(readSecondaryModelSelection(config)).toEqual(expected);
   });
 
-  it('expands providers from groups, locking covered items while keeping overrides', () => {
+  it('expands providers from groups in group order, locking covered items and keeping overrides in place', () => {
     expect(
       readSecondaryModelSelection(
         {
@@ -77,9 +77,9 @@ describe('readSecondaryModelSelection', () => {
       followMain: false,
       allProviders: ['acme', 'missing-provider'],
       items: [
-        { alias: 'acme/smart', description: 'hard', effort: 'high', providerLocked: true },
         { alias: 'solo', description: 'standalone', effort: '' },
         { alias: 'acme/fast', description: '', effort: '', providerLocked: true },
+        { alias: 'acme/smart', description: 'hard', effort: 'high', providerLocked: true },
       ],
       rule: '',
     });

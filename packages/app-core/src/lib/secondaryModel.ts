@@ -26,35 +26,14 @@ export function readSecondaryModelSelection(
   groups: readonly SecondaryModelProviderGroup[] = [],
 ): SecondaryModelSelection {
   const allProviders = [...new Set(config?.providers ?? [])];
-  const lockedProviders = new Set(allProviders);
-  const providerAliases = new Set<string>();
-  for (const group of groups) {
-    if (!lockedProviders.has(group.provider)) continue;
-    for (const option of group.options) providerAliases.add(option.id);
-  }
   if (!config) return { followMain: true, allProviders, items: [], rule: '' };
-  const items: SecondaryModelSelectionItem[] = Object.entries(config.models ?? {}).map(
-    ([alias, raw]) => ({
-      alias,
-      ...readSecondaryModelEntry(raw),
-      ...(providerAliases.has(alias) ? { providerLocked: true } : {}),
-    }),
+  const listed: SecondaryModelSelectionItem[] = Object.entries(config.models ?? {}).map(
+    ([alias, raw]) => ({ alias, ...readSecondaryModelEntry(raw) }),
   );
+  const items = arrangeProviderModels(listed, groups, allProviders);
   const lone = config.defaultModel ?? (config.models === undefined ? config.model : undefined);
-  const listed = new Set(items.map((item) => item.alias));
-  for (const alias of providerAliases) {
-    if (!listed.has(alias)) {
-      items.push({ alias, description: '', effort: '', providerLocked: true });
-      listed.add(alias);
-    }
-  }
-  if (lone !== undefined && !listed.has(lone)) {
-    items.push({
-      alias: lone,
-      description: '',
-      effort: '',
-      ...(providerAliases.has(lone) ? { providerLocked: true } : {}),
-    });
+  if (lone !== undefined && !items.some((item) => item.alias === lone)) {
+    items.push({ alias: lone, description: '', effort: '' });
   }
   return {
     followMain: (items.length === 0 && allProviders.length === 0) || config.followMain === true,
@@ -62,6 +41,26 @@ export function readSecondaryModelSelection(
     items,
     rule: config.rule ?? '',
   };
+}
+
+export function arrangeProviderModels(
+  items: readonly SecondaryModelSelectionItem[],
+  groups: readonly SecondaryModelProviderGroup[],
+  allProviders: readonly string[],
+): SecondaryModelSelectionItem[] {
+  const providers = new Set(allProviders);
+  const providerAliases = groups
+    .filter((group) => providers.has(group.provider))
+    .flatMap((group) => group.options.map((option) => option.id));
+  const locked = new Set(providerAliases);
+  const byAlias = new Map(items.map((item) => [item.alias, item]));
+  return [
+    ...items.filter((item) => !locked.has(item.alias)),
+    ...providerAliases.map((alias) => ({
+      ...(byAlias.get(alias) ?? { alias, description: '', effort: '' }),
+      providerLocked: true,
+    })),
+  ];
 }
 
 export function buildSecondaryModelConfig(selection: {

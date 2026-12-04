@@ -224,9 +224,15 @@ function expandSectionModels(
   section: SecondaryModelConfig,
   modelCatalog: IProviderCatalogService,
 ): Record<string, NormalizedSubagentModelEntry> {
-  const models = normalizeSecondaryModelEntries(section.models);
-  for (const alias of providerModelAliases(modelCatalog, section.providers ?? [])) {
-    if (!Object.hasOwn(models, alias)) models[alias] = UNANNOTATED_ENTRY;
+  const explicit = normalizeSecondaryModelEntries(section.models);
+  const expanded = providerModelAliases(modelCatalog, section.providers ?? []);
+  const expandedSet = new Set(expanded);
+  const models: Record<string, NormalizedSubagentModelEntry> = {};
+  for (const [alias, entry] of Object.entries(explicit)) {
+    if (!expandedSet.has(alias)) models[alias] = entry;
+  }
+  for (const alias of expanded) {
+    models[alias] = explicit[alias] ?? UNANNOTATED_ENTRY;
   }
   const defaultModel = sectionDefaultModel(section);
   if (defaultModel !== undefined && !Object.hasOwn(models, defaultModel)) {

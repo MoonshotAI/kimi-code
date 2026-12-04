@@ -2673,7 +2673,7 @@ describe('subagent config section', () => {
     disposables.dispose();
   });
 
-  it('expands secondary_model.providers from the catalog and lets explicit entries win', async () => {
+  it('expands secondary_model.providers from the catalog in catalog order, letting explicit entries win without moving them', async () => {
     const own = { modelAlias: 'acme/main', thinkingLevel: 'medium' };
     const { config, disposables } = await createConfig(
       {},
@@ -2685,10 +2685,10 @@ describe('subagent config section', () => {
       followMain: true,
       rule: 'Prefer fast.',
       models: {
-        'acme/smart': { description: 'hard', effort: 'high' },
         'solo/extra': { description: 'standalone' },
         'acme/fast': { description: '' },
         'other/plus': { description: '' },
+        'acme/smart': { description: 'hard', effort: 'high' },
       },
     });
     expect(resolveSubagentBinding(config, catalog, own, 'acme/fast')).toMatchObject({
@@ -2701,7 +2701,7 @@ describe('subagent config section', () => {
       thinking: 'high',
     });
     expect(() => resolveSubagentBinding(config, catalog, own, 'missing/nope')).toThrow(
-      'Available models: inherit, acme/smart, solo/extra, acme/fast, other/plus.',
+      'Available models: inherit, solo/extra, acme/fast, other/plus, acme/smart.',
     );
 
     disposables.dispose();
