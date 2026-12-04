@@ -411,6 +411,177 @@ describe('server-v2 worktree inventory', () => {
     expect(mine(settled, first)).toEqual([]);
   });
 
+  it('revalidates Git stamps before sharing an in-flight scan with a concurrent ordinary read', async () => {
+    const firstRepo = await createRepo('git-flight-first-repo');
+    const secondRepo = await createRepo('git-flight-second-repo');
+    const firstWorktree = join(fixture.scratch, 'git-flight-first-wt');
+    const addedWorktree = join(fixture.scratch, 'git-flight-added-wt');
+    const secondWorktree = join(fixture.scratch, 'git-flight-second-wt');
+    gitOutput(firstRepo, 'worktree', 'add', '-q', '-b', 'git-flight-first', firstWorktree);
+    gitOutput(secondRepo, 'worktree', 'add', '-q', '-b', 'git-flight-second', secondWorktree);
+    const firstWorkspace = await post<{ id: string }>('/workspaces', { root: firstRepo, name: 'git-flight-first' });
+    const secondWorkspace = await post<{ id: string }>('/workspaces', { root: secondRepo, name: 'git-flight-second' });
+    expect(firstWorkspace.code).toBe(0);
+    expect(secondWorkspace.code).toBe(0);
+
+    const realNow = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 38_000);
+    onTestFinished(() => {
+      clock.mockRestore();
+    });
+    const mine = (page: { items: WorktreeWire[] }, root: string) =>
+      page.items
+        .filter((item) => item.repo_root === root)
+        .map((item) => item.path)
+        .toSorted();
+
+    await listWorktrees('?refresh=sizes');
+    await eventually(async () => {
+      expect((await listedAt(firstWorktree))?.size_status).toBe('ready');
+      expect((await listedAt(secondWorktree))?.size_status).toBe('ready');
+    });
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const originalList = service.list.bind(service);
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    const inventoryProto = WorktreeInventory.prototype as unknown as {
+      projectRoots(filter?: unknown): Promise<ReadonlyMap<string, unknown>>;
+    };
+    const originalProjectRoots = inventoryProto.projectRoots;
+    const firstMarkersStarted = withResolvers();
+    const releaseFirstMarkers = withResolvers();
+    const secondHeld = withResolvers();
+    const releaseSecond = withResolvers();
+    const concurrentFlightCheck = withResolvers();
+    let holdFirstMarkers = true;
+    let firstListed = false;
+    let holdSecond = true;
+    let concurrentRootsCalls = 0;
+    const listSpy = vi.spyOn(service, 'list').mockImplementation(async (cwd) => {
+      const listing = await originalList(cwd);
+      if (cwd === firstRepo) firstListed = true;
+      if (holdSecond && cwd === secondRepo) {
+        holdSecond = false;
+        secondHeld.resolve();
+        await releaseSecond.promise;
+      }
+      return listing;
+    });
+    const firstDotGit = resolve(firstWorktree, '.git');
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      if (firstListed && holdFirstMarkers && resolve(path) === firstDotGit) {
+        holdFirstMarkers = false;
+        firstMarkersStarted.resolve();
+        await releaseFirstMarkers.promise;
+      }
+      return originalLstat(path);
+    });
+    const rootsSpy = vi.spyOn(inventoryProto, 'projectRoots').mockImplementation(async function (
+      this: WorktreeInventory,
+      filter,
+    ) {
+      const roots = await originalProjectRoots.call(this, filter);
+      if (concurrentRootsCalls > 0) {
+        concurrentRootsCalls += 1;
+        if (concurrentRootsCalls === 3) concurrentFlightCheck.resolve();
+      }
+      return roots;
+    });
+    onTestFinished(() => {
+      releaseFirstMarkers.resolve();
+      releaseSecond.resolve();
+      listSpy.mockRestore();
+      lstatSpy.mockRestore();
+      rootsSpy.mockRestore();
+    });
+
+    gitOutput(firstRepo, 'branch', 'git-flight-stamp-bump');
+    gitOutput(secondRepo, 'branch', 'git-flight-stamp-bump');
+    const staleList = listWorktrees();
+    staleList.catch(() => undefined);
+    await secondHeld.promise;
+    await firstMarkersStarted.promise;
+
+    gitOutput(firstRepo, 'worktree', 'add', '-q', '-b', 'git-flight-added', addedWorktree);
+    concurrentRootsCalls = 1;
+    const afterAdd = listWorktrees();
+    afterAdd.catch(() => undefined);
+    await concurrentFlightCheck.promise;
+    releaseFirstMarkers.resolve();
+    releaseSecond.resolve();
+
+    expect(mine(await staleList, firstRepo)).toEqual([firstWorktree]);
+    expect(mine(await afterAdd, firstRepo)).toEqual([firstWorktree, addedWorktree].toSorted());
+    expect(mine(await listWorktrees(), firstRepo)).toEqual([firstWorktree, addedWorktree].toSorted());
+  });
+
+  it('shares an in-flight scan across concurrent ordinary reads when Git state is unchanged', async () => {
+    const { root } = await project('git-flight-shared');
+    const existing = join(fixture.scratch, 'git-flight-shared-wt');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'git-flight-shared', existing);
+
+    const realNow = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 39_000);
+    onTestFinished(() => {
+      clock.mockRestore();
+    });
+
+    await listWorktrees('?refresh=sizes');
+
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const originalList = service.list.bind(service);
+    const inventoryProto = WorktreeInventory.prototype as unknown as {
+      projectRoots(filter?: unknown): Promise<ReadonlyMap<string, unknown>>;
+    };
+    const originalProjectRoots = inventoryProto.projectRoots;
+    const captured = withResolvers();
+    const release = withResolvers();
+    const concurrentFlightCheck = withResolvers();
+    let holdNext = true;
+    let concurrentRootsCalls = 0;
+    const listSpy = vi.spyOn(service, 'list').mockImplementation(async (cwd) => {
+      const listing = await originalList(cwd);
+      if (holdNext && cwd === root) {
+        holdNext = false;
+        captured.resolve();
+        await release.promise;
+      }
+      return listing;
+    });
+    const rootsSpy = vi.spyOn(inventoryProto, 'projectRoots').mockImplementation(async function (
+      this: WorktreeInventory,
+      filter,
+    ) {
+      const roots = await originalProjectRoots.call(this, filter);
+      if (concurrentRootsCalls > 0) {
+        concurrentRootsCalls += 1;
+        if (concurrentRootsCalls === 3) concurrentFlightCheck.resolve();
+      }
+      return roots;
+    });
+    onTestFinished(() => {
+      release.resolve();
+      listSpy.mockRestore();
+      rootsSpy.mockRestore();
+    });
+    const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+    const mine = (page: { items: WorktreeWire[] }) =>
+      page.items.filter((item) => item.repo_root === root).map((item) => item.path);
+
+    gitOutput(root, 'branch', 'git-flight-shared-bump');
+    const first = listWorktrees();
+    await captured.promise;
+    concurrentRootsCalls = 1;
+    const second = listWorktrees();
+    await concurrentFlightCheck.promise;
+    release.resolve();
+
+    expect(mine(await first)).toEqual([existing]);
+    expect(mine(await second)).toEqual([existing]);
+    expect(repoCalls()).toBe(1);
+  });
+
   it('rechecks cache currency when invalidated during asynchronous TTL validation', async () => {
     const { root } = await project('ttl-invalidate');
     const external = join(fixture.scratch, 'ttl-invalidate-wt');

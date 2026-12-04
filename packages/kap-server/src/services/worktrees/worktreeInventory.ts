@@ -90,6 +90,7 @@ interface KnownSnapshot {
 
 interface KnownFlight {
   readonly roots: Promise<ReadonlyMap<string, Project>>;
+  readonly snapshot: Promise<KnownSnapshot>;
   readonly value: Promise<readonly KnownWorktree[]>;
 }
 
@@ -478,18 +479,13 @@ export class WorktreeInventory {
     }
     const inFlight = this.knownFlights.get(key);
     if (inFlight !== undefined) {
-      const [currentRoots, flightRoots] = await Promise.all([
-        this.projectRoots(filter),
-        inFlight.roots.catch(() => undefined),
-      ]);
-      if (flightRoots !== undefined && projectRegistryStamp(currentRoots) === projectRegistryStamp(flightRoots)) {
-        return inFlight.value;
-      }
+      const snapshot = await this.reusableFlightSnapshot(inFlight, filter);
+      if (snapshot !== undefined) return snapshot.value;
       if (this.knownFlights.get(key) === inFlight) this.knownFlights.delete(key);
     }
     const rootsFlight = this.projectRoots(filter);
-    const flight = rootsFlight
-      .then((roots) => this.scanKnown(roots))
+    const snapshotFlight = rootsFlight.then((roots) => this.scanKnown(roots));
+    const flight = snapshotFlight
       .then((snapshot) => {
         if (this.knownFlights.get(key)?.value === flight) {
           const now = Date.now();
@@ -501,8 +497,28 @@ export class WorktreeInventory {
       .finally(() => {
         if (this.knownFlights.get(key)?.value === flight) this.knownFlights.delete(key);
       });
-    this.knownFlights.set(key, { roots: rootsFlight, value: flight });
+    this.knownFlights.set(key, { roots: rootsFlight, snapshot: snapshotFlight, value: flight });
     return flight;
+  }
+
+  private async reusableFlightSnapshot(
+    inFlight: KnownFlight,
+    filter?: WorktreeVisibilityFilter,
+  ): Promise<KnownSnapshot | undefined> {
+    const [currentRoots, flightRoots] = await Promise.all([
+      this.projectRoots(filter),
+      inFlight.roots.catch(() => undefined),
+    ]);
+    if (flightRoots === undefined || projectRegistryStamp(currentRoots) !== projectRegistryStamp(flightRoots)) {
+      return undefined;
+    }
+    const snapshot = await inFlight.snapshot.catch(() => undefined);
+    if (snapshot === undefined) return undefined;
+    const [reposChanged, unresolvedChanged] = await Promise.all([
+      this.cachedReposChanged(snapshot.repos),
+      this.unresolvedRootsChanged(snapshot.unresolvedRoots),
+    ]);
+    return reposChanged || unresolvedChanged ? undefined : snapshot;
   }
 
   private async scanKnown(projectByRoot: ReadonlyMap<string, Project>): Promise<KnownSnapshot> {
