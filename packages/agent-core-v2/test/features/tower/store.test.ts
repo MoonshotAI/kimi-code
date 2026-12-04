@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { execFile } from 'node:child_process';
 import {
+  appendFile,
   cp,
   type FileHandle,
   mkdir,
@@ -32,6 +33,7 @@ import {
   scopesOverlap,
   worktreeAddNewBranch,
 } from '../../../src/features/tower/protocol';
+import { mapWithConcurrency } from '../../../src/features/tower/protocol/concurrency';
 import type {
   TowerFindingType,
   TowerMission,
@@ -5110,5 +5112,141 @@ describe('state lock reaper guard', () => {
       expect(await readFile(lockPath, 'utf8')).toContain(`token=${token}`);
       await driver.releaseStateLock(lockPath, token);
     }
+  });
+});
+
+describe('bounded protocol IO', () => {
+  beforeEach(async () => {
+    await store.init();
+  });
+
+  const delay = (ms: number): Promise<void> =>
+    new Promise((resolve) => setTimeout(resolve, ms));
+
+  it('reads a large inbox with bounded parallel work while preserving order and acknowledgements', async () => {
+    const inboxDir = join(repo, '.tower/comms/inbox');
+    for (let index = 0; index < 80; index += 1) {
+      const subject = `message-${String(index)}`;
+      await writeFile(
+        join(inboxDir, `bulk-${String(index).padStart(3, '0')}.md`),
+        [
+          '---',
+          'type: inbox',
+          `message_id: bulk-${String(index)}`,
+          'from: tower',
+          'to: w1',
+          `subject: ${subject}`,
+          `sent_at: ${new Date(1000 + index).toISOString()}`,
+          '---',
+          '',
+          subject,
+          '',
+        ].join('\n'),
+      );
+    }
+    await writeFile(join(inboxDir, 'not-inbox.md'), '# not an inbox message\n');
+    await mkdir(join(inboxDir, 'unreadable.md'));
+    await store.registerAgent(
+      rosterEntry({ name: 'w1', kind: 'worker', spawnedAt: '1970-01-01T00:00:00.000Z' }),
+    );
+
+    const history = await store.readInbox('w1', 100);
+    expect(history).toHaveLength(80);
+    expect(history.map((item) => item.subject)).toEqual(
+      Array.from({ length: 80 }, (_, index) => `message-${String(79 - index)}`),
+    );
+    const firstPage = await store.readUnreadInbox('w1', 10);
+    expect(firstPage.map((item) => item.subject)).toEqual(
+      Array.from({ length: 10 }, (_, index) => `message-${String(79 - index)}`),
+    );
+    expect(await store.ackInbox('w1', firstPage.map((item) => item.messageId))).toBe(70);
+    expect((await store.readUnreadInbox('w1', 1))[0]?.subject).toBe('message-69');
+
+    let active = 0;
+    let maximum = 0;
+    const values = await mapWithConcurrency(
+      Array.from({ length: 64 }, (_, index) => index),
+      4,
+      async (index) => {
+        active += 1;
+        maximum = Math.max(maximum, active);
+        await delay(3);
+        active -= 1;
+        return index;
+      },
+    );
+    expect(maximum).toBe(4);
+    expect(values).toEqual(Array.from({ length: 64 }, (_, index) => index));
+  });
+
+  it('finds recent, old, and chunk-crossing activity refs without a fixed tail cutoff', async () => {
+    type ActivityDriver = { hasActivityLogRef(action: string, rel: string): Promise<boolean> };
+    const drive = (action: string, rel: string): Promise<boolean> =>
+      (store as unknown as ActivityDriver).hasActivityLogRef(action, rel);
+    const logPath = join(repo, '.tower/comms/log/activity.log');
+    const oldRel = '.tower/comms/inbox/old.md';
+    await appendFile(logPath, `2026-01-01T00:00:00.000Z tower inbox.send to=w1 ref=${oldRel}\n`);
+    for (let index = 0; index < 4; index += 1) {
+      await appendFile(logPath, `${'x'.repeat(16 * 1024)}\n`);
+    }
+    expect(await drive('inbox.send', oldRel)).toBe(true);
+    expect(await drive('inbox.send', '.tower/comms/inbox/missing.md')).toBe(false);
+
+    const recentRel = '.tower/comms/inbox/recent.md';
+    await store.appendLog('tower', 'inbox.send', { to: 'w1' }, recentRel);
+    expect(await drive('inbox.send', recentRel)).toBe(true);
+
+    const crossingRel = '.tower/comms/inbox/crossing.md';
+    const prefix = '2026-01-01T00:00:00.000Z tower inbox.send ';
+    const padding = 16 * 1024 - Buffer.byteLength(prefix) - 2;
+    await writeFile(logPath, `${prefix}${'x'.repeat(padding)}ref=${crossingRel}\n`);
+    expect(await drive('inbox.send', crossingRel)).toBe(true);
+  });
+
+  it('reads complete long frontmatter and ignores unterminated or unreadable review files', async () => {
+    const reviewsDir = join(repo, '.tower/comms/reviews');
+    const reviewedCommit = await git(repo, 'rev-parse', 'main');
+    const fields = [
+      '---',
+      'date: 2026-01-01',
+      'reviewer: previous',
+      'target: feat/x',
+      'round: 1',
+      'seq: 42',
+      'status: clean',
+      'merge: merge',
+      `reviewed_commit: ${reviewedCommit}`,
+      `padding: ${'x'.repeat(20_000)}`,
+      '---',
+      '',
+      'a body that must not be needed for metadata',
+      '',
+    ].join('\n');
+    await writeFile(join(reviewsDir, 'review-feat-x-previous-1.md'), fields);
+    await writeFile(
+      join(reviewsDir, 'review-feat-x-binary-1.md'),
+      Buffer.concat([
+        Buffer.from(
+          `---\nreviewer: binary\ntarget: feat/x\nround: 1\nseq: 41\nstatus: clean\nmerge: merge\nreviewed_commit: ${reviewedCommit}\npadding: `,
+        ),
+        Buffer.from([0xff, 0xfe, 0xfd]),
+        Buffer.from('\n---\n\nbody\n'),
+      ]),
+    );
+    await writeFile(
+      join(reviewsDir, 'review-feat-x-unterminated-1.md'),
+      '---\nreviewer: invalid\ntarget: feat/x\nround: 9\nseq: 99\nstatus: clean\n',
+    );
+    await mkdir(join(reviewsDir, 'review-feat-x-broken-1.md'));
+    await git(repo, 'branch', 'feat/x');
+    await store.registerAgent(
+      rosterEntry({ name: 'rev', kind: 'reviewer', reviewTarget: 'feat/x' }),
+    );
+
+    await cleanReview('rev', 'feat/x');
+
+    const reviews = await store.reviewsFor('feat/x');
+    expect(reviews.map((review) => review.seq)).toEqual([41, 42, 43]);
+    expect(reviews.map((review) => review.reviewer)).toEqual(['binary', 'previous', 'rev']);
   });
 });
