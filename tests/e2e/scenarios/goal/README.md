@@ -8,8 +8,8 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
-| `goal-runs-until-the-agent-completes-it` | 开始目标后第一轮请求带着目标原文和目标提醒，接着自动开续跑的一轮；续跑时暂停，这一轮被中止、回复不显示，也不再续跑；恢复后续跑到 agent 标记被卡住、目标显示为被卡住；再恢复续跑到 agent 标记完成、目标消失；重启后这几轮的回复还在、没有目标，下一次请求不带目标提醒 | #5981，迁自旧 Desktop journey `agents-goal`、`composer-commands`（E27） | 契约：续跑请求里的用户文字以 `Continue working toward the active goal.` 开头，目标提醒以 `You are working under an active goal (goal mode).` 开头，工具结果以 `Goal blocked.`、`Goal completed successfully.` 开头，这些是发给模型的文字，改了要同步。契约：续跑回合进行中暂停，引擎中止这一轮，各面一致（TUI 显示 `Error: Goal continuation cancelled`）。现状：目标第一轮（用户发出目标的那一轮）进行中暂停，只有 TUI 会打断，Desktop 和 Web 让它跑完，所以场景在续跑回合里暂停，不在第一轮里暂停。ACP 排除：`kimi acp` 不公布 `/goal`，ACP 也没有开始、暂停、恢复、取消目标的请求。造景：回复文字随意 |
-| `cancelled-goal-stops-its-turn` | 目标的一轮正在跑时取消目标，这一轮被中止、回复不显示，也不再续跑；重启后没有目标，下一次请求告诉模型目标已被用户取消，并且不再加新的目标提醒 | #5981，迁自旧 Desktop journey `agents-goal`、`composer-commands`（E27） | 契约：取消会中止正在跑的回合，各面一致；取消提醒以 `The user cancelled the current goal.` 开头，是发给模型的文字。被中止的那一轮没有回复，它的目标提醒留在历史里，所以场景比的是重启后的请求和被中止的请求带的目标提醒一样，而不是没有目标提醒。现状：TUI 在转录里显示 `Error: Goal cancelled`。ACP 排除，理由同上。造景：回复文字随意 |
+| `goal-runs-until-the-agent-completes-it` | 开始目标后第一轮请求带着目标原文和目标提醒，接着自动开续跑的一轮；续跑时暂停，这一轮被中止、回复不显示，也不再续跑；恢复后续跑到 agent 标记被卡住、目标显示为被卡住；再恢复续跑到 agent 标记完成、目标消失；重启后这几轮的回复还在、没有目标，下一次请求不带目标提醒 | #5981，迁自旧 Desktop journey `agents-goal`、`composer-commands` | 契约：续跑请求里的用户文字以 `Continue working toward the active goal.` 开头，目标提醒以 `You are working under an active goal (goal mode).` 开头，工具结果以 `Goal blocked.`、`Goal completed successfully.` 开头，这些是发给模型的文字，改了要同步。契约：续跑回合进行中暂停，引擎中止这一轮，各面一致（TUI 显示 `Error: Goal continuation cancelled`）。现状：目标第一轮（用户发出目标的那一轮）进行中暂停，只有 TUI 会打断，Desktop 和 Web 让它跑完，所以场景在续跑回合里暂停，不在第一轮里暂停。ACP 排除：`kimi acp` 不公布 `/goal`，ACP 也没有开始、暂停、恢复、取消目标的请求。造景：回复文字随意 |
+| `cancelled-goal-stops-its-turn` | 目标的一轮正在跑时取消目标，这一轮被中止、回复不显示，也不再续跑；重启后没有目标，下一次请求告诉模型目标已被用户取消，并且不再加新的目标提醒 | #5981，迁自旧 Desktop journey `agents-goal`、`composer-commands` | 契约：取消会中止正在跑的回合，各面一致；取消提醒以 `The user cancelled the current goal.` 开头，是发给模型的文字。被中止的那一轮没有回复，它的目标提醒留在历史里，所以场景比的是重启后的请求和被中止的请求带的目标提醒一样，而不是没有目标提醒。现状：TUI 在转录里显示 `Error: Goal cancelled`。ACP 排除，理由同上。造景：回复文字随意 |
 
 ## 不在这里
 
