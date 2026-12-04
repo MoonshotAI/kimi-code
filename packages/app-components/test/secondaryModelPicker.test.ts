@@ -36,7 +36,7 @@ function mount(options?: {
   app = createApp({
     render: () =>
       h(SecondaryModelPicker, {
-        summary: '跟随主模型',
+        summary: '跟随当前会话',
         followMain: options?.followMain ?? true,
         followDisabled: options?.followDisabled ?? false,
         selected: options?.selected ?? [],
@@ -88,12 +88,12 @@ describe('SecondaryModelPicker multi-select', () => {
     mount({ followMain: true, selected: ['a'] });
     await openMenu();
 
-    expect(option('跟随主模型').getAttribute('aria-selected')).toBe('true');
+    expect(option('跟随当前会话').getAttribute('aria-selected')).toBe('true');
     expect(option('Alpha').getAttribute('aria-selected')).toBe('true');
 
     option('Beta').click();
     await nextTick();
-    option('跟随主模型').click();
+    option('跟随当前会话').click();
     await nextTick();
     option('全部模型').click();
     await nextTick();
@@ -108,7 +108,7 @@ describe('SecondaryModelPicker multi-select', () => {
     mount({ followMain: true, followDisabled: true, selected: [] });
     await openMenu();
 
-    const follow = option('跟随主模型');
+    const follow = option('跟随当前会话');
     expect(follow.disabled).toBe(true);
     expect(follow.classList.contains('is-active')).toBe(false);
     follow.click();
@@ -139,56 +139,25 @@ describe('SecondaryModelPicker multi-select', () => {
     expect(document.querySelector('.sm-picker__menu')).toBeNull();
   });
 
-  it('skips locked provider models in keyboard navigation and ignores clicks on them', async () => {
+  it('keeps models selected via provider all-models reachable and emits toggles for them', async () => {
     mount({ followMain: false, selected: ['a', 'b'], allProviders: ['acme'] });
     await openMenu();
 
     const all = option('全部模型');
     expect(all.getAttribute('aria-selected')).toBe('true');
     expect(all.classList.contains('is-active')).toBe(true);
-    expect(option('Alpha').getAttribute('aria-disabled')).toBe('true');
-    expect(option('Alpha').tabIndex).toBe(-1);
     expect(option('Alpha').getAttribute('aria-selected')).toBe('true');
-
-    option('Alpha').dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
-    await nextTick();
-    expect(option('Alpha').classList.contains('is-active')).toBe(false);
-    option('Alpha').click();
-    await nextTick();
-    expect(modelToggles).toEqual([]);
+    expect(option('Alpha').hasAttribute('aria-disabled')).toBe(false);
 
     await key('ArrowDown');
-    expect(option('跟随主模型').classList.contains('is-active')).toBe(true);
-    await key('End');
-    expect(all.classList.contains('is-active')).toBe(true);
-  });
+    expect(option('Alpha').classList.contains('is-active')).toBe(true);
+    await key('Enter');
+    expect(modelToggles).toEqual(['a']);
 
-  it('shows a locked tooltip when hovering a model selected via provider all-models', async () => {
-    vi.useFakeTimers();
-    try {
-      mount({ followMain: true, selected: ['a', 'b'], allProviders: ['acme'] });
-      await openMenu();
-
-      document.dispatchEvent(new MouseEvent('pointermove', { clientX: 0, clientY: 0, bubbles: true }));
-      document.dispatchEvent(new MouseEvent('pointermove', { clientX: 10, clientY: 10, bubbles: true }));
-      option('Alpha').dispatchEvent(new MouseEvent('pointermove', { clientX: 20, clientY: 20, bubbles: true }));
-      await vi.advanceTimersByTimeAsync(200);
-      await nextTick();
-
-      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('已随「全部模型」选中');
-      expect(modelToggles).toEqual([]);
-
-      mount({ followMain: true, selected: ['a'], allProviders: [] });
-      await openMenu();
-      document.dispatchEvent(new MouseEvent('pointermove', { clientX: 30, clientY: 30, bubbles: true }));
-      option('Alpha').dispatchEvent(new MouseEvent('pointermove', { clientX: 40, clientY: 40, bubbles: true }));
-      await vi.advanceTimersByTimeAsync(200);
-      await nextTick();
-
-      expect(document.querySelector('[role="tooltip"]')).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
+    option('Beta').click();
+    await nextTick();
+    expect(modelToggles).toEqual(['a', 'b']);
+    expect(document.querySelector('.sm-picker__menu')).not.toBeNull();
   });
 
   it('disables an unselected empty provider but lets a selected empty provider be unchecked', async () => {

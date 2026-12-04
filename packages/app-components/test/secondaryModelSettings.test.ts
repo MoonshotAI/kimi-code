@@ -3,6 +3,7 @@ import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { hostsStore } from '@moonshot-ai/app-client/stores';
 import type { AppConfig, SecondaryModelConfigPatch } from '@moonshot-ai/app-core/api';
 import SecondaryModelSettings from '../src/settings/SecondaryModelSettings.vue';
 import ConfirmDialogHost from '../src/dialogs/ConfirmDialogHost.vue';
@@ -25,6 +26,7 @@ beforeEach(() => {
 
 afterEach(() => {
   useConfirmDialog().settle(false);
+  hostsStore().byId = {};
   app?.unmount();
   app = null;
   document.body.innerHTML = '';
@@ -62,7 +64,6 @@ function applyPatch(
 
 function mount(
   initialConfig?: AppConfig['secondaryModel'],
-  defaultModel = 'kimi/k2',
   onPatch?: (patch: SecondaryModelConfigPatch | null, apply: () => void) => void,
 ) {
   app?.unmount();
@@ -87,7 +88,6 @@ function mount(
     render: () => [
       h(SecondaryModelSettings, {
         config: config.value,
-        defaultModel,
         groups: groups.value,
         modelInfoById: {
           'kimi/highspeed': {
@@ -124,7 +124,7 @@ function mount(
 function mountQueued(initialConfig: AppConfig['secondaryModel']) {
   const requests: Array<{ patch: SecondaryModelConfigPatch | null; respond: () => void }> = [];
   let queue = Promise.resolve();
-  mount(initialConfig, 'kimi/k2', (patch, apply) => {
+  mount(initialConfig, (patch, apply) => {
     queue = queue.then(
       () =>
         new Promise<void>((resolve) => {
@@ -206,31 +206,38 @@ async function pickEffort(label: string, effort: string): Promise<void> {
 }
 
 describe('SecondaryModelSettings', () => {
-  it('defaults to follow-main only with locked follow checkbox and muted rule card', async () => {
+  it('defaults to following the current session with a locked follow checkbox and no rule card', async () => {
     mount(undefined);
-    expect(trigger().textContent).toContain('跟随主模型');
-    expect(host.textContent).toContain('子智能体使用与主会话相同的模型');
+    expect(trigger().textContent).toContain('跟随当前会话');
+    expect(host.textContent).toContain('子智能体使用与当前会话相同的模型');
     expect(host.querySelector('.sm-model-list')).toBeNull();
-    expect(host.textContent).toContain('选择多个模型后，可按任务类型指定子智能体使用的模型');
-    expect(maybeButtonWithText('添加')).toBeUndefined();
+    expect(host.querySelector('.sm-rule-card')).toBeNull();
+    expect(host.querySelector('.sm-scope-hint')).toBeNull();
 
     await openDropdown();
-    expect(menuOption('跟随主模型').disabled).toBe(true);
+    expect(menuOption('跟随当前会话').disabled).toBe(true);
   });
 
-  it('keeps the follow-main row pinned and the rule editable when the only concrete model is the default main model', async () => {
-    mount({ followMain: true, rule: '复杂推理用 K2', models: { 'kimi/k2': '擅长推理' } }, 'kimi/k2');
-    expect(trigger().textContent?.trim()).toBe('跟随主模型 +1');
-    expect(host.textContent).toContain('主 Agent 结合模型描述与选择规则在已选模型中选择');
+  it('notes that subagent settings only apply locally when SSH hosts are configured', () => {
+    hostsStore().byId = { devbox: { id: 'devbox', host: 'dev.example.test', name: 'Build box', status: 'ready' } };
+    mount(undefined);
+    expect(host.querySelector('.sm-scope-hint')?.textContent?.trim()).toBe('子智能体设置仅对本机项目生效');
+  });
+
+  it('pins a bare follow row and keeps the rule editable with one concrete model', async () => {
+    mount({ followMain: true, rule: '复杂推理用 K2', models: { 'kimi/k2': '擅长推理' } });
+    expect(trigger().textContent?.trim()).toBe('已选 2 个');
+    expect(host.textContent).toContain('主智能体根据模型描述与选择规则，为每个子智能体挑选模型');
     const names = [...host.querySelectorAll('.sm-model-row .sm-name')].map((el) => el.textContent?.trim());
-    expect(names).toEqual(['跟随主模型', 'Kimi K2']);
-    expect(modelRow('跟随主模型').textContent).toContain('当前默认：Kimi K2');
+    expect(names).toEqual(['跟随当前会话', 'Kimi K2']);
+    expect(modelRow('跟随当前会话').querySelector('.sm-provider')).toBeNull();
+    expect(modelRow('跟随当前会话').querySelector('.sm-second')).toBeNull();
     expect(modelRow('Kimi K2').textContent).toContain('擅长推理');
     expect(host.textContent).not.toContain('仅选择 1 个模型时，无需设置模型选择规则');
     expect(host.querySelector('.sm-rule-card')?.textContent).toContain('复杂推理用 K2');
     expect(maybeButtonWithText('编辑')).toBeDefined();
 
-    modelRow('跟随主模型').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!.click();
+    modelRow('跟随当前会话').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!.click();
     await nextTick();
     expect(updates.at(-1)).toEqual({ rule: '复杂推理用 K2', models: { 'kimi/k2': '擅长推理' } });
     expect(trigger().textContent?.trim()).toBe('Kimi K2');
@@ -247,29 +254,28 @@ describe('SecondaryModelSettings', () => {
     await nextTick();
 
     expect(updates.at(-1)).toEqual({ followMain: true, models: { 'kimi/highspeed': '' } });
-    expect(trigger().textContent).toContain('跟随主模型 +1');
-    expect(host.textContent).toContain('主 Agent 结合模型描述与选择规则在已选模型中选择');
-    expect(host.querySelector('.sm-model-row')!.textContent).toContain('当前默认：Kimi K2');
+    expect(trigger().textContent?.trim()).toBe('已选 2 个');
+    expect(host.textContent).toContain('主智能体根据模型描述与选择规则，为每个子智能体挑选模型');
 
     menuOption('Kimi K2').click();
     await nextTick();
-    expect(trigger().textContent).toContain('跟随主模型 +2');
+    expect(trigger().textContent?.trim()).toBe('已选 3 个');
     const names = [...host.querySelectorAll('.sm-model-row .sm-name')].map((el) => el.textContent?.trim());
-    expect(names).toEqual(['跟随主模型', 'Kimi Highspeed', 'Kimi K2']);
+    expect(names).toEqual(['跟随当前会话', 'Kimi Highspeed', 'Kimi K2']);
 
     trigger().click();
     await nextTick();
     host.querySelector<HTMLButtonElement>('.sm-model-row button[aria-label="移除"]')!.click();
     await nextTick();
     expect(updates.at(-1)).toEqual({ models: { 'kimi/highspeed': '', 'kimi/k2': '' } });
-    expect(trigger().textContent).toContain('已选 2 个模型');
+    expect(trigger().textContent?.trim()).toBe('已选 2 个');
   });
 
   it('maps a single model to concrete-only, shows effective efforts and non-thinking models, and clears default effort on save', async () => {
     mount({ defaultModel: 'kimi/highspeed' });
     expect(trigger().textContent).toContain('Kimi Highspeed');
-    expect(host.textContent).toContain('所有子智能体固定使用 Kimi Highspeed，主 Agent 不可改选');
-    expect(host.textContent).toContain('仅选择 1 个模型时，无需设置模型选择规则');
+    expect(host.textContent).toContain('子智能体固定使用 Kimi Highspeed');
+    expect(host.querySelector('.sm-rule-card')).toBeNull();
 
     mount({ defaultModel: 'kimi/k2', models: { 'kimi/k2': 'strong', 'acme/plain': '' } });
     const k2Trigger = modelRow('Kimi K2').querySelector<HTMLButtonElement>(
@@ -335,7 +341,7 @@ describe('SecondaryModelSettings', () => {
     expect(useConfirmDialog().current.value).toBeNull();
     expect(updates.at(-1)).toBeNull();
     expect(document.body.querySelector('.sm-picker__menu')).not.toBeNull();
-    expect(menuOption('跟随主模型').disabled).toBe(true);
+    expect(menuOption('跟随当前会话').disabled).toBe(true);
 
     updates = [];
     mount({
@@ -347,7 +353,7 @@ describe('SecondaryModelSettings', () => {
     menuOption('Kimi K2').click();
     await vi.waitFor(() => {
       expect(useConfirmDialog().current.value).toMatchObject({
-        title: '切回仅跟随主模型？',
+        title: '切回仅跟随当前会话？',
         confirmLabel: '清除并跟随',
       });
     });
@@ -371,7 +377,7 @@ describe('SecondaryModelSettings', () => {
       expect(updates.at(-1)).toBeNull();
     });
     expect(document.body.querySelector('.sm-picker__menu')).toBeNull();
-    expect(trigger().textContent).toContain('跟随主模型');
+    expect(trigger().textContent).toContain('跟随当前会话');
   });
 
   it('walks selection rule add -> save -> edit -> clear and retains the rule when dropping to one candidate', async () => {
@@ -391,7 +397,7 @@ describe('SecondaryModelSettings', () => {
     expect(updates.at(-1)).toEqual({ followMain: true, rule, models: { 'kimi/highspeed': '' } });
 
     await openDropdown();
-    menuOption('跟随主模型').click();
+    menuOption('跟随当前会话').click();
     await nextTick();
     expect(updates.at(-1)).toEqual({ rule, models: { 'kimi/highspeed': '' } });
     expect(host.textContent).toContain('仅选择 1 个模型时，无需设置模型选择规则');
@@ -399,7 +405,7 @@ describe('SecondaryModelSettings', () => {
     expect(maybeButtonWithText('编辑')).toBeUndefined();
     expect(maybeButtonWithText('清除')).toBeDefined();
 
-    menuOption('跟随主模型').click();
+    menuOption('跟随当前会话').click();
     await nextTick();
     trigger().click();
     await nextTick();
@@ -424,7 +430,7 @@ describe('SecondaryModelSettings', () => {
     buttonWithText('清除').click();
     await nextTick();
     expect(updates.at(-1)).toEqual({ models: { 'kimi/highspeed': '' } });
-    expect(host.querySelector('.sm-rule-card')?.textContent).not.toContain('旧规则');
+    expect(host.querySelector('.sm-rule-card')).toBeNull();
     expect(maybeButtonWithText('清除')).toBeUndefined();
   });
 
@@ -463,7 +469,7 @@ describe('SecondaryModelSettings', () => {
     expect(host.querySelector('.sm-rule-saved-text')!.classList.contains('is-expanded')).toBe(false);
   });
 
-  it('selects all provider models without snapshotting, locks removal, and confirms unchecking described groups', async () => {
+  it('selects all provider models without snapshotting and confirms unchecking described groups', async () => {
     mount({ defaultModel: 'acme/plain', models: { 'acme/plain': '备用模型' } });
     await openDropdown();
     menuOption('全部模型', 0).click();
@@ -473,14 +479,8 @@ describe('SecondaryModelSettings', () => {
       providers: ['managed:kimi-code'],
       models: { 'acme/plain': '备用模型' },
     });
-    expect(menuOption('Kimi Highspeed').getAttribute('aria-disabled')).toBe('true');
-    expect(menuOption('Kimi K2').getAttribute('aria-disabled')).toBe('true');
-
-    const lockedRemove = modelRow('Kimi Highspeed').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!;
-    expect(lockedRemove.getAttribute('aria-disabled')).toBe('true');
-    lockedRemove.click();
-    await nextTick();
-    expect(updates).toHaveLength(1);
+    expect(menuOption('Kimi Highspeed').getAttribute('aria-selected')).toBe('true');
+    expect(menuOption('Kimi K2').getAttribute('aria-selected')).toBe('true');
 
     trigger().click();
     await nextTick();
@@ -511,8 +511,59 @@ describe('SecondaryModelSettings', () => {
       expect(updates.at(-1)).toEqual({ models: { 'acme/plain': '备用模型' } });
     });
     await openDropdown();
-    expect(menuOption('Kimi Highspeed').getAttribute('aria-disabled')).toBe('false');
+    expect(menuOption('Kimi Highspeed').getAttribute('aria-selected')).toBe('false');
     expect(maybeButtonWithText('保存', modelRow('Plain Model'))).toBeUndefined();
+  });
+
+  it('confirms turning an all-models provider into individual picks when one of its models is removed', async () => {
+    const rowNames = () =>
+      [...host.querySelectorAll('.sm-model-row .sm-name')].map((el) => el.textContent?.trim());
+    mount({
+      providers: ['managed:kimi-code'],
+      models: { 'acme/plain': '', 'kimi/k2': { description: '擅长推理', effort: 'max' } },
+    });
+    expect(rowNames()).toEqual(['Plain Model', 'Kimi Highspeed', 'Kimi K2']);
+
+    modelRow('Kimi Highspeed').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!.click();
+    await vi.waitFor(() => {
+      expect(useConfirmDialog().current.value).toMatchObject({
+        title: '取消「Kimi 订阅」的全部模型？',
+        confirmLabel: '移除',
+      });
+    });
+    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain(
+      '移除 Kimi Highspeed 后，该供应商其余 1 个模型会改为单独选中，之后新增的模型不会再自动加入。',
+    );
+    useConfirmDialog().settle(false);
+    await nextTick();
+    expect(updates).toHaveLength(0);
+    expect(rowNames()).toEqual(['Plain Model', 'Kimi Highspeed', 'Kimi K2']);
+
+    await openDropdown();
+    menuOption('Kimi Highspeed').click();
+    await vi.waitFor(() => {
+      expect(useConfirmDialog().current.value).not.toBeNull();
+    });
+    expect(document.body.querySelector('.sm-picker__menu')).toBeNull();
+    useConfirmDialog().settle(true);
+    await vi.waitFor(() => {
+      expect(updates.at(-1)).toEqual({
+        models: { 'acme/plain': '', 'kimi/k2': { description: '擅长推理', effort: 'max' } },
+      });
+    });
+    expect(rowNames()).toEqual(['Plain Model', 'Kimi K2']);
+
+    await openDropdown();
+    expect(menuOption('全部模型', 0).getAttribute('aria-selected')).toBe('false');
+    expect(menuOption('Kimi K2').getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('treats removing the only model of an all-models provider as unchecking the provider', async () => {
+    mount({ providers: ['acme'], models: { 'kimi/k2': '' } });
+    modelRow('Plain Model').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!.click();
+    await nextTick();
+    expect(useConfirmDialog().current.value).toBeNull();
+    expect(updates.at(-1)).toEqual({ models: { 'kimi/k2': '' } });
   });
 
   it('keeps provider rows in group order after annotating one and reopening, with explicit picks first', async () => {
@@ -579,9 +630,8 @@ describe('SecondaryModelSettings', () => {
     await nextTick();
 
     expect(trigger().textContent?.trim()).toBe('acme（暂无可用模型）');
-    expect(host.textContent).toContain('请添加模型，或勾选「跟随主模型」');
-    expect(host.textContent).not.toContain('仅选择 1 个模型时，无需设置模型选择规则');
-    expect(host.textContent).toContain('选择多个模型后，可按任务类型指定子智能体使用的模型');
+    expect(host.textContent).toContain('请添加模型，或勾选「跟随当前会话」');
+    expect(host.querySelector('.sm-rule-card')).toBeNull();
 
     await openDropdown();
     const emptyAll = menuOption('全部模型', 1);
@@ -589,7 +639,7 @@ describe('SecondaryModelSettings', () => {
     emptyAll.click();
     await nextTick();
     expect(updates.at(-1)).toBeNull();
-    expect(trigger().textContent?.trim()).toBe('跟随主模型');
+    expect(trigger().textContent?.trim()).toBe('跟随当前会话');
   });
 
   it('re-expands locked rows when the provider group gains a model without emitting config', async () => {
@@ -606,8 +656,12 @@ describe('SecondaryModelSettings', () => {
     await nextTick();
 
     expect(host.querySelectorAll('.sm-model-row .sm-name')).toHaveLength(4);
-    expect(modelRow('Kimi New').querySelector('button[aria-label="移除"]')?.getAttribute('aria-disabled')).toBe('true');
     expect(updates).toHaveLength(0);
+
+    modelRow('Kimi New').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!.click();
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('其余 2 个模型');
+    });
   });
 
   it('only enables the hover tooltip when the description is actually truncated', async () => {

@@ -17,12 +17,11 @@ import {
   type SecondaryModelSelectionItem,
 } from '@moonshot-ai/app-core/lib';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
-import { modelsStore } from '@moonshot-ai/app-client/stores';
+import { hostsStore, modelsStore } from '@moonshot-ai/app-client/stores';
 import SecondaryModelPicker, { type SecondaryModelGroup } from './SecondaryModelPicker.vue';
 
 const props = defineProps<{
   config?: AppConfig['secondaryModel'];
-  defaultModel?: string;
   groups: SecondaryModelGroup[];
   modelInfoById: Record<string, ModelThinkingInfo>;
 }>();
@@ -34,6 +33,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const { confirm } = useConfirmDialog();
 const providerCatalog = modelsStore();
+const hosts = hostsStore();
 
 const followMain = ref(true);
 const allProviders = ref<string[]>([]);
@@ -73,9 +73,6 @@ const selectedAliases = computed(() => items.value.map((item) => item.alias));
 const followOnly = computed(
   () => followMain.value && items.value.length === 0 && allProviders.value.length === 0,
 );
-const mainModelLabel = computed(() =>
-  props.defaultModel ? optionLabel(props.defaultModel) : t('settings.noDefaultModel'),
-);
 
 const candidateCount = computed(() => items.value.length + (followMain.value ? 1 : 0));
 
@@ -83,10 +80,6 @@ const ruleApplicable = computed(() => candidateCount.value >= 2);
 
 const summaryText = computed(() => {
   if (followMain.value && items.value.length === 0) return t('settings.secondaryModelFollowMain');
-  if (followMain.value) {
-    return t('settings.secondaryModelFollowPlusCount', { count: items.value.length });
-  }
-  if (items.value.length === 1) return optionLabel(items.value[0]!.alias);
   if (items.value.length === 0 && allProviders.value.length > 0) {
     if (allProviders.value.length === 1) {
       return t('settings.secondaryModelEmptyProviderSummary', {
@@ -95,7 +88,8 @@ const summaryText = computed(() => {
     }
     return t('settings.secondaryModelEmptyProvidersSummary', { count: allProviders.value.length });
   }
-  return t('settings.secondaryModelSelectedCount', { count: items.value.length });
+  if (candidateCount.value === 1) return optionLabel(items.value[0]!.alias);
+  return t('settings.secondaryModelSelectedCount', { count: candidateCount.value });
 });
 
 const candidatesHint = computed(() => {
@@ -279,7 +273,10 @@ async function confirmAndResetPool(): Promise<void> {
 }
 
 async function removeModel(alias: string): Promise<void> {
-  if (items.value.find((item) => item.alias === alias)?.providerLocked === true) return;
+  if (items.value.find((item) => item.alias === alias)?.providerLocked === true) {
+    await releaseProviderModel(alias);
+    return;
+  }
   if (
     allProviders.value.length === 0 &&
     items.value.length === 1 &&
@@ -290,6 +287,44 @@ async function removeModel(alias: string): Promise<void> {
   }
   if (editingDescAlias.value === alias) editingDescAlias.value = null;
   items.value = items.value.filter((item) => item.alias !== alias);
+  emitSelection();
+}
+
+async function releaseProviderModel(alias: string): Promise<void> {
+  const group = props.groups.find(
+    (entry) =>
+      allProviders.value.includes(entry.provider) &&
+      entry.options.some((option) => option.id === alias),
+  );
+  if (!group) return;
+  if (group.options.length === 1) {
+    await onToggleProvider(group.provider);
+    return;
+  }
+  pickerRef.value?.close();
+  const confirmed = await confirm({
+    title: t('settings.secondaryModelReleaseProviderTitle', {
+      provider: providerDisplayName(group.provider, t, providerCatalog.providers),
+    }),
+    message: t('settings.secondaryModelReleaseProviderMessage', {
+      model: optionLabel(alias),
+      count: group.options.length - 1,
+    }),
+    confirmLabel: t('settings.secondaryModelRemove'),
+    cancelLabel: t('common.cancel'),
+    variant: 'primary',
+  });
+  if (!confirmed) return;
+  const groupIds = new Set(group.options.map((option) => option.id));
+  if (editingDescAlias.value === alias) editingDescAlias.value = null;
+  allProviders.value = allProviders.value.filter((id) => id !== group.provider);
+  items.value = arrangeProviderModels(
+    items.value
+      .filter((item) => item.alias !== alias)
+      .map((item) => (groupIds.has(item.alias) ? { ...item, providerLocked: false } : item)),
+    props.groups,
+    allProviders.value,
+  );
   emitSelection();
 }
 
@@ -405,6 +440,7 @@ onBeforeUnmount(() => {
 <template>
   <section ref="sectionRef" class="sec">
     <h3 class="sec-title">{{ t('settings.secondaryModelSection') }}</h3>
+    <p v-if="hosts.hosts.length > 0" class="sm-scope-hint">{{ t('settings.secondaryModelHintLocalOnly') }}</p>
 
     <div class="settings-group">
       <div class="row sm-candidates-row">
@@ -435,12 +471,8 @@ onBeforeUnmount(() => {
             <div class="sm-line1">
               <div class="sm-title">
                 <span class="sm-name">{{ t('settings.secondaryModelFollowMain') }}</span>
-                <span class="sm-provider">
-                  {{ t('settings.secondaryModelFollowCurrent', { model: mainModelLabel }) }}
-                </span>
               </div>
               <div class="sm-controls">
-                <span class="hint sm-follow-tag">{{ t('settings.secondaryModelFollowSession') }}</span>
                 <IconButton
                   size="sm"
                   tone="danger"
@@ -452,7 +484,6 @@ onBeforeUnmount(() => {
                 </IconButton>
               </div>
             </div>
-            <div class="sm-second is-static">{{ t('settings.secondaryModelFollowRowHint') }}</div>
           </div>
         </div>
 
@@ -488,17 +519,10 @@ onBeforeUnmount(() => {
                   <Icon name="pencil" size="sm" />
                 </IconButton>
                 <IconButton
-                  class="sm-remove"
-                  :class="{ 'is-unavailable': item.providerLocked === true }"
                   size="sm"
                   tone="danger"
                   :label="t('settings.secondaryModelRemove')"
-                  :tooltip="
-                    item.providerLocked
-                      ? t('settings.secondaryModelProviderLocked')
-                      : t('settings.secondaryModelRemove')
-                  "
-                  :aria-disabled="item.providerLocked === true"
+                  :tooltip="t('settings.secondaryModelRemove')"
                   @click="removeModel(item.alias)"
                 >
                   <Icon name="close" size="sm" />
@@ -524,39 +548,39 @@ onBeforeUnmount(() => {
                 {{ item.description || t('settings.secondaryModelAddDescription') }}
               </div>
             </Tooltip>
-          </div>
-          <div v-if="editingDescAlias === item.alias" class="sm-edit">
-            <Textarea
-              v-model="descDraft"
-              class="sm-desc-ta"
-              size="sm"
-              :rows="1"
-              :autosize="true"
-              :placeholder="t('settings.secondaryModelDescriptionPlaceholder')"
-              :aria-label="t('settings.secondaryModelEditDescription')"
-              @keydown.esc.stop="cancelEditDesc"
-            />
-            <div class="sm-btn-group">
-              <Button variant="secondary" size="sm" @click="cancelEditDesc">
-                {{ t('common.cancel') }}
-              </Button>
-              <Button variant="primary" size="sm" @click="saveDesc">
-                {{ t('settings.secondaryModelSave') }}
-              </Button>
+            <div v-else class="sm-edit">
+              <Textarea
+                v-model="descDraft"
+                class="sm-desc-ta"
+                size="sm"
+                :rows="1"
+                :autosize="true"
+                :placeholder="t('settings.secondaryModelDescriptionPlaceholder')"
+                :aria-label="t('settings.secondaryModelEditDescription')"
+                @keydown.esc.stop="cancelEditDesc"
+              />
+              <div class="sm-btn-group">
+                <Button variant="secondary" size="sm" @click="cancelEditDesc">
+                  {{ t('common.cancel') }}
+                </Button>
+                <Button variant="primary" size="sm" @click="saveDesc">
+                  {{ t('settings.secondaryModelSave') }}
+                </Button>
+              </div>
             </div>
           </div>
         </div>
       </div>
     </div>
 
-    <div class="settings-group sm-rule-card">
+    <div v-if="ruleApplicable || rule" class="settings-group sm-rule-card">
       <div class="row" :class="{ 'is-muted': !ruleApplicable }">
         <span class="rlabel">
           {{ t('settings.secondaryModelRuleLabel') }}
           <span v-if="!ruleApplicable" class="hint">
             {{ !followOnly && candidateCount === 1 ? t('settings.secondaryModelRuleHintSingle') : t('settings.secondaryModelRuleHintFollowOnly') }}
           </span>
-          <span v-else-if="ruleEditing || !rule" class="hint">{{ t('settings.secondaryModelRuleHint') }}</span>
+          <span v-else class="hint">{{ t('settings.secondaryModelRuleHint') }}</span>
         </span>
         <Button
           v-if="ruleApplicable && !ruleEditing"
@@ -622,6 +646,12 @@ onBeforeUnmount(() => {
 .sec {
   padding: var(--space-4) 0;
 }
+.sm-scope-hint {
+  margin: calc(var(--space-1) * -1) 0 var(--space-3);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
 .hint {
   font-family: var(--font-ui);
   font-size: var(--text-xs);
@@ -647,15 +677,12 @@ onBeforeUnmount(() => {
   gap: 3px;
   padding: 10px var(--space-4);
 }
-.sm-model-row.is-editing .sm-model-head {
-  padding-bottom: 0;
-}
 .sm-line1 {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  min-height: 28px;
+  min-height: 32px;
 }
 .sm-title {
   flex: 1;
@@ -699,17 +726,9 @@ onBeforeUnmount(() => {
   width: 96px;
   flex: none;
 }
-.sm-follow-tag,
 .sm-no-thinking {
   padding: 0 var(--space-1);
   white-space: nowrap;
-}
-.sm-remove.is-unavailable,
-.sm-remove.is-unavailable:hover {
-  opacity: 0.5;
-  cursor: not-allowed;
-  background: transparent;
-  color: var(--color-text-muted);
 }
 .sm-second {
   align-self: flex-start;
@@ -737,25 +756,20 @@ onBeforeUnmount(() => {
 .sm-second.is-empty:hover {
   color: var(--color-accent);
 }
-.sm-second.is-static,
-.sm-second.is-static:hover {
-  cursor: default;
-  color: var(--color-text-faint);
-}
 .sm-edit {
   display: flex;
   align-items: flex-end;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-4) var(--space-3);
+  margin: -6px 0 -6px -9px;
 }
-.sm-desc-ta {
+.sm-edit .sm-desc-ta {
   flex: 1;
   min-width: 0;
   min-height: 30px;
-  max-height: 106px;
-  padding: 5px 10px;
-  font-size: var(--text-sm);
-  line-height: 19px;
+  max-height: 102px;
+  padding: 5px 8px;
+  font-size: var(--text-xs);
+  line-height: 18px;
   border-radius: var(--radius-sm);
 }
 .sm-desc-ta.is-autosize,
@@ -781,10 +795,12 @@ onBeforeUnmount(() => {
   padding: var(--space-3) var(--space-4) var(--space-4);
   border-top: var(--p-hairline) solid var(--color-line);
 }
-.sm-rule-ta {
-  min-height: 72px;
-  max-height: 180px;
-  padding: var(--space-2) 10px;
+.sm-rule-body .sm-rule-ta {
+  width: calc(100% + 9px);
+  min-height: 74px;
+  max-height: 182px;
+  margin: -7px 0 0 -9px;
+  padding: 6px 8px;
   font-size: var(--text-sm);
   line-height: 20px;
 }
@@ -860,6 +876,7 @@ onBeforeUnmount(() => {
   .sm-edit {
     flex-direction: column;
     align-items: stretch;
+    margin-bottom: 0;
   }
   .sm-btn-group {
     justify-content: flex-end;

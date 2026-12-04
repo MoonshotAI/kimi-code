@@ -1198,7 +1198,6 @@ defineExpose({ confirmDiscard });
           <SecondaryModelSettings
             v-if="config"
             :config="config.secondaryModel"
-            :default-model="config.defaultModel"
             :groups="modelGroups"
             :model-info-by-id="modelInfoById"
             @update="updateSecondaryModel"

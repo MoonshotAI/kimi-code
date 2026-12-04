@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Checkbox, computeSelectMenuLayout, Icon, Menu, shouldBlockBehindScroll, Tooltip } from '@moonshot-ai/app-ui';
+import { Checkbox, computeSelectMenuLayout, Icon, Menu, shouldBlockBehindScroll } from '@moonshot-ai/app-ui';
 import { providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { modelsStore } from '@moonshot-ai/app-client/stores';
 
@@ -46,13 +46,6 @@ let gestureInMenu = false;
 
 const selectedSet = computed(() => new Set(props.selected));
 const allProviderSet = computed(() => new Set(props.allProviders));
-const providerByOptionId = computed(() => {
-  const map = new Map<string, string>();
-  for (const group of props.groups) {
-    for (const option of group.options) map.set(option.id, group.provider);
-  }
-  return map;
-});
 const emptyProviderSet = computed(() => {
   const set = new Set<string>();
   for (const group of props.groups) {
@@ -80,8 +73,7 @@ function isDisabled(id: string): boolean {
     const provider = id.slice(PROVIDER_PREFIX.length);
     return emptyProviderSet.value.has(provider) && !allProviderSet.value.has(provider);
   }
-  const provider = providerByOptionId.value.get(id);
-  return provider !== undefined && allProviderSet.value.has(provider);
+  return false;
 }
 
 function positionMenu(): void {
@@ -339,32 +331,25 @@ onUnmounted(() => {
             <div v-if="group.options.length === 0" class="sm-picker__empty">
               {{ t('settings.secondaryModelProviderEmpty') }}
             </div>
-            <Tooltip
+            <button
               v-for="option in group.options"
               :key="option.id"
-              :text="isDisabled(option.id) ? t('settings.secondaryModelProviderLocked') : null"
-              placement="left"
+              class="sm-picker__option"
+              :class="{
+                'is-selected': isSelected(option.id),
+                'is-active': activeIndex === optionIds.indexOf(option.id),
+              }"
+              type="button"
+              role="option"
+              :aria-selected="isSelected(option.id)"
+              @mousedown.prevent
+              @mouseenter="activeIndex = optionIds.indexOf(option.id)"
+              @focus="activeIndex = optionIds.indexOf(option.id)"
+              @click="activate(option.id)"
             >
-              <button
-                class="sm-picker__option"
-                :class="{
-                  'is-selected': isSelected(option.id),
-                  'is-active': !isDisabled(option.id) && activeIndex === optionIds.indexOf(option.id),
-                }"
-                type="button"
-                role="option"
-                :aria-selected="isSelected(option.id)"
-                :aria-disabled="isDisabled(option.id)"
-                :tabindex="isDisabled(option.id) ? -1 : undefined"
-                @mousedown.prevent
-                @mouseenter="!isDisabled(option.id) && (activeIndex = optionIds.indexOf(option.id))"
-                @focus="!isDisabled(option.id) && (activeIndex = optionIds.indexOf(option.id))"
-                @click="activate(option.id)"
-              >
-                <Checkbox :model-value="isSelected(option.id)" decorative />
-                <span class="sm-picker__option-label">{{ option.label }}</span>
-              </button>
-            </Tooltip>
+              <Checkbox :model-value="isSelected(option.id)" decorative />
+              <span class="sm-picker__option-label">{{ option.label }}</span>
+            </button>
           </template>
         </div>
       </Menu>
@@ -467,8 +452,7 @@ onUnmounted(() => {
 .sm-picker__option.is-active { background: var(--color-hover); color: var(--color-text-strong); }
 .sm-picker__option:focus,
 .sm-picker__option:focus-visible { outline: none; }
-.sm-picker__option:disabled,
-.sm-picker__option[aria-disabled='true'] { opacity: 0.5; cursor: not-allowed; }
+.sm-picker__option:disabled { opacity: 0.5; cursor: not-allowed; }
 .sm-picker__option-label {
   min-width: 0;
   overflow: hidden;
