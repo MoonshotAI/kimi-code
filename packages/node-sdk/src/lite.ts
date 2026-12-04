@@ -70,10 +70,10 @@ export { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 export type { LogContext, LogLevel, LogPayload, Logger } from '#/logging/index';
 
 export {
-  defaultThinkingConfigFor,
   effectiveModelAlias,
   initialThinkingEffort,
   loadRuntimeConfigSafe,
+  saveDefaultModel,
 } from '#/config/index';
 export { limitAgentReplayByTurns } from '#/replay';
 export { parseAgentFileText } from '@moonshot-ai/agent-core-v2/project/projectAgentProfileLoader/internal/agentFile';

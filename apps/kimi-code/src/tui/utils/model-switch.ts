@@ -1,7 +1,7 @@
 import {
-  defaultThinkingConfigFor,
   effectiveModelAlias,
   initialThinkingEffort,
+  saveDefaultModel,
   type KimiConfig,
   type ModelAlias,
   type ThinkingEffort,
@@ -138,12 +138,8 @@ export async function performModelSwitch(
   let persisted = false;
   if (saveDefault) {
     try {
-      persisted = await persistModelSelection(
-        host,
-        effectiveAlias,
-        effectiveEffort,
-        effectiveEffortChanged || persist === 'model-and-effort',
-      );
+      const keepEffort = !effectiveEffortChanged && persist !== 'model-and-effort';
+      persisted = (await saveDefaultModel(host.harness, effectiveAlias, effectiveEffort, { keepEffort })).saved;
     } catch (error) {
       const msg = formatErrorMessage(error);
       host.showError(`Switched to ${displayName}, but failed to save default: ${msg}`);
@@ -169,32 +165,5 @@ export async function performModelSwitch(
     status += ' Takes effect from the next turn.';
   }
   host.showStatus(status, 'success');
-  return true;
-}
-
-async function persistModelSelection(
-  host: SlashCommandHost,
-  alias: string,
-  effort: ThinkingEffort,
-  persistEffort: boolean,
-): Promise<boolean> {
-  const config = await host.harness.getConfig({ reload: true });
-  const model = host.state.appState.availableModels[alias];
-  const full = defaultThinkingConfigFor(
-    effort,
-    model === undefined ? undefined : effectiveModelForHost(host, model),
-  );
-  const patch = persistEffort || config.defaultModel !== alias ? full : { enabled: full.enabled };
-  if (
-    config.defaultModel === alias &&
-    config.thinking?.enabled === patch.enabled &&
-    (!persistEffort || config.thinking?.effort === patch.effort)
-  ) {
-    return false;
-  }
-  await host.harness.setConfig({
-    defaultModel: alias,
-    thinking: patch,
-  });
   return true;
 }

@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import {
-  defaultThinkingConfigFor,
   effectiveModelAlias,
+  saveDefaultModel,
   type KimiConfig as SdkKimiConfig,
   type ModelAlias,
   type ProviderType,
@@ -40,26 +40,7 @@ const SLASH_COMMANDS: SlashCommandInfo[] = [
 
 const saveConfig: Handler<SessionConfig, { ok: boolean }> = async (params, ctx) => {
   const effort = sessionConfigEffort(params);
-  const effortChanged = params.effortChanged !== false;
-  const config = await ctx.harness.getConfig({ reload: true });
-  const model = config.models?.[params.model];
-  const providerType =
-    model === undefined ? undefined : (config.providers?.[model.provider]?.type ?? model.protocol);
-  const full = defaultThinkingConfigFor(
-    effort,
-    model === undefined ? undefined : effectiveModelAlias(model, providerType),
-  );
-  const patch = effortChanged || config.defaultModel !== params.model ? full : { enabled: full.enabled };
-  if (
-    config.defaultModel !== params.model
-    || config.thinking?.enabled !== patch.enabled
-    || (effortChanged && config.thinking?.effort !== patch.effort)
-  ) {
-    await ctx.harness.setConfig({
-      defaultModel: params.model,
-      thinking: patch,
-    });
-  }
+  await saveDefaultModel(ctx.harness, params.model, effort, { keepEffort: params.effortChanged === false });
 
   const runtime = ctx.getSession();
   if (runtime !== undefined) {

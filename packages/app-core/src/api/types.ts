@@ -1517,6 +1517,7 @@ export interface KimiWebApi {
 
   getConfig(): Promise<AppConfig>;
   setConfig(patch: Partial<AppConfig>): Promise<AppConfig>;
+  setDefaultModel(modelId: string, thinking?: ThinkingLevel): Promise<AppConfig>;
   readHostTextFile(path: string): Promise<EditableTextFile>;
   writeHostTextFile(path: string, content: string, revision: string | null): Promise<{ revision: string }>;
 

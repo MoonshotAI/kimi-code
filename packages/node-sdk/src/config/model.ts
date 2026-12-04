@@ -4,10 +4,13 @@ import {
   matchUnknownClaudeProfile,
 } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/legalize';
 
-import { resolveDefaultThinkingEffort } from '@moonshot-ai/agent-core-v2/provider-catalog/model/default-thinking-effort';
-import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
+import {
+  defaultThinkingConfigFor,
+  resolveDefaultThinkingEffort,
+} from '@moonshot-ai/agent-core-v2/provider-catalog/model/default-thinking-effort';
+import type { LlmModelSpec, ThinkingEffort } from '@moonshot-ai/core/llm/request';
 
-import type { KimiConfig, ModelAlias, ProviderType } from './schema';
+import type { KimiConfig, KimiConfigPatch, ModelAlias, ProviderType } from './schema';
 
 export function effectiveModelAlias(
   alias: ModelAlias,
@@ -69,44 +72,58 @@ export function effectiveModelAliases(
   );
 }
 
-export function initialThinkingEffort(config: KimiConfig, alias: string): ThinkingEffort | undefined {
+function modelSpecFor(config: KimiConfig, alias: string): LlmModelSpec | undefined {
   const raw = config.models?.[alias];
   if (raw === undefined) return undefined;
   const model = effectiveModelAlias(raw, config.providers?.[raw.provider]?.type ?? raw.protocol);
   const capabilities = model.capabilities ?? [];
   const alwaysThinking = capabilities.includes('always_thinking');
-  return resolveDefaultThinkingEffort(
-    config.thinking,
-    {
-      provider: model.provider,
-      name: model.model,
-      capability: { thinking: alwaysThinking || capabilities.includes('thinking') },
-      thinking: {
-        supportEfforts: model.supportEfforts,
-        defaultEffort: model.defaultEffort,
-        alwaysThinking,
-        adaptiveThinking: model.adaptiveThinking,
-      },
+  return {
+    provider: model.provider,
+    name: model.model,
+    capability: { thinking: alwaysThinking || capabilities.includes('thinking') },
+    thinking: {
+      supportEfforts: model.supportEfforts,
+      defaultEffort: model.defaultEffort,
+      alwaysThinking,
+      adaptiveThinking: model.adaptiveThinking,
     },
-    alias === config.defaultModel,
-  );
+  };
 }
 
-export function defaultThinkingConfigFor(
+export function initialThinkingEffort(config: KimiConfig, alias: string): ThinkingEffort | undefined {
+  const model = modelSpecFor(config, alias);
+  if (model === undefined) return undefined;
+  return resolveDefaultThinkingEffort(config.thinking, model, alias === config.defaultModel);
+}
+
+export interface DefaultModelConfigStore {
+  getConfig(options: { reload: true }): Promise<KimiConfig>;
+  setConfig(patch: KimiConfigPatch): Promise<KimiConfig>;
+}
+
+export interface SavedDefaultModel {
+  readonly saved: boolean;
+  readonly thinking: { readonly enabled: boolean; readonly effort?: string };
+}
+
+export async function saveDefaultModel(
+  store: DefaultModelConfigStore,
+  alias: string,
   effort: ThinkingEffort,
-  model?: Pick<ModelAlias, 'supportEfforts' | 'defaultEffort'>,
-): { enabled: boolean; effort?: string } {
-  if (effort === 'off') return { enabled: false };
-  if (effort === 'on') return { enabled: true };
-  const efforts = model?.supportEfforts;
-  if (efforts !== undefined && efforts.includes(effort)) {
-    const declared = model?.defaultEffort;
-    const ceiling =
-      declared !== undefined && efforts.includes(declared)
-        ? efforts.indexOf(declared)
-        : efforts.length - 2;
-    if (ceiling < 0) return { enabled: true };
-    if (efforts.indexOf(effort) > ceiling) return { enabled: true, effort: efforts[ceiling]! };
+  options: { readonly keepEffort?: boolean } = {},
+): Promise<SavedDefaultModel> {
+  const config = await store.getConfig({ reload: true });
+  const thinking = defaultThinkingConfigFor(effort, modelSpecFor(config, alias));
+  const keepEffort = options.keepEffort === true && config.defaultModel === alias;
+  const patch = keepEffort ? { enabled: thinking.enabled } : thinking;
+  if (
+    config.defaultModel === alias &&
+    config.thinking?.enabled === patch.enabled &&
+    (keepEffort || config.thinking?.effort === patch.effort)
+  ) {
+    return { saved: false, thinking };
   }
-  return { enabled: true, effort };
+  await store.setConfig({ defaultModel: alias, thinking: patch });
+  return { saved: true, thinking };
 }

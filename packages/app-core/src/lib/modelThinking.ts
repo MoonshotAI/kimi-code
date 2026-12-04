@@ -107,17 +107,3 @@ export function initialThinkingLevelFor(model: ModelThinkingInfo | undefined): T
   const initial = model?.initialEffort;
   return initial !== undefined && levelDeclaredBy(model, initial) ? initial : defaultThinkingLevelFor(model);
 }
-
-export function defaultThinkingConfigFor(
-  level: ThinkingLevel,
-  model: ModelThinkingInfo | undefined,
-): { enabled: boolean; effort?: string } {
-  if (level === 'off') return { enabled: false };
-  const efforts = effortsOf(model);
-  if (efforts.length === 0) return { enabled: true };
-  const declared = model?.defaultEffort;
-  const ceiling = declared !== undefined && efforts.includes(declared) ? efforts.indexOf(declared) : Math.max(efforts.length - 2, 0);
-  const index = efforts.indexOf(level);
-  if (index < 0) return { enabled: true, effort: defaultThinkingLevelFor(model) };
-  return { enabled: true, effort: efforts[Math.min(index, ceiling)]! };
-}

@@ -10922,7 +10922,7 @@
     },
     "/api/v1/models/{tail}": {
       "post": {
-        "description": "Set the global default model alias",
+        "description": "Set the global default model alias. With `thinking`, also save that effort as the default `[thinking]` for the new default model, capped at the model default effort (or at the second-highest level when the model declares no default).",
         "operationId": "setDefaultModel",
         "parameters": [
           {
@@ -10935,6 +10935,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "thinking": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
