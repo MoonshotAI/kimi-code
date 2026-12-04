@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, execSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { existsSync, realpathSync } from 'node:fs';
@@ -37,7 +37,7 @@ import { startFakeMcpHttpServer } from '#/fixtures/mcp-http';
 import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
 import { installNetworkGuard, isLoopback, tcpTargetOf } from '#/fixtures/network';
 import { createNormalizer, FIXED_TIME, normalize, slashPathOf } from '#/fixtures/normalize';
-import { killProcessTree, readNetworkViolations, TestProcess, type StartTestProcessOptions } from '#/fixtures/process';
+import { killProcessTree, nodeShellCommand, readNetworkViolations, TestProcess, type StartTestProcessOptions } from '#/fixtures/process';
 import { repoPath } from '#/fixtures/repo';
 import { contentDigest, directoryChanges, snapshotDirectory } from '#/fixtures/snapshot';
 import { deferred, gate, until, waitForEvent } from '#/fixtures/wait';
@@ -408,6 +408,14 @@ describe('killProcessTree', () => {
       if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) killProcessTree(child.pid);
     }
   }, 15_000);
+});
+
+describe('nodeShellCommand', () => {
+  it('runs the source unchanged through the platform shell, escapes and shell metacharacters included', () => {
+    const source = 'process.stdout.write(JSON.stringify(["a\\nb", "say \\"hi\\"", "50% & $HOME > `x` | %PATH%"]))';
+    const output = execSync(nodeShellCommand(source), { encoding: 'utf8' });
+    expect(JSON.parse(output)).toEqual(['a\nb', 'say "hi"', '50% & $HOME > `x` | %PATH%']);
+  });
 });
 
 describe('testEnv', () => {

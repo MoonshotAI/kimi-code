@@ -1,13 +1,15 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { deferred, nodeShellCommand, until } from '@moonshot-ai/testkit/fixtures';
+import { describe, expect, it, vi } from 'vitest';
 
 import { FooterComponent } from '#/tui/components/chrome/footer';
 import {
   runStatusLineCommand,
   STATUS_LINE_MAX_CAPTURE_BYTES,
+  STATUS_LINE_RERUN_INTERVAL_MS,
   StatusLineCommandRunner,
   type StatusLinePayload,
 } from '#/tui/utils/status-line-command';
@@ -136,7 +138,7 @@ describe('FooterComponent status_line items', () => {
 
 describe('runStatusLineCommand', () => {
   it('passes the payload as JSON on stdin and returns the first stdout line', async () => {
-    const line = await runStatusLineCommand('cat', payload);
+    const line = await runStatusLineCommand(nodeShellCommand('process.stdin.pipe(process.stdout)'), payload);
 
     expect(line).not.toBeNull();
     const parsed = JSON.parse(line!);
@@ -150,22 +152,22 @@ describe('runStatusLineCommand', () => {
   });
 
   it('returns null on empty output', async () => {
-    expect(await runStatusLineCommand('true', payload)).toBeNull();
+    expect(await runStatusLineCommand(nodeShellCommand(''), payload)).toBeNull();
   });
 
   it('returns null when the command overruns the timeout', async () => {
-    expect(await runStatusLineCommand('sleep 2', payload, 100)).toBeNull();
+    expect(await runStatusLineCommand(nodeShellCommand('setInterval(() => {}, 1000)'), payload, 100)).toBeNull();
   });
 
   it('trims the line and ignores later lines', async () => {
-    const line = await runStatusLineCommand('printf "first\\nsecond\\n"', payload);
+    const line = await runStatusLineCommand(nodeShellCommand('process.stdout.write("first\\nsecond\\n")'), payload);
 
     expect(line).toBe('first');
   });
 
   it('caps the captured output instead of accumulating an unending stream', async () => {
     const line = await runStatusLineCommand(
-      'head -c 200000 /dev/zero | tr "\\0" "a"',
+      nodeShellCommand('process.stdout.write("a".repeat(200000))'),
       payload,
     );
 
@@ -176,23 +178,26 @@ describe('runStatusLineCommand', () => {
 
 describe('FooterComponent status_line command', () => {
   it('passes the remote binding cwd and suppresses the local git branch', async () => {
-    const dir = join(tmpdir(), `sl-remote-cwd-${process.pid}-${Math.random().toString(36).slice(2)}`);
-    mkdirSync(dir, { recursive: true });
-    const captured = join(dir, 'payload.json');
+    const captured = join(tmpdir(), 'remote-payload.json');
+    const updated = deferred();
     const footer = new FooterComponent({
       ...baseState,
-      statusLine: { items: null, command: `tee ${captured} >/dev/null; printf remote-cwd` },
+      statusLine: {
+        items: null,
+        command: nodeShellCommand(
+          `let input = ""; process.stdin.setEncoding("utf8"); process.stdin.on("data", chunk => { input += chunk; }); process.stdin.on("end", () => { require("node:fs").writeFileSync(${JSON.stringify(captured)}, input); process.stdout.write("remote-cwd"); });`,
+        ),
+      },
       environment: {
         environmentId: 'dev-box',
         type: 'ssh',
         status: 'ready',
         cwd: '/remote/proj',
       },
-    });
+    }, () => updated.resolve());
     try {
-      await new Promise((resolve) => setTimeout(resolve, 250));
       footer.render(120);
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      await updated.promise;
       expect(plain(footer.render(120)[0]!)).toContain('remote-cwd');
       expect(JSON.parse(readFileSync(captured, 'utf8'))).toMatchObject({
         cwd: '/remote/proj',
@@ -200,22 +205,23 @@ describe('FooterComponent status_line command', () => {
       });
     } finally {
       footer.dispose();
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 
   it('swaps line 1 to the command output once it lands', async () => {
     const state: AppState = {
       ...baseState,
-      statusLine: { items: null, command: 'printf "my-custom-status"' },
+      statusLine: { items: null, command: nodeShellCommand('process.stdout.write("my-custom-status")') },
     };
-    const footer = new FooterComponent(state);
+    const updated = deferred();
+    const footer = new FooterComponent(state, () => updated.resolve());
 
     expect(plain(footer.render(120)[0]!)).toContain('kimi-k2');
 
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await updated.promise;
 
     expect(plain(footer.render(120)[0]!)).toContain('my-custom-status');
+    footer.dispose();
   });
 
   it('keeps the built-in layout when the command fails', async () => {
@@ -233,58 +239,67 @@ describe('FooterComponent status_line command', () => {
 
 describe('StatusLineCommandRunner', () => {
   it('caches the last good line and coalesces refreshes in the same interval', async () => {
-    const runner = new StatusLineCommandRunner('printf "x"', () => {});
+    const updated = deferred();
+    const runner = new StatusLineCommandRunner(nodeShellCommand('process.stdout.write("x")'), () => updated.resolve());
+    try {
+      runner.maybeRefresh(payload);
+      runner.maybeRefresh(payload);
+      await updated.promise;
 
-    runner.maybeRefresh(payload);
-    runner.maybeRefresh(payload);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-
-    expect(runner.current()).toBe('x');
+      expect(runner.current()).toBe('x');
+    } finally {
+      runner.dispose();
+    }
   });
 
   it('runs a deferred refresh after the throttle interval instead of dropping it', async () => {
-    const dir = join(tmpdir(), `sl-trailing-${process.pid}-${Math.random().toString(36).slice(2)}`);
-    mkdirSync(dir, { recursive: true });
+    const counterFile = join(tmpdir(), 'status-line-count');
+    writeFileSync(counterFile, '0');
+    const first = deferred();
+    const second = deferred();
+    const runner = new StatusLineCommandRunner(nodeShellCommand(
+      `const fs = require("node:fs"); const file = ${JSON.stringify(counterFile)}; const n = Number(fs.readFileSync(file, "utf8")); fs.writeFileSync(file, String(n + 1)); process.stdout.write("run-" + n);`,
+    ), () => {
+      if (!first.settled) first.resolve();
+      else second.resolve();
+    });
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     try {
-      const counterFile = join(dir, 'count');
-      const scriptFile = join(dir, 'count.sh');
-      writeFileSync(counterFile, '0');
-      writeFileSync(
-        scriptFile,
-        '#!/bin/sh\nn=$(cat "$1")\necho $((n+1)) > "$1"\nprintf "run-%s" "$n"\n',
-      );
-      const runner = new StatusLineCommandRunner(`sh ${scriptFile} ${counterFile}`, () => {});
-
       runner.maybeRefresh(payload);
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      await first.promise;
       runner.maybeRefresh(payload);
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      await vi.advanceTimersByTimeAsync(STATUS_LINE_RERUN_INTERVAL_MS / 2);
       expect(readFileSync(counterFile, 'utf-8').trim()).toBe('1');
 
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      await vi.advanceTimersByTimeAsync(STATUS_LINE_RERUN_INTERVAL_MS / 2);
+      await second.promise;
       expect(readFileSync(counterFile, 'utf-8').trim()).toBe('2');
-      runner.dispose();
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      runner.dispose();
+      vi.useRealTimers();
     }
   });
 
   it('recreates the runner when the command changes', async () => {
     const state: AppState = {
       ...baseState,
-      statusLine: { items: null, command: 'printf "aaa"' },
+      statusLine: { items: null, command: nodeShellCommand('process.stdout.write("aaa")') },
     };
     const footer = new FooterComponent(state);
-    footer.render(120);
-    await new Promise((resolve) => setTimeout(resolve, 450));
-    expect(plain(footer.render(120)[0]!)).toContain('aaa');
+    try {
+      footer.render(120);
+      await until('first status line', () => plain(footer.render(120)[0]!).includes('aaa'));
+      expect(plain(footer.render(120)[0]!)).toContain('aaa');
 
-    footer.setState({ ...state, statusLine: { items: null, command: 'printf "bbb"' } });
-    footer.render(120);
-    await new Promise((resolve) => setTimeout(resolve, 450));
+      footer.setState({ ...state, statusLine: { items: null, command: nodeShellCommand('process.stdout.write("bbb")') } });
+      footer.render(120);
+      await until('replacement status line', () => plain(footer.render(120)[0]!).includes('bbb'));
 
-    const line1 = plain(footer.render(120)[0]!);
-    expect(line1).toContain('bbb');
-    expect(line1).not.toContain('aaa');
+      const line1 = plain(footer.render(120)[0]!);
+      expect(line1).toContain('bbb');
+      expect(line1).not.toContain('aaa');
+    } finally {
+      footer.dispose();
+    }
   });
 });
