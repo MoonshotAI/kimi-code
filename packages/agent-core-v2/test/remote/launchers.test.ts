@@ -198,6 +198,13 @@ describe('complete SSH executor commands', () => {
 });
 
 describe('command launcher environment', () => {
+  it.runIf(process.platform === 'win32')('lets the command launcher child find programs on the Windows Path', () => {
+    const findGit = "process.exit(require('node:child_process').spawnSync('where', ['git']).status ?? 1)";
+    const resolved = resolveLauncher({ type: 'command', program: process.execPath, args: ['-e', findGit, 'exec-server'] });
+    const result = spawnSync(resolved.program, resolved.args, { env: resolved.env, encoding: 'utf8' });
+    expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: '' });
+  });
+
   it('resolves a bare command against the configured PATH', async () => {
     const sandbox = await mkdtemp(join(tmpdir(), 'remote-exec-configured-path-'));
     try {

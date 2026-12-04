@@ -153,7 +153,7 @@ describe('server-v2 /api/v1 fs folder picker', () => {
     const root = parse(process.cwd()).root;
     const { body } = await getJson<BrowseWire>(`/api/v1/fs:browse?path=${encodeURIComponent(root)}`);
     expect(body.code).toBe(0);
-    expect(body.data.path).toBe(slashPathOf(root));
+    expect(body.data.path).toBe(root);
     expect(body.data.parent).toBeNull();
   });
 
