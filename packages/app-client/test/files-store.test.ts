@@ -5,9 +5,28 @@ import { DaemonApiError } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { noopProductTracker, setProductTracker } from '../src/contracts';
-import { filesStore, setFilesHooks } from '../src/stores/files';
+import { useWorkspaceFiles } from '../src/composables/useWorkspaceFiles';
+import { useFileDiffs } from '../src/composables/useFileDiffs';
+import { filesStore } from '../src/stores/files';
 import { sessionsStore } from '../src/stores/sessions';
+import { warningsStore } from '../src/stores/warnings';
 import { workspacesStore } from '../src/stores/workspaces';
+
+const {
+  loadGitStatus,
+  probeWorkspacePath,
+  readWorkspaceFileBlob,
+  getFileDownloadUrl,
+  resolveImageUrl,
+  openWorkspaceFile,
+  revealWorkspaceFile,
+  loadFileTreeChildren,
+  toggleFileTreeDir,
+  refreshFileTree,
+  searchFiles,
+  resetFilesSearch,
+} = useWorkspaceFiles();
+const { readFileContent, loadFileDiff } = useFileDiffs();
 
 const apiMock = {
   listDirectory: vi.fn(),
@@ -45,7 +64,6 @@ beforeEach(() => {
 afterEach(() => {
   resetClientApi();
   resetKimiClientDeps();
-  setFilesHooks(null);
   setProductTracker(noopProductTracker);
 });
 
@@ -57,13 +75,13 @@ describe('filesStore loadGitStatus', () => {
 
   it('preserves the existing API call shape without options', async () => {
     apiMock.getGitStatus.mockResolvedValue({ available: true, entries: [], pullRequest: null });
-    await filesStore().loadGitStatus('s1');
+    await loadGitStatus('s1');
     expect(apiMock.getGitStatus).toHaveBeenCalledWith('s1');
     expect(filesStore().gitStatusBySession.s1).toBeDefined();
   });
 
   it('skips an already cancelled read', async () => {
-    await filesStore().loadGitStatus('s1', { signal: AbortSignal.abort() });
+    await loadGitStatus('s1', { signal: AbortSignal.abort() });
     expect(apiMock.getGitStatus).not.toHaveBeenCalled();
   });
 
@@ -80,11 +98,11 @@ describe('filesStore loadGitStatus', () => {
       .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
       .mockResolvedValue(current);
 
-    const first = filesStore().loadGitStatus('s1', options);
+    const first = loadGitStatus('s1', options);
     expect(apiMock.getGitStatus).toHaveBeenCalledWith('s1', undefined, options);
     controller.abort();
-    await filesStore().loadGitStatus('s2');
-    await filesStore().loadGitStatus('s1', { signal: new AbortController().signal });
+    await loadGitStatus('s2');
+    await loadGitStatus('s1', { signal: new AbortController().signal });
     resolveFirst({ available: false, entries: [], pullRequest: null });
     await first;
 
@@ -93,17 +111,17 @@ describe('filesStore loadGitStatus', () => {
   });
 
   it('leaves the cache untouched and reports no failure on cancellation', async () => {
-    const failure = vi.fn();
-    setFilesHooks({ pushOperationFailure: failure });
+    const failure = vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(() => {});
     const controller = new AbortController();
     apiMock.getGitStatus.mockRejectedValue(new DOMException('cancelled', 'AbortError'));
 
-    const pending = filesStore().loadGitStatus('s1', { signal: controller.signal });
+    const pending = loadGitStatus('s1', { signal: controller.signal });
     controller.abort();
     await pending;
 
     expect(filesStore().gitStatusBySession.s1).toBeUndefined();
     expect(failure).not.toHaveBeenCalled();
+    failure.mockRestore();
   });
 
   it('keeps root-scoped git status separate from the primary status', async () => {
@@ -111,8 +129,8 @@ describe('filesStore loadGitStatus', () => {
     const additional = { branch: 'feature', ahead: 1, behind: 0, entries: { 'src/a.ts': 'modified' }, additions: 2, deletions: 1, pullRequest: null };
     apiMock.getGitStatus.mockImplementation((_id, input) => Promise.resolve(input?.root === '/extra' ? additional : primary));
 
-    await filesStore().loadGitStatus('s1');
-    await filesStore().loadGitStatus('s1', { root: '/extra' });
+    await loadGitStatus('s1');
+    await loadGitStatus('s1', { root: '/extra' });
 
     expect(apiMock.getGitStatus).toHaveBeenNthCalledWith(2, 's1', { root: '/extra' }, { root: '/extra' });
     expect(filesStore().gitStatusBySession.s1).toEqual(primary);
@@ -124,9 +142,9 @@ describe('filesStore loadGitStatus', () => {
     apiMock.getGitStatus.mockImplementation((_id, input) => new Promise((resolve) => {
       requests.push({ root: input.root, resolve });
     }));
-    const firstA = filesStore().loadGitStatus('s1', { root: '/a' });
-    const firstB = filesStore().loadGitStatus('s1', { root: '/b' });
-    const secondA = filesStore().loadGitStatus('s1', { root: '/a' });
+    const firstA = loadGitStatus('s1', { root: '/a' });
+    const firstB = loadGitStatus('s1', { root: '/b' });
+    const secondA = loadGitStatus('s1', { root: '/a' });
     const current = { branch: 'new-a', ahead: 0, behind: 0, entries: {}, additions: 0, deletions: 0, pullRequest: null };
 
     requests[2]!.resolve(current);
@@ -149,7 +167,7 @@ describe('filesStore loadFileDiff', () => {
   });
 
   it('passes root to the diff request and full-text fallback', async () => {
-    await filesStore().loadFileDiff('src/a.ts', { root: '/extra' });
+    await loadFileDiff('src/a.ts', { root: '/extra' });
 
     expect(apiMock.getFileDiff).toHaveBeenCalledExactlyOnceWith(
       's1',
@@ -169,9 +187,9 @@ describe('filesStore loadFileDiff', () => {
   });
 
   it('keeps diff reads in the foreground and aborts superseded reads', async () => {
-    await filesStore().loadFileDiff('src/a.ts');
+    await loadFileDiff('src/a.ts');
     const firstOptions = apiMock.getFileDiff.mock.calls[0]?.[3];
-    await filesStore().loadFileDiff('src/b.ts');
+    await loadFileDiff('src/b.ts');
     const secondOptions = apiMock.getFileDiff.mock.calls[1]?.[3];
 
     expect(firstOptions?.background).toBe(false);
@@ -186,7 +204,7 @@ describe('filesStore probeWorkspacePath', () => {
     sessionsStore().setActiveSessionId('s1');
     apiMock.readFile.mockResolvedValue({});
 
-    expect(await filesStore().probeWorkspacePath('src/a.ts', 'file')).toBe(true);
+    expect(await probeWorkspacePath('src/a.ts', 'file')).toBe(true);
     expect(apiMock.readFile).toHaveBeenCalledWith('s1', {
       path: 'src/a.ts',
       length: 1,
@@ -198,7 +216,7 @@ describe('filesStore probeWorkspacePath', () => {
     sessionsStore().setActiveSessionId('s1');
     apiMock.listDirectory.mockResolvedValue({ items: [] });
 
-    expect(await filesStore().probeWorkspacePath('src', 'folder')).toBe(true);
+    expect(await probeWorkspacePath('src', 'folder')).toBe(true);
     expect(apiMock.listDirectory).toHaveBeenCalledWith('s1', {
       path: 'src',
       allowExternalSymlinks: true,
@@ -208,16 +226,16 @@ describe('filesStore probeWorkspacePath', () => {
   it('returns false only for the path-not-found code', async () => {
     sessionsStore().setActiveSessionId('s1');
     apiMock.readFile.mockRejectedValue(new DaemonApiError({ code: 40409, msg: 'nope', requestId: 'r' }));
-    expect(await filesStore().probeWorkspacePath('src/a.ts', 'file')).toBe(false);
+    expect(await probeWorkspacePath('src/a.ts', 'file')).toBe(false);
 
     apiMock.readFile.mockRejectedValue(new DaemonApiError({ code: 500, msg: 'boom', requestId: 'r' }));
-    expect(await filesStore().probeWorkspacePath('src/a.ts', 'file')).toBe(true);
+    expect(await probeWorkspacePath('src/a.ts', 'file')).toBe(true);
   });
 
   it('reads absolute paths from the host without a session', async () => {
     apiMock.readHostFileContent.mockResolvedValue({ content: 'x' });
 
-    expect(await filesStore().probeWorkspacePath('/etc/hosts', 'file')).toBe(true);
+    expect(await probeWorkspacePath('/etc/hosts', 'file')).toBe(true);
     expect(apiMock.readHostFileContent).toHaveBeenCalledWith('/etc/hosts');
     expect(apiMock.readFile).not.toHaveBeenCalled();
   });
@@ -226,12 +244,12 @@ describe('filesStore probeWorkspacePath', () => {
     workspacesStore().workspaces = [{ id: 'ws1', root: '/repo/ws1', name: 'ws1', sessionCount: 0 }];
     apiMock.readHostFileContent.mockResolvedValue({ content: 'x' });
 
-    expect(await filesStore().probeWorkspacePath('docs/a.md', 'file')).toBe(true);
+    expect(await probeWorkspacePath('docs/a.md', 'file')).toBe(true);
     expect(apiMock.readHostFileContent).toHaveBeenCalledWith('/repo/ws1/docs/a.md');
   });
 
   it('returns true when there is no workspace to resolve against', async () => {
-    expect(await filesStore().probeWorkspacePath('docs/a.md', 'file')).toBe(true);
+    expect(await probeWorkspacePath('docs/a.md', 'file')).toBe(true);
     expect(apiMock.readHostFileContent).not.toHaveBeenCalled();
   });
 });
@@ -252,7 +270,7 @@ describe('filesStore readFileContent', () => {
     sessionsStore().setActiveSessionId('s1');
     apiMock.readFile.mockResolvedValue(readResult);
 
-    const file = await filesStore().readFileContent('a.txt');
+    const file = await readFileContent('a.txt');
 
     expect(apiMock.readFile).toHaveBeenCalledWith('s1', {
       path: 'a.txt',
@@ -266,7 +284,7 @@ describe('filesStore readFileContent', () => {
     sessionsStore().setActiveSessionId('s1');
     apiMock.readFile.mockResolvedValue({ ...readResult, truncated: true });
 
-    const file = await filesStore().readFileContent('a.txt');
+    const file = await readFileContent('a.txt');
 
     expect(file?.truncated).toBe(true);
   });
@@ -275,16 +293,16 @@ describe('filesStore readFileContent', () => {
     sessionsStore().setActiveSessionId('s1');
     apiMock.readFile.mockRejectedValue(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r' }));
 
-    await expect(filesStore().readFileContent('a.txt')).rejects.toMatchObject({ code: 41302 });
+    await expect(readFileContent('a.txt')).rejects.toMatchObject({ code: 41302 });
   });
 
   it('rethrows path-not-found and swallows other errors as null', async () => {
     sessionsStore().setActiveSessionId('s1');
     apiMock.readFile.mockRejectedValue(new DaemonApiError({ code: 40409, msg: 'nope', requestId: 'r' }));
-    await expect(filesStore().readFileContent('a.txt')).rejects.toMatchObject({ code: 40409 });
+    await expect(readFileContent('a.txt')).rejects.toMatchObject({ code: 40409 });
 
     apiMock.readFile.mockRejectedValue(new Error('boom'));
-    expect(await filesStore().readFileContent('a.txt')).toBeNull();
+    expect(await readFileContent('a.txt')).toBeNull();
   });
 });
 
@@ -294,7 +312,7 @@ describe('filesStore readWorkspaceFileBlob', () => {
     const blob = new Blob(['x'], { type: 'image/png' });
     apiMock.downloadSessionFile.mockResolvedValue(blob);
 
-    expect(await filesStore().readWorkspaceFileBlob('img/a.png')).toBe(blob);
+    expect(await readWorkspaceFileBlob('img/a.png')).toBe(blob);
     expect(apiMock.downloadSessionFile).toHaveBeenCalledWith('s1', 'img/a.png', {
       prefixBytes: undefined,
       allowExternalSymlinks: true,
@@ -306,7 +324,7 @@ describe('filesStore readWorkspaceFileBlob', () => {
     const blob = new Blob(['x'], { type: 'text/plain' });
     apiMock.downloadSessionFile.mockResolvedValue(blob);
 
-    await filesStore().readWorkspaceFileBlob('logs/a.log', { prefixBytes: 4096 });
+    await readWorkspaceFileBlob('logs/a.log', { prefixBytes: 4096 });
     expect(apiMock.downloadSessionFile).toHaveBeenCalledWith('s1', 'logs/a.log', {
       prefixBytes: 4096,
       allowExternalSymlinks: true,
@@ -319,13 +337,13 @@ describe('filesStore readWorkspaceFileBlob', () => {
     const blob = new Blob(['x'], { type: 'image/png' });
     apiMock.downloadHostFile.mockResolvedValue(blob);
 
-    expect(await filesStore().readWorkspaceFileBlob('img/a.png', { prefixBytes: 4096 })).toBe(blob);
+    expect(await readWorkspaceFileBlob('img/a.png', { prefixBytes: 4096 })).toBe(blob);
     expect(apiMock.downloadHostFile).toHaveBeenCalledWith('/repo/img/a.png', { prefixBytes: 4096 });
     expect(apiMock.downloadSessionFile).not.toHaveBeenCalled();
   });
 
   it('returns null without an active session or workspace', async () => {
-    expect(await filesStore().readWorkspaceFileBlob('img/a.png')).toBeNull();
+    expect(await readWorkspaceFileBlob('img/a.png')).toBeNull();
     expect(apiMock.downloadSessionFile).not.toHaveBeenCalled();
     expect(apiMock.downloadHostFile).not.toHaveBeenCalled();
   });
@@ -336,7 +354,7 @@ describe('filesStore getFileDownloadUrl', () => {
     sessionsStore().setActiveSessionId('s1');
     apiMock.getFileDownloadUrl.mockReturnValue('https://example.test/download');
 
-    expect(filesStore().getFileDownloadUrl('link/a.png')).toBe(
+    expect(getFileDownloadUrl('link/a.png')).toBe(
       'https://example.test/download',
     );
     expect(apiMock.getFileDownloadUrl).toHaveBeenCalledWith('s1', 'link/a.png', {
@@ -347,8 +365,8 @@ describe('filesStore getFileDownloadUrl', () => {
 
 describe('filesStore resolveImageUrl', () => {
   it('passes through remote and data urls untouched', async () => {
-    expect(await filesStore().resolveImageUrl('https://x/y.png')).toBe('https://x/y.png');
-    expect(await filesStore().resolveImageUrl('data:image/png;base64,AA')).toBe('data:image/png;base64,AA');
+    expect(await resolveImageUrl('https://x/y.png')).toBe('https://x/y.png');
+    expect(await resolveImageUrl('data:image/png;base64,AA')).toBe('data:image/png;base64,AA');
     expect(apiMock.readFile).not.toHaveBeenCalled();
   });
 
@@ -361,7 +379,7 @@ describe('filesStore resolveImageUrl', () => {
       content: 'QUJD',
     });
 
-    expect(await filesStore().resolveImageUrl('assets/a.png')).toBe('data:image/png;base64,QUJD');
+    expect(await resolveImageUrl('assets/a.png')).toBe('data:image/png;base64,QUJD');
     expect(apiMock.readFile).toHaveBeenCalledWith('s1', {
       path: 'assets/a.png',
       length: 10_485_760,
@@ -372,10 +390,10 @@ describe('filesStore resolveImageUrl', () => {
   it('returns the source when the read fails or the content is truncated', async () => {
     sessionsStore().setActiveSessionId('s1');
     apiMock.readFile.mockRejectedValue(new Error('boom'));
-    expect(await filesStore().resolveImageUrl('assets/a.png')).toBe('assets/a.png');
+    expect(await resolveImageUrl('assets/a.png')).toBe('assets/a.png');
 
     apiMock.readFile.mockResolvedValue({ isBinary: true, encoding: 'base64', mime: 'image/png', content: 'QUJD', truncated: true });
-    expect(await filesStore().resolveImageUrl('assets/a.png')).toBe('assets/a.png');
+    expect(await resolveImageUrl('assets/a.png')).toBe('assets/a.png');
   });
 
   it('maps an absolute path inside the session cwd to a relative read', async () => {
@@ -388,7 +406,7 @@ describe('filesStore resolveImageUrl', () => {
       content: 'QUJD',
     });
 
-    expect(await filesStore().resolveImageUrl('/repo/app/assets/a.png')).toBe('data:image/png;base64,QUJD');
+    expect(await resolveImageUrl('/repo/app/assets/a.png')).toBe('data:image/png;base64,QUJD');
     expect(apiMock.readFile).toHaveBeenCalledWith('s1', {
       path: 'assets/a.png',
       length: 10_485_760,
@@ -407,42 +425,44 @@ describe('filesStore resolveImageUrl', () => {
       content: 'QUJD',
     });
 
-    expect(await filesStore().resolveImageUrl('/elsewhere/a.png')).toBe('data:image/png;base64,QUJD');
+    expect(await resolveImageUrl('/elsewhere/a.png')).toBe('data:image/png;base64,QUJD');
     expect(apiMock.readHostFileContent).toHaveBeenCalledWith('/elsewhere/a.png');
     expect(apiMock.readFile).not.toHaveBeenCalled();
   });
 });
 
 describe('filesStore open/reveal failure reporting', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('reports an openFile failure through the hook and returns false', async () => {
     sessionsStore().setActiveSessionId('s1');
     apiMock.openFile.mockRejectedValue(new Error('boom'));
-    const failure = vi.fn();
-    setFilesHooks({ pushOperationFailure: failure });
+    const failure = vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(() => {});
 
-    expect(await filesStore().openWorkspaceFile('a.ts', 3)).toBe(false);
-    expect(failure).toHaveBeenCalledWith('openFile', expect.anything(), { sessionId: 's1' });
+    expect(await openWorkspaceFile('a.ts', 3)).toBe(false);
+    expect(failure).toHaveBeenCalledWith('openFile', expect.anything(), { sessionId: 's1' }, expect.anything());
   });
 
   it('returns true on a successful openFile', async () => {
     sessionsStore().setActiveSessionId('s1');
     apiMock.openFile.mockResolvedValue({});
-    expect(await filesStore().openWorkspaceFile('a.ts', 3)).toBe(true);
+    expect(await openWorkspaceFile('a.ts', 3)).toBe(true);
   });
 
   it('reports a revealFile failure through the hook and returns false', async () => {
     sessionsStore().setActiveSessionId('s1');
     apiMock.revealFile.mockRejectedValue(new Error('boom'));
-    const failure = vi.fn();
-    setFilesHooks({ pushOperationFailure: failure });
+    const failure = vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(() => {});
 
-    expect(await filesStore().revealWorkspaceFile('a.ts')).toBe(false);
-    expect(failure).toHaveBeenCalledWith('revealFile', expect.anything(), { sessionId: 's1' });
+    expect(await revealWorkspaceFile('a.ts')).toBe(false);
+    expect(failure).toHaveBeenCalledWith('revealFile', expect.anything(), { sessionId: 's1' }, expect.anything());
   });
 
   it('is a no-op without an active session', async () => {
-    expect(await filesStore().openWorkspaceFile('a.ts')).toBe(false);
-    expect(await filesStore().revealWorkspaceFile('a.ts')).toBe(false);
+    expect(await openWorkspaceFile('a.ts')).toBe(false);
+    expect(await revealWorkspaceFile('a.ts')).toBe(false);
     expect(apiMock.openFile).not.toHaveBeenCalled();
     expect(apiMock.revealFile).not.toHaveBeenCalled();
   });
@@ -457,7 +477,7 @@ describe('filesStore file tree', () => {
     const items = [{ path: 'src', name: 'src', kind: 'directory', modifiedAt: '2026-01-01' }];
     apiMock.listDirectory.mockResolvedValue({ items, truncated: false });
 
-    await filesStore().loadFileTreeChildren('s1', '.');
+    await loadFileTreeChildren('s1', '.');
 
     expect(apiMock.listDirectory).toHaveBeenCalledWith('s1', {
       path: '.',
@@ -478,7 +498,7 @@ describe('filesStore file tree', () => {
     ];
     apiMock.listWorkspaceDirectory.mockResolvedValue({ items, truncated: false });
 
-    await filesStore().loadFileTreeChildren('workspace:/repo', '.', { root: '/repo' });
+    await loadFileTreeChildren('workspace:/repo', '.', { root: '/repo' });
 
     expect(apiMock.listWorkspaceDirectory).toHaveBeenCalledWith('/repo', {
       path: '.',
@@ -498,8 +518,8 @@ describe('filesStore file tree', () => {
       .mockResolvedValueOnce({ items: rootItems, truncated: false })
       .mockResolvedValueOnce({ items: childItems, truncated: false });
 
-    await filesStore().loadFileTreeChildren('workspace:/extra', '/extra', { root: '/extra' });
-    await filesStore().loadFileTreeChildren('workspace:/extra', '/extra/src', { root: '/extra' });
+    await loadFileTreeChildren('workspace:/extra', '/extra', { root: '/extra' });
+    await loadFileTreeChildren('workspace:/extra', '/extra/src', { root: '/extra' });
 
     expect(apiMock.listWorkspaceDirectory).toHaveBeenNthCalledWith(1, '/extra', {
       path: '/extra',
@@ -521,9 +541,9 @@ describe('filesStore file tree', () => {
     apiMock.listWorkspaceDirectory.mockResolvedValue({ items: [], truncated: false });
     const scope = { workspaceId: 'wm_1', root: '/extra' };
 
-    await filesStore().loadFileTreeChildren('workspace:wm_1', '/extra', scope);
-    await filesStore().toggleFileTreeDir('workspace:wm_1', '/extra/src', scope);
-    await filesStore().refreshFileTree('workspace:wm_1', scope);
+    await loadFileTreeChildren('workspace:wm_1', '/extra', scope);
+    await toggleFileTreeDir('workspace:wm_1', '/extra/src', scope);
+    await refreshFileTree('workspace:wm_1', scope);
 
     expect(apiMock.listWorkspaceDirectory.mock.calls.length).toBeGreaterThanOrEqual(3);
     for (const call of apiMock.listWorkspaceDirectory.mock.calls) expect(call[0]).toBe('wm_1');
@@ -536,7 +556,7 @@ describe('filesStore file tree', () => {
     ];
     apiMock.listWorkspaceDirectory.mockResolvedValue({ items, truncated: false });
 
-    await filesStore().toggleFileTreeDir('workspace:/repo', 'src', { root: '/repo' });
+    await toggleFileTreeDir('workspace:/repo', 'src', { root: '/repo' });
 
     expect(apiMock.listWorkspaceDirectory).toHaveBeenCalledWith('/repo', {
       path: 'src',
@@ -575,7 +595,7 @@ describe('filesStore file tree', () => {
   it('expands a directory lazily and collapses without refetching', async () => {
     apiMock.listDirectory.mockResolvedValue({ items: [], truncated: false });
 
-    await filesStore().toggleFileTreeDir('s1', 'src');
+    await toggleFileTreeDir('s1', 'src');
     expect(filesStore().fileTreeBySession.s1?.expanded.src).toBe(true);
     expect(apiMock.listDirectory).toHaveBeenCalledWith('s1', {
       path: 'src',
@@ -584,17 +604,17 @@ describe('filesStore file tree', () => {
       allowExternalSymlinks: true,
     });
 
-    await filesStore().toggleFileTreeDir('s1', 'src');
+    await toggleFileTreeDir('s1', 'src');
     expect(filesStore().fileTreeBySession.s1?.expanded.src).toBeUndefined();
 
-    await filesStore().toggleFileTreeDir('s1', 'src');
+    await toggleFileTreeDir('s1', 'src');
     expect(apiMock.listDirectory).toHaveBeenCalledTimes(1);
   });
 
   it('expands a directory named like an Object.prototype member', async () => {
     apiMock.listDirectory.mockResolvedValue({ items: [], truncated: false });
 
-    await filesStore().toggleFileTreeDir('s1', 'constructor');
+    await toggleFileTreeDir('s1', 'constructor');
 
     expect(filesStore().fileTreeBySession.s1?.expanded['constructor']).toBe(true);
     expect(apiMock.listDirectory).toHaveBeenCalledWith('s1', {
@@ -621,10 +641,10 @@ describe('filesStore file tree', () => {
   it('keeps old children and marks failure when a refresh load fails', async () => {
     const items = [{ path: 'a.ts', name: 'a.ts', kind: 'file', modifiedAt: '' }];
     apiMock.listDirectory.mockResolvedValueOnce({ items, truncated: false });
-    await filesStore().loadFileTreeChildren('s1', '.');
+    await loadFileTreeChildren('s1', '.');
 
     apiMock.listDirectory.mockRejectedValueOnce(new Error('boom'));
-    await filesStore().refreshFileTree('s1');
+    await refreshFileTree('s1');
 
     const state = filesStore().fileTreeBySession.s1;
     expect(state?.children['.']).toEqual(items);
@@ -633,10 +653,10 @@ describe('filesStore file tree', () => {
 
   it('refreshes the root plus every expanded directory', async () => {
     apiMock.listDirectory.mockResolvedValue({ items: [], truncated: false });
-    await filesStore().toggleFileTreeDir('s1', 'src');
+    await toggleFileTreeDir('s1', 'src');
     apiMock.listDirectory.mockClear();
 
-    await filesStore().refreshFileTree('s1');
+    await refreshFileTree('s1');
 
     const paths = apiMock.listDirectory.mock.calls.map((call) => (call[1] as { path: string }).path).sort();
     expect(paths).toEqual(['.', 'src']);
@@ -644,18 +664,18 @@ describe('filesStore file tree', () => {
 
   it('drops the cache of collapsed directories on refresh so re-expanding refetches', async () => {
     apiMock.listDirectory.mockResolvedValue({ items: [], truncated: false });
-    await filesStore().loadFileTreeChildren('s1', '.');
-    await filesStore().toggleFileTreeDir('s1', 'src');
-    await filesStore().toggleFileTreeDir('s1', 'src');
+    await loadFileTreeChildren('s1', '.');
+    await toggleFileTreeDir('s1', 'src');
+    await toggleFileTreeDir('s1', 'src');
     apiMock.listDirectory.mockClear();
 
-    await filesStore().refreshFileTree('s1');
+    await refreshFileTree('s1');
 
     expect(filesStore().fileTreeBySession.s1?.children.src).toBeUndefined();
     const paths = apiMock.listDirectory.mock.calls.map((call) => (call[1] as { path: string }).path);
     expect(paths).toEqual(['.']);
 
-    await filesStore().toggleFileTreeDir('s1', 'src');
+    await toggleFileTreeDir('s1', 'src');
     expect(apiMock.listDirectory).toHaveBeenCalledWith('s1', {
       path: 'src',
       showHidden: true,
@@ -668,8 +688,8 @@ describe('filesStore file tree', () => {
     let resolveLoad!: (value: unknown) => void;
     apiMock.listDirectory.mockImplementation(() => new Promise((resolve) => { resolveLoad = resolve; }));
 
-    const first = filesStore().loadFileTreeChildren('s1', '.');
-    const second = filesStore().loadFileTreeChildren('s1', '.');
+    const first = loadFileTreeChildren('s1', '.');
+    const second = loadFileTreeChildren('s1', '.');
     resolveLoad({ items: [], truncated: false });
     await Promise.all([first, second]);
 
@@ -678,7 +698,7 @@ describe('filesStore file tree', () => {
 
   it('clears per-session tree state', async () => {
     apiMock.listDirectory.mockResolvedValue({ items: [], truncated: false });
-    await filesStore().loadFileTreeChildren('s1', '.');
+    await loadFileTreeChildren('s1', '.');
 
     filesStore().clearSessionFileTree('s1');
 
@@ -690,10 +710,10 @@ describe('filesStore searchFiles', () => {
   it.each([null, 'missing'])('uses the visible workspace when the saved selection is %s', async (saved) => {
     workspacesStore().workspaces = [{ id: 'project', root: '/project', name: 'project', sessionCount: 0 }];
     workspacesStore().storedActiveWorkspaceId = saved;
-    filesStore().resetFilesSearch();
+    resetFilesSearch();
     apiMock.suggestFiles.mockResolvedValue({ items: [{ path: 'notes.txt', name: 'notes.txt', kind: 'file' }] });
 
-    expect(await filesStore().searchFiles('notes')).toEqual([{ path: 'notes.txt', name: 'notes.txt', kind: 'file', matchPositions: undefined }]);
+    expect(await searchFiles('notes')).toEqual([{ path: 'notes.txt', name: 'notes.txt', kind: 'file', matchPositions: undefined }]);
     expect(apiMock.suggestFiles).toHaveBeenCalledWith('project', { query: 'notes', limit: 20 }, { signal: undefined });
   });
 
@@ -703,7 +723,7 @@ describe('filesStore searchFiles', () => {
       truncated: false,
     });
 
-    expect(await filesStore().searchFiles('notes', { root: '/repo/B' })).toEqual([
+    expect(await searchFiles('notes', { root: '/repo/B' })).toEqual([
       { path: 'src/notes.txt', name: 'notes.txt', kind: 'file', matchPositions: [4] },
     ]);
     expect(apiMock.suggestFilesAtRoots).toHaveBeenCalledWith(
@@ -731,11 +751,11 @@ describe('filesStore searchFiles', () => {
     }
 
     async function suggestedPaths(): Promise<string[]> {
-      return (await filesStore().searchFiles('notes')).map((item) => item.path);
+      return (await searchFiles('notes')).map((item) => item.path);
     }
 
     beforeEach(() => {
-      filesStore().resetFilesSearch();
+      resetFilesSearch();
       workspacesStore().hiddenWorkspaceIds = [];
       workspacesStore().workspaces = [
         { id: 'wd_repo', root: '/repo', name: 'repo', kind: 'implicit', additionalDirs: ['/shared'], sessionCount: 2 },

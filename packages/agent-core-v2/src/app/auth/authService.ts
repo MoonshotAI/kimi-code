@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import {
   DeviceCodeTimeoutError,
+  describeManagedOAuthFailure,
   KIMI_CODE_PLATFORM_ID,
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
@@ -20,6 +21,8 @@ import {
   type DeviceAuthorization,
   type KimiRegion,
   type ManagedKimiConfigShape,
+  type ManagedWorkspace,
+  type WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-oauth';
 import { declaredProviderCredential } from '@moonshot-ai/kimi-code-oauth/provider-credential';
 import type {
@@ -29,10 +32,15 @@ import type {
   OAuthFlowStatus,
   OAuthLoginCancelResponse,
   OAuthLogoutResponse,
+  OAuthManagedWorkspace,
+  OAuthManagedWorkspacesResult,
+  OAuthWorkspaceSwitchResponse,
+  OAuthWorkspaceTarget,
   RefreshOAuthProviderModelsResponse,
 } from './oauthProtocol';
 
 import { Disposable } from '#/_base/di/lifecycle';
+import { Emitter } from '#/_base/event';
 import { LifecycleScope } from '#/app/scopes';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Error2, ErrorCodes } from '#/errors';
@@ -75,9 +83,12 @@ import {
   IAuthSummaryService,
   IOAuthService,
   IOAuthToolkit,
+  type OAuthIdentityChange,
   type OAuthLoginOptions,
 } from './auth';
 import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+
+import { readUserManagedConfigShape } from './managedConfigShape';
 
 const TERMINAL_RETENTION_MS = 5 * 60 * 1000;
 const DEFAULT_DEVICE_EXPIRES_IN_SEC = 15 * 60;
@@ -104,6 +115,8 @@ interface FlowState {
 export class OAuthService extends Disposable implements IOAuthService {
   declare readonly _serviceBrand: undefined;
   private readonly flows = new Map<string, FlowState>();
+  private readonly identityChanges = this._register(new Emitter<OAuthIdentityChange>());
+  readonly onDidChangeIdentity = this.identityChanges.event;
 
   private refreshChain: Promise<unknown> = Promise.resolve();
 
@@ -121,6 +134,10 @@ export class OAuthService extends Disposable implements IOAuthService {
     this._register(providerService.onDidChangeProviders((event) => {
       this.invalidateFlows(event);
     }));
+  }
+
+  notifyIdentityChanged(change: OAuthIdentityChange): void {
+    this.identityChanges.fire(change);
   }
 
   async startLogin(
@@ -254,6 +271,7 @@ export class OAuthService extends Disposable implements IOAuthService {
         : this.readOAuthRefOptional(provider);
     const result = await this.toolkit.logout(provider, oauthRef);
     this.abortExisting(provider);
+    this.notifyIdentityChanged({ provider, kind: 'logged_out' });
     await this.deprovisionProvider(provider);
     return { logged_out: true, provider: result.providerName };
   }
@@ -306,6 +324,113 @@ export class OAuthService extends Disposable implements IOAuthService {
     });
   }
 
+  async listManagedWorkspaces(
+    provider = KIMI_CODE_PROVIDER_NAME,
+  ): Promise<OAuthManagedWorkspacesResult> {
+    const configured = this.providerService.getProviderConfig(provider);
+    const auth = resolveKimiCodeRuntimeAuth({
+      configuredBaseUrl: configured?.baseUrl,
+      configuredOAuthRef: configured?.oauth,
+    });
+    const result = await this.toolkit.listWorkspaces(provider, {
+      oauthRef: auth.oauthRef,
+      baseUrl: auth.baseUrl,
+    });
+    if (result.kind === 'error') {
+      return {
+        kind: 'error',
+        message: result.message,
+        ...(result.status !== undefined ? { status: result.status } : {}),
+        ...(result.errorCode !== undefined ? { error_code: result.errorCode } : {}),
+      };
+    }
+    return {
+      kind: 'ok',
+      workspaces: result.workspaces.map((entry) => toProtocolManagedWorkspace(entry)),
+    };
+  }
+
+  async switchManagedWorkspace(
+    target: OAuthWorkspaceTarget,
+    provider = KIMI_CODE_PROVIDER_NAME,
+  ): Promise<OAuthWorkspaceSwitchResponse> {
+    const configured = this.providerService.getProviderConfig(provider);
+    const auth = resolveKimiCodeRuntimeAuth({
+      configuredBaseUrl: configured?.baseUrl,
+      configuredOAuthRef: configured?.oauth,
+    });
+    const sdkTarget: WorkspaceTarget =
+      target.kind === 'personal'
+        ? { kind: 'personal' }
+        : { kind: 'business', businessId: target.business_id };
+    try {
+      const switched = await this.toolkit.switchWorkspace(sdkTarget, provider, {
+        oauthRef: auth.oauthRef,
+        baseUrl: auth.baseUrl,
+        provisionConfig: false,
+      });
+      if ((await this.getCachedAccessToken(provider, auth.oauthRef)) === undefined) {
+        return {
+          kind: 'error',
+          status: 401,
+          message: 'Not logged in to Kimi Code.',
+        };
+      }
+      const warnings: string[] = [];
+      if (switched.warning !== undefined) {
+        warnings.push(switched.warning);
+      }
+      let publishedCatalogInvalidation = false;
+      try {
+        await this.provisionProvider(provider, auth.oauthRef, auth.baseUrl);
+        if (provider === KIMI_CODE_PROVIDER_NAME) {
+          const refreshResult = await this.refreshOAuthProviderModels();
+          if (refreshResult.changed.length > 0) {
+            publishedCatalogInvalidation = true;
+          }
+          if (refreshResult.failed.length > 0) {
+            const reasons = refreshResult.failed.map((entry) => entry.reason).join('; ');
+            this.log.warn('oauth switchManagedWorkspace: model refresh reported failures', {
+              provider,
+              failures: refreshResult.failed,
+            });
+            warnings.push(`Failed to refresh model catalog: ${reasons}`);
+          }
+        }
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        this.log.warn('oauth switchManagedWorkspace: provider provisioning failed', {
+          provider,
+          error: reason,
+        });
+        warnings.push(`Failed to refresh model catalog: ${reason}`);
+      }
+      this.notifyIdentityChanged({ provider, kind: 'authenticated' });
+      if (!publishedCatalogInvalidation) {
+        this.events.publish(
+          new ModelCatalogChanged({
+            payload: { changed: [], unchanged: [provider], failed: [] },
+          }),
+        );
+      }
+      const warning = warnings.length > 0 ? warnings.join(' ') : undefined;
+      return {
+        kind: 'ok',
+        provider: switched.providerName,
+        target,
+        ...(warning !== undefined ? { warning } : {}),
+      };
+    } catch (error) {
+      const failure = describeManagedOAuthFailure(error);
+      return {
+        kind: 'error',
+        message: failure.message,
+        ...(failure.status !== undefined ? { status: failure.status } : {}),
+        ...(failure.errorCode !== undefined ? { error_code: failure.errorCode } : {}),
+      };
+    }
+  }
+
   refreshOAuthProviderModels(): Promise<RefreshOAuthProviderModelsResponse> {
     const run = this.refreshChain.then(() => this.doRefreshOAuthProviderModels());
     this.refreshChain = run.then(
@@ -338,7 +463,7 @@ export class OAuthService extends Disposable implements IOAuthService {
       finish();
       throw error;
     }
-    const current = this.readUserConfigShape();
+    const current = readUserManagedConfigShape(this.config);
     const provider = current.providers[KIMI_CODE_PROVIDER_NAME];
     if (!isOAuthCatalogProvider(provider)) {
       return finish();
@@ -367,7 +492,7 @@ export class OAuthService extends Disposable implements IOAuthService {
       }
 
       await this.config.reload();
-      const fresh = this.readUserConfigShape();
+      const fresh = readUserManagedConfigShape(this.config);
       const freshProvider = fresh.providers[KIMI_CODE_PROVIDER_NAME];
       if (!isOAuthCatalogProvider(freshProvider)) {
         return finish();
@@ -432,24 +557,6 @@ export class OAuthService extends Disposable implements IOAuthService {
       this.events.publish(new ModelCatalogChanged({ payload: result }));
     }
     return result;
-  }
-
-  private readUserConfigShape(): ManagedKimiConfigShape {
-    const providers =
-      this.config.inspect<Record<string, ProviderConfig>>(PROVIDERS_SECTION).userValue ?? {};
-    const models = this.config.inspect<Record<string, ModelRecord>>(MODELS_SECTION).userValue ?? {};
-    const services =
-      this.config.inspect<ManagedKimiConfigShape['services']>(SERVICES_SECTION).userValue;
-    const defaultModel = this.config.inspect<string>(DEFAULT_MODEL_SECTION).userValue;
-    const thinking =
-      this.config.inspect<ManagedKimiConfigShape['thinking']>(THINKING_SECTION).userValue;
-    return {
-      providers: { ...providers } as ManagedKimiConfigShape['providers'],
-      models: { ...models } as ManagedKimiConfigShape['models'],
-      services: services === undefined ? undefined : { ...services },
-      defaultModel,
-      thinking: thinking === undefined ? undefined : { ...thinking },
-    };
   }
 
   getRegion(): KimiRegion {
@@ -542,8 +649,11 @@ export class OAuthService extends Disposable implements IOAuthService {
 
   private async provisionAfterSuccess(state: FlowState): Promise<void> {
     try {
+      if (this.flows.get(state.provider) !== state) return;
+      this.notifyIdentityChanged({ provider: state.provider, kind: 'logged_out' });
       await this.provisionProvider(state.provider, state.oauthRef, state.loginBaseUrl);
       if (this.flows.get(state.provider) !== state) return;
+      this.notifyIdentityChanged({ provider: state.provider, kind: 'authenticated' });
       if (state.provider === KIMI_CODE_PROVIDER_NAME) {
         await this.refreshOAuthProviderModelsBestEffort(state.provider);
       }
@@ -588,7 +698,7 @@ export class OAuthService extends Disposable implements IOAuthService {
 
   private async deprovisionProvider(provider: string): Promise<void> {
     if (provider !== KIMI_CODE_PROVIDER_NAME) return;
-    const next = structuredClone(this.readUserConfigShape());
+    const next = structuredClone(readUserManagedConfigShape(this.config));
     const cleanup = clearManagedKimiCodeConfig(next);
     if (
       !cleanup.removedProvider &&
@@ -662,6 +772,32 @@ export class OAuthService extends Disposable implements IOAuthService {
       error_message: state.errorMessage,
     };
   }
+}
+
+function toProtocolManagedWorkspace(entry: ManagedWorkspace): OAuthManagedWorkspace {
+  if (entry.kind === 'personal') {
+    return {
+      kind: 'personal',
+      key: entry.key,
+      name: entry.name,
+      current: entry.current,
+      disabled: entry.disabled,
+      switchable: entry.switchable,
+      roles: [...entry.roles],
+    };
+  }
+  return {
+    kind: 'business',
+    key: entry.key,
+    business_id: entry.businessId,
+    name: entry.name,
+    status: entry.status,
+    current: entry.current,
+    disabled: entry.disabled,
+    switchable: entry.switchable,
+    ...(entry.nickname !== undefined ? { nickname: entry.nickname } : {}),
+    roles: [...entry.roles],
+  };
 }
 
 export class AuthSummaryService implements IAuthSummaryService {

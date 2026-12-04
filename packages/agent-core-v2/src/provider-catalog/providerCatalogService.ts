@@ -1,4 +1,7 @@
-import { parseKimiCodeCustomHeaders } from '@moonshot-ai/kimi-code-oauth';
+import {
+  isBusinessMembershipRevokedCode,
+  parseKimiCodeCustomHeaders,
+} from '@moonshot-ai/kimi-code-oauth';
 import {
   apiKeyEnvMissingMessage,
   declaredProviderCredential,
@@ -718,8 +721,9 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
       const oauthRef = auth.oauth;
       const providerKey = auth.oauthProviderKey ?? providerName;
       const tokens = this.oauth;
-      return createOAuthCredentialProvider((options) =>
-        tokens.getAccessToken(providerKey, oauthRef, { force: options?.force === true }),
+      return createOAuthCredentialProvider(
+        (options) => tokens.getAccessToken(providerKey, oauthRef, { force: options?.force === true }),
+        { isNonRecoverableCode: isBusinessMembershipRevokedCode },
       );
     }
     if (auth.aws !== undefined) {
@@ -918,8 +922,7 @@ function buildProtocolProviderOptions(
       if (model.offEffort !== undefined) options.offEffort = model.offEffort;
       break;
     default: {
-      const exhaustive: never = protocol;
-      void exhaustive;
+      const _exhaustive: never = protocol;
     }
   }
 

@@ -88,7 +88,7 @@ function onKeydown(event: KeyboardEvent): void {
   background: transparent;
   color: var(--color-text);
   font-family: var(--font-ui);
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   line-height: var(--leading-tight);
 }
 .ui-menu-search__input::placeholder { color: var(--color-text-faint); }

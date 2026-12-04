@@ -17,7 +17,7 @@ describe('refreshUpdateCache', () => {
   it('writes a fresh cache carrying the manifest on successful fetch', async () => {
     const writeCache = vi.fn(async () => {});
     const result = await refreshUpdateCache({
-      channel: 'stable',
+      channel: 'latest',
       fetchLatest: async () => ({ latest: '0.5.0', manifest: MANIFEST }),
       writeCache,
       now: () => new Date('2026-05-20T12:34:56.000Z'),
@@ -25,7 +25,7 @@ describe('refreshUpdateCache', () => {
 
     const written = {
       source: 'cdn',
-      channel: 'stable',
+      channel: 'latest',
       checkedAt: '2026-05-20T12:34:56.000Z',
       latest: '0.5.0',
       manifest: MANIFEST,
@@ -57,7 +57,7 @@ describe('refreshUpdateCache', () => {
   it('writes a null manifest when the fetch fell back to plain text', async () => {
     const writeCache = vi.fn(async () => {});
     const result = await refreshUpdateCache({
-      channel: 'stable',
+      channel: 'latest',
       fetchLatest: async () => ({ latest: '0.5.0', manifest: null }),
       writeCache,
       now: () => new Date('2026-05-20T12:34:56.000Z'),
@@ -65,7 +65,7 @@ describe('refreshUpdateCache', () => {
 
     const written = {
       source: 'cdn',
-      channel: 'stable',
+      channel: 'latest',
       checkedAt: '2026-05-20T12:34:56.000Z',
       latest: '0.5.0',
       manifest: null,
@@ -78,7 +78,7 @@ describe('refreshUpdateCache', () => {
     const writeCache = vi.fn(async () => {});
     await expect(
       refreshUpdateCache({
-        channel: 'stable',
+        channel: 'latest',
         fetchLatest: async () => {
           throw new Error('network down');
         },
@@ -104,7 +104,7 @@ describe('refreshUpdateCache', () => {
     );
     try {
       const result = refreshUpdateCache({
-        channel: 'stable',
+        channel: 'latest',
         timeoutMs: 10_000,
         writeCache: async () => {},
       });

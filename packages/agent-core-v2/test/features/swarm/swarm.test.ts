@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { say } from '@moonshot-ai/testkit/model';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { appendContext } from '../../agent/contextMemory/stubs';
-import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 
 import { type IAgentScopeHandle } from '#/_base/di/scope';
 import { LifecycleScope } from '#/app/scopes';
@@ -375,6 +377,35 @@ describe('AgentSwarmService', () => {
       ['swarm_mode_entered', { trigger: 'manual' }],
       ['swarm_mode_exited', { trigger: 'manual' }],
     ]);
+  });
+
+  it('auto-exits task-triggered swarm mode only when an activated core turn ends', () => {
+    const swarm = ix.get(IAgentSwarmService);
+    const bus = ix.get(IEventBus);
+    const agent = ix.get(IAgentScopeContext).agentContext;
+    const emit = (event: LoopEmitted) =>
+      bus.publish(new CoreLoopEvent({ agentId: agent.agentId, event }), agent);
+
+    swarm.enter('task');
+    emit({ type: 'turn.started', turnId: 0, trigger: 'normal' });
+    emit({
+      type: 'turn.ended',
+      turnId: 0,
+      outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+    });
+    emit({ type: 'prompt.canceled', promptId: 'p1', canceled: true, startingTurnId: 1 });
+    emit({ type: 'turn.ended', turnId: 1, outcome: { type: 'aborted' } });
+    expect(swarm.isActive).toBe(true);
+
+    emit({ type: 'turn.started', turnId: 2, trigger: 'normal' });
+    emit({ type: 'step.started', turnId: 2, step: 1, stepId: 's2' });
+    emit({ type: 'turn.ended', turnId: 2, outcome: { type: 'done' } });
+    expect(swarm.isActive).toBe(false);
+
+    swarm.enter('manual');
+    emit({ type: 'step.started', turnId: 3, step: 1, stepId: 's3' });
+    emit({ type: 'turn.ended', turnId: 3, outcome: { type: 'done' } });
+    expect(swarm.isActive).toBe(true);
   });
 
   it('refuses the tool trigger so only the user can turn swarm mode on', async () => {

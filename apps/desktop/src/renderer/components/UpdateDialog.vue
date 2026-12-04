@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Button, Checkbox, Dialog } from '@moonshot-ai/app-ui';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { useUpdateStatus } from '@moonshot-ai/app-client/composables';
+import { configStore } from '@moonshot-ai/app-client/stores';
 import { track } from '../lib/track';
 
 const { t, locale } = useI18n();
@@ -17,7 +18,9 @@ const currentVersion =
     ? __KIMI_CLIENT_VERSION__
     : '';
 
-const trackChannel = currentVersion.includes('-canary.') ? 'canary' : 'stable';
+const trackChannel = computed(
+  () => configStore().config?.updateChannel ?? (currentVersion.includes('-canary.') ? 'canary' : 'latest'),
+);
 
 const dialogTitle = computed(() => {
   switch (status.value.state) {
@@ -73,7 +76,7 @@ function versionProps(): { version?: string } {
 type UpdatePromptAction = 'skip' | 'download' | 'restart' | 'retry' | 'open-installer';
 
 function trackAction(action: UpdatePromptAction, properties: { version?: string }): void {
-  track('update_prompt_action', { ...properties, action, channel: trackChannel });
+  track('update_prompt_action', { ...properties, action, channel: trackChannel.value });
 }
 
 function onDownload(): void {

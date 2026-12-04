@@ -25,6 +25,7 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts', 'tests/**/*.test.ts'],
     globalSetup: ['tests/globalSetup.ts'],
+    setupFiles: ['tests/setup.ts'],
     server: {
       deps: {
         inline: [/markstream-vue/],

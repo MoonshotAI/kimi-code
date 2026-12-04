@@ -441,6 +441,7 @@
     "typescript/no-unnecessary-type-arguments": "deny",
     "typescript/no-unnecessary-type-assertion": "allow",
     "typescript/no-unnecessary-type-constraint": "deny",
+    "typescript/no-unsafe-class-instance-assignment": "allow",
     "typescript/no-unsafe-declaration-merging": "deny",
     "typescript/no-unsafe-enum-assignment": "deny",
     "typescript/no-unsafe-type-assertion": "allow",

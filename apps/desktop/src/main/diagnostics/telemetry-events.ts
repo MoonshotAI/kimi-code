@@ -10,6 +10,7 @@ import type {
   OnboardingCompletedEvent,
   OnboardingStepEvent,
   OauthLoginStepEvent,
+  IdentitySwitchEvent,
   OccupiedChoiceEvent,
   OccupiedPromptShownEvent,
   PlanUsageCardViewedEvent,
@@ -48,6 +49,7 @@ export type {
   OnboardingCompletedEvent,
   OnboardingStepEvent,
   OauthLoginStepEvent,
+  IdentitySwitchEvent,
   OccupiedChoiceEvent,
   OccupiedPromptShownEvent,
   PlanUsageCardViewedEvent,
@@ -207,6 +209,8 @@ export interface SystemMetricsEvent {
   renderer_cpu_seconds?: number;
   gpu_cpu_seconds?: number;
   other_cpu_seconds?: number;
+  descendant_process_count?: number;
+  descendant_rss_bytes?: number;
   renderer_js_heap_used_bytes?: number;
   renderer_js_heap_total_bytes?: number;
   renderer_js_heap_limit_bytes?: number;
@@ -287,6 +291,10 @@ export interface DesktopEventPayloads {
   session_reload_result: SessionReloadResultEvent;
   session_emoji_changed: SessionEmojiChangedEvent;
   session_created: SessionCreatedEvent;
+  worktree_remove_finished: RendererEventPayloads['worktree_remove_finished'];
+  worktree_entry_selected: RendererEventPayloads['worktree_entry_selected'];
+  worktree_manage_viewed: RendererEventPayloads['worktree_manage_viewed'];
+  worktree_artifact_opened: RendererEventPayloads['worktree_artifact_opened'];
   attachment_added: AttachmentAddedEvent;
   ui_element_toggled: UiElementToggledEvent;
   notification_shown: NotificationKindEvent;
@@ -294,6 +302,7 @@ export interface DesktopEventPayloads {
   search_opened: Record<string, never>;
   search_executed: SearchExecutedEvent;
   logout: Record<string, never>;
+  identity_switch: IdentitySwitchEvent;
   plan_usage_card_viewed: PlanUsageCardViewedEvent;
   upgrade_clicked: Record<string, never>;
   telemetry_consent_changed: TelemetryConsentChangedEvent;
@@ -312,6 +321,11 @@ export interface DesktopEventPayloads {
   prediction_shown: RendererEventPayloads['prediction_shown'];
   prediction_accepted: RendererEventPayloads['prediction_accepted'];
   prediction_submitted: RendererEventPayloads['prediction_submitted'];
+  webbridge_guide_show: RendererEventPayloads['webbridge_guide_show'];
+  webbridge_guide_click: RendererEventPayloads['webbridge_guide_click'];
+  webbridge_connect_result: RendererEventPayloads['webbridge_connect_result'];
+  cu_permission_click: RendererEventPayloads['cu_permission_click'];
+  cu_permission_result: RendererEventPayloads['cu_permission_result'];
   feedback_submit_result: RendererEventPayloads['feedback_submit_result'];
   feedback_attachment_upload: RendererEventPayloads['feedback_attachment_upload'];
   global_feedback_dialog: RendererEventPayloads['global_feedback_dialog'];

@@ -138,8 +138,83 @@ describe('prompt cache ledger', () => {
 
     expect(problemsOf(model)).toEqual([
       expect.stringContaining('request #1 (every request) does not extend request #0'),
-      'expected a prompt cache break in the header (switching models), but no request made one',
+      'expected a prompt cache break in the header (switching models), but no later request made one',
     ]);
+  });
+
+  it('lets a declared break explain only a request made after the declaration', async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const rewritten: ChatCompletionMessageParam[] = [SYSTEM, { role: 'user', content: 'Something else.' }];
+
+    await ask({ messages: SECOND_TURN });
+    await ask({ messages: rewritten });
+    model.expectCacheBreak('undo rewrites the history', { at: 'history' });
+
+    expect(model.promptCache()[1]?.explanation).toBeUndefined();
+    expect(problemsOf(model)).toEqual([
+      expect.stringContaining('request #1 (every request) does not extend request #0'),
+      'expected a prompt cache break in the history (undo rewrites the history), but no later request made one',
+    ]);
+  });
+
+  it('lets a declared break wait for a later request than the next one', async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    model.expectCacheBreak('the retry drops the argument correction', { at: 'history' });
+
+    await ask({ messages: FIRST_TURN });
+    await ask({ messages: SECOND_TURN });
+    await ask({ messages: [...FIRST_TURN, { role: 'user', content: 'Retry.' }] });
+
+    expect(model.promptCache().map((entry) => entry.explanation)).toEqual([undefined, undefined, 'the retry drops the argument correction']);
+    expect(problemsOf(model)).toEqual([]);
+  });
+
+  it('checks that a declared break keeps every history message before the one it names', async () => {
+    const undone = 'And then?';
+    const resent: ChatCompletionMessageParam[] = [...FIRST_TURN, { role: 'assistant', content: 'It says launch on friday.' }, { role: 'user', content: 'Check again.' }];
+    const rewrittenEarlier: ChatCompletionMessageParam[] = [...FIRST_TURN, { role: 'assistant', content: 'It says launch on monday.' }, { role: 'user', content: 'Check again.' }];
+    const run = async (next: ChatCompletionMessageParam[], keepsBefore?: string) => {
+      const model = fakeModel();
+      const ask = openai(model);
+      await ask({ messages: SECOND_TURN });
+      model.expectCacheBreak('undo withdraws the last prompt', keepsBefore === undefined ? { at: 'history' } : { at: 'history', keepsBefore });
+      await ask({ messages: next });
+      return problemsOf(model);
+    };
+
+    expect(await run(resent, undone)).toEqual([]);
+    expect(await run(rewrittenEarlier)).toEqual([]);
+    expect(await run(rewrittenEarlier, undone)).toEqual([
+      expect.stringMatching(
+        /^request #1 \(every request\) breaks the prompt cache of request #0 at messages\[2\] assistant, before messages\[3\] user with "And then\?": messages\[2\] assistant changed from .*Everything before that message must stay as it was\. The break was declared for: undo withdraws the last prompt\.$/,
+      ),
+    ]);
+    expect(await run(resent, 'Never sent.')).toEqual([
+      'request #1 (every request) breaks the prompt cache of request #0, but request #0 has no history message with "Never sent.", so the break cannot be checked against it. The break was declared for: undo withdraws the last prompt.',
+    ]);
+  });
+
+  it('requires a prompt cache key on main requests only when asked, and not on a protocol without one', async () => {
+    const unkeyed = async (options: FakeModelOptions) => {
+      const model = fakeModel(options);
+      const client = new OpenAI({ apiKey: 'sk-test', baseURL: 'http://testkit.invalid/v1', fetch: model.fetch, maxRetries: 0 });
+      await client.chat.completions.create({ model: 'testkit-model', messages: FIRST_TURN, tools: [READ, BASH] });
+      await openai(model)({ messages: SECOND_TURN });
+      return problemsOf(model);
+    };
+
+    expect(await unkeyed(CHECKED)).toEqual([]);
+    expect(await unkeyed({ ...CHECKED, requirePromptCacheKey: true })).toEqual([
+      'request #0 (every request) is a main request without a prompt cache key. A provider reuses a cached prefix only under the key it was cached with, so every main request of a conversation must send one.',
+    ]);
+
+    const google = fakeModel({ ...CHECKED, requirePromptCacheKey: true });
+    await google.listen();
+    const client = new GoogleGenAI({ apiKey: 'test-key', httpOptions: { baseUrl: google.origin } });
+    await client.models.generateContent({ model: 'testkit-model', contents: [{ role: 'user', parts: [{ text: 'Read notes.txt.' }] }] });
+    expect(problemsOf(google)).toEqual([]);
   });
 
   it('lets the history restart after a compaction request but still checks the header', async () => {
@@ -250,7 +325,7 @@ describe('prompt cache ledger', () => {
     await ask({ messages: [...followUp, { role: 'assistant', content: 'Reading notes.txt.' }, { role: 'user', content: 'noon' }], role: 'subagent', step: 'tool_results' });
     await ask({ messages: [...followUp, { role: 'assistant', content: 'Reading time.txt.' }, { role: 'user', content: 'noon' }], role: 'subagent', step: 'tool_results' });
 
-    expect(model.promptCache().map((entry) => entry.baseline)).toEqual([undefined, undefined, 1, 2]);
+    expect(model.promptCache().map((entry) => entry.baseline)).toEqual([undefined, 0, 1, 2]);
     expect(problemsOf(model)).toEqual([expect.stringContaining('request #3 (every request) does not extend request #2')]);
   });
 
@@ -260,8 +335,8 @@ describe('prompt cache ledger', () => {
     const explore: ChatCompletionMessageParam[] = [SYSTEM, { role: 'user', content: 'Explore the repository.' }];
 
     await ask({ messages: [...explore, { role: 'assistant', content: 'Found two packages.' }, { role: 'user', content: 'Keep going.' }], role: 'subagent' });
-    await ask({ messages: [...explore, { role: 'assistant', content: 'Found three packages.' }, { role: 'user', content: 'Keep going.' }], role: 'subagent', step: 'tool_results' });
     model.expectCacheBreak('the subagent rewrote its own answer', { at: 'history' });
+    await ask({ messages: [...explore, { role: 'assistant', content: 'Found three packages.' }, { role: 'user', content: 'Keep going.' }], role: 'subagent', step: 'tool_results' });
 
     expect(model.promptCache()[1]).toMatchObject({ baseline: 0, explanation: 'the subagent rewrote its own answer' });
     expect(problemsOf(model)).toEqual([]);
@@ -285,6 +360,251 @@ describe('prompt cache ledger', () => {
     expect(entries[2]?.explanation).toBeUndefined();
     expect(problemsOf(model)).toEqual([expect.stringContaining('request #2 (every request) does not extend request #0')]);
   });
+
+  it("compares a subagent's new turn with the request that produced the last answer in its history, also after a new dispatch", async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const task: ChatCompletionMessageParam[] = [SYSTEM, { role: 'user', content: 'Explore the repository.' }];
+    const resumed: ChatCompletionMessageParam[] = [...task, { role: 'assistant', content: 'Found two packages.' }, { role: 'user', content: 'Now check the tests.' }];
+
+    await ask({ messages: task, role: 'subagent', parent: 'request-1' });
+    await ask({ messages: resumed, role: 'subagent', parent: 'request-2' });
+    await ask({ messages: resumed, tools: [READ], role: 'subagent', parent: 'request-3' });
+
+    expect(model.promptCache().map(({ baseline, break: found }) => ({ baseline, region: found?.region }))).toEqual([
+      { baseline: undefined, region: undefined },
+      { baseline: 0, region: undefined },
+      { baseline: 0, region: 'tools' },
+    ]);
+    expect(problemsOf(model)).toEqual([expect.stringContaining('request #2 (every request) does not extend request #0')]);
+  });
+
+  it("reports a subagent's new turn whose history was rebuilt differently, against the earlier request that shares the most of it", async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const reading: ChatCompletionMessageParam[] = [SYSTEM, { role: 'user', content: 'Read notes.txt.' }, { role: 'assistant', content: 'Reading notes.txt.' }];
+
+    await ask({ messages: [SYSTEM, { role: 'user', content: 'Read notes.txt.' }], role: 'subagent', parent: 'request-1' });
+    await ask({ messages: [...reading, { role: 'user', content: 'notes.txt: launch on friday' }], role: 'subagent', parent: 'request-1', step: 'tool_results' });
+    await ask({
+      messages: [...reading, { role: 'user', content: 'notes.txt: (cut)' }, { role: 'assistant', content: 'It says launch on friday.' }, { role: 'user', content: 'And the time?' }],
+      role: 'subagent',
+      parent: 'request-2',
+    });
+
+    expect(model.promptCache()[2]).toMatchObject({ baseline: 1, break: { region: 'messages', part: 'history', previous: 'messages[3] user' } });
+    expect(problemsOf(model)).toEqual([expect.stringContaining('request #2 (every request) does not extend request #1')]);
+  });
+
+  it("reports a subagent's new turn whose rebuilt history changed its first message, against the latest request with the same header", async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const child: ChatCompletionMessageParam = { role: 'system', content: 'You explore a repository.' };
+
+    await ask({ messages: FIRST_TURN, role: 'main' });
+    await ask({ messages: [child, { role: 'user', content: 'Explore the repository.' }], tools: [READ], role: 'subagent', parent: 'request-1' });
+    await ask({ messages: SECOND_TURN, role: 'main' });
+    await ask({
+      messages: [child, { role: 'user', content: 'Explore the repository, again.' }, { role: 'assistant', content: 'Found two packages.' }, { role: 'user', content: 'Now check the tests.' }],
+      tools: [READ],
+      role: 'subagent',
+      parent: 'request-2',
+    });
+
+    expect(model.promptCache()[3]).toMatchObject({ baseline: 1, break: { region: 'messages', part: 'history', previous: 'messages[1] user' } });
+    expect(problemsOf(model)).toEqual([expect.stringContaining('request #3 (every request) does not extend request #1')]);
+  });
+
+  it('reports a side question whose first message differs from the main history, against the main request', async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+
+    await ask({ messages: FIRST_TURN, role: 'main' });
+    await ask({
+      messages: [SYSTEM, { role: 'user', content: 'Read notes.txt, please.' }, { role: 'assistant', content: 'It says launch on friday.' }, { role: 'user', content: 'How long does a build take?' }],
+      role: 'subagent',
+    });
+
+    expect(model.promptCache()[1]).toMatchObject({ baseline: 0, break: { region: 'messages', part: 'history', previous: 'messages[1] user' } });
+    expect(problemsOf(model)).toEqual([expect.stringContaining('request #1 (every request) does not extend request #0')]);
+  });
+
+  it("leaves a subagent's new turn unchecked when no earlier request under its key shares its header or any of its history", async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const child: ChatCompletionMessageParam = { role: 'system', content: 'You explore a repository.' };
+
+    await ask({ messages: [child, { role: 'user', content: 'Explore the repository.' }], tools: [READ], role: 'subagent', key: 'session-1' });
+    await ask({ messages: SECOND_TURN, role: 'main', key: 'session-2' });
+    await ask({
+      messages: [child, { role: 'user', content: 'Explore the repository.' }, { role: 'assistant', content: 'Found two packages.' }, { role: 'user', content: 'Now check the tests.' }],
+      tools: [READ],
+      role: 'subagent',
+      key: 'session-2',
+    });
+
+    expect(model.promptCache()[2]?.baseline).toBeUndefined();
+    expect(problemsOf(model)).toEqual([]);
+  });
+
+  it('compares a side question with the main request that produced the answer it continues from', async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const sideQuestion: ChatCompletionMessageParam[] = [...FIRST_TURN, { role: 'assistant', content: 'It says launch on friday.' }, { role: 'user', content: 'How long does a build take?' }];
+
+    await ask({ messages: FIRST_TURN, role: 'main' });
+    await ask({ messages: sideQuestion, role: 'subagent' });
+    await ask({ messages: sideQuestion, tools: [READ], role: 'subagent' });
+
+    expect(model.promptCache().map(({ role, baseline, break: found }) => ({ role, baseline, region: found?.region }))).toEqual([
+      { role: 'main', baseline: undefined, region: undefined },
+      { role: 'subagent', baseline: 0, region: undefined },
+      { role: 'subagent', baseline: 0, region: 'tools' },
+    ]);
+    expect(problemsOf(model)).toEqual([expect.stringContaining('request #2 (every request) does not extend request #0')]);
+  });
+
+  it("skips a subagent's new turn whose last answer came from another model", async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const task: ChatCompletionMessageParam[] = [SYSTEM, { role: 'user', content: 'Explore the repository.' }];
+
+    await ask({ messages: [...task, { role: 'assistant', content: 'Listing files.' }, { role: 'user', content: 'a.ts b.ts' }], role: 'subagent', step: 'tool_results' });
+    await ask({ messages: task, role: 'subagent', model: 'small-model' });
+    await ask({ messages: [...task, { role: 'assistant', content: 'Found two packages.' }, { role: 'user', content: 'Keep going.' }], role: 'subagent' });
+
+    expect(model.promptCache()[2]?.baseline).toBeUndefined();
+    expect(problemsOf(model)).toEqual([]);
+  });
+
+  it("lets a subagent's first new turn after its compaction restart the history", async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const task: ChatCompletionMessageParam[] = [SYSTEM, { role: 'user', content: 'Explore the repository.' }];
+    const working: ChatCompletionMessageParam[] = [...task, { role: 'assistant', content: 'Listing files.' }, { role: 'user', content: 'a.ts b.ts' }];
+    const compacted: ChatCompletionMessageParam[] = [...task, { role: 'user', content: 'Summary: two files.' }, { role: 'assistant', content: 'Found two files.' }, { role: 'user', content: 'Keep going.' }];
+
+    await ask({ messages: working, role: 'subagent', step: 'tool_results' });
+    await ask({ messages: [...working, { role: 'user', content: 'Summarize the conversation.' }], role: 'subagent-compaction' });
+    await ask({ messages: compacted, role: 'subagent' });
+
+    expect(model.promptCache()[2]).toMatchObject({ baseline: 0, break: { part: 'history' }, explanation: 'the history restarts after compaction' });
+    expect(problemsOf(model)).toEqual([]);
+  });
+
+  it("does not let the main agent's or another subagent's compaction restart a subagent's history, so a rewrite in its new turn is still reported", async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const exploring: ChatCompletionMessageParam[] = [SYSTEM, { role: 'user', content: 'Explore the repository.' }, { role: 'assistant', content: 'Listing files.' }];
+    const reviewing: ChatCompletionMessageParam[] = [SYSTEM, { role: 'user', content: 'Review the tests.' }, { role: 'assistant', content: 'Reading tests.' }, { role: 'user', content: 'x.test.ts' }];
+    const rewritten: ChatCompletionMessageParam[] = [...exploring, { role: 'user', content: 'a.ts c.ts' }, { role: 'assistant', content: 'Found two files.' }, { role: 'user', content: 'Keep going.' }];
+
+    await ask({ messages: SECOND_TURN, role: 'main' });
+    await ask({ messages: [...exploring, { role: 'user', content: 'a.ts b.ts' }], role: 'subagent', step: 'tool_results' });
+    await ask({ messages: reviewing, role: 'subagent', step: 'tool_results' });
+    await ask({ messages: [...SECOND_TURN, { role: 'assistant', content: 'Done.' }, { role: 'user', content: 'Summarize the conversation.' }], role: 'compaction' });
+    await ask({ messages: [...reviewing, { role: 'user', content: 'Summarize the conversation.' }], role: 'subagent-compaction' });
+    await ask({ messages: rewritten, role: 'subagent' });
+
+    const entry = model.promptCache()[5];
+    expect(entry).toMatchObject({ baseline: 1, break: { part: 'history', previous: 'messages[3] user' } });
+    expect(entry?.explanation).toBeUndefined();
+    expect(problemsOf(model)).toEqual([expect.stringContaining('request #5 (every request) does not extend request #1')]);
+  });
+
+  const SUBAGENT_NEW_TURN = { 'x-msh-client-metadata': JSON.stringify({ agent_role: 'explore', step_reason: 'turn_start', parent_request_id: 'request-2' }) };
+
+  interface Said {
+    readonly by: 'user' | 'model';
+    readonly text: string;
+  }
+
+  const ANSWERED: ReadonlyArray<{ readonly protocol: string; readonly path: string; readonly body: (history: readonly Said[]) => object }> = [
+    {
+      protocol: 'openai',
+      path: '/v1/chat/completions',
+      body: (history) => ({
+        model: 'testkit-model',
+        messages: history.map(({ by, text }) => ({ role: by === 'user' ? 'user' : 'assistant', content: text })),
+        tools: [{ type: 'function', function: { name: 'Bash', parameters: { type: 'object' } } }],
+      }),
+    },
+    {
+      protocol: 'openai-responses',
+      path: '/v1/responses',
+      body: (history) => ({
+        model: 'testkit-model',
+        input: history.flatMap<object>(({ by, text }, index) =>
+          by === 'user'
+            ? [{ role: 'user', content: text }]
+            : [
+                { type: 'reasoning', id: `rs_${index}`, summary: [] },
+                { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] },
+              ],
+        ),
+        tools: [{ type: 'function', name: 'Bash', parameters: { type: 'object' } }],
+      }),
+    },
+    {
+      protocol: 'openai-responses tool call',
+      path: '/v1/responses',
+      body: (history) => ({
+        model: 'testkit-model',
+        input: history.flatMap<object>(({ by, text }, index) =>
+          by === 'user'
+            ? [{ role: 'user', content: text }]
+            : [
+                { type: 'function_call', call_id: `call_${index}`, name: 'Bash', arguments: JSON.stringify({ note: text }) },
+                { type: 'function_call_output', call_id: `call_${index}`, output: 'done' },
+              ],
+        ),
+        tools: [{ type: 'function', name: 'Bash', parameters: { type: 'object' } }],
+      }),
+    },
+    {
+      protocol: 'anthropic',
+      path: '/v1/messages',
+      body: (history) => ({
+        model: 'testkit-model',
+        max_tokens: 64,
+        messages: history.map(({ by, text }) => ({ role: by === 'user' ? 'user' : 'assistant', content: [{ type: 'text', text }] })),
+        tools: [{ name: 'Bash', input_schema: { type: 'object' } }],
+      }),
+    },
+    {
+      protocol: 'google',
+      path: '/v1beta/models/testkit-model:generateContent',
+      body: (history) => ({
+        contents: history.map(({ by, text }) => ({ role: by === 'user' ? 'user' : 'model', parts: [{ text }] })),
+        tools: [{ functionDeclarations: [{ name: 'Bash' }] }],
+      }),
+    },
+  ];
+
+  it.for(ANSWERED)(
+    "finds the model's whole answer in a $protocol history, so a subagent's new turn is compared with the request that produced it",
+    async ({ path, body }) => {
+      const model = fakeModel();
+      const send = (history: readonly Said[], headers: Readonly<Record<string, string>> = {}) =>
+        model.fetch(`http://testkit.invalid${path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...headers },
+          body: JSON.stringify(body(history)),
+        });
+      const asked: Said = { by: 'user', text: 'Read notes.txt.' };
+
+      expect((await send([asked])).status).toBe(200);
+      expect((await send([asked, { by: 'user', text: 'Also read todo.txt.' }])).status).toBe(200);
+      expect((await send([asked, { by: 'model', text: 'It says launch on friday.' }, { by: 'user', text: 'And then?' }], SUBAGENT_NEW_TURN)).status).toBe(200);
+
+      expect(model.promptCache().map(({ role, baseline, break: found }) => ({ role, baseline, found }))).toEqual([
+        { role: 'main', baseline: undefined, found: undefined },
+        { role: 'main', baseline: 0, found: undefined },
+        { role: 'subagent', baseline: 0, found: undefined },
+      ]);
+      expect(problemsOf(model)).toEqual([]);
+    },
+  );
 
   const ANSWER_SCHEMA = { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'] };
   const SCORE_SCHEMA = { type: 'object', properties: { score: { type: 'number' } }, required: ['score'] };

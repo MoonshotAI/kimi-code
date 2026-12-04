@@ -18,7 +18,7 @@ import {
 } from '@moonshot-ai/kimi-telemetry';
 import { takeProgramResumeToken } from '@moonshot-ai/pi-tui';
 
-import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, PROCESS_NAME } from '#/constant/app';
+import { CLI_CLIENT_KIND, CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, PROCESS_NAME } from '#/constant/app';
 import { runHeadlessMigrate, type MigrateCommandOptions } from '#/migration/index';
 import { installMinidbTextBuildWorker } from '#/native/minidb-worker';
 import { installNativeModuleHook } from '#/native/module-hook';
@@ -39,6 +39,7 @@ import { runPluginNodeEntry } from './sub/plugin-run-node';
 import { runUpdateDownloadCommand } from './sub/update-download';
 import { handleUpgrade } from './sub/upgrade';
 import { createCliTelemetryBootstrap, initializeCliTelemetry } from './telemetry';
+import { loadConfiguredUpdateChannel } from './update/config-channel';
 import { runUpdatePreflight } from './update/preflight';
 import { runForcedUpgradePreflight } from './update/forced';
 import { detectNativeInstall } from './update/source';
@@ -68,15 +69,22 @@ export async function handleMainCommand(
   }
 
   startupTrace('preflight:begin');
-  const updateOptions = validated.uiMode === 'print' ? { track, isTTY: false } : { track };
-  const forcedResult = await runForcedUpgradePreflight(version, updateOptions);
+  const configuredChannel =
+    validated.uiMode === 'print' ? undefined : await loadConfiguredUpdateChannel(version).catch(() => null);
+  const updateOptions = validated.uiMode === 'print'
+    ? { track, isTTY: false }
+    : { track, configuredChannel: configuredChannel ?? undefined };
+  const shouldCheckUpdates = validated.uiMode !== 'print' && configuredChannel !== null;
+  const forcedResult = shouldCheckUpdates
+    ? await runForcedUpgradePreflight(version, updateOptions)
+    : 'continue';
   if (forcedResult === 'interrupt') {
     process.exit(130);
   }
   if (forcedResult === 'exit') {
     process.exit(0);
   }
-  const preflightResult = forcedResult === 'skip-passive'
+  const preflightResult = forcedResult === 'skip-passive' || !shouldCheckUpdates
     ? 'continue'
     : await runUpdatePreflight(version, updateOptions);
   startupTrace('preflight:end');
@@ -124,6 +132,7 @@ export async function handleUpgradeCommand(version: string, yes: boolean): Promi
   const harness = createKimiHarness({
     homeDir: telemetryBootstrap.homeDir,
     identity: createKimiCodeHostIdentity(version),
+    clientKind: CLI_CLIENT_KIND,
     telemetry: telemetryClient,
   });
   let exitCode = 1;
@@ -137,7 +146,7 @@ export async function handleUpgradeCommand(version: string, yes: boolean): Promi
       version,
       uiMode: CLI_UI_MODE,
     });
-    exitCode = await handleUpgrade(version, { track, logger: log, yes });
+    exitCode = await handleUpgrade(version, { track, logger: log, yes, configuredChannel: config.updateChannel });
   } finally {
     await shutdownTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS }).catch(() => {});
     await harness.close().catch(() => {});

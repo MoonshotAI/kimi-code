@@ -185,6 +185,7 @@ import {
   IAgentTowerService,
   IBootstrapService,
   IConfigService,
+  IOAuthService,
   IEventService,
   IFeedbackService,
   IFlagService,
@@ -221,6 +222,7 @@ import {
   programForSession,
   environmentEntryInfo,
   snapshotAgentEnvironmentBinding,
+  sessionWorktreeProperties,
   reloadProgramForSession,
   resumeSessionById,
   sessionDirOf,
@@ -252,6 +254,7 @@ import {
   type SessionSummary as V2SessionSummary,
   type ProjectInstance,
   type ProjectInstanceLease,
+  type ClientKind,
 } from '@moonshot-ai/agent-core-v2';
 import {
   RPCError,
@@ -268,7 +271,8 @@ import { assertKimiHostIdentity, createKimiDefaultHeaders } from '@moonshot-ai/k
 import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
 
 import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/app/auth/feedback';
-import { KimiAuthFacade } from '#/auth';
+import { KimiAuthFacade, type KimiAuthIdentityChange } from '#/auth';
+import { engineAuthConfigStore } from '#/v2/auth-config-store';
 import { ensureConfigFile, HookDefSchema } from '#/config/index';
 import type { AgentContextData } from '#/context';
 import { ErrorCodes, isKimiErrorCode, KimiError, type KimiErrorCode } from '#/errors';
@@ -418,6 +422,7 @@ export interface SDKRpcClientV2Options {
   readonly uiMode?: string;
   /** UI surfaces this host renders; forwarded as `BootstrapInput.args.uiCapabilities`. */
   readonly uiCapabilities?: readonly HostUiCapability[];
+  readonly clientKind?: ClientKind;
 }
 
 /**
@@ -523,11 +528,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     });
     ensureKimiHome(this.homeDir);
     this.telemetry = options.telemetry ?? noopTelemetryClient;
+    let notifyIdentityChanged: (change: KimiAuthIdentityChange) => void = () => {};
     this.auth = new KimiAuthFacade({
       homeDir: this.homeDir,
       configPath: this.configPath,
+      configStore: engineAuthConfigStore(this.configPath, () => this.app.accessor.get(IConfigService)),
       identity: this.identity,
       onRefresh: options.onOAuthRefresh,
+      onIdentityChanged: (change) => notifyIdentityChanged(change),
     });
 
     const identity = assertKimiHostIdentity(this.identity);
@@ -542,11 +550,24 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
           agentFiles: options.agentFiles,
           nonInteractive: options.nonInteractive,
           uiCapabilities: options.uiCapabilities,
+          clientKind: options.clientKind,
         },
       },
       [...logSeed(resolveLoggingConfig({ homeDir: this.homeDir, env: process.env }))],
     );
     this.app = app;
+    notifyIdentityChanged = (change) => {
+      const oauth = app.accessor.get(IOAuthService);
+      const notify = () => oauth.notifyIdentityChanged({
+        provider: change.providerName,
+        kind: change.kind,
+      });
+      if (change.kind === 'logged_out') {
+        notify();
+        return;
+      }
+      void app.accessor.get(IConfigService).reload().catch(() => undefined).then(notify);
+    };
     this.remoteEnvironmentProvider = app.accessor
       .get(IEnvironmentService)
       .addProvider(
@@ -884,7 +905,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
 
   override async removeWorktree(input: RemoveWorktreeInput): Promise<void> {
     await this.configReady;
-    return withKimiErrors(this.engineAccessor.get(IWorktreeService).remove(input));
+    await withKimiErrors(this.engineAccessor.get(IWorktreeService).remove(input));
   }
 
   /**
@@ -1060,6 +1081,17 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     };
   }
 
+  override onConfigDiagnosticsChanged(
+    listener: (diagnostics: ConfigDiagnostics) => void,
+  ): Unsubscribe {
+    const subscription = this.klient.events.on('config.diagnosticsChanged', (diagnostics) => {
+      listener(diagnosticsToConfigDiagnostics(diagnostics));
+    });
+    return () => {
+      subscription.dispose();
+    };
+  }
+
   /**
    * A v1 patch is one deep-merge over the whole document; v2 deep-merges
    * per domain with the same plain-object-recursive / array-replace
@@ -1214,9 +1246,8 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * v2 stays live.
    */
   override async listPluginCommands(
-    input: SessionIdRpcInput,
+    _input: SessionIdRpcInput,
   ): Promise<readonly PluginCommandDef[]> {
-    void input;
     return this.listPluginCommandsGlobal();
   }
 
@@ -3303,10 +3334,17 @@ export function createKimiHarness(options: KimiHarnessOptions): KimiHarness {
     onClose: () => rpc.close(),
     imageLimits: undefined,
     sessionStartedProperties: options.sessionStartedProperties,
-    sessionStartedDynamicProperties: () => ({
-      experimental_flags: rpc.enabledExperimentalFlags(),
-      experimental_beta: rpc.experimentalBetaEnabled(),
-    }),
+    sessionStartedDynamicProperties: async ({ sessionId }) => {
+      const session = getLiveSessionById(rpc.engineAccessor, sessionId);
+      const worktrees = rpc.engineAccessor.get(IWorktreeService);
+      return {
+        experimental_flags: rpc.enabledExperimentalFlags(),
+        experimental_beta: rpc.experimentalBetaEnabled(),
+        ...(session === undefined
+          ? {}
+          : await sessionWorktreeProperties(session, (cwd) => worktrees.resolveCheckout(cwd))),
+      };
+    },
   });
 }
 

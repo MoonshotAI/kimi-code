@@ -24,6 +24,20 @@ selfTest('undo', {
         expect(resent?.texts('assistant')).not.toContain('The second answer.');
       },
     },
+    'withdraws a prompt the user sent twice, and leaves the earlier one with its long answer': {
+      run: async ({ product, model }) => {
+        const long = Array.from({ length: 80 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
+        model.script(say(long), say('The short answer.'));
+        await product.send('Ask the same question.');
+        await product.waitIdle();
+        await product.send('Ask the same question.');
+        await product.waitIdle();
+        await product.undo();
+        await product.expectComposer('Ask the same question.');
+        await product.expectReply('Paragraph number 80.');
+        await expect(product.expectTranscript('The short answer.')).rejects.toThrow('did not find');
+      },
+    },
   },
   negative: {
     'fails when there is no message to withdraw': {

@@ -1,8 +1,10 @@
 import { defineConfig } from 'vitest/config';
 import { vscodeProjects } from './apps/vscode/vitest.projects';
+import { TimedSequencer } from './scripts/vitest-shards.mjs';
 
 export default defineConfig({
   test: {
+    sequence: { sequencer: TimedSequencer },
     projects: [
       'packages/*',
       '!packages/minidb',

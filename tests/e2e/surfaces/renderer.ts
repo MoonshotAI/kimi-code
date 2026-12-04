@@ -43,6 +43,14 @@ const PANEL_BODY = 'xpath=ancestor::*[2]/following-sibling::*[1]';
 const INTERRUPT = /^(?:Interrupt|Press Esc again to interrupt)$/;
 const SHOWN = ':not([inert], [inert] *)';
 const LIST = '[role="list"]';
+const LOAD_EARLIER = 'Load earlier messages';
+const LOADING_EARLIER = 'Loading earlier messages…';
+const LATEST_MESSAGES = 'Jump to latest message';
+const SCROLLER = '.chat-scroll';
+const WHEEL_GUTTER_PX = 6;
+const WHEEL_HEIGHT = 0.25;
+const WHEEL_UP_STEP = 3;
+const WHEEL_DOWN_STEP = 0.8;
 const ROW = '[role="listitem"]';
 const STATE = '[role="status"]';
 const MENU_BUTTON = 'button[aria-haspopup="menu"]';
@@ -69,6 +77,7 @@ const DETAIL_PANEL = 'Detail panel';
 const STOP_TASK = 'stop';
 const RENDERER_TASK_STATUS: { readonly [S in TaskStatus]: string } = { running: 'running', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
 const TASKS_PILL = /^(?:Bash|Background tasks)\b/;
+const BACKGROUND_WORK = / \d+ running$/;
 const SETTINGS = 'Settings';
 const DISCLOSURE = 'button[aria-expanded]';
 const FOLDED = 'button[aria-expanded="false"]';
@@ -86,6 +95,7 @@ const RELOAD_COMMAND = '/reload';
 const RELOAD_LABEL = 'reload';
 const SESSION_RELOADED = 'Session reloaded.';
 const REQUEST_FAILED = /^(?:Request failed|Operation failed|Cannot connect|Response timed out)/;
+const CLOSE_NOTICE = 'Close';
 const SKILL_COMMAND = '/skill:';
 const APPROVAL_TITLES: Readonly<Record<string, ApprovalToolName>> = { 'Run command?': 'Bash', 'Apply changes?': 'Edit', 'Write file?': 'Write' };
 const COMMAND_PROMPT = '$ ';
@@ -173,6 +183,27 @@ function cardShows(lines: readonly string[], { name, target }: ApprovalExpectati
 function cardChanges(lines: readonly string[]): ChangedLines {
   const changed = (sign: string): string[] => lines.flatMap((line, index) => (line === sign && index + 1 < lines.length ? [lines[index + 1] ?? ''] : []));
   return { added: changed('+'), removed: changed('-') };
+}
+
+function occurrences(texts: readonly string[], text: string): number {
+  return texts.reduce((sum, shown) => sum + squashed(shown).split(squashed(text)).length - 1, 0);
+}
+
+interface RowSighting {
+  readonly position: number;
+  readonly size: number;
+  readonly top: number;
+}
+
+interface ConversationView {
+  readonly count: number;
+  readonly first?: RowSighting;
+  readonly last?: RowSighting;
+  readonly earlier: 'none' | 'button' | 'loading';
+}
+
+function missingPositions(read: ReadonlyMap<number, readonly string[]>, size: number): number[] {
+  return Array.from({ length: size }, (_, index) => index + 1).filter((position) => !read.has(position));
 }
 
 interface SessionRowReading {
@@ -267,14 +298,14 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
     await this.assertEmptyInput('undo()');
     const rows = this.userRows();
-    const count = await rows.count();
-    if (count === 0) throw new Error(`undo() found no user message to withdraw.\n${await this.describe()}`);
+    if ((await rows.count()) === 0) throw new Error(`undo() found no user message to withdraw.\n${await this.describe()}`);
+    const size = await this.conversationSize();
     const latest = rows.last();
     await latest.hover({ timeout: TIMEOUTS.wait });
     await this.press('undo()', UNDO_MESSAGE, latest.getByRole('button', { name: UNDO_MESSAGE, exact: true }));
     await this.press('undo()', CONFIRM, this.page.getByRole('dialog', { name: UNDO_DIALOG, exact: true }).getByRole('button', { name: CONFIRM, exact: true }));
     await this.wait('the withdrawn message to leave the conversation and come back to the message input', async () =>
-      (await rows.count()) < count && (await this.composerText()) !== '' ? true : undefined,
+      (await this.composerText()) !== '' && (await this.conversationSize()) < size ? true : undefined,
     );
     this.recalled = undefined;
   }
@@ -323,7 +354,6 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       );
     }
     const latest = await this.latestUserPosition();
-    await this.expectDockComposerGeometry('before steer');
     await this.press('steer()', 'the message input', this.composer());
     await this.page.keyboard.type(text);
     await this.page.keyboard.press('Enter');
@@ -338,12 +368,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if ((await this.settle(`the message ${JSON.stringify(text)} to reach the running turn`, reached)) === 'over') {
       throw new Error(`steer() did not see ${JSON.stringify(text)} reach the turn before it ended.\n${await this.describe()}`);
     }
-    await this.expectDockComposerGeometry('after steer');
   }
 
-  private async expectDockComposerGeometry(when: string): Promise<void> {
+  async expectComposerLayout(): Promise<void> {
     const workbar = this.page.locator(`.dock-workbar${SHOWN}`).first();
-    if (!(await workbar.isVisible())) return;
+    if (!(await workbar.isVisible())) {
+      throw new Error(`expectComposerLayout() found no work pills above the message input; start a background task first.\n${await this.describe()}`);
+    }
     const card = this.page.locator(`.composer-card${SHOWN}`).first();
     const tip = this.page
       .getByRole('status')
@@ -351,11 +382,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       .filter({ hasText: RUNNING_STEER_TIP })
       .first();
     let previous = '';
-    const { problem } = await this.wait(`the composer geometry below the work pills to settle ${when}`, async (): Promise<{ readonly problem: string | null } | undefined> => {
+    const { problem } = await this.wait('the message input below the work pills to settle', async (): Promise<{ readonly problem: string | null } | undefined> => {
       const workbarBox = await workbar.boundingBox();
       const cardBox = await card.boundingBox();
       if (workbarBox === null || cardBox === null) return undefined;
-      const tipBox = (await tip.isVisible()) ? await tip.boundingBox() : null;
+      const tipShown = await tip.isVisible();
+      if (tipShown) await tip.hover({ trial: true });
+      const tipBox = tipShown ? await tip.boundingBox() : null;
       const reading = JSON.stringify({ workbarBox, cardBox, tipBox });
       if (reading !== previous) {
         previous = reading;
@@ -366,7 +399,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
         const problem =
           Math.abs(gap - 4) < 1
             ? null
-            : `steer() expected a 4px gap from the work pills to the message input without the steer tip ${when}, got ${gap}px (${reading}).`;
+            : `expectComposerLayout() expected a 4px gap from the work pills to the message input without the steer tip, got ${gap}px (${reading}).`;
         return { problem };
       }
       const leftDiff = tipBox.x - cardBox.x;
@@ -376,13 +409,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       const bottomGap = cardBox.y - (tipBox.y + tipBox.height);
       if (Math.abs(leftDiff) >= 1 || Math.abs(widthDiff) >= 1 || Math.abs(rightDiff) >= 1) {
         return {
-          problem: `steer() expected the steer tip to match the message input width ${when}, got leftDiff=${leftDiff}px, widthDiff=${widthDiff}px, rightDiff=${rightDiff}px (${reading}).`,
+          problem: `expectComposerLayout() expected the steer tip to match the message input width, got leftDiff=${leftDiff}px, widthDiff=${widthDiff}px, rightDiff=${rightDiff}px (${reading}).`,
         };
       }
       const problem =
         Math.abs(topGap - 8) < 1 && Math.abs(bottomGap - 8) < 1
           ? null
-          : `steer() expected 8px gaps above and below the steer tip ${when}, got topGap=${topGap}px, bottomGap=${bottomGap}px (${reading}).`;
+          : `expectComposerLayout() expected 8px gaps above and below the steer tip, got topGap=${topGap}px, bottomGap=${bottomGap}px (${reading}).`;
       return { problem };
     });
     if (problem !== null) throw new Error(problem);
@@ -640,7 +673,11 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async waitIdle(): Promise<void> {
-    const ask = await this.pendingAsk('the turn to end');
+    let ask: Ask | undefined;
+    await this.settle('the turn to end', async () => {
+      ask = await this.askShown();
+      return ask !== undefined;
+    });
     if (ask === 'question') throw new Error(`waitIdle() found the turn waiting: ${QUESTION_PENDING}.\n${await this.describe()}`);
     if (ask === 'approval') throw new Error(`waitIdle() found a pending approval; answer it with approve() or reject() first.\n${await this.describe()}`);
   }
@@ -649,7 +686,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const wanted = describeTool(expectation);
     const stuck: string[] = [];
     let waitingForApproval = false;
-    const settled = await this.settle(`the tool ${wanted}`, async () => {
+    const settled = await this.settleConversation(`the tool ${wanted}`, async () => {
       if (expectation.status === 'running' && (await this.idle()) && !(await this.approvalShown())) return false;
       stuck.push(...(await this.unfoldGroups(expectation.name === 'WaitFor' ? this.turnWithSteered() : this.turnItems())));
       if (await this.showsTool(expectation, stuck)) return true;
@@ -666,7 +703,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async expectReply(text: string): Promise<void> {
-    const settled = await this.settle(
+    const settled = await this.settleConversation(
       `the reply ${JSON.stringify(text)}`,
       async () => (await this.replies().filter({ hasText: containing(text) }).count()) > 0,
     );
@@ -681,7 +718,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async expectError(text: string): Promise<void> {
-    const settled = await this.settle(
+    const settled = await this.settleConversation(
       `a failure that mentions ${JSON.stringify(text)}`,
       async () => (await this.failureCards().filter({ hasText: containing(text) }).count()) > 0,
       [this.failureCards()],
@@ -738,18 +775,35 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async expectTranscript(text: string): Promise<void> {
-    const settled = await this.settle(`${JSON.stringify(text)} in the conversation`, async () => (await this.transcriptCount(text)) > 0);
-    if (settled === 'over') {
+    await this.settleConversation(`${JSON.stringify(text)} in the conversation`, async () => occurrences(await this.shownTranscript(), text) > 0);
+    const transcript = (await this.holdsWholeConversation()) ? await this.shownTranscript() : await this.wholeConversation('expectTranscript()');
+    const times = occurrences(transcript, text);
+    if (times === 0) {
       throw new Error(`expectTranscript() did not find ${JSON.stringify(text)} in the conversation.\n${await this.describe()}`);
     }
-    const times = await this.transcriptCount(text);
     if (times > 1) {
       throw new Error(`expectTranscript() found ${JSON.stringify(text)} ${times} times in the conversation; it must appear exactly once.\n${await this.describe()}`);
     }
   }
 
+  async expectNotice(text: string): Promise<void> {
+    const shown = this.page.getByRole('status').and(this.page.locator(SHOWN));
+    const settled = await this.settle(`a notice showing ${JSON.stringify(text)}`, async () => (await this.notices(text).count()) > 0, [shown]);
+    if (settled === 'over') {
+      throw new Error(`expectNotice() found no notice showing ${JSON.stringify(text)}; the notices on screen are ${JSON.stringify(await shown.allTextContents())}.\n${await this.describe()}`);
+    }
+    const times = await this.notices(text).count();
+    if (times > 1) {
+      throw new Error(`expectNotice() found ${times} notices showing ${JSON.stringify(text)}; it must appear exactly once.\n${await this.describe()}`);
+    }
+  }
+
   async awaitMessage(text: string): Promise<void> {
     await this.wait(`the conversation to show the user message ${JSON.stringify(text)}`, async () => ((await this.userMessages(1, text).count()) > 0 ? true : undefined));
+  }
+
+  async awaitConversation(size: number): Promise<void> {
+    await this.wait(`the conversation to show its ${String(size)} message(s) again`, async () => ((await this.conversationSize()) >= size ? true : undefined));
   }
 
   async idle(): Promise<boolean> {
@@ -798,12 +852,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if (size === 0) throw new Error(`reload() reloads the open conversation, but it shows no message yet; send one first.\n${await this.describe()}`);
     const reloaded = this.notices(SESSION_RELOADED);
     const failed = this.notices(REQUEST_FAILED);
-    const before = await reloaded.count();
-    const failedBefore = await failed.count();
+    await this.closeNotices(`the ${SESSION_RELOADED} and failure notices left from earlier`, reloaded.or(failed));
     await this.pickCommand('reload()', RELOAD_COMMAND, RELOAD_LABEL);
+    let noticed = false;
     const outcome = await this.wait(`a ${SESSION_RELOADED} notice, with the conversation still there`, async () => {
-      if ((await failed.count()) > failedBefore) return 'failed' as const;
-      return (await reloaded.count()) > before && (await this.idle()) && (await this.conversationSize()) >= size ? ('reloaded' as const) : undefined;
+      if ((await failed.count()) > 0) return 'failed' as const;
+      noticed ||= (await reloaded.count()) > 0;
+      return noticed && (await this.idle()) && (await this.conversationSize()) >= size ? ('reloaded' as const) : undefined;
     });
     if (outcome === 'failed') throw new Error(`reload() saw the session fail to reload.\n${await this.describe()}`);
   }
@@ -1077,9 +1132,22 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const target = others[0]!.id;
     const prompt = firstPromptOf(title);
     await this.press('openSession()', `the session ${JSON.stringify(title)} in the sidebar`, this.sessionRow(target).locator(SESSION_TITLE));
-    await this.wait(`the conversation of the session ${JSON.stringify(title)} to show its first prompt`, async () =>
-      this.openSessionId() === target && (await this.userMessages(1, prompt).count()) > 0 && ((await this.idle()) || (await this.approvalShown())) ? true : undefined,
-    );
+    let cutOff = false;
+    const outcome = await this.wait(`the conversation of the session ${JSON.stringify(title)} to show its first prompt`, async () => {
+      if (this.openSessionId() !== target || !((await this.idle()) || (await this.approvalShown()))) return undefined;
+      if ((await this.userMessages(1, prompt).count()) > 0) return 'shown' as const;
+      const before = cutOff;
+      cutOff = await this.startCutOff();
+      return before && cutOff ? ('cut off' as const) : undefined;
+    });
+    if (outcome === 'cut off') {
+      await this.scrollToStart('openSession()');
+      const opened = (await this.userMessages(1, prompt).count()) > 0;
+      await this.returnToLatest('openSession()');
+      if (!opened) {
+        throw new Error(`openSession() opened ${JSON.stringify(title)} and scrolled up to its first message, but the first prompt ${JSON.stringify(prompt)} is not there.\n${await this.describe()}`);
+      }
+    }
     this.recalled = undefined;
   }
 
@@ -1143,6 +1211,17 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   private notices(text: string | RegExp): Locator {
     return this.page.getByRole('status').and(this.page.locator(SHOWN)).filter({ hasText: text });
+  }
+
+  private async closeNotices(label: string, notices: Locator): Promise<void> {
+    await this.wait(`${label} to close`, async () => {
+      if ((await notices.count()) === 0) return true;
+      const [close] = await notices.first().getByRole('button', { name: CLOSE_NOTICE, exact: true }).elementHandles();
+      if (close === undefined) return undefined;
+      await close.click({ timeout: TIMEOUTS.wait });
+      await close.waitForElementState('hidden', { timeout: TIMEOUTS.server });
+      return undefined;
+    });
   }
 
   private async planShown(): Promise<boolean> {
@@ -1400,7 +1479,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       .first();
   }
 
-  private async conversationSize(): Promise<number> {
+  async conversationSize(): Promise<number> {
     const rows = this.conversation().locator(`:scope > ${ROW}`);
     if ((await rows.count()) === 0) return 0;
     const size = Number(await rows.last().getAttribute('aria-setsize', { timeout: TIMEOUTS.wait }));
@@ -1408,6 +1487,141 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       throw new Error(`send() could not tell how many messages the conversation holds.\n${await this.describe()}`);
     }
     return size;
+  }
+
+  private async startCutOff(): Promise<boolean> {
+    const rows = this.conversation().locator(`:scope > ${ROW}`);
+    if ((await rows.count()) === 0) return false;
+    return (await this.rowAt(1).count()) === 0 || (await this.earlierPages()) !== 'none';
+  }
+
+  private rowAt(position: number): Locator {
+    return this.conversation().locator(`xpath=./*[@role="listitem" and @aria-posinset="${position}"]`);
+  }
+
+  private scroller(): Locator {
+    return this.page.locator(SCROLLER).filter({ has: this.conversation() }).first();
+  }
+
+  private earlierButton(): Locator {
+    return this.scroller().getByRole('button', { name: LOAD_EARLIER, exact: true });
+  }
+
+  private async earlierPages(): Promise<ConversationView['earlier']> {
+    if ((await this.scroller().getByText(LOADING_EARLIER, { exact: true }).count()) > 0) return 'loading';
+    return (await this.earlierButton().count()) > 0 ? 'button' : 'none';
+  }
+
+  private async holdsWholeConversation(): Promise<boolean> {
+    const view = await this.wait('the conversation to show which messages it has rendered', () => this.readView());
+    return view.earlier === 'none' && view.count === (view.last?.size ?? 0);
+  }
+
+  private async scrollerBox(verb: string): Promise<NonNullable<Awaited<ReturnType<Locator['boundingBox']>>>> {
+    const box = await this.scroller().boundingBox({ timeout: TIMEOUTS.wait });
+    if (box === null) throw new Error(`${verb} could not find the scrolling conversation on the page.\n${await this.describe()}`);
+    return box;
+  }
+
+  private async sighting(row: Locator): Promise<RowSighting | undefined> {
+    const position = Number(await row.getAttribute('aria-posinset', { timeout: TIMEOUTS.wait }).catch(() => null));
+    const size = Number(await row.getAttribute('aria-setsize', { timeout: TIMEOUTS.wait }).catch(() => null));
+    const box = await row.boundingBox({ timeout: TIMEOUTS.wait }).catch(() => null);
+    if (!Number.isInteger(position) || position < 1 || !Number.isInteger(size) || box === null) return undefined;
+    return { position, size, top: Math.round(box.y) };
+  }
+
+  private async readView(): Promise<ConversationView | undefined> {
+    const rows = this.conversation().locator(`:scope > ${ROW}`);
+    const count = await rows.count();
+    const earlier = await this.earlierPages();
+    if (count === 0) return { count, earlier };
+    const first = await this.sighting(rows.first());
+    const last = await this.sighting(rows.last());
+    if (first === undefined || last === undefined || (await rows.count()) !== count) return undefined;
+    return { count, first, last, earlier };
+  }
+
+  private async steadyView(label: string, before?: ConversationView): Promise<ConversationView> {
+    const moved = before === undefined ? undefined : JSON.stringify(before);
+    let previous: string | undefined;
+    return this.wait(label, async () => {
+      const view = await this.readView();
+      if (view === undefined || view.earlier === 'loading') {
+        previous = undefined;
+        return undefined;
+      }
+      const reading = JSON.stringify(view);
+      const steady = reading === previous && reading !== moved;
+      previous = reading;
+      return steady ? view : undefined;
+    });
+  }
+
+  private async wheel(verb: string, direction: -1 | 1): Promise<void> {
+    const box = await this.scrollerBox(verb);
+    await this.page.mouse.move(box.x + WHEEL_GUTTER_PX, box.y + box.height * WHEEL_HEIGHT);
+    await this.page.mouse.wheel(0, box.height * (direction < 0 ? -WHEEL_UP_STEP : WHEEL_DOWN_STEP));
+  }
+
+  private async scrollToStart(verb: string): Promise<void> {
+    let view = await this.steadyView(`the conversation to stop changing before ${verb} scrolls it up`);
+    for (;;) {
+      const top = (await this.scrollerBox(verb)).y;
+      if (view.first === undefined) return;
+      if (view.earlier === 'none' && view.first.position === 1 && view.first.top >= top) return;
+      const button = view.earlier === 'button' ? await this.earlierButton().boundingBox({ timeout: TIMEOUTS.wait }).catch(() => null) : null;
+      if (button !== null && button.y >= top) await this.earlierButton().click({ timeout: TIMEOUTS.wait }).catch(() => undefined);
+      else await this.wheel(verb, -1);
+      view = await this.steadyView(`the conversation to scroll up toward its first message for ${verb}, or to load earlier messages`, view);
+    }
+  }
+
+  private async recordRows(read: Map<number, readonly string[]>, again: boolean): Promise<void> {
+    const rows = this.conversation().locator(`:scope > ${ROW}`);
+    const count = await rows.count();
+    for (let index = 0; index < count; index += 1) {
+      const position = Number(await rows.nth(index).getAttribute('aria-posinset', { timeout: TIMEOUTS.wait }).catch(() => null));
+      if (!Number.isInteger(position) || (read.has(position) && !again)) continue;
+      const row = this.rowAt(position);
+      if ((await row.count()) !== 1) continue;
+      const texts = (await row.locator(LIST).count()) > 0 ? await row.locator(`${BLOCK}${REPLY}`).allTextContents() : await row.allTextContents();
+      if ((await row.count()) === 1) read.set(position, texts);
+    }
+  }
+
+  private async returnToLatest(verb: string): Promise<void> {
+    const latest = this.page.getByRole('button', { name: LATEST_MESSAGES, exact: true });
+    if (await latest.isVisible()) await this.press(verb, `the ${JSON.stringify(LATEST_MESSAGES)} button`, latest);
+    else await this.wheel(verb, 1);
+    await this.wait(`the conversation to come back to its latest message after ${verb}`, async () => {
+      if (await latest.isVisible()) return undefined;
+      const last = (await this.readView())?.last;
+      if (last === undefined || last.position !== last.size) return undefined;
+      const box = await this.scrollerBox(verb);
+      return last.top < box.y + box.height ? true : undefined;
+    });
+  }
+
+  private async wholeConversation(verb: string): Promise<string[]> {
+    await this.scrollToStart(verb);
+    const read = new Map<number, readonly string[]>();
+    let view = await this.steadyView(`the conversation to stop changing at its first message for ${verb}`);
+    for (;;) {
+      await this.recordRows(read, false);
+      if (missingPositions(read, view.last?.size ?? 0).length === 0) break;
+      await this.wheel(verb, 1);
+      view = await this.steadyView(`the conversation to scroll down toward the messages ${verb} has not read yet`, view);
+    }
+    await this.returnToLatest(verb);
+    view = await this.steadyView(`the conversation to stop changing at its latest message after ${verb}`);
+    await this.recordRows(read, true);
+    const size = view.last?.size ?? 0;
+    const missing = missingPositions(read, size);
+    if (missing.length > 0) {
+      throw new Error(`${verb} scrolled through the conversation but could not read its messages at positions ${missing.join(', ')} of ${size}.\n${await this.describe()}`);
+    }
+    return Array.from({ length: size }, (_, index) => read.get(index + 1) ?? []).flat();
   }
 
   private userRows(): Locator {
@@ -1440,19 +1654,10 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     return Number.isInteger(position) ? position : undefined;
   }
 
-  private async transcriptCount(text: string): Promise<number> {
-    const rows = this.conversation().locator(`:scope > ${ROW}`);
-    const rendered = await rows.count();
-    if (rendered > 0) {
-      const size = Number(await rows.last().getAttribute('aria-setsize', { timeout: TIMEOUTS.wait }));
-      if (Number.isInteger(size) && size > rendered) {
-        throw new Error(`expectTranscript() can read only the ${rendered} of ${size} messages the conversation has rendered; keep the scenario's conversation short enough to fit.`);
-      }
-    }
-    const users = await rows.filter({ hasNot: this.page.locator(LIST) }).allTextContents();
+  private async shownTranscript(): Promise<string[]> {
+    const users = await this.userRows().allTextContents();
     const replies = await this.conversation().locator(`${ROW} ${BLOCK}${REPLY}`).allTextContents();
-    const flat = (value: string): string => value.replaceAll(/\s+/g, ' ').trim();
-    return [...users, ...replies].reduce((sum, shown) => sum + flat(shown).split(flat(text)).length - 1, 0);
+    return [...users, ...replies];
   }
 
   private turnItems(): Locator {
@@ -1624,11 +1829,16 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   private async pendingAsk(label: string): Promise<Ask | undefined> {
     let ask: Ask | undefined;
-    const settled = await this.settle(label, async () => {
-      ask = (await this.approvalShown()) ? 'approval' : (await this.questionShown()) ? 'question' : undefined;
+    const settled = await this.settleConversation(label, async () => {
+      ask = await this.askShown();
       return ask !== undefined;
     });
     return settled === 'over' ? undefined : ask;
+  }
+
+  private async askShown(): Promise<Ask | undefined> {
+    if (await this.approvalShown()) return 'approval';
+    return (await this.questionShown()) ? 'question' : undefined;
   }
 
   private async pendingApproval(verb: string): Promise<void> {
@@ -1682,11 +1892,16 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
   }
 
-  private settle(label: string, evidence: () => Promise<boolean>, watched: readonly Locator[] = []): Promise<'found' | 'over'> {
+  private settleConversation(label: string, evidence: () => Promise<boolean>, watched: readonly Locator[] = []): Promise<'found' | 'over'> {
+    const backgroundWork = this.page.locator(`.dock-workbar${SHOWN}`).getByRole('button', { name: BACKGROUND_WORK });
+    return this.settle(label, evidence, watched, async () => (await this.idle()) && (await backgroundWork.count()) === 0);
+  }
+
+  private settle(label: string, evidence: () => Promise<boolean>, watched: readonly Locator[] = [], quiet: () => Promise<boolean> = () => this.idle()): Promise<'found' | 'over'> {
     let settled: string | undefined;
     return this.wait(label, async () => {
       if (await evidence()) return 'found';
-      if (!(await this.idle())) {
+      if (!(await quiet())) {
         settled = undefined;
         return undefined;
       }

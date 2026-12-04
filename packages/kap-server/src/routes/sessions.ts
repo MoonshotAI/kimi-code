@@ -46,6 +46,7 @@ import {
   type SessionSummary,
 } from '@moonshot-ai/agent-core-v2';
 import type { ServerResponse } from 'node:http';
+import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
 import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
@@ -103,6 +104,7 @@ import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
 import { requestLog } from '../lib/requestLog';
+import { requestClientKind } from '../lib/requestClientKind';
 import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { readAgentState } from '../transport/ws/v1/agentState';
 import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
@@ -207,7 +209,9 @@ export function registerSessionsRoutes(
       const body = req.body;
       const requestedRoots = requestedWorkspaceRoots(body);
       const requestedRoot = requestedRoots.at(-1);
-      const conflictingRoot = requestedRoots.find((root) => root.value !== requestedRoot?.value);
+      const conflictingRoot = requestedRoots.find(
+        (root) => requestedRoot !== undefined && !sameDir(root.value, requestedRoot.value),
+      );
       if (requestedRoot !== undefined && conflictingRoot !== undefined) {
         reply.send(
           buildValidationEnvelope(
@@ -241,7 +245,7 @@ export function registerSessionsRoutes(
         }
         if (
           requestedRoot !== undefined &&
-          requestedRoot.value !== workspace.root &&
+          !sameDir(requestedRoot.value, workspace.root) &&
           !(await isDirectory(core, requestedRoot.value))
         ) {
           reply.send(
@@ -281,10 +285,14 @@ export function registerSessionsRoutes(
 
       try {
         const touched = workspaceId === undefined ? undefined : await registry.touch(workspaceId);
+        const clientKind = requestClientKind(core, req);
         const planned =
           body.worktree === undefined
             ? undefined
-            : await worktrees.planCreate(touched ?? (await registry.resolveImplicit(workDir)), body.worktree);
+            : await worktrees.planCreate(
+                touched ?? (await registry.resolveImplicit(workDir, clientKind)),
+                body.worktree,
+              );
         const clientCustom = customSessionMetadata(body.metadata);
         const custom =
           planned === undefined
@@ -301,6 +309,7 @@ export function registerSessionsRoutes(
           environmentCwd: body.environment_cwd,
           mainAgentBinding,
           ensureMainAgent: body.environment_id !== undefined && body.environment_id !== 'local',
+          clientKind,
           prepare: async (session) => {
             if (Object.keys(custom).length > 0) {
               await session.accessor.get(ISessionMetadata).update({ custom });
@@ -623,6 +632,7 @@ interface SessionActionExtra {
   readonly worktrees: SessionWorktreeService;
   readonly req: {
     readonly id: string;
+    readonly headers: Record<string, unknown>;
     readonly raw?: {
       readonly aborted: boolean;
       once(event: 'aborted', listener: () => void): unknown;
@@ -858,6 +868,7 @@ async function forkSessionAction(
       title: body.title,
       metadata: body.metadata,
       turnIndex: body.turn_index,
+      clientKind: requestClientKind(core, req),
     });
     const inherited = storedSessionWorktree(forked.custom);
     const meta =

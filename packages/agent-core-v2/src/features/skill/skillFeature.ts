@@ -12,7 +12,7 @@ export class SkillFeature extends Feature {
   constructor() {
     super();
     this.contributeAgentService(IAgentSkillService, AgentSkillService, {
-      activation: ScopeActivation.OnDemand,
+      activation: ScopeActivation.OnScopeCreated,
     });
     this.contributeTool(ISkillTool, SkillTool, { name: 'Skill', domain: 'skill' });
   }

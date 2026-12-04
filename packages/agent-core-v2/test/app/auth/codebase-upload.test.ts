@@ -13,6 +13,27 @@ import { uploadArchive, UploadPartMissingEtagError, UploadPartTimeoutError } fro
 
 const execFileAsync = promisify(execFile);
 
+vi.mock('node:timers/promises', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:timers/promises')>()),
+  setTimeout: (ms: number, value?: unknown, options?: { signal?: AbortSignal }) =>
+    new Promise((resolve, reject) => {
+      const signal = options?.signal;
+      if (signal?.aborted) {
+        reject(signal.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted.', 'AbortError'));
+        return;
+      }
+      const abort = () => {
+        clearTimeout(timer);
+        reject(signal?.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted.', 'AbortError'));
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', abort);
+        resolve(value);
+      }, ms);
+      signal?.addEventListener('abort', abort, { once: true });
+    }),
+}));
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -233,6 +254,7 @@ describe('uploadArchive', () => {
       completeUpload: vi.fn(async () => {}),
     };
 
+    const onPartRetry = vi.fn();
     vi.useFakeTimers();
     try {
       const upload = uploadArchive(
@@ -243,8 +265,9 @@ describe('uploadArchive', () => {
           sha256: 'hash',
         },
         3,
-        { filename: 'repo.zip', timeoutMs: 10_000 },
+        { filename: 'repo.zip', timeoutMs: 10_000, onPartRetry },
       );
+      await vi.waitFor(() => expect(onPartRetry).toHaveBeenCalledOnce());
       await vi.advanceTimersByTimeAsync(1_000);
       await upload;
       expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -290,6 +313,7 @@ describe('uploadArchive', () => {
         resolveDispatcher,
         onPartRetry,
       });
+      await vi.waitFor(() => expect(onPartRetry).toHaveBeenCalledOnce());
       await vi.advanceTimersByTimeAsync(1_000);
       await upload;
 
@@ -338,19 +362,26 @@ describe('uploadArchive', () => {
     });
     const onPartRetry = vi.fn();
 
+    vi.useFakeTimers();
     try {
-      const error = await uploadArchive(api, { path: archivePath, size: 5, sha256: 'hash' }, 3, {
+      const settled = uploadArchive(api, { path: archivePath, size: 5, sha256: 'hash' }, 3, {
         filename: 'session.zip',
         maxRetries: 2,
         resolveDispatcher,
         onPartRetry,
       }).catch((cause: unknown) => cause);
+      await vi.waitFor(() => expect(onPartRetry).toHaveBeenCalledOnce());
+      await vi.advanceTimersByTimeAsync(1_000);
+      await vi.waitFor(() => expect(onPartRetry).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(2_000);
+      const error = await settled;
       expect(error).toMatchObject({ code });
       expect(resolveDispatcher).toHaveBeenCalledTimes(3);
       expect(fetchMock).toHaveBeenCalledTimes(3);
       expect(onPartRetry.mock.calls).toEqual([[1, 1], [1, 2]]);
       expect(api.completeUpload).not.toHaveBeenCalled();
     } finally {
+      vi.useRealTimers();
       await rm(workRoot, { recursive: true, force: true });
     }
   });

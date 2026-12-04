@@ -2,11 +2,15 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { FAKE_PROVIDER_DEFAULTS, fakeModelConfig } from '@moonshot-ai/testkit/model';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { AcpSession } from '../src/session';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
-import { FAKE_MODEL_ALT_ID, writeFakeModelConfig } from './_helpers/fakeModelConfig';
+
+const UNUSED_MODEL_ENDPOINT = { origin: 'http://localhost', baseUrl: 'http://localhost/v1' };
+const ALT_MODEL_ID = 'testkit-alt';
 
 interface ConfigOption {
   readonly id: string;
@@ -52,14 +56,25 @@ describe('acp-server config surface', () => {
   }): Promise<TestClient> {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-config-'));
     if (opts?.fakeModel === true) {
-      await writeFakeModelConfig(homeDir, {
-        thinking: opts?.thinking === true,
+      const main = fakeModelConfig(UNUSED_MODEL_ENDPOINT, {
+        type: 'openai',
+        capabilities: opts?.thinking === true ? ['thinking'] : undefined,
         supportEfforts: opts?.supportEfforts,
         defaultEffort: opts?.defaultEffort,
-        altThinking: opts?.altThinking === true,
-        altSupportEfforts: opts?.altSupportEfforts,
-        altDefaultEffort: opts?.altDefaultEffort,
+      });
+      const alt = fakeModelConfig(UNUSED_MODEL_ENDPOINT, {
+        type: 'openai',
+        alias: ALT_MODEL_ID,
+        providerAlias: FAKE_PROVIDER_DEFAULTS.alias,
+        modelName: 'testkit-model-alt',
+        capabilities: opts?.altThinking === true ? ['thinking'] : undefined,
+        supportEfforts: opts?.altSupportEfforts,
+        defaultEffort: opts?.altDefaultEffort,
+      });
+      await writeKimiConfig(homeDir, {
+        ...main,
         defaultPlanMode: opts?.defaultPlanMode,
+        models: { ...main.models, ...alt.models },
       });
     } else if (opts?.defaultPlanMode === true) {
       await writeFile(join(homeDir, 'config.toml'), 'default_plan_mode = true\n');
@@ -287,18 +302,18 @@ describe('acp-server config surface', () => {
       const updatePromise = client!.waitForSessionUpdate('config_option_update');
       const result = await client!.send('session/set_model', {
         sessionId,
-        modelId: FAKE_MODEL_ALT_ID,
+        modelId: ALT_MODEL_ID,
       });
       expect(result).toEqual({});
       await expect(
         client!.server.klient.session(sessionId).agent('main').getModel(),
-      ).resolves.toBe(FAKE_MODEL_ALT_ID);
+      ).resolves.toBe(ALT_MODEL_ID);
       const notification = await updatePromise;
       const update = (
         notification.params as { update?: { configOptions?: readonly ConfigOption[] } }
       ).update;
       const model = update?.configOptions?.find((o) => o.id === 'model');
-      expect(model?.currentValue).toBe(FAKE_MODEL_ALT_ID);
+      expect(model?.currentValue).toBe(ALT_MODEL_ID);
     },
     30_000,
   );
@@ -312,7 +327,7 @@ describe('acp-server config surface', () => {
         client!.send('session/set_model', { sessionId, modelId: 42 }),
       ).rejects.toThrow();
       await expect(
-        client!.send('session/set_model', { sessionId: 'nope', modelId: FAKE_MODEL_ALT_ID }),
+        client!.send('session/set_model', { sessionId: 'nope', modelId: ALT_MODEL_ID }),
       ).rejects.toThrow();
     },
     30_000,
@@ -332,21 +347,21 @@ describe('acp-server config surface', () => {
 
       const result = await client!.send('session/set_model', {
         sessionId,
-        modelId: `${FAKE_MODEL_ALT_ID},thinking`,
+        modelId: `${ALT_MODEL_ID},thinking`,
       });
       expect(result).toEqual({});
-      await expect(agent.getModel()).resolves.toBe(FAKE_MODEL_ALT_ID);
+      await expect(agent.getModel()).resolves.toBe(ALT_MODEL_ID);
       await expect(agent.getThinking()).resolves.toBe('high');
 
       const listed = (await client!.send('session/set_config_option', {
         sessionId,
         configId: 'model',
-        value: `${FAKE_MODEL_ALT_ID},thinking`,
+        value: `${ALT_MODEL_ID},thinking`,
       })) as { configOptions: readonly ConfigOption[] };
       expect(listed.configOptions.find((o) => o.id === 'model')?.currentValue).toBe(
-        FAKE_MODEL_ALT_ID,
+        ALT_MODEL_ID,
       );
-      await expect(agent.getModel()).resolves.toBe(FAKE_MODEL_ALT_ID);
+      await expect(agent.getModel()).resolves.toBe(ALT_MODEL_ID);
       await expect(agent.getThinking()).resolves.toBe('high');
     },
     30_000,
@@ -360,8 +375,8 @@ describe('acp-server config surface', () => {
       const agent = client!.server.klient.session(sessionId).agent('main');
       await expect(agent.getThinking()).resolves.not.toBe('off');
 
-      await client!.send('session/set_model', { sessionId, modelId: FAKE_MODEL_ALT_ID });
-      await expect(agent.getModel()).resolves.toBe(FAKE_MODEL_ALT_ID);
+      await client!.send('session/set_model', { sessionId, modelId: ALT_MODEL_ID });
+      await expect(agent.getModel()).resolves.toBe(ALT_MODEL_ID);
       await expect(agent.getThinking()).resolves.not.toBe('off');
     },
     30_000,

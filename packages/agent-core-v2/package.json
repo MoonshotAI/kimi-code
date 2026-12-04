@@ -1,6 +1,6 @@
 {
   "name": "@moonshot-ai/agent-core-v2",
-  "version": "0.6.3",
+  "version": "0.7.0",
   "private": true,
   "description": "The unified agent engine for Kimi (v2 — DI Scope architecture)",
   "license": "MIT",
@@ -94,6 +94,7 @@
     "smol-toml": "^1.6.1",
     "socks": "^2.8.9",
     "tar": "^7.5.13",
+    "toml-eslint-parser": "^1.0.3",
     "ulid": "^3.0.1",
     "undici": "^7.27.1",
     "xstate": "^5.32.5",

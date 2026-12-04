@@ -11,6 +11,7 @@ import type {
   SessionActivityState,
 } from '@moonshot-ai/agent-core-v2';
 import {
+  CoreLoopEvent,
   Error2,
   ErrorCodes,
   INTERACTION_TAG_SESSION_ID,
@@ -287,10 +288,12 @@ class FakeLifecycle {
   addAgent(id: string): FakeAgentHandle {
     const handle = new FakeAgentHandle(id);
     const onTurnStarted = handle.bus.subscribe((e) => {
-      if (e.type !== 'turn.started') return;
+      if (e.type !== 'core.loop.event') return;
+      const inner = (e as unknown as CoreLoopEvent).event;
+      if (inner.type !== 'step.started' && inner.type !== 'turn.resumed' && !(inner.type === 'turn.started' && inner.promptOnly === true)) return;
       handle.activity = {
         turn: {
-          turnId: (e as { turnId?: number }).turnId ?? 0,
+          turnId: inner.turnId,
           phase: 'running',
           step: 1,
           ending: false,
@@ -300,7 +303,9 @@ class FakeLifecycle {
       };
     });
     const onTurnEnded = handle.bus.subscribe((e) => {
-      if (e.type !== 'turn.ended') return;
+      if (e.type !== 'core.loop.event') return;
+      const inner = (e as unknown as CoreLoopEvent).event;
+      if (inner.type !== 'turn.ended') return;
       handle.activity = {};
     });
     this.turnCounters.set(id, {
@@ -552,7 +557,7 @@ function makeCore(
         return { get: async () => ({ root: '/repo/a' }) };
       }
       if (token === IConfigService) {
-        return { ready: Promise.resolve(), getAll: () => ({}) };
+        return { ready: Promise.resolve(), getAll: () => ({}), diagnostics: () => [] };
       }
       if (token === IProjectSessions) {
         return { listRecent: async () => [], count: async () => 3 };
@@ -565,6 +570,15 @@ function makeCore(
 
 function agentEvent(type: string, extra: Record<string, unknown> = {}): FakeBusEvent {
   return { type, ...extra };
+}
+
+function turnBoundaryEvent(agentId: string, kind: 'started' | 'ended', turnId: number): FakeBusEvent {
+  return agentEvent('core.loop.event', {
+    agentId,
+    event: kind === 'started'
+      ? { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` }
+      : { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+  });
 }
 
 function settle(): Promise<void> {
@@ -1032,6 +1046,55 @@ describe('SessionEventBroadcaster', () => {
         warnings,
       });
       expect(globalView.deliveries).toEqual(['immediate']);
+    });
+
+    it('replays the current config warnings only to the target that just connected', async () => {
+      const brokenConfigCore = {
+        accessor: {
+          get: (token: unknown) =>
+            token === IConfigService
+              ? {
+                  ready: Promise.resolve(),
+                  getAll: () => ({}),
+                  diagnostics: () => [
+                    { domain: 'permission', severity: 'warning', message: 'Ignored invalid config section [permission]: rules[0]: bad rule' },
+                    { severity: 'warning', message: 'Environment variable OLD_VAR is deprecated; use NEW_VAR instead.' },
+                  ],
+                }
+              : core.accessor.get(token as Parameters<Scope['accessor']['get']>[0]),
+        },
+      } as unknown as Scope;
+      const broadcaster = new SessionEventBroadcaster({ core: brokenConfigCore, conversations: conversationService() });
+      const first = collectingTarget();
+      broadcaster.addGlobalTarget(first.target);
+      await vi.waitFor(() => expect(first.envelopes).toHaveLength(1));
+
+      const second = collectingTarget();
+      broadcaster.addGlobalTarget(second.target);
+      await vi.waitFor(() => expect(second.envelopes).toHaveLength(1));
+      await settle();
+
+      expect(first.envelopes).toHaveLength(1);
+      expect(second.envelopes[0]).toMatchObject({
+        type: 'config',
+        config: { providers: {} },
+        warnings: [
+          { domain: 'permission', message: 'Ignored invalid config section [permission]: rules[0]: bad rule' },
+          { message: 'Environment variable OLD_VAR is deprecated; use NEW_VAR instead.' },
+        ],
+      });
+      expect(second.deliveries).toEqual(['immediate']);
+      await broadcaster.close();
+    });
+
+    it('replays nothing to a connecting target while the config has no warnings', async () => {
+      const globalView = collectingTarget();
+      bc.addGlobalTarget(globalView.target);
+
+      eventBus.emit({ type: 'event.plugin.changed', payload: {} });
+
+      await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
+      expect(globalView.envelopes[0]).toMatchObject({ type: 'invalidated', kind: 'plugins' });
     });
 
     it('fans out event.plugin.changed and event.capability.changed to global targets', async () => {
@@ -2469,14 +2532,14 @@ describe('SessionEventBroadcaster', () => {
 
       bc.unsubscribe('s1', view.target, ['main']);
       expect(bc.sessionsOf(view.target)).toEqual(['s1']);
-      main.bus.emit(agentEvent('turn.started', { turnId: 2, origin: { kind: 'user' } }));
-      sub.bus.emit(agentEvent('turn.started', { turnId: 2, origin: { kind: 'user' } }));
+      main.bus.emit(turnBoundaryEvent('main', 'started', 2));
+      sub.bus.emit(turnBoundaryEvent('agent-0', 'started', 2));
       await settle();
       expect(agentFrames()).toEqual(['main', 'agent-0', 'agent-0']);
 
       bc.unsubscribe('s1', view.target, ['agent-0']);
       expect(bc.sessionsOf(view.target)).toEqual([]);
-      sub.bus.emit(agentEvent('turn.ended', { turnId: 2, reason: 'completed' }));
+      sub.bus.emit(turnBoundaryEvent('agent-0', 'ended', 2));
       await settle();
       expect(agentFrames()).toEqual(['main', 'agent-0', 'agent-0']);
 
@@ -2500,13 +2563,38 @@ describe('SessionEventBroadcaster', () => {
       managerEvents.fireDidCreate('s1', sessionHandle(core, 's1'));
       await settle();
 
-      reopenedMain.bus.emit(agentEvent('turn.started', { turnId: 5, origin: { kind: 'user' } }));
+      reopenedMain.bus.emit(turnBoundaryEvent('main', 'started', 5));
       await settle();
 
       const afterEnded = stateFramesOf(view).filter(
         (frame) => frame.type === 'agent' && frame.agent_id === 'main' && frame['status'] === 'running',
       );
       expect(afterEnded.length).toBeGreaterThan(0);
+    });
+
+    it('pushes idle when subscribing mid-turn and the in-flight turn ends', async () => {
+      const lc = new FakeLifecycle();
+      const main = lc.addAgent('main');
+      const state = withAgentState(main);
+      sessions.set('s1', lc);
+      main.bus.emit(turnBoundaryEvent('main', 'started', 1));
+      bc = makeBroadcasterForAgents();
+
+      const view = collectingTarget();
+      await bc.subscribe('s1', view.target, ['main']);
+      const statuses = (): unknown[] =>
+        stateFramesOf(view)
+          .filter((frame) => frame.type === 'agent' && frame.agent_id === 'main')
+          .map((frame) => frame['status']);
+      expect(statuses()).toEqual(['running']);
+      const attached = statuses().length;
+
+      main.bus.emit(turnBoundaryEvent('main', 'ended', 1));
+      await settle();
+      state.setPermission('auto');
+      await settle();
+
+      expect(statuses().slice(attached)).toEqual(['idle', 'idle']);
     });
   });
 });

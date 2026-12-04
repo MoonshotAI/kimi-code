@@ -21,6 +21,7 @@ import {
   type ConversationTurn,
   type ErrorInfo,
   type NotificationItem,
+  type RetryState,
   type ToolCallItem,
   type TurnEndReason,
   type UserMessageItem,
@@ -259,6 +260,37 @@ export function applyConversationRecord(state: ConversationState, record: WireRe
 
 export interface RunningWork {
   readonly turnNumber?: number;
+}
+
+export function withConversationRetry(
+  state: ConversationState,
+  turnNumber: number,
+  retry: RetryState,
+): ConversationState {
+  const index = state.turns.findLastIndex(
+    (candidate) => candidate.turn_number === turnNumber && candidate.status === 'running',
+  );
+  if (index === -1) return state;
+  const turn = state.turns[index]!;
+  if (turn.retry !== undefined) return state;
+  const turns = [...state.turns];
+  turns[index] = { ...turn, retry };
+  return { ...state, turns };
+}
+
+export function clearConversationRetry(
+  state: ConversationState,
+  turnNumber: number,
+): ConversationState {
+  const index = state.turns.findLastIndex(
+    (candidate) => candidate.turn_number === turnNumber && candidate.status === 'running',
+  );
+  if (index === -1) return state;
+  const turn = state.turns[index]!;
+  if (turn.retry === undefined) return state;
+  const turns = [...state.turns];
+  turns[index] = { ...turn, retry: undefined };
+  return { ...state, turns };
 }
 
 export function settleOrphanTurns(state: ConversationState, running: RunningWork = {}): ConversationState {

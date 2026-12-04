@@ -27,6 +27,7 @@ export interface FakeModelOptions {
   readonly checkMessages?: boolean;
   readonly checkCalls?: boolean;
   readonly checkPromptCache?: boolean;
+  readonly requirePromptCacheKey?: boolean;
   readonly reportCachedTokens?: boolean;
   readonly sideReply?: string;
 }
@@ -72,7 +73,7 @@ export async function startFakeModel(options: FakeModelOptions = {}): Promise<Fa
 
 const DEFAULT_MODELS = ['testkit-model'];
 
-class FakeModelImpl implements FakeModel {
+export class FakeModelImpl implements FakeModel {
   readonly fetch: typeof fetch;
   private readonly closing = new AbortController();
   private readonly holds = new HoldRegistry(this.closing.signal);
@@ -80,7 +81,7 @@ class FakeModelImpl implements FakeModel {
   private readonly routes: LaneState[] = [];
   private readonly records: RecordedRequest[] = [];
   private readonly recordedProblems: string[] = [];
-  private readonly cache = new PromptCacheLedger();
+  private readonly cache: PromptCacheLedger;
   private readonly arrivalListeners = new Set<() => void>();
   private readonly stateListeners = new Set<() => void>();
   private readonly activeSinks = new Set<PlaybackSink>();
@@ -91,6 +92,7 @@ class FakeModelImpl implements FakeModel {
 
   constructor(private readonly options: FakeModelOptions) {
     if (options.chunking !== undefined) validateChunking(options.chunking);
+    this.cache = new PromptCacheLedger({ requireCacheKey: options.requirePromptCacheKey });
     const onScripted = (step: Step): void => this.claimHold(step);
     const closing = this.closing.signal;
     this.builtIn.set('main', new LaneState('main', 'fail', onScripted, closing));
@@ -214,6 +216,18 @@ class FakeModelImpl implements FakeModel {
 
   promptCacheProblems(): readonly string[] {
     return this.options.checkPromptCache === false ? [] : this.cache.problems();
+  }
+
+  allowCacheBreak(request: number, reason: string): void {
+    this.cache.allow(request, reason);
+  }
+
+  replyToUnscripted(step: Step): () => void {
+    const saved = [...this.builtIn.values(), ...this.routes].map((lane) => [lane, lane.unscriptedPolicy] as const);
+    for (const [lane] of saved) lane.unscripted({ reply: step });
+    return () => {
+      for (const [lane, policy] of saved) lane.unscripted(policy);
+    };
   }
 
   problems(): readonly string[] {

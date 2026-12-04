@@ -75,6 +75,7 @@ const ROUTES = {
   listCapabilities: 'local',
   getCapability: 'local',
   installCapability: 'local',
+  requestCapabilityPermissions: 'local',
   listPlugins: 'local',
   getPluginInfo: 'local',
   previewPlugin: 'local',
@@ -161,6 +162,8 @@ const ROUTES = {
   logout: 'local',
   getUsage: 'local',
   getUserInfo: 'local',
+  listManagedWorkspaces: 'local',
+  switchManagedWorkspace: 'local',
   getOAuthRegion: 'local',
   getClientConfig: 'local',
   getUiPreferences: 'local',
@@ -514,7 +517,7 @@ export class HostRouter implements HostRoutingControls {
         if (!connected) stale = true;
         else if (stale) {
           stale = false;
-          handlers.onConnectionChange(true);
+          handlers.onConnectionChange(true, hostId);
         }
       },
     };
@@ -540,9 +543,9 @@ export class HostRouter implements HostRoutingControls {
         if (event.type === 'hostsChanged') this.applyHostRecords(event.hosts);
         else handlers.onEvent(event, meta);
       },
-      onConnectionChange: (connected) => {
+      onConnectionChange: (connected, hostId) => {
         if (connected) void this.refreshHosts().catch(() => undefined);
-        handlers.onConnectionChange(connected);
+        handlers.onConnectionChange(connected, hostId);
       },
     });
     return {

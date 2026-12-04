@@ -12,9 +12,12 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ConfigTarget, IConfigRegistry, IConfigService } from '#/app/config/config';
 import { ConfigRegistry, ConfigService } from '#/app/config/configService';
 import '#/app/kosongConfig/envOverlay';
-import { LOOP_CONTROL_SECTION, type LoopControl } from '#/agent/loop/configSection';
-import { PERMISSION_SECTION, type PermissionConfig } from '#/agent/permissionRules/configSection';
-import { HOOKS_SECTION, type HookDefConfig } from '#/features/externalHooks/configSection';
+import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
+import type { LoopControl } from '#/agent/loop/loopControlConfig';
+import { PERMISSION_SECTION } from '#/agent/permissionRules/configSection';
+import type { PermissionConfig } from '#/agent/permissionRules/permissionConfig';
+import { HOOKS_SECTION } from '#/features/externalHooks/configSection';
+import type { HookDefConfig } from '#/features/externalHooks/hookConfig';
 import {
   EMPTY_MANAGED_POLICY,
   MANAGED_INSTRUCTIONS_HEADER,
@@ -152,6 +155,19 @@ describe('managed policy service', () => {
     expect(managed.active).toBe(false);
     expect(managed.loadedFiles).toEqual([]);
     expect(config.inspect<LoopControl>(LOOP_CONTROL_SECTION).managedValue).toBeUndefined();
+  });
+
+  it('exposes the managed update_channel as the resolved value in IConfigService', async () => {
+    writeManaged(join(workDir, 'home'), 'config.toml', 'update_channel = "canary"\n');
+    writeManaged(managedDir, 'config.toml', 'update_channel = "latest"\n');
+    writeManaged(managedDir, 'config.d/10-stable.toml', 'update_channel = "stable"\n');
+
+    const { config } = createServices();
+    await config.ready;
+
+    expect(config.get<string>('updateChannel')).toBe('stable');
+    expect(config.getAll()['updateChannel']).toBe('stable');
+    expect(config.inspect<string>('updateChannel').managedValue).toBe('stable');
   });
 
   it('merges config.toml and config.d fragments above user, env, and memory config', async () => {

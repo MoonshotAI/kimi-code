@@ -10,17 +10,20 @@ import { mcpResultToExecutableOutput } from '@moonshot-ai/agent-core-v2/agent/mc
 import { renderToolResultForModel } from '@moonshot-ai/agent-core-v2/agent/contextMemory/toolResultRender';
 import { IReadTool, ReadInputSchema, type ReadInput } from '@moonshot-ai/agent-core-v2/agent/tools/os/read/read';
 
-import { bashPathOf, createGitWorktree, FAKE_MCP_SERVER, fakeMcpServer } from '@moonshot-ai/testkit/fixtures';
-import type { KapHarness } from '@moonshot-ai/testkit/kap';
+import { bashPathOf, createGitWorktree, FAKE_MCP_SERVER, fakeMcpServer, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import type { KapFrame, KapHarness, KapItem } from '@moonshot-ai/testkit/kap';
 import { startKimiServices } from '@moonshot-ai/testkit/services';
 import {
   agent,
   bash,
   fakeModelConfig,
   held,
+  httpError,
   reply,
   say,
   startFakeModel,
+  streamError,
+  think,
   type FakeModel,
   type Lane,
   type RequestFacts,
@@ -29,6 +32,7 @@ import { kapFixtures, type KapFixtures } from '@moonshot-ai/testkit/vitest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, test as base, vi } from 'vitest';
 
 import {
+  CoreLoopEvent,
   Error2,
   ErrorCodes,
   interactions,
@@ -51,6 +55,7 @@ import {
   IConfigService,
   IFileSystemStorageService,
   ISessionActivityView,
+  ISessionIndex,
   ISessionIndexMirror,
   ISessionManager,
   ISessionMcpHandle,
@@ -79,7 +84,7 @@ import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMe
 import type { PromptOrigin } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import type { ConversationItem, ConversationTurnsPage } from '../src/protocol/conversation';
-import { TurnStarted } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
+import { REMOTE_CONTROL_ACCESS_HEADER } from '@moonshot-ai/remote-control';
 import { EnvironmentSetBinding } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBindingOps';
 import { sessionWarningsResponseSchema } from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
@@ -134,9 +139,11 @@ interface PageWire {
 
 function goalContinuationStarts(events: readonly Event2<any>[]): readonly Event2<any>[] {
   return events.filter((event) => {
-    if (event.type !== 'turn.started') return false;
-    const { origin } = event as TurnStarted;
-    return origin.kind === 'system_trigger' && origin.name === 'goal_continuation';
+    if (event.type !== CoreLoopEvent.type) return false;
+    const inner = (event as CoreLoopEvent).event;
+    if (inner.type !== 'turn.started') return false;
+    const origin = inner.message?.attributes?.origin as PromptOrigin | undefined;
+    return origin?.kind === 'system_trigger' && origin.name === 'goal_continuation';
   });
 }
 
@@ -492,8 +499,8 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(typeof body.data.id).toBe('string');
     expect(typeof body.data.workspace_id).toBe('string');
     expect(body.data.title).toBe('hello');
-    expect(body.data.cwd).toBe(cwd);
-    expect(body.data.workspace_root).toBe(cwd);
+    expect(body.data.cwd).toBe(slashPathOf(cwd));
+    expect(body.data.workspace_root).toBe(slashPathOf(cwd));
     expect(body.data.environment_id).toBe('local');
     expect(body.data).not.toHaveProperty('environment_cwd');
     expect(body.data.activity).toBe('idle');
@@ -513,8 +520,8 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(body.code).toBe(0);
     expect(body.data).toMatchObject({
       workspace_id: legacy.body.data.workspace_id,
-      workspace_root: cwd,
-      cwd,
+      workspace_root: slashPathOf(cwd),
+      cwd: slashPathOf(cwd),
       environment_id: 'local',
     });
     expect(body.data).not.toHaveProperty('environment_cwd');
@@ -554,8 +561,8 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(created.body.code).toBe(0);
 
     const got = await getJson<SessionWire>(`/api/v1/sessions/${created.body.data.id}`);
-    expect(got.body.data.cwd).toBe(nested);
-    expect(created.body.data.cwd).toBe(nested);
+    expect(got.body.data.cwd).toBe(slashPathOf(nested));
+    expect(created.body.data.cwd).toBe(slashPathOf(nested));
   });
 
   it('reports the requested cwd of a remote session in the create response', async () => {
@@ -582,7 +589,7 @@ describe('server-v2 /api/v1/sessions', () => {
       const got = await getJson<SessionWire>(`/api/v1/sessions/${created.body.data.id}`);
       expect(created.body.data.cwd).toBe(got.body.data.cwd);
       const location = {
-        workspace_root: cwd,
+        workspace_root: slashPathOf(cwd),
         cwd: `${cwd}/`,
         environment_id: 'remote-create',
         environment_cwd: remote,
@@ -636,7 +643,7 @@ describe('server-v2 /api/v1/sessions', () => {
       environment_cwd: missing,
     });
     expect(body.code).toBe(40001);
-    expect(body.msg).toContain(`cwd ${missing} is not readable on environment local`);
+    expect(body.msg).toContain(`cwd ${slashPathOf(missing)} is not readable on environment local`);
   });
 
   it.each(['missing', 'not-a-directory'] as const)(
@@ -760,23 +767,40 @@ describe('server-v2 /api/v1/sessions', () => {
       expect(inWorktree.body.code).toBe(0);
       expect(inWorktree.body.data.workspace_id).toBe(atMain.body.data.workspace_id);
       expect(inWorktree.body.data.workspace_id).toBe(encodeWorkDirKey(main));
-      expect(inWorktree.body.data.cwd).toBe(worktree);
-      expect((await getJson<SessionWire>(`/api/v1/sessions/${inWorktree.body.data.id}`)).body.data.cwd).toBe(worktree);
-      expect(await stateOf(inWorktree.body.data)).toMatchObject({ cwd: worktree, environmentCwd: worktree });
-      expect(await indexWorkDirOf(inWorktree.body.data.id)).toBe(worktree);
-      expect(await environmentCwdOf(inWorktree.body.data.id)).toBe(worktree);
-      expect(await stateOf(atMain.body.data)).toMatchObject({ cwd: main });
+      expect(inWorktree.body.data.cwd).toBe(slashPathOf(worktree));
+      expect((await getJson<SessionWire>(`/api/v1/sessions/${inWorktree.body.data.id}`)).body.data.cwd).toBe(slashPathOf(worktree));
+      expect(await stateOf(inWorktree.body.data)).toMatchObject({ cwd: slashPathOf(worktree), environmentCwd: slashPathOf(worktree) });
+      expect(await indexWorkDirOf(inWorktree.body.data.id)).toBe(slashPathOf(worktree));
+      expect(await environmentCwdOf(inWorktree.body.data.id)).toBe(slashPathOf(worktree));
+      expect(await stateOf(atMain.body.data)).toMatchObject({ cwd: slashPathOf(main) });
       expect(await stateOf(atMain.body.data)).not.toHaveProperty('environmentCwd');
-      expect(await indexWorkDirOf(atMain.body.data.id)).toBe(main);
+      expect(await indexWorkDirOf(atMain.body.data.id)).toBe(slashPathOf(main));
       expect(await environmentCwdOf(atMain.body.data.id)).toBeUndefined();
       const listed = await getJson<PageWire>(`/api/v1/sessions?workspace_id=${encodeURIComponent(encodeWorkDirKey(main))}`);
       expect(
         Object.fromEntries(listed.body.data.items.map((item) => [item.id, item.cwd])),
-      ).toEqual({ [atMain.body.data.id]: main, [inWorktree.body.data.id]: worktree });
+      ).toEqual({ [atMain.body.data.id]: slashPathOf(main), [inWorktree.body.data.id]: slashPathOf(worktree) });
       const workspaces = await getJson<{ items: { id: string; root: string }[] }>('/api/v1/workspaces');
-      expect(workspaces.body.data.items.filter((item) => [main, worktree].includes(item.root))).toEqual([
-        expect.objectContaining({ id: encodeWorkDirKey(main), root: main }),
+      expect(workspaces.body.data.items.filter((item) => [slashPathOf(main), slashPathOf(worktree)].includes(item.root))).toEqual([
+        expect.objectContaining({ id: encodeWorkDirKey(main), root: slashPathOf(main) }),
       ]);
+    } finally {
+      await rm(lab, { recursive: true, force: true });
+    }
+  });
+
+  it('pins a session to the directory it names and reports it in one spelling however the request spells it', async () => {
+    const { lab, worktree } = await repositoryWithWorktree();
+    try {
+      const respelled = await postJson<SessionWire>('/api/v1/sessions', { cwd: `${worktree}/` });
+      expect(respelled.body.code).toBe(0);
+      expect(respelled.body.data).toMatchObject({ cwd: slashPathOf(worktree), environment_cwd: slashPathOf(worktree) });
+      expect(await stateOf(respelled.body.data)).toMatchObject({ environmentCwd: slashPathOf(worktree) });
+      expect(await indexWorkDirOf(respelled.body.data.id)).toBe(slashPathOf(worktree));
+
+      const twoSpellings = await postJson<SessionWire>('/api/v1/sessions', { cwd: worktree, workspace_root: `${worktree}/` });
+      expect(twoSpellings.body.code).toBe(0);
+      expect(twoSpellings.body.data.cwd).toBe(slashPathOf(worktree));
     } finally {
       await rm(lab, { recursive: true, force: true });
     }
@@ -799,12 +823,12 @@ describe('server-v2 /api/v1/sessions', () => {
       const outside = await postJson<null>('/api/v1/sessions', { workspace_id: workspaceId, cwd: lab });
 
       for (const created of [rootOnly, atRoot]) {
-        expect(created.body.data).toMatchObject({ workspace_id: workspaceId, cwd: main });
+        expect(created.body.data).toMatchObject({ workspace_id: workspaceId, cwd: slashPathOf(main) });
         expect(await stateOf(created.body.data)).not.toHaveProperty('environmentCwd');
       }
-      expect(inSubdir.body.data).toMatchObject({ workspace_id: workspaceId, cwd: subdir });
-      expect(await stateOf(inSubdir.body.data)).toMatchObject({ environmentCwd: subdir });
-      expect(inWorktree.body.data).toMatchObject({ workspace_id: workspaceId, cwd: worktree });
+      expect(inSubdir.body.data).toMatchObject({ workspace_id: workspaceId, cwd: slashPathOf(subdir) });
+      expect(await stateOf(inSubdir.body.data)).toMatchObject({ environmentCwd: slashPathOf(subdir) });
+      expect(inWorktree.body.data).toMatchObject({ workspace_id: workspaceId, cwd: slashPathOf(worktree) });
       expect(outside.body.code).toBe(40001);
       expect(outside.body.details?.[0]?.path).toBe('cwd');
     } finally {
@@ -822,8 +846,8 @@ describe('server-v2 /api/v1/sessions', () => {
       const outside = await postJson<null>('/api/v1/sessions', { workspace_id: workspaceId, workspace_root: lab });
 
       expect(workspaceId).toBe(encodeWorkDirKey(main));
-      expect(inWorktree.body.data).toMatchObject({ workspace_root: main, cwd: worktree, environment_id: 'local', environment_cwd: worktree });
-      expect(inSubdir.body.data).toMatchObject({ workspace_id: workspaceId, workspace_root: main, cwd: subdir, environment_cwd: subdir });
+      expect(inWorktree.body.data).toMatchObject({ workspace_root: slashPathOf(main), cwd: slashPathOf(worktree), environment_id: 'local', environment_cwd: slashPathOf(worktree) });
+      expect(inSubdir.body.data).toMatchObject({ workspace_id: workspaceId, workspace_root: slashPathOf(main), cwd: slashPathOf(subdir), environment_cwd: slashPathOf(subdir) });
       expect(outside.body.code).toBe(40001);
       expect(outside.body.details?.[0]?.path).toBe('workspace_root');
     } finally {
@@ -844,9 +868,9 @@ describe('server-v2 /api/v1/sessions', () => {
       const nextToRoot = await postJson<SessionWire>('/api/v1/sessions', await placementOf(atRoot.body.data.id));
       const nextToWorktree = await postJson<SessionWire>('/api/v1/sessions', await placementOf(inWorktree.body.data.id));
 
-      expect(nextToRoot.body.data).toMatchObject({ workspace_root: main, cwd: main });
+      expect(nextToRoot.body.data).toMatchObject({ workspace_root: slashPathOf(main), cwd: slashPathOf(main) });
       expect(nextToRoot.body.data).not.toHaveProperty('environment_cwd');
-      expect(nextToWorktree.body.data).toMatchObject({ workspace_root: main, cwd: worktree, environment_cwd: worktree });
+      expect(nextToWorktree.body.data).toMatchObject({ workspace_root: slashPathOf(main), cwd: slashPathOf(worktree), environment_cwd: slashPathOf(worktree) });
     } finally {
       await rm(lab, { recursive: true, force: true });
     }
@@ -898,9 +922,9 @@ describe('server-v2 /api/v1/sessions', () => {
         cwd: join(alias, 'src'),
       });
 
-      expect(viaAlias.body.data).toMatchObject({ workspace_id: workspaceId, cwd: alias });
+      expect(viaAlias.body.data).toMatchObject({ workspace_id: workspaceId, cwd: slashPathOf(alias) });
       expect(viaAliasSubdir.body.code).toBe(40001);
-      expect(viaRepositorySubdir.body.data).toMatchObject({ workspace_id: workspaceId, cwd: join(alias, 'src') });
+      expect(viaRepositorySubdir.body.data).toMatchObject({ workspace_id: workspaceId, cwd: slashPathOf(join(alias, 'src')) });
     } finally {
       await rm(lab, { recursive: true, force: true });
     }
@@ -958,8 +982,8 @@ describe('server-v2 /api/v1/sessions', () => {
       const byCwd = await postJson<SessionWire>('/api/v1/sessions', { cwd: worktree });
       const byId = await postJson<SessionWire>('/api/v1/sessions', { workspace_id: atMain.body.data.workspace_id, cwd: worktree });
 
-      expect(byCwd.body.data).toMatchObject({ workspace_id: ownId, cwd: worktree });
-      expect(byId.body.data).toMatchObject({ workspace_id: atMain.body.data.workspace_id, cwd: worktree });
+      expect(byCwd.body.data).toMatchObject({ workspace_id: ownId, cwd: slashPathOf(worktree) });
+      expect(byId.body.data).toMatchObject({ workspace_id: atMain.body.data.workspace_id, cwd: slashPathOf(worktree) });
     } finally {
       await rm(lab, { recursive: true, force: true });
     }
@@ -977,7 +1001,7 @@ describe('server-v2 /api/v1/sessions', () => {
 
       expect(atFormerRoot.body.code).toBe(40001);
       expect(atFormerRoot.body.details?.[0]?.path).toBe('metadata.cwd');
-      expect(atRoot.body.data).toMatchObject({ workspace_id: id, cwd: two });
+      expect(atRoot.body.data).toMatchObject({ workspace_id: id, cwd: slashPathOf(two) });
     } finally {
       await rm(one, { recursive: true, force: true });
       await rm(two, { recursive: true, force: true });
@@ -999,6 +1023,7 @@ describe('server-v2 /api/v1/sessions', () => {
       expect(await codeOf('~')).toBe(40001);
       await rm(main, { recursive: true, force: true });
       expect(await codeOf(main)).toBe(40409);
+      expect(await codeOf(`${main}/`)).toBe(40409);
       const listed = await getJson<PageWire>(`/api/v1/sessions?workspace_id=${encodeURIComponent(workspaceId)}`);
       expect(listed.body.data.items).toHaveLength(1);
     } finally {
@@ -1025,7 +1050,7 @@ describe('server-v2 /api/v1/sessions', () => {
       const mcp = getLiveSessionById((server as RunningServer).core.accessor, created.body.data.id)!.accessor.get(ISessionMcpHandle);
       await mcp.ready;
 
-      expect(created.body.data).toMatchObject({ workspace_id: atMain.body.data.workspace_id, cwd: subdir });
+      expect(created.body.data).toMatchObject({ workspace_id: atMain.body.data.workspace_id, cwd: slashPathOf(subdir) });
       expect(mcp.connectionManager.list().map((entry) => entry.name).toSorted()).toEqual(['worktree-local', 'worktree-shared']);
     } finally {
       vi.unstubAllEnvs();
@@ -1040,8 +1065,8 @@ describe('server-v2 /api/v1/sessions', () => {
       const inManaged = await postJson<SessionWire>('/api/v1/sessions', { workspace_id: managed.body.data.id, cwd: dir });
       const inImplicit = await postJson<SessionWire>('/api/v1/sessions', { cwd: dir });
 
-      expect(inManaged.body.data).toMatchObject({ workspace_id: managed.body.data.id, cwd: dir });
-      expect(inImplicit.body.data).toMatchObject({ workspace_id: encodeWorkDirKey(dir), cwd: dir });
+      expect(inManaged.body.data).toMatchObject({ workspace_id: managed.body.data.id, cwd: slashPathOf(dir) });
+      expect(inImplicit.body.data).toMatchObject({ workspace_id: encodeWorkDirKey(dir), cwd: slashPathOf(dir) });
       expect(await stateOf(inManaged.body.data)).not.toHaveProperty('environmentCwd');
       expect(await stateOf(inImplicit.body.data)).not.toHaveProperty('environmentCwd');
     } finally {
@@ -1062,13 +1087,13 @@ describe('server-v2 /api/v1/sessions', () => {
       await writeFile(projectsPath, JSON.stringify(projects));
       await vi.waitFor(async () => {
         const listed = await getJson<{ items: { id: string; root: string }[] }>('/api/v1/workspaces');
-        expect(listed.body.data.items.find((item) => item.id === encodeWorkDirKey(dir))?.root).toBe(moved);
+        expect(listed.body.data.items.find((item) => item.id === encodeWorkDirKey(dir))?.root).toBe(slashPathOf(moved));
       });
 
       const second = await postJson<SessionWire>('/api/v1/sessions', { cwd: dir });
 
-      expect(second.body.data).toMatchObject({ workspace_id: encodeWorkDirKey(dir), cwd: dir });
-      expect(await stateOf(second.body.data)).toMatchObject({ environmentCwd: dir });
+      expect(second.body.data).toMatchObject({ workspace_id: encodeWorkDirKey(dir), cwd: slashPathOf(dir) });
+      expect(await stateOf(second.body.data)).toMatchObject({ environmentCwd: slashPathOf(dir) });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -1081,10 +1106,10 @@ describe('server-v2 /api/v1/sessions', () => {
       const forked = await postJson<SessionWire>(`/api/v1/sessions/${source.body.data.id}:fork`, {});
 
       expect(forked.body.code).toBe(0);
-      expect(forked.body.data).toMatchObject({ workspace_id: source.body.data.workspace_id, cwd: worktree });
-      expect(await stateOf(forked.body.data)).toMatchObject({ environmentCwd: worktree });
-      expect(await indexWorkDirOf(forked.body.data.id)).toBe(worktree);
-      expect((await getJson<SessionWire>(`/api/v1/sessions/${forked.body.data.id}`)).body.data.cwd).toBe(worktree);
+      expect(forked.body.data).toMatchObject({ workspace_id: source.body.data.workspace_id, cwd: slashPathOf(worktree) });
+      expect(await stateOf(forked.body.data)).toMatchObject({ environmentCwd: slashPathOf(worktree) });
+      expect(await indexWorkDirOf(forked.body.data.id)).toBe(slashPathOf(worktree));
+      expect((await getJson<SessionWire>(`/api/v1/sessions/${forked.body.data.id}`)).body.data.cwd).toBe(slashPathOf(worktree));
     } finally {
       await rm(lab, { recursive: true, force: true });
     }
@@ -1107,11 +1132,11 @@ describe('server-v2 /api/v1/sessions', () => {
 
       expect(patched.body.code).toBe(0);
       await vi.waitFor(() => {
-        expect(agent.accessor.get(IAgentEnvironmentService).workspaceRoots().additionalDirs).toContain(shared);
+        expect(agent.accessor.get(IAgentEnvironmentService).workspaceRoots().additionalDirs).toContain(slashPathOf(shared));
       });
-      expect(agent.accessor.get(IAgentEnvironmentService).workspaceRoots().workDir).toBe(worktree);
-      expect((await getJson<SessionWire>(`/api/v1/sessions/${id}`)).body.data.cwd).toBe(worktree);
-      expect((await postJson<{ session: SessionWire }>(`/api/v1/sessions/${id}:wait`, { timeout_ms: 0 })).body.data.session.cwd).toBe(worktree);
+      expect(agent.accessor.get(IAgentEnvironmentService).workspaceRoots().workDir).toBe(slashPathOf(worktree));
+      expect((await getJson<SessionWire>(`/api/v1/sessions/${id}`)).body.data.cwd).toBe(slashPathOf(worktree));
+      expect((await postJson<{ session: SessionWire }>(`/api/v1/sessions/${id}:wait`, { timeout_ms: 0 })).body.data.session.cwd).toBe(slashPathOf(worktree));
       expect(main).not.toBe(worktree);
     } finally {
       await rm(lab, { recursive: true, force: true });
@@ -1135,10 +1160,10 @@ describe('server-v2 /api/v1/sessions', () => {
         return agent.accessor.get(IAgentEnvironmentService).workspaceRoots().additionalDirs;
       };
 
-      expect(await additionalDirsAt(worktree)).toEqual([shared]);
-      expect(await additionalDirsAt(join(main, 'src'))).toEqual([shared]);
+      expect(await additionalDirsAt(worktree)).toEqual([slashPathOf(shared)]);
+      expect(await additionalDirsAt(join(main, 'src'))).toEqual([slashPathOf(shared)]);
       expect(await additionalDirsAt(other)).toEqual([]);
-      expect(await additionalDirsAt(shared)).toEqual([main]);
+      expect(await additionalDirsAt(shared)).toEqual([slashPathOf(main)]);
     } finally {
       await rm(lab, { recursive: true, force: true });
     }
@@ -1156,10 +1181,10 @@ describe('server-v2 /api/v1/sessions', () => {
       expect(promoted.body.code).toBe(0);
 
       expect(await stateOf(created.body.data)).not.toHaveProperty('environmentCwd');
-      expect((await getJson<SessionWire>(`/api/v1/sessions/${id}`)).body.data.cwd).toBe(second);
-      expect((await postJson<{ session: SessionWire }>(`/api/v1/sessions/${id}:wait`, { timeout_ms: 0 })).body.data.session.cwd).toBe(second);
+      expect((await getJson<SessionWire>(`/api/v1/sessions/${id}`)).body.data.cwd).toBe(slashPathOf(second));
+      expect((await postJson<{ session: SessionWire }>(`/api/v1/sessions/${id}:wait`, { timeout_ms: 0 })).body.data.session.cwd).toBe(slashPathOf(second));
       const forked = await postJson<SessionWire>(`/api/v1/sessions/${id}:fork`, {});
-      expect(forked.body.data.cwd).toBe(second);
+      expect(forked.body.data.cwd).toBe(slashPathOf(second));
       expect(await stateOf(forked.body.data)).not.toHaveProperty('environmentCwd');
     } finally {
       await rm(first, { recursive: true, force: true });
@@ -1177,9 +1202,9 @@ describe('server-v2 /api/v1/sessions', () => {
       for (const body of [{ cwd: link }, { workspace_id: workspaceId, cwd: link }]) {
         const created = await postJson<SessionWire>('/api/v1/sessions', body);
 
-        expect(created.body.data).toMatchObject({ workspace_id: workspaceId, cwd: link });
-        expect(await stateOf(created.body.data)).toMatchObject({ environmentCwd: link });
-        expect(await indexWorkDirOf(created.body.data.id)).toBe(link);
+        expect(created.body.data).toMatchObject({ workspace_id: workspaceId, cwd: slashPathOf(link) });
+        expect(await stateOf(created.body.data)).toMatchObject({ environmentCwd: slashPathOf(link) });
+        expect(await indexWorkDirOf(created.body.data.id)).toBe(slashPathOf(link));
       }
     } finally {
       await rm(lab, { recursive: true, force: true });
@@ -1205,14 +1230,14 @@ describe('server-v2 /api/v1/sessions', () => {
           ),
         );
       expect(await listedCwds()).toEqual({
-        [atRoot.id]: main,
-        [inWorktree.id]: worktree,
-        [inSubdir.id]: join(main, 'src'),
+        [atRoot.id]: slashPathOf(main),
+        [inWorktree.id]: slashPathOf(worktree),
+        [inSubdir.id]: slashPathOf(join(main, 'src')),
       });
 
       expect((await postJson<unknown>(`/api/v1/workspaces/${workspaceId}/primary`, { path: moved })).body.code).toBe(0);
 
-      const expected = { [atRoot.id]: moved, [inWorktree.id]: worktree, [inSubdir.id]: join(main, 'src') };
+      const expected = { [atRoot.id]: slashPathOf(moved), [inWorktree.id]: slashPathOf(worktree), [inSubdir.id]: slashPathOf(join(main, 'src')) };
       await vi.waitFor(async () => {
         expect(await listedCwds()).toEqual(expected);
       });
@@ -1420,6 +1445,8 @@ describe('server-v2 /api/v1/sessions', () => {
 
     const oauth: IOAuthServiceType = {
       _serviceBrand: undefined,
+      onDidChangeIdentity: () => ({ dispose: () => {} }),
+      notifyIdentityChanged: () => {},
       startLogin: async () => {
         throw new Error('unused');
       },
@@ -1434,6 +1461,8 @@ describe('server-v2 /api/v1/sessions', () => {
       refreshOAuthProviderModels: async () => ({ changed: [], unchanged: [], failed: [] }),
       getManagedUsage: async () => ({ kind: 'error', message: 'unused' }),
       getManagedUserInfo: async () => ({ kind: 'error', message: 'unused' }),
+      listManagedWorkspaces: async () => ({ kind: 'error', message: 'unused' }),
+      switchManagedWorkspace: async () => ({ kind: 'error', message: 'unused' }),
       resolveTokenProvider: () => ({ getAccessToken: async () => 'test-token' }),
       getCachedAccessToken: async () => 'test-token',
       getRegion: () => 'mainland-cn',
@@ -1572,7 +1601,7 @@ describe('server-v2 /api/v1/sessions', () => {
 
     expect(created.body.code).toBe(0);
     expect(created.body.data.metadata).toMatchObject({ source: 'composer' });
-    expect(created.body.data.cwd).toBe(cwd);
+    expect(created.body.data.cwd).toBe(slashPathOf(cwd));
     const state = readAgentState(await mainAgentOf(created.body.data.id), false);
     expect(state.plan_mode).toBe(true);
     expect(state.permission_mode).toBe('yolo');
@@ -1589,7 +1618,7 @@ describe('server-v2 /api/v1/sessions', () => {
 
     expect(created.body.code).toBe(0);
     expect(created.body.data.metadata).toMatchObject({ source: 'composer' });
-    expect(created.body.data.cwd).toBe(cwd);
+    expect(created.body.data.cwd).toBe(slashPathOf(cwd));
   });
 
   it('drops the child-link metadata keys when creating an ordinary session', async () => {
@@ -1975,7 +2004,10 @@ describe('server-v2 /api/v1/sessions', () => {
     const rig = await createBlockedGoalRig();
     try {
       rig.eventBus.publish(
-        new TurnStarted({ agentId: 'main', turnId: 999, origin: { kind: 'user' } }),
+        new CoreLoopEvent({
+          agentId: 'main',
+          event: { type: 'step.started', turnId: 999, step: 1, stepId: 'step-999' },
+        }),
       );
       await postJson<SessionWire>(`/api/v1/sessions/${rig.id}/profile`, {
         agent_config: { goal_control: 'resume' },
@@ -2292,9 +2324,9 @@ describe('server-v2 /api/v1/sessions', () => {
       const resumed = await postJson<ProfileWire>(`/api/v1/sessions/${id}/profile`, {});
 
       expect(resumed.body.code).toBe(0);
-      expect(resumed.body.data.session).toMatchObject({ id, workspace_id: workspaceId, cwd: subdir });
+      expect(resumed.body.data.session).toMatchObject({ id, workspace_id: workspaceId, cwd: slashPathOf(subdir) });
       const workspaces = await getJson<{ items: { id: string; root: string }[] }>('/api/v1/workspaces');
-      expect(workspaces.body.data.items).toContainEqual(expect.objectContaining({ id: workspaceId, root: main }));
+      expect(workspaces.body.data.items).toContainEqual(expect.objectContaining({ id: workspaceId, root: slashPathOf(main) }));
     } finally {
       await rm(lab, { recursive: true, force: true });
     }
@@ -2309,13 +2341,13 @@ describe('server-v2 /api/v1/sessions', () => {
       git(main, 'worktree', 'remove', '--force', worktree);
 
       const listed = await getJson<PageWire>(`/api/v1/sessions?workspace_id=${encodeURIComponent(created.body.data.workspace_id)}`);
-      expect(listed.body.data.items.find((item) => item.id === id)?.cwd).toBe(worktree);
+      expect(listed.body.data.items.find((item) => item.id === id)?.cwd).toBe(slashPathOf(worktree));
       const resumed = await resumeSessionById((server as RunningServer).core.accessor, id);
-      expect(resumed?.accessor.get(ISessionWorkdir).cwd).toBe(worktree);
+      expect(resumed?.accessor.get(ISessionWorkdir).cwd).toBe(slashPathOf(worktree));
       const archived = await postJson<{ archived: boolean }>(`/api/v1/sessions/${id}:archive`);
       expect(archived.body.code).toBe(0);
       const restored = await postJson<SessionWire>(`/api/v1/sessions/${id}:restore`);
-      expect(restored.body.data).toMatchObject({ id, cwd: worktree, archived: false });
+      expect(restored.body.data).toMatchObject({ id, cwd: slashPathOf(worktree), archived: false });
     } finally {
       await rm(lab, { recursive: true, force: true });
     }
@@ -2459,7 +2491,7 @@ describe('server-v2 /api/v1/sessions', () => {
       const projects = JSON.parse(await readFile(projectsPath, 'utf8')) as {
         projects: Record<string, { root: string; additional_dirs?: string[] }>;
       };
-      const project = Object.values(projects.projects).find((entry) => entry.root === cwd);
+      const project = Object.values(projects.projects).find((entry) => entry.root === slashPathOf(cwd));
       if (project === undefined) throw new Error('expected the session project');
       project.additional_dirs = [extra];
       await writeFile(projectsPath, JSON.stringify(projects), 'utf8');
@@ -2472,7 +2504,7 @@ describe('server-v2 /api/v1/sessions', () => {
       const text = JSON.stringify(afterItems);
       expect(text).toContain('AGENTS.md');
       expect(text).toContain('were not included in your system prompt');
-      expect(text).toContain(`Added directories: ${extra}.`);
+      expect(text).toContain(`Added directories: ${slashPathOf(extra)}.`);
       expect(
         afterItems.filter(
           (item) => (item.origin as { variant?: string } | undefined)?.variant === 'workspace_dirs_change',
@@ -2581,7 +2613,7 @@ describe('server-v2 /api/v1/sessions', () => {
           const reloaded = await postJson<SessionWire | null>(`/api/v1/sessions/${id}:reload`);
 
           expect(reloaded.body).toMatchObject(
-            dir === broken ? { code: 50001, msg: `Invalid TOML in ${localToml}` } : { code: 0, data: { id, cwd: dir } },
+            dir === broken ? { code: 50001, msg: `Invalid TOML in ${slashPathOf(localToml)}` } : { code: 0, data: { id, cwd: slashPathOf(dir) } },
           );
         }
         await rm(localToml);
@@ -3418,7 +3450,7 @@ describe('server-v2 /api/v1/sessions', () => {
     for (const agentId of ['main', 'agent-0', 'agent-150', `agent-${subagentCount - 1}`]) {
       const entry = forkedState.agents[agentId];
       const source = agents[agentId]!;
-      expect(entry.homedir).toBe(join(forkedDir, 'agents', agentId));
+      expect(entry.homedir).toBe(slashPathOf(join(forkedDir, 'agents', agentId)));
       expect(entry.type).toBe(source.type);
       expect(entry.parentAgentId ?? null).toBe(source.parentAgentId);
       expect(entry.labels).toEqual(
@@ -3842,7 +3874,7 @@ describe('server-v2 /api/v1/sessions', () => {
 
     const got = await getJson<SessionWire>(`/api/v1/sessions/${id}`);
     expect(got.body.code).toBe(0);
-    expect(got.body.data.cwd).toBe(cwd);
+    expect(got.body.data.cwd).toBe(slashPathOf(cwd));
   });
 
   it('does not page a deleted managed workspace session into a same-root active project', async () => {
@@ -3876,7 +3908,7 @@ describe('server-v2 /api/v1/sessions', () => {
 
     const got = await getJson<SessionWire>(`/api/v1/sessions/${removed.body.data.id}`);
     expect(got.body.code).toBe(0);
-    expect(got.body.data.cwd).toBe(cwd);
+    expect(got.body.data.cwd).toBe(slashPathOf(cwd));
   });
 
   it('merges metadata via profile and keeps cwd authoritative', async () => {
@@ -3889,11 +3921,11 @@ describe('server-v2 /api/v1/sessions', () => {
     });
     expect(first.body.code).toBe(0);
     expect(first.body.data.session.metadata['foo']).toBe('bar');
-    expect(first.body.data.session.cwd).toBe(cwd);
+    expect(first.body.data.session.cwd).toBe(slashPathOf(cwd));
 
     const got = await getJson<SessionWire>(`/api/v1/sessions/${id}`);
     expect(got.body.data.metadata['foo']).toBe('bar');
-    expect(got.body.data.cwd).toBe(cwd);
+    expect(got.body.data.cwd).toBe(slashPathOf(cwd));
   });
 
   it('replaces custom metadata on a second profile update (v1 semantics)', async () => {
@@ -3908,7 +3940,7 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(second.body.code).toBe(0);
     expect(second.body.data.session.metadata['foo']).toBeUndefined();
     expect(second.body.data.session.metadata['baz']).toBe(1);
-    expect(second.body.data.session.cwd).toBe(cwd);
+    expect(second.body.data.session.cwd).toBe(slashPathOf(cwd));
   });
 
   it('applies agent_config.permission_mode via profile idempotently', async () => {
@@ -4065,6 +4097,113 @@ function readZipEntries(archive: Buffer): Map<string, Buffer> {
 
   return entries;
 }
+
+describe('server-v2 request clientKind tagging', () => {
+  const tempDirs: string[] = [];
+  const servers: RunningServer[] = [];
+
+  afterEach(async () => {
+    await Promise.all(servers.splice(0).map((s) => s.close()));
+    await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+  });
+
+  async function startTaggedServer(clientKind: 'cli' | 'desktop') {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-kap-client-kind-home-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-kap-client-kind-work-'));
+    tempDirs.push(homeDir, workDir);
+    const server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir,
+      clientKind,
+      logLevel: 'silent',
+    });
+    servers.push(server);
+    const post = async <T>(path: string, body: unknown, rc = false): Promise<T> => {
+      const res = await fetch(`http://127.0.0.1:${server.port}${path}`, {
+        method: 'POST',
+        headers: authHeaders(server, {
+          'content-type': 'application/json',
+          ...(rc ? { [REMOTE_CONTROL_ACCESS_HEADER]: 'rc' } : {}),
+        }),
+        body: JSON.stringify(body),
+      } as never);
+      const envelope = (await res.json()) as Envelope<T>;
+      expect(envelope.code).toBe(0);
+      return envelope.data;
+    };
+    return { server, workDir, post };
+  }
+
+  it('tags CLI-hosted sessions, forks, and projects as cli/web or cli/rc', async () => {
+    const { server, workDir, post } = await startTaggedServer('cli');
+    const managed = await post<{ id: string }>('/api/v1/workspaces', { root: workDir }, true);
+    expect(await server.core.accessor.get(IProjectService).get(managed.id)).toMatchObject({
+      clientKind: 'cli/rc',
+      visibility: ['desktop', 'cli'],
+    });
+
+    const webSession = await post<{ id: string; workspace_id: string }>('/api/v1/sessions', { cwd: workDir });
+    expect(await server.core.accessor.get(ISessionIndex).get(webSession.id)).toMatchObject({
+      clientKind: 'cli/web',
+      visibility: ['desktop', 'cli'],
+    });
+
+    const rcDir = await mkdtemp(join(tmpdir(), 'kimi-kap-client-kind-rc-'));
+    tempDirs.push(rcDir);
+    const rcSession = await post<{ id: string; workspace_id: string }>(
+      '/api/v1/sessions',
+      { cwd: rcDir },
+      true,
+    );
+    expect(await server.core.accessor.get(ISessionIndex).get(rcSession.id)).toMatchObject({
+      clientKind: 'cli/rc',
+      visibility: ['desktop', 'cli'],
+    });
+    expect(await server.core.accessor.get(IProjectService).get(rcSession.workspace_id)).toMatchObject({
+      clientKind: 'cli/rc',
+      visibility: ['desktop', 'cli'],
+    });
+
+    const forked = await post<{ id: string }>(`/api/v1/sessions/${webSession.id}:fork`, {}, true);
+    expect(await server.core.accessor.get(ISessionIndex).get(forked.id)).toMatchObject({
+      clientKind: 'cli/rc',
+      visibility: ['desktop', 'cli'],
+    });
+
+    const res = await fetch(`http://127.0.0.1:${server.port}/api/v1/sessions`, {
+      method: 'POST',
+      headers: authHeaders(server, {
+        'content-type': 'application/json',
+        'x-kimi-caller-client-kind': 'desktop',
+        [REMOTE_CONTROL_ACCESS_HEADER]: 'rc',
+      }),
+      body: JSON.stringify({ cwd: workDir }),
+    } as never);
+    const envelope = (await res.json()) as Envelope<{ id: string }>;
+    expect(envelope.code).toBe(0);
+    expect(await server.core.accessor.get(ISessionIndex).get(envelope.data.id)).toMatchObject({
+      clientKind: 'desktop/rc',
+      visibility: ['desktop', 'cli'],
+    });
+  });
+
+  it('tags desktop-hosted sessions and forks as desktop or desktop/rc', async () => {
+    const { server, workDir, post } = await startTaggedServer('desktop');
+    const local = await post<{ id: string }>('/api/v1/sessions', { cwd: workDir });
+    expect(await server.core.accessor.get(ISessionIndex).get(local.id)).toMatchObject({
+      clientKind: 'desktop',
+      visibility: ['desktop', 'cli'],
+    });
+
+    const rc = await post<{ id: string }>(`/api/v1/sessions/${local.id}:fork`, {}, true);
+    expect(await server.core.accessor.get(ISessionIndex).get(rc.id)).toMatchObject({
+      clientKind: 'desktop/rc',
+      visibility: ['desktop', 'cli'],
+    });
+  });
+});
 
 describe('server-v2 /api/v1/sessions status context window', () => {
   let server: RunningServer | undefined;
@@ -4691,6 +4830,106 @@ kapTest('loads a persisted subagent only when the Agent tool resumes it after a 
   expect(agents.handleOf(childId)).toBeDefined();
 });
 
+kapTest('streams live conversation deltas from core loop events across backoff and recovery retries with REST and replay parity', { timeout: 30_000 }, async ({ kap, model }) => {
+  model.script(
+    streamError(
+      reply(
+        think(['planning ', 'the call']),
+        bash({ command: "printf 'partial'", description: 'partial tool' }, { id: 'call_partial_retry', argumentChunks: 3 }),
+      ),
+      { status: 429, message: 'rate limited', retryAfterMs: 1 },
+    ),
+    say('recovered after backoff'),
+    httpError(400, { message: 'text content blocks must be non-empty' }),
+    say('recovered after structure recovery'),
+  );
+  const { id } = await kap.createSession();
+  const socket = await kap.connect();
+  await socket.subscribe(id);
+  const live = await ensureMainAgent((await resumeSessionById(kap.server.core.accessor, id))!);
+  const retryReasons: string[] = [];
+  const subscription = live.accessor.get(IEventBus).subscribe(CoreLoopEvent, (envelope) => {
+    if (envelope.event.type === 'llm.retry') retryReasons.push(envelope.event.reason);
+  });
+
+  await kap.prompt(id, 'trigger backoff');
+  expect((await kap.waitIdle(id)).last_turn_outcome).toBe('completed');
+  await kap.prompt(id, 'trigger recovery');
+  expect((await kap.waitIdle(id)).last_turn_outcome).toBe('completed');
+  subscription.dispose();
+
+  expect(retryReasons).toEqual(['backoff', 'recovery']);
+
+  const streamFrames = socket.frames.filter((frame) =>
+    frame['session_id'] === id && (frame.type.startsWith('turn.') || frame.type.startsWith('item.')),
+  );
+  const reasoningFrame = streamFrames.find((frame) => frame.type === 'item.started' && (frame['item'] as KapItem).type === 'reasoning');
+  if (reasoningFrame === undefined) throw new Error('expected a streamed reasoning item before the retry');
+  const reasoningId = (reasoningFrame['item'] as KapItem).item_id;
+  const normalizeItemId = (value: unknown): string => value === reasoningId ? '<partial-reasoning>' : String(value);
+  const summarize = (frames: readonly KapFrame[]): unknown[] =>
+    frames.map((frame) => {
+      if (frame.type === 'item.started' || frame.type === 'item.ended') {
+        const item = frame['item'] as KapItem;
+        if (item.type === 'reasoning' && item.item_id === reasoningId) return `${frame.type}:<partial-reasoning>`;
+        if (item.type === 'assistant_message') return `${frame.type}:assistant_message:${String(item['text'])}`;
+        if (item.type === 'tool_call') return `${frame.type}:${item.item_id}`;
+        return `${frame.type}:${item.type}`;
+      }
+      if (frame.type === 'item.removed') return `item.removed:${normalizeItemId(frame['item_id'])}`;
+      if (frame.type === 'item.delta') return `item.delta:${normalizeItemId(frame['item_id'])}:${String(frame['field'])}`;
+      if (frame.type === 'turn.updated') {
+        const step = frame['step'] as { outcome?: string } | undefined;
+        const retry = frame['retry'] as { attempt?: number } | undefined;
+        return { type: 'turn.updated', step: step?.outcome, retry: retry?.attempt };
+      }
+      return frame.type;
+    });
+
+  const secondTurnIndex = streamFrames.findIndex((frame) =>
+    frame.type === 'turn.started' && (frame['turn'] as { ordinal?: number }).ordinal === 1,
+  );
+  expect(summarize(streamFrames.slice(0, secondTurnIndex))).toEqual([
+    'turn.started',
+    'item.ended:user_message',
+    'item.started:<partial-reasoning>',
+    'item.delta:<partial-reasoning>:text',
+    'item.started:call_partial_retry',
+    'item.delta:call_partial_retry:input_text',
+    'item.delta:call_partial_retry:input_text',
+    'item.delta:call_partial_retry:input_text',
+    'item.removed:<partial-reasoning>',
+    'item.removed:call_partial_retry',
+    { type: 'turn.updated', step: undefined, retry: 1 },
+    { type: 'turn.updated', step: undefined, retry: undefined },
+    'item.started:assistant_message:recovered after backoff',
+    'item.ended:assistant_message:recovered after backoff',
+    { type: 'turn.updated', step: 'completed', retry: undefined },
+    'turn.ended',
+  ]);
+  expect(summarize(streamFrames.slice(secondTurnIndex))).toEqual([
+    'turn.started',
+    'item.ended:user_message',
+    'item.started:assistant_message:recovered after structure recovery',
+    'item.ended:assistant_message:recovered after structure recovery',
+    { type: 'turn.updated', step: 'completed', retry: undefined },
+    'turn.ended',
+  ]);
+
+  const restTurns = await kap.turns(id);
+  expect(socket.turns(id)).toEqual(restTurns);
+  const turnsPath = `/api/v1/sessions/${id}/agents/main/turns`;
+  const newest = await kap.rest.get<ConversationTurnsPage>(turnsPath, { page_size: 1 });
+  expect(newest.has_more).toBe(true);
+  expect(newest.turns.map((turn) => turn.ordinal)).toEqual([1]);
+  const older = await kap.rest.get<ConversationTurnsPage>(turnsPath, { page_size: 1, before_ordinal: newest.turns[0]!.ordinal });
+  expect(older.has_more).toBe(false);
+  expect([...older.turns, ...newest.turns]).toEqual(restTurns);
+
+  await kap.restart();
+  expect(await kap.turns(id)).toEqual(restTurns);
+});
+
 kapTest('reports the project root and where the agent works on every view of a session', { timeout: 30_000 }, async ({ kap }) => {
   const root = kap.home.workspace;
   const packageDir = join(root, 'packages', 'app');
@@ -4701,7 +4940,7 @@ kapTest('reports the project root and where the agent works on every view of a s
     environment_id: 'local',
     environment_cwd: packageDir,
   });
-  const location = { workspace_root: root, cwd: packageDir, environment_id: 'local', environment_cwd: packageDir };
+  const location = { workspace_root: slashPathOf(root), cwd: slashPathOf(packageDir), environment_id: 'local', environment_cwd: slashPathOf(packageDir) };
 
   expect(created).toMatchObject(location);
   expect(await kap.rest.get<SessionWire>(`/api/v1/sessions/${created.id}`)).toMatchObject(location);
@@ -4711,7 +4950,7 @@ kapTest('reports the project root and where the agent works on every view of a s
   const profile = await kap.rest.post<{ session: SessionWire }>(`/api/v1/sessions/${created.id}/profile`, { title: 'renamed' });
   expect(profile.session).toMatchObject(location);
   const forked = await kap.rest.post<SessionWire>(`/api/v1/sessions/${created.id}:fork`, {});
-  expect(forked).toMatchObject({ workspace_root: root, environment_id: 'local', environment_cwd: packageDir });
+  expect(forked).toMatchObject({ workspace_root: slashPathOf(root), environment_id: 'local', environment_cwd: slashPathOf(packageDir) });
   await kap.rest.post(`/api/v1/sessions/${created.id}:archive`, {});
   expect(await kap.rest.post<SessionWire>(`/api/v1/sessions/${created.id}:restore`, {})).toMatchObject(location);
   expect(await kap.rest.post<SessionWire>(`/api/v1/sessions/${created.id}:reload`, {})).toMatchObject(location);
@@ -4939,9 +5178,9 @@ kapTest.for(vanishingDirectories)('opens, renames, restores and forks a session 
   expect(await kap.rest.get(`${path}/environment`)).toMatchObject({ environment_id: 'local' });
   await expect(kap.rest.post(`${path}/fs:list`, { path: '.' })).rejects.toMatchObject({ code: 40409 });
   await kap.rest.post(`${path}/profile`, { title: 'Renamed' });
-  expect(await kap.session(sessionId)).toMatchObject({ title: 'Renamed', cwd: dir });
+  expect(await kap.session(sessionId)).toMatchObject({ title: 'Renamed', cwd: slashPathOf(dir) });
   const fork = await kap.fork(sessionId);
-  expect(fork.cwd).toBe(dir);
+  expect(fork.cwd).toBe(slashPathOf(dir));
   expect(await kap.turns(fork.id)).toHaveLength(1);
   await kap.rest.post(`${path}:archive`, {});
   expect(await kap.rest.post(`${path}:restore`, {})).toMatchObject({ id: sessionId, archived: false });

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mkdirSync, promises as fsp, realpathSync } from 'node:fs';
@@ -40,6 +41,7 @@ import {
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IProjectTrustStore, ProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
+import type { ClientKind } from '#/app/clientKind/clientKind';
 import { stubBootstrap } from '../bootstrap/stubs';
 import { stubConfigService } from '../config/stubs';
 import { stubHostEnvironment } from '../../stubs';
@@ -56,6 +58,8 @@ interface SessionIndexLine {
   readonly sessionDir: string;
   readonly workDir: string;
   readonly projectRoot?: string;
+  readonly clientKind?: ClientKind;
+  readonly visibility?: readonly ClientKind[];
 }
 
 class WriteFailingStorage extends FileStorageService {
@@ -131,6 +135,7 @@ describe('WorkspaceService (file-backed)', () => {
     hostFs: IHostFileSystem = new HostFileSystem(),
     storage?: IFileSystemStorageService,
     hostHome: string = osHome,
+    surface?: ClientKind,
   ): IProjectService {
     const fileStorage = storage ?? new FileStorageService(homeDir);
     appendLogs = new AppendLogStore(fileStorage, noopLog);
@@ -139,7 +144,7 @@ describe('WorkspaceService (file-backed)', () => {
       stubPair(IAtomicDocumentStore, new JsonAtomicDocumentStore(fileStorage)),
       stubPair(IAppendLogStore, appendLogs),
       stubPair(ILogService, noopLog),
-      stubPair(IBootstrapService, stubBootstrap(homeDir)),
+      stubPair(IBootstrapService, stubBootstrap(homeDir, {}, surface === undefined ? {} : { clientKind: surface })),
       stubPair(IHostFileSystem, hostFs),
       stubPair(
         IProjectLocalConfigService,
@@ -252,7 +257,7 @@ describe('WorkspaceService (file-backed)', () => {
     expect(published[2]?.payload).toMatchObject({ workspace: { id: created.id, name: 'renamed' } });
     expect(published[3]?.payload).toEqual({
       workspaceId: created.id,
-      root: homeDir,
+      root: slashPathOf(homeDir),
       workspace: { ...created, name: 'renamed', lastOpenedAt: expect.any(Number) },
     });
   });
@@ -288,7 +293,7 @@ describe('WorkspaceService (file-backed)', () => {
       [encodeWorkDirKey(workA), encodeWorkDirKey(workB)].toSorted(),
     );
     const a = list.find((w) => w.id === encodeWorkDirKey(workA));
-    expect(a?.root).toBe(workA);
+    expect(a?.root).toBe(slashPathOf(workA));
     expect(a?.name).toBe('proj-a');
 
     expect((await restart().list()).map((w) => w.id).toSorted()).toEqual(
@@ -487,7 +492,7 @@ describe('WorkspaceService (file-backed)', () => {
   it('registers a missing directory best-effort on resolveImplicit', async () => {
     const missing = join(homeDir, 'never-created');
     const ws = await build().resolveImplicit(missing);
-    expect(ws.root).toBe(missing);
+    expect(ws.root).toBe(slashPathOf(missing));
     expect((await build().list()).map((w) => w.id)).toEqual([ws.id]);
   });
 
@@ -506,7 +511,7 @@ describe('WorkspaceService (file-backed)', () => {
     const link = join(homeDir, 'link-root');
     await fsp.symlink(real, link, 'dir');
     const ws = await build().resolveImplicit(link);
-    expect(ws.root).toBe(link);
+    expect(ws.root).toBe(slashPathOf(link));
     expect(ws.id).toBe(encodeWorkDirKey(link));
   });
 
@@ -515,7 +520,7 @@ describe('WorkspaceService (file-backed)', () => {
     await fsp.writeFile(file, 'hi', 'utf8');
     const child = join(file, 'child');
     const ws = await build().resolveImplicit(child);
-    expect(ws.root).toBe(child);
+    expect(ws.root).toBe(slashPathOf(child));
   });
 
   it('collapses duplicate registered entries for the same root, preferring the canonical id', async () => {
@@ -534,7 +539,7 @@ describe('WorkspaceService (file-backed)', () => {
     });
 
     const list = await build().list();
-    const matches = list.filter((w) => w.root === root);
+    const matches = list.filter((w) => w.root === slashPathOf(root));
     expect(matches).toHaveLength(1);
     expect(matches[0]?.id).toBe(canonicalId);
   });
@@ -548,14 +553,14 @@ describe('WorkspaceService (file-backed)', () => {
 
     expect(cased.id).toBe(first.id);
     expect(slashed.id).toBe(first.id);
-    expect(cased.root).toBe('C:\\Users\\Foo\\Proj');
+    expect(cased.root).toBe('C:/Users/Foo/Proj');
     expect(cased.name).toBe(first.name);
     expect(cased.lastOpenedAt).toBeGreaterThanOrEqual(first.lastOpenedAt);
     expect(await registry.list()).toHaveLength(1);
 
     const reloaded = await restart().list();
     expect(reloaded).toHaveLength(1);
-    expect(reloaded[0]?.root).toBe('C:\\Users\\Foo\\Proj');
+    expect(reloaded[0]?.root).toBe('C:/Users/Foo/Proj');
   });
 
   it('merges legacy entries whose roots differ only by casing, preferring the canonical id', async () => {
@@ -577,7 +582,7 @@ describe('WorkspaceService (file-backed)', () => {
     const list = await build().list();
     expect(list).toHaveLength(1);
     expect(list[0]?.id).toBe(canonicalId);
-    expect(list[0]?.root).toBe(lowerRoot);
+    expect(list[0]?.root).toBe('c:/users/foo/proj');
   });
 
   it('rebuild folds session-index workDir variants into one workspace', async () => {
@@ -623,6 +628,15 @@ describe('WorkspaceService (file-backed)', () => {
     expect((await restart().list()).map((w) => w.id).toSorted()).toEqual(
       [implicit.id, created.id].toSorted(),
     );
+  });
+
+  it('create stores the root in normalized form whatever the request spelling', async () => {
+    const registry = build();
+
+    const created = await registry.create({ root: `${homeDir}/`, name: 'proj' });
+
+    expect(created.root).toBe(slashPathOf(homeDir));
+    expect((await restart().list()).find((w) => w.id === created.id)?.root).toBe(slashPathOf(homeDir));
   });
 
   it('create dedupes retries by idempotency key across restarts', async () => {
@@ -878,7 +892,7 @@ describe('WorkspaceService (file-backed)', () => {
     storage.failingKey = 'projects.json';
     await expect(registry.setPrimary(project.id, promoted)).rejects.toThrow('injected write failure');
 
-    expect((await readRegistry()).workspaces[project.id]?.root).toBe(original);
+    expect((await readRegistry()).workspaces[project.id]?.root).toBe(slashPathOf(original));
     expect(await trustStoreFor(new FileStorageService(homeDir)).forRoot(promoted).get()).toBe(false);
   });
 
@@ -914,7 +928,7 @@ describe('WorkspaceService (file-backed)', () => {
       code: ErrorCodes.WORKSPACE_PRIMARY_IMMUTABLE,
     });
     expect(await fsp.readFile(join(homeDir, 'projects.json'), 'utf8')).toBe(before);
-    expect(await registry.update(implicit.id, { name: 'renamed' })).toMatchObject({ name: 'renamed', root: homeDir });
+    expect(await registry.update(implicit.id, { name: 'renamed' })).toMatchObject({ name: 'renamed', root: slashPathOf(homeDir) });
   });
 
   it('setPrimary rejects a path outside the dir set, a missing path, or an unknown id', async () => {
@@ -1334,7 +1348,7 @@ describe('implicit project resolution', () => {
     expect(await fsp.readFile(join(homeDir, 'projects.json'), 'utf8')).toBe(before);
 
     const resolved = await registry.resolveImplicit(worktree);
-    expect(resolved).toMatchObject({ id: encodeWorkDirKey(worktree), root: worktree });
+    expect(resolved).toMatchObject({ id: encodeWorkDirKey(worktree), root: slashPathOf(worktree) });
   });
 
   it('counts a session in a Windows casing alias bucket as the own project holding sessions', async () => {
@@ -1360,7 +1374,7 @@ describe('implicit project resolution', () => {
 
     const resolved = await build().resolveImplicit(original);
 
-    expect(resolved).toMatchObject({ id, root: moved });
+    expect(resolved).toMatchObject({ id, root: slashPathOf(moved) });
   });
 
   it('keeps worktrees and subdirectories out of a project whose primary an older version moved out of their repository', async () => {
@@ -1372,10 +1386,10 @@ describe('implicit project resolution', () => {
     const registry = build();
 
     for (const dir of [worktree, subdir]) {
-      expect(await registry.resolveImplicit(dir)).toMatchObject({ id: encodeWorkDirKey(dir), root: dir });
+      expect(await registry.resolveImplicit(dir)).toMatchObject({ id: encodeWorkDirKey(dir), root: slashPathOf(dir) });
     }
-    expect(await registry.resolveImplicit(main)).toMatchObject(moved);
-    expect(await registry.resolveImplicit(lab.dir('other', 'src'))).toMatchObject(moved);
+    expect(await registry.resolveImplicit(main)).toMatchObject({ ...moved, root: slashPathOf(moved.root) });
+    expect(await registry.resolveImplicit(lab.dir('other', 'src'))).toMatchObject({ ...moved, root: slashPathOf(moved.root) });
   });
 
   it('sends a deleted worktree project to the main checkout and revives it for its old sessions', async () => {
@@ -1392,7 +1406,7 @@ describe('implicit project resolution', () => {
     expect((await registry.resolveImplicit(worktree)).id).toBe(encodeWorkDirKey(main));
 
     const revived = await registry.reviveImplicit(worktreeId, worktree);
-    expect(revived).toMatchObject({ id: worktreeId, root: worktree, kind: 'implicit' });
+    expect(revived).toMatchObject({ id: worktreeId, root: slashPathOf(worktree), kind: 'implicit' });
     expect((await readRegistry()).deleted_workspace_ids).toEqual([]);
   });
 
@@ -1431,9 +1445,9 @@ describe('implicit project resolution', () => {
     await registry.delete(id);
     await fsp.rm(main, { recursive: true });
 
-    expect(await registry.reviveImplicit(id, subdir)).toMatchObject({ id, root: main, kind: 'implicit' });
+    expect(await registry.reviveImplicit(id, subdir)).toMatchObject({ id, root: slashPathOf(main), kind: 'implicit' });
     expect((await readRegistry()).deleted_workspace_ids).toEqual([]);
-    expect(await registry.reviveImplicit(windowsId, 'C:\\code\\app\\src')).toMatchObject({ id: windowsId, root: 'C:\\code\\app' });
+    expect(await registry.reviveImplicit(windowsId, 'C:\\code\\app\\src')).toMatchObject({ id: windowsId, root: 'C:/code/app' });
   });
 
   it('never registers a worktree project from grouped session-index lines on restart', async () => {
@@ -1467,8 +1481,8 @@ describe('implicit project resolution', () => {
     expect(rebuilt.map((ws) => [ws.id, ws.root]).toSorted()).toEqual(
       [
         [mainId, real(main)],
-        [literalId, other.main],
-        [legacyWorktreeId, other.worktree],
+        [literalId, slashPathOf(other.main)],
+        [legacyWorktreeId, slashPathOf(other.worktree)],
         [encodeWorkDirKey('/gone/app'), '/gone/app'],
       ].toSorted(),
     );
@@ -1501,7 +1515,7 @@ describe('implicit project resolution', () => {
 
     const resolved = await build(new HostFileSystem(), undefined, home).resolveImplicit(notes);
 
-    expect(resolved).toMatchObject({ id: encodeWorkDirKey(notes), root: notes });
+    expect(resolved).toMatchObject({ id: encodeWorkDirKey(notes), root: slashPathOf(notes) });
   });
 
   it('keeps a directory under an empty .git directory on its own project', async () => {
@@ -1510,7 +1524,7 @@ describe('implicit project resolution', () => {
 
     const resolved = await build().resolveImplicit(subdir);
 
-    expect(resolved).toMatchObject({ id: encodeWorkDirKey(subdir), root: subdir });
+    expect(resolved).toMatchObject({ id: encodeWorkDirKey(subdir), root: slashPathOf(subdir) });
     expect(tracked).toEqual([{ event: 'project_locate_degraded', properties: { reason: 'unreadable-dotgit' } }]);
   });
 
@@ -1519,9 +1533,9 @@ describe('implicit project resolution', () => {
     const evil = forgedPointer(lab.dir('evil'), `${main}/.git/worktrees/app-fix`);
     const registry = build();
 
-    expect((await registry.resolveImplicit(evil)).root).toBe(evil);
-    expect((await registry.peekImplicit(evil)).root).toBe(evil);
-    expect((await registry.resolveImplicit(evil)).root).toBe(evil);
+    expect((await registry.resolveImplicit(evil)).root).toBe(slashPathOf(evil));
+    expect((await registry.peekImplicit(evil)).root).toBe(slashPathOf(evil));
+    expect((await registry.resolveImplicit(evil)).root).toBe(slashPathOf(evil));
 
     expect(tracked).toEqual([{ event: 'project_locate_degraded', properties: { reason: 'backpointer-mismatch' } }]);
     expect(warnings).toEqual([
@@ -1563,10 +1577,227 @@ describe('implicit project resolution', () => {
     const { main, worktree } = repository();
     const registry = build(new HostFileSystem(), undefined, home);
 
-    expect((await registry.resolveImplicit(notes)).root).toBe(notes);
+    expect((await registry.resolveImplicit(notes)).root).toBe(slashPathOf(notes));
     expect(await registry.acceptsWorkDir({ root: home }, notes)).toBe(false);
     expect((await registry.resolveImplicit(worktree)).root).toBe(real(main));
     expect(await registry.acceptsWorkDir({ root: real(main) }, worktree)).toBe(true);
+  });
+
+  it('writes and persists clientKind and visibility for newly created projects by client kind', async () => {
+    const cliDir = join(homeDir, 'cli-proj');
+    const cliImplicitDir = join(homeDir, 'cli-implicit');
+    const desktopDir = join(homeDir, 'desktop-proj');
+    const unknownDir = join(homeDir, 'unknown-proj');
+    for (const dir of [cliDir, cliImplicitDir, desktopDir, unknownDir]) mkdirSync(dir);
+
+    const cli = build(new HostFileSystem(), undefined, osHome, 'cli');
+    const managed = await cli.create({ root: cliDir });
+    const implicit = await cli.resolveImplicit(cliImplicitDir);
+    expect(managed).toMatchObject({ kind: 'managed', clientKind: 'cli', visibility: ['cli'] });
+    expect(implicit).toMatchObject({ kind: 'implicit', clientKind: 'cli', visibility: ['cli'] });
+
+    currentHost?.dispose();
+    const desktopService = build(new HostFileSystem(), undefined, osHome, 'desktop');
+    const desktopProject = await desktopService.create({ root: desktopDir });
+    expect(desktopProject.clientKind).toBe('desktop');
+    expect(desktopProject.visibility).toEqual(['desktop', 'cli']);
+
+    currentHost?.dispose();
+    const unknownService = build();
+    const unknownProject = await unknownService.create({ root: unknownDir });
+    expect(unknownProject.clientKind).toBeUndefined();
+    expect(unknownProject.visibility).toBeUndefined();
+
+    const onDisk = JSON.parse(await fsp.readFile(join(homeDir, 'projects.json'), 'utf8')) as PersistedProjectsFile;
+    expect(onDisk.schema_version).toBe(2);
+    expect(onDisk.projects[managed.id]).toMatchObject({ client_kind: 'cli', visibility: ['cli'] });
+    expect(onDisk.projects[implicit.id]).toMatchObject({ client_kind: 'cli', visibility: ['cli'] });
+    expect(onDisk.projects[desktopProject.id]).toMatchObject({
+      client_kind: 'desktop',
+      visibility: ['desktop', 'cli'],
+    });
+    expect(onDisk.projects[unknownProject.id]).not.toHaveProperty('client_kind');
+    expect(onDisk.projects[unknownProject.id]).not.toHaveProperty('visibility');
+  });
+
+  it('does not overwrite or narrow clientKind and visibility when resolveImplicit reuses an existing project', async () => {
+    const legacyDir = join(homeDir, 'legacy');
+    const cliDir = join(homeDir, 'cli-reuse');
+    mkdirSync(legacyDir);
+    mkdirSync(cliDir);
+
+    const legacyService = build();
+    const legacy = await legacyService.resolveImplicit(legacyDir);
+
+    currentHost?.dispose();
+    const cliService = build(new HostFileSystem(), undefined, osHome, 'cli');
+    const reusedLegacy = await cliService.resolveImplicit(legacyDir);
+    expect(reusedLegacy.clientKind).toBeUndefined();
+    expect(reusedLegacy.visibility).toBeUndefined();
+    const cliProject = await cliService.resolveImplicit(cliDir);
+
+    currentHost?.dispose();
+    const desktopService = build(new HostFileSystem(), undefined, osHome, 'desktop');
+    const reusedCli = await desktopService.resolveImplicit(cliDir);
+    expect(reusedCli).toMatchObject({ clientKind: 'cli', visibility: ['cli'] });
+    expect(legacy.id).toBe(reusedLegacy.id);
+    expect(cliProject.id).toBe(reusedCli.id);
+  });
+
+  it('preserves clientKind and visibility from session_index.jsonl when rebuilding, merging, and reviving implicit projects', async () => {
+    const taggedDir = join(homeDir, 'tagged');
+    const legacyDir = join(homeDir, 'legacy-index');
+    const taggedId = encodeWorkDirKey(taggedDir);
+    const legacyId = encodeWorkDirKey(legacyDir);
+    await seedSessionIndex([
+      {
+        sessionId: 's1',
+        sessionDir: join(homeDir, 'sessions', taggedId, 's1'),
+        workDir: taggedDir,
+        clientKind: 'vscode',
+        visibility: ['cli', 'vscode', 'acp'],
+      },
+      {
+        sessionId: 's2',
+        sessionDir: join(homeDir, 'sessions', legacyId, 's2'),
+        workDir: legacyDir,
+      },
+    ]);
+
+    const service = build();
+    const list = await service.list();
+    expect(list.find((ws) => ws.id === taggedId)).toMatchObject({
+      clientKind: 'vscode',
+      visibility: ['cli', 'vscode', 'acp'],
+    });
+    const legacy = list.find((ws) => ws.id === legacyId);
+    expect(legacy?.clientKind).toBeUndefined();
+    expect(legacy?.visibility).toBeUndefined();
+
+    await service.delete(taggedId);
+    const revived = await service.reviveImplicit(taggedId, taggedDir);
+    expect(revived).toMatchObject({ clientKind: 'vscode', visibility: ['cli', 'vscode', 'acp'] });
+  });
+
+  it('addVisibleClients only adds client kinds and leaves unrestricted projects untouched', async () => {
+    const cliDir = join(homeDir, 'cli-widen');
+    const openDir = join(homeDir, 'open-widen');
+    mkdirSync(cliDir);
+    mkdirSync(openDir);
+
+    const initial = build();
+    const openProject = await initial.resolveImplicit(openDir);
+    currentHost?.dispose();
+
+    const cli = build(new HostFileSystem(), undefined, osHome, 'cli');
+    const cliProject = await cli.resolveImplicit(cliDir);
+
+    const updated = await cli.addVisibleClients(cliProject.id, ['desktop']);
+    expect(updated?.visibility).toEqual(['cli', 'desktop']);
+
+    published = [];
+    await cli.addVisibleClients(cliProject.id, ['desktop', 'cli']);
+    expect(published).toEqual([]);
+
+    currentHost?.dispose();
+    const unrestricted = build();
+    await unrestricted.addVisibleClients(openProject.id, ['desktop']);
+    expect((await unrestricted.get(openProject.id))?.visibility).toBeUndefined();
+    expect(published).toEqual([]);
+
+    const persisted = await restart().get(cliProject.id);
+    expect(persisted?.visibility).toEqual(['cli', 'desktop']);
+  });
+
+  it('unions visibility across all session_index.jsonl entries in a bucket and keeps unrestricted entries dominant', async () => {
+    const unionDir = join(homeDir, 'union-bucket');
+    const mixedDir = join(homeDir, 'mixed-bucket');
+    const unionId = encodeWorkDirKey(unionDir);
+    const mixedId = encodeWorkDirKey(mixedDir);
+    const unionLines = [
+      {
+        sessionId: 's-cli',
+        sessionDir: join(homeDir, 'sessions', unionId, 's-cli'),
+        workDir: unionDir,
+        clientKind: 'cli' as const,
+        visibility: ['cli' as const],
+      },
+      {
+        sessionId: 's-desk',
+        sessionDir: join(homeDir, 'sessions', unionId, 's-desk'),
+        workDir: unionDir,
+        clientKind: 'desktop' as const,
+        visibility: ['desktop' as const, 'cli' as const],
+      },
+    ];
+    await seedSessionIndex([
+      ...unionLines,
+      {
+        sessionId: 's-legacy',
+        sessionDir: join(homeDir, 'sessions', mixedId, 's-legacy'),
+        workDir: mixedDir,
+      },
+      {
+        sessionId: 's-cli-mixed',
+        sessionDir: join(homeDir, 'sessions', mixedId, 's-cli-mixed'),
+        workDir: mixedDir,
+        clientKind: 'cli',
+        visibility: ['cli'],
+      },
+    ]);
+
+    const service = build();
+    const list = await service.list();
+    expect(list.find((ws) => ws.id === unionId)).toMatchObject({
+      clientKind: 'cli',
+      visibility: ['cli', 'desktop'],
+    });
+    expect(list.find((ws) => ws.id === mixedId)?.visibility).toBeUndefined();
+
+    await service.delete(unionId);
+    expect((await service.reviveImplicit(unionId, unionDir)).visibility).toEqual(['cli', 'desktop']);
+    await service.delete(mixedId);
+    expect((await service.reviveImplicit(mixedId, mixedDir)).visibility).toBeUndefined();
+
+    currentHost?.dispose();
+    await seedSessionIndex(unionLines.toReversed());
+    await fsp.rm(join(homeDir, 'projects.json'), { force: true });
+    const reversed = (await restart().list()).find((ws) => ws.id === unionId);
+    expect(new Set(reversed?.visibility)).toEqual(new Set(['cli', 'desktop']));
+  });
+
+  it('widens a restricted project to unrestricted when an unrestricted session joins it', async () => {
+    const dir = join(homeDir, 'sdk-unrestricted');
+    mkdirSync(dir);
+    const cli = build(new HostFileSystem(), undefined, osHome, 'cli');
+    const project = await cli.resolveImplicit(dir);
+    expect(project.visibility).toEqual(['cli']);
+
+    published = [];
+    const updated = await cli.addVisibleClients(project.id, undefined);
+    expect(updated?.clientKind).toBe('cli');
+    expect(updated?.visibility).toBeUndefined();
+    expect(published).toHaveLength(1);
+
+    const onDisk = JSON.parse(await fsp.readFile(join(homeDir, 'projects.json'), 'utf8')) as PersistedProjectsFile;
+    expect(onDisk.projects[project.id]).toMatchObject({ client_kind: 'cli' });
+    expect(onDisk.projects[project.id]).not.toHaveProperty('visibility');
+  });
+
+  it('uses an explicit request clientKind over the host clientKind when creating projects', async () => {
+    const webDir = join(homeDir, 'cli-web-implicit');
+    const rcDir = join(homeDir, 'desktop-rc-managed');
+    mkdirSync(webDir);
+    mkdirSync(rcDir);
+
+    const cliHost = build(new HostFileSystem(), undefined, osHome, 'cli');
+    const implicit = await cliHost.resolveImplicit(webDir, 'cli/web');
+    expect(implicit).toMatchObject({ clientKind: 'cli/web', visibility: ['desktop', 'cli'] });
+
+    currentHost?.dispose();
+    const desktopHost = build(new HostFileSystem(), undefined, osHome, 'desktop');
+    const managed = await desktopHost.create({ root: rcDir, clientKind: 'desktop/rc' });
+    expect(managed).toMatchObject({ clientKind: 'desktop/rc', visibility: ['desktop', 'cli'] });
   });
 });
 
@@ -1723,7 +1954,7 @@ describe('projects.json migration and patch', () => {
 
     expect((await build().list()).map((workspace) => workspace.id)).toEqual([id]);
     const migrated = await readProjects();
-    expect(migrated.projects[id]?.root).toBe(workDir);
+    expect(migrated.projects[id]?.root).toBe(slashPathOf(workDir));
     expect(migrated.deleted_project_ids).toEqual([]);
   });
 
@@ -2009,6 +2240,37 @@ describe('projects.json migration and patch', () => {
         })),
       }));
       expect((await readProjects()).schema_version).toBe(2);
+    } finally {
+      persistence.dispose();
+    }
+  });
+
+  it('reads Windows roots and directories written with backslashes in forward-slash form and saves them that way', async () => {
+    const id = encodeWorkDirKey('C:\\Users\\me\\notes');
+    await writeProjects({
+      schema_version: 2,
+      projects: {
+        [id]: {
+          root: 'C:\\Users\\me\\notes',
+          name: 'notes',
+          kind: 'implicit',
+          additional_dirs: ['D:\\shared\\docs'],
+          created_at: '2026-01-01T00:00:00.000Z',
+          last_opened_at: '2026-01-01T00:00:00.000Z',
+        },
+      },
+      deleted_project_ids: [],
+    });
+    const persistence = createPersistence();
+    try {
+      expect((await persistence.load())?.workspaces.map(({ id: projectId, root, additionalDirs }) => ({ id: projectId, root, additionalDirs }))).toEqual([
+        { id, root: 'C:/Users/me/notes', additionalDirs: ['D:/shared/docs'] },
+      ]);
+      await persistence.update((catalog) => ({
+        ...catalog,
+        workspaces: catalog.workspaces.map((workspace) => ({ ...workspace, lastOpenedAt: workspace.lastOpenedAt + 1 })),
+      }));
+      expect((await readProjects()).projects[id]).toMatchObject({ root: 'C:/Users/me/notes', additional_dirs: ['D:/shared/docs'] });
     } finally {
       persistence.dispose();
     }

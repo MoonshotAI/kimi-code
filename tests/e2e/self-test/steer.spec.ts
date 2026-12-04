@@ -5,6 +5,7 @@ import { expect, selfTest } from '../support/scenario';
 const PROMPT = 'Draft the release notes.';
 const STEERED = 'Use the release profile.';
 const MARKER = "printf 'x\\n' > marker.txt";
+const LONG_ANSWER = Array.from({ length: 40 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
 const GATED = "printf 'rea%s\\n' dy; while [ ! -f gate.txt ]; do sleep 0.1; done; printf 'buil%s\\n' t";
 
 selfTest('steer', {
@@ -19,6 +20,25 @@ selfTest('steer', {
         const requests = model.requests('main');
         expect(requests.map((request) => request.state)).toEqual(['aborted', 'finished']);
         expect(requests[1]?.userTextsSinceReply.at(-1)).toBe(STEERED);
+        await product.expectReply('Drafting them with the release profile.');
+      },
+    },
+    'steers the same words again after a long answer pushed the first steer off the screen': {
+      run: async ({ product, model }) => {
+        model.script(
+          held('drafting', say(['Drafting the ', 'notes now.']), 1),
+          held('long', say([LONG_ANSWER, ' Still drafting.']), 1),
+          say('Drafting them with the release profile.'),
+        );
+        await product.send(PROMPT);
+        await model.hold('drafting').reached();
+        await product.steer(STEERED);
+        await model.hold('long').reached();
+        await product.steer(STEERED);
+        await product.waitIdle();
+        const requests = model.requests('main');
+        expect(requests.map((request) => request.state)).toEqual(['aborted', 'aborted', 'finished']);
+        expect(requests[2]?.userTextsSinceReply.at(-1)).toBe(STEERED);
         await product.expectReply('Drafting them with the release profile.');
       },
     },

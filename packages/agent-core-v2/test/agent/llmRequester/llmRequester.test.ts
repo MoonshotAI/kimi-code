@@ -11,6 +11,8 @@ import type { AgentLLMRequestSource } from '#/agent/usage/usage';
 import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
 import { errorFromLlmMessage } from '#/provider-catalog/errors';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { subscribeLegacyTurnEvents } from '#/agent/loop/legacyTurnEventProjector';
+import { IEventBus } from '#/app/event/eventBus';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import type { ILogger as Logger, LogPayload } from '#/_base/log/log';
 import {
@@ -92,11 +94,11 @@ describe('LLMRequester service migration coverage', () => {
     });
 
     afterEach(async () => {
-      vi.unstubAllEnvs();
       try {
         if (shouldVerifyResume) await ctx.expectResumeMatches();
       } finally {
         await ctx.dispose();
+        vi.unstubAllEnvs();
       }
     });
 
@@ -288,27 +290,28 @@ describe('LLMRequester service migration coverage', () => {
       const records: TelemetryRecord[] = [];
       const cacheReads = [10000, 5000, 10000, 5000, 1000, 5000] as const;
       let calls = 0;
+      const provider = createMockProvider(async () => {
+        const index = calls++;
+        return {
+          id: `response-${index + 1}`,
+          message: {
+            role: 'assistant',
+            content: [{ type: 'text', text: `response-${index + 1}` }],
+            toolCalls: [],
+          },
+          usage: {
+            inputOther: 100,
+            output: 50,
+            inputCacheRead: cacheReads[index]!,
+            inputCacheCreation: 0,
+          },
+          finishReason: 'completed',
+          rawFinishReason: 'stop',
+          requestId: `trace-${index + 1}`,
+        };
+      });
       ctx = createTestAgent(
-        llmGenerateServices(createMockProvider(async () => {
-          const index = calls++;
-          return {
-            id: `response-${index + 1}`,
-            message: {
-              role: 'assistant',
-              content: [{ type: 'text', text: `response-${index + 1}` }],
-              toolCalls: [],
-            },
-            usage: {
-              inputOther: 100,
-              output: 50,
-              inputCacheRead: cacheReads[index]!,
-              inputCacheCreation: 0,
-            },
-            finishReason: 'completed',
-            rawFinishReason: 'stop',
-            requestId: `trace-${index + 1}`,
-          };
-        })),
+        llmGenerateServices(provider),
         telemetryServices(recordingTelemetry(records)),
       );
 
@@ -333,8 +336,12 @@ describe('LLMRequester service migration coverage', () => {
           content: [{ type: 'text', text }],
           attributes: { origin: { kind: 'user' } },
         });
-        expect((await childLoop.promptHandle(id)!.completion).state).toBe('completed');
+        expect((await childLoop.waitPrompt(id, 'settled')).state).toBe('completed');
       };
+      provider.expectCacheBreak(
+        'the test harness keeps the wire records of every agent in one log, so the subagent restores the main conversation and sends it under its own system prompt',
+        { at: 'header' },
+      );
       await runChildTurn('child first turn');
       await runChildTurn('child second turn');
 
@@ -404,6 +411,15 @@ describe('LLMRequester service migration coverage', () => {
     });
 
     it('preserves indexed tool-call deltas through AgentLoopService protocol events', async () => {
+      const deltas: Array<Record<string, unknown>> = [];
+      subscribeLegacyTurnEvents(ctx.get(IEventBus), {
+        agentId: 'main',
+        onEvent: (event) => {
+          if (event.type !== 'tool.call.delta') return;
+          const { type: _type, ...fields } = event;
+          deltas.push(fields);
+        },
+      });
       await ctx.rpc.setPermission({ mode: 'auto' });
       await ctx.rpc.registerTool({
         name: 'Lookup',
@@ -439,14 +455,13 @@ describe('LLMRequester service migration coverage', () => {
         output: 'moon-result',
       });
 
-      const deltas = protocolEvents(ctx, 'tool.call.delta').map((event) => event.args as { argumentsPart?: string });
       expect(deltas[0]).toEqual({ time: expect.any(Number), agentId: 'main', turnId: 0, toolCallId: 'call_lookup', name: 'Lookup', argumentsPart: '' });
       const pieces = deltas.slice(1);
       expect(pieces.length).toBeGreaterThan(1);
       for (const piece of pieces) {
         expect(piece).toEqual({ time: expect.any(Number), agentId: 'main', turnId: 0, toolCallId: 'call_lookup', argumentsPart: expect.any(String) });
       }
-      expect(pieces.map((piece) => piece.argumentsPart).join('')).toBe('{"query":"moon"}');
+      expect(pieces.map((piece) => piece['argumentsPart']).join('')).toBe('{"query":"moon"}');
       expect(protocolEvents(ctx, 'toolCall').at(-1)?.args).toEqual({
         turnId: 0,
         toolCallId: 'call_lookup',

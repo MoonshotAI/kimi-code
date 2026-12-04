@@ -502,8 +502,7 @@ interface WireAgentFrameBase {
   event_created_at: string;
 }
 
-export interface WireAgentStateFrame extends WireAgentFrameBase {
-  type: 'agent';
+export interface WireAgentState {
   status: 'idle' | 'running' | 'ended';
   compacting: boolean;
   model?: string;
@@ -512,6 +511,11 @@ export interface WireAgentStateFrame extends WireAgentFrameBase {
   plan_mode: boolean;
   swarm_mode: boolean;
   tower_mode: boolean;
+  profile_revision?: number;
+}
+
+export interface WireAgentStateFrame extends WireAgentFrameBase, WireAgentState {
+  type: 'agent';
 }
 
 export interface WireContextFrame extends WireAgentFrameBase {
@@ -721,6 +725,7 @@ export interface WireConfig {
   };
   telemetry?: boolean;
   disable_feedback_survey?: boolean;
+  update_channel?: 'latest' | 'canary' | 'stable';
   raw?: Record<string, unknown>;
   warnings?: readonly { domain?: string; message: string }[];
 }
@@ -806,6 +811,42 @@ export interface WireLogoutResult {
 export interface WireOAuthRegionResult {
   region: 'mainland-cn' | 'global';
 }
+
+export type WireManagedWorkspace =
+  | {
+      kind: 'personal';
+      key: string;
+      name: string;
+      current: boolean;
+      disabled: boolean;
+      switchable: boolean;
+      roles: string[];
+    }
+  | {
+      kind: 'business';
+      key: string;
+      business_id: string;
+      name: string;
+      status: string;
+      current: boolean;
+      disabled: boolean;
+      switchable: boolean;
+      nickname?: string;
+      roles: string[];
+    };
+
+export type WireManagedWorkspacesResult =
+  | { kind: 'ok'; workspaces: WireManagedWorkspace[] }
+  | { kind: 'error'; message: string; status?: number; error_code?: string };
+
+export type WireWorkspaceSwitchResult =
+  | {
+      kind: 'ok';
+      provider: string;
+      target: { kind: 'personal' } | { kind: 'business'; business_id: string };
+      warning?: string;
+    }
+  | { kind: 'error'; message: string; status?: number; error_code?: string };
 
 export interface WireFileMeta {
   id: string;

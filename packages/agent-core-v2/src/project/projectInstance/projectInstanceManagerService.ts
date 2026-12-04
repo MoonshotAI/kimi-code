@@ -6,6 +6,7 @@ import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 import { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileRegistry';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import type { ClientKind } from '#/app/clientKind/clientKind';
 import { IConfigService } from '#/app/config/config';
 import { IEventService } from '#/app/event/event';
 import { IFlagService } from '#/app/flag/flag';
@@ -18,6 +19,7 @@ import { IPluginService } from '#/app/plugin/plugin';
 import { ISessionIndex, ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
+import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
 import { IUserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
 import { IAppStateService } from '#/app/state/appState';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -87,6 +89,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
     @IProjectPersistence private readonly projectStore: IProjectPersistence,
     @IProjectTrustStore private readonly trustStore: IProjectTrustStore,
     @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
+    @IBusinessSystemPromptService private readonly businessSystemPrompt?: IBusinessSystemPromptService,
   ) {
     this.workspaceStoreSubscription = this.projectStore.onDidChange(() => {
       for (const instance of this.instances.values()) {
@@ -134,14 +137,14 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
     return { workspaces: this.list().map((instance) => instance.snapshot()) };
   }
 
-  acquire(ref: ProjectInstanceRef): Promise<ProjectInstanceLease> {
+  acquire(ref: ProjectInstanceRef, clientKind?: ClientKind): Promise<ProjectInstanceLease> {
     if (this.disposing) return Promise.reject(new Error('workspace instance manager is disposing'));
     const key = 'workspaceId' in ref
       ? `id:${ref.workspaceId}`
       : `cwd:${ref.cwd.replace(/[\\/]$/, '')}`;
     let request = this.requests.get(key);
     if (request === undefined) {
-      const pending: Promise<Project> = this.resolveWorkspace(ref).finally(() => {
+      const pending: Promise<Project> = this.resolveWorkspace(ref, clientKind).finally(() => {
         if (this.requests.get(key) === pending) this.requests.delete(key);
       });
       this.requests.set(key, pending);
@@ -150,8 +153,8 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
     return request.then((workspace) => this.acquireWorkspace(workspace));
   }
 
-  private async resolveWorkspace(ref: ProjectInstanceRef): Promise<Project> {
-    if ('cwd' in ref) return this.projects.resolveImplicit(ref.cwd);
+  private async resolveWorkspace(ref: ProjectInstanceRef, clientKind?: ClientKind): Promise<Project> {
+    if ('cwd' in ref) return this.projects.resolveImplicit(ref.cwd, clientKind);
     const workspace = await this.projects.get(ref.workspaceId);
     if (workspace !== undefined) return workspace;
     if (ref.reviveFrom !== undefined) return this.projects.reviveImplicit(ref.workspaceId, ref.reviveFrom);
@@ -296,8 +299,10 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
           this.environments,
           input.trust,
           input.acquireWorkdir,
+          this.projects,
           input.onDispose,
           input.managedPluginAgentProfiles,
+          this.businessSystemPrompt,
         ),
       },
     );

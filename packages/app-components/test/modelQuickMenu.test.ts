@@ -162,6 +162,56 @@ describe('ModelQuickMenu states', () => {
     expect(host.querySelector('.mqm-flyout')).toBeNull();
   });
 
+  it('shows the provider name in a standard tooltip on hover', async () => {
+    const longLabel = 'openai-compatible-chat-completions-gateway';
+    mountMenu(initialState({
+      providers: [
+        { id: 'managed:kimi-code', label: 'Kimi 订阅' },
+        { id: 'long-provider', label: longLabel },
+      ],
+      activeProvider: 'long-provider',
+      activeProviderLabel: longLabel,
+    }));
+    host.querySelector<HTMLElement>('[data-row-key="action:provider"]')!.click();
+    await nextTick();
+
+    const names = [...host.querySelectorAll<HTMLElement>('.mqm-flyout .mqm-solo-name')];
+    expect(names.map((el) => el.textContent)).toEqual(['Kimi 订阅', longLabel]);
+    const actionValue = host.querySelector<HTMLElement>('.mqm-actions [data-row-key="action:provider"] .mqm-action-value');
+    const groupLabel = host.querySelector<HTMLElement>('.mqm-body > .mqm-label .mqm-label-text');
+    expect(actionValue?.textContent).toBe(longLabel);
+    expect(groupLabel?.textContent).toBe(longLabel);
+    expect(names.every((el) => !el.hasAttribute('title'))).toBe(true);
+
+    document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 10, clientY: 10 }));
+    names[0]!.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 24, clientY: 18 }));
+    await vi.advanceTimersByTimeAsync(200);
+    await nextTick();
+    expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe('Kimi 订阅');
+    names[0]!.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: names[1] }));
+    await nextTick();
+
+    names[1]!.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 30, clientY: 46 }));
+    await vi.advanceTimersByTimeAsync(200);
+    await nextTick();
+    expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe(longLabel);
+    names[1]!.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: actionValue }));
+    await nextTick();
+    expect(document.querySelector('.ui-tip__bubble')).toBeNull();
+
+    actionValue!.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 36, clientY: 80 }));
+    await vi.advanceTimersByTimeAsync(200);
+    await nextTick();
+    expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe(longLabel);
+    actionValue!.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: groupLabel }));
+    await nextTick();
+
+    groupLabel!.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 42, clientY: 120 }));
+    await vi.advanceTimersByTimeAsync(200);
+    await nextTick();
+    expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe(longLabel);
+  });
+
   it('keeps an already open flyout visible without re-positioning when its trigger row is re-entered', async () => {
     mountMenu(initialState());
     const menu = host.querySelector<HTMLElement>('.mqm')!;

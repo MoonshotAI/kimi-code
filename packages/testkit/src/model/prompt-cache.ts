@@ -10,6 +10,7 @@ export interface PromptSegment {
   readonly region: PromptRegion;
   readonly label: string;
   readonly text: string;
+  readonly fromModel?: boolean;
 }
 
 export interface PromptPrefix {
@@ -25,10 +26,16 @@ export interface ObservedRequest {
   readonly protocol: ProtocolName;
   readonly agent?: string;
   readonly continues?: boolean;
+  readonly compacts?: boolean;
 }
 
 export interface CacheBreakOptions {
   readonly at?: CacheBreakPart;
+  readonly keepsBefore?: string;
+}
+
+export interface PromptCacheLedgerOptions {
+  readonly requireCacheKey?: boolean;
 }
 
 export interface PromptCacheBreak {
@@ -65,6 +72,7 @@ interface Observation {
 
 interface Comparison {
   readonly observation: Observation;
+  readonly previous?: Observation;
   readonly baseline?: number;
   readonly break?: PromptCacheBreak;
   readonly allowance?: string;
@@ -73,22 +81,28 @@ interface Comparison {
 interface Expectation {
   readonly reason: string;
   readonly at?: CacheBreakPart;
+  readonly keepsBefore?: string;
+  readonly declaredAfter: number;
 }
 
 interface Explained {
   readonly comparisons: readonly Comparison[];
   readonly explanations: ReadonlyMap<number, string>;
   readonly unexplained: readonly Comparison[];
+  readonly misplaced: readonly string[];
   readonly unused: readonly Expectation[];
 }
 
 const AFTER_COMPACTION = 'the history restarts after compaction';
+const KEYLESS_PROTOCOLS: ReadonlySet<ProtocolName> = new Set(['google']);
 const UNKEYED_HINT = 'Requests without a prompt cache key carry nothing that tells conversations apart, so every such request to this model counts as one conversation; give each conversation its own model if the test runs several.';
+const UNKEYED_REQUIRED = 'A provider reuses a cached prefix only under the key it was cached with, so every main request of a conversation must send one.';
 const EXCERPT_BEFORE = 24;
 const EXCERPT_AFTER = 48;
 
-export function promptSegment(region: PromptRegion, label: string, value: unknown): PromptSegment {
-  return { region, label, text: JSON.stringify(value) ?? '' };
+export function promptSegment(region: PromptRegion, label: string, value: unknown, fromModel = false): PromptSegment {
+  const text = JSON.stringify(value) ?? '';
+  return fromModel ? { region, label, text, fromModel } : { region, label, text };
 }
 
 export function pickedFields(record: Readonly<Record<string, unknown>>, keys: readonly string[]): Record<string, unknown> {
@@ -98,6 +112,9 @@ export function pickedFields(record: Readonly<Record<string, unknown>>, keys: re
 export class PromptCacheLedger {
   private readonly observations: Observation[] = [];
   private readonly expectations: Expectation[] = [];
+  private readonly allowances = new Map<number, string>();
+
+  constructor(private readonly options: PromptCacheLedgerOptions = {}) {}
 
   observe(source: ObservedRequest, prefix: PromptPrefix): void {
     const thread: Thread = { protocol: source.protocol, cacheKey: prefix.cacheKey, model: prefix.model };
@@ -132,7 +149,11 @@ export class PromptCacheLedger {
   }
 
   expect(reason: string, options: CacheBreakOptions): void {
-    this.expectations.push({ reason, at: options.at });
+    this.expectations.push({ reason, at: options.at, keepsBefore: options.keepsBefore, declaredAfter: this.observations.length });
+  }
+
+  allow(request: number, reason: string): void {
+    this.allowances.set(request, reason);
   }
 
   entries(): readonly PromptCacheEntry[] {
@@ -146,11 +167,20 @@ export class PromptCacheLedger {
   }
 
   problems(): readonly string[] {
-    const { unexplained, unused } = this.explain();
+    const { unexplained, misplaced, unused } = this.explain();
     return [
+      ...this.unkeyedProblems(),
       ...unexplained.map(describeUnexplained),
-      ...unused.map(({ reason, at }) => `expected a prompt cache break${at === undefined ? '' : ` in the ${at}`} (${reason}), but no request made one`),
+      ...misplaced,
+      ...unused.map(({ reason, at }) => `expected a prompt cache break${at === undefined ? '' : ` in the ${at}`} (${reason}), but no later request made one`),
     ];
+  }
+
+  private unkeyedProblems(): readonly string[] {
+    if (this.options.requireCacheKey !== true) return [];
+    return this.observations
+      .filter(({ source, cacheKey, rejected }) => source.role === 'main' && !rejected && cacheKey === undefined && !KEYLESS_PROTOCOLS.has(source.protocol))
+      .map(({ source }) => `request #${source.request} (${source.lane}) is a main request without a prompt cache key. ${UNKEYED_REQUIRED}`);
   }
 
   private compare(): readonly Comparison[] {
@@ -159,20 +189,22 @@ export class PromptCacheLedger {
       const role = observation.source.role;
       if (role === 'side') return { observation };
       const thread = threadOf(observation);
-      const pool = this.observations.slice(0, position).filter((earlier) => !earlier.rejected && sameThread(earlier, thread));
+      const earlier = this.observations.slice(0, position).filter((candidate) => !candidate.rejected);
+      const pool = earlier.filter((candidate) => sameThread(candidate, thread));
       if (role === 'subagent') {
         const continues = observation.source.continues === true;
         const own = continues ? previousStepOf(observation, pool, continued) : supersededHeadOf(observation, pool, continued);
         if (own !== undefined && !observation.rejected) continued.add(own);
-        if (!continues || own === undefined) return { observation };
-        return { observation, baseline: own.source.request, break: breakBetween(own.segments, observation.segments) };
+        if (continues) return own === undefined ? { observation } : compared(observation, own);
+        if (observation.source.compacts === true) return { observation };
+        return newTurnComparison(observation, pool, earlier);
       }
-      const baseline = pool.findLast((earlier) => earlier.source.role === 'main');
+      const baseline = pool.findLast((candidate) => candidate.source.role === 'main');
       if (baseline === undefined) return { observation };
-      const found = breakBetween(baseline.segments, observation.segments);
-      const compactedSinceBaseline = pool.some((earlier) => earlier.source.role === 'compaction' && earlier.source.request > baseline.source.request);
-      const restartsAfterCompaction = observation.source.role === 'main' && found?.part === 'history' && compactedSinceBaseline;
-      return { observation, baseline: baseline.source.request, break: found, allowance: restartsAfterCompaction ? AFTER_COMPACTION : undefined };
+      const comparison = compared(observation, baseline);
+      const compactedSinceBaseline = pool.some((candidate) => candidate.source.role === 'compaction' && candidate.source.request > baseline.source.request);
+      const restartsAfterCompaction = observation.source.role === 'main' && comparison.break?.part === 'history' && compactedSinceBaseline;
+      return restartsAfterCompaction ? { ...comparison, allowance: AFTER_COMPACTION } : comparison;
     });
   }
 
@@ -181,24 +213,30 @@ export class PromptCacheLedger {
     const remaining = [...this.expectations];
     const explanations = new Map<number, string>();
     const unexplained: Comparison[] = [];
-    for (const comparison of comparisons) {
+    const misplaced: string[] = [];
+    comparisons.forEach((comparison, position) => {
       const found = comparison.break;
       const request = comparison.observation.source.request;
-      if (found === undefined || comparison.observation.rejected) continue;
-      if (comparison.allowance !== undefined) {
-        explanations.set(request, comparison.allowance);
-        continue;
+      if (found === undefined || comparison.observation.rejected) return;
+      const allowance = comparison.allowance ?? this.allowances.get(request);
+      if (allowance !== undefined) {
+        explanations.set(request, allowance);
+        return;
       }
-      const index = remaining.findIndex((expectation) => expectation.at === undefined || expectation.at === found.part);
+      const index = remaining.findIndex(
+        (expectation) => expectation.declaredAfter <= position && (expectation.at === undefined || expectation.at === found.part),
+      );
       const expectation = remaining[index];
       if (expectation === undefined) {
         unexplained.push(comparison);
-        continue;
+        return;
       }
-      explanations.set(request, expectation.reason);
       remaining.splice(index, 1);
-    }
-    return { comparisons, explanations, unexplained, unused: remaining };
+      const early = expectation.keepsBefore === undefined ? undefined : breaksTooEarly(comparison, found, expectation.keepsBefore);
+      if (early === undefined) explanations.set(request, expectation.reason);
+      else misplaced.push(`${early} The break was declared for: ${expectation.reason}.`);
+    });
+    return { comparisons, explanations, unexplained, misplaced, unused: remaining };
   }
 }
 
@@ -214,6 +252,58 @@ function threadOf(observation: Observation): Thread {
 
 function sameThread(observation: Observation, thread: Thread): boolean {
   return observation.source.protocol === thread.protocol && observation.cacheKey === thread.cacheKey && observation.model === thread.model;
+}
+
+function compared(observation: Observation, previous: Observation): Comparison {
+  return { observation, previous, baseline: previous.source.request, break: breakBetween(previous.segments, observation.segments) };
+}
+
+function compactedSince(baseline: Observation, pool: readonly Observation[]): boolean {
+  const history = historyOf(baseline);
+  return pool.some(
+    (candidate) =>
+      candidate.source.request > baseline.source.request &&
+      (candidate.source.role === 'compaction' || candidate.source.compacts === true) &&
+      sharedSegments(history, historyOf(candidate)) === history.length,
+  );
+}
+
+function newTurnComparison(observation: Observation, pool: readonly Observation[], earlier: readonly Observation[]): Comparison {
+  const history = historyOf(observation);
+  const replyEnd = history.findLastIndex((segment) => segment.fromModel === true);
+  if (replyEnd === -1) return { observation };
+  let replyStart = replyEnd;
+  while (replyStart > 0 && history[replyStart - 1]?.fromModel === true) replyStart -= 1;
+  const beforeReply = history.slice(0, replyStart);
+  const producedReply = (candidate: Observation): boolean => isConversationStep(candidate) && sameSegments(historyOf(candidate), beforeReply);
+  const producer = pool.findLast(producedReply);
+  if (producer !== undefined) return compared(observation, producer);
+  const { protocol } = observation.source;
+  if (earlier.some((candidate) => candidate.source.protocol === protocol && candidate.cacheKey === observation.cacheKey && producedReply(candidate))) {
+    return { observation };
+  }
+  const steps = pool.filter(isConversationStep);
+  const header = headerOf(observation);
+  const closest = mostSharedHistory(observation, steps) ?? steps.findLast((candidate) => sameSegments(headerOf(candidate), header));
+  if (closest === undefined) return { observation };
+  const comparison = compared(observation, closest);
+  return comparison.break?.part === 'history' && compactedSince(closest, pool) ? { ...comparison, allowance: AFTER_COMPACTION } : comparison;
+}
+
+function isConversationStep({ source }: Observation): boolean {
+  return (source.role === 'main' || source.role === 'subagent') && source.compacts !== true;
+}
+
+function historyOf(observation: Observation): readonly PromptSegment[] {
+  return observation.segments.filter((segment) => segment.region === 'messages');
+}
+
+function headerOf(observation: Observation): readonly PromptSegment[] {
+  return observation.segments.filter((segment) => segment.region !== 'messages');
+}
+
+function sameSegments(previous: readonly PromptSegment[], next: readonly PromptSegment[]): boolean {
+  return previous.length === next.length && sharedSegments(previous, next) === next.length;
 }
 
 function supersededHeadOf(observation: Observation, pool: readonly Observation[], continued: ReadonlySet<Observation>): Observation | undefined {
@@ -234,11 +324,11 @@ function previousStepOf(observation: Observation, pool: readonly Observation[], 
 }
 
 function mostSharedHistory(observation: Observation, candidates: readonly Observation[]): Observation | undefined {
-  const history = observation.segments.filter((segment) => segment.region === 'messages');
+  const history = historyOf(observation);
   let best: Observation | undefined;
   let bestShared = 0;
   for (const earlier of candidates) {
-    const shared = sharedSegments(earlier.segments.filter((segment) => segment.region === 'messages'), history);
+    const shared = sharedSegments(historyOf(earlier), history);
     if (shared === 0 || shared < bestShared) continue;
     best = earlier;
     bestShared = shared;
@@ -305,13 +395,24 @@ function countIn(segments: readonly PromptSegment[], region: PromptRegion): numb
   return segments.filter((segment) => segment.region === region).length;
 }
 
+function breaksTooEarly(comparison: Comparison, found: PromptCacheBreak, keepsBefore: string): string | undefined {
+  const { observation, previous, baseline } = comparison;
+  const needle = JSON.stringify(keepsBefore).slice(1, -1);
+  const kept = (previous?.segments ?? []).findLastIndex((segment) => segment.region === 'messages' && segment.text.includes(needle));
+  const head = `request #${observation.source.request} (${observation.source.lane}) breaks the prompt cache of request #${baseline}`;
+  if (kept === -1) return `${head}, but request #${baseline} has no history message with ${JSON.stringify(keepsBefore)}, so the break cannot be checked against it.`;
+  if (found.index >= kept) return undefined;
+  const keptLabel = previous?.segments[kept]?.label;
+  return `${head} at ${found.previous}, before ${keptLabel} with ${JSON.stringify(keepsBefore)}: ${found.detail}. Everything before that message must stay as it was.`;
+}
+
 function describeUnexplained({ observation, baseline, break: found }: Comparison): string {
   const key = observation.cacheKey === undefined ? 'without a prompt cache key' : `under prompt cache key ${JSON.stringify(observation.cacheKey)}`;
   return [
     `request #${observation.source.request} (${observation.source.lane}) does not extend request #${baseline} ${key}: ${found?.detail}.`,
     `It reuses ${observation.reusedTokens} of ${observation.totalTokens} estimated tokens.`,
     ...(observation.cacheKey === undefined ? [UNKEYED_HINT] : []),
-    'Declare an intended break with model.expectCacheBreak(reason).',
+    'Declare an intended break with model.expectCacheBreak(reason) before the request that makes it.',
   ].join(' ');
 }
 

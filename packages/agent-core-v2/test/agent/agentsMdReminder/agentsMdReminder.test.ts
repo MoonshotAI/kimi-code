@@ -2,6 +2,8 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, normalize, basename, dirname } from 'pathe';
 
+import { read, say } from '@moonshot-ai/testkit/model';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
@@ -63,6 +65,7 @@ import { appendContext, compactContext, stubContextMemory, type StubContextMemor
 import { stubLog } from '../../_base/log/stubs';
 import { stubAgentContext } from '../agentContext/stubs';
 import { executeLegacyTool } from '../toolExecutor/execute';
+import { testkitAgentFixtures } from '../../harness';
 
 let disposables: DisposableStore;
 let homeDir: string;
@@ -1529,6 +1532,29 @@ describe('agentsMdReminder environment degradation', () => {
     expect(h.reminders).toHaveLength(0);
   });
 
+});
+
+describe('agentsMdReminder in a real turn', () => {
+  it('reminds the model of an AGENTS.md in the directory of a file it reads', async (context) => {
+    const pkg = join(workDir, 'pkg');
+    await mkdir(pkg);
+    await writeFile(join(pkg, 'AGENTS.md'), 'Run the pkg tests before committing.\n');
+    await writeFile(join(pkg, 'notes.txt'), 'alpha\n');
+    const fixtures = testkitAgentFixtures({ cwd: workDir });
+    await fixtures.model(context, async (model) => {
+      await fixtures.agent({ model }, async (agent) => {
+        model.script(read(join(pkg, 'notes.txt')), say('Read it.'));
+        await agent.rpc.prompt({ input: [{ type: 'text', text: 'Read pkg/notes.txt' }] });
+        await agent.untilTurnEnd();
+
+        const [readRequest, afterRead] = model.requests('main');
+        expect(readRequest!.remindersSinceReply).toEqual([]);
+        expect(afterRead!.remindersSinceReply).toEqual([
+          expect.stringMatching(/AGENTS\.md file\(s\) apply to paths accessed by your recent tool call[\s\S]*\/pkg\/AGENTS\.md\n/),
+        ]);
+      });
+    });
+  });
 });
 
 describe('extractBashTargetDirs', () => {

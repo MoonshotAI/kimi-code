@@ -117,7 +117,39 @@ describe('session selection source', () => {
     expect(trackMock).toHaveBeenCalledWith('session_created', {
       kind: 'resumed',
       source: 'notification',
+      is_worktree: false,
     });
+  });
+
+  it('marks resumed worktree sessions with is_worktree and product origin', async () => {
+    const worktreeSession: AppSession = {
+      ...session('wt-session'),
+      worktree: {
+        path: '/home/me/.kimi-code/worktrees/wd/wt-session',
+        branch: 'kimi/wt-session',
+        setup: {
+          status: 'ready',
+          purpose: 'create',
+          request: { sourceBranch: 'main' },
+          steps: [],
+          commandsRan: 1,
+          startedAt: '2026-01-01T00:00:00.000Z',
+          endedAt: '2026-01-01T00:00:01.000Z',
+        },
+      },
+    };
+    const workspace = createWorkspaceState(async () => worktreeSession);
+
+    await workspace.selectSession('wt-session', { urlMode: 'none', source: 'sidebar' });
+
+    expect(trackMock).toHaveBeenCalledWith('session_created', {
+      kind: 'resumed',
+      source: 'sidebar',
+      is_worktree: true,
+      worktree_origin: 'product',
+    });
+    expect(JSON.stringify(trackMock.mock.calls)).not.toContain('/home/me');
+    expect(JSON.stringify(trackMock.mock.calls)).not.toContain('kimi/wt-session');
   });
 
   describe.each(['before', 'after'] as const)('baseline settles %s a failed navigation', (order) => {
@@ -215,7 +247,11 @@ describe('session selection source', () => {
     expect(getSession).toHaveBeenCalledWith('linked', undefined);
     expect(sessionsStore().sessions.map((s) => s.id)).toEqual(['linked']);
     expect(sessionsStore().activeSessionId).toBe('linked');
-    expect(trackMock).toHaveBeenCalledWith('session_created', { kind: 'resumed', source: 'deep_link' });
+    expect(trackMock).toHaveBeenCalledWith('session_created', {
+      kind: 'resumed',
+      source: 'deep_link',
+      is_worktree: false,
+    });
     expect(warningsStore().warnings).toEqual([]);
   });
 

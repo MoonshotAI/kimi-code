@@ -55,7 +55,6 @@ const {
   unobserveContext,
   refreshContext,
   refreshing: sessionInfoRefreshing,
-  refreshError: sessionInfoRefreshError,
   refresh: refreshSessionInfo,
 } = useSessionInfo();
 const rows = computed(() => sessionInfoRows(props.sessionId));
@@ -90,7 +89,6 @@ watch(
 
 const session = computed(() => sessionsStore().sessions.find(item => item.id === props.sessionId));
 const worktree = computed(() => sessionWorktreeDisplay(session.value));
-const home = computed(() => (session.value?.hostId === undefined ? workspacesStore().fsHome : null));
 const projectName = computed(() => {
   const current = session.value;
   if (current === undefined || worktree.value === null) return null;
@@ -101,7 +99,6 @@ const projectName = computed(() => {
 const primaryStatus = computed(() => rows.value.find(row => row.primary)?.state.status);
 const primaryMissing = computed(() => worktree.value?.missing === true || primaryStatus.value === 'missing');
 const refreshing = computed(() => sessionInfoRefreshing(props.sessionId));
-const refreshError = computed(() => sessionInfoRefreshError(props.sessionId));
 
 function refresh(): void {
   void refreshSessionInfo(props.sessionId);
@@ -148,39 +145,14 @@ watch(
           v-for="row in rows"
           :key="row.path"
           :row="row"
+          :show-primary-badge="rows.length > 1"
           :worktree="worktree"
-          :home="home"
           :label="row.primary ? projectName : null"
           :refreshing="refreshing"
           @open-pr="(url) => emit('openPr', url)"
           @open-diff="(root) => emit('openDiff', root)"
           @retry="refresh"
-        >
-          <template v-if="row.primary" #heading-action>
-            <SessionInfoPopover
-              v-if="refreshError"
-              class="si-refresh-error"
-              :title="t('worktreeSession.refreshErrorTitle')"
-              :body="t('worktreeSession.refreshErrorBody')"
-              :output="refreshError.output"
-              :busy="refreshing"
-              @retry="refresh"
-            />
-            <IconButton
-              v-else
-              class="si-refresh"
-              :class="{ spinning: refreshing }"
-              size="sm"
-              :label="t('worktreeSession.refresh')"
-              :tooltip="t('worktreeSession.refresh')"
-              :aria-busy="refreshing"
-              @click="refresh"
-            >
-              <Spinner v-if="refreshing" size="sm" />
-              <Icon v-else name="refresh" size="sm" />
-            </IconButton>
-          </template>
-        </SessionInfoFolder>
+        />
       </div>
       <SessionInfoContext
         v-if="sessionId && contextInspectorEnabled"
@@ -229,13 +201,6 @@ watch(
   box-shadow: var(--shadow-menu, var(--shadow-sm));
 }
 .si-folders { position: relative; min-height: 0; padding: var(--space-3) 0 var(--space-4); }
-.si-refresh { opacity: 0; transition: opacity var(--duration-fast) var(--ease-out); }
-.session-info:hover .si-refresh,
-.si-refresh:focus-visible,
-.si-refresh.spinning { opacity: 1; }
-@media (hover: none) {
-  .si-refresh { opacity: 1; }
-}
 .si-folders::after,
 .session-info :deep(.si-context:has(+ .sit .sit-section))::after {
   content: "";

@@ -886,7 +886,12 @@ export interface SessionStateSnapshot {
       readonly swarmItem?: string;
     }>>;
     readonly custom?: Record<string, unknown>;
+    readonly snapshot?: /* SessionSnapshot — packages/agent-core-v2/src/session/sessionSnapshot/sessionSnapshot.ts */ {
+      readonly organizationInstructions?: string | null;
+    };
     readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
+    readonly clientKind?: 'desktop' | 'desktop/rc' | 'cli' | 'cli/web' | 'cli/rc' | 'vscode' | 'acp';
+    readonly visibility?: readonly ('desktop' | 'cli' | 'vscode' | 'acp')[];
   } | undefined;
   // src/session/sessionToolPolicy/sessionToolPolicyService.ts
   'sessionToolPolicy.state': /* SessionToolPolicyState — packages/agent-core-v2/src/session/sessionToolPolicy/sessionToolPolicyService.ts */ {
