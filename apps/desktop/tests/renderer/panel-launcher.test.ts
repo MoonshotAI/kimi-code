@@ -13,7 +13,6 @@ function stubPlatform(platform: string): void {
 
 afterEach(() => {
   resetAllShortcutBindings();
-  vi.unstubAllGlobals();
 });
 
 const t = (key: string) => key;

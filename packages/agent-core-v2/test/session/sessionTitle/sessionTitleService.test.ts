@@ -229,8 +229,6 @@ describe('SessionTitleService', () => {
   afterEach(async () => {
     disposables.dispose();
     vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
     await services.close();
     services.verify();
   });

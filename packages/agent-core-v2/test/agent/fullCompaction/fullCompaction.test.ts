@@ -4307,7 +4307,6 @@ describe('FullCompaction context recovery pointer', () => {
 
 afterEach(() => {
   vi.useRealTimers();
-  vi.unstubAllEnvs();
 });
 
 function deferred<T>() {

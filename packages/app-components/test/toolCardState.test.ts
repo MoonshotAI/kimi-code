@@ -94,7 +94,6 @@ afterEach(() => {
   app = null;
   host.remove();
   resetKimiClientDeps();
-  vi.unstubAllGlobals();
 });
 
 describe('tool card disclosure state', () => {

@@ -446,7 +446,6 @@ describe('runV2Print', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
-    vi.unstubAllEnvs();
     resetKimiRegionCache();
   });
 

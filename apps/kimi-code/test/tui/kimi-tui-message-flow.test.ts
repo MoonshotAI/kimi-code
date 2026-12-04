@@ -16698,10 +16698,6 @@ describe('KimiTUI session rating survey', () => {
     vi.stubEnv('KIMI_DISABLE_TELEMETRY', undefined);
   });
 
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
   it.each(['startup', 'switch', 'reload'] as const)(
     'reports cumulative user turns after a %s mount',
     async (mount) => {

@@ -1,5 +1,5 @@
 import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-oauth';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createScopedTestHost } from '#/_base/di/test';
 import { isError2 } from '#/_base/errors/errors';
@@ -97,11 +97,6 @@ async function createHost(
     models,
   };
 }
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
 
 const staticProviders: Record<string, ProviderConfig> = {
   'static-p': { type: 'openai', modelSource: 'static', apiKey: 'sk-static' },

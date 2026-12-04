@@ -639,7 +639,6 @@ describe('ConfigState.provider applies global KIMI_MODEL_* request config', () =
     } finally {
       await ctx?.dispose();
       ctx = undefined;
-      vi.unstubAllEnvs();
     }
   });
 

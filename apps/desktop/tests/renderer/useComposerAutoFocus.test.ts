@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick, ref } from 'vue';
 
 import {
@@ -66,10 +66,6 @@ beforeEach(() => {
       return activeElement;
     },
   });
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
 });
 
 describe('useComposerAutoFocus', () => {

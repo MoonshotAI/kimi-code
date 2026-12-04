@@ -42,7 +42,6 @@ afterEach(() => {
   workspacesStore().storedActiveWorkspaceId = null;
   resetClientApi();
   resetKimiClientDeps();
-  vi.unstubAllGlobals();
 });
 
 describe('new session environment', () => {

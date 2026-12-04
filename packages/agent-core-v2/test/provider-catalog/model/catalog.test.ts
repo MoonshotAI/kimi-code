@@ -104,7 +104,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.unstubAllEnvs();
   if (savedCustomHeaders === undefined) delete process.env['KIMI_CODE_CUSTOM_HEADERS'];
   else process.env['KIMI_CODE_CUSTOM_HEADERS'] = savedCustomHeaders;
 });

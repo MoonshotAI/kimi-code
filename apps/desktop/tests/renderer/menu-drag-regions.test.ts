@@ -1,12 +1,10 @@
 import { effectScope } from 'vue';
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { registerExternalMenuSurface, registerMenuSurface } from '../../../../packages/app-ui/src/composables/menuStack';
 
 vi.mock('@moonshot-ai/app-ui', async () => import('../../../../packages/app-ui/src/composables/menuStack'));
 
 import { useMenuDragRegions } from '../../src/renderer/composables/useMenuDragRegions';
-
-afterEach(() => vi.unstubAllGlobals());
 
 it('suppresses window dragging synchronously for both native and DOM menus until the last menu closes', () => {
   const attributes = new Set<string>();

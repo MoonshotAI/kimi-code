@@ -47,10 +47,6 @@ describe('/api/v1/meta experimental_flags', () => {
     vi.stubEnv('KIMI_CODE_EXPERIMENTAL_NOTIFY_USER', undefined);
   });
 
-  afterEach(async () => {
-    vi.unstubAllEnvs();
-  });
-
   afterAll(async () => {
     if (server !== undefined) {
       await server.close();

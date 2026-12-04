@@ -57,7 +57,6 @@ describe('session selection transcript prefetch', () => {
     resetKimiClientDeps();
     setProductTracker(noopProductTracker);
     vi.restoreAllMocks();
-    vi.unstubAllGlobals();
   });
 
   it('subscribes the conversation before the active session flips', async () => {

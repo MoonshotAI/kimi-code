@@ -63,7 +63,6 @@ afterEach(() => {
   resetClientApi();
   resetKimiClientDeps();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 

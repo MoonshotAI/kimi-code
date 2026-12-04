@@ -10,6 +10,7 @@ import {
   type TelemetryClient,
 } from '@moonshot-ai/kimi-code-sdk';
 import {
+  flushTelemetry,
   installCrashHandlers,
   setTelemetryContext,
   shutdownTelemetry,
@@ -128,6 +129,7 @@ export async function handleUpgradeCommand(version: string, yes: boolean): Promi
     track,
     withContext: withTelemetryContext,
     setContext: setTelemetryContext,
+    flush: () => flushTelemetry(),
   };
   const harness = createKimiHarness({
     homeDir: telemetryBootstrap.homeDir,

@@ -94,8 +94,6 @@ describe('PluginUpdateNotifier', () => {
   });
 
   afterEach(async () => {
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
     await rm(tempDir, { recursive: true, force: true });
   });
 
