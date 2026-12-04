@@ -18,8 +18,8 @@ import {
 } from '#/utils/provider-form';
 import { mouse } from '#test/helpers/mouse';
 
-// CSI color/reset sequences plus pi-tui's IME cursor marker.
-const ANSI = /\u001B\[[0-9;]*m|\u001B_pi:c\u0007/g;
+// CSI color/reset sequences plus pi-tui's zero-width cursor markers.
+const ANSI = /\u001B\[[0-9;]*m|\u001B_pi:[^\u0007]*\u0007/g;
 const strip = (s: string): string => s.replaceAll(ANSI, '');
 const ESC = String.fromCodePoint(27);
 const UP = `${ESC}[A`;

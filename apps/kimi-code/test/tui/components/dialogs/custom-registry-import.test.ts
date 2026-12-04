@@ -8,7 +8,7 @@ import {
 } from '#/tui/components/dialogs/custom-registry-import';
 import { mouse } from '#test/helpers/mouse';
 
-const ANSI = /\[[0-9;]*m/g;
+const ANSI = /\u001B\[[0-9;]*m|\u001B_pi:[^\u0007]*\u0007/g;
 const strip = (s: string): string => s.replaceAll(ANSI, '');
 const ESC = String.fromCodePoint(27);
 const DOWN = `${ESC}[B`;

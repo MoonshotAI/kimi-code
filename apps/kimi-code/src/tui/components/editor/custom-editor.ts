@@ -4,6 +4,8 @@
 
 import {
   Editor,
+  FAKE_CURSOR_END,
+  FAKE_CURSOR_START,
   isKeyRelease,
   matchesKey,
   Key,
@@ -26,7 +28,7 @@ import { printableChar } from '#/tui/utils/printable-key';
 import { extractAtPrefix } from './file-mention-provider';
 import { WrappingSelectList } from './wrapping-select-list';
 
-const ANSI_SGR = /\u001B\[[0-9;]*m/g;
+const ANSI_NON_VISIBLE = /\u001B\[[0-9;]*m|\u001B_[^\u0007\u001B]*(?:\u0007|\u001B\\)/g;
 
 const PASTE_MARKER_RE = /\[paste #(\d+)(?: (?:\+\d+ lines|\d+ chars))?\]/g;
 
@@ -121,7 +123,7 @@ export function normalizeCapsLockedCtrl(data: string): string {
 function mapVisibleIdxToRaw(line: string, visibleIdx: number): number {
   let visibleCount = 0;
   let i = 0;
-  const re = new RegExp(ANSI_SGR.source, 'y');
+  const re = new RegExp(ANSI_NON_VISIBLE.source, 'y');
   while (i < line.length && visibleCount < visibleIdx) {
     re.lastIndex = i;
     const m = re.exec(line);
@@ -135,8 +137,8 @@ function mapVisibleIdxToRaw(line: string, visibleIdx: number): number {
   return i;
 }
 
-function stripSgr(s: string): string {
-  return s.replace(ANSI_SGR, '');
+function stripNonVisibleSequences(s: string): string {
+  return s.replace(ANSI_NON_VISIBLE, '');
 }
 
 function alternateSubmitKey(data: string): Exclude<SubmitKey, 'enter'> | undefined {
@@ -402,7 +404,7 @@ export class CustomEditor extends Editor {
     const lastContentIdx = lines.length - 2;
     let cursorIdx = -1;
     for (let index = firstContentIdx; index <= lastContentIdx; index++) {
-      if (lines[index]?.includes(CURSOR_BLOCK) === true) {
+      if (lines[index]?.includes(FAKE_CURSOR_END) === true) {
         cursorIdx = index;
         break;
       }
@@ -440,7 +442,7 @@ export class CustomEditor extends Editor {
         let highlighted = original;
         let leadingRange: { start: number; end: number } | null = null;
         if (text.startsWith('/')) {
-          leadingRange = leadingSlashTokenRange(stripSgr(original));
+          leadingRange = leadingSlashTokenRange(stripNonVisibleSequences(original));
           const leading = highlightFirstSlashToken(original, 'primary');
           if (leading !== undefined) {
             highlighted = leading;
@@ -512,7 +514,14 @@ export class CustomEditor extends Editor {
     // focused or not), and the whole box fades.
     const inactive = !this.focused || !this.terminalFocused;
     const framed = wrapWithSideBorders(
-      inactive ? lines.map((line) => line.replace(BLOCK_CURSOR, '$1')) : lines,
+      inactive
+        ? lines.map((line) =>
+            line
+              .replace(BLOCK_CURSOR, '$1')
+              .replaceAll(FAKE_CURSOR_START, '')
+              .replaceAll(FAKE_CURSOR_END, ''),
+          )
+        : lines,
       paint,
       {
         connectedAbove: this.connectedAbove && !this.borderHighlighted && !this.optimizing,
@@ -885,7 +894,7 @@ export class CustomEditor extends Editor {
  * Returns `undefined` if no token is found.
  */
 export function highlightFirstSlashToken(line: string, token: 'primary'): string | undefined {
-  const visible = stripSgr(line);
+  const visible = stripNonVisibleSequences(line);
   const range = leadingSlashTokenRange(visible);
   if (range === null) return undefined;
   const ranges = [range];
@@ -927,7 +936,7 @@ export function highlightInlineSkillTokens(
   token: 'primary',
 ): string | undefined {
   if (skillCommandNames.size === 0) return undefined;
-  const visible = stripSgr(line);
+  const visible = stripNonVisibleSequences(line);
   const ranges = findInlineSkillTokens(visible, {
     isKnownSkill: (commandName) =>
       skillCommandNames.has(commandName) || skillCommandNames.has(`skill:${commandName}`),
@@ -989,14 +998,32 @@ function highlightVisibleRanges(
 // Mirrors the editor's paddingX (see constructor). The hint is spliced into
 // the first content line, which starts with this many spaces of left padding.
 const EDITOR_LEFT_PADDING = 4;
-// pi-tui renders the end-of-input cursor as an inverse-video space.
-const CURSOR_BLOCK = '\u001B[7m \u001B[0m';
+function findCursorAnchor(
+  line: string,
+  fallbackVisibleIdx: number,
+): { readonly insertAt: number; readonly cursorCells: number } {
+  const fakeCursorEnd = line.indexOf(FAKE_CURSOR_END);
+  if (fakeCursorEnd !== -1) {
+    return { insertAt: fakeCursorEnd + FAKE_CURSOR_END.length, cursorCells: 1 };
+  }
+  return { insertAt: mapVisibleIdxToRaw(line, fallbackVisibleIdx), cursorCells: 0 };
+}
+
+function injectTextAfterCursor(
+  line: string,
+  insertAt: number,
+  styledText: string,
+  textWidth: number,
+): string {
+  const remaining = Math.max(0, visibleWidth(line.slice(insertAt)) - textWidth);
+  return line.slice(0, insertAt) + styledText + ' '.repeat(remaining);
+}
 
 /**
  * Splice a dimmed argument-hint ghost string into the first content line.
  *
  * The hint is purely visual: it is appended after the typed command (and
- * after the cursor block when one is rendered) so the cursor stays at the
+ * after the fake cursor when one is rendered) so the cursor stays at the
  * end of the real input. It consumes trailing padding space, so the line
  * width is preserved; if it would overflow the box it is truncated with an
  * ellipsis. Returns the line unchanged when there is no room for a hint.
@@ -1007,23 +1034,18 @@ function injectArgumentHint(
   realTextLength: number,
   width: number,
 ): string {
-  const cursorIdx = line.indexOf(CURSOR_BLOCK);
-  const cursorPresent = cursorIdx !== -1;
+  const { insertAt, cursorCells } = findCursorAnchor(line, EDITOR_LEFT_PADDING + realTextLength);
   const contentWidth = Math.max(1, width - EDITOR_LEFT_PADDING * 2);
-  // Room left in the content area after the typed text (and cursor). The hint
-  // must fit within this so the rendered line keeps its width.
-  const available = contentWidth - realTextLength - (cursorPresent ? 1 : 0);
-  const trimmed = truncateHint(hint, available);
+  const available = contentWidth - realTextLength - cursorCells;
+  if (available <= 0) return line;
+  const trimmed = truncateToWidth(hint, available, '…');
   if (trimmed.length === 0) return line;
-  const colored = currentTheme.fg('textDim', trimmed);
-  const insertAt = cursorPresent
-    ? cursorIdx + CURSOR_BLOCK.length
-    : mapVisibleIdxToRaw(line, EDITOR_LEFT_PADDING + realTextLength);
-  // Everything after the insertion point is trailing padding + right padding
-  // (plain spaces). Replace it with the hint followed by the remaining spaces
-  // so the visible line width is preserved.
-  const trailing = line.length - insertAt;
-  return line.slice(0, insertAt) + colored + ' '.repeat(Math.max(0, trailing - trimmed.length));
+  return injectTextAfterCursor(
+    line,
+    insertAt,
+    currentTheme.fg('textDim', trimmed),
+    visibleWidth(trimmed),
+  );
 }
 
 function injectGhostSegment(
@@ -1033,25 +1055,17 @@ function injectGhostSegment(
   width: number,
 ): string {
   if (ghost.length === 0) return line;
-  const cursorIdx = line.indexOf(CURSOR_BLOCK);
-  const cursorPresent = cursorIdx !== -1;
+  const { insertAt, cursorCells } = findCursorAnchor(line, EDITOR_LEFT_PADDING + realTextLength);
   const contentWidth = Math.max(1, width - EDITOR_LEFT_PADDING * 2);
-  const available = contentWidth - realTextLength - (cursorPresent ? 1 : 0);
+  const available = contentWidth - realTextLength - cursorCells;
   const trimmed = truncateToWidth(ghost, available, '…');
   if (trimmed.length === 0) return line;
-  const colored = currentTheme.fg('textDim', trimmed);
-  const insertAt = cursorPresent
-    ? cursorIdx + CURSOR_BLOCK.length
-    : mapVisibleIdxToRaw(line, EDITOR_LEFT_PADDING + realTextLength);
-  const trailing = visibleWidth(line.slice(insertAt));
-  return line.slice(0, insertAt) + colored + ' '.repeat(Math.max(0, trailing - visibleWidth(trimmed)));
-}
-
-function truncateHint(hint: string, maxLen: number): string {
-  if (maxLen <= 0) return '';
-  if (hint.length <= maxLen) return hint;
-  if (maxLen === 1) return '…';
-  return `${hint.slice(0, maxLen - 1)}…`;
+  return injectTextAfterCursor(
+    line,
+    insertAt,
+    currentTheme.fg('textDim', trimmed),
+    visibleWidth(trimmed),
+  );
 }
 
 /**

@@ -12,7 +12,7 @@ import type {
 import { captureProcessWrite } from '../../../helpers/process';
 
 function strip(text: string): string {
-  return text.replaceAll(/\u001B\[[0-9;]*m/g, '');
+  return text.replaceAll(/\u001B\[[0-9;]*m/g, '').replaceAll(/\u001B_pi:[^\u0007]*\u0007/g, '');
 }
 
 function makePending(): PendingApproval {

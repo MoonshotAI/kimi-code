@@ -332,7 +332,9 @@ export class TuiMainScreen extends TuiBase implements TUI {
 					line = sliceByColumn(line, 0, width, true);
 				}
 				// Cursor markers are internal render metadata and must never reach terminal output.
-				line = normalizeTerminalOutput(line.replaceAll(CURSOR_MARKER, "")) + SEGMENT_RESET;
+				line = normalizeTerminalOutput(
+					this.resolveFakeCursors([line])[0]!.replaceAll(CURSOR_MARKER, ""),
+				) + SEGMENT_RESET;
 			}
 			processedLines[i] = line;
 			lineImageIds[i] = imageIds;

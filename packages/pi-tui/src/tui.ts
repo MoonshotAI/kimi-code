@@ -211,6 +211,16 @@ export function isFocusable(component: Component | null): component is Component
  */
 export const CURSOR_MARKER = "\x1b_pi:c\x07";
 
+/** Fake cursor markers - zero-width APC sequences around the text drawn as the cursor. See resolveFakeCursors(). */
+export const FAKE_CURSOR_START = "\x1b_pi:fc\x07";
+export const FAKE_CURSOR_END = "\x1b_pi:/fc\x07";
+const FOCUSED_FAKE_CURSOR = /(\x1b_pi:c\x07)\x1b_pi:fc\x07(.*?)(?:\x1b_pi:\/fc\x07|$)/s;
+
+/** Wrap text in fake cursor markers. */
+export function renderFakeCursor(text: string): string {
+	return `${FAKE_CURSOR_START}${text}${FAKE_CURSOR_END}`;
+}
+
 export { visibleWidth };
 
 /**
@@ -454,6 +464,9 @@ export class Container implements Component {
 		// renders the subtree once instead of on every event.
 		if (this.childLines?.width !== event.width) {
 			this.render(event.width);
+			if (this.childLines?.width !== event.width) {
+				this.childLines = renderChildLines(this.children, event.width, undefined);
+			}
 		}
 		const childLines = this.childLines;
 		if (childLines === undefined) return undefined;
@@ -1753,16 +1766,25 @@ export abstract class TuiBase extends Container implements TUI {
 		return result;
 	}
 
+	protected resolveFakeCursors(lines: readonly string[]): string[] {
+		return lines.map((line) => {
+			if (!line.includes(FAKE_CURSOR_START)) return line;
+			const resolved = this.showHardwareCursor ? line.replace(FOCUSED_FAKE_CURSOR, "$1$2") : line;
+			return resolved.replaceAll(FAKE_CURSOR_START, "\x1b[7m").replaceAll(FAKE_CURSOR_END, "\x1b[27m");
+		});
+	}
+
 	protected applyLineResets(lines: string[]): string[] {
 		const reset = SEGMENT_RESET;
-		for (let i = 0; i < lines.length; i++) {
-			const line = lines[i]!;
+		const resolved = this.resolveFakeCursors(lines);
+		for (let i = 0; i < resolved.length; i++) {
+			const line = resolved[i]!;
 			if (!isImageLine(line)) {
 				// Cursor markers are internal render metadata and must never reach terminal output.
-				lines[i] = normalizeTerminalOutput(line.replaceAll(CURSOR_MARKER, "")) + reset;
+				resolved[i] = normalizeTerminalOutput(line.replaceAll(CURSOR_MARKER, "")) + reset;
 			}
 		}
-		return lines;
+		return resolved;
 	}
 
 	private compositeLineAt(

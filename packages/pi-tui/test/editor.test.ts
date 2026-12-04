@@ -1,11 +1,10 @@
 import { expect, describe, it, setSystemTime, afterEach, jest } from "bun:test";
-import { stripVTControlCharacters } from "node:util";
 import { type AutocompleteProvider, CombinedAutocompleteProvider } from "../src/autocomplete.ts";
 import { Editor, wordWrapLine } from "../src/components/editor.ts";
 import { PasteBurst } from "../src/paste-burst.ts";
-import type { TUI } from "../src/tui.ts";
+import { FAKE_CURSOR_START, renderFakeCursor, type TUI } from "../src/tui.ts";
 import { TuiMainScreen } from "../src/tui-main-screen.ts";
-import { visibleWidth } from "../src/utils.ts";
+import { stripTerminalSequences, visibleWidth } from "../src/utils.ts";
 import { defaultEditorTheme } from "./test-themes.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
@@ -1002,8 +1001,8 @@ describe("Editor component", () => {
 			for (let index = 0; index < 10; index++) editor.handleInput("\x1b[A");
 
 			const lines = editor.render(width);
-			expect(stripVTControlCharacters(lines[0]!)).toBe(`${"─".repeat(15)} ↑ 9 more ${"─".repeat(15)}`);
-			expect(stripVTControlCharacters(lines.at(-1)!)).toBe(`${"─".repeat(15)} ↓ 4 more ${"─".repeat(15)}`);
+			expect(stripTerminalSequences(lines[0]!)).toBe(`${"─".repeat(15)} ↑ 9 more ${"─".repeat(15)}`);
+			expect(stripTerminalSequences(lines.at(-1)!)).toBe(`${"─".repeat(15)} ↓ 4 more ${"─".repeat(15)}`);
 		});
 
 		it("keeps truncated scroll indicators within width and preserves their color (issue #6962)", () => {
@@ -1020,10 +1019,10 @@ describe("Editor component", () => {
 			const topBorder = lines[0]!;
 			const bottomBorder = lines.at(-1)!;
 
-			expect(String(stripVTControlCharacters(topBorder))).toMatch(/^─── ↑/);
-			expect(String(stripVTControlCharacters(bottomBorder))).toMatch(/^─── ↓/);
-			expect(topBorder).toBe(borderColor(stripVTControlCharacters(topBorder)));
-			expect(bottomBorder).toBe(borderColor(stripVTControlCharacters(bottomBorder)));
+			expect(String(stripTerminalSequences(topBorder))).toMatch(/^─── ↑/);
+			expect(String(stripTerminalSequences(bottomBorder))).toMatch(/^─── ↓/);
+			expect(topBorder).toBe(borderColor(stripTerminalSequences(topBorder)));
+			expect(bottomBorder).toBe(borderColor(stripTerminalSequences(bottomBorder)));
 			for (const line of lines) {
 				expect(visibleWidth(line), `line exceeds width ${width}: ${JSON.stringify(line)}`).toBe(width);
 			}
@@ -1089,7 +1088,7 @@ describe("Editor component", () => {
 			}
 
 			// Verify content split correctly
-			const contentLines = lines.slice(1, -1).map((l) => stripVTControlCharacters(l).trim());
+			const contentLines = lines.slice(1, -1).map((l) => stripTerminalSequences(l).trim());
 			expect(contentLines.length).toBe(2);
 			expect(contentLines[0]).toBe("日本語テス"); // 5 chars = 10 columns
 			expect(contentLines[1]).toBe("ト"); // 1 char = 2 columns (+ padding)
@@ -1121,7 +1120,7 @@ describe("Editor component", () => {
 
 			// The cursor (reverse video space) should be visible
 			const contentLine = lines[1]!;
-			expect(contentLine.includes("\x1b[7m"), "Should have reverse video cursor").toBeTruthy();
+			expect(contentLine.includes(FAKE_CURSOR_START), "Should have fake cursor").toBeTruthy();
 
 			// Line should still be correct width
 			expect(visibleWidth(contentLine)).toBe(width);
@@ -1152,7 +1151,7 @@ describe("Editor component", () => {
 				let lines = editor.render(width + paddingX);
 				let contentLines = lines.slice(1, -1);
 				expect(contentLines.length, "Should be 1 content line before wrap").toBe(1);
-				expect(contentLines[0]!.endsWith("\x1b[7m \x1b[0m"), "Cursor should be at end of line").toBeTruthy();
+				expect(contentLines[0]!.endsWith(renderFakeCursor(" ")), "Cursor should be at end of line").toBeTruthy();
 
 				// Type 1 more → text wraps to second line
 				editor.handleInput("a");
@@ -1172,7 +1171,7 @@ describe("Editor component", () => {
 			const lines = editor.render(width);
 
 			// Get content lines (between borders)
-			const contentLines = lines.slice(1, -1).map((l) => stripVTControlCharacters(l).trim());
+			const contentLines = lines.slice(1, -1).map((l) => stripTerminalSequences(l).trim());
 
 			// Should NOT break mid-word
 			// Line 1 should end with a complete word
@@ -1201,7 +1200,7 @@ describe("Editor component", () => {
 
 			// No line should start with whitespace (except for padding at the end)
 			for (let i = 0; i < contentLines.length; i++) {
-				const line = stripVTControlCharacters(contentLines[i]!);
+				const line = stripTerminalSequences(contentLines[i]!);
 				const trimmedStart = line.trimStart();
 				// The line should either be all padding or start with a word character
 				if (trimmedStart.length > 0) {
@@ -1234,7 +1233,7 @@ describe("Editor component", () => {
 			editor.setText("Word1   Word2    Word3");
 			const lines = editor.render(width);
 
-			const contentLine = stripVTControlCharacters(lines[1]!).trim();
+			const contentLine = stripTerminalSequences(lines[1]!).trim();
 			// Multiple spaces should be preserved
 			expect(contentLine.includes("Word1   Word2"), "Multiple spaces should be preserved").toBeTruthy();
 		});
@@ -1259,7 +1258,7 @@ describe("Editor component", () => {
 
 			// Should have exactly 3 lines (top border, content, bottom border)
 			expect(lines.length).toBe(3);
-			const contentLine = stripVTControlCharacters(lines[1]!);
+			const contentLine = stripTerminalSequences(lines[1]!);
 			expect(contentLine.includes("1234567890"), "Content should contain the word").toBeTruthy();
 		});
 
@@ -2700,7 +2699,7 @@ describe("Editor component", () => {
 			const rendered = () =>
 				editor
 					.render(80)
-					.map((line) => stripVTControlCharacters(line))
+					.map((line) => stripTerminalSequences(line))
 					.join("\n");
 
 			editor.setAutocompleteProvider(mockProvider);
@@ -2789,7 +2788,7 @@ describe("Editor component", () => {
 			expect(editor.isShowingAutocomplete()).toBe(true);
 			const atArg = editor
 				.render(80)
-				.map((l) => stripVTControlCharacters(l))
+				.map((l) => stripTerminalSequences(l))
 				.join("\n");
 			expect(atArg.includes("repo"), "argument menu should be visible at `/cmd `").toBeTruthy();
 
@@ -2801,7 +2800,7 @@ describe("Editor component", () => {
 			// (replaced by the command-name suggestion, or the picker closed).
 			const afterMove = editor
 				.render(80)
-				.map((l) => stripVTControlCharacters(l))
+				.map((l) => stripTerminalSequences(l))
 				.join("\n");
 			expect(!afterMove.includes("repo"), "stale argument menu must not survive the cursor move").toBeTruthy();
 			expect(!afterMove.includes("message"), "stale argument menu must not survive the cursor move").toBeTruthy();
@@ -2941,7 +2940,7 @@ describe("Editor component", () => {
 			expect(requests).toStrictEqual(["@", "@a", "@ab"]);
 			const output = editor
 				.render(80)
-				.map((line) => stripVTControlCharacters(line))
+				.map((line) => stripTerminalSequences(line))
 				.join("\n");
 			expect(output.includes("ab-new")).toBeTruthy();
 			expect(output.includes("a-old")).toBeFalsy();
