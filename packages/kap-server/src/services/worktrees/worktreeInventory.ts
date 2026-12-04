@@ -198,8 +198,9 @@ async function directorySize(directory: string, signal?: AbortSignal): Promise<n
 export class WorktreeInventory {
   private readonly sizes = new Map<string, SizeRecord>();
   private readonly sizing = new Map<string, Promise<void>>();
+  private readonly sizeAborts = new Map<string, AbortController>();
   private readonly queued = new Set<string>();
-  private readonly sizeQueue: { path: string; key: string }[] = [];
+  private sizeQueue: { path: string; key: string }[] = [];
   private activeSizeWorkers = 0;
   private readonly sizeAbort = new AbortController();
   private closed = false;
@@ -575,22 +576,42 @@ export class WorktreeInventory {
     this.pumpSizes();
   }
 
+  private dropSize(key: string): void {
+    this.sizes.delete(key);
+    if (this.queued.delete(key)) {
+      this.sizeQueue = this.sizeQueue.filter((entry) => entry.key !== key);
+    }
+    const abort = this.sizeAborts.get(key);
+    if (abort !== undefined) {
+      abort.abort();
+      this.sizeAborts.delete(key);
+      this.sizing.delete(key);
+    }
+  }
+
   private pumpSizes(): void {
     while (!this.closed && this.activeSizeWorkers < WORKTREE_SIZE_CONCURRENCY && this.sizeQueue.length > 0) {
       const next = this.sizeQueue.shift()!;
-      this.queued.delete(next.key);
+      if (!this.queued.delete(next.key)) continue;
       if (this.sizing.has(next.key)) continue;
       this.activeSizeWorkers += 1;
-      const signal = this.sizeAbort.signal;
+      const controller = new AbortController();
+      const signal = AbortSignal.any([this.sizeAbort.signal, controller.signal]);
+      this.sizeAborts.set(next.key, controller);
       const run = directorySize(next.path, signal)
-        .then((bytes) => {
-          if (!signal.aborted) this.sizes.set(next.key, { status: 'ready', bytes });
+        .then(async (bytes) => {
+          if (!signal.aborted && (await isDirectory(next.path)) && !signal.aborted) {
+            this.sizes.set(next.key, { status: 'ready', bytes });
+          }
         })
         .catch(() => {
           if (!signal.aborted) this.sizes.set(next.key, { status: 'failed' });
         })
         .finally(() => {
-          this.sizing.delete(next.key);
+          if (this.sizing.get(next.key) === run) {
+            this.sizing.delete(next.key);
+            this.sizeAborts.delete(next.key);
+          }
           this.activeSizeWorkers -= 1;
           this.pumpSizes();
         });
@@ -788,7 +809,7 @@ export class WorktreeInventory {
       .catch((error: unknown) => {
         throw removalError(worktree.path, error);
       });
-    this.sizes.delete(worktree.key);
+    this.dropSize(worktree.key);
     this.invalidate();
     forgetWorktreeFacts({ repo_root: worktree.repoRoot, path: worktree.path, branch: worktree.branch });
     return { branchDeleted: deleteBranch && worktree.branch !== undefined, check };

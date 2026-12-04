@@ -201,22 +201,27 @@ onMounted(() => {
 
 let manageViewTracked = false;
 
+const manageViewReady = computed(
+  () => store.totalSizeBytes !== undefined || (!store.sizesPending && hasFailedSizes.value),
+);
+
 function trackManageViewed(): void {
-  const total = store.totalSizeBytes;
-  if (manageViewTracked || !mountRefreshSettled.value || !store.loaded || total === undefined) return;
+  if (manageViewTracked || !mountRefreshSettled.value || !store.loaded || !manageViewReady.value) return;
   manageViewTracked = true;
+  const total = store.totalSizeBytes;
   const megabyte = 1024 * 1024;
   const gigabyte = 1024 * megabyte;
   const partial = store.sizesPending || hasFailedSizes.value;
-  const bucket = partial
-    ? 'unknown'
-    : total < 100 * megabyte
-      ? '<100mb'
-      : total < gigabyte
-        ? '100mb-1gb'
-        : total < 5 * gigabyte
-          ? '1-5gb'
-          : '5gb+';
+  const bucket =
+    partial || total === undefined
+      ? 'unknown'
+      : total < 100 * megabyte
+        ? '<100mb'
+        : total < gigabyte
+          ? '100mb-1gb'
+          : total < 5 * gigabyte
+            ? '1-5gb'
+            : '5gb+';
   track('worktree_manage_viewed', {
     project_count: groups.value.length,
     worktree_count: store.items.length,
@@ -226,7 +231,7 @@ function trackManageViewed(): void {
   });
 }
 
-watch([mountRefreshSettled, () => store.totalSizeBytes], trackManageViewed);
+watch([mountRefreshSettled, manageViewReady, () => store.totalSizeBytes], trackManageViewed);
 
 onBeforeUnmount(() => {
   releaseSizeBackfill?.();

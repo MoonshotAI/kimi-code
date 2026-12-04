@@ -957,6 +957,93 @@ describe('server-v2 worktree inventory', () => {
     expect(duCwds.filter((cwd) => expectedPaths.has(cwd))).toHaveLength(count);
   });
 
+  it('drops queued and in-flight size jobs when a worktree is removed before its path is reused', async () => {
+    const { root } = await project('size-remove-race');
+    const count = WORKTREE_SIZE_CONCURRENCY + 2;
+    const expectedPaths = new Set<string>();
+    const paths: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const path = join(fixture.scratch, `size-remove-${i}`);
+      paths.push(path);
+      expectedPaths.add(path);
+      gitOutput(root, 'worktree', 'add', '-q', '-b', `size-remove-${i}`, path);
+    }
+    const realNow = Date.now.bind(Date);
+    let offset = 250_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    const realSpawn = HostProcessService.prototype.spawn;
+    const firstWaveStarted = withResolvers();
+    const waiters: (() => void)[] = [];
+    const startedCwds: string[] = [];
+    let holdOpen = true;
+    let releasedDuCalls = 0;
+    const releaseAll = (): void => {
+      holdOpen = false;
+      for (const wake of waiters.splice(0)) wake();
+    };
+    const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+      this: HostProcessService,
+      command,
+      args,
+      options,
+    ) {
+      if (command !== 'du' || options?.cwd === undefined || !expectedPaths.has(options.cwd)) {
+        return realSpawn.call(this, command, args, options);
+      }
+      if (!holdOpen) {
+        releasedDuCalls += 1;
+        return realSpawn.call(this, command, args, options);
+      }
+      startedCwds.push(options.cwd);
+      if (startedCwds.length === WORKTREE_SIZE_CONCURRENCY) firstWaveStarted.resolve();
+      await new Promise<void>((resolve) => waiters.push(resolve));
+      return realSpawn.call(this, command, args, options);
+    });
+    onTestFinished(() => {
+      releaseAll();
+      spawnSpy.mockRestore();
+      clock.mockRestore();
+    });
+
+    await listWorktrees();
+    await firstWaveStarted.promise;
+    const inFlightPath = startedCwds[0]!;
+    const queuedPath = paths.find((path) => !startedCwds.includes(path))!;
+    expect((await listedAt(queuedPath))?.size_status).toBe('pending');
+
+    for (const path of [inFlightPath, queuedPath]) {
+      const removed = await post<{ removed: boolean; branch_deleted: boolean }>('/worktrees:remove', {
+        path,
+        delete_branch: true,
+      });
+      expect(removed.code).toBe(0);
+      expect(removed.data).toEqual({ removed: true, branch_deleted: true });
+      expect(await listedAt(path)).toBeUndefined();
+    }
+
+    releaseAll();
+    offset = 253_000;
+    await eventually(async () => {
+      const settled = await listWorktrees();
+      expect(settled.items.every((item) => item.size_status === 'ready')).toBe(true);
+    });
+    const settledCalls = releasedDuCalls;
+
+    for (const [index, path] of [inFlightPath, queuedPath].entries()) {
+      gitOutput(root, 'worktree', 'add', '-q', '-b', `size-remove-recreated-${index}`, path);
+      await writeFile(join(path, 'payload.bin'), 'x'.repeat(8192));
+    }
+    offset = 256_000;
+    await eventually(async () => {
+      for (const path of [inFlightPath, queuedPath]) {
+        const recreated = await listedAt(path);
+        expect(recreated?.size_status).toBe('ready');
+        expect(recreated?.size_bytes).toBeGreaterThanOrEqual(8192);
+      }
+    });
+    expect(releasedDuCalls).toBe(settledCalls + 2);
+  });
+
   it('keeps failed size measurements settled until an explicit refresh', async () => {
     const { root } = await project('size-failed');
     const path = join(fixture.scratch, 'size-failed-one');
