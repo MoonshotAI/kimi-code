@@ -16,6 +16,7 @@ export const useCronStore = defineStore('kimi.cron', () => {
   const errorBySession = ref<Record<string, string | null>>({});
   const busyJobs = ref<Record<string, boolean>>({});
   const loadGenerations = new Map<string, number>();
+  const deleteRequests = new Map<string, symbol>();
 
   function jobsOf(sessionId: string | null): readonly AppCronJob[] {
     return sessionId === null ? NO_JOBS : (jobsBySession.value[sessionId] ?? NO_JOBS);
@@ -59,14 +60,18 @@ export const useCronStore = defineStore('kimi.cron', () => {
 
   async function deleteCronJob(sessionId: string, jobId: string): Promise<void> {
     const key = `${sessionId}:${jobId}`;
-    const generation = loadGenerations.get(sessionId);
+    const request = Symbol('deleteCronJob');
+    deleteRequests.set(key, request);
     busyJobs.value[key] = true;
     try {
       await getClientApi().deleteCronJob(sessionId, jobId);
-      if (loadGenerations.get(sessionId) !== generation) return;
+      if (deleteRequests.get(key) !== request) return;
       jobsBySession.value[sessionId] = jobsOf(sessionId).filter((item) => item.id !== jobId);
     } finally {
-      if (loadGenerations.get(sessionId) === generation) delete busyJobs.value[key];
+      if (deleteRequests.get(key) === request) {
+        deleteRequests.delete(key);
+        delete busyJobs.value[key];
+      }
     }
   }
 
@@ -75,8 +80,12 @@ export const useCronStore = defineStore('kimi.cron', () => {
     delete jobsBySession.value[sessionId];
     delete loadingBySession.value[sessionId];
     delete errorBySession.value[sessionId];
+    const prefix = `${sessionId}:`;
     for (const key of Object.keys(busyJobs.value)) {
-      if (key.startsWith(`${sessionId}:`)) delete busyJobs.value[key];
+      if (key.startsWith(prefix)) delete busyJobs.value[key];
+    }
+    for (const key of deleteRequests.keys()) {
+      if (key.startsWith(prefix)) deleteRequests.delete(key);
     }
   }
 
@@ -86,6 +95,7 @@ export const useCronStore = defineStore('kimi.cron', () => {
     errorBySession.value = {};
     busyJobs.value = {};
     loadGenerations.clear();
+    deleteRequests.clear();
   }
 
   return {

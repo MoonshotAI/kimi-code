@@ -18,8 +18,12 @@ function makeJob(id: string, prompt = 'daily'): AppCronJob {
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  return { promise, resolve };
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
 }
 
 const listCronJobs = vi.fn<KimiWebApi['listCronJobs']>();
@@ -134,5 +138,37 @@ describe('cronStore', () => {
     second.resolve();
     await secondDelete;
     expect(cronStore().isJobBusy('s1', 'a')).toBe(false);
+  });
+
+  it('clears busy state when a cron frame arrives before a failed delete', async () => {
+    cronStore().applyCronFrame('s1', [makeJob('a'), makeJob('b')]);
+    const slowDelete = deferred<void>();
+    deleteCronJob.mockReturnValueOnce(slowDelete.promise);
+    const deleting = cronStore().deleteCronJob('s1', 'a');
+    expect(cronStore().isJobBusy('s1', 'a')).toBe(true);
+
+    cronStore().applyCronFrame('s1', [makeJob('a'), makeJob('b'), makeJob('c')]);
+    slowDelete.reject(new Error('delete failed'));
+    await expect(deleting).rejects.toThrow('delete failed');
+
+    expect(cronStore().isJobBusy('s1', 'a')).toBe(false);
+    expect(cronStore().jobsOf('s1').map((job) => job.id)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('removes a deleted job after a concurrent refresh returns the old list', async () => {
+    cronStore().applyCronFrame('s1', [makeJob('a'), makeJob('b')]);
+    const slowDelete = deferred<void>();
+    deleteCronJob.mockReturnValueOnce(slowDelete.promise);
+    const deleting = cronStore().deleteCronJob('s1', 'a');
+    expect(cronStore().isJobBusy('s1', 'a')).toBe(true);
+
+    listCronJobs.mockResolvedValueOnce([makeJob('a'), makeJob('b')]);
+    await cronStore().loadCronJobs('s1');
+    expect(cronStore().jobsOf('s1').map((job) => job.id)).toEqual(['a', 'b']);
+
+    slowDelete.resolve();
+    await deleting;
+    expect(cronStore().isJobBusy('s1', 'a')).toBe(false);
+    expect(cronStore().jobsOf('s1').map((job) => job.id)).toEqual(['b']);
   });
 });
