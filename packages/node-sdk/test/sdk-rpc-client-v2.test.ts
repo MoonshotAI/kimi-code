@@ -5490,6 +5490,8 @@ describe('SDKRpcClientV2 engine telemetry', () => {
         sessionId: forked.id,
         properties: { resumed: false, source: 'fork' },
       });
+      const rpcInternals = Reflect.get(harness, 'rpc') as { forkedSessionResumePending: Set<string> };
+      expect(rpcInternals.forkedSessionResumePending.size).toBe(0);
       await session.close();
       await harness.resumeSession({ id: session.id });
       const afterResume = records.filter((record) => record.event === 'session_started');

@@ -13,19 +13,35 @@ vi.mock('@moonshot-ai/kimi-code-sdk', async () => {
   return {
     ...actual,
     createKimiHarness: vi.fn(() => ({
+      configPath: '/tmp/kimi-login-test/config.toml',
       auth: {
         login: mockLogin,
         getAccountProfile: mockGetAccountProfile,
+        getCachedAccessToken: vi.fn().mockResolvedValue(undefined),
       },
     })),
+  };
+});
+
+vi.mock('@moonshot-ai/kimi-telemetry', async () => {
+  const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-telemetry')>(
+    '@moonshot-ai/kimi-telemetry',
+  );
+  return {
+    ...actual,
+    initializeTelemetry: vi.fn(),
+    flushTelemetry: vi.fn().mockResolvedValue(undefined),
   };
 });
 
 vi.mock('#/utils/open-url', () => ({ openUrl: vi.fn() }));
 
 import { createKimiHarness, type ManagedWorkspace } from '@moonshot-ai/kimi-code-sdk';
+import { flushTelemetry, initializeTelemetry } from '@moonshot-ai/kimi-telemetry';
 
 import { registerLoginCommand } from '#/cli/sub/login';
+import { CLI_SHUTDOWN_TIMEOUT_MS } from '#/constant/app';
+import { currentKimiProfile } from '#/utils/region';
 import { openUrl } from '#/utils/open-url';
 
 class ExitCalled extends Error {
@@ -54,6 +70,8 @@ describe('kimi login', () => {
     });
     vi.mocked(openUrl).mockReset();
     vi.mocked(createKimiHarness).mockClear();
+    vi.mocked(initializeTelemetry).mockClear();
+    vi.mocked(flushTelemetry).mockClear();
     exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number | string | null) => {
       throw new ExitCalled(code);
     }) as never);
@@ -91,6 +109,26 @@ describe('kimi login', () => {
       }),
     );
     expect(exitSpy).toHaveBeenCalledWith(0);
+  });
+
+  it('initializes telemetry with the profile endpoint and flushes before exiting', async () => {
+    mockLogin.mockResolvedValue({ providerName: 'kimi-code', ok: true });
+
+    const program = new Command('kimi').exitOverride();
+    registerLoginCommand(program);
+
+    await expect(program.parseAsync(['node', 'kimi', 'login'])).rejects.toThrow(ExitCalled);
+
+    expect(initializeTelemetry).toHaveBeenCalledTimes(1);
+    const endpoint = vi.mocked(initializeTelemetry).mock.calls[0]![0].endpoint;
+    expect(typeof endpoint).toBe('function');
+    const resolved = typeof endpoint === 'function' ? endpoint() : endpoint;
+    expect(resolved).toBe(currentKimiProfile().telemetryEndpoint);
+    expect(resolved?.length).toBeGreaterThan(0);
+    expect(flushTelemetry).toHaveBeenCalledWith({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
+    expect(vi.mocked(flushTelemetry).mock.invocationCallOrder[0]).toBeLessThan(
+      exitSpy.mock.invocationCallOrder[0]!,
+    );
   });
 
   it('prints device code prompt to stderr', async () => {

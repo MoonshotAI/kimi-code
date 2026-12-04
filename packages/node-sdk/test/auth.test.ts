@@ -229,6 +229,62 @@ describe('KimiAuthFacade telemetry', () => {
     });
   });
 
+  it('awaits asynchronous onDeviceCode callbacks and propagates their rejections', async () => {
+    let finishCallback!: () => void;
+    let callbackFinished = false;
+    const onDeviceCode = vi.fn(async () => {
+      await new Promise<void>((resolve) => {
+        finishCallback = () => {
+          callbackFinished = true;
+          resolve();
+        };
+      });
+    });
+    let releaseLogin!: () => void;
+    vi.spyOn(toolkit, 'login').mockImplementation(async (_provider, options) => {
+      await (options as {
+        onDeviceCode?: (auth: DeviceAuthorization) => void | Promise<void>;
+      }).onDeviceCode?.(deviceAuth);
+      expect(callbackFinished).toBe(true);
+      await new Promise<void>((resolve) => {
+        releaseLogin = resolve;
+      });
+      return provisionedLogin;
+    });
+
+    const pending = facade.login(KIMI_CODE_PROVIDER_NAME, { onDeviceCode });
+    await vi.waitFor(() => expect(onDeviceCode).toHaveBeenCalledWith(deviceAuth));
+    let settled = false;
+    void pending.then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    finishCallback();
+    await vi.waitFor(() => expect(releaseLogin).toBeDefined());
+    releaseLogin();
+    await pending;
+    expect(telemetry.track).toHaveBeenCalledWith('oauth_login_finished', expect.objectContaining({
+      status: 'authenticated',
+      already_logged_in: false,
+    }));
+
+    vi.spyOn(toolkit, 'login').mockImplementation(async (_provider, options) => {
+      await (options as {
+        onDeviceCode?: (auth: DeviceAuthorization) => void | Promise<void>;
+      }).onDeviceCode?.(deviceAuth);
+      return provisionedLogin;
+    });
+    await expect(
+      facade.login(KIMI_CODE_PROVIDER_NAME, {
+        onDeviceCode: async () => {
+          throw new Error('callback failed');
+        },
+      }),
+    ).rejects.toThrow('callback failed');
+  });
+
   it('reports login failure error_type and omits it when cancelled', async () => {
     vi.spyOn(toolkit, 'login').mockRejectedValueOnce(
       new BusinessMembershipRevokedError('REASON_BUSINESS_MEMBER_REMOVED'),

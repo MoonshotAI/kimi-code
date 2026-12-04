@@ -139,9 +139,9 @@ export class KimiAuthFacade {
         oauthHost: loginAuth.oauthHost,
         oauthRef: loginOptions.oauthRef ?? loginAuth.oauthRef,
         provisionConfig: true,
-        onDeviceCode: (auth: DeviceAuthorization) => {
+        onDeviceCode: async (auth: DeviceAuthorization) => {
           deviceFlowStarted = true;
-          void onDeviceCode?.(auth);
+          await onDeviceCode?.(auth);
         },
         onTokenGranted: () => {
           this.options.onIdentityChanged?.({

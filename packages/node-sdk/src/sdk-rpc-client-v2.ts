@@ -643,6 +643,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    */
   private installEngineTelemetry(client: TelemetryClient | undefined): void {
     if (client === undefined) return;
+    this.hasEngineTelemetryAppender = true;
     const telemetry = this.app.accessor.get(ITelemetryService);
     telemetry.addAppender({
       track: (record) => {
@@ -662,6 +663,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   private engineSessionStartedSuppressed = false;
+  private hasEngineTelemetryAppender = false;
   private readonly forkedSessionResumePending = new Set<string>();
 
   /**
@@ -1831,7 +1833,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
               metadata: input.metadata,
               turnIndex: input.turnIndex,
             });
-            this.forkedSessionResumePending.add(meta.id);
+            if (!this.engineSessionStartedSuppressed && this.hasEngineTelemetryAppender) {
+              this.forkedSessionResumePending.add(meta.id);
+            }
             const handle = await resumeSessionById(this.engineAccessor, meta.id).catch(
               (error: unknown) => {
                 this.forkedSessionResumePending.delete(meta.id);

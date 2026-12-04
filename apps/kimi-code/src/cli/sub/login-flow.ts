@@ -17,7 +17,12 @@ import { createCliTelemetryBootstrap } from '#/cli/telemetry';
 import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_USER_AGENT_PRODUCT } from '#/constant/app';
 import { formatManagedLoginSuccessLabel } from '#/utils/login-workspace-label';
 import { openUrl } from '#/utils/open-url';
-import { persistedKimiOAuthRef, regionForBareLogin } from '#/utils/region';
+import {
+  currentKimiProfile,
+  currentKimiRegionResolution,
+  persistedKimiOAuthRef,
+  regionForBareLogin,
+} from '#/utils/region';
 
 export function parseRegionFlag(value: string): KimiRegion {
   if (value !== 'mainland-cn' && value !== 'global') {
@@ -43,6 +48,7 @@ export async function runLoginFlow(options: { region?: KimiRegion } = {}): Promi
     },
   });
   const { config } = loadRuntimeConfigSafe(harness.configPath);
+  const resolution = currentKimiRegionResolution();
   initializeTelemetry({
     homeDir: bootstrap.homeDir,
     deviceId: bootstrap.deviceId,
@@ -50,6 +56,10 @@ export async function runLoginFlow(options: { region?: KimiRegion } = {}): Promi
     appName: CLI_USER_AGENT_PRODUCT,
     version: identity.version,
     uiMode: 'cli',
+    region: resolution.region,
+    regionSource: resolution.source,
+    resolveRegion: () => currentKimiRegionResolution(),
+    endpoint: () => currentKimiProfile().telemetryEndpoint,
     getAccessToken: async () => (await harness.auth.getCachedAccessToken()) ?? null,
   });
   const controller = new AbortController();
