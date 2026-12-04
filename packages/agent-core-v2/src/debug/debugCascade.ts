@@ -47,8 +47,6 @@ export interface DiUnitChanged {
   readonly payload: DiUnitChangedPayload;
 }
 
-export const DI_UNIT_CHANGED_EVENT = DiUnitChanged.type;
-
 export interface IDebugCascadeService {
   readonly _serviceBrand: undefined;
 

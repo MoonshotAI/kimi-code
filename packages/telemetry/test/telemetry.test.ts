@@ -9,7 +9,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   flushTelemetry,
-  flushTelemetrySync,
   initializeTelemetry,
   setTelemetryEnabled,
   setTelemetryModel,
@@ -1250,7 +1249,7 @@ describe('telemetry bootstrap', () => {
     });
     track('sync_flush');
 
-    flushTelemetrySync();
+    getDefaultTelemetryClient().flushSync();
 
     const telemetryDir = join(homeDir, 'telemetry');
     const file = readFileSync(join(telemetryDir, readdirOne(telemetryDir)), 'utf-8');
@@ -1269,7 +1268,7 @@ describe('telemetry bootstrap', () => {
     });
 
     vi.advanceTimersByTime(1_500);
-    flushTelemetrySync();
+    getDefaultTelemetryClient().flushSync();
 
     const telemetryDir = join(homeDir, 'telemetry');
     const file = readFileSync(join(telemetryDir, readdirOne(telemetryDir)), 'utf-8');

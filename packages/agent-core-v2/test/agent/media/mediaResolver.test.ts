@@ -20,7 +20,7 @@ import { registerAgentMediaPolicy, registerAgentMediaTools } from '#/agent/loop/
 import { createStructureResolver } from '#/agent/loop/projectionPolicy';
 import { AgentLoopProjector } from '#/agent/loop/projector';
 import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
-import { buildKimiFileUrl } from '#/agent/media/kimiFileUrl';
+import { buildDaemonFileUrl } from '#/agent/media/mediaRef';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { mcpResultToExecutableOutput } from '#/agent/mcp/output';
 import type { ImageUploader, VideoUploader } from '#/provider-catalog/model/media';
@@ -414,7 +414,7 @@ describe('AgentMediaResolverService video strategy', () => {
     const upload = vi.fn(async (): Promise<VideoURLPart> => msPart('prov-1'));
     const res = resolver(new Map([[FILE_ID, { name: 'clip.mp4', bytes: VIDEO_BYTES }]]));
     const req = requester({ uploadVideo: upload });
-    const message = videoMessage(buildKimiFileUrl(FILE_ID));
+    const message = videoMessage(buildDaemonFileUrl(FILE_ID));
 
     const first = await resolveMedia(res, [message], req);
     const second = await resolveMedia(res, [message], req);
@@ -431,7 +431,7 @@ describe('AgentMediaResolverService video strategy', () => {
     const upload = vi.fn(async (): Promise<VideoURLPart> => msPart('prov-1'));
     const canonical = await plantCanonical(FILE_ID, '.mp4', VIDEO_BYTES);
     const res = resolver(new Map([[FILE_ID, { name: 'clip.mp4', bytes: VIDEO_BYTES }]]), sessionDir);
-    const message = videoMessage(buildKimiFileUrl(FILE_ID));
+    const message = videoMessage(buildDaemonFileUrl(FILE_ID));
 
     const capable = await resolveMedia(res, [message], requester({ uploadVideo: upload }));
     expect(capable[0]!.content).toEqual([
@@ -454,7 +454,7 @@ describe('AgentMediaResolverService video strategy', () => {
   it('reuses a persisted upload across resolver instances without re-uploading', async () => {
     const files = new Map([[FILE_ID, { name: 'clip.mp4', bytes: VIDEO_BYTES }]]);
     const blobs = blobStore();
-    const message = videoMessage(buildKimiFileUrl(FILE_ID));
+    const message = videoMessage(buildDaemonFileUrl(FILE_ID));
 
     const upload1 = vi.fn(async (): Promise<VideoURLPart> => msPart('prov-1'));
     await resolveMedia(new AgentMediaResolverService(fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment),
@@ -512,7 +512,7 @@ describe('AgentMediaResolverService video strategy', () => {
     const canonical =
       fileId === FILE_ID ? await plantCanonical(FILE_ID, '.mp4', VIDEO_BYTES) : undefined;
     const out = await resolveMedia(resolver(files, sessionDir), 
-      [videoMessage(buildKimiFileUrl(fileId))],
+      [videoMessage(buildDaemonFileUrl(fileId))],
       req(upload),
     );
 
@@ -535,7 +535,7 @@ describe('AgentMediaResolverService video strategy', () => {
     const res = resolver(new Map([[FILE_ID, { name: 'clip.mp4', bytes: VIDEO_BYTES }]]));
 
     await expect(
-      resolveMedia(res, [videoMessage(buildKimiFileUrl(FILE_ID))], requester({ uploadVideo: upload })),
+      resolveMedia(res, [videoMessage(buildDaemonFileUrl(FILE_ID))], requester({ uploadVideo: upload })),
     ).rejects.toThrow('unauthorized');
   });
 
@@ -553,7 +553,7 @@ describe('AgentMediaResolverService video strategy', () => {
     const res = resolver(new Map([[FILE_ID, { name: 'clip.mp4', bytes: VIDEO_BYTES }]]));
 
     const out = await resolveMedia(res, 
-      [videoMessage(buildKimiFileUrl(FILE_ID))],
+      [videoMessage(buildDaemonFileUrl(FILE_ID))],
       requester({ uploadVideo: upload, credentialProvider }),
     );
 
@@ -569,7 +569,7 @@ describe('AgentMediaResolverService video strategy', () => {
       throw new Error('socket closed');
     });
     const res = resolver(new Map([[FILE_ID, { name: 'clip.mp4', bytes: VIDEO_BYTES }]]));
-    const message = videoMessage(buildKimiFileUrl(FILE_ID));
+    const message = videoMessage(buildDaemonFileUrl(FILE_ID));
 
     await expect(
       resolveMedia(res, [message], requester({ uploadVideo: interrupted }), controller.signal),
@@ -590,7 +590,7 @@ describe('AgentMediaResolverService video strategy', () => {
     });
     const canonical = await plantCanonical(FILE_ID, '.mp4', VIDEO_BYTES);
     const res = resolver(new Map([[FILE_ID, { name: 'clip.mp4', bytes: VIDEO_BYTES }]]), sessionDir);
-    const message = videoMessage(buildKimiFileUrl(FILE_ID));
+    const message = videoMessage(buildDaemonFileUrl(FILE_ID));
     const req = requester({ uploadVideo: upload });
 
     const failed = await resolveMedia(res, [message], req);
@@ -610,7 +610,7 @@ describe('AgentMediaResolverService video strategy', () => {
 
   it('emits an unavailable placeholder when a stale reference has no canonical copy', async () => {
     const out = await resolveMedia(resolver(new Map()), 
-      [videoMessage(buildKimiFileUrl('missing'))],
+      [videoMessage(buildDaemonFileUrl('missing'))],
       requester({ uploadVideo: vi.fn() }),
     );
 
@@ -623,7 +623,7 @@ describe('AgentMediaResolverService video strategy', () => {
   it('re-uploads when the resolved account changes, reusing the upload while it stays the same', async () => {
     const upload = vi.fn(async (): Promise<VideoURLPart> => msPart('prov-1'));
     const res = resolver(new Map([[FILE_ID, { name: 'clip.mp4', bytes: VIDEO_BYTES }]]));
-    const message = videoMessage(buildKimiFileUrl(FILE_ID));
+    const message = videoMessage(buildDaemonFileUrl(FILE_ID));
     const accountA = requester({ uploadVideo: upload, credentialProvider: createStaticCredentialProvider('key-a') });
 
     await resolveMedia(res, [message], accountA);
@@ -640,7 +640,7 @@ describe('AgentMediaResolverService video strategy', () => {
   it('reuses the cached upload across access-token rotation when the JWT subject is stable', async () => {
     const upload = vi.fn(async (): Promise<VideoURLPart> => msPart('prov-1'));
     const res = resolver(new Map([[FILE_ID, { name: 'clip.mp4', bytes: VIDEO_BYTES }]]));
-    const message = videoMessage(buildKimiFileUrl(FILE_ID));
+    const message = videoMessage(buildDaemonFileUrl(FILE_ID));
     const base = {
       client_id: 'client-1',
       device_id: 'device-1',
@@ -663,7 +663,7 @@ describe('AgentMediaResolverService video strategy', () => {
   it('re-uploads when the endpoint changes for the same account', async () => {
     const upload = vi.fn(async (): Promise<VideoURLPart> => msPart('prov-1'));
     const res = resolver(new Map([[FILE_ID, { name: 'clip.mp4', bytes: VIDEO_BYTES }]]));
-    const message = videoMessage(buildKimiFileUrl(FILE_ID));
+    const message = videoMessage(buildDaemonFileUrl(FILE_ID));
     const endpointA = requester({
       uploadVideo: upload,
       credentialProvider: createStaticCredentialProvider('key-a'),
@@ -692,7 +692,7 @@ describe('AgentMediaResolverService canonical session bytes', () => {
       kind: 'video',
       bytes: VIDEO_BYTES,
       fileName: `${FILE_ID}.mp4`,
-      message: videoMessage(buildKimiFileUrl(FILE_ID)),
+      message: videoMessage(buildDaemonFileUrl(FILE_ID)),
       expected: msPart('prov-1'),
       uploads: 1,
     },
@@ -700,7 +700,7 @@ describe('AgentMediaResolverService canonical session bytes', () => {
       kind: 'image',
       bytes: PNG_BYTES,
       fileName: `${FILE_ID}.png`,
-      message: imageMessage(buildKimiFileUrl(FILE_ID)),
+      message: imageMessage(buildDaemonFileUrl(FILE_ID)),
       expected: { type: 'image_url', imageUrl: { url: PNG_DATA_URL } },
       uploads: 0,
     },
@@ -728,7 +728,7 @@ describe('AgentMediaResolverService image strategy', () => {
       type: 'image_url',
       imageUrl: { url: 'https://example.com/pic.png' },
     };
-    const message = imageMessage(buildKimiFileUrl(FILE_ID), tagPart, remotePart);
+    const message = imageMessage(buildDaemonFileUrl(FILE_ID), tagPart, remotePart);
 
     const out = await resolveMedia(res, [message], requester({}));
 
@@ -778,7 +778,7 @@ describe('AgentMediaResolverService image strategy', () => {
 
     await expect(
       resolveMedia(res, 
-        [imageMessage(buildKimiFileUrl(FILE_ID))],
+        [imageMessage(buildDaemonFileUrl(FILE_ID))],
         requester({}),
         controller.signal,
       ),
@@ -813,7 +813,7 @@ describe('AgentMediaResolverService image strategy', () => {
   ])('degrades when $name', async ({ files, fileId, imageIn }) => {
     const canonical =
       fileId === FILE_ID ? await plantCanonical(FILE_ID, '.png', PNG_BYTES) : undefined;
-    const message = imageMessage(buildKimiFileUrl(fileId));
+    const message = imageMessage(buildDaemonFileUrl(fileId));
 
     const out = await resolveMedia(resolver(files, sessionDir), [message], requester({ imageIn }));
 
@@ -833,7 +833,7 @@ describe('AgentMediaResolverService image strategy', () => {
   it('delivers a format inline only when the current model provider accepts it', async () => {
     const files = new Map([[FILE_ID, { name: 'pic.bmp', bytes: BMP_BYTES }]]);
     const canonical = await plantCanonical(FILE_ID, '.bmp', BMP_BYTES);
-    const message = imageMessage(buildKimiFileUrl(FILE_ID));
+    const message = imageMessage(buildDaemonFileUrl(FILE_ID));
 
     const kimi = await resolveMedia(resolver(files, sessionDir), [message], requester({}));
     const other = await resolveMedia(resolver(files, sessionDir), 
@@ -856,7 +856,7 @@ describe('AgentMediaResolverService image strategy', () => {
     const files = new Map([[FILE_ID, { name: 'pic.bmp', bytes: BMP_BYTES }]]);
     const canonical = await plantCanonical(FILE_ID, '.bmp', BMP_BYTES);
     const res = resolver(files, sessionDir);
-    const message = imageMessage(buildKimiFileUrl(FILE_ID));
+    const message = imageMessage(buildDaemonFileUrl(FILE_ID));
     const inline = {
       type: 'image_url',
       imageUrl: { url: `data:image/bmp;base64,${BMP_BYTES.toString('base64')}` },
@@ -883,14 +883,14 @@ describe('AgentMediaResolverService image strategy', () => {
     {
       name: 'the model cannot ingest images and there is no canonical copy',
       files: new Map([[FILE_ID, { name: 'pic.png', bytes: PNG_BYTES }]]),
-      url: buildKimiFileUrl(FILE_ID),
+      url: buildDaemonFileUrl(FILE_ID),
       imageIn: false,
       expected: IMAGE_CAPABILITY_HINT,
     },
     {
       name: 'a bare stale reference has no canonical copy',
       files: new Map<string, { name: string; bytes: Buffer }>(),
-      url: buildKimiFileUrl('missing'),
+      url: buildDaemonFileUrl('missing'),
       imageIn: true,
       expected: IMAGE_UNAVAILABLE_TEXT,
     },
@@ -913,7 +913,7 @@ describe('AgentMediaResolverService image strategy', () => {
       stubScopeContext,
       localEnvironment,
     );
-    const message = imageMessage(buildKimiFileUrl(FILE_ID));
+    const message = imageMessage(buildDaemonFileUrl(FILE_ID));
     const expected = { type: 'image_url', imageUrl: { url: PNG_DATA_URL } };
 
     const first = await resolveMedia(res, [message], requester({}));
@@ -942,7 +942,7 @@ describe('AgentMediaResolverService image strategy', () => {
       stubScopeContext,
       localEnvironment,
     );
-    const message = imageMessage(buildKimiFileUrl(FILE_ID));
+    const message = imageMessage(buildDaemonFileUrl(FILE_ID));
 
     const first = await resolveMedia(res, [message], requester({}));
     const second = await resolveMedia(res, [message], requester({}));
@@ -970,15 +970,15 @@ describe('AgentMediaResolverService image strategy', () => {
     const req = requester({});
 
     for (const id of ids.slice(0, 8)) {
-      await resolveMedia(res, [imageMessage(buildKimiFileUrl(id))], req);
+      await resolveMedia(res, [imageMessage(buildDaemonFileUrl(id))], req);
     }
-    await resolveMedia(res, [imageMessage(buildKimiFileUrl('file_0'))], req);
-    await resolveMedia(res, [imageMessage(buildKimiFileUrl('file_8'))], req);
+    await resolveMedia(res, [imageMessage(buildDaemonFileUrl('file_0'))], req);
+    await resolveMedia(res, [imageMessage(buildDaemonFileUrl('file_8'))], req);
     expect(counting.gets).toBe(9);
 
-    await resolveMedia(res, [imageMessage(buildKimiFileUrl('file_0'))], req);
+    await resolveMedia(res, [imageMessage(buildDaemonFileUrl('file_0'))], req);
     expect(counting.gets).toBe(9);
-    await resolveMedia(res, [imageMessage(buildKimiFileUrl('file_1'))], req);
+    await resolveMedia(res, [imageMessage(buildDaemonFileUrl('file_1'))], req);
     expect(counting.gets).toBe(10);
   });
 
@@ -1012,7 +1012,7 @@ describe('AgentMediaResolverService image strategy', () => {
         stubScopeContext,
         localEnvironment,
       );
-      const message = imageMessage(buildKimiFileUrl(FILE_ID));
+      const message = imageMessage(buildDaemonFileUrl(FILE_ID));
 
       const degraded = await resolveMedia(res, [message], requester({ imageIn }));
       if (!present) files.set(FILE_ID, { name: 'pic.png', bytes: PNG_BYTES });
@@ -1131,7 +1131,7 @@ describe('AgentMediaResolverService image upload', () => {
     );
     const service = newResolver();
     const messages = [
-      ...['ready', ...badImageIds, 'status-error'].map((id) => imageMessage(buildKimiFileUrl(id))),
+      ...['ready', ...badImageIds, 'status-error'].map((id) => imageMessage(buildDaemonFileUrl(id))),
       imageMessage('ms://no-local-origin'),
     ];
     const uploads: string[] = [];
@@ -1194,7 +1194,7 @@ describe('AgentMediaResolverService image upload', () => {
     const ids = ['pending', 'unauthorized', 'connection-failed'];
     const files = new Map(ids.map((id) => [id, { name: `${id}.png`, bytes: PNG_BYTES }]));
     const service = resolver(files);
-    const messages = ids.map((id) => imageMessage(buildKimiFileUrl(id)));
+    const messages = ids.map((id) => imageMessage(buildDaemonFileUrl(id)));
     const checks: string[] = [];
     const uploads: string[] = [];
     const bodies: string[] = [];
@@ -1254,7 +1254,7 @@ describe('AgentMediaResolverService image upload', () => {
       expect(await request.text()).toContain(PNG_DATA_URL);
       return mockCompletion();
     };
-    const messages = [imageMessage(buildKimiFileUrl(FILE_ID))];
+    const messages = [imageMessage(buildDaemonFileUrl(FILE_ID))];
     await generateKimiMediaRequest(service, messages, mockFetch);
     await generateKimiMediaRequest(service, messages, mockFetch);
     await generateKimiMediaRequest(newResolver(), messages, mockFetch);
@@ -1273,7 +1273,7 @@ describe('AgentMediaResolverService image upload', () => {
       fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment,
     );
     const service = newResolver();
-    const messages = [videoMessage(buildKimiFileUrl(FILE_ID))];
+    const messages = [videoMessage(buildDaemonFileUrl(FILE_ID))];
     const uploads: string[] = [];
     const checks: string[] = [];
     const bodies: string[] = [];
@@ -1327,8 +1327,8 @@ describe('AgentMediaResolverService image upload', () => {
     );
     const service = newResolver();
     const messages = [
-      imageMessage(buildKimiFileUrl('img')),
-      videoMessage(buildKimiFileUrl('vid')),
+      imageMessage(buildDaemonFileUrl('img')),
+      videoMessage(buildDaemonFileUrl('vid')),
     ];
     const uploads: string[] = [];
     const checks: string[] = [];
@@ -1385,7 +1385,7 @@ describe('AgentMediaResolverService image upload', () => {
     const upload = vi.fn(async (): Promise<ImageURLPart> => msImagePart('img-1'));
     const res = resolver(new Map([[FILE_ID, { name: 'pic.png', bytes: PNG_BYTES }]]));
     const req = requester({ uploadImage: upload });
-    const message = imageMessage(buildKimiFileUrl(FILE_ID));
+    const message = imageMessage(buildDaemonFileUrl(FILE_ID));
 
     const first = await resolveMedia(res, [message], req);
     const second = await resolveMedia(res, [message], req);
@@ -1402,7 +1402,7 @@ describe('AgentMediaResolverService image upload', () => {
   it('reuses a persisted image upload across resolver instances without re-uploading', async () => {
     const files = new Map([[FILE_ID, { name: 'pic.png', bytes: PNG_BYTES }]]);
     const blobs = blobStore();
-    const message = imageMessage(buildKimiFileUrl(FILE_ID));
+    const message = imageMessage(buildDaemonFileUrl(FILE_ID));
 
     const upload1 = vi.fn(async (): Promise<ImageURLPart> => msImagePart('img-1'));
     await resolveMedia(new AgentMediaResolverService(fileService(files), blobs, telemetry, new AgentStateService(), stubMediaStore(), stubDispatcher, stubScopeContext, localEnvironment),
@@ -1428,7 +1428,7 @@ describe('AgentMediaResolverService image upload', () => {
     const res = resolver(new Map([[FILE_ID, { name: 'pic.png', bytes: PNG_BYTES }]]));
 
     const out = await resolveMedia(res, 
-      [imageMessage(buildKimiFileUrl(FILE_ID))],
+      [imageMessage(buildDaemonFileUrl(FILE_ID))],
       requester({ uploadImage: upload }),
     );
 
@@ -1443,7 +1443,7 @@ describe('AgentMediaResolverService image upload', () => {
     const res = resolver(new Map([[FILE_ID, { name: 'pic.png', bytes: PNG_BYTES }]]));
 
     await expect(
-      resolveMedia(res, [imageMessage(buildKimiFileUrl(FILE_ID))], requester({ uploadImage: upload })),
+      resolveMedia(res, [imageMessage(buildDaemonFileUrl(FILE_ID))], requester({ uploadImage: upload })),
     ).rejects.toThrow('unauthorized');
   });
 
@@ -1454,7 +1454,7 @@ describe('AgentMediaResolverService image upload', () => {
     const res = resolver(new Map([[FILE_ID, { name: 'pic.png', bytes: PNG_BYTES }]]));
 
     await expect(
-      resolveMedia(res, [imageMessage(buildKimiFileUrl(FILE_ID))], requester({ uploadImage: upload })),
+      resolveMedia(res, [imageMessage(buildDaemonFileUrl(FILE_ID))], requester({ uploadImage: upload })),
     ).rejects.toThrow('unauthorized');
   });
 
@@ -1462,7 +1462,7 @@ describe('AgentMediaResolverService image upload', () => {
     const res = resolver(new Map([[FILE_ID, { name: 'pic.png', bytes: PNG_BYTES }]]));
 
     const out = await resolveMedia(res, 
-      [imageMessage(buildKimiFileUrl(FILE_ID))],
+      [imageMessage(buildDaemonFileUrl(FILE_ID))],
       requester({ uploadImage: undefined }),
     );
 
@@ -1472,7 +1472,7 @@ describe('AgentMediaResolverService image upload', () => {
   it('re-uploads when the resolved account changes, reusing the upload while it stays the same', async () => {
     const upload = vi.fn(async (): Promise<ImageURLPart> => msImagePart('img-1'));
     const res = resolver(new Map([[FILE_ID, { name: 'pic.png', bytes: PNG_BYTES }]]));
-    const message = imageMessage(buildKimiFileUrl(FILE_ID));
+    const message = imageMessage(buildDaemonFileUrl(FILE_ID));
     const accountA = requester({ uploadImage: upload, credentialProvider: createStaticCredentialProvider('key-a') });
 
     await resolveMedia(res, [message], accountA);
@@ -1489,7 +1489,7 @@ describe('AgentMediaResolverService image upload', () => {
   it('re-uploads when the endpoint changes for the same account', async () => {
     const upload = vi.fn(async (): Promise<ImageURLPart> => msImagePart('img-1'));
     const res = resolver(new Map([[FILE_ID, { name: 'pic.png', bytes: PNG_BYTES }]]));
-    const message = imageMessage(buildKimiFileUrl(FILE_ID));
+    const message = imageMessage(buildDaemonFileUrl(FILE_ID));
     const endpointA = requester({
       uploadImage: upload,
       credentialProvider: createStaticCredentialProvider('key-a'),
@@ -1516,7 +1516,7 @@ describe('AgentMediaResolverService image upload', () => {
     let nextId = 0;
     const upload = vi.fn(async (): Promise<ImageURLPart> => msImagePart(ids[nextId++]!));
     const res = resolver(new Map([[FILE_ID, { name: 'pic.png', bytes: PNG_BYTES }]]));
-    const message = imageMessage(buildKimiFileUrl(FILE_ID));
+    const message = imageMessage(buildDaemonFileUrl(FILE_ID));
     const openai = requester({
       uploadImage: upload,
       credentialProvider: createStaticCredentialProvider('key-a'),
@@ -1542,7 +1542,7 @@ describe('AgentMediaResolverService image upload', () => {
     let nextId = 0;
     const upload = vi.fn(async (): Promise<ImageURLPart> => msImagePart(ids[nextId++]!));
     const res = resolver(new Map([[FILE_ID, { name: 'pic.png', bytes: PNG_BYTES }]]));
-    const message = imageMessage(buildKimiFileUrl(FILE_ID));
+    const message = imageMessage(buildDaemonFileUrl(FILE_ID));
     const accountA = requester({
       uploadImage: upload,
       credentialProvider: createStaticCredentialProvider('catalog-key'),
@@ -1569,7 +1569,7 @@ describe('AgentMediaResolverService image upload', () => {
     });
     const res = resolver(new Map([[FILE_ID, { name: 'pic.png', bytes: PNG_BYTES }]]));
     const req = requester({ uploadImage: upload });
-    const message = imageMessage(buildKimiFileUrl(FILE_ID));
+    const message = imageMessage(buildDaemonFileUrl(FILE_ID));
 
     const first = await resolveMedia(res, [message], req);
     const second = await resolveMedia(res, [message], req);
@@ -1592,7 +1592,7 @@ describe('AgentMediaResolverService session-canonical display path', () => {
     },
   ])('$name', async ({ canonical: plant }) => {
     const canonical = plant ? await plantCanonical(FILE_ID, '.png', PNG_BYTES) : undefined;
-    const message = imageMessage(buildKimiFileUrl(FILE_ID));
+    const message = imageMessage(buildDaemonFileUrl(FILE_ID));
 
     const out = await resolveMedia(resolver(new Map(), sessionDir), [message], requester({ imageIn: false }));
 
@@ -1609,7 +1609,7 @@ describe('AgentMediaResolverService session-canonical display path', () => {
 
   it('refreshes the capability hint when the canonical copy appears', async () => {
     const res = resolver(new Map(), sessionDir);
-    const message = videoMessage(buildKimiFileUrl(FILE_ID));
+    const message = videoMessage(buildDaemonFileUrl(FILE_ID));
     const req = requester({ videoIn: false });
 
     const first = await resolveMedia(res, [message], req);
@@ -1629,7 +1629,7 @@ describe('AgentMediaResolverService session-canonical display path', () => {
       role: 'user',
       content: [
         { type: 'text', text: VIDEO_TAG },
-        { type: 'video_url', videoUrl: { url: buildKimiFileUrl(FILE_ID) } },
+        { type: 'video_url', videoUrl: { url: buildDaemonFileUrl(FILE_ID) } },
       ],
     };
     const out = await resolveMedia(resolver(new Map(), sessionDir), 
@@ -1648,7 +1648,7 @@ describe('AgentMediaResolverService session-canonical display path', () => {
     const bare: Message = {
       role: 'user',
       content: [
-        { type: 'video_url', videoUrl: { url: buildKimiFileUrl(FILE_ID) } },
+        { type: 'video_url', videoUrl: { url: buildDaemonFileUrl(FILE_ID) } },
       ],
     };
     const first = await resolveMedia(res, [bare], req);
@@ -1658,7 +1658,7 @@ describe('AgentMediaResolverService session-canonical display path', () => {
       role: 'user',
       content: [
         { type: 'text', text: VIDEO_TAG },
-        { type: 'video_url', videoUrl: { url: buildKimiFileUrl(FILE_ID) } },
+        { type: 'video_url', videoUrl: { url: buildDaemonFileUrl(FILE_ID) } },
       ],
     };
     const second = await resolveMedia(res, [withLegacyTag], req);
@@ -1683,7 +1683,7 @@ describe('AgentMediaResolverService request media budget', () => {
   }
 
   function imageMessages(ids: readonly string[]): Message[] {
-    return ids.map((id) => imageMessage(buildKimiFileUrl(id)));
+    return ids.map((id) => imageMessage(buildDaemonFileUrl(id)));
   }
 
   function inlineImageMessages(ids: readonly string[]): Message[] {
@@ -1813,14 +1813,14 @@ describe('AgentMediaResolverService request media budget', () => {
     const req = requester({ uploadVideo: upload });
 
     const out = await resolveMedia(res, 
-      [videoMessage(buildKimiFileUrl('v1')), ...imageMessages(['f1', 'f2', 'f3'])],
+      [videoMessage(buildDaemonFileUrl('v1')), ...imageMessages(['f1', 'f2', 'f3'])],
       req,
     );
 
     expect(out[0]!.content[0]).toEqual(msPart('prov-1'));
     expect(partTypes(out)).toEqual(['video_url', 'text', 'text', 'image_url']);
 
-    const again = await resolveMedia(res, [videoMessage(buildKimiFileUrl('v1'))], req);
+    const again = await resolveMedia(res, [videoMessage(buildDaemonFileUrl('v1'))], req);
     expect(again[0]!.content[0]).toEqual(msPart('prov-1'));
   });
 });
@@ -1866,7 +1866,7 @@ describe('AgentMediaResolverService scoped registration', () => {
 
     const svc = agent.accessor.get(IAgentMediaResolverService);
     const out = await resolveMedia(svc, 
-      [imageMessage(buildKimiFileUrl(FILE_ID))],
+      [imageMessage(buildDaemonFileUrl(FILE_ID))],
       requester({}),
     );
 
@@ -1876,7 +1876,7 @@ describe('AgentMediaResolverService scoped registration', () => {
 
 describe('AgentMediaResolverService media labels', () => {
   function namedImage(fileId: string, name: string): ContentPart {
-    return { type: 'image_url', imageUrl: { url: buildKimiFileUrl(fileId), name } };
+    return { type: 'image_url', imageUrl: { url: buildDaemonFileUrl(fileId), name } };
   }
 
   it.each([
@@ -2029,7 +2029,7 @@ describe('AgentMediaResolverService media labels', () => {
           content: [],
           toolCalls: [{ type: 'function', id: 'call_1', name: 'ReadMediaFile', arguments: '{}' }],
         },
-        { role: 'tool', toolCallId: 'call_1', content: [{ type: 'image_url', imageUrl: { url: buildKimiFileUrl('f_tool') } }] },
+        { role: 'tool', toolCallId: 'call_1', content: [{ type: 'image_url', imageUrl: { url: buildDaemonFileUrl('f_tool') } }] },
         { role: 'user', content: [namedImage('f_a', 'a.png'), namedImage('f_b', 'b.png')] },
       ] },
       policy: policy.asPolicy(),
@@ -2073,7 +2073,7 @@ describe('AgentMediaResolverService media labels', () => {
       toolCallId: 'call_1',
       content: [
         { type: 'text', text: `<image path="${pTool}"></image>` },
-        { type: 'image_url', imageUrl: { url: buildKimiFileUrl('f_tool'), name: 'tool.png' } },
+        { type: 'image_url', imageUrl: { url: buildDaemonFileUrl('f_tool'), name: 'tool.png' } },
       ],
     };
 
@@ -2118,7 +2118,7 @@ describe('AgentMediaResolverService media labels', () => {
       role: 'user',
       content: [
         namedImage('f_img', 'shot.png'),
-        { type: 'video_url', videoUrl: { url: buildKimiFileUrl('f_vid'), name: 'clip.mp4' } },
+        { type: 'video_url', videoUrl: { url: buildDaemonFileUrl('f_vid'), name: 'clip.mp4' } },
         namedImage('f_missing', 'gone.png'),
       ],
     };

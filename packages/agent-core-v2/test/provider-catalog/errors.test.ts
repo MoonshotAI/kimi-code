@@ -9,17 +9,12 @@ import {
   APIProviderRateLimitError,
   APIStatusError,
   APITimeoutError,
-  ChatProviderError,
   classifyApiError,
   createAbortError,
   errorFromLlmMessage,
   isAbortError,
-  isImageFormatError,
-  isRecoverableRequestStructureError,
   isRetryableGenerateError,
   llmMessageFromError,
-  normalizeAPIStatusError,
-  throwIfAbortError,
 } from '#/provider-catalog/errors';
 
 class APIUserAbortError extends Error {
@@ -57,48 +52,6 @@ describe('isAbortError', () => {
     expect(isAbortError(new Error('boom'))).toBe(false);
     expect(isAbortError(null)).toBe(false);
     expect(isAbortError('AbortError')).toBe(false);
-  });
-});
-
-describe('throwIfAbortError', () => {
-  it('throws the standard abort DOMException for every abort shape', () => {
-    for (const abort of [
-      createAbortError(),
-      Object.assign(new Error('Aborted'), { name: 'AbortError' }),
-      new APIUserAbortError(),
-    ]) {
-      let caught: unknown;
-      try {
-        throwIfAbortError(abort);
-      } catch (error) {
-        caught = error;
-      }
-      expect(caught).toBeInstanceOf(DOMException);
-      expect((caught as DOMException).name).toBe('AbortError');
-    }
-  });
-
-  it('does nothing for non-abort errors', () => {
-    expect(() => throwIfAbortError(new APIConnectionError('Connection error.'))).not.toThrow();
-    expect(() => throwIfAbortError(new Error('boom'))).not.toThrow();
-  });
-
-  it('wins at the front of a classification chain, even over network-looking messages', () => {
-    const convert = (error: unknown): ChatProviderError => {
-      throwIfAbortError(error);
-      return new APIConnectionError((error as Error).message);
-    };
-
-    const abort = new APIUserAbortError('connection aborted by user');
-    let caught: unknown;
-    try {
-      convert(abort);
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toBeInstanceOf(DOMException);
-    expect((caught as DOMException).name).toBe('AbortError');
-    expect(isRetryableGenerateError(caught)).toBe(false);
   });
 });
 
@@ -176,7 +129,7 @@ describe('classifyApiError', () => {
     expect(classifyApiError(new APIStatusError(413, 'Request exceeds the maximum size', false)).kind).toBe(
       '4xx_client',
     );
-    expect(classifyApiError(normalizeAPIStatusError(413, 'context length exceeded')).kind).toBe(
+    expect(classifyApiError(new APIStatusError(413, 'context length exceeded', false)).kind).toBe(
       'context_overflow',
     );
   });
@@ -314,13 +267,5 @@ describe('model error HTTP status source', () => {
       diagnostics: { requestId: 'req-diagnostics' },
     });
     expect(isRetryableGenerateError(error)).toBe(false);
-  });
-
-  it('does not apply message recovery patterns without a real HTTP status', () => {
-    const structural = new APIStatusError(undefined, 'tool_use followed by tool_result', false);
-    const image = new APIStatusError(undefined, 'unsupported image format', false);
-
-    expect(isRecoverableRequestStructureError(structural)).toBe(false);
-    expect(isImageFormatError(image)).toBe(false);
   });
 });

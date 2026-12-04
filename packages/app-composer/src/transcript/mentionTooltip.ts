@@ -20,7 +20,6 @@ import {
 export {
   consumeSelectedMediaEscape,
   isPointInTooltipHoverRegion,
-  isSameTooltipPill,
   mediaProgressRingDash,
   pillAttachment,
   type TooltipHoverRect,
