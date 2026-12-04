@@ -33,6 +33,25 @@ describe('server-v2 worktree telemetry', () => {
     return records.filter((record) => record.event === event);
   }
 
+  async function settledSetupEvent(
+    records: readonly TelemetryAppenderRecord[],
+    sessionId: string,
+    match: Record<string, unknown> = {},
+  ): Promise<TelemetryAppenderRecord['properties']> {
+    let matched: TelemetryAppenderRecord['properties'][] = [];
+    await eventually(() => {
+      matched = eventsOf(records, 'worktree_setup_finished')
+        .map((row) => row.properties)
+        .filter(
+          (props) =>
+            props['sessionId'] === sessionId &&
+            Object.entries(match).every(([key, value]) => props[key] === value),
+        );
+      expect(matched).toHaveLength(1);
+    });
+    return matched[0]!;
+  }
+
   it('tags session_started for plain, product worktree, and external worktree sessions', async () => {
     const records = recordTelemetry();
     const { root, workspaceId } = await project('started-origin');
@@ -97,9 +116,8 @@ describe('server-v2 worktree telemetry', () => {
     const session = await settledWorktree(workspaceId, { include_local_changes: true });
     expect(session.worktree?.setup.status).toBe('ready');
 
-    const finished = eventsOf(records, 'worktree_setup_finished');
-    expect(finished).toHaveLength(1);
-    expect(finished[0]!.properties).toMatchObject({
+    const readyProps = await settledSetupEvent(records, session.id);
+    expect(readyProps).toMatchObject({
       purpose: 'create',
       outcome: 'ready',
       include_local_changes: true,
@@ -107,10 +125,12 @@ describe('server-v2 worktree telemetry', () => {
       included_files_count: 1,
       head_mode: 'branch',
     });
-    expect(finished[0]!.properties['duration_ms']).toBeGreaterThanOrEqual(0);
-    expect(eventsOf(records, 'worktree_resume_relocated').map((row) => row.properties)).toEqual([
-      expect.objectContaining({ outcome: 'switched_to_worktree' }),
-    ]);
+    expect(readyProps['duration_ms']).toBeGreaterThanOrEqual(0);
+    expect(
+      eventsOf(records, 'worktree_resume_relocated')
+        .filter((row) => row.properties['sessionId'] === session.id)
+        .map((row) => row.properties),
+    ).toEqual([expect.objectContaining({ outcome: 'switched_to_worktree' })]);
     const serialized = JSON.stringify(records);
     for (const forbidden of ['.env.private', 'classified', session.worktree!.branch!, session.worktree!.path!]) {
       expect(serialized).not.toContain(forbidden);
@@ -127,7 +147,7 @@ describe('server-v2 worktree telemetry', () => {
     const failed = await settled(created.id);
     expect(failed.worktree?.setup.status).toBe('failed');
 
-    expect(eventsOf(records, 'worktree_setup_finished')[0]!.properties).toMatchObject({
+    expect(await settledSetupEvent(records, created.id)).toMatchObject({
       purpose: 'create',
       outcome: 'failed',
       use_remote: true,
@@ -137,11 +157,16 @@ describe('server-v2 worktree telemetry', () => {
 
     await post(`/sessions/${created.id}/worktree:retry`, { use_remote: false });
     expect((await settled(created.id)).worktree?.setup.status).toBe('ready');
-    expect(eventsOf(records, 'worktree_action_invoked')[0]!.properties).toMatchObject({
-      action: 'retry',
-      source: 'decision_card',
+    expect(await settledSetupEvent(records, created.id, { outcome: 'ready' })).toMatchObject({
+      purpose: 'create',
+      outcome: 'ready',
       use_remote: false,
     });
+    expect(
+      eventsOf(records, 'worktree_action_invoked')
+        .filter((row) => row.properties['sessionId'] === created.id)
+        .map((row) => row.properties),
+    ).toEqual([expect.objectContaining({ action: 'retry', source: 'decision_card', use_remote: false })]);
 
     const conflictProject = await project('conflict-branch');
     const conflictBare = addRemote(conflictProject.root);
@@ -153,10 +178,7 @@ describe('server-v2 worktree telemetry', () => {
     });
     expect((await settled(conflictSession.id)).worktree?.setup.status).toBe('failed');
 
-    const conflictRow = eventsOf(records, 'worktree_setup_finished').find(
-      (row) => row.properties['sessionId'] === conflictSession.id && row.properties['outcome'] === 'failed',
-    );
-    expect(conflictRow?.properties).toMatchObject({
+    expect(await settledSetupEvent(records, conflictSession.id, { outcome: 'failed' })).toMatchObject({
       purpose: 'create',
       outcome: 'failed',
       failed_step: 'changes',
@@ -166,12 +188,12 @@ describe('server-v2 worktree telemetry', () => {
 
     await post(`/sessions/${conflictSession.id}/worktree:use_local`);
     expect(eventsOf(records, 'worktree_action_invoked').map((row) => row.properties)).toContainEqual(
-      expect.objectContaining({ action: 'use_local', source: 'decision_card' }),
+      expect.objectContaining({ sessionId: conflictSession.id, action: 'use_local', source: 'decision_card' }),
     );
-    const localRow = eventsOf(records, 'worktree_setup_finished').find(
-      (row) => row.properties['sessionId'] === conflictSession.id && row.properties['outcome'] === 'local',
-    );
-    expect(localRow?.properties).toMatchObject({ purpose: 'create', outcome: 'local' });
+    expect(await settledSetupEvent(records, conflictSession.id, { outcome: 'local' })).toMatchObject({
+      purpose: 'create',
+      outcome: 'local',
+    });
 
     const serialized = JSON.stringify(records);
     for (const forbidden of ['notes.txt', 'remote secret line', 'local secret line', conflictBare, bare]) {
@@ -191,11 +213,13 @@ describe('server-v2 worktree telemetry', () => {
     expect((await settled(session.id)).worktree?.setup.status).toBe('ready');
 
     expect(eventsOf(records, 'worktree_action_invoked').map((row) => row.properties)).toContainEqual(
-      expect.objectContaining({ action: 'recreate', source: 'invalid_card' }),
+      expect.objectContaining({ sessionId: session.id, action: 'recreate', source: 'invalid_card' }),
     );
-    expect(
-      eventsOf(records, 'worktree_setup_finished').find((row) => row.properties['purpose'] === 'recreate')?.properties,
-    ).toMatchObject({ purpose: 'recreate', outcome: 'ready', head_mode: 'branch' });
+    expect(await settledSetupEvent(records, session.id, { purpose: 'recreate' })).toMatchObject({
+      purpose: 'recreate',
+      outcome: 'ready',
+      head_mode: 'branch',
+    });
 
     await rm(path, { recursive: true, force: true });
     const local = await post<Session>(`/sessions/${session.id}/worktree:use_local`);
