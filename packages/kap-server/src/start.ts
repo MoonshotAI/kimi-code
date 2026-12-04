@@ -110,8 +110,6 @@ import { createCredentialValidator } from './services/auth/credentials';
 import { resolvePasswordHash } from './services/auth/password';
 import { createTokenStore } from './services/auth/tokenStore';
 
-import { drainGlobalSearchDisposals, IGlobalSearchService } from './search/searchService';
-
 export interface ServerHostIdentity extends KimiHostIdentity {
   readonly displayName?: string;
   readonly replyStyleGuide?: string;
@@ -342,7 +340,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   }
 
   try {
-    await core.accessor.get(ISessionIndex).prepare();
+    await core.accessor.get(ISessionIndex).prepare({ deadlineMs: 3000 });
   } catch (error) {
     logger.warn(
       { err: error instanceof Error ? error.message : String(error) },
@@ -441,7 +439,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       await core.instantiation.disposeAsync();
       await appendLogStore.drainRetirements();
       await drainSessionIndexMirror();
-      await drainGlobalSearchDisposals();
       await drainQueryStoreDisposals();
       await drainSessionMetadataWrites();
       await drainLogCloses();
@@ -479,7 +476,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
         );
   const conversations = new ConversationService(core);
   const sessionRating = createServerSessionRating(core, { debugEndpoints, logger });
-  core.accessor.get(IGlobalSearchService);
   const broadcaster = new SessionEventBroadcaster({
     core,
     logger,
@@ -543,7 +539,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
           { name: 'workspaces', description: 'Workspace registry + folder picker' },
           { name: 'worktrees', description: 'Git worktrees for sessions' },
           { name: 'messages', description: 'Message history' },
-          { name: 'search', description: 'Global message search' },
           { name: 'prompts', description: 'Prompt submission & abort' },
           { name: 'interactions', description: 'Approval and question responses' },
           { name: 'tools', description: 'Tool listing' },

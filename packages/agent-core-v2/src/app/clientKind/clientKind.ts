@@ -64,6 +64,32 @@ export function isVisibleToClient(
   return visibility.includes(clientKind);
 }
 
+export function visibilityBit(clientKind: VisibilityClientKind): number {
+  switch (clientKind) {
+    case 'desktop':
+      return 1;
+    case 'cli':
+      return 2;
+    case 'vscode':
+      return 4;
+    case 'acp':
+      return 8;
+  }
+}
+
+export function visibilityMask(visibility: readonly VisibilityClientKind[] | undefined): number {
+  if (visibility === undefined) return 0;
+  let mask = 0;
+  for (const kind of visibility) mask |= visibilityBit(kind);
+  return mask;
+}
+
+export function visibilityFromMask(mask: number): readonly VisibilityClientKind[] | undefined {
+  if (mask === 0) return undefined;
+  const kinds = VISIBILITY_CLIENT_KINDS.filter((kind) => (mask & visibilityBit(kind)) !== 0);
+  return kinds.length === 0 ? undefined : kinds;
+}
+
 export function isClientKind(value: unknown): value is ClientKind {
   return typeof value === 'string' && (CLIENT_KINDS as readonly string[]).includes(value);
 }

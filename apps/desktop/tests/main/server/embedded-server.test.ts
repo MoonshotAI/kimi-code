@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, afterEach, beforeEach, onTestFinished } from 'vitest';
 import { createServer } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
-import { fileURLToPath } from 'node:url';
 import { text } from 'node:stream/consumers';
 import { InstantiationService } from '@moonshot-ai/agent-core-v2/_base/di/instantiationService';
 import { ServiceCollection } from '@moonshot-ai/agent-core-v2/_base/di/serviceCollection';
@@ -16,7 +15,6 @@ const {
   createKimiDeviceIdMock,
   wireDesktopTelemetryMock,
   createDesktopBrowserHostMock,
-  configureSearchWorkerRuntimeMock,
   resolveWindowsBashEnvMock,
   hostDisposeMock,
   registerDialogCleanupMock,
@@ -33,7 +31,6 @@ const {
   createKimiDeviceIdMock: vi.fn(() => 'device-1'),
   wireDesktopTelemetryMock: vi.fn(),
   createDesktopBrowserHostMock: vi.fn(),
-  configureSearchWorkerRuntimeMock: vi.fn(),
   resolveWindowsBashEnvMock: vi.fn<typeof import('../../../src/main/server/windows-bash-runtime').resolveWindowsBashEnv>(),
   hostDisposeMock: vi.fn(),
   registerDialogCleanupMock: vi.fn(),
@@ -48,9 +45,6 @@ const {
 vi.mock('electron', () => ({
   app: { getVersion: vi.fn(() => '1.2.3') },
   session: { defaultSession: { resolveProxy: resolveProxyMock } },
-}));
-vi.mock('@moonshot-ai/kap-server/search-worker-runtime', () => ({
-  configureSearchWorkerRuntime: configureSearchWorkerRuntimeMock,
 }));
 vi.mock('@moonshot-ai/kap-server', () => ({
   startServer: startServerMock,
@@ -162,7 +156,6 @@ describe('startDesktopServer', () => {
     expect(startServerMock).toHaveBeenCalledOnce();
     expect(resolveWindowsBashEnvMock).toHaveBeenCalledOnce();
     expect(resolveWindowsBashEnvMock.mock.invocationCallOrder[0]).toBeLessThan(startServerMock.mock.invocationCallOrder[0]!);
-    expect(configureSearchWorkerRuntimeMock).toHaveBeenCalledWith(fileURLToPath(new URL('../../../src/main/server/search-worker.cjs', import.meta.url)));
     const args = startServerMock.mock.calls[0]![0];
     expect(args.host).toBe('127.0.0.1');
     expect(args.port).toBe(0);
