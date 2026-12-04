@@ -306,7 +306,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
 
   readActiveReservation();
 
-  function writeStoredReservation(task: PendingResume): boolean {
+  function writeStoredReservation(task: PendingResume, opts: { clearDispatch?: boolean } = {}): boolean {
     const existing = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
     if (
       existing !== null &&
@@ -332,9 +332,10 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     const dispatchedAt =
       task.dispatchedAtMs !== undefined
         ? new Date(task.dispatchedAtMs).toISOString()
-        : sameReservation
+        : sameReservation && opts.clearDispatch !== true
           ? existing.dispatchedAt
           : undefined;
+    const clearExistingDispatch = opts.clearDispatch === true && dispatchedAt === undefined;
     const record: QuotaAutoResumePendingRecord = keepKnownReset
       ? {
           ...existing,
@@ -342,6 +343,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
           promptId: task.promptId,
           ...(preservedIdentity !== undefined ? { identity: preservedIdentity } : {}),
           ...(dispatchedAt !== undefined ? { dispatchedAt } : {}),
+          ...(clearExistingDispatch ? { dispatchedAt: undefined } : {}),
         }
       : {
           sessionId: task.sessionId,
@@ -361,7 +363,9 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       isSameReservation(stored, task.sessionId, task.failedTurnId) &&
       (stored.consumedAt !== undefined ||
         (stored.promptId === task.promptId &&
-          (dispatchedAt === undefined || stored.dispatchedAt !== undefined)))
+          (dispatchedAt !== undefined
+            ? stored.dispatchedAt !== undefined
+            : !clearExistingDispatch || stored.dispatchedAt === undefined)))
     );
   }
 
@@ -678,14 +682,34 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     maybeStopWatchdog();
   }
 
+  function persistAmbiguousDispatch(task: PendingResume): boolean {
+    if (host.cleanupResume === undefined || task.consumptionSettled) return true;
+    task.dispatchedAtMs ??= now();
+    if (!task.hasStoredReservation) return true;
+    if (writeStoredReservation(task) || writeStoredReservation(task)) return true;
+    retainUnsettledDispatch(task);
+    return false;
+  }
+
+  function expiryDeadlineMs(task: PendingResume): number {
+    if (task.dispatchedAtMs !== undefined) return task.dispatchedAtMs + QUOTA_AUTO_RESUME_GRACE_MS;
+    const graceAnchorMs = task.recoveredAtMs ?? task.resetAtMs ?? undefined;
+    return (
+      (graceAnchorMs ?? task.failedAt) +
+      (graceAnchorMs !== undefined ? QUOTA_AUTO_RESUME_GRACE_MS : QUOTA_AUTO_RESUME_MAX_WAIT_MS)
+    );
+  }
+
   function scheduleUnsettledCleanup(task: PendingResume): void {
     const currentNow = now();
-    const delays = QUOTA_AUTO_RESUME_RETRY_DELAYS_MS;
-    const delay = delays[Math.min(task.retryAttempt, delays.length - 1)]!;
-    if (isExpired(task, currentNow) || isExpired(task, currentNow + delay)) {
+    if (isExpired(task, currentNow)) {
       stopUnsettledCleanup(task);
       return;
     }
+    const delays = QUOTA_AUTO_RESUME_RETRY_DELAYS_MS;
+    const backoff = delays[Math.min(task.retryAttempt, delays.length - 1)]!;
+    const remainingMs = expiryDeadlineMs(task) - currentNow;
+    const delay = Math.min(backoff, Math.max(1, remainingMs - 1_000));
     task.retryAttempt += 1;
     const dueAtMs = currentNow + delay;
     task.dueAtMs = dueAtMs;
@@ -903,7 +927,8 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     if (stored === null || !isSameReservation(stored, task.sessionId, task.failedTurnId)) return 'stop';
     if (stored.consumedAt !== undefined) return 'stop';
     if (stored.dispatchedAt !== undefined) {
-      task.dispatchedAtMs ??= parseResetMs(stored.dispatchedAt) ?? undefined;
+      if (task.dispatchedAtMs !== undefined) return 'fire';
+      task.dispatchedAtMs = parseResetMs(stored.dispatchedAt) ?? undefined;
       retainUnsettledDispatch(task);
       return 'stop';
     }
@@ -968,6 +993,26 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
           if (pending !== task) releaseAndStop();
           return;
         }
+        if (task.dispatchedAtMs !== undefined && host.cleanupResume !== undefined) {
+          const launched = await host.cleanupResume(task.sessionId, {
+            turnId: task.failedTurnId,
+            resetAt: task.resetAt,
+            promptId: task.promptId,
+          });
+          if (launched) {
+            settleConsumption(task);
+            return;
+          }
+          task.dispatchedAtMs = undefined;
+          if (task.hasStoredReservation && !writeStoredReservation(task, { clearDispatch: true })) {
+            releaseAndStop();
+            return;
+          }
+          if (!stillEligible()) {
+            releaseAndStop();
+            return;
+          }
+        }
         if (!(await host.isManagedKimiSession(task.sessionId))) {
           releaseAndStop();
           return;
@@ -1021,6 +1066,9 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
           if (host.confirmSessionResumed === undefined) {
             if (!stillEligible()) return;
             failure = { error: err };
+            return;
+          }
+          if (!isPromptIdConflict(err) && !persistAmbiguousDispatch(task)) {
             return;
           }
           let confirmed = false;

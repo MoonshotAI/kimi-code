@@ -831,8 +831,9 @@ async function isManagedKimiSessionOnOwningHost(
   if (hostId !== undefined && !store.hasHostCatalog(hostId)) {
     await store.loadHostCatalog(hostId);
   }
-  if (!isManagedKimiSessionModelLoaded(sessionId)) return false;
-  if (opts.refresh !== true) return true;
+  const cachedManaged = isManagedKimiSessionModelLoaded(sessionId);
+  if (opts.refresh !== true && cachedManaged) return true;
+  if (!cachedManaged && (session.model ?? '') !== '') return false;
   const { session: fresh, agent } = await getDeviceApi(hostId).getSessionProfile(sessionId, { background: true });
   if (fresh.archived || agent.status === 'ended') return false;
   const serverModel = agent.missingModel ?? agent.model ?? '';
@@ -1198,6 +1199,8 @@ async function submitQuotaAutoResume(
     if (!(await isManagedKimiSessionOnOwningHost(sessionId, { refresh: true }))) return false;
     if (!stillSubmittable()) return false;
     if (await hasQuotaResumeIdentityChanged(sessionId, input.turnId)) return false;
+    if (!stillSubmittable()) return false;
+    if (!(await isManagedKimiSessionOnOwningHost(sessionId, { refresh: true }))) return false;
     if (!stillSubmittable()) return false;
     const profilePending =
       sessionRuntimeStore().profileWriteChainBySid.has(sessionId) ||
