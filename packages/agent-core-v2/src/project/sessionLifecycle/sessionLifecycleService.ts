@@ -38,7 +38,7 @@ import { IAgentTaskService } from '#/agent/task/task';
 import {
   IAgentWorkdirMoveService,
   type PreparedWorkdirRelocation,
-} from '#/agent/workdirMove/workdirMove';
+} from '#/features/worktree/agent/workdirMove';
 import { IAgentCronService } from '#/features/cron/cronService';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -57,12 +57,12 @@ import { sessionIndexLine } from '#/app/project/projectAlias';
 import { IProjectService } from '#/app/project/project';
 import { initialVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 import { ISessionPresence, SESSION_PRESENCE_DIR } from '#/app/sessionPresence/sessionPresence';
-import { canonicalPath, resolveWorktreeCheckout, worktreesDirFor } from '#/app/worktree/worktreeCheckout';
+import { canonicalPath, resolveWorktreeCheckout, worktreesDirFor } from '#/features/worktree/app/worktreeCheckout';
 import {
   sessionWorktreeProperties,
   worktreeOriginOf,
   worktreeSessionProperties,
-} from '#/app/worktree/worktreeTelemetry';
+} from '#/features/worktree/app/worktreeTelemetry';
 import { CHILD_SESSION_KIND,
   CHILD_SESSION_KIND_KEY,
   ISessionIndex,

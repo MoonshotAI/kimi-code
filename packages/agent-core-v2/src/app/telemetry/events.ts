@@ -1,5 +1,5 @@
 import type { DegradedLocation } from '#/app/git/workTree';
-import type { CoreWorktreeErrorCode, UnpushedCommitsBucket, WorktreeOrigin } from '#/app/worktree/worktreeTelemetry';
+import type { CoreWorktreeErrorCode, UnpushedCommitsBucket, WorktreeOrigin } from '#/features/worktree/app/worktreeTelemetry';
 import type { PromptPredictionCancelReason } from '#/features/promptPrediction/promptPrediction';
 import type { TowerExitReason } from '#/features/tower/tower';
 import type {
