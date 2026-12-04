@@ -253,6 +253,88 @@ describe('SessionEventWiring status snapshot fold', () => {
     });
   });
 
+  it('forwards prompt.submitted and prompt.aborted so hosts can settle a prompt cancelled before its turn', () => {
+    const sub = new FakeAgentHandle('agent-1');
+    const { sink, events } = collectingSink();
+    const wiring = new SessionEventWiring(makeSession([sub]), sink);
+    try {
+      sub.bus.emit({
+        type: 'prompt.submitted',
+        promptId: 'prompt-1',
+        userMessageId: 'prompt-1',
+        status: 'running',
+        content: [{ type: 'text', text: 'hello' }],
+        origin: { kind: 'user' },
+        createdAt: '2026-01-01T00:00:00.000Z',
+      });
+      sub.bus.emit({ type: 'prompt.aborted', promptId: 'prompt-1', abortedAt: '2026-01-01T00:00:01.000Z' });
+    } finally {
+      wiring.dispose();
+    }
+
+    expect(events).toHaveLength(2);
+    expect(events[0]).toMatchObject({
+      type: 'prompt.submitted',
+      sessionId: 's1',
+      agentId: 'agent-1',
+      promptId: 'prompt-1',
+      status: 'running',
+    });
+    expect(events[1]).toMatchObject({
+      type: 'prompt.aborted',
+      sessionId: 's1',
+      agentId: 'agent-1',
+      promptId: 'prompt-1',
+    });
+  });
+
+  it('projects prompt.submitted and prompt.queued media parts into the public MessageContent shape', () => {
+    const sub = new FakeAgentHandle('agent-1');
+    const { sink, events } = collectingSink();
+    const wiring = new SessionEventWiring(makeSession([sub]), sink);
+    try {
+      sub.bus.emit({
+        type: 'prompt.submitted',
+        promptId: 'prompt-media',
+        userMessageId: 'prompt-media',
+        status: 'running',
+        content: [
+          { type: 'text', text: 'look at these' },
+          { type: 'image_url', imageUrl: { url: 'kimi-file://file_123', name: 'photo.png' } },
+          { type: 'image_url', imageUrl: { url: 'data:image/png;base64,aGVsbG8=' } },
+        ],
+        origin: { kind: 'user' },
+        createdAt: '2026-01-01T00:00:00.000Z',
+      });
+      sub.bus.emit({
+        type: 'prompt.queued',
+        promptId: 'prompt-video',
+        content: [{ type: 'video_url', videoUrl: { url: 'https://example.com/clip.mp4', name: 'clip.mp4' } }],
+        queueLength: 1,
+      });
+    } finally {
+      wiring.dispose();
+    }
+
+    expect(events).toHaveLength(2);
+    expect(events[0]).toMatchObject({
+      type: 'prompt.submitted',
+      promptId: 'prompt-media',
+      content: [
+        { type: 'text', text: 'look at these' },
+        { type: 'image', source: { kind: 'session_media', file_id: 'file_123' }, name: 'photo.png' },
+        { type: 'image', source: { kind: 'base64', media_type: 'image/png', data: 'aGVsbG8=' } },
+      ],
+    });
+    expect(events[1]).toMatchObject({
+      type: 'prompt.queued',
+      promptId: 'prompt-video',
+      content: [
+        { type: 'video', source: { kind: 'url', url: 'https://example.com/clip.mp4' }, name: 'clip.mp4' },
+      ],
+    });
+  });
+
   it('keeps prompt.completed(completed) on the internal bus', () => {
     const reason = 'completed';
     const sub = new FakeAgentHandle('agent-1');

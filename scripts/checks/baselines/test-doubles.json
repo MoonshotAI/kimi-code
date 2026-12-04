@@ -86,5 +86,11 @@
   },
   "kimi-service-stub": {
     "packages/kap-server/test/clientConfigs.test.ts": 1
+  },
+  "model-catalog-stub": {
+    "packages/klient/test/helpers/conformance.ts": 1
+  },
+  "plugin-marketplace-stub": {
+    "packages/kap-server/test/plugins.test.ts": 1
   }
 }

@@ -78,6 +78,8 @@ const STOP_TASK = 'stop';
 const RENDERER_TASK_STATUS: { readonly [S in TaskStatus]: string } = { running: 'running', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
 const TASKS_PILL = /^(?:Bash|Background tasks)\b/;
 const BACKGROUND_WORK = / \d+ running$/;
+const RUNNING_COUNT = /(\d+)\s*$/;
+const BACKGROUND_NOTICE = /From background \((?:Agent|Bash)\)/;
 const SETTINGS = 'Settings';
 const DISCLOSURE = 'button[aria-expanded]';
 const FOLDED = 'button[aria-expanded="false"]';
@@ -216,12 +218,20 @@ function describeRows(rows: readonly SessionRowReading[], current: string | unde
   return rows.map((row) => `${JSON.stringify(row.title)}${row.id === current ? ' (open)' : ''}`).join(', ');
 }
 
+interface BackgroundReports {
+  readonly session: string | undefined;
+  readonly running: number;
+  readonly notices: number;
+  readonly unreported: number;
+}
+
 export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   private readonly page: Page;
   private readonly workspace: string;
   private readonly menus: MenuPage;
   private recalled: string | undefined;
   private steered: string[] = [];
+  private reports: BackgroundReports | undefined;
 
   constructor(page: Page, workspace: string, menus: MenuPage) {
     this.page = page;
@@ -1893,15 +1903,44 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   private settleConversation(label: string, evidence: () => Promise<boolean>, watched: readonly Locator[] = []): Promise<'found' | 'over'> {
-    const backgroundWork = this.page.locator(`.dock-workbar${SHOWN}`).getByRole('button', { name: BACKGROUND_WORK });
-    return this.settle(label, evidence, watched, async () => (await this.idle()) && (await backgroundWork.count()) === 0);
+    return this.settle(label, evidence, watched, async (reports) => reports.running === 0 && reports.unreported === 0 && (await this.idle()));
   }
 
-  private settle(label: string, evidence: () => Promise<boolean>, watched: readonly Locator[] = [], quiet: () => Promise<boolean> = () => this.idle()): Promise<'found' | 'over'> {
+  private async trackReports(): Promise<BackgroundReports> {
+    const session = this.openSessionId();
+    const notices = await this.backgroundNotices().count();
+    const running = await this.backgroundRunning();
+    const last = this.reports?.session === session ? this.reports : undefined;
+    const ended = Math.max(0, (last?.running ?? running) - running);
+    const reported = Math.max(0, notices - (last?.notices ?? notices));
+    this.reports = { session, running, notices, unreported: Math.max(0, (last?.unreported ?? 0) + ended - reported) };
+    return this.reports;
+  }
+
+  private async backgroundRunning(): Promise<number> {
+    const shown = await this.page.locator(`.dock-workbar${SHOWN}`).getByRole('button', { name: BACKGROUND_WORK }).allTextContents();
+    return shown.reduce((sum, text) => {
+      const count = RUNNING_COUNT.exec(text)?.[1];
+      if (count === undefined) throw new Error(`The background work button ${JSON.stringify(text)} shows no running count.`);
+      return sum + Number(count);
+    }, 0);
+  }
+
+  private backgroundNotices(): Locator {
+    return this.conversation().locator(STATE).filter({ hasText: BACKGROUND_NOTICE });
+  }
+
+  private settle(
+    label: string,
+    evidence: () => Promise<boolean>,
+    watched: readonly Locator[] = [],
+    quiet: (reports: BackgroundReports) => Promise<boolean> = () => this.idle(),
+  ): Promise<'found' | 'over'> {
     let settled: string | undefined;
     return this.wait(label, async () => {
+      const reports = await this.trackReports();
       if (await evidence()) return 'found';
-      if (!(await quiet())) {
+      if (!(await quiet(reports))) {
         settled = undefined;
         return undefined;
       }

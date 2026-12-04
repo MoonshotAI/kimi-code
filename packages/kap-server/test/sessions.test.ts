@@ -10,7 +10,7 @@ import { mcpResultToExecutableOutput } from '@moonshot-ai/agent-core-v2/agent/mc
 import { renderToolResultForModel } from '@moonshot-ai/agent-core-v2/agent/contextMemory/toolResultRender';
 import { IReadTool, ReadInputSchema, type ReadInput } from '@moonshot-ai/agent-core-v2/agent/tools/os/read/read';
 
-import { bashPathOf, createGitWorktree, FAKE_MCP_SERVER, fakeMcpServer, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { bashPathOf, createGitWorktree, deferred, FAKE_MCP_SERVER, fakeMcpServer, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import type { KapFrame, KapHarness, KapItem } from '@moonshot-ai/testkit/kap';
 import { startKimiServices } from '@moonshot-ai/testkit/services';
 import {
@@ -48,6 +48,7 @@ import {
   IAgentLifecycleService,
   IAgentEnvironmentBindingService,
   IAgentEnvironmentService,
+  IAgentFileHistoryService,
   IEventBus,
   IEventDispatcher,
   IEventService,
@@ -4605,6 +4606,42 @@ describe('server-v2 /api/v1/sessions:btw', () => {
     expect(answerOf(own[0]!)).toEqual([sideAnswer]);
     expect(new Set(turns.map((turn) => turn.turn_id)).size).toBe(turns.length);
   });
+
+  it('closes and archives unasked side chats without quiesce-timeout stalls or negative timer warnings', async () => {
+    const delays: number[] = [];
+    const warnings: string[] = [];
+    const originalSetTimeout = globalThis.setTimeout;
+    const onWarning = (warning: Error): void => {
+      if (warning.name === 'TimeoutNegativeWarning' || warning.name === 'TimeoutOverflowWarning') {
+        warnings.push(warning.name);
+      }
+    };
+    const timerSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: (...args: never[]) => void, timeout?: number, ...args: never[]) => {
+      if (typeof timeout === 'number' && timeout < 0) delays.push(timeout);
+      return originalSetTimeout(handler, timeout, ...args);
+    }) as unknown as typeof setTimeout);
+    process.on('warning', onWarning);
+    try {
+      const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd: home } });
+      const sessionId = created.data.id;
+      const btw1 = await postJson<{ agent_id: string }>(`/api/v1/sessions/${sessionId}:btw`, {});
+      const closeStart = Date.now();
+      const closed = await postJson<{ closed: boolean }>(`/api/v1/sessions/${sessionId}/agents/${btw1.data.agent_id}:close`, {});
+      expect(closed.data.closed).toBe(true);
+      expect(Date.now() - closeStart).toBeLessThan(1_500);
+
+      await postJson<{ agent_id: string }>(`/api/v1/sessions/${sessionId}:btw`, {});
+      const archiveStart = Date.now();
+      const archived = await postJson<{ archived: boolean }>(`/api/v1/sessions/${sessionId}:archive`, {});
+      expect(archived.data.archived).toBe(true);
+      expect(Date.now() - archiveStart).toBeLessThan(1_500);
+      expect(delays).toEqual([]);
+      expect(warnings).toEqual([]);
+    } finally {
+      timerSpy.mockRestore();
+      process.off('warning', onWarning);
+    }
+  });
 });
 
 describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
@@ -4656,6 +4693,90 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
       await new Promise((resolve) => setTimeout(resolve, 25));
       await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
       home = undefined;
+    }
+  });
+
+  it('runs queued source prompts while a running fork is held before copying', async () => {
+    const post = async <T>(path: string, payload: unknown): Promise<Envelope<T>> => {
+      const res = await fetch(`${base}${path}`, {
+        method: 'POST',
+        headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+        body: JSON.stringify(payload),
+      } as never);
+      return (await res.json()) as Envelope<T>;
+    };
+    const created = await post<SessionWire>('/api/v1/sessions', { cwd: home });
+    const sid = created.data.id;
+    const session = getLiveSessionById((server as RunningServer).core.accessor, sid)!;
+    await session.accessor.get(IAgentLifecycleService).create({ agentId: MAIN_AGENT_ID });
+    const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+    const loop = main.accessor.get(IAgentLoopService);
+    const forkEntered = deferred();
+    const forkRelease = deferred();
+    const settled = vi.spyOn(main.accessor.get(IAgentFileHistoryService), 'settled').mockImplementation(async () => {
+      forkEntered.resolve();
+      await forkRelease.promise;
+    });
+    const metadata = session.accessor.get(ISessionMetadata);
+    const originalUpdate = metadata.update.bind(metadata);
+    const metadataWrites: Promise<unknown>[] = [];
+    const updateSpy = vi.spyOn(metadata, 'update').mockImplementation((...args) => {
+      const pending = originalUpdate(...args);
+      metadataWrites.push(pending);
+      return pending;
+    });
+
+    model.script(
+      held('fork-first-gate', say('first answer')),
+      held('fork-second-gate', say('second answer')),
+    );
+    try {
+      await post(`/api/v1/sessions/${sid}/prompts`, {
+        prompt_id: 'p-fork-active',
+        content: [{ type: 'text', text: 'first question' }],
+        model: 'fake',
+      });
+      await vi.waitFor(() => {
+        expect(loop.snapshot().activeTurnId).toBe(0);
+      });
+
+      const forking = post<SessionWire>(`/api/v1/sessions/${sid}:fork`, {});
+      await forkEntered.promise;
+
+      const { id: queuedPromptId } = loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'second question' }],
+        attributes: { promptId: 'p-fork-queued', origin: { kind: 'user' } },
+      });
+      model.hold('fork-first-gate').release();
+      await vi.waitFor(() => {
+        expect(loop.snapshot().activeTurnId).toBe(1);
+      });
+      await Promise.all(metadataWrites.splice(0));
+
+      forkRelease.resolve();
+      const forked = await forking;
+      expect(forked.code).toBe(0);
+      const resumed = await resumeSessionById((server as RunningServer).core.accessor, forked.data.id);
+      const forkedLoop = resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!.accessor.get(IAgentLoopService);
+      expect(JSON.stringify(forkedLoop.history())).not.toContain('second question');
+
+      model.hold('fork-second-gate').release();
+      await expect(loop.waitPrompt(queuedPromptId, 'settled')).resolves.toMatchObject({ state: 'completed' });
+      expect(
+        loop.history()
+          .filter((message) => message.role === 'assistant')
+          .map((message) => JSON.stringify(message.content)),
+      ).toEqual([
+        JSON.stringify([{ type: 'text', text: 'first answer' }]),
+        JSON.stringify([{ type: 'text', text: 'second answer' }]),
+      ]);
+    } finally {
+      model.hold('fork-first-gate').release();
+      model.hold('fork-second-gate').release();
+      forkRelease.resolve();
+      settled.mockRestore();
+      updateSpy.mockRestore();
     }
   });
 

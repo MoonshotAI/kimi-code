@@ -1873,7 +1873,7 @@ describe('UserPromptSubmit hook during a cancelled turn start', () => {
     agent,
     model,
   }) => {
-    model.script(say('first answer'), say('second answer'));
+    model.script(say('second answer'));
     const loop = agent.get(IAgentLoopService);
     const hookResults: HookResult[] = [];
     agent.get(IEventBus).subscribe(HookResult, (event) => hookResults.push(event));
@@ -1916,18 +1916,20 @@ describe('UserPromptSubmit hook during a cancelled turn start', () => {
     await hookChainSettled;
 
     await agent.rpc.prompt({ promptId: 'second', input: [{ type: 'text', text: 'second' }] });
-    await expect(firstLaunch).resolves.toEqual({ turn_id: expect.any(Number) });
+    await expect(firstLaunch).resolves.toBeUndefined();
+    await expect(loop.waitPrompt('first', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
     await expect(loop.waitPrompt('second', 'settled')).resolves.toMatchObject({ state: 'completed' });
     await loop.settled();
 
-    expect(promptSubmitHook).toHaveBeenCalledTimes(3);
+    expect(promptSubmitHook).toHaveBeenCalledTimes(2);
     expect(hookResults).toEqual([]);
     expect(loop.history().filter((entry) => entry.origin?.kind === 'hook_result')).toEqual([]);
     const requests = model.requests('main');
     const promptTexts = requests.map((request) =>
       request.texts('user').filter((text) => !text.includes('<system-reminder>')),
     );
-    expect(promptTexts).toEqual([['first'], ['first', 'second']]);
+    expect(promptTexts).toEqual([['second']]);
+    expect(loop.promptSnapshot('second')?.turnId).toBe(0);
     const requestTexts = requests.flatMap((request) => request.view.messages.map((message) => message.text));
     expect(requestTexts.join('\n')).not.toContain('blocked by policy');
     expect(hookAbortedOnReturn).toBe(true);
