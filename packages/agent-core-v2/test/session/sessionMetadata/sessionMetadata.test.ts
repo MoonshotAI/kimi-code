@@ -78,7 +78,7 @@ describe('SessionMetadata', () => {
     ix = disposables.add(new TestInstantiationService());
     mirror = stubSessionIndexMirror();
     track2 = vi.fn();
-    ix.stub(ITelemetryService, { ...noopTelemetryService, track2 });
+    ix.stub(ITelemetryService, { ...noopTelemetryService, track2 } as ITelemetryService);
     ix.stub(ILogService, stubLog());
     ix.stub(ISessionContext, makeContext());
     ix.stub(ISessionProjectInfo, {

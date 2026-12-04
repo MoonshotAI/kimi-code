@@ -1385,11 +1385,25 @@ describe('server-v2 /api/v1/sessions', () => {
 
   it('emits session lifecycle telemetry without title content across create, rename, fork, and delete', async () => {
     const records: { event: string; properties: Record<string, unknown> }[] = [];
+    const titlesAtDidCreate: (string | undefined)[] = [];
     const registration = (server as RunningServer).core.accessor
       .get(ITelemetryService)
       .addAppender({
         track: (record) =>
           records.push({ event: record.event, properties: { ...record.properties } }),
+      });
+    const createSub = (server as RunningServer).core.accessor
+      .get(ISessionManager)
+      .onDidCreateSession?.((event) => {
+        if (event.source !== 'startup') return;
+        event.waitUntil(
+          event.handle.accessor
+            .get(ISessionMetadata)
+            .read()
+            .then((meta) => {
+              titlesAtDidCreate.push(meta.title);
+            }),
+        );
       });
     try {
       const created = await postJson<SessionWire>('/api/v1/sessions', {
@@ -1398,6 +1412,7 @@ describe('server-v2 /api/v1/sessions', () => {
       });
       const id = created.body.data.id;
       expect(created.body.data.title).toBe('Initial secret title');
+      expect(titlesAtDidCreate).toEqual([undefined]);
       expect(records.filter((r) => r.event === 'session_renamed')).toEqual([]);
       expect(records.filter((r) => r.event === 'session_started')).toMatchObject([
         { properties: { sessionId: id, resumed: false, source: 'startup' } },
@@ -1428,6 +1443,7 @@ describe('server-v2 /api/v1/sessions', () => {
       ]);
       expect(JSON.stringify(records)).not.toContain('secret title');
     } finally {
+      createSub?.dispose();
       registration.dispose();
     }
   });

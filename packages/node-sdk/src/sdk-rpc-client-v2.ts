@@ -645,7 +645,13 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     const telemetry = this.app.accessor.get(ITelemetryService);
     telemetry.addAppender({
       track: (record) => {
-        if (this.engineSessionStartedSuppressed && record.event === 'session_started') return;
+        if (record.event === 'session_started') {
+          if (this.engineSessionStartedSuppressed) return;
+          const sessionId = record.properties['sessionId'];
+          if (typeof sessionId === 'string' && this.forkedSessionResumePending.delete(sessionId)) {
+            return;
+          }
+        }
         client.track(record.event, record.properties);
       },
     });
@@ -655,6 +661,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   private engineSessionStartedSuppressed = false;
+  private readonly forkedSessionResumePending = new Set<string>();
 
   /**
    * Drop the engine's own `session_started` from telemetry forwarding. Called
@@ -1823,7 +1830,13 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
               metadata: input.metadata,
               turnIndex: input.turnIndex,
             });
-            const handle = await resumeSessionById(this.engineAccessor, meta.id);
+            this.forkedSessionResumePending.add(meta.id);
+            const handle = await resumeSessionById(this.engineAccessor, meta.id).catch(
+              (error: unknown) => {
+                this.forkedSessionResumePending.delete(meta.id);
+                throw error;
+              },
+            );
             if (handle === undefined) throw SDKRpcClientV2.sessionNotFound(meta.id);
             this.wireSession(handle);
             return await this.resumedSessionSummary(handle);

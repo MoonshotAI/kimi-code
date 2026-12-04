@@ -4073,7 +4073,10 @@ describe('KimiTUI startup', () => {
       availableModels: {},
       availableProviders: {},
     });
-    expect(harness.track).toHaveBeenCalledWith('logout', { provider: 'managed:kimi-code' });
+    expect(harness.track).toHaveBeenCalledWith('logout', {
+      provider: 'managed:kimi-code',
+      trigger: 'user',
+    });
   });
 
   it('clears the config-derived model when logging out without an active session', async () => {
@@ -4165,7 +4168,7 @@ describe('KimiTUI startup', () => {
       sessionId: 'ses-1',
       model: 'k2',
     });
-    expect(harness.track).toHaveBeenCalledWith('logout', { provider: 'openai' });
+    expect(harness.track).toHaveBeenCalledWith('logout', { provider: 'openai', trigger: 'user' });
   });
 
   it('clears managed workspace state when logging out managed OAuth while another provider is active', async () => {

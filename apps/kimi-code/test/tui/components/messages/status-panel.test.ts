@@ -372,7 +372,7 @@ describe('status panel report lines', () => {
     };
     const authFlowHost = {
       session: undefined,
-      harness: { auth: {} },
+      harness: { track: vi.fn(), auth: {} },
       options: { startup: {} },
       state: { appState },
       setAppState: vi.fn((patch: Record<string, unknown>) => Object.assign(appState, patch)),
@@ -539,7 +539,7 @@ describe('status panel report lines', () => {
     };
     const authFlowHost = {
       session: undefined,
-      harness: { auth: {} },
+      harness: { track: vi.fn(), auth: {} },
       options: { startup: {} },
       state: { appState },
       setAppState: vi.fn((patch: Record<string, unknown>) => Object.assign(appState, patch)),

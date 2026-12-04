@@ -5521,11 +5521,19 @@ describe('SDKRpcClientV2 engine telemetry', () => {
       const started = records.filter((record) => record.event === 'session_started');
       expect(started).toHaveLength(1);
       expect(started[0]).toMatchObject({ properties: { resumed: false, source: 'startup' } });
+      const forked = await client.forkSession({ id: summary.id });
+      const afterFork = records.filter((record) => record.event === 'session_started');
+      expect(afterFork).toHaveLength(2);
+      expect(afterFork[1]).toMatchObject({
+        properties: { sessionId: forked.id, resumed: false, source: 'fork' },
+      });
       await client.closeSession({ sessionId: summary.id });
       await client.resumeSession({ id: summary.id });
       const afterResume = records.filter((record) => record.event === 'session_started');
-      expect(afterResume).toHaveLength(2);
-      expect(afterResume[1]).toMatchObject({ properties: { resumed: true, source: 'resume' } });
+      expect(afterResume).toHaveLength(3);
+      expect(afterResume[2]).toMatchObject({
+        properties: { sessionId: summary.id, resumed: true, source: 'resume' },
+      });
     } finally {
       await client.close();
     }

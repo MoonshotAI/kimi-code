@@ -802,6 +802,7 @@ describe('handleWorkspaceCommand', () => {
       session: undefined,
       harness: {
         getConfig,
+        track: vi.fn(),
         auth: {
           logout,
           switchWorkspace: vi.fn(async () => {
