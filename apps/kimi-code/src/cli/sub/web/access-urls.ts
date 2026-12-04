@@ -1,4 +1,4 @@
-import { canonicalHostname } from '@moonshot-ai/kap-server';
+import { canonicalHostname, isLinkLocalIPv6 } from '@moonshot-ai/kap-server';
 
 import { formatHostForUrl, listNetworkAddresses, type NetworkAddress } from './networks';
 
@@ -101,7 +101,8 @@ export function allowedHostUrls(
       canonical === '' ||
       canonical.endsWith('.') ||
       canonical.split('.').some((label) => label.length === 0) ||
-      isWildcard(canonical)
+      isWildcard(canonical) ||
+      isLinkLocalIPv6(canonical)
     ) {
       continue;
     }

@@ -13,6 +13,7 @@ import {
   formatHostErrorMessage,
   isAllowedHost,
   isHostCheckDisabled,
+  isLinkLocalIPv6,
   parseAllowedHosts,
   stripPort,
 } from '../src/middleware/hostnames';
@@ -64,8 +65,43 @@ describe('assertValidAllowedHost', () => {
       '[::]:443',
       'dev_box.example.internal',
       'xn--bcher-kva.example',
+      'fe80.example.com',
+      '2001:db8::fe80:1',
+      '::fe80:1',
+      'fec0::1',
     ]) {
       expect(() => assertValidAllowedHost(entry)).not.toThrow();
+    }
+  });
+
+  it('identifies IPv6 link-local literals without matching hostnames or non-link-local IPv6', () => {
+    for (const address of ['fe80::1', 'FE80::abcd', 'febf:ffff::1', 'fe80::1%eth0']) {
+      expect(isLinkLocalIPv6(address)).toBe(true);
+    }
+    for (const address of [
+      '2001:db8::1',
+      'fec0::1',
+      '::1',
+      '::fe80:1',
+      'fe80.example.com',
+      '192.168.1.1',
+      '',
+    ]) {
+      expect(isLinkLocalIPv6(address)).toBe(false);
+    }
+  });
+
+  it('rejects unscoped link-local IPv6 allowed hosts that browser URLs cannot reliably open', () => {
+    for (const entry of [
+      'fe80::1',
+      '[fe80::1]',
+      '[fe80::1]:8080',
+      'FE80::abcd',
+      'febf::1',
+      'fe80:0:0:0:0:0:0:1',
+    ]) {
+      expect(() => assertValidAllowedHost(entry)).toThrow(/link-local IPv6 addresses/);
+      expect(() => createHostCheck({ extra: [entry] })).toThrow(/link-local IPv6 addresses/);
     }
   });
 

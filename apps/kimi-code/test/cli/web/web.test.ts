@@ -1047,6 +1047,7 @@ describe('`kimi web` option threading', () => {
     expect(() => parseAllowedHostArgs(['fe80::1%eth0'])).toThrow(
       /scoped IPv6 addresses with a zone ID/,
     );
+    expect(() => parseAllowedHostArgs(['fe80::1'])).toThrow(/link-local IPv6 addresses/);
     await expect(
       handleWebCommand(
         { allowedHost: ['dev.example.com:65536'], open: false },
@@ -1063,6 +1064,12 @@ describe('`kimi web` option threading', () => {
     ).rejects.toThrow(
       /Invalid allowed host "fe80::1%eth0": scoped IPv6 addresses with a zone ID/,
     );
+    await expect(
+      handleWebCommand(
+        { allowedHost: ['[fe80::1]:8080'], open: false },
+        { startServerForeground, openUrl: vi.fn(), stdout, stderr },
+      ),
+    ).rejects.toThrow(/Invalid allowed host "\[fe80::1\]:8080": link-local IPv6 addresses/);
     await expect(
       handleWebCommand(
         { allowedHost: ['foo|bar.example'], open: false },
@@ -1588,6 +1595,7 @@ describe('accessUrlLines', () => {
       'http://dev.example.com',
       'foo:bar',
       'fe80::1%eth0',
+      'fe80::1',
       'dev.example.com..',
       'dev.example.com..:443',
       'dev..example.com',

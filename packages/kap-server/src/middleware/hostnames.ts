@@ -64,6 +64,15 @@ export function canonicalHostname(host: string): string {
   return (unbracketed.endsWith('.') ? unbracketed.slice(0, -1) : unbracketed).toLowerCase();
 }
 
+export function isLinkLocalIPv6(address: string): boolean {
+  const unscoped = address.split('%')[0] ?? address;
+  if (net.isIP(unscoped) !== 6) {
+    return false;
+  }
+  const first = Number.parseInt(unscoped.split(':')[0] ?? '', 16);
+  return first >= 0xfe80 && first <= 0xfebf;
+}
+
 function assertValidAllowedHostPort(rawEntry: string, rawPort: string): void {
   if (!/^\d+$/.test(rawPort)) {
     throw new Error(`Invalid allowed host "${rawEntry}": port must be numeric.`);
@@ -114,6 +123,11 @@ export function assertValidAllowedHost(rawEntry: string): void {
   if (net.isIP(name) === 6 && name.includes('%')) {
     throw new Error(
       `Invalid allowed host "${rawEntry}": scoped IPv6 addresses with a zone ID are not supported in browser URLs.`,
+    );
+  }
+  if (isLinkLocalIPv6(name)) {
+    throw new Error(
+      `Invalid allowed host "${rawEntry}": link-local IPv6 addresses (fe80::/10) require a zone ID and are not supported in browser URLs.`,
     );
   }
   if (net.isIP(name) === 0) {
