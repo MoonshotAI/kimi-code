@@ -67,6 +67,11 @@ export function nightlyResults(outcome: NightlyOutcome, platform: NodeJS.Platfor
   };
 }
 
+export function nightlyProblems(outcome: NightlyOutcome): readonly string[] {
+  const failure = outcome.failure === undefined ? [] : [...outcome.failure.problems, 'after:', ...outcome.failure.steps, 'replay:', outcome.failure.replay];
+  return [...failure, ...outcome.errors];
+}
+
 function resultsFailure(failure: NightlyFailure): ResultsFailure {
   const failed: ResultsFailure = {
     project: `${PROJECT} · ${failure.provider}`,

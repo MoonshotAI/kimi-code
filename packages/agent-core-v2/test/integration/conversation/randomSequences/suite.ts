@@ -4,7 +4,7 @@ import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import { loadCommand, saveCommand, sequenceSetup, type SavedCommand, type SequenceState } from './grammar';
-import { REPLAYS, writeNightlyOutcome, type NightlyFailure, type NightlyOutcome, type Replays } from './nightlyReport';
+import { nightlyProblems, REPLAYS, writeNightlyOutcome, type NightlyFailure, type NightlyOutcome, type Replays } from './nightlyReport';
 import { checkSeed, replaySequence, runSeed, type FailedSequence, type SeedCheck, type SequenceConfig, type SequenceProvider, type SequenceSetup } from './runner';
 
 export const MAX_COMMANDS = 20;
@@ -92,7 +92,7 @@ function describeNightly(providers: Providers, suite: string, firstSeed: number)
       } finally {
         writeNightlyOutcome(outcome, places);
       }
-      expect(outcome.failure === undefined ? [] : [...outcome.failure.problems, 'after:', ...outcome.failure.steps, 'replay:', outcome.failure.replay]).toEqual([]);
+      expect(nightlyProblems(outcome)).toEqual([]);
     },
     minutes * 1.5 * MINUTE_MS + (REPLAYS + 2) * SEED_TIMEOUT_MS,
   );

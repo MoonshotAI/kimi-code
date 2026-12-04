@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { failureCard, readResults } from '../../../../../../scripts/e2e-nightly-notify.mjs';
-import { nightlyResults, nightlySummary, writeNightlyOutcome, type NightlyOutcome } from './nightlyReport';
+import { nightlyProblems, nightlyResults, nightlySummary, writeNightlyOutcome, type NightlyOutcome } from './nightlyReport';
 
 const RUN = {
   head_branch: 'main',
@@ -77,5 +77,13 @@ describe('nightly results of the random operation sequences', () => {
     expect(summary).toContain('2. restart');
     expect(summary).toContain(FAILED.failure!.replay);
     expect(nightlySummary(PASSED)).toContain('### 引擎随机序列 · kimi：通过');
+  });
+
+  it('fails the nightly test on an error outside any sequence, as the results file does', () => {
+    const errored: NightlyOutcome = { ...PASSED, sequences: 1, errors: ['seed 4200100 failed without a sequence to report: Error: the agent did not start'] };
+
+    expect(nightlyResults(errored).status).toBe('failed');
+    expect(nightlyProblems(errored)).toEqual(errored.errors);
+    expect(nightlyProblems(PASSED)).toEqual([]);
   });
 });
