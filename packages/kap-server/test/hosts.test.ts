@@ -116,6 +116,23 @@ describe('host proxy path', () => {
     ).toEqual({
       host: '127.0.0.1',
       'x-kimi-client-id': 'client',
+      'x-kimi-caller-client-kind': undefined,
+    });
+  });
+
+  it('replaces a spoofed caller client kind with the proxy host client kind', () => {
+    expect(
+      upstreamHeaders(
+        {
+          'x-kimi-caller-client-kind': 'acp',
+          'x-kimi-access-channel': 'rc',
+        },
+        'desktop',
+      ),
+    ).toEqual({
+      host: '127.0.0.1',
+      'x-kimi-access-channel': 'rc',
+      'x-kimi-caller-client-kind': 'desktop',
     });
   });
 });

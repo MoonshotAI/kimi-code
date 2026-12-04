@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AppSession } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { createSessionSelection } from '../src/client/sessionSelection';
 import { createConversationPool } from '../src/composables/useConversations';
@@ -39,11 +40,11 @@ describe('session selection transcript prefetch', () => {
   beforeEach(() => {
     sessionsStore().setSessions([session('a'), session('b')]);
     sessionsStore().setActiveSessionId('a');
-    initClientApi({
+    initClientApi(createFakeKimiWebApi({
         getGitStatus: vi.fn().mockRejectedValue(new Error('not needed')),
         getSessionGoal: vi.fn(async () => null),
         getSessionWarnings: vi.fn(async () => []),
-      } as never);
+      } as never));
     setKimiClientDeps({
       t: (key) => key,
     });

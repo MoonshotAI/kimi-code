@@ -115,6 +115,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 });
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 
 let app: App | undefined;
 let host: HTMLDivElement;
@@ -229,9 +230,15 @@ afterEach(() => {
 
 let composerInstance: { openModelMenu?: (targetSid?: string) => void } | undefined;
 
+async function installFakeClientApi(): Promise<void> {
+  const { initClientApi } = await import('../../app-client/src/client/api');
+  initClientApi(createFakeKimiWebApi());
+}
+
 async function mountComposer(viewportWidth: number, viewportHeight: number): Promise<void> {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: viewportWidth });
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: viewportHeight });
+  await installFakeClientApi();
   const { default: Composer } = await import('../src/composer/Composer.vue');
   composerInstance = undefined;
   app = createApp({
@@ -248,6 +255,7 @@ async function mountComposerWithNativeMenu(): Promise<{
 }> {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: 820 });
+  await installFakeClientApi();
   const [{ default: Composer }, { ComposerNativeMenuHostKey }] = await Promise.all([
     import('../src/composer/Composer.vue'),
     import('../src/composer/nativeMenus'),

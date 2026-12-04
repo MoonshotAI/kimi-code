@@ -57,7 +57,7 @@ import type {
   WireCapabilityInstallProgress,
   WireCapabilityStatus,
   WireCatalogProvider,
-  WireAgentStateFrame,
+  WireAgentState,
   WireMcpAuthBeginResult,
   WireMcpAuthStatus,
   WireMcpServerLocator,
@@ -643,16 +643,17 @@ export function toWireSessionRatingReport(report: AppSessionRatingReport): WireS
     : { op: report.op, appearance_id: report.appearanceId };
 }
 
-export function toAppAgentState(frame: WireAgentStateFrame): AppAgentState {
+export function toAppAgentState(state: WireAgentState): AppAgentState {
   return {
-    status: frame.status,
-    compacting: frame.compacting,
-    model: frame.model,
-    thinking: frame.thinking,
-    permissionMode: frame.permission_mode,
-    planMode: frame.plan_mode,
-    swarmMode: frame.swarm_mode,
-    towerMode: frame.tower_mode,
+    status: state.status,
+    compacting: state.compacting,
+    model: state.model,
+    thinking: state.thinking,
+    permissionMode: state.permission_mode,
+    planMode: state.plan_mode,
+    swarmMode: state.swarm_mode,
+    towerMode: state.tower_mode,
+    profileRevision: state.profile_revision,
   };
 }
 

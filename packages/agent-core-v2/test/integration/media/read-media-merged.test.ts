@@ -21,7 +21,11 @@ import {
   type TestkitAgentFixtures,
 } from '../../harness';
 
-const completed = expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) });
+const completed = expect.objectContaining({
+  type: '[rpc]',
+  event: 'core.loop.event',
+  args: expect.objectContaining({ committed: expect.objectContaining({ reason: 'completed' }) }),
+});
 
 const visionCapabilities = {
   image_in: true,

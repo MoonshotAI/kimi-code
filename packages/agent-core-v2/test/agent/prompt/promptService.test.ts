@@ -5,9 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFileService } from '#/app/file/fileService';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
-import { IAgentLoopService, type PromptHandle } from '#/agent/loop/loop';
-import { AssistantDelta, ToolCallDelta, TurnStarted, TurnStepInterrupted } from '#/agent/loop/turnEvents';
-import { TurnPrompt } from '#/agent/loop/turnOps';
+import { IAgentLoopService, type PromptSnapshot } from '#/agent/loop/loop';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
+import { subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/agent/loop/legacyTurnEventProjector';
+import type { TurnStepInterruptedPayload } from '#/agent/loop/turnEvents';
 import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import {
@@ -70,23 +71,24 @@ function daemonIntake() {
 async function enqueue(
   loop: IAgentLoopService,
   input: { id?: string; message: ContextMessage },
-): Promise<PromptHandle> {
+): Promise<PromptSnapshot> {
   const status = loop.snapshot();
   const { id } = loop.submit({
     role: 'user',
     content: [...input.message.content],
     attributes: { promptId: input.id, origin: input.message.origin },
   });
-  const handle = loop.promptHandle(id)!;
   if (status.state === 'idle' && !status.paused && status.queue.length === 0) {
-    await Promise.race([handle.launched, handle.completion]);
+    await loop.waitPrompt(id, 'launched-or-completed');
   }
-  return handle;
+  return loop.promptSnapshot(id)!;
 }
 
 function pendingIds(loop: IAgentLoopService): readonly (string | undefined)[] {
   return loop.snapshot().queue.map((item) => item.attributes?.promptId);
 }
+
+type TurnPromptEvent = Extract<ProjectedTurnEvent, { type: 'turn.prompt' }>;
 
 describe('prompt queue', () => {
   let ctx: TestAgentContext;
@@ -101,13 +103,40 @@ describe('prompt queue', () => {
     loop = ctx.get(IAgentLoopService);
   }
 
-  function nextEvent(type: string): Promise<void> {
+  function onTurnPrompt(handler: (event: TurnPromptEvent) => void): void {
+    subscribeLegacyTurnEvents(ctx.get(IEventBus), {
+      agentId: 'main',
+      onEvent: (event) => {
+        if (event.type === 'turn.prompt') handler(event);
+      },
+    });
+  }
+
+  function nextProjectedEvent(type: ProjectedTurnEvent['type']): Promise<void> {
     return new Promise((resolve) => {
-      const subscription = ctx.get(IEventBus).subscribe(type, () => {
-        subscription.dispose();
-        resolve();
+      const subscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
+        agentId: 'main',
+        fallbackMessage: () => loop.rawHistory().findLast((entry) => entry.role === 'user'),
+        isTurnEnding: () => loop.snapshot().turn?.ending === true,
+        onEvent: (event) => {
+          if (event.type !== type) return;
+          subscription.dispose();
+          resolve();
+        },
       });
     });
+  }
+
+  function collectStepInterrupted(): TurnStepInterruptedPayload[] {
+    const interrupted: TurnStepInterruptedPayload[] = [];
+    subscribeLegacyTurnEvents(ctx.get(IEventBus), {
+      agentId: 'main',
+      isTurnEnding: () => loop.snapshot().turn?.ending === true,
+      onEvent: (event) => {
+        if (event.type === 'turn.step.interrupted') interrupted.push(event);
+      },
+    });
+    return interrupted;
   }
 
   function holdNextStep(): { readonly started: Promise<void>; readonly release: () => void } {
@@ -143,7 +172,7 @@ describe('prompt queue', () => {
     const handle = await enqueue(loop, { id: 'prompt-1', message: message('hello') });
     expect(handle.id).toBe('prompt-1');
     expect(handle.userMessageId).toBe('prompt-1');
-    expect((await handle.launched)?.id).toBe(0);
+    expect((await loop.waitPrompt(handle.id, 'launched'))?.id).toBe(0);
     await loop.settled();
   });
 
@@ -234,7 +263,7 @@ describe('prompt queue', () => {
     expect(submitted).toEqual([
       { promptId: 'active', userMessageId: 'active', status: 'running', content: [{ type: 'text', text: 'active' }], origin: { kind: 'user' } },
     ]);
-    await active.launched;
+    await loop.waitPrompt(active.id, 'launched');
     expect(started).toEqual(['active']);
 
     await enqueue(loop, { id: 'waiting', message: message('waiting') });
@@ -316,9 +345,9 @@ describe('prompt queue', () => {
     ctx.mockNextResponse({ type: 'text', text: 'active' });
     ctx.mockNextResponse({ type: 'text', text: 'merged' });
     const steered: PromptSteered[] = [];
-    const events: TurnPrompt[] = [];
+    const events: TurnPromptEvent[] = [];
     ctx.get(IEventBus).subscribe(PromptSteered, (event) => steered.push(event));
-    ctx.get(IEventBus).subscribe(TurnPrompt, (event) => events.push(event));
+    onTurnPrompt((event) => events.push(event));
 
     await enqueue(loop, { message: message('active') });
     await hold.started;
@@ -348,14 +377,14 @@ describe('prompt queue', () => {
     ctx.mockNextResponse({ type: 'text', text: 'active' });
     ctx.mockNextResponse({ type: 'text', text: 'merged' });
     const eventBus = ctx.get(IEventBus);
-    const events: TurnPrompt[] = [];
+    const events: TurnPromptEvent[] = [];
     const submitted: PromptSubmitted[] = [];
     const queued: PromptQueued[] = [];
     const steered: PromptSteered[] = [];
     eventBus.subscribe(PromptSubmitted, (event) => submitted.push(event));
     eventBus.subscribe(PromptQueued, (event) => queued.push(event));
     eventBus.subscribe(PromptSteered, (event) => steered.push(event));
-    eventBus.subscribe(TurnPrompt, (event) => events.push(event));
+    onTurnPrompt((event) => events.push(event));
     await enqueue(loop, { message: message('active') });
     await hold.started;
     const first = { composer: { version: 1, refId: 'first' } };
@@ -399,9 +428,8 @@ describe('prompt queue', () => {
     const hold = holdNextStep();
     ctx.mockNextResponse({ type: 'text', text: 'active' });
     ctx.mockNextResponse({ type: 'text', text: 'merged' });
-    const eventBus = ctx.get(IEventBus);
-    const events: TurnPrompt[] = [];
-    eventBus.subscribe(TurnPrompt, (event) => events.push(event));
+    const events: TurnPromptEvent[] = [];
+    onTurnPrompt((event) => events.push(event));
     await enqueue(loop, { message: message('active') });
     await hold.started;
     const metadata = { display_text: 'Save button', kimi_code_composer: { version: 1 } };
@@ -440,9 +468,9 @@ describe('prompt queue', () => {
     const hold = holdNextStep();
     ctx.mockNextResponse({ type: 'text', text: 'active' });
     ctx.mockNextResponse({ type: 'text', text: 'merged' });
-    const events: (PromptSteered | TurnPrompt)[] = [];
+    const events: (PromptSteered | TurnPromptEvent)[] = [];
     ctx.get(IEventBus).subscribe(PromptSteered, (event) => events.push(event));
-    ctx.get(IEventBus).subscribe(TurnPrompt, (event) => events.push(event));
+    onTurnPrompt((event) => events.push(event));
 
     const active = await enqueue(loop, { message: message('active') });
     await hold.started;
@@ -457,12 +485,12 @@ describe('prompt queue', () => {
       { type: 'prompt.steered', activePromptId: active.id, promptIds: [two.id] },
       { type: 'prompt.steered', activePromptId: active.id, promptIds: [three.id] },
     ]);
-    expect(events.filter((event): event is TurnPrompt => 'trigger' in event && event.trigger === 'notify')).toHaveLength(0);
+    expect(events.filter((event): event is TurnPromptEvent => 'trigger' in event && event.trigger === 'notify')).toHaveLength(0);
 
     hold.release();
     await loop.settled();
 
-    const materialized = events.filter((event): event is TurnPrompt => 'trigger' in event && event.trigger === 'notify');
+    const materialized = events.filter((event): event is TurnPromptEvent => 'trigger' in event && event.trigger === 'notify');
     expect(materialized).toMatchObject([
       { type: 'turn.prompt', turnId: 1, input: [{ type: 'text', text: 'same text' }] },
       { type: 'turn.prompt', turnId: 2, input: [{ type: 'text', text: 'same text' }] },
@@ -490,9 +518,8 @@ describe('prompt queue', () => {
       };
     });
     setup({ generate });
-    const started = nextEvent(AssistantDelta.type);
-    const interrupted: TurnStepInterrupted[] = [];
-    ctx.get(IEventBus).subscribe(TurnStepInterrupted, (event) => interrupted.push(event));
+    const started = nextProjectedEvent('assistant.delta');
+    const interrupted = collectStepInterrupted();
     const active = await enqueue(loop, { message: message('active') });
     await started;
 
@@ -505,7 +532,7 @@ describe('prompt queue', () => {
       steered: true,
       turn_id: 1,
     });
-    await expect(active.completion).resolves.toMatchObject({ state: 'completed' });
+    await expect(loop.waitPrompt(active.id, 'settled')).resolves.toMatchObject({ state: 'completed' });
     expect(interrupted).toMatchObject([{ turnId: 0, step: 1, stepId: expect.any(String), reason: 'steered' }]);
     expect(loop.history()).toContainEqual(expect.objectContaining({
       role: 'assistant',
@@ -523,10 +550,9 @@ describe('prompt queue', () => {
     await ctx.restorePersisted();
     const hold = holdNextStep();
     ctx.mockNextResponse({ type: 'text', text: 'continuation' });
-    const prompts: TurnPrompt[] = [];
-    const interrupted: TurnStepInterrupted[] = [];
-    ctx.get(IEventBus).subscribe(TurnPrompt, (event) => prompts.push(event));
-    ctx.get(IEventBus).subscribe(TurnStepInterrupted, (event) => interrupted.push(event));
+    const prompts: TurnPromptEvent[] = [];
+    onTurnPrompt((event) => prompts.push(event));
+    const interrupted = collectStepInterrupted();
     loop.submit({
       role: 'user',
       content: message('continuation').content,
@@ -574,8 +600,8 @@ describe('prompt queue', () => {
     setup();
     const hold = holdNextStep();
     ctx.mockNextResponse({ type: 'text', text: 'seeded turn' });
-    const steerEvents: TurnPrompt[] = [];
-    ctx.get(IEventBus).subscribe(TurnPrompt, (event) => {
+    const steerEvents: TurnPromptEvent[] = [];
+    onTurnPrompt((event) => {
       if (event.trigger === 'notify') steerEvents.push(event);
     });
 
@@ -617,8 +643,8 @@ describe('prompt queue', () => {
     });
     ctx.mockNextResponse({ type: 'text', text: 'active' });
     ctx.mockNextResponse({ type: 'text', text: 'stopped' });
-    const steerEvents: TurnPrompt[] = [];
-    ctx.get(IEventBus).subscribe(TurnPrompt, (event) => {
+    const steerEvents: TurnPromptEvent[] = [];
+    onTurnPrompt((event) => {
       if (event.trigger === 'notify') steerEvents.push(event);
     });
 
@@ -656,7 +682,7 @@ describe('prompt queue', () => {
     await hold.started;
     const handle = await enqueue(loop, { message: message('queued') });
     expect(loop.cancel({ promptId: handle.id })).toBe(true);
-    await expect(handle.completion).resolves.toMatchObject({ state: 'cancelled' });
+    await expect(loop.waitPrompt(handle.id, 'settled')).resolves.toMatchObject({ state: 'cancelled' });
     expect(pendingIds(loop)).toEqual([]);
     expect(aborted.map((event) => event.promptId)).toEqual([handle.id]);
 
@@ -673,7 +699,7 @@ describe('prompt queue', () => {
       content: message('system').content,
       attributes: { origin: { kind: 'injection', variant: 'test' } as PromptOrigin },
     });
-    const turn = await loop.promptHandle(id)!.launched;
+    const turn = await loop.waitPrompt(id, 'launched');
     expect(loop.snapshot().queue).toEqual([]);
     expect(loop.snapshot().activePromptId).toBe(id);
     await turn?.result;
@@ -690,7 +716,7 @@ describe('prompt queue', () => {
     });
 
     const handle = await enqueue(loop, { message: message('blocked') });
-    await expect(handle.completion).resolves.toMatchObject({ state: 'blocked' });
+    await expect(loop.waitPrompt(handle.id, 'settled')).resolves.toMatchObject({ state: 'blocked' });
     expect(completed.map((event) => [event.promptId, event.reason])).toEqual([[handle.id, 'blocked']]);
   });
 
@@ -720,8 +746,10 @@ describe('prompt queue', () => {
       markEntered = resolve;
     });
     const started: string[] = [];
-    ctx.get(IEventBus).subscribe(TurnStarted, (event) => {
-      if (event.prompt !== undefined) started.push(event.prompt);
+    onCoreTurnLifecycle(ctx.get(IEventBus), {
+      onStarted: (_turnId, _envelope, event) => {
+        if (event.prompt !== undefined) started.push(event.prompt);
+      },
     });
     loop.hooks.onBeforeSubmitPrompt.register('gate', async (hookCtx, next) => {
       markEntered();
@@ -746,7 +774,7 @@ describe('prompt queue', () => {
     expect(pendingIds(loop)).toEqual([id]);
     expect(loop.snapshot().activePromptId).toBeUndefined();
     releaseHook();
-    await loop.promptHandle(id)!.launched;
+    await loop.waitPrompt(id, 'launched');
     expect(loop.snapshot().queue).toHaveLength(0);
     await loop.settled();
 
@@ -774,6 +802,7 @@ describe('prompt queue', () => {
       { type: 'text', text: '<skill>review</skill>', meta: { activationId: 'act-review', source: 'skill activation' } },
       { type: 'text', text: 'launching' },
     ]);
+    loop.hooks.onBeforeSubmitPrompt.delete('gate');
   });
 
   it('delivers a blocked prompt’s compression captions inline in their host message', async () => {
@@ -787,7 +816,7 @@ describe('prompt queue', () => {
       id: 'prompt-caption',
       message: message('<system>Image compressed to fit model limits: 800x600</system>look at this'),
     });
-    await expect(handle.completion).resolves.toMatchObject({ state: 'blocked' });
+    await expect(loop.waitPrompt(handle.id, 'settled')).resolves.toMatchObject({ state: 'blocked' });
 
     const history = ctx.context.history();
     expect(history).toHaveLength(1);
@@ -808,8 +837,8 @@ describe('prompt queue', () => {
 
     const handle = await enqueue(loop, { id: 'prompt-x', message: message('hello') });
     expect(handle.state).toBe('failed');
-    await expect(handle.launched).resolves.toBeUndefined();
-    await expect(handle.completion).resolves.toMatchObject({ state: 'failed', result: undefined });
+    await expect(loop.waitPrompt(handle.id, 'launched')).resolves.toBeUndefined();
+    await expect(loop.waitPrompt(handle.id, 'settled')).resolves.toMatchObject({ state: 'failed', result: undefined });
     expect(loop.snapshot().queue).toEqual([]);
     expect(loop.snapshot().activePromptId).toBeUndefined();
   });
@@ -909,6 +938,7 @@ describe('prompt queue', () => {
         materialize: intake.materialize,
       } as unknown as ISessionMediaStore),
     );
+    ctx.skipResumeCheck('the session media store stub cannot open the steered image, so neither agent can send a request after the test');
     const hold = holdNextStep();
     ctx.mockNextResponse({ type: 'text', text: 'active' });
 
@@ -1146,7 +1176,7 @@ describe('prompt queue', () => {
       };
     });
     setup({ generate });
-    const started = nextEvent(ToolCallDelta.type);
+    const started = nextProjectedEvent('tool.call.delta');
     const steered: PromptSteered[] = [];
     ctx.get(IEventBus).subscribe(PromptSteered, (event) => steered.push(event));
 
@@ -1157,14 +1187,13 @@ describe('prompt queue', () => {
       content: message('steer me').content,
       attributes: {},
     });
-    const handle = loop.promptHandle(id)!;
-
     expect(steered.map((event) => [event.activePromptId, event.promptIds])).toEqual([
       [active.id, [id]],
     ]);
-    expect(handle.state).toBe('steered');
+    expect(loop.promptSnapshot(id)?.state).toBe('steered');
     let launched = false;
-    void handle.launched.then(() => {
+    const launchedTurn = loop.waitPrompt(id, 'launched');
+    void launchedTurn.then(() => {
       launched = true;
     });
     await Promise.resolve();
@@ -1172,8 +1201,8 @@ describe('prompt queue', () => {
     expect(aborted).toBe(false);
 
     generate.hold('work-call').release();
-    await expect(handle.launched).resolves.toMatchObject({ id: 1, state: 'running' });
-    await expect(handle.completion).resolves.toMatchObject({ state: 'completed' });
+    await expect(launchedTurn).resolves.toMatchObject({ id: 1, state: 'running' });
+    await expect(loop.waitPrompt(id, 'settled')).resolves.toMatchObject({ state: 'completed' });
     await loop.settled();
     expect(aborted).toBe(false);
   });
@@ -1186,7 +1215,7 @@ describe('prompt queue', () => {
 
     await enqueue(loop, { message: message('active') });
     await hold.started;
-    const { id } = loop.submit({
+    loop.submit({
       role: 'user',
       content: message('meta').content,
       attributes: { promptId: 'meta-id' },
@@ -1223,8 +1252,8 @@ describe('prompt queue', () => {
     expect(pendingIds(loop)).toEqual(['a', 'b']);
 
     hold.release();
-    await expect(a.launched).resolves.toBeDefined();
-    expect((await a.launched)?.id).toBe(1);
+    await expect(loop.waitPrompt(a.id, 'launched')).resolves.toBeDefined();
+    expect((await loop.waitPrompt(a.id, 'launched'))?.id).toBe(1);
     expect(loop.snapshot().activePromptId).toBe('a');
     expect(pendingIds(loop)).toEqual(['b']);
     await loop.settled();

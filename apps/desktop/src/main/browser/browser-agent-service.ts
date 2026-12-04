@@ -3,7 +3,7 @@ import type { IDisposable } from '@moonshot-ai/agent-core-v2/_base/di/lifecycle'
 import { Service } from '@moonshot-ai/agent-core-v2/_base/di/service';
 import { environmentTempTarget, IAgentEnvironmentService } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/agentEnvironment';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
-import { TurnEnded } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { onCoreTurnLifecycle } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
 import { mcpResultToExecutableOutput } from '@moonshot-ai/agent-core-v2/agent/mcp/output';
 import { IAgentProfileService } from '@moonshot-ai/agent-core-v2/agent/profile/profile';
@@ -129,8 +129,10 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
           }
         },
       });
-      this._register(eventBus.subscribe(TurnEnded, (event) => {
-        host.finishSubagentTurn(sessionId, { agentId, generation, turnId: event.turnId });
+      this._register(onCoreTurnLifecycle(eventBus, {
+        onEnded: (event) => {
+          host.finishSubagentTurn(sessionId, { agentId, generation, turnId: event.turnId });
+        },
       }));
       this._register({ dispose: () => host.closeSubagent(sessionId, agentId, generation) });
     }

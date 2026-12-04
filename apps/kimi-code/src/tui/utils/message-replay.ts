@@ -9,7 +9,7 @@ import type {
   ToolCall,
   ToolInputDisplay,
 } from '@moonshot-ai/kimi-code-sdk';
-import { limitAgentReplayByTurns } from '@moonshot-ai/kimi-code-sdk';
+import { limitAgentReplayByTurns } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import type {
   AppState,

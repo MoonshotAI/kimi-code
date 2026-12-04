@@ -10,6 +10,7 @@ import type { Command } from 'commander';
 
 import { createCliTelemetryBootstrap } from '#/cli/telemetry';
 import { createKimiCodeHostIdentity } from '#/cli/host-identity';
+import { CLI_CLIENT_KIND } from '#/constant/app';
 
 interface WritableLike {
   write(chunk: string): boolean;
@@ -98,6 +99,7 @@ function createDefaultSessionListDeps(
     harness ??= createKimiHarness({
       homeDir: createCliTelemetryBootstrap().homeDir,
       identity,
+      clientKind: CLI_CLIENT_KIND,
       telemetry: telemetryClient,
     });
     return harness;

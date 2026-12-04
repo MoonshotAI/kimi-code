@@ -1,4 +1,4 @@
-import { nextTick, onBeforeUnmount, ref, type Ref } from 'vue';
+import { nextTick, onScopeDispose, ref, type Ref } from 'vue';
 
 interface AnchoredMenuEl {
   el?: HTMLElement | null;
@@ -116,7 +116,7 @@ export function useAnchoredMenu(menuRef: Ref<AnchoredMenuEl | null | undefined>,
     await place(x, y);
   }
 
-  onBeforeUnmount(removeListeners);
+  onScopeDispose(removeListeners);
 
   return { open, menuStyle, show, showAnchored, toggle, toggleAnchored, openAt, close, place };
 }

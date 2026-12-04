@@ -9,6 +9,7 @@ import {
   uiPreferences,
 } from '@moonshot-ai/app-core/lib';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { sessionsStore } from '../src/stores/sessions';
 import { uiPreferencesStore } from '../src/stores/uiPreferences';
 
@@ -43,7 +44,7 @@ function fakeServer(initial: Record<string, unknown> = {}) {
       return { revision: state.revision, changed };
     }),
   };
-  initClientApi(api as never);
+  initClientApi(createFakeKimiWebApi(api as never));
   return { api, state };
 }
 
