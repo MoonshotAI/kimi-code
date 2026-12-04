@@ -330,11 +330,13 @@ export class AcpServer {
         await existing.promise;
         return;
       }
-      try {
-        await existing.promise;
+      if (
+        await existing.promise.then(
+          () => true,
+          () => false,
+        )
+      ) {
         return;
-      } catch (err) {
-        void err;
       }
     }
     await this.runSessionTeardown(params.sessionId, "close", undefined, () =>
@@ -392,11 +394,7 @@ export class AcpServer {
     this.inFlightTeardowns.set(sessionId, { kind, promise });
     try {
       if (previousTeardown !== undefined) {
-        try {
-          await previousTeardown;
-        } catch (err) {
-          void err;
-        }
+        await previousTeardown.catch(() => undefined);
       }
       await run();
       resolveTeardown();
