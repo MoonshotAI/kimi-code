@@ -734,7 +734,11 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     const delays = QUOTA_AUTO_RESUME_RETRY_DELAYS_MS;
     const backoff = delays[Math.min(task.retryAttempt, delays.length - 1)]!;
     const remainingMs = expiryDeadlineMs(task) - currentNow;
-    const delay = Math.min(backoff, Math.max(1, remainingMs - 1_000));
+    if (remainingMs <= 1) {
+      stopUnsettledCleanup(task);
+      return;
+    }
+    const delay = Math.min(backoff, remainingMs > 1_000 ? remainingMs - 1_000 : remainingMs - 1);
     task.retryAttempt += 1;
     const dueAtMs = currentNow + delay;
     task.dueAtMs = dueAtMs;

@@ -80,6 +80,10 @@ export type WorkspaceTrustResult =
   | { status: 'error'; error: WorkspaceTrustError }
   | { status: 'aborted' };
 
+export interface WorkspaceTrustReadOptions extends ReadRequestOptions {
+  refresh?: boolean;
+}
+
 function toWorkspaceTrustError(operation: 'read' | 'write', error: unknown): WorkspaceTrustError {
   const result: WorkspaceTrustError = {
     operation,
@@ -1076,7 +1080,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     }
   }
 
-  function ensureWorkspaceTrust(workspaceId: string, options?: ReadRequestOptions): Promise<WorkspaceTrustResult> {
+  function ensureWorkspaceTrust(workspaceId: string, options?: WorkspaceTrustReadOptions): Promise<WorkspaceTrustResult> {
     if (
       options?.signal?.aborted ||
       hostsStore().blocked(mergedWorkspaces.value.find((w) => w.id === workspaceId)?.hostId)
@@ -1084,11 +1088,20 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
       return Promise.resolve({ status: 'aborted' });
     }
     const trusted = trustByWorkspaceId.value[workspaceId];
-    if (trusted !== undefined) return Promise.resolve({ status: 'success', trusted });
+    if (options?.refresh !== true && trusted !== undefined) {
+      return Promise.resolve({ status: 'success', trusted });
+    }
     const existing = trustInflight.get(workspaceId);
     if (existing && !existing.signal?.aborted && (!existing.signal || existing.signal === options?.signal)) {
       return existing.promise;
     }
+    const readOptions: ReadRequestOptions | undefined =
+      options === undefined
+        ? undefined
+        : {
+            ...(options.background !== undefined ? { background: options.background } : {}),
+            ...(options.signal !== undefined ? { signal: options.signal } : {}),
+          };
     const request: { signal?: AbortSignal; promise: Promise<WorkspaceTrustResult> } = {
       signal: options?.signal,
       promise: Promise.resolve<WorkspaceTrustResult>({ status: 'aborted' }),
@@ -1098,9 +1111,9 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     request.promise = (async (): Promise<WorkspaceTrustResult> => {
       try {
         const api = getClientApi();
-        const { trusted } = options === undefined
+        const { trusted } = readOptions === undefined
           ? await api.getWorkspaceTrust(workspaceId)
-          : await api.getWorkspaceTrust(workspaceId, options);
+          : await api.getWorkspaceTrust(workspaceId, readOptions);
         if (request.signal?.aborted || trustInflight.get(workspaceId) !== request) {
           return { status: 'aborted' };
         }

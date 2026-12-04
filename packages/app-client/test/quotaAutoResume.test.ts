@@ -1923,6 +1923,23 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
     await flushAsync();
     expect(missingIdentity.submitPrompt).not.toHaveBeenCalled();
     expect(missingIdentity.storage.get(STORAGE_KEYS.quotaAutoResumePending)).toBeUndefined();
+
+    vi.clearAllTimers();
+    vi.setSystemTime(BASE_MS);
+    const modelLessRecord = JSON.parse(rawRecord);
+    modelLessRecord.identity = JSON.stringify(['ssh-u1', 'personal']);
+    first.storage.set(STORAGE_KEYS.quotaAutoResumePending, JSON.stringify(modelLessRecord));
+    const missingPinnedModel = await bootClient({
+      enabled: true,
+      sshBackground: true,
+      usage: quotaOk({ limit5h: { usedRatio: 0.1 } }),
+      storage: first.storage,
+    });
+    await flushAsync();
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(missingPinnedModel.submitPrompt).not.toHaveBeenCalled();
+    expect(missingPinnedModel.storage.get(STORAGE_KEYS.quotaAutoResumePending)).toBeUndefined();
   });
 
   it('re-settles profile writes that start while the final server session refresh is pending', async () => {
@@ -2755,6 +2772,77 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     await flushAsync();
     expect(restored.submitPrompt).not.toHaveBeenCalled();
     expect(shared.has(STORAGE_KEYS.quotaAutoResumePending)).toBe(false);
+  });
+
+  it('retries a transient failure-time model lookup and still rejects a later managed model switch', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.modelsStore.setModels([
+      { id: 'k2', provider: MANAGED_KIMI_CODE_PROVIDER_ID, model: 'k2', maxContextSize: 200000 },
+      { id: 'k2-thinking', provider: MANAGED_KIMI_CODE_PROVIDER_ID, model: 'k2-thinking', maxContextSize: 200000 },
+    ]);
+    vi.mocked(h.api.getSessionProfile!).mockRejectedValueOnce(new Error('profile transiently unavailable'));
+    h.startLiveTurn('s1', 't-admission-model-retry');
+    h.failLiveTurn('s1', 't-admission-model-retry');
+    await flushAsync();
+
+    h.sessions[0] = { ...h.sessions[0]!, model: 'k2-thinking' };
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it('fails closed when the failure-time model cannot be captured during admission', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.modelsStore.setModels([
+      { id: 'k2', provider: MANAGED_KIMI_CODE_PROVIDER_ID, model: 'k2', maxContextSize: 200000 },
+      { id: 'k2-thinking', provider: MANAGED_KIMI_CODE_PROVIDER_ID, model: 'k2-thinking', maxContextSize: 200000 },
+    ]);
+    let admissionProfileUnavailable = true;
+    vi.mocked(h.api.getSessionProfile!).mockImplementation(async (id: string) => {
+      if (admissionProfileUnavailable) throw new Error('profile unavailable');
+      return sessionProfileOf(h.sessions.find((s) => s.id === id) ?? clientSession(id));
+    });
+    h.startLiveTurn('s1', 't-admission-model-fail');
+    h.failLiveTurn('s1', 't-admission-model-fail');
+    await flushAsync();
+    admissionProfileUnavailable = false;
+
+    h.sessions[0] = { ...h.sessions[0]!, model: 'k2-thinking' };
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it('refreshes workspace trust from the owning host instead of resuming on a stale renderer cache', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.startLiveTurn('s1', 't-trust-revoked');
+    h.failLiveTurn('s1', 't-trust-revoked');
+    await flushAsync();
+
+    h.workspacesStore.trustByWorkspaceId = { ws1: true };
+    const trustCallsWhileWaiting = vi.mocked(h.api.getWorkspaceTrust!).mock.calls.length;
+    vi.mocked(h.api.getWorkspaceTrust!).mockResolvedValue({ trusted: false });
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+
+    expect(vi.mocked(h.api.getWorkspaceTrust!).mock.calls.length).toBeGreaterThan(trustCallsWhileWaiting);
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(h.workspacesStore.trustByWorkspaceId.ws1).toBe(false);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
   });
 
   it('waits for in-flight permission profile writes to settle before auto-resuming', async () => {
@@ -6011,6 +6099,42 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('makes one final unsettled cleanup attempt near the deadline instead of millisecond retries', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const dispatchedAtMs = BASE_MS + 60 * 60 * 1000 + 5_000;
+    safeSetJson(STORAGE_KEYS.quotaAutoResumePending, {
+      sessionId: 's1',
+      failedTurnId: 't1',
+      resetAt,
+      failedAt: BASE_MS,
+      updatedAt: dispatchedAtMs,
+      promptId: stablePromptId('kimi-quota-auto-resume:s1:t1'),
+      dispatchedAt: new Date(dispatchedAtMs).toISOString(),
+    });
+    vi.setSystemTime(dispatchedAtMs + QUOTA_AUTO_RESUME_GRACE_MS - 900);
+    const cleanupResume = vi.fn(async () => {
+      throw new Error('offline');
+    });
+    const controller = createQuotaAutoResume({
+      enabled: () => false,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: async () => true,
+      cleanupResume,
+      random: () => 0,
+    });
+    controller.restore();
+    await flushAsync();
+    expect(cleanupResume).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    await flushAsync();
+    expect(cleanupResume).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
   });
 
   it('verifies the persisted dispatch marker and drops a stale record when the marker cannot be stored', async () => {

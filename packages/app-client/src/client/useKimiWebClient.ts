@@ -129,7 +129,7 @@ import { useBrowserTabTitle } from '../composables/useBrowserTabTitle';
 import { useDocumentTitle } from '../composables/useDocumentTitle';
 import { sessionsStore } from '../stores/sessions';
 import { sessionListStore, setSessionListHooks, FLAT_SESSIONS_PAGE_SIZE } from '../stores/sessionList';
-import { workspacesStore, setWorkspacesHooks } from '../stores/workspaces';
+import { workspacesStore, setWorkspacesHooks, type WorkspaceTrustReadOptions } from '../stores/workspaces';
 import { approvalsStore } from '../stores/approvals';
 import { filesStore } from '../stores/files';
 import { modelsStore } from '../stores/models';
@@ -186,7 +186,6 @@ import type {
   KimiEventHandlers,
   KimiEventMeta,
   ManagedUserInfo,
-  ReadRequestOptions,
   ThinkingLevel,
 } from '@moonshot-ai/app-core/api';
 import {
@@ -1050,14 +1049,20 @@ async function captureQuotaResumeIdentityKey(
   const pin = quotaResumeIdentityPins.get(key);
   const pinned = pin === undefined ? null : await pin;
   if (pinned === null || pinned === undefined || pinned.kind !== 'ok') return undefined;
+  const api = getDeviceApi(chatHostId(sessionId));
   let model: string | undefined;
-  try {
-    const { agent } = await getDeviceApi(chatHostId(sessionId)).getSessionProfile(sessionId, { background: true });
-    model = agent.missingModel ?? agent.model ?? '';
-  } catch {
-    model = undefined;
+  for (let attempt = 0; attempt < 2 && model === undefined; attempt += 1) {
+    try {
+      const { agent } = await api.getSessionProfile(sessionId, { background: true });
+      model = agent.missingModel ?? agent.model ?? '';
+    } catch {
+      model = undefined;
+    }
   }
-  if (model === undefined) return JSON.stringify([pinned.userId, pinned.workspaceKey]);
+  if (model === undefined) {
+    quotaResumeIdentityPins.delete(key);
+    return undefined;
+  }
   quotaResumeIdentityPins.set(key, Promise.resolve({ ...pinned, model }));
   return JSON.stringify([pinned.userId, pinned.workspaceKey, model]);
 }
@@ -1076,22 +1081,21 @@ function restoreQuotaResumeIdentityPin(
   }
   if (
     !Array.isArray(parsed) ||
-    (parsed.length !== 2 && parsed.length !== 3) ||
+    parsed.length !== 3 ||
     typeof parsed[0] !== 'string' ||
     typeof parsed[1] !== 'string' ||
-    (parsed.length === 3 && typeof parsed[2] !== 'string')
+    typeof parsed[2] !== 'string'
   ) {
     return false;
   }
   const key = quotaResumePinKey(sessionId, failedTurnId);
-  const model = parsed.length === 3 ? (parsed[2] as string) : undefined;
   quotaResumeIdentityPins.set(
     key,
     Promise.resolve({
       kind: 'ok',
       userId: parsed[0],
       workspaceKey: parsed[1],
-      ...(model !== undefined ? { model } : {}),
+      model: parsed[2],
     }),
   );
   activeQuotaResumePinKey = key;
@@ -1102,7 +1106,10 @@ async function canAutoResumeSession(sessionId: string, failedTurnId: string, pro
   if (sessionBusyForAutoResume(sessionId)) return false;
   const session = rawState.sessions.find((s) => s.id === sessionId);
   if (session === undefined) return false;
-  const trust = await ensureWorkspaceTrust(workspacesStore().workspaceIdForSession(session));
+  const trust = await ensureWorkspaceTrust(workspacesStore().workspaceIdForSession(session), {
+    background: true,
+    refresh: true,
+  });
   if (trust.status === 'error') throw new Error(trust.error.message);
   if (trust.status !== 'success' || !trust.trusted) return false;
   return (await readQuotaResumeRemoteSnapshot(sessionId, failedTurnId, promptId)) !== null;
@@ -3623,7 +3630,7 @@ watch(
   },
 );
 
-async function ensureWorkspaceTrust(id: string, options?: ReadRequestOptions) {
+async function ensureWorkspaceTrust(id: string, options?: WorkspaceTrustReadOptions) {
   const result = await workspacesStore().ensureWorkspaceTrust(id, options);
   if (
     result.status === 'success' &&
