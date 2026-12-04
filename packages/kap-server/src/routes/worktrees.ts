@@ -171,7 +171,7 @@ export function registerWorktreeRoutes(
       querystring: listWorktreesQuerySchema,
       success: { data: listWorktreesResponseSchema },
       description:
-        'List the linked git worktrees of every registered workspace: the ones created for sessions (origin "product") and any other (origin "external"), each with the sessions working in it. size_bytes is computed in the background and omitted unless size_status is ready (pending, measuring, ready, or failed), so pre-size_status clients keep polling while sizes are recomputed; total_size_bytes is the exact total and is omitted unless every worktree is ready (size-aware clients may sum ready size_bytes as a lower bound); refresh=sizes schedules background recomputation and answers immediately with superseded size_bytes omitted',
+        'List the linked git worktrees of every registered workspace: the ones created for sessions (origin "product") and any other (origin "external"), each with the sessions working in it. With size_status=1, size_bytes is computed in the background and omitted unless size_status is ready (pending, measuring, ready, or failed), and refresh=sizes schedules background recomputation with bounded concurrency and answers immediately with superseded size_bytes omitted. Without size_status=1, rows omit size_status and refresh=sizes waits for bounded recomputation to settle before answering; total_size_bytes is the exact total and is omitted unless every worktree is ready (size-aware clients may sum ready size_bytes as a lower bound)',
       tags: ['worktrees'],
     },
     async (req, reply) => {
@@ -179,7 +179,11 @@ export function registerWorktreeRoutes(
       const { visibleWorkspaceIds } = await loadWorkspaceVisibility(core, clientKind);
       reply.send(
         okEnvelope(
-          await worktrees.inventory.list(req.query.refresh === 'sizes', { clientKind, visibleWorkspaceIds }),
+          await worktrees.inventory.list(
+            req.query.refresh === 'sizes',
+            { clientKind, visibleWorkspaceIds },
+            req.query.size_status === '1',
+          ),
           req.id,
         ),
       );

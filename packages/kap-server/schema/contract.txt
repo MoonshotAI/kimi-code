@@ -1513,6 +1513,7 @@ GET /api/v1/workspaces/{workspace_id}/trust response 200<code=40410>: shape 3fb7
 GET /api/v1/workspaces/{workspace_id}/trust: operation
 GET /api/v1/workspaces: operation
 GET /api/v1/worktrees param query:refresh: enum "sizes" optional
+GET /api/v1/worktrees param query:size_status: enum "1" optional
 GET /api/v1/worktrees response 200.code: enum 0
 GET /api/v1/worktrees response 200.data.items: array
 GET /api/v1/worktrees response 200.data.items[].branch: string minLength=1 optional

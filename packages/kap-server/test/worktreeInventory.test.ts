@@ -43,7 +43,7 @@ describe('server-v2 worktree inventory', () => {
   const { post, get, createRepo, addRemote, project, settledWorktree, forceRunning, stored, sessionEvents } =
     fixture;
 
-  async function listWorktrees(query = ''): Promise<{ items: WorktreeWire[]; total_size_bytes?: number }> {
+  async function listWorktrees(query = '?size_status=1'): Promise<{ items: WorktreeWire[]; total_size_bytes?: number }> {
     const listed = await get<{ items: WorktreeWire[]; total_size_bytes?: number }>(`/worktrees${query}`);
     expect(listed.code).toBe(0);
     return listed.data;
@@ -72,7 +72,7 @@ describe('server-v2 worktree inventory', () => {
     expect(fork.data.worktree?.path).toBe(path);
     await post(`/sessions/${fork.data.id}:archive`);
 
-    const listed = await listWorktrees('?refresh=sizes');
+    const listed = await listWorktrees('?refresh=sizes&size_status=1');
     const mine = listed.items.filter((item) => item.repo_root === root);
 
     expect(mine.map((item) => [item.path, item.origin])).toEqual(
@@ -369,7 +369,7 @@ describe('server-v2 worktree inventory', () => {
     const mine = (page: { items: WorktreeWire[] }, root: string) =>
       page.items.filter((item) => item.repo_root === root).map((item) => item.path);
 
-    await listWorktrees('?refresh=sizes');
+    await listWorktrees('?refresh=sizes&size_status=1');
     await eventually(async () => {
       expect((await listedAt(firstWorktree))?.size_status).toBe('ready');
     });
@@ -435,7 +435,7 @@ describe('server-v2 worktree inventory', () => {
         .map((item) => item.path)
         .toSorted();
 
-    await listWorktrees('?refresh=sizes');
+    await listWorktrees('?refresh=sizes&size_status=1');
     await eventually(async () => {
       expect((await listedAt(firstWorktree))?.size_status).toBe('ready');
       expect((await listedAt(secondWorktree))?.size_status).toBe('ready');
@@ -527,7 +527,7 @@ describe('server-v2 worktree inventory', () => {
       clock.mockRestore();
     });
 
-    await listWorktrees('?refresh=sizes');
+    await listWorktrees('?refresh=sizes&size_status=1');
 
     const service = fixture.server.core.accessor.get(IWorktreeService);
     const originalList = service.list.bind(service);
@@ -728,7 +728,7 @@ describe('server-v2 worktree inventory', () => {
     const repoCalls = () => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
     const mine = async () => (await listWorktrees()).items.filter((item) => item.repo_root === root);
 
-    const initial = await listWorktrees('?refresh=sizes');
+    const initial = await listWorktrees('?refresh=sizes&size_status=1');
     expect(initial.items.filter((item) => item.repo_root === root)).toEqual([]);
     expect(repoCalls()).toBe(1);
 
@@ -794,7 +794,7 @@ describe('server-v2 worktree inventory', () => {
     expect(repoCalls()).toBe(2);
 
     offset = 98_000;
-    const forced = await listWorktrees('?refresh=sizes');
+    const forced = await listWorktrees('?refresh=sizes&size_status=1');
     expect(
       forced.items.filter((item) => item.repo_root === root).map((item) => [item.path, item.branch]),
     ).toEqual([[external, 'restore-race-me']]);
@@ -834,7 +834,7 @@ describe('server-v2 worktree inventory', () => {
     expect(await mine()).toEqual([]);
     expect(repoCalls()).toBe(2);
 
-    const forced = await listWorktrees('?refresh=sizes');
+    const forced = await listWorktrees('?refresh=sizes&size_status=1');
     expect(forced.items.filter((item) => item.repo_root === root)).toEqual([]);
     expect(repoCalls()).toBe(2);
   });
@@ -884,7 +884,7 @@ describe('server-v2 worktree inventory', () => {
     const normalList = listWorktrees();
     await listingCaptured.promise;
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'added', added);
-    const forcedList = listWorktrees('?refresh=sizes');
+    const forcedList = listWorktrees('?refresh=sizes&size_status=1');
     await forcedEntered.promise;
     releaseScan.resolve();
 
@@ -901,7 +901,7 @@ describe('server-v2 worktree inventory', () => {
     const existing = join(fixture.scratch, 'invalidate-existing');
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'existing', existing);
 
-    await listWorktrees('?refresh=sizes');
+    await listWorktrees('?refresh=sizes&size_status=1');
     await eventually(async () => {
       expect((await listedAt(existing))?.size_status).toBe('ready');
     });
@@ -993,7 +993,7 @@ describe('server-v2 worktree inventory', () => {
       expect(repoCalls()).toBe(2);
 
       offset = 195_000;
-      const forced = await listWorktrees('?refresh=sizes');
+      const forced = await listWorktrees('?refresh=sizes&size_status=1');
       expect(forced.items.filter((item) => item.repo_root === root)).toEqual([]);
       expect(repoCalls()).toBe(2);
     },
@@ -1039,7 +1039,7 @@ describe('server-v2 worktree inventory', () => {
       expect(repoCalls()).toBe(2);
 
       offset = 220_000;
-      const forced = await listWorktrees('?refresh=sizes');
+      const forced = await listWorktrees('?refresh=sizes&size_status=1');
       expect(forced.items.filter((item) => item.repo_root === root).map((item) => item.path)).toEqual([managed]);
       expect(repoCalls()).toBe(2);
     },
@@ -1218,7 +1218,7 @@ describe('server-v2 worktree inventory', () => {
     const workspace = await post<{ id: string }>('/workspaces', { root: linked });
     expect(workspace.code).toBe(0);
 
-    const listed = await listWorktrees('?refresh=sizes');
+    const listed = await listWorktrees('?refresh=sizes&size_status=1');
     const mine = listed.items.filter((item) => item.repo_root === bare);
     expect(mine.map((item) => [item.path, item.origin, item.branch])).toEqual(
       [
@@ -1284,7 +1284,7 @@ describe('server-v2 worktree inventory', () => {
     expect(listed.total_size_bytes).toBeUndefined();
 
     await firstWaveStarted.promise;
-    const refreshed = await listWorktrees('?refresh=sizes');
+    const refreshed = await listWorktrees('?refresh=sizes&size_status=1');
     expect(duCalls).toBe(WORKTREE_SIZE_CONCURRENCY);
     expect(
       mine(refreshed).every((item) => item.size_status === 'pending' || item.size_status === 'measuring'),
@@ -1476,7 +1476,7 @@ describe('server-v2 worktree inventory', () => {
       spawnSpy.mockRestore();
     });
 
-    await listWorktrees('?refresh=sizes');
+    await listWorktrees('?refresh=sizes&size_status=1');
     await eventually(async () => {
       expect((await listedAt(path))?.size_status).toBe('failed');
     });
@@ -1490,7 +1490,7 @@ describe('server-v2 worktree inventory', () => {
     expect(targetDuCalls).toBe(settledCalls);
 
     failDu = false;
-    await listWorktrees('?refresh=sizes');
+    await listWorktrees('?refresh=sizes&size_status=1');
     await eventually(async () => {
       const item = await listedAt(path);
       expect(item?.size_status).toBe('ready');
@@ -1522,7 +1522,7 @@ describe('server-v2 worktree inventory', () => {
       spawnSpy.mockRestore();
     });
 
-    await listWorktrees('?refresh=sizes');
+    await listWorktrees('?refresh=sizes&size_status=1');
     await eventually(async () => {
       const item = await listedAt(path);
       expect(item?.size_status).toBe('ready');
@@ -1556,7 +1556,7 @@ describe('server-v2 worktree inventory', () => {
       spawnSpy.mockRestore();
     });
 
-    await listWorktrees('?refresh=sizes');
+    await listWorktrees('?refresh=sizes&size_status=1');
     await eventually(async () => {
       const listed = await listWorktrees();
       const ready = listed.items.find((item) => item.path === readyPath);
@@ -1583,7 +1583,7 @@ describe('server-v2 worktree inventory', () => {
     }
     const mine = (page: { items: WorktreeWire[] }) => page.items.filter((item) => item.repo_root === root);
 
-    await listWorktrees('?refresh=sizes');
+    await listWorktrees('?refresh=sizes&size_status=1');
     await eventually(async () => {
       const warmed = await listWorktrees();
       expect(mine(warmed)).toHaveLength(count);
@@ -1623,7 +1623,7 @@ describe('server-v2 worktree inventory', () => {
       spawnSpy.mockRestore();
     });
 
-    const refreshing = await listWorktrees('?refresh=sizes');
+    const refreshing = await listWorktrees('?refresh=sizes&size_status=1');
     expect(
       mine(refreshing).every((item) => item.size_status === 'pending' || item.size_status === 'measuring'),
     ).toBe(true);
@@ -1648,6 +1648,116 @@ describe('server-v2 worktree inventory', () => {
     });
   });
 
+  it('waits for bounded size refresh to settle when the caller does not opt into size_status', async () => {
+    const { root } = await project('size-legacy-refresh');
+    const count = WORKTREE_SIZE_CONCURRENCY + 2;
+    const expectedPaths = new Set<string>();
+    for (let i = 0; i < count; i++) {
+      const path = join(fixture.scratch, `size-legacy-${i}`);
+      expectedPaths.add(path);
+      gitOutput(root, 'worktree', 'add', '-q', '-b', `size-legacy-${i}`, path);
+    }
+    const realNow = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 300_000);
+    const realSpawn = HostProcessService.prototype.spawn;
+    const firstWaveStarted = withResolvers();
+    const waiters: (() => void)[] = [];
+    let holdOpen = true;
+    let active = 0;
+    let peak = 0;
+    const releaseAll = (): void => {
+      holdOpen = false;
+      for (const wake of waiters.splice(0)) wake();
+    };
+    const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+      this: HostProcessService,
+      command,
+      args,
+      options,
+    ) {
+      if (command !== 'du' || options?.cwd === undefined || !expectedPaths.has(options.cwd)) {
+        return realSpawn.call(this, command, args, options);
+      }
+      active += 1;
+      peak = Math.max(peak, active);
+      if (active === WORKTREE_SIZE_CONCURRENCY) firstWaveStarted.resolve();
+      try {
+        const child = await realSpawn.call(this, command, args, options);
+        if (holdOpen) await new Promise<void>((resolve) => waiters.push(resolve));
+        return child;
+      } finally {
+        active -= 1;
+      }
+    });
+    onTestFinished(() => {
+      releaseAll();
+      spawnSpy.mockRestore();
+      clock.mockRestore();
+    });
+
+    let settled = false;
+    const refreshing = listWorktrees('?refresh=sizes').then((page) => {
+      settled = true;
+      return page;
+    });
+    await firstWaveStarted.promise;
+    expect(settled).toBe(false);
+
+    releaseAll();
+    const refreshed = await refreshing;
+    const mine = refreshed.items.filter((item) => item.repo_root === root);
+    expect(mine).toHaveLength(count);
+    expect(mine.every((item) => item.size_status === undefined && (item.size_bytes ?? 0) > 0)).toBe(true);
+    expect(peak).toBe(WORKTREE_SIZE_CONCURRENCY);
+    expect(refreshed.total_size_bytes).toBe(
+      refreshed.items.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0),
+    );
+
+    const plain = await listWorktrees('');
+    expect(plain.items.every((item) => item.size_status === undefined)).toBe(true);
+    expect(plain.items.filter((item) => item.repo_root === root).every((item) => (item.size_bytes ?? 0) > 0)).toBe(
+      true,
+    );
+  });
+
+  it('revalidates a cached snapshot when another visibility filter refreshes its repository within the TTL', async () => {
+    const root = await createRepo('ttl-cross-visibility');
+    const projects = fixture.server.core.accessor.get(IProjectService);
+    await projects.create({ root, name: 'ttl-cli-hidden', clientKind: 'cli' });
+    const linked = join(fixture.scratch, 'ttl-cross-linked');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'ttl-cross-initial', linked);
+    await projects.create({ root: linked, name: 'ttl-desktop-visible', clientKind: 'desktop' });
+    const added = join(fixture.scratch, 'ttl-cross-added');
+
+    const realNow = Date.now.bind(Date);
+    let offset = 310_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(() => {
+      clock.mockRestore();
+    });
+
+    const base = `http://127.0.0.1:${fixture.server.port}`;
+    const desktopHeaders = { 'x-kimi-caller-client-kind': 'desktop' };
+    const desktopPaths = async (): Promise<string[]> => {
+      const page = (await (
+        await authedFetch(fixture.server, base, '/api/v1/worktrees?size_status=1', { headers: desktopHeaders })
+      ).json()) as Envelope<{ items: WorktreeWire[] }>;
+      expect(page.code).toBe(0);
+      return page.data.items.filter((item) => item.repo_root === root).map((item) => item.path).toSorted();
+    };
+
+    expect(await desktopPaths()).toEqual([linked]);
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'ttl-cross-added', added);
+    offset = 310_200;
+    const unfiltered = await listWorktrees();
+    expect(unfiltered.items.filter((item) => item.repo_root === root).map((item) => item.path).toSorted()).toEqual(
+      [added, linked].toSorted(),
+    );
+
+    offset = 310_400;
+    expect(await desktopPaths()).toEqual([added, linked].toSorted());
+  });
+
   it('matches sessions by directory boundary rather than string prefix', async () => {
     const { root, workspaceId } = await project('boundary');
     const app = join(fixture.scratch, 'app');
@@ -1657,7 +1767,7 @@ describe('server-v2 worktree inventory', () => {
     const created = await post<Session>('/sessions', { workspace_id: workspaceId, cwd: other, title: 'Other' });
     expect(created.code).toBe(0);
 
-    const listed = await listWorktrees('?refresh=sizes');
+    const listed = await listWorktrees('?refresh=sizes&size_status=1');
     const mine = listed.items.filter((item) => item.repo_root === root);
     expect(mine.find((item) => item.path === app)?.sessions).toEqual([]);
     expect(mine.find((item) => item.path === other)?.sessions.map((ref) => ref.title)).toEqual(['Other']);
@@ -1706,8 +1816,6 @@ describe('server-v2 worktree inventory', () => {
 
   it('skips filesystem and git scans for hidden workspaces and sessions before caching', async () => {
     const { workspaceId } = await project('visibility-prefilter');
-    const visible = await settledWorktree(workspaceId);
-    const visiblePath = visible.worktree!.path!;
     const cliRoot = await createRepo('visibility-prefilter-cli');
     const cliWorktree = join(fixture.scratch, 'visibility-prefilter-cli-wt');
     gitOutput(cliRoot, 'worktree', 'add', '-q', '-b', 'cli-hidden', cliWorktree);
@@ -1719,8 +1827,10 @@ describe('server-v2 worktree inventory', () => {
       workDir: cliWorktree,
       clientKind: 'cli',
     });
+    const visible = await settledWorktree(workspaceId);
+    const visiblePath = visible.worktree!.path!;
 
-    await listWorktrees('?refresh=sizes');
+    await listWorktrees('?refresh=sizes&size_status=1');
 
     const service = fixture.server.core.accessor.get(IWorktreeService);
     const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
@@ -1789,7 +1899,7 @@ describe('server-v2 worktree inventory', () => {
     expect(inspected.data.errors[cliWorktree]?.code).toBe(ErrorCode.WORKTREE_NOT_FOUND);
     expect(touchesHidden()).toBe(false);
 
-    const all = await listWorktrees('?refresh=sizes');
+    const all = await listWorktrees('?refresh=sizes&size_status=1');
     expect(all.items.find((item) => item.path === cliWorktree)?.sessions.map((s) => s.id)).toEqual([
       hiddenSession.id,
     ]);

@@ -80,9 +80,15 @@ interface CachedRepo {
   readonly gitStamps: ReadonlyMap<string, string>;
 }
 
+interface SnapshotRepo {
+  readonly ref: RepoRef;
+  readonly listing: WorktreeListing;
+  readonly cached?: CachedRepo;
+}
+
 interface KnownSnapshot {
   readonly value: readonly KnownWorktree[];
-  readonly repos: readonly RepoRef[];
+  readonly repos: readonly SnapshotRepo[];
   readonly watchedRoots: ReadonlyMap<string, string>;
   readonly registryStamp: string;
 }
@@ -392,10 +398,9 @@ export class WorktreeInventory {
     return before.some((stamp, index) => current[index] !== stamp);
   }
 
-  private async cachedReposChanged(repos: readonly RepoRef[]): Promise<boolean> {
-    const changed = await mapConcurrent(repos, REALPATH_CONCURRENCY, async (ref) => {
-      const cached = this.repoListings.get(ref.key);
-      if (cached === undefined) return true;
+  private async cachedReposChanged(repos: readonly SnapshotRepo[]): Promise<boolean> {
+    const changed = await mapConcurrent(repos, REALPATH_CONCURRENCY, async ({ ref, cached }) => {
+      if (cached === undefined || this.repoListings.get(ref.key) !== cached) return true;
       const [stamp, sourceStamp] = await Promise.all([
         this.repoStamp(ref.controlDir),
         this.sourceMarkerStamp(ref.listDir),
@@ -530,11 +535,11 @@ export class WorktreeInventory {
     const service = this.core.accessor.get(IWorktreeService);
     const [watched, listings] = await Promise.all([
       this.watchedRootStamps(watchedRoots),
-      mapConcurrent([...uniqueRepos.values()], REALPATH_CONCURRENCY, async (ref) => {
+      mapConcurrent([...uniqueRepos.values()], REALPATH_CONCURRENCY, async (ref): Promise<SnapshotRepo | undefined> => {
         const stamp = await this.repoStamp(ref.controlDir);
         const cached = this.repoListings.get(ref.key);
         if (cached !== undefined && cached.stamp === stamp && !(await this.worktreeMarkersChanged(cached))) {
-          return { key: ref.key, listing: cached.listing };
+          return { ref, listing: cached.listing, cached };
         }
         for (let attempt = 0; ; attempt += 1) {
           const before = await this.registeredWorktreeMarkers(ref.controlDir);
@@ -544,19 +549,24 @@ export class WorktreeInventory {
           const omitted = await this.markerStamps([...before.keys()].filter((path) => !gitStamps.has(path)));
           const stable = [...before].every(([path, marker]) => (gitStamps.get(path) ?? omitted.get(path)) === marker);
           if (stable) {
-            this.repoListings.set(ref.key, { stamp, listing, gitStamps: new Map([...gitStamps, ...omitted]) });
+            const next: CachedRepo = { stamp, listing, gitStamps: new Map([...gitStamps, ...omitted]) };
+            this.repoListings.set(ref.key, next);
+            return { ref, listing, cached: next };
           }
-          if (stable || attempt + 1 >= LISTING_MARKER_ATTEMPTS) return { key: ref.key, listing };
+          if (attempt + 1 >= LISTING_MARKER_ATTEMPTS) return { ref, listing };
         }
       }),
     ]);
 
     const flat: { listing: WorktreeListing; worktree: KimiWorktree; sourceRoots: readonly string[] }[] = [];
     const scanned = new Set<string>();
+    const snapshotRepos: SnapshotRepo[] = [];
     for (const entry of listings) {
-      if (entry === undefined || scanned.has(entry.listing.repoRoot)) continue;
+      if (entry === undefined) continue;
+      snapshotRepos.push(entry);
+      if (scanned.has(entry.listing.repoRoot)) continue;
       scanned.add(entry.listing.repoRoot);
-      const sourceRoots = repoSourceRoots.get(entry.key) ?? [];
+      const sourceRoots = repoSourceRoots.get(entry.ref.key) ?? [];
       for (const worktree of entry.listing.worktrees) flat.push({ listing: entry.listing, worktree, sourceRoots });
     }
     const keys = await mapConcurrent(flat, REALPATH_CONCURRENCY, ({ worktree }) => canonical(worktree.path));
@@ -581,7 +591,7 @@ export class WorktreeInventory {
     }
     return {
       value: [...found.values()],
-      repos: [...uniqueRepos.values()],
+      repos: snapshotRepos,
       watchedRoots: watched,
       registryStamp: projectRegistryStamp(projectByRoot),
     };
@@ -730,7 +740,27 @@ export class WorktreeInventory {
     return this.sizes.get(key)?.status ?? 'pending';
   }
 
-  async list(refreshSizes: boolean, filter?: WorktreeVisibilityFilter): Promise<ListWorktreesResponse> {
+  private async waitForSizes(keys: readonly string[]): Promise<void> {
+    while (!this.closed) {
+      const pending = keys.filter((key) => this.queued.has(key) || this.sizing.has(key));
+      if (pending.length === 0) return;
+      const active = pending
+        .map((key) => this.sizing.get(key))
+        .filter((run): run is Promise<void> => run !== undefined);
+      const waitingOn = active.length > 0 ? active : [...this.sizingActive];
+      if (waitingOn.length === 0) {
+        await yieldToEventLoop();
+        continue;
+      }
+      await Promise.race(waitingOn);
+    }
+  }
+
+  async list(
+    refreshSizes: boolean,
+    filter?: WorktreeVisibilityFilter,
+    sizeStatus = false,
+  ): Promise<ListWorktreesResponse> {
     const [known, sessions] = await Promise.all([
       this.known(refreshSizes, filter),
       this.sessionsByDirectory(refreshSizes, filter),
@@ -739,9 +769,12 @@ export class WorktreeInventory {
     for (const worktree of present) {
       this.enqueueSize(worktree.path, worktree.key, refreshSizes);
     }
+    if (refreshSizes && !sizeStatus) {
+      await this.waitForSizes(present.map((worktree) => worktree.key));
+    }
     const items: Worktree[] = present
       .map((worktree) => {
-        const size_status = this.sizeStatusOf(worktree.key);
+        const status = this.sizeStatusOf(worktree.key);
         const record = this.sizes.get(worktree.key);
         return {
           path: worktree.path,
@@ -751,13 +784,15 @@ export class WorktreeInventory {
           workspace_name: worktree.workspace?.name,
           branch: worktree.branch,
           origin: worktree.origin,
-          size_bytes: size_status === 'ready' ? record?.bytes : undefined,
-          size_status,
+          size_bytes: status === 'ready' ? record?.bytes : undefined,
+          size_status: sizeStatus ? status : undefined,
           sessions: sessions.under(worktree.key),
         };
       })
       .toSorted((a, b) => a.path.localeCompare(b.path));
-    const exact = items.every((item) => item.size_status === 'ready' && item.size_bytes !== undefined);
+    const exact = present.every(
+      (worktree) => this.sizeStatusOf(worktree.key) === 'ready' && this.sizes.get(worktree.key)?.bytes !== undefined,
+    );
     return {
       items,
       total_size_bytes: exact
