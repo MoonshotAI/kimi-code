@@ -376,27 +376,29 @@ export async function handleAdvisorCommand(host: SlashCommandHost, args: string)
     return;
   }
 
-  if ((lowered === 'on' || lowered === 'enable') && advisor?.model) {
-    const displayName = modelDisplayName(
-      advisor.model,
-      host.state.appState.availableModels[advisor.model],
-    );
-    try {
-      await host.harness.setConfig({ advisor: { enabled: true } });
-    } catch (error) {
-      host.showError(
-        t('tui.messages.configAdvisorSaveFailed', { error: formatErrorMessage(error) }),
+  if (lowered === 'on' || lowered === 'enable') {
+    const model = advisor?.model ?? host.state.appState.model;
+    if (model) {
+      const displayName = modelDisplayName(model, host.state.appState.availableModels[model]);
+      try {
+        await host.harness.setConfig({
+          advisor: { enabled: true, ...(advisor?.model ? {} : { model }) },
+        });
+      } catch (error) {
+        host.showError(
+          t('tui.messages.configAdvisorSaveFailed', { error: formatErrorMessage(error) }),
+        );
+        return;
+      }
+      host.showStatus(
+        t('tui.messages.configAdvisorSet', {
+          model: displayName,
+          effort: advisor?.effort ?? 'off',
+        }),
+        'success',
       );
       return;
     }
-    host.showStatus(
-      t('tui.messages.configAdvisorSet', {
-        model: displayName,
-        effort: advisor.effort ?? 'off',
-      }),
-      'success',
-    );
-    return;
   }
 
   await refreshModelsForPicker(host);

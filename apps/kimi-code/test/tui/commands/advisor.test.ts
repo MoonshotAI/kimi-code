@@ -32,6 +32,7 @@ function makeHost(options?: {
   readonly advisor?: { enabled?: boolean; model?: string; effort?: string };
 }) {
   const appState = {
+    model: 'k2',
     availableModels: {
       k2: model('k2'),
       opus: model('opus'),
@@ -138,6 +139,18 @@ describe('handleAdvisorCommand', () => {
     await handleAdvisorCommand(host, 'on');
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({ advisor: { enabled: true } });
+    expect(host.showStatus).toHaveBeenCalled();
+  });
+
+  it('enables advisor with the main model when no advisor model is chosen', async () => {
+    const { host } = makeHost();
+
+    await handleAdvisorCommand(host, 'on');
+
+    expect(host.harness.setConfig).toHaveBeenCalledWith({
+      advisor: { enabled: true, model: 'k2' },
+    });
+    expect(host.mountEditorReplacement).not.toHaveBeenCalled();
     expect(host.showStatus).toHaveBeenCalled();
   });
 

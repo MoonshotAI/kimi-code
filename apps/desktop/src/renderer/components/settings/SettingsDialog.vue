@@ -820,7 +820,7 @@ function setAdvisorEnabled(enabled: boolean): void {
   emit('updateConfig', {
     advisor: {
       enabled,
-      model: advisorModel.value || undefined,
+      model: advisorModel.value || (enabled ? props.config?.defaultModel : undefined) || undefined,
       effort: advisorEffort.value || undefined,
     },
   });
