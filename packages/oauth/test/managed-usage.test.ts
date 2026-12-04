@@ -3,7 +3,6 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
   fetchManagedUsage,
   formatDuration,
-  isManagedKimiCode,
   isManagedKimiCodeBaseUrl,
   kimiCodeBaseUrl,
   kimiCodeUsageUrl,
@@ -55,17 +54,6 @@ describe('isManagedKimiCodeBaseUrl', () => {
     expect(isManagedKimiCodeBaseUrl(undefined)).toBe(false);
     expect(isManagedKimiCodeBaseUrl('')).toBe(false);
     expect(isManagedKimiCodeBaseUrl('not a url')).toBe(false);
-  });
-});
-
-describe('isManagedKimiCode', () => {
-  it('matches only the kimi-code managed provider', () => {
-    expect(isManagedKimiCode('managed:kimi-code')).toBe(true);
-    expect(isManagedKimiCode('managed:moonshot-ai')).toBe(false);
-    expect(isManagedKimiCode('openai')).toBe(false);
-    expect(isManagedKimiCode('')).toBe(false);
-    expect(isManagedKimiCode(null)).toBe(false);
-    expect(isManagedKimiCode()).toBe(false);
   });
 });
 

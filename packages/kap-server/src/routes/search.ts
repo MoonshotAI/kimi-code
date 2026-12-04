@@ -1,9 +1,10 @@
-import { type Scope } from '@moonshot-ai/agent-core-v2';
+import { visibilityClientKind, type Scope } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
+import { callerClientKind } from '../lib/requestClientKind';
 import { requestLog } from '../lib/requestLog';
-import { defineRoute } from '../middleware/defineRoute';
+import { defineRoute, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   searchMessagesBodySchema,
@@ -14,16 +15,7 @@ import {
 import type { GlobalSearchPage, GlobalSearchQuery } from '../search/contract';
 import { GlobalSearchError, IGlobalSearchService } from '../search/searchService';
 
-interface SearchRouteHost {
-  post(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
+type SearchRouteHost = PostRouteHost;
 
 const detailsSchema = z.array(z.object({ path: z.string(), message: z.string() }));
 
@@ -89,7 +81,10 @@ export function registerSearchRoutes(app: SearchRouteHost, core: Scope): void {
     },
     async (req, reply) => {
       try {
-        const page = await core.accessor.get(IGlobalSearchService).search(toServiceQuery(req.body));
+        const page = await core.accessor.get(IGlobalSearchService).search(
+          toServiceQuery(req.body),
+          visibilityClientKind(callerClientKind(core, req.headers)),
+        );
         reply.send(okEnvelope(toWirePage(page), req.id));
       } catch (error) {
         if (

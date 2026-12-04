@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, afterEach, aroundEach, type TestContext } from 'vitest';
+import { afterAll, afterEach, aroundEach, beforeEach, type TestContext, vi } from 'vitest';
 
 import { isolateProcessEnv } from '#/fixtures/env';
 import { osHomeEnv } from '#/fixtures/home';
@@ -27,7 +27,14 @@ export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {})
     for (const dir of [temp, root]) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   useNetworkGuard(options.network);
+  beforeEach(restoreStubs);
+  afterEach(restoreStubs);
   afterEach(failPassingRetry);
+}
+
+function restoreStubs(): void {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 }
 
 function failPassingRetry({ task }: TestContext): void {

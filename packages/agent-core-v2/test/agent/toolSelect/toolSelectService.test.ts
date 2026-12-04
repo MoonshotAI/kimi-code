@@ -351,13 +351,13 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
 
   flushReminders(): void {}
 
-  tryAcquireQuiescence(): IDisposable | undefined {
-    return toDisposable(() => {});
-  }
+  readonly loop = {
+    tryAcquireHold: () => toDisposable(() => {}),
+  } as unknown as IAgentLoopService['loop'];
 
-  tryAcquireHistorySnapshot(): IDisposable | undefined {
-    return toDisposable(() => {});
-  }
+  readonly tryAcquireHold = () => ({ kind: 'quiescence' as const, dispose: () => {} });
+
+  readonly beginPromptAdmission = () => ({ dispose: () => {} });
 
   async settled(): Promise<undefined> {}
 
@@ -368,6 +368,8 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
   }
 
   async close(): Promise<void> {}
+
+  async quiesceAndClose(): Promise<void> {}
 
   registerLoopErrorHandler(): IDisposable {
     throw new Error('unused in this suite');
