@@ -24,7 +24,6 @@
     "apps/kimi-code/test/tui/theme/custom-theme-loader.test.ts": 3,
     "apps/kimi-code/test/tui/utils/transcript-window.test.ts": 6,
     "apps/kimi-code/test/utils/paths.test.ts": 8,
-    "apps/kimi-code/test/utils/process/fd-detect.test.ts": 3,
     "apps/kimi-code/test/utils/process/resolve-command.test.ts": 19,
     "apps/kimi-code/test/utils/recommended-effort.test.ts": 4,
     "apps/kimi-code/test/utils/region.test.ts": 7,
