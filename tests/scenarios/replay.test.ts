@@ -46,7 +46,7 @@ scenarioTest({ serverVersion: '0.0.0-fixture' }, 120_000)('[L0:kap.replay-record
   });
   await expectGolden(fileURLToPath(new URL('./recordings/first-turn/trace.json', import.meta.url)), recording, {
     kind: 'replay',
-    refreshCommand: 'pnpm qa:refresh replay',
+    refreshCommand: 'TESTKIT_REFRESH=replay bun test tests/scenarios/replay.test.ts',
   });
 });
 

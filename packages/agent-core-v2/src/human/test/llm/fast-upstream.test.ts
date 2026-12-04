@@ -15,7 +15,7 @@ const FIRST_PART_BUDGET_MS = 1_000;
 const BURST_BUDGET_MS = 5_000;
 const BURST_PARTS = 500;
 const SLOW_PARTS = 6;
-const SLOW_GAP_MS = 5;
+const SLOW_GAP_MS = 50;
 
 let upstream: MockUpstream;
 let model: LlmModel;
