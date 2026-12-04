@@ -2458,6 +2458,135 @@ describe('server-v2 worktree inventory', () => {
     expect(duCalls).toBe(count);
   });
 
+  it('retries failed size records for ordinary list readers without size_status', async () => {
+    const { root, workspaceId } = await project('size-legacy-retry');
+    const blockerPaths: string[] = [];
+    for (let i = 0; i < WORKTREE_SIZE_CONCURRENCY; i++) {
+      const path = join(fixture.scratch, `size-legacy-retry-a-${i}`);
+      blockerPaths.push(path);
+      gitOutput(root, 'worktree', 'add', '-q', '-b', `size-legacy-retry-a-${i}`, path);
+    }
+    const targetPath = join(fixture.scratch, 'size-legacy-retry-z-target');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'size-legacy-retry-z-target', targetPath);
+    const expectedPaths = new Set([...blockerPaths, targetPath]);
+
+    const service = new SessionWorktreeService(fixture.server.core);
+    const filter = { visibleWorkspaceIds: new Set([workspaceId]) };
+    const listMine = (refreshSizes: boolean, sizeStatus = true) =>
+      service.inventory.list(refreshSizes, filter, sizeStatus);
+
+    const realSpawn = HostProcessService.prototype.spawn;
+    let failTarget = true;
+    let holdBlockers = false;
+    let targetDuCalls = 0;
+    let blockerDuCalls = 0;
+    let activeBlockers = 0;
+    let blockersStarted = withResolvers();
+    const waiters: (() => void)[] = [];
+    const releaseBlockers = (): void => {
+      holdBlockers = false;
+      for (const wake of waiters.splice(0)) wake();
+    };
+    const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+      this: HostProcessService,
+      command,
+      args,
+      options,
+    ) {
+      if (command !== 'du' || options?.cwd === undefined || !expectedPaths.has(options.cwd)) {
+        return realSpawn.call(this, command, args, options);
+      }
+      if (options.cwd === targetPath) {
+        targetDuCalls += 1;
+        if (failTarget) {
+          return realSpawn.call(
+            this,
+            process.execPath,
+            ['-e', 'process.stderr.write("du: transient failure"); process.exit(1)'],
+            options,
+          );
+        }
+        return realSpawn.call(this, command, args, options);
+      }
+      blockerDuCalls += 1;
+      activeBlockers += 1;
+      if (activeBlockers === WORKTREE_SIZE_CONCURRENCY) blockersStarted.resolve();
+      try {
+        const child = await realSpawn.call(this, command, args, options);
+        if (holdBlockers) await new Promise<void>((resolve) => waiters.push(resolve));
+        return child;
+      } finally {
+        activeBlockers -= 1;
+      }
+    });
+    onTestFinished(async () => {
+      releaseBlockers();
+      await service.close();
+      spawnSpy.mockRestore();
+    });
+
+    await listMine(true);
+    await eventually(async () => {
+      const failed = (await listMine(false)).items.find((item) => item.path === targetPath);
+      expect(failed?.size_status).toBe('failed');
+      expect(failed?.size_bytes).toBeUndefined();
+    });
+    expect(targetDuCalls).toBe(1);
+
+    failTarget = false;
+    await listMine(false, false);
+    await eventually(async () => {
+      const recovered = await listMine(false, false);
+      const target = recovered.items.find((item) => item.path === targetPath);
+      expect(target?.size_status).toBeUndefined();
+      expect(target?.size_bytes).toBeGreaterThan(0);
+      expect(recovered.items.every((item) => (item.size_bytes ?? 0) > 0)).toBe(true);
+      expect(recovered.total_size_bytes).toBe(
+        recovered.items.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0),
+      );
+    });
+    expect(targetDuCalls).toBe(2);
+
+    failTarget = true;
+    await listMine(true);
+    await eventually(async () => {
+      expect((await listMine(false)).items.find((item) => item.path === targetPath)?.size_status).toBe('failed');
+    });
+    expect(targetDuCalls).toBe(3);
+    await eventually(async () => {
+      expect(activeBlockers).toBe(0);
+    });
+
+    failTarget = false;
+    holdBlockers = true;
+    blockersStarted = withResolvers();
+    blockerDuCalls = 0;
+    await listMine(true);
+    await blockersStarted.promise;
+    expect(blockerDuCalls).toBe(WORKTREE_SIZE_CONCURRENCY);
+    const queued = await listMine(false);
+    expect(queued.items.find((item) => item.path === targetPath)).toMatchObject({
+      size_status: 'pending',
+    });
+
+    await listMine(false, false);
+    await eventually(async () => {
+      const legacy = await listMine(false, false);
+      const target = legacy.items.find((item) => item.path === targetPath);
+      expect(target?.size_status).toBeUndefined();
+      expect(target?.size_bytes).toBeGreaterThan(0);
+    });
+    expect(targetDuCalls).toBe(4);
+    expect(blockerDuCalls).toBe(WORKTREE_SIZE_CONCURRENCY);
+    expect(activeBlockers).toBe(WORKTREE_SIZE_CONCURRENCY);
+
+    releaseBlockers();
+    await eventually(async () => {
+      const settled = await listMine(false);
+      expect(settled.items.every((item) => item.size_status === 'ready')).toBe(true);
+    });
+  });
+
   it('revalidates a deduplicated main checkout repointed within the TTL after a linked workspace', async () => {
     const sourceA = await createRepo('dedupe-pointer-a');
     const sourceB = await createRepo('dedupe-pointer-b');

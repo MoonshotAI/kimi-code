@@ -743,7 +743,7 @@ export class WorktreeInventory {
   }
 
   private measureLegacy(path: string, key: string): void {
-    if (this.closed || this.sizing.has(key) || this.sizes.has(key)) return;
+    if (this.closed || this.sizing.has(key) || this.sizes.get(key)?.status === 'ready') return;
     if (this.queued.delete(key)) {
       this.sizeQueue = this.sizeQueue.filter((entry) => entry.key !== key);
     }
