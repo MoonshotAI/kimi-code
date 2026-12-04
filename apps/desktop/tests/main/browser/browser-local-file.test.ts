@@ -1,3 +1,5 @@
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('node:fs/promises', () => ({ stat: vi.fn() }));
@@ -32,8 +34,12 @@ describe('resolveLocalHtmlFileUrl', () => {
 
   it('accepts a regular HTML file and keeps the query and fragment', async () => {
     vi.mocked(stat).mockResolvedValue({ isFile: () => true } as never);
-    await expect(resolveLocalHtmlFileUrl('/work/site/index.html', '?tab=2#intro')).resolves.toBe('file:///work/site/index.html?tab=2#intro');
-    await expect(resolveLocalHtmlFileUrl('file:///work/site/index.html?tab=2#intro')).resolves.toBe('file:///work/site/index.html?tab=2#intro');
+    const file = resolve('/work/site/index.html');
+    const url = pathToFileURL(file);
+    url.search = '?tab=2';
+    url.hash = '#intro';
+    await expect(resolveLocalHtmlFileUrl(file, '?tab=2#intro')).resolves.toBe(url.href);
+    await expect(resolveLocalHtmlFileUrl(url.href)).resolves.toBe(url.href);
   });
 });
 

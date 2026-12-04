@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { normalize } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -632,7 +633,7 @@ describe('runV2Print', () => {
     });
 
     const input = mocks.bootstrap.mock.calls[0]?.[0] as BootstrapInput;
-    expect(input.args?.agentFiles).toEqual([agentFile]);
+    expect(input.args?.agentFiles).toEqual([slashPathOf(agentFile)]);
 
     const sessions = appServices.get(ISessionManager) as { create: ReturnType<typeof vi.fn> };
     expect(sessions.create).toHaveBeenCalledWith({

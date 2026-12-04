@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   FUSE_READ_TIMEOUT_MS,
@@ -61,8 +61,9 @@ describe('fileProtocolPrivilegesDisabled', () => {
 
 describe('electronFuseBinary', () => {
   it('points at the Electron framework on macOS and the executable elsewhere', () => {
-    expect(electronFuseBinary('/Applications/Kimi Code.app/Contents/MacOS/Kimi Code', 'darwin'))
-      .toBe('/Applications/Kimi Code.app/Contents/Frameworks/Electron Framework.framework/Electron Framework');
+    const contents = resolve('/Applications/Kimi Code.app/Contents');
+    expect(electronFuseBinary(join(contents, 'MacOS', 'Kimi Code'), 'darwin'))
+      .toBe(join(contents, 'Frameworks', 'Electron Framework.framework', 'Electron Framework'));
     expect(electronFuseBinary('C:\\Program Files\\Kimi Code\\Kimi Code.exe', 'win32')).toBe('C:\\Program Files\\Kimi Code\\Kimi Code.exe');
     expect(electronFuseBinary('/opt/Kimi Code/kimi-code-app', 'linux')).toBe('/opt/Kimi Code/kimi-code-app');
   });

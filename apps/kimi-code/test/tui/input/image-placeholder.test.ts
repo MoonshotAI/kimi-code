@@ -767,10 +767,10 @@ describe('rewriteMediaPlaceholders', () => {
     const { cleanup } = setupTempCache();
     const srcDir = makeTempDir();
     try {
-      const srcVideo = join(srcDir, 'clip<1>&.mov');
+      const srcVideo = join(srcDir, 'clip.mov');
       writeFileSync(srcVideo, 'video-bytes');
       const store = new ImageAttachmentStore();
-      const att = store.addVideo('video/quicktime', srcVideo);
+      const att = store.addVideo('video/quicktime', srcVideo, 'clip<1>&.mov');
       const r = rewriteMediaPlaceholders(att.placeholder, store, 'plain');
       expect(r.text).not.toMatch(/[<>&"]/);
       const m = /^Attached video file: (\S+)$/.exec(r.text);

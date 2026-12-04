@@ -264,7 +264,7 @@ describe('importing sessions', () => {
       claudeHome: '/example/claude',
       codexHome: '/example/codex',
     });
-    expect(sourceHomes({}, '/home/example')).toEqual({ claudeHome: '/home/example/.claude', codexHome: '/home/example/.codex' });
+    expect(sourceHomes({}, '/home/example')).toEqual({ claudeHome: join('/home/example', '.claude'), codexHome: join('/home/example', '.codex') });
   });
 });
 
@@ -465,18 +465,18 @@ describe('/import-sessions', () => {
 
     await importAll(root, harness, 'Imported 3 sessions.');
 
-    expect(await sessionsIn(harness, worktree)).toEqual([['ses_in-worktree', worktree]]);
-    expect(await sessionsIn(harness, subdir)).toEqual([['ses_in-subdir', subdir]]);
-    expect(await sessionsIn(harness, main)).toEqual([['ses_in-main', main]]);
-    expect(await pinnedDir(main, 'ses_in-worktree')).toBe(worktree);
-    expect(await pinnedDir(main, 'ses_in-subdir')).toBe(subdir);
+    expect(await sessionsIn(harness, worktree)).toEqual([['ses_in-worktree', slashPathOf(worktree)]]);
+    expect(await sessionsIn(harness, subdir)).toEqual([['ses_in-subdir', slashPathOf(subdir)]]);
+    expect(await sessionsIn(harness, main)).toEqual([['ses_in-main', slashPathOf(main)]]);
+    expect(await pinnedDir(main, 'ses_in-worktree')).toBe(slashPathOf(worktree));
+    expect(await pinnedDir(main, 'ses_in-subdir')).toBe(slashPathOf(subdir));
     expect(await pinnedDir(main, 'ses_in-main')).toBeUndefined();
-    expect(await roots()).toEqual([main]);
+    expect(await roots()).toEqual([slashPathOf(main)]);
     const restarted = start();
-    expect(await sessionsIn(restarted, worktree)).toEqual([['ses_in-worktree', worktree]]);
-    expect(await sessionsIn(restarted, main)).toEqual([['ses_in-main', main]]);
+    expect(await sessionsIn(restarted, worktree)).toEqual([['ses_in-worktree', slashPathOf(worktree)]]);
+    expect(await sessionsIn(restarted, main)).toEqual([['ses_in-main', slashPathOf(main)]]);
     expect((await restarted.getWorkspaceTrustInfo(worktree)).trusted).toBe(true);
-    expect(await roots()).toEqual([main]);
+    expect(await roots()).toEqual([slashPathOf(main)]);
     expect(await scanImportableSessions({ kimiHome, ...sourceHomes(), now: NOW })).toEqual({ candidates: [], alreadyImported: 3, missingFolder: 0 });
   });
 
@@ -493,8 +493,8 @@ describe('/import-sessions', () => {
     await rm(join(kimiHome, 'projects.json'));
 
     const restarted = start();
-    expect((await restarted.resumeSession({ id: 'ses_in-worktree' })).workDir).toBe(worktree);
-    expect((await restarted.resumeSession({ id: 'ses_in-subdir' })).workDir).toBe(subdir);
+    expect((await restarted.resumeSession({ id: 'ses_in-worktree' })).workDir).toBe(slashPathOf(worktree));
+    expect((await restarted.resumeSession({ id: 'ses_in-subdir' })).workDir).toBe(slashPathOf(subdir));
   });
 
   it('keeps sessions of a folder outside git in the project of that folder', ENGINE_TEST, async () => {
@@ -505,8 +505,8 @@ describe('/import-sessions', () => {
 
     await importAll(root, harness, 'Imported 1 session.');
 
-    expect(await sessionsIn(harness, folder)).toEqual([['ses_outside-git', folder]]);
-    expect(await roots()).toEqual([folder]);
+    expect(await sessionsIn(harness, folder)).toEqual([['ses_outside-git', slashPathOf(folder)]]);
+    expect(await roots()).toEqual([slashPathOf(folder)]);
     expect(await readdir(join(harness.homeDir, 'sessions', encodeWorkDirKey(folder)))).toEqual(['ses_outside-git']);
     expect(await pinnedDir(folder, 'ses_outside-git')).toBeUndefined();
   });

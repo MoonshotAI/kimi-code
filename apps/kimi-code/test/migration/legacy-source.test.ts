@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { resolveLegacySourceHome, sameLegacyPath } from '#/migration/legacy-source';
 
-const HOME = '/home/user';
-const CWD = '/work/project';
+const HOME = resolve('/home/user');
+const CWD = resolve('/work/project');
 
 describe('resolveLegacySourceHome', () => {
   it('defaults to ~/.kimi when KIMI_SHARE_DIR is unset', () => {
@@ -17,8 +17,9 @@ describe('resolveLegacySourceHome', () => {
   });
 
   it('uses an absolute KIMI_SHARE_DIR verbatim', () => {
-    const r = resolveLegacySourceHome({ KIMI_SHARE_DIR: '/data/kimi' }, HOME, CWD);
-    expect(r.sourceHome).toBe('/data/kimi');
+    const sourceHome = resolve('/data/kimi');
+    const r = resolveLegacySourceHome({ KIMI_SHARE_DIR: sourceHome }, HOME, CWD);
+    expect(r.sourceHome).toBe(sourceHome);
     expect(r.origin).toBe('share-dir');
   });
 

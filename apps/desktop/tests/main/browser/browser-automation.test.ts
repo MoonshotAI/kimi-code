@@ -6,7 +6,8 @@ import { browserControlOwnership, BrowserControlError } from '../../../src/main/
 import * as sites from '../../../src/main/browser/browser-sites';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { cancelBrowserDialog, configureBrowserDialogs, hasBrowserDialogReminder, listBrowserDialogs, openBrowserDialog, pushAgentBrowserNotice, pushBrowserNotice, resetBrowserDialogsForTest, respondBrowserDialog, syncBrowserDialogControl } from '../../../src/main/browser/browser-dialogs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserDataSnapshot, BrowserDownloadEntry } from '../../../src/shared/browser-data';
@@ -356,21 +357,24 @@ describe('BrowserAutomationController', () => {
     const base = { protocol: BROWSER_AUTOMATION_PROTOCOL } as const;
     const created = await runBrowserAutomation({ ...base, operation: 'browser.create_tab', url: 'https://example.com/' });
     const tabId = created.tab!.tabId;
+    const notes = pathToFileURL(resolve('/Users/me/notes.html')).href;
+    const late = pathToFileURL(resolve('/Users/me/late.html')).href;
     mocks.localFiles.enabled = true;
     try {
       mocks.navigate.mockClear();
-      const navigated = await runBrowserAutomation({ ...base, operation: 'tab.navigate', tabId, url: 'file:///Users/me/notes.html' });
-      expect(navigated).toMatchObject({ ok: true, tab: { url: 'file:///Users/me/notes.html' } });
-      expect(mocks.navigate).toHaveBeenLastCalledWith(created.tab!.browserId, 'file:///Users/me/notes.html', expect.objectContaining({ localFile: true }));
-      const read = await runBrowserAutomation({ ...base, operation: 'tab.navigate', tabId, url: '/Users/me/other.html' });
+      const navigated = await runBrowserAutomation({ ...base, operation: 'tab.navigate', tabId, url: notes });
+      expect(navigated).toMatchObject({ ok: true, tab: { url: notes } });
+      expect(mocks.navigate).toHaveBeenLastCalledWith(created.tab!.browserId, notes, expect.objectContaining({ localFile: true }));
+      const file = resolve('/Users/me/other.html');
+      const read = await runBrowserAutomation({ ...base, operation: 'tab.navigate', tabId, url: file });
       expect(read).toMatchObject({ ok: true });
-      expect(mocks.navigate).toHaveBeenLastCalledWith(created.tab!.browserId, '/Users/me/other.html', expect.objectContaining({ localFile: true }));
+      expect(mocks.navigate).toHaveBeenLastCalledWith(created.tab!.browserId, file, expect.objectContaining({ localFile: true }));
       const signal = new AbortController();
       let release: (allowed: boolean) => void = () => {};
       mocks.localFiles.allowed = new Promise<boolean>((resolve) => { release = resolve; });
       mocks.navigate.mockClear();
       mocks.localPagesAllowed.mockClear();
-      const pending = runBrowserAutomation({ ...base, operation: 'tab.navigate', tabId, url: 'file:///Users/me/late.html' }, signal.signal);
+      const pending = runBrowserAutomation({ ...base, operation: 'tab.navigate', tabId, url: late }, signal.signal);
       await vi.waitFor(() => expect(mocks.localPagesAllowed).toHaveBeenCalled());
       signal.abort();
       release(true);
@@ -378,7 +382,7 @@ describe('BrowserAutomationController', () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(mocks.navigate).not.toHaveBeenCalled();
       mocks.localFiles.allowed = false;
-      const blocked = await runBrowserAutomation({ ...base, operation: 'browser.create_tab', url: 'file:///Users/me/notes.html' });
+      const blocked = await runBrowserAutomation({ ...base, operation: 'browser.create_tab', url: notes });
       expect(blocked).toMatchObject({ ok: false });
       expect(JSON.stringify(blocked.error)).toContain('local pages need a build with file:// privileges turned off');
     } finally {
@@ -1446,7 +1450,7 @@ describe('page dialogs', () => {
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith({ accept: true, files: [join(root, 'outside', 'id.png')], by: 'agent' });
   });
 
-  it('quotes upload paths with control characters in the approval error', async () => {
+  it.skipIf(process.platform === 'win32')('quotes upload paths with control characters in the approval error', async () => {
     const host = createHost();
     host.setSession(join(root, 'workspace'), 'yolo');
     const { tab } = await controlledTab(host);
