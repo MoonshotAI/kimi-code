@@ -59,12 +59,6 @@ export interface RunAcpServerOptions extends Omit<
   readonly output?: NodeJS.WritableStream;
   readonly hostIdentity?: KimiHostIdentity;
   readonly requestHeaders?: Record<string, string>;
-  /**
-   * Extra App-scope service seeds forwarded to `bootstrap()`. Intended for
-   * tests — e.g. seeding a scripted `IProtocolAdapterRegistry` to drive a
-   * deterministic turn without a real LLM. Seeds shadow any registered
-   * binding with the same service identifier.
-   */
   readonly extraSeeds?: ScopeSeed;
   readonly signal?: AbortSignal;
 }
@@ -114,11 +108,6 @@ export async function runAcpServerWithStream(
       configPath: opts.configPath,
     });
     const logging = resolveLoggingConfig({ homeDir, env: process.env });
-    // `bootstrap()` seeds `IFileSystemStorageService` with a `FileStorageService`
-    // rooted at `homeDir`, so session metadata, wire records, blobs, and the
-    // session index all persist to disk. Host identity headers (User-Agent,
-    // X-Msh-*) are forwarded to outbound provider requests so managed vendors
-    // (e.g. api.kimi.ai) recognize the client and honor normal connection timeouts.
     const identity: KimiHostIdentity = opts.hostIdentity
       ? assertKimiHostIdentity(opts.hostIdentity)
       : {
