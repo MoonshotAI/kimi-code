@@ -31,6 +31,7 @@ import {
   IEventService,
   IConfigService,
   ISessionActivityView,
+  ISessionContext,
   ISessionMetadata,
   ISessionLifecycleService,
   ISessionIndex,
@@ -258,10 +259,17 @@ class FakeAgentHandle {
   dispose(): void {}
 }
 
+interface FakeLiveSessionMeta {
+  readonly workspaceId: string;
+  readonly cwd: string;
+  readonly fields: Record<string, unknown>;
+}
+
 class FakeLifecycle {
   readonly handles: FakeAgentHandle[] = [];
   readonly workView: FakeSessionActivityView;
   visibility?: readonly ClientKind[];
+  meta?: FakeLiveSessionMeta;
 
   constructor(readonly sessionId = 's1') {
     this.workView = new FakeSessionActivityView(this);
@@ -510,7 +518,15 @@ function makeCore(
       get: (t: unknown) => {
         if (t === IAgentLifecycleService) return lifecycle;
         if (t === ISessionActivityView) return lifecycle.workView;
-        if (t === ISessionMetadata) return { read: async () => ({ agents: metaAgents }) };
+        if (t === ISessionMetadata) {
+          return {
+            read: async () => ({ agents: metaAgents, ...lifecycle.meta?.fields }),
+            effectiveCwd: lifecycle.meta?.cwd,
+          };
+        }
+        if (t === ISessionContext && lifecycle.meta !== undefined) {
+          return { workspaceId: lifecycle.meta.workspaceId };
+        }
         return undefined;
       },
     };
@@ -893,6 +909,40 @@ describe('SessionEventBroadcaster', () => {
       type: 'session',
       change: 'archived',
       session: { id: 'cold-1', archived: true, archived_at: '2026-02-01T00:00:00.000Z', activity: 'idle', pending_interaction: undefined },
+    });
+  });
+
+  it('reports the outcome of the last turn when a session is archived while still live', async () => {
+    const lifecycle = openSession('s1');
+    lifecycle.addAgent('main');
+    lifecycle.meta = {
+      workspaceId: 'wd_aaa_000000000000',
+      cwd: '/repo/a',
+      fields: {
+        id: 's1',
+        lastPrompt: 'Hello.',
+        createdAt: 1,
+        updatedAt: 2,
+        archived: true,
+        archivedAt: 3,
+        lastTurnReason: 'completed',
+      },
+    };
+    const globalView = collectingTarget();
+    bc.addGlobalTarget(globalView.target);
+    await settle();
+    globalView.envelopes.length = 0;
+
+    eventBus.emit({
+      type: 'event.session.archived',
+      payload: { sessionId: 's1', workspaceId: 'wd_aaa_000000000000' },
+    });
+
+    await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
+    expect(globalView.envelopes[0]).toMatchObject({
+      type: 'session',
+      change: 'archived',
+      session: { id: 's1', archived: true, last_prompt: 'Hello.', last_turn_outcome: 'completed' },
     });
   });
 
