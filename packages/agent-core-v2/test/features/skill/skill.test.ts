@@ -55,7 +55,7 @@ describe('AgentSkillService', () => {
     model().script(say('done'));
 
     const launched = await ctx.get(IAgentSkillService).activate({ name: 'commit' });
-    expect(launched.turn_id).toBe(0);
+    expect(launched?.turn_id).toBe(0);
     await ctx.untilTurnEnd();
 
     const activation = ctx.context.history().find((m) => m.origin?.kind === 'skill_activation');
@@ -64,6 +64,17 @@ describe('AgentSkillService', () => {
       kind: 'skill_activation',
       skillName: 'commit',
     });
+  });
+
+  it('activate resolves without a turn when its prompt is cancelled while the activation is still being prepared', async () => {
+    ctx = createTestAgent(skillServices(catalogWithCommit()));
+
+    const activation = ctx.get(IAgentSkillService).activate({ name: 'commit', promptId: 'msg_stopped' });
+    expect(ctx.get(IAgentLoopService).cancel({ promptId: 'msg_stopped' })).toBe(true);
+
+    await expect(activation).resolves.toBeUndefined();
+    await ctx.get(IAgentLoopService).settled();
+    expect(ctx.context.history().some((message) => message.origin?.kind === 'skill_activation')).toBe(false);
   });
 
   it('activate throws for an unknown skill', async () => {
@@ -338,13 +349,13 @@ describe('AgentSkillService busy delivery (harness)', () => {
     const busyPromise = ctx.get(IAgentSkillService).activate({ name: 'tower', args: 'mission-1' });
     firstTurn.release();
     const busyResult = await busyPromise;
-    expect(busyResult.turn_id).toBe(1);
+    expect(busyResult?.turn_id).toBe(1);
 
     await promptPromise;
     await ctx.get(IAgentLoopService).settled();
 
     const idleResult = await ctx.get(IAgentSkillService).activate({ name: 'tower', args: 'mission-2' });
-    expect(idleResult.turn_id).toBe(2);
+    expect(idleResult?.turn_id).toBe(2);
     await ctx.get(IAgentLoopService).settled();
     expect(model().requests()).toHaveLength(3);
 
