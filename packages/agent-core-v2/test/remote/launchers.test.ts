@@ -125,9 +125,9 @@ describe('ssh remote command quoting', () => {
 });
 
 describe('ssh remote command tilde expansion through a local shell', () => {
-  function expandBinWord(command: string): string {
+  function expandBinWord(command: string, env?: NodeJS.ProcessEnv): string {
     const binWord = command.split(' ')[0]!;
-    return execFileSync('sh', ['-c', `printf '%s' ${binWord}`], { encoding: 'utf8' });
+    return execFileSync('sh', ['-c', `printf '%s' ${binWord}`], { encoding: 'utf8', env });
   }
 
   it('expands the default remoteBin via $HOME', () => {
@@ -136,10 +136,9 @@ describe('ssh remote command tilde expansion through a local shell', () => {
   });
 
   it('expands a ~user remoteBin via tilde expansion', () => {
-    const username = userInfo().username;
+    const { username, homedir } = userInfo();
     const command = resolveLauncher({ type: 'ssh', host: 'dev-box', remoteBin: `~${username}/bin/kimi` }).args.at(-1)!;
-    const home = process.platform === 'win32' ? bashPathOf(process.env['HOME']!) : userInfo().homedir;
-    expect(expandBinWord(command)).toBe(`${home}/bin/kimi`);
+    expect(expandBinWord(command, { ...process.env, HOME: homedir })).toBe(`${bashPathOf(homedir)}/bin/kimi`);
   });
 });
 

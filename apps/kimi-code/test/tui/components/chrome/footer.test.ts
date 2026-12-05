@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
+import { deferred, nodeShellCommand } from '@moonshot-ai/testkit/fixtures';
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -381,13 +382,17 @@ describe('FooterComponent ctrl+o hint', () => {
 
 describe('FooterComponent ctrl+o hint with a status_line command', () => {
   it('moves the hint to line 2 when a command owns line 1', async () => {
-    const footer = new FooterComponent({
-      ...appState,
-      statusLine: { items: null, command: 'printf "my-custom-status"' },
-    });
+    const refreshed = deferred();
+    const footer = new FooterComponent(
+      {
+        ...appState,
+        statusLine: { items: null, command: nodeShellCommand('process.stdout.write("my-custom-status")') },
+      },
+      () => refreshed.resolve(),
+    );
     footer.setExpandHintProvider(() => 'expand');
     footer.render(120);
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await refreshed.promise;
 
     const [line1, line2] = footer.render(120).map((line) => line.replaceAll(/\[[0-9;]*m/g, ''));
     expect(line1).toContain('my-custom-status');
