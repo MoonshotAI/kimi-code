@@ -263,3 +263,14 @@ tests/e2e/scenarios/turn/steer-tip-aligns-with-composer-under-work-pills.spec.ts
 tests/e2e/scenarios/config/stop-hook-continuation-reaches-acp-editor.spec.ts
 tests/e2e/scenarios/turn/background-notifications-do-not-trim-the-earlier-turn.spec.ts
 tests/e2e/scenarios/errors/retry-leaves-only-the-final-reply.spec.ts
+# Upstream #5204 implicit-project grouping: this fork carries the behavior in its own
+# workspace layout (commit 74700c1), so upstream's module split and its four suites stay
+# out. The Windows Git Bash hint lives in the fork's own launcher error path.
+apps/kimi-code/src/tui/utils/git-bash-error.ts
+packages/agent-core-v2/src/app/workspace/implicitProject.ts
+packages/agent-core-v2/src/app/workspace/projectWorkDir.ts
+packages/agent-core-v2/src/program/programMcpSets.ts
+packages/agent-core-v2/test/_base/utils/workdir-slug.test.ts
+packages/agent-core-v2/test/app/workspace/implicitProject.test.ts
+packages/agent-core-v2/test/app/workspace/projectWorkDir.test.ts
+packages/agent-core-v2/test/session/workspaceContext/workspaceRoots.test.ts
