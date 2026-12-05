@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
@@ -660,36 +661,49 @@ describe('AgentTowerService', () => {
       ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
       const tower = ix.get(IAgentTowerService);
       await tower.enter();
+      const deathRecorded = deferred();
+      const originalMarkDied = TowerStore.prototype.markAgentDied;
+      const markSpy = vi
+        .spyOn(TowerStore.prototype, 'markAgentDied')
+        .mockImplementation(function (this: TowerStore, agentId, status, reason, sessionId) {
+          const pending = originalMarkDied.call(this, agentId, status, reason, sessionId);
+          void pending.then(
+            () => deathRecorded.resolve(),
+            () => deathRecorded.resolve(),
+          );
+          return pending;
+        });
+      try {
+        publishAsMain(
+          ix,
+          new TaskTerminatedNotice({
+            agentId: 'main',
+            info: {
+              taskId: 'agent-dead1',
+              kind: 'agent',
+              description: 'tower worker w1: engine',
+              status: 'failed',
+              stopReason: 'provider blew up',
+              startedAt: 1,
+              endedAt: 2,
+              agentId: 'agent-w1',
+              subagentType: 'tower-worker',
+            },
+          }),
+        );
+        await deathRecorded.promise;
+      } finally {
+        markSpy.mockRestore();
+      }
 
-      publishAsMain(
-        ix,
-        new TaskTerminatedNotice({
-          agentId: 'main',
-          info: {
-            taskId: 'agent-dead1',
-            kind: 'agent',
-            description: 'tower worker w1: engine',
-            status: 'failed',
-            stopReason: 'provider blew up',
-            startedAt: 1,
-            endedAt: 2,
-            agentId: 'agent-w1',
-            subagentType: 'tower-worker',
-          },
-        }),
-      );
-
-      await vi.waitFor(async () => {
-        const state = await store.load();
-        expect(state.roster.agents[0]?.deathStatus).toBe('failed');
-        expect(state.roster.agents[0]?.diedAt).toBeDefined();
-        expect(state.roster.agents[0]?.deathReason).toBe('provider blew up');
-
-        const activityLog = await readFile(join(repo, '.tower/comms/log/activity.log'), 'utf8');
-        expect(activityLog).toContain(' died ');
-        expect(activityLog).toContain('session=session-main');
-        expect(activityLog).toContain(`pid=${String(process.pid)}`);
-      });
+      const state = await store.load();
+      expect(state.roster.agents[0]?.deathStatus).toBe('failed');
+      expect(state.roster.agents[0]?.diedAt).toBeDefined();
+      expect(state.roster.agents[0]?.deathReason).toBe('provider blew up');
+      const activityLog = await readFile(join(repo, '.tower/comms/log/activity.log'), 'utf8');
+      expect(activityLog).toContain(' died ');
+      expect(activityLog).toContain('session=session-main');
+      expect(activityLog).toContain(`pid=${String(process.pid)}`);
 
       const notice = infos.find((entry) => entry.msg === 'tower: marking roster agent died');
       expect(notice?.payload).toMatchObject({
@@ -735,16 +749,13 @@ describe('AgentTowerService', () => {
         agentId: 'agent-w1',
         subagentType: 'tower-worker',
       };
-      let deathSettled = Promise.resolve();
+      const deathSettled = deferred();
       const originalMarkDied = TowerStore.prototype.markAgentDied;
       const markSpy = vi
         .spyOn(TowerStore.prototype, 'markAgentDied')
         .mockImplementation(function (this: TowerStore, agentId, status, reason, sessionId) {
           const pending = originalMarkDied.call(this, agentId, status, reason, sessionId);
-          deathSettled = pending.then(
-            () => undefined,
-            () => undefined,
-          );
+          void pending.then(() => deathSettled.resolve(), () => deathSettled.resolve());
           return pending;
         });
       try {
@@ -760,9 +771,9 @@ describe('AgentTowerService', () => {
           }),
         );
 
-        await vi.waitFor(() => expect(markSpy).toHaveBeenCalledTimes(1));
+        await deathSettled.promise;
+        expect(markSpy).toHaveBeenCalledTimes(1);
         expect(markSpy).toHaveBeenCalledWith('agent-stranger', 'failed', undefined, 'session-main');
-        await deathSettled;
         const state = await store.load();
         expect(state.roster.agents[0]?.diedAt).toBeUndefined();
       } finally {
@@ -801,18 +812,32 @@ describe('AgentTowerService', () => {
       ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
       const tower = ix.get(IAgentTowerService);
       await tower.enter();
+      const deathCleared = deferred();
+      const originalClearDied = TowerStore.prototype.clearAgentDied;
+      const clearSpy = vi
+        .spyOn(TowerStore.prototype, 'clearAgentDied')
+        .mockImplementation(function (this: TowerStore, agentId, sessionId) {
+          const pending = originalClearDied.call(this, agentId, sessionId);
+          void pending.then(
+            () => deathCleared.resolve(),
+            () => deathCleared.resolve(),
+          );
+          return pending;
+        });
+      try {
+        publishAsMain(ix, new SubagentStarted({ subagentId: 'agent-w1' }));
+        await deathCleared.promise;
+      } finally {
+        clearSpy.mockRestore();
+      }
 
-      publishAsMain(ix, new SubagentStarted({ subagentId: 'agent-w1' }));
-
-      await vi.waitFor(async () => {
-        const state = await store.load();
-        expect(state.roster.agents[0]?.diedAt).toBeUndefined();
-        expect(state.roster.agents[0]?.deathStatus).toBeUndefined();
-        const log = await readFile(join(repo, '.tower/comms/log/activity.log'), 'utf8');
-        expect(log).toContain('revived');
-        expect(log).toContain('session=session-main');
-        expect(log).toContain(`pid=${String(process.pid)}`);
-      });
+      const state = await store.load();
+      expect(state.roster.agents[0]?.diedAt).toBeUndefined();
+      expect(state.roster.agents[0]?.deathStatus).toBeUndefined();
+      const log = await readFile(join(repo, '.tower/comms/log/activity.log'), 'utf8');
+      expect(log).toContain('revived');
+      expect(log).toContain('session=session-main');
+      expect(log).toContain(`pid=${String(process.pid)}`);
 
       const notice = infos.find((entry) => entry.msg === 'tower: clearing roster agent death mark');
       expect(notice?.payload).toMatchObject({
@@ -915,10 +940,12 @@ describe('AgentTowerService', () => {
         spawnedAt: new Date().toISOString(),
       });
       const infos: { msg: string; payload?: unknown }[] = [];
+      const bothSkipped = deferred();
       ix.stub(ILogService, {
         ...stubLog(),
         info: (msg: string, payload?: unknown) => {
           infos.push({ msg, payload });
+          if (infos.filter((entry) => entry.msg.includes('skipping')).length === 2) bothSkipped.resolve();
         },
       });
       ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
@@ -951,9 +978,7 @@ describe('AgentTowerService', () => {
       );
       publishAsMain(ix, new SubagentStarted({ subagentId: 'agent-w2' }));
 
-      await vi.waitFor(() => {
-        expect(infos.filter((entry) => entry.msg.includes('skipping'))).toHaveLength(2);
-      });
+      await bothSkipped.promise;
       const state = await store.load();
       expect(state.roster.agents[0]?.diedAt).toBeUndefined();
       expect(state.roster.agents[1]?.diedAt).toBeDefined();
