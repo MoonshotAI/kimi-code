@@ -556,7 +556,13 @@ export class WorktreeInventory {
           this.cachedReposChanged(cached.repos),
           this.watchedRootsChanged(cached.watchedRoots),
         ]);
-        if (!reposChanged && !watchedChanged && this.knownCaches.get(key) === cached) {
+        if (
+          !reposChanged &&
+          !watchedChanged &&
+          this.knownCaches.get(key) === cached &&
+          !(await this.watchedRootsChanged(cached.watchedRoots)) &&
+          this.knownCaches.get(key) === cached
+        ) {
           return cached;
         }
       }
@@ -624,6 +630,9 @@ export class WorktreeInventory {
         this.repoSourceRoots.delete(key);
       }
     }
+    for (const key of this.repoSourceRoots.keys()) {
+      if (!this.repoListings.has(key)) this.repoSourceRoots.delete(key);
+    }
   }
 
   private reconcileSizes(scan: ReconciledScan): void {
@@ -662,7 +671,8 @@ export class WorktreeInventory {
       this.cachedReposChanged(snapshot.repos),
       this.watchedRootsChanged(snapshot.watchedRoots),
     ]);
-    return reposChanged || watchedChanged ? undefined : snapshot;
+    if (reposChanged || watchedChanged) return undefined;
+    return (await this.watchedRootsChanged(snapshot.watchedRoots)) ? undefined : snapshot;
   }
 
   private async checkoutRepointed(ref: RepoRef): Promise<boolean> {
@@ -815,7 +825,11 @@ export class WorktreeInventory {
     for (const entry of listings) {
       if (entry === undefined) continue;
       const sourceRoots = repoSourceRoots.get(entry.ref.key) ?? [];
-      this.repoSourceRoots.set(entry.ref.key, new Set(sourceRoots));
+      if (this.repoListings.has(entry.ref.key)) {
+        this.repoSourceRoots.set(entry.ref.key, new Set(sourceRoots));
+      } else {
+        this.repoSourceRoots.delete(entry.ref.key);
+      }
       snapshotRepos.push(entry);
       if (scanned.has(entry.listing.repoRoot)) continue;
       scanned.add(entry.listing.repoRoot);
