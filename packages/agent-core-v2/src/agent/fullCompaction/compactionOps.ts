@@ -151,6 +151,17 @@ export const fullCompactionKey = defineState(
     }
   });
 
+export const fullCompactionLastCompactedTokenCountKey = defineState<number | null>(
+  'fullCompaction.lastCompactedTokenCount',
+  () => null,
+)
+  .replayable({ schema: z.custom<number | null>() })
+  .on(ContextApplyCompaction, (_s, e) => {
+    const tokensBefore = (e as unknown as ContextApplyCompactionPayload).tokensBefore;
+    return tokensBefore !== undefined && tokensBefore > 0 ? tokensBefore : null;
+  })
+  .on(ContextClear, () => null);
+
 export const fullCompactionWireRangesKey = defineState<readonly WireLineRange[]>(
   'fullCompaction.wireRanges',
   () => [],

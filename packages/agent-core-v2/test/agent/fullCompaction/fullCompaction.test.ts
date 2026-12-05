@@ -151,12 +151,17 @@ describe('compaction request budget', () => {
   it('reserves two percent after measured usage and the tail without accumulating it on retries', () => {
     const original = request(usage);
     const corrected = withCompactionUsageBudget(original);
-    expect(corrected.content.usedTokens).toBe(1_204);
+    expect(corrected.content.usedTokens).toBe(1_214);
     expect(original.content.usedTokens).toBe(21_000);
     expect(corrected.content.messages).toBe(original.content.messages);
     for (const key of ['model', 'profile', 'protocol', 'policy', 'attributes'] as const) expect(corrected[key]).toBe(original[key]);
-    expect(withCompactionUsageBudget(original).content.usedTokens).toBe(1_204);
+    expect(withCompactionUsageBudget(original).content.usedTokens).toBe(1_214);
     expect(withCompactionUsageBudget(corrected)).toBe(corrected);
+  });
+
+  it('uses numeric input totals when cache read details are unreported', () => {
+    const original = request({ inputOther: 800, inputCacheCreation: 0, output: 100 });
+    expect(withCompactionUsageBudget(original).content.usedTokens).toBe(1_114);
   });
 
   it.each([
@@ -170,7 +175,6 @@ describe('compaction request budget', () => {
 
   it.each([
     ['missing', undefined],
-    ['incomplete', { inputOther: 800, inputCacheCreation: 0, output: 100 }],
     ['empty', { inputOther: 0, inputCacheRead: 0, inputCacheCreation: 0, output: 0 }],
     ['non-finite', { ...usage, output: Infinity }],
     ['invalid', { ...usage, inputOther: Number.NaN }],
@@ -190,13 +194,13 @@ describe('compaction request budget', () => {
 
   it('keeps exhausted windows conservative and never raises an existing smaller budget', () => {
     const exhausted = request({ ...usage, inputOther: 10_000 });
-    expect(withCompactionUsageBudget(exhausted).content.usedTokens).toBe(10_404);
+    expect(withCompactionUsageBudget(exhausted).content.usedTokens).toBe(10_414);
     const original = request(usage);
     const smaller = { ...original, content: { ...original.content, usedTokens: 1_000 } };
     expect(withCompactionUsageBudget(smaller)).toBe(smaller);
     const inputWindow = { ...original, model: { ...original.model,
       spec: { ...original.model.spec, maxInputSize: 8_000 } } };
-    expect(withCompactionUsageBudget(inputWindow).content.usedTokens).toBe(1_164);
+    expect(withCompactionUsageBudget(inputWindow).content.usedTokens).toBe(1_174);
   });
 
   it('preserves budgets when the explicit estimate or configured window is unavailable', () => {
@@ -306,7 +310,6 @@ describe('FullCompaction', () => {
         user: text "old user two"
         assistant: text "old assistant two"
         user: text "recent user three"
-        assistant: text "recent assistant three"
         user: text <compaction-instruction>
     `);
     expect(ctx.compactHistory()).toEqual([
@@ -317,9 +320,10 @@ describe('FullCompaction', () => {
         role: 'user',
         text: expect.stringContaining('Compacted summary.'),
       },
+      { role: 'assistant', text: 'recent assistant three' },
       { role: 'user', text: buildCompactionContinuationText() },
     ]);
-    expect(ctx.context.history().at(-2)?.content[0]).toMatchObject({
+    expect(ctx.context.history().at(-3)?.content[0]).toMatchObject({
       type: 'text',
       text: expect.stringContaining('The conversation so far has been compacted'),
     });
@@ -342,7 +346,7 @@ describe('FullCompaction', () => {
         tokens_before: expect.any(Number),
         tokens_after: expect.any(Number),
         duration_ms: expect.any(Number),
-        compacted_count: 6,
+        compacted_count: 5,
         retry_count: 0,
         thinking_effort: 'off',
         input_tokens: 1215,
@@ -490,7 +494,6 @@ describe('FullCompaction', () => {
       'user',
       'assistant',
       'user',
-      'assistant',
       'user',
     ]);
     expect(
@@ -566,6 +569,7 @@ describe('FullCompaction', () => {
         role: 'user',
         text: expect.stringContaining('Recovered compacted summary.'),
       },
+      { role: 'assistant', text: 'recent assistant two' },
       { role: 'user', text: buildCompactionContinuationText() },
     ]);
     await ctx.expectResumeMatches();

@@ -10,9 +10,11 @@ export function withCompactionUsageBudget(request: LlmRequest): LlmRequest {
   if (usedTokens === undefined || !Number.isFinite(usedTokens) ||
     window === undefined || !Number.isFinite(window) || window <= 0) return request;
 
-  const anchor = request.content.messages.findLast((message) =>
-    message.role === 'assistant' && message.attributes?.usage !== undefined &&
-    (calculateContextTokens(message.attributes.usage) ?? 0) > 0);
+  const anchor = request.content.messages.findLast((message) => {
+    if (message.role !== 'assistant' || message.attributes?.usage === undefined) return false;
+    const total = calculateContextTokens(message.attributes.usage);
+    return Number.isFinite(total) && total > 0;
+  });
   if (anchor === undefined) return request;
 
   const corrected = estimateUsedContextTokens(request.content.messages, request.profile) + Math.ceil(window * 0.02);

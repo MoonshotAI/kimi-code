@@ -90,7 +90,10 @@ export function buildContextCompactionShape(
     };
   }
 
-  const compactableUserMessages = collectCompactableUserMessages(history);
+  const suffix = history.slice(input.compactedCount);
+  const preserveVerbatimSuffix = suffix.some((message) => message.role === 'assistant' || message.role === 'tool');
+  const userSelectionSource = preserveVerbatimSuffix ? history.slice(0, input.compactedCount) : history;
+  const compactableUserMessages = collectCompactableUserMessages(userSelectionSource);
   const selection = selectCompactionUserMessages(
     compactableUserMessages,
     COMPACT_USER_MESSAGE_MAX_TOKENS,
@@ -104,19 +107,44 @@ export function buildContextCompactionShape(
     ? [...selection.head, ...selection.tail]
     : [...selection.head, elisionMessage, ...selection.tail];
   const contextSummary = input.contextSummary ?? input.summary;
+  const summaryMessage = createCompactionSummaryMessage(contextSummary);
+  const keptUserMessageCount =
+    input.keptUserMessageCount ?? selection.head.length + selection.tail.length;
+  const keptHeadUserMessageCount =
+    input.keptHeadUserMessageCount ?? (selection.elided ? selection.head.length : undefined);
+
+  if (preserveVerbatimSuffix) {
+    const freshSuffix = suffix.map(withoutStaleAssistantUsage);
+    const continuationMessage = shouldAppendContinuationAfterSuffix(freshSuffix)
+      ? [createCompactionContinuationMessage()]
+      : [];
+    const tail = [...freshSuffix, ...continuationMessage];
+    const messages = [...keptMessages, summaryMessage, ...tail];
+    return {
+      summary: input.summary,
+      contextSummary,
+      compactedCount: input.compactedCount,
+      tokensBefore: input.tokensBefore,
+      tokensAfter:
+        input.tokensAfter ??
+        (input.requestOverheadTokens ?? 0) +
+          (input.summaryOutputTokens ?? estimate.text(contextSummary)) +
+          estimate.messages([...keptMessages, ...tail]),
+      keptUserMessageCount,
+      keptHeadUserMessageCount,
+      appendedInjectionCount: suffix.filter((message) => message.origin?.kind === 'injection').length,
+      droppedCount: input.droppedCount,
+      messages,
+    };
+  }
+
   const continuationMessage = createCompactionContinuationMessage();
-  const appendedInjections = history
-    .slice(input.compactedCount)
-    .filter((message) => message.origin?.kind === 'injection');
+  const appendedInjections = suffix.filter((message) => message.origin?.kind === 'injection');
   const tokensAfter =
     input.tokensAfter ??
     (input.requestOverheadTokens ?? 0) +
       (input.summaryOutputTokens ?? estimate.text(contextSummary)) +
       estimate.messages([...keptMessages, continuationMessage, ...appendedInjections]);
-  const keptUserMessageCount =
-    input.keptUserMessageCount ?? selection.head.length + selection.tail.length;
-  const keptHeadUserMessageCount =
-    input.keptHeadUserMessageCount ?? (selection.elided ? selection.head.length : undefined);
 
   return {
     summary: input.summary,
@@ -130,11 +158,30 @@ export function buildContextCompactionShape(
     droppedCount: input.droppedCount,
     messages: [
       ...keptMessages,
-      createCompactionSummaryMessage(contextSummary),
+      summaryMessage,
       continuationMessage,
       ...appendedInjections,
     ],
   };
+}
+
+function withoutStaleAssistantUsage(message: ContextMessage): ContextMessage {
+  if (message.role !== 'assistant') return message;
+  if (message.usage === undefined) return message;
+  const { usage: _usage, ...rest } = message;
+  return rest;
+}
+
+function shouldAppendContinuationAfterSuffix(suffix: readonly ContextMessage[]): boolean {
+  const last = suffix.at(-1);
+  if (last === undefined || last.role === 'user') return false;
+  for (let i = suffix.length - 1; i >= 0; i--) {
+    const message = suffix[i]!;
+    if (message.role !== 'assistant') continue;
+    const answered = suffix.slice(i + 1).filter((entry) => entry.role === 'tool').length;
+    return message.toolCalls.length <= answered;
+  }
+  return true;
 }
 
 export function buildCompactionSummaryText(summary: string): string {
