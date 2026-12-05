@@ -106,6 +106,7 @@ const defaultLog: Logger = {
 export interface McpDefaults {
   readonly startupTimeoutMs?: number;
   readonly toolTimeoutMs?: number;
+  readonly maxStdioMessageBytes?: number;
   readonly defaultDeferred?: boolean;
   readonly reconnectInitialDelayMs?: number;
   readonly reconnectMaxDelayMs?: number;
@@ -884,6 +885,7 @@ export class McpConnectionManager implements McpConnectionView {
       return new StdioMcpClient(config, {
         startupTimeoutMs,
         toolCallTimeoutMs,
+        maxMessageBytes: this.options.resolveDefaults?.().maxStdioMessageBytes,
         defaultCwd: typeof this.options.stdioCwd === 'function' ? this.options.stdioCwd() : this.options.stdioCwd,
         clientName,
         environmentResolver,

@@ -231,6 +231,7 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
       resolveDefaults: () => ({
         startupTimeoutMs: section?.startupTimeoutMs,
         toolTimeoutMs: section?.toolTimeoutMs,
+        maxStdioMessageBytes: section?.maxStdioMessageBytes,
       }),
     });
     try {
@@ -457,6 +458,7 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
           resolveDefaults: () => ({
             startupTimeoutMs: section?.startupTimeoutMs,
             toolTimeoutMs: section?.toolTimeoutMs,
+            maxStdioMessageBytes: section?.maxStdioMessageBytes,
           }),
         });
         await manager.connectAll(probeConfigs);

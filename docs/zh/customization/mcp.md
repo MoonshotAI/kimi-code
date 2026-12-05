@@ -95,10 +95,13 @@ Agent 调用 MCP 授权工具并获准执行后，仍需在服务商网页确认
 | 首轮发现等待上限 | `startup_wait_ms` / `KIMI_MCP_STARTUP_WAIT_MS` | `2000` 毫秒，`0` 表示不等待 |
 | 连接超时 | `startup_timeout_ms` / `KIMI_MCP_STARTUP_TIMEOUT_MS` | `30000` 毫秒 |
 | 单次调用超时 | `tool_timeout_ms` / `KIMI_MCP_TOOL_TIMEOUT_MS` | 按 server 的 `toolTimeoutMs` 设置 |
+| stdio 单条消息大小上限 | `max_stdio_message_bytes` / `KIMI_MCP_MAX_STDIO_MESSAGE_BYTES` | `33554432` 字节（32 MiB） |
 | 重连首次等待 | `reconnect_initial_delay_ms` / `KIMI_MCP_RECONNECT_INITIAL_DELAY_MS` | `5000` 毫秒 |
 | 重连等待上限 | `reconnect_max_delay_ms` / `KIMI_MCP_RECONNECT_MAX_DELAY_MS` | `300000` 毫秒 |
 
 超时优先级为 server 字段 > 环境变量 > `config.toml` > 内置默认，详见 [配置文件](../configuration/config-files.md#mcp)。
+
+**stdio 消息大小上限**：stdio server 写入 stdout（向宿主返回响应的通道）的每条按换行分隔的消息默认上限为 32 MiB，防止宿主内存无限增长。超过上限的消息或无换行的持续输出会报错、关闭连接并终止该 server；若在启动阶段超限，server 直接标记为 `failed` 且不重试。若 server 确实需要返回更大的结果，可调大 `max_stdio_message_bytes` 后重连该 server，或让 server 改用资源链接或分页返回。
 
 **启动等待**：到达等待上限后，会话以当时已就绪的工具冻结本会话的工具基线并开始对话；未连上的 server 继续在后台启动，直到各自的 `startupTimeoutMs` 才判定超时。慢 server 连上后会通过提醒告知模型：支持动态加载的模型可在后续步骤按需加载调用；不支持动态加载的模型在当前会话的顶层列表中不会包含这些工具，如需在首个请求就使用，请调大 `[mcp] startup_wait_ms`。
 
