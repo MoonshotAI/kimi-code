@@ -348,32 +348,34 @@ describe('server-v2 /api/v1/oauth/workspaces and /switch', () => {
   }
 
   it('lists personal and business workspaces in snake_case wire format', async () => {
-    const listManagedWorkspaces = mock(async () => ({
-      kind: 'ok' as const,
-      workspaces: [
-        {
-          kind: 'personal' as const,
-          key: 'personal',
-          name: 'Alex',
-          current: true,
-          disabled: false,
-          switchable: true,
-          roles: ['ROLE_OWNER'],
-        },
-        {
-          kind: 'business' as const,
-          key: 'business:biz_01',
-          business_id: 'biz_01',
-          name: 'Acme Org',
-          status: 'STATUS_ACTIVE',
-          current: false,
-          disabled: false,
-          switchable: true,
-          nickname: 'Alex',
-          roles: ['ROLE_MEMBER'],
-        },
-      ],
-    }));
+    const listManagedWorkspaces = mock(() =>
+      Promise.resolve({
+        kind: 'ok' as const,
+        workspaces: [
+          {
+            kind: 'personal' as const,
+            key: 'personal',
+            name: 'Alex',
+            current: true,
+            disabled: false,
+            switchable: true,
+            roles: ['ROLE_OWNER'],
+          },
+          {
+            kind: 'business' as const,
+            key: 'business:biz_01',
+            business_id: 'biz_01',
+            name: 'Acme Org',
+            status: 'STATUS_ACTIVE',
+            current: false,
+            disabled: false,
+            switchable: true,
+            nickname: 'Alex',
+            roles: ['ROLE_MEMBER'],
+          },
+        ],
+      }),
+    );
     await boot([[IOAuthService, oauthStub({ listManagedWorkspaces })]] as unknown as ScopeSeed);
 
     const res = await fetch(`${base}/api/v1/oauth/workspaces`, {
