@@ -301,3 +301,9 @@ apps/desktop/tests/renderer/panelFileSelectAll.test.ts
 # Upstream #5457 terminal select-all renderer suite: this fork has no renderer
 # terminal-instance test harness for the menu shortcut path.
 apps/desktop/tests/renderer/terminalMenuSelectAll.test.ts
+# Upstream #5417 ACP retry progress: the notice path needs @agentclientprotocol/sdk
+# 1.5.0, which this port does not bump, and the e2e specs belong to the suite this
+# fork does not carry.
+tests/e2e/scenarios/errors/retry-progress-is-reported.spec.ts
+tests/e2e/self-test/expect-notice.spec.ts
+tests/e2e/package.json

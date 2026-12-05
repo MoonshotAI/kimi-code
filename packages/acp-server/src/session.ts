@@ -84,6 +84,7 @@ import {
   type TurnEndError,
   usageUpdateNotification,
   isAuthError,
+  retryingToSessionUpdate,
   stringifyArgs,
 } from './events-map';
 import { AcpInteractionBridge } from './interaction-bridge';
@@ -377,6 +378,11 @@ export class AcpSession {
       events.on('thinking.delta', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
           this.onThinkingDelta(event);
+        });
+      }),
+      events.on('turn.step.retrying', (event) => {
+        this.dispatchTurnEvent(event.turnId, () => {
+          this.onTurnStepRetrying(event);
         });
       }),
       events.on('tool.call.started', (event) => {
@@ -899,6 +905,11 @@ export class AcpSession {
 
   private onThinkingDelta(event: AgentEventPayloads['thinking.delta']): void {
     this.emit(thinkingDeltaToSessionUpdate(this.sessionId, event));
+  }
+
+  private onTurnStepRetrying(event: AgentEventPayloads['turn.step.retrying']): void {
+    if (this.driverFor(event.turnId) === undefined) return;
+    this.emit(retryingToSessionUpdate(this.sessionId, event));
   }
 
   private onToolCallStarted(event: AgentEventPayloads['tool.call.started']): void {

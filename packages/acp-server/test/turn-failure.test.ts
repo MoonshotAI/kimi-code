@@ -14,6 +14,7 @@ import {
 import { mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { agent, fakeModelConfig, finishWith, held, httpError, read, say } from '@moonshot-ai/testkit/model';
 
+import { retryingToSessionUpdate } from '../src/events-map';
 import { AcpSession } from '../src/session';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
 
@@ -367,5 +368,26 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     expect(editor.cancels).toEqual([{ turnId: 8 }]);
     editor.endTurnWithFailure(8);
     expect(await answer).toEqual({ stopReason: 'cancelled' });
+  });
+});
+
+describe('retry progress notifications', () => {
+  it('formats a retry as an assistant-visible chunk', () => {
+    const notification = retryingToSessionUpdate('s1', {
+      failedAttempt: 1,
+      nextAttempt: 2,
+      maxAttempts: 3,
+      delayMs: 1000,
+      errorName: 'APIRateLimitError',
+      errorMessage: 'The example service is not ready yet.',
+      statusCode: 429,
+    });
+    expect(notification.sessionId).toBe('s1');
+    const update = notification.update as { sessionUpdate: string; content: { text: string } };
+    expect(update.sessionUpdate).toBe('agent_message_chunk');
+    expect(update.content.text).toContain('Model request failed; retrying (attempt 2)');
+    expect(update.content.text).toContain('in 1s');
+    expect(update.content.text).toContain('429');
+    expect(update.content.text).toContain('The example service is not ready yet.');
   });
 });
