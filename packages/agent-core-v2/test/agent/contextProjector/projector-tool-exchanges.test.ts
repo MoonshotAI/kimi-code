@@ -117,7 +117,6 @@ describe('projector tool-exchange normalization', () => {
       recordingTelemetry(telemetryRecords),
       {} as IEventDispatcher,
       {} as ISessionUsageService,
-      {} as ISessionTokenCountingService,
       {} as IAgentScopeContext,
       new AgentStateService(),
       new SessionRequestAttributionService(),

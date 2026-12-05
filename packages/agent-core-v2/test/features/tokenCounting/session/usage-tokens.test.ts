@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
+import {
+  estimateMessagesTokens,
+  estimateMessageTokens,
+  estimateTextTokens,
+  resolveEstimatorProfile,
+} from '@moonshot-ai/core/llm/context-usage';
 import type { Message } from '@moonshot-ai/core/llm/message';
 import {
-  estimateTokens,
-  estimateTokensForContentPart,
-  estimateTokensForMessage,
-  estimateTokensForMessages,
-  estimateTokensForTools,
-  MEDIA_TOKEN_ESTIMATE,
-} from '#/features/tokenCounting/session/tokens';
-import { addUsage, emptyUsage, grandTotal, inputTotal } from '@moonshot-ai/core/llm/usage';
+  addUsage,
+  emptyUsage,
+  grandTotal,
+  inputTotal,
+  usageSourceOf,
+} from '@moonshot-ai/core/llm/usage';
 
 describe('TokenUsage aggregation', () => {
   it('emptyUsage leaves cache read unknown', () => {
@@ -18,9 +22,10 @@ describe('TokenUsage aggregation', () => {
       output: 0,
       inputCacheCreation: 0,
     });
+    expect(usageSourceOf(emptyUsage())).toBe('remote');
   });
 
-  it('addUsage sums known counters and preserves unknown cache reads', () => {
+  it('addUsage sums counters without poisoning cache reads when one side omits cache details', () => {
     const a = { inputOther: 1, output: 2, inputCacheRead: 3, inputCacheCreation: 4 };
     const b = { inputOther: 10, output: 20, inputCacheRead: 30, inputCacheCreation: 40 };
     expect(addUsage(a, b)).toEqual({
@@ -29,79 +34,41 @@ describe('TokenUsage aggregation', () => {
       inputCacheRead: 33,
       inputCacheCreation: 44,
     });
-    expect(addUsage(a, { ...b, inputCacheRead: undefined })).toEqual({
+    expect(addUsage(a, { inputOther: 10, output: 20, inputCacheCreation: 40 })).toEqual({
       inputOther: 11,
       output: 22,
-      inputCacheRead: undefined,
+      inputCacheRead: 3,
       inputCacheCreation: 44,
     });
   });
 
-  it('inputTotal sums known input counters and preserves unknown totals', () => {
+  it('inputTotal and grandTotal always return finite numbers even when cache read is unreported', () => {
     const usage = { inputOther: 5, output: 7, inputCacheRead: 11, inputCacheCreation: 13 };
     expect(inputTotal(usage)).toBe(29);
     expect(grandTotal(usage)).toBe(36);
-    expect(inputTotal({ ...usage, inputCacheRead: undefined })).toBeUndefined();
-    expect(grandTotal({ ...usage, inputCacheRead: undefined })).toBeUndefined();
+    expect(inputTotal({ inputOther: 5, output: 7, inputCacheCreation: 13 })).toBe(18);
+    expect(grandTotal({ inputOther: 5, output: 7, inputCacheCreation: 13 })).toBe(25);
   });
 });
 
-describe('estimateTokens', () => {
-  it('estimates ASCII at four characters per token', () => {
-    expect(estimateTokens('abcd')).toBe(1);
-    expect(estimateTokens('abcde')).toBe(2);
+describe('calibrated text and message estimates', () => {
+  it('weights English words, code symbols, and CJK separately', () => {
+    const kimi = resolveEstimatorProfile('kimi-k3.1-pro');
+    expect(estimateTextTokens('abcd')).toBe(1);
+    expect(estimateTextTokens('你好')).toBe(2);
+    expect(estimateTextTokens('{"a":1,"b":2}', kimi)).toBeGreaterThan(estimateTextTokens('abcdefghij', kimi));
   });
 
-  it('estimates non-ASCII at one token per character', () => {
-    expect(estimateTokens('你好')).toBe(2);
-    expect(estimateTokens('ab你')).toBe(2);
-  });
-});
-
-describe('estimateTokensForMessage(s)', () => {
-  it('counts role, content, and tool calls', () => {
+  it('counts assistant and tool-call envelopes with raw argument strings and memoizes per message', () => {
     const message: Message = {
       role: 'assistant',
       content: [{ type: 'text', text: 'abcd' }],
       toolCalls: [{ type: 'function', id: 'c1', name: 'tool', arguments: '{}' }],
     };
-    const expected =
-      estimateTokens('assistant') +
-      estimateTokens('abcd') +
-      estimateTokens('tool') +
-      estimateTokens('"{}"');
-    expect(estimateTokensForMessage(message)).toBe(expected);
-  });
-
-  it('sums messages and memoizes per message object', () => {
-    const message: Message = {
-      role: 'user',
-      content: [{ type: 'text', text: 'hello world' }],
-    };
-    const first = estimateTokensForMessage(message);
+    const first = estimateMessageTokens(message);
+    expect(first).toBeGreaterThan(30);
     message.content.push({ type: 'text', text: 'mutated after the fact' });
-    expect(estimateTokensForMessage(message)).toBe(first);
-    expect(estimateTokensForMessages([message, message])).toBe(first * 2);
-  });
-
-  it('counts media parts with the flat media estimate', () => {
-    expect(
-      estimateTokensForContentPart({ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA' } }),
-    ).toBe(MEDIA_TOKEN_ESTIMATE);
-    expect(
-      estimateTokensForContentPart({ type: 'video_url', videoUrl: { url: 'data:video/mp4;base64,AAAA' } }),
-    ).toBe(MEDIA_TOKEN_ESTIMATE);
-    expect(estimateTokensForContentPart({ type: 'think', think: 'abcd' })).toBe(1);
-  });
-});
-
-describe('estimateTokensForTools', () => {
-  it('counts name, description, and serialized parameters', () => {
-    const tool = { name: 'read', description: 'Read a file', parameters: { type: 'object' } };
-    const expected =
-      estimateTokens('read') +
-      estimateTokens('Read a file') +
-      estimateTokens(JSON.stringify({ type: 'object' }));
-    expect(estimateTokensForTools([tool])).toBe(expected);
+    expect(estimateMessageTokens(message)).toBe(first);
+    expect(estimateMessagesTokens([message, message])).toBe(first * 2);
   });
 });

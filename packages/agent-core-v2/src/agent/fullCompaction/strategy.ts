@@ -1,7 +1,7 @@
+import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import type { Message } from '@moonshot-ai/core/llm/message';
 import type { ProfileModelContext } from '#/agent/profile/profile';
 import type { CompactionSource } from './types';
-import { estimateTokensForMessage } from '#/features/tokenCounting/session/tokens';
 
 export interface CompactionConfig {
   triggerRatio: number;
@@ -40,7 +40,7 @@ export interface CompactionStrategy {
 export class RuntimeCompactionStrategy implements CompactionStrategy {
   constructor(
     private readonly context: () => ProfileModelContext,
-    private readonly estimateMessage: (message: Message) => number = estimateTokensForMessage,
+    private readonly estimateMessage: (message: Message) => number = estimateMessageTokens,
   ) { }
 
   shouldCompact(usedSize: number): boolean {
@@ -106,7 +106,7 @@ export class DefaultCompactionStrategy implements CompactionStrategy {
   constructor(
     protected readonly maxSizeProvider: () => number,
     protected readonly config: CompactionConfig = DEFAULT_COMPACTION_CONFIG,
-    protected readonly estimateMessage: (message: Message) => number = estimateTokensForMessage,
+    protected readonly estimateMessage: (message: Message) => number = estimateMessageTokens,
   ) { }
 
   protected get maxSize(): number {

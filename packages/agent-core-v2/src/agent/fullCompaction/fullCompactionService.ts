@@ -3,7 +3,8 @@ import { Service } from "#/_base/di/service";
 import { LifecycleScope } from '#/app/scopes';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
-import { estimateTokensForMessage } from "#/features/tokenCounting/session/tokens";
+import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { buildCompactionSummaryText, buildContextCompactionShape, isRealUserInput } from '#/agent/contextMemory/compactionHandoff';
 import { ContextApplyCompaction } from '#/agent/contextMemory/contextEvents';
 import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/agent/loop/history';
@@ -828,11 +829,12 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           droppedCount: dropped,
           wireLines,
         }));
-        this.tokenCounting.rebase(this.agent.agentContext, {
-          length: compacted.messages.length,
-          tokens: compacted.tokensAfter,
-          measured: false,
-        });
+        void this.dispatcher.dispatch(
+          new AgentStatusUpdated({
+            agentId: this.agent.agentId,
+            contextTokens: compacted.tokensAfter,
+          }),
+        );
       })) {
         throw new Error2(ErrorCodes.INTERNAL, 'Loop rejected compacted history');
       }
@@ -1096,7 +1098,7 @@ function historySafeToCompact(
 function shrinkCompactionHistoryAfterOverflow<T extends Message>(
   messages: readonly T[],
   attempt: number,
-  estimateMessage: (message: T) => number = estimateTokensForMessage,
+  estimateMessage: (message: T) => number = estimateMessageTokens,
 ): T[] {
   if (messages.length <= 1) return messages.slice();
   const ratio = COMPACTION_OVERFLOW_SHRINK_RATIOS[
@@ -1111,7 +1113,7 @@ function shrinkCompactionHistoryAfterOverflow<T extends Message>(
 function takeRecentMessagesWithinTokenBudget<T extends Message>(
   messages: readonly T[],
   tokenBudget: number,
-  estimateMessage: (message: T) => number = estimateTokensForMessage,
+  estimateMessage: (message: T) => number = estimateMessageTokens,
 ): T[] {
   let start = messages.length;
   let tokens = 0;

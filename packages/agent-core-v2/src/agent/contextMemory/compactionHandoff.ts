@@ -1,4 +1,9 @@
-import { estimateTokens, estimateTokensForMessage, estimateTokensForMessages } from '#/features/tokenCounting/session/tokens';
+import {
+  estimateMessagesTokens as estimateTokensForMessages,
+  estimateMessageTokens as estimateTokensForMessage,
+  estimateTextTokens as estimateTokens,
+  truncateTextToTokens,
+} from '@moonshot-ai/core/llm/context-usage';
 import { isSkillActivationPart } from '@moonshot-ai/core/llm/origin';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
@@ -293,48 +298,8 @@ function extractText(content: readonly ContentPart[]): string {
   return text;
 }
 
-function truncateTextToTokens(text: string, maxTokens: number): string {
-  if (maxTokens <= 0) return '';
-  let asciiCount = 0;
-  let nonAsciiCount = 0;
-  let end = 0;
-  for (const char of text) {
-    if (char.codePointAt(0)! <= 127) {
-      asciiCount++;
-    } else {
-      nonAsciiCount++;
-    }
-    if (Math.ceil(asciiCount / 4) + nonAsciiCount > maxTokens) break;
-    end += char.length;
-  }
-  return text.slice(0, end);
-}
-
 function truncateTextToTokensFromEnd(text: string, maxTokens: number): string {
-  if (maxTokens <= 0) return '';
-  let asciiCount = 0;
-  let nonAsciiCount = 0;
-  let start = text.length;
-  for (let i = text.length - 1; i >= 0; i--) {
-    let isAscii = false;
-    const code = text.charCodeAt(i);
-    if (code >= 0xdc00 && code <= 0xdfff && i > 0) {
-      const high = text.charCodeAt(i - 1);
-      if (high >= 0xd800 && high <= 0xdbff) {
-        i--;
-      }
-    } else {
-      isAscii = code <= 127;
-    }
-    if (isAscii) {
-      asciiCount++;
-    } else {
-      nonAsciiCount++;
-    }
-    if (Math.ceil(asciiCount / 4) + nonAsciiCount > maxTokens) break;
-    start = i;
-  }
-  return text.slice(start);
+  return truncateTextToTokens(text, maxTokens, true);
 }
 
 function replaceMessageText<T extends MessageLike>(message: T, text: string): T {

@@ -17,7 +17,6 @@ import type { LlmRequest, ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { LlmRecoveryRecord } from '@moonshot-ai/core/llm/policy/recovery';
 import { llmErrorRequestId, type LlmOutcome, type LlmRunEvent, type LlmTiming } from '@moonshot-ai/core/llm/response';
 import {
-  emptyUsage,
   grandTotal,
   inputTotal,
   isCacheReported,
@@ -31,7 +30,6 @@ import {
   isRetryableGenerateError,
 } from '#/features/providerCatalog/catalog/errors';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { defineState } from '#/state/state';
@@ -137,7 +135,6 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @ISessionUsageService private readonly usage: ISessionUsageService,
-    @ISessionTokenCountingService private readonly tokenCounting: ISessionTokenCountingService,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionRequestAttributionService private readonly attribution: ISessionRequestAttributionService,
@@ -324,7 +321,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
   ): void {
     const request = observation.requireContext();
     observation.setRequestId(outcome.requestId);
-    const { message, usage, timing } = outcome;
+    const { usage, timing } = outcome;
     if (request.promptCacheProbe === 'compaction') {
       this.telemetry.track2('prompt_cache_probe', {
         source: 'compaction',
@@ -364,18 +361,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
       request.source,
       observation.startedAt,
     );
-    if (usage !== undefined) {
-      const { attributes: _attributes, ...responseMessage } = message;
-      this.tokenCounting.measured(
-        this.scopeContext.agentContext,
-        observation.media.previousMediaRecovery === undefined
-          ? request.messages
-          : (recorded?.messages ?? request.messages),
-        [responseMessage],
-        usage,
-      );
-    }
-    this.logResponse(request.logFields, usage ?? emptyUsage(), timing);
+    this.logResponse(request.logFields, usage, timing);
   }
 
   failRequest(

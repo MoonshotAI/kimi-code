@@ -58,6 +58,24 @@ export const GENERIC_CHAR_WEIGHTS: CharWeights = Object.freeze({
   other: 1,
 });
 
+export const EMPTY_CHAR_WEIGHTS: CharWeights = Object.freeze({
+  asciiWord: 0,
+  asciiPunct: 0,
+  cjkIdeo: 0,
+  fullPunct: 0,
+  other: 0,
+});
+
+export function addCharCounts(a: CharWeights, b: CharWeights): CharWeights {
+  return {
+    asciiWord: a.asciiWord + b.asciiWord,
+    asciiPunct: a.asciiPunct + b.asciiPunct,
+    cjkIdeo: a.cjkIdeo + b.cjkIdeo,
+    fullPunct: a.fullPunct + b.fullPunct,
+    other: a.other + b.other,
+  };
+}
+
 const PROFILES: Readonly<Record<EstimatorProfileId, EstimatorProfile>> = Object.freeze({
   'kimi-k3': Object.freeze({ id: 'kimi-k3', grid: 28, weights: KIMI_CHAR_WEIGHTS }),
   'kimi-1120': Object.freeze({ id: 'kimi-1120', grid: 42, weights: KIMI_CHAR_WEIGHTS }),
@@ -136,7 +154,7 @@ export function countTokenChars(text: string): CharWeights {
 
 export function tokensForCharCounts(
   counts: CharWeights,
-  weights: CharWeights = KIMI_CHAR_WEIGHTS,
+  weights: CharWeights = GENERIC_CHAR_WEIGHTS,
 ): number {
   return Math.ceil(
     counts.asciiWord * weights.asciiWord +
@@ -149,10 +167,10 @@ export function tokensForCharCounts(
 
 export function estimateTextTokens(
   text: string,
-  profile: EstimatorProfile = PROFILES['kimi-k3'],
+  profile: EstimatorProfile = PROFILES.generic,
 ): number {
   if (text.length === 0) return 0;
-  const cacheable = profile.id === 'kimi-k3' && text.length <= TEXT_CACHE_MAX_CHARS;
+  const cacheable = profile.id === 'generic' && text.length <= TEXT_CACHE_MAX_CHARS;
   if (cacheable) {
     const cached = textTokenEstimateCache.get(text);
     if (cached !== undefined) return cached;
@@ -170,7 +188,7 @@ export function estimateTextTokens(
 
 export function estimateToolsTokens(
   tools: readonly ToolDescription[],
-  profile: EstimatorProfile = PROFILES['kimi-k3'],
+  profile: EstimatorProfile = PROFILES.generic,
 ): number {
   if (tools.length === 0) return 0;
   let total = TOOLS_PREAMBLE_TOKENS;
@@ -185,7 +203,7 @@ export function estimateToolsTokens(
 
 export function estimateMediaPartTokens(
   part: MediaPart,
-  profile: EstimatorProfile = PROFILES['kimi-k3'],
+  profile: EstimatorProfile = PROFILES.generic,
 ): number {
   if (part.omitted !== undefined) {
     return estimateTextTokens(mediaPlaceholderText(mediaKindOfPart(part), part.omitted), profile);
@@ -199,7 +217,7 @@ export function estimateMediaPartTokens(
 
 export function estimateImageTokens(
   meta: MediaMetadata | undefined,
-  profile: EstimatorProfile = PROFILES['kimi-k3'],
+  profile: EstimatorProfile = PROFILES.generic,
 ): number {
   const width = meta?.width ?? 0;
   const height = meta?.height ?? 0;
@@ -219,7 +237,7 @@ export function estimateImageTokens(
 
 export function estimateVideoTokens(
   meta: MediaMetadata | undefined,
-  profile: EstimatorProfile = PROFILES['kimi-k3'],
+  profile: EstimatorProfile = PROFILES.generic,
 ): number {
   const width = meta?.width ?? 0;
   const height = meta?.height ?? 0;
@@ -256,11 +274,11 @@ export function isEmptyMessageForTokens(message: Message, keepThinking: boolean)
 
 export function estimateMessageTokens(
   message: Message,
-  profile: EstimatorProfile = PROFILES['kimi-k3'],
+  profile: EstimatorProfile = PROFILES.generic,
   options: MessageTokenEstimateOptions = {},
 ): number {
   const keepThinking = options.keepThinking ?? false;
-  const cacheable = profile.id === 'kimi-k3' && !keepThinking && !messageHasInlineDataMedia(message);
+  const cacheable = profile.id === 'generic' && !keepThinking && !messageHasInlineDataMedia(message);
   if (cacheable) {
     const cached = messageTokenEstimateCache.get(message);
     if (cached !== undefined) return cached;
@@ -268,6 +286,16 @@ export function estimateMessageTokens(
   const tokens = computeMessageTokens(message, profile, keepThinking);
   if (cacheable) messageTokenEstimateCache.set(message, tokens);
   return tokens;
+}
+
+export function estimateMessagesTokens(
+  messages: readonly Message[],
+  profile: EstimatorProfile = PROFILES.generic,
+  options: MessageTokenEstimateOptions = {},
+): number {
+  let total = 0;
+  for (const message of messages) total += estimateMessageTokens(message, profile, options);
+  return total;
 }
 
 export function estimateRequestInputTokens(
@@ -292,7 +320,7 @@ export function estimateRequestInputTokens(
 export function estimateUsedContextTokens(
   history: readonly Message[],
   prefix?: ContextUsagePrefix,
-  profile: EstimatorProfile = PROFILES['kimi-k3'],
+  profile: EstimatorProfile = PROFILES.generic,
 ): number {
   let lastUsageIndex = -1;
   let usageTokens = 0;
@@ -326,7 +354,7 @@ export function truncateTextToTokens(
   text: string,
   maxTokens: number,
   fromEnd = false,
-  profile: EstimatorProfile = PROFILES['kimi-k3'],
+  profile: EstimatorProfile = PROFILES.generic,
 ): string {
   if (maxTokens <= 0) return '';
   if (estimateTextTokens(text, profile) <= maxTokens) return text;

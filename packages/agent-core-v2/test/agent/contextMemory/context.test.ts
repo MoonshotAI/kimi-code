@@ -3,7 +3,10 @@ import { appendContext } from './stubs';
 import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { estimateTokens, estimateTokensForMessages } from '#/features/tokenCounting/session/tokens';
+import {
+  estimateMessagesTokens as estimateTokensForMessages,
+  estimateTextTokens as estimateTokens,
+} from '@moonshot-ai/core/llm/context-usage';
 import { buildImageCompressionCaption } from '#/agent/media/image-compress';
 import {
   buildContextCompactionShape,
@@ -451,7 +454,7 @@ describe('Agent context', () => {
       expect(tokenCounting.get()).toMatchObject({ size: 0, measured: 0 });
       expect(dispatched.mock.calls.map(([event]) => event.type)).toEqual([
         'context.clear',
-        'token_counting.rebased',
+        'agent.status.updated',
         'context.spliced',
       ]);
     } finally {
@@ -492,14 +495,14 @@ describe('Agent context', () => {
         toolCalls: [
           { type: 'function', id: 'call_pending_tokens', name: 'Lookup', arguments: '{}' },
         ],
+        usage: {
+          inputCacheRead: 0,
+          inputCacheCreation: 0,
+          inputOther: 1_280,
+          output: 0,
+        },
       },
     );
-    tokenCounting.measured(context.history(), [], {
-      inputCacheRead: 0,
-      inputCacheCreation: 0,
-      inputOther: 1_280,
-      output: 0,
-    });
     appendContext(context,
       {
         role: 'tool',
