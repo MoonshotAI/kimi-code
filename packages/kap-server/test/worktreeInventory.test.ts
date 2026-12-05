@@ -4573,7 +4573,11 @@ describe('server-v2 worktree inventory', () => {
     interface InventoryInternals {
       repoListings: Map<string, unknown>;
       repoSourceRoots: Map<string, ReadonlySet<string>>;
-      pruneRepoListings(current: readonly unknown[], registeredRoots?: ReadonlySet<string>): void;
+      pruneRepoListings(
+        current: readonly unknown[],
+        registeredRoots?: ReadonlySet<string>,
+        resolvedRepoKeys?: ReadonlyMap<string, string | undefined>,
+      ): void;
     }
     const inventoryProto = WorktreeInventory.prototype as unknown as InventoryInternals;
     const originalPrune = inventoryProto.pruneRepoListings;
@@ -4582,9 +4586,10 @@ describe('server-v2 worktree inventory', () => {
       this: WorktreeInventory,
       current,
       registeredRoots,
+      resolvedRepoKeys,
     ) {
       inventory = this as unknown as InventoryInternals;
-      originalPrune.call(this, current, registeredRoots);
+      originalPrune.call(this, current, registeredRoots, resolvedRepoKeys);
     });
     const realNow = Date.now.bind(Date);
     let offset = 492_000;
@@ -5058,5 +5063,273 @@ describe('server-v2 worktree inventory', () => {
     offset = 513_000;
     expect(await paths()).toEqual([secondWorktree]);
   });
-});
 
+  it('rescans a warmed two-repository snapshot when the first repo gains a worktree while the second repo probe blocks', async () => {
+    const repoA = await createRepo('same-kind-ttl-repo-a');
+    const repoB = await createRepo('same-kind-ttl-repo-b');
+    const firstA = join(fixture.scratch, 'same-kind-ttl-a-first');
+    const addedA = join(fixture.scratch, 'same-kind-ttl-a-added');
+    const firstB = join(fixture.scratch, 'same-kind-ttl-b-first');
+    gitOutput(repoA, 'worktree', 'add', '-q', '-b', 'same-kind-a-first', firstA);
+    gitOutput(repoB, 'worktree', 'add', '-q', '-b', 'same-kind-b-first', firstB);
+    const workspaceA = await post<{ id: string }>('/workspaces', { root: repoA, name: 'same-kind-ttl-a' });
+    const workspaceB = await post<{ id: string }>('/workspaces', { root: repoB, name: 'same-kind-ttl-b' });
+    expect(workspaceA.code).toBe(0);
+    expect(workspaceB.code).toBe(0);
+
+    const worktrees = new SessionWorktreeService(fixture.server.core);
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 520_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    const filter = { visibleWorkspaceIds: new Set([workspaceA.data.id, workspaceB.data.id]) };
+    const paths = async (): Promise<string[]> =>
+      (await worktrees.inventory.list(false, filter, true)).items
+        .filter((item) => item.repo_root === repoA || item.repo_root === repoB)
+        .map((item) => item.path)
+        .toSorted();
+    const callsFor = (root: string) => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+
+    expect(await paths()).toEqual([firstA, firstB].toSorted());
+    expect(callsFor(repoA)).toBe(1);
+    expect(callsFor(repoB)).toBe(1);
+
+    const inventoryProto = WorktreeInventory.prototype as unknown as {
+      revalidatedRepoCache(
+        ref: { key: string; listDir: string; controlDir: string; sourceStamp: string },
+        cached: unknown,
+      ): Promise<unknown>;
+    };
+    const originalRevalidate = inventoryProto.revalidatedRepoCache;
+    const firstValidated = withResolvers();
+    let added = false;
+    const revalidateSpy = vi
+      .spyOn(inventoryProto, 'revalidatedRepoCache')
+      .mockImplementation(async function (this: WorktreeInventory, ref, cached) {
+        const result = await originalRevalidate.call(this, ref, cached);
+        if (!added && this === worktrees.inventory && resolve(ref.key) === repoA) firstValidated.resolve();
+        return result;
+      });
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalReaddir = hostFs.readdir.bind(hostFs);
+    const secondProbeHeld = withResolvers();
+    const releaseSecondProbe = withResolvers();
+    const bWorktreesDir = resolve(repoB, '.git', 'worktrees');
+    let holdSecond = false;
+    const readdirSpy = vi.spyOn(hostFs, 'readdir').mockImplementation(async (path) => {
+      if (holdSecond && resolve(path) === bWorktreesDir) {
+        holdSecond = false;
+        secondProbeHeld.resolve();
+        await releaseSecondProbe.promise;
+      }
+      return originalReaddir(path);
+    });
+    onTestFinished(async () => {
+      releaseSecondProbe.resolve();
+      revalidateSpy.mockRestore();
+      readdirSpy.mockRestore();
+      listSpy.mockRestore();
+      clock.mockRestore();
+      await worktrees.close();
+    });
+
+    holdSecond = true;
+    offset = 520_500;
+    const pending = paths();
+    pending.catch(() => undefined);
+    await secondProbeHeld.promise;
+    await firstValidated.promise;
+
+    added = true;
+    gitOutput(repoA, 'worktree', 'add', '-q', '-b', 'same-kind-a-added', addedA);
+    releaseSecondProbe.resolve();
+
+    expect(await pending).toEqual([firstA, addedA, firstB].toSorted());
+    expect(callsFor(repoA)).toBe(2);
+    expect(callsFor(repoB)).toBe(1);
+
+    offset = 521_000;
+    expect(await paths()).toEqual([firstA, addedA, firstB].toSorted());
+    expect(callsFor(repoA)).toBe(2);
+    expect(callsFor(repoB)).toBe(1);
+  });
+
+  it('rescans a warmed two-watched-root snapshot when the first root gains a checkout while the second root probe blocks', async () => {
+    const plainA = join(fixture.scratch, 'same-kind-watched-a');
+    const plainB = join(fixture.scratch, 'same-kind-watched-b');
+    const seedA = await createRepo('same-kind-watched-a-seed');
+    const worktreeA = join(fixture.scratch, 'same-kind-watched-a-wt');
+    await mkdir(plainA);
+    await mkdir(plainB);
+    const workspaceA = await post<{ id: string }>('/workspaces', { root: plainA, name: 'same-kind-watched-a' });
+    const workspaceB = await post<{ id: string }>('/workspaces', { root: plainB, name: 'same-kind-watched-b' });
+    expect(workspaceA.code).toBe(0);
+    expect(workspaceB.code).toBe(0);
+
+    const worktrees = new SessionWorktreeService(fixture.server.core);
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 530_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    const filter = { visibleWorkspaceIds: new Set([workspaceA.data.id, workspaceB.data.id]) };
+    const paths = async (): Promise<string[]> =>
+      (await worktrees.inventory.list(false, filter, true)).items
+        .filter((item) => item.workspace_id === workspaceA.data.id || item.workspace_id === workspaceB.data.id)
+        .map((item) => item.path);
+
+    expect(await paths()).toEqual([]);
+
+    const inventoryProto = WorktreeInventory.prototype as unknown as {
+      watchedRootStamp(root: string): Promise<string>;
+      resolveRepo(root: string): Promise<unknown>;
+    };
+    const originalWatchedStamp = inventoryProto.watchedRootStamp;
+    const originalResolveRepo = inventoryProto.resolveRepo;
+    const firstValidated = withResolvers();
+    let cloned = false;
+    const notifyFirstChecked = (self: WorktreeInventory, root: string) => {
+      if (!cloned && self === worktrees.inventory && resolve(root) === plainA) firstValidated.resolve();
+    };
+    const stampSpy = vi
+      .spyOn(inventoryProto, 'watchedRootStamp')
+      .mockImplementation(async function (this: WorktreeInventory, root: string) {
+        const stamp = await originalWatchedStamp.call(this, root);
+        notifyFirstChecked(this, root);
+        return stamp;
+      });
+    const resolveSpy = vi
+      .spyOn(inventoryProto, 'resolveRepo')
+      .mockImplementation(async function (this: WorktreeInventory, root: string) {
+        const resolution = await originalResolveRepo.call(this, root);
+        notifyFirstChecked(this, root);
+        return resolution;
+      });
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    const markerB = resolve(plainB, '.git');
+    const secondHeld = withResolvers();
+    const releaseSecond = withResolvers();
+    let holdSecond = false;
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      if (holdSecond && resolve(path) === markerB) {
+        holdSecond = false;
+        secondHeld.resolve();
+        await releaseSecond.promise;
+      }
+      return originalLstat(path);
+    });
+    onTestFinished(async () => {
+      releaseSecond.resolve();
+      stampSpy.mockRestore();
+      resolveSpy.mockRestore();
+      lstatSpy.mockRestore();
+      listSpy.mockRestore();
+      clock.mockRestore();
+      await worktrees.close();
+    });
+
+    holdSecond = true;
+    offset = 530_500;
+    const pending = paths();
+    pending.catch(() => undefined);
+    await secondHeld.promise;
+    await firstValidated.promise;
+
+    cloned = true;
+    gitOutput(fixture.scratch, 'clone', '-q', seedA, plainA);
+    gitOutput(plainA, 'worktree', 'add', '-q', '-b', 'same-kind-watched-a', worktreeA);
+    releaseSecond.resolve();
+
+    expect(await pending).toEqual([worktreeA]);
+    expect(listSpy.mock.calls.filter(([cwd]) => cwd === plainA)).toHaveLength(1);
+
+    offset = 531_000;
+    expect(await paths()).toEqual([worktreeA]);
+    expect(listSpy.mock.calls.filter(([cwd]) => cwd === plainA)).toHaveLength(1);
+  });
+
+  it('evicts superseded repository listings when a registered checkout is repointed during incomplete scans', async () => {
+    const kept = await createRepo('repoint-incomplete-kept');
+    const first = await createRepo('repoint-incomplete-first');
+    const second = await createRepo('repoint-incomplete-second');
+    const bad = join(fixture.scratch, 'repoint-incomplete-bad');
+    const keptWorktree = join(fixture.scratch, 'repoint-incomplete-kept-wt');
+    const checkout = join(fixture.scratch, 'repoint-incomplete-checkout');
+    const secondCheckout = join(fixture.scratch, 'repoint-incomplete-second-checkout');
+    await mkdir(bad);
+    gitOutput(kept, 'worktree', 'add', '-q', '-b', 'repoint-kept', keptWorktree);
+    gitOutput(first, 'worktree', 'add', '-q', '-b', 'repoint-first', checkout);
+    gitOutput(second, 'worktree', 'add', '-q', '-b', 'repoint-second', secondCheckout);
+
+    const keptWorkspace = await post<{ id: string }>('/workspaces', { root: kept, name: 'repoint-incomplete-kept' });
+    const badWorkspace = await post<{ id: string }>('/workspaces', { root: bad, name: 'repoint-incomplete-bad' });
+    const churnWorkspace = await post<{ id: string }>('/workspaces', { root: checkout, name: 'repoint-incomplete-churn' });
+    expect(keptWorkspace.code).toBe(0);
+    expect(badWorkspace.code).toBe(0);
+    expect(churnWorkspace.code).toBe(0);
+
+    const worktrees = new SessionWorktreeService(fixture.server.core);
+    const internals = worktrees.inventory as unknown as {
+      repoListings: Map<string, unknown>;
+      repoSourceRoots: Map<string, ReadonlySet<string>>;
+    };
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalLstat = hostFs.lstat.bind(hostFs);
+    let failCheckout = false;
+    const lstatSpy = vi.spyOn(hostFs, 'lstat').mockImplementation(async (path) => {
+      const resolved = resolve(path);
+      if (resolved === join(bad, '.git') || (failCheckout && resolved === join(checkout, '.git'))) {
+        throw Object.assign(new Error('offline workspace root'), { code: 'EIO' });
+      }
+      return originalLstat(path);
+    });
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 540_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(async () => {
+      clock.mockRestore();
+      listSpy.mockRestore();
+      lstatSpy.mockRestore();
+      await worktrees.close();
+    });
+    const filter = {
+      visibleWorkspaceIds: new Set([keptWorkspace.data.id, badWorkspace.data.id, churnWorkspace.data.id]),
+    };
+    const callsFor = (root: string) => listSpy.mock.calls.filter(([cwd]) => cwd === root).length;
+
+    const initial = await worktrees.inventory.list(false, filter, true);
+    expect(initial.items.some((item) => item.path === checkout && item.repo_root === first)).toBe(true);
+    expect(callsFor(checkout)).toBe(1);
+    expect(callsFor(kept)).toBe(1);
+    expect(internals.repoListings.has(first)).toBe(true);
+
+    offset = 541_000;
+    const secondMetadata = join(second, '.git', 'worktrees', 'repoint-incomplete-second-checkout');
+    await writeFile(join(secondMetadata, 'gitdir'), `${join(checkout, '.git')}\n`);
+    await writeFile(join(checkout, '.git'), `gitdir: ${secondMetadata}\n`);
+    const repointed = await worktrees.inventory.list(false, filter, true);
+    expect(repointed.items.some((item) => item.path === checkout && item.repo_root === second)).toBe(true);
+    expect(callsFor(checkout)).toBe(2);
+    expect(callsFor(kept)).toBe(1);
+    expect(internals.repoListings.has(second)).toBe(true);
+    expect(internals.repoListings.has(first)).toBe(false);
+    expect(internals.repoSourceRoots.has(first)).toBe(false);
+
+    offset = 542_000;
+    failCheckout = true;
+    await worktrees.inventory.list(false, filter, true);
+    expect(internals.repoListings.has(second)).toBe(true);
+
+    offset = 543_000;
+    failCheckout = false;
+    const recovered = await worktrees.inventory.list(false, filter, true);
+    expect(recovered.items.some((item) => item.path === checkout && item.repo_root === second)).toBe(true);
+    expect(callsFor(checkout)).toBe(2);
+    expect(callsFor(kept)).toBe(1);
+    expect(internals.repoListings.has(first)).toBe(false);
+  });
+});
