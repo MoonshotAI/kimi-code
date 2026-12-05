@@ -19,7 +19,7 @@
 - **用户级**：`~/.kimi-code/mcp.json`，跨项目共享；设置 `KIMI_CODE_HOME` 时位于 `$KIMI_CODE_HOME/mcp.json`。
 - **项目级**：仓库根目录下的 `.kimi-code/mcp.json`，只对当前仓库生效。在仓库子目录启动时同样读取根目录配置，每个 worktree 读取各自的文件。
 
-在 TUI 中运行 `/mcp-config` 可交互式增删改 server，运行 `/mcp` 查看连接状态。合并与生效规则如下：
+在 TUI 中运行 `/mcp-config` 可交互式增删改 server，运行 `/mcp` 查看连接状态。server 的合并与生效遵循以下规则。
 
 - **局部覆盖**：项目级条目若未写 `command`、`url`、`transport` 等连接字段，只能设置 `enabled`、`deferred`、`enabledTools`、`disabledTools`，用于复用用户级同名 server 的连接配置并按项目调整；例如写入 `{ "enabled": false }` 可在当前项目禁用该 server。局部条目一旦带 `env`、`headers` 等凭证字段也会报错。
 - **连接共享**：被禁用或被高优先级同名条目覆盖的 server 不会启动进程或连接。同一项目下的多个会话共享底层 MCP 连接，最后一个使用该连接的会话退出时才关闭。
@@ -88,7 +88,7 @@ Agent 调用 MCP 授权工具并获准执行后，仍需在服务商网页确认
 
 ## 连接、超时与重连
 
-慢启动和临时断连不会阻塞对话：首轮工具发现有等待上限，断连后自动重试。运行参数可在 `config.toml` 或环境变量中统一调整：
+首轮工具发现有等待上限，断连后会自动重试，因此慢启动和临时断连不会阻塞对话。运行参数可在 `config.toml` 或环境变量中统一调整。
 
 | 行为 | `[mcp]` 字段 / 环境变量 | 默认值 |
 | --- | --- | --- |
@@ -159,7 +159,7 @@ defaultCwd = "/srv/work"
 
 ### 调整加载方式
 
-需要工具常驻顶层列表时，可按 server 或全局关闭按需加载：
+需要工具常驻顶层列表时，可按单个 server 或全局关闭按需加载。
 
 - **单个 server**：在 `mcp.json` 中设 `"deferred": false`。
 - **全局默认**：在 `config.toml` 的 `[mcp]` 下设 `default_deferred = false`，见 [配置文件](../configuration/config-files.md#mcp)。

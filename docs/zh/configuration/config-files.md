@@ -16,9 +16,18 @@ export KIMI_CODE_HOME=/path/to/kimi-home
 TOML 字段名一律用下划线（snake_case），如 `default_model`、`max_context_size`。字段名里若含 `.`，需用引号包住，例如 `[models."gpt-4.1"]`；否则 TOML 会把 `.` 解释为嵌套表分隔符。
 :::
 
-### 某一段写错时
+### 配置段校验失败时的行为
 
-某一段校验不通过时（例如 `[permission]` 下的 `rules` 写成了字符串，而不是规则列表），Kimi Code 会忽略这一段现在写的内容，照常运行。这时生效的是哪套值，取决于这一段是什么时候写错的：启动时就已经写错的，这一段用默认值；运行中把原本合法的一段改错的，继续沿用这一段上一次合法的内容，直到你改好文件。重启之后，仍然写错的段会改用默认值。同时给出一条警告，写明是哪一段、哪个键出错，例如 `Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string`。终端界面在启动时、以及运行中把文件改错时，把警告显示在对话里；桌面端和 Web 界面显示一条提示，直到你手动关掉。
+某个配置段未通过校验时，例如 `[permission]` 下的 `rules` 误写为字符串而非规则列表，Kimi Code 会忽略该配置段的当前内容并继续运行，同时输出指明配置段与字段的警告，如 `Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string`。
+
+实际生效的值取决于写错发生的时机。
+
+| 写错时机 | 生效值 |
+| --- | --- |
+| 启动时该配置段已写错 | 使用该配置段的默认值 |
+| 运行中将原本合法的配置段改错 | 沿用该配置段上一次合法的内容，直到修正；重启后若仍未修正，则改用默认值 |
+
+终端界面会在启动时及运行中改错文件时在对话中显示警告；桌面端和 Web 界面会显示一条提示，直到手动关闭。
 
 ## 完整示例
 
@@ -754,87 +763,11 @@ additional_dir = ["/absolute/path/to/shared"]
 
 ## 组织受管策略
 
-企业 IT 管理员可以通过操作系统级管理员目录统一下发配置、指令、hooks、MCP server、受管插件和允许/拒绝约束（例如通过 MDM，即向员工设备推送配置的设备管理工具部署）。Kimi Code 只读取该目录，永远不会向其中写入内容。完整字段与行为说明见[组织受管策略](./managed-policy.md)。
+企业 IT 管理员可以通过操作系统级管理员目录，使用 MDM 等工具统一向员工设备下发配置、组织指令、hooks、MCP server、受管插件和允许与拒绝约束。Kimi Code 只读取该目录，不会向其中写入内容。
 
-受管根目录的默认位置因平台而异：
+受管目录下的 `config.toml` 与 `config.d/*.toml` 以最高优先级覆盖用户配置、环境变量和运行时设置，其中 `[[hooks]]` 和 `[[permission.rules]]` 追加在用户规则之前执行；`policy.toml` 可进一步限制可用的模型、权限模式、hooks、工具、MCP server 和插件。当受管策略钉住或禁用某个模型或权限模式时，命令行参数与界面切换会被拒绝并提示 `Blocked by managed policy`。
 
-| 平台 | 默认目录 |
-| --- | --- |
-| macOS | `/Library/Application Support/Kimi/Code/` |
-| Linux | `/etc/kimi/code/` |
-| Windows | `C:\Program Files\Kimi\Code\` |
-
-该路径固定由操作系统决定，不能通过环境变量或用户配置修改，防止普通用户将查找路径重定向到空目录以绕过管控。目录不存在时，Kimi Code 的行为与之前完全一致。
-
-### 受管文件
-
-| 文件 | 作用 |
-| --- | --- |
-| `config.toml` | 最高优先级的配置值，使用与用户 `config.toml` 相同的 snake_case 字段结构 |
-| `config.d/*.toml` | 额外配置分片，按文件名排序依次合并到 `config.toml` 之后 |
-| `policy.toml` | 针对模型、权限模式、hooks、工具、MCP server 和插件的允许/拒绝约束 |
-| `AGENTS.md` | 追加到系统提示词末尾的组织级指令 |
-| `rules/*.md` | 额外指令分片，按文件名排序追加在 `AGENTS.md` 之后 |
-| `mcp.json` | 只读的 `managed` MCP 来源（`{ "mcpServers": { ... } }`），优先级高于所有其他 MCP 来源 |
-| `plugins/<dir>/` | 只读的受管插件包（`kimi.plugin.json` 或 `.kimi-plugin/plugin.json`），同名时遮蔽用户自装插件且不可被禁用或卸载 |
-
-受管 `config.toml` 与 `config.d/*.toml` 中的配置值覆盖用户 `config.toml`、环境变量覆盖项和运行时设置。其中两节采用追加而非替换用户数组：`[[hooks]]` 先于用户和插件 hooks 执行，`[[permission.rules]]` 先于所有其他权限规则评估。
-
-受管的 `AGENTS.md` 与 `rules/*.md`（合计上限 64 KB）在每次请求时追加到主 Agent 和 subagent 的系统提示词末尾；上下文压缩、生成会话标题等内部调用不追加。这些内容不会写入会话快照，因此修改后在下一轮对话以及恢复旧会话时都会生效。
-
-`mcp.json` 中的 server 作为只读的 `managed` 来源随会话启动，即使项目未受信任也会生效，用户无法禁用或覆盖。低优先级来源中的同名 server 不会启动；将某个条目设为 `{ "enabled": false }` 可在所有其他来源中禁用该名称的 server。`stdio` server 的相对 `cwd` 按受管根目录解析。
-
-### `policy.toml` 约束
-
-`policy.toml` 限制用户和低优先级来源可选用的取值。字符串列表支持精确名称或 `*` 通配符；未知小节或字段会被忽略并在启动时告警，已知字段类型或取值非法会导致启动失败。
-
-```toml
-[models]
-allowed_providers = ["kimi"]
-allowed_models = ["kimi-code/*"]
-denied_models = ["*/legacy-*"]
-
-[permission]
-allowed_modes = ["manual", "yolo"]
-allow_managed_rules_only = true
-
-[hooks]
-allow_managed_only = false
-disabled = ["Notification"]
-
-[tools]
-disabled = ["FetchURL"]
-
-[mcp]
-allow_managed_only = false
-allowed_servers = ["org-*"]
-denied_servers = ["org-legacy-*"]
-
-[plugins]
-allow_managed_only = false
-allowed_plugins = ["acme-*"]
-denied_plugins = ["acme-legacy-*"]
-```
-
-| 小节 | 字段 | 作用 |
-| --- | --- | --- |
-| `[models]` | `allowed_providers`、`allowed_models`、`denied_models` | 限制可用供应商（按供应商名称或类型匹配）和模型（按别名或模型 ID 匹配） |
-| `[permission]` | `allowed_modes`、`allow_managed_rules_only` | 限制可用权限模式；`allow_managed_rules_only = true` 时忽略非受管来源的 `allow` 规则及此前的会话审批记录 |
-| `[hooks]` | `allow_managed_only`、`disabled` | `allow_managed_only = true` 时只执行受管 hooks；`disabled` 关闭列出的 hook 事件 |
-| `[tools]` | `disabled` | 隐藏并阻止执行列出的工具（匹配规则与 `config.toml` 的 `[tools] disabled` 相同） |
-| `[mcp]` | `allow_managed_only`、`allowed_servers`、`denied_servers` | `allow_managed_only = true` 时屏蔽所有非受管 MCP 来源（受管插件的 MCP 仍生效）；`allowed_servers` 和 `denied_servers` 对所有来源的 server 名称生效 |
-| `[plugins]` | `allow_managed_only`、`allowed_plugins`、`denied_plugins` | `allow_managed_only = true` 时仅加载受管插件并阻止内置能力自动安装；`allowed_plugins` 和 `denied_plugins` 对所有来源的插件 ID 生效 |
-
-### 信任校验与会话恢复
-
-为防止本机普通用户篡改策略，所有受管目录和文件都必须归管理员所有，且普通用户不可写：
-
-- **macOS 和 Linux**：属主为 `root`（`uid 0`），不能是符号链接，且不能有 group/other 写权限（例如目录权限为 `755`、文件权限为 `644`）。
-- **Windows**：属主为 `SYSTEM` 或 `Administrators`，不能是符号链接或重解析点（reparse point），且不能向非管理员账户授予写入、修改或删除权限。
-
-未通过校验的文件或子目录会被跳过，并输出包含具体路径的告警。如果可信文件读取失败，或未通过 TOML、JSON、schema 校验（或指令合计超过 64 KB），启动会直接失败并指出具体文件。
-
-当受管 `config.toml` 设置了 `default_model` 或 `default_permission_mode`，或 `policy.toml` 对其作出限制时，用户无法通过 `-m`、`--yolo`、`--auto`、`/model` 或 subagent 设置切换到被禁用的模型或权限模式，相关操作会被拒绝并提示 `Blocked by managed policy`。恢复（resume）或分叉（fork）旧会话时，会按当前策略重新校验快照中的模型、权限模式、工具和规则：越界值会回落到受管默认值（未钉住权限模式时回落为 `manual`）并发出告警；若没有任何合法模型可用，则拒绝恢复会话。
+受管目录位置、全部受管文件、字段清单、信任校验与失败语义见 [组织受管策略](./managed-policy.md)。
 
 ## 下一步
 

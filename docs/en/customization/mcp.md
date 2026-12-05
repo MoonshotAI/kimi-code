@@ -19,7 +19,7 @@ Configuration has two levels, and a project-level entry overrides a user-level e
 - **User level**: `~/.kimi-code/mcp.json`, shared across projects, or `$KIMI_CODE_HOME/mcp.json` when `KIMI_CODE_HOME` is set.
 - **Project level**: `.kimi-code/mcp.json` at the repository root, effective only for that repository. Starting in a subdirectory still reads the repository-root file, and each worktree reads its own.
 
-Run `/mcp-config` in the TUI to add, edit, or remove servers interactively, and `/mcp` to check connection status. Merging and lifecycle rules:
+Run `/mcp-config` in the TUI to add, edit, or remove servers interactively, and `/mcp` to check connection status. Server merging and lifecycle follow these rules.
 
 - **Partial overrides**: A project-level entry without connection fields such as `command`, `url`, or `transport` may set only `enabled`, `deferred`, `enabledTools`, or `disabledTools` to reuse a same-named user-level server's connection settings and adjust it per project; for example, `{ "enabled": false }` disables that server for the current project. Adding credential fields such as `env` or `headers` to a partial entry is also rejected as invalid configuration.
 - **Connection sharing**: Disabled servers and lower-priority servers shadowed by a same-named higher-priority entry never start a process or connect. Sessions in the same project share underlying MCP connections, and a shared connection closes only after the last session using it exits.
@@ -88,7 +88,7 @@ Because a project-level `mcp.json` can run local commands, Kimi Code enables it 
 
 ## Connection, timeouts, and reconnection
 
-Slow startups and temporary drops do not block conversation: initial discovery has a wait cap, and dropped connections retry automatically. Adjust runtime settings in `config.toml` or environment variables:
+Initial discovery has a wait cap and dropped connections retry automatically, so slow startups and temporary drops do not block conversation. Adjust runtime settings in `config.toml` or environment variables.
 
 | Behavior | `[mcp]` field / environment variable | Default |
 | --- | --- | --- |
@@ -159,7 +159,7 @@ To save context, every MCP server's tools load on demand by default: the model s
 
 ### Changing how tools load
 
-To keep tools in the top-level list, disable deferred loading per server or globally:
+To keep tools in the top-level list, disable deferred loading for a single server or globally.
 
 - **Single server**: Set `"deferred": false` in `mcp.json`.
 - **Global default**: Set `default_deferred = false` under `[mcp]` in `config.toml` — see [Configuration files](../configuration/config-files.md#mcp).

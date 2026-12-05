@@ -1,6 +1,6 @@
 # Organization-Managed Policy
 
-Organization-managed policy lets IT administrators enforce configuration, system prompt instructions, lifecycle hooks, MCP servers, managed plugins, and allow/deny constraints on employee machines through an OS-level administrator directory. A common setup deploys these files with MDM (mobile device management, a tool that pushes files and configuration to enrolled devices). Kimi Code only reads from this directory and never writes to it.
+Organization-managed policy lets IT administrators enforce configuration, system prompt instructions, lifecycle hooks, MCP servers, managed plugins, and allow/deny constraints on employee machines through an OS-level administrator directory. Administrators typically deploy these files to enrolled devices with a mobile device management tool. Kimi Code only reads from this directory and never writes to it.
 
 This page lists every managed file, configurable field, matching rule, trust check, and runtime enforcement behavior supported in the current version.
 
@@ -33,20 +33,20 @@ All seven kinds of files and subdirectories under the managed root are optional:
 └── plugins/<dir>/        # Managed plugin packages (kimi.plugin.json or .kimi-plugin/plugin.json)
 ```
 
-Loading follows these rules:
+The managed directory is loaded according to the following rules.
 
 - **Non-recursive scan**: `config.d/` reads only direct `.toml` children and `rules/` reads only direct `.md` children; files in nested subdirectories are ignored.
-- **Lexicographic merge**: file names are sorted lexicographically (`A`–`Z`, `a`–`z`, digits). Use numeric prefixes such as `10-*.toml` and `20-*.toml` to control override order.
-- **Encoding**: all text files are read as UTF-8, and a leading UTF-8 BOM (byte order mark) is stripped automatically.
+- **Lexicographic merge**: file names are sorted in letter and digit order. Use numeric prefixes such as `10-*.toml` and `20-*.toml` to control override order.
+- **Encoding**: all text files are read as UTF-8, and a leading UTF-8 BOM is stripped automatically.
 - **Read-only**: Kimi Code never creates, modifies, or deletes files in the managed directory, and a missing individual file is not an error.
 
-## Configuration values: `config.toml` and `config.d/*.toml`
+## Configuration values
 
 The configuration value layer uses the same snake_case field structure as [`config.toml`](./config-files.md) and overrides effective configuration at the highest priority.
 
 ### Priority and merge rules
 
-Effective priority from lowest to highest:
+Effective priority from lowest to highest is as follows.
 
 ```text
 Built-in defaults → user config.toml → section env bindings → environment variable overlay → in-memory runtime settings → managed config.toml → config.d/*.toml (in file-name order)
@@ -141,7 +141,7 @@ Managed permission rules are declared in `config.toml` or `config.d/*.toml` and 
 
 Managed rules are evaluated in **`deny` → `ask` → `allow`** order: any matching `deny` blocks the action immediately (`Blocked by managed policy: <reason>`) and cannot be overridden by a later `allow`. `[permission] dangerous_command_guard` still participates as a regular configuration value.
 
-## Constraint layer: `policy.toml`
+## Constraint layer
 
 `policy.toml` restricts the values that users and lower-priority sources may select, complementing the configuration value layer. Unknown sections and unknown keys are ignored with a startup warning that names the file and key path (so newer policies can be rolled out ahead of older clients while still surfacing typos). Invalid types, enum values, or empty strings in string lists on **known** keys block startup (fail-closed).
 
@@ -210,7 +210,7 @@ Restricts plugin sources and plugin IDs (normalized to lowercase before glob mat
 
 When `[hooks] allow_managed_only = true` or `[mcp] allow_managed_only = true`, hooks and MCP servers declared by managed plugins belong to the organization-managed channel and **remain active**; hooks and MCP servers from user-installed plugins are suppressed.
 
-## Organization instructions: `AGENTS.md` and `rules/*.md`
+## Organization instructions
 
 Organization instructions deliver company security red lines, coding standards, and compliance requirements to the model. All trusted `AGENTS.md` and `rules/*.md` files are concatenated in order into one block:
 
@@ -230,7 +230,7 @@ Organization instructions deliver company security red lines, coding standards, 
 - **Dynamic request-time injection**: appended to the end of the system prompt for conversation turns of the main agent and every built-in or custom subagent, as well as internal calls that reuse the agent profile such as context compaction and prompt prediction. Compaction shares the same system-prompt prefix as normal turns, preserving the model prompt cache.
 - **Never snapshotted, never truncates user prompts**: managed instructions are not written to the session snapshot (`wire.jsonl`); resuming an older session appends the current instructions on outbound requests. Injection never truncates or rewrites user-authored custom agent or `SYSTEM.md` content by heading. Managed `AGENTS.md` is not treated as a project `AGENTS.md` and does not trigger project instruction reload reminders.
 
-## Managed MCP source: `mcp.json`
+## Managed MCP source
 
 `mcp.json` under the managed root registers as a dedicated `managed` MCP source in every session, joins the session startup baseline, and takes effect even when the current project is untrusted.
 
@@ -302,7 +302,7 @@ Setting an entry to `{ "enabled": false }` in managed `mcp.json` **globally veto
 }
 ```
 
-## Managed plugins: `plugins/`
+## Managed plugins
 
 Administrators can place standard [plugin packages](../customization/plugins.md) directly under `<osManagedRoot>/plugins/<dir>/`, where each direct subdirectory is a plugin root containing a `kimi.plugin.json` or `.kimi-plugin/plugin.json` manifest. Kimi Code loads these plugins read-only in place: it never copies them into `~/.kimi-code` and never writes them to the user's `plugins/installed.json`.
 
