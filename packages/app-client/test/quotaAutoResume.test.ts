@@ -1124,6 +1124,7 @@ async function bootClient(opts: {
   storage?: Map<string, string>;
   initialUserId?: string;
   initialRemoteUserId?: string;
+  initialGroupLimit?: number;
 }) {
   const storage = stubStorage({}, opts.storage);
   let labEnabled = opts.enabled;
@@ -1400,9 +1401,10 @@ async function bootClient(opts: {
     listSessionGroups: vi.fn(async () => ({
       groups: workspaces.map((w) => {
         const groupSessions = sessions.filter((s) => (s.workspaceId ?? 'ws1') === w.id);
+        const visible = opts.initialGroupLimit === undefined ? groupSessions : groupSessions.slice(0, opts.initialGroupLimit);
         return {
           workspaceId: w.id,
-          sessions: groupSessions.map((s) => ({ ...s, lastPrompt: 'hi' })),
+          sessions: visible.map((s) => ({ ...s, lastPrompt: 'hi' })),
           total: groupSessions.length,
         };
       }),
@@ -2318,6 +2320,81 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(h.submitPrompt.mock.calls[0]![0]).toBe('s1');
   });
 
+  it('hydrates a restored SSH reservation whose session fell outside the initial group page', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const first = await bootClient({
+      enabled: true,
+      sshBackground: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    await flushAsync();
+    await first.client.selectSession('s3');
+    await vi.waitFor(() => expect(first.client.sessionLoading.value).toBe(false));
+    first.startLiveTurn('s3', 't0');
+    first.failLiveTurn('s3', 't0');
+    await flushAsync();
+    expect(first.storage.get(STORAGE_KEYS.quotaAutoResumePending)).toBeDefined();
+
+    vi.clearAllTimers();
+    vi.setSystemTime(BASE_MS);
+    const reloaded = await bootClient({
+      enabled: true,
+      sshBackground: true,
+      initialGroupLimit: 1,
+      usage: quotaOk({ limit5h: { usedRatio: 0.1 } }),
+      storage: first.storage,
+    });
+    await flushAsync();
+    expect(reloaded.sessionsStore.sessions.some((s) => s.id === 's3')).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+
+    expect(reloaded.api.getSession).toHaveBeenCalledWith('s3', expect.objectContaining({ background: true }));
+    expect(reloaded.sessionsStore.sessions.some((s) => s.id === 's3' && s.hostId === 'ssh-remote')).toBe(true);
+    expect(reloaded.remoteApi.getSessionProfile).toHaveBeenCalledWith('s3', expect.objectContaining({ background: true }));
+    expect(reloaded.remoteGetUserInfo).toHaveBeenCalled();
+    expect(reloaded.getUsage).not.toHaveBeenCalled();
+    expect(reloaded.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(reloaded.submitPrompt.mock.calls[0]![0]).toBe('s3');
+  });
+
+  it('releases a restored reservation without firing when the unloaded session no longer exists', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const first = await bootClient({
+      enabled: true,
+      sessionCount: 6,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    await flushAsync();
+    await first.client.selectSession('s6');
+    await vi.waitFor(() => expect(first.client.sessionLoading.value).toBe(false));
+    first.startLiveTurn('s6', 't0');
+    first.failLiveTurn('s6', 't0');
+    await flushAsync();
+    expect(first.storage.get(STORAGE_KEYS.quotaAutoResumePending)).toBeDefined();
+
+    vi.clearAllTimers();
+    vi.setSystemTime(BASE_MS);
+    const reloaded = await bootClient({
+      enabled: true,
+      sessionCount: 6,
+      initialGroupLimit: 5,
+      usage: quotaOk({ limit5h: { usedRatio: 0.1 } }),
+      storage: first.storage,
+    });
+    vi.mocked(reloaded.api.getSession!).mockImplementation(async (id: string) => {
+      if (id === 's6') throw new DaemonApiError({ code: 40401, msg: 'session not found', requestId: 'req-404' });
+      return wireSessionOf(reloaded.sessions.find((s) => s.id === id) ?? reloaded.sessions[0]!);
+    });
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+
+    expect(reloaded.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
   it('cancels a pending SSH auto-resume when the remote host signs out or switches accounts', async () => {
     const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
     const switched = await bootClient({
@@ -3037,6 +3114,31 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     await flushAsync();
     expect(h.api.undoSession).toHaveBeenCalledWith('s1', 't-undo-race');
     expect(h.submitPrompt).not.toHaveBeenCalled();
+  });
+
+  it('disarms a pending auto-resume when compaction finishes before the quota reset', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    await flushAsync();
+    h.startLiveTurn('s1', 't-compact-done', 'msg_compactdone000000000000001');
+    h.failLiveTurn('s1', 't-compact-done');
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).not.toBeNull();
+
+    expect(h.client.compact('shorter')).toBe('sent');
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await flushAsync();
+    expect(h.api.compactSession).toHaveBeenCalledWith('s1', 'shorter');
+    expect(h.promptStore.isCompactStarting('s1')).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
   });
 
   it('waits for in-flight permission profile writes to settle before auto-resuming', async () => {

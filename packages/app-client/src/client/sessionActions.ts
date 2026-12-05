@@ -27,6 +27,7 @@ export interface SessionActionsDeps {
   isCompactionRunning: (sessionId: string) => boolean;
   flushQueue: (sessionId: string) => void;
   onUndoInitiated?: (sessionId: string) => void;
+  onCompactInitiated?: (sessionId: string) => void;
 }
 
 export function createSessionActions(deps: SessionActionsDeps) {
@@ -120,10 +121,12 @@ export function createSessionActions(deps: SessionActionsDeps) {
     if (backlog !== 'clear') {
       const store = promptStore();
       if (store.hasQueuedCompact(sid)) return 'duplicate';
+      deps.onCompactInitiated?.(sid);
       store.enqueueCompactForSession(sid, instruction);
       if (backlog === 'lined-up') deps.flushQueue(sid);
       return 'queued';
     }
+    deps.onCompactInitiated?.(sid);
     const store = promptStore();
     store.beginCompactStart(sid);
     void retryWhileOccupied(sid, () => getClientApi().compactSession(sid, instruction)).then(

@@ -823,8 +823,25 @@ async function isManagedKimiSessionOnOwningHost(
   sessionId: string,
   opts: { refresh?: boolean } = {},
 ): Promise<boolean> {
-  const session = rawState.sessions.find((s) => s.id === sessionId);
-  if (session === undefined || session.archived) return false;
+  let session = rawState.sessions.find((s) => s.id === sessionId);
+  if (session === undefined) {
+    let fetched: AppSession;
+    try {
+      fetched = await getClientApi().getSession(sessionId, { background: true });
+    } catch (err) {
+      if (isDaemonApiError(err) && err.code === SESSION_NOT_FOUND_CODE) return false;
+      throw err;
+    }
+    if (sessionListStore().hasDeletedTombstone(sessionId)) return false;
+    if (!fetched.archived && sessionListStore().hasArchiveTombstone(sessionId)) return false;
+    session = rawState.sessions.find((s) => s.id === sessionId);
+    if (session === undefined) {
+      session = fetched;
+      sessionListStore().notePoolInsert(sessionId);
+      upsertSessionSorted(fetched);
+    }
+  }
+  if (session.archived) return false;
   const hostId = chatHostId(sessionId);
   const store = modelsStore();
   if (hostId !== undefined && !store.hasHostCatalog(hostId)) {
@@ -3985,6 +4002,7 @@ const sessionActions = createSessionActions({
     promptStore().isCompactFlushHeld(sessionId) || isMainCompactingOrStarting(sessionId),
   flushQueue: promptPipeline.flushQueueHead,
   onUndoInitiated: (sessionId) => quotaAutoResumeController.cancelSession(sessionId),
+  onCompactInitiated: (sessionId) => quotaAutoResumeController.cancelSession(sessionId),
 });
 
 const workspaceBoot = createWorkspaceBoot(rawState, {

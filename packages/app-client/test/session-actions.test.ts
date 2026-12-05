@@ -140,6 +140,34 @@ describe('sessionActions compact', () => {
     );
   });
 
+  it('emits onCompactInitiated synchronously before sending or queueing compaction', async () => {
+    const events: string[] = [];
+    apiMock.compactSession.mockImplementationOnce(async () => {
+      events.push('compact');
+      return {};
+    });
+    const actions = createSessionActions({
+      ...deps,
+      onCompactInitiated: (sid: string) => {
+        events.push(`initiated:${sid}`);
+      },
+    });
+
+    expect(actions.compact('shorter')).toBe('sent');
+    expect(events).toEqual(['initiated:s1', 'compact']);
+
+    events.length = 0;
+    deps.promptBacklog.mockReturnValue('busy');
+    expect(actions.compact('later')).toBe('queued');
+    expect(events).toEqual(['initiated:s1']);
+
+    events.length = 0;
+    expect(actions.compact('again')).toBe('duplicate');
+    deps.isCompactionRunning.mockReturnValue(true);
+    expect(actions.compact('running')).toBe('compacting');
+    expect(events).toEqual([]);
+  });
+
   it('retries compact in place with the original instruction after the occupied dialog is confirmed', async () => {
     apiMock.compactSession.mockRejectedValueOnce(occupiedError());
 
