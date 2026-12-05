@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
-import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { Jimp } from 'jimp';
 
 import type { ToolCall } from '#human/message';
@@ -1770,7 +1770,7 @@ describe('truncation pipeline', () => {
   });
 
   afterEach(async () => {
-    await rm(homeDir, { recursive: true, force: true });
+    await removeDirectory(homeDir);
   });
 
   function stubGlobStdout(stdout: string): void {
@@ -1887,7 +1887,7 @@ describe('truncation pipeline', () => {
       expect(globPages).toBe(2);
       expect(recovered).toEqual(names.map((name) => `${slashPathOf(root)}/${name}`));
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeDirectory(root);
     }
   });
 
