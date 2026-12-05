@@ -658,7 +658,7 @@ export class WorktreeInventory {
       }
     }
     const pending = this.knownFlights.get(key);
-    if (force && pending !== undefined) {
+    if (force && pending !== undefined && (await this.flightMatchesRegistry(pending, filter))) {
       await pending.value.catch(() => undefined);
     }
     const inFlight = this.knownFlights.get(key);
@@ -753,18 +753,28 @@ export class WorktreeInventory {
     return scan.scannedWorkspaceIds.has(workspaceId) || !scan.registeredWorkspaceIds.has(workspaceId);
   }
 
-  private async reusableFlightSnapshot(
+  private async flightMatchesRegistry(
     inFlight: KnownFlight,
     filter?: WorktreeVisibilityFilter,
-  ): Promise<KnownSnapshot | undefined> {
+  ): Promise<boolean> {
     const registryEpoch = this.registryEpoch;
     const [currentRoots, flightRoots] = await Promise.all([
       this.projectRoots(filter),
       inFlight.roots.catch(() => undefined),
     ]);
-    if (flightRoots === undefined || projectRegistryStamp(currentRoots) !== projectRegistryStamp(flightRoots)) {
-      return undefined;
-    }
+    return (
+      this.registryEpoch === registryEpoch &&
+      flightRoots !== undefined &&
+      projectRegistryStamp(currentRoots) === projectRegistryStamp(flightRoots)
+    );
+  }
+
+  private async reusableFlightSnapshot(
+    inFlight: KnownFlight,
+    filter?: WorktreeVisibilityFilter,
+  ): Promise<KnownSnapshot | undefined> {
+    if (!(await this.flightMatchesRegistry(inFlight, filter))) return undefined;
+    const registryEpoch = this.registryEpoch;
     const snapshot = await inFlight.snapshot.catch(() => undefined);
     if (snapshot === undefined || snapshot.incomplete) return undefined;
     if (this.registryEpoch !== registryEpoch) return undefined;
@@ -774,6 +784,9 @@ export class WorktreeInventory {
   }
 
   private async cachedRepoWorktreesChanged(ref: RepoRef, cached: CachedRepo): Promise<boolean> {
+    if (this.repoListings.get(ref.key) !== cached) return true;
+    if (await this.worktreeMarkersChanged(cached)) return true;
+    if (this.repoListings.get(ref.key) !== cached) return true;
     return (await this.worktreeRegistryStamp(ref.controlDir)) !== cached.worktreesStamp;
   }
 
