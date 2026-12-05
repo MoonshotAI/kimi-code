@@ -1,3 +1,4 @@
+import type { MediaMetadata } from '#/llm/media-metadata';
 import type { TokenUsage } from '#/llm/usage';
 
 export type FinishReason =
@@ -55,18 +56,21 @@ export interface ImageURLPart {
   type: 'image_url';
   imageUrl: { url: string; id?: string; name?: string };
   omitted?: MediaPlaceholderReason;
+  media?: MediaMetadata;
 }
 
 export interface AudioURLPart {
   type: 'audio_url';
   audioUrl: { url: string; id?: string };
   omitted?: MediaPlaceholderReason;
+  media?: MediaMetadata;
 }
 
 export interface VideoURLPart {
   type: 'video_url';
   videoUrl: { url: string; id?: string; name?: string };
   omitted?: MediaPlaceholderReason;
+  media?: MediaMetadata;
 }
 
 export type MediaPart = ImageURLPart | AudioURLPart | VideoURLPart;
