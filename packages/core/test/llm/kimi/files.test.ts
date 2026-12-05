@@ -3,6 +3,31 @@ import { describe, expect, it } from 'bun:test';
 import { kimiFiles } from '#/llm/builtin/provider/kimi/files';
 import { MediaUploadFailedError } from '@moonshot-ai/core/llm/request';
 
+function statusFetch(seen: string[]): typeof fetch {
+  return (async (input: string | URL | Request, init?: RequestInit) => {
+    const request = new Request(input as unknown as Request, init);
+    if (request.url === 'data:,') return new Response();
+    const { pathname } = new URL(request.url);
+    seen.push(`${request.method} ${pathname}`);
+    const id = pathname.slice('/v1/files/'.length);
+    if (id === 'bad-status') return Response.json({ id, status: 'error' });
+    if (id === 'bad-extract') return Response.json({ id, status: 'ready', extract_status: 'error' });
+    if (id === 'missing') {
+      return Response.json(
+        { error: { message: `File '${id}' was not found.`, type: 'resource_not_found_error' } },
+        { status: 404 },
+      );
+    }
+    if (id === 'unauthorized') {
+      return Response.json(
+        { error: { message: 'Unauthorized', type: 'invalid_authentication_error' } },
+        { status: 401 },
+      );
+    }
+    return Response.json({ id, status: 'ready' });
+  }) as unknown as typeof fetch;
+}
+
 describe('Kimi file uploads', () => {
   it('rejects failed or incomplete extraction and returns ready file references', async () => {
     const failures = [
@@ -92,16 +117,7 @@ describe('Kimi file uploads', () => {
 
   it('queries file status through the upload endpoint and credentials', async () => {
     const seen: string[] = [];
-    const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      const request = new Request(input as unknown as Request, init);
-      if (request.url === 'data:,') return new Response();
-      const { pathname } = new URL(request.url);
-      seen.push(`${request.method} ${pathname}`);
-      const id = pathname.slice('/v1/files/'.length);
-      if (id === 'bad-status') return Response.json({ id, status: 'error' });
-      if (id === 'bad-extract') return Response.json({ id, status: 'ready', extract_status: 'error' });
-      return Response.json({ id, status: 'ready' });
-    }) as unknown as typeof fetch;
+    const mockFetch = statusFetch(seen);
     const hasFailed = kimiFiles.hasFailed;
     if (hasFailed === undefined) throw new Error('kimiFiles.hasFailed is not implemented');
     const ctx = {
@@ -111,10 +127,15 @@ describe('Kimi file uploads', () => {
 
     await expect(hasFailed('bad-status', ctx)).resolves.toBe(true);
     await expect(hasFailed('bad-extract', ctx)).resolves.toBe(true);
+    expect(await hasFailed('missing', ctx)).toBe(true);
+    const unauthorized = await hasFailed('unauthorized', ctx).catch((error: unknown) => error);
+    expect(unauthorized).toMatchObject({ status: 401 });
     await expect(hasFailed('ok', ctx)).resolves.toBe(false);
     expect(seen).toEqual([
       'GET /v1/files/bad-status',
       'GET /v1/files/bad-extract',
+      'GET /v1/files/missing',
+      'GET /v1/files/unauthorized',
       'GET /v1/files/ok',
     ]);
   });

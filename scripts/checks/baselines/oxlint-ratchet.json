@@ -2810,7 +2810,7 @@
     "packages/core/test/llm/bedrock.test.ts": 2,
     "packages/core/test/llm/harness.ts": 9,
     "packages/core/test/llm/invalid-tool-arguments-log.test.ts": 1,
-    "packages/core/test/llm/kimi/files.test.ts": 6,
+    "packages/core/test/llm/kimi/files.test.ts": 3,
     "packages/core/test/llm/lifecycle/outcome.test.ts": 2,
     "packages/core/test/llm/lifecycle/retry.test.ts": 9,
     "packages/core/test/llm/request-config.test.ts": 3,
