@@ -1,4 +1,5 @@
 import { IconSend, IconPlayerStop, IconChevronDown, IconPlus } from '@tabler/icons-react';
+import * as React from 'react';
 import { Fragment, useRef, useMemo, useState, useEffect } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -83,9 +84,11 @@ export function InputArea({ onAuthAction }: InputAreaProps) {
     models,
     extensionConfig,
     getCurrentThinkingMode,
+    switchingWorkspaceKey,
   } = useSettingsStore();
 
   const isProcessing = hasProcessingMedia();
+  const isSwitchingWorkspace = switchingWorkspaceKey !== null;
   const thinkingMode = getCurrentThinkingMode();
   // A switch from a non-empty conversation resends the accumulated context,
   // losing the prompt cache — surface the cost note in the switcher dropdowns.
@@ -219,7 +222,7 @@ export function InputArea({ onAuthAction }: InputAreaProps) {
   }
 
   function handleSend() {
-    if (isProcessing || (!text.trim() && draftMedia.length === 0)) {
+    if (isProcessing || isSwitchingWorkspace || (!text.trim() && draftMedia.length === 0)) {
       return;
     }
 
@@ -229,6 +232,9 @@ export function InputArea({ onAuthAction }: InputAreaProps) {
   }
 
   function handleSlashCommand(name: string) {
+    if (isSwitchingWorkspace) {
+      return;
+    }
     sendMessage(`/${name}`);
     clearInput();
   }
@@ -372,7 +378,7 @@ export function InputArea({ onAuthAction }: InputAreaProps) {
   }
 
   const hasModels = availableModels.length > 0;
-  const canSend = (text.trim() || draftMedia.length > 0) && !isProcessing;
+  const canSend = (text.trim() || draftMedia.length > 0) && !isProcessing && !isSwitchingWorkspace;
 
   return (
     <div className="p-2 pt-0! flex flex-col min-h-0">
@@ -465,7 +471,7 @@ export function InputArea({ onAuthAction }: InputAreaProps) {
                         variant="ghost"
                         size="xs"
                         className="gap-0.5 text-accent-foreground border-0! h-6 px-1.5 min-w-0 max-w-[calc(100%-4rem)]"
-                        disabled={isStreaming || !hasModels}
+                        disabled={isStreaming || isSwitchingWorkspace || !hasModels}
                       >
                         {/* Name stays readable longest: the dimmed provider
                             suffix carries a higher shrink factor so space
@@ -529,7 +535,7 @@ export function InputArea({ onAuthAction }: InputAreaProps) {
                 effort={thinkingEffort}
                 efforts={currentModelConfig?.support_efforts}
                 alwaysOn={currentModelConfig?.capabilities.includes('always_thinking')}
-                disabled={isStreaming}
+                disabled={isStreaming || isSwitchingWorkspace}
                 cacheNote={hasConversationHistory ? SWITCH_CACHE_NOTE : undefined}
                 onToggle={toggleThinking}
                 onSelectEffort={selectThinkingEffort}

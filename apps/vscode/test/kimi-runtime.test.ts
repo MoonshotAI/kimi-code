@@ -288,6 +288,7 @@ describe('Kimi runtime (owns shared SDK sessions for Webviews)', () => {
         track,
         withContext: withTelemetryContext,
         setContext: setTelemetryContext,
+        flush: expect.any(Function),
       },
     });
     expect(runtime.harness).toBe(sdkFactories.harness as unknown as KimiHarness);

@@ -11,13 +11,16 @@ import type {
   UpdateMCPServerRequest,
 } from 'shared/legacy-sdk';
 import type {
+  AccountProfileResponse,
   FileChange,
   RecoveryCopy,
   SessionConfig,
   ExtensionConfig,
   WorkspaceStatus,
   LoginStatus,
+  SwitchWorkspaceResponse,
   UIStreamEvent,
+  WorkspaceTarget,
 } from 'shared/types';
 
 interface PendingRequest {
@@ -147,6 +150,17 @@ export class Bridge {
 
   logout() {
     return this.call<LoginResult>(Methods.Logout);
+  }
+
+  getAccountProfile() {
+    return this.call<AccountProfileResponse>(Methods.GetAccountProfile);
+  }
+
+  switchWorkspace(target: WorkspaceTarget, fromType?: "personal" | "enterprise") {
+    return this.call<SwitchWorkspaceResponse>(Methods.SwitchWorkspace, {
+      target,
+      ...(fromType === undefined ? {} : { fromType }),
+    });
   }
 
   saveConfig(sessionConfig: SessionConfig) {

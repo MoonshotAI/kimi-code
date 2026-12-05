@@ -1,11 +1,13 @@
 // node/vscode_extension/webview-ui/src/App.tsx
 import { useQueryClient } from '@tanstack/react-query';
+import * as React from 'react';
 import { useEffect, useState, useCallback } from 'react';
 import { isPreflightError } from 'shared/errors';
 import type { UIStreamEvent, StreamError, ExtensionConfig } from 'shared/types';
 
 import { ChatArea } from './components/ChatArea';
 import { ConfigErrorScreen } from './components/ConfigErrorScreen';
+import { BusinessMembershipRevokedDialog } from './components/BusinessMembershipRevokedDialog';
 import { Header } from './components/Header';
 import { InputArea } from './components/inputarea/InputArea';
 import { LoginScreen } from './components/LoginScreen';
@@ -127,6 +129,7 @@ export default function App() {
       <div className="flex flex-col h-screen text-foreground overflow-hidden">
         <Header />
         <LoginScreen onLoginSuccess={handleLoginSuccess} onSkip={handleSkip} />
+        <BusinessMembershipRevokedDialog onConfirm={handleShowLogin} />
         <Toaster position="top-center" />
       </div>
     );
@@ -143,6 +146,7 @@ export default function App() {
           onRefresh={refresh}
           onBackToLogin={resolution.canGoToLogin ? handleShowLogin : undefined}
         />
+        <BusinessMembershipRevokedDialog onConfirm={handleShowLogin} />
         <Toaster position="top-center" />
       </div>
     );
@@ -153,6 +157,7 @@ export default function App() {
     <div className="flex flex-col h-screen text-foreground overflow-hidden">
       <Header />
       <MainContent onAuthAction={handleAuthAction} />
+      <BusinessMembershipRevokedDialog onConfirm={handleShowLogin} />
       <Toaster position="top-center" />
     </div>
   );

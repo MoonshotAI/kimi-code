@@ -7,9 +7,14 @@ import {
   type SessionSummary,
 } from '@moonshot-ai/kimi-code-sdk';
 
-import { Events } from '../../shared/bridge';
-import { getUserMessage } from '../../shared/errors';
 import type { ContentPart as LegacyContentPart, ApprovalResponse } from '../../shared/legacy-sdk';
+import { Events } from '../../shared/bridge';
+import {
+  describeCaughtRuntimeError,
+  formatBusinessMembershipRevokedMessage,
+  getUserMessage,
+  isBusinessMembershipRevoked,
+} from '../../shared/errors';
 import type { ErrorPhase, UIStreamEvent } from '../../shared/types';
 import {
   adaptSdkEvent,
@@ -36,6 +41,8 @@ export interface SessionRuntimeOptions {
     webviewIds: readonly string[],
   ) => void;
   readonly log: (message: string, error?: unknown) => void;
+  readonly onBusinessMembershipRevoked?: (session: Session) => void;
+  readonly getBusinessWorkspaceName?: () => string | undefined;
 }
 
 interface ActivePrompt {
@@ -71,8 +78,10 @@ export class SessionRuntime {
   readonly session: Session;
 
   private readonly broadcast: RuntimeBroadcast;
-  private readonly captureBaseline: SessionRuntimeOptions['captureBaseline'];
-  private readonly log: SessionRuntimeOptions['log'];
+  private readonly captureBaseline: SessionRuntimeOptions["captureBaseline"];
+  private readonly log: SessionRuntimeOptions["log"];
+  private readonly onBusinessMembershipRevoked: SessionRuntimeOptions["onBusinessMembershipRevoked"];
+  private readonly getBusinessWorkspaceName: SessionRuntimeOptions["getBusinessWorkspaceName"];
   private readonly webviewIds = new Set<string>();
   private readonly reverseRpc: ReverseRpcController;
   private readonly unsubscribe: () => void;
@@ -84,6 +93,7 @@ export class SessionRuntime {
   private readonly cancelledHostActions = new Set<number>();
   private pendingHostCompaction: PendingHostCompaction | undefined;
   private readonly activeWorkSettledWaiters = new Set<() => void>();
+  private readonly idleWaiters = new Set<() => void>();
   private exclusiveActionActive = false;
   private readonly terminalKeys = new Set<string>();
   private suppressedError: SuppressedError | undefined;
@@ -104,6 +114,8 @@ export class SessionRuntime {
     this.broadcast = options.broadcast;
     this.captureBaseline = options.captureBaseline;
     this.log = options.log;
+    this.onBusinessMembershipRevoked = options.onBusinessMembershipRevoked;
+    this.getBusinessWorkspaceName = options.getBusinessWorkspaceName;
     this.legacyApproval = options.legacyApproval;
     this.reverseRpc = new ReverseRpcController((event) => this.emitStreamEvent(event));
 
@@ -130,6 +142,13 @@ export class SessionRuntime {
 
   get isBusy(): boolean {
     return this.hasActiveWork || this.exclusiveActionActive;
+  }
+
+  whenIdle(): Promise<void> {
+    if (!this.isBusy) return Promise.resolve();
+    return new Promise((resolve) => {
+      this.idleWaiters.add(resolve);
+    });
   }
 
   get legacyApprovalFlags(): LegacyApprovalFlags {
@@ -384,6 +403,7 @@ export class SessionRuntime {
       return await action();
     } finally {
       this.exclusiveActionActive = false;
+      this.notifyActiveWorkSettled();
     }
   }
 
@@ -478,8 +498,15 @@ export class SessionRuntime {
       );
     }
 
-    if (event.type === 'error' && this.consumeSuppressedError(event.code, event.message)) {
-      return;
+    let revokedMessage: string | undefined;
+    if (event.type === 'error') {
+      const providerCode = event.details?.['providerErrorCode'];
+      if (isBusinessMembershipRevoked(providerCode, event.message)) {
+        revokedMessage = this.notifyBusinessMembershipRevoked();
+      }
+      if (this.consumeSuppressedError(event.code, event.message)) {
+        return;
+      }
     }
 
     const pendingInput = this.activePrompt?.input;
@@ -501,20 +528,16 @@ export class SessionRuntime {
         // closed Webview display.
         return;
       }
-      // Errors the core reports while the active turn keeps running (they are
-      // not followed by a terminal turn.ended) must not look turn-ending to the
-      // Webview — otherwise the UI unlocks mid-turn and the next send collides
-      // with the still-active prompt.
-      const wireEvent =
-        adapted.event.type === 'error' && this.activePrompt?.started === true
-          ? { ...adapted.event, terminal: false as const }
+      const adaptedEvent =
+        adapted.event.type === 'error' && revokedMessage !== undefined
+          ? { ...adapted.event, message: revokedMessage }
           : adapted.event;
+      const wireEvent =
+        adaptedEvent.type === "error" && this.activePrompt?.started === true
+          ? { ...adaptedEvent, terminal: false as const }
+          : adaptedEvent;
       this.emitStreamEvent(wireEvent);
-      if (
-        adapted.event.type === 'error' &&
-        this.activePrompt !== undefined &&
-        !this.activePrompt.started
-      ) {
+      if (adaptedEvent.type === 'error' && this.activePrompt !== undefined && !this.activePrompt.started) {
         this.settlePrompt({ status: 'failed' });
       }
     }
@@ -564,19 +587,25 @@ export class SessionRuntime {
       return;
     }
 
-    const code = terminal.error?.code ?? `turn.${terminal.reason}`;
-    this.reverseRpc.cancelAll('Turn ended');
-    const detail = terminal.error?.message ?? `Turn ended with reason: ${terminal.reason}`;
-    const message = getUserMessage(code, detail);
-    this.log('Session turn failed', new Error(`${code}: ${detail}`));
-    this.emitStreamEvent({
-      type: 'error',
-      code,
-      message,
-      detail,
-      phase: 'runtime',
+    const outcome = {
+      type: 'error' as const,
+      code: terminal.error?.code ?? `turn.${terminal.reason}`,
+      message: getUserMessage(
+        terminal.error?.code ?? `turn.${terminal.reason}`,
+        terminal.error?.message ?? `Turn ended with reason: ${terminal.reason}`,
+      ),
+      detail: terminal.error?.message ?? `Turn ended with reason: ${terminal.reason}`,
+      phase: 'runtime' as const,
       _sessionId: terminal.sessionId,
-    });
+    };
+    this.reverseRpc.cancelAll('Turn ended');
+    const terminalProviderCode = terminal.error?.details?.['providerErrorCode'];
+    let emittedOutcome = outcome;
+    if (isBusinessMembershipRevoked(terminalProviderCode, outcome.detail)) {
+      emittedOutcome = { ...outcome, message: this.notifyBusinessMembershipRevoked() };
+    }
+    this.log('Session turn failed', new Error(`${outcome.code}: ${outcome.detail}`));
+    this.emitStreamEvent(emittedOutcome);
     if (terminal.error !== undefined) {
       this.suppressedError = { code: terminal.error.code, message: terminal.error.message };
     }
@@ -590,19 +619,29 @@ export class SessionRuntime {
     return suppressed.code === code && suppressed.message === message;
   }
 
-  private emitError(
-    error: unknown,
-    phase: ErrorPhase,
-    options?: { readonly terminal?: boolean },
-  ): void {
-    const code = isKimiError(error) ? error.code : 'internal';
-    const detail = error instanceof Error ? error.message : String(error);
+  private notifyBusinessMembershipRevoked(): string {
+    const message = formatBusinessMembershipRevokedMessage(this.getBusinessWorkspaceName?.());
+    this.onBusinessMembershipRevoked?.(this.session);
+    return message;
+  }
+
+  private emitError(error: unknown, phase: ErrorPhase, options?: { readonly terminal?: boolean }): void {
+    const described = describeCaughtRuntimeError(error, (err) =>
+      isKimiError(err) ? { code: err.code, details: err.details } : undefined,
+    );
+    let message = described.message;
+    if (described.membershipRevoked) {
+      message = this.notifyBusinessMembershipRevoked();
+    }
     this.log(`Session ${phase} error`, error);
     this.emitStreamEvent({
       type: 'error',
-      code,
-      message: getUserMessage(code, detail),
-      detail,
+      code: described.code,
+      message,
+      detail: described.detail,
+      ...(described.providerErrorCode === undefined
+        ? {}
+        : { providerErrorCode: described.providerErrorCode }),
       phase,
       _sessionId: this.session.id,
       terminal: options?.terminal,
@@ -636,9 +675,14 @@ export class SessionRuntime {
   }
 
   private notifyActiveWorkSettled(): void {
-    if (this.hasActiveWork) return;
-    for (const resolve of this.activeWorkSettledWaiters) resolve();
-    this.activeWorkSettledWaiters.clear();
+    if (!this.hasActiveWork) {
+      for (const resolve of this.activeWorkSettledWaiters) resolve();
+      this.activeWorkSettledWaiters.clear();
+    }
+    if (!this.isBusy) {
+      for (const resolve of this.idleWaiters) resolve();
+      this.idleWaiters.clear();
+    }
   }
 
   private ensureOpen(): void {
