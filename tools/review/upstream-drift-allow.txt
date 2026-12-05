@@ -274,3 +274,7 @@ packages/agent-core-v2/test/_base/utils/workdir-slug.test.ts
 packages/agent-core-v2/test/app/workspace/implicitProject.test.ts
 packages/agent-core-v2/test/app/workspace/projectWorkDir.test.ts
 packages/agent-core-v2/test/session/workspaceContext/workspaceRoots.test.ts
+# Upstream #5462 pi-tui v1.6.1 sync: the fork carries the sync in its own pi-tui
+# layout and runs no jscpd duplicate scan, so upstream's ignore-list update has
+# no file to land in.
+.jscpd.json
