@@ -4,7 +4,7 @@ import { dirname, join, relative, sep } from 'node:path';
 
 export const PRODUCT_RECORD_MAX_BYTES = 16 * 1024 * 1024;
 
-export const UNUSUAL_PATH_PART = process.env['KIMI_DIAG_ASCII_TEMP'] === '1' ? '' : ' 测';
+export const UNUSUAL_PATH_PART = ' 测';
 
 const SESSION_FOLDERS_LEFT_OUT = new Set(['file-history', 'presence']);
 
