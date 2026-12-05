@@ -113,7 +113,7 @@ describe('server-v2 session worktrees', () => {
         kind: 'create',
         state: 'done',
         ref: 'main',
-        command: `git worktree add --no-track -b ${worktree.branch} ${process.platform === 'win32' ? `'${worktree.path}'` : worktree.path} refs/heads/main`,
+        command: `git worktree add --no-track -b ${worktree.branch} '${worktree.path}' refs/heads/main`,
       },
     ]);
     expect(ready.cwd).toBe(slashPathOf(worktree.path!));
@@ -633,7 +633,7 @@ describe('server-v2 session worktrees', () => {
     await eventually(async () => {
       const session = (await get<Session>(`/sessions/${created.id}`)).data;
       expect(session.worktree?.held_prompt).toBeUndefined();
-      expect(session.visibility).toEqual(['vscode', 'desktop']);
+      expect(new Set(session.visibility)).toEqual(new Set(['vscode', 'desktop']));
     });
   });
 
@@ -792,7 +792,7 @@ describe('server-v2 session worktrees', () => {
     expect(started.data.worktree?.setup).toMatchObject({ status: 'running', purpose: 'recreate' });
     expect(started.data.worktree?.setup.steps).toMatchObject([
       { kind: 'prune', command: 'git worktree prune' },
-      { kind: 'create', ref: branch, command: `git worktree add ${process.platform === 'win32' ? `'${path}'` : path} ${branch}` },
+      { kind: 'create', ref: branch, command: `git worktree add '${path}' ${branch}` },
     ]);
     const ready = await settled(session.id);
 

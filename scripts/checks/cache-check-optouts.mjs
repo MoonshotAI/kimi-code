@@ -33,6 +33,11 @@ export const OPTOUTS = [
     what: 'a KAP test that expects the request after the server restart to break the prompt cache',
     instead: 'declare only a rewrite the product makes on purpose when a session resumes, or a product bug you reproduced and recorded; the model check fails as soon as no request makes the break, so the fix removes it',
   },
+  {
+    call: 'excludeKnownBug',
+    what: 'a known product bug the random operation sequences stop reporting',
+    instead: 'exclude only a product bug you reproduced and recorded, and give it a sentinel sequence in knownBugs.test.ts; the sentinel fails as soon as the bug is fixed, so the fix removes the exclusion',
+  },
 ];
 
 export function isCheckedFile(file) {
@@ -62,7 +67,7 @@ export function formatReport(changes, optouts = OPTOUTS) {
         `  ${change.rule}() in ${change.file}: ${change.from} → ${change.to} (${optout(change.rule)?.what ?? 'an opt-out from a prompt cache check'})`,
         `    instead: ${optout(change.rule)?.instead ?? 'make the test pass the check'}`,
       ]),
-      '  Why: each opt-out is a test where a prompt cache break after a resume or restart goes unnoticed, so the count per file only moves down.',
+      '  Why: each opt-out lets a prompt cache break go unnoticed, so the count per file only moves down.',
       `  What to do: make the test pass the check. If it truly cannot compare, or you declare a product bug you reproduced, run \`node ${CHECK_FILE} --update --allow-increase\` and say why in the PR.`,
     ],
     removed: (removed) => [

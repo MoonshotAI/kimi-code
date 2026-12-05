@@ -36,6 +36,7 @@ export interface SessionIndexProjectorDeps {
   readonly log: ILogService;
   readonly sessionsScope: string;
   readonly scanCache: SessionScanCache;
+  readonly shutdownSignal: AbortSignal;
   readonly primaryByWorkspace: () => Promise<Readonly<Record<string, string>>>;
 }
 
@@ -95,6 +96,7 @@ export class SessionIndexProjector {
   }
 
   private startScan(): Promise<AuthoritativeScan> {
+    this.deps.shutdownSignal.throwIfAborted();
     const slot: ScanSlot = {
       promise: this.scanAuthoritative(),
       reusableUntil: 0,

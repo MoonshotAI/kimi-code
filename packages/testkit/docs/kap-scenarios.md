@@ -56,6 +56,9 @@ test('取消正在准备的回复后，同一会话仍能继续', async ({ kap, 
 | 工具真实执行，结果回到模型 | 给同一通道排好工具调用和最终回答两个步骤，然后 `await kap.waitIdle(session.id)` | 下一次模型请求的 `view.messages` 里有对应调用 ID 和真实输出，持久化回合里有完成的工具条目 |
 | 用户已看到第一块文本时插话 | 在第一块后挂起，等客户端收到含该文本的帧，再调用 `kap.steer()` | 原请求变为 `aborted`，余下文本未写入回合，后续回答完整 |
 | 客户端显示的回合与重新读取的一致 | 发 prompt 前订阅，在会话空闲后再等该回合的 `turn.ended` | 比较 `socket.turns(session.id)` 与 `await kap.turns(session.id)` |
+| 回合里推送了哪些帧、按什么顺序 | 发 prompt 前订阅并记下 `socket.mark()`，会话空闲后再用 `{ after }` 等该回合的 `turn.ended` | 读 `socket.frames.slice(after)` |
+
+REST 响应和 WebSocket 帧可能以任意顺序到达：服务端把订阅帧攒一小批再发，`:wait` 的响应却立即返回。所以 `kap.waitIdle()` 返回时，这个回合最后几帧可能还没到，读 `socket.frames`、`socket.turns()`、`socket.conversation()` 之前，要先在连接上等到要看的那一帧。
 
 以流中插话为例，`held('after-first', say(['第一块', '第二块']), 1)` 让假模型发完第一块后暂停。`model.hold('after-first').reached()` 能确认模型停到了指定位置。还要在已经订阅的连接上等 `item.started`，核对条目类型和文本后再发插话，才能确定客户端已经看到第一块。[真实工具回传](../../../tests/scenarios/conversation.test.ts#L33) · [流中插话](../../../tests/scenarios/conversation.test.ts#L146)
 

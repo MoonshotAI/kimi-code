@@ -733,7 +733,7 @@ describe('rewriteMediaPlaceholders', () => {
       expect(r.hasMedia).toBe(true);
       expect(r.imageAttachmentIds).toEqual([1]);
       expect(r.text).not.toMatch(/[<>&"]/);
-      const m = /^look at Attached image file: (\S+)$/.exec(r.text);
+      const m = /^look at Attached image file: (.+)$/.exec(r.text);
       if (!m) throw new Error(`no plain reference found in: ${r.text}`);
       expect(m[1]!.startsWith(getCacheDir())).toBe(true);
       expect(new Uint8Array(readFileSync(m[1]!))).toEqual(bytes);
@@ -754,7 +754,7 @@ describe('rewriteMediaPlaceholders', () => {
       expect(r.hasMedia).toBe(true);
       expect(r.videoAttachmentIds).toEqual([1]);
       expect(r.text).not.toMatch(/[<>&"]/);
-      const m = /^Attached video file: (\S+)$/.exec(r.text);
+      const m = /^Attached video file: (.+)$/.exec(r.text);
       if (!m) throw new Error(`no plain reference found in: ${r.text}`);
       expect(readFileSync(m[1]!, 'utf8')).toBe('video-bytes');
     } finally {
@@ -773,7 +773,7 @@ describe('rewriteMediaPlaceholders', () => {
       const att = store.addVideo('video/quicktime', srcVideo, 'clip<1>&.mov');
       const r = rewriteMediaPlaceholders(att.placeholder, store, 'plain');
       expect(r.text).not.toMatch(/[<>&"]/);
-      const m = /^Attached video file: (\S+)$/.exec(r.text);
+      const m = /^Attached video file: (.+)$/.exec(r.text);
       if (!m) throw new Error(`no plain reference found in: ${r.text}`);
       expect(readFileSync(m[1]!, 'utf8')).toBe('video-bytes');
     } finally {

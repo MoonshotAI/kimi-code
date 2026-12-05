@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, aroundEach, beforeEach, type TestContext, vi } from 'vitest';
 
 import { isolateProcessEnv } from '#/fixtures/env';
-import { osHomeEnv } from '#/fixtures/home';
+import { osHomeEnv, UNUSUAL_PATH_PART } from '#/fixtures/home';
 import { installNetworkGuard, type NetworkGuardOptions } from '#/fixtures/network';
 
 export interface IsolatedTestProcessOptions {
@@ -17,8 +17,8 @@ export interface IsolatedTestProcessOptions {
 export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {}): void {
   const systemTemp = tmpdir();
   const resolvedTemp = realpathSync.native(systemTemp);
-  const root = mkdtempSync(join(resolvedTemp, 'testkit-process-'));
-  const temp = mkdtempSync(join(process.platform === 'win32' ? resolvedTemp : systemTemp, 'tk-'));
+  const root = mkdtempSync(join(resolvedTemp, `testkit-process${UNUSUAL_PATH_PART}-`));
+  const temp = mkdtempSync(join(process.platform === 'win32' ? resolvedTemp : systemTemp, `tk${UNUSUAL_PATH_PART}-`));
   const homeEnv = osHomeEnv(root);
   for (const appData of [homeEnv.APPDATA, homeEnv.LOCALAPPDATA]) mkdirSync(appData, { recursive: true });
   const tempEnv = { TMPDIR: temp, TMP: temp, TEMP: temp };

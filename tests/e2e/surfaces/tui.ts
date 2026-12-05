@@ -148,7 +148,7 @@ const ACTIVITY = /^[\u{1F311}-\u{1F318}\u2800-\u28FF]/u;
 const READ_GROUP = /^Read(?:ing)? \d+ files?…?(?: · .*)?$/;
 const TOOL_CARD =
   /^(?:(?:Used|Using|Truncated) [A-Za-z][\w.-]*(?: \(.*\))?|Ran a command|Running a command|Read(?:ing)? \d+ files?…?|Collected your answers|Waiting for your input|Could not collect your input|Start(?:ed|ing) background question|(?:Waiting for (?:any )?background task|Waited for (?:a )?background task|Wait interrupted by new input|Wait timed out)(?: \([^)]*\))?|No background tasks running)(?: · .*)?$/;
-const MENTION_CHOICE = /^(?:│\s*)?(→ )?(\S+)\s{2,}(\S+)\s*│?$/;
+const MENTION_CHOICE = /^(?:│\s*)?(→ )?(\S+)\s{2,}([^\s│]+(?: [^\s│]+)*)\s*│?$/;
 const READ_GROUP_FILE = /^[├└]─ (.+?)(?: · (.+))?$/;
 const READ_GROUP_PENDING = 'reading…';
 const READ_GROUP_FAILED = 'failed';
@@ -184,6 +184,7 @@ const TASK_OUTPUT_ROW = 'Read output of ';
 const WAIT_STATUS = 'wait_status: ';
 const WAIT_OUTCOMES: Readonly<Record<string, WaitOutcome>> = { completed: 'finished', interrupted: 'interrupted', timed_out: 'timed out' };
 const SCROLLBAR = /[│┃█]$/;
+const TWO_CELL_BMP_CHARACTERS = /[\u1100-\u115f\u2329\u232a\u2e80-\u303e\u3040-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/g;
 const JUMP_TO_BOTTOM = '↓ Jump to bottom';
 const WELCOME = 'Welcome to Kimi Code!';
 const MAX_SCROLLED_PAGES = 40;
@@ -1123,8 +1124,12 @@ function showsGroupedTool(screen: Screen, expectation: ToolExpectation, steered:
   );
 }
 
+function cellsOf(row: string): number {
+  return row.length + (row.match(TWO_CELL_BMP_CHARACTERS)?.length ?? 0);
+}
+
 function withoutScrollbar(row: string, columns: number): string {
-  return row.length >= columns && SCROLLBAR.test(row) ? row.slice(0, -1).trimEnd() : row;
+  return cellsOf(row) >= columns && SCROLLBAR.test(row) ? row.slice(0, -1).trimEnd() : row;
 }
 
 function scrolledRows(screen: Screen): readonly string[] {

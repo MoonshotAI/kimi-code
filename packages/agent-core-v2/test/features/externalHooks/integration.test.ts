@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { nodeShellCommand } from '@moonshot-ai/testkit/fixtures';
 import { describe, expect, it, test as base, vi } from 'vitest';
-import { held, say } from '@moonshot-ai/testkit/model';
+import { call, finishWith, held, reply, say } from '@moonshot-ai/testkit/model';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
@@ -16,7 +16,6 @@ import {
 } from '#/_base/di/test';
 import { AsyncEmitter, Emitter, Event, type IWaitUntil } from '#/_base/event';
 import { emptyUsage } from '@moonshot-ai/core/llm/usage';
-import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import { appendContext, stubContextMemory } from '../../agent/contextMemory/stubs';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { HOOKS_SECTION } from '#/features/externalHooks/configSection';
@@ -84,7 +83,7 @@ import {
 } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
-import { createTestAgent, testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
+import { createTestAgent, testkitAgentFixtures, useTestkitModel, type TestkitAgentFixtures } from '../../harness';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { registerLogServices } from '../../_base/log/stubs';
 import { stubLoopWithHooks, stubToolExecutor } from '../../agent/loop/stubs';
@@ -323,6 +322,7 @@ function publishCoreTurnEnded(eventBus: IEventBus, turnId: number, outcome: Turn
 }
 
 describe('IExternalHooksRunnerService integration', () => {
+  const model = useTestkitModel();
   it('blocks a dangerous Bash command and allows a safe one via a PreToolUse script hook', async () => {
     const engine = makeHookRunner([
       {
@@ -492,7 +492,9 @@ describe('IExternalHooksRunnerService integration', () => {
   it('runs external Stop after TurnEnded with final step facts and limits continuation reentry', async () => {
     const stopInputs: Array<Record<string, unknown>> = [];
     const stopStates: string[] = [];
+    const stops = new Emitter<number>();
     const ctx = createTestAgent({
+      model: model(),
       hookEngine: {
         trigger: async () => [],
         fireAndForgetTrigger: async () => [],
@@ -502,6 +504,7 @@ describe('IExternalHooksRunnerService integration', () => {
           stopStates.push(loop.snapshot().state);
           const inputData = args?.inputData as Record<string, unknown>;
           stopInputs.push(inputData);
+          stops.fire(stopInputs.length);
           const active = inputData?.['stop_hook_active'] === true;
           return stopInputs.length === 1 || active
             ? { block: true, reason: 'continue once from Stop' }
@@ -510,25 +513,14 @@ describe('IExternalHooksRunnerService integration', () => {
       },
     });
     const loop = ctx.get(IAgentLoopService);
-    const settle = async (): Promise<void> => {
-      await loop.settled();
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    };
     try {
-      ctx.mockNextProviderResponse({
-        parts: [{ type: 'text', text: 'filtered' }],
-        finishReason: 'filtered',
-      });
+      model().script(finishWith('filtered', say('filtered')));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'filtered turn' }] });
-      await settle();
+      await ctx.untilTurnEnd();
+      await loop.settled();
       expect(stopInputs).toEqual([]);
 
-      const lookupCall: ToolCall = {
-        type: 'function',
-        id: 'call_lookup',
-        name: 'Lookup',
-        arguments: '{"query":"moon"}',
-      };
+      const lookupCall = call('Lookup', { query: 'moon' }, { id: 'call_lookup', invalid: true });
       const lookupTool: ExecutableTool<{ query: string }> = {
         name: 'Lookup',
         description: 'Look up a short test value.',
@@ -545,17 +537,22 @@ describe('IExternalHooksRunnerService integration', () => {
       };
       loop.update({ activeToolNames: ['Lookup'] });
       ctx.get(IAgentToolRegistryService).register(lookupTool);
-      ctx.mockNextResponse({ type: 'text', text: 'I will look it up.' }, lookupCall);
-      ctx.mockNextResponse({ type: 'text', text: 'First final answer.' });
-      ctx.mockNextResponse({ type: 'text', text: 'Continued answer.' });
-      ctx.mockNextResponse({ type: 'text', text: 'Next ordinary answer.' });
+      model().script(
+        reply(say('I will look it up.'), lookupCall),
+        say('First final answer.'),
+        say('Continued answer.'),
+        say('Next ordinary answer.'),
+      );
 
+      const continuedStop = new Promise<number>((resolve) => {
+        Event.once(Event.filter(stops.event, (count) => count === 2))(resolve);
+      });
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first ordinary turn' }] });
       await ctx.untilApproval(true);
-      await vi.waitFor(() => {
-        expect(ctx.llmCalls).toHaveLength(4);
-      });
-      await settle();
+      await model().waitForRequest((request) => request.index === 3);
+      expect(model().requests()).toHaveLength(4);
+      await continuedStop;
+      await loop.settled();
 
       expect(stopStates).toEqual(['idle', 'idle']);
       expect(stopInputs).toHaveLength(2);
@@ -577,7 +574,7 @@ describe('IExternalHooksRunnerService integration', () => {
         responseText: 'Continued answer.',
         stopHookActive: true,
       });
-      expect(ctx.llmCalls).toHaveLength(4);
+      expect(model().requests()).toHaveLength(4);
       expect(ctx.contextData().history).toContainEqual(
         expect.objectContaining({
           role: 'user',
@@ -590,11 +587,14 @@ describe('IExternalHooksRunnerService integration', () => {
       );
       expect(continuations).toHaveLength(1);
 
-      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'next ordinary turn' }] });
-      await vi.waitFor(() => {
-        expect(ctx.llmCalls).toHaveLength(5);
+      const nextStop = new Promise<number>((resolve) => {
+        Event.once(Event.filter(stops.event, (count) => count === 3))(resolve);
       });
-      await settle();
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'next ordinary turn' }] });
+      await model().waitForRequest((request) => request.index === 4);
+      expect(model().requests()).toHaveLength(5);
+      await nextStop;
+      await loop.settled();
 
       expect(stopInputs).toHaveLength(3);
       expect(stopInputs[2]).toMatchObject({
@@ -606,7 +606,7 @@ describe('IExternalHooksRunnerService integration', () => {
         stopHookActive: false,
       });
       expect(stopStates).toEqual(['idle', 'idle', 'idle']);
-      expect(ctx.llmCalls).toHaveLength(5);
+      expect(model().requests()).toHaveLength(5);
 
       loop.hooks.onDidFinishStep.register('test-queued-notify', async (hookCtx, next) => {
         if (hookCtx.turnId === 4) {
@@ -620,19 +620,22 @@ describe('IExternalHooksRunnerService integration', () => {
         }
         await next();
       });
-      ctx.mockNextResponse({ type: 'text', text: 'Queued source answer.' });
-      ctx.mockNextResponse({ type: 'text', text: 'Queued follow-up answer.' });
-      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'queued source turn' }] });
-      await vi.waitFor(() => {
-        expect(ctx.llmCalls).toHaveLength(7);
+      model().script(say('Queued source answer.'), say('Queued follow-up answer.'));
+      const queuedStop = new Promise<number>((resolve) => {
+        Event.once(Event.filter(stops.event, (count) => count === 4))(resolve);
       });
-      await settle();
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'queued source turn' }] });
+      await model().waitForRequest((request) => request.index === 6);
+      expect(model().requests()).toHaveLength(7);
+      await queuedStop;
+      await loop.settled();
 
       expect(stopInputs).toHaveLength(4);
       expect(stopInputs[3]).toMatchObject({ turnId: 5, step: 1 });
       expect(stopStates).toEqual(['idle', 'idle', 'idle', 'idle']);
     } finally {
       await ctx.dispose();
+      stops.dispose();
     }
   });
 

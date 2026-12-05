@@ -35,6 +35,11 @@ name: E2E
 # same. A manual run given notify_run_id skips the suite and posts a card
 # marked as a test about that earlier run, which checks the webhook, the
 # signature and the card in a minute.
+# The engine-random job runs only every night and on manual runs, never on
+# pushes or pull requests. It needs no E2E build: it runs the engine's random
+# operation sequences on each protocol for twenty minutes, from seeds the run
+# number picks, shrinks the first failure it finds and replays it three times.
+# Its failures reach the same Feishu card as the surface jobs.
 on:
   workflow_dispatch:
     inputs:
@@ -262,6 +267,8 @@ jobs:
     name: Desktop (optional, ${{ matrix.shard }}/4)
     needs: build
     runs-on: ubuntu-latest
+    env:
+      E2E_DESKTOP_SOFTWARE_RENDERING: '1'
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 40 || 20 }}
     strategy:
       fail-fast: false
@@ -517,9 +524,41 @@ jobs:
           path: ${{ runner.temp }}/e2e-results.json
           retention-days: 7
 
+  engine-random:
+    name: Engine random sequences
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Run random operation sequences on each protocol for twenty minutes
+        run: >-
+          pnpm exec vitest run --maxWorkers=4
+          packages/agent-core-v2/test/integration/conversation/randomSequences/kimi.test.ts
+          packages/agent-core-v2/test/integration/conversation/randomSequences/anthropic.test.ts
+          packages/agent-core-v2/test/integration/conversation/randomSequences/openai.test.ts
+          packages/agent-core-v2/test/integration/conversation/randomSequences/google.test.ts
+        env:
+          RANDOM_SEQUENCES_RUN: ${{ github.run_number }}
+          RANDOM_SEQUENCES_MINUTES: '20'
+          RANDOM_SEQUENCES_RESULTS: ${{ runner.temp }}/e2e-results
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-results-engine-random
+          path: ${{ runner.temp }}/e2e-results/
+          retention-days: 7
+
   notify:
     name: Notify Feishu about nightly failures
-    needs: [gate, build, tui, acp, desktop, web, windows, macos]
+    needs: [gate, build, tui, acp, desktop, web, windows, macos, engine-random]
     if: ${{ always() && (github.event_name == 'schedule' || inputs.notify || inputs.notify_run_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

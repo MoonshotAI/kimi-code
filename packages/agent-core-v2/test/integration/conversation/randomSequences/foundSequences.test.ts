@@ -1,0 +1,159 @@
+import { describe } from 'vitest';
+
+import type { SavedSequence } from './suite';
+import { itReplays } from './suite';
+
+const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequence }[] = [
+  {
+    finding: 'undoing and resending a turn retried after a stream error keeps the prompt cache, since the retry sends the same request',
+    sequence: {
+      config: { provider: 'openai_responses', images: false, thinking: false, smallWindow: true, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, kind: 'prompt' } },
+        { type: 'UndoResubmitCommand', fields: {} },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+      ],
+    },
+  },
+  {
+    finding: 'undoing and resending a turn retried after a stream error, after a steered turn, keeps the prompt cache',
+    sequence: {
+      config: { provider: 'anthropic', images: true, thinking: true, smallWindow: true, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, kind: 'prompt' } },
+        { type: 'UndoResubmitCommand', fields: {} },
+        { type: 'ThinkingCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] } } },
+      ],
+    },
+  },
+  {
+    finding: 'undoing and resending a turn retried after a stream error, after a steered turn, keeps the prompt cache',
+    sequence: {
+      config: { provider: 'google-genai', images: true, thinking: true, smallWindow: false, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, kind: 'prompt' } },
+        { type: 'UndoResubmitCommand', fields: {} },
+      ],
+    },
+  },
+  {
+    finding: 'undo turns off plan mode that was turned on after the undone turn started, so the runner reads the plan state back from the engine',
+    sequence: {
+      config: { provider: 'openai_responses', images: true, thinking: true, smallWindow: false, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'ClearPlanCommand', fields: {} },
+      ],
+    },
+  },
+  {
+    finding: 'resending an undone turn compacts the history first when a kept reminder fills the small context window',
+    sequence: {
+      config: { provider: 'kimi', images: false, thinking: true, smallWindow: true, toolLoading: true, hooks: false },
+      commands: [
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['text+noNote'], ['parts+note+error', 'crash']], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'UndoResubmitCommand', fields: {} },
+      ],
+    },
+  },
+  {
+    finding: 'a background task that finishes after a stop makes the engine answer its notice at once',
+    sequence: {
+      config: { provider: 'google-genai', images: false, thinking: true, smallWindow: false, toolLoading: true, hooks: true },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['background', 'text+noNote']], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['timed:text+noNote']], thinking: false, answers: [] }, hold: { interruption: 'stop', step: 1, partial: false } } },
+        { type: 'BackgroundTaskCommand', fields: {} },
+      ],
+    },
+  },
+  {
+    finding: 'after a stopped turn the engine keeps a task notice for the next prompt, and the runner settles once the engine is idle',
+    sequence: {
+      config: { provider: 'anthropic', images: false, thinking: false, smallWindow: true, toolLoading: true, hooks: true },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['partsWithEmpty+note+error', 'exit plan mode', 'timed:endsWithNote+emptyNote+error', 'select'], ['exit plan mode', 'exit plan mode', 'denied'], ['imageOnly+note+error', 'timed:partsWithEmpty+emptyNote+error', 'timed:text+emptyNote', 'crash']], thinking: false, answers: ['reject', 'approve for the session'] }, hold: { interruption: 'steer', step: 0, partial: true } } },
+        { type: 'RestartCommand', fields: {} },
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['blank+noNote+error']], thinking: false, answers: ['stop', 'stop', 'approve', 'stop'] }, hold: { interruption: 'background task', step: 1, partial: true } } },
+        { type: 'McpToolsCommand', fields: { change: 'update' } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['equalsNote+emptyNote', 'guarded:blocked', 'background'], ['parts+emptyNote+error', 'select', 'text+noNote', 'question']], thinking: true, answers: ['approve for the session', 'approve for the session', 'approve', 'reject with feedback', 'reject', 'approve for the session'] }, hold: { interruption: 'background task', step: 0, partial: false } } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['mcp']], thinking: false, answers: ['stop'], retry: { step: 0, cause: 'disconnect' } }, hold: { interruption: 'background task', step: 0, partial: false } } },
+      ],
+    },
+  },
+  {
+    finding: 'a background task still running at the end comes back as a lost-task notice that takes the resumed agent past the compaction threshold',
+    sequence: {
+      config: { provider: 'kimi', images: false, thinking: false, smallWindow: true, toolLoading: false, hooks: false },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['todo'], ['mcp']], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, kind: 'prompt' } },
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['endsWithNote+note+error', 'text+noNote']], thinking: false, answers: ['approve', 'reject'] }, kind: 'prompt' } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['background']], thinking: true, answers: [] }, kind: 'prompt' } },
+      ],
+    },
+  },
+  {
+    finding: 'a background task of an undone turn finishes, and the engine answers its notice with no prompt left in the history',
+    sequence: {
+      config: { provider: 'google-genai', images: true, thinking: true, smallWindow: false, toolLoading: true, hooks: true },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['background']], thinking: false, answers: [] }, hold: { interruption: 'stop', step: 1, partial: false } } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'BackgroundTaskCommand', fields: {} },
+      ],
+    },
+  },
+  {
+    finding: 'the first request after an undo and a restart sends another tool list, the known bug that restoring an undo drops the tool list the undone turn settled',
+    sequence: {
+      config: { provider: 'anthropic', images: true, thinking: false, smallWindow: false, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'ShellCommand', fields: {} },
+        { type: 'McpToolsCommand', fields: { change: 'add' } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, kind: 'prompt' } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'RestartCommand', fields: {} },
+      ],
+    },
+  },
+  {
+    finding: 'with tools loaded on demand, the first request after an undo and a restart announces another tool list, the same known bug, though the resume check found no finished request to compare',
+    sequence: {
+      config: { provider: 'kimi', images: false, thinking: false, smallWindow: true, toolLoading: true, hooks: false },
+      commands: [
+        { type: 'SwarmCommand', fields: {} },
+        { type: 'McpToolsCommand', fields: { change: 'add' } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, hold: { interruption: 'stop', step: 0, partial: false } } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'RestartCommand', fields: {} },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'skill' } },
+      ],
+    },
+  },
+  {
+    finding: 'a compaction the provider rejects as too long needs no break of its own when the other model compacted the history since',
+    sequence: {
+      config: { provider: 'openai_responses', images: false, thinking: true, smallWindow: true, toolLoading: false, hooks: false },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+        { type: 'ModelCommand', fields: {} },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['timed:textAndImage+note+error', 'timed:imageOnly+emptyNote+error']], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, hold: { interruption: 'queue', step: 0, partial: false } } },
+        { type: 'ModelCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: true } },
+      ],
+    },
+  },
+];
+
+describe('sequences that nightly exploration found keep the prompt cache', () => {
+  for (const { finding, sequence } of FOUND) itReplays(`${sequence.config.provider}: ${finding}`, sequence);
+});

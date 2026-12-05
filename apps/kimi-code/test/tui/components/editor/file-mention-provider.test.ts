@@ -13,6 +13,10 @@ function ctrl(): AbortSignal {
 
 const NO_FD = null;
 
+function quotedMention(path: string): string {
+  return `@"${path.replaceAll('\\', '/')}"`;
+}
+
 function resolveFdPath(): string | null {
   const command = process.platform === 'win32' ? 'where' : 'which';
   const result = spawnSync(command, ['fd'], { encoding: 'utf-8' });
@@ -500,7 +504,7 @@ describe('FileMentionProvider', () => {
 
     expect(result).not.toBeNull();
     expect(result!.items.map((item) => item.value)).toContain(
-      `@${join(extraDir, 'src', 'Additional.ts').replaceAll('\\', '/')}`,
+      quotedMention(join(extraDir, 'src', 'Additional.ts')),
     );
   });
 
@@ -518,7 +522,7 @@ describe('FileMentionProvider', () => {
 
     expect(result).not.toBeNull();
     expect(result!.items.map((item) => item.value)).toContain(
-      `@${join(extraDir, 'target-needle.ts').replaceAll('\\', '/')}`,
+      quotedMention(join(extraDir, 'target-needle.ts')),
     );
   });
 
@@ -553,7 +557,7 @@ describe('FileMentionProvider', () => {
 
     expect(result).not.toBeNull();
     expect(result!.items.map((item) => item.value)).toContain(
-      `@${join(extraDir, 'deep', 'target-needle.ts').replaceAll('\\', '/')}`,
+      quotedMention(join(extraDir, 'deep', 'target-needle.ts')),
     );
   });
 
@@ -574,7 +578,7 @@ describe('FileMentionProvider', () => {
 
       expect(result).not.toBeNull();
       expect(result!.items.map((item) => item.value)).toContain(
-        `@${join(extraDir, 'deep', 'target-needle.ts').replaceAll('\\', '/')}`,
+        quotedMention(join(extraDir, 'deep', 'target-needle.ts')),
       );
     },
   );
@@ -596,7 +600,7 @@ describe('FileMentionProvider', () => {
 
       expect(result).not.toBeNull();
       expect(result!.items.map((item) => item.value)).toContain(
-        `@${join(extraDir, 'deep', 'target-needle.ts').replaceAll('\\', '/')}`,
+        quotedMention(join(extraDir, 'deep', 'target-needle.ts')),
       );
     },
   );
@@ -616,7 +620,7 @@ describe('FileMentionProvider', () => {
     const additionalResult = await provider.getSuggestions(['@add'], 0, 4, { signal: ctrl() });
     expect(additionalResult).not.toBeNull();
     expect(additionalResult!.items.map((item) => item.value)).toContain(
-      `@${join(extraDir, 'src', 'Additional.ts').replaceAll('\\', '/')}`,
+      quotedMention(join(extraDir, 'src', 'Additional.ts')),
     );
   });
 
@@ -929,7 +933,7 @@ describe('FileMentionProvider', () => {
       writeFileSync(join(workDir, 'normal.txt'), '');
 
       const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'bash');
-      const text = `cd ${process.platform === 'win32' ? '.' : workDir}/`;
+      const text = process.platform === 'win32' ? 'cd ./' : `cd "${workDir}/`;
       const result = await provider.getSuggestions([text], 0, text.length, {
         signal: ctrl(),
         force: true,
@@ -948,7 +952,7 @@ describe('FileMentionProvider', () => {
       writeFileSync(join(workDir, '.dotfile'), '');
 
       const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt');
-      const text = `cd ${process.platform === 'win32' ? '.' : workDir}/`;
+      const text = process.platform === 'win32' ? 'cd ./' : `cd "${workDir}/`;
       const result = await provider.getSuggestions([text], 0, text.length, {
         signal: ctrl(),
         force: true,

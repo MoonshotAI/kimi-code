@@ -26,7 +26,7 @@
 - 重启、压缩、撤销对缓存前缀的影响：`cache/`。
 - 失败的回合在重启之后：`errors/`。
 - 重启之后各种工具卡片的显示：`files/file-tool-cards-survive-restart`、`shell/command-card-survives-restart`。
-- 用旧版本写的会话恢复：KAP 层的冷恢复测试 `tests/scenarios/cold-recovery.test.ts`。
+- 用旧版本写的会话恢复：KAP 层的 `tests/scenarios/released-sessions.test.ts`（接着跑）和 `tests/scenarios/cold-recovery.test.ts`（冷恢复）。
 
 ## 红了先看
 

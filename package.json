@@ -32,7 +32,7 @@
     "test": "vitest run",
     "qa:layers": "pnpm run qa:layers:in-process && pnpm run qa:layers:subprocess",
     "qa:layers:in-process": "vitest run tests/scenarios/replay.test.ts packages/app-core/test/replay packages/kap-server/test/apiSurface.test.ts packages/acp-server/test/kap-parity.test.ts packages/app-client/test/conversation-events.test.ts",
-    "qa:layers:subprocess": "vitest run packages/app-core/test/reconnect tests/scenarios/cold-recovery.test.ts",
+    "qa:layers:subprocess": "vitest run packages/app-core/test/reconnect tests/scenarios/cold-recovery.test.ts tests/scenarios/released-sessions.test.ts",
     "qa:history-perf": "node scripts/measure-history.mjs",
     "qa:refresh": "node scripts/refresh-qa-fixtures.mjs",
     "qa:mutation": "node scripts/mutation-diff.mjs",

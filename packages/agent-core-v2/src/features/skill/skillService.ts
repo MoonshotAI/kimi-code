@@ -83,18 +83,8 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
   }
 
   async activate(input: SkillActivationInput): Promise<PromptLaunchResult> {
-    const catalog = this.catalog;
-    await catalog.ready;
-    const skill = catalog.catalog.getSkill(input.name, input.path);
-    if (skill === undefined) {
-      throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${input.name}" was not found`);
-    }
-    if (!isUserActivatableSkillType(skill.metadata.type)) {
-      throw new Error2(
-        ErrorCodes.SKILL_TYPE_UNSUPPORTED,
-        `Skill "${skill.name}" cannot be activated by the user`,
-      );
-    }
+    await this.catalog.ready;
+    const skill = this.userActivatableSkill(input);
 
     const skillArgs = input.args ?? '';
     const skillContent = this.renderSkillPrompt(skill, skillArgs);
@@ -276,17 +266,7 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     readonly part: ContentPart;
     readonly entry: BundledSkillActivation;
   } {
-    const catalog = this.catalog;
-    const skill = catalog.catalog.getSkill(input.name, input.path);
-    if (skill === undefined) {
-      throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${input.name}" was not found`);
-    }
-    if (!isUserActivatableSkillType(skill.metadata.type)) {
-      throw new Error2(
-        ErrorCodes.SKILL_TYPE_UNSUPPORTED,
-        `Skill "${skill.name}" cannot be activated by the user`,
-      );
-    }
+    const skill = this.userActivatableSkill(input);
 
     const skillArgs = input.args ?? '';
     const skillContent = this.renderSkillPrompt(skill, skillArgs);
@@ -322,6 +302,20 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
         skillSource: origin.skillSource,
       },
     };
+  }
+
+  private userActivatableSkill(input: PromptSkillActivation): SkillDefinition {
+    const skill = this.catalog.catalog.getSkill(input.name, input.path);
+    if (skill === undefined) {
+      throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${input.name}" was not found`);
+    }
+    if (!isUserActivatableSkillType(skill.metadata.type)) {
+      throw new Error2(
+        ErrorCodes.SKILL_TYPE_UNSUPPORTED,
+        `Skill "${skill.name}" cannot be activated by the user`,
+      );
+    }
+    return skill;
   }
 
   private async recordActivation(

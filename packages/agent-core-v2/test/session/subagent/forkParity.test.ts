@@ -13,8 +13,6 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentTaskService } from '#/agent/task/task';
-import type { LlmRequestContent } from '@moonshot-ai/core/llm/request';
-import type { MockProvider } from '../../harness/scripted-generate';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IHostProcessService } from '#/os/interface/hostProcess';
@@ -48,20 +46,18 @@ import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment
 
 import {
   appService,
-  createMockProvider,
-  createScriptedGenerate,
-  llmGenerateServices,
   mcpServices,
   permissionModeServices,
   sessionServices,
   telemetryServices,
   testAgent,
   testkitAgentFixtures,
+  useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { startEchoHttpMcpServer } from '../../mcpCore/stubs';
-import { call, held, reply, say, type ModelRequest } from '@moonshot-ai/testkit/model';
+import { call, held, reply, say, type ModelRequest, type ViewMessage } from '@moonshot-ai/testkit/model';
 import { shapeTool, toolResultCombinations } from '../../harness/toolResultShapes';
 import { stubFlag } from '../../app/flag/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
@@ -157,24 +153,28 @@ class ToolContributions {
 
 const CHILD_FINAL_TEXT = 'The inherited task is done.';
 
-function taskReminders(history: readonly Pick<ContextMessage, 'content'>[]): string[] {
-  return history.flatMap((message) => message.content).flatMap((part) =>
-    part.type === 'text' && part.text.includes(SUBAGENT_BACKGROUND_TASK_NOTICE) ? [part.text] : [],
-  );
+function taskReminders(history: readonly (Pick<ContextMessage, 'content'> | Pick<ViewMessage, 'parts'>)[]): string[] {
+  return history.flatMap((message) => {
+    const parts = 'parts' in message ? message.parts : message.content;
+    return parts.flatMap((part) =>
+      part.type === 'text' && part.text.includes(SUBAGENT_BACKGROUND_TASK_NOTICE) ? [part.text] : [],
+    );
+  });
 }
 
 const STOPPED_CHILD_PROMPT = 'Find why the parser never terminates.';
 const STOPPED_CHILD_FINDING = '已定位 src/parser.ts:42 的循环条件，尚未执行验证。';
 const STOPPED_CHILD_DRAFT = 'Drafting the report: the loop never advances 🔁';
 
-function requestTexts(content: LlmRequestContent, role?: string): string[] {
-  return content.messages
+function requestTexts(request: ModelRequest, role?: string): string[] {
+  return request.view.messages
     .filter((message) => role === undefined || message.role === role)
-    .flatMap((message) => message.content)
+    .flatMap((message) => message.parts)
     .flatMap((part) => (part.type === 'text' ? [part.text] : []));
 }
 
 describe('subagent task reminders and btw request parity', () => {
+  const model = useTestkitModel();
   let ctx: TestAgentContext;
   let store: ScopedAppendLogStore;
 
@@ -195,11 +195,10 @@ describe('subagent task reminders and btw request parity', () => {
   function createSubagentTestCtx(
     flags: IFlagService = stubFlag(true),
     telemetry: TelemetryRecord[] = [],
-    requester?: MockProvider,
   ): void {
     store = new ScopedAppendLogStore();
     ctx = testAgent(
-      requester === undefined ? [] : llmGenerateServices(requester),
+      { model: model() },
       appService(IAppendLogStore, store),
       appService(IFlagService, flags),
       appService(IWebSearchProviderService, {
@@ -235,7 +234,8 @@ describe('subagent task reminders and btw request parity', () => {
   }
 
   async function runPrompt(agent: IAgentScopeHandle, text = 'continue the task'): Promise<void> {
-    ctx.mockNextResponse({ type: 'text', text: CHILD_FINAL_TEXT });
+    const lane = agent.id === 'main' ? model() : model().lane('subagent');
+    lane.script(say(CHILD_FINAL_TEXT));
     const loop = agent.accessor.get(IAgentLoopService);
     const { id } = loop.submit({
       role: 'user',
@@ -258,20 +258,15 @@ describe('subagent task reminders and btw request parity', () => {
       createSubagentTestCtx();
       const child = await createDirectChild(profile);
       child.accessor.get(IAgentPermissionModeService).setMode('yolo');
-      ctx.mockNextResponse({
-        type: 'function',
-        id: 'call_wait',
-        name: 'WaitFor',
-        arguments: JSON.stringify({ timeout: 1 }),
-      });
+      model().lane('subagent').script(call('WaitFor', { timeout: 1 }, { id: 'call_wait' }));
 
       await runPrompt(child);
       await runPrompt(child);
 
-      expect(ctx.llmCalls).toHaveLength(3);
-      for (const request of ctx.llmCalls) {
-        expect(request.tools.some((tool) => tool.name === 'WaitFor')).toBe(true);
-        expect(taskReminders(request.history)).toEqual([wrapSystemReminder(SUBAGENT_BACKGROUND_TASK_NOTICE)]);
+      expect(model().requests()).toHaveLength(3);
+      for (const request of model().requests()) {
+        expect(request.view.tools.some((tool) => tool.name === 'WaitFor')).toBe(true);
+        expect(taskReminders(request.view.messages)).toEqual([wrapSystemReminder(SUBAGENT_BACKGROUND_TASK_NOTICE)]);
       }
       expect(taskReminders(child.accessor.get(IAgentLoopService).history())).toHaveLength(1);
     },
@@ -312,7 +307,7 @@ describe('subagent task reminders and btw request parity', () => {
 
       await runPrompt(restored);
 
-      expect(taskReminders(ctx.llmCalls[0]!.history)).toHaveLength(1);
+      expect(taskReminders(model().request(0).view.messages)).toHaveLength(1);
       expect(restored.accessor.get(IAgentLoopService).history().slice(0, history.length)).toEqual(history);
     },
   );
@@ -326,9 +321,9 @@ describe('subagent task reminders and btw request parity', () => {
     const restoredContext = await lifecycle.create({ agentId: original.id });
     await runPrompt(lifecycle.handleOf(restoredContext.agentId)!);
 
-    const [live, resumed] = ctx.llmCalls;
-    expect(taskReminders(live!.history)).toHaveLength(1);
-    expect(resumed!.history.slice(0, live!.history.length)).toEqual(live!.history);
+    const [live, resumed] = model().requests();
+    expect(taskReminders(live!.view.messages)).toHaveLength(1);
+    expect(resumed!.view.messages.slice(0, live!.view.messages.length)).toEqual(live!.view.messages);
   });
 
   it.each([false, true])(
@@ -362,8 +357,8 @@ describe('subagent task reminders and btw request parity', () => {
 
       await runPrompt(child, 'finish the task');
 
-      expect(ctx.llmCalls).toHaveLength(2);
-      expect(taskReminders(ctx.llmCalls[1]!.history)).toHaveLength(1);
+      expect(model().requests()).toHaveLength(2);
+      expect(taskReminders(model().request(1).view.messages)).toHaveLength(1);
       expect(taskReminders(context.history())).toHaveLength(1);
     },
   );
@@ -385,7 +380,7 @@ describe('subagent task reminders and btw request parity', () => {
 
       await runPrompt(child);
 
-      expect(taskReminders(ctx.llmCalls[0]!.history)).toHaveLength(0);
+      expect(taskReminders(model().request(0).view.messages)).toHaveLength(0);
     },
   );
 
@@ -398,10 +393,10 @@ describe('subagent task reminders and btw request parity', () => {
 
     await runPrompt(child);
 
-    expect(taskReminders(ctx.llmCalls[0]!.history)).toHaveLength(0);
+    expect(taskReminders(model().request(0).view.messages)).toHaveLength(0);
     await child.accessor.get(IAgentToolActivationService).activate();
     await runPrompt(child);
-    expect(taskReminders(ctx.llmCalls[1]!.history)).toHaveLength(1);
+    expect(taskReminders(model().request(1).view.messages)).toHaveLength(1);
   });
 
   it('does not depend on unrelated tool descriptions when checking WaitFor availability', async () => {
@@ -440,12 +435,7 @@ describe('subagent task reminders and btw request parity', () => {
     const lifecycle = ctx.get(IAgentLifecycleService);
     const main = lifecycle.handleOf('main')!;
     main.accessor.get(IAgentPermissionModeService).setMode('yolo');
-    ctx.mockNextResponse({
-      type: 'function',
-      id: 'call_write',
-      name: 'Write',
-      arguments: JSON.stringify({ path: '/tmp/fork-tool-result-note.txt', content: 'probe' }),
-    });
+    model().script(call('Write', { path: '/tmp/fork-tool-result-note.txt', content: 'probe' }, { id: 'call_write' }));
     await runPrompt(main);
     const projectedToolResult = main.accessor.get(IAgentLoopService).history()
       .find((message) => message.role === 'tool' && message.toolCallId === 'call_write');
@@ -462,15 +452,15 @@ describe('subagent task reminders and btw request parity', () => {
     expect(childToolResult?.note).toBeDefined();
     expect(childToolResult?.content.some((part) => part.type === 'text' && part.text.includes('<system>'))).toBe(false);
 
-    const parentReq = ctx.llmCalls[1]!;
-    const childReq = ctx.llmCalls[2]!;
+    const parentReq = model().request(1).view;
+    const childReq = model().request(2).view;
     expect(parentReq.tools.some((tool) => tool.name === 'WaitFor')).toBe(true);
-    const parentToolResult = parentReq.history.find((message) => message.role === 'tool' && message.toolCallId === 'call_write');
-    expect(parentToolResult?.content.some((part) => part.type === 'text' && part.text.includes('<system>'))).toBe(true);
+    const parentToolResult = parentReq.messages.find((message) => message.role === 'tool' && message.callId === 'call_write');
+    expect(parentToolResult?.parts.some((part) => part.type === 'text' && part.text.includes('<system>'))).toBe(true);
     expect(childReq.tools).toEqual(parentReq.tools);
-    expect(childReq.systemPrompt).toBe(parentReq.systemPrompt);
-    expect(childReq.history.slice(0, parentReq.history.length)).toEqual(parentReq.history);
-    expect(ctx.llmCalls).toHaveLength(3);
+    expect(childReq.system).toBe(parentReq.system);
+    expect(childReq.messages.slice(0, parentReq.messages.length)).toEqual(parentReq.messages);
+    expect(model().requests()).toHaveLength(3);
   });
 
   async function expectForkBaselineParity(timing: 'startup' | 'runtime', context: TestContext): Promise<void> {
@@ -557,54 +547,25 @@ describe('subagent task reminders and btw request parity', () => {
   });
 
   it('hands a stopped background subagent its run text back through TaskStop without extra requests', async () => {
-    const parentScript = createScriptedGenerate();
-    const childScript = createScriptedGenerate();
-    let childRequests = 0;
-    createSubagentTestCtx(stubFlag(true), [], createMockProvider(async (request, signal) => {
-        if (requestTexts(request.content, 'user').some((text) => text.includes(STOPPED_CHILD_PROMPT))) {
-          childRequests += 1;
-          if (childRequests === 2) {
-            return { step: held('child-draft', reply(say(STOPPED_CHILD_DRAFT), say(' unfinished')), 1) };
-          }
-          return childScript.provider.respond(request, signal);
-        }
-        if (parentScript.calls.length === 1) {
-          await childWroteDraft;
-          const taskId = /task_id: (agent-[0-9a-z]+)/.exec(requestTexts(request.content).join('\n'))?.[1];
-          parentScript.mockNextResponse({
-            type: 'function',
-            id: 'call_stop',
-            name: 'TaskStop',
-            arguments: JSON.stringify({ task_id: taskId }),
-          });
-        } else if (parentScript.calls.length === 2) {
-          parentScript.mockNextResponse({ type: 'text', text: 'Stopped the subagent.' });
-        }
-        return parentScript.provider.respond(request, signal);
-    }));
+    createSubagentTestCtx();
     const childWroteDraft = childWrote(STOPPED_CHILD_DRAFT);
     const profile = ctx.get(IAgentLoopService);
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
     profile.update({ activeToolNames: contributedToolNames() });
     ctx.get(IAgentPermissionModeService).setMode('yolo');
-    parentScript.mockNextResponse({
-      type: 'function',
-      id: 'call_agent',
-      name: 'Agent',
-      arguments: JSON.stringify({
-        description: 'trace parser loop',
-        prompt: STOPPED_CHILD_PROMPT,
-        run_in_background: true,
-      }),
-    });
-    childScript.mockNextResponse(
-      { type: 'text', text: STOPPED_CHILD_FINDING },
-      {
-        type: 'function',
-        id: 'call_read',
-        name: 'Read',
-        arguments: JSON.stringify({ path: 'src/parser.ts' }),
+    model().script(
+      call('Agent', { description: 'trace parser loop', prompt: STOPPED_CHILD_PROMPT, run_in_background: true }, { id: 'call_agent' }),
+      async (request) => {
+        await model().hold('child-draft').reached();
+        await childWroteDraft;
+        const taskId = /task_id: (agent-[0-9a-z]+)/.exec(requestTexts(request).join('\n'))?.[1];
+        return call('TaskStop', { task_id: taskId }, { id: 'call_stop' });
       },
+      say('Stopped the subagent.'),
+    );
+    model().lane('subagent').script(
+      reply(say(STOPPED_CHILD_FINDING), call('Read', { path: 'src/parser.ts' }, { id: 'call_read' })),
+      held('child-draft', reply(say(STOPPED_CHILD_DRAFT), say(' unfinished')), 1),
     );
 
     const loop = ctx.get(IAgentLoopService);
@@ -616,16 +577,16 @@ describe('subagent task reminders and btw request parity', () => {
     expect((await loop.waitPrompt(id, 'settled')).state).toBe('completed');
     await loop.settled();
 
-    expect(parentScript.calls).toHaveLength(3);
-    expect(childRequests).toBe(2);
-    const stopResult = parentScript.calls[2]!.history
-      .filter((message) => message.role === 'tool' && message.toolCallId === 'call_stop')
-      .flatMap((message) => message.content)
+    expect(model().requests('main')).toHaveLength(3);
+    expect(model().requests('subagent')).toHaveLength(2);
+    const stopResult = model().requests('main')[2]!.view.messages
+      .filter((message) => message.role === 'tool' && message.callId === 'call_stop')
+      .flatMap((message) => message.parts)
       .map((part) => (part.type === 'text' ? part.text : ''))
       .join('\n');
     expect(stopResult).toContain('status: killed');
     expect(stopResult).not.toContain(STOPPED_CHILD_PROMPT);
-    expect(JSON.stringify(parentScript.calls[2]!.history)).toContain('<notification id=');
+    expect(JSON.stringify(model().requests('main')[2]!.view.messages)).toContain('<notification id=');
 
     const tasks = ctx.get(IAgentTaskService);
     const [task] = tasks.list(false);
@@ -638,26 +599,14 @@ describe('subagent task reminders and btw request parity', () => {
   });
 
   it('records the text a foreground subagent wrote when the user interrupts the parent turn', async () => {
-    const parentScript = createScriptedGenerate();
-    let childRequests = 0;
-    createSubagentTestCtx(stubFlag(true), [], createMockProvider(async (request, signal) => {
-        if (requestTexts(request.content, 'user').some((text) => text.includes(STOPPED_CHILD_PROMPT))) {
-          childRequests += 1;
-          return { step: held('child-finding', reply(say(STOPPED_CHILD_FINDING), say(' unfinished')), 1) };
-        }
-        return parentScript.provider.respond(request, signal);
-    }));
+    createSubagentTestCtx();
     const childWroteFinding = childWrote(STOPPED_CHILD_FINDING);
     const profile = ctx.get(IAgentLoopService);
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
     profile.update({ activeToolNames: contributedToolNames() });
     ctx.get(IAgentPermissionModeService).setMode('yolo');
-    parentScript.mockNextResponse({
-      type: 'function',
-      id: 'call_agent',
-      name: 'Agent',
-      arguments: JSON.stringify({ description: 'trace parser loop', prompt: STOPPED_CHILD_PROMPT }),
-    });
+    model().script(call('Agent', { description: 'trace parser loop', prompt: STOPPED_CHILD_PROMPT }, { id: 'call_agent' }));
+    model().lane('subagent').script(held('child-finding', reply(say(STOPPED_CHILD_FINDING), say(' unfinished')), 1));
 
     const loop = ctx.get(IAgentLoopService);
     const { id } = loop.submit({
@@ -665,12 +614,13 @@ describe('subagent task reminders and btw request parity', () => {
       content: [{ type: 'text', text: 'investigate the parser loop' }],
       attributes: { origin: { kind: 'user' } },
     });
+    await model().hold('child-finding').reached();
     await childWroteFinding;
     loop.cancel(undefined, userCancellationReason());
     expect((await loop.waitPrompt(id, 'settled')).state).toBe('cancelled');
 
-    expect(parentScript.calls).toHaveLength(1);
-    expect(childRequests).toBe(1);
+    expect(model().requests('main')).toHaveLength(1);
+    expect(model().requests('subagent')).toHaveLength(1);
     const agentResult = ctx
       .get(IAgentLoopService)
       .history()

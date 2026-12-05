@@ -50,6 +50,18 @@ await test('every declaration counts per file, whatever object it is called on a
     ),
     { skipRestartCheck: { [KAP_FILE]: 2 }, expectRestartBreak: { [KAP_FILE]: 1 } },
   );
+  const sequences = 'packages/agent-core-v2/test/integration/conversation/randomSequences/knownBugs.ts';
+  assert.deepEqual(
+    countIn(
+      [
+        'const excludeKnownBug = (bug: KnownBug): KnownBug => bug;',
+        "export const UNDO_KEEPS_TURN_REMINDERS = excludeKnownBug({ issue: '084', title: 'undo keeps the reminders' });",
+        "export const OTHER = excludeKnownBug({ issue: '099', title: 'another bug' });",
+      ].join('\n'),
+      sequences,
+    ),
+    { excludeKnownBug: { [sequences]: 2 } },
+  );
 });
 
 await test('names that only contain a declaration do not count', () => {

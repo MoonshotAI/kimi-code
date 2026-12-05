@@ -19,6 +19,7 @@ import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authHeaders } from './helpers/auth';
 import { fakeModelCatalog } from './helpers/fakeModelCatalog';
+import { settleSessionIndexReadModel } from './helpers/readModel';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
 
 interface Envelope<T> {
@@ -1657,6 +1658,7 @@ describe('server-v2 /api/v1 fs routes', () => {
         body: JSON.stringify({ additional_dirs: [extra] }),
       } as never)).json()) as Envelope<unknown>;
       expect(patched.code).toBe(0);
+      await settleSessionIndexReadModel(server as RunningServer);
       const before = await listWorkspaces();
 
       const fromPrimary = await postWorkspaceList<{ items: FsEntryWire[] }>({ workspace: work, path: extra });

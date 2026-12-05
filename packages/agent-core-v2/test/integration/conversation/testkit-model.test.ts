@@ -1,7 +1,7 @@
 import { held, say, withUsage } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
 
-import { testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
+import { createTestAgent, takeRequestsWithoutModel, testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
 
 const test = base.extend<TestkitAgentFixtures>(testkitAgentFixtures());
 
@@ -59,12 +59,16 @@ test('keeps room for a complete compaction summary when measured usage is below 
   );
 });
 
-test('refuses the built-in mock API on an agent driven by the testkit model', ({ agent }) => {
-  const refused = /belongs to the built-in harness model, but this agent uses the testkit model/;
-  expect(() => agent.mockNextResponse({ type: 'text', text: 'ignored' })).toThrow(refused);
-  expect(() => agent.llmCalls).toThrow(refused);
-  expect(() => agent.lastLlmInput()).toThrow(refused);
-  expect(() => agent.llmInputs()).toThrow(refused);
+base('fails an engine test whose agent sends a request without a model', async () => {
+  const agent = createTestAgent();
+  try {
+    await agent.restorePersisted();
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Hello' }] });
+    expect(JSON.stringify(await agent.untilTurnEnd())).toContain('This test agent has no model');
+  } finally {
+    await agent.dispose();
+  }
+  expect(takeRequestsWithoutModel()).toEqual([expect.stringContaining('api.example.test')]);
 });
 
 base('fails an engine test that leaves a scripted reply unused', async (context) => {

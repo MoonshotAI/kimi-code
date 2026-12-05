@@ -1,0 +1,841 @@
+import { randomBytes } from 'node:crypto';
+
+import * as fc from 'fast-check';
+import { batch, call, disconnect, held, say, streamError, think, thinkSigned, type Hold, type ModelRequest, type ReplyStep, type ScriptedStep } from '@moonshot-ai/testkit/model';
+
+import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentPlanService } from '#/features/plan/plan';
+import type { PermissionMode } from '#/agent/permissionPolicy/types';
+
+import { STEER_MISSES_RETRIED_TOOL_CALLS, UNDO_KEEPS_TURN_REMINDERS } from './knownBugs';
+import {
+  BACKGROUND_COMMAND,
+  BASIC_SHAPES,
+  BLOCKED_SHAPE,
+  DENIED_TOOL,
+  EXIT_PLAN_TOOL,
+  GUARDED_TOOL,
+  LARGE_SHAPES,
+  MAIN_MODEL,
+  MCP_SEARCH,
+  mcpTool,
+  mcpToolName,
+  OTHER_MODEL,
+  QUESTION_TOOL,
+  questionArgs,
+  remindersAfterPrompt,
+  REWRITTEN_SHAPE,
+  SHAPE_TOOL,
+  THINKING_LEVEL,
+  TIMED_TOOL,
+  TODO_TOOL,
+  turnText,
+  WRITE_TOOL,
+  type ApprovalAnswer,
+  type Conversation,
+  type SequenceConfig,
+  type SequenceProvider,
+  type SequenceSetup,
+} from './runner';
+
+export interface SequenceState {
+  readonly config: SequenceConfig;
+  nextTurn: number;
+  readonly turnPrompts: string[];
+  permission: PermissionMode;
+  planFile: string | undefined;
+  plansEntered: number;
+  shellCommands: number;
+  swarm: boolean;
+  thinking: ThinkingLevel;
+  model: string;
+  readonly mcpTools: string[];
+  mcpChanges: number;
+  backgroundCalls: number;
+  backgroundFinished: number;
+  lastTurn: FinishedTurn | undefined;
+}
+
+export type ThinkingLevel = 'off' | typeof THINKING_LEVEL;
+
+export type TurnKind = 'prompt' | 'image' | 'skill';
+
+export interface FinishedTurn {
+  readonly turn: number;
+  readonly text: string;
+  readonly kind: TurnKind;
+  readonly requests: readonly number[];
+}
+
+export interface ReplyPlan {
+  readonly toolSteps: readonly (readonly string[])[];
+  readonly thinking: boolean;
+  readonly answers: readonly ApprovalAnswer[];
+  readonly retry?: RetryPlan;
+}
+
+export type RetryCause = 'stream error' | 'disconnect';
+
+export interface RetryPlan {
+  readonly step: number;
+  readonly cause: RetryCause;
+}
+
+export type SequenceOps = 'pr' | 'nightly';
+
+export type Interruption = 'steer' | 'queue' | 'stop' | 'background task';
+
+export interface HoldPlan {
+  readonly interruption: Interruption;
+  readonly step: number;
+  readonly partial: boolean;
+}
+
+type SequenceCommand = fc.AsyncCommand<SequenceState, Conversation>;
+
+interface HeldTurn {
+  readonly turn: number;
+  readonly text: string;
+  readonly hold: Hold;
+  readonly request: ModelRequest;
+  readonly retriesToolCalls: boolean;
+}
+
+const CRASHING_SHAPE = 'crash';
+const DENIED_CALL = 'denied';
+const TIMED_PREFIX = 'timed:';
+const MCP_CALL = 'mcp';
+const NEWEST_MCP_CALL = 'mcp:newest';
+const QUESTION_CALL = 'question';
+const DISMISSED_QUESTION_CALL = 'question:dismissed';
+const TODO_CALL = 'todo';
+const EXIT_PLAN_CALL = 'exit plan mode';
+const GUARD_BLOCKED_CALL = 'guarded:blocked';
+const GUARD_REWRITTEN_CALL = 'guarded:rewritten';
+const BACKGROUND_CALL = 'background';
+const BASH_TOOL = 'Bash';
+const PLAN_TEXT = '# Plan\n\n1. Check the shapes.\n2. Summarize them.\n';
+export const SELECT_CALL = 'select';
+export const TIMED_CRASH_CALL = `${TIMED_PREFIX}${CRASHING_SHAPE}`;
+const SIGNING_PROVIDERS: ReadonlySet<SequenceProvider> = new Set<SequenceProvider>(['anthropic', 'openai_responses', 'google-genai']);
+
+export type McpChange = 'add' | 'update' | 'remove';
+
+export function sequenceSetup(maxCommands: number, providers: readonly [SequenceProvider, ...SequenceProvider[]], ops: SequenceOps = 'pr'): SequenceSetup<SequenceState> {
+  return { config: sequenceConfig(providers), commands: (config) => sequenceCommands(config, ops), state: initialState, maxCommands };
+}
+
+export function sequenceConfig(providers: readonly [SequenceProvider, ...SequenceProvider[]]): fc.Arbitrary<SequenceConfig> {
+  return fc.record({ provider: fc.constantFrom(...providers), images: fc.boolean(), thinking: fc.boolean(), smallWindow: fc.boolean(), toolLoading: fc.boolean(), hooks: fc.boolean() });
+}
+
+export function initialState(config: SequenceConfig): SequenceState {
+  return {
+    config,
+    nextTurn: 1,
+    turnPrompts: [],
+    permission: 'manual',
+    planFile: undefined,
+    plansEntered: 0,
+    shellCommands: 0,
+    swarm: false,
+    thinking: config.thinking ? THINKING_LEVEL : 'off',
+    model: MAIN_MODEL,
+    mcpTools: [MCP_SEARCH],
+    mcpChanges: 0,
+    backgroundCalls: 0,
+    backgroundFinished: 0,
+    lastTurn: undefined,
+  };
+}
+
+export function replyPlan(config: SequenceConfig, ops: SequenceOps = 'pr'): fc.Arbitrary<ReplyPlan> {
+  const basic = fc.constantFrom(...Object.keys(BASIC_SHAPES));
+  const shape = fc.oneof(
+    { arbitrary: basic, weight: 6 },
+    { arbitrary: basic.map((name) => `${TIMED_PREFIX}${name}`), weight: 2 },
+    { arbitrary: fc.constantFrom(...Object.keys(LARGE_SHAPES)), weight: 1 },
+    { arbitrary: fc.constant(CRASHING_SHAPE), weight: 1 },
+    { arbitrary: fc.constant(DENIED_CALL), weight: 1 },
+    { arbitrary: fc.constantFrom(MCP_CALL, NEWEST_MCP_CALL), weight: 1 },
+    { arbitrary: fc.constantFrom(QUESTION_CALL, DISMISSED_QUESTION_CALL), weight: 1 },
+    { arbitrary: fc.constant(TODO_CALL), weight: 1 },
+    { arbitrary: fc.constant(EXIT_PLAN_CALL), weight: 1 },
+    ...(config.toolLoading ? [{ arbitrary: fc.constant(SELECT_CALL), weight: 1 }] : []),
+    ...(config.hooks ? [{ arbitrary: fc.constantFrom(GUARD_BLOCKED_CALL, GUARD_REWRITTEN_CALL), weight: 1 }] : []),
+    ...(ops === 'nightly' ? [{ arbitrary: fc.constant(BACKGROUND_CALL), weight: 1 }] : []),
+  );
+  const answer = fc.oneof(
+    { arbitrary: fc.constantFrom<ApprovalAnswer>('approve', 'approve for the session', 'reject', 'reject with feedback'), weight: 9 },
+    { arbitrary: fc.constant<ApprovalAnswer>('stop'), weight: 1 },
+  );
+  const plan = fc.record({
+    toolSteps: fc.array(fc.array(shape, { minLength: 1, maxLength: 4 }), { maxLength: 3 }),
+    thinking: fc.boolean(),
+    answers: fc.array(answer, { maxLength: 6 }),
+  });
+  if (ops === 'pr') return plan;
+  const retry = fc.record({ step: fc.nat({ max: 3 }), cause: fc.constantFrom<RetryCause>('stream error', 'disconnect') });
+  return fc.oneof(
+    { arbitrary: plan, weight: 4 },
+    { arbitrary: fc.tuple(plan, retry).map(([base, failure]): ReplyPlan => ({ ...base, retry: failure })), weight: 1 },
+  );
+}
+
+export function holdPlan(ops: SequenceOps = 'pr'): fc.Arbitrary<HoldPlan> {
+  const interruptions: Interruption[] = ops === 'pr' ? ['steer', 'queue', 'stop'] : ['steer', 'queue', 'stop', 'background task'];
+  return fc.record({
+    interruption: fc.constantFrom(...interruptions),
+    step: fc.nat({ max: 3 }),
+    partial: fc.boolean(),
+  });
+}
+
+export function sequenceCommands(config: SequenceConfig, ops: SequenceOps = 'pr'): fc.Arbitrary<SequenceCommand>[] {
+  const prompt = config.images ? fc.constantFrom<TurnKind>('prompt', 'prompt', 'image') : fc.constant<TurnKind>('prompt');
+  const reply = replyPlan(config, ops);
+  const nightly: fc.WeightedArbitrary<SequenceCommand>[] = ops === 'nightly' ? [{ arbitrary: fc.constant<SequenceCommand>(new BackgroundTaskCommand()), weight: 2 }] : [];
+  const optional: fc.WeightedArbitrary<SequenceCommand>[] = config.thinking
+    ? [{ arbitrary: reply.map((plan): SequenceCommand => new ThinkingCommand(plan)), weight: 1 }]
+    : [];
+  return [
+    fc.oneof(
+      { arbitrary: fc.tuple(reply, prompt).map(([plan, kind]): SequenceCommand => new PromptCommand(plan, kind)), weight: 5 },
+      { arbitrary: reply.map((plan): SequenceCommand => new PromptCommand(plan, 'skill')), weight: 1 },
+      { arbitrary: planEvents(), weight: 1 },
+      { arbitrary: fc.constant<SequenceCommand>(new ShellCommand()), weight: 1 },
+      { arbitrary: fc.constant<SequenceCommand>(new SwarmCommand()), weight: 1 },
+      ...optional,
+      { arbitrary: fc.constant<SequenceCommand>(new ModelCommand()), weight: 1 },
+      { arbitrary: fc.constant<SequenceCommand>(new DateChangeCommand()), weight: 1 },
+      { arbitrary: mcpEvents(), weight: 1 },
+      { arbitrary: fc.tuple(reply, holdPlan(ops)).map(([plan, hold]): SequenceCommand => new InterruptedPromptCommand(plan, hold)), weight: 4 },
+      { arbitrary: fc.constant<SequenceCommand>(new RestartCommand()), weight: 2 },
+      { arbitrary: fc.constant<SequenceCommand>(new UndoCommand()), weight: 2 },
+      { arbitrary: fc.constant<SequenceCommand>(new UndoResubmitCommand()), weight: 3 },
+      { arbitrary: fc.boolean().map((rejected): SequenceCommand => new CompactCommand(rejected)), weight: 1 },
+      { arbitrary: fc.constantFrom<PermissionMode>('manual', 'yolo', 'auto').map((mode): SequenceCommand => new PermissionCommand(mode)), weight: 1 },
+      ...nightly,
+    ),
+  ];
+}
+
+function planEvents(): fc.Arbitrary<SequenceCommand> {
+  return fc.oneof(
+    { arbitrary: fc.constant<SequenceCommand>(new PlanModeCommand()), weight: 3 },
+    { arbitrary: fc.constant<SequenceCommand>(new ClearPlanCommand()), weight: 1 },
+  );
+}
+
+function mcpEvents(): fc.Arbitrary<SequenceCommand> {
+  return fc.oneof(
+    { arbitrary: fc.constantFrom<McpChange>('add', 'add', 'update', 'remove').map((change): SequenceCommand => new McpToolsCommand(change)), weight: 4 },
+    { arbitrary: fc.constant<SequenceCommand>(new McpDisconnectCommand()), weight: 1 },
+  );
+}
+
+function mayThrowTimedTool(plan: ReplyPlan, stopped: boolean): boolean {
+  const shapes = plan.toolSteps.flat();
+  if (shapes.includes(TIMED_CRASH_CALL)) return true;
+  return (stopped || plan.answers.includes('stop')) && shapes.some((shape) => shape === MCP_CALL || shape === NEWEST_MCP_CALL);
+}
+
+async function runTurn(state: SequenceState, conversation: Conversation, plan: ReplyPlan, kind: TurnKind, step: string): Promise<void> {
+  const turn = state.nextTurn;
+  state.nextTurn += 1;
+  const text = turnText(turn, 'Check the shapes.');
+  const since = conversation.model.requests().length;
+  const stops = conversation.stops;
+  const script = { turn, text, steps: stepsOf(turn, plan, state), answers: plan.answers };
+  state.backgroundCalls += backgroundCallsIn(plan);
+  if (mayThrowTimedTool(plan, false)) conversation.noteTimedToolMayThrow();
+  if (kind === 'skill') await conversation.activateSkill(script);
+  else await conversation.prompt(script, kind === 'image');
+  state.turnPrompts.push(text);
+  await conversation.settle();
+  await syncPlan(state, conversation);
+  const requests = conversation.turnRequests(turn, since).map((request) => request.index);
+  const finished = requests.length > 0 && conversation.stops === stops ? { turn, text, kind, requests } : undefined;
+  checkStep(state, conversation, step, [], finished);
+}
+
+export function stepsOf(turn: number, plan: ReplyPlan, state: Readonly<SequenceState>): ScriptedStep[] {
+  let callIndex = 0;
+  const steps: ReplyStep[] = plan.toolSteps.flatMap((shapes) => {
+    const calls = shapes.map((shape) => {
+      callIndex += 1;
+      return callOf(shape, `call_t${String(turn)}_${String(callIndex)}`, turn, state);
+    });
+    const step = calls.length === 1 ? calls[0]! : batch(...calls);
+    const planFile = state.planFile;
+    if (!shapes.includes(EXIT_PLAN_CALL) || planFile === undefined || planFile === '') return [step];
+    callIndex += 1;
+    return [call(WRITE_TOOL, { path: planFile, content: PLAN_TEXT }, { id: `call_t${String(turn)}_${String(callIndex)}` }), step];
+  }).map((step) => (plan.thinking && state.config.provider === 'google-genai' ? withFirstCallSigned(step) : step));
+  const answer = say([`Turn ${String(turn)} is `, 'done.']);
+  const thought = `Turn ${String(turn)} needs a short answer.`;
+  if (!plan.thinking) steps.push(answer);
+  else steps.push(SIGNING_PROVIDERS.has(state.config.provider) ? thinkSigned(thought, `signature-t${String(turn)}`, answer) : think(thought, answer));
+  if (plan.retry !== undefined) {
+    const at = Math.min(plan.retry.step, steps.length - 1);
+    const step = steps[at]!;
+    steps.splice(at, 0, plan.retry.cause === 'stream error' ? streamError(step) : disconnect(step));
+  }
+  return steps;
+}
+
+function withFirstCallSigned(step: ReplyStep): ReplyStep {
+  const first = step.parts.findIndex((part) => part.type === 'call');
+  return {
+    ...step,
+    parts: step.parts.map((part, index) =>
+      index === first && part.type === 'call' ? { ...part, call: { ...part.call, extras: { ...part.call.extras, thought_signature_b64: `signature-${part.call.id ?? String(index)}` } } } : part,
+    ),
+  };
+}
+
+function retriedToolCallStep(plan: ReplyPlan, steps: readonly ScriptedStep[]): number | undefined {
+  if (plan.retry === undefined) return undefined;
+  const retried = Math.min(plan.retry.step, steps.length - 2) + 1;
+  return retried < steps.length - 1 ? retried : undefined;
+}
+
+function callIdsOf(step: ScriptedStep): string[] {
+  if (step.kind !== 'reply') return [];
+  return step.parts.flatMap((part) => (part.type === 'call' && part.call.id !== undefined ? [part.call.id] : []));
+}
+
+function steerMissedRetry(conversation: Conversation, held: number, calls: readonly string[]): string[] {
+  if (calls.length === 0 || conversation.excludes(STEER_MISSES_RETRIED_TOOL_CALLS)) return [];
+  const ran = conversation.model
+    .requests()
+    .some((request) => request.index > held && request.view.messages.some((message) => message.callId !== undefined && calls.includes(message.callId)));
+  return ran ? [`the steer did not interrupt request #${String(held)}, the retry of a reply that streamed tool calls, so the calls ${calls.join(', ')} of the retry ran`] : [];
+}
+
+function backgroundCallsIn(plan: ReplyPlan): number {
+  return plan.toolSteps.flat().filter((shape) => shape === BACKGROUND_CALL).length;
+}
+
+function callOf(shape: string, id: string, turn: number, state: Readonly<SequenceState>): ReplyStep {
+  if (shape === DENIED_CALL) return call(DENIED_TOOL, { shape: 'text' }, { id });
+  if (shape === MCP_CALL) return call(mcpToolName(MCP_SEARCH), { query: 'shapes' }, { id, invalid: state.config.toolLoading || !state.mcpTools.includes(MCP_SEARCH) });
+  if (shape === NEWEST_MCP_CALL) {
+    const tool = state.mcpTools.at(-1) ?? MCP_SEARCH;
+    return call(mcpToolName(tool), tool === MCP_SEARCH ? { query: 'shapes' } : { page: 'shapes' }, { id, invalid: true });
+  }
+  if (shape === QUESTION_CALL || shape === DISMISSED_QUESTION_CALL) return call(QUESTION_TOOL, questionArgs(shape === DISMISSED_QUESTION_CALL), { id });
+  if (shape === TODO_CALL) return call(TODO_TOOL, { todos: todosOf(turn) }, { id });
+  if (shape === EXIT_PLAN_CALL) return call(EXIT_PLAN_TOOL, {}, { id });
+  if (shape === GUARD_BLOCKED_CALL || shape === GUARD_REWRITTEN_CALL) return call(GUARDED_TOOL, { shape: shape === GUARD_BLOCKED_CALL ? BLOCKED_SHAPE : REWRITTEN_SHAPE }, { id });
+  if (shape === SELECT_CALL) return call('select_tools', { names: (state.mcpTools.length === 0 ? [MCP_SEARCH] : state.mcpTools).map(mcpToolName) }, { id });
+  if (shape === BACKGROUND_CALL) return call(BASH_TOOL, { command: `${BACKGROUND_COMMAND} ${String(turn)}`, description: 'Count the shapes', run_in_background: true }, { id });
+  if (shape.startsWith(TIMED_PREFIX)) return call(TIMED_TOOL, { shape: shape.slice(TIMED_PREFIX.length) }, { id });
+  return call(SHAPE_TOOL, { shape }, { id });
+}
+
+async function syncPlan(state: SequenceState, conversation: Conversation): Promise<void> {
+  const plan = await conversation.agent.rpc.getPlan({});
+  state.planFile = plan === null ? undefined : (plan.path ?? '');
+  if (state.planFile !== undefined && state.planFile !== '') conversation.planFiles.add(state.planFile);
+}
+
+async function syncUndoneModes(state: SequenceState, conversation: Conversation): Promise<void> {
+  const loop = conversation.agent.get(IAgentLoopService);
+  state.model = loop.getModel();
+  state.thinking = loop.bindingSnapshot().thinkingLevel === 'off' ? 'off' : THINKING_LEVEL;
+  await syncPlan(state, conversation);
+}
+
+function todosOf(turn: number): { readonly title: string; readonly status: 'pending' | 'in_progress' | 'done' }[] {
+  const finished = turn % 2 === 0;
+  return [
+    { title: `Check the shapes of turn ${String(turn)}`, status: finished ? 'done' : 'in_progress' },
+    { title: 'Summarize the shapes', status: finished ? 'done' : 'pending' },
+  ];
+}
+
+function checkStep(state: SequenceState, conversation: Conversation, step: string, problems: readonly string[] = [], finished?: FinishedTurn): void {
+  state.lastTurn = finished;
+  const undoable = conversation.check(step, state.turnPrompts.length, problems);
+  state.turnPrompts.splice(0, state.turnPrompts.length - undoable);
+}
+
+function describePlan(plan: ReplyPlan): string {
+  const parts = plan.toolSteps.map((shapes) => (shapes.length === 1 ? `call ${shapes[0]!}` : `${String(shapes.length)} calls in parallel (${shapes.join(', ')})`));
+  parts.push(plan.thinking ? 'think and answer' : 'answer');
+  const answers = plan.answers.length === 0 ? '' : `; approvals: ${plan.answers.join(', ')}`;
+  const retry = plan.retry === undefined ? '' : `; reply step ${String(plan.retry.step + 1)} first ends with a ${plan.retry.cause}`;
+  return `${parts.join(', then ')}${answers}${retry}`;
+}
+
+export class PromptCommand implements SequenceCommand {
+  constructor(
+    readonly plan: ReplyPlan,
+    readonly kind: TurnKind = 'prompt',
+  ) {}
+
+  check(): boolean {
+    return true;
+  }
+
+  run(state: SequenceState, conversation: Conversation): Promise<void> {
+    return runTurn(state, conversation, this.plan, this.kind, this.toString());
+  }
+
+  toString(): string {
+    const how = { prompt: 'prompt', image: 'prompt with an image', skill: `activate the skill` }[this.kind];
+    return `${how}: ${describePlan(this.plan)}`;
+  }
+}
+
+export class ThinkingCommand implements SequenceCommand {
+  constructor(readonly plan: ReplyPlan) {}
+
+  check(): boolean {
+    return true;
+  }
+
+  async run(state: SequenceState, conversation: Conversation): Promise<void> {
+    state.thinking = state.thinking === 'off' ? THINKING_LEVEL : 'off';
+    await conversation.agent.rpc.setThinking({ level: state.thinking });
+    await runTurn(state, conversation, this.plan, 'prompt', this.toString(state.thinking));
+  }
+
+  toString(level?: ThinkingLevel): string {
+    return `set thinking to ${level ?? 'the other level'}, then prompt: ${describePlan(this.plan)}`;
+  }
+}
+
+export class ClearPlanCommand implements SequenceCommand {
+  check(state: Readonly<SequenceState>): boolean {
+    return state.planFile !== undefined && state.planFile !== '';
+  }
+
+  async run(state: SequenceState, conversation: Conversation): Promise<void> {
+    await conversation.agent.rpc.clearPlan({});
+    const plan = await conversation.agent.rpc.getPlan({});
+    const problems = plan === null ? ['the plan was gone when it was cleared'] : plan.content.trim() === '' ? [] : ['clearing the plan left content in the plan file'];
+    checkStep(state, conversation, this.toString(), problems);
+  }
+
+  toString(): string {
+    return 'clear the plan';
+  }
+}
+
+export class ShellCommand implements SequenceCommand {
+  check(): boolean {
+    return true;
+  }
+
+  async run(state: SequenceState, conversation: Conversation): Promise<void> {
+    state.shellCommands += 1;
+    const command = `ls shapes-${String(state.shellCommands)}`;
+    const result = await conversation.agent.rpc.runShellCommand({ command });
+    const problems = result.isError === true ? [`the shell command ${command} failed: ${result.stderr}`] : [];
+    checkStep(state, conversation, this.toString(command), problems);
+  }
+
+  toString(command?: string): string {
+    return command === undefined ? 'run a shell command' : `run the shell command ${command}`;
+  }
+}
+
+export class PlanModeCommand implements SequenceCommand {
+  check(): boolean {
+    return true;
+  }
+
+  async run(state: SequenceState, conversation: Conversation): Promise<void> {
+    const entering = state.planFile === undefined;
+    if (entering) {
+      state.plansEntered += 1;
+      await conversation.agent.get(IAgentPlanService).enter(`shapes-plan-${String(state.plansEntered)}-${randomBytes(4).toString('hex')}`);
+    } else {
+      await conversation.agent.rpc.cancelPlan({});
+    }
+    await syncPlan(state, conversation);
+    checkStep(state, conversation, this.toString(entering));
+  }
+
+  toString(entered?: boolean): string {
+    if (entered === undefined) return 'enter or leave plan mode';
+    return entered ? 'enter plan mode' : 'leave plan mode';
+  }
+}
+
+export class SwarmCommand implements SequenceCommand {
+  check(): boolean {
+    return true;
+  }
+
+  async run(state: SequenceState, conversation: Conversation): Promise<void> {
+    state.swarm = !state.swarm;
+    if (state.swarm) await conversation.agent.rpc.enterSwarm({ trigger: 'manual' });
+    else await conversation.agent.rpc.exitSwarm({});
+    const problems = (await conversation.agent.rpc.getSwarmMode({})) === state.swarm ? [] : [`swarm mode did not ${state.swarm ? 'start' : 'end'}`];
+    checkStep(state, conversation, this.toString(state.swarm), problems);
+  }
+
+  toString(entered?: boolean): string {
+    if (entered === undefined) return 'enter or leave swarm mode';
+    return entered ? 'enter swarm mode' : 'leave swarm mode';
+  }
+}
+
+export class InterruptedPromptCommand implements SequenceCommand {
+  constructor(
+    readonly plan: ReplyPlan,
+    readonly hold: HoldPlan,
+  ) {}
+
+  check(): boolean {
+    return true;
+  }
+
+  async run(state: SequenceState, conversation: Conversation): Promise<void> {
+    const turn = state.nextTurn;
+    state.nextTurn += 1;
+    const holdName = `turn ${String(turn)} streams`;
+    const text = turnText(turn, 'Check the shapes.');
+    const steps = stepsOf(turn, this.plan, state);
+    const index = this.heldStep(steps);
+    const retriedCalls = this.hold.interruption === 'steer' && index === retriedToolCallStep(this.plan, steps) ? callIdsOf(steps[index]!) : [];
+    steps[index] = held(holdName, steps[index]!, this.hold.partial ? 1 : 0);
+    if (mayThrowTimedTool(this.plan, this.hold.interruption === 'stop')) conversation.noteTimedToolMayThrow();
+    await conversation.prompt({ turn, text, steps, answers: this.plan.answers });
+    state.turnPrompts.push(text);
+    state.backgroundCalls += backgroundCallsIn(this.plan);
+    const hold = conversation.model.hold(holdName);
+    const request = (await conversation.untilHeld(hold)) ? await hold.reached() : undefined;
+    if (request !== undefined) await this.interrupt(state, conversation, { turn, text, hold, request, retriesToolCalls: retriedCalls.length > 0 });
+    await conversation.settle();
+    await syncPlan(state, conversation);
+    const problems = request === undefined ? [] : steerMissedRetry(conversation, request.index, retriedCalls);
+    checkStep(state, conversation, request === undefined ? `${this.toString()} (the turn ended before it reached the hold)` : this.toString(), problems);
+  }
+
+  toString(): string {
+    const interruption = { steer: 'steer', queue: 'queue another prompt', stop: 'stop', 'background task': 'let a background task finish' }[this.hold.interruption];
+    const where = `${this.hold.partial ? 'partway through' : 'at the start of'} reply step ${String(this.hold.step + 1)}`;
+    return `prompt and ${interruption} ${where}: ${describePlan(this.plan)}`;
+  }
+
+  private heldStep(steps: readonly ScriptedStep[]): number {
+    return Math.min(this.hold.step, steps.length - 1);
+  }
+
+  private async interrupt(state: SequenceState, conversation: Conversation, { turn, text, hold, request, retriesToolCalls }: HeldTurn): Promise<void> {
+    switch (this.hold.interruption) {
+      case 'steer': {
+        const steer = turnText(turn, 'Also look at the error shapes.');
+        state.turnPrompts.push(steer);
+        if (!retriesToolCalls) {
+          conversation.expectSteerMergedIntoResults(request);
+          await conversation.agent.rpc.steer({ input: [{ type: 'text', text: steer }] });
+          return;
+        }
+        const steered = conversation.agent.onceAny(['prompt.steered']);
+        const sent = conversation.agent.rpc.steer({ input: [{ type: 'text', text: steer }] });
+        await steered;
+        hold.release();
+        await conversation.settle();
+        await sent;
+        return;
+      }
+      case 'queue': {
+        const queuedTurn = state.nextTurn;
+        state.nextTurn += 1;
+        const queued = turnText(queuedTurn, 'Then summarize.');
+        await conversation.prompt({ turn: queuedTurn, text: queued, steps: [say(`Turn ${String(queuedTurn)} is done.`)], answers: [] });
+        hold.release();
+        state.turnPrompts.push(queued);
+        return;
+      }
+      case 'stop':
+        await conversation.agent.rpc.cancel({});
+        conversation.expectNextMessageMergedIntoResults(request, text);
+        return;
+      case 'background task':
+        await conversation.finishBackgroundTaskWhileHeld(hold);
+        return;
+    }
+  }
+}
+
+export class BackgroundTaskCommand implements SequenceCommand {
+  check(state: Readonly<SequenceState>): boolean {
+    return state.backgroundCalls > state.backgroundFinished;
+  }
+
+  async run(state: SequenceState, conversation: Conversation): Promise<void> {
+    state.backgroundFinished += 1;
+    const finished = await conversation.finishBackgroundTask();
+    await conversation.settle();
+    await syncPlan(state, conversation);
+    checkStep(state, conversation, this.toString(finished));
+  }
+
+  toString(finished?: boolean): string {
+    return finished === false ? 'a background task would finish, but none is running' : 'a background task finishes';
+  }
+}
+
+export class RestartCommand implements SequenceCommand {
+  check(state: Readonly<SequenceState>): boolean {
+    return state.nextTurn > 1;
+  }
+
+  async run(state: SequenceState, conversation: Conversation): Promise<void> {
+    await conversation.restart();
+    checkStep(state, conversation, this.toString());
+  }
+
+  toString(): string {
+    return 'restart';
+  }
+}
+
+export class UndoCommand implements SequenceCommand {
+  check(state: Readonly<SequenceState>): boolean {
+    return state.turnPrompts.length > 0;
+  }
+
+  async run(state: SequenceState, conversation: Conversation): Promise<void> {
+    const undone = state.turnPrompts.pop()!;
+    await conversation.undo(undone);
+    await syncUndoneModes(state, conversation);
+    conversation.expectUndoBreak(undone);
+    checkStep(state, conversation, this.toString());
+  }
+
+  toString(): string {
+    return 'undo';
+  }
+}
+
+export class UndoResubmitCommand implements SequenceCommand {
+  check(state: Readonly<SequenceState>): boolean {
+    return state.lastTurn !== undefined && state.turnPrompts.at(-1) === state.lastTurn.text;
+  }
+
+  async run(state: SequenceState, conversation: Conversation): Promise<void> {
+    const undone = state.lastTurn!;
+    const first = conversation.model.request(undone.requests[0]!);
+    const grew = conversation.model.promptDifference(first.index, undone.requests.at(-1)!) !== undefined;
+    const injected = (remindersAfterPrompt(first, undone.text) ?? []).length > 0;
+    const excluded = injected && conversation.excludes(UNDO_KEEPS_TURN_REMINDERS);
+    state.turnPrompts.pop();
+    await conversation.undo(undone.text);
+    await syncUndoneModes(state, conversation);
+    if (grew || excluded) {
+      conversation.expectUndoBreak(undone.text);
+    }
+    const since = conversation.model.requests().length;
+    const script = { turn: undone.turn, text: undone.text, steps: [say(`Turn ${String(undone.turn)} is done again.`)], answers: [] };
+    if (undone.kind === 'skill') await conversation.activateSkill(script);
+    else await conversation.prompt(script, undone.kind === 'image');
+    state.turnPrompts.push(undone.text);
+    await conversation.settle();
+    await syncPlan(state, conversation);
+    const [again] = conversation.turnRequests(undone.turn, since);
+    const problems: string[] = [];
+    if (again === undefined) {
+      problems.push(`doing turn ${String(undone.turn)} again made no request`);
+    } else if (conversation.compactedSince(since)) {
+      conversation.log.push(`  request #${String(again.index)} does turn ${String(undone.turn)} again after the history was compacted, so it is not compared with request #${String(first.index)}`);
+    } else {
+      const difference = conversation.model.promptDifference(first.index, again.index);
+      const beforePrompt = difference !== undefined && conversation.excludes(UNDO_KEEPS_TURN_REMINDERS)
+        ? conversation.model.promptDifference(first.index, again.index, { keepsBefore: undone.text })
+        : difference;
+      if (beforePrompt !== undefined) {
+        problems.push(`request #${String(again.index)} does the undone turn again, but differs from that turn's first request #${String(first.index)}: ${beforePrompt}`);
+      } else if (difference !== undefined) {
+        conversation.log.push(
+          `  request #${String(again.index)} differs from request #${String(first.index)} only from the prompt on (${difference}); not reported because of ${UNDO_KEEPS_TURN_REMINDERS.issue} ${UNDO_KEEPS_TURN_REMINDERS.title}`,
+        );
+      }
+    }
+    checkStep(state, conversation, this.toString(), problems);
+  }
+
+  toString(): string {
+    return 'undo the last turn and do it again';
+  }
+}
+
+export class CompactCommand implements SequenceCommand {
+  constructor(readonly rejected: boolean) {}
+
+  check(state: Readonly<SequenceState>): boolean {
+    return state.turnPrompts.length > 0;
+  }
+
+  async run(state: SequenceState, conversation: Conversation): Promise<void> {
+    const rejected = this.rejected && conversation.canRejectCompaction();
+    await conversation.compact(rejected);
+    state.turnPrompts.length = 0;
+    checkStep(state, conversation, this.toString(rejected));
+  }
+
+  toString(rejected = this.rejected): string {
+    return rejected ? 'compact; the provider rejects the first attempt as too long' : 'compact';
+  }
+}
+
+export class ModelCommand implements SequenceCommand {
+  check(): boolean {
+    return true;
+  }
+
+  run(state: SequenceState, conversation: Conversation): Promise<void> {
+    state.model = state.model === MAIN_MODEL ? OTHER_MODEL : MAIN_MODEL;
+    const loop = conversation.agent.get(IAgentLoopService);
+    loop.update({ modelAlias: state.model });
+    const model = loop.getModel();
+    const problems = model === state.model ? [] : [`switching to ${state.model} left the session on ${model}`];
+    checkStep(state, conversation, this.toString(state.model), problems);
+    return Promise.resolve();
+  }
+
+  toString(model?: string): string {
+    return model === undefined ? 'switch to the other model' : `switch to ${model}`;
+  }
+}
+
+export class DateChangeCommand implements SequenceCommand {
+  check(): boolean {
+    return true;
+  }
+
+  run(state: SequenceState, conversation: Conversation): Promise<void> {
+    const date = conversation.clock.nextDay();
+    checkStep(state, conversation, this.toString(date));
+    return Promise.resolve();
+  }
+
+  toString(date?: string): string {
+    return date === undefined ? 'the date changes' : `the date changes to ${date}`;
+  }
+}
+
+export class McpToolsCommand implements SequenceCommand {
+  constructor(readonly change: McpChange) {}
+
+  check(state: Readonly<SequenceState>): boolean {
+    return this.change === 'add' || state.mcpTools.length > 0;
+  }
+
+  async run(state: SequenceState, conversation: Conversation): Promise<void> {
+    state.mcpChanges += 1;
+    const step = await this.apply(state, conversation, state.mcpChanges);
+    checkStep(state, conversation, step);
+  }
+
+  toString(): string {
+    return `the MCP server ${{ add: 'adds a tool', update: 'changes a tool description', remove: 'removes a tool' }[this.change]}`;
+  }
+
+  private async apply(state: SequenceState, conversation: Conversation, change: number): Promise<string> {
+    switch (this.change) {
+      case 'add': {
+        const name = `lookup${String(change)}`;
+        await conversation.changeMcpTools(
+          (server) => server.addTool(mcpTool(name, `Look up page ${String(change)} of the docs.`)),
+          (tools) => tools.some((tool) => tool.name === name),
+        );
+        state.mcpTools.push(name);
+        return `the MCP server adds ${name}`;
+      }
+      case 'update': {
+        const name = state.mcpTools.at(-1)!;
+        const description = `Search the docs, revision ${String(change)}.`;
+        await conversation.changeMcpTools(
+          (server) => server.updateTool(name, { description }),
+          (tools) => tools.some((tool) => tool.name === name && tool.description === description),
+        );
+        return `the MCP server changes the description of ${name}`;
+      }
+      case 'remove': {
+        const name = state.mcpTools.pop()!;
+        await conversation.changeMcpTools(
+          (server) => server.removeTool(name),
+          (tools) => !tools.some((tool) => tool.name === name),
+        );
+        return `the MCP server removes ${name}`;
+      }
+    }
+  }
+}
+
+export class McpDisconnectCommand implements SequenceCommand {
+  check(): boolean {
+    return true;
+  }
+
+  async run(state: SequenceState, conversation: Conversation): Promise<void> {
+    await conversation.dropMcpConnections();
+    checkStep(state, conversation, this.toString());
+  }
+
+  toString(): string {
+    return 'the MCP server drops its connections and the engine connects again';
+  }
+}
+
+export class PermissionCommand implements SequenceCommand {
+  constructor(readonly mode: PermissionMode) {}
+
+  check(state: Readonly<SequenceState>): boolean {
+    return state.permission !== this.mode;
+  }
+
+  async run(state: SequenceState, conversation: Conversation): Promise<void> {
+    state.permission = this.mode;
+    await conversation.agent.rpc.setPermission({ mode: this.mode });
+    checkStep(state, conversation, this.toString());
+  }
+
+  toString(): string {
+    return `permission ${this.mode}`;
+  }
+}
+
+const COMMAND_TYPES = {
+  PromptCommand,
+  ThinkingCommand,
+  ClearPlanCommand,
+  ShellCommand,
+  PlanModeCommand,
+  SwarmCommand,
+  InterruptedPromptCommand,
+  RestartCommand,
+  UndoCommand,
+  UndoResubmitCommand,
+  CompactCommand,
+  ModelCommand,
+  DateChangeCommand,
+  McpToolsCommand,
+  McpDisconnectCommand,
+  PermissionCommand,
+  BackgroundTaskCommand,
+};
+
+export interface SavedCommand {
+  readonly type: string;
+  readonly fields: Readonly<Record<string, unknown>>;
+}
+
+export function saveCommand(command: unknown): SavedCommand {
+  const type = (command as object).constructor.name;
+  if (!Object.hasOwn(COMMAND_TYPES, type)) throw new Error(`${type} is not a command of the random sequences`);
+  return { type, fields: { ...(command as object) } };
+}
+
+export function loadCommand(saved: SavedCommand): SequenceCommand {
+  if (!Object.hasOwn(COMMAND_TYPES, saved.type)) throw new Error(`${saved.type} is not a command of the random sequences`);
+  const type = COMMAND_TYPES[saved.type as keyof typeof COMMAND_TYPES];
+  return Object.assign(Object.create(type.prototype) as SequenceCommand, saved.fields);
+}

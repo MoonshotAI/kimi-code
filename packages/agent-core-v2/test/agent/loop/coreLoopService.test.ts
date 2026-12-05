@@ -1,5 +1,5 @@
 import { createControlledPromise } from '@antfu/utils';
-import { batch, call, finishWith, held, httpError, say, streamError, withUsage } from '@moonshot-ai/testkit/model';
+import { batch, call, finishWith, held, httpError, reply, say, streamError, think, withUsage, type ReplyStep } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, test as base, vi } from 'vitest';
 
 import { abortError } from '#/_base/utils/abort';
@@ -46,7 +46,10 @@ import {
   createTestAgent,
   InMemoryWireRecordPersistence,
   permissionModeServices,
-  providerHttpError,
+  lastModelInput,
+  modelInputs,
+  useTestkitModel,
+  useTestkitModels,
   testkitAgentFixtures,
   wireRecordPersistenceServices,
   type TestAgentContext,
@@ -55,10 +58,12 @@ import {
 import { submitPromptTurn } from './stubs';
 
 describe('core LoopService integration', () => {
+  const model = useTestkitModel();
+  const newModel = useTestkitModels();
   let ctx: TestAgentContext;
 
   beforeEach(async () => {
-    ctx = createTestAgent();
+    ctx = createTestAgent({ model: model() });
     await ctx.restorePersisted();
   });
 
@@ -75,15 +80,15 @@ describe('core LoopService integration', () => {
     const baseline = ctx.get(IAgentToolSelectService).initialTools();
     loop.update({ activeToolNames: [] });
     loop.update({ activeToolNames: ['Read'] });
-    ctx.mockNextResponse({ type: 'think', think: 'reasoning' }, { type: 'text', text: 'answer' });
+    model().script(reply(think('reasoning'), say('answer')));
 
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Hello' }] });
     await ctx.untilTurnEnd();
 
-    const firstTools = ctx.llmCalls[0]!.tools;
+    const firstTools = model().request(0).view.tools;
     expect(firstTools.map((tool) => tool.name)).toEqual(baseline.flatMap((tool) =>
       tool.deferred === true || tool.name === 'select_tools' || tool.name === 'ReadMediaFile' ? [] : [tool.name]));
-    expect(JSON.stringify(ctx.llmCalls[0])).toContain('"Hello"');
+    expect(JSON.stringify(model().requests()[0])).toContain('"Hello"');
     expect(ctx.allEvents).toContainEqual(
       expect.objectContaining({
         type: '[wire]',
@@ -98,15 +103,15 @@ describe('core LoopService integration', () => {
     );
 
     loop.update({ activeToolNames: [] });
-    ctx.mockNextResponse({ type: 'text', text: 'after updates' });
+    model().script(say('after updates'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Hello again' }] });
     await ctx.untilTurnEnd();
-    expect(ctx.llmCalls[1]!.tools).toEqual(firstTools);
+    expect(model().request(1).view.tools).toEqual(firstTools);
   });
 
   it('previews unresolved request content while the real request applies resolvers', async () => {
     await ctx.dispose();
-    ctx = createTestAgent();
+    ctx = createTestAgent({ model: model() });
     ctx.configure({ modelCapabilities: {
       image_in: false,
       video_in: false,
@@ -183,13 +188,13 @@ describe('core LoopService integration', () => {
       'call_lost',
     ]);
 
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    model().script(say('done'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'next' }] });
     await ctx.untilTurnEnd();
 
-    const sent = ctx.llmCalls.at(-1)!;
-    const sentOpen = sent.history[8];
-    expect(sentOpen?.role === 'assistant' ? sentOpen.toolCalls : []).toEqual([]);
+    const sent = model().requests().at(-1)!.view;
+    const sentOpen = sent.messages[8];
+    expect(sentOpen?.role === 'assistant' ? sentOpen.calls : []).toEqual([]);
     const rawOpen = loop.rawHistory()[8];
     expect(rawOpen?.role === 'assistant' ? rawOpen.toolCalls.map((call) => call.id) : []).toEqual([
       'call_lost',
@@ -197,12 +202,13 @@ describe('core LoopService integration', () => {
     const sentToolNames = sent.tools.map((tool) => tool.name);
     expect(sentToolNames).not.toContain('DeferredPreview');
     expect(sentToolNames).not.toContain('ReadMediaFile');
-    expect(sent.history[0]?.content).toContainEqual({
+    expect(sent.messages[0]?.parts).toContainEqual({
       type: 'text',
       text: expect.stringContaining('<tools_added>\nDeferredPreview\n</tools_added>'),
-      meta: { kind: 'tool_lifecycle', added: ['DeferredPreview'], removed: [] },
     });
-    expect(sent.history.length).toBeGreaterThan(preview.messages.length);
+    expect([...sent.messages[0]!.text.matchAll(/<tools_added>\n([\s\S]*?)\n<\/tools_added>/g)].map((match) => match[1])).toEqual(['DeferredPreview']);
+    expect([...sent.messages[0]!.text.matchAll(/<tools_removed>\n([\s\S]*?)\n<\/tools_removed>/g)]).toEqual([]);
+    expect(sent.messages.length).toBeGreaterThan(preview.messages.length);
   });
 
   it('executes a tool batch and continues with a second core step', async () => {
@@ -219,12 +225,7 @@ describe('core LoopService integration', () => {
       return truncate(input);
     });
     try {
-      const lookupCall: ToolCall = {
-        type: 'function',
-        id: 'call_lookup',
-        name: 'Lookup',
-        arguments: '{"query":"moon"}',
-      };
+      const lookupCall = call('Lookup', { query: 'moon' }, { id: 'call_lookup', invalid: true });
       const lookupTool: ExecutableTool<{ query: string }> = {
         name: 'Lookup',
         description: 'Look up a short test value.',
@@ -248,15 +249,16 @@ describe('core LoopService integration', () => {
       await ctx.get(IConfigService).set(LOOP_CONTROL_SECTION, { maxStepsPerTurn: 0 });
       ctx.get(IAgentLoopService).update({ activeToolNames: ['Lookup'] });
       ctx.get(IAgentToolRegistryService).register(lookupTool);
-      ctx.mockNextResponse({ type: 'text', text: 'I will look it up.' }, lookupCall);
-      ctx.mockNextResponse({ type: 'text', text: 'The lookup result is lookup-result.' });
+      model().script(reply(say('I will look it up.'), lookupCall));
+      model().script(say('The lookup result is lookup-result.'));
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Look up moon' }] });
       await ctx.untilApproval(true);
       await ctx.untilTurnEnd();
 
-      expect(ctx.llmCalls).toHaveLength(2);
-      expect(JSON.stringify(ctx.llmInputs())).toContain('lookup-result');
+      expect(model().requests()).toHaveLength(2);
+      expect(model().request(0).tools).not.toContain('Lookup');
+      expect(JSON.stringify(modelInputs(model()))).toContain('lookup-result');
       expect(ctx.allEvents).toContainEqual(
         expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
       );
@@ -270,16 +272,12 @@ describe('core LoopService integration', () => {
       expect(output).toMatchObject({ outputSizeBytes: 12, preview: 'live-output\n' });
       expect(output?.outputPath).toContain(`/agents/main/tasks/${taskId}/output.log`);
 
-      const syntheticCall: ToolCall = {
-        type: 'function',
-        id: 'call_synthetic',
-        name: 'Lookup',
-        arguments: '{"query":"sun"}',
-      };
-      ctx.mockNextResponse({ type: 'text', text: 'I will use a synthetic result.' }, syntheticCall);
-      ctx.mockNextResponse({ type: 'text', text: 'The synthetic result is synthetic-result.' });
+      const syntheticCall = call('Lookup', { query: 'sun' }, { id: 'call_synthetic', invalid: true });
+      model().script(reply(say('I will use a synthetic result.'), syntheticCall));
+      model().script(say('The synthetic result is synthetic-result.'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Look up sun' }] });
       await ctx.untilTurnEnd();
+      expect(model().request(2).tools).not.toContain('Lookup');
       const records = await ctx.persistedWireRecords();
       const resultFor = (toolCallId: string) => records.find((record) => {
         if (record.type !== 'context.append_loop_event') return false;
@@ -318,9 +316,9 @@ describe('core LoopService integration', () => {
         }
       },
     });
-    ctx.mockNextResponse({ type: 'text', text: 'one' });
-    ctx.mockNextResponse({ type: 'text', text: 'two' });
-    ctx.mockNextResponse({ type: 'text', text: 'three' });
+    model().script(say('one'));
+    model().script(say('two'));
+    model().script(say('three'));
 
     const first = submitPromptTurn(loop, { role: 'user', content: [{ type: 'text', text: 'first' }] }).turn;
     const second = submitPromptTurn(loop, { role: 'user', content: [{ type: 'text', text: 'second' }] }).turn;
@@ -336,7 +334,7 @@ describe('core LoopService integration', () => {
       'turn.started:2',
       'turn.ended:2',
     ]);
-    expect(ctx.llmCalls).toHaveLength(3);
+    expect(model().requests()).toHaveLength(3);
   });
 
   it('retries a failed step through the registered loop error handler', async () => {
@@ -347,19 +345,19 @@ describe('core LoopService integration', () => {
       match: () => true,
       handle: async (hookCtx) => {
         seen.push(hookCtx.error);
-        ctx.mockNextResponse({ type: 'text', text: 'Recovered.' });
+        model().script(say('Recovered.'));
         hookCtx.retry();
         return true;
       },
     });
 
     await ctx.get(IConfigService).set(LOOP_CONTROL_SECTION, { maxAttemptsPerStep: 1 });
-    ctx.mockNextProviderResponse(providerHttpError(500, 'step failed'));
+    model().script(httpError(500, { message: 'step failed' }));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Hello' }] });
     await ctx.untilTurnEnd();
 
     expect(seen).toHaveLength(1);
-    expect(ctx.llmCalls).toHaveLength(2);
+    expect(model().requests()).toHaveLength(2);
     expect(ctx.allEvents).toContainEqual(
       expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
     );
@@ -368,12 +366,7 @@ describe('core LoopService integration', () => {
   it('maps the max-steps failure and bypasses the notified turn’s first step', async () => {
     const loop = ctx.get(IAgentLoopService);
     await ctx.get(IConfigService).set(LOOP_CONTROL_SECTION, { maxStepsPerTurn: 1 });
-    const lookupCall = (id: string): ToolCall => ({
-      type: 'function',
-      id,
-      name: 'Lookup',
-      arguments: '{"query":"moon"}',
-    });
+    const lookupCall = (id: string): ReplyStep => call('Lookup', { query: 'moon' }, { id, invalid: true });
     const lookupTool: ExecutableTool<{ query: string }> = {
       name: 'Lookup',
       description: 'Look up a short test value.',
@@ -407,10 +400,10 @@ describe('core LoopService integration', () => {
       }
       await next();
     });
-    ctx.mockNextResponse({ type: 'text', text: 'first answer' }, lookupCall('call_first'));
-    ctx.mockNextResponse({ type: 'text', text: 'ordinary answer' });
-    ctx.mockNextResponse({ type: 'text', text: 'bypass tool' }, lookupCall('call_bypass'));
-    ctx.mockNextResponse({ type: 'text', text: 'bypass answer' });
+    model().script(reply(say('first answer'), lookupCall('call_first')));
+    model().script(say('ordinary answer'));
+    model().script(reply(say('bypass tool'), lookupCall('call_bypass')));
+    model().script(say('bypass answer'));
 
     const firstTurnCoreEnds: LoopEmitted[] = [];
     const coreSubscription = ctx.get(IEventBus).subscribe(CoreLoopEvent, (envelope) => {
@@ -465,7 +458,8 @@ describe('core LoopService integration', () => {
     await ctx.untilApproval(true);
     await loop.settled();
 
-    expect(ctx.llmCalls).toHaveLength(4);
+    expect(model().requests()).toHaveLength(4);
+    expect(model().requests().map((request) => request.tools.includes('Lookup'))).toEqual([false, false, false, false]);
     const bypassSteps = ctx.allEvents
       .filter((event) => event.type === '[rpc]' && event.event === 'core.loop.event')
       .map((event) => (event.args as unknown as CoreLoopEvent).event)
@@ -481,7 +475,7 @@ describe('core LoopService integration', () => {
 
   it('settles a notification-seeded turn and its prompt waiter', async () => {
     const loop = ctx.get(IAgentLoopService);
-    ctx.mockNextResponse({ type: 'text', text: 'seeded answer' });
+    model().script(say('seeded answer'));
     loop.notify({
       message: {
         role: 'user',
@@ -510,14 +504,14 @@ describe('core LoopService integration', () => {
       hookCtx.stopTurn = true;
       await next();
     });
-    ctx.mockNextResponse({ type: 'text', text: 'First answer.' });
+    model().script(say('First answer.'));
 
     const { turn } = submitPromptTurn(loop, {
       role: 'user',
       content: [{ type: 'text', text: 'hello' }],
     });
     await expect(turn.result).resolves.toEqual({ type: 'completed', steps: 1, truncated: false });
-    expect(ctx.llmCalls).toHaveLength(1);
+    expect(model().requests()).toHaveLength(1);
   });
 
   it('distinguishes prompt blocked and gate failure while applying hookParts on success', async () => {
@@ -544,7 +538,7 @@ describe('core LoopService integration', () => {
     });
     await expect(loop.waitPrompt(failed.id, 'settled')).resolves.toMatchObject({ state: 'failed' });
 
-    ctx.mockNextResponse({ type: 'text', text: 'allowed' });
+    model().script(say('allowed'));
     const allowed = loop.submit({
       role: 'user',
       content: [{ type: 'text', text: 'allowed' }],
@@ -552,15 +546,15 @@ describe('core LoopService integration', () => {
     });
     const allowedCompletion = await loop.waitPrompt(allowed.id, 'settled');
     expect(allowedCompletion).toMatchObject({ state: 'completed' });
-    expect(ctx.llmCalls).toHaveLength(1);
-    expect(JSON.stringify(ctx.lastLlmInput())).toContain('hook-prefix');
+    expect(model().requests()).toHaveLength(1);
+    expect(JSON.stringify(lastModelInput(model()))).toContain('hook-prefix');
   });
 
   it('resets the same core loop after undo with continuous turn ids and history revision', async () => {
-    ctx.mockNextResponse({ type: 'text', text: 'first' });
+    model().script(say('first'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
     await ctx.untilTurnEnd();
-    ctx.mockNextResponse({ type: 'text', text: 'second' });
+    model().script(say('second'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'second' }] });
     await ctx.untilTurnEnd();
 
@@ -569,13 +563,13 @@ describe('core LoopService integration', () => {
     const previousRevision = core.historyRevision;
     const begin = vi.spyOn(ctx.get(ISessionRunGate), 'begin');
     const acquire = vi.spyOn(ctx.get(ISessionRunGate), 'acquire');
-    ctx.expectCacheBreak('undo rewrites the history', { at: 'history' });
+    model().expectCacheBreak('undo rewrites the history', { at: 'history' });
     await ctx.get(IAgentConversationUndoService).undo(1);
     expect(begin).toHaveBeenCalledTimes(1);
     expect(acquire).toHaveBeenCalledTimes(1);
     expect((loop as unknown as { loop: { historyRevision: number } }).loop).toBe(core);
     expect(core.historyRevision).toBeGreaterThan(previousRevision);
-    ctx.mockNextResponse({ type: 'text', text: 'third' });
+    model().script(say('third'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'third' }] });
     await ctx.untilTurnEnd();
 
@@ -594,16 +588,16 @@ describe('core LoopService integration', () => {
       ctx.emitter.once('full_compaction.complete', () => resolve());
     });
     const completed = ctx.once('compaction.completed');
-    ctx.mockNextResponse({ type: 'text', text: 'Compacted summary.' });
+    model().lane('compaction').script(say('Compacted summary.'));
     await ctx.rpc.beginCompaction({ instruction: 'Keep the important test facts.' });
     await compacted;
     await completed;
 
-    ctx.mockNextResponse({ type: 'text', text: 'after compaction' });
+    model().script(say('after compaction'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
     await ctx.untilTurnEnd();
 
-    expect(JSON.stringify(ctx.llmInputs())).toContain('Compacted summary.');
+    expect(JSON.stringify(modelInputs(model()))).toContain('Compacted summary.');
     expect(ctx.allEvents).toContainEqual(
       expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
     );
@@ -635,13 +629,13 @@ describe('core LoopService integration', () => {
       attributes: { promptId: 'second' },
     });
     await loop.steer([second.id]);
-    ctx.mockNextResponse({ type: 'text', text: 'first answer' });
-    ctx.mockNextResponse({ type: 'text', text: 'steered answer' });
+    model().script(say('first answer'));
+    model().script(say('steered answer'));
     release();
 
     await expect(loop.waitPrompt(first.id, 'settled')).resolves.toMatchObject({ state: 'completed' });
     await expect(loop.waitPrompt(second.id, 'settled')).resolves.toMatchObject({ state: 'completed' });
-    expect(ctx.llmCalls).toHaveLength(2);
+    expect(model().requests()).toHaveLength(2);
     expect(ctx.allEvents).toContainEqual(
       expect.objectContaining({ event: 'prompt.steered', args: expect.objectContaining({ promptIds: ['second'] }) }),
     );
@@ -673,10 +667,10 @@ describe('core LoopService integration', () => {
     await started;
 
     expect(loop.cancel({ turnId: 0 }, 'stop')).toBe(true);
-    ctx.mockNextResponse({ type: 'text', text: 'second answer' });
+    model().script(say('second answer'));
     await expect(first.result).resolves.toMatchObject({ type: 'cancelled' });
     await expect(second.result).resolves.toMatchObject({ type: 'completed' });
-    expect(ctx.llmCalls).toHaveLength(1);
+    expect(model().requests()).toHaveLength(1);
   });
 
   it('holds admissions during quiescence and drains them on release', async () => {
@@ -690,15 +684,16 @@ describe('core LoopService integration', () => {
     }).turn;
 
     expect(loop.snapshot().paused).toBe(true);
-    expect(ctx.llmCalls).toHaveLength(0);
-    ctx.mockNextResponse({ type: 'text', text: 'released' });
+    expect(model().requests()).toHaveLength(0);
+    model().script(say('released'));
     lease?.dispose();
     await expect(held.result).resolves.toMatchObject({ type: 'completed' });
     expect(loop.snapshot().paused).toBe(false);
   });
 
   it('restores an interrupted public Wire turn without resuming Core-only unfinished state', async () => {
-    const original = createTestAgent();
+    const originalModel = newModel();
+    const original = createTestAgent({ model: originalModel });
     await original.restorePersisted();
     const workTool: ExecutableTool = {
       name: 'Work',
@@ -711,26 +706,24 @@ describe('core LoopService integration', () => {
     };
     original.get(IAgentLoopService).update({ activeToolNames: ['Work'] });
     original.get(IAgentToolRegistryService).register(workTool);
-    original.mockNextResponse(
-      { type: 'text', text: 'working' },
-      { type: 'function', id: 'call-work', name: 'Work', arguments: '{}' },
-    );
+    originalModel.script(reply(say('working'), call('Work', {}, { id: 'call-work', invalid: true })));
     await original.rpc.prompt({ input: [{ type: 'text', text: 'interrupted' }] });
     await original.untilApproval(true);
-    await vi.waitFor(() => {
-      expect(original.llmCalls.length).toBeGreaterThan(0);
-    });
+    expect(originalModel.requests().length).toBeGreaterThan(0);
+    expect(originalModel.request(0).tools).not.toContain('Work');
     const records = await original.persistedWireRecords();
 
-    const resumed = createTestAgent(wireRecordPersistenceServices(new InMemoryWireRecordPersistence(records)));
+    const resumedModel = newModel();
+    const resumed = createTestAgent({ model: resumedModel }, wireRecordPersistenceServices(new InMemoryWireRecordPersistence(records)));
+    await ctx.dispose();
     ctx = resumed;
     await resumed.restorePersisted();
 
-    expect(resumed.llmCalls).toHaveLength(0);
+    expect(resumedModel.requests()).toHaveLength(0);
     expect(resumed.get(IAgentLoopService).history()).toContainEqual(
       expect.objectContaining({ role: 'tool', toolCallId: 'call-work', isError: true }),
     );
-    resumed.mockNextResponse({ type: 'text', text: 'fresh answer' });
+    resumedModel.script(say('fresh answer'));
     await resumed.rpc.prompt({ input: [{ type: 'text', text: 'fresh prompt' }] });
     await resumed.untilTurnEnd();
 
@@ -752,7 +745,8 @@ describe('core LoopService integration', () => {
   });
 
   it('closes after the final LLM outcome and persists the FIFO tail', async () => {
-    const subject = createTestAgent();
+    const subjectModel = newModel();
+    const subject = createTestAgent({ model: subjectModel });
     await subject.restorePersisted();
     try {
       const loop = subject.get(IAgentLoopService);
@@ -790,7 +784,7 @@ describe('core LoopService integration', () => {
 
       await expect(firstCompletion).resolves.toMatchObject({ state: 'cancelled' });
       await expect(secondCompletion).resolves.toMatchObject({ state: 'cancelled' });
-      expect(subject.llmCalls).toHaveLength(0);
+      expect(subjectModel.requests()).toHaveLength(0);
       const records = await subject.persistedWireRecords();
       expect(records.some((record) =>
         record.type === 'context.append_loop_event' &&
@@ -803,7 +797,8 @@ describe('core LoopService integration', () => {
   });
 
   it('reuses the same close promise and rejects new work', async () => {
-    const subject = createTestAgent();
+    const subjectModel = newModel();
+    const subject = createTestAgent({ model: subjectModel });
     await subject.restorePersisted();
     try {
       const loop = subject.get(IAgentLoopService);
@@ -819,7 +814,8 @@ describe('core LoopService integration', () => {
   });
 
   it('cancels parked work without starting it when quiescence is released after close', async () => {
-    const subject = createTestAgent();
+    const subjectModel = newModel();
+    const subject = createTestAgent({ model: subjectModel });
     await subject.restorePersisted();
     try {
       const loop = subject.get(IAgentLoopService);
@@ -835,7 +831,7 @@ describe('core LoopService integration', () => {
       lease?.dispose();
 
       await expect(completion).resolves.toMatchObject({ state: 'cancelled' });
-      expect(subject.llmCalls).toHaveLength(0);
+      expect(subjectModel.requests()).toHaveLength(0);
       expect(loop.snapshot().queue).toHaveLength(0);
     } finally {
       await subject.dispose();
@@ -844,7 +840,8 @@ describe('core LoopService integration', () => {
 
   it('publishes detached task lifecycle once with model acknowledgements and final metadata', async () => {
     const run = async (closeWhileRunning: boolean, completionError?: Error): Promise<void> => {
-      const subject = createTestAgent();
+      const subjectModel = newModel();
+      const subject = createTestAgent({ model: subjectModel });
       await subject.restorePersisted();
       const gate = createControlledPromise<void>();
       try {
@@ -912,13 +909,10 @@ describe('core LoopService integration', () => {
         };
         subject.get(IAgentLoopService).update({ activeToolNames: ['Work'] });
         subject.get(IAgentToolRegistryService).register(workTool);
-        subject.mockNextResponse(
-          { type: 'text', text: 'working' },
-          { type: 'function', id: 'process-call', name: 'Work', arguments: '{}' },
-        );
+        subjectModel.script(reply(say('working'), call('Work', {}, { id: 'process-call', invalid: true })));
         if (!closeWhileRunning) {
-          subject.mockNextResponse({ type: 'text', text: 'detached' });
-          subject.mockNextResponse({ type: 'text', text: 'async finished' });
+          subjectModel.script(say('detached'));
+          subjectModel.script(say('async finished'));
         }
         const submitted = loop.submit({
           role: 'user',
@@ -927,6 +921,7 @@ describe('core LoopService integration', () => {
         });
         await subject.untilApproval(true);
         await detached;
+        expect(subjectModel.request(0).tools).not.toContain('Work');
         const toolExecutor = subject.get(IAgentToolExecutorService);
         const handler = toolExecutor.handlerForCall('process-call')!;
         const taskId = handler.taskId;
@@ -947,11 +942,12 @@ describe('core LoopService integration', () => {
             };
           }
           await expect(loop.waitPrompt(submitted.id, 'settled')).resolves.toMatchObject({ state: 'completed' });
-          subject.expectCacheBreak('undo rewrites the history', { at: 'history' });
+          subjectModel.expectCacheBreak('undo rewrites the history', { at: 'history' });
           await subject.get(IAgentConversationUndoService).undo(1);
           expect(stop).not.toHaveBeenCalled();
           gate.resolve();
-          await vi.waitFor(() => expect(subject.llmCalls).toHaveLength(3));
+          await subjectModel.waitForRequest((request) => request.index === 2);
+          expect(subjectModel.requests()).toHaveLength(3);
           expect(stop).not.toHaveBeenCalled();
           await loop.settled();
           await loop.close();
@@ -1022,7 +1018,7 @@ describe('core LoopService integration', () => {
             (record['origin'] as { kind?: string; taskId?: string }).kind === 'task' &&
             (record['origin'] as { taskId?: string }).taskId === taskId
           )).toBe(true);
-          expect(JSON.stringify(subject.llmInputs())).toContain('<output-file');
+          expect(JSON.stringify(modelInputs(subjectModel))).toContain('<output-file');
           expect(JSON.stringify(records)).toContain('async finished');
           if (completionError !== undefined) {
             expect(JSON.stringify(records)).toContain(`task:${taskId}:failed`);
@@ -1046,7 +1042,8 @@ describe('core LoopService integration', () => {
   });
 
   it('waits for loop close before disposing an adopted agent scope', async () => {
-    const subject = createTestAgent();
+    const subjectModel = newModel();
+    const subject = createTestAgent({ model: subjectModel });
     await subject.restorePersisted();
     const loop = subject.get(IAgentLoopService);
     const handle = subject.get(IAgentLifecycleService).handleOf('main');

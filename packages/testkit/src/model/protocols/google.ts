@@ -191,7 +191,13 @@ function parseRequest(body: unknown, path: string): RequestView {
       } else if (part['thought'] === true) {
         reasoning.push(stringOf(part['text']));
       } else {
-        parts.push(viewPartOf(part));
+        const viewPart = viewPartOf(part);
+        const result = contentMessages.at(-1);
+        if (role === 'user' && parts.length === 0 && result?.role === 'tool' && (viewPart.type === 'image' || viewPart.type === 'video')) {
+          contentMessages[contentMessages.length - 1] = { ...result, parts: [...result.parts, viewPart] };
+        } else {
+          parts.push(viewPart);
+        }
       }
     }
     if (role === 'assistant') {
