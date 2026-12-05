@@ -16,8 +16,8 @@ describe('request metadata session mode', () => {
       const metadata = trackerFor(sessionMode).resolve(undefined);
 
       expect(metadata.sessionMode).toBe(sessionMode);
-      const header = requestMetadataHeaders(metadata)['X-Msh-Client-Metadata'] ?? '';
-      expect(JSON.parse(header).session_mode).toBe(sessionMode);
+      const header = String(requestMetadataHeaders(metadata)['X-Msh-Client-Metadata']);
+      expect((JSON.parse(header) as { session_mode: string }).session_mode).toBe(sessionMode);
     });
   }
 });
