@@ -527,7 +527,7 @@ export class WorktreeInventory {
     const entries = await this.fs.readdir(worktreesDir).catch(() => []);
     const names = entries.map((entry) => entry.name).toSorted();
     const pointers = await mapConcurrent(names, REALPATH_CONCURRENCY, (name) =>
-      this.fs.readBytes(join(worktreesDir, name, 'gitdir'), 4096).catch(() => undefined),
+      this.fs.readBytes(join(worktreesDir, name, 'gitdir'), GIT_POINTER_STAMP_BYTES).catch(() => undefined),
     );
     const paths: string[] = [];
     for (const [index, bytes] of pointers.entries()) {

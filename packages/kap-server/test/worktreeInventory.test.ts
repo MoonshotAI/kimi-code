@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 
 import {
   IHostFileSystem,
@@ -5970,5 +5970,68 @@ describe('server-v2 worktree inventory', () => {
     await writeFile(configPath, paddedA);
     expect(await entries()).toEqual([[worktreeA, sourceA]]);
     expect(calls()).toBe(3);
+  });
+
+  it('tracks an omitted locked worktree whose gitdir backpointer exceeds 4 KiB', async () => {
+    const repo = await createRepo('long-backpointer-repo');
+    const normal = join(fixture.scratch, 'long-backpointer-normal');
+    const linked = join(fixture.scratch, 'long-backpointer-linked');
+    gitOutput(repo, 'worktree', 'add', '-q', '-b', 'long-backpointer-normal', normal);
+    gitOutput(repo, 'worktree', 'add', '-q', '-b', 'long-backpointer-linked', linked);
+    gitOutput(repo, 'worktree', 'lock', linked);
+
+    const metadataDir = join(repo, '.git', 'worktrees', 'long-backpointer-linked');
+    const gitdirPath = join(metadataDir, 'gitdir');
+    const longGitdir = Buffer.from(`${'./'.repeat(2100)}${relative(metadataDir, join(linked, '.git'))}\n`);
+    expect(longGitdir.length).toBeGreaterThan(4096);
+    expect(longGitdir.length).toBeLessThanOrEqual(64 * 1024);
+
+    const moved = join(fixture.scratch, 'long-backpointer-parked');
+    const symlinkTarget = join(fixture.scratch, 'long-backpointer-target');
+    await mkdir(symlinkTarget);
+    await rename(linked, moved);
+    await symlink(symlinkTarget, linked);
+
+    const workspace = await post<{ id: string }>('/workspaces', { root: repo, name: 'long-backpointer' });
+    expect(workspace.code).toBe(0);
+
+    const worktrees = new SessionWorktreeService(fixture.server.core);
+    const service = fixture.server.core.accessor.get(IWorktreeService);
+    const hostFs = fixture.server.core.accessor.get(IHostFileSystem);
+    const originalReadBytes = hostFs.readBytes.bind(hostFs);
+    const readBytesSpy = vi.spyOn(hostFs, 'readBytes').mockImplementation(async (path, n, offset = 0) => {
+      if (resolve(path) === gitdirPath) {
+        const end = n === undefined ? longGitdir.length : Math.min(longGitdir.length, offset + n);
+        return new Uint8Array(longGitdir.subarray(offset, end));
+      }
+      return originalReadBytes(path, n, offset);
+    });
+    const listSpy = vi.spyOn(service, 'list');
+    const realNow = Date.now.bind(Date);
+    let offset = 660_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    onTestFinished(async () => {
+      clock.mockRestore();
+      readBytesSpy.mockRestore();
+      listSpy.mockRestore();
+      await worktrees.close();
+    });
+    const filter = { visibleWorkspaceIds: new Set([workspace.data.id]) };
+    const paths = async (): Promise<string[]> =>
+      (await worktrees.inventory.list(false, filter, true)).items
+        .filter((item) => item.repo_root === repo)
+        .map((item) => item.path)
+        .toSorted();
+    const calls = () => listSpy.mock.calls.filter(([cwd]) => cwd === repo).length;
+
+    expect(await paths()).toEqual([normal]);
+    expect(calls()).toBe(1);
+
+    await rm(linked);
+    await rename(moved, linked);
+
+    offset = 663_000;
+    expect(await paths()).toEqual([normal, linked].toSorted());
+    expect(calls()).toBe(2);
   });
 });
