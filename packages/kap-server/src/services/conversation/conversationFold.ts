@@ -304,7 +304,7 @@ export function applyConversationRecord(state: ConversationState, record: WireRe
       return;
     }
     case 'full_compaction.cancel':
-      state.compaction = undefined;
+      cancelCompaction(state, record, time);
       return;
     case 'context.clear':
       Object.assign(state, createConversationState(state.agentId, undefined, state.debug));
@@ -906,7 +906,8 @@ function applyCompactionSummary(state: ConversationState, record: WireRecord, ti
     last !== undefined &&
     completed?.type === 'system' &&
     completed.kind === 'compaction' &&
-    completed.summary === undefined
+    completed.summary === undefined &&
+    completed.error === undefined
   ) {
     upsertItem(last, { ...completed, ...details });
     return;
@@ -1031,10 +1032,37 @@ function failureReasonOf(error: ErrorInfo | undefined): TurnEndReason {
   return 'error';
 }
 
+function cancelCompaction(state: ConversationState, record: WireRecord, time: number): void {
+  const compaction = state.compaction;
+  state.compaction = undefined;
+  const error = errorInfoOf(record['error']);
+  if (compaction === undefined || error === undefined) return;
+  appendCompaction(state, { trigger: compaction.trigger, instruction: compaction.instruction }, time, withCauseDiagnostics(error, record['error']));
+}
+
+function withCauseDiagnostics(error: ErrorInfo, payload: unknown): ErrorInfo {
+  let statusCode = error.status_code;
+  let requestId = error.request_id;
+  let cause = causeOf(payload);
+  while (cause !== undefined && (statusCode === undefined || requestId === undefined)) {
+    const info = errorInfoOf(cause);
+    statusCode ??= info?.status_code;
+    requestId ??= info?.request_id;
+    cause = causeOf(cause);
+  }
+  return { ...error, status_code: statusCode, request_id: requestId };
+}
+
+function causeOf(payload: unknown): unknown {
+  if (typeof payload !== 'object' || payload === null) return undefined;
+  return (payload as { cause?: unknown }).cause;
+}
+
 function appendCompaction(
   state: ConversationState,
   compaction: CompactionDetails,
   time: number,
+  error?: ErrorInfo,
 ): void {
   const open = openTurn(state);
   const turn = open ?? addTurn(state, time, 'system');
@@ -1043,9 +1071,10 @@ function appendCompaction(
     kind: 'compaction',
     item_id: nextItemId(turn),
     status: 'ended',
-    outcome: 'completed',
+    outcome: error === undefined ? 'completed' : 'failed',
     created_at: isoTime(time),
     ...compaction,
+    ...(error === undefined ? {} : { error }),
   });
   if (open === undefined) endTurn(state, turn, COMPLETED, time);
 }

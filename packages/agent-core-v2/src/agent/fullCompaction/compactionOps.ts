@@ -9,6 +9,7 @@ import {
 import { AgentEvent2, type AgentDomainTrait } from '#/app/event/event2';
 import { defineState } from '#/state/state';
 import type { WireLineRange } from '#/wire/record';
+import type { KimiErrorPayload } from '#/_base/errors/serialize';
 
 import type { CompactionBeginData, CompactionResult, CompactionSource } from './types';
 
@@ -33,7 +34,10 @@ export interface FullCompactionBegin extends CompactionBeginData {
   readonly agentId: string;
 }
 
-const fullCompactionCancelSchema = z.object({ agentId: z.string() });
+const fullCompactionCancelSchema = z.object({
+  agentId: z.string(),
+  error: z.custom<KimiErrorPayload>().optional(),
+});
 
 export class FullCompactionCancel extends AgentEvent2<z.infer<typeof fullCompactionCancelSchema>> {
   static override readonly type = 'full_compaction.cancel';
@@ -42,6 +46,7 @@ export class FullCompactionCancel extends AgentEvent2<z.infer<typeof fullCompact
 }
 export interface FullCompactionCancel {
   readonly agentId: string;
+  readonly error?: KimiErrorPayload;
 }
 
 const fullCompactionCompleteSchema = z.object({ agentId: z.string() });

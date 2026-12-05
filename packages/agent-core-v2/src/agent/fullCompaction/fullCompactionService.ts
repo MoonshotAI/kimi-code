@@ -4,6 +4,7 @@ import { Service } from '#/_base/di/service';
 import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { isAbortError } from '#/_base/utils/abort';
+import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { isRealUserInput } from '#/agent/contextMemory/compactionHandoff';
 import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExchange';
@@ -435,9 +436,9 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     super.dispose();
   }
 
-  private cancelActive(active: ActiveCompaction): boolean {
+  private cancelActive(active: ActiveCompaction, error?: KimiErrorPayload): boolean {
     if (this._compacting !== active) return false;
-    this.dispatch(new FullCompactionCancel({ agentId: this.agent.agentId }));
+    this.dispatch(new FullCompactionCancel({ agentId: this.agent.agentId, error }));
     this._compacting = null;
     if (!active.abortController.signal.aborted) {
       active.abortController.abort();
@@ -620,13 +621,13 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         throw error;
       }
       const blockedByTurn = this._compacting === active && active.blockedByTurn;
-      if (this._compacting === active) {
-        this.cancelActive(active);
-      }
       if (blockedByTurn) {
+        this.cancelActive(active);
         throw error;
       }
-      this.dispatch(new AgentErrorEvent({ ...toKimiErrorPayload(error), agentId: this.agent.agentId }));
+      const payload = toKimiErrorPayload(error);
+      this.cancelActive(active, payload);
+      this.dispatch(new AgentErrorEvent({ ...payload, agentId: this.agent.agentId }));
       throw error;
     } finally {
       try {

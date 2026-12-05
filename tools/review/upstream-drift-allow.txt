@@ -307,3 +307,5 @@ apps/desktop/tests/renderer/terminalMenuSelectAll.test.ts
 tests/e2e/scenarios/errors/retry-progress-is-reported.spec.ts
 tests/e2e/self-test/expect-notice.spec.ts
 tests/e2e/package.json
+# Upstream #5478 Playwright compact self-test from the suite this fork does not carry.
+tests/e2e/self-test/compact.spec.ts

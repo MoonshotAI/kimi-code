@@ -366,7 +366,7 @@ export function stepOutcome(
   return 'completed';
 }
 
-export function errorInfoOf(error: unknown, requestId: string | undefined): ErrorInfo | undefined {
+export function errorInfoOf(error: unknown, requestId?: string): ErrorInfo | undefined {
   if (typeof error !== 'object' || error === null) return undefined;
   const payload = error as {
     code?: unknown;
