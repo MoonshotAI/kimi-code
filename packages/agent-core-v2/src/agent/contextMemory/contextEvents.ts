@@ -65,6 +65,7 @@ const contextCompactionBaseShape = {
   tokensBefore: z.number().optional(),
   tokensAfter: z.number().optional(),
   summaryOutputTokens: z.number().optional(),
+  anchorInputTokens: z.number().optional(),
   keptUserMessageCount: z.number().optional(),
   keptHeadUserMessageCount: z.number().optional(),
   appendedInjectionCount: z.number().optional(),

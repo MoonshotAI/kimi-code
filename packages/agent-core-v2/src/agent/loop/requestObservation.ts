@@ -20,6 +20,7 @@ import {
   grandTotal,
   inputTotal,
   isCacheReported,
+  usageSourceOf,
   type TokenUsage,
 } from '@moonshot-ai/core/llm/usage';
 import {
@@ -328,7 +329,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
         turn_id: request.source.turnId,
         provider_type: request.model.providerType ?? request.model.protocol,
         protocol: request.model.protocol,
-        ...cacheProbeUsage(usage),
+        ...cacheProbeUsage(usageSourceOf(usage) === 'remote' ? usage : undefined),
       });
     }
     const inputTokens = usage === undefined ? undefined : inputTotal(usage);

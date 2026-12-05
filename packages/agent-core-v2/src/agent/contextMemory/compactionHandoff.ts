@@ -6,6 +6,7 @@ import {
 } from '@moonshot-ai/core/llm/context-usage';
 import { isSkillActivationPart } from '@moonshot-ai/core/llm/origin';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import { grandTotal, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { isUserPromptSubmitHookPart } from './hookParts';
 import summaryPrefixTemplate from './compaction-summary-prefix.md?raw';
@@ -47,6 +48,7 @@ export interface ContextCompactionShapeInput {
   readonly tokensAfter?: number;
   readonly summaryOutputTokens?: number;
   readonly requestOverheadTokens?: number;
+  readonly anchorInputTokens?: number;
   readonly keptUserMessageCount?: number;
   readonly keptHeadUserMessageCount?: number;
   readonly droppedCount?: number;
@@ -59,6 +61,7 @@ export interface ContextCompactionShape {
   readonly compactedCount: number;
   readonly tokensBefore: number;
   readonly tokensAfter: number;
+  readonly anchorInputTokens?: number;
   readonly keptUserMessageCount: number;
   readonly keptHeadUserMessageCount?: number;
   readonly appendedInjectionCount: number;
@@ -91,7 +94,9 @@ export function buildContextCompactionShape(
   }
 
   const suffix = history.slice(input.compactedCount);
-  const preserveVerbatimSuffix = suffix.some((message) => message.role === 'assistant' || message.role === 'tool');
+  const preserveVerbatimSuffix = suffix.some(
+    (message) => message.role === 'tool' || (message.role === 'assistant' && !isAssistantPlaceholder(message)),
+  );
   const userSelectionSource = preserveVerbatimSuffix ? history.slice(0, input.compactedCount) : history;
   const compactableUserMessages = collectCompactableUserMessages(userSelectionSource);
   const selection = selectCompactionUserMessages(
@@ -114,11 +119,14 @@ export function buildContextCompactionShape(
     input.keptHeadUserMessageCount ?? (selection.elided ? selection.head.length : undefined);
 
   if (preserveVerbatimSuffix) {
-    const freshSuffix = suffix.map(withoutStaleAssistantUsage);
-    const continuationMessage = shouldAppendContinuationAfterSuffix(freshSuffix)
-      ? [createCompactionContinuationMessage()]
-      : [];
-    const tail = [...freshSuffix, ...continuationMessage];
+    const prefixTokens =
+      input.anchorInputTokens ??
+      (input.requestOverheadTokens ?? 0) +
+        (input.summaryOutputTokens ?? estimate.text(contextSummary)) +
+        estimate.messages(keptMessages);
+    const anchor = refreshRetainedAnchor(suffix[0], prefixTokens);
+    const retained = anchor === undefined ? suffix : [anchor.message, ...suffix.slice(1)];
+    const tail = withContinuationReminder(retained);
     const messages = [...keptMessages, summaryMessage, ...tail];
     return {
       summary: input.summary,
@@ -127,9 +135,10 @@ export function buildContextCompactionShape(
       tokensBefore: input.tokensBefore,
       tokensAfter:
         input.tokensAfter ??
-        (input.requestOverheadTokens ?? 0) +
-          (input.summaryOutputTokens ?? estimate.text(contextSummary)) +
-          estimate.messages([...keptMessages, ...tail]),
+        (anchor === undefined
+          ? prefixTokens + estimate.messages(tail)
+          : grandTotal(anchor.usage) + estimate.messages(tail.slice(1))),
+      anchorInputTokens: anchor === undefined ? undefined : prefixTokens,
       keptUserMessageCount,
       keptHeadUserMessageCount,
       appendedInjectionCount: suffix.filter((message) => message.origin?.kind === 'injection').length,
@@ -165,23 +174,45 @@ export function buildContextCompactionShape(
   };
 }
 
-function withoutStaleAssistantUsage(message: ContextMessage): ContextMessage {
-  if (message.role !== 'assistant') return message;
-  if (message.usage === undefined) return message;
-  const { usage: _usage, ...rest } = message;
-  return rest;
+function isAssistantPlaceholder(message: ContextMessage): boolean {
+  return message.role === 'assistant' && message.partial === true &&
+    message.content.length === 0 && message.toolCalls.length === 0;
 }
 
-function shouldAppendContinuationAfterSuffix(suffix: readonly ContextMessage[]): boolean {
-  const last = suffix.at(-1);
-  if (last === undefined || last.role === 'user') return false;
-  for (let i = suffix.length - 1; i >= 0; i--) {
-    const message = suffix[i]!;
-    if (message.role !== 'assistant') continue;
-    const answered = suffix.slice(i + 1).filter((entry) => entry.role === 'tool').length;
-    return message.toolCalls.length <= answered;
-  }
-  return true;
+interface RetainedAnchor {
+  readonly message: ContextMessage;
+  readonly usage: TokenUsage;
+}
+
+function refreshRetainedAnchor(
+  message: ContextMessage | undefined,
+  inputTokens: number,
+): RetainedAnchor | undefined {
+  if (message?.role !== 'assistant' || message.usage === undefined) return undefined;
+  const usage: TokenUsage = {
+    inputOther: inputTokens,
+    output: message.usage.output,
+    inputCacheCreation: 0,
+    source: usageSourceOf(message.usage) === 'estimated' ? 'estimated' : 'partial',
+  };
+  return { message: { ...message, usage }, usage };
+}
+
+function withContinuationReminder(suffix: readonly ContextMessage[]): ContextMessage[] {
+  const lateStart = suffix.findLastIndex((message) => message.role !== 'user') + 1;
+  const exchange = suffix.slice(0, lateStart);
+  const late = suffix.slice(lateStart);
+  if (late.some(isRealUserInput)) return [...suffix];
+  if (!isToolExchangeClosed(exchange)) return [...suffix];
+  return [...exchange, createCompactionContinuationMessage(), ...late];
+}
+
+function isToolExchangeClosed(messages: readonly ContextMessage[]): boolean {
+  const index = messages.findLastIndex((message) => message.role === 'assistant');
+  const assistant = messages[index];
+  if (assistant?.role !== 'assistant') return true;
+  const answered = messages.slice(index + 1).filter((message) => message.role === 'tool').length;
+  return assistant.toolCalls.length <= answered;
 }
 
 export function buildCompactionSummaryText(summary: string): string {

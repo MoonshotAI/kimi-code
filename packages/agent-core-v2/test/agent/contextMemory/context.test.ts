@@ -920,6 +920,78 @@ describe('Agent context', () => {
     });
   });
 
+  describe('compaction handoff with a retained usage anchor', () => {
+    const anchor: ContextMessage = {
+      role: 'assistant',
+      content: [{ type: 'text', text: 'latest reply' }],
+      toolCalls: [],
+      usage: { inputOther: 899_000, output: 1_000, inputCacheRead: 0, inputCacheCreation: 0 },
+    };
+    const prefix: ContextMessage[] = [
+      userMessage('u1'),
+      { role: 'assistant', content: [{ type: 'text', text: 'a1' }], toolCalls: [] },
+      userMessage('u2'),
+    ];
+    const liveInput = {
+      summary: 'summary',
+      compactedCount: prefix.length,
+      tokensBefore: 900_000,
+      summaryOutputTokens: 500,
+      requestOverheadTokens: 3_000,
+    };
+
+    it('refreshes the retained anchor usage to the post-compaction prefix size', () => {
+      const shape = buildContextCompactionShape([...prefix, anchor], liveInput);
+
+      const anchorInputTokens = 3_000 + 500 + estimateTokensForMessages(shape.messages.slice(0, 2));
+      expect(shape.messages.map(textOf).slice(0, 2)).toEqual(['u1', 'u2']);
+      expect(shape.messages[2]?.origin?.kind).toBe('compaction_summary');
+      expect(shape.anchorInputTokens).toBe(anchorInputTokens);
+      expect(shape.messages[3]).toEqual({
+        ...anchor,
+        usage: { inputOther: anchorInputTokens, output: 1_000, inputCacheCreation: 0, source: 'partial' },
+      });
+      expect(shape.messages[4]?.origin).toEqual({ kind: 'injection', variant: 'compaction_continuation' });
+      expect(shape.tokensAfter).toBe(anchorInputTokens + 1_000 + estimateTokensForMessages([shape.messages[4]!]));
+    });
+
+    it('rebuilds the same anchor usage from the persisted anchor input', () => {
+      const live = buildContextCompactionShape([...prefix, anchor], liveInput);
+      const replayed = buildContextCompactionShape([...prefix, anchor], {
+        summary: 'summary',
+        compactedCount: prefix.length,
+        tokensBefore: 900_000,
+        tokensAfter: live.tokensAfter,
+        summaryOutputTokens: 500,
+        anchorInputTokens: live.anchorInputTokens,
+      });
+
+      expect(replayed.messages).toEqual(live.messages);
+      expect(replayed.tokensAfter).toBe(live.tokensAfter);
+    });
+
+    it('keeps a fully estimated anchor marked as estimated', () => {
+      const estimated: ContextMessage = { ...anchor, usage: { ...anchor.usage!, source: 'estimated' } };
+      const shape = buildContextCompactionShape([...prefix, estimated], liveInput);
+
+      expect(shape.messages[3]?.usage?.source).toBe('estimated');
+      expect(shape.messages[3]?.usage?.output).toBe(1_000);
+    });
+
+    it('puts the continuation reminder before late injections and omits it before real user input', () => {
+      const late = userMessage('late note', { kind: 'injection', variant: 'host' });
+      const withInjection = buildContextCompactionShape([...prefix, anchor, late], liveInput);
+      expect(withInjection.messages.slice(3).map((message) => message.origin)).toEqual([
+        undefined,
+        { kind: 'injection', variant: 'compaction_continuation' },
+        { kind: 'injection', variant: 'host' },
+      ]);
+
+      const withUser = buildContextCompactionShape([...prefix, anchor, userMessage('new question')], liveInput);
+      expect(withUser.messages.slice(3).map(textOf)).toEqual(['latest reply', 'new question']);
+    });
+  });
+
   it('preserves surrogate pairs when truncating from the end', () => {
     const suffix = (maxTokens: number) =>
       selectCompactionUserMessages([userMessage('x😀')], maxTokens, 0, () => 100).tail[0]?.content[0];

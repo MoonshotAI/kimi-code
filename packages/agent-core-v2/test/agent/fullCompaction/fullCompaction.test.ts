@@ -833,6 +833,7 @@ describe('FullCompaction', () => {
       { role: 'user', text: 'old user one' },
       { role: 'user', text: 'recent user two' },
       { role: 'user', text: `${COMPACTION_SUMMARY_PREFIX}\nRecovered compacted summary.` },
+      { role: 'assistant', text: 'recent assistant two' },
       { role: 'user', text: buildCompactionContinuationText() },
     ]);
     expect(
@@ -881,6 +882,7 @@ describe('FullCompaction', () => {
       { role: 'user', text: 'old user one' },
       { role: 'user', text: 'recent user two' },
       { role: 'user', text: `${COMPACTION_SUMMARY_PREFIX}\nRecovered compacted summary.` },
+      { role: 'assistant', text: 'recent assistant two' },
       { role: 'user', text: buildCompactionContinuationText() },
     ]);
     vi.useRealTimers();
@@ -1222,7 +1224,7 @@ describe('FullCompaction', () => {
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: 14 },
     });
-    ctx.appendExchange(1, 'old user one', 'old assistant one', 1);
+    ctx.appendExchange(1, 'old user one', 'old assistant one', 13);
 
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'x'.repeat(40) }] });
     const events = await ctx.untilTurnEnd();
@@ -1480,7 +1482,7 @@ describe('FullCompaction', () => {
       modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
       tools: SNAPSHOT_VISIBLE_TOOLS,
     });
-    ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
+    ctx.appendTurnExchange('old user one', 'old assistant one');
     ctx.appendPartiallyResolvedParallelToolExchange();
     const compacted = ctx.once('full_compaction.complete');
     const completed = ctx.once('compaction.completed');
@@ -1723,6 +1725,7 @@ describe('FullCompaction', () => {
   function expectedEstimatedCompactionTokensAfter(
     ctx: TestAgentContext,
     contextSummary: string,
+    summaryTokens = ctx.get(ISessionTokenCountingService).estimateText(contextSummary),
   ): number {
     const tokenCounting = ctx.get(ISessionTokenCountingService);
     const requestOverhead = tokenCounting.requestSize({
@@ -1733,14 +1736,17 @@ describe('FullCompaction', () => {
         .filter((tool) => tool.deferred !== true),
       messages: [],
     });
-    const nonSummaryMessages = ctx.context
-      .history()
-      .filter((message) => message.origin?.kind !== 'compaction_summary');
-    return (
-      requestOverhead +
-      tokenCounting.estimateText(contextSummary) +
-      tokenCounting.estimateMessages(nonSummaryMessages)
-    );
+    const history = ctx.context.history();
+    const summaryIndex = history.findIndex((message) => message.origin?.kind === 'compaction_summary');
+    const anchorInputTokens =
+      requestOverhead + summaryTokens + tokenCounting.estimateMessages(history.slice(0, summaryIndex));
+    expect(history[summaryIndex + 1]?.usage).toEqual({
+      inputOther: anchorInputTokens,
+      output: 1,
+      inputCacheCreation: 0,
+      source: 'partial',
+    });
+    return anchorInputTokens + 1 + ctx.tokenCounting.get(summaryIndex + 2).size;
   }
 
   testkitTest.for([
@@ -1851,7 +1857,12 @@ describe('FullCompaction', () => {
       await completed;
 
       const applyArgs = findEventArgs(ctx.newEvents(), 'context.apply_compaction');
-      expect(applyArgs?.['summaryOutputTokens']).toBeGreaterThanOrEqual(600);
+      const summaryOutputTokens = applyArgs?.['summaryOutputTokens'] as number;
+      expect(summaryOutputTokens).toBeGreaterThanOrEqual(600);
+      expect(applyArgs?.['tokensAfter']).toBe(
+        expectedEstimatedCompactionTokensAfter(ctx, applyArgs?.['contextSummary'] as string, summaryOutputTokens),
+      );
+      expect(applyArgs?.['tokensAfter']).toBe(ctx.tokenCounting.get().size);
       await ctx.expectResumeMatches();
     },
   );
@@ -1973,7 +1984,6 @@ describe('FullCompaction', () => {
         user: text "old user one"
         assistant: text "old assistant one"
         user: text "recent user two"
-        assistant: text "recent assistant two"
         user: text <compaction-instruction>
     `);
     expect(ctx.compactHistory()).toMatchInlineSnapshot(`
@@ -1988,18 +1998,16 @@ describe('FullCompaction', () => {
         },
         {
           "role": "user",
-          "text": "new user while compacting",
-        },
-        {
-          "role": "user",
           "text": "The conversation so far has been compacted to free up context. What follows is your own working summary of this task — use it to continue your train of thought rather than starting over. Do not redo work it reports as done or re-run checks it reports as passed; check anything it marks as unverified before relying on it. Any user messages earlier in this context are preserved verbatim from the compacted conversation; where a system-reminder note among them marks an omitted middle section, the user messages it replaced are covered by this summary. The summary records which earlier requests were already addressed.
       Compacted prefix.",
         },
         {
+          "role": "assistant",
+          "text": "recent assistant two",
+        },
+        {
           "role": "user",
-          "text": "<system-reminder>
-      Context compaction is complete — continue the work that was in progress when it began.
-      </system-reminder>",
+          "text": "new user while compacting",
         },
       ]
     `);
@@ -2095,8 +2103,10 @@ describe('FullCompaction', () => {
     expect(countEvents(events, 'compaction.completed')).toBe(1);
     expect(compactionHistories).toHaveLength(2);
     expect(compactionHistories[0]!.some((text) => text.includes('history chunk 1 '))).toBe(true);
+    expect(compactionHistories[0]!.some((text) => text.includes('history chunk 22'))).toBe(false);
     expect(compactionHistories[1]!.some((text) => text.includes('history chunk 1 '))).toBe(false);
-    expect(compactionHistories[1]!.some((text) => text.includes('history chunk 22'))).toBe(true);
+    expect(compactionHistories[1]!.some((text) => text.includes('history chunk 21'))).toBe(true);
+    expect(ctx.compactHistory().at(-2)?.text).toContain('history chunk 22');
     expect(ctx.contextData().tokenCount).toBeLessThan(maxContextTokens * 0.85);
     await ctx.expectResumeMatches();
   });
@@ -2141,7 +2151,6 @@ describe('FullCompaction', () => {
         user: text "old user one"
         assistant: text "old assistant one"
         user: text "recent user two"
-        assistant: text "recent assistant two"
         user: text <compaction-instruction>
     `);
     expect(ctx.compactHistory()).toMatchInlineSnapshot(`[]`);
@@ -2276,8 +2285,6 @@ describe('FullCompaction', () => {
           user: text "old user two"
           assistant: text "old assistant two"
           user: text "recent user three"
-          assistant: text "recent assistant three"
-          user: text "Answer after compacting"
           user: text <compaction-instruction>
 
       call 2:
@@ -2285,9 +2292,9 @@ describe('FullCompaction', () => {
           user: text "old user one"
           user: text "old user two"
           user: text "recent user three"
-          user: text "Answer after compacting"
           user: text "The conversation so far has been compacted to free up context. What follows is your own working summary of this task — use it to continue your train of thought rather than starting over. Do not redo work it reports as done or re-run checks it reports as passed; check anything it marks as unverified before relying on it. Any user messages earlier in this context are preserved verbatim from the compacted conversation; where a system-reminder note among them marks an omitted middle section, the user messages it replaced are covered by this summary. The summary records which earlier requests were already addressed.\\nAuto compacted summary."
-          user: text "<system-reminder>\\nContext compaction is complete — continue the work that was in progress when it began.\\n</system-reminder>"
+          assistant: text "recent assistant three"
+          user: text "Answer after compacting"
     `);
     expect(records).toContainEqual({
       event: 'compaction_finished',
@@ -2295,7 +2302,7 @@ describe('FullCompaction', () => {
         source: 'auto',
         tokens_before: expect.any(Number),
         tokens_after: expect.any(Number),
-        compacted_count: 7,
+        compacted_count: 5,
         retry_count: 0,
       }),
     });
@@ -2477,14 +2484,20 @@ describe('FullCompaction', () => {
     await ctx.rpc.beginCompaction({});
     await compacted;
 
-    expect(ctx.context.history().map((m) => m.role)).toEqual([
+    const compactedRoles = ['user', 'user', 'assistant', 'user', 'assistant', 'user'];
+    expect(ctx.context.history().map((m) => m.role)).toEqual(compactedRoles);
+    expect(ctx.context.history()[1]?.origin).toEqual({ kind: 'compaction_summary' });
+    expect(ctx.context.history().at(-1)?.origin).toEqual({ kind: 'injection', variant: 'host' });
+    expect(ctx.project().map((m) => m.role)).toEqual([
       'user',
       'user',
+      'assistant',
       'user',
+      'assistant',
+      'tool',
+      'tool',
       'user',
     ]);
-    expect(ctx.context.history().at(-2)?.origin).toEqual({ kind: 'compaction_summary' });
-    expect(ctx.context.history().at(-1)?.origin).toEqual({ kind: 'injection', variant: 'compaction_continuation' });
 
     await ctx.dispatch({
       type: 'context.append_loop_event',
@@ -2504,12 +2517,7 @@ describe('FullCompaction', () => {
         result: { output: 'two result' },
       },
     });
-    expect(ctx.context.history().map((m) => m.role)).toEqual([
-      'user',
-      'user',
-      'user',
-      'user',
-    ]);
+    expect(ctx.context.history().map((m) => m.role)).toEqual(compactedRoles);
   });
 
   it('keeps a deferred system reminder behind a partially resolved tool exchange across compaction', async () => {
@@ -2549,14 +2557,20 @@ describe('FullCompaction', () => {
     await ctx.rpc.beginCompaction({});
     await compacted;
 
-    expect(ctx.context.history().map((m) => m.role)).toEqual([
+    const compactedRoles = ['user', 'user', 'assistant', 'user', 'assistant', 'tool', 'user'];
+    expect(ctx.context.history().map((m) => m.role)).toEqual(compactedRoles);
+    expect(ctx.context.history()[1]?.origin).toEqual({ kind: 'compaction_summary' });
+    expect(ctx.context.history().at(-1)?.origin).toEqual({ kind: 'injection', variant: 'host' });
+    expect(ctx.project().map((m) => m.role)).toEqual([
       'user',
       'user',
+      'assistant',
       'user',
+      'assistant',
+      'tool',
+      'tool',
       'user',
     ]);
-    expect(ctx.context.history().at(-2)?.origin).toEqual({ kind: 'compaction_summary' });
-    expect(ctx.context.history().at(-1)?.origin).toEqual({ kind: 'injection', variant: 'compaction_continuation' });
 
     await ctx.dispatch({
       type: 'context.append_loop_event',
@@ -2567,12 +2581,7 @@ describe('FullCompaction', () => {
         result: { output: 'two result' },
       },
     });
-    expect(ctx.context.history().map((m) => m.role)).toEqual([
-      'user',
-      'user',
-      'user',
-      'user',
-    ]);
+    expect(ctx.context.history().map((m) => m.role)).toEqual(compactedRoles);
   });
 
   it('compacts a single user message and keeps it ahead of the summary', async () => {
@@ -2633,6 +2642,7 @@ describe('FullCompaction', () => {
         role: 'user',
         text: expect.stringContaining('Compacted after single-message compact.'),
       },
+      { role: 'assistant', text: 'recent assistant two' },
       { role: 'user', text: buildCompactionContinuationText() },
     ]);
     await ctx.expectResumeMatches();
@@ -2740,7 +2750,7 @@ describe('FullCompaction', () => {
     }
   });
 
-  it('triggers auto compaction when pending tokens cross the reserved threshold', async () => {
+  it('triggers auto compaction when the latest assistant usage crosses the reserved threshold', async () => {
     const ctx = await openTestAgent({
       model: model(),
       initialConfig: {
@@ -2755,7 +2765,7 @@ describe('FullCompaction', () => {
         maxContextSize: 2_000,
       },
     });
-    ctx.appendExchange(1, 'old user one', 'old assistant one', 1_400);
+    ctx.appendExchange(1, 'old user one', 'old assistant one', 1_500);
 
     model().lane('compaction').script(say('Reserved compacted summary.'));
     model().script(say('I can answer after reserved compaction.'));
@@ -2771,7 +2781,7 @@ describe('FullCompaction', () => {
     await ctx.expectResumeMatches();
   });
 
-  it('includes an oversized pending user prompt in auto compaction', async () => {
+  it('keeps an oversized pending user prompt verbatim after the summary in auto compaction', async () => {
     const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
@@ -2780,7 +2790,7 @@ describe('FullCompaction', () => {
         maxContextSize: 2_000,
       },
     });
-    ctx.appendExchange(1, 'old user one', 'old assistant one', 1_650);
+    ctx.appendExchange(1, 'old user one', 'old assistant one', 1_700);
     const oversizedPrompt = `keep-this-pending-verbatim:${'x'.repeat(1_800)}`;
 
     model().lane('compaction').script(say('Oversized prompt summary.'));
@@ -2791,23 +2801,21 @@ describe('FullCompaction', () => {
     expect(model().requests()).toHaveLength(2);
     const [compactionCall, answerCall] = model().requests();
     const compactionTexts = sentTexts(compactionCall);
-    expect(compactionTexts.some((text) => text.includes('keep-this-pending-verbatim'))).toBe(true);
-    expect(compactionCall?.view.messages.map((message) => message.role)).toEqual([
+    expect(compactionTexts.some((text) => text.includes('keep-this-pending-verbatim'))).toBe(false);
+    expect(compactionCall?.view.messages.map((message) => message.role)).toEqual(['user', 'user']);
+    expect(answerCall?.view.messages.map((message) => message.role)).toEqual([
+      'user',
       'user',
       'assistant',
       'user',
-      'user',
     ]);
-    expect(
-      sentTexts(answerCall).some((text) => text.includes('Oversized prompt summary.')),
-    ).toBe(true);
-    expect(
-      sentTexts(answerCall).some((text) => text.includes('keep-this-pending-verbatim')),
-    ).toBe(true);
+    expect(answerCall?.view.messages[1]?.text).toContain('Oversized prompt summary.');
+    expect(answerCall?.view.messages[2]?.text).toBe('old assistant one');
+    expect(answerCall?.view.messages[3]?.text).toBe(oversizedPrompt);
     await ctx.expectResumeMatches();
   });
 
-  it('triggers auto compaction when pending tokens cross the ratio threshold', async () => {
+  it('does not trigger auto compaction from pending tokens below the latest assistant usage threshold', async () => {
     const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
@@ -2819,26 +2827,14 @@ describe('FullCompaction', () => {
     ctx.appendExchange(1, 'old user one', 'old assistant one', 840_000);
     const pendingPrompt = `ratio-pending-verbatim:${'x'.repeat(60_000)}`;
 
-    model().lane('compaction').script(say('Ratio compacted summary.'));
     model().script(say('I can answer the ratio pending prompt.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: pendingPrompt }] });
     await ctx.untilTurnEnd();
 
-    expect(model().requests()).toHaveLength(2);
-    const [compactionCall, answerCall] = model().requests();
-    const compactionTexts = sentTexts(compactionCall);
-    expect(compactionTexts.some((text) => text.includes('ratio-pending-verbatim'))).toBe(true);
-    expect(compactionCall?.view.messages.map((message) => message.role)).toEqual([
-      'user',
-      'assistant',
-      'user',
-      'user',
-    ]);
+    expect(model().requests('compaction')).toHaveLength(0);
+    expect(model().requests()).toHaveLength(1);
     expect(
-      sentTexts(answerCall).some((text) => text.includes('Ratio compacted summary.')),
-    ).toBe(true);
-    expect(
-      sentTexts(answerCall).some((text) => text.includes('ratio-pending-verbatim')),
+      sentTexts(model().request(0)).some((text) => text.includes('ratio-pending-verbatim')),
     ).toBe(true);
 
     await ctx.expectResumeMatches();
@@ -3687,7 +3683,7 @@ describe('FullCompaction', () => {
     await completed;
 
     const history = ctx.compactHistory();
-    expect(history).toHaveLength(4);
+    expect(history).toHaveLength(5);
     expect(history[0]).toMatchObject({
       role: 'user',
       text: 'old user one',
@@ -3703,10 +3699,14 @@ describe('FullCompaction', () => {
       ),
     });
     expect(history[3]).toMatchObject({
+      role: 'assistant',
+      text: 'recent assistant two',
+    });
+    expect(history[4]).toMatchObject({
       role: 'user',
       text: buildCompactionContinuationText(),
     });
-    expect(ctx.context.history().at(-2)?.content[0]).toMatchObject({
+    expect(ctx.context.history().at(-3)?.content[0]).toMatchObject({
       type: 'text',
       text: expect.stringContaining('The conversation so far has been compacted'),
     });
@@ -3764,7 +3764,9 @@ describe('FullCompaction context recovery pointer', () => {
   }
 
   function noteText(ctx: TestAgentContext): string {
-    const part = ctx.context.history().at(-2)?.content[0];
+    const part = ctx.context
+      .history()
+      .findLast((message) => message.origin?.kind === 'compaction_summary')?.content[0];
     return part?.type === 'text' ? part.text : '';
   }
 
@@ -4173,7 +4175,7 @@ describe('goal reminder re-injection after full compaction', () => {
       .length;
   }
 
-  it('re-injects the goal reminder before the first post-compaction request', async () => {
+  it('keeps exactly one goal reminder in the first post-compaction request', async () => {
     const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
@@ -4192,7 +4194,7 @@ describe('goal reminder re-injection after full compaction', () => {
     await ctx.get(IAgentLoopService).settled();
 
     expect(model().requests().length).toBeGreaterThanOrEqual(2);
-    expect(goalReminderCount(sentTexts(model().requests()[0]))).toBe(1);
+    expect(goalReminderCount(sentTexts(model().requests()[0]))).toBe(0);
     expect(goalReminderCount(sentTexts(model().requests()[1]))).toBe(1);
   });
 
@@ -4398,12 +4400,12 @@ describe('FullCompaction request window', () => {
       'user',
       'assistant',
       'user',
-      'assistant',
       'user',
     ]);
     const texts = sentTexts(model().requests()[0]);
     expect(texts.some((text) => text.includes('old user one'))).toBe(true);
-    expect(texts.some((text) => text.includes('recent assistant two'))).toBe(true);
+    expect(texts.some((text) => text.includes('recent user two'))).toBe(true);
+    expect(texts.some((text) => text.includes('recent assistant two'))).toBe(false);
     await ctx.expectResumeMatches();
   });
 
@@ -4425,7 +4427,8 @@ describe('FullCompaction request window', () => {
     expect(compactionInputs[0]!.some((entry) => entry.includes('old user one'))).toBe(true);
     expect(compactionInputs[1]!.some((entry) => entry.includes('old user one'))).toBe(false);
     expect(compactionInputs[1]!.some((entry) => entry.includes('mid user two'))).toBe(true);
-    expect(compactionInputs[1]!.some((entry) => entry.includes('continue the task'))).toBe(true);
+    expect(compactionInputs[1]!.some((entry) => entry.includes('recent user three'))).toBe(true);
+    expect(compactionInputs.flat().some((entry) => entry.includes('continue the task'))).toBe(false);
     expect(events).toContainEqual(
       expect.objectContaining({
         event: 'compaction.completed',
@@ -4443,7 +4446,7 @@ describe('FullCompaction request window', () => {
     await ctx.expectResumeMatches();
   });
 
-  it('sends the full history when an auto compaction request fits the window', async () => {
+  it('sends the full history before the latest assistant when an auto compaction request fits the window', async () => {
     const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
@@ -4454,10 +4457,10 @@ describe('FullCompaction request window', () => {
         step,
         `user ${step}`,
         `assistant ${step} ${'lorem ipsum '.repeat(15_000)}`,
-        step === 4 ? 200_000 : 0,
+        step === 4 ? 210_000 : 0,
       );
     }
-    const previousHistory = ctx.context.history().map(messageText);
+    const previousHistory = ctx.context.history().map(messageText).slice(0, -1);
 
     model().lane('compaction').script(say('Full-history summary.'));
     model().script(say('Answer after compaction.'));
@@ -4492,10 +4495,10 @@ describe('FullCompaction request window', () => {
         step,
         `user ${step}`,
         `assistant ${step} ${'lorem ipsum '.repeat(15_000)}`,
-        step === 4 ? 200_000 : 0,
+        step === 4 ? 210_000 : 0,
       );
     }
-    const previousHistory = ctx.context.history().map(messageText);
+    const previousHistory = ctx.context.history().map(messageText).slice(0, -1);
 
     await ctx.rpc.prompt({ input: [{ type: 'text', text: `large prompt ${' zz'.repeat(12_000)}` }] });
     await ctx.untilTurnEnd();
@@ -4554,10 +4557,7 @@ describe('FullCompaction request window', () => {
         args: expect.objectContaining({
           result: expect.objectContaining({
             summary: 'Usage-anchored summary.',
-            tokensBefore: 1_003_601 + ctx.tokenCounting.estimateMessage({
-              role: 'user',
-              content: [{ type: 'text', text: 'continue working' }],
-            }),
+            tokensBefore: 1_003_601,
           }),
         }),
       }),
@@ -4613,7 +4613,8 @@ describe('FullCompaction request window', () => {
     expect(model().requests()).toHaveLength(1);
     const texts = sentTexts(model().requests()[0]);
     expect(texts.some((text) => text.includes('old user one'))).toBe(true);
-    expect(texts.some((text) => text.includes('recent assistant three'))).toBe(true);
+    expect(texts.some((text) => text.includes('recent user three'))).toBe(true);
+    expect(texts.some((text) => text.includes('recent assistant three'))).toBe(false);
     const room = maxCompletionTokens(model().requests()[0]);
     expect(room).toBeGreaterThan(0);
     expect(room).toBeLessThan(125_000);
@@ -4742,6 +4743,8 @@ describe('FullCompaction prompt-cache prefix', () => {
 
   it('skips automatic compaction for aborted steps and preserves it for normal steps', async () => {
     const ctx = await openTestAgent({ model: model(), initialConfig: { loopControl: { compactionTriggerRatio: 0.5 } } });
+    ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
+    await ctx.restorePersisted();
     const compaction = ctx.get(IAgentFullCompactionService) as IAgentFullCompactionService & {
       strategy: { shouldCompact: () => boolean };
     };

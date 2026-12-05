@@ -17,7 +17,7 @@ import { IAgentLoopService, type LoopErrorContext } from '#/agent/loop/loop';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { isAbortError } from '#/_base/utils/abort';
 import type { ProfileModelContext } from '#/agent/profile/profile';
-import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { agentContextOfScope, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { IAgentTodoService } from '#/features/todo/todoService';
@@ -35,7 +35,7 @@ import {
   isRetryableGenerateError,
 } from '#/features/providerCatalog/catalog/errors';
 import { createUserMessage, type Message } from '@moonshot-ai/core/llm/message';
-import { emptyUsage, grandTotal, inputTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { grandTotal, inputTotal, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { IEventBus } from '#/app/event/eventBus';
 import type { CompactionFailedEvent, CompactionFinishedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -60,14 +60,11 @@ import {
   CompactionCancelled,
   CompactionCompleted,
   fullCompactionKey,
-  fullCompactionLastCompactedTokenCountKey,
   fullCompactionWireRangesKey,
   FullCompactionBegin,
   FullCompactionCancel,
   FullCompactionComplete,
 } from './compactionOps';
-
-export { fullCompactionLastCompactedTokenCountKey };
 import {
   type CompactionBeginData,
   type CompactionResult,
@@ -117,6 +114,10 @@ export const fullCompactionCompactionCountInTurnKey = defineState<number>(
 export const fullCompactionObservedMaxContextTokensByModelKey = defineState<Map<string, number>>(
   'fullCompaction.observedMaxContextTokensByModel',
   () => new Map(),
+);
+export const fullCompactionLastCompactedTokenCountKey = defineState<number | null>(
+  'fullCompaction.lastCompactedTokenCount',
+  () => null,
 );
 export const fullCompactionConsecutiveOverflowCompactionsKey = defineState<number>(
   'fullCompaction.consecutiveOverflowCompactions',
@@ -211,6 +212,10 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
   private get lastCompactedTokenCount(): number | null {
     return this.states.get(fullCompactionLastCompactedTokenCountKey);
+  }
+
+  private set lastCompactedTokenCount(value: number | null) {
+    this.states.set(fullCompactionLastCompactedTokenCountKey, value);
   }
 
   private get consecutiveOverflowCompactions(): number {
@@ -474,6 +479,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
   private resetForTurn(): void {
     this.compactionCountInTurn = 0;
+    this.lastCompactedTokenCount = null;
     this.consecutiveOverflowCompactions = 0;
   }
 
@@ -600,6 +606,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     try {
       const result = await this.compactionRound(active, data);
       if (this._compacting !== active) throw compactionCancelledReason(active);
+      this.lastCompactedTokenCount = result.tokensAfter;
       if (!this.markCompleted(active)) {
         throw compactionCancelledReason(active);
       }
@@ -817,15 +824,20 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         message: (message) => this.tokenCounting.estimateMessage(message),
         messages: (messages) => this.tokenCounting.estimateMessages(messages),
       });
+      let tokensAfter = compacted.tokensAfter;
       if (!this.loopService.replaceHistory(historyFromContextPreservingToolNotes(compacted.messages), 'compaction', () => {
+        if (compacted.anchorInputTokens !== undefined) {
+          tokensAfter = this.tokenCounting.get(agentContextOfScope(this.agent)).size;
+        }
         void this.dispatcher.dispatch(new ContextApplyCompaction({
           agentId: this.agent.agentId,
           summary: compacted.summary,
           contextSummary: compacted.contextSummary,
           compactedCount: compacted.compactedCount,
           tokensBefore: compacted.tokensBefore,
-          tokensAfter: compacted.tokensAfter,
+          tokensAfter,
           summaryOutputTokens,
+          anchorInputTokens: compacted.anchorInputTokens,
           keptUserMessageCount: compacted.keptUserMessageCount,
           keptHeadUserMessageCount: compacted.keptHeadUserMessageCount,
           appendedInjectionCount: compacted.appendedInjectionCount,
@@ -835,13 +847,14 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         void this.dispatcher.dispatch(
           new AgentStatusUpdated({
             agentId: this.agent.agentId,
-            contextTokens: compacted.tokensAfter,
+            contextTokens: tokensAfter,
           }),
         );
       })) {
         throw new Error2(ErrorCodes.INTERNAL, 'Loop rejected compacted history');
       }
-      const { messages: _messages, ...result } = compacted;
+      const { messages: _messages, anchorInputTokens: _anchorInputTokens, ...shape } = compacted;
+      const result = { ...shape, tokensAfter };
 
       const properties: CompactionFinishedEvent = {
         turn_id: active.originTurnId,
@@ -1083,12 +1096,12 @@ function collectSummary(
   }
 
   const summaryOutputTokens =
-    !hasThinking && outcome.usage !== undefined ? outcome.usage.output : undefined;
+    !hasThinking && usageSourceOf(outcome.usage) === 'remote' ? outcome.usage.output : undefined;
 
   return {
     summary,
     summaryOutputTokens,
-    usage: outcome.usage ?? emptyUsage(),
+    usage: usageSourceOf(outcome.usage) === 'remote' ? outcome.usage : null,
     requestId: outcome.requestId,
   };
 }

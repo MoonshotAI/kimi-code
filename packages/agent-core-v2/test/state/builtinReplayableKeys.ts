@@ -1,10 +1,6 @@
 import type { ReplayableStateKey } from '#/state/state';
 
-import {
-  fullCompactionKey,
-  fullCompactionLastCompactedTokenCountKey,
-  fullCompactionWireRangesKey,
-} from '#/agent/fullCompaction/compactionOps';
+import { fullCompactionKey, fullCompactionWireRangesKey } from '#/agent/fullCompaction/compactionOps';
 import { interruptionReminderKey } from '#/features/interruptionReminder/interruptionReminderOps';
 import { llmRequestTraceKey } from '#/agent/loop/llmRequestOps';
 import { turnKey } from '#/agent/loop/turnOps';
@@ -29,7 +25,6 @@ import { towerKey, towerOwnerKey } from '#/features/tower/towerOps';
 
 export const BUILTIN_REPLAYABLE_STATE_KEYS: readonly ReplayableStateKey<any>[] = [
   fullCompactionKey,
-  fullCompactionLastCompactedTokenCountKey,
   fullCompactionWireRangesKey,
   interruptionReminderKey,
   llmRequestTraceKey,
