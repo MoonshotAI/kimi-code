@@ -61,6 +61,17 @@ describe('LiveToolOutput', () => {
     expect(shown.at(-1)?.[1]).toBe(`[…truncated]\n${'x'.repeat(LIVE_OUTPUT_MAX_CHARS - 4)}tail`);
   });
 
+  it('never starts the retained output in the middle of a surrogate pair', () => {
+    output.append('1:a', 0, '\u{1F600}' + 'y'.repeat(LIVE_OUTPUT_MAX_CHARS - 1));
+    vi.advanceTimersByTime(LIVE_OUTPUT_INTERVAL_MS);
+
+    const text = shown.at(-1)?.[1] ?? '';
+    const retained = text.slice('[\u2026truncated]\n'.length);
+    const first = retained.charCodeAt(0);
+    expect(first >= 0xdc00 && first <= 0xdfff).toBe(false);
+    expect(text).toBe(`[\u2026truncated]\n${'y'.repeat(LIVE_OUTPUT_MAX_CHARS - 1)}`);
+  });
+
   it('sends nothing more for a call once it ends, not even output still waiting to be sent', () => {
     output.append('1:a', 0, 'one\n');
     output.append('1:a', 4, 'two\n');
