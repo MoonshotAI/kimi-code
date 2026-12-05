@@ -14,7 +14,6 @@ import {
   defaultSkillPath,
   isSessionWorktreeSettingUp,
   markSwarmPending,
-  markThinkingPending,
   markTowerPending,
   sessionWorktreeBlocksSend,
   sessionWorktreeHoldsPrompts,
@@ -34,7 +33,10 @@ import { sideChatDrafts } from './sideChatDrafts';
 import { submitWithNetworkRetry } from './submitRetry';
 import type { ChatGateVerdict } from '../lib/chatGate';
 import { consumeSessionIntent, track, type SessionCreatedSource } from '../contracts';
+import { useModelSelection } from '../composables/useModelSelection';
 import { useNewSessionEnvironment } from '../composables/useNewSessionEnvironment';
+import { useThinkingLevel } from '../composables/useThinkingLevel';
+import { agentStatesStore } from '../stores/agentStates';
 import { modeStore } from '../stores/mode';
 import { modelsStore } from '../stores/models';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
@@ -51,7 +53,6 @@ import type { UseModelProviderState, PersistSessionProfilePatch } from './useMod
 import type { UseSideChat, SideChatTarget } from './useSideChat';
 import type { ActivityState } from '@moonshot-ai/app-core/client/types';
 import type {
-  ExtendedState,
   PromptAttachment,
   PromptEnvelope,
   PromptEnvelopeContent,
@@ -59,6 +60,7 @@ import type {
   QueuedPrompt,
 } from './types';
 
+const MAIN_AGENT_ID = 'main';
 const MAX_QUEUE_FLUSH_FAILURES = 3;
 const COMPACT_RETRY_DELAY_MS = 1000;
 const PROMPT_NOT_FOUND_CODE = 40402;
@@ -95,7 +97,7 @@ export interface PromptPipelineDeps {
   upsertSessionSorted: (session: AppSession) => void;
 }
 
-export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineDeps) {
+export function usePromptPipeline(deps: PromptPipelineDeps) {
   const {
     sideChat,
     modelProvider,
@@ -112,6 +114,8 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     selectSession,
     upsertSessionSorted,
   } = deps;
+  const thinkingLevel = useThinkingLevel();
+  const modelSelection = useModelSelection();
   const { pushOperationFailure } = useWarningActions();
   const pushSendFailure = createSendFailureNotifier({
     pushOperationFailure,
@@ -337,10 +341,9 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const ws = workspacesStore().mergedWorkspaces.find((w) => w.id === workspaceId);
     if (!ws) return null;
     const sessionSource = consumeSessionIntent('sidebar');
-    const draftThinking = modeStore().thinking;
-    const draftThinkingExplicit = modeStore().draftThinkingExplicit;
     const draftPermission = permissionsStore().forDraftPrompt();
     const draftPick = modelsStore().resolveSendModel(null, { includeDraft: true }) ?? undefined;
+    const draftThinking = draftPick === undefined ? undefined : thinkingLevel.getThinkingLevel(null, draftPick);
     const { session: createdSession, workspaceId: workspaceIdForCreate } =
       await createSessionInWorkspace(ws, draftPick, opts);
     const known = sessionOf(createdSession.id);
@@ -351,16 +354,20 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
         ? { ...createdSession, cwd: known.cwd, worktree: known.worktree }
         : createdSession;
     modelsStore().setDraftModel(null);
+    modelsStore().setDraftThinking(undefined);
     const sid = session.id;
     sessionListStore().notePoolInsert(sid);
-    upsertSessionSorted(session.model === '' && draftPick !== undefined ? { ...session, model: draftPick } : session);
-    const draftThinkingWrite = draftThinkingExplicit ? draftThinking : undefined;
-    if (draftThinkingWrite !== undefined) {
-      modeStore().thinkingBySession = { ...modeStore().thinkingBySession, [sid]: draftThinkingWrite };
-      markThinkingPending(rawState, sid);
-    }
+    const normalizedModel =
+      draftPick !== undefined && session.model !== '' && session.model !== draftPick ? draftPick : undefined;
+    upsertSessionSorted(
+      draftPick !== undefined && (session.model === '' || normalizedModel !== undefined)
+        ? { ...session, model: draftPick }
+        : session,
+    );
+    if (normalizedModel !== undefined) sessionRuntimeStore().markModelPending(sid);
+    const thinkingToken =
+      draftThinking === undefined ? undefined : sessionRuntimeStore().markThinkingPending(sid, draftThinking, undefined);
     markDraftPromotion({ workspaceId, sessionId: sid });
-    modeStore().draftThinkingExplicit = false;
     workspacesStore().selectWorkspace(session.workspaceId ?? workspaceIdForCreate ?? workspaceId);
     const isWorktree = session.worktree !== undefined && session.worktree.setup.status !== 'local';
     track('session_created', {
@@ -390,18 +397,22 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       markTowerPending({ pendingTowerBySession: modeStore().pendingTowerBySession }, sid);
     }
     const draftSettings: PersistSessionProfilePatch = {
-      thinking: draftThinkingWrite,
+      model: normalizedModel,
+      thinking: draftThinking,
       permissionMode: draftPermission,
       swarmMode: swarmMode || undefined,
       towerMode: towerMode || undefined,
       towerBase: towerMode ? towerBase : undefined,
     };
     if (Object.values(draftSettings).some((value) => value !== undefined)) {
-      if (draftThinkingWrite === undefined) void persistSessionProfile(draftSettings, sid);
-      else void persistSessionProfile(draftSettings, sid, true);
-    }
-    if (draftThinkingWrite !== undefined && draftPick !== undefined && session.model !== draftPick) {
-      void modelProvider.normalizeDraftSessionModel(sid, draftPick);
+      const persisted = draftThinking === undefined
+        ? persistSessionProfile(draftSettings, sid)
+        : persistSessionProfile(draftSettings, sid, true);
+      if (thinkingToken !== undefined) {
+        void persisted.then((ok) =>
+          sessionRuntimeStore().settleThinkingPending(sid, thinkingToken, ok, agentStatesStore().stateOf(sid, MAIN_AGENT_ID)),
+        );
+      }
     }
     if (modeStore().draftModes.goalMode) {
       modeStore().goalModeBySession = { ...modeStore().goalModeBySession, [sid]: true };
@@ -537,7 +548,8 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const current = sessionsStore().sessions.find((s) => s.id === sid)?.model;
     const sendable = modelsStore().resolveSendModel(current);
     if (sendable !== null && sendable !== current) {
-      void modelProvider.setSessionModel(sid, sendable);
+      const thinking = thinkingLevel.getDefaultThinkingLevel(sendable);
+      if (thinking !== undefined) void modelSelection.setSelection(sid, { modelId: sendable, thinking });
     }
     return deps.whenSessionProfileSettled(sid);
   }

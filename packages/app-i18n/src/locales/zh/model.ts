@@ -15,4 +15,6 @@ export default {
   switchConfirmContinueDesc: '质量可能下降｜缓存失效，Token 消耗更高',
   switchConfirmCancel: '取消',
   switchCompactAborted: '压缩未完成，模型未变更。',
+  switchModelUnavailable: '模型 {model} 不在当前模型列表中，模型未变更。',
+  switchThinkingUnsupported: '{model} 不支持思考强度 {effort}，模型未变更。',
 } as const;

@@ -1,6 +1,5 @@
 import { computed, reactive, ref } from 'vue';
 import { defineStore } from 'pinia';
-import type { ThinkingLevel } from '@moonshot-ai/app-core/api';
 import {
   markPlanPending,
   markSwarmPending,
@@ -58,10 +57,6 @@ function saveModeMapToStorage(key: string, map: Record<string, boolean>): void {
 }
 
 export const useModeStore = defineStore('kimi.mode', () => {
-  const thinking = ref<ThinkingLevel | undefined>(undefined);
-  const draftThinkingExplicit = ref(false);
-  const thinkingBySession = ref<Record<string, ThinkingLevel>>({});
-  const pendingThinkingBySession = ref<Record<string, number>>({});
   const planModeBySession = ref<Record<string, boolean>>(loadModeMapFromStorage(STORAGE_KEYS.planMode));
   const planArmedBySession = ref<Record<string, boolean>>(loadModeMapFromStorage(STORAGE_KEYS.planArmed));
   const pendingPlanBySession = ref<Record<string, number>>({});
@@ -263,10 +258,6 @@ export const useModeStore = defineStore('kimi.mode', () => {
   }
 
   function resetMode(): void {
-    thinking.value = undefined;
-    draftThinkingExplicit.value = false;
-    thinkingBySession.value = {};
-    pendingThinkingBySession.value = {};
     planModeBySession.value = {};
     planArmedBySession.value = {};
     pendingPlanBySession.value = {};
@@ -283,10 +274,6 @@ export const useModeStore = defineStore('kimi.mode', () => {
   }
 
   return {
-    thinking,
-    draftThinkingExplicit,
-    thinkingBySession,
-    pendingThinkingBySession,
     planModeBySession,
     planArmedBySession,
     pendingPlanBySession,

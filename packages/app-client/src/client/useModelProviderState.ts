@@ -2,19 +2,12 @@ import { stripAttachmentLinks, type ComposerDocumentSnapshot } from '@moonshot-a
 import { browserReferenceText, buildPromptContent, buildPromptMetadata } from '../lib/browserReferenceSubmission';
 import { hasUnresolvedSessionReferences, resolveSessionReferences, withSessionReferences } from '../lib/sessionReferences';
 
-import { computed, watch, type ComputedRef } from 'vue';
+import { computed, type ComputedRef } from 'vue';
 import { DaemonApiError, isSessionOccupiedError } from '@moonshot-ai/app-core/api';
-import type { AddProviderInput, AppCatalogProvider, AppMessage, AppModel, AppProvider, AppProviderDetail, AppSession, DeleteProviderResult, ImportCatalogProviderInput, ImportCustomRegistryInput, KimiWebApi, ManagedQuotaResult, OAuthLoginStartResult, OAuthRegion, ProviderRefreshResult, ThinkingLevel, UpdateProviderInput } from '@moonshot-ai/app-core/api';
+import type { AddProviderInput, AppCatalogProvider, AppMessage, AppProvider, AppProviderDetail, DeleteProviderResult, ImportCatalogProviderInput, ImportCustomRegistryInput, KimiWebApi, ManagedQuotaResult, OAuthLoginStartResult, OAuthRegion, ProviderRefreshResult, UpdateProviderInput } from '@moonshot-ai/app-core/api';
 import { logError, logWarn, providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { attachmentsToContent } from './attachmentsToContent';
 import { newPromptId } from './promptId';
-import {
-  defaultThinkingLevelFor,
-  levelDeclaredBy,
-  markThinkingPending,
-  thinkingLevelForModelSwitch,
-  thinkingLevelFromConfig,
-} from '@moonshot-ai/app-core/lib';
 import type { ActivityState } from '@moonshot-ai/app-core/client/types';
 import type { ExtendedState, PromptAttachment } from './types';
 import type { ChatGateVerdict } from '../lib/chatGate';
@@ -22,7 +15,6 @@ import { modelsStore } from '../stores/models';
 import { hostsStore } from '../stores/hosts';
 import type { AuthCheckResult } from '../stores/auth';
 import { promptStore } from '../stores/prompt';
-import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { createSendFailureNotifier } from './sendFailure';
 import { retryWhileOccupied } from './sessionOccupancy';
 import { submitWithNetworkRetry } from './submitRetry';
@@ -59,7 +51,6 @@ export interface UseModelProviderStateDeps {
   savePlanModeToStorage: () => void;
   saveTowerModeToStorage: () => void;
   activity: ComputedRef<ActivityState>;
-  updateSession: (id: string, update: (session: AppSession) => AppSession) => void;
   loadConfig: () => Promise<'committed' | 'superseded' | 'failed'>;
   checkAuth: () => Promise<AuthCheckResult>;
   mapSendAuthFailure?: (err: unknown, sid?: string) => Promise<ChatGateVerdict | null>;
@@ -77,7 +68,6 @@ export function useModelProviderState(
     savePlanModeToStorage,
     saveTowerModeToStorage,
     activity,
-    updateSession,
     loadConfig,
     checkAuth,
     mapSendAuthFailure,
@@ -87,119 +77,10 @@ export function useModelProviderState(
 
   const store = modelsStore();
 
-  function modelById(modelId: string | null | undefined): AppModel | undefined {
-    if (modelId === undefined || modelId === null || modelId.length === 0) return undefined;
-    return (
-      store.activeModels.find((m) => m.id === modelId) ??
-      store.activeModels.find((m) => m.model === modelId)
-    );
-  }
-
-  function canonicalModelId(modelId: string | null | undefined): string | undefined {
-    return modelById(modelId)?.id ?? modelId ?? undefined;
-  }
-
-  function currentModelId(): string | undefined {
-    const activeSession = rawState.activeSessionId
-      ? rawState.sessions.find((s) => s.id === rawState.activeSessionId)
-      : undefined;
-    const rawModel =
-      activeSession === undefined
-        ? store.draftModel ?? store.activeDefaultModel
-        : rawState.unavailableModelBySession?.[activeSession.id] !== undefined
-          ? null
-          : activeSession.model || store.activeDefaultModel;
-    return canonicalModelId(rawModel);
-  }
-
-  function thinkingLevelForModelId(modelId: string | undefined): ThinkingLevel | undefined {
-    if (modelId === undefined) return undefined;
-    const model = modelById(modelId);
-    return model === undefined ? undefined : defaultThinkingLevelFor(model);
-  }
-
-  function thinkingLevelForSession(
-    sessionId: string | null | undefined,
-    model: AppModel,
-  ): ThinkingLevel {
-    const sessionLevel =
-      sessionId === null || sessionId === undefined
-        ? undefined
-        : rawState.thinkingBySession[sessionId];
-    if (sessionLevel !== undefined) {
-      return levelDeclaredBy(model, sessionLevel) ? sessionLevel : defaultThinkingLevelFor(model);
-    }
-    return thinkingLevelFromConfig(rawState.config?.thinking, model) ?? defaultThinkingLevelFor(model);
-  }
-
-  function thinkingLevelForSessionId(
-    sessionId: string | null | undefined,
-    modelId: string | undefined,
-  ): ThinkingLevel | undefined {
-    if (modelId === undefined) return undefined;
-    const model = modelById(modelId);
-    return model === undefined ? undefined : thinkingLevelForSession(sessionId, model);
-  }
-
-  function resolveThinkingForPrompt(
-    sessionId: string | null | undefined,
-    modelId: string | undefined,
-  ): ThinkingLevel | undefined {
-    if (
-      sessionId !== null &&
-      sessionId !== undefined &&
-      rawState.thinkingBySession[sessionId] === undefined
-    ) {
-      return undefined;
-    }
-    return thinkingLevelForSessionId(sessionId, modelId) ?? rawState.thinking;
-  }
-
-  function applyThinkingLevel(level: ThinkingLevel | undefined): ThinkingLevel | undefined {
-    rawState.thinking = level;
-    const sid = rawState.activeSessionId;
-    if (level !== undefined && sid !== null && sid !== undefined) {
-      rawState.thinkingBySession = { ...rawState.thinkingBySession, [sid]: level };
-      markThinkingPending(rawState, sid);
-    } else if (sid === null || sid === undefined) {
-      rawState.draftThinkingExplicit = level !== undefined;
-    }
-    return level;
-  }
-
-  function resolveActiveThinking(): void {
-    const sid = rawState.activeSessionId;
-    const model = modelById(currentModelId());
-    if (sid === null || sid === undefined) {
-      if (rawState.draftThinkingExplicit) {
-        if (model === undefined) return;
-        if (rawState.thinking !== undefined && levelDeclaredBy(model, rawState.thinking)) return;
-        rawState.draftThinkingExplicit = false;
-      }
-    } else if (rawState.draftThinkingExplicit) {
-      rawState.draftThinkingExplicit = false;
-    }
-    if (model === undefined) return;
-    rawState.thinking = thinkingLevelForSession(sid, model);
-  }
-
-  watch(
-    [
-      () => rawState.activeSessionId,
-      () => currentModelId(),
-      () => {
-        const sid = rawState.activeSessionId;
-        return sid === null || sid === undefined ? undefined : rawState.thinkingBySession[sid];
-      },
-      () => rawState.config?.thinking,
-    ],
-    resolveActiveThinking,
-  );
 
   async function loadModels(onError?: (error: unknown) => void): Promise<boolean> {
     try {
       store.setModels(await api().listModels());
-      resolveActiveThinking();
       return true;
     } catch (err) {
       onError?.(err);
@@ -214,78 +95,6 @@ export function useModelProviderState(
     } catch (err) {
       pushOperationFailure('loadProviders', err);
     }
-  }
-
-  function writeSessionModel(
-    sid: string,
-    modelId: string,
-    nextThinking: ThinkingLevel | undefined,
-    preserveDraftThinking = false,
-  ): Promise<boolean> {
-    updateSession(sid, (s) => ({ ...s, model: modelId }));
-    sessionRuntimeStore().markModelPending(sid);
-    if (nextThinking !== undefined) {
-      rawState.thinkingBySession = { ...rawState.thinkingBySession, [sid]: nextThinking };
-      markThinkingPending(rawState, sid);
-    }
-    const persisted = preserveDraftThinking
-      ? persistSessionProfile({ model: modelId, thinking: nextThinking }, sid, true)
-      : persistSessionProfile({ model: modelId, thinking: nextThinking }, sid);
-    void persisted.then((ok) => {
-      if (!ok) return;
-      const nextUnavailable = { ...rawState.unavailableModelBySession };
-      delete nextUnavailable[sid];
-      rawState.unavailableModelBySession = nextUnavailable;
-    });
-    return persisted;
-  }
-
-  async function setModel(modelId: string): Promise<boolean> {
-    const sid = rawState.activeSessionId;
-    const targetModel = modelById(modelId);
-    const targetModelId = canonicalModelId(modelId) ?? modelId;
-    const previousModelId = currentModelId();
-    const prevThinking = rawState.thinking;
-    const isSwitch = previousModelId !== targetModelId;
-    const nextThinking = thinkingLevelForModelSwitch(
-      targetModel,
-      prevThinking,
-      isSwitch,
-      sid ? undefined : rawState.config?.thinking,
-    );
-    if (!sid) {
-      store.setDraftModel(modelId);
-      rawState.thinking = nextThinking;
-      if (isSwitch) rawState.draftThinkingExplicit = false;
-      store.noteRecentModel(targetModelId, previousModelId);
-      return true;
-    }
-    if (nextThinking !== prevThinking) rawState.thinking = nextThinking;
-    const switched = await writeSessionModel(sid, modelId, nextThinking === prevThinking ? undefined : nextThinking);
-    if (switched) store.noteRecentModel(targetModelId, previousModelId);
-    return switched;
-  }
-
-  async function setSessionModel(sessionId: string, modelId: string, thinking?: ThinkingLevel): Promise<boolean> {
-    const sessionEntry = rawState.sessions.find((s) => s.id === sessionId);
-    if (sessionEntry === undefined) return false;
-    const targetModel = modelById(modelId);
-    const targetModelId = canonicalModelId(modelId) ?? modelId;
-    const previousModelId = canonicalModelId(sessionEntry.model || store.activeDefaultModel);
-    const prevThinking = rawState.thinkingBySession[sessionId];
-    const isSwitch = previousModelId !== targetModelId;
-    const nextThinking = thinking ?? thinkingLevelForModelSwitch(targetModel, prevThinking, isSwitch, undefined);
-    const switched = await writeSessionModel(
-      sessionId,
-      modelId,
-      nextThinking === prevThinking ? undefined : nextThinking,
-    );
-    if (switched) store.noteRecentModel(targetModelId, previousModelId);
-    return switched;
-  }
-
-  function normalizeDraftSessionModel(sessionId: string, modelId: string): Promise<boolean> {
-    return writeSessionModel(sessionId, modelId, rawState.thinkingBySession[sessionId], true);
   }
 
   async function activateSkill(
@@ -595,11 +404,6 @@ export function useModelProviderState(
     }
   }
 
-  function setThinking(level: ThinkingLevel): void {
-    const next = applyThinkingLevel(level);
-    void persistSessionProfile({ thinking: next });
-  }
-
   return {
     models: computed(() => store.activeModels),
     recentModelIds: computed(() => store.recentModelIds),
@@ -615,12 +419,6 @@ export function useModelProviderState(
     invalidateSkillsForWorkspace: store.invalidateSkillsForWorkspace,
     loadModels,
     loadProviders,
-    setModel,
-    setSessionModel,
-    normalizeDraftSessionModel,
-    thinkingLevelForModelId,
-    thinkingLevelForSessionId,
-    resolveThinkingForPrompt,
     activateSkill,
     addProvider,
     updateProvider,
@@ -637,7 +435,6 @@ export function useModelProviderState(
     cancelOAuthLogin,
     getOAuthRegion,
     getUsage,
-    setThinking,
   };
 }
 

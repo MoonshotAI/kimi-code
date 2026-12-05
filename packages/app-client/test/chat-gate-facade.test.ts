@@ -59,8 +59,13 @@ async function freshFacade() {
   const { modelsStore } = await import('../src/stores/models');
   const { sessionsStore } = await import('../src/stores/sessions');
   const { DaemonApiError, DaemonNetworkError } = await import('@moonshot-ai/app-core/api');
+  const { useModelSelection } = await import('../src/composables/useModelSelection');
+  const client = useKimiWebClient();
+  const { setSelection } = useModelSelection();
   return {
-    client: useKimiWebClient(),
+    client,
+    setSelection,
+    select: (modelId: string, thinking: string) => setSelection(sessionsStore().activeSessionId ?? null, { modelId, thinking }),
     auth: authStore(),
     models: modelsStore(),
     sessions: sessionsStore(),
@@ -594,19 +599,21 @@ describe('remote chat isolation', () => {
   });
 
   it('keeps the local default when selecting a remote model and still saves local selections', async () => {
-    const { client, models, workspaces, nextTick } = await remoteFacade();
+    const { models, workspaces, nextTick, select } = await remoteFacade();
     models.setModels([MODEL]);
     models.setDefaultModel('openai/gpt-4o');
     clientApiMock.getConfig = vi.fn(async () => ({ providers: {}, defaultModel: 'openai/gpt-4o' }));
     clientApiMock.setConfig = vi.fn(async (patch) => patch);
-    await client.selectModel('managed:kimi-code/kimi-k2');
+    models.setHostDefaultModel('devbox', null);
+    await select('managed:kimi-code/kimi-k2', 'off');
+    expect(models.draftModel).toBe('managed:kimi-code/kimi-k2');
     expect(clientApiMock.setConfig).not.toHaveBeenCalled();
     expect(models.defaultModel).toBe('openai/gpt-4o');
     workspaces.workspaces = [];
     workspaces.storedActiveWorkspaceId = null;
     models.setDefaultModel(null);
     await nextTick();
-    await client.selectModel('openai/gpt-4o');
+    await select('openai/gpt-4o', 'off');
     expect(clientApiMock.setConfig).toHaveBeenCalledWith({ defaultModel: 'openai/gpt-4o' });
   });
 });
@@ -1295,7 +1302,7 @@ describe('the just-opened cold session model window', () => {
     });
   });
 
-  it('setSessionModel switches the named session without touching the foreground one', async () => {
+  it('setSelection switches the named session without touching the foreground one', async () => {
     const f = await freshFacade();
     stubEventConnection();
     f.models.setModels([MODEL]);
@@ -1303,7 +1310,7 @@ describe('the just-opened cold session model window', () => {
     f.sessions.setActiveSessionId('s1');
     clientApiMock.updateSession = vi.fn(async () => ({}));
 
-    await expect(f.client.setSessionModel('s2', MODEL.id)).resolves.toBe(true);
+    await expect(f.setSelection('s2', { modelId: MODEL.id, thinking: 'off' })).resolves.toBe(true);
 
     expect(clientApiMock.updateSession).toHaveBeenCalledWith(
       's2',

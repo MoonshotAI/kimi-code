@@ -129,7 +129,11 @@ async function freshGate(options: { config?: unknown; effortConfig?: unknown } =
   const { configStore } = await import('../src/stores/config');
   const { modelSwitchConfirmStore } = await import('../src/stores/modelSwitchConfirm');
   const { effortSwitchStore } = await import('../src/stores/effortSwitch');
+  const { useModelSelection } = await import('../src/composables/useModelSelection');
+  const { useThinkingLevel } = await import('../src/composables/useThinkingLevel');
   const client = useKimiWebClient();
+  const { setSelection } = useModelSelection();
+  const { activeThinkingLevel } = useThinkingLevel();
   const msc = modelSwitchConfirmStore();
   const effort = effortSwitchStore();
   msc.resetForTest();
@@ -143,10 +147,15 @@ async function freshGate(options: { config?: unknown; effortConfig?: unknown } =
     models: CONFIG_MODELS,
     ...patch,
   }));
+  const activeSessionId = (): string | null => sessionsStore().activeSessionId ?? null;
   return {
     client,
     msc,
     effort,
+    setSelection,
+    select: (modelId: string, thinking: string) => setSelection(activeSessionId(), { modelId, thinking }),
+    setThinking: (thinking: string) => setSelection(activeSessionId(), { thinking }),
+    thinking: () => activeThinkingLevel.value,
     sessions: sessionsStore(),
     models: modelsStore(),
     configStore: configStore(),
@@ -166,7 +175,7 @@ describe('model switch confirm gate', () => {
     const gate = await freshGate();
     activateSession(gate);
 
-    const p = gate.client.selectModel('kimi-code/k3-256k');
+    const p = gate.select('kimi-code/k3-256k', 'off');
 
     expect(gate.msc.pending).toMatchObject({
       fromModel: 'K3',
@@ -187,7 +196,7 @@ describe('model switch confirm gate', () => {
     const gate = await freshGate();
     activateSession(gate);
 
-    const p = gate.client.selectModel('kimi-code/k3-256k');
+    const p = gate.select('kimi-code/k3-256k', 'off');
     gate.msc.settle('continue');
     await p;
 
@@ -201,7 +210,7 @@ describe('model switch confirm gate', () => {
     const gate = await freshGate();
     activateSession(gate, { busy: true, mainTurnActive: true });
 
-    const p = gate.client.selectModel('kimi-code/k3-256k');
+    const p = gate.select('kimi-code/k3-256k', 'off');
 
     expect(gate.msc.pending).toMatchObject({ fromModel: 'K3', toModel: 'K3-256k' });
     expect(gate.updateSession).not.toHaveBeenCalled();
@@ -215,7 +224,7 @@ describe('model switch confirm gate', () => {
     const gate = await freshGate();
     activateSession(gate, { busy: true, mainTurnActive: true });
 
-    const p = gate.client.selectModel('kimi-code/k3-256k');
+    const p = gate.select('kimi-code/k3-256k', 'off');
     gate.msc.settle('continue');
     await p;
 
@@ -229,7 +238,7 @@ describe('model switch confirm gate', () => {
     const gate = await freshGate();
     activateSession(gate, { model: 'kimi-code/k3-256k' });
 
-    await gate.client.selectModel('kimi-code/k3');
+    await gate.select('kimi-code/k3', 'off');
 
     expect(gate.msc.pending).toBeNull();
     expect(gate.updateSession).toHaveBeenCalledWith('sess-1', expect.objectContaining({ model: 'kimi-code/k3' }));
@@ -238,13 +247,13 @@ describe('model switch confirm gate', () => {
   it('switches directly when the feature is disabled or the config is missing', async () => {
     const disabled = await freshGate({ config: { enable: false, rules: CLOUD_CONFIG.rules } });
     activateSession(disabled);
-    await disabled.client.selectModel('kimi-code/k3-256k');
+    await disabled.select('kimi-code/k3-256k', 'off');
     expect(disabled.msc.pending).toBeNull();
     expect(disabled.updateSession).toHaveBeenCalled();
 
     const missing = await freshGate({ config: undefined });
     activateSession(missing);
-    await missing.client.selectModel('kimi-code/k3-256k');
+    await missing.select('kimi-code/k3-256k', 'off');
     expect(missing.msc.pending).toBeNull();
     expect(missing.updateSession).toHaveBeenCalled();
   });
@@ -253,7 +262,7 @@ describe('model switch confirm gate', () => {
     const gate = await freshGate();
     activateSession(gate, { model: 'kimi-code/k2' });
 
-    await gate.client.selectModel('kimi-code/k3-256k');
+    await gate.select('kimi-code/k3-256k', 'off');
 
     expect(gate.msc.pending).toBeNull();
   });
@@ -262,7 +271,7 @@ describe('model switch confirm gate', () => {
     const gate = await freshGate({ config: NEW_SESSION_CLOUD_CONFIG });
     activateSession(gate, { lastPrompt: undefined });
 
-    const p = gate.client.selectModel('kimi-code/k3-256k');
+    const p = gate.select('kimi-code/k3-256k', 'off');
 
     expect(gate.msc.pending).toMatchObject({
       fromModel: 'K3',
@@ -283,7 +292,7 @@ describe('model switch confirm gate', () => {
     const gate = await freshGate({ config: NEW_SESSION_CLOUD_CONFIG });
     gate.models.setDraftModel('kimi-code/k3');
 
-    const p = gate.client.selectModel('kimi-code/k3-256k');
+    const p = gate.select('kimi-code/k3-256k', 'off');
 
     expect(gate.msc.pending).toMatchObject({
       fromModel: 'K3',
@@ -306,7 +315,7 @@ describe('model switch confirm gate', () => {
     clientApiMock.getClientConfig = vi.fn(async () => NEW_SESSION_CLOUD_CONFIG);
     gate.models.setDraftModel('kimi-code/k3');
 
-    const p = gate.client.selectModel('kimi-code/k3-256k');
+    const p = gate.select('kimi-code/k3-256k', 'off');
 
     await vi.waitFor(() => {
       expect(gate.msc.pending).toMatchObject({ sessionType: 'new', hint: 'Highspeed note.' });
@@ -329,13 +338,13 @@ describe('model switch confirm gate', () => {
         }),
     );
 
-    const first = gate.client.selectModel('kimi-code/k3-256k');
-    const second = gate.client.selectModel('kimi-code/k3');
+    const first = gate.select('kimi-code/k3-256k', 'off');
+    const second = gate.select('kimi-code/k3', 'off');
     release();
     await Promise.all([first, second]);
 
-    expect(gate.updateSession).toHaveBeenCalledTimes(1);
-    expect(gate.updateSession).toHaveBeenCalledWith('sess-1', expect.objectContaining({ model: 'kimi-code/k3' }));
+    expect(gate.updateSession).not.toHaveBeenCalled();
+    expect(gate.sessions.sessions[0]?.model).toBe('kimi-code/k3');
   });
 
   it('discards a selection when the session changes while config is loading', async () => {
@@ -349,7 +358,7 @@ describe('model switch confirm gate', () => {
         }),
     );
 
-    const selection = gate.client.selectModel('kimi-code/k3-256k');
+    const selection = gate.select('kimi-code/k3-256k', 'off');
     activateSession(gate, { id: 'sess-2' });
     release();
     await selection;
@@ -362,7 +371,7 @@ describe('model switch confirm gate', () => {
     const gate = await freshGate();
     activateSession(gate, { lastPrompt: undefined, messageCount: 3 });
 
-    const p = gate.client.selectModel('kimi-code/k3-256k');
+    const p = gate.select('kimi-code/k3-256k', 'off');
 
     await vi.waitFor(() => {
       expect(gate.msc.pending).toMatchObject({ sessionType: 'old', hint: 'Cache note.' });
@@ -377,7 +386,7 @@ describe('model switch confirm gate', () => {
     activateSession(gate);
     clientApiMock.compactSession = vi.fn(async () => ({}));
 
-    const p = gate.client.selectModel('kimi-code/k3-256k');
+    const p = gate.select('kimi-code/k3-256k', 'off');
     gate.msc.settle('compact');
     await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalled());
     expect(gate.updateSession).not.toHaveBeenCalled();
@@ -403,7 +412,7 @@ describe('model switch confirm gate', () => {
     promptStore().holdCompactFlush('sess-1');
     promptStore().noteCompactionStarted('sess-1');
 
-    const p = gate.client.selectModel('kimi-code/k3-256k');
+    const p = gate.select('kimi-code/k3-256k', 'off');
     gate.msc.settle('compact');
     await vi.waitFor(() => expect(gate.msc.hasCompactionWait('sess-1')).toBe(true));
     expect(clientApiMock.compactSession).not.toHaveBeenCalled();
@@ -428,7 +437,7 @@ describe('model switch confirm gate', () => {
     activateSession(gate);
     clientApiMock.compactSession = vi.fn(async () => ({}));
 
-    const p = gate.client.selectModel('kimi-code/k3-256k');
+    const p = gate.select('kimi-code/k3-256k', 'off');
     gate.msc.settle('compact');
     await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalled());
 
@@ -449,17 +458,17 @@ describe('model switch confirm gate', () => {
       return {};
     });
 
-    const first = gate.client.selectModel('kimi-code/k3-256k');
+    const first = gate.select('kimi-code/k3-256k', 'off');
     gate.msc.settle('compact');
     await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalledTimes(1));
 
-    const second = gate.client.selectModel('kimi-code/k3-256k');
+    const second = gate.select('kimi-code/k3-256k', 'off');
     gate.msc.settle('compact');
     await Promise.resolve();
     expect(clientApiMock.compactSession).toHaveBeenCalledTimes(1);
 
     promptStore().settleCompactStart('sess-1');
-    const third = gate.client.selectModel('kimi-code/k3-256k');
+    const third = gate.select('kimi-code/k3-256k', 'off');
     gate.msc.settle('compact');
     await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalledTimes(2));
 
@@ -484,7 +493,7 @@ describe('model switch confirm gate', () => {
       throw new Error('429 too many requests');
     });
 
-    const p = gate.client.selectModel('kimi-code/k3-256k');
+    const p = gate.select('kimi-code/k3-256k', 'off');
     gate.msc.settle('compact');
     await p;
 
@@ -501,11 +510,11 @@ describe('model switch confirm gate', () => {
     activateSession(gate);
     clientApiMock.compactSession = vi.fn(async () => ({}));
 
-    const first = gate.client.selectModel('kimi-code/k3-256k');
+    const first = gate.select('kimi-code/k3-256k', 'off');
     gate.msc.settle('compact');
     await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalled());
 
-    await gate.client.selectModel('kimi-code/k3');
+    await gate.select('kimi-code/k3', 'off');
 
     gate.msc.noteCompactionSettled('sess-1', 'completed');
     await first;
@@ -522,11 +531,11 @@ describe('model switch confirm gate', () => {
     clientApiMock.compactSession = vi.fn(async () => ({}));
     const { warningsStore } = await import('../src/stores/warnings');
 
-    const first = gate.client.selectModel('kimi-code/k3-256k');
+    const first = gate.select('kimi-code/k3-256k', 'off');
     gate.msc.settle('compact');
     await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalled());
 
-    await gate.client.selectModel('kimi-code/k3');
+    await gate.select('kimi-code/k3', 'off');
 
     gate.msc.noteCompactionSettled('sess-1', 'cancelled');
     await first;
@@ -541,7 +550,7 @@ describe('model switch confirm gate', () => {
     activateSession(gate);
     clientApiMock.compactSession = vi.fn(async () => ({}));
 
-    const p = gate.client.selectModel('kimi-code/k3-256k');
+    const p = gate.select('kimi-code/k3-256k', 'off');
     activateSession(gate, { id: 'sess-2' });
     gate.msc.settle('compact');
     await p;
@@ -558,7 +567,7 @@ describe('model switch confirm gate', () => {
     const { warningsStore } = await import('../src/stores/warnings');
     warningsStore().resetWarnings();
 
-    const p = gate.client.selectModel('kimi-code/k3-256k');
+    const p = gate.select('kimi-code/k3-256k', 'off');
     gate.msc.settle('compact');
     await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalled());
 
@@ -593,7 +602,7 @@ describe('model switch confirm gate', () => {
     promptStore().holdCompactFlush('sess-1');
     promptStore().noteCompactionStarted('sess-1');
 
-    const p = gate.client.selectModel('kimi-code/k3-256k');
+    const p = gate.select('kimi-code/k3-256k', 'off');
     gate.msc.settle('compact');
     await vi.waitFor(() => expect(gate.msc.hasCompactionWait('sess-1')).toBe(true));
 
@@ -616,12 +625,12 @@ describe('model switch confirm gate', () => {
     gate.sessions.setSessions([first, makeSession({ id: 'sess-2' })]);
     clientApiMock.compactSession = vi.fn(async () => ({}));
 
-    const p = gate.client.selectModel('kimi-code/k3-256k');
+    const p = gate.select('kimi-code/k3-256k', 'off');
     gate.msc.settle('compact');
     await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalled());
 
     gate.sessions.setActiveSessionId('sess-2');
-    const other = gate.client.selectModel('kimi-code/k3-256k');
+    const other = gate.select('kimi-code/k3-256k', 'off');
     gate.msc.settle('continue');
     await other;
 
@@ -644,19 +653,16 @@ describe('model switch confirm gate', () => {
     gate.sessions.setSessions([first, makeSession({ id: 'sess-2' })]);
     clientApiMock.compactSession = vi.fn(async () => ({}));
 
-    const p = gate.client.selectModel('kimi-code/k3-256k');
+    const p = gate.select('kimi-code/k3-256k', 'off');
     gate.msc.settle('compact');
     await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalled());
 
     gate.sessions.setActiveSessionId('sess-2');
-    await gate.client.setSessionModel('sess-1', 'kimi-code/k3');
+    await gate.setSelection('sess-1', { modelId: 'kimi-code/k3', thinking: 'off' });
     gate.msc.noteCompactionSettled('sess-1', 'completed');
     await p;
 
-    expect(gate.updateSession).toHaveBeenCalledWith(
-      'sess-1',
-      expect.objectContaining({ model: 'kimi-code/k3' }),
-    );
+    expect(gate.sessions.sessions.find((session) => session.id === 'sess-1')?.model).toBe('kimi-code/k3');
     expect(gate.updateSession).not.toHaveBeenCalledWith(
       'sess-1',
       expect.objectContaining({ model: 'kimi-code/k3-256k' }),
@@ -671,12 +677,12 @@ describe('model switch confirm gate', () => {
     const { warningsStore } = await import('../src/stores/warnings');
     warningsStore().resetWarnings();
 
-    const p1 = gate.client.selectModel('kimi-code/k3-256k');
+    const p1 = gate.select('kimi-code/k3-256k', 'off');
     gate.msc.settle('compact');
     await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalledTimes(1));
 
     gate.sessions.setActiveSessionId('sess-2');
-    const p2 = gate.client.selectModel('kimi-code/k3-256k');
+    const p2 = gate.select('kimi-code/k3-256k', 'off');
     gate.msc.settle('compact');
     await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalledTimes(2));
 
@@ -703,7 +709,7 @@ describe('model switch confirm gate', () => {
     gate.sessions.setSessions([first, makeSession({ id: 'sess-2' })]);
     clientApiMock.compactSession = vi.fn(async () => ({}));
 
-    const p = gate.client.selectModel('kimi-code/k3-256k');
+    const p = gate.select('kimi-code/k3-256k', 'off');
     gate.msc.settle('compact');
     await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalled());
 
@@ -721,7 +727,7 @@ describe('model switch confirm gate', () => {
     activateSession(gate);
     clientApiMock.compactSession = vi.fn(async () => ({}));
 
-    const p = gate.client.selectModel('kimi-code/k3-256k');
+    const p = gate.select('kimi-code/k3-256k', 'off');
     gate.msc.settle('compact');
     await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalled());
 
@@ -755,7 +761,7 @@ describe('effort switch confirm gate', () => {
 
   async function setCurrentHigh(gate: Gate): Promise<void> {
     useEffortModels(gate, 'kimi-code');
-    await gate.client.setThinking('high');
+    await gate.setThinking('high');
     useManagedModels(gate);
   }
 
@@ -764,7 +770,7 @@ describe('effort switch confirm gate', () => {
     activateSession(cancelled);
     await setCurrentHigh(cancelled);
 
-    const cancelPending = cancelled.client.setThinking('max');
+    const cancelPending = cancelled.setThinking('max');
     expect(cancelled.effort.pending).toMatchObject({
       fromEffort: 'high',
       toEffort: 'max',
@@ -772,30 +778,30 @@ describe('effort switch confirm gate', () => {
       hint: 'Effort hint.',
       warning: 'Effort warning.',
     });
-    expect(cancelled.client.thinking.value).toBe('high');
+    expect(cancelled.thinking()).toBe('high');
     cancelled.effort.settle('cancel');
     await cancelPending;
-    expect(cancelled.client.thinking.value).toBe('high');
+    expect(cancelled.thinking()).toBe('high');
 
     const continued = await freshGate({ effortConfig: EFFORT_CLOUD_CONFIG });
     activateSession(continued);
     await setCurrentHigh(continued);
-    const continuePending = continued.client.setThinking('max');
+    const continuePending = continued.setThinking('max');
     continued.effort.settle('continue');
     await continuePending;
-    expect(continued.client.thinking.value).toBe('max');
+    expect(continued.thinking()).toBe('max');
   });
 
   it('switches effort directly for a non-OAuth model', async () => {
     const gate = await freshGate({ effortConfig: EFFORT_CLOUD_CONFIG });
     activateSession(gate);
     useEffortModels(gate, 'kimi-code');
-    await gate.client.setThinking('high');
+    await gate.setThinking('high');
 
-    await gate.client.setThinking('max');
+    await gate.setThinking('max');
 
     expect(gate.effort.pending).toBeNull();
-    expect(gate.client.thinking.value).toBe('max');
+    expect(gate.thinking()).toBe('max');
   });
 
   it('shows hint and warning for a new-session effort confirmation', async () => {
@@ -803,7 +809,7 @@ describe('effort switch confirm gate', () => {
     activateSession(gate, { lastPrompt: undefined });
     await setCurrentHigh(gate);
 
-    const pending = gate.client.setThinking('max');
+    const pending = gate.setThinking('max');
 
     expect(gate.effort.pending).toMatchObject({
       sessionType: 'new',
@@ -812,7 +818,7 @@ describe('effort switch confirm gate', () => {
     });
     gate.effort.settle('cancel');
     await pending;
-    expect(gate.client.thinking.value).toBe('high');
+    expect(gate.thinking()).toBe('high');
   });
 
   it('uses the default OAuth model when the active session has no model yet', async () => {
@@ -821,7 +827,7 @@ describe('effort switch confirm gate', () => {
     await setCurrentHigh(gate);
     gate.models.setDefaultModel('kimi-code/k3');
 
-    const pending = gate.client.setThinking('max');
+    const pending = gate.setThinking('max');
 
     expect(gate.effort.pending).toMatchObject({ fromEffort: 'high', toEffort: 'max', sessionType: 'old' });
     gate.effort.settle('cancel');
@@ -840,12 +846,12 @@ describe('effort switch confirm gate', () => {
         }),
     );
 
-    const pending = gate.client.setThinking('max');
+    const pending = gate.setThinking('max');
     activateSession(gate, { id: 'sess-2' });
     release();
     await pending;
 
     expect(gate.effort.pending).toBeNull();
-    expect(gate.client.thinking.value).toBe('high');
+    expect(gate.thinking()).toBe('high');
   });
 });

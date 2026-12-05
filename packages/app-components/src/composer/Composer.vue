@@ -53,7 +53,6 @@ let composerMenuSequence = 0;
 
 <script setup lang="ts">
 import { useComposerNativeMenuHost } from './nativeMenus';
-import { applyModelMenuDraft } from './modelMenuDraft';
 import BrowserReferenceDetails from './BrowserReferenceDetails.vue';
 import ContextSummaryBody, { resolveCompactPhase } from './ContextSummaryBody.vue';
 import { useBrowserReferenceDetails } from './browserReferenceDetails';
@@ -75,20 +74,17 @@ import { useAppearance, useContextInspector } from '@moonshot-ai/app-core/compos
 import type { IconName } from '@moonshot-ai/app-ui/icons';
 import type { PermissionMode, ToolMedia, TurnAttachment } from '@moonshot-ai/app-core/client/types';
 import {
-  commitLevel,
   effectiveThinkingLevel,
   effortLabel,
   isThinkingOn,
-  levelDeclaredBy,
   resolveEffortDescription,
-  thinkingLevelForModelSwitch,
 } from '@moonshot-ai/app-core/lib';
-import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu } from '@moonshot-ai/app-client/composables';
+import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useModelSelection, useModelSwitchDraft, useRunningSendMode, useThinkingLevel, useSlashMenu } from '@moonshot-ai/app-client/composables';
 import { useMentionMenu, type MentionEntry } from '@moonshot-ai/app-client/composables';
 import { useComposerDraft } from '@moonshot-ai/app-client/composables';
 import { useAttachmentUpload, usePasteImageAutoMention } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { effortSwitchStore, hostsStore, sessionsStore, modelsStore } from '@moonshot-ai/app-client/stores';
+import { effortSwitchStore, hostsStore, modelsStore } from '@moonshot-ai/app-client/stores';
 import {
   createComposerEditor,
   discardStashedEditorState,
@@ -203,7 +199,8 @@ const compactPhase = computed(() => resolveCompactPhase(client.compaction?.value
 const searchFiles = client.searchFiles;
 const uploadImage = client.uploadImage;
 const status = client.status;
-const thinking = client.thinking;
+const { activeThinkingLevel } = useThinkingLevel();
+const { setSelection } = useModelSelection();
 const planMode = client.planMode;
 const planArmed = client.planArmed;
 const swarmMode = client.swarmMode;
@@ -2747,7 +2744,7 @@ function onCtxCardKeydown(event: KeyboardEvent): void {
 const currentModel = computed(() =>
   models.value?.find((m) => m.id === status.value?.modelId),
 );
-const thinkingLevel = computed(() => effectiveThinkingLevel(currentModel.value, thinking.value));
+const thinkingLevel = computed(() => effectiveThinkingLevel(currentModel.value, activeThinkingLevel.value));
 
 function formatThinkingSuffix(model: AppModel | undefined, level: ThinkingLevel): string {
   if (!isThinkingOn(level)) return '';
@@ -3013,37 +3010,16 @@ const recentModelsSnapshot = ref<AppModel[]>([]);
 const providerModelsSnapshot = ref<AppModel[]>([]);
 const webModelMenuMaxHeight = ref(480);
 const modelDropdownRef = ref<InstanceType<typeof ModelQuickMenu> | null>(null);
-const menuDraftModelId = ref<string | undefined>(status.value?.modelId);
-const menuDraftEffortSegment = ref<string>();
-let menuOpenedSessionId: string | null | undefined;
-let menuTargetSessionId: string | null | undefined;
-let menuAnchorModelId: string | undefined;
+const modelSwitch = useModelSwitchDraft();
 let menuOpenedInSheet = false;
 let discardMenuDraftOnClose = false;
 
-const menuModel = computed(() =>
-  models.value?.find((model) => model.id === menuDraftModelId.value) ?? currentModel.value,
-);
-const menuDefaultThinkingLevel = computed(() =>
-  effectiveThinkingLevel(
-    menuModel.value,
-    thinkingLevelForModelSwitch(
-      menuModel.value,
-      menuTargetSessionId === sessionId.value ? thinking.value : undefined,
-      menuTargetSessionId !== sessionId.value || menuModel.value?.id !== currentModel.value?.id,
-      sessionId.value === null || sessionId.value === undefined ? client.config.value?.thinking : undefined,
-    ),
-  ),
-);
+const menuModel = computed(() => (modelSwitch.isOpen.value ? modelSwitch.model.value : currentModel.value));
 const menuThinkingLevel = computed(() =>
-  menuDraftEffortSegment.value === undefined
-    ? menuDefaultThinkingLevel.value
-    : commitLevel(menuModel.value, menuDraftEffortSegment.value),
+  effectiveThinkingLevel(menuModel.value, modelSwitch.isOpen.value ? modelSwitch.thinking.value : activeThinkingLevel.value),
 );
 
-const previewingCurrentSession = computed(
-  () => dropdownOpen.value && menuOpenedSessionId === sessionId.value && menuTargetSessionId === sessionId.value,
-);
+const previewingCurrentSession = computed(() => dropdownOpen.value && modelSwitch.previewsActiveSession.value);
 const pillModelLabel = computed(() => {
   if (previewingCurrentSession.value && menuModel.value !== undefined) {
     return menuModel.value.displayName || menuModel.value.model;
@@ -3095,49 +3071,28 @@ function syncModelMenuSnapshots(catalog: readonly AppModel[], anchorModelId: str
 
 function prepareModelMenu(targetSid?: string): void {
   const catalog = models.value ?? [];
-  menuOpenedSessionId = sessionId.value;
-  menuTargetSessionId = typeof targetSid === 'string' ? targetSid : sessionId.value;
   menuOpenedInSheet = isMobile.value;
   discardMenuDraftOnClose = false;
-  const isBackgroundTarget =
-    menuTargetSessionId !== null && menuTargetSessionId !== undefined && menuTargetSessionId !== sessionId.value;
-  const initialModelId = isBackgroundTarget
-    ? sessionsStore().sessions.find((session) => session.id === menuTargetSessionId)?.model
-    : status.value?.modelId;
-  const initialModel = catalog.find((model) => model.id === initialModelId);
-  menuAnchorModelId = initialModelId;
-  menuDraftModelId.value = initialModelId;
-  menuDraftEffortSegment.value = undefined;
+  modelSwitch.open(typeof targetSid === 'string' ? targetSid : sessionId.value);
+  const anchorModelId = modelSwitch.anchorModelId.value;
+  const initialModel = catalog.find((model) => model.id === anchorModelId);
   menuProvider.value = initialModel?.provider || currentProvider.value || orderedModelProviders(catalog)[0] || '';
-  syncModelMenuSnapshots(catalog, initialModelId);
+  syncModelMenuSnapshots(catalog, anchorModelId);
 }
 
 watch(models, (catalog) => {
   if (!dropdownOpen.value) return;
   const nextCatalog = catalog ?? [];
+  const anchorModelId = modelSwitch.anchorModelId.value;
   if (menuProvider.value === '' || !nextCatalog.some((model) => model.provider === menuProvider.value)) {
     menuProvider.value =
-      nextCatalog.find((model) => model.id === menuAnchorModelId)?.provider ||
+      nextCatalog.find((model) => model.id === anchorModelId)?.provider ||
       currentProvider.value ||
       orderedModelProviders(nextCatalog)[0] ||
       '';
   }
-  const draftModel =
-    menuDraftModelId.value === undefined
-      ? undefined
-      : nextCatalog.find((model) => model.id === menuDraftModelId.value);
-  if (menuDraftModelId.value !== undefined && draftModel === undefined) {
-    menuDraftModelId.value = nextCatalog.some((model) => model.id === menuAnchorModelId)
-      ? menuAnchorModelId
-      : undefined;
-    menuDraftEffortSegment.value = undefined;
-  } else if (
-    menuDraftEffortSegment.value !== undefined &&
-    !levelDeclaredBy(draftModel, menuDraftEffortSegment.value)
-  ) {
-    menuDraftEffortSegment.value = undefined;
-  }
-  syncModelMenuSnapshots(nextCatalog, menuAnchorModelId);
+  modelSwitch.reconcile();
+  syncModelMenuSnapshots(nextCatalog, anchorModelId);
 });
 
 const menuEffortDescriptions = computed<Record<string, string>>(() => {
@@ -3170,21 +3125,16 @@ function onQuickModelAction(action: QuickModelMenuAction): void {
   if (action.type === 'select-provider') {
     if (!catalog.some((model) => model.provider === action.providerId)) return;
     menuProvider.value = action.providerId;
-    providerModelsSnapshot.value = providerModelsForMenu(catalog, action.providerId, menuDraftModelId.value);
+    providerModelsSnapshot.value = providerModelsForMenu(catalog, action.providerId, modelSwitch.model.value?.id);
     return;
   }
   if (action.type === 'select-effort') {
-    if (!levelDeclaredBy(menuModel.value, action.effort)) return;
-    menuDraftEffortSegment.value = action.effort;
+    modelSwitch.setEffort(action.effort);
     return;
   }
   const selected = catalog.find((model) => model.id === action.modelId);
   if (selected === undefined) return;
-  if (selected.id !== menuDraftModelId.value) menuDraftEffortSegment.value = undefined;
-  menuDraftModelId.value = selected.id;
-  if (action.effort !== undefined) {
-    menuDraftEffortSegment.value = levelDeclaredBy(selected, action.effort) ? action.effort : undefined;
-  }
+  modelSwitch.setModel(selected.id, action.effort);
   if (action.fromSearch === true) {
     menuProvider.value = selected.provider;
     providerModelsSnapshot.value = providerModelsForMenu(catalog, selected.provider, selected.id);
@@ -3194,30 +3144,11 @@ function onQuickModelAction(action: QuickModelMenuAction): void {
 function commitModelMenuDraft(): void {
   if (discardMenuDraftOnClose) {
     discardMenuDraftOnClose = false;
+    modelSwitch.discard();
     return;
   }
-  const modelId = menuDraftModelId.value;
-  const targetSid = menuTargetSessionId;
-  if (modelId === undefined || sessionId.value !== menuOpenedSessionId) return;
-  if (targetSid !== null && targetSid !== undefined && targetSid !== sessionId.value) {
-    if (menuThinkingLevel.value !== undefined) void client.setSessionModel(targetSid, modelId, menuThinkingLevel.value);
-    return;
-  }
-  const effort =
-    menuDraftEffortSegment.value !== undefined && menuThinkingLevel.value !== menuDefaultThinkingLevel.value
-      ? menuThinkingLevel.value
-      : undefined;
-  void applyModelMenuDraft(
-    { modelId, ...(effort === undefined ? {} : { effort }) },
-    {
-      currentModelId: status.value?.modelId,
-      currentSessionId: sessionId.value,
-      getCurrentModelId: () => status.value?.modelId,
-      getCurrentSessionId: () => sessionId.value,
-      selectModel: (id) => client.selectModel(id),
-      setThinking: (level) => client.setThinking(level),
-    },
-  );
+  const plan = modelSwitch.close();
+  if (plan !== null) void setSelection(plan.sessionId, { modelId: plan.modelId, thinking: plan.thinking });
 }
 
 function dismissModelMenu(): void {
@@ -3415,7 +3346,7 @@ const nativeModelMenu = nativeMenuHost?.register({
   modelMenu: () => quickModelMenuPayload.value,
   onSelect: () => {},
   onModelAction: onQuickModelAction,
-  onClose: (payload) => { if (payload.reason !== 'escape') commitModelMenuDraft(); },
+  onClose: (payload) => { if (payload.reason === 'escape') modelSwitch.discard(); else commitModelMenuDraft(); },
 });
 if (nativePermissionMenu !== undefined) watch(nativePermissionMenu.open, open => { permDropdownOpen.value = open; });
 if (nativeModelMenu !== undefined) watch(nativeModelMenu.open, open => { dropdownOpen.value = open; });
@@ -3424,9 +3355,6 @@ watch(dropdownOpen, (open, wasOpen) => {
   if (open) return;
   nativeModelMenu?.close();
   if (wasOpen && (!nativeModelMenu?.available || menuOpenedInSheet)) commitModelMenuDraft();
-});
-watch(() => status.value?.modelId, (modelId) => {
-  if (!dropdownOpen.value) menuDraftModelId.value = modelId;
 });
 watchEffect(() => { if (nativePermissionMenu?.open.value) nativePermissionMenu.refresh(); });
 watchEffect(() => { if (nativeModelMenu?.open.value) nativeModelMenu.refresh(); });

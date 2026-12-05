@@ -82,7 +82,16 @@ function baseApi(
       backend: 'v2',
     })),
     getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'model-1' })),
-    listModels: vi.fn(async () => []),
+    listModels: vi.fn(async () =>
+      ['model-1', 'model-2', 'model-3'].map((id) => ({
+        id,
+        provider: 'provider',
+        model: id,
+        maxContextSize: 128_000,
+        capabilities: ['thinking'],
+        supportEfforts: ['low', 'high', 'max'],
+      })),
+    ),
     listProviders: vi.fn(async () => []),
     listWorkspaces: vi.fn(async () => [
       { id: 'workspace-1', root: '/workspace', name: 'Workspace', sessionCount: initial.length },
@@ -121,6 +130,11 @@ function baseApi(
       return connection;
     }),
   };
+}
+
+async function modelSelection() {
+  const { useModelSelection } = await import('../src/composables/useModelSelection');
+  return useModelSelection();
 }
 
 async function flush(): Promise<void> {
@@ -237,7 +251,7 @@ describe('agent state frames', () => {
       towerMode: false,
     });
 
-    const switching = client.setSessionModel('s_1', 'model-2');
+    const switching = (await modelSelection()).setSelection('s_1', { modelId: 'model-2', thinking: 'high' });
     await flush();
     handlersRef.handlers?.onAgentState?.('s_1', 'main', frame('model-1'));
     await flush();
@@ -285,7 +299,7 @@ describe('agent state frames', () => {
     await flush();
     expect(modelOf()).toBe('model-1');
 
-    await expect(client.setSessionModel('s_1', 'model-2')).resolves.toBe(true);
+    await expect((await modelSelection()).setSelection('s_1', { modelId: 'model-2', thinking: 'high' })).resolves.toBe(true);
     expect(modelOf()).toBe('model-2');
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('model-2', 2));
@@ -460,7 +474,7 @@ describe('agent state frames', () => {
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('model-1', 1));
     await flush();
 
-    const write = client.setSessionModel('s_1', 'model-2');
+    const write = (await modelSelection()).setSelection('s_1', { modelId: 'model-2', thinking: 'high' });
     await flush();
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('model-3', 3));
     handlersRef.handlers?.onConnectionChange(true, 'host-1');
@@ -490,11 +504,12 @@ describe('agent state frames', () => {
     );
 
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
-    const { modeStore } = await import('../src/stores/mode');
+    const { useThinkingLevel } = await import('../src/composables/useThinkingLevel');
     const client = useKimiWebClient();
+    const { getStoredThinkingLevel } = useThinkingLevel();
     await client.load();
     await flush();
-    await client.setThinking('max');
+    await (await modelSelection()).setSelection(null, { thinking: 'max' });
     const starting = client.startSessionAndSendPrompt(
       'workspace-1',
       client.createPromptEnvelope({ text: 'hello' }),
@@ -511,15 +526,15 @@ describe('agent state frames', () => {
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', frame('high'));
     await flush();
-    expect(modeStore().thinkingBySession['s_1']).toBe('max');
+    expect(getStoredThinkingLevel('s_1')).toBe('max');
 
     releaseWrite();
     await expect(starting).resolves.toEqual({ sessionId: 's_1', promptRejected: false });
-    expect(modeStore().thinkingBySession['s_1']).toBe('max');
+    expect(getStoredThinkingLevel('s_1')).toBe('max');
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', frame('low'));
     await flush();
-    expect(modeStore().thinkingBySession['s_1']).toBe('low');
+    expect(getStoredThinkingLevel('s_1')).toBe('low');
   });
 
   it('falls back to the latest agent frame when a model switch fails', async () => {
@@ -545,7 +560,7 @@ describe('agent state frames', () => {
     await flush();
     const modelOf = () => sessionsStore().sessions.find((s) => s.id === 's_1')?.model;
 
-    const switching = client.setSessionModel('s_1', 'model-2');
+    const switching = (await modelSelection()).setSelection('s_1', { modelId: 'model-2', thinking: 'high' });
     await flush();
     handlersRef.handlers?.onAgentState?.('s_1', 'main', {
       status: 'idle',
@@ -578,8 +593,9 @@ describe('agent state frames', () => {
 
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
     const { sessionsStore } = await import('../src/stores/sessions');
-    const { modeStore } = await import('../src/stores/mode');
+    const { useThinkingLevel } = await import('../src/composables/useThinkingLevel');
     const client = useKimiWebClient();
+    const { getStoredThinkingLevel } = useThinkingLevel();
     await client.load();
     await client.selectSession('s_1');
     await flush();
@@ -589,9 +605,9 @@ describe('agent state frames', () => {
     await flush();
     const modelOf = () => sessionsStore().sessions.find((s) => s.id === 's_1')?.model;
     expect(modelOf()).toBe('');
-    expect(modeStore().thinkingBySession['s_1']).toBeUndefined();
+    expect(getStoredThinkingLevel('s_1')).toBeUndefined();
 
-    await expect(client.setSessionModel('s_1', 'model-2')).resolves.toBe(false);
+    await expect((await modelSelection()).setSelection('s_1', { modelId: 'model-2', thinking: 'high' })).resolves.toBe(false);
     expect(modelOf()).toBe('');
   });
 
@@ -604,7 +620,7 @@ describe('agent state frames', () => {
     const connection = makeConnection();
     const handlersRef: { handlers?: KimiEventHandlers } = {};
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
-    Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
+    Object.assign(clientApiMock, baseApi([session('s_1'), session('s_2')], connection, handlersRef));
     clientApiMock.updateSession = vi.fn()
       .mockRejectedValueOnce(new Error('write failed'))
       .mockResolvedValue(session('s_1'));
@@ -612,11 +628,12 @@ describe('agent state frames', () => {
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
     const client = useKimiWebClient();
     await client.load();
-    await client.selectSession('s_1');
+    await client.selectSession('s_2');
     await flush();
 
-    const first = client.setSessionModel('s_1', 'model-2');
-    const second = client.setSessionModel('s_1', 'model-3');
+    const { setSelection } = await modelSelection();
+    const first = setSelection('s_1', { modelId: 'model-2', thinking: 'high' });
+    const second = setSelection('s_1', { modelId: 'model-3', thinking: 'high' });
     await expect(first).resolves.toBe(false);
     await expect(second).resolves.toBe(false);
   });

@@ -52,3 +52,6 @@ export * from './useWarningActions';
 export * from './useWorkspaceFiles';
 export * from './useFileDiffs';
 export * from './useWorktreeManageDialogs';
+export * from './useModelSwitchDraft';
+export * from './useThinkingLevel';
+export * from './useModelSelection';

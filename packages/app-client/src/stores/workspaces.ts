@@ -269,6 +269,11 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     return s.workspaceId ?? workspaceIdByRoot.value.get(workspaceRootKey(s.cwd)) ?? s.cwd;
   }
 
+  function hostIdForSession(session: { workspaceId?: string; cwd: string; hostId?: string } | undefined): string | undefined {
+    const workspaceId = session === undefined ? activeWorkspaceId.value : workspaceIdForSession(session);
+    return session?.hostId ?? (workspaceId === null ? undefined : workspaceById.value.get(workspaceId)?.hostId);
+  }
+
   function sessionBelongsToWorkspace(
     session: { workspaceId?: string; cwd?: string },
     workspaceId: string,
@@ -1155,6 +1160,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     sessionsInitialCountByWorkspace,
     workspaceIdByRoot,
     workspaceIdForSession,
+    hostIdForSession,
     sessionBelongsToWorkspace,
     mergedWorkspaces,
     workspaceRecencyKeys,

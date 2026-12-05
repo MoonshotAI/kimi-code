@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, ref, type App } from 'vue';
+import { createApp, effectScope, h, nextTick, ref, watch, type App, type EffectScope } from 'vue';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppModel } from '@moonshot-ai/app-core/api';
+import type { AppConfig, AppModel } from '@moonshot-ai/app-core/api';
 import type { ConversationStatus } from '@moonshot-ai/app-core/client/types';
 import type { QuickModelMenuAction } from '@moonshot-ai/app-core/quick-model-menu';
 
@@ -10,13 +10,16 @@ const clientState = vi.hoisted(() => ({
   working: null as null | { value: boolean },
   status: null as null | { value: ConversationStatus | null },
   thinking: null as null | { value: string },
+  config: null as null | { value: AppConfig | null },
   models: null as null | { value: AppModel[] },
   recentModelIds: null as null | { value: string[] },
-  selectModel: vi.fn(async (id: string) => {
-    if (clientState.status!.value) clientState.status!.value = { ...clientState.status!.value, modelId: id, model: id };
+  setSelection: vi.fn(async (sessionId: string | null, selection: { modelId?: string; thinking: string }) => {
+    const modelId = selection.modelId;
+    if (sessionId === (clientState.activeSessionId!.value || null) && modelId !== undefined && clientState.status!.value) {
+      clientState.status!.value = { ...clientState.status!.value, modelId, model: modelId };
+    }
+    return true;
   }),
-  setSessionModel: vi.fn(),
-  setThinking: vi.fn(),
   refreshAllProviders: vi.fn(async () => {}),
 }));
 
@@ -59,6 +62,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
     ctxMax: 262144,
   });
   clientState.thinking = vue.ref('max');
+  clientState.config = vue.ref<AppConfig | null>(null);
   clientState.recentModelIds = vue.ref<string[]>([]);
   clientState.models = vue.ref<AppModel[]>(defaultModels());
   return {
@@ -73,7 +77,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       searchFiles: vi.fn(async () => []),
       uploadImage: vi.fn(),
       status: clientState.status!,
-      thinking: clientState.thinking!,
+      config: clientState.config!,
       planMode: vue.ref(false),
       planArmed: vue.ref(false),
       swarmMode: vue.ref(false),
@@ -96,10 +100,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       togglePlanMode: vi.fn(),
       toggleSwarmMode: vi.fn(),
       toggleTowerMode: vi.fn(),
-      setThinking: clientState.setThinking,
       setPermission: vi.fn(),
-      selectModel: clientState.selectModel,
-      setSessionModel: clientState.setSessionModel,
       refreshAllProviders: clientState.refreshAllProviders,
     }),
     getClientApi: () => ({
@@ -113,6 +114,11 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
     }),
   };
 });
+
+vi.mock('../../app-client/src/composables/useModelSelection', () => ({
+  setModelSelectionHooks: vi.fn(),
+  useModelSelection: () => ({ setSelection: clientState.setSelection }),
+}));
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
@@ -215,6 +221,8 @@ beforeEach(() => {
 afterEach(() => {
   app?.unmount();
   app = undefined;
+  storeSync?.stop();
+  storeSync = undefined;
   host.remove();
   document.querySelectorAll('body > .sheet-root').forEach((el) => el.remove());
   if (origOffsetWidth) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', origOffsetWidth);
@@ -228,10 +236,48 @@ afterEach(() => {
 });
 
 let composerInstance: { openModelMenu?: (targetSid?: string) => void } | undefined;
+let storeSync: EffectScope | undefined;
 
 async function installFakeClientApi(): Promise<void> {
   const { initClientApi } = await import('../../app-client/src/client/api');
   initClientApi(createFakeKimiWebApi());
+  await syncClientStateIntoStores();
+}
+
+async function syncClientStateIntoStores(): Promise<void> {
+  const { agentStatesStore, configStore, modelsStore, sessionsStore } = await import('@moonshot-ai/app-client/stores');
+  storeSync?.stop();
+  storeSync = effectScope(true);
+  modelsStore().defaultModel = 'gpt-6.1-sol';
+  storeSync.run(() => {
+    watch(clientState.models!, (models) => { modelsStore().models = models; }, { immediate: true, flush: 'sync' });
+    watch(clientState.config!, (config) => { configStore().config = config; }, { immediate: true, flush: 'sync' });
+    watch(
+      [clientState.activeSessionId!, () => clientState.status!.value?.modelId, clientState.thinking!],
+      ([sessionId, modelId, thinking]) => {
+        sessionsStore().activeSessionId = sessionId || undefined;
+        if (!sessionId) {
+          modelsStore().setDraftThinking(thinking);
+          return;
+        }
+        const sessions = sessionsStore();
+        const others = sessions.sessions.filter((session) => session.id !== sessionId);
+        sessions.sessions = [
+          ...others,
+          { id: sessionId, model: modelId, cwd: '/project' },
+        ] as ReturnType<typeof sessionsStore>['sessions'];
+        agentStatesStore().setState(sessionId, 'main', {
+          status: 'idle',
+          compacting: false,
+          planMode: false,
+          swarmMode: false,
+          towerMode: false,
+          thinking,
+        });
+      },
+      { immediate: true, flush: 'sync' },
+    );
+  });
 }
 
 async function mountComposer(viewportWidth: number, viewportHeight: number): Promise<void> {
@@ -345,6 +391,7 @@ describe('Composer recent model menu', () => {
     isMobileViewport = false;
     clientState.activeSessionId!.value = 'sess-1';
     clientState.thinking!.value = 'max';
+    clientState.config!.value = null;
     clientState.status!.value = {
       connected: true,
       model: 'GPT-6.1 Sol',
@@ -353,9 +400,7 @@ describe('Composer recent model menu', () => {
       ctxUsed: 76200,
       ctxMax: 262144,
     };
-    clientState.selectModel.mockClear();
-    clientState.setSessionModel.mockClear();
-    clientState.setThinking.mockClear();
+    clientState.setSelection.mockClear();
     clientState.refreshAllProviders.mockReset();
     clientState.refreshAllProviders.mockResolvedValue(undefined);
   });
@@ -449,8 +494,7 @@ describe('Composer recent model menu', () => {
     await nextTick();
     await nextTick();
 
-    expect(clientState.selectModel).not.toHaveBeenCalled();
-    expect(clientState.setThinking).not.toHaveBeenCalled();
+    expect(clientState.setSelection).not.toHaveBeenCalled();
   });
 
   it('clears the staged model without committing when refresh removes it and the anchor model is unavailable', async () => {
@@ -483,8 +527,7 @@ describe('Composer recent model menu', () => {
     await nextTick();
     await nextTick();
 
-    expect(clientState.setSessionModel).not.toHaveBeenCalled();
-    expect(clientState.selectModel).not.toHaveBeenCalled();
+    expect(clientState.setSelection).not.toHaveBeenCalled();
   });
 
   it('drops a staged effort that refreshed model metadata no longer supports', async () => {
@@ -519,8 +562,7 @@ describe('Composer recent model menu', () => {
     await nextTick();
     await nextTick();
 
-    expect(clientState.selectModel).not.toHaveBeenCalled();
-    expect(clientState.setThinking).not.toHaveBeenCalled();
+    expect(clientState.setSelection).not.toHaveBeenCalled();
   });
 
   it('ignores delayed native menu actions for models and efforts removed by refresh', async () => {
@@ -549,8 +591,7 @@ describe('Composer recent model menu', () => {
     await nextTick();
     await nextTick();
 
-    expect(clientState.selectModel).not.toHaveBeenCalled();
-    expect(clientState.setThinking).not.toHaveBeenCalled();
+    expect(clientState.setSelection).not.toHaveBeenCalled();
   });
 
   it('stages model and effort clicks without applying them, freezes row order, and commits on outside click', async () => {
@@ -574,8 +615,7 @@ describe('Composer recent model menu', () => {
 
     rows[2]?.click();
     await nextTick();
-    expect(clientState.selectModel).not.toHaveBeenCalled();
-    expect(clientState.setThinking).not.toHaveBeenCalled();
+    expect(clientState.setSelection).not.toHaveBeenCalled();
     expect(clientState.status!.value?.modelId).toBe('gpt-6.1-sol');
 
     const reorderedRows = [...host.querySelectorAll<HTMLElement>('.mqm-recent-scroll .mqm-row, .mqm-provider-scroll .mqm-row')];
@@ -592,14 +632,12 @@ describe('Composer recent model menu', () => {
     )!;
     lowOption.click();
     await nextTick();
-    expect(clientState.selectModel).not.toHaveBeenCalled();
-    expect(clientState.setThinking).not.toHaveBeenCalled();
+    expect(clientState.setSelection).not.toHaveBeenCalled();
     expect(host.querySelector('[data-row-key="action:effort"] .mqm-action-value')?.textContent?.trim()).toBe('Low');
 
     document.body.click();
     await nextTick();
-    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'));
-    expect(clientState.setThinking).toHaveBeenCalledWith('low');
+    await vi.waitFor(() => expect(clientState.setSelection).toHaveBeenCalledWith('sess-1', { modelId: 'gpt-6-astra', thinking: 'low' }));
     expect(host.querySelector('.model-dropdown')?.classList.contains('ui-menu-pop-leave-active')).toBe(true);
   });
 
@@ -619,8 +657,7 @@ describe('Composer recent model menu', () => {
     await nextTick();
 
     expect(host.querySelector('.model-dropdown')?.classList.contains('ui-menu-pop-leave-active')).toBe(true);
-    expect(clientState.selectModel).not.toHaveBeenCalled();
-    expect(clientState.setThinking).not.toHaveBeenCalled();
+    expect(clientState.setSelection).not.toHaveBeenCalled();
     expect(clientState.status!.value?.modelId).toBe('gpt-6.1-sol');
   });
 
@@ -639,8 +676,7 @@ describe('Composer recent model menu', () => {
     await nextTick();
 
     expect(host.querySelector('.model-dropdown')?.classList.contains('ui-menu-pop-leave-active')).toBe(true);
-    expect(clientState.selectModel).not.toHaveBeenCalled();
-    expect(clientState.setThinking).not.toHaveBeenCalled();
+    expect(clientState.setSelection).not.toHaveBeenCalled();
   });
 
   it('repairs a background session model on blur without switching the active session', async () => {
@@ -659,14 +695,12 @@ describe('Composer recent model menu', () => {
     const providerRows = [...host.querySelectorAll<HTMLElement>('.mqm-provider-scroll .mqm-row')];
     providerRows[0]!.click();
     await nextTick();
-    expect(clientState.setSessionModel).not.toHaveBeenCalled();
-    expect(clientState.selectModel).not.toHaveBeenCalled();
+    expect(clientState.setSelection).not.toHaveBeenCalled();
 
     document.body.click();
     await nextTick();
     expect(clientState.activeSessionId!.value).toBe('sess-1');
-    expect(clientState.selectModel).not.toHaveBeenCalled();
-    expect(clientState.setSessionModel).toHaveBeenCalledWith('sess-bg', 'gpt-6-astra', 'high');
+    expect(clientState.setSelection).toHaveBeenCalledWith('sess-bg', { modelId: 'gpt-6-astra', thinking: 'high' });
   });
 
   it('previews staged model and effort on the outer pill until the native menu closes', async () => {
@@ -688,8 +722,7 @@ describe('Composer recent model menu', () => {
     expect(modelPill.querySelector('.mp-name')?.textContent).toBe('GPT-6 Astra');
     expect(modelPill.querySelector('.think-suffix')?.textContent).toBe(' · High');
     expect(clientState.status!.value?.modelId).toBe('gpt-6.1-sol');
-    expect(clientState.selectModel).not.toHaveBeenCalled();
-    expect(clientState.setThinking).not.toHaveBeenCalled();
+    expect(clientState.setSelection).not.toHaveBeenCalled();
 
     nativeMenu.dispatchModelAction({ type: 'select-effort', effort: 'low' });
     await nextTick();
@@ -697,14 +730,61 @@ describe('Composer recent model menu', () => {
 
     expect(modelPill.querySelector('.mp-name')?.textContent).toBe('GPT-6 Astra');
     expect(modelPill.querySelector('.think-suffix')?.textContent).toBe(' · Low');
-    expect(clientState.selectModel).not.toHaveBeenCalled();
-    expect(clientState.setThinking).not.toHaveBeenCalled();
+    expect(clientState.setSelection).not.toHaveBeenCalled();
 
     nativeMenu.closeMenu('dismiss');
     await nextTick();
 
-    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'));
-    expect(clientState.setThinking).toHaveBeenCalledWith('low');
+    await vi.waitFor(() => expect(clientState.setSelection).toHaveBeenCalledWith('sess-1', { modelId: 'gpt-6-astra', thinking: 'low' }));
+  });
+
+  it.each([
+    ['a new chat without a session', ''],
+    ['an existing session', 'sess-1'],
+  ])('previews and commits the target model default effort, not the config default, when switching models on %s', async (_label, activeSessionId) => {
+    clientState.activeSessionId!.value = activeSessionId;
+    clientState.thinking!.value = 'low';
+    clientState.config!.value = { providers: {}, thinking: { enabled: true, effort: 'max' } };
+    const nativeMenu = await mountComposerWithNativeMenu();
+    mockUncrushedToolbar();
+
+    const modelPill = host.querySelector<HTMLButtonElement>('.model-pill')!;
+    expect(modelPill.querySelector('.think-suffix')?.textContent).toBe(' · Low');
+
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+
+    nativeMenu.dispatchModelAction({ type: 'select-model', modelId: 'gpt-6-astra' });
+    await nextTick();
+    await nextTick();
+
+    expect(modelPill.querySelector('.mp-name')?.textContent).toBe('GPT-6 Astra');
+    expect(modelPill.querySelector('.think-suffix')?.textContent).toBe(' · High');
+
+    nativeMenu.closeMenu('dismiss');
+    await nextTick();
+
+    await vi.waitFor(() =>
+      expect(clientState.setSelection).toHaveBeenCalledWith(activeSessionId || null, { modelId: 'gpt-6-astra', thinking: 'high' }),
+    );
+  });
+
+  it('commits an effort-only change together with the current model', async () => {
+    const nativeMenu = await mountComposerWithNativeMenu();
+
+    host.querySelector<HTMLButtonElement>('.model-pill')!.click();
+    await nextTick();
+    await nextTick();
+
+    nativeMenu.dispatchModelAction({ type: 'select-effort', effort: 'low' });
+    nativeMenu.closeMenu('dismiss');
+    await nextTick();
+
+    await vi.waitFor(() =>
+      expect(clientState.setSelection).toHaveBeenCalledWith('sess-1', { modelId: 'gpt-6.1-sol', thinking: 'low' }),
+    );
+    expect(clientState.setSelection).toHaveBeenCalledTimes(1);
   });
 
   it('reverts the outer pill preview without applying when the native menu is dismissed with Escape', async () => {
@@ -729,8 +809,7 @@ describe('Composer recent model menu', () => {
 
     expect(modelPill.querySelector('.mp-name')?.textContent).toBe('GPT-6.1 Sol');
     expect(modelPill.querySelector('.think-suffix')?.textContent).toBe(' · Max');
-    expect(clientState.selectModel).not.toHaveBeenCalled();
-    expect(clientState.setThinking).not.toHaveBeenCalled();
+    expect(clientState.setSelection).not.toHaveBeenCalled();
   });
 
   it('updates the collapsed pill label during preview and restores it when dismissed', async () => {
@@ -747,12 +826,12 @@ describe('Composer recent model menu', () => {
 
     await vi.waitFor(() => expect(modelPill.classList.contains('icon-only')).toBe(true));
     expect(modelPill.getAttribute('aria-label')).toBe('GPT-6 Astra · High');
-    expect(clientState.selectModel).not.toHaveBeenCalled();
+    expect(clientState.setSelection).not.toHaveBeenCalled();
 
     nativeMenu.closeMenu('escape');
 
     await vi.waitFor(() => expect(modelPill.getAttribute('aria-label')).toBe('GPT-6.1 Sol · Max'));
-    expect(clientState.selectModel).not.toHaveBeenCalled();
+    expect(clientState.setSelection).not.toHaveBeenCalled();
   });
 
   it('does not preview a background session selection on the active session pill', async () => {
@@ -780,8 +859,7 @@ describe('Composer recent model menu', () => {
     await nextTick();
     await nextTick();
 
-    expect(clientState.selectModel).not.toHaveBeenCalled();
-    expect(clientState.setSessionModel).toHaveBeenCalledWith('sess-bg', 'gpt-6-astra', 'high');
+    expect(clientState.setSelection).toHaveBeenCalledWith('sess-bg', { modelId: 'gpt-6-astra', thinking: 'high' });
     expect(modelPill.querySelector('.mp-name')?.textContent).toBe('GPT-6.1 Sol');
   });
 });
@@ -798,9 +876,7 @@ describe('Composer toolbar popup viewport clamping', () => {
       ctxUsed: 76200,
       ctxMax: 262144,
     };
-    clientState.selectModel.mockClear();
-    clientState.setSessionModel.mockClear();
-    clientState.setThinking.mockClear();
+    clientState.setSelection.mockClear();
   });
 
   it('opens the model bottom sheet with top search on mobile viewports instead of the anchored dropdown', async () => {
@@ -870,8 +946,7 @@ describe('Composer toolbar popup viewport clamping', () => {
 
   it('keeps the mobile model sheet open when the software keyboard resizes visualViewport and commits on scrim tap', async () => {
     isMobileViewport = true;
-    clientState.selectModel.mockClear();
-    clientState.setThinking.mockClear();
+    clientState.setSelection.mockClear();
     let onVisualResize: (() => void) | undefined;
     Object.defineProperty(window, 'visualViewport', {
       configurable: true,
@@ -892,17 +967,17 @@ describe('Composer toolbar popup viewport clamping', () => {
 
     document.querySelector<HTMLElement>('[data-row-key="provider:gpt-6-astra"]')!.click();
     await nextTick();
-    expect(clientState.selectModel).not.toHaveBeenCalled();
+    expect(clientState.setSelection).not.toHaveBeenCalled();
 
     onVisualResize?.();
     window.dispatchEvent(new Event('resize'));
     await nextTick();
     expect(document.querySelector('.sheet-root')).not.toBeNull();
-    expect(clientState.selectModel).not.toHaveBeenCalled();
+    expect(clientState.setSelection).not.toHaveBeenCalled();
 
     document.querySelector<HTMLElement>('.sheet-scrim')!.click();
     await nextTick();
-    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'));
+    await vi.waitFor(() => expect(clientState.setSelection).toHaveBeenCalledWith('sess-1', { modelId: 'gpt-6-astra', thinking: 'high' }));
   });
 
   it('discards staged mobile sheet selections on Escape while focus remains on the model pill', async () => {
@@ -920,14 +995,13 @@ describe('Composer toolbar popup viewport clamping', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     await nextTick();
 
-    expect(clientState.selectModel).not.toHaveBeenCalled();
-    expect(clientState.setThinking).not.toHaveBeenCalled();
+    expect(clientState.setSelection).not.toHaveBeenCalled();
     expect(pill.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('commits staged mobile sheet selections when the viewport widens past the mobile breakpoint', async () => {
     isMobileViewport = true;
-    clientState.selectModel.mockClear();
+    clientState.setSelection.mockClear();
     const mediaListeners: ((event: { matches: boolean }) => void)[] = [];
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query.includes('max-width') ? isMobileViewport : false,
@@ -942,14 +1016,14 @@ describe('Composer toolbar popup viewport clamping', () => {
     await nextTick();
     document.querySelector<HTMLElement>('[data-row-key="provider:gpt-6-astra"]')!.click();
     await nextTick();
-    expect(clientState.selectModel).not.toHaveBeenCalled();
+    expect(clientState.setSelection).not.toHaveBeenCalled();
 
     isMobileViewport = false;
     for (const fn of mediaListeners) fn({ matches: false });
     await nextTick();
     window.dispatchEvent(new Event('resize'));
     await nextTick();
-    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'));
+    await vi.waitFor(() => expect(clientState.setSelection).toHaveBeenCalledWith('sess-1', { modelId: 'gpt-6-astra', thinking: 'high' }));
   });
 
   it('centers the context ring card above the ring and clamps it within toolbar bounds', async () => {

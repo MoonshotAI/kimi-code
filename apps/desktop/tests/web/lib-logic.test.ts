@@ -21,12 +21,12 @@ import {
 import { normalizeRelativePath, pathRelativeTo } from '@moonshot-ai/app-core/lib';
 import {
   commitLevel,
-  defaultThinkingLevelFor,
+  getModelDefaultThinkingLevel,
   effortLabel,
   levelDeclaredBy,
   modelThinkingAvailability,
   segmentsFor,
-  thinkingLevelFromConfig,
+  getConfigThinkingLevel,
   thinkingLevelToConfig,
 } from '@moonshot-ai/app-core/lib';
 import type { AppModel } from '../../src/renderer/api/types';
@@ -824,18 +824,18 @@ describe('modelThinking', () => {
     });
   });
 
-  describe('defaultThinkingLevelFor', () => {
+  describe('getModelDefaultThinkingLevel', () => {
     it('effort model returns defaultEffort', () => {
-      expect(defaultThinkingLevelFor(effortModel())).toBe('high');
+      expect(getModelDefaultThinkingLevel(effortModel())).toBe('high');
     });
     it('effort model without defaultEffort returns middle effort', () => {
-      expect(defaultThinkingLevelFor(effortModel({ defaultEffort: undefined }))).toBe('high');
+      expect(getModelDefaultThinkingLevel(effortModel({ defaultEffort: undefined }))).toBe('high');
     });
     it('boolean model returns on', () => {
-      expect(defaultThinkingLevelFor(booleanModel())).toBe('on');
+      expect(getModelDefaultThinkingLevel(booleanModel())).toBe('on');
     });
     it('unsupported model returns off', () => {
-      expect(defaultThinkingLevelFor(unsupportedModel())).toBe('off');
+      expect(getModelDefaultThinkingLevel(unsupportedModel())).toBe('off');
     });
   });
 
@@ -903,25 +903,25 @@ describe('modelThinking', () => {
     });
   });
 
-  describe('thinkingLevelFromConfig', () => {
+  describe('getConfigThinkingLevel', () => {
     it('returns undefined for a missing or malformed section', () => {
-      expect(thinkingLevelFromConfig(undefined, effortModel())).toBeUndefined();
-      expect(thinkingLevelFromConfig(null, effortModel())).toBeUndefined();
-      expect(thinkingLevelFromConfig('nonsense', effortModel())).toBeUndefined();
+      expect(getConfigThinkingLevel(undefined, effortModel())).toBeUndefined();
+      expect(getConfigThinkingLevel(null, effortModel())).toBeUndefined();
+      expect(getConfigThinkingLevel('nonsense', effortModel())).toBeUndefined();
     });
     it('resolves off only when the model can actually be turned off', () => {
-      expect(thinkingLevelFromConfig({ enabled: false }, effortModel())).toBe('off');
+      expect(getConfigThinkingLevel({ enabled: false }, effortModel())).toBe('off');
       expect(
-        thinkingLevelFromConfig({ enabled: false }, effortModel({ capabilities: ['thinking', 'always_thinking'] })),
+        getConfigThinkingLevel({ enabled: false }, effortModel({ capabilities: ['thinking', 'always_thinking'] })),
       ).toBeUndefined();
     });
     it('resolves a stored effort only when the model still declares it', () => {
-      expect(thinkingLevelFromConfig({ enabled: true, effort: 'low' }, effortModel())).toBe('low');
-      expect(thinkingLevelFromConfig({ enabled: true, effort: 'ultra' }, effortModel())).toBeUndefined();
-      expect(thinkingLevelFromConfig({ effort: 'low' }, booleanModel())).toBeUndefined();
+      expect(getConfigThinkingLevel({ enabled: true, effort: 'low' }, effortModel())).toBe('low');
+      expect(getConfigThinkingLevel({ enabled: true, effort: 'ultra' }, effortModel())).toBeUndefined();
+      expect(getConfigThinkingLevel({ effort: 'low' }, booleanModel())).toBeUndefined();
     });
     it('returns undefined when enabled is true with no effort', () => {
-      expect(thinkingLevelFromConfig({ enabled: true }, effortModel())).toBeUndefined();
+      expect(getConfigThinkingLevel({ enabled: true }, effortModel())).toBeUndefined();
     });
   });
 });

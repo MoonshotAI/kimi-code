@@ -259,7 +259,6 @@
     "apps/desktop/tests/web/lib-logic.test.ts": 3,
     "packages/app-client/src/client/boot.ts": 1,
     "packages/app-client/src/client/useKimiWebClient.ts": 5,
-    "packages/app-client/src/client/useModelProviderState.ts": 1,
     "packages/app-client/src/client/useSideChat.ts": 2,
     "packages/app-client/src/composables/useComposerDraft.ts": 1,
     "packages/app-client/src/composables/usePanelTabs.ts": 1,
