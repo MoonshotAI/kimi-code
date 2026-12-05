@@ -477,15 +477,27 @@ export class WorktreeInventory {
 
   private async worktreeRegistryStamp(controlDir: string): Promise<string> {
     const worktreesDir = join(controlDir, 'worktrees');
-    const [dirStamp, entries] = await Promise.all([
-      this.statStamp(worktreesDir),
-      this.fs.readdir(worktreesDir).catch(() => []),
-    ]);
-    const names = entries.map((entry) => entry.name).toSorted();
-    const stamps = await mapConcurrent(names, REALPATH_CONCURRENCY, (name) =>
-      this.worktreeEntryStamp(worktreesDir, name),
-    );
-    return `${dirStamp}:${names.map((name, index) => `${name}=${stamps[index]}`).join(',')}`;
+    for (let attempt = 0; ; attempt += 1) {
+      const [beforeDirStamp, entries] = await Promise.all([
+        this.statStamp(worktreesDir),
+        this.fs.readdir(worktreesDir).catch(() => []),
+      ]);
+      const names = entries.map((entry) => entry.name).toSorted();
+      const stamps = await mapConcurrent(names, REALPATH_CONCURRENCY, (name) =>
+        this.worktreeEntryStamp(worktreesDir, name),
+      );
+      const [afterDirStamp, afterEntries] = await Promise.all([
+        this.statStamp(worktreesDir),
+        this.fs.readdir(worktreesDir).catch(() => []),
+      ]);
+      const afterNames = afterEntries.map((entry) => entry.name).toSorted();
+      if (afterDirStamp === beforeDirStamp && afterNames.join('\0') === names.join('\0')) {
+        return `${beforeDirStamp}:${names.map((name, index) => `${name}=${stamps[index]}`).join(',')}`;
+      }
+      if (attempt + 1 >= LISTING_MARKER_ATTEMPTS) {
+        return `${beforeDirStamp}->${afterDirStamp}:${afterNames.map((name) => `${name}=unstable`).join(',')}`;
+      }
+    }
   }
 
   private async repoStamp(controlDir: string): Promise<string> {
@@ -564,8 +576,9 @@ export class WorktreeInventory {
       this.repoStamp(ref.controlDir),
       this.sourceMarkerStamp(ref.listDir, ref.controlDir, ref.linkedMainDir),
     ]);
-    const generationUnchanged = this.repoListings.get(ref.key) === current;
-    return afterStamp === current.stamp && afterSourceStamp === sourceStamp && generationUnchanged
+    if (afterStamp !== current.stamp || afterSourceStamp !== sourceStamp) return undefined;
+    const afterWorktreesStamp = await this.worktreeRegistryStamp(ref.controlDir);
+    return afterWorktreesStamp === current.worktreesStamp && this.repoListings.get(ref.key) === current
       ? current
       : undefined;
   }
@@ -968,33 +981,7 @@ export class WorktreeInventory {
       watchedRepointed.some(Boolean) ||
       watchedRoots.some((root) => watched.get(root) !== watchedAfter.get(root)) ||
       unselectedListDirs.some((dir) => candidateStamps.get(dir) !== unselectedWatched.get(dir));
-    let settledDependenciesChanged = dependenciesChanged;
-    if (!settledDependenciesChanged && stampedSelected.length > 0) {
-      const selectedWorktreesChanged = await mapConcurrent(
-        stampedSelected,
-        REALPATH_CONCURRENCY,
-        ({ ref, cached }) => this.cachedRepoWorktreesChanged(ref, cached),
-      );
-      if (selectedWorktreesChanged.some(Boolean)) {
-        settledDependenciesChanged = true;
-      } else if (watchedRoots.length > 0 || unselectedListDirs.length > 0) {
-        const [settledWatched, settledUnselected, settledWatchedRepointed] = await Promise.all([
-          this.watchedRootStamps(watchedRoots),
-          this.watchedRootStamps(unselectedListDirs),
-          mapConcurrent(watchedRoots, REALPATH_CONCURRENCY, (root) =>
-            this.watchedRootRepointed(root, watchedResolutions.get(root)!),
-          ),
-        ]);
-        settledDependenciesChanged =
-          settledWatchedRepointed.some(Boolean) ||
-          watchedRoots.some((root) => watchedAfter.get(root) !== settledWatched.get(root)) ||
-          unselectedListDirs.some((dir) => unselectedWatched.get(dir) !== settledUnselected.get(dir));
-      }
-    }
-    if (settledDependenciesChanged) {
-      if (mayRescan) return undefined;
-      incomplete = true;
-    }
+    if (dependenciesChanged && mayRescan) return undefined;
 
     const repointedWatchedRoots = new Set(watchedRoots.filter((_, index) => watchedRepointed[index]));
     const scannedRepoKeys = new Set<string>();
@@ -1051,6 +1038,20 @@ export class WorktreeInventory {
         exists: exists ?? !worktree.missing,
       });
     }
+    const settledDependenciesChanged =
+      dependenciesChanged ||
+      (await this.settledScanDependenciesChanged(
+        stampedSelected,
+        watchedRoots,
+        watchedAfter,
+        watchedResolutions,
+        unselectedListDirs,
+        unselectedWatched,
+      ));
+    if (settledDependenciesChanged) {
+      if (mayRescan) return undefined;
+      incomplete = true;
+    }
     return {
       value: [...found.values()],
       repos: snapshotRepos,
@@ -1061,6 +1062,44 @@ export class WorktreeInventory {
       scanSeq,
       scannedWorkspaceIds,
     };
+  }
+
+  private async settledScanDependenciesChanged(
+    stampedSelected: readonly { readonly ref: RepoRef; readonly cached: CachedRepo }[],
+    watchedRoots: readonly string[],
+    watched: ReadonlyMap<string, string>,
+    watchedResolutions: ReadonlyMap<string, RepoResolution>,
+    unselectedListDirs: readonly string[],
+    unselectedWatched: ReadonlyMap<string, string>,
+  ): Promise<boolean> {
+    const checks: readonly (() => Promise<boolean>)[] = [
+      ...stampedSelected.map(({ ref, cached }) => () => this.cachedRepoWorktreesChanged(ref, cached)),
+      ...watchedRoots.map((root) => async () => {
+        const [stamp, repointed] = await Promise.all([
+          this.watchedRootStamp(root),
+          this.watchedRootRepointed(root, watchedResolutions.get(root)!),
+        ]);
+        return repointed || stamp !== watched.get(root);
+      }),
+      ...unselectedListDirs.map(
+        (dir) => async () => (await this.watchedRootStamp(dir)) !== unselectedWatched.get(dir),
+      ),
+    ];
+    if (checks.length === 0) return false;
+    const completionOrder: number[] = [];
+    const changed = await Promise.all(
+      checks.map(async (check, index) => {
+        const result = await check();
+        completionOrder.push(index);
+        return result;
+      }),
+    );
+    if (changed.some(Boolean)) return true;
+    if (checks.length === 1) return false;
+    for (const index of completionOrder) {
+      if (await checks[index]!()) return true;
+    }
+    return false;
   }
 
   private async find(path: string): Promise<KnownWorktree> {
