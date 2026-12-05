@@ -76,6 +76,10 @@ let resizeObserver: ResizeObserver | null = null;
 let offState: (() => void) | null = null;
 let boundsFrame: number | null = null;
 let deviceUpdateChain = Promise.resolve();
+let deviceUpdates = 0;
+let seeThroughPaused = false;
+let seeThroughCleared = Promise.resolve();
+let seeThroughResumeFrame: number | null = null;
 
 const browserMenu = registerBrowserOverlayMenu({
   id: `browser.toolbar.${props.browserId}`,
@@ -205,7 +209,39 @@ function syncSeeThrough(): void {
     if (unmounted || pendingLowers === 0) setBrowserSeeThrough(props.browserId, null);
     return;
   }
+  if (seeThroughPaused && !props.occluded && pendingLowers === 0) {
+    setBrowserSeeThrough(props.browserId, null);
+    return;
+  }
   setBrowserSeeThrough(props.browserId, browserDeviceViewBounds(bounds, state.value.device));
+}
+
+function cancelSeeThroughResume(): void {
+  if (seeThroughResumeFrame !== null) cancelAnimationFrame(seeThroughResumeFrame);
+  seeThroughResumeFrame = null;
+}
+
+function pauseSeeThrough(): Promise<void> {
+  cancelSeeThroughResume();
+  if (seeThroughPaused) return seeThroughCleared;
+  seeThroughPaused = true;
+  const painted = hasBrowserSeeThrough(props.browserId);
+  syncSeeThrough();
+  seeThroughCleared = painted && !hasBrowserSeeThrough(props.browserId)
+    ? new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    : Promise.resolve();
+  return seeThroughCleared;
+}
+
+function resumeSeeThrough(): void {
+  cancelSeeThroughResume();
+  seeThroughResumeFrame = requestAnimationFrame(() => {
+    seeThroughResumeFrame = requestAnimationFrame(() => {
+      seeThroughResumeFrame = null;
+      seeThroughPaused = false;
+      syncSeeThrough();
+    });
+  });
 }
 
 function syncBoundsNow(): void {
@@ -319,11 +355,17 @@ async function runBrowserMenuAction(itemId: string): Promise<void> {
 
 function updateDeviceMode(request: BrowserDeviceModeRequest): Promise<void> {
   if (bridge === null) return Promise.resolve();
+  deviceUpdates++;
+  const cleared = pauseSeeThrough();
   const task = deviceUpdateChain.then(async () => {
+    await cleared;
     adoptState(await bridge.browserSetDeviceMode(props.browserId, request));
   });
   deviceUpdateChain = task.catch((error: unknown) => {
     console.error('Failed to update Browser device emulation', error);
+  }).finally(() => {
+    deviceUpdates--;
+    if (deviceUpdates === 0) resumeSeeThrough();
   });
   return task;
 }
@@ -447,6 +489,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   unmounted = true;
+  cancelSeeThroughResume();
   setBrowserSeeThrough(props.browserId, null);
   setOccluded(false);
   addressFocusRequest.cancel();
