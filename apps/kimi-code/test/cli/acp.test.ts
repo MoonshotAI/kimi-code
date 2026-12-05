@@ -38,18 +38,23 @@ class ExitCalled extends Error {
 describe('kimi acp', () => {
   let exitSpy: ReturnType<typeof spyOn>;
   let stderrSpy: ReturnType<typeof spyOn>;
+  let finalizeSpy: ReturnType<typeof spyOn>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     runAcpServerMock.mockClear();
     exitSpy = spyOn(process, 'exit').mockImplementation(((code?: number | string | null) => {
       throw new ExitCalled(code);
     }) as never);
     stderrSpy = spyOn(process.stderr, 'write').mockImplementation(() => true);
+    finalizeSpy = spyOn(await import('#/cli/headless-exit'), 'finalizeHeadlessRun').mockResolvedValue(
+      undefined,
+    );
   });
 
   afterEach(() => {
     exitSpy.mockRestore();
     stderrSpy.mockRestore();
+    finalizeSpy.mockRestore();
     restoreEnvs();
   });
 
@@ -62,11 +67,11 @@ describe('kimi acp', () => {
     expect(acp?.description()).toMatch(/Agent Client Protocol/);
   });
 
-  it('invokes runAcpServer with the host options and exits 0 on success', async () => {
+  it('invokes runAcpServer with the host options and finalizes the run on success', async () => {
     const program = new Command('kimi').exitOverride();
     registerAcpCommand(program);
 
-    await expect(program.parseAsync(['node', 'kimi', 'acp'])).rejects.toThrow(ExitCalled);
+    await program.parseAsync(['node', 'kimi', 'acp']);
 
     expect(runAcpServerMock).toHaveBeenCalledTimes(1);
     const optsArg = runAcpServerMock.mock.calls[0]?.[0];
@@ -76,7 +81,12 @@ describe('kimi acp', () => {
         agentInfo: { name: 'Kimi Code CLI', version: expect.any(String) },
       }),
     );
-    expect(exitSpy).toHaveBeenCalledWith(0);
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(finalizeSpy).toHaveBeenCalledWith(
+      process,
+      [process.stdout, process.stderr],
+      expect.any(Function),
+    );
   });
 
   it('forwards KIMI_CODE_HOME to terminalAuthEnv and homeDir when set', async () => {
@@ -86,7 +96,7 @@ describe('kimi acp', () => {
       const program = new Command('kimi').exitOverride();
       registerAcpCommand(program);
 
-      await expect(program.parseAsync(['node', 'kimi', 'acp'])).rejects.toThrow(ExitCalled);
+      await program.parseAsync(['node', 'kimi', 'acp']);
 
       const optsArg = runAcpServerMock.mock.calls[0]?.[0];
       expect(optsArg).toEqual(
@@ -111,7 +121,7 @@ describe('kimi acp', () => {
       const program = new Command('kimi').exitOverride();
       registerAcpCommand(program);
 
-      await expect(program.parseAsync(['node', 'kimi', 'acp'])).rejects.toThrow(ExitCalled);
+      await program.parseAsync(['node', 'kimi', 'acp']);
 
       const optsArg = runAcpServerMock.mock.calls[0]?.[0] as {
         terminalAuthEnv?: unknown;
@@ -130,7 +140,7 @@ describe('kimi acp', () => {
     detectSpy.mockReturnValue({ native: true, kind: 'bun' });
     const nativeProgram = new Command('kimi').exitOverride();
     registerAcpCommand(nativeProgram);
-    await expect(nativeProgram.parseAsync(['node', 'kimi', 'acp'])).rejects.toThrow(ExitCalled);
+    await nativeProgram.parseAsync(['node', 'kimi', 'acp']);
     const nativeOpts = runAcpServerMock.mock.calls[0]?.[0] as {
       terminalAuthLegacyCommand?: string;
     };
@@ -142,7 +152,7 @@ describe('kimi acp', () => {
     detectSpy.mockReturnValue({ native: false });
     const scriptProgram = new Command('kimi').exitOverride();
     registerAcpCommand(scriptProgram);
-    await expect(scriptProgram.parseAsync(['node', 'kimi', 'acp'])).rejects.toThrow(ExitCalled);
+    await scriptProgram.parseAsync(['node', 'kimi', 'acp']);
     const scriptOpts = runAcpServerMock.mock.calls[0]?.[0] as {
       terminalAuthLegacyCommand?: string;
     };

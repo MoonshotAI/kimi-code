@@ -25,6 +25,7 @@
 
 import type { Command } from 'commander';
 
+import { finalizeHeadlessRun } from '#/cli/headless-exit';
 import { detectNativeInstall } from '#/cli/update/source';
 import { getVersion } from '#/cli/version';
 import { KIMI_CODE_HOME_ENV } from '#/constant/app';
@@ -92,7 +93,7 @@ export function registerAcpCommand(parent: Command): void {
             ? { terminalAuthLegacyCommand: legacyCommand }
             : {}),
         });
-        process.exit(0);
+        await finalizeHeadlessRun(process, [process.stdout, process.stderr], () => 0);
       } catch (error) {
         process.stderr.write(
           t('tui.statusMessages.acpFatalError', { error: String(error) }) + '\n',
