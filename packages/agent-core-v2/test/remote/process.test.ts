@@ -24,6 +24,7 @@ import {
 } from './helpers/loopback';
 
 const floodScript = 'const chunk = Buffer.from("y\\n".repeat(32768)); function flood() { while (process.stdout.write(chunk)) {} process.stdout.once("drain", flood); } flood();';
+const FLOOD_CATCH_UP_BYTES = 4 * 1024 * 1024;
 
 function isAlive(pid: number): boolean {
   try {
@@ -255,13 +256,18 @@ describe('process output backpressure', () => {
     expect(second).toBeLessThan(1024 * 1024);
 
     const collected: Buffer[] = [];
-    const keep = (chunk: Buffer): void => {
-      collected.push(chunk);
-    };
-    proc.stdout.on('data', keep);
-    await delay(250);
-    proc.stdout.off('data', keep);
-    proc.stdout.pause();
+    let collectedBytes = 0;
+    await new Promise<void>((resolve) => {
+      const keep = (chunk: Buffer): void => {
+        collected.push(chunk);
+        collectedBytes += chunk.length;
+        if (collectedBytes < second + FLOOD_CATCH_UP_BYTES) return;
+        proc.stdout.off('data', keep);
+        proc.stdout.pause();
+        resolve();
+      };
+      proc.stdout.on('data', keep);
+    });
     await proc.kill('SIGKILL');
     await proc.wait();
     connection.close();
