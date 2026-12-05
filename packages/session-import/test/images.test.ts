@@ -119,10 +119,9 @@ test('keeps unsupported references explicit rather than expanding home or using 
   expect(store.manifest()).toMatchObject([
     { path: '~/example.png', unresolved: true },
     { url: 'custom://example/image.png', unresolved: true },
-    process.platform === 'win32'
-      ? { path: '\\\\example.test\\image.png', unresolved: undefined }
-      : { path: 'file://example.test/image.png', unresolved: true },
+    { path: process.platform === 'win32' ? '\\\\example.test\\image.png' : 'file://example.test/image.png' },
   ]);
+  expect(store.manifest()[2]?.unresolved).toBe(process.platform === 'win32' ? undefined : true);
 });
 
 test('does not interpret ordinary text, tool arguments or unknown binary fields as images', async () => {

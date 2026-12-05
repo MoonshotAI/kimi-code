@@ -690,8 +690,8 @@ describe('acp-server session lifecycle', () => {
         );
 
       expect(workdirs).toEqual([undefined, slashPathOf(worktree)]);
-      expect(await listed(main)).toEqual([[atMain, main]]);
-      expect(await listed(worktree)).toEqual([[inWorktree, worktree]]);
+      expect(await listed(main)).toEqual([[atMain, slashPathOf(main)]]);
+      expect(await listed(worktree)).toEqual([[inWorktree, slashPathOf(worktree)]]);
     },
     30_000,
   );

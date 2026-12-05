@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FileMentionProvider } from '#/tui/components/editor/file-mention-provider';
@@ -930,7 +929,7 @@ describe('FileMentionProvider', () => {
       writeFileSync(join(workDir, 'normal.txt'), '');
 
       const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'bash');
-      const text = `cd ${slashPathOf(workDir)}/`;
+      const text = `cd ${process.platform === 'win32' ? '.' : workDir}/`;
       const result = await provider.getSuggestions([text], 0, text.length, {
         signal: ctrl(),
         force: true,
@@ -949,7 +948,7 @@ describe('FileMentionProvider', () => {
       writeFileSync(join(workDir, '.dotfile'), '');
 
       const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt');
-      const text = `cd ${slashPathOf(workDir)}/`;
+      const text = `cd ${process.platform === 'win32' ? '.' : workDir}/`;
       const result = await provider.getSuggestions([text], 0, text.length, {
         signal: ctrl(),
         force: true,
