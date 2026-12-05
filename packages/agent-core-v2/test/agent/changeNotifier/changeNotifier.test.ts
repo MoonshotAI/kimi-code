@@ -47,7 +47,7 @@ import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifi
 import { AgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifierService';
 import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextEvents';
 import { event2FromRecord } from '#/app/event/event2';
-import type { FoldContext } from '#/state/state';
+import { expandedStateFolds, type FoldContext } from '#/state/state';
 import {
   ChangeNotifierSnapshotEvent,
   changeNotifierSnapshotKey,
@@ -135,7 +135,7 @@ function foldChangeNotifierContextReset(
   h: Harness,
   event: ContextApplyCompaction | ContextClear,
 ): void {
-  const fold = changeNotifierSnapshotKey.replayable.folds.get(
+  const fold = expandedStateFolds(changeNotifierSnapshotKey).get(
     event instanceof ContextApplyCompaction ? ContextApplyCompaction : ContextClear,
   )!;
   const states = h.ix.get(IAgentStateService);
@@ -1148,6 +1148,115 @@ describe('notifySubagentChanges', () => {
     expect(h.reminders).toHaveLength(1);
     expect(h.reminders[0]?.content).toContain('Profiles added: deploy');
   });
+});
+
+describe('changeNotifier context reset', () => {
+  const resetEvents = [
+    [
+      'compaction',
+      () => new ContextApplyCompaction({ agentId: 'main', summary: 'summary', compactedCount: 1 }),
+    ],
+    ['clear', () => new ContextClear({ agentId: 'main' })],
+  ] as const;
+
+  it.each(resetEvents)(
+    'does not re-notify delivered beliefs on restore after %s when nothing changed',
+    async (_label, makeEvent) => {
+      const agentsMdPath = join(workDir, 'AGENTS.md');
+      await writeFile(agentsMdPath, 'v2 content');
+      const h = createHarness({
+        profile: makeProfileData({
+          profileName: 'default',
+          systemPrompt: `${agentsMdPrompt(agentsMdPath, 'v1 content')}\n\n${LISTING_A}\n\nfooter`,
+          agentsMdPaths: [agentsMdPath],
+        }),
+      });
+      h.skillListing.value = LISTING_AB;
+      h.profileNames.value = ['default', 'deploy'];
+
+      await h.notifier.notifyAgentsMdChanges();
+      await h.notifier.notifySkillChanges();
+      await h.notifier.notifySubagentChanges();
+      expect(h.reminders.map((r) => r.variant)).toEqual(['agents_md_change', 'skills_change']);
+
+      foldChangeNotifierContextReset(h, makeEvent());
+      await h.ix.get(IEventDispatcher).hooks.onDidRestore.run({});
+      await h.beginStep();
+
+      expect(h.reminders.map((r) => r.variant)).toEqual(['agents_md_change', 'skills_change']);
+    },
+  );
+
+  it.each(resetEvents)(
+    'notifies changes made after %s on restore against the last delivered beliefs',
+    async (_label, makeEvent) => {
+      const agentsMdPath = join(workDir, 'AGENTS.md');
+      await writeFile(agentsMdPath, 'v2 content');
+      const h = createHarness({
+        profile: makeProfileData({
+          profileName: 'default',
+          systemPrompt: `${agentsMdPrompt(agentsMdPath, 'v1 content')}\n\n${LISTING_A}\n\nfooter`,
+          agentsMdPaths: [agentsMdPath],
+        }),
+      });
+      h.skillListing.value = LISTING_AB;
+      h.profileNames.value = ['default', 'deploy'];
+
+      await h.notifier.notifyAgentsMdChanges();
+      await h.notifier.notifySkillChanges();
+      await h.notifier.notifySubagentChanges();
+      expect(h.reminders).toHaveLength(2);
+
+      foldChangeNotifierContextReset(h, makeEvent());
+      await writeFile(agentsMdPath, 'v3 content');
+      h.skillListing.value = `${LISTING_AB}\n- skill-c: does C`;
+      h.profileNames.value = ['default'];
+      await h.ix.get(IEventDispatcher).hooks.onDidRestore.run({});
+      await h.beginStep();
+
+      expect(h.reminders.map((r) => r.variant)).toEqual([
+        'agents_md_change',
+        'skills_change',
+        'agents_md_change',
+        'skills_change',
+        'subagents_change',
+      ]);
+      expect(h.reminders[4]?.content).toContain('Profiles removed: deploy');
+    },
+  );
+
+  it.each(resetEvents)(
+    'notifies when AGENTS.md and skills revert to the prompt copy after %s',
+    async (_label, makeEvent) => {
+      const agentsMdPath = join(workDir, 'AGENTS.md');
+      await writeFile(agentsMdPath, 'v2 content');
+      const h = createHarness({
+        profile: makeProfileData({
+          profileName: 'default',
+          systemPrompt: `${agentsMdPrompt(agentsMdPath, 'v1 content')}\n\n${LISTING_A}\n\nfooter`,
+          agentsMdPaths: [agentsMdPath],
+        }),
+      });
+      h.skillListing.value = LISTING_AB;
+
+      await h.notifier.notifyAgentsMdChanges();
+      await h.notifier.notifySkillChanges();
+      expect(h.reminders).toHaveLength(2);
+
+      foldChangeNotifierContextReset(h, makeEvent());
+      await writeFile(agentsMdPath, 'v1 content');
+      h.skillListing.value = LISTING_A;
+      await h.ix.get(IEventDispatcher).hooks.onDidRestore.run({});
+      await h.beginStep();
+
+      expect(h.reminders.map((r) => r.variant)).toEqual([
+        'agents_md_change',
+        'skills_change',
+        'agents_md_change',
+        'skills_change',
+      ]);
+    },
+  );
 });
 
 describe('notifyWorkspaceDirsChanges', () => {

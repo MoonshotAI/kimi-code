@@ -953,6 +953,45 @@ describe('conversation over KAP', () => {
     expect(dirChanges[0]).toContain(`Added directories: ${await realpath(lib)}.`);
   });
 
+  test('does not repeat delivered AGENTS.md and skill reminders when a compacted session is resumed unchanged', async ({ kap, model }) => {
+    const cwd = kap.home.workspace;
+    await writeFile(join(cwd, 'AGENTS.md'), 'initial workspace rules');
+    const session = await kap.createSession();
+    model.script(say('first answer'), say('second answer'), say('third answer'));
+    model.lane('compaction').script(say('compacted summary'));
+
+    await kap.prompt(session.id, 'one');
+    await kap.waitIdle(session.id);
+
+    await writeFile(join(cwd, 'AGENTS.md'), 'updated workspace rules');
+    const skillDir = join(cwd, '.agents', 'skills', 'extra-skill');
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(join(skillDir, 'SKILL.md'), '---\nname: extra-skill\ndescription: Extra skill\n---\n\nUse it.\n');
+    await kap.rest.post(`/api/v1/sessions/${session.id}:reload`, {});
+
+    await kap.prompt(session.id, 'two');
+    await kap.waitIdle(session.id);
+    const delivered = model.requests('main')[1]!.remindersSinceReply;
+    expect(delivered.some((text) => text.includes('changed on disk after they were injected'))).toBe(true);
+    expect(delivered.some((text) => text.includes('The skill catalog changed'))).toBe(true);
+
+    const socket = await kap.connect();
+    await socket.subscribe(session.id);
+    const mark = socket.mark();
+    await kap.compact(session.id);
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id), { after: mark });
+    expect(model.requests('compaction')).toHaveLength(1);
+    await kap.waitIdle(session.id);
+
+    await kap.restart();
+    await kap.prompt(session.id, 'three');
+    await kap.waitIdle(session.id);
+
+    const afterResume = model.requests('main')[2]!.remindersSinceReply;
+    expect(afterResume.some((text) => text.includes('changed on disk after they were injected'))).toBe(false);
+    expect(afterResume.some((text) => text.includes('The skill catalog changed'))).toBe(false);
+  });
+
   test('routes subagent requests to their own lane', async ({ kap, model }) => {
     model.script(agent({ prompt: 'inspect the workspace', description: 'scout' }), say('summary done'));
     model.lane('subagent').script(say('subagent findings'));
