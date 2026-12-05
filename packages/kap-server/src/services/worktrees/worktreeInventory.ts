@@ -791,15 +791,10 @@ export class WorktreeInventory {
       this.checkoutRepointed(ref),
     ]);
     if (markersChanged || repointed || this.repoListings.get(ref.key) !== cached) return true;
-    const [registryStamp, sourceStamp] = await Promise.all([
-      this.worktreeRegistryStamp(ref.controlDir),
-      this.sourceMarkerStamp(ref.listDir, ref.controlDir, ref.linkedMainDir),
-    ]);
-    return (
-      registryStamp !== cached.worktreesStamp ||
-      sourceStamp !== ref.sourceStamp ||
-      this.repoListings.get(ref.key) !== cached
-    );
+    const sourceStamp = await this.sourceMarkerStamp(ref.listDir, ref.controlDir, ref.linkedMainDir);
+    if (sourceStamp !== ref.sourceStamp || this.repoListings.get(ref.key) !== cached) return true;
+    const registryStamp = await this.worktreeRegistryStamp(ref.controlDir);
+    return registryStamp !== cached.worktreesStamp || this.repoListings.get(ref.key) !== cached;
   }
 
   private async checkoutRepointed(ref: RepoRef): Promise<boolean> {
@@ -973,12 +968,30 @@ export class WorktreeInventory {
       watchedRepointed.some(Boolean) ||
       watchedRoots.some((root) => watched.get(root) !== watchedAfter.get(root)) ||
       unselectedListDirs.some((dir) => candidateStamps.get(dir) !== unselectedWatched.get(dir));
-    const selectedWorktreesChanged = dependenciesChanged
-      ? []
-      : await mapConcurrent(stampedSelected, REALPATH_CONCURRENCY, ({ ref, cached }) =>
-          this.cachedRepoWorktreesChanged(ref, cached),
-        );
-    if (dependenciesChanged || selectedWorktreesChanged.some(Boolean)) {
+    let settledDependenciesChanged = dependenciesChanged;
+    if (!settledDependenciesChanged && stampedSelected.length > 0) {
+      const selectedWorktreesChanged = await mapConcurrent(
+        stampedSelected,
+        REALPATH_CONCURRENCY,
+        ({ ref, cached }) => this.cachedRepoWorktreesChanged(ref, cached),
+      );
+      if (selectedWorktreesChanged.some(Boolean)) {
+        settledDependenciesChanged = true;
+      } else if (watchedRoots.length > 0 || unselectedListDirs.length > 0) {
+        const [settledWatched, settledUnselected, settledWatchedRepointed] = await Promise.all([
+          this.watchedRootStamps(watchedRoots),
+          this.watchedRootStamps(unselectedListDirs),
+          mapConcurrent(watchedRoots, REALPATH_CONCURRENCY, (root) =>
+            this.watchedRootRepointed(root, watchedResolutions.get(root)!),
+          ),
+        ]);
+        settledDependenciesChanged =
+          settledWatchedRepointed.some(Boolean) ||
+          watchedRoots.some((root) => watchedAfter.get(root) !== settledWatched.get(root)) ||
+          unselectedListDirs.some((dir) => unselectedWatched.get(dir) !== settledUnselected.get(dir));
+      }
+    }
+    if (settledDependenciesChanged) {
       if (mayRescan) return undefined;
       incomplete = true;
     }
