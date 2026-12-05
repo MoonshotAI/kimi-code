@@ -1,8 +1,6 @@
-# More of the same Playwright e2e suite (#5547, #5525, #5447).
-tests/e2e/surfaces/acp.ts
-tests/e2e/support/steps.ts
-tests/e2e/scenarios/turn/stop-running-command.spec.ts
-tests/e2e/scenarios/turn/background-task-reply-reaches-acp-editor.spec.ts
+# Another Playwright e2e spec from the suite this fork does not carry (#5640).
+tests/e2e/scenarios/cache/tool-results-keep-the-prefix-across-a-restart-and-a-reload.spec.ts
+sts/e2e/scenarios/turn/background-task-reply-reaches-acp-editor.spec.ts
 tests/e2e/self-test/stop.spec.ts
 tests/e2e/self-test/wait-for-usage-updates.spec.ts
 403, #5333).
