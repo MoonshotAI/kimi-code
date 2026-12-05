@@ -151,6 +151,47 @@ describe('ChatPane turn failure', () => {
   });
 });
 
+describe('ChatPane quota failure card', () => {
+  const quotaError = {
+    code: 'provider.api_error',
+    message: "You've reached your 5-hour usage limit.",
+    statusCode: 429,
+  };
+
+  function mountQuotaCard(locale: 'en' | 'zh' = 'en') {
+    app?.unmount();
+    app = createApp({
+      setup() {
+        provide(SessionRatingKey, ratingBinding);
+        return () =>
+          h(ChatPane, {
+            turns: [userTurn],
+            sessionId: 's1',
+            turnFailed: true,
+            turnError: quotaError,
+          } as never);
+      },
+    });
+    app.use(createKimiI18n({ locale }));
+    app.mount(host);
+  }
+
+  it('renders the native failure card without an inline auto-continue checkbox or schedule row in en and zh', async () => {
+    mountQuotaCard('en');
+    await nextTick();
+    expect(host.querySelector('.turn-failed')).not.toBeNull();
+    expect(host.querySelector('.tf-sub')?.textContent).toContain('5-hour usage limit');
+    expect(host.querySelector('.tf-auto-continue')).toBeNull();
+    expect(host.querySelector('.tf-resume-at')).toBeNull();
+
+    mountQuotaCard('zh');
+    await nextTick();
+    expect(host.querySelector('.turn-failed')).not.toBeNull();
+    expect(host.querySelector('.tf-auto-continue')).toBeNull();
+    expect(host.querySelector('.tf-resume-at')).toBeNull();
+  });
+});
+
 describe('ChatPane compaction checkpoint card', () => {
   it('renders a borderless-line checkpoint card with chevron-only indicator and toggles open state', async () => {
     const state = reactive({ openTurnId: null as string | null });

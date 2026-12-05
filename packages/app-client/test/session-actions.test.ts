@@ -93,6 +93,23 @@ describe('sessionActions undo', () => {
     );
   });
 
+  it('emits onUndoInitiated before the undo request starts', async () => {
+    const events: string[] = [];
+    apiMock.undoSession.mockImplementationOnce(async () => {
+      events.push('undo');
+      return {};
+    });
+    const actions = createSessionActions({
+      ...deps,
+      onUndoInitiated: (sid: string) => {
+        events.push(`initiated:${sid}`);
+      },
+    });
+
+    await expect(actions.undo('t_2')).resolves.toEqual({ text: 'last prompt' });
+    expect(events).toEqual(['initiated:s1', 'undo']);
+  });
+
   it('returns null and reports when the undo fails', async () => {
     apiMock.undoSession.mockRejectedValueOnce(new Error('boom'));
 
@@ -121,6 +138,34 @@ describe('sessionActions compact', () => {
     await vi.waitFor(() =>
       expect(apiMock.compactSession).toHaveBeenCalledWith('s1', 'shorter'),
     );
+  });
+
+  it('emits onCompactInitiated synchronously before sending or queueing compaction', async () => {
+    const events: string[] = [];
+    apiMock.compactSession.mockImplementationOnce(async () => {
+      events.push('compact');
+      return {};
+    });
+    const actions = createSessionActions({
+      ...deps,
+      onCompactInitiated: (sid: string) => {
+        events.push(`initiated:${sid}`);
+      },
+    });
+
+    expect(actions.compact('shorter')).toBe('sent');
+    expect(events).toEqual(['initiated:s1', 'compact']);
+
+    events.length = 0;
+    deps.promptBacklog.mockReturnValue('busy');
+    expect(actions.compact('later')).toBe('queued');
+    expect(events).toEqual(['initiated:s1']);
+
+    events.length = 0;
+    expect(actions.compact('again')).toBe('duplicate');
+    deps.isCompactionRunning.mockReturnValue(true);
+    expect(actions.compact('running')).toBe('compacting');
+    expect(events).toEqual([]);
   });
 
   it('retries compact in place with the original instruction after the occupied dialog is confirmed', async () => {

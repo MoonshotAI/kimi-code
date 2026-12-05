@@ -408,6 +408,7 @@ export * from '#/features/usage/session/sessionUsage';
 export * from '#/features/usage/session/usageAgentModel';
 export * from '#/features/usage/session/sessionUsageService';
 import '#/session/requestAttribution/requestAttributionService';
+export * from '#/features/usage/flag';
 import '#/features/usage/usageFeature';
 export * from '#/agent/toolDedupe/toolDedupe';
 export * from '#/agent/toolDedupe/toolDedupeService';

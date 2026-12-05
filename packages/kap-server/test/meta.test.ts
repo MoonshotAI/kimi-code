@@ -143,11 +143,13 @@ describe('/api/v1/meta experimental_flags', () => {
     expect(initialIds).toContain('context_inspector');
     expect(initialIds).toContain('prompt_prediction');
     expect(initialIds).toContain('notify_user');
+    expect(initialIds).toContain('quota_auto_resume');
     expect(initialIds).toContain('session_mentions');
     expect(initialIds).toContain('sidebar_multi_tab');
     expect(initialIds).toContain('tower');
     expect(initialIds).toContain('wait_for');
     expect(initialBody.data.experimental_flags?.['notify_user']).toBe(false);
+    expect(initialBody.data.experimental_flags?.['quota_auto_resume']).toBe(false);
     expect(initialBody.data.experimental_flags?.['wait_for']).toBe(false);
 
     const enableBetaRes = await authedFetch(server as RunningServer, base, '/api/v1/config', {
@@ -171,6 +173,9 @@ describe('/api/v1/meta experimental_flags', () => {
     const notifyFeature = betaBody.data.experimental_features?.find(
       (f) => f.id === 'notify_user',
     );
+    const quotaAutoResumeFeature = betaBody.data.experimental_features?.find(
+      (f) => f.id === 'quota_auto_resume',
+    );
     const waitForFeature = betaBody.data.experimental_features?.find(
       (f) => f.id === 'wait_for',
     );
@@ -191,6 +196,13 @@ describe('/api/v1/meta experimental_flags', () => {
       source: 'default',
     });
     expect(waitForFeature).toMatchObject({
+      stage: 'experimental',
+      effect_timing: 'immediate',
+      enabled: false,
+      active: false,
+      source: 'default',
+    });
+    expect(quotaAutoResumeFeature).toMatchObject({
       stage: 'experimental',
       effect_timing: 'immediate',
       enabled: false,

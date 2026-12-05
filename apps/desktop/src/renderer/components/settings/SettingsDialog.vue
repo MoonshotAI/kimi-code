@@ -34,7 +34,7 @@ import { track } from '../../lib/track';
 import DockIconPicker from './DockIconPicker.vue';
 import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
 import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '@moonshot-ai/app-core/lib';
-import { useContextInspector, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
+import { useContextInspector, useQuotaAutoResume, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { configStore, hostsStore, workspacesStore, modelsStore } from '@moonshot-ai/app-client/stores';
 import { useActivityRunFolding, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
 import { useVibrancy } from '../../composables/useVibrancy';
@@ -68,6 +68,7 @@ const { preventSleepState, lidSleepStopped, setPreventSystemSleep, setPreventLid
 
 const { sidebarTabs } = useSidebarTabs();
 const { contextInspectorEnabled } = useContextInspector();
+const { quotaAutoResumeEnabled } = useQuotaAutoResume();
 
 const { turnFolding, setTurnFolding } = useTurnFolding();
 const { activityRunFolding, setActivityRunFolding } = useActivityRunFolding();
@@ -170,6 +171,15 @@ const towerPendingRestart = computed(
   () => towerFeature.value?.enabled === true && !towerFeature.value.active,
 );
 
+const quotaAutoResumeFeature = computed(() => findExperimentalFeature('quota_auto_resume'));
+const quotaAutoResumeToggleEnabled = computed(
+  () => quotaAutoResumeFeature.value?.enabled ?? quotaAutoResumeEnabled.value,
+);
+const quotaAutoResumeLockedByEnv = computed(
+  () => quotaAutoResumeFeature.value?.source === 'env',
+);
+const quotaAutoResumeLocked = computed(() => quotaAutoResumeLockedByEnv.value || labProfilePending.value);
+
 async function onBetaMasterChange(on: boolean): Promise<void> {
   if (on) {
     const confirmed = await confirm({
@@ -188,6 +198,12 @@ async function onBetaMasterChange(on: boolean): Promise<void> {
 async function onContextInspectorChange(on: boolean): Promise<void> {
   if (await configStore().setExperimentalFlag('context_inspector', on)) {
     track('settings_changed', { key: 'context-inspector', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
+}
+
+async function onQuotaAutoResumeChange(on: boolean): Promise<void> {
+  if (await configStore().setExperimentalFlag('quota_auto_resume', on)) {
+    track('settings_changed', { key: 'quota-auto-resume', value: on ? 'on' : 'off', source_panel: 'settings' });
   }
 }
 
@@ -1663,6 +1679,21 @@ defineExpose({ confirmDiscard });
                 :disabled="towerLocked"
                 :label="t('settings.lab.tower')"
                 @update:model-value="onTowerChange"
+              />
+            </div>
+            <div class="row">
+              <span class="rlabel">
+                {{ t('settings.lab.quotaAutoResume') }}
+                <span class="hint">{{ t('settings.lab.quotaAutoResumeHint') }}</span>
+                <span v-if="quotaAutoResumeLockedByEnv && quotaAutoResumeFeature" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: quotaAutoResumeFeature.env }) }}
+                </span>
+              </span>
+              <Switch
+                :model-value="quotaAutoResumeToggleEnabled"
+                :disabled="quotaAutoResumeLocked"
+                :label="t('settings.lab.quotaAutoResume')"
+                @update:model-value="onQuotaAutoResumeChange"
               />
             </div>
             </div>

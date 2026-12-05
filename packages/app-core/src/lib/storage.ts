@@ -76,6 +76,10 @@ export const STORAGE_KEYS = {
   worktreeDiskRemindedLevel: 'kimi-web.worktree-disk-reminded-level',
   sessionMentions: 'kimi-web.session-mentions',
   sidebarMultiTab: 'kimi-web.sidebar-multi-tab',
+  quotaAutoResume: 'kimi-web.quota-auto-resume',
+  quotaAutoResumeConsumed: 'kimi-web.quota-auto-resume-consumed',
+  quotaAutoResumePending: 'kimi-web.quota-auto-resume-pending',
+  quotaAutoResumeNullResetAt: 'kimi-web.quota-auto-resume-null-reset-at',
 } as const;
 
 export const NEW_SESSION_SCOPE = '__new__';

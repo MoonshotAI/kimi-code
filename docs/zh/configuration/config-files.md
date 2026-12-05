@@ -527,6 +527,7 @@ tower = true
 beta = false
 context_inspector = true
 notify_user = true
+quota_auto_resume = true
 wait_for = true
 ```
 
